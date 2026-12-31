@@ -2,17 +2,34 @@ use crate::{
     current_listener::CurrentListener,
     native_command_guard::guard,
     share_intake::{
-        delete_batch, discard_all_batches, now_epoch_ms, parse_json_input, peek_oldest_valid_batch,
-        read_batch_chunk, BatchIdInput, ReadChunkInput, ShareInBatch, ShareInChunk, UnlistenInput,
+        delete_batch, discard_all_batches, now_epoch_ms, parse_json_input,
+        peek_oldest_valid_batch_excluding, read_batch_chunk, valid_uuid_v4, BatchIdInput,
+        ConsumedBatches, ReadChunkInput, ShareInBatch, ShareInChunk, UnlistenInput,
         SHARE_INTAKE_DIR_NAME,
     },
 };
-use std::{path::PathBuf, sync::Mutex};
+use std::{collections::HashSet, path::PathBuf, sync::Mutex};
 use tauri::{ipc::Channel, AppHandle, Manager, WebviewWindow};
 
 #[derive(Default)]
 pub struct ShareInState {
     listener: Mutex<CurrentListener<Channel<()>>>,
+    consumed_ids: Mutex<ConsumedBatches>,
+}
+
+impl ShareInState {
+    fn mark_consumed(&self, batch_id: &str) {
+        if let Ok(mut consumed) = self.consumed_ids.lock() {
+            consumed.mark(batch_id);
+        }
+    }
+
+    fn consumed_snapshot(&self) -> HashSet<String> {
+        self.consumed_ids
+            .lock()
+            .map(|consumed| consumed.snapshot())
+            .unwrap_or_default()
+    }
 }
 
 fn intake_root(app: &AppHandle) -> Result<PathBuf, String> {
@@ -77,10 +94,14 @@ pub fn notify_if_pending(app: &AppHandle) {
     let Ok(root) = intake_root(app) else {
         return;
     };
+    let excluded = app
+        .try_state::<ShareInState>()
+        .map(|state| state.consumed_snapshot())
+        .unwrap_or_default();
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let has_batch = tauri::async_runtime::spawn_blocking(move || {
-            peek_oldest_valid_batch(&root, now_epoch_ms())
+            peek_oldest_valid_batch_excluding(&root, now_epoch_ms(), &excluded)
                 .ok()
                 .flatten()
                 .is_some()
@@ -134,10 +155,17 @@ pub fn mobile_share_in_unlisten(
 #[tauri::command]
 pub async fn mobile_share_in_peek(window: WebviewWindow) -> Result<Option<ShareInBatch>, String> {
     guard(&window)?;
-    let root = intake_root(window.app_handle())?;
-    tauri::async_runtime::spawn_blocking(move || peek_oldest_valid_batch(&root, now_epoch_ms()))
-        .await
-        .map_err(|_| "storage_unavailable".to_owned())?
+    let app = window.app_handle();
+    let root = intake_root(app)?;
+    let excluded = app
+        .try_state::<ShareInState>()
+        .map(|state| state.consumed_snapshot())
+        .unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        peek_oldest_valid_batch_excluding(&root, now_epoch_ms(), &excluded)
+    })
+    .await
+    .map_err(|_| "storage_unavailable".to_owned())?
 }
 
 #[tauri::command]
@@ -160,7 +188,14 @@ pub async fn mobile_share_in_ack(
 ) -> Result<(), String> {
     guard(&window)?;
     let input: BatchIdInput = parse_json_input(request.body())?;
-    let root = intake_root(window.app_handle())?;
+    if !valid_uuid_v4(&input.batch_id) {
+        return Err("invalid_request".into());
+    }
+    let app = window.app_handle();
+    if let Some(state) = app.try_state::<ShareInState>() {
+        state.mark_consumed(&input.batch_id);
+    }
+    let root = intake_root(app)?;
     tauri::async_runtime::spawn_blocking(move || delete_batch(&root, &input.batch_id))
         .await
         .map_err(|_| "cleanup_failed".to_owned())?
@@ -173,7 +208,14 @@ pub async fn mobile_share_in_discard(
 ) -> Result<(), String> {
     guard(&window)?;
     let input: BatchIdInput = parse_json_input(request.body())?;
-    let root = intake_root(window.app_handle())?;
+    if !valid_uuid_v4(&input.batch_id) {
+        return Err("invalid_request".into());
+    }
+    let app = window.app_handle();
+    if let Some(state) = app.try_state::<ShareInState>() {
+        state.mark_consumed(&input.batch_id);
+    }
+    let root = intake_root(app)?;
     tauri::async_runtime::spawn_blocking(move || delete_batch(&root, &input.batch_id))
         .await
         .map_err(|_| "cleanup_failed".to_owned())?

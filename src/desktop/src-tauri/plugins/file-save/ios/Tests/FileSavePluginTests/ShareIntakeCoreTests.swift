@@ -393,4 +393,134 @@ final class ShareIntakeCoreTests: XCTestCase {
       )
     )
   }
+
+  func testContentFingerprintDeduplicatesMatchingPendingBatchesAndPreservesDistinctOnes() throws {
+    let root = try makeTempDir("dedupe")
+    let srcDir = try makeTempDir("dedupe-src")
+    defer {
+      try? FileManager.default.removeItem(at: root)
+      try? FileManager.default.removeItem(at: srcDir)
+    }
+
+    let pngSrc = srcDir.appendingPathComponent("clip.png")
+    try tinyPngData().write(to: pngSrc)
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+    let firstId = "11111111-1111-4111-8111-111111111111"
+    let first = try XCTUnwrap(
+      ShareIntakeCore.stageBatch(
+        rootURL: root,
+        texts: ["Check this out"],
+        urls: ["https://example.com/post"],
+        items: [ShareIntakeSourceItem(sourceURL: pngSrc, suggestedName: "clip.png", mimeType: "image/png")],
+        now: now,
+        batchId: firstId
+      )
+    )
+    let fp = try XCTUnwrap(first.contentFingerprint)
+    XCTAssertEqual(fp.count, 64)
+
+    // Re-sharing identical content replaces the prior pending batch instead of queuing duplicates.
+    let dupId = "22222222-2222-4222-8222-222222222222"
+    let dup = try XCTUnwrap(
+      ShareIntakeCore.stageBatch(
+        rootURL: root,
+        texts: ["Check this out"],
+        urls: ["https://example.com/post"],
+        items: [ShareIntakeSourceItem(sourceURL: pngSrc, suggestedName: "clip.png", mimeType: "image/png")],
+        now: now.addingTimeInterval(5),
+        batchId: dupId
+      )
+    )
+    XCTAssertEqual(dup.contentFingerprint, fp)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(firstId).path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(dupId).path))
+
+    // Sharing distinct content keeps both batches with different fingerprints.
+    let otherId = "33333333-3333-4333-8333-333333333333"
+    let other = try XCTUnwrap(
+      ShareIntakeCore.stageBatch(
+        rootURL: root,
+        texts: ["Different note"],
+        urls: [],
+        items: [],
+        now: now.addingTimeInterval(10),
+        batchId: otherId
+      )
+    )
+    XCTAssertNotEqual(other.contentFingerprint, fp)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(dupId).path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(otherId).path))
+  }
+
+  func testPendingBatchCapEvictsOldestBeyondFiveBatches() throws {
+    let root = try makeTempDir("cap-five")
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let base = Date(timeIntervalSince1970: 1_700_000_000)
+    let ids = (1...7).map { idx in
+      String(format: "00000000-0000-4000-8000-%012d", idx)
+    }
+
+    for (offset, batchId) in ids.enumerated() {
+      let manifest = ShareIntakeCore.stageBatch(
+        rootURL: root,
+        texts: ["Share item \(offset + 1)"],
+        urls: [],
+        items: [],
+        now: base.addingTimeInterval(TimeInterval(offset * 10)),
+        batchId: batchId
+      )
+      XCTAssertNotNil(manifest)
+    }
+
+    let entries = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
+    XCTAssertEqual(entries.count, ShareIntakeConstants.maxPendingBatches)
+    XCTAssertEqual(entries, Array(ids.suffix(ShareIntakeConstants.maxPendingBatches)))
+  }
+
+  func testShareLaunchStateMachineHandlesSuccessFailureWatchdogRetryAndDone() {
+    // Happy path: staging succeeds -> openURL returns true -> completed.
+    var happy = ShareLaunchStateMachine()
+    XCTAssertEqual(happy.phase, .staging)
+    XCTAssertTrue(happy.apply(.stagingSucceeded))
+    XCTAssertEqual(happy.phase, .launching)
+    let firstAttempt = happy.attempt
+    XCTAssertTrue(happy.apply(.openURLResult(true), attempt: firstAttempt))
+    XCTAssertEqual(happy.phase, .completed)
+    // Late watchdog after completion is ignored.
+    XCTAssertFalse(happy.apply(.watchdogExpired, attempt: firstAttempt))
+
+    // Blocked path: openURL returns false -> fallback -> tap Open Alook -> retry succeeds.
+    var retryOk = ShareLaunchStateMachine()
+    XCTAssertTrue(retryOk.apply(.stagingSucceeded))
+    let a1 = retryOk.attempt
+    XCTAssertTrue(retryOk.apply(.openURLResult(false), attempt: a1))
+    XCTAssertEqual(retryOk.phase, .fallback(retryFailed: false))
+    XCTAssertTrue(retryOk.apply(.userTappedOpen))
+    XCTAssertEqual(retryOk.phase, .launching)
+    let a2 = retryOk.attempt
+    XCTAssertNotEqual(a1, a2)
+    // Stale callback from attempt 1 must be ignored.
+    XCTAssertFalse(retryOk.apply(.openURLResult(false), attempt: a1))
+    XCTAssertEqual(retryOk.phase, .launching)
+    XCTAssertTrue(retryOk.apply(.openURLResult(true), attempt: a2))
+    XCTAssertEqual(retryOk.phase, .completed)
+
+    // Watchdog timeout -> fallback -> tap Open Alook -> blocked again -> retryFailed=true -> Done.
+    var blocked = ShareLaunchStateMachine()
+    XCTAssertTrue(blocked.apply(.stagingSucceeded))
+    XCTAssertTrue(blocked.apply(.watchdogExpired, attempt: blocked.attempt))
+    XCTAssertEqual(blocked.phase, .fallback(retryFailed: false))
+    XCTAssertTrue(blocked.apply(.userTappedOpen))
+    XCTAssertTrue(blocked.apply(.openURLUnavailable, attempt: blocked.attempt))
+    XCTAssertEqual(blocked.phase, .fallback(retryFailed: true))
+    XCTAssertTrue(blocked.apply(.userTappedDone))
+    XCTAssertEqual(blocked.phase, .completed)
+
+    // Staging failure completes immediately without showing fallback UI.
+    var failed = ShareLaunchStateMachine()
+    XCTAssertTrue(failed.apply(.stagingFailed))
+    XCTAssertEqual(failed.phase, .completed)
+  }
 }
