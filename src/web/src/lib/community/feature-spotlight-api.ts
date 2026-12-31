@@ -4,6 +4,7 @@ import {
   isFeatureSpotlightStatus,
   isIsoTimestampString,
   validateFeatureSpotlightPayload,
+  validateSpotlightSceneBundle,
   type FeatureSpotlightCatalogEntry,
   type FeatureSpotlightDismissAction,
 } from "@alook/shared/feature-spotlight"
@@ -141,4 +142,24 @@ export async function postFeatureSpotlightDismiss(
     spotlightId,
     { action },
   )
+}
+
+export async function fetchSpotlightSceneBundle(
+  url: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  if (!url || signal?.aborted) return null
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "text/plain" },
+      ...(signal ? { signal } : {}),
+    })
+    if (!response.ok) return null
+    const text = await response.text()
+    const checked = validateSpotlightSceneBundle(text)
+    return checked.ok ? checked.html : null
+  } catch {
+    return null
+  }
 }

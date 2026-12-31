@@ -53,6 +53,7 @@ vi.mock("@/lib/community/feature-spotlight-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/community/feature-spotlight-api")>()),
   fetchFeatureSpotlightCatalog: () => mocks.fetchCatalog(),
   fetchFeatureSpotlightUserState: () => mocks.fetchState(),
+  fetchSpotlightSceneBundle: vi.fn(async () => '<div class="stage"></div>'),
   postFeatureSpotlightDismiss: (...args: unknown[]) => mocks.postDismiss(...args),
 }))
 vi.mock("@/hooks/community/use-quick-switcher-shortcut", () => ({
@@ -93,7 +94,11 @@ function makeSpotlight(overrides: Partial<FeatureSpotlightCatalogEntry> = {}): F
         {
           headline: { en: "Server themes are here" },
           summary: { en: "Give each server its own visual atmosphere." },
-          visual: { kind: "scene", sceneId: "partner-themes" },
+          visual: {
+            kind: "scene_bundle",
+            assetKey: "rel-26-12/1111111111111111.html",
+            alt: { en: "Themes preview" },
+          },
           cta: {
             type: "open_server_settings",
             tab: "appearance",
@@ -104,19 +109,31 @@ function makeSpotlight(overrides: Partial<FeatureSpotlightCatalogEntry> = {}): F
         {
           headline: { en: "Jump to tasks" },
           summary: { en: "Review open bot work anywhere." },
-          visual: { kind: "scene", sceneId: "mobile-widgets" },
+          visual: {
+            kind: "scene_bundle",
+            assetKey: "rel-26-12/2222222222222222.html",
+            alt: { en: "Tasks preview" },
+          },
           cta: { type: "open_panel", panelId: "tasks", label: { en: "Open tasks" } },
         },
         {
           headline: { en: "Settings shortcut" },
           summary: { en: "Adjust your startup preferences." },
-          visual: { kind: "scene", sceneId: "desktop-silent-launch" },
+          visual: {
+            kind: "scene_bundle",
+            assetKey: "rel-26-12/3333333333333333.html",
+            alt: { en: "Startup preview" },
+          },
           cta: { type: "open_settings", tab: "startup", label: { en: "Open settings" } },
         },
         {
           headline: { en: "Explore bots" },
           summary: { en: "Browse your personal bots." },
-          visual: { kind: "scene", sceneId: "partner-themes" },
+          visual: {
+            kind: "scene_bundle",
+            assetKey: "rel-26-12/4444444444444444.html",
+            alt: { en: "Bots preview" },
+          },
           cta: { type: "navigate_internal", path: "/c/me/bots", label: { en: "My Bots" } },
         },
       ],
@@ -386,25 +403,41 @@ describe("FeatureSpotlightGate & Option C host", () => {
           {
             headline: { en: "Quick Jump" },
             summary: { en: "Find anything fast." },
-            visual: { kind: "scene", sceneId: "partner-themes" },
+            visual: {
+              kind: "scene_bundle",
+              assetKey: "rel-dialogs/1111111111111111.html",
+              alt: { en: "Dialog preview" },
+            },
             cta: { type: "open_dialog", dialogId: "quick-switcher", label: { en: "Search" } },
           },
           {
             headline: { en: "Add Friend" },
             summary: { en: "Invite teammates." },
-            visual: { kind: "scene", sceneId: "partner-themes" },
+            visual: {
+              kind: "scene_bundle",
+              assetKey: "rel-dialogs/1111111111111111.html",
+              alt: { en: "Dialog preview" },
+            },
             cta: { type: "open_dialog", dialogId: "add-friend", label: { en: "Add" } },
           },
           {
             headline: { en: "Create Server" },
             summary: { en: "Start a server." },
-            visual: { kind: "scene", sceneId: "partner-themes" },
+            visual: {
+              kind: "scene_bundle",
+              assetKey: "rel-dialogs/1111111111111111.html",
+              alt: { en: "Dialog preview" },
+            },
             cta: { type: "open_dialog", dialogId: "create-server", label: { en: "Create" } },
           },
           {
             headline: { en: "Group DM" },
             summary: { en: "Start a group." },
-            visual: { kind: "scene", sceneId: "partner-themes" },
+            visual: {
+              kind: "scene_bundle",
+              assetKey: "rel-dialogs/1111111111111111.html",
+              alt: { en: "Dialog preview" },
+            },
             cta: { type: "open_dialog", dialogId: "create-group-dm", label: { en: "New group" } },
           },
         ],
