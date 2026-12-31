@@ -1,3 +1,6 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
+import { ForwardedSourceLink } from "./forwarded-message-source"
 import { DesktopSlotContext, DesktopTabsActionsContext, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
 import { DesktopPaneTabs } from "../shell/desktop-tabs/desktop-chat-pane"
 import { DesktopPaneContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
@@ -732,5 +735,29 @@ describe("ForwardedMessageCard", () => {
     expect(row?.textContent).not.toContain("alook-ui")
     expect(row?.textContent).not.toContain("#1234")
     view.unmount()
+  })
+
+  it("localizes fallback source labels for group_dm, thread, and channel forwarded cards", () => {
+    const cases: Array<["group_dm" | "thread" | "channel", () => string]> = [
+      ["group_dm", () => m.community_shell_inbox_group_chat()],
+      ["thread", () => m.home_demo_thread_title()],
+      ["channel", () => m.community_onboarding_privacy_channel_label()],
+    ]
+    try {
+      setLocale("zh-CN", { reload: false })
+      for (const [sourceKind, expected] of cases) {
+        const card: ForwardedMessageEmbed = {
+          kind: "forwarded_message",
+          sourceKind,
+          sourceLabel: "",
+          items: [{ authorId: "u1", authorName: "Alice", content: "Hi", createdAt: "2026-12-29T10:00:00.000Z" }],
+        }
+        const view = render(<ForwardedSourceLink card={card} />)
+        expect(view.container.textContent).toContain(expected())
+        view.unmount()
+      }
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

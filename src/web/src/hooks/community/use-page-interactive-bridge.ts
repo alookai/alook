@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
@@ -134,7 +135,7 @@ export function usePageInteractiveBridge(opts: {
         void req.then(
           (res) => {
             if (ticketController.signal.aborted) return
-            if (!res.liveTicket) return err(id, "UNAVAILABLE", "Live session unavailable")
+            if (!res.liveTicket) return err(id, "UNAVAILABLE", m.community_pages_bridge_session_unavailable())
             ok(id, {
               liveTicket: res.liveTicket,
               expiresAt: res.expiresAt,
@@ -144,19 +145,24 @@ export function usePageInteractiveBridge(opts: {
           },
           (e: unknown) => {
             if (ticketController.signal.aborted || isAbortError(e)) return
-            err(id, "TICKET_FAILED", e instanceof Error ? e.message : "Could not refresh live ticket")
+            err(id, "TICKET_FAILED", e instanceof Error ? e.message : m.community_pages_bridge_ticket_refresh_error())
           },
         )
         return
       }
       if (msg.method === "state.get") {
-        void getState().then((s) => accept(id, s), () => err(id, "LOAD_FAILED", "Could not load page data"))
+        void getState().then(
+          (s) => accept(id, s),
+          () => err(id, "LOAD_FAILED", m.community_pages_bridge_load_data_error()),
+        )
         return
       }
       if (msg.method === "state.set") {
-        if (!canWrite) return err(id, "FORBIDDEN", "This page is view only")
+        if (!canWrite) return err(id, "FORBIDDEN", m.community_pages_bridge_view_only())
         const baseVersion = typeof params.baseVersion === "number" ? params.baseVersion : -1
-        if (!Number.isInteger(baseVersion) || baseVersion < 0) return err(id, "INVALID_ARGUMENT", "Invalid update version")
+        if (!Number.isInteger(baseVersion) || baseVersion < 0) {
+          return err(id, "INVALID_ARGUMENT", m.community_pages_bridge_invalid_version())
+        }
         const body = params.replace === true
           ? { baseVersion, replace: true, ...(isRec(params.state) ? { state: params.state } : {}) }
           : { baseVersion, ...(isRec(params.patch) ? { patch: params.patch } : {}) }
@@ -168,20 +174,20 @@ export function usePageInteractiveBridge(opts: {
               if (latest) lastVerRef.current = Math.max(lastVerRef.current, latest.version)
               return err(id, "CONFLICT", e.message, latest ? { current: snap(latest) } : undefined)
             }
-            err(id, "SAVE_FAILED", e instanceof Error ? e.message : "Could not save changes")
+            err(id, "SAVE_FAILED", e instanceof Error ? e.message : m.community_pages_bridge_save_error())
           },
         )
         return
       }
       if (msg.method === "send") {
-        if (!canSend) return err(id, "FORBIDDEN", "Sending messages isn't available on this page")
+        if (!canSend) return err(id, "FORBIDDEN", m.community_pages_bridge_send_unavailable())
         const text = typeof params.text === "string" ? params.text.trim() : ""
-        if (!text || text.length > 500) return err(id, "INVALID_ARGUMENT", "Message text must be 1 to 500 characters")
-        if (pendingRef.current) return err(id, "BUSY", "A message is already waiting for confirmation")
+        if (!text || text.length > 500) return err(id, "INVALID_ARGUMENT", m.community_pages_bridge_message_length())
+        if (pendingRef.current) return err(id, "BUSY", m.community_pages_bridge_pending_confirm())
         setPending({ reqId: id, text, pageId })
         return
       }
-      err(id, "UNKNOWN_METHOD", "Unsupported action")
+      err(id, "UNKNOWN_METHOD", m.community_pages_bridge_unsupported_action())
     }
 
     const onVisibility = () => {
@@ -228,9 +234,13 @@ export function usePageInteractiveBridge(opts: {
       await webSdk.pages.send(pageId, cur.text, sourceMessageId)
       setPending(null)
       post({ id: cur.reqId, ok: true, result: { sent: true, cancelled: false } })
-      toast(botName ? `Sent to ${botName}` : "Update sent")
+      toast(
+        botName
+          ? m.community_messages_artifact_share_sent_to({ target: botName })
+          : m.community_pages_bridge_update_sent(),
+      )
     } catch (e) {
-      const message = e instanceof Error ? e.message : "Could not send message"
+      const message = e instanceof Error ? e.message : m.community_pages_bridge_send_error()
       setPending(null)
       post({ id: cur.reqId, ok: false, error: { code: "SEND_FAILED", message } })
       toast.error(message)

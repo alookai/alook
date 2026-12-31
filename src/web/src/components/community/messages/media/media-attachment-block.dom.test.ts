@@ -1,9 +1,11 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { MediaAttachmentBlock } from "./media-attachment-block"
-import { act, fireEvent, type RenderResult } from "@/test/react-dom-harness"
+import { act, fireEvent, waitFor, type RenderResult } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 
 vi.mock("@/components/ui/button", () => ({
@@ -379,5 +381,36 @@ describe("MediaAttachmentBlock", () => {
     expect(renderer.getByRole("button", { name: `Download ${item.name}` })).toBeEnabled()
     expect(mediaNode.play).not.toHaveBeenCalled()
     expect(renderer.container.querySelectorAll("audio, video")).toHaveLength(0)
+  })
+
+  it("localizes downloading and retry-download aria labels on attachment download button", async () => {
+    let rejectFetch!: (reason: unknown) => void
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((_res, rej) => { rejectFetch = rej })))
+    const item = {
+      kind: "file" as const,
+      name: "clip.mp3",
+      url: "/attachments/clip.mp3",
+      contentType: "audio/mpeg",
+      size: "12 KB",
+    }
+    try {
+      setLocale("zh-CN", { reload: false })
+      const view = render(React.createElement(MediaAttachmentBlock, { attachment: item, mediaKind: "audio" }))
+      const dlBtn = view.getByRole("button", { name: m.common_action_download_named({ filename: item.name }) })
+      fireEvent.click(dlBtn)
+      await waitFor(() => expect(
+        view.getByRole("button", { name: m.common_action_cancel_download_named({ filename: item.name }) }),
+      ).toBeTruthy())
+      await act(async () => {
+        rejectFetch(new Error("network"))
+        await Promise.resolve()
+      })
+      await waitFor(() => expect(
+        view.getByRole("button", { name: m.community_messages_media_retry_download_item_aria({ name: item.name }) }),
+      ).toBeTruthy())
+      view.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

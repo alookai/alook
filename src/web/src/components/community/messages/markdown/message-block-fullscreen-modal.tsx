@@ -1,5 +1,6 @@
 "use client"
 
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
 import "./streamdown-message.css"
 import { useState, type CSSProperties, type MouseEvent, type ReactNode } from "react"
 import { XIcon } from "@/components/icons/lucide"
@@ -19,7 +20,7 @@ export function MessageBlockFullscreenModal({
   backdrop = "opaque",
   toolbarLabel,
   toolbarControls,
-  closeLabel = "Close",
+  closeLabel = community_bots_tasks_close_tooltip(),
   "data-streamdown": dataStreamdown,
   contentClassName,
   children,

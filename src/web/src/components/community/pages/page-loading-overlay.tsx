@@ -1,6 +1,7 @@
 "use client"
 
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_pages_artifact_opening_default } from "#paraglide/messages/community_pages_artifact_opening_default"
 import {
   community_messages_block_expand_fullscreen,
 } from "#paraglide/messages/community_messages_block_expand_fullscreen"
@@ -22,16 +23,21 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 
 export function PageLoadingOverlay({
-  title, label = "Opening page…", compact = false, testId, className,
+  title, label, compact = false, testId, className,
 }: { title?: string; label?: string; compact?: boolean; testId?: string; className?: string }) {
+  const resolvedLabel = label ?? community_pages_artifact_opening_default()
   return (
     <div role="status" aria-live="polite" aria-atomic="true" data-testid={testId} className={cn("flex flex-1 flex-col items-center justify-center bg-background px-6 text-center select-none", compact ? "gap-2 py-8" : "gap-3 py-12", className)}>
       <div aria-hidden="true" className={cn("flex items-center justify-center", compact ? "h-28 w-32" : "h-32 w-40 sm:h-36 sm:w-44")}>
-        <AlookLoading size={compact ? 128 : 168} label={label} className={compact ? undefined : "scale-90 sm:scale-100"} />
+        <AlookLoading
+          size={compact ? 128 : 168}
+          label={resolvedLabel}
+          className={compact ? undefined : "scale-90 sm:scale-100"}
+        />
       </div>
       <div className="flex max-w-xs flex-col items-center gap-1">
         {title && <p className="w-full truncate text-sm font-medium tracking-tight text-foreground">{title}</p>}
-        <p className="text-xs text-muted-foreground">{label}</p>
+        <p className="text-xs text-muted-foreground">{resolvedLabel}</p>
       </div>
     </div>
   )

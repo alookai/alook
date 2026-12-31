@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useMemo, useSyncExternalStore } from "react"
 import { evaluateChannelCapability } from "@alook/shared"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared/constants/community"
@@ -299,10 +300,12 @@ export function useForwardPicker({
           kind: isGroup ? "group_dm" : "dm",
           label: dm.name,
           subtitle: isGroup
-            ? `${dm.memberCount ?? dm.memberPreviews?.length ?? 2} members`
+            ? m.community_social_invite_member_count_many({
+              count: String(dm.memberCount ?? dm.memberPreviews?.length ?? 2),
+            })
             : dm.discriminator
               ? `@${dm.name}#${dm.discriminator}`
-              : "Direct Message",
+              : m.community_shell_tabs_direct_message(),
           href: dmHref(dm.id),
           pinnedAt: dm.pinnedAt ?? null,
           canWrite: true,
@@ -375,7 +378,7 @@ export function useForwardPicker({
 
       const server = serversById.get(row.serverId)
       const railServer = railServers.find((entry) => entry.id === row.serverId)
-      const serverName = server?.name ?? railServer?.name ?? "Server"
+      const serverName = server?.name ?? railServer?.name ?? m.tools_mcp_server_trigger()
       const serverInitial = railServer?.initial ?? serverName.slice(0, 1).toUpperCase()
       const serverIcon = server?.icon ?? railServer?.icon ?? null
       const parentChannel = row.parentChannelId ? channelById.get(row.parentChannelId) : undefined
@@ -433,7 +436,7 @@ export function useForwardPicker({
           ? (parentChannel.type === "forum" ? "forum" : "text")
           : undefined,
         canWrite: allowed,
-        readOnlyReason: allowed ? undefined : "Read-only",
+        readOnlyReason: allowed ? undefined : m.community_members_perm_read_only(),
         activityAt: row.lastMessageAt ?? row.createdAt ?? "",
         visitedRank: recentChannelRank.get(row.id),
       }
@@ -456,7 +459,7 @@ export function useForwardPicker({
 
     const server = serversById.get(activeServerId)
     const railServer = railServers.find((entry) => entry.id === activeServerId)
-    const serverName = activeServerDetail?.name ?? server?.name ?? railServer?.name ?? "Server"
+    const serverName = activeServerDetail?.name ?? server?.name ?? railServer?.name ?? m.tools_mcp_server_trigger()
     const serverInitial = railServer?.initial ?? serverName.slice(0, 1).toUpperCase()
     const serverIcon = activeServerDetail?.icon ?? server?.icon ?? railServer?.icon ?? null
     const role = roleByServerId.get(activeServerId) ?? (server?.isOwner ? "owner" : "member")
@@ -524,7 +527,7 @@ export function useForwardPicker({
             parentChannelName: channel.name,
             parentChannelType: parentType,
             canWrite: allowed,
-            readOnlyReason: allowed ? undefined : "Read-only",
+            readOnlyReason: allowed ? undefined : m.community_members_perm_read_only(),
             activityAt: thread.activityAt,
             visitedRank: recentChannelRank.get(thread.id),
           }
@@ -570,7 +573,7 @@ export function useForwardPicker({
           position: channelIndex,
           isPrivate,
           canWrite: allowed,
-          readOnlyReason: allowed ? undefined : "Read-only",
+          readOnlyReason: allowed ? undefined : m.community_members_perm_read_only(),
           activityAt: cachedChannel?.lastMessageAt ?? cachedChannel?.createdAt ?? "",
           visitedRank: recentChannelRank.get(channel.id),
         }

@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { MAX_MESSAGE_CONTENT_LENGTH } from "@alook/shared"
 import { mergeAttributes, Node, type Editor } from "@tiptap/react"
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
@@ -109,7 +110,7 @@ function resolveNodePreview(attrs: Record<string, unknown>): string {
   const preview = typeof attrs.preview === "string" ? formatQuotedSelectionPreview(attrs.preview) : ""
   if (preview) return preview
   const quoted = typeof attrs.quotedText === "string" ? formatQuotedSelectionPreview(attrs.quotedText) : ""
-  return quoted || "Quote"
+  return quoted || m.community_messages_action_quote()
 }
 
 function resolveJumpTarget(attrs: Record<string, unknown>): QuoteChipJumpTarget {
@@ -247,7 +248,7 @@ export function createQuoteChipExtension(options: QuoteChipExtensionOptions = {}
       const removeBtn = doc.createElement("button")
       removeBtn.type = "button"
       removeBtn.setAttribute("data-slot", "composer-quote-chip-remove")
-      removeBtn.setAttribute("aria-label", "Remove quote")
+      removeBtn.setAttribute("aria-label", m.community_messages_markdown_remove_quote())
       removeBtn.className = "composer-quote-chip-remove"
       removeBtn.appendChild(createLucideSvg(doc, REMOVE_ICON_SHAPES))
 
@@ -278,10 +279,15 @@ export function createQuoteChipExtension(options: QuoteChipExtensionOptions = {}
         bodyBtn.setAttribute("data-jumpable", jumpable ? "true" : "false")
         if (jumpable) {
           const jumpLabel = target.sourceSeq !== null
-            ? `Jump to quoted message #${target.sourceSeq}: ${preview}`
-            : `Jump to quoted message: ${preview}`
+            ? m.community_messages_markdown_jump_quoted_seq_preview({ seq: String(target.sourceSeq), preview })
+            : m.community_messages_markdown_jump_quoted_preview({ preview })
           bodyBtn.setAttribute("aria-label", jumpLabel)
-          bodyBtn.setAttribute("title", target.sourceSeq !== null ? `Jump to message #${target.sourceSeq}` : "Jump to quoted message")
+          bodyBtn.setAttribute(
+            "title",
+            target.sourceSeq !== null
+              ? m.community_messages_markdown_jump_msg({ seq: String(target.sourceSeq) })
+              : m.community_messages_markdown_jump_quoted(),
+          )
         } else {
           bodyBtn.removeAttribute("aria-label")
           bodyBtn.setAttribute("title", preview)

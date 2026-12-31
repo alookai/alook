@@ -1,5 +1,6 @@
 "use client"
 
+import * as i18n from "#paraglide/messages"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_more } from "#paraglide/messages/common_action_more"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
@@ -232,7 +233,9 @@ function VideoControls({ attachment, download, transfer, expanded, onExpand }: {
             </Menu.Popup>
           </Menu.Root>
           {(() => {
-            const label = expanded ? "Shrink video" : "Expand video"
+            const label = expanded
+              ? i18n.community_messages_media_shrink_video()
+              : i18n.community_messages_media_expand_video()
             const button = (
               <button ref={expandButton} type="button" className="media-button" aria-label={label} onClick={toggleMask}>
                 {expanded ? <Minimize className="media-button-icon" /> : <Maximize className="media-button-icon" />}
@@ -495,7 +498,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
           runPlay(++playGenRef.current)
           return
         }
-        setError(blocked ? "Playback was blocked — try again" : "Couldn't play this file")
+        setError(blocked ? i18n.community_messages_media_blocked() : i18n.community_messages_media_play_error())
         if (!blocked && !aborted) reportPlayError(playing)
       })
     }
@@ -595,7 +598,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
             return
           }
           const m = metrics.current
-          setError("Couldn't play this file")
+          setError(i18n.community_messages_media_play_error())
           if (m.seekStart !== null) {
             trackVideoOp("video.seek", "player", "scrub", "error", { startedAtMs: m.seekStart })
             m.seekStart = null
@@ -684,10 +687,10 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       }}
       onDownload={() => { void download.start() }}
       downloading={download.state.status === "downloading"}
-      downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
+      downloadLabel={transfer.preferSaveToFilesLabel ? i18n.community_messages_media_save_file() : i18n.nav_download()}
       onSaveToPhotos={transfer.canSaveToPhotos ? () => { void transfer.saveToPhotos() } : undefined}
       savingToPhotos={transfer.busyAction === "photos"}
-      saveToPhotosLabel="Save video"
+      saveToPhotosLabel={i18n.community_messages_media_save_video()}
       onShare={transfer.canShare ? () => { void transfer.share() } : undefined}
       sharing={transfer.busyAction === "share"}
     />

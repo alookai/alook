@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
 import type { ForwardedMessageEmbed } from "@alook/shared"
 import { useChannelRefTarget } from "@/hooks/community/use-channel-ref-target"
@@ -13,10 +14,10 @@ import { useMessagePaneNavigation } from "./message-pane-navigation"
 
 function sourceContextLabel(card: ForwardedMessageEmbed): string {
   if (card.sourceLabel) return card.sourceLabel
-  if (card.sourceKind === "dm") return "Direct Message"
-  if (card.sourceKind === "group_dm") return "Group Chat"
-  if (card.sourceKind === "thread") return "Thread"
-  return "Channel"
+  if (card.sourceKind === "dm") return m.community_shell_tabs_direct_message()
+  if (card.sourceKind === "group_dm") return m.community_shell_inbox_group_chat()
+  if (card.sourceKind === "thread") return m.home_demo_thread_title()
+  return m.community_onboarding_privacy_channel_label()
 }
 
 function ConnectedForwardedSourceLink({

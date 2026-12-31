@@ -1,6 +1,7 @@
 "use client"
 
 import { common_action_hide } from "#paraglide/messages/common_action_hide"
+import { community_messages_genui_card_label } from "#paraglide/messages/community_messages_genui_card_label"
 import { common_action_show } from "#paraglide/messages/common_action_show"
 import { community_messages_decision_answered } from "#paraglide/messages/community_messages_decision_answered"
 import { community_messages_decision_collapse_aria } from "#paraglide/messages/community_messages_decision_collapse_aria"
@@ -73,13 +74,13 @@ export function writePersistedGenUiReply(replyKey: string, text: string, title?:
 }
 
 export function formatGenUiFallbackTitle(filename?: string): string {
-  if (!filename) return "Interactive card"
+  if (!filename) return community_messages_genui_card_label()
   const stem = filename
     .replace(/\.[a-z0-9]+$/i, "")
     .replace(/[-_]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-  if (!stem) return "Interactive card"
+  if (!stem) return community_messages_genui_card_label()
   return stem.charAt(0).toUpperCase() + stem.slice(1)
 }
 

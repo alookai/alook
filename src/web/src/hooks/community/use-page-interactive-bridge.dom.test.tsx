@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import * as apiClient from "@/lib/api/client"
 import { emitPageStateUpdated } from "@/lib/community/media/open-artifact"
@@ -559,5 +561,125 @@ describe("usePageInteractiveBridge", () => {
       viewer: { id: "u_1", name: "Gus Updated", avatarUrl: "/new.png" },
     })
     expect(result.current.pendingSend).toBeNull()
+  })
+
+  it("localizes bridge error fallbacks, unknown method, invalid version, and default send summary", async () => {
+    const { iframeRef, contentWindow, postMessage } = makeIframeRef()
+    const apiSpy = vi.spyOn(apiClient, "apiFetch")
+      .mockRejectedValueOnce("load_string_error")
+      .mockRejectedValueOnce("save_string_error")
+      .mockResolvedValueOnce({ ok: true })
+      .mockRejectedValueOnce("send_string_error")
+
+    try {
+      setLocale("zh-CN", { reload: false })
+      const { result } = renderHook(() =>
+        usePageInteractiveBridge({
+          iframeRef,
+          allowedOrigin: ALLOWED_ORIGIN,
+          pageId: "pg_err",
+          sourceMessageId: "msg_1",
+          canWrite: true,
+          canSend: true,
+          botName: null,
+          enabled: true,
+        }),
+      )
+
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: ALLOWED_ORIGIN,
+        source: contentWindow,
+        data: { channel: "alook-page-v1", id: "g1", method: "state.get" },
+      }))
+      await waitFor(() => expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: "alook-page-v1",
+          id: "g1",
+          ok: false,
+          error: { code: "LOAD_FAILED", message: m.community_pages_bridge_load_data_error() },
+        },
+        ALLOWED_ORIGIN,
+      ))
+
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: ALLOWED_ORIGIN,
+        source: contentWindow,
+        data: { channel: "alook-page-v1", id: "s_bad", method: "state.set", params: { patch: {}, baseVersion: -1 } },
+      }))
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: "alook-page-v1",
+          id: "s_bad",
+          ok: false,
+          error: { code: "INVALID_ARGUMENT", message: m.community_pages_bridge_invalid_version() },
+        },
+        ALLOWED_ORIGIN,
+      )
+
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: ALLOWED_ORIGIN,
+        source: contentWindow,
+        data: {
+          channel: "alook-page-v1",
+          id: "s_err",
+          method: "state.set",
+          params: { patch: { a: 1 }, baseVersion: 0 },
+        },
+      }))
+      await waitFor(() => expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: "alook-page-v1",
+          id: "s_err",
+          ok: false,
+          error: { code: "SAVE_FAILED", message: m.community_pages_bridge_save_error() },
+        },
+        ALLOWED_ORIGIN,
+      ))
+
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: ALLOWED_ORIGIN,
+        source: contentWindow,
+        data: { channel: "alook-page-v1", id: "u1", method: "unknown.op" },
+      }))
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: "alook-page-v1",
+          id: "u1",
+          ok: false,
+          error: { code: "UNKNOWN_METHOD", message: m.community_pages_bridge_unsupported_action() },
+        },
+        ALLOWED_ORIGIN,
+      )
+
+      act(() => {
+        window.dispatchEvent(new MessageEvent("message", {
+          origin: ALLOWED_ORIGIN,
+          source: contentWindow,
+          data: { channel: "alook-page-v1", id: "send_ok", method: "send", params: { text: "Done" } },
+        }))
+      })
+      await act(async () => { await result.current.confirmSend("send_ok") })
+
+      act(() => {
+        window.dispatchEvent(new MessageEvent("message", {
+          origin: ALLOWED_ORIGIN,
+          source: contentWindow,
+          data: { channel: "alook-page-v1", id: "send_fail", method: "send", params: { text: "Fail" } },
+        }))
+      })
+      await act(async () => { await result.current.confirmSend("send_fail") })
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: "alook-page-v1",
+          id: "send_fail",
+          ok: false,
+          error: { code: "SEND_FAILED", message: m.community_pages_bridge_send_error() },
+        },
+        ALLOWED_ORIGIN,
+      )
+      expect(apiSpy).toHaveBeenCalledTimes(4)
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

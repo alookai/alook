@@ -1,4 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
 import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
@@ -459,6 +461,48 @@ describe("ThreadOpener image attachment layout", () => {
     } finally {
       renderer.unmount()
       resetAnalyticsFoundationForTests()
+    }
+  })
+
+  it("localizes deleted author fallback when opener has no authorId and profile is clicked", () => {
+    const onOpenProfile = vi.fn()
+    mockOpenerMessage({
+      id: "opener_del_1",
+      authorId: undefined,
+      authorName: undefined as unknown as string,
+      content: "Orphan opener",
+    })
+    try {
+      setLocale("zh-CN", { reload: false })
+      const renderer = renderOpenerInAct({ parentMessageId: "opener_del_1", onOpenProfile })
+      const authorBtn = renderer.getByRole("button", { name: m.community_settings_channels_deleted_user() })
+      fireEvent.click(authorBtn)
+      expect(onOpenProfile).toHaveBeenCalledWith(
+        m.community_settings_channels_deleted_user(),
+        expect.anything(),
+        undefined,
+        undefined,
+      )
+      renderer.unmount()
+
+      mockOpenerMessage({
+        id: "opener_del_2",
+        authorId: "u_missing_author",
+        authorName: undefined as unknown as string,
+        content: "Missing author opener",
+      })
+      const renderer2 = renderOpenerInAct({ parentMessageId: "opener_del_2", onOpenProfile })
+      const authorBtn2 = renderer2.getByRole("button", { name: "Alice" })
+      fireEvent.click(authorBtn2)
+      expect(onOpenProfile).toHaveBeenCalledWith(
+        "Alice",
+        expect.anything(),
+        undefined,
+        "u_missing_author",
+      )
+      renderer2.unmount()
+    } finally {
+      setLocale("en", { reload: false })
     }
   })
 })

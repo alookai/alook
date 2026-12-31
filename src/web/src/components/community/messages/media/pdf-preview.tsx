@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_messages_pdf_error_page } from "#paraglide/messages/community_messages_pdf_error_page"
 import { community_messages_pdf_loading } from "#paraglide/messages/community_messages_pdf_loading"
 import { community_messages_pdf_loading_page } from "#paraglide/messages/community_messages_pdf_loading_page"
@@ -68,9 +69,9 @@ type DocumentState =
 
 function pdfErrorMessage(error: unknown): string {
   if (error instanceof Error && error.name === "PasswordException") {
-    return "Password-protected PDFs aren’t supported yet"
+    return m.community_messages_media_pdf_password_unsupported()
   }
-  return "Couldn’t open this PDF"
+  return m.community_messages_media_pdf_open_error()
 }
 
 function useElementWidth(ref: React.RefObject<HTMLDivElement | null>): number {

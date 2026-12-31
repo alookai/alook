@@ -29,9 +29,7 @@ import { useChannelRefTarget } from "@/hooks/community/use-channel-ref-target"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { navigateToChannelRefTarget, parseChannelRefDestination } from "@/lib/community/messages/channel-ref"
 import {
-  buildCodeBlockQuote,
-  buildMermaidBlockQuote,
-  buildTableBlockQuote,
+  buildCodeBlockQuote, buildMermaidBlockQuote, buildTableBlockQuote,
 } from "@/lib/community/messages/message-selection-quote"
 import { buildBlockPaneQuoteSource } from "@/lib/community/messages/sidepane-selection-quote"
 import { cn } from "@/lib/utils"
@@ -41,10 +39,7 @@ import { LazyCodeBlockSheet as CodeBlockSheet, LazyTableBlockSheet as TableBlock
 import { classifyInlineTableOneLineColumns } from "../media/table-block-layout"
 import { LazyMessageBlockFullscreenModal } from "./message-body-extras-lazy"
 import {
-  MessageBlockActionBar,
-  MessageBlockActionButton,
-  renderMermaidZoomButtons,
-  useMessageBlockActions,
+  MessageBlockActionBar, MessageBlockActionButton, renderMermaidZoomButtons, useMessageBlockActions,
 } from "./message-block-action-bar"
 import { useMessagePaneNavigation } from "../message-pane-navigation"
 
@@ -354,7 +349,10 @@ function MarkdownBlockquoteView({
           {bodyChildren}
         </div>
         {(hasOverflow || expanded) && !shareMode && (
-          <MessageBlockActionBar placement="inline" visible ariaLabel="Quote actions" className="-mr-1 -mt-0.5">
+          <MessageBlockActionBar
+            placement="inline" visible className="-mr-1 -mt-0.5"
+            ariaLabel={m.community_messages_markdown_quote_actions_aria()}
+          >
             <MessageBlockActionButton
               label={expanded ? m.community_messages_block_collapse_quote() : m.community_messages_block_expand_quote()}
               pressed={expanded}
@@ -415,7 +413,9 @@ function ChannelRefMarkdownBlockquote({
       shareMode={false}
       hasSourceRef
       onJump={onJump}
-      jumpTitle={canJump ? `Jump to ${target.channel.name} #${messageSeq}` : undefined}
+      jumpTitle={canJump
+        ? m.community_messages_markdown_jump_channel_msg({ channel: target.channel.name, seq: String(messageSeq) })
+        : undefined}
       rest={rest}
     />
   )
@@ -464,7 +464,9 @@ export function MarkdownBlockquote({
       shareMode={shareMode}
       hasSourceRef={sourceHeader !== null}
       onJump={dmJump}
-      jumpTitle={dmJump && sourceHeader?.kind === "dmSeq" ? `Jump to message #${sourceHeader.seq}` : undefined}
+      jumpTitle={dmJump && sourceHeader?.kind === "dmSeq"
+        ? m.community_messages_markdown_jump_msg({ seq: String(sourceHeader.seq) })
+        : undefined}
       rest={rest}
     />
   )
@@ -529,7 +531,7 @@ export function MarkdownTableBlock({
     >
       <MessageBlockActionBar
         placement="header"
-        ariaLabel="Table actions"
+        ariaLabel={m.community_messages_markdown_table_actions_aria()}
         visible={copied}
       >
         {actions.onQuoteBlock && (
@@ -655,7 +657,7 @@ function MarkdownCodeBlock({
         placement="header"
         tone="code"
         leading={language.trim() || "text"}
-        ariaLabel="Code block actions"
+        ariaLabel={m.community_messages_markdown_code_actions_aria()}
         data-streamdown="code-block-actions"
         visible={copied}
       >
@@ -821,7 +823,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
       <MessageBlockActionBar
         placement="header"
         leading={<span className="font-mono">{m.community_messages_diagram_label()}</span>}
-        ariaLabel="Diagram actions"
+        ariaLabel={m.community_messages_markdown_diagram_actions_aria()}
         data-streamdown="mermaid-block-actions"
         visible={copied}
         className="border-b border-border/60 bg-muted/35 px-3 pb-0"

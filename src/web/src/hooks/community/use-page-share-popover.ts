@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { copyTextToClipboard } from "@/lib/clipboard"
@@ -42,7 +43,7 @@ export function usePageSharePopover(pageId: string, options?: { enabled?: boolea
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
-        setError(err instanceof Error && err.message ? err.message : "Could not load share settings")
+        setError(err instanceof Error && err.message ? err.message : m.community_pages_share_load_error())
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
@@ -55,9 +56,9 @@ export function usePageSharePopover(pageId: string, options?: { enabled?: boolea
     try {
       const updated = await updatePageShareState(pageId, nextPublic)
       setShare(updated)
-      toast(nextPublic ? "Public link enabled" : "Public link turned off")
+      toast(nextPublic ? m.community_pages_share_public_enabled() : m.community_pages_share_public_disabled())
     } catch (err) {
-      const message = err instanceof Error && err.message ? err.message : "Could not update share setting"
+      const message = err instanceof Error && err.message ? err.message : m.community_pages_share_update_error()
       setError(message)
       toast.error(message)
     } finally {
@@ -70,11 +71,11 @@ export function usePageSharePopover(pageId: string, options?: { enabled?: boolea
     try {
       await copyTextToClipboard(share.shareUrl)
       setCopied(true)
-      toast("Link copied")
+      toast(m.tools_shell_link_copied())
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
       copiedTimerRef.current = setTimeout(() => setCopied(false), 2000)
     } catch {
-      toast.error("Could not copy link")
+      toast.error(m.community_pages_share_copy_error())
     }
   }, [share?.shareUrl])
 

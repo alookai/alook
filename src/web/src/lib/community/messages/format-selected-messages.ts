@@ -1,9 +1,12 @@
+import * as m from "#paraglide/messages"
 import { formatMessageTime } from "@/lib/community/format-time"
 import { describePageType } from "@/lib/community/media/open-artifact"
 import type { Attachment, RenderMsg } from "@/lib/community/models/message"
 
 function formatAttachmentSummary(attachment: Attachment): string {
-  const label = attachment.kind === "image" ? "Image" : "File"
+  const label = attachment.kind === "image"
+    ? m.community_messages_share_image_short()
+    : m.community_messages_share_file_kind_file()
   const name = attachment.name?.trim()
   return name ? `[${label}: ${name}]` : `[${label}]`
 }
@@ -34,7 +37,7 @@ function resolveMessageAuthor(
     if (resolved) return resolved
   }
   const fallback = message.authorName?.trim()
-  return fallback || "Deleted user"
+  return fallback || m.community_settings_channels_deleted_user()
 }
 
 export function formatSelectedMessagesForCopy(

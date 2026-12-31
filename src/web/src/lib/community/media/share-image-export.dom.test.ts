@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { ShareImageSessionError } from "./share-image-session"
 import {
@@ -167,5 +169,14 @@ describe("share-image-export", () => {
   it("formats mobile native generic copy and download error copy concisely", () => {
     expect(shareImageErrorMessage(new Error("boom"), "copy", true)).toBe("Couldn’t copy — try Save instead")
     expect(shareImageErrorMessage(new Error("boom"), "download", true)).toBe("Couldn’t save")
+    try {
+      setLocale("zh-CN", { reload: false })
+      expect(shareImageErrorMessage(new ShareImageExportError("outdated_client", "old"), "copy", true))
+        .toBe(m.community_messages_share_update_app_images())
+      expect(shareImageErrorMessage(new ShareImageExportError("outdated_client", "old"), "copy", false))
+        .toBe(m.community_messages_share_update_desktop_images())
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

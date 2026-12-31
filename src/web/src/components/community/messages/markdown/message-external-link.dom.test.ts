@@ -10,8 +10,8 @@ import {
 import { MessageBlockActionsContext } from "./message-block-action-bar"
 import {
   copyMessageExternalLink,
-  MESSAGE_EXTERNAL_LINK_COPY_ERROR,
-  MESSAGE_EXTERNAL_LINK_COPY_SUCCESS,
+  getMessageExternalLinkCopyError,
+  getMessageExternalLinkCopySuccess,
   MESSAGE_EXTERNAL_LINK_ERROR,
   MessageExternalLink,
   handleMessageExternalLinkClick,
@@ -199,7 +199,7 @@ describe("message external-link menu actions", () => {
 
     expect(writeText).toHaveBeenCalledOnce()
     expect(writeText).toHaveBeenCalledWith(target.href)
-    expect(toast).toHaveBeenCalledWith(MESSAGE_EXTERNAL_LINK_COPY_SUCCESS)
+    expect(toast).toHaveBeenCalledWith(getMessageExternalLinkCopySuccess())
     expect(toast.error).not.toHaveBeenCalled()
   })
 
@@ -210,7 +210,7 @@ describe("message external-link menu actions", () => {
     await expect(copyMessageExternalLink(target, { writeText })).resolves.toBe(false)
 
     expect(toast.error).toHaveBeenCalledOnce()
-    expect(toast.error).toHaveBeenCalledWith(MESSAGE_EXTERNAL_LINK_COPY_ERROR)
+    expect(toast.error).toHaveBeenCalledWith(getMessageExternalLinkCopyError())
   })
 
   it.each([

@@ -1,3 +1,9 @@
+import {
+  community_messages_markdown_platform_link_named,
+} from "#paraglide/messages/community_messages_markdown_platform_link_named"
+import {
+  community_messages_markdown_platform_link_plain,
+} from "#paraglide/messages/community_messages_markdown_platform_link_plain"
 import type { ComponentPropsWithoutRef } from "react"
 import { Link2, Mail, MonitorDot } from "@/components/icons/lucide";
 import {
@@ -85,8 +91,8 @@ export function PlatformLinkBadge({
   if (!platform) {
     const fallbackLabel = href
       ? visibleLabel && visibleLabel !== href
-        ? `${visibleLabel} — Link: ${href}`
-        : `Link: ${href}`
+        ? community_messages_markdown_platform_link_named({ platform: visibleLabel, label: href })
+        : community_messages_markdown_platform_link_plain({ label: href })
       : (visibleLabel || undefined)
     return (
       <MessageExternalLink

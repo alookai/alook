@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { community_messages_media_blocked } from "#paraglide/messages/community_messages_media_blocked"
 import { community_messages_media_cancel_download } from "#paraglide/messages/community_messages_media_cancel_download"
@@ -176,7 +177,11 @@ export function MediaAttachmentBlock({
   }
 
   const canStop = mounted && status !== "idle" && status !== "error"
-  const playbackLabel = `${isPlaying ? "Pause" : status === "blocked" ? "Try playing" : "Play"} ${attachment.name}`
+  const playbackLabel = isPlaying
+    ? m.community_bots_trigger_pause_aria({ name: attachment.name })
+    : status === "blocked"
+      ? m.community_messages_media_try_playing_item_aria({ name: attachment.name })
+      : m.community_messages_media_play_item_aria({ name: attachment.name })
   const audioLoading = mediaKind === "audio" && status === "loading"
 
   const card = (
@@ -195,7 +200,9 @@ export function MediaAttachmentBlock({
               type="button"
               onClick={status === "error" ? retryPlayer : togglePlayback}
               className="flex size-full flex-col items-center justify-center gap-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
-              aria-label={`${status === "error" ? "Retry" : "Play video"} ${attachment.name}`}
+              aria-label={status === "error"
+                ? m.community_messages_media_retry_item_aria({ name: attachment.name })
+                : m.community_messages_media_play_video_aria({ name: attachment.name })}
             >
               {status === "error" ? <RefreshCw className="size-7" /> : <Play className="size-8" />}
               <span className="text-xs font-medium">
@@ -225,7 +232,12 @@ export function MediaAttachmentBlock({
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="truncate text-sm font-medium text-foreground">{attachment.name}</div>
           <div className="text-xs text-muted-foreground">
-            {[mediaKind === "video" ? "Video" : "Audio", attachment.size].filter(Boolean).join(" · ")}
+            {[
+              mediaKind === "video"
+                ? m.community_messages_share_file_kind_video()
+                : m.community_messages_share_file_kind_audio(),
+              attachment.size,
+            ].filter(Boolean).join(" · ")}
           </div>
           {downloadStatusText && (
             <p
@@ -314,11 +326,11 @@ export function MediaAttachmentBlock({
             : attachmentDownload.state.status === "error"
               ? community_messages_media_retry_download()
               : nav_download()}
-          aria-label={`${attachmentDownload.state.status === "downloading"
-            ? "Cancel download"
+          aria-label={attachmentDownload.state.status === "downloading"
+            ? m.common_action_cancel_download_named({ filename: attachment.name })
             : attachmentDownload.state.status === "error"
-              ? "Retry download"
-              : "Download"} ${attachment.name}`}
+              ? m.community_messages_media_retry_download_item_aria({ name: attachment.name })
+              : m.common_action_download_named({ filename: attachment.name })}
           aria-busy={attachmentDownload.state.status === "downloading"}
         >
           <DownloadIcon className={`size-4 ${attachmentDownload.state.status === "downloading" ? "animate-spin motion-reduce:animate-none" : ""}`} />
@@ -337,10 +349,10 @@ export function MediaAttachmentBlock({
     onOpen={status === "error" ? retryPlayer : startPlayback}
     onDownload={() => { void attachmentDownload.start() }}
     downloading={attachmentDownload.state.status === "downloading"}
-    downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
+    downloadLabel={transfer.preferSaveToFilesLabel ? m.community_messages_media_save_file() : m.nav_download()}
     onSaveToPhotos={transfer.canSaveToPhotos ? () => { void transfer.saveToPhotos() } : undefined}
     savingToPhotos={transfer.busyAction === "photos"}
-    saveToPhotosLabel={mediaKind === "video" ? "Save video" : undefined}
+    saveToPhotosLabel={mediaKind === "video" ? m.community_messages_media_save_video() : undefined}
     onShare={transfer.canShare ? () => { void transfer.share() } : undefined}
     sharing={transfer.busyAction === "share"}
   />

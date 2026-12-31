@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_messages_original_deleted } from "#paraglide/messages/community_messages_original_deleted"
 import {
   community_messages_reply_show_original_named_aria,
@@ -221,8 +222,12 @@ export const MessageChainFoldRow = memo(function MessageChainFoldRow({
   onPreviewAttachment,
 }: MessageChainFoldRowProps) {
   const primaryLabel = expanded
-    ? (count === 1 ? "Hide 1 message" : `Hide ${count} messages`)
-    : (count === 1 ? "1 hidden message" : `${count} hidden messages`)
+    ? (count === 1
+      ? m.community_messages_fold_hide_one()
+      : m.community_messages_fold_hide_many({ count: String(count) }))
+    : (count === 1
+      ? m.community_messages_fold_hidden_one()
+      : m.community_messages_fold_hidden_many({ count: String(count) }))
   const gutterWidth = avatarSize > 0 ? avatarSize + 8 : 0
   const connectorLeft = avatarSize > 0 ? Math.floor(avatarSize / 2) - 1 : 0
   const hasReplyHeader = Boolean(replyTo)

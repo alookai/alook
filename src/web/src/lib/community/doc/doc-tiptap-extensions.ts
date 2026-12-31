@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { Extension, Node, mergeAttributes } from "@tiptap/react"
 import { Plugin, PluginKey } from "@tiptap/pm/state"
 import { Decoration, DecorationSet } from "@tiptap/pm/view"
@@ -30,7 +31,11 @@ export const DocCallout = Node.create({
 
   renderHTML({ HTMLAttributes }) {
     const variant = HTMLAttributes["data-doc-callout"]
-    const label = variant === "tip" ? "Tip" : variant === "warning" ? "Warning" : "Note"
+    const label = variant === "tip"
+      ? m.community_pages_doc_callout_tip()
+      : variant === "warning"
+        ? m.tools_audit_warning()
+        : m.community_pages_dashboard_note()
     return [
       "aside",
       mergeAttributes(HTMLAttributes),
@@ -216,7 +221,11 @@ export const DocImage = Node.create({
   renderHTML({ HTMLAttributes }) {
     const src = typeof HTMLAttributes.src === "string" ? HTMLAttributes.src : ""
     if (!isSafeDocUrl(src, false)) {
-      return ["span", { class: "text-muted-foreground text-xs" }, HTMLAttributes.alt || "Image"]
+      return [
+        "span",
+        { class: "text-muted-foreground text-xs" },
+        HTMLAttributes.alt || m.community_messages_share_image_short(),
+      ]
     }
     return ["img", mergeAttributes(HTMLAttributes, { loading: "lazy", decoding: "async" })]
   },
@@ -228,11 +237,11 @@ export const DocPlaceholder = Extension.create<{ placeholder: string }>({
   name: "docPlaceholder",
 
   addOptions() {
-    return { placeholder: "Start writing, or type / to add headings, lists, or tables…" }
+    return { placeholder: "" }
   },
 
   addProseMirrorPlugins() {
-    const placeholder = this.options.placeholder
+    const customPlaceholder = this.options.placeholder
     return [
       new Plugin({
         key: placeholderPluginKey,
@@ -240,6 +249,7 @@ export const DocPlaceholder = Extension.create<{ placeholder: string }>({
           decorations: (state) => {
             const { doc } = state
             if (doc.childCount === 1 && doc.firstChild?.isTextblock && doc.firstChild.content.size === 0) {
+              const placeholder = customPlaceholder || m.community_pages_doc_editor_placeholder()
               return DecorationSet.create(doc, [
                 Decoration.node(0, doc.firstChild.nodeSize, {
                   class: "is-editor-empty",

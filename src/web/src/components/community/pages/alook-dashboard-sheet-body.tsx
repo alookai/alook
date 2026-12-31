@@ -1,5 +1,9 @@
 "use client"
 
+import {
+  community_messages_artifact_type_dashboard,
+} from "#paraglide/messages/community_messages_artifact_type_dashboard"
+import { community_pages_dashboard_close_tooltip } from "#paraglide/messages/community_pages_dashboard_close_tooltip"
 import { useCallback } from "react"
 import { ArtifactCornerActions } from "@/components/community/pages/page-loading-overlay"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -40,9 +44,14 @@ export function AlookDashboardSheetSurface({
   }, [])
   return (
     <>
-      <div className="sr-only">{titleSlot(doc?.title ?? page?.title ?? "Dashboard")}</div>
+      <div className="sr-only">
+        {titleSlot(doc?.title ?? page?.title ?? community_messages_artifact_type_dashboard())}
+      </div>
       <ArtifactCornerActions
-        fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} onClose={onClose} closeTooltip="Close dashboard"
+        fullscreen={fullscreen}
+        onToggleFullscreen={onToggleFullscreen}
+        onClose={onClose}
+        closeTooltip={community_pages_dashboard_close_tooltip()}
         leading={page && doc ? shareTrigger(page.id, Boolean(doc.canManageShare)) : undefined}
       />
       <div className="relative flex min-h-0 flex-1 flex-col alook-rounded-inherit bg-background">

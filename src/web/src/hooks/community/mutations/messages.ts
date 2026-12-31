@@ -1,4 +1,5 @@
 "use client"
+import * as m from "#paraglide/messages"
 import { type ActiveViewGuard, type SendMessageArgs, type SendMessageResult, type SendDmMessageArgs } from "@/lib/community/messages/message-send-input"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
 
@@ -290,7 +291,7 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       if (scope.kind === "dm" && error instanceof ApiError && error.status === 403 && isBlocked(error.message)) {
         stream.dispatch(scope, { type: "terminalReject", nonce })
         try { args.assertActive?.() } catch { return }
-        toast("You cannot send messages to this user")
+        toast(m.community_messages_toast_cannot_send_user())
         return
       }
       const confirmed = getConfirmedSentMessage(error, origin, args.original, scope.id, nonce, args.assertActive, args.assertCommand)
@@ -302,8 +303,15 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       if (scope.kind === "dm" || args.nonce) stream.dispatch(scope, { type: "postFail", nonce })
       try { args.assertActive?.() } catch { return }
       if (isAbortError(error)) return
-      if (error instanceof ApiError && error.status === 429) toast.error("You're sending messages too quickly — wait a moment and try again.")
-      else toastApiError(error, "Failed to send message", () => { origin.assert(args.original); args.assertActive?.() })
+      if (error instanceof ApiError && error.status === 429) toast.error(m.community_shell_inbox_reply_rate_limited())
+      else toastApiError(
+        error,
+        m.community_shell_profile_message_send_failed(),
+        () => {
+          origin.assert(args.original)
+          args.assertActive?.()
+        },
+      )
     },
     onSuccess: async (data, args) => {
       try { origin.assert(args.original); args.assertCommand?.() } catch { return }
@@ -446,7 +454,7 @@ export function useSubmitInboxDecisionCard() {
         await commitAttentionOptimisticSnapshot(registry, snapshot)
         void reconcileAccountReadState(queryClient, { deferAttention: true }).catch(() => undefined)
       }
-      toast(toastMessage ?? "Answer sent")
+      toast(toastMessage ?? m.community_messages_decision_answer_sent())
     },
     onError: (err, { original }, context) => {
       const registry = origin.registry
@@ -459,7 +467,7 @@ export function useSubmitInboxDecisionCard() {
       try { origin.assert(original) } catch { return }
       if (isAbortError(err)) return
       if (registry) void reconcileAccountAttention(registry).catch(() => undefined)
-      toastApiError(err, "Failed to send answer")
+      toastApiError(err, m.community_messages_toast_send_answer_failed())
     },
   })
   return wrapOriginInputMutation(origin, mutation)
@@ -569,7 +577,7 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
         }
         void reconcileAccountReadState(queryClient, { deferAttention: true }).catch(() => undefined)
       }
-      toast("Reply sent")
+      toast(m.community_shell_inbox_reply_sent())
     },
     onError: (err, { input: { channelId, nonce }, original }, context) => {
       const registry = origin.registry
@@ -596,9 +604,9 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
       if (isAbortError(err)) return
       if (registry) void reconcileAccountAttention(registry).catch(() => undefined)
       if (err instanceof ApiError && err.status === 429) {
-        toast.error("You're sending messages too quickly — wait a moment and try again.")
+        toast.error(m.community_shell_inbox_reply_rate_limited())
       } else {
-        toastApiError(err, "Failed to send reply")
+        toastApiError(err, m.community_messages_toast_send_reply_failed())
       }
     },
   })
@@ -674,7 +682,7 @@ export function useDismissInboxTodo() {
   >({
     scopeId: "community-todo-dismiss",
     includeMessages: true,
-    errorFallback: "Failed to dismiss question",
+    errorFallback: m.community_messages_toast_dismiss_question_failed(),
     run: ({ messageId }, options) => webSdk.me.dismissInboxTodo(messageId, options),
     matchesItem: (item, { messageId }) => item.kind === "question" && item.messageId === messageId,
     applyExtraOptimistic: (registry, { messageId }) => ({
@@ -803,7 +811,7 @@ export function useMarkAllInboxRead() {
         }
       }
       origin.assert(original)
-      if (firstFailure) toastApiError(firstFailure, "Some inbox items could not be marked read")
+      if (firstFailure) toastApiError(firstFailure, m.community_messages_toast_inbox_partial_read())
       void reconcileAccountReadState(queryClient, {
         targetRevision,
       }).catch(() => undefined)
@@ -816,7 +824,7 @@ export function useMarkAllInboxRead() {
       try { origin.assert(original) } catch { return }
       if (isAbortError(e)) return
       if (registry) void reconcileAccountAttention(registry).catch(() => undefined)
-      toastApiError(e, "Failed to mark inbox read")
+      toastApiError(e, m.community_messages_toast_inbox_read_failed())
     },
   })
   return {
@@ -831,7 +839,7 @@ export type DeleteMentionArgs = { mentionId: string }
 export function useDeleteMention() {
   return useAttentionRemovalMutation<DeleteMentionArgs>({
     scopeId: "community-mention-delete",
-    errorFallback: "Failed to remove mention",
+    errorFallback: m.community_messages_toast_remove_mention_failed(),
     run: ({ mentionId }, options) => webSdk.me.deleteInboxMention(mentionId, options),
     matchesItem: (item, { mentionId }) =>
       item.sourceId === mentionId && (item.kind === "mention" || item.kind === "reply"),

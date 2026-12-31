@@ -1,4 +1,10 @@
 import {
+  community_messages_markdown_background_tasks,
+} from "#paraglide/messages/community_messages_markdown_background_tasks"
+import { community_messages_markdown_linked_chat } from "#paraglide/messages/community_messages_markdown_linked_chat"
+import { community_shell_inbox_group_chat } from "#paraglide/messages/community_shell_inbox_group_chat"
+import { community_shell_quick_switcher_kind_dm } from "#paraglide/messages/community_shell_quick_switcher_kind_dm"
+import {
   DM_SERVER,
   GROUP_SERVER,
   LOCAL_SERVER,
@@ -73,23 +79,23 @@ export function parseDisplayRefParts(ref: string | null | undefined): {
   icon?: "channel" | "group"
 } {
   if (!ref) {
-    return { label: "Linked chat", showIcon: true }
+    return { label: community_messages_markdown_linked_chat(), showIcon: true }
   }
   try {
     const parsed = parseRef(ref)
     if (parsed.server === DM_SERVER) {
       const peer = parseNameAndTag(parsed.channel)
       return {
-        serverPrefix: "DM",
+        serverPrefix: community_shell_quick_switcher_kind_dm(),
         label: peer ? `@${peer.name}` : parsed.channel,
         seqSuffix: parsed.seq,
         showIcon: false,
       }
     }
     const containerMeta = parsed.server === GROUP_SERVER
-      ? { label: "Group chat", showIcon: true, icon: "group" as const }
+      ? { label: community_shell_inbox_group_chat(), showIcon: true, icon: "group" as const }
       : parsed.server === LOCAL_SERVER
-        ? { label: "Background tasks", showIcon: false }
+        ? { label: community_messages_markdown_background_tasks(), showIcon: false }
         : null
     if (containerMeta) {
       const iconProp = containerMeta.icon ? { icon: containerMeta.icon } : {}

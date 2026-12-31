@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import {
   community_messages_image_unavailable_aria,
 } from "#paraglide/messages/community_messages_image_unavailable_aria"
@@ -113,12 +114,12 @@ export function MessageImageAttachment({
           onDownload={(isSticker ? !saveMeme.canSave : !transfer.canSaveToPhotos)
             ? () => {
                 void download.start((receipt) => {
-                  if (receipt.status === "error") toast.error("Couldn’t save")
+                  if (receipt.status === "error") toast.error(m.community_messages_transfer_save_error())
                 })
               }
             : undefined}
           downloading={download.state.status === "downloading"}
-          downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
+          downloadLabel={transfer.preferSaveToFilesLabel ? m.community_messages_media_save_file() : m.nav_download()}
           onCopyImage={!isSticker && transfer.canCopyImage ? () => { void transfer.copyImage() } : undefined}
           copyingImage={transfer.busyAction === "copy"}
           onSaveToPhotos={!isSticker && transfer.canSaveToPhotos ? () => { void transfer.saveToPhotos() } : undefined}

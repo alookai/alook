@@ -1,3 +1,15 @@
+import { community_messages_media_lang_config } from "#paraglide/messages/community_messages_media_lang_config"
+import { community_messages_media_lang_diff } from "#paraglide/messages/community_messages_media_lang_diff"
+import { community_messages_media_lang_env } from "#paraglide/messages/community_messages_media_lang_env"
+import {
+  community_messages_media_lang_html_source,
+} from "#paraglide/messages/community_messages_media_lang_html_source"
+import { community_messages_media_lang_jsonl } from "#paraglide/messages/community_messages_media_lang_jsonl"
+import { community_messages_media_lang_log } from "#paraglide/messages/community_messages_media_lang_log"
+import { community_messages_media_lang_mdx_source } from "#paraglide/messages/community_messages_media_lang_mdx_source"
+import { community_messages_media_lang_plain_text } from "#paraglide/messages/community_messages_media_lang_plain_text"
+import { community_messages_media_lang_shell } from "#paraglide/messages/community_messages_media_lang_shell"
+import { community_messages_media_lang_xml_source } from "#paraglide/messages/community_messages_media_lang_xml_source"
 import { GENERIC_CONTENT_TYPES, MEDIA_EXTENSION_CONTENT_TYPES } from "@alook/shared"
 import type { AttachmentPreview } from "../models/message"
 import type { Attachment } from "../models/message"
@@ -279,29 +291,29 @@ const CODE_FENCE_LANGUAGE_ALIASES: Readonly<Record<string, ShikiLanguage>> = {
   yml: "yaml",
 }
 
-const CODE_LANGUAGE_LABELS: Readonly<Record<ShikiLanguage, string>> = {
-  bash: "Shell",
+const CODE_LANGUAGE_LABELS: Readonly<Record<ShikiLanguage, string | (() => string)>> = {
+  bash: () => community_messages_media_lang_shell(),
   c: "C",
   cpp: "C++",
   csharp: "C#",
   css: "CSS",
-  diff: "Diff",
+  diff: () => community_messages_media_lang_diff(),
   dockerfile: "Dockerfile",
-  dotenv: "Environment",
+  dotenv: () => community_messages_media_lang_env(),
   go: "Go",
   graphql: "GraphQL",
   hcl: "HCL",
-  html: "HTML source",
-  ini: "Config",
+  html: () => community_messages_media_lang_html_source(),
+  ini: () => community_messages_media_lang_config(),
   java: "Java",
   javascript: "JavaScript",
   json: "JSON",
-  jsonl: "JSON Lines",
+  jsonl: () => community_messages_media_lang_jsonl(),
   jsx: "JSX",
   kotlin: "Kotlin",
-  log: "Log",
+  log: () => community_messages_media_lang_log(),
   makefile: "Makefile",
-  mdx: "MDX source",
+  mdx: () => community_messages_media_lang_mdx_source(),
   php: "PHP",
   proto: "Protocol Buffers",
   python: "Python",
@@ -315,7 +327,7 @@ const CODE_LANGUAGE_LABELS: Readonly<Record<ShikiLanguage, string>> = {
   tsx: "TSX",
   typescript: "TypeScript",
   vue: "Vue",
-  xml: "XML source",
+  xml: () => community_messages_media_lang_xml_source(),
   yaml: "YAML",
 }
 
@@ -330,11 +342,14 @@ export function resolveCodeFenceLanguage(rawLanguage?: string | null): ShikiLang
 export function formatCodeLanguageLabel(
   language: ShikiLanguage | null,
   rawLanguage?: string | null,
-  fallback = "Plain text",
+  fallback?: string,
 ): string {
-  if (language) return CODE_LANGUAGE_LABELS[language]
+  if (language) {
+    const label = CODE_LANGUAGE_LABELS[language]
+    return typeof label === "function" ? label() : label
+  }
   const trimmed = rawLanguage?.trim()
-  return trimmed ? trimmed : fallback
+  return trimmed ? trimmed : (fallback ?? community_messages_media_lang_plain_text())
 }
 
 function filenameParts(filename: string): { basename: string; extension: string } {

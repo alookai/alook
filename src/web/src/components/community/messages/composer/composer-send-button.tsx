@@ -1,3 +1,4 @@
+import { community_social_profile_send_message } from "#paraglide/messages/community_social_profile_send_message"
 import type { ComponentProps, MouseEventHandler } from "react"
 import { LoaderCircle } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -8,7 +9,7 @@ export function ComposerSendButton({
   type = "button",
   size = "default",
   testId,
-  ariaLabel = "Send message",
+  ariaLabel = community_social_profile_send_message(),
   disabled = false,
   sending = false,
   className,

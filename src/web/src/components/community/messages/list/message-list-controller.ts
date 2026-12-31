@@ -1,5 +1,6 @@
 "use client"
 
+import * as i18n from "#paraglide/messages"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { isImeConfirming } from "@/lib/ime"
@@ -372,13 +373,13 @@ export function useMessageListController({
       triggerMobileHaptic("success")
       toast(
         selectedMessages.length === 1
-          ? "Copied to clipboard"
-          : `Copied ${selectedMessages.length} messages`,
+          ? i18n.tools_shell_copied_sr()
+          : i18n.community_messages_toast_copied_many({ count: String(selectedMessages.length) }),
       )
       exitSelect()
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return
-      toast.error("Couldn't copy selected messages")
+      toast.error(i18n.community_messages_toast_copy_selected_error())
     }
   }, [exitSelect, resolveUserName, selectedMessages])
 
@@ -682,7 +683,7 @@ export function useMessageListController({
       },
       (error: unknown) => {
         setDeletingPending(false)
-        setDeletingError(error instanceof Error ? error.message : "Failed to delete message")
+        setDeletingError(error instanceof Error ? error.message : i18n.community_channels_dm_delete_message_failed())
       },
     )
   }, [deletingMessageId, deletingPending, onDelete])

@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { common_loading_channels } from "#paraglide/messages/common_loading_channels"
 import {
@@ -300,8 +301,8 @@ export function CommunityMentionList({
             <SuggestionStatus
               testId={tid.mentionStatus}
               status={presentation.status}
-              errorText="Couldn't load members"
-              emptyText="No matching members"
+              errorText={m.community_messages_composer_members_load_error()}
+              emptyText={m.community_messages_composer_members_empty()}
               loadingLabel={
                 presentation.status === "loading-more" && items.length > 0
                   ? community_messages_composer_loading_more()
@@ -370,8 +371,8 @@ export function ChannelRefList({
             <SuggestionStatus
               testId={tid.channelRefStatus}
               status={presentation.status}
-              errorText="Couldn't load channels"
-              emptyText="No matching channels"
+              errorText={m.community_messages_composer_channels_load_error()}
+              emptyText={m.community_messages_composer_channels_empty()}
               loadingLabel={common_loading_channels()}
               widths={["w-28", "w-24", "w-20"]}
               iconSkeletonClass="size-4 shrink-0 rounded"

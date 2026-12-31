@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { act, fireEvent, renderHook, waitFor } from "@/test/react-dom-harness"
 import { useAlookDocEditor } from "./use-alook-doc-editor"
 
@@ -161,6 +163,61 @@ describe("useAlookDocEditor IME composition stability", () => {
       expect(result.current.slash?.query).toBe("h")
       expect(onDirtyChange).toHaveBeenCalledExactlyOnceWith(true)
     } finally {
+      unmount()
+      article.remove()
+    }
+  })
+
+  it("inserts localized table headers when executing the table slash command", async () => {
+    const article = document.createElement("div")
+    document.body.appendChild(article)
+    const articleRef = { current: article }
+    const { result, unmount } = renderHook(() =>
+      useAlookDocEditor({ initialMarkdown: "", saving: false, articleRef, onDirtyChange: vi.fn(), onSave: vi.fn() }),
+    )
+    await waitFor(() => { expect(result.current.editor).not.toBeNull() })
+    const editor = result.current.editor!
+    try {
+      setLocale("zh-CN", { reload: false })
+      await act(async () => {
+        editor.commands.setContent("/")
+        editor.commands.focus("end")
+      })
+      await waitFor(() => { expect(result.current.filteredSlash.length).toBeGreaterThan(0) })
+      const tableCmd = result.current.filteredSlash.find((item) => item.id === "table")!
+      expect(tableCmd).toBeDefined()
+      await act(async () => {
+        result.current.executeSlashItem(editor, tableCmd, result.current.slash!)
+      })
+      const text = editor.getText()
+      expect(text).toContain(m.community_pages_doc_table_col1())
+      expect(text).toContain(m.community_pages_doc_table_col2())
+      expect(text).toContain(m.community_pages_doc_table_col3())
+
+      await act(async () => {
+        editor.commands.setContent({
+          type: "doc",
+          content: [
+            {
+              type: "callout",
+              attrs: { variant: "tip" },
+              content: [{ type: "paragraph", content: [{ type: "text", text: "T" }] }],
+            },
+            {
+              type: "callout",
+              attrs: { variant: "warning" },
+              content: [{ type: "paragraph", content: [{ type: "text", text: "W" }] }],
+            },
+            { type: "image", attrs: { src: "javascript:alert(1)", alt: "" } },
+          ],
+        })
+      })
+      const html = editor.getHTML()
+      expect(html).toContain(m.community_pages_doc_callout_tip())
+      expect(html).toContain(m.tools_audit_warning())
+      expect(html).toContain(m.community_messages_share_image_short())
+    } finally {
+      setLocale("en", { reload: false })
       unmount()
       article.remove()
     }

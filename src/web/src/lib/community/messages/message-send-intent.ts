@@ -1,3 +1,6 @@
+import {
+  community_messages_composer_attach_failed,
+} from "#paraglide/messages/community_messages_composer_attach_failed"
 import { isBuiltinMemeUrl } from "@alook/shared"
 import {
   cancelAnalyticsTimer,
@@ -146,7 +149,7 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
             height: upload.height,
             ...(upload.displayMode != null ? { displayMode: upload.displayMode } : {}),
           }).catch((error) => {
-            toastApiError(error, "Failed to attach file", assertUi)
+            toastApiError(error, community_messages_composer_attach_failed(), assertUi)
             return null
           })
         }
@@ -170,7 +173,7 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
             ...(upload.displayMode != null ? { displayMode: upload.displayMode } : {}),
           })
         })().catch((error) => {
-          toastApiError(error, "Failed to attach file", assertUi)
+          toastApiError(error, community_messages_composer_attach_failed(), assertUi)
           return null
         })
       }),

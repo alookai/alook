@@ -1,5 +1,7 @@
 "use client"
 
+import * as m from "#paraglide/messages"
+
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import {
   community_machines_accounts_move_down,
@@ -97,18 +99,18 @@ import { cn } from "@/lib/utils"
 import { SlideStage, SlideThumb } from "./alook-slides-stage"
 import styles from "./alook-slides.module.css"
 
-const SLIDE_LAYOUT_LABELS: Record<SlideLayout, string> = {
-  cover: "Cover",
-  default: "Standard",
-  split: "Image & text",
-  "two-col": "Two columns",
-  quote: "Quote",
+const SLIDE_LAYOUT_LABELS: Record<SlideLayout, () => string> = {
+  cover: () => m.community_pages_slides_layout_cover(),
+  default: () => m.community_pages_slides_layout_standard(),
+  split: () => m.community_pages_slides_layout_split(),
+  "two-col": () => m.community_pages_slides_layout_two_col(),
+  quote: () => m.community_messages_action_quote(),
 }
 
-const SLIDE_TONE_LABELS: Record<SlideTone, string> = {
-  surface: "Plain",
-  tinted: "Tinted",
-  inverted: "Dark",
+const SLIDE_TONE_LABELS: Record<SlideTone, () => string> = {
+  surface: () => m.community_pages_slides_tone_plain(),
+  tinted: () => m.community_pages_slides_tone_tinted(),
+  inverted: () => m.community_settings_theme_mode_dark(),
 }
 
 const THEME_META: Record<SlideTheme, { label: () => string; bg: string; accent: string }> = {
@@ -162,7 +164,7 @@ export function AlookSlidesSheetSurface({
   const embedded = Boolean(paneItem)
   const paneActive = paneItem ? paneItem.active : true
   const SideTag = embedded ? "div" : "aside"
-  const displayTitle = doc?.title ?? page?.title ?? "Slides"
+  const displayTitle = doc?.title ?? page?.title ?? m.community_onboarding_gallery_slides()
   const assetBaseUrl = useMemo(() => {
     if (!page) return "/api/community/pages/none/assets"
     const base = `/api/community/pages/${encodeURIComponent(page.id)}/assets`
@@ -212,10 +214,14 @@ export function AlookSlidesSheetSurface({
         sourceMessageId,
       })
       setSavedDoc(updated); setDraftMarkdown(updated.markdown); setUseCustomTheme(Boolean(updated.themeCss)); setEditing(false)
-      toast.success("Slides saved")
+      toast.success(m.community_pages_slides_saved())
     } catch (error) {
-      if (error instanceof AlookDocConflictError) { setConflict(error.current ?? null); toast.error("Slides were updated elsewhere") }
-      else toast.error(error instanceof Error ? error.message : "Could not save slides")
+      if (error instanceof AlookDocConflictError) {
+        setConflict(error.current ?? null)
+        toast.error(m.community_pages_slides_updated_elsewhere())
+      } else {
+        toast.error(error instanceof Error ? error.message : m.community_pages_slides_save_error())
+      }
     } finally { setSaving(false) }
   }, [doc, draftMarkdown, page, saving, sourceMessageId, useCustomTheme])
 
@@ -224,11 +230,12 @@ export function AlookSlidesSheetSurface({
     setUploadingImg(true)
     try {
       const res = await uploadPageAsset(page.id, file, { sourceMessageId })
-      const alt = file.name.replace(/\.[^.]+$/, "").replace(/[\[\]\r\n]+/g, " ").trim().slice(0, 60) || "Slide image"
+      const alt = file.name.replace(/\.[^.]+$/, "").replace(/[\[\]\r\n]+/g, " ").trim().slice(0, 60)
+        || m.community_pages_slides_image_heading()
       updateCurrentSlide({ body: `${currentSlide.body.trim()}\n\n![${alt}](${res.path})`.trim() })
-      toast.success("Image added")
+      toast.success(m.community_pages_slides_image_added())
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not upload image")
+      toast.error(error instanceof Error ? error.message : m.community_pages_slides_image_upload_error())
     } finally { setUploadingImg(false) }
   }, [currentSlide.body, page, sourceMessageId, updateCurrentSlide, uploadingImg])
 
@@ -329,7 +336,7 @@ export function AlookSlidesSheetSurface({
                           onClick={() => updateCurrentSlide({ layout: l })}
                           className="h-8 text-xs"
                         >
-                          {SLIDE_LAYOUT_LABELS[l]}
+                          {SLIDE_LAYOUT_LABELS[l]()}
                         </Button>
                       ))}
                     </div>
@@ -486,7 +493,7 @@ export function AlookSlidesSheetSurface({
                       <TabsList scrollable size="sm" aria-labelledby={`${scopeId}-tone-label`}>
                         {SLIDE_TONES.map((tone) => (
                           <TabsTrigger key={tone} value={tone}>
-                            {SLIDE_TONE_LABELS[tone]}
+                            {SLIDE_TONE_LABELS[tone]()}
                           </TabsTrigger>
                         ))}
                       </TabsList>
@@ -545,7 +552,7 @@ export function AlookSlidesSheetSurface({
               fullscreen={fullscreen}
               onToggleFullscreen={onToggleFullscreen}
               onClose={onClose}
-              closeTooltip="Close slides"
+              closeTooltip={m.community_pages_slides_close_tooltip()}
             />
           </ArtifactActionBar>
         </header>
@@ -556,7 +563,7 @@ export function AlookSlidesSheetSurface({
             fullscreen={fullscreen}
             onToggleFullscreen={onToggleFullscreen}
             onClose={onClose}
-            closeTooltip="Close slides"
+            closeTooltip={m.community_pages_slides_close_tooltip()}
             leading={page && doc ? shareTrigger(page.id, Boolean(doc.canManageShare)) : undefined}
           />
         </>
@@ -564,7 +571,7 @@ export function AlookSlidesSheetSurface({
 
       {conflict && editing && (
         <ArtifactConflictBanner
-          message="Someone else updated these slides while you were editing."
+          message={m.community_pages_slides_conflict_banner()}
           saving={saving}
           onReload={() => {
             if (!doc) return

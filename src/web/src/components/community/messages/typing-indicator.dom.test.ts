@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { createElement } from "react"
 import { describe, expect, it } from "vitest"
 import { tid } from "@/lib/community/testids"
@@ -41,5 +43,20 @@ describe("TypingIndicator", () => {
     expect(screen.queryByTestId(tid.typingIndicator)).toBeNull()
     view.rerender(createElement(TypingIndicator, { names: ["Bob"] }))
     expect(screen.getByRole("status")).toHaveTextContent("Bob is typing…")
+  })
+
+  it("formats two or three typers with localized conjunction", () => {
+    const view = render(createElement(TypingIndicator, { names: ["Alice", "Bob"] }))
+    expect(screen.getByRole("status")).toHaveTextContent("Alice and Bob are typing…")
+    try {
+      setLocale("zh-CN", { reload: false })
+      view.rerender(createElement(TypingIndicator, { names: ["Alice", "Bob"] }))
+      expect(screen.getByRole("status")).toHaveTextContent(
+        m.community_messages_typing_list({ names: "Alice", last: "Bob" }),
+      )
+    } finally {
+      setLocale("en", { reload: false })
+      view.unmount()
+    }
   })
 })

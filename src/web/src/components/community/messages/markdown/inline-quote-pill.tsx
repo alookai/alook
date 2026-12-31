@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import type React from "react"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { useChannelRefTarget } from "@/hooks/community/use-channel-ref-target"
@@ -46,7 +47,11 @@ function ChannelRefInlineQuotePill({
     <InlineQuotePill
       sourceRef={sourceRef}
       canonicalText={canonicalText}
-      jumpLabel={canJump ? `Jump to ${target.channel.name} #${messageSeq}` : undefined}
+      jumpLabel={
+        canJump
+          ? m.community_messages_markdown_jump_channel_msg({ channel: target.channel.name, seq: String(messageSeq) })
+          : undefined
+      }
       onClick={onClick}
     >
       {children}
@@ -93,7 +98,11 @@ export function InlineQuoteRefPill({
     <InlineQuotePill
       sourceRef={sourceRef}
       canonicalText={canonicalText}
-      jumpLabel={dmJump && validDmSeq !== null ? `Jump to message #${validDmSeq}` : undefined}
+      jumpLabel={
+        dmJump && validDmSeq !== null
+          ? m.community_messages_markdown_jump_msg({ seq: String(validDmSeq) })
+          : undefined
+      }
       onClick={dmJump}
       disableTooltip={shareMode}
     >

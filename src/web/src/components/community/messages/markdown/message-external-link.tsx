@@ -1,5 +1,9 @@
 "use client"
 
+import {
+  community_messages_markdown_copy_link_error,
+} from "#paraglide/messages/community_messages_markdown_copy_link_error"
+import { tools_shell_copied_sr } from "#paraglide/messages/tools_shell_copied_sr"
 import type { ComponentPropsWithoutRef } from "react"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import { toast } from "sonner"
@@ -27,8 +31,8 @@ const LazyLocalhostSidepanelPane = createPreloadableLazy(
 ).Component
 
 export const MESSAGE_EXTERNAL_LINK_ERROR = EXTERNAL_LINK_OPEN_ERROR
-export const MESSAGE_EXTERNAL_LINK_COPY_ERROR = "Couldn't copy link"
-export const MESSAGE_EXTERNAL_LINK_COPY_SUCCESS = "Copied to clipboard"
+export const getMessageExternalLinkCopyError = () => community_messages_markdown_copy_link_error()
+export const getMessageExternalLinkCopySuccess = () => tools_shell_copied_sr()
 
 export type MessageExternalLinkTarget = {
   href: string
@@ -62,8 +66,8 @@ export async function copyMessageExternalLink(
     onError?: () => void
   } = {},
 ): Promise<boolean> {
-  const onSuccess = options.onSuccess ?? (() => toast(MESSAGE_EXTERNAL_LINK_COPY_SUCCESS))
-  const onError = options.onError ?? (() => toast.error(MESSAGE_EXTERNAL_LINK_COPY_ERROR))
+  const onSuccess = options.onSuccess ?? (() => toast(getMessageExternalLinkCopySuccess()))
+  const onError = options.onError ?? (() => toast.error(getMessageExternalLinkCopyError()))
   const writeText = options.writeText === undefined ? copyTextToClipboard : options.writeText
 
   if (!isAllowedExternalLinkUrl(target.href) || !writeText) {

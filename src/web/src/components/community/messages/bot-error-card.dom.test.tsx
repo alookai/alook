@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
@@ -458,5 +460,58 @@ describe("BotErrorFoldRow", () => {
     )
     expect(button.textContent).toContain("Hide 4 errors")
     expect(button.textContent).not.toContain("earlier")
+
+    view.rerender(<BotErrorFoldRow count={1} expanded={true} collapseAll onToggle={onToggle} />)
+    expect(button.textContent).toContain("Hide 1 error")
+
+    view.rerender(<BotErrorFoldRow count={1} expanded={true} onToggle={onToggle} />)
+    expect(button.textContent).toContain("Hide 1 earlier error")
+
+    view.rerender(<BotErrorFoldRow count={1} expanded={false} collapseAll onToggle={onToggle} />)
+    expect(button.textContent).toContain("1 error")
+  })
+
+  it("localizes dotted, fallback, and blank BotErrorCard titles and fold labels across locales", () => {
+    try {
+      setLocale("zh-CN", { reload: false })
+      const dotted = buildBotErrorEmbed({
+        botId: "bot_loc",
+        eventId: "ev_loc_1",
+        scope: "runtime",
+        code: "provider.rate_limited",
+        message: "Slow down",
+        occurredAt: "2026-12-27T04:00:00.000Z",
+      })
+      const view = render(<BotErrorCard card={dotted} />)
+      expect(screen.getByText(m.community_messages_bot_error_title_rate_limited())).toBeTruthy()
+
+      const custom = buildBotErrorEmbed({
+        botId: "bot_loc",
+        eventId: "ev_loc_2",
+        scope: "runtime",
+        code: "custom.network_flap-retry",
+        message: "Flap",
+        occurredAt: "2026-12-27T04:00:00.000Z",
+      })
+      view.rerender(<BotErrorCard card={custom} />)
+      expect(screen.getByText("Network flap retry")).toBeTruthy()
+
+      const blank = buildBotErrorEmbed({
+        botId: "bot_loc",
+        eventId: "ev_loc_3",
+        scope: "runtime",
+        code: "___",
+        message: "Unknown failure",
+        occurredAt: "2026-12-27T04:00:00.000Z",
+      })
+      view.rerender(<BotErrorCard card={blank} />)
+      expect(screen.getByText(m.community_messages_bot_error_title_request_failed())).toBeTruthy()
+      view.unmount()
+
+      const fold = render(<BotErrorFoldRow count={1} expanded={false} collapseAll onToggle={vi.fn()} />)
+      expect(fold.getByTestId(tid.botErrorFold).textContent).toContain(m.community_messages_bot_error_fold_show_one())
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

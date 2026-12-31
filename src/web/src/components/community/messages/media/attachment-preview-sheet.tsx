@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_share } from "#paraglide/messages/common_action_share"
 import {
@@ -114,7 +115,9 @@ function AttachmentPreviewDownload({ attachment }: { attachment: FileAttachment 
     kind: "file",
   })
   const statusText = fileDownloadStatusText(download.state)
-  const defaultLabel = transfer.preferSaveToFilesLabel ? "Save" : "Download"
+  const defaultLabel = transfer.preferSaveToFilesLabel
+    ? m.community_messages_media_save_file()
+    : m.nav_download()
   const Icon = download.state.status === "downloading"
     ? Loader2
     : (download.state.status === "saved" || download.state.status === "started")
@@ -177,18 +180,18 @@ export async function readAttachmentText(
   return new TextDecoder().decode(await readAttachmentBytes(response, maxBytes, signal))
 }
 
-const ATTACHMENT_CATEGORY_LABELS: Record<string, string> = {
-  image: "Image",
-  pdf: "PDF",
-  document: "Document",
-  spreadsheet: "Spreadsheet",
-  presentation: "Presentation",
-  text: "Text",
-  code: "Code",
-  audio: "Audio",
-  video: "Video",
-  archive: "Archive",
-  unknown: "File",
+const ATTACHMENT_CATEGORY_LABELS: Record<string, () => string> = {
+  image: () => m.community_messages_share_image_short(),
+  pdf: () => "PDF",
+  document: () => m.community_messages_artifact_doc_desc(),
+  spreadsheet: () => m.community_messages_media_kind_spreadsheet(),
+  presentation: () => m.community_messages_media_kind_presentation(),
+  text: () => m.community_pages_slides_text(),
+  code: () => m.community_messages_block_code_title(),
+  audio: () => m.community_messages_share_file_kind_audio(),
+  video: () => m.community_messages_share_file_kind_video(),
+  archive: () => m.community_messages_media_kind_archive(),
+  unknown: () => m.community_messages_share_file_kind_file(),
 }
 
 export async function readAttachmentBytes(
@@ -298,8 +301,11 @@ export function AttachmentPreviewSheet({
   const selected = (open ? attachment : null) ?? retained
   const presentation = selected ? resolveAttachmentPresentation(selected.name, selected.contentType) : null
   const maxBytes = presentation?.previewKind === "pdf" ? MAX_PDF_ATTACHMENT_PREVIEW_BYTES : MAX_TEXT_ATTACHMENT_PREVIEW_BYTES
-  const unavailable = !presentation?.previewKind ? "This file type can't be previewed"
-    : selected?.sizeBytes !== undefined && selected.sizeBytes > maxBytes ? "This file is too large to preview" : null
+  const unavailable = !presentation?.previewKind
+    ? m.community_messages_media_cannot_preview_type()
+    : selected?.sizeBytes !== undefined && selected.sizeBytes > maxBytes
+      ? m.community_messages_media_too_large_preview()
+      : null
   const content = useQuery({
     queryKey: applicationKey(owner, "attachment-preview", open ? selected?.url ?? null : null, presentation?.previewKind ?? null, maxBytes),
     enabled: open && selected !== null && unavailable === null, gcTime: 0, staleTime: Infinity, retry: false,
@@ -340,7 +346,7 @@ export function AttachmentPreviewSheet({
           content: null,
           error: content.error instanceof Error
             ? content.error.message
-            : "Couldn't load this attachment",
+            : m.community_messages_media_load_error(),
         }
     : content.data ?? { status: "loading", content: null, error: null }
   const previewMatchId = selected ? (selected.id ?? selected.url) : undefined
@@ -375,14 +381,16 @@ export function AttachmentPreviewSheet({
       }}
       title={selected?.name ?? community_messages_attachment_fallback_title()}
       description={[
-        presentation?.category ? ATTACHMENT_CATEGORY_LABELS[presentation.category] ?? "File" : undefined,
+        presentation?.category
+          ? (ATTACHMENT_CATEGORY_LABELS[presentation.category] ?? ATTACHMENT_CATEGORY_LABELS.unknown)()
+          : undefined,
         size,
       ].filter(Boolean).join(" · ")}
       footer={selected && (
         <AttachmentPreviewDownload attachment={selected} />
       )}
       resizable
-      closeLabel="Close attachment preview"
+      closeLabel={m.community_messages_media_close_preview()}
       contentTestId={tid.attachmentPreviewSheet}
       bodyTestId={tid.attachmentPreviewContent}
       bodyClassName={cn(

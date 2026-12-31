@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { formatCanonicalRef, formatRef, formatSelectionQuotePreview, parseNameAndTag } from "@alook/shared"
 import { parseChannelRefDestination } from "@/lib/community/messages/channel-ref"
 import { MESSAGE_ID_ATTR, MESSAGE_ID_SELECTOR } from "@/lib/community/navigation/conversation-dom-contract"
@@ -333,7 +334,7 @@ export function buildCodeBlockQuote(
     .find((line) => line.length > 0)
   const preview = cleanLang && firstNonEmpty
     ? `${cleanLang} · ${firstNonEmpty}`
-    : firstNonEmpty ?? (cleanLang || "Code block")
+    : firstNonEmpty ?? (cleanLang || m.community_messages_block_code_title())
   return {
     kind: "code",
     preview,
@@ -346,7 +347,7 @@ export function buildMermaidBlockQuote(source: string): BlockQuotePayload | null
   if (!quotedText) return null
   return {
     kind: "mermaid",
-    preview: "Diagram",
+    preview: m.community_messages_diagram_label(),
     quotedText,
   }
 }
@@ -402,19 +403,18 @@ export function buildTableBlockQuote(data: {
   const quotedText = normalizeQuotedSelectionText(lines.join("\n"), MAX_SELECTION_QUOTE_CHARS)
   if (!quotedText) return null
   const firstHeader = normalizedHeaders.find((cell) => cell.length > 0)
-  return {
-    kind: "table",
-    preview: firstHeader ? `Table · ${firstHeader}` : "Table",
-    quotedText,
-  }
+  const preview = firstHeader
+    ? m.community_messages_markdown_table_quote_preview({ summary: firstHeader })
+    : m.community_messages_table_title()
+  return { kind: "table", preview, quotedText }
 }
 
 export function buildHtmlPreviewBlockQuote(filename: string): BlockQuotePayload {
-  const cleanName = filename.replace(/[\r\n]+/g, " ").trim() || "Web preview"
+  const cleanName = filename.replace(/[\r\n]+/g, " ").trim() || m.community_messages_markdown_web_preview()
   return {
     kind: "html",
     preview: cleanName,
-    quotedText: `[Web preview: ${cleanName}]`,
+    quotedText: m.community_messages_markdown_web_preview_bracket({ name: cleanName }),
   }
 }
 

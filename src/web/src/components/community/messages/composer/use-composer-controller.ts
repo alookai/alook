@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store"
@@ -152,7 +153,11 @@ export function useComposerController(
     onJumpToQuote,
   })
   const enterKeyHint = isForumThreadBody || !hoverCapable ? "enter" : "send"
-  const resolvedPlaceholder = placeholder ?? (context === "channel" ? `Message /${channel}` : `Message ${channel}`)
+  const resolvedPlaceholder = placeholder ?? (
+    context === "channel"
+      ? m.agents_preview_composer_placeholder({ channel })
+      : m.community_channels_thread_composer_placeholder({ name: channel })
+  )
   const attachments = useFileAttachments(isForumThreadBody ? undefined : draftKey)
   const {
     pendingFiles,

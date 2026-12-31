@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { isDesktop, isMobile, isTauri, tauriInvoke } from "@alook/shared"
 import { canWriteWebClipboardImage, writePngBlobToWebClipboard } from "@/lib/clipboard"
 import { ShareImageSessionBudgetError, ShareImageSessionError } from "./share-image-errors"
@@ -115,18 +116,18 @@ export function shareCardRenderErrorMessage(error: unknown): string | null {
       && (error.cause as { name?: unknown }).name === "ShareImageSessionBudgetError"
     )
   ) {
-    return "Selected images are too large — select fewer messages or images"
+    return m.community_messages_share_images_too_large()
   }
   const stage = {
-    source: "preparing the preview",
-    assets: "preparing images",
-    fonts: "loading fonts",
-    freeze: "preparing the image",
-    rasterize: "creating the image",
-  }[error.stage]
+    source: () => m.community_messages_share_stage_source(),
+    assets: () => m.community_messages_share_stage_assets(),
+    fonts: () => m.community_messages_share_stage_fonts(),
+    freeze: () => m.community_messages_share_stage_freeze(),
+    rasterize: () => m.community_messages_share_stage_rasterize(),
+  }[error.stage]()
   return error.timedOut
-    ? `Couldn't generate image — ${stage} took too long`
-    : `Couldn't generate image — ${stage} failed`
+    ? m.community_messages_share_generate_timeout({ stage })
+    : m.community_messages_share_generate_stage_failed({ stage })
 }
 
 export function shareImageErrorMessage(
@@ -139,22 +140,22 @@ export function shareImageErrorMessage(
     return null
   }
   if (code === "image_too_large") {
-    return "Image is too large — select fewer messages"
+    return m.community_messages_share_too_large_messages()
   }
   if (code === "outdated_client") {
     return mobileNative
-      ? "Update Alook App to the latest version to copy or save images"
-      : "Update Alook Desktop to the latest version to copy images"
+      ? m.community_messages_share_update_app_images()
+      : m.community_messages_share_update_desktop_images()
   }
   if (action === "download" && code === "permission_denied") {
-    return "Couldn’t save — allow Photos access in Settings"
+    return m.community_messages_share_photos_permission()
   }
   const renderMessage = shareCardRenderErrorMessage(error)
   if (renderMessage) return renderMessage
   if (action === "copy") {
     return mobileNative
-      ? "Couldn’t copy — try Save instead"
-      : "Couldn’t copy — try Download instead"
+      ? m.community_messages_share_copy_try_save()
+      : m.community_messages_share_copy_try_download()
   }
-  return mobileNative ? "Couldn’t save" : "Couldn’t generate image"
+  return mobileNative ? m.community_messages_transfer_save_error() : m.community_messages_share_generate_failed()
 }

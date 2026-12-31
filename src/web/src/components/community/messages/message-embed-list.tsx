@@ -2,6 +2,8 @@
 
 import { community_messages_embed_image_alt } from "#paraglide/messages/community_messages_embed_image_alt"
 import { community_messages_embed_thumbnail_alt } from "#paraglide/messages/community_messages_embed_thumbnail_alt"
+import { community_messages_media_embed_image_error } from "#paraglide/messages/community_messages_media_embed_image_error"
+import { community_messages_media_thumbnail_error } from "#paraglide/messages/community_messages_media_thumbnail_error"
 import { withImageGallery } from "./media/image-preview-gallery"
 import { MessageExternalLink } from "./markdown/message-external-link"
 import { AttachmentCard } from "./media/attachment-card"
@@ -164,7 +166,7 @@ export function MessageEmbedList({
                     frameClassName="w-full max-w-100 rounded-sm"
                     frameStyle={{ aspectRatio: embed.image.width && embed.image.height ? `${embed.image.width}/${embed.image.height}` : "40/21" }}
                     imageClassName="rounded-sm object-cover"
-                    errorLabel="Embed image failed to load"
+                    errorLabel={community_messages_media_embed_image_error()}
                     onReady={onImageLoad ? () => onImageLoad() : undefined}
                   />
                 )}
@@ -193,7 +195,7 @@ export function MessageEmbedList({
                   loading="lazy"
                   frameClassName="size-16 shrink-0 rounded-md"
                   imageClassName="rounded-md object-cover"
-                  errorLabel="Thumbnail failed to load"
+                  errorLabel={community_messages_media_thumbnail_error()}
                 />
               )}
             </article>

@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_messages_memory_update_empty } from "#paraglide/messages/community_messages_memory_update_empty"
 import { community_messages_memory_update_mute_notifications } from "#paraglide/messages/community_messages_memory_update_mute_notifications"
 import { community_messages_memory_update_notes } from "#paraglide/messages/community_messages_memory_update_notes"
@@ -144,7 +145,11 @@ function stripLeadingMarkdownBullet(text: string): string {
   return text.replace(/^(?:[-*•]\s+)/, "").trim()
 }
 
-const EXPERIENCE_OP_LABELS = { added: "added", modified: "updated", deleted: "removed" } as const
+const EXPERIENCE_OP_LABELS = {
+  added: m.community_messages_fold_op_added,
+  modified: m.community_messages_fold_op_updated,
+  deleted: m.community_messages_fold_op_removed,
+} as const
 const NOTE_TITLE_LOWER_WORDS = new Set(["a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"])
 const NOTE_TITLE_ACRONYMS = new Set(["ai", "api", "ci", "cli", "css", "db", "dm", "e2e", "html", "ia", "id", "js", "json", "os", "pr", "qa", "seo", "sql", "ssot", "ts", "ui", "url", "ux", "ws"])
 const NOTE_TITLE_IRREGULAR: Record<string, string> = { dms: "DMs", ids: "IDs", ios: "iOS", prs: "PRs", uiux: "UI/UX" }
@@ -157,7 +162,7 @@ function formatMemoryNoteTitle(rawPath: string): string {
     .replace(/\.md$/i, "")
     .split(/[-_/\s]+/)
     .filter(Boolean)
-  if (words.length === 0) return "Note"
+  if (words.length === 0) return m.community_pages_dashboard_note()
   return words
     .map((word, index) => {
       const lower = word.toLowerCase()
@@ -317,7 +322,7 @@ function MemoryUpdateEditorialBody({
                   <span className="min-w-0 truncate text-foreground/85" title={noteTitle}>
                     {noteTitle}
                   </span>
-                  <span className="shrink-0 text-muted-foreground/65">{EXPERIENCE_OP_LABELS[exp.op]}</span>
+                  <span className="shrink-0 text-muted-foreground/65">{EXPERIENCE_OP_LABELS[exp.op]()}</span>
                 </li>
               )
             })}
@@ -505,11 +510,21 @@ export const MutedSystemEventFoldRow = memo(function MutedSystemEventFoldRow({
   onToggle?: () => void
   onToggleGroup?: (groupId: string, memberGroupIds?: readonly string[]) => void
 }) {
-  const noun = count === 1 ? "event" : "events"
-  const qualifier = collapseAll ? "" : " earlier"
   const label = expanded
-    ? `Hide ${count}${qualifier} ${noun}`
-    : `${count}${qualifier} ${noun}`
+    ? collapseAll
+      ? (count === 1
+        ? m.community_messages_fold_event_hide_one()
+        : m.community_messages_fold_event_hide_many({ count: String(count) }))
+      : (count === 1
+        ? m.community_messages_fold_event_hide_earlier_one()
+        : m.community_messages_fold_event_hide_earlier_many({ count: String(count) }))
+    : collapseAll
+      ? (count === 1
+        ? m.community_messages_fold_event_show_one()
+        : m.community_messages_fold_event_show_many({ count: String(count) }))
+      : (count === 1
+        ? m.community_messages_fold_event_show_earlier_one()
+        : m.community_messages_fold_event_show_earlier_many({ count: String(count) }))
 
   return (
     <div

@@ -1,3 +1,4 @@
+import * as i18n from "#paraglide/messages"
 import { messagePreviewText } from "@alook/shared"
 import type { Msg } from "@/lib/community/models/message"
 import type { BotTask, BotTaskStatus } from "@/lib/community/models/bot-task"
@@ -49,14 +50,23 @@ export const MAX_TIMELINE_SCAN_MESSAGES = 400
 export const MAX_TIMELINE_RECENT_REPLIES = 6
 export const MAX_TIMELINE_PREVIEW_HEIGHT_PX = 420
 export const MIN_TIMELINE_PREVIEW_HEIGHT_PX = 240
-export const formatTimelineReplyCount = (n: number) => (n === 1 ? "1 reply" : n > 1 ? `${n} replies` : undefined)
+export const formatTimelineReplyCount = (n: number) =>
+  n === 1
+    ? i18n.community_messages_timeline_reply_one()
+    : n > 1
+      ? i18n.community_messages_timeline_reply_many({ count: String(n) })
+      : undefined
 export const formatTimelineEarlierCount = (n: number) =>
-  n === 1 ? "1 earlier reply" : n > 1 ? `${n} earlier replies` : undefined
+  n === 1
+    ? i18n.community_messages_timeline_earlier_reply_one()
+    : n > 1
+      ? i18n.community_messages_timeline_earlier_reply_many({ count: String(n) })
+      : undefined
 
-const isEligible = (m: Msg) =>
-  !m.failed && !m.deletedAt && m.type !== "system" && !m.botMemoryUpdate && !m.botError
+const isEligible = (msg: Msg) =>
+  !msg.failed && !msg.deletedAt && msg.type !== "system" && !msg.botMemoryUpdate && !msg.botError
 const authorOf = (name?: string, id?: string, resolve?: (userId: string) => string) =>
-  name || (id ? resolve?.(id) : undefined) || "Unknown"
+  name || (id ? resolve?.(id) : undefined) || i18n.community_channels_forum_count_unknown()
 
 function pushParticipant(list: TimelineParticipant[], candidate: TimelineParticipant) {
   const key = candidate.id ?? candidate.name
@@ -67,13 +77,13 @@ export function formatTimelineMessagePreview(
   msg: Msg | undefined,
   externalText?: string,
 ): { text: string; deleted?: boolean } {
-  if (msg?.deletedAt) return { text: "Original message deleted", deleted: true }
+  if (msg?.deletedAt) return { text: i18n.community_messages_timeline_original_deleted(), deleted: true }
   const preview = msg
     ? messagePreviewText(msg, { multiline: true })
     : externalText
       ? messagePreviewText({ content: externalText }, { multiline: true })
       : ""
-  return { text: preview || "Referenced message" }
+  return { text: preview || i18n.community_messages_timeline_referenced_message() }
 }
 
 function weightedCharUnits(text: string): number {

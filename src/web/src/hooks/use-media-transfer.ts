@@ -1,5 +1,6 @@
 "use client"
 
+import { community_settings_saved_label } from "#paraglide/messages/community_settings_saved_label"
 import { canonicalMediaAttachmentUrl } from "@alook/shared/constants/community"
 import { useCallback, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -125,7 +126,7 @@ export function useMediaTransfer(target: {
         }
         return {
           status: "ok",
-          message: fileSaveMessage(result) ?? "Saved",
+          message: fileSaveMessage(result) ?? community_settings_saved_label(),
           destination: result.destination,
         }
       }),

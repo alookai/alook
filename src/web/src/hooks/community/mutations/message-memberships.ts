@@ -1,5 +1,6 @@
 "use client"
 
+import * as i18n from "#paraglide/messages"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 
@@ -100,7 +101,14 @@ function useMarkCommand<T extends { messageId: string; channelId?: string; asser
     onError: (error, args) => {
       if (isAbortError(error)) return
       try { origin.assert(args.original); args.assertActive?.() } catch { return }
-      toastApiError(error, marked ? "Failed to mark message" : "Failed to unmark message", () => { origin.assert(args.original); args.assertActive?.() })
+      toastApiError(
+        error,
+        marked ? i18n.community_messages_toast_mark_failed() : i18n.community_messages_toast_unmark_failed(),
+        () => {
+          origin.assert(args.original)
+          args.assertActive?.()
+        },
+      )
     },
   })
   const capture = useCallback((input: T): Intent => { input.assertActive?.(); return { ...input, original: origin.begin().token, resources: [communityKeys.messageMarked(input.messageId), communityKeys.inboxMarked()].flatMap((key) => { const query = client.getQueryCache().find({ queryKey: key, exact: true }); return query ? [query] : [] }) } }, [origin, client])
@@ -117,7 +125,16 @@ export function useToggleMark() {
     assertActive?.()
     const pending = client.getMutationCache().findAll({ mutationKey: ["community", "mark-command"], status: "pending", predicate: (mutation) => (mutation.state.variables as { messageId: string }).messageId === messageId }).at(-1)
     const marked = pending ? pending.options.mutationKey?.[2] === true : client.getQueryData<{ marked: boolean }>(communityKeys.messageMarked(messageId))?.marked ?? false
-    if (marked) unmarkMutate({ messageId, assertActive }, { onSuccess: () => { if (current(assertActive)) toast("Removed from marked") } })
-    else markMutate({ channelId, messageId, assertActive }, { onSuccess: () => { if (current(assertActive)) toast("Message marked") } })
+    if (marked) {
+      unmarkMutate(
+        { messageId, assertActive },
+        { onSuccess: () => { if (current(assertActive)) toast(i18n.community_messages_toast_unmarked()) } },
+      )
+    } else {
+      markMutate(
+        { channelId, messageId, assertActive },
+        { onSuccess: () => { if (current(assertActive)) toast(i18n.community_messages_toast_marked()) } },
+      )
+    }
   }, [client, markMutate, unmarkMutate])
 }

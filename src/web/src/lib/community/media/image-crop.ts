@@ -1,3 +1,5 @@
+import { community_messages_media_crop_format_error } from "#paraglide/messages/community_messages_media_crop_format_error"
+import { community_messages_media_crop_too_large } from "#paraglide/messages/community_messages_media_crop_too_large"
 import {
   MAX_ICON_SOURCE_FILE_SIZE_BYTES,
   ALLOWED_ICON_SOURCE_MIME_TYPES,
@@ -17,7 +19,9 @@ export function validateIconSourceFile(file: File): { ok: true } | { ok: false; 
   if (file.size > MAX_ICON_SOURCE_FILE_SIZE_BYTES) {
     return {
       ok: false,
-      error: `Image too large (max ${Math.floor(MAX_ICON_SOURCE_FILE_SIZE_BYTES / 1024 / 1024)}MB)`,
+      error: community_messages_media_crop_too_large({
+        max: String(Math.floor(MAX_ICON_SOURCE_FILE_SIZE_BYTES / 1024 / 1024)),
+      }),
     }
   }
   const mime = file.type.trim().toLowerCase()
@@ -25,7 +29,7 @@ export function validateIconSourceFile(file: File): { ok: true } | { ok: false; 
   const allowedMime = (ALLOWED_ICON_SOURCE_MIME_TYPES as readonly string[]).includes(normalizedMime)
   const allowedByExtension = normalizedMime === "" && ALLOWED_ICON_SOURCE_EXTENSIONS.test(file.name.trim())
   if (!allowedMime && !allowedByExtension) {
-    return { ok: false, error: "Image must be PNG, JPEG, or WebP" }
+    return { ok: false, error: community_messages_media_crop_format_error() }
   }
   return { ok: true }
 }

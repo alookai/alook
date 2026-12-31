@@ -1,3 +1,19 @@
+import { community_messages_artifact_close_label } from "#paraglide/messages/community_messages_artifact_close_label"
+import {
+  community_messages_artifact_type_dashboard,
+} from "#paraglide/messages/community_messages_artifact_type_dashboard"
+import { community_onboarding_agent_doc_label } from "#paraglide/messages/community_onboarding_agent_doc_label"
+import { community_onboarding_gallery_slides } from "#paraglide/messages/community_onboarding_gallery_slides"
+import { community_pages_artifact_access_desc } from "#paraglide/messages/community_pages_artifact_access_desc"
+import { community_pages_artifact_access_title } from "#paraglide/messages/community_pages_artifact_access_title"
+import { community_pages_artifact_open_error_desc } from "#paraglide/messages/community_pages_artifact_open_error_desc"
+import {
+  community_pages_artifact_open_error_title,
+} from "#paraglide/messages/community_pages_artifact_open_error_title"
+import { community_pages_artifact_signin_desc } from "#paraglide/messages/community_pages_artifact_signin_desc"
+import { community_pages_artifact_signin_title } from "#paraglide/messages/community_pages_artifact_signin_title"
+import { community_pages_artifact_temp_desc } from "#paraglide/messages/community_pages_artifact_temp_desc"
+import { community_pages_artifact_temp_title } from "#paraglide/messages/community_pages_artifact_temp_title"
 import { z } from "zod"
 import type { AlookDocPageKind, AlookPageEmbed, CommunityWsEvent } from "@alook/shared"
 import { webSdk } from "@/lib/alook-sdk"
@@ -228,31 +244,31 @@ export function classifyPageViewerError(error: unknown): {
   if (status === 401) {
     return {
       kind: "unauthenticated",
-      title: "Sign in required",
-      description: "Sign in to your Alook account to open this page.",
+      title: community_pages_artifact_signin_title(),
+      description: community_pages_artifact_signin_desc(),
       retryable: false,
     }
   }
   if (status === 403 || status === 404 || status === 410) {
     return {
       kind: "revoked",
-      title: "Access unavailable",
-      description: "This page was deleted or you no longer have access to its conversation.",
+      title: community_pages_artifact_access_title(),
+      description: community_pages_artifact_access_desc(),
       retryable: false,
     }
   }
   if (status === 503) {
     return {
       kind: "unavailable",
-      title: "Page temporarily unavailable",
-      description: "We couldn’t load this page right now. Try again in a moment.",
+      title: community_pages_artifact_temp_title(),
+      description: community_pages_artifact_temp_desc(),
       retryable: true,
     }
   }
   return {
     kind: "error",
-    title: "Could not open page",
-    description: "Something went wrong while opening this page. Try again in a moment.",
+    title: community_pages_artifact_open_error_title(),
+    description: community_pages_artifact_open_error_desc(),
     retryable: true,
   }
 }
@@ -347,13 +363,13 @@ export function describePageType(type?: string): {
   label: string
 } {
   if (type === "docs") {
-    return { kind: "docs", label: "Doc" }
+    return { kind: "docs", label: community_onboarding_agent_doc_label() }
   }
   if (type === "slides") {
-    return { kind: "slides", label: "Slides" }
+    return { kind: "slides", label: community_onboarding_gallery_slides() }
   }
   if (type === "dashboard") {
-    return { kind: "dashboard", label: "Dashboard" }
+    return { kind: "dashboard", label: community_messages_artifact_type_dashboard() }
   }
-  return { kind: "page", label: "Page" }
+  return { kind: "page", label: community_messages_artifact_close_label() }
 }

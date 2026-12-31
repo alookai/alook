@@ -1,5 +1,8 @@
 "use client"
 
+import {
+  community_messages_media_web_preview_actions,
+} from "#paraglide/messages/community_messages_media_web_preview_actions"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
@@ -765,7 +768,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     >
       {status === "ready" && (
         <MessageBlockActionBar
-          ariaLabel="Web preview actions"
+          ariaLabel={community_messages_media_web_preview_actions()}
           visible={hovering || fullscreenOpen}
           className={showOverlayScrollbar ? "pr-3.5 z-30" : "z-30"}
         >

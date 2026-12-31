@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import type { CellValue, DashboardContent, DashboardMetricWidget } from "@alook/shared/dashboard"
@@ -319,5 +321,36 @@ describe("AlookDashboardView", () => {
     }
     render(<AlookDashboardView title="Inventory" content={content} />)
     expect(screen.getByText("Showing 40 of 50 rows")).toBeInTheDocument()
+  })
+
+  it("localizes note widget kickers and boolean table cells across locales", () => {
+    const content: DashboardContent = {
+      datasets: {
+        flags: {
+          columns: [
+            { key: "name", label: "Flag", type: "text" },
+            { key: "enabled", label: "Active", type: "boolean" },
+          ],
+          rows: [
+            ["Rollout", true],
+            ["Legacy", false],
+          ],
+        },
+      },
+      widgets: [
+        { id: "note_1", type: "text", title: "Release Note", text: "Ready" },
+        { id: "tbl_1", type: "table", title: "Flags", dataset: "flags" },
+      ],
+    }
+    try {
+      setLocale("zh-CN", { reload: false })
+      const view = render(<AlookDashboardView title="Status" content={content} />)
+      expect(view.getByText(m.community_pages_dashboard_bool_yes())).toBeInTheDocument()
+      expect(view.getByText(m.community_pages_dashboard_bool_no())).toBeInTheDocument()
+      expect(view.getByText(m.community_pages_dashboard_kicker_table())).toBeInTheDocument()
+      view.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })
