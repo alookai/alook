@@ -9,7 +9,7 @@ import { TypewriterVisual } from "@/components/brand/typewriter-visual";
 import { useHydratedClient } from "@/hooks/use-hydrated-client";
 import { resolveErrorHomeHref } from "@/lib/native-app-routes";
 
-const INK_COLOR = "var(--tn-ink, #1f1a15)";
+const INK_COLOR = "var(--tn-text, #1f1a15)";
 
 export function TypewriterStatusPage({
 	from,
@@ -67,7 +67,7 @@ export function TypewriterStatusPage({
 									fontSize: "15px",
 									color: INK_COLOR,
 									lineHeight: 1.7,
-									borderBottom: "1px solid oklch(0.15 0.01 55 / 10%)",
+									borderBottom: "1px solid var(--tn-line, oklch(0.15 0.01 55 / 10%))",
 									paddingBottom: "10px",
 									marginBottom: "12px",
 								}}

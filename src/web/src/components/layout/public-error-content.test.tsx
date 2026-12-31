@@ -40,4 +40,14 @@ describe("shared public error presentation", () => {
     const html = renderToStaticMarkup(component)
     expect(html).toContain('data-next-link="true" href="/c/me"')
   })
+
+  it.each([
+    ["error", <ErrorContent key="error-theme" reset={() => {}} />],
+    ["not found", <NotFoundContent key="not-found-theme" />],
+  ])("uses theme-adaptive --tn-text and --tn-line tokens on %s paper", (_label, component) => {
+    const html = renderToStaticMarkup(component)
+    expect(html).toContain("var(--tn-text, #1f1a15)")
+    expect(html).toContain("var(--tn-line, oklch(0.15 0.01 55 / 10%))")
+    expect(html).not.toContain("--tn-ink")
+  })
 })

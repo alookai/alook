@@ -112,6 +112,13 @@ describe("typewriter paper", () => {
     expect(screen.getByText("Undeliverable — page not found")).toBeTruthy();
     expect(screen.queryByRole("img", { name: /Alook workspace/ })).toBeNull();
   });
+
+  it("defers --tw-paper to stylesheet theme rules instead of inline style", () => {
+    const { container } = render(<TypewriterVisual animateEntrance={false} />);
+    const visual = container.querySelector<HTMLElement>(".typewriter-visual")!;
+    expect(visual.style.getPropertyValue("--tw-paper")).toBe("");
+    expect(visual.style.getPropertyValue("--tw-body")).not.toBe("");
+  });
 });
 
 describe("homepage hover pose", () => {

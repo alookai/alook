@@ -18,7 +18,6 @@ const TW_VARS: React.CSSProperties = {
   "--tw-body-top": "oklch(0.28 0.01 60)",
   "--tw-chrome": "oklch(0.72 0.01 75)",
   "--tw-chrome-hi": "oklch(0.82 0.005 80)",
-  "--tw-paper": "oklch(0.97 0.008 80)",
   "--tw-blob": "var(--tw-blob-theme, oklch(0.88 0.025 82))",
 } as React.CSSProperties;
 
