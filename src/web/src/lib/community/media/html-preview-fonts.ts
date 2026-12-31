@@ -1,6 +1,33 @@
 export type HtmlPreviewFont = { family: string; weight: string; style: string; url: string }
 
-export function collectHtmlPreviewFonts(document: Document, families: string): HtmlPreviewFont[] {
+type CachedDocumentFonts = {
+  sheets: CSSStyleSheet[]
+  byFamilies: Map<string, readonly HtmlPreviewFont[]>
+}
+
+const collectedFontsCache = new WeakMap<Document, CachedDocumentFonts>()
+
+function hasSameStyleSheets(prev: readonly CSSStyleSheet[], next: StyleSheetList): boolean {
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    if (prev[i] !== next[i]) return false
+  }
+  return true
+}
+
+export function collectHtmlPreviewFonts(
+  document: Document,
+  families: string,
+): readonly HtmlPreviewFont[] {
+  const sheetList = document.styleSheets
+  let docCache = collectedFontsCache.get(document)
+  if (!docCache || !hasSameStyleSheets(docCache.sheets, sheetList)) {
+    docCache = { sheets: Array.from(sheetList), byFamilies: new Map() }
+    collectedFontsCache.set(document, docCache)
+  }
+  const cached = docCache.byFamilies.get(families)
+  if (cached) return cached
+
   const names = new Set(families.split(",").map((name) => name.trim().replace(/^["']|["']$/g, "")))
   const fonts = new Map<string, HtmlPreviewFont>()
   function visit(rules: CSSRuleList, base: string) {
@@ -16,10 +43,14 @@ export function collectHtmlPreviewFonts(document: Document, families: string): H
       } else if ("cssRules" in rule) visit((rule as CSSGroupingRule).cssRules, base)
     }
   }
-  for (const sheet of Array.from(document.styleSheets)) {
+  for (const sheet of docCache.sheets) {
     try { visit(sheet.cssRules, sheet.href || document.location.href) } catch {}
   }
-  return [...fonts.values()].slice(0, 4)
+  const result = Object.freeze([...fonts.values()].slice(0, 4))
+  if (result.length > 0) {
+    docCache.byFamilies.set(families, result)
+  }
+  return result
 }
 
 export async function loadHtmlPreviewFonts(fonts: readonly HtmlPreviewFont[], signal: AbortSignal): Promise<string> {

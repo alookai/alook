@@ -61,8 +61,8 @@ import {
 } from "./forum-sidebar-thread-row"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
-  measureCommunityVirtualizerElement,
-  observeCommunityVirtualizerRect,
+  measureCommunityVirtualizerElementFromResizeObserver,
+  observeCommunityVirtualizerRectFromResizeObserver,
 } from "@/hooks/community/virtualizer-react-options"
 
 const CHANNEL_SIDEBAR_VIRTUALIZE_THRESHOLD = 60
@@ -351,8 +351,8 @@ function ChannelSidebarContent({
     },
     overscan: 10,
     initialRect: { width: 240, height: 600 },
-    measureElement: measureCommunityVirtualizerElement,
-    observeElementRect: observeCommunityVirtualizerRect,
+    measureElement: measureCommunityVirtualizerElementFromResizeObserver,
+    observeElementRect: observeCommunityVirtualizerRectFromResizeObserver,
   })
   const virtualEntries = shouldVirtualize ? sidebarVirtualizer.getVirtualItems() : []
 

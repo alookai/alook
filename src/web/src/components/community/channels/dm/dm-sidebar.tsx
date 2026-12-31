@@ -84,7 +84,7 @@ import { compactRequestCount } from "@/lib/community/social/friend-requests"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElement,
-  observeCommunityVirtualizerRect,
+  observeCommunityVirtualizerRectFromResizeObserver,
   useVirtualizerOrderMeasure,
 } from "@/hooks/community/virtualizer-react-options"
 
@@ -526,7 +526,7 @@ export const DmSidebar = memo(function DmSidebar({
     overscan: 10,
     initialRect: { width: 240, height: 600 },
     measureElement: measureCommunityVirtualizerElement,
-    observeElementRect: observeCommunityVirtualizerRect,
+    observeElementRect: observeCommunityVirtualizerRectFromResizeObserver,
   })
   useVirtualizerOrderMeasure(virtualizer, dmOrderKey)
   const virtualItems = virtualizer.getVirtualItems()

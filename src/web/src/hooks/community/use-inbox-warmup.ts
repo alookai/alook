@@ -17,8 +17,24 @@ import { communityScopeAllowsAccess } from "@/stores/community/ws-store"
 const INBOX_CHUNK_WARMUP_DELAY_MS = 1_000
 const INBOX_MESSAGES_WARMUP_DELAY_MS = 4_000
 const INBOX_IDLE_WARMUP_TIMEOUT_MS = 1_500
+const INBOX_POST_SWITCH_IDLE_TIMEOUT_MS = 250
 
 type InboxWarmupTarget = { channelId: string; throughSeq: number; serverId?: string }
+
+function isChannelWindowSettled(queryClient: QueryClient, channelId: string): boolean {
+  const cache = queryClient.getQueryCache()
+  const queries = [
+    ...cache.findAll({ queryKey: communityKeys.channelMessages(channelId) }),
+    ...cache.findAll({ queryKey: communityKeys.conversationEntries(channelId) }),
+  ]
+  if (queries.length === 0) return false
+  let hasData = false
+  for (const query of queries) {
+    if (query.state.fetchStatus === "fetching") return false
+    if (query.state.data !== undefined) hasData = true
+  }
+  return hasData
+}
 
 function prefetchInboxUnreadTargets(queryClient: QueryClient, targets: readonly InboxWarmupTarget[]): void {
   if (isDataSaverEnabled()) return
@@ -83,20 +99,75 @@ export function useInboxWarmup(
     if (isDataSaverEnabled() || typeof window === "undefined") return
     let cancelChunkIdle: (() => void) | undefined
     let cancelMessagesIdle: (() => void) | undefined
-    const chunkTimer = window.setTimeout(() => {
-      if (isDataSaverEnabled()) return
+    let chunkScheduled = false
+    let messagesScheduled = false
+    let switchedChannelSettled = false
+    const registry = getCommunityDbRegistry(queryClient)
+    let initialChannelId = registry?.runtime.ui.get().currentChannelId ?? null
+
+    let unsubscribeUi: (() => void) | undefined
+    let unsubscribeCache: (() => void) | undefined
+    const cleanupPostSwitchWatchers = () => {
+      unsubscribeUi?.()
+      unsubscribeUi = undefined
+      unsubscribeCache?.()
+      unsubscribeCache = undefined
+    }
+
+    const scheduleChunkWarmup = (timeoutMs: number) => {
+      if (chunkScheduled || isDataSaverEnabled()) return
+      chunkScheduled = true
+      window.clearTimeout(chunkTimer)
       cancelChunkIdle = scheduleIdleTask(() => {
-        preloadChunk()
-      }, INBOX_IDLE_WARMUP_TIMEOUT_MS)
-    }, INBOX_CHUNK_WARMUP_DELAY_MS)
-    const messagesTimer = window.setTimeout(() => {
-      if (isDataSaverEnabled()) return
+        if (!isDataSaverEnabled()) preloadChunk()
+      }, timeoutMs)
+    }
+
+    const scheduleMessagesWarmup = (timeoutMs: number) => {
+      if (messagesScheduled || isDataSaverEnabled()) return
+      messagesScheduled = true
+      cleanupPostSwitchWatchers()
+      window.clearTimeout(messagesTimer)
       cancelMessagesIdle = scheduleIdleTask(() => {
         const topTarget = targetsRef.current[0]
         if (topTarget) prefetchInboxUnreadTargets(queryClient, [topTarget])
-      }, INBOX_IDLE_WARMUP_TIMEOUT_MS)
+      }, timeoutMs)
+    }
+
+    const chunkTimer = window.setTimeout(() => {
+      scheduleChunkWarmup(INBOX_IDLE_WARMUP_TIMEOUT_MS)
+    }, INBOX_CHUNK_WARMUP_DELAY_MS)
+    const messagesTimer = window.setTimeout(() => {
+      scheduleMessagesWarmup(INBOX_IDLE_WARMUP_TIMEOUT_MS)
     }, INBOX_MESSAGES_WARMUP_DELAY_MS)
+
+    const maybeWarmAfterSwitch = () => {
+      if (messagesScheduled || isDataSaverEnabled() || !registry) return
+      if (!switchedChannelSettled) {
+        const currentChannelId = registry.runtime.ui.get().currentChannelId
+        if (!currentChannelId) return
+        if (initialChannelId === null) {
+          initialChannelId = currentChannelId
+          return
+        }
+        if (currentChannelId === initialChannelId) return
+        if (!isChannelWindowSettled(queryClient, currentChannelId)) return
+        switchedChannelSettled = true
+      }
+      scheduleChunkWarmup(INBOX_POST_SWITCH_IDLE_TIMEOUT_MS)
+      if (targetsRef.current[0]) {
+        scheduleMessagesWarmup(INBOX_POST_SWITCH_IDLE_TIMEOUT_MS)
+      }
+    }
+
+    if (registry) {
+      const uiSubscription = registry.runtime.ui.subscribe(maybeWarmAfterSwitch)
+      unsubscribeUi = () => uiSubscription.unsubscribe()
+      unsubscribeCache = queryClient.getQueryCache().subscribe(maybeWarmAfterSwitch)
+    }
+
     return () => {
+      cleanupPostSwitchWatchers()
       window.clearTimeout(chunkTimer)
       window.clearTimeout(messagesTimer)
       cancelChunkIdle?.()
