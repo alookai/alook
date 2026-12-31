@@ -5,6 +5,7 @@ import {
   WS_USER_ID_RE,
   signWsUpgradeAuth,
 } from "@alook/shared"
+import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import {
   ALOOK_PUBLIC_FAVICON_ICO_BASE64,
   ALOOK_PUBLIC_LOGO_SVG,
@@ -21,6 +22,7 @@ import {
   shouldInstrumentServerTiming,
 } from "./middleware/server-timing"
 import { maintainAccounts } from "./services/account-maintenance/maintain"
+import { recordAnalyticsEvent } from "./services/analytics"
 import {
   handleHtmlPreviewHost,
   resolveHtmlPreviewRequestUrl,
@@ -242,6 +244,7 @@ const worker: ExportedHandler<ApiEnv> = {
     }
 
     let resolvedEnv: ApiEnv
+    const secretStartedAt = Date.now()
     try {
       resolvedEnv = await resolveWorkerSecrets(env, API_SECRET_SPECS)
     } catch (err) {
@@ -253,6 +256,15 @@ const worker: ExportedHandler<ApiEnv> = {
           binding: err.binding,
           reason: err.reason,
         }))
+        recordAnalyticsEvent(env, {
+          kind: "operation",
+          name: "worker.secret_resolve",
+          surface: "api",
+          target: sanitizeAnalyticsSlug(err.binding, "unknown_secret"),
+          outcome: "error",
+          errorCode: err.reason,
+          durationMs: Math.max(0, Date.now() - secretStartedAt),
+        })
         return Response.json(
           { error: "service temporarily unavailable" },
           {

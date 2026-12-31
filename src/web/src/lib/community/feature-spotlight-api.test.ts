@@ -1,13 +1,18 @@
+import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { FeatureSpotlightCatalogEntry } from "@alook/shared/feature-spotlight"
 
 const transportMock = vi.hoisted(() => ({
   getFeatureSpotlightState: vi.fn(),
   dismissFeatureSpotlight: vi.fn(),
+  trackAnalyticsEvent: vi.fn(),
 }))
 
 vi.mock("@/lib/alook-sdk", () => ({
   webInternalTransport: transportMock,
+}))
+vi.mock("@/lib/analytics-foundation", () => ({
+  trackAnalyticsEvent: (...args: unknown[]) => transportMock.trackAnalyticsEvent(...args),
 }))
 
 import {
@@ -61,6 +66,7 @@ describe("feature-spotlight-api", () => {
   beforeEach(() => {
     transportMock.getFeatureSpotlightState.mockReset()
     transportMock.dismissFeatureSpotlight.mockReset()
+    transportMock.trackAnalyticsEvent.mockReset()
   })
 
   afterEach(() => {
@@ -202,13 +208,17 @@ describe("feature-spotlight-api", () => {
     expect(res.action).toBe("cta_clicked")
   })
 
-  it("fetches and validates spotlight scene bundles fail-closed", async () => {
+  it("fetches and validates spotlight scene bundles fail-closed with 0-PII telemetry", async () => {
     const validHtml = '<style>.stage{opacity:1}</style><div class="stage"></div>'
+    const abortErr = new DOMException("The operation was aborted.", "AbortError")
     const fetchSpy = vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response(validHtml, { status: 200 }))
       .mockResolvedValueOnce(new Response("<script>alert(1)</script>", { status: 200 }))
       .mockResolvedValueOnce(new Response("not found", { status: 404 }))
+      .mockResolvedValueOnce(new Response("upstream error", { status: 503 }))
+      .mockResolvedValueOnce(new Response("forbidden", { status: 403 }))
       .mockRejectedValueOnce(new TypeError("offline"))
+      .mockRejectedValueOnce(abortErr)
 
     const controller = new AbortController()
     const sceneUrl = "/api/public/spotlights/assets/rel-26-12/1111111111111111.html"
@@ -223,7 +233,13 @@ describe("feature-spotlight-api", () => {
       .resolves.toBeNull()
     await expect(fetchSpotlightSceneBundle("/api/public/spotlights/assets/rel-26-12/3333333333333333.html"))
       .resolves.toBeNull()
+    await expect(fetchSpotlightSceneBundle("/api/public/spotlights/assets/rel-26-12/5555555555555555.html"))
+      .resolves.toBeNull()
+    await expect(fetchSpotlightSceneBundle("/api/public/spotlights/assets/rel-26-12/6666666666666666.html"))
+      .resolves.toBeNull()
     await expect(fetchSpotlightSceneBundle("/api/public/spotlights/assets/rel-26-12/4444444444444444.html"))
+      .resolves.toBeNull()
+    await expect(fetchSpotlightSceneBundle("/api/public/spotlights/assets/rel-26-12/7777777777777777.html"))
       .resolves.toBeNull()
 
     const aborted = new AbortController()
@@ -231,5 +247,25 @@ describe("feature-spotlight-api", () => {
     await expect(fetchSpotlightSceneBundle(sceneUrl, aborted.signal))
       .resolves.toBeNull()
     await expect(fetchSpotlightSceneBundle("")).resolves.toBeNull()
+
+    const events = transportMock.trackAnalyticsEvent.mock.calls.map(
+      (call) => call[0] as Record<string, unknown>,
+    )
+    expect(events).toHaveLength(6)
+    for (const ev of events) {
+      expect(parseAnalyticsEvent(ev)).not.toBeNull()
+      expect(ev.kind).toBe("operation")
+      expect(ev.name).toBe("spotlight.scene_load")
+      expect(ev.surface).toBe("spotlight")
+      expect(ev.target).toBe("scene_bundle")
+      expect(typeof ev.durationMs).toBe("number")
+    }
+    expect(events[0]).toMatchObject({ outcome: "ok" })
+    expect(events[0]!.errorCode).toBeUndefined()
+    expect(events[1]).toMatchObject({ outcome: "error", errorCode: "invalid_scene_bundle" })
+    expect(events[2]).toMatchObject({ outcome: "error", errorCode: "http_404" })
+    expect(events[3]).toMatchObject({ outcome: "error", errorCode: "http_5xx" })
+    expect(events[4]).toMatchObject({ outcome: "error", errorCode: "http_error" })
+    expect(events[5]).toMatchObject({ outcome: "error", errorCode: "network_error" })
   })
 })

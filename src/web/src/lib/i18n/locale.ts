@@ -38,6 +38,7 @@ type LocaleBootErrorCode =
   | "cookie_blocked"
   | "ssr_cookie_drift"
   | "invalid_stored_locale"
+  | "dict_load_failed"
 
 export interface LocaleBootRecord {
   locale: SupportedLocale
@@ -457,7 +458,10 @@ export function buildClientShellDictBootstrapScript(
     `(()=>{try{let W=window,l=W.__ALOOK_LOCALE__,m=${mapJson},u=l&&l!=="en"?m[l]:0;`
     + `if(!u||W.__ALOOK_LOCALE_DICT_LOCALE__===l)return;`
     + `W.__ALOOK_LOCALE_DICT_READY__=new Promise(r=>{let s=document.createElement("script");`
-    + `s.src=u;s.onload=s.onerror=()=>{delete W.__ALOOK_LOCALE_DICT_READY__;r()};`
+    + `s.src=u;s.onload=()=>{delete W.__ALOOK_LOCALE_DICT_READY__;r()};`
+    + `s.onerror=()=>{let b=W.__ALOOK_LOCALE_BOOT__;if(b){b.outcome="error";`
+    + `b.errorCode=b.errorCode||"dict_load_failed"}W.__ALOOK_LOCALE_DICT_FAILED__=1;`
+    + `delete W.__ALOOK_LOCALE_DICT_READY__;r()};`
     + `document.head.appendChild(s)})}catch{}})();`
   )
 }

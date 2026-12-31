@@ -332,10 +332,12 @@ describe("API worker PUBLIC_SHARE_HOSTS trailing-dot normalization", () => {
       expect(secondEnv.BETTER_AUTH_SECRET).toBe("store-auth-v2")
       expect(authGet).toHaveBeenCalledTimes(2)
 
-      // 3. ENCRYPTION_KEY_STORE failure fails closed BEFORE app.fetch so bot-webhook-crypto never falls back to BETTER_AUTH_SECRET
+      // 3. ENCRYPTION_KEY_STORE failure fails closed BEFORE app.fetch so bot-webhook-crypto never falls back
       mocks.appFetch.mockClear()
+      const writeDataPoint = vi.fn()
       const encFailEnv = {
         ...storeEnv,
+        ANALYTICS: { writeDataPoint },
         ENCRYPTION_KEY_STORE: {
           get: vi.fn(async () => {
             throw new Error("2058cd966d2745b99f5473c12b4b587b secret-value-leaked")
@@ -359,6 +361,53 @@ describe("API worker PUBLIC_SHARE_HOSTS trailing-dot normalization", () => {
       expect(logged).toContain("ENCRYPTION_KEY_STORE")
       expect(logged).not.toContain("2058cd966d2745b99f5473c12b4b587b")
       expect(logged).not.toContain("secret-value-leaked")
+
+      expect(writeDataPoint).toHaveBeenCalledTimes(1)
+      const dp = writeDataPoint.mock.calls[0]![0] as { blobs: string[]; doubles: number[] }
+      expect(dp.blobs[0]).toBe("operation")
+      expect(dp.blobs[1]).toBe("worker.secret_resolve")
+      expect(dp.blobs[3]).toBe("api")
+      expect(dp.blobs[4]).toBe("server")
+      expect(dp.blobs[5]).toMatch(/^\d+\.\d+\.\d+/)
+      expect(dp.blobs[6]).toBe("api")
+      expect(dp.blobs[7]).toBe("encryption_key_store")
+      expect(dp.blobs[8]).toBe("error")
+      expect(dp.blobs[9]).toBe("read_failed")
+      expect(dp.doubles[0]).toBeGreaterThanOrEqual(0)
+
+      // 4. Empty secret value & missing binding emit distinct lowercase WAE error codes
+      writeDataPoint.mockClear()
+      const emptyAuthEnv = {
+        ...storeEnv,
+        ANALYTICS: { writeDataPoint },
+        BETTER_AUTH_SECRET_STORE: { get: vi.fn(async () => "   ") },
+      } as unknown as ApiEnv
+      const emptyRes = await worker.fetch!(
+        new Request("https://alook.ai/api/health/auth", { method: "GET" }),
+        emptyAuthEnv,
+        makeCtx(),
+      )
+      expect(emptyRes.status).toBe(503)
+      const emptyDp = writeDataPoint.mock.calls[0]![0] as { blobs: string[] }
+      expect(emptyDp.blobs[7]).toBe("better_auth_secret_store")
+      expect(emptyDp.blobs[9]).toBe("empty_value")
+
+      writeDataPoint.mockClear()
+      const missingMediaEnv = {
+        ...storeEnv,
+        ENVIRONMENT: "production",
+        ANALYTICS: { writeDataPoint },
+        MEDIA_SIGNING_SECRET_STORE: undefined,
+      } as unknown as ApiEnv
+      const missingRes = await worker.fetch!(
+        new Request("https://alook.ai/api/health/auth", { method: "GET" }),
+        missingMediaEnv,
+        makeCtx(),
+      )
+      expect(missingRes.status).toBe(503)
+      const missingDp = writeDataPoint.mock.calls[0]![0] as { blobs: string[] }
+      expect(missingDp.blobs[7]).toBe("media_signing_secret_store")
+      expect(missingDp.blobs[9]).toBe("binding_missing")
     } finally {
       errorSpy.mockRestore()
     }

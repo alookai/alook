@@ -150,6 +150,8 @@ describe("i18n locale resolver", () => {
       "zh-CN": "/_next/static/i18n/zh-CN.0123456789ab.js",
     })
     expect(shellDictScript).toContain("__ALOOK_LOCALE_DICT_READY__")
+    expect(shellDictScript).toContain("__ALOOK_LOCALE_DICT_FAILED__")
+    expect(shellDictScript).toContain("dict_load_failed")
     expect(shellDictScript).toContain("/_next/static/i18n/zh-CN.0123456789ab.js")
     expect(getDocumentSsrLocale()).toBe("en")
 

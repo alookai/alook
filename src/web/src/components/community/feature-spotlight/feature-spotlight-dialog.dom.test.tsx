@@ -398,10 +398,17 @@ describe("FeatureSpotlightDialog (Option C)", () => {
       expect(fetchSpy).toHaveBeenCalledTimes(1)
     })
     expect(document.querySelector('[data-slot="spotlight-scene-bundle"] iframe')).toBeNull()
-    first.unmount()
 
-    // Second open retries fetch instead of serving a poisoned cached null
-    render(
+    // Toggling open false -> true on a mounted dialog clears per-open failures and retries cleanly
+    first.rerender(
+      <FeatureSpotlightDialog
+        open={false}
+        onOpenChange={vi.fn()}
+        spotlight={singleSlideSpotlight}
+        locale="en"
+      />,
+    )
+    first.rerender(
       <FeatureSpotlightDialog
         open
         onOpenChange={vi.fn()}
@@ -414,5 +421,6 @@ describe("FeatureSpotlightDialog (Option C)", () => {
       expect(iframe?.getAttribute("srcdoc")).toContain('data-scene-id="partner-themes"')
     })
     expect(fetchSpy).toHaveBeenCalledTimes(2)
+    first.unmount()
   })
 })

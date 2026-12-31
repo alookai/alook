@@ -9,6 +9,7 @@ import {
   type FeatureSpotlightDismissAction,
 } from "@alook/shared/feature-spotlight"
 import { webInternalTransport } from "@/lib/alook-sdk"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { isAbortError } from "@/lib/errors"
 
 export const PUBLIC_FEATURE_SPOTLIGHTS_ENDPOINT = "/api/public/spotlights"
@@ -144,22 +145,61 @@ export async function postFeatureSpotlightDismiss(
   )
 }
 
+type SpotlightSceneLoadErrorCode =
+  | "http_404"
+  | "http_5xx"
+  | "http_error"
+  | "invalid_scene_bundle"
+  | "network_error"
+
+function recordSpotlightSceneLoad(
+  startedAt: number,
+  errorCode?: SpotlightSceneLoadErrorCode,
+): void {
+  trackAnalyticsEvent({
+    kind: "operation",
+    name: "spotlight.scene_load",
+    surface: "spotlight",
+    target: "scene_bundle",
+    outcome: errorCode ? "error" : "ok",
+    ...(errorCode ? { errorCode } : {}),
+    durationMs: Math.max(0, Date.now() - startedAt),
+  })
+}
+
 export async function fetchSpotlightSceneBundle(
   url: string,
   signal?: AbortSignal,
 ): Promise<string | null> {
   if (!url || signal?.aborted) return null
+  const startedAt = Date.now()
   try {
     const response = await fetch(url, {
       method: "GET",
       headers: { Accept: "text/plain" },
       ...(signal ? { signal } : {}),
     })
-    if (!response.ok) return null
+    if (!response.ok) {
+      const errorCode: SpotlightSceneLoadErrorCode = response.status === 404
+        ? "http_404"
+        : response.status >= 500
+          ? "http_5xx"
+          : "http_error"
+      recordSpotlightSceneLoad(startedAt, errorCode)
+      return null
+    }
     const text = await response.text()
     const checked = validateSpotlightSceneBundle(text)
-    return checked.ok ? checked.html : null
-  } catch {
+    if (!checked.ok) {
+      recordSpotlightSceneLoad(startedAt, "invalid_scene_bundle")
+      return null
+    }
+    recordSpotlightSceneLoad(startedAt)
+    return checked.html
+  } catch (error) {
+    if (!signal?.aborted && !isAbortError(error)) {
+      recordSpotlightSceneLoad(startedAt, "network_error")
+    }
     return null
   }
 }

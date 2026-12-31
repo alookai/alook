@@ -1,4 +1,6 @@
+import { StrictMode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import type { FeatureSpotlightCatalogEntry } from "@alook/shared/feature-spotlight"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
@@ -30,6 +32,10 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 const mocks = vi.hoisted(() => ({
   fetchCatalog: vi.fn<() => Promise<FeatureSpotlightCatalogResponse>>(),
   fetchState: vi.fn<() => Promise<FeatureSpotlightUserState>>(),
+  fetchSceneBundle: vi.fn<(...args: unknown[]) => Promise<string | null>>(
+    async () => '<div class="stage"></div>',
+  ),
+  realFetchSceneBundle: null as null | ((url: string, signal?: AbortSignal) => Promise<string | null>),
   postDismiss: vi.fn(),
   openQuickSwitcher: vi.fn(),
   openExternalLink: vi.fn(),
@@ -49,13 +55,17 @@ vi.mock("@alook/shared/mode", async (importOriginal) => ({
   isMobile: () => mocks.mobile,
   getClientPlatform: () => mocks.clientPlatform,
 }))
-vi.mock("@/lib/community/feature-spotlight-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/community/feature-spotlight-api")>()),
-  fetchFeatureSpotlightCatalog: () => mocks.fetchCatalog(),
-  fetchFeatureSpotlightUserState: () => mocks.fetchState(),
-  fetchSpotlightSceneBundle: vi.fn(async () => '<div class="stage"></div>'),
-  postFeatureSpotlightDismiss: (...args: unknown[]) => mocks.postDismiss(...args),
-}))
+vi.mock("@/lib/community/feature-spotlight-api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/community/feature-spotlight-api")>()
+  mocks.realFetchSceneBundle = actual.fetchSpotlightSceneBundle
+  return {
+    ...actual,
+    fetchFeatureSpotlightCatalog: () => mocks.fetchCatalog(),
+    fetchFeatureSpotlightUserState: () => mocks.fetchState(),
+    fetchSpotlightSceneBundle: (...args: unknown[]) => mocks.fetchSceneBundle(...args),
+    postFeatureSpotlightDismiss: (...args: unknown[]) => mocks.postDismiss(...args),
+  }
+})
 vi.mock("@/hooks/community/use-quick-switcher-shortcut", () => ({
   openQuickSwitcher: () => mocks.openQuickSwitcher(),
 }))
@@ -350,12 +360,17 @@ describe("FeatureSpotlightGate & Option C host", () => {
     await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-cta")).toBeTruthy())
     fireEvent.click(screen.getByTestId("community-feature-spotlight-cta"))
     expect(openUserSettings).toHaveBeenCalledWith("appearance")
-    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
+    const dispatchCalls = mocks.trackAnalyticsEvent.mock.calls
+      .map((call) => call[0] as Record<string, unknown>)
+      .filter((ev) => ev.name === "app_action.dispatch")
+    expect(dispatchCalls[0]).toEqual(expect.objectContaining({
       name: "app_action.dispatch",
       surface: "spotlight",
       target: "open_settings",
       outcome: "ok",
     }))
+    expect(typeof dispatchCalls[0]!.durationMs).toBe("number")
+    expect(dispatchCalls[0]!.durationMs as number).toBeGreaterThanOrEqual(0)
 
     // 2. open_server_settings WITH active server + admin role -> navigates to /c/channels/s_1?settings=1&section=appearance
     act(() => { runtime.ui.actions.setCurrentServerId("s_1") })
@@ -567,5 +582,239 @@ describe("FeatureSpotlightGate & Option C host", () => {
     expect(cancelSpy).toHaveBeenCalledWith({ queryKey: FEATURE_SPOTLIGHT_CATALOG_QUERY_KEY })
     expect(cancelSpy).toHaveBeenCalledWith({ queryKey: featureSpotlightStateQueryKey("u_1") })
     view.unmount()
+  })
+
+  it("emits StrictMode-safe spotlight.shown once per open, dedupes prefetches, and tracks downloads", async () => {
+    mocks.fetchSceneBundle.mockClear()
+    const twoSlideSpotlight = makeSpotlight({
+      id: "rel-27-01",
+      payload: {
+        schemaVersion: 1,
+        platforms: ["web", "desktop", "mobile", "ios", "android"],
+        minAccountAgeHours: 24,
+        allowIfSentMessage: true,
+        slides: [
+          {
+            headline: { en: "Slide One" },
+            summary: { en: "First slide summary." },
+            visual: {
+              kind: "scene_bundle",
+              assetKey: "rel-27-01/1111111111111111.html",
+              alt: { en: "Slide one preview" },
+            },
+            cta: { type: "none" },
+          },
+          {
+            headline: { en: "Download Apps" },
+            summary: { en: "Install desktop and mobile apps." },
+            visual: {
+              kind: "scene_bundle",
+              assetKey: "rel-27-01/2222222222222222.html",
+              alt: { en: "Slide two preview" },
+            },
+            cta: { type: "navigate_internal", path: "/download", label: { en: "Download" } },
+          },
+        ],
+      },
+    })
+    mocks.fetchCatalog.mockResolvedValue({
+      schemaVersion: 1,
+      activeSpotlights: [twoSlideSpotlight],
+      latestSpotlight: twoSlideSpotlight,
+    })
+    mocks.fetchState.mockResolvedValue({
+      dismissedIds: [],
+      accountCreatedAt: "2026-01-01T00:00:00.000Z",
+      hasSentMessage: true,
+    })
+    mocks.postDismiss.mockResolvedValue({
+      spotlightId: twoSlideSpotlight.id,
+      action: "dismissed",
+      dismissedAt: "2026-12-31T22:00:00.000Z",
+    })
+
+    const { client: qc, registry } = await createCommunityQueryOwner()
+    const view = render(
+      <CommunityTestProvider client={qc} registry={registry}>
+        <StrictMode>
+          <FeatureSpotlightGate accountId="u_strict" breakpoint="desktop" hasActiveShellOverlay={false} />
+        </StrictMode>
+      </CommunityTestProvider>,
+    )
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(FEATURE_SPOTLIGHT_DWELL_MS + 50) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+    vi.useRealTimers()
+    await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-dialog")).toBeTruthy())
+
+    const shownEvents = () => mocks.trackAnalyticsEvent.mock.calls
+      .map((call) => call[0] as Record<string, unknown>)
+      .filter((ev) => ev.name === "spotlight.shown")
+
+    expect(shownEvents()).toHaveLength(1)
+    expect(parseAnalyticsEvent(shownEvents()[0])).not.toBeNull()
+    expect(shownEvents()[0]).toEqual({
+      kind: "feature",
+      name: "spotlight.shown",
+      surface: "spotlight_auto",
+      target: "rel-27-01",
+    })
+
+    // Switching to prefetched slide 2 must not trigger a duplicate scene fetch.
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-dot-1"))
+    await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-cta").textContent).toBe("Download"))
+    expect(mocks.fetchSceneBundle).toHaveBeenCalledTimes(2)
+
+    // Clicking /download CTA dispatches with target=navigate_download and numeric durationMs.
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-cta"))
+    await waitFor(() => expect(screen.queryByTestId("community-feature-spotlight-dialog")).toBeNull())
+    const dlDispatch = mocks.trackAnalyticsEvent.mock.calls
+      .map((call) => call[0] as Record<string, unknown>)
+      .find((ev) => ev.name === "app_action.dispatch")
+    expect(dlDispatch).toEqual(expect.objectContaining({
+      kind: "operation",
+      name: "app_action.dispatch",
+      surface: "spotlight",
+      target: "navigate_download",
+      outcome: "ok",
+    }))
+    expect(typeof dlDispatch?.durationMs).toBe("number")
+
+    // Reopening manually emits spotlight.shown once more with surface=spotlight_manual.
+    act(() => { openFeatureSpotlightModal() })
+    await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-dialog")).toBeTruthy())
+    expect(shownEvents()).toHaveLength(2)
+    expect(shownEvents()[1]).toEqual({
+      kind: "feature",
+      name: "spotlight.shown",
+      surface: "spotlight_manual",
+      target: "rel-27-01",
+    })
+    expect(parseAnalyticsEvent(shownEvents()[1])).not.toBeNull()
+    view.unmount()
+  })
+
+  it("dedupes failing scene loads across slide switches under StrictMode and retries on reopen", async () => {
+    const okScene = '<style>.s{opacity:1}</style><div class="s" id="scene-ok"></div>'
+    const recoveredScene = '<style>.s{opacity:1}</style><div class="s" id="scene-recovered"></div>'
+    let failSlideCalls = 0
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes("2222222222222222.html")) {
+        failSlideCalls += 1
+        return failSlideCalls === 1
+          ? new Response("upstream failure", { status: 500 })
+          : new Response(recoveredScene, { status: 200 })
+      }
+      return new Response(okScene, { status: 200 })
+    })
+    mocks.fetchSceneBundle.mockImplementation((url, signal) =>
+      mocks.realFetchSceneBundle!(String(url), signal as AbortSignal | undefined),
+    )
+
+    const spotlight = makeSpotlight({
+      id: "rel-retry",
+      payload: {
+        schemaVersion: 1,
+        platforms: ["web", "desktop", "mobile", "ios", "android"],
+        minAccountAgeHours: 24,
+        allowIfSentMessage: true,
+        slides: [
+          {
+            headline: { en: "Slide A" },
+            summary: { en: "Healthy slide." },
+            visual: {
+              kind: "scene_bundle",
+              assetKey: "rel-retry/1111111111111111.html",
+              alt: { en: "Healthy preview" },
+            },
+            cta: { type: "none" },
+          },
+          {
+            headline: { en: "Slide B" },
+            summary: { en: "Failing then recovering slide." },
+            visual: {
+              kind: "scene_bundle",
+              assetKey: "rel-retry/2222222222222222.html",
+              alt: { en: "Flaky preview" },
+            },
+            cta: { type: "none" },
+          },
+        ],
+      },
+    })
+    mocks.fetchCatalog.mockResolvedValue({
+      schemaVersion: 1,
+      activeSpotlights: [spotlight],
+      latestSpotlight: spotlight,
+    })
+    mocks.fetchState.mockResolvedValue({
+      dismissedIds: [],
+      accountCreatedAt: "2026-01-01T00:00:00.000Z",
+      hasSentMessage: true,
+    })
+    mocks.postDismiss.mockResolvedValue({
+      spotlightId: spotlight.id,
+      action: "dismissed",
+      dismissedAt: "2026-12-31T22:00:00.000Z",
+    })
+
+    try {
+      const { client: qc, registry } = await createCommunityQueryOwner()
+      const view = render(
+        <CommunityTestProvider client={qc} registry={registry}>
+          <StrictMode>
+            <FeatureSpotlightGate accountId="u_retry" breakpoint="desktop" hasActiveShellOverlay={false} />
+          </StrictMode>
+        </CommunityTestProvider>,
+      )
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(FEATURE_SPOTLIGHT_DWELL_MS + 50) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+      vi.useRealTimers()
+      await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-dialog")).toBeTruthy())
+      await waitFor(() => expect(failSlideCalls).toBe(1))
+
+      // Switch 0 -> 1 -> 0: failing slide 1 must NOT re-fetch or emit duplicate error telemetry
+      fireEvent.click(screen.getByTestId("community-feature-spotlight-dot-1"))
+      await waitFor(() => expect(screen.getByText("Slide B")).toBeTruthy())
+      fireEvent.click(screen.getByTestId("community-feature-spotlight-dot-0"))
+      await waitFor(() => expect(screen.getByText("Slide A")).toBeTruthy())
+      await new Promise((resolveTick) => setTimeout(resolveTick, 20))
+
+      expect(failSlideCalls).toBe(1)
+      const sceneErrors = () => mocks.trackAnalyticsEvent.mock.calls
+        .map((call) => call[0] as Record<string, unknown>)
+        .filter((ev) => ev.name === "spotlight.scene_load" && ev.outcome === "error")
+      expect(sceneErrors()).toHaveLength(1)
+      expect(sceneErrors()[0]).toEqual(expect.objectContaining({
+        kind: "operation",
+        name: "spotlight.scene_load",
+        surface: "spotlight",
+        target: "scene_bundle",
+        outcome: "error",
+        errorCode: "http_5xx",
+      }))
+      expect(parseAnalyticsEvent(sceneErrors()[0])).not.toBeNull()
+
+      // Close and reopen -> clears per-open failed set and retries slide 1 cleanly to recovery
+      fireEvent.click(screen.getByTestId("community-feature-spotlight-close"))
+      await waitFor(() => expect(screen.queryByTestId("community-feature-spotlight-dialog")).toBeNull())
+
+      act(() => { openFeatureSpotlightModal() })
+      await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-dialog")).toBeTruthy())
+      await waitFor(() => expect(failSlideCalls).toBe(2))
+      fireEvent.click(screen.getByTestId("community-feature-spotlight-dot-1"))
+      await waitFor(() => {
+        const iframe = document.querySelector('[data-slot="spotlight-scene-bundle"] iframe')
+        expect(iframe?.getAttribute("srcdoc")).toContain('id="scene-recovered"')
+      })
+      expect(sceneErrors()).toHaveLength(1)
+      expect(fetchSpy).toHaveBeenCalledTimes(3)
+      view.unmount()
+    } finally {
+      mocks.fetchSceneBundle.mockImplementation(async () => '<div class="stage"></div>')
+      fetchSpy.mockRestore()
+    }
   })
 })
