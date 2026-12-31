@@ -330,6 +330,16 @@ export class StructuredLaneAdmissionError extends Error {
 
 export class TransientStartFailureError extends Error {}
 
+export class SpawnStartFailureError extends Error {
+  constructor(
+    message: string,
+    readonly details: JsonObject,
+    readonly retryable: boolean,
+  ) {
+    super(message);
+  }
+}
+
 export function jsonValue(value: unknown): JsonValue {
   if (value === undefined) return null;
   try {

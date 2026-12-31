@@ -425,6 +425,7 @@ function hasCustomQuotaTestHooks(options?: QuotaReaderOptions): boolean {
     options && (
       options.readCredentialsFile
       || options.readKeychain
+      || options.readWindowsDpapi
       || options.fetchUsage
       || options.command
       || options.platform

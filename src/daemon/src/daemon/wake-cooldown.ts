@@ -10,10 +10,18 @@ export const WAKE_COOLDOWN_BACKOFF_MS = [
   30 * 60_000,
   60 * 60_000,
 ] as const;
+export const SPAWN_FAILURE_BACKOFF_MS = [
+  15_000,
+  60_000,
+  5 * 60_000,
+  15 * 60_000,
+] as const;
+export const SPAWN_RAPID_FAILURE_WINDOW_MS = 60_000;
 export const AUTH_WAKE_COOLDOWN_CEILING_MS = 6 * 60 * 60_000;
 export const RESET_HINT_BUFFER_MS = 10_000;
 const MIN_COOLDOWN_MS = 30_000;
 const MAX_COOLDOWN_MS = 7 * 24 * 60 * 60_000;
+const DEFINITIVE_SPAWN_ERRNOS = new Set(["EPERM", "EACCES", "ENOENT", "EISDIR", "ENOTDIR"]);
 
 const RATE_LIMIT_MESSAGE_RE = new RegExp(
   [
@@ -54,7 +62,7 @@ export type BackgroundWakeSource =
   | "liveness_reminder";
 
 export interface WakeCooldownEntry {
-  readonly kind: "usage_limit" | "rate_limit" | "auth";
+  readonly kind: "usage_limit" | "rate_limit" | "auth" | "spawn_failure";
   readonly code: string;
   readonly untilMs: number;
   readonly consecutiveFailures: number;
@@ -74,6 +82,8 @@ export interface WakeCooldownRuntimeError {
   readonly accountId?: string | null;
   readonly resetsAt?: string;
   readonly hasCustomEndpoint?: boolean;
+  readonly spawnStage?: string;
+  readonly errno?: string;
 }
 
 export interface WakeCooldownOptions {
@@ -117,6 +127,7 @@ function agentScopeKey(agentId: string): string {
 
 export class WakeCooldownController {
   private readonly entries = new Map<string, WakeCooldownEntry>();
+  private readonly rapidSpawnFailures = new Map<string, { count: number; lastAtMs: number }>();
   private readonly now: () => number;
 
   constructor(private readonly opts: WakeCooldownOptions) {
@@ -158,7 +169,38 @@ export class WakeCooldownController {
       ?? codeLimitKind
       ?? (RATE_LIMIT_MESSAGE_RE.test(info.message) ? "rate_limit" : null);
 
-    if (!auth && !rateOrUsageKind) return null;
+    if (!auth && !rateOrUsageKind) {
+      if (info.code !== "failed_to_start") return null;
+      const key = agentScopeKey(info.agentId);
+      const errno = info.errno?.trim().toUpperCase();
+      const prevRapid = this.rapidSpawnFailures.get(key);
+      const rapidCount = prevRapid && nowMs - prevRapid.lastAtMs <= SPAWN_RAPID_FAILURE_WINDOW_MS
+        ? prevRapid.count + 1
+        : 1;
+      this.rapidSpawnFailures.set(key, { count: rapidCount, lastAtMs: nowMs });
+      if (!DEFINITIVE_SPAWN_ERRNOS.has(errno ?? "") && rapidCount < 2) return null;
+      const prev = this.entries.get(key);
+      const nextFailures = prev?.kind === "spawn_failure" ? prev.consecutiveFailures + 1 : 1;
+      const step = Math.min(nextFailures - 1, SPAWN_FAILURE_BACKOFF_MS.length - 1);
+      const untilMs = nowMs + SPAWN_FAILURE_BACKOFF_MS[step]!;
+      const entry: WakeCooldownEntry = {
+        kind: "spawn_failure",
+        code: info.code,
+        untilMs,
+        consecutiveFailures: nextFailures,
+      };
+      this.entries.set(key, entry);
+      this.opts.log?.info("background wake cooldown armed", {
+        agentId: info.agentId,
+        backendId: info.backendId,
+        code: entry.code,
+        kind: entry.kind,
+        ...(info.spawnStage ? { spawnStage: info.spawnStage } : {}),
+        ...(errno ? { errno } : {}),
+        remainingMs: Math.max(0, entry.untilMs - nowMs),
+      });
+      return entry;
+    }
 
     const key = this.scopeKeyForError(info);
     const prev = this.entries.get(key);
@@ -233,7 +275,9 @@ export class WakeCooldownController {
   }
 
   observeTurnSuccess(agentId: string): void {
-    this.entries.delete(agentScopeKey(agentId));
+    const directKey = agentScopeKey(agentId);
+    this.entries.delete(directKey);
+    this.rapidSpawnFailures.delete(directKey);
     const scope = this.opts.resolveScope(agentId);
     const pool = scope.backendId ? backendToAccountPool(scope.backendId) : null;
     if (pool && !scope.hasCustomEndpoint) {
@@ -253,7 +297,9 @@ export class WakeCooldownController {
   }
 
   clearAgent(agentId: string): void {
-    this.entries.delete(agentScopeKey(agentId));
+    const key = agentScopeKey(agentId);
+    this.entries.delete(key);
+    this.rapidSpawnFailures.delete(key);
   }
 }
 

@@ -108,4 +108,213 @@ describe("Cursor machine account quota", () => {
     const signedOut = await readCursorQuota({ env: {}, platform: "linux", readCredentialsFile: async () => { throw Object.assign(new Error(), { code: "ENOENT" }); } });
     expect(signedOut?.sourceEpoch).not.toBe(fresh?.sourceEpoch);
   });
+
+  it("reads Windows DPAPI auth.dpapi when auth.json points to os-secret-store and leaks zero secrets/paths", async () => {
+    const access = token("win-dpapi-user");
+    const calls: string[] = [];
+    const fetchUsage: typeof fetch = async (_url, init) => {
+      calls.push(new Headers(init?.headers).get("authorization") ?? "");
+      return Response.json(plan);
+    };
+    const readWindowsDpapi = vi.fn(async (dpapiPath: string) => {
+      expect(dpapiPath).toBe(join("/win/Roaming", "Cursor", "auth.dpapi"));
+      return JSON.stringify({ accessToken: access });
+    });
+    const readKeychain = vi.fn(async () => "");
+    const readCredentialsFile = vi.fn(async (filePath: string) => {
+      if (filePath === join("/win/Roaming", "Cursor", "auth.json")) {
+        return JSON.stringify({ storedIn: "os-secret-store" });
+      }
+      throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    });
+
+    const result = await readCursorQuota({
+      env: { APPDATA: "/win/Roaming", LOCALAPPDATA: "/win/Local" },
+      platform: "win32",
+      home: "/win",
+      readCredentialsFile,
+      readWindowsDpapi,
+      readKeychain,
+      fetchUsage,
+    });
+    expect(result).toMatchObject({ status: "available", planName: "Pro" });
+    expect(calls).toEqual([`Bearer ${access}`, `Bearer ${access}`]);
+    expect(readKeychain).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toContain(access);
+    expect(JSON.stringify(result)).not.toContain("/win");
+  });
+
+  it("reads Windows Credential Manager, CURSOR_CONFIG_DIR, ~/.cursor, and %LOCALAPPDATA% fallbacks cleanly", async () => {
+    const fetchUsage: typeof fetch = async (_url, init) => Response.json(
+      new Headers(init?.headers).get("authorization") ? plan : {},
+    );
+    const enoent = () => Object.assign(new Error("missing"), { code: "ENOENT" });
+
+    // 1. Windows Credential Manager fallback when auth.json & auth.dpapi are absent
+    const credToken = token("win-credman-user");
+    const readKeychain = vi.fn(async () => credToken);
+    const credResult = await readCursorQuota({
+      env: { APPDATA: "/win/Roaming", LOCALAPPDATA: "/win/Local" },
+      platform: "win32",
+      home: "/win",
+      readCredentialsFile: async () => { throw enoent(); },
+      readWindowsDpapi: async () => null,
+      readKeychain,
+      fetchUsage,
+    });
+    expect(credResult).toMatchObject({ status: "available", planName: "Pro" });
+    expect(readKeychain).toHaveBeenCalledWith("cursor-access-token", "cursor-user");
+
+    // 2. CURSOR_CONFIG_DIR takes precedence over APPDATA on win32
+    const configToken = token("win-config-dir");
+    const configResult = await readCursorQuota({
+      env: { CURSOR_CONFIG_DIR: "/win/custom", APPDATA: "/win/Roaming", LOCALAPPDATA: "/win/Local" },
+      platform: "win32",
+      home: "/win",
+      readCredentialsFile: async (filePath) => {
+        if (filePath === join("/win/custom", "auth.json")) return JSON.stringify({ accessToken: configToken });
+        throw enoent();
+      },
+      readWindowsDpapi: async () => null,
+      readKeychain: async () => "",
+      fetchUsage,
+    });
+    expect(configResult).toMatchObject({ status: "available", planName: "Pro" });
+
+    // 3. Fallback to ~/.cursor/auth.json and %LOCALAPPDATA%\cursor-agent\auth.json
+    for (const targetPath of [
+      join("/win", ".cursor", "auth.json"),
+      join("/win/Local", "Cursor", "auth.json"),
+      join("/win/Local", "cursor-agent", "auth.json"),
+    ]) {
+      const seenPaths: string[] = [];
+      const res = await readCursorQuota({
+        env: { APPDATA: "/win/Roaming", LOCALAPPDATA: "/win/Local" },
+        platform: "win32",
+        home: "/win",
+        readCredentialsFile: async (filePath) => {
+          seenPaths.push(filePath);
+          if (filePath === targetPath) return JSON.stringify({ accessToken: token("fallback") });
+          throw enoent();
+        },
+        readWindowsDpapi: async () => null,
+        readKeychain: async () => "",
+        fetchUsage,
+      });
+      expect(res).toMatchObject({ status: "available", planName: "Pro" });
+      expect(seenPaths).toContain(targetPath);
+    }
+  });
+
+  it("enforces AGENT_CLI_CREDENTIAL_STORE isolation and honest error mapping on win32", async () => {
+    const fetchUsage = vi.fn();
+    const enoent = () => Object.assign(new Error("missing"), { code: "ENOENT" });
+
+    // file mode NEVER touches DPAPI or Credential Manager even if auth.json says os-secret-store
+    const dpapiSpy = vi.fn(async () => JSON.stringify({ accessToken: "should-not-use" }));
+    const credSpy = vi.fn(async () => "should-not-use");
+    const fileMode = await readCursorQuota({
+      env: { AGENT_CLI_CREDENTIAL_STORE: "file", APPDATA: "/win/Roaming", LOCALAPPDATA: "/win/Local" },
+      platform: "win32",
+      home: "/win",
+      readCredentialsFile: async (filePath) => {
+        if (filePath === join("/win/Roaming", "Cursor", "auth.json")) {
+          return JSON.stringify({ storedIn: "os-secret-store" });
+        }
+        throw enoent();
+      },
+      readWindowsDpapi: dpapiSpy,
+      readKeychain: credSpy,
+      fetchUsage: fetchUsage as typeof fetch,
+    });
+    expect(fileMode).toMatchObject({ status: "error", code: "unauthorized", retryable: false });
+    expect(dpapiSpy).not.toHaveBeenCalled();
+    expect(credSpy).not.toHaveBeenCalled();
+
+    // OS secret store helper failure -> unavailable (retryable: true), NEVER unauthorized
+    const osFail = await readCursorQuota({
+      env: { APPDATA: "/win/Roaming", LOCALAPPDATA: "/win/Local" },
+      platform: "win32",
+      home: "/win",
+      readCredentialsFile: async () => { throw enoent(); },
+      readWindowsDpapi: async () => { throw new Error("dpapi blocked"); },
+      readKeychain: async () => { throw new Error("credman blocked"); },
+      fetchUsage: fetchUsage as typeof fetch,
+    });
+    expect(osFail).toMatchObject({ status: "error", code: "unavailable", retryable: true });
+
+    // Corrupt auth.json -> invalid_response (retryable: true)
+    const corrupt = await readCursorQuota({
+      env: { APPDATA: "/win/Roaming", LOCALAPPDATA: "/win/Local" },
+      platform: "win32",
+      home: "/win",
+      readCredentialsFile: async () => "{not-json",
+      readWindowsDpapi: async () => null,
+      readKeychain: async () => "",
+      fetchUsage: fetchUsage as typeof fetch,
+    });
+    expect(corrupt).toMatchObject({ status: "error", code: "invalid_response", retryable: true });
+
+    // Corrupt DPAPI JSON -> invalid_response (retryable: true), NOT unauthorized
+    const corruptDpapi = await readCursorQuota({
+      env: { APPDATA: "/win/Roaming", LOCALAPPDATA: "/win/Local" },
+      platform: "win32",
+      home: "/win",
+      readCredentialsFile: async () => { throw enoent(); },
+      readWindowsDpapi: async () => "{not-json",
+      readKeychain: async () => "",
+      fetchUsage: fetchUsage as typeof fetch,
+    });
+    expect(corruptDpapi).toMatchObject({ status: "error", code: "invalid_response", retryable: true });
+
+    // Corrupt Credential Manager JSON -> invalid_response (retryable: true), NOT unauthorized
+    const corruptCredMan = await readCursorQuota({
+      env: { APPDATA: "/win/Roaming", LOCALAPPDATA: "/win/Local" },
+      platform: "win32",
+      home: "/win",
+      readCredentialsFile: async () => { throw enoent(); },
+      readWindowsDpapi: async () => null,
+      readKeychain: async () => "{bad-json",
+      fetchUsage: fetchUsage as typeof fetch,
+    });
+    expect(corruptCredMan).toMatchObject({ status: "error", code: "invalid_response", retryable: true });
+
+    // CURSOR_CONFIG_DIR\auth.dpapi works even when CURSOR_CONFIG_DIR\auth.json is absent
+    const dpapiAttempts: string[] = [];
+    const customDpapiFetch = vi.fn(async (url: string) => new Response(JSON.stringify(
+      url.includes("GetPlanInfo")
+        ? { planInfo: { planName: "Pro", includedUsagePeriod: 1 }, isMerged: true }
+        : { planUsage: { totalPercentUsed: 12 }, billingCycleEnd: "1780000000000" },
+    ), { status: 200 }));
+    const customDirDpapi = await readCursorQuota({
+      env: { CURSOR_CONFIG_DIR: "/win/custom", APPDATA: "/win/Roaming", LOCALAPPDATA: "/win/Local" },
+      platform: "win32",
+      home: "/win",
+      readCredentialsFile: async () => { throw enoent(); },
+      readWindowsDpapi: async (dpapiPath) => {
+        dpapiAttempts.push(dpapiPath);
+        if (dpapiPath === join("/win/custom", "auth.dpapi")) {
+          return JSON.stringify({ accessToken: "custom-dpapi-token" });
+        }
+        return null;
+      },
+      readKeychain: async () => "",
+      fetchUsage: customDpapiFetch as typeof fetch,
+    });
+    expect(dpapiAttempts).toEqual([join("/win/custom", "auth.dpapi")]);
+    expect(customDirDpapi).toMatchObject({ status: "available", planName: "Pro" });
+
+    // Clean missing across every CLI store -> unauthorized (retryable: false)
+    const cleanMissing = await readCursorQuota({
+      env: { APPDATA: "/win/Roaming", LOCALAPPDATA: "/win/Local" },
+      platform: "win32",
+      home: "/win",
+      readCredentialsFile: async () => { throw enoent(); },
+      readWindowsDpapi: async () => null,
+      readKeychain: async () => "",
+      fetchUsage: fetchUsage as typeof fetch,
+    });
+    expect(cleanMissing).toMatchObject({ status: "error", code: "unauthorized", retryable: false });
+    expect(fetchUsage).not.toHaveBeenCalled();
+  });
 });

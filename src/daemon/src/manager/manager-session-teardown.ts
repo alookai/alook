@@ -12,8 +12,37 @@ import {
   type ManagedEvent,
 } from "./manager-trace-types.js";
 
+const ALLOWED_SPAWN_STAGES = new Set(["supervisor_powershell", "target_binary", "cwd"]);
+const SPAWN_ERRNO_RE = /^[A-Z0-9_]{1,32}$/;
+
+function extractSpawnDiagnostics(details: unknown): { spawnStage?: string; errno?: string } {
+  if (!details || typeof details !== "object" || Array.isArray(details)) return {};
+  const record = details as Record<string, unknown>;
+  const rawStage = typeof record.spawnStage === "string" ? record.spawnStage : undefined;
+  const spawnStage = rawStage && ALLOWED_SPAWN_STAGES.has(rawStage) ? rawStage : undefined;
+  const rawErrno = typeof record.errno === "string" ? record.errno.trim().toUpperCase() : undefined;
+  const errno = rawErrno && SPAWN_ERRNO_RE.test(rawErrno) ? rawErrno : undefined;
+  return {
+    ...(spawnStage ? { spawnStage } : {}),
+    ...(errno ? { errno } : {}),
+  };
+}
+
+function formatSpawnTelemetryErrorCode(reason: string, spawnStage?: string, errno?: string): string {
+  if (reason !== "failed_to_start" || !spawnStage) return reason;
+  const slug = errno ? `spawn.${spawnStage}.${errno.toLowerCase()}` : `spawn.${spawnStage}`;
+  return slug.length <= 48 ? slug : `spawn.${spawnStage}`;
+}
+
 export interface SessionLifecycleHandlers {
-  reportSpawnFailure: (reason: string, options?: { message?: string; scope?: "spawn" | "handshake_timeout" }) => void;
+  reportSpawnFailure: (
+    reason: string,
+    options?: {
+      message?: string;
+      scope?: "spawn" | "handshake_timeout";
+      details?: unknown;
+    },
+  ) => void;
   teardown: (result: AgentSessionResult) => void;
   onEvent: (event: ManagedEvent) => void;
   failedOpen: (error: unknown) => void;
@@ -74,16 +103,27 @@ export function createSessionLifecycleHandlers(
 
   const reportSpawnFailure = (
     reason: string,
-    options?: { message?: string; scope?: "spawn" | "handshake_timeout" },
+    options?: {
+      message?: string;
+      scope?: "spawn" | "handshake_timeout";
+      details?: unknown;
+    },
   ) => {
     if (state.hasEstablished || state.hasReportedSpawnFailure) return;
     state.hasReportedSpawnFailure = true;
     state.spawnFailureReason = reason;
+    const { spawnStage, errno } = extractSpawnDiagnostics(options?.details);
     host.closeTurn(state, state.activeSpan, {
       event: "turn_abort",
       abortCause: options?.scope === "handshake_timeout" ? "handshake_timeout" : "spawn_failure",
     });
-    host.log.warn("spawn failed", { agentId, runtime: driverId, reason });
+    host.log.warn("spawn failed", {
+      agentId,
+      runtime: driverId,
+      reason,
+      ...(spawnStage ? { spawnStage } : {}),
+      ...(errno ? { errno } : {}),
+    });
     if (host.activeSpawnState.get(agentId) !== state) return;
     host.opts.onRuntimeSpawnFailed?.(driverId, reason);
     const endReason: TurnEndReason = options?.scope === "handshake_timeout"
@@ -100,7 +140,7 @@ export function createSessionLifecycleHandlers(
         surface: driverId,
         target: "spawn",
         outcome: options?.scope === "handshake_timeout" ? "timeout" : "error",
-        errorCode: reason,
+        errorCode: formatSpawnTelemetryErrorCode(reason, spawnStage, errno),
         endReason,
         durationMs: Math.max(0, host.now() - state.spawnStartedAtMs),
       });
@@ -112,7 +152,7 @@ export function createSessionLifecycleHandlers(
       reason,
       auditMessage,
     );
-    if (reason === "authentication_required") {
+    if (reason === "authentication_required" || reason === "failed_to_start") {
       try {
         const runtimeCfg = host.appliedRuntimeConfigs.get(agentId) ?? host.runtimeConfigs.get(agentId);
         const hasCustomEndpoint = runtimeCfg?.provider?.kind === "custom";
@@ -123,6 +163,8 @@ export function createSessionLifecycleHandlers(
           message: auditMessage,
           accountId: state.accountId,
           ...(hasCustomEndpoint ? { hasCustomEndpoint } : {}),
+          ...(spawnStage ? { spawnStage } : {}),
+          ...(errno ? { errno } : {}),
         });
       } catch {}
     }
@@ -220,7 +262,12 @@ export function createSessionLifecycleHandlers(
     const cleanStop = requested || host.shuttingDown || state.superseded
       || state.terminationSemantics === "owner_request"
       || state.terminationSemantics === "idle_stop";
-    if (failedStart) reportSpawnFailure(result.error.code || "failed_to_start", { message: result.error.message });
+    if (failedStart) {
+      reportSpawnFailure(result.error.code || "failed_to_start", {
+        message: result.error.message,
+        details: result.error.details,
+      });
+    }
     if (!state.hasEstablished && !failedStart && !cleanStop) reportSpawnFailure("pre_handshake_exit");
     host.closeTurn(state, state.activeSpan, {
       event: "turn_abort",
@@ -321,7 +368,8 @@ export function createSessionLifecycleHandlers(
       || host.state.agents[agentId]?.resetting === true
       || preserveBoundaryReset
       || preEstablishBoundaryReset
-      || state.terminationSemantics === "killed_stalled";
+      || state.terminationSemantics === "killed_stalled"
+      || state.spawnFailureReason != null;
     finalizeTeardownExit({
       exitCode,
       exitSignal,
@@ -357,7 +405,10 @@ export function createSessionLifecycleHandlers(
       if (tryArmResetRequiredRecovery(event.error.code)) return;
       if (host.state.agents[agentId]?.turnActive) state.hadActiveTurnAtInterrupt = true;
       if (!state.hasEstablished) {
-        reportSpawnFailure(event.error.code || "failed_to_start", { message: event.error.message });
+        reportSpawnFailure(event.error.code || "failed_to_start", {
+          message: event.error.message,
+          details: event.error.details,
+        });
       }
     }
     if (event.type === "session_started") {
@@ -409,7 +460,21 @@ export function createSessionLifecycleHandlers(
       host.activeSpawnState.delete(agentId);
       host.pendingAccountRollover.delete(agentId);
       clearAccountRolloverTimer(host, agentId);
-      host.dispatch({ type: "exit", agentId, spawnFailureReason: state.spawnFailureReason }, state);
+      const strippedInboxUnread = (host.state.agents[agentId]?.inbox ?? [])
+        .filter((m) => m.includeWakeFooter && m.unreadLaunchId)
+        .map((m) => m.unreadLaunchId!);
+      try {
+        host.dispatch({
+          type: "exit",
+          agentId,
+          spawnFailureReason: state.spawnFailureReason,
+          stripInboxUnread: true,
+        }, state);
+      } finally {
+        for (const launchId of strippedInboxUnread) {
+          host.notifyUnreadDropped(agentId, launchId, true);
+        }
+      }
     }
   };
 

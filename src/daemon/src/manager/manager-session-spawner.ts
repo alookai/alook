@@ -330,7 +330,7 @@ export function spawnAgentSession(
           const rejectUnread = host.takeUnreadRejecter(agentId, state, commandId);
           host.settlePendingDelivery(state, commandId);
           rejectUnread?.(false);
-          reportSpawnFailure(reason, { message: receipt.error?.message });
+          reportSpawnFailure(reason, { message: receipt.error?.message, details: receipt.error?.details });
           void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
           return;
         }

@@ -1,10 +1,61 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ProviderQuotaObservation, QuotaLimit } from "../../contract.js";
 import { asRecord } from "../../internal/utils.js";
 import { quotaDate, quotaJson, quotaLabel, quotaObservation, quotaPercent, QuotaReadError, quotaSource, type QuotaReadOptions } from "../../internal/quota-reader.js";
 import { readLocalCommand } from "../../internal/local-data.js";
+import { readWindowsDpapiFile, readWindowsGenericCredential } from "../../internal/windows-credentials.js";
+
+function parseAccessToken(raw: string): { token?: string; storedInOsStore: boolean } {
+  const parsed = asRecord(JSON.parse(raw));
+  const accessToken = typeof parsed?.accessToken === "string" ? parsed.accessToken.trim() : "";
+  return {
+    ...(accessToken ? { token: accessToken } : {}),
+    storedInOsStore: parsed?.storedIn === "os-secret-store",
+  };
+}
+
+function parseOsSecretToken(
+  raw: string | null | undefined,
+): { token?: string; invalid?: boolean } {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (!trimmed) return {};
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = asRecord(JSON.parse(trimmed));
+      if (!parsed) return { invalid: true };
+      const nested = typeof parsed.accessToken === "string" ? parsed.accessToken.trim() : "";
+      return nested ? { token: nested } : {};
+    } catch {
+      return { invalid: true };
+    }
+  }
+  return { token: trimmed };
+}
+
+function windowsCursorAuthCandidates(
+  env: NodeJS.ProcessEnv,
+  home: string,
+): { primary: string[]; fallback: string[] } {
+  const appDataDir = join(env.APPDATA || join(home, "AppData", "Roaming"), "Cursor");
+  const localAppData = env.LOCALAPPDATA || join(home, "AppData", "Local");
+  const primary = [...new Set([
+    ...(env.CURSOR_CONFIG_DIR ? [join(env.CURSOR_CONFIG_DIR, "auth.json")] : []),
+    join(appDataDir, "auth.json"),
+  ])];
+  const seen = new Set(primary);
+  const fallback = [
+    join(home, ".cursor", "auth.json"),
+    join(localAppData, "Cursor", "auth.json"),
+    join(localAppData, "cursor-agent", "auth.json"),
+  ].filter((candidate) => {
+    if (seen.has(candidate)) return false;
+    seen.add(candidate);
+    return true;
+  });
+  return { primary, fallback };
+}
 
 export function parseCursorQuota(plan: unknown, period: unknown, sourceEpoch: string): ProviderQuotaObservation {
   const info = asRecord(plan);
@@ -35,6 +86,90 @@ export function parseCursorQuota(plan: unknown, period: unknown, sourceEpoch: st
   return quotaObservation(sourceEpoch, planName, limits);
 }
 
+async function readWindowsCursorToken(
+  options: QuotaReadOptions,
+  env: NodeJS.ProcessEnv,
+  home: string,
+  store: string | undefined,
+  read: (path: string) => Promise<string>,
+): Promise<{ token?: string; invalid?: boolean; unavailable?: boolean }> {
+  const { primary, fallback } = windowsCursorAuthCandidates(env, home);
+  const scanFiles = async (paths: readonly string[]) => {
+    let osStoreDir: string | undefined;
+    for (const filePath of paths) {
+      try {
+        const parsed = parseAccessToken(await read(filePath));
+        if (parsed.token) return { token: parsed.token };
+        if (parsed.storedInOsStore && !osStoreDir) osStoreDir = dirname(filePath);
+      } catch (error) {
+        if (asRecord(error)?.code !== "ENOENT") return { invalid: true as const };
+      }
+    }
+    return { osStoreDir };
+  };
+
+  if (store === "file") {
+    const fileOnly = await scanFiles([...primary, ...fallback]);
+    return fileOnly.invalid ? { invalid: true } : { token: fileOnly.token };
+  }
+
+  const primaryScan = await scanFiles(primary);
+  if (primaryScan.invalid) return { invalid: true };
+  if (primaryScan.token) return { token: primaryScan.token };
+
+  let osStoreHinted = Boolean(primaryScan.osStoreDir);
+  let osStoreFailed = false;
+  const triedDpapiDirs = new Set<string>();
+  const tryDpapiDir = async (dir: string): Promise<{ token?: string; invalid?: boolean }> => {
+    if (triedDpapiDirs.has(dir)) return {};
+    triedDpapiDirs.add(dir);
+    const dpapiPath = join(dir, "auth.dpapi");
+    try {
+      const raw = options.readWindowsDpapi
+        ? await options.readWindowsDpapi(dpapiPath)
+        : await readWindowsDpapiFile(dpapiPath, env);
+      return parseOsSecretToken(raw);
+    } catch {
+      osStoreFailed = true;
+      return {};
+    }
+  };
+
+  const primaryDpapiDirs = primaryScan.osStoreDir
+    ? [primaryScan.osStoreDir]
+    : [...new Set(primary.map((filePath) => dirname(filePath)))];
+  for (const dir of primaryDpapiDirs) {
+    const dpapi = await tryDpapiDir(dir);
+    if (dpapi.invalid) return { invalid: true };
+    if (dpapi.token) return { token: dpapi.token };
+  }
+
+  try {
+    const credRaw = options.readKeychain
+      ? await options.readKeychain("cursor-access-token", "cursor-user")
+      : await readWindowsGenericCredential("cursor-access-token", "cursor-user", env);
+    const cred = parseOsSecretToken(credRaw);
+    if (cred.invalid) return { invalid: true };
+    if (cred.token) return { token: cred.token };
+  } catch {
+    osStoreFailed = true;
+  }
+
+  if (!osStoreHinted) {
+    const fallbackScan = await scanFiles(fallback);
+    if (fallbackScan.invalid) return { invalid: true };
+    if (fallbackScan.token) return { token: fallbackScan.token };
+    if (fallbackScan.osStoreDir) {
+      osStoreHinted = true;
+      const fallbackDpapi = await tryDpapiDir(fallbackScan.osStoreDir);
+      if (fallbackDpapi.invalid) return { invalid: true };
+      if (fallbackDpapi.token) return { token: fallbackDpapi.token };
+    }
+  }
+
+  return osStoreFailed || osStoreHinted ? { unavailable: true } : {};
+}
+
 export async function readCursorQuota(options: QuotaReadOptions = {}, backend: "cursor" | "cursor-sdk" = "cursor"): Promise<ProviderQuotaObservation | null> {
   const env = options.env ?? process.env;
   const home = options.home ?? homedir();
@@ -60,14 +195,30 @@ export async function readCursorQuota(options: QuotaReadOptions = {}, backend: "
         else if (typeof stored.apiKeyExpiresAtMs === "number" && stored.apiKeyExpiresAtMs <= Date.now()) apiKey = undefined;
         else if (typeof stored.apiKey === "string") apiKey = stored.apiKey.trim();
       }
+    } else if (!unavailable && !apiKeyProvided && platform === "win32") {
+      const winAuth = await readWindowsCursorToken(options, env, home, store, read);
+      token = winAuth.token;
+      if (winAuth.invalid) invalid = true;
+      if (winAuth.unavailable) {
+        unavailable = true;
+        retryableUnavailable = true;
+      }
     } else if (!unavailable && !apiKeyProvided && platform === "darwin" && store !== "file") {
       try { token = (await (options.readKeychain ? options.readKeychain("cursor-access-token", "cursor-user") : readLocalCommand("security", ["find-generic-password", "-s", "cursor-access-token", "-a", "cursor-user", "-w"]))).trim() || undefined; }
       catch { unavailable = true; retryableUnavailable = true; }
     }
-    if (backend === "cursor" && !unavailable && !apiKeyProvided && !token && (platform !== "darwin" || store === "file")) {
-      const root = platform === "win32" ? join(env.APPDATA || join(home, "AppData", "Roaming"), "Cursor")
-        : platform === "darwin" ? join(home, ".cursor") : join(env.XDG_CONFIG_HOME || join(home, ".config"), "cursor");
-      token = asRecord(JSON.parse(await read(join(root, "auth.json"))))?.accessToken as string | undefined;
+    if (
+      backend === "cursor"
+      && !unavailable
+      && !apiKeyProvided
+      && !token
+      && platform !== "win32"
+      && (platform !== "darwin" || store === "file")
+    ) {
+      const root = platform === "darwin"
+        ? join(home, ".cursor")
+        : join(env.XDG_CONFIG_HOME || join(home, ".config"), "cursor");
+      token = parseAccessToken(await read(join(root, "auth.json"))).token;
     }
     if (typeof token !== "string" || !token.trim()) token = undefined;
     if (backend === "cursor" && !apiKey && token) {

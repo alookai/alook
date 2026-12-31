@@ -318,6 +318,7 @@ describe("community-bot-error-card", () => {
 
   it("exposes prototype-safe lookupKnownBotErrorTitle with vendor-prefix stripping", () => {
     expect(lookupKnownBotErrorTitle("codex.usage_limit_exceeded")).toBe("Usage limit exceeded");
+    expect(lookupKnownBotErrorTitle("codex.unsupported_model")).toBe("Model not supported");
     expect(lookupKnownBotErrorTitle("AGY.PROMPT_FAILED")).toBe("Couldn't send message to AI");
     expect(lookupKnownBotErrorTitle("native_execution_failed")).toBe("Couldn't finish that step");
     expect(lookupKnownBotErrorTitle("reset_required")).toBe("Fresh chat required");
@@ -325,5 +326,24 @@ describe("community-bot-error-card", () => {
     expect(lookupKnownBotErrorTitle("constructor")).toBeUndefined();
     expect(lookupKnownBotErrorTitle("__proto__")).toBeUndefined();
     expect(lookupKnownBotErrorTitle("   ")).toBeUndefined();
+  });
+
+  it("classifies codex.unsupported_model as actionable with Model not supported title", () => {
+    const message = "The 'o3-pro' model is not supported when using Codex with a ChatGPT account. Choose a supported model in Bot Settings.";
+    expect(formatBotErrorTitle("codex.unsupported_model")).toBe("Model not supported");
+    expect(classifyBotErrorAlert({
+      scope: "runtime",
+      code: "codex.unsupported_model",
+      message,
+    }).disposition).toBe("actionable");
+    const embed = buildBotErrorEmbed({
+      botId: "bot_codex",
+      scope: "runtime",
+      code: "codex.unsupported_model",
+      message,
+      model: "o3-pro",
+      occurredAt: "2026-12-31T03:00:00.000Z",
+    });
+    expect(formatBotErrorFallbackContent(embed)).toBe(`Model not supported: ${message}`);
   });
 });
