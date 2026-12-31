@@ -76,6 +76,13 @@ export const LANDING_META_DESCRIPTION = home_meta_description()
 
 export const LANDING_SECTION_ORDER = ["hero", "workspace", "use-cases", "testimonials", "value", "features", "faq", "closing"] as const
 
+export function getLandingHeroHeadlineCopy() {
+  return {
+    accent: home_hero_headline_accent(),
+    template: home_hero_headline_template({ accent: "\u0001", agent: "\u0002" }),
+  }
+}
+
 export const LANDING_HERO = {
   headline: BRAND_SLOGAN,
   headlineAccent: home_hero_headline_accent(),

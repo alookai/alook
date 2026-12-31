@@ -14,6 +14,13 @@ export interface HardcodedCopyRatchet {
   schemaVersion: number
   policy: string
   maxHardcodedByFile: Record<string, number>
+  blindSpotHardcodedByFile?: Record<string, number>
+}
+
+export interface HardcodedCopyCounts {
+  base: number
+  blindSpot: number
+  total: number
 }
 
 export interface WebCopyHygieneReport {
@@ -21,6 +28,8 @@ export interface WebCopyHygieneReport {
   scannedMessageKeyCount: number
   usedMessageKeyCount: number
   hardcodedCountsByFile: Record<string, number>
+  baseHardcodedCountsByFile: Record<string, number>
+  blindSpotHardcodedCountsByFile: Record<string, number>
   violations: string[]
 }
 
@@ -58,15 +67,35 @@ const BANNED_MESSAGE_JARGON: ReadonlyArray<{ label: string; pattern: RegExp; all
 ]
 
 const SKIPPED_JSX_TAGS = new Set(["svg", "code", "pre", "script", "style", "kbd"])
-const COPY_JSX_ATTRS = new Set(["placeholder", "title", "aria-label", "alt", "label", "description"])
+const BASE_COPY_JSX_ATTRS = new Set(["placeholder", "title", "aria-label", "alt", "label", "description"])
+const EXTENDED_COPY_JSX_ATTRS = new Set([
+  ...BASE_COPY_JSX_ATTRS,
+  "confirmLabel", "cancelLabel", "loadingLabel", "loadingText", "tooltip",
+  "emptyTitle", "emptyDescription", "heading", "subline", "ctaLabel",
+  "primaryCtaLabel", "webCtaLabel",
+])
+const UI_CONFIG_OBJ_PROPS = new Set([
+  "label", "title", "description", "placeholder", "ariaLabel", "hint",
+  "confirmLabel", "cancelLabel", "heading", "subline", "ctaLabel",
+])
+const NON_UI_CALLEE_RE =
+  /^(?:createPreloadableLazy|preloadableLazy|lazyLoad|Error|TypeError|RangeError|console\.\w+|track[A-Z]\w*|capture[A-Z]\w*|report[A-Z]\w*|log[A-Z]\w*|toastApiError)$/
+const CLI_OR_CODE_RE = /^(?:npx|npm|pnpm|yarn|bun|curl|brew|git|ssh|cd|ls|cat|alook)\s+/
+const CSS_FUNC_RE =
+  /^(?:rgba?|hsla?|oklch|oklab|color-mix|clamp|calc|var|linear-gradient|radial-gradient|cubic-bezier)\(/i
+const MIME_TYPE_RE = /^[a-z0-9_/-]+\/[a-z0-9_.+-]+$/i
 const PROPER_NOUN_ALLOWLIST = new Set([
   "Alook", "GitHub", "Discord", "X", "macOS", "Windows", "Linux", "iOS", "Android",
   "Claude Code", "Codex", "Cursor", "OpenCode", "OpenRouter", "Ollama", "Pi", "Qoder",
-  "Antigravity", "Copilot", "Grok", "MCP", "JSON", "JSONC", "JSONL", "TOML", "YAML",
+  "Antigravity", "Copilot", "GitHub Copilot", "Grok", "Grok Build", "Google",
+  "ChatGPT", "OpenAI", "Anthropic", "Gemini",
+  "MCP", "JSON", "JSONC", "JSONL", "TOML", "YAML",
   "MDX", "HTML", "CSS", "SQL", "CLI", "SDK", "API", "URL", "HTTP", "HTTPS", "SSH",
   "OAuth", "Stripe", "Linear", "Sentry", "Vercel", "Slack", "Telegram", "WeChat",
   "Feishu", "Lark", "TestFlight", "App Store", "Google Play", "APK", "ARM64", "x64",
   "MB", "KB", "KiB", "GB", "ms", "UTC", "OK",
+  "Cobalt", "Terracotta", "Matcha", "Amber", "Slate", "Plum",
+  "Technostalgia", "Clean Warm", "Studio", "Forest", "Terminal", "Nordic", "Festive Lights",
 ])
 
 const SEO_GUIDE_SPECIFIER_RE =
@@ -108,7 +137,48 @@ function isNaturalLanguageCopy(raw: string): boolean {
   if (/^(?:https?:\/\/|mailto:|\/[a-z0-9/_.-]*$|#[a-z0-9_-]+$)/i.test(trimmed)) return false
   if (/^[a-z0-9._:/#-]+$/.test(trimmed) && !trimmed.includes(" ")) return false
   if (/^[A-Z0-9_./:-]{2,6}$/.test(trimmed) && !trimmed.includes(" ")) return false
+  if (CLI_OR_CODE_RE.test(trimmed)) return false
+  if (CSS_FUNC_RE.test(trimmed)) return false
+  if (MIME_TYPE_RE.test(trimmed)) return false
   return true
+}
+
+function isNonUiCall(node: ts.Node, sf: ts.SourceFile): boolean {
+  if (ts.isThrowStatement(node)) return true
+  if (ts.isNewExpression(node)) {
+    return /Error$/.test(node.expression.getText(sf))
+  }
+  if (ts.isCallExpression(node)) {
+    return NON_UI_CALLEE_RE.test(node.expression.getText(sf))
+  }
+  return false
+}
+
+function countExprNaturalLanguageStrings(node: ts.Node): number {
+  const expr = unwrap(node)
+  if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
+    return isNaturalLanguageCopy(expr.text) ? 1 : 0
+  }
+  if (ts.isTemplateExpression(expr)) {
+    const joined = [expr.head.text, ...expr.templateSpans.map((span) => span.literal.text)].join(" ")
+    return isNaturalLanguageCopy(joined) ? 1 : 0
+  }
+  if (ts.isConditionalExpression(expr)) {
+    return countExprNaturalLanguageStrings(expr.whenTrue) + countExprNaturalLanguageStrings(expr.whenFalse)
+  }
+  if (ts.isBinaryExpression(expr)) {
+    const op = expr.operatorToken.kind
+    if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
+      return countExprNaturalLanguageStrings(expr.left) + countExprNaturalLanguageStrings(expr.right)
+    }
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+      return countExprNaturalLanguageStrings(expr.right)
+    }
+    if (op === ts.SyntaxKind.PlusToken) {
+      return countExprNaturalLanguageStrings(expr.left) + countExprNaturalLanguageStrings(expr.right)
+    }
+  }
+  return 0
 }
 
 function hasTranslateNo(opening: ts.JsxOpeningElement | ts.JsxSelfClosingElement, sf: ts.SourceFile): boolean {
@@ -123,46 +193,77 @@ function hasTranslateNo(opening: ts.JsxOpeningElement | ts.JsxSelfClosingElement
   return false
 }
 
-export function countHardcodedCopyInSource(file: string, source: string): number {
+export function scanHardcodedCopyInSource(file: string, source: string): HardcodedCopyCounts {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-  let count = 0
+  let base = 0
+  let blindSpot = 0
 
-  function checkAttrs(attrs: ts.JsxAttributes): void {
+  function checkAttrs(attrs: ts.JsxAttributes, skipHere: boolean, inPropExpr: boolean): void {
     for (const prop of attrs.properties) {
       if (!ts.isJsxAttribute(prop) || !prop.initializer) continue
       const name = prop.name.getText(sf)
-      if (!COPY_JSX_ATTRS.has(name)) continue
-      if (ts.isStringLiteral(prop.initializer) && isNaturalLanguageCopy(prop.initializer.text)) {
-        count += 1
+      if (ts.isStringLiteral(prop.initializer)) {
+        if (!skipHere && EXTENDED_COPY_JSX_ATTRS.has(name) && isNaturalLanguageCopy(prop.initializer.text)) {
+          if (!inPropExpr && BASE_COPY_JSX_ATTRS.has(name)) {
+            base += 1
+          } else {
+            blindSpot += 1
+          }
+        }
+      } else if (ts.isJsxExpression(prop.initializer) && prop.initializer.expression) {
+        if (!skipHere && EXTENDED_COPY_JSX_ATTRS.has(name)) {
+          blindSpot += countExprNaturalLanguageStrings(prop.initializer.expression)
+        }
+        visit(prop.initializer.expression, skipHere, true)
       }
     }
   }
 
-  function visit(node: ts.Node, skip: boolean): void {
+  function visit(node: ts.Node, skip: boolean, inPropExpr: boolean): void {
+    if (isNonUiCall(node, sf)) return
     if (ts.isJsxSelfClosingElement(node)) {
       const tag = node.tagName.getText(sf).toLowerCase()
       const skipHere = skip || SKIPPED_JSX_TAGS.has(tag) || hasTranslateNo(node, sf)
-      if (!skipHere) checkAttrs(node.attributes)
+      checkAttrs(node.attributes, skipHere, inPropExpr)
       return
     }
     if (ts.isJsxElement(node)) {
       const tag = node.openingElement.tagName.getText(sf).toLowerCase()
       const skipHere = skip || SKIPPED_JSX_TAGS.has(tag) || hasTranslateNo(node.openingElement, sf)
-      if (!skipHere) checkAttrs(node.openingElement.attributes)
+      checkAttrs(node.openingElement.attributes, skipHere, inPropExpr)
       for (const child of node.children) {
-        if (!skipHere && ts.isJsxText(child)) {
-          if (isNaturalLanguageCopy(child.text)) count += 1
+        if (ts.isJsxText(child)) {
+          if (!skipHere && isNaturalLanguageCopy(child.text)) {
+            if (inPropExpr) blindSpot += 1
+            else base += 1
+          }
+        } else if (ts.isJsxExpression(child) && child.expression) {
+          if (!skipHere) {
+            blindSpot += countExprNaturalLanguageStrings(child.expression)
+          }
+          visit(child.expression, skipHere, inPropExpr)
         } else {
-          visit(child, skipHere)
+          visit(child, skipHere, inPropExpr)
         }
       }
       return
     }
-    ts.forEachChild(node, (child) => visit(child, skip))
+    if (!skip && ts.isPropertyAssignment(node)) {
+      const propName =
+        ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : ""
+      if (UI_CONFIG_OBJ_PROPS.has(propName)) {
+        blindSpot += countExprNaturalLanguageStrings(node.initializer)
+      }
+    }
+    ts.forEachChild(node, (child) => visit(child, skip, inPropExpr))
   }
 
-  visit(sf, false)
-  return count
+  visit(sf, false, false)
+  return { base, blindSpot, total: base + blindSpot }
+}
+
+export function countHardcodedCopyInSource(file: string, source: string): number {
+  return scanHardcodedCopyInSource(file, source).total
 }
 
 function extractMessageStrings(value: unknown, key: string, violations: string[]): string[] {
@@ -501,42 +602,80 @@ export function scanParaglideUsageAndIsolationInSource(
   return { usedKeys, violations }
 }
 
-export function validateHardcodedCopyRatchet(
+function validateRatchetMap(
   countsByFile: Readonly<Record<string, number>>,
-  ratchet: HardcodedCopyRatchet,
+  ratchetMap: Readonly<Record<string, number>>,
+  label: string,
 ): string[] {
   const violations: string[] = []
-  const ratchetKeys = Object.keys(ratchet.maxHardcodedByFile)
+  const ratchetKeys = Object.keys(ratchetMap)
   const sortedRatchetKeys = [...ratchetKeys].sort(compareCodePoint)
   if (ratchetKeys.some((key, idx) => key !== sortedRatchetKeys[idx])) {
-    violations.push("web-hardcoded-copy-ratchet.json keys must remain sorted lexicographically.")
+    violations.push(`${label} keys must remain sorted lexicographically.`)
   }
 
-  for (const [file, allowed] of Object.entries(ratchet.maxHardcodedByFile)) {
+  for (const [file, allowed] of Object.entries(ratchetMap)) {
     if (!Number.isInteger(allowed) || allowed <= 0) {
-      violations.push(`Invalid hardcoded-copy ratchet cap for "${file}": expected integer > 0, received ${String(allowed)}.`)
+      violations.push(
+        `Invalid ${label} cap for "${file}": expected integer > 0, received ${String(allowed)}.`,
+      )
       continue
     }
     if (!(file in countsByFile)) {
-      violations.push(`Stale hardcoded-copy ratchet entry "${file}": file no longer exists in guarded roots.`)
+      violations.push(`Stale ${label} entry "${file}": file no longer exists in guarded roots.`)
       continue
     }
     const actual = countsByFile[file]!
     if (actual === 0) {
-      violations.push(`Stale hardcoded-copy ratchet entry "${file}": file now has 0 hardcoded strings; remove it from web-hardcoded-copy-ratchet.json.`)
+      violations.push(
+        `Stale ${label} entry "${file}": file now has 0 hardcoded strings; `
+        + "remove it from web-hardcoded-copy-ratchet.json.",
+      )
     } else if (actual > allowed) {
-      violations.push(`Hardcoded copy grew in "${file}": actual=${actual}, allowed=${allowed}. Move new copy into src/web/messages/en.json.`)
+      violations.push(
+        `Hardcoded copy grew in "${file}": actual=${actual}, allowed=${allowed}. `
+        + "Move new copy into src/web/messages/en.json.",
+      )
     } else if (actual < allowed) {
-      violations.push(`Hardcoded-copy ratchet for "${file}" can be tightened: actual=${actual}, allowed=${allowed}; lower its cap in web-hardcoded-copy-ratchet.json.`)
+      const capLabel = `${label[0]!.toUpperCase()}${label.slice(1)}`
+      violations.push(
+        `${capLabel} for "${file}" can be tightened: actual=${actual}, allowed=${allowed}; `
+        + "lower its cap in web-hardcoded-copy-ratchet.json.",
+      )
     }
   }
 
   for (const [file, actual] of Object.entries(countsByFile).sort(([a], [b]) => compareCodePoint(a, b))) {
-    if (actual > 0 && !(file in ratchet.maxHardcodedByFile)) {
-      violations.push(`Unratcheted file "${file}" has ${actual} hardcoded UI string(s). Move copy into src/web/messages/en.json instead of adding to web-hardcoded-copy-ratchet.json.`)
+    if (actual > 0 && !(file in ratchetMap)) {
+      violations.push(
+        `Unratcheted file "${file}" has ${actual} hardcoded UI string(s). `
+        + "Move copy into src/web/messages/en.json instead of adding to web-hardcoded-copy-ratchet.json.",
+      )
     }
   }
 
+  return violations
+}
+
+export function validateHardcodedCopyRatchet(
+  countsByFile: Readonly<Record<string, number>>,
+  ratchet: HardcodedCopyRatchet,
+  blindSpotCountsByFile?: Readonly<Record<string, number>>,
+): string[] {
+  const violations = validateRatchetMap(
+    countsByFile,
+    ratchet.maxHardcodedByFile,
+    "hardcoded-copy ratchet",
+  )
+  if (blindSpotCountsByFile) {
+    violations.push(
+      ...validateRatchetMap(
+        blindSpotCountsByFile,
+        ratchet.blindSpotHardcodedByFile ?? {},
+        "blind-spot hardcoded-copy ratchet",
+      ),
+    )
+  }
   return violations
 }
 
@@ -654,16 +793,29 @@ export function validateWebCopyHygiene(
     isRatchetedCopyTsxFile,
   )
   const hardcodedCountsByFile: Record<string, number> = {}
+  const baseHardcodedCountsByFile: Record<string, number> = {}
+  const blindSpotHardcodedCountsByFile: Record<string, number> = {}
   for (const { file, source } of ratchetFiles) {
-    hardcodedCountsByFile[file] = countHardcodedCopyInSource(file, source)
+    const counts = scanHardcodedCopyInSource(file, source)
+    hardcodedCountsByFile[file] = counts.total
+    baseHardcodedCountsByFile[file] = counts.base
+    blindSpotHardcodedCountsByFile[file] = counts.blindSpot
   }
-  violations.push(...validateHardcodedCopyRatchet(hardcodedCountsByFile, ratchet))
+  violations.push(
+    ...validateHardcodedCopyRatchet(
+      baseHardcodedCountsByFile,
+      ratchet,
+      blindSpotHardcodedCountsByFile,
+    ),
+  )
 
   return {
     scannedTsxCount: ratchetFiles.length,
     scannedMessageKeyCount: catalog.keys.length,
     usedMessageKeyCount: usedKeys.size,
     hardcodedCountsByFile,
+    baseHardcodedCountsByFile,
+    blindSpotHardcodedCountsByFile,
     violations,
   }
 }

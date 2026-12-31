@@ -146,6 +146,7 @@ console.log(JSON.stringify(res));`
       common_save: "Save",
       common_brand: "Alook",
       common_greet: "Hello {name}",
+      common_tag: "#{tag}",
     })
     writeFileSync(
       join(fixture, "project.inlang/settings.json"),
@@ -171,6 +172,7 @@ console.log(JSON.stringify(res));`
           common_brand: "Alook",
           // cjk-fixture
           common_greet: "你好 {name}",
+          common_tag: "#{tag}",
         },
         null,
         2,
@@ -196,15 +198,25 @@ console.log(JSON.stringify(res));`
     expect(identicalConst).toContain('() => "Alook"')
 
     const compactedParam = readFileSync(join(fixture, ".cache/paraglide/messages/common_greet.js"), "utf8")
+    expect(compactedParam).toContain("import { _m } from '../runtime.js'")
+    expect(compactedParam).toContain("export const common_greet = (i, o) => _m(")
     expect(compactedParam).not.toContain("experimentalStaticLocale")
+
+    const identicalParam = readFileSync(join(fixture, ".cache/paraglide/messages/common_tag.js"), "utf8")
+    expect(identicalParam).not.toContain("import ")
+    expect(identicalParam).toContain("export const common_tag = (i) => `#${i?.tag}`")
 
     const saveMod = await import(join(fixture, ".cache/paraglide/messages/common_save.js"))
     const greetMod = await import(join(fixture, ".cache/paraglide/messages/common_greet.js"))
+    const tagMod = await import(join(fixture, ".cache/paraglide/messages/common_tag.js"))
     const runtimeMod = await import(join(fixture, ".cache/paraglide/runtime.js"))
     expect(saveMod.common_save({}, { locale: "en" })).toBe("Save")
     expect(saveMod.common_save({}, { locale: "zh-CN" })).toBe("Save ZH")
+    expect(greetMod.common_greet({ name: "Ada" }, { locale: "en" })).toBe("Hello Ada")
     // cjk-fixture
     expect(greetMod.common_greet({ name: "Ada" }, { locale: "zh-CN" })).toBe("你好 Ada")
+    expect(tagMod.common_tag({ tag: "release" }, { locale: "en" })).toBe("#release")
+    expect(tagMod.common_tag({ tag: "release" }, { locale: "zh-CN" })).toBe("#release")
 
     // Fast-path parity: Node/SSR ignores __ALOOK_LOCALE__ in favor of ALOOK_BUILD_LOCALE,
     // { locale: null } falls back to getLocale(), and browser fast-path reads __ALOOK_LOCALE__.
@@ -224,8 +236,11 @@ console.log(JSON.stringify(res));`
       g.window = {}
       g.__ALOOK_LOCALE__ = "en"
       expect(saveMod.common_save()).toBe("Save")
+      expect(greetMod.common_greet({ name: "Ada" })).toBe("Hello Ada")
       g.__ALOOK_LOCALE__ = "zh-CN"
       expect(saveMod.common_save()).toBe("Save ZH")
+      // cjk-fixture
+      expect(greetMod.common_greet({ name: "Ada" })).toBe("你好 Ada")
       expect(saveMod.common_save({}, { locale: null })).toBe("Save ZH")
       // setLocale override takes precedence over __ALOOK_LOCALE__
       runtimeMod.setLocale("en")
@@ -250,6 +265,7 @@ console.log(JSON.stringify(res));`
           common_brand: "Alook",
           // cjk-fixture
           common_greet: "你好 {name}",
+          common_tag: "#{tag}",
         },
         null,
         2,

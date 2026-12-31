@@ -6,7 +6,9 @@ import {
   LandingShellMotion,
   landingChannelTreeScopeKey,
 } from "./landing-shell-motion"
+import { MOTION_DMS } from "./landing-shell-motion-data"
 import { sceneSnapshot, SCENE_MAX_BEAT, type LandingScene } from "./landing-shell-motion-timeline"
+import LandingTier1Scene from "./landing-tier1-scenes"
 import { tid } from "@/lib/community/testids"
 
 vi.mock("./landing-shell-motion.module.css", () => ({
@@ -199,5 +201,35 @@ describe("composer-to-message continuity", () => {
     expect(inviteOpen).toContain('data-motion-target="invite-maya"')
     expect(inviteOpen).toContain(">Invite<")
     expect(inviteOpen).not.toContain(">Invited<")
+  })
+
+  it("marks tier-1 landing demo scenes translate=no and renders schedule fixtures", () => {
+    const schedulesHtml = renderToStaticMarkup(
+      createElement(LandingTier1Scene, {
+        scene: "schedules",
+        snapshot: sceneSnapshot("schedules", 4),
+        dm: MOTION_DMS[0],
+        composer: createElement("div"),
+        renderSheet: (_label, _open, children) => createElement("div", null, children),
+      }),
+    )
+    expect(schedulesHtml).toContain('translate="no"')
+    expect(schedulesHtml).toContain("Overnight PR &amp; mobile QA summary")
+
+    const automationShell = renderToStaticMarkup(
+      createElement(LandingShellMotion, { scene: "automation", beat: 1 }),
+    )
+    expect(automationShell).toContain('translate="no"')
+
+    const automationHtml = renderToStaticMarkup(
+      createElement(LandingTier1Scene, {
+        scene: "automation",
+        snapshot: sceneSnapshot("automation", 4),
+        dm: MOTION_DMS[0],
+        composer: createElement("div"),
+        renderSheet: (_label, _open, children) => createElement("div", null, children),
+      }),
+    )
+    expect(automationHtml).toContain('translate="no"')
   })
 })

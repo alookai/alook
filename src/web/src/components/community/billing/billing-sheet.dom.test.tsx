@@ -8,7 +8,7 @@ import { fireEvent, render } from "@/test/react-dom-harness"
 import type { BillingController } from "@/hooks/community/use-billing"
 import { ApiError } from "@/lib/errors"
 import { BillingContent, BillingSheet } from "./billing-sheet"
-import { CapacityUpgradeStrip } from "./plan-upgrade-prompts"
+import { buildCapacityLimitCopy, CapacityUpgradeStrip } from "./plan-upgrade-prompts"
 import { captureAnalyticsBeaconEvents } from "@/test/analytics-test-helpers"
 
 const analytics = vi.hoisted(() => ({ cta: vi.fn() }))
@@ -202,6 +202,21 @@ describe("billing sheet", () => {
     expect(skeleton).toHaveAttribute("role", "status")
     expect(skeleton).toHaveAttribute("aria-busy", "true")
   })
+  it("renders localized return polling/refreshing notices, singular machine limit, and busy CTA label", () => {
+    const singleMachineOffer = { ...free.offers[0]!, machineLimit: 1 }
+    const ui = view(state({
+      data: { ...free, offers: [singleMachineOffer] },
+      returnFrom: "portal",
+      polling: true,
+      isBusy: true,
+    }))
+    expect(ui.getByText(/Refreshing your plan and billing status/)).toBeInTheDocument()
+    expect(ui.container.textContent).toContain("1 machine")
+    expect(ui.getByRole("button", { name: "Opening…" })).toBeDisabled()
+
+    ui.rerender(<BillingContent billing={state({ data: free, returnFrom: "portal", polling: false })} />)
+    expect(ui.getByText(/Your current plan is shown above/)).toBeInTheDocument()
+  })
 })
 
 describe("upgrade prompt", () => {
@@ -240,7 +255,7 @@ describe("upgrade prompt", () => {
       />,
     )
     expect(ui.getByText("Need more than 3 bots?")).toBeInTheDocument()
-    expect(ui.getByText(/You’re using all 3 bot slots on the Free plan/)).toBeInTheDocument()
+    expect(ui.getByText(/You're using all 3 bot slots on the Free plan/)).toBeInTheDocument()
     expect(ui.getByText("Studio")).toBeInTheDocument()
     expect(ui.getByText("$20/mo")).toBeInTheDocument()
     expect(ui.getByText("10 bots · 5 machines")).toBeInTheDocument()
@@ -276,24 +291,24 @@ describe("upgrade prompt", () => {
   it("explains top-tier and Founder ownership limits without promising an upgrade, and never claims highest plan when offers are empty", () => {
     const ui = render(<BillingSheet open onOpenChange={vi.fn()} limit={40} planId="house" planName="House" onViewPlan={vi.fn()} />)
     expect(ui.getByText("All 40 bot slots in use")).toBeInTheDocument()
-    expect(ui.getByText(/You’re on House, our highest plan, with 40 bot slots/)).toBeInTheDocument()
+    expect(ui.getByText(/You're on House, our highest plan, with 40 bot slots/)).toBeInTheDocument()
     expect(ui.getByRole("button", { name: "View plan" })).toBeInTheDocument()
     expect(ui.queryByRole("button", { name: "Upgrade plan" })).toBeNull()
     expect(ui.getByRole("button", { name: "Got it" })).toBeInTheDocument()
 
     ui.rerender(<BillingSheet open onOpenChange={vi.fn()} limit={10} planId="studio" planName="Studio" isFounder onViewPlan={vi.fn()} />)
     expect(ui.getByText("All 10 bot slots in use")).toBeInTheDocument()
-    expect(ui.getByText(/You’re on the Founder plan with 10 bot slots/)).toBeInTheDocument()
+    expect(ui.getByText(/You're on the Founder plan with 10 bot slots/)).toBeInTheDocument()
     expect(ui.queryByRole("button", { name: "Upgrade plan" })).toBeNull()
 
     ui.rerender(<BillingSheet open onOpenChange={vi.fn()} limit={3} planId="free" planName="Free" offers={[]} onViewPlan={vi.fn()} />)
     expect(ui.getByText("All 3 bot slots in use")).toBeInTheDocument()
-    expect(ui.getByText("You’re using all 3 bot slots on the Free plan. Delete an unused bot to free a slot.")).toBeInTheDocument()
+    expect(ui.getByText("You're using all 3 bot slots on the Free plan. Delete an unused bot to free a slot.")).toBeInTheDocument()
     expect(ui.queryByText(/highest plan/i)).toBeNull()
     expect(ui.queryByRole("button", { name: "Upgrade plan" })).toBeNull()
 
     ui.rerender(<BillingSheet open onOpenChange={vi.fn()} limit={10} planId="studio" planName="Studio" offers={[]} onViewPlan={vi.fn()} />)
-    expect(ui.getByText("You’re using all 10 bot slots on the Studio plan. Delete an unused bot to free a slot.")).toBeInTheDocument()
+    expect(ui.getByText("You're using all 10 bot slots on the Studio plan. Delete an unused bot to free a slot.")).toBeInTheDocument()
     expect(ui.queryByText(/highest plan/i)).toBeNull()
   })
 
@@ -339,6 +354,56 @@ describe("upgrade prompt", () => {
 
     ui.rerender(<CapacityUpgradeStrip kind="bot" summary={{ limit: 3, ownedCount: 3, plan: { id: "free", displayName: "Free" }, isFounder: true }} onUpgrade={onUpgrade} testId="strip" />)
     expect(ui.queryByTestId("strip")).toBeNull()
+
+    ui.rerender(
+      <CapacityUpgradeStrip
+        kind="bot"
+        summary={{ limit: 1, ownedCount: 1, plan: { id: "free", displayName: "Free" }, isFounder: false }}
+        onUpgrade={onUpgrade}
+        testId="strip"
+      />,
+    )
+    expect(ui.getByTestId("strip")).toHaveTextContent("1/1 bot slot full. Upgrade for up to 40 bots.")
+  })
+
+  it("localizes singular, plural, reconnect, and unnamed-plan capacity copy cleanly", () => {
+    const botOne = buildCapacityLimitCopy({
+      kind: "bot",
+      limit: 1,
+      planId: "free",
+      offers: [studioOffer],
+    })
+    expect(botOne.title).toBe("Need more than 1 bot?")
+    expect(botOne.description).toContain("your 1 bot slot on your current plan")
+
+    const machinePlural = buildCapacityLimitCopy({
+      kind: "machine",
+      limit: 5,
+      planId: "studio",
+      planName: "Studio",
+      offers: [houseOffer],
+    })
+    expect(machinePlural.description).toContain("all 5 machine slots (online and offline) on the Studio plan")
+
+    const reconnectPlural = buildCapacityLimitCopy({
+      kind: "machine",
+      reconnect: true,
+      limit: 5,
+      planId: "studio",
+      planName: "Studio",
+      offers: [houseOffer],
+    })
+    expect(reconnectPlural.description).toContain("All 5 online machine slots are in use on the Studio plan")
+
+    const reconnectLocked = buildCapacityLimitCopy({
+      kind: "machine",
+      reconnect: true,
+      limit: 1,
+      planId: "free",
+      offers: [],
+    })
+    expect(reconnectLocked.title).toBe("Your 1 online machine slot is in use")
+    expect(reconnectLocked.description).toContain("Disconnect another machine before reconnecting this one.")
   })
 })
 

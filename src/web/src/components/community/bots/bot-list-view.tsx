@@ -1,21 +1,44 @@
 import { agents_preview_my_bots } from "#paraglide/messages/agents_preview_my_bots"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { common_filter_all } from "#paraglide/messages/common_filter_all"
+import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
 import { common_status_online } from "#paraglide/messages/common_status_online"
 import { community_bots_browse_roles } from "#paraglide/messages/community_bots_browse_roles"
-import { community_bots_check_machines_error_desc } from "#paraglide/messages/community_bots_check_machines_error_desc"
-import { community_bots_check_machines_error_title } from "#paraglide/messages/community_bots_check_machines_error_title"
+import {
+  community_bots_check_machines_error_desc,
+} from "#paraglide/messages/community_bots_check_machines_error_desc"
+import {
+  community_bots_check_machines_error_title,
+} from "#paraglide/messages/community_bots_check_machines_error_title"
+import { community_bots_checking_machines } from "#paraglide/messages/community_bots_checking_machines"
+import { community_bots_connect_machine } from "#paraglide/messages/community_bots_connect_machine"
 import { community_bots_connect_machine_desc } from "#paraglide/messages/community_bots_connect_machine_desc"
-import { community_bots_connect_machine_first } from "#paraglide/messages/community_bots_connect_machine_first"
+import {
+  community_bots_connect_machine_first,
+} from "#paraglide/messages/community_bots_connect_machine_first"
 import { community_bots_empty_desc } from "#paraglide/messages/community_bots_empty_desc"
 import { community_bots_empty_title } from "#paraglide/messages/community_bots_empty_title"
-import { community_bots_list_filter_status_aria } from "#paraglide/messages/community_bots_list_filter_status_aria"
+import {
+  community_bots_limit_reached_delete,
+} from "#paraglide/messages/community_bots_limit_reached_delete"
+import {
+  community_bots_limit_reached_upgrade,
+} from "#paraglide/messages/community_bots_limit_reached_upgrade"
+import {
+  community_bots_list_filter_status_aria,
+} from "#paraglide/messages/community_bots_list_filter_status_aria"
 import { community_bots_list_founder_plan } from "#paraglide/messages/community_bots_list_founder_plan"
 import { community_bots_list_help_aria } from "#paraglide/messages/community_bots_list_help_aria"
 import { community_bots_list_no_offline_desc } from "#paraglide/messages/community_bots_list_no_offline_desc"
 import { community_bots_list_no_offline_title } from "#paraglide/messages/community_bots_list_no_offline_title"
 import { community_bots_list_no_online_desc } from "#paraglide/messages/community_bots_list_no_online_desc"
 import { community_bots_list_no_online_title } from "#paraglide/messages/community_bots_list_no_online_title"
-import { community_bots_list_token_usage_error } from "#paraglide/messages/community_bots_list_token_usage_error"
+import {
+  community_bots_list_token_usage_error,
+} from "#paraglide/messages/community_bots_list_token_usage_error"
+import {
+  community_bots_machine_status_unknown,
+} from "#paraglide/messages/community_bots_machine_status_unknown"
 import { community_bots_needs_agent_title } from "#paraglide/messages/community_bots_needs_agent_title"
 import {
   community_shell_daemon_update_status_offline,
@@ -188,7 +211,11 @@ export function renderBotListView(
                         }}
                         disabled={controller.retryingMachines}
                       >
-                        {controller.retryingMachines ? "Retrying…" : "Retry"}
+                        <span>
+                          {controller.retryingMachines
+                            ? common_state_retrying()
+                            : common_action_retry()}
+                        </span>
                       </Button>
                     ) : (
                       <Button
@@ -208,13 +235,15 @@ export function renderBotListView(
                         }
                         data-testid={!needsMachine ? tid.createBot : undefined}
                       >
-                        {controller.machinesLoading
-                          ? "Checking machines…"
-                          : controller.machinesUnknown
-                            ? "Machine status unknown"
-                            : needsMachine
-                              ? "Connect a machine"
-                              : controller.createLabel}
+                        <span>
+                          {controller.machinesLoading
+                            ? community_bots_checking_machines()
+                            : controller.machinesUnknown
+                              ? community_bots_machine_status_unknown()
+                              : needsMachine
+                                ? community_bots_connect_machine()
+                                : controller.createLabel}
+                        </span>
                       </Button>
                     )}
                   </div>
@@ -286,8 +315,8 @@ export function renderBotListView(
                   title={
                     controller.isCreateDisabled
                       ? canUpgradeBots
-                        ? "Bot limit reached — click to upgrade or free a slot"
-                        : "Bot limit reached — delete a bot to free a slot"
+                        ? community_bots_limit_reached_upgrade()
+                        : community_bots_limit_reached_delete()
                       : undefined
                   }
                 >{controller.createLabel}</Button>
@@ -417,10 +446,10 @@ export function renderBotListView(
                       variant="outline"
                       size="sm"
                       loading={controller.usageLoading}
-                      loadingText="Retrying…"
+                      loadingText={common_state_retrying()}
                       onClick={() => controller.retryUsageLoad?.()}
                     >
-                      <span>Retry</span>
+                      <span>{common_action_retry()}</span>
                     </Button>
                   )}
                 >

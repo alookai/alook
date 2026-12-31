@@ -1,6 +1,10 @@
 "use client"
 
 import type { BillingSummary } from "@alook/shared"
+import { common_state_opening } from "#paraglide/messages/common_state_opening"
+import {
+  community_billing_continue_checkout,
+} from "#paraglide/messages/community_billing_continue_checkout"
 import { community_billing_founder_keep } from "#paraglide/messages/community_billing_founder_keep"
 import { community_billing_founder_leave_desc } from "#paraglide/messages/community_billing_founder_leave_desc"
 import { community_billing_founder_leave_title } from "#paraglide/messages/community_billing_founder_leave_title"
@@ -26,7 +30,9 @@ export function FounderPlanChangeDialog({ offer, busy, confirmDisabled = false, 
         <Button variant="outline" disabled={busy} onClick={onCancel}>
           {community_billing_founder_keep()}
         </Button>
-        <Button disabled={busy || confirmDisabled} onClick={onConfirm}>{busy ? "Opening…" : "Continue to checkout"}</Button>
+        <Button disabled={busy || confirmDisabled} onClick={onConfirm}>
+          <span>{busy ? common_state_opening() : community_billing_continue_checkout()}</span>
+        </Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

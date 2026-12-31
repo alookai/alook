@@ -281,7 +281,7 @@ describe("standalone interactive second screen", () => {
     }
   })
 
-  it("renders modifier-first zh-CN hero headline with rotating backend badge before hand accent", async () => {
+  it("renders 2-line zh-CN hero headline with hand accent on line 1 and rotating backend badge on line 2", async () => {
     vi.resetModules()
     const runtime = await import("#paraglide/runtime")
     runtime.setLocale("zh-CN", { reload: false })
@@ -295,8 +295,10 @@ describe("standalone interactive second screen", () => {
         const h1 = dom.window.document.querySelector('[data-testid="mock-hero-h1"]')
         expect(h1).not.toBeNull()
         const accent = h1!.querySelector('[data-slot="hand-accent"]')
-        expect(accent?.textContent).toContain("Discord")
+        expect(accent?.textContent).toBe("\u65b0 Discord")
         expect(h1!.querySelector("br")).not.toBeNull()
+        const normalized = (h1!.textContent ?? "").replace(/\s+/g, " ").trim()
+        expect(normalized).toMatch(/^\u65b0 Discord \u7ed9\u4f60 \u548c /)
       } finally {
         dom.window.close()
       }
