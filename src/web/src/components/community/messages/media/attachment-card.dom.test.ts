@@ -549,7 +549,11 @@ describe("AttachmentCard", () => {
       markAnalyticsTimerPhase("media_preview.open", "fetch_ready", "att_pane_1")
       expect(finishAnalyticsTimer("media_preview.open", { matchId: "att_pane_1", afterPaint: false })).toBe(true)
       const events = await analytics.flushAndRead()
-      expect(events.some((e) => e.name === "media_preview.open" && e.surface === "attachment_sheet" && e.outcome === "ok")).toBe(true)
+      expect(events.some((e) => (
+        e.name === "media_preview.open"
+        && e.surface === "attachment_sheet"
+        && e.outcome === "ok"
+      ))).toBe(true)
       expect(events.some((e) => e.name === "ui.span.chunk" && e.surface === "media_preview.open")).toBe(false)
       expect(modalPreload).not.toHaveBeenCalled()
     } finally {

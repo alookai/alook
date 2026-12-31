@@ -558,7 +558,9 @@ export async function getOwnerBotTaskDetailData(
   const uniqueBotIds = [...new Set(opts.botIds)];
   if (uniqueBotIds.length === 0) {
     return {
-      ownerUser: null,
+      ...(opts.includeOwnerUser
+        ? { ownerUser: null as { id: string; name: string; image: string | null; avatarVersion: number } | null }
+        : {}),
       activeMarks: [],
       doneEvents: [],
       events: [],
@@ -810,7 +812,7 @@ export async function getOwnerBotTaskDetailData(
   const sourceAttachments = sourceAttachmentRows.map((r) => ({ ...r, targetId: opts.channelId }));
 
   return {
-    ownerUser: batch.get(ownerUserSlot)[0] ?? null,
+    ...(opts.includeOwnerUser ? { ownerUser: batch.get(ownerUserSlot)[0] ?? null } : {}),
     activeMarks,
     doneEvents,
     events,

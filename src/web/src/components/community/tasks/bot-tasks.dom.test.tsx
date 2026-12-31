@@ -3344,8 +3344,14 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       })
       const triggersView = render(
         <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <MessageTaskPill task={taskKb} onOpen={(t) => registry.runtime.ui.actions.setActiveTaskMessageId(t.messageId)} />
-          <BotTasksOverview tasks={[taskKb]} onSelectTask={(t) => registry.runtime.ui.actions.setActiveTaskMessageId(t.messageId)} />
+          <MessageTaskPill
+            task={taskKb}
+            onOpen={(t) => registry.runtime.ui.actions.setActiveTaskMessageId(t.messageId)}
+          />
+          <BotTasksOverview
+            tasks={[taskKb]}
+            onSelectTask={(t) => registry.runtime.ui.actions.setActiveTaskMessageId(t.messageId)}
+          />
         </CurrentUserProvider>,
       )
       fireEvent.click(triggersView.getByTestId("overview-tab-active"))
