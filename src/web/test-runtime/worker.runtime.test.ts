@@ -2,12 +2,41 @@
 
 import { env, exports } from "cloudflare:workers"
 import { mediaEdgeCacheNamespace, signMediaEdgeUrl } from "@alook/shared/media-edge"
-import { describe, expect, it, vi } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 
-const runtimeEnv = env as unknown as CloudflareEnv
+type LocalSecretsStoreAdmin = {
+  create(value: string): Promise<string>
+  list(): Promise<Array<{ name: string; metadata?: { uuid?: string } }>>
+  delete(id: string): Promise<void>
+}
+type LocalSecretsStoreBinding = SecretsStoreSecret & {
+  "SecretsStoreSecret::admin_api"?: () => Promise<LocalSecretsStoreAdmin>
+}
+
+const runtimeEnv = env as unknown as CloudflareEnv & {
+  MEDIA_SIGNING_SECRET_STORE?: LocalSecretsStoreBinding
+}
 const worker = (exports as unknown as {
   default: { fetch(request: Request): Promise<Response> }
 }).default
+
+async function seedMediaSecretStore(value: string): Promise<void> {
+  const admin = await runtimeEnv.MEDIA_SIGNING_SECRET_STORE?.["SecretsStoreSecret::admin_api"]?.()
+  if (!admin) throw new Error("Local Miniflare SecretsStoreSecret admin API unavailable")
+  await admin.create(value)
+}
+
+async function clearMediaSecretStore(): Promise<void> {
+  const admin = await runtimeEnv.MEDIA_SIGNING_SECRET_STORE?.["SecretsStoreSecret::admin_api"]?.()
+  if (!admin) throw new Error("Local Miniflare SecretsStoreSecret admin API unavailable")
+  const keys = await admin.list()
+  const match = keys.find((key) => key.name === "PROD_MEDIA_SIGNING_SECRET")
+  if (match?.metadata?.uuid) await admin.delete(match.metadata.uuid)
+}
+
+beforeAll(async () => {
+  await seedMediaSecretStore(runtimeEnv.MEDIA_SIGNING_SECRET!)
+})
 
 describe("Web thin edge Worker workerd runtime", () => {
   it("exposes the static assets binding and serves extensionless HTML assets directly without redirects", async () => {
@@ -308,5 +337,42 @@ describe("Web thin edge Worker workerd runtime", () => {
     expect((await worker.fetch(new Request("https://alook.ai/badge/a/b/c"))).status).toBe(404)
     expect((await worker.fetch(new Request("https://alook.ai/badge/%ZZ"))).status).toBe(400)
     expect((await worker.fetch(new Request("https://alook.ai/badge", { method: "POST" }))).status).toBe(405)
+  })
+
+  it("fails closed with 503 no-store on /media/v1/* when MEDIA_SIGNING_SECRET_STORE is unseeded while keeping /c alive", async () => {
+    const secret = runtimeEnv.MEDIA_SIGNING_SECRET!
+    const signed = signMediaEdgeUrl(
+      {
+        channelId: "ch-rt",
+        attachmentId: "att-fc",
+        kind: "file",
+        r2Key: `attachments/sha256/${"f".repeat(64)}`,
+        contentType: "video/mp4",
+        size: 64,
+        tier: "public",
+      },
+      secret,
+      Math.floor(Date.now() / 1000),
+    )!
+    await clearMediaSecretStore()
+    try {
+      const htmlRes = await worker.fetch(new Request("https://alook.ai/c"))
+      expect(htmlRes.status).toBe(200)
+
+      const mediaRes = await worker.fetch(new Request(`https://alook.ai${signed}`))
+      expect(mediaRes.status).toBe(503)
+      expect(mediaRes.headers.get("Cache-Control")).toBe("no-store")
+      const body = await mediaRes.text()
+      expect(body).toBe("Service Unavailable\n")
+      expect(body).not.toContain(secret)
+      expect(body).not.toContain("2058cd966d2745b99f5473c12b4b587b")
+
+      const headRes = await worker.fetch(new Request(`https://alook.ai${signed}`, { method: "HEAD" }))
+      expect(headRes.status).toBe(503)
+      expect(headRes.headers.get("Cache-Control")).toBe("no-store")
+      expect(await headRes.text()).toBe("")
+    } finally {
+      await seedMediaSecretStore(secret)
+    }
   })
 })

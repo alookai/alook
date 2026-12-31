@@ -5,12 +5,26 @@ import { afterEach, describe, expect, it } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { queries, schema } from "@alook/shared/db"
 import { getDb, getPrimaryDb } from "../src/services/db"
+import { clearLocalSecretStore, seedLocalSecretStore } from "./setup-secrets"
+
+type LocalSecretsStoreBinding = SecretsStoreSecret & {
+  "SecretsStoreSecret::admin_api"?: () => Promise<{
+    create(value: string): Promise<string>
+    list(): Promise<Array<{ name: string; metadata?: { uuid?: string } }>>
+    delete(id: string): Promise<void>
+  }>
+}
 
 const runtimeEnv = env as unknown as {
   DB: D1Database
   COMMUNITY_MEDIA: R2Bucket
   BUG_REPORTS: R2Bucket
   BETTER_AUTH_SECRET: string
+  ENCRYPTION_KEY: string
+  MEDIA_SIGNING_SECRET: string
+  BETTER_AUTH_SECRET_STORE?: LocalSecretsStoreBinding
+  ENCRYPTION_KEY_STORE?: LocalSecretsStoreBinding
+  MEDIA_SIGNING_SECRET_STORE?: LocalSecretsStoreBinding
 }
 const worker = (exports as unknown as {
   default: {
@@ -1451,5 +1465,36 @@ describe("alook-api workerd runtime", () => {
     expect(afterDeleteJson.message.embeds?.[0]?.items?.[0]?.pages?.map((p) => p.id)).toEqual([
       docPageId,
     ])
+  })
+
+  it("bypasses Secrets Store on GET /api/health and fails closed on /api/health/auth and crypto routes when a store secret is missing", async () => {
+    await clearLocalSecretStore(runtimeEnv.BETTER_AUTH_SECRET_STORE, "PROD_BETTER_AUTH_SECRET")
+    try {
+      const liveness = await apiGet("/api/health")
+      expect(liveness.status).toBe(200)
+      await expect(liveness.json()).resolves.toEqual({ status: "ok" })
+
+      const authHealth = await apiGet("/api/health/auth")
+      expect(authHealth.status).toBe(503)
+      expect(authHealth.headers.get("cache-control")).toBe("no-store")
+      const authBody = await authHealth.text()
+      expect(JSON.parse(authBody)).toEqual({ error: "service temporarily unavailable" })
+      expect(authBody).not.toContain(runtimeEnv.BETTER_AUTH_SECRET)
+      expect(authBody).not.toContain("2058cd966d2745b99f5473c12b4b587b")
+    } finally {
+      await seedLocalSecretStore(runtimeEnv.BETTER_AUTH_SECRET_STORE, runtimeEnv.BETTER_AUTH_SECRET)
+    }
+
+    await clearLocalSecretStore(runtimeEnv.ENCRYPTION_KEY_STORE, "PROD_ENCRYPTION_KEY")
+    try {
+      const encFail = await apiGet("/api/health/auth")
+      expect(encFail.status).toBe(503)
+      expect(encFail.headers.get("cache-control")).toBe("no-store")
+    } finally {
+      await seedLocalSecretStore(runtimeEnv.ENCRYPTION_KEY_STORE, runtimeEnv.ENCRYPTION_KEY)
+    }
+
+    const recovered = await apiGet("/api/health/auth")
+    expect(recovered.status).toBe(200)
   })
 })

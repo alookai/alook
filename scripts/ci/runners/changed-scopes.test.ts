@@ -228,6 +228,7 @@ const BASE_CI_CONTRACTS = [
   "vitest-mock-import-order-contract",
   "worker-analytics-contract",
   "worker-cron-contract",
+  "worker-secrets-store-contract",
 ]
 
 function ciContracts(...extra: string[]): string[] {

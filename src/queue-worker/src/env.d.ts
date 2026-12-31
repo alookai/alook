@@ -3,6 +3,7 @@ interface Env {
   TASK_QUEUE: Queue
   ANALYTICS?: AnalyticsEngineDataset
   ENCRYPTION_KEY: string
+  ENCRYPTION_KEY_STORE?: SecretsStoreSecret
   APNS_TEAM_ID: string
   APNS_KEY_ID: string
   APNS_PRIVATE_KEY: string
@@ -13,6 +14,7 @@ interface Env {
   WS_DO_WORKER: Fetcher
   DEV_WS_DO_URL?: string
   MEDIA_SIGNING_SECRET?: string
+  MEDIA_SIGNING_SECRET_STORE?: SecretsStoreSecret
   ALOOK_PUBLIC_URL?: string
   NODE_ENV?: string
   ENVIRONMENT?: string

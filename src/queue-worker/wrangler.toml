@@ -65,6 +65,16 @@ max_retries = 1
 binding = "TASK_QUEUE"
 queue = "alook-queue"
 
+[[secrets_store_secrets]]
+binding = "MEDIA_SIGNING_SECRET_STORE"
+store_id = "2058cd966d2745b99f5473c12b4b587b"
+secret_name = "PROD_MEDIA_SIGNING_SECRET"
+
+[[secrets_store_secrets]]
+binding = "ENCRYPTION_KEY_STORE"
+store_id = "2058cd966d2745b99f5473c12b4b587b"
+secret_name = "PROD_ENCRYPTION_KEY"
+
 [vars]
 ALOOK_PUBLIC_URL = "https://alook.ai"
 
@@ -106,6 +116,16 @@ max_retries = 1
 [[env.staging.queues.producers]]
 binding = "TASK_QUEUE"
 queue = "alook-queue-staging"
+
+[[env.staging.secrets_store_secrets]]
+binding = "MEDIA_SIGNING_SECRET_STORE"
+store_id = "2058cd966d2745b99f5473c12b4b587b"
+secret_name = "STAGING_MEDIA_SIGNING_SECRET"
+
+[[env.staging.secrets_store_secrets]]
+binding = "ENCRYPTION_KEY_STORE"
+store_id = "2058cd966d2745b99f5473c12b4b587b"
+secret_name = "STAGING_ENCRYPTION_KEY"
 
 [env.staging.vars]
 ALOOK_PUBLIC_URL = "https://staging.alook.ai"

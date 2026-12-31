@@ -76,6 +76,7 @@ export default defineProject({
         bindings: {
           TEST_MIGRATIONS: migrations,
           BETTER_AUTH_SECRET: "api-runtime-test-secret",
+          MEDIA_SIGNING_SECRET: "api-runtime-media-signing-secret-32b",
           ALOOK_INTERNAL_TOKEN: "api-runtime-internal-token-32bytes",
           ALOOK_PAGE_ORIGIN: "https://alook.page",
           ALOOK_PAGE_SERVICE_KEY: "runtime-page-service-key-32bytes-ok",
@@ -114,7 +115,10 @@ export default defineProject({
     // workerd rejects oversized WebSocket RPC frames when @cloudflare/vitest-plugin inlines fsModuleCache warm modules.
     fsModuleCache: false,
     include: ["test-runtime/**/*.runtime.test.ts"],
-    setupFiles: [path.resolve(import.meta.dirname, "../ws-do/test-runtime/apply-migrations.ts")],
+    setupFiles: [
+      path.resolve(import.meta.dirname, "../ws-do/test-runtime/apply-migrations.ts"),
+      path.resolve(import.meta.dirname, "test-runtime/setup-secrets.ts"),
+    ],
     fileParallelism: false,
     isolate: false,
     maxWorkers: 1,

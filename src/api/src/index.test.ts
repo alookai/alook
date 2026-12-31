@@ -276,4 +276,91 @@ describe("API worker PUBLIC_SHARE_HOSTS trailing-dot normalization", () => {
       expect(forwardedAuth).toBeNull()
     }
   })
+
+  it("resolves Secrets Store bindings per request, bypasses only GET /api/health, and fails closed without cross-secret fallback", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    try {
+      let authVersion = "store-auth-v1"
+      const mediaGet = vi.fn(async () => "store-media-v1")
+      const authGet = vi.fn(async () => authVersion)
+      const encGet = vi.fn(async () => "store-enc-v1")
+
+      const storeEnv = {
+        MEDIA_SIGNING_SECRET: "legacy-media",
+        BETTER_AUTH_SECRET: "legacy-auth",
+        ENCRYPTION_KEY: "legacy-enc",
+        MEDIA_SIGNING_SECRET_STORE: { get: mediaGet },
+        BETTER_AUTH_SECRET_STORE: { get: authGet },
+        ENCRYPTION_KEY_STORE: { get: encGet },
+      } as unknown as ApiEnv
+
+      // 1. Pure GET /api/health and retired legacy daemon probes bypass Secrets Store resolution completely
+      const failingStoresEnv = {
+        MEDIA_SIGNING_SECRET_STORE: { get: vi.fn(async () => { throw new Error("store down") }) },
+        BETTER_AUTH_SECRET_STORE: { get: vi.fn(async () => { throw new Error("store down") }) },
+        ENCRYPTION_KEY_STORE: { get: vi.fn(async () => { throw new Error("store down") }) },
+      } as unknown as ApiEnv
+      const healthRes = await worker.fetch!(
+        new Request("https://alook.ai/api/health", { method: "GET" }),
+        failingStoresEnv,
+        makeCtx(),
+      )
+      expect(healthRes.status).toBe(200)
+      expect(mocks.appFetch).toHaveBeenCalledTimes(1)
+
+      for (const legacyUrl of ["https://alook.ai/api/daemon/register", "https://alook.ai/api/ws/daemon"]) {
+        const legacyRes = await worker.fetch!(new Request(legacyUrl, { method: "POST" }), failingStoresEnv, makeCtx())
+        expect(legacyRes.status).toBe(404)
+        expect(legacyRes.headers.get("cache-control")).toBe("no-store")
+      }
+      expect(failingStoresEnv.MEDIA_SIGNING_SECRET_STORE!.get).not.toHaveBeenCalled()
+      expect(failingStoresEnv.BETTER_AUTH_SECRET_STORE!.get).not.toHaveBeenCalled()
+      expect(failingStoresEnv.ENCRYPTION_KEY_STORE!.get).not.toHaveBeenCalled()
+
+      // 2. Normal routes resolve all 3 bindings per request (observing live rotation)
+      mocks.appFetch.mockClear()
+      await worker.fetch!(new Request("https://alook.ai/api/health/auth"), storeEnv, makeCtx())
+      expect(mocks.appFetch).toHaveBeenCalledTimes(1)
+      const firstEnv = mocks.appFetch.mock.calls[0]?.[1] as ApiEnv
+      expect(firstEnv.MEDIA_SIGNING_SECRET).toBe("store-media-v1")
+      expect(firstEnv.BETTER_AUTH_SECRET).toBe("store-auth-v1")
+      expect(firstEnv.ENCRYPTION_KEY).toBe("store-enc-v1")
+
+      authVersion = "store-auth-v2"
+      await worker.fetch!(new Request("https://alook.ai/api/health/auth"), storeEnv, makeCtx())
+      const secondEnv = mocks.appFetch.mock.calls[1]?.[1] as ApiEnv
+      expect(secondEnv.BETTER_AUTH_SECRET).toBe("store-auth-v2")
+      expect(authGet).toHaveBeenCalledTimes(2)
+
+      // 3. ENCRYPTION_KEY_STORE failure fails closed BEFORE app.fetch so bot-webhook-crypto never falls back to BETTER_AUTH_SECRET
+      mocks.appFetch.mockClear()
+      const encFailEnv = {
+        ...storeEnv,
+        ENCRYPTION_KEY_STORE: {
+          get: vi.fn(async () => {
+            throw new Error("2058cd966d2745b99f5473c12b4b587b secret-value-leaked")
+          }),
+        },
+      } as unknown as ApiEnv
+      const failRes = await worker.fetch!(
+        new Request("https://alook.ai/api/community/bots/webhooks", { method: "POST" }),
+        encFailEnv,
+        makeCtx(),
+      )
+      expect(failRes.status).toBe(503)
+      expect(failRes.headers.get("cache-control")).toBe("no-store")
+      const failBody = await failRes.text()
+      expect(JSON.parse(failBody)).toEqual({ error: "service temporarily unavailable" })
+      expect(failBody).not.toContain("2058cd966d2745b99f5473c12b4b587b")
+      expect(failBody).not.toContain("secret-value-leaked")
+      expect(mocks.appFetch).not.toHaveBeenCalled()
+      expect(errorSpy).toHaveBeenCalled()
+      const logged = String(errorSpy.mock.calls[0]?.[0] ?? "")
+      expect(logged).toContain("ENCRYPTION_KEY_STORE")
+      expect(logged).not.toContain("2058cd966d2745b99f5473c12b4b587b")
+      expect(logged).not.toContain("secret-value-leaked")
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
 })

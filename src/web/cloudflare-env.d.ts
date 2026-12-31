@@ -8,6 +8,7 @@ interface __BaseEnv_CloudflareEnv {
 	BLOG_WORKER?: Fetcher /* alook-blog */;
 	COMMUNITY_MEDIA?: R2Bucket;
 	MEDIA_SIGNING_SECRET?: string;
+	MEDIA_SIGNING_SECRET_STORE?: SecretsStoreSecret;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {
@@ -19,6 +20,7 @@ declare namespace Cloudflare {
 		BLOG_DISCOVERY_REQUIRED: "false";
 		COMMUNITY_MEDIA?: R2Bucket;
 		MEDIA_SIGNING_SECRET?: string;
+		MEDIA_SIGNING_SECRET_STORE?: SecretsStoreSecret;
 	}
 	interface Env extends __BaseEnv_CloudflareEnv {}
 }

@@ -341,6 +341,9 @@ describe("Wrangler and Workers configuration", () => {
       '"alook-page-host"',
       '"alook-release-host"',
       '"alook-releases"',
+      '"PROD_MEDIA_SIGNING_SECRET"',
+      '"PROD_BETTER_AUTH_SECRET"',
+      '"PROD_ENCRYPTION_KEY"',
     ] as const
 
     it("blocks production IDs, buckets, queues, and service names from leaking into [env.staging]", () => {

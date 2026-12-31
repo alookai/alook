@@ -114,6 +114,11 @@ service = "alook-blog"
 binding = "COMMUNITY_MEDIA"
 bucket_name = "alook-community-media"
 
+[[secrets_store_secrets]]
+binding = "MEDIA_SIGNING_SECRET_STORE"
+store_id = "2058cd966d2745b99f5473c12b4b587b"
+secret_name = "PROD_MEDIA_SIGNING_SECRET"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["DOQueueHandler"]
@@ -221,6 +226,11 @@ run_worker_first = [
 [[env.staging.r2_buckets]]
 binding = "COMMUNITY_MEDIA"
 bucket_name = "alook-community-media-staging"
+
+[[env.staging.secrets_store_secrets]]
+binding = "MEDIA_SIGNING_SECRET_STORE"
+store_id = "2058cd966d2745b99f5473c12b4b587b"
+secret_name = "STAGING_MEDIA_SIGNING_SECRET"
 
 [env.staging.vars]
 BLOG_DISCOVERY_REQUIRED = "false"

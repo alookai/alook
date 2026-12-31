@@ -1,5 +1,10 @@
 import { MEDIA_EDGE_PATH_PREFIX, WS_UPGRADE_AUTH_HEADER } from "@alook/shared/constants/community"
 import {
+  resolveWorkerSecrets,
+  SecretResolutionError,
+  type SecretsStoreBinding,
+} from "@alook/shared/worker-secrets"
+import {
   BADGE_CACHE_PATH_PREFIX,
   BADGE_PATH_PREFIX,
   handleBadgeEdgeRequest,
@@ -16,10 +21,13 @@ export interface WebWorkerEnv {
   BLOG_WORKER?: Fetcher
   COMMUNITY_MEDIA?: R2Bucket
   MEDIA_SIGNING_SECRET?: string
+  MEDIA_SIGNING_SECRET_STORE?: SecretsStoreBinding
   BLOG_DISCOVERY_REQUIRED?: string
   DEV_API_URL?: string
   DEV_WS_DO_URL?: string
   ALOOK_SELF_HOSTED?: string
+  NODE_ENV?: string
+  ENVIRONMENT?: string
   CF_VERSION_METADATA?: WorkerVersionMetadata
 }
 
@@ -410,7 +418,33 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
       }
 
       if (url.pathname.startsWith(MEDIA_EDGE_PATH_PREFIX)) {
-        return await handleMediaEdgeRequest(sanitized, env, ctx)
+        let mediaEnv: WebWorkerEnv
+        try {
+          mediaEnv = await resolveWorkerSecrets(env, [
+            { key: "MEDIA_SIGNING_SECRET", storeKey: "MEDIA_SIGNING_SECRET_STORE" },
+          ])
+        } catch (error) {
+          if (error instanceof SecretResolutionError) {
+            console.error(JSON.stringify({
+              message: "worker secret unavailable",
+              binding: error.binding,
+              reason: error.reason,
+            }))
+            return new Response(
+              sanitized.method.toUpperCase() === "HEAD" ? null : "Service Unavailable\n",
+              {
+                status: 503,
+                headers: {
+                  ...BASE_SECURITY_HEADERS,
+                  "Content-Type": "text/plain; charset=utf-8",
+                  "Cache-Control": "no-store",
+                },
+              },
+            )
+          }
+          throw error
+        }
+        return await handleMediaEdgeRequest(sanitized, mediaEnv, ctx)
       }
 
       if (

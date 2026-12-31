@@ -92,7 +92,8 @@
     "./bot-model": "./src/community/bot-model.ts",
     "./bot-templates": "./src/bot-templates.ts",
     "./machine-options": "./src/community/machine-options.ts",
-    "./bot-webhook-meta": "./src/community/bot-webhook-meta.ts"
+    "./bot-webhook-meta": "./src/community/bot-webhook-meta.ts",
+    "./worker-secrets": "./src/lib/worker-secrets.ts"
   },
   "scripts": {
     "knip": "knip",
