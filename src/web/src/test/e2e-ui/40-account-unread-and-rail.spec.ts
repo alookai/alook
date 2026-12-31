@@ -3,7 +3,7 @@ import { expectInertBackground } from "./_fixtures/inert-background"
 import type { Locator, Page, Response } from "@playwright/test"
 import { AccountAttentionSnapshotSchema } from "@alook/shared"
 import { expect, test } from "./_fixtures/case-fixture"
-import { composerEditable, gotoAfterUserWsAuth } from "./_fixtures/actions"
+import { composerEditable, gotoAfterUserWsAuth, waitForElementMotion } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
 import { communityFrameEvents, proxyCommunityWebSockets } from "./_fixtures/community-ws-proxy"
 
@@ -17,36 +17,40 @@ test.describe("server rail unread", () => {
   }
 
   async function combineServers(page: Page, sourceId: string, targetId: string) {
-    const sourceButton = page.getByTestId(tid.serverIcon(sourceId))
-    const targetButton = page.getByTestId(tid.serverIcon(targetId))
-    await sourceButton.focus()
-    await targetButton.focus()
-    const source = sourceButton
-    const target = targetButton
+    const source = page.getByTestId(tid.serverIcon(sourceId))
+    const target = page.getByTestId(tid.serverIcon(targetId))
     await expect(source).toHaveAttribute("draggable", "true")
     await expect(target).toHaveAttribute("draggable", "true")
-    const targetBox = await target.boundingBox()
-    if (!targetBox) throw new Error("server rail drag target is outside the viewport")
     let responseStatus: number | null = null
-    const captureResponse = (candidate: Response) => {
-      if (
-        candidate.request().method() === "PATCH"
-        && new URL(candidate.url()).pathname === "/api/community/users/me/server-rail"
-      ) responseStatus = candidate.status()
-    }
-    page.on("response", captureResponse)
-    try {
-      for (let attempt = 0; attempt < 3 && responseStatus === null; attempt += 1) {
-        await source.dragTo(target, {
-          targetPosition: { x: targetBox.width / 2, y: targetBox.height / 2 },
-          force: true,
-        })
-        await page.waitForTimeout(250)
+    for (let attempt = 0; attempt < 3 && responseStatus === null; attempt += 1) {
+      await page.mouse.move(300, 300)
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      })
+      await waitForElementMotion(source)
+      await waitForElementMotion(target)
+      const targetBox = await target.boundingBox()
+      if (!targetBox) throw new Error("server rail drag target is outside the viewport")
+      const patchResponse = page.waitForResponse(
+        (candidate: Response) => (
+          candidate.request().method() === "PATCH"
+          && new URL(candidate.url()).pathname === "/api/community/users/me/server-rail"
+        ),
+        { timeout: 3_000 },
+      ).catch(() => null)
+      await source.dragTo(target, {
+        targetPosition: { x: targetBox.width / 2, y: targetBox.height / 2 },
+        steps: 10,
+        force: true,
+      })
+      const response = await patchResponse
+      if (response) {
+        responseStatus = response.status()
+        break
       }
-      expect(responseStatus).toBe(200)
-    } finally {
-      page.off("response", captureResponse)
+      await expect(page.locator("[data-rail-floating-preview]")).toHaveCount(0)
     }
+    expect(responseStatus).toBe(200)
   }
 
   test("server unread owns exact rail geometry, folder aggregation, read clear, and mobile parity", async ({ caseActors, caseResources }, testInfo) => {

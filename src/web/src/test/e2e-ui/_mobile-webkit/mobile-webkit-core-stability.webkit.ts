@@ -25,7 +25,12 @@ const BUILTIN_STICKER_WEBP = Buffer.from(
 
 const BENIGN_WEBKIT_RESIZE_OBSERVER_ERROR = /^ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)\.?$/
 const BENIGN_WEBKIT_VIEWPORT_CONSOLE_ERROR = 'Viewport argument key "interactive-widget" not recognized and ignored.'
-const WEBKIT_UNLOAD_VERSION_CHECK_ERROR = /localhost:\d+\/version\.json due to access control checks\.$/i
+const WEBKIT_UNLOAD_CANCEL_ERROR = new RegExp(
+  "localhost:\\d+\\/(?:sw\\.js|version\\.json|api\\/auth\\/get-session|"
+  + "api\\/community\\/|api\\/privacy\\/analytics-consent|api\\/public\\/spotlights)"
+  + ".* due to access control checks\\.$",
+  "i",
+)
 
 const ERROR_OVERLAY_TEXTS = [
   "Couldn't finish updating",
@@ -66,7 +71,7 @@ function attachStabilityTrackers(page: Page): StabilityTrackers {
   page.on("requestfailed", (request) => settleVersionRequest(request.url()))
   page.on("pageerror", (error) => {
     if (BENIGN_WEBKIT_RESIZE_OBSERVER_ERROR.test(error.message)) return
-    if (trackers.navigating && WEBKIT_UNLOAD_VERSION_CHECK_ERROR.test(error.message)) return
+    if (trackers.navigating && WEBKIT_UNLOAD_CANCEL_ERROR.test(error.message)) return
     trackers.pageErrors.push(error.message)
   })
   page.on("response", (response) => {
