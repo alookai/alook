@@ -1,5 +1,6 @@
 "use client"
 
+import * as msg from "#paraglide/messages"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
@@ -84,26 +85,30 @@ const MAX_EXPIRY_CLOCK_SKEW_BUFFER_MS = 2 * 60 * 1000
 const CREATE_INVITE_ERROR_FALLBACK = "Couldn't create invite link."
 
 const INVITE_EXPIRY_PRESETS = [
-  { value: "30m", label: "30 minutes", ms: 30 * 60 * 1000 },
-  { value: "1h", label: "1 hour", ms: 60 * 60 * 1000 },
-  { value: "6h", label: "6 hours", ms: 6 * 60 * 60 * 1000 },
-  { value: "12h", label: "12 hours", ms: 12 * 60 * 60 * 1000 },
-  { value: "1d", label: "1 day", ms: 24 * 60 * 60 * 1000 },
-  { value: "7d", label: "7 days", ms: 7 * 24 * 60 * 60 * 1000 },
-  { value: "30d", label: "30 days", ms: MAX_INVITE_EXPIRY_DAYS * 24 * 60 * 60 * 1000 - MAX_EXPIRY_CLOCK_SKEW_BUFFER_MS },
-  { value: "never", label: "Never", ms: null },
+  { value: "30m", getLabel: () => msg.community_social_invite_expiry_minutes({ count: 30 }), ms: 30 * 60 * 1000 },
+  { value: "1h", getLabel: () => msg.community_social_invite_expiry_hour_one(), ms: 60 * 60 * 1000 },
+  { value: "6h", getLabel: () => msg.community_social_invite_expiry_hours({ count: 6 }), ms: 6 * 60 * 60 * 1000 },
+  { value: "12h", getLabel: () => msg.community_social_invite_expiry_hours({ count: 12 }), ms: 12 * 60 * 60 * 1000 },
+  { value: "1d", getLabel: () => msg.community_social_invite_expiry_day_one(), ms: 24 * 60 * 60 * 1000 },
+  { value: "7d", getLabel: () => msg.community_social_invite_expiry_days({ count: 7 }), ms: 7 * 24 * 60 * 60 * 1000 },
+  {
+    value: "30d",
+    getLabel: () => msg.community_social_invite_expiry_days({ count: 30 }),
+    ms: MAX_INVITE_EXPIRY_DAYS * 24 * 60 * 60 * 1000 - MAX_EXPIRY_CLOCK_SKEW_BUFFER_MS,
+  },
+  { value: "never", getLabel: () => msg.community_social_invite_expiry_never(), ms: null },
 ] as const
 
 type InviteExpiryPreset = (typeof INVITE_EXPIRY_PRESETS)[number]["value"]
 
 const INVITE_MAX_USES_PRESETS = [
-  { value: "unlimited", label: "No limit", maxUses: undefined },
-  { value: "1", label: "1 use", maxUses: 1 },
-  { value: "5", label: "5 uses", maxUses: 5 },
-  { value: "10", label: "10 uses", maxUses: 10 },
-  { value: "25", label: "25 uses", maxUses: 25 },
-  { value: "50", label: "50 uses", maxUses: 50 },
-  { value: "100", label: "100 uses", maxUses: 100 },
+  { value: "unlimited", getLabel: () => msg.community_social_invite_max_uses_unlimited(), maxUses: undefined },
+  { value: "1", getLabel: () => msg.community_social_invite_max_uses_one(), maxUses: 1 },
+  { value: "5", getLabel: () => msg.community_social_invite_max_uses_many({ count: 5 }), maxUses: 5 },
+  { value: "10", getLabel: () => msg.community_social_invite_max_uses_many({ count: 10 }), maxUses: 10 },
+  { value: "25", getLabel: () => msg.community_social_invite_max_uses_many({ count: 25 }), maxUses: 25 },
+  { value: "50", getLabel: () => msg.community_social_invite_max_uses_many({ count: 50 }), maxUses: 50 },
+  { value: "100", getLabel: () => msg.community_social_invite_max_uses_many({ count: 100 }), maxUses: 100 },
 ] as const
 
 type InviteMaxUsesPreset = (typeof INVITE_MAX_USES_PRESETS)[number]["value"]
@@ -187,13 +192,25 @@ export const InviteFriendRow = memo(function InviteFriendRow({
         size="sm"
         variant={invited ? "secondary" : "default"}
         loading={inviting}
-        loadingText={directJoin ? "Adding…" : "Sending…"}
-        aria-label={inviting ? (directJoin ? "Adding bot" : "Sending invite") : undefined}
+        loadingText={directJoin ? msg.community_members_adding() : msg.auth_state_sending()}
+        aria-label={
+          inviting
+            ? directJoin
+              ? msg.community_social_invite_adding_bot_aria()
+              : msg.community_social_invite_sending_aria()
+            : undefined
+        }
         disabled={!ready || invited || !friend.userId}
         onClick={() => onInvite(friend)}
       >
         <span>
-          {invited ? (directJoin ? "Added" : "Invited") : directJoin ? "Add" : "Invite"}
+          {invited
+            ? directJoin
+              ? msg.community_social_invite_added()
+              : msg.home_demo_invited()
+            : directJoin
+              ? msg.community_messages_annotate_action_add()
+              : msg.home_demo_invite()}
         </span>
       </Button>
     </div>
@@ -565,7 +582,7 @@ export function InviteDialog({
         className="flex h-[max(75%,min(32rem,calc(100%-2rem)))] max-h-[calc(100%-2rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-120"
       >
         <PeoplePickerHeader
-          title={`Invite friends to ${serverName}`}
+          title={msg.home_demo_invite_friends_heading({ serverName })}
           subtitle="Send a direct invite or share a link below."
         />
 
@@ -886,7 +903,7 @@ export function InviteDialog({
                             className="min-h-9 w-full text-xs sm:min-h-7"
                           >
                             <SelectValue>
-                              {INVITE_EXPIRY_PRESETS.find((preset) => preset.value === expiryPreset)?.label}
+                              {INVITE_EXPIRY_PRESETS.find((preset) => preset.value === expiryPreset)?.getLabel()}
                             </SelectValue>
                           </SelectTrigger>
                           <SelectContent alignItemWithTrigger={false}>
@@ -896,7 +913,7 @@ export function InviteDialog({
                                 value={preset.value}
                                 className="min-h-9 text-xs sm:min-h-7"
                               >
-                                {preset.label}
+                                {preset.getLabel()}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -914,7 +931,7 @@ export function InviteDialog({
                             className="min-h-9 w-full text-xs sm:min-h-7"
                           >
                             <SelectValue>
-                              {INVITE_MAX_USES_PRESETS.find((preset) => preset.value === maxUsesPreset)?.label}
+                              {INVITE_MAX_USES_PRESETS.find((preset) => preset.value === maxUsesPreset)?.getLabel()}
                             </SelectValue>
                           </SelectTrigger>
                           <SelectContent alignItemWithTrigger={false}>
@@ -924,7 +941,7 @@ export function InviteDialog({
                                 value={preset.value}
                                 className="min-h-9 text-xs sm:min-h-7"
                               >
-                                {preset.label}
+                                {preset.getLabel()}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -935,7 +952,7 @@ export function InviteDialog({
                         size="sm"
                         variant="secondary"
                         loading={isGeneratingCustom}
-                        loadingText="Creating…"
+                        loadingText={msg.community_channels_dm_mention_creating()}
                         disabled={resolver.isPending}
                         onClick={generateCustomLink}
                         className="col-span-2 min-h-9 shrink-0 sm:min-h-7 sm:h-7"

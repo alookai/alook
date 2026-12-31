@@ -1,4 +1,5 @@
 "use client"
+import * as msg from "#paraglide/messages"
 import { auth_mobile_button_label } from "#paraglide/messages/auth_mobile_button_label"
 import { auth_mobile_dialog_title } from "#paraglide/messages/auth_mobile_dialog_title"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
@@ -185,9 +186,11 @@ export function MachineUpdateDialog({
       alert
       open={!!machine}
       onOpenChange={onOpenChange}
-      title={`Update ${machine ? machineName(machine) : "this machine"}?`}
+      title={msg.community_machines_list_update_confirm_title({
+        machineName: machine ? machineName(machine) : msg.community_machines_this_computer(),
+      })}
       description={community_machines_update_dialog_desc()}
-      confirmLabel="Install update"
+      confirmLabel={msg.community_machines_list_install_update()}
       confirmTestId={tid.machineUpdateConfirm}
       onConfirm={() => { if (machine) onConfirm(machine) }}
     />
@@ -675,8 +678,8 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                     title={
                       isAtCapacity
                         ? canUpgradeMachines
-                          ? "Machine limit reached — click to upgrade or free a slot"
-                          : "Machine limit reached — remove a machine to free a slot"
+                          ? msg.community_machines_list_limit_upgrade_title()
+                          : msg.community_machines_list_limit_remove_title()
                         : undefined
                     }
                   >
@@ -785,12 +788,14 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
               </div>
               <div className="flex flex-col items-center gap-1.5">
                 <h2 className="text-lg font-medium tracking-tight text-foreground">
-                  {isMobilePairing ? "Connect a computer" : "No machines yet"}
+                  {isMobilePairing
+                    ? msg.community_machines_list_connect_computer()
+                    : msg.home_demo_no_machines()}
                 </h2>
                 <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
                   {isMobilePairing
-                    ? "Run bots on your computer, chat here."
-                    : "Connect a computer to run local coding agents and keep your bots online."}
+                    ? msg.community_machines_run_bots_tagline()
+                    : msg.community_machines_list_empty_desc()}
                 </p>
               </div>
               {isMobilePairing ? (
@@ -814,12 +819,12 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                     )}
                     <span>
                       {shareFeedback === "shared"
-                        ? "Link shared"
+                        ? msg.community_machines_link_shared()
                         : shareFeedback === "copied"
-                          ? "Link copied"
+                          ? msg.tools_shell_link_copied()
                           : canShareDesktopLink
-                            ? "Send link to computer"
-                            : "Copy desktop link"}
+                            ? msg.community_machines_send_desktop_link()
+                            : msg.community_machines_copy_desktop_link()}
                     </span>
                   </Button>
                   <Button

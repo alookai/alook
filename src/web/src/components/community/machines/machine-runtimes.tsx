@@ -1,6 +1,29 @@
 "use client"
 
 import { common_state_copied } from "#paraglide/messages/common_state_copied"
+import {
+  community_machines_runtimes_copied_fix_prompt,
+} from "#paraglide/messages/community_machines_runtimes_copied_fix_prompt"
+import {
+  community_machines_runtimes_copy_agent_fix_prompt,
+} from "#paraglide/messages/community_machines_runtimes_copy_agent_fix_prompt"
+import {
+  community_machines_runtimes_hide_unavailable,
+} from "#paraglide/messages/community_machines_runtimes_hide_unavailable"
+import {
+  community_machines_runtimes_more_unavailable,
+} from "#paraglide/messages/community_machines_runtimes_more_unavailable"
+import {
+  community_machines_runtimes_requesting,
+} from "#paraglide/messages/community_machines_runtimes_requesting"
+import {
+  community_machines_runtimes_restart_alook,
+} from "#paraglide/messages/community_machines_runtimes_restart_alook"
+import {
+  community_machines_runtimes_unavailable_fix_aria,
+} from "#paraglide/messages/community_machines_runtimes_unavailable_fix_aria"
+import { community_machines_state_restarting } from "#paraglide/messages/community_machines_state_restarting"
+import { community_shell_daemon_update_action } from "#paraglide/messages/community_shell_daemon_update_action"
 import { community_machines_runtime_app_managed } from "#paraglide/messages/community_machines_runtime_app_managed"
 import {
   community_machines_runtime_copy_update_command,
@@ -206,7 +229,9 @@ export function HealthyRuntimePopoverChip({
           onClick={() => void handleTrigger()}
         >
           {isPending ? <Spinner size="sm" /> : <ArrowUp className="size-3.5" aria-hidden />}
-          <span>{isPending ? "Requesting…" : "Update"}</span>
+          <span>
+            {isPending ? community_machines_runtimes_requesting() : community_shell_daemon_update_action()}
+          </span>
         </Button>
       ) : hasManualUpdate && manualCommand ? (
         <div className="flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2.5 py-1.5">
@@ -332,7 +357,9 @@ function UnhealthyRuntimesDisclosure({ runtimes, machineName }: { runtimes: Comm
         onClick={() => setExpanded((open) => !open)}
         className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium text-muted-foreground/80 transition duration-150 hover:bg-muted/70 hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
       >
-        {expanded ? "Hide unavailable" : `+${runtimes.length} unavailable`}
+        {expanded
+          ? community_machines_runtimes_hide_unavailable()
+          : community_machines_runtimes_more_unavailable({ count: runtimes.length })}
       </button>
     </>
   )
@@ -378,12 +405,12 @@ export function MachineRuntimes({
               variant="outline"
               size="sm"
               loading={refreshing}
-              loadingText="Restarting…"
+              loadingText={community_machines_state_restarting()}
               className="min-h-11 shrink-0 gap-1.5 sm:min-h-7"
               onClick={onRefresh}
             >
               <RefreshCw aria-hidden="true" className="size-3" />
-              <span>Restart Alook</span>
+              <span>{community_machines_runtimes_restart_alook()}</span>
             </Button>
           ) : undefined}
         >
@@ -474,7 +501,7 @@ function UnhealthyRuntimePopoverChip({
             style={stickerStyle}
             data-machine-runtime
             render={<button type="button" />}
-            aria-label={`${label} unavailable — view fix instructions`}
+            aria-label={community_machines_runtimes_unavailable_fix_aria({ label })}
             className={cn(
               chipBase,
               "cursor-pointer text-warning opacity-80 transition-opacity hover:opacity-100",
@@ -526,7 +553,11 @@ function UnhealthyRuntimePopoverChip({
           ) : null}
           <Button type="button" variant="outline" className="w-full gap-1.5" onClick={() => void copyFixPrompt()}>
             {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-            <span>{copied ? "Copied fix prompt" : "Copy fix prompt for your AI agent"}</span>
+            <span>
+              {copied
+                ? community_machines_runtimes_copied_fix_prompt()
+                : community_machines_runtimes_copy_agent_fix_prompt()}
+            </span>
           </Button>
         </div>
       </PopoverContent>

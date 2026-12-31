@@ -656,6 +656,23 @@ describe("ServerBotPrivacyView & Hide My Bots Web security invariants", () => {
       <ServerBotPrivacyView
         hideMyBots={false}
         allowWithoutOwner={false}
+        ownedBotCount={1}
+        bots={[]}
+        botsError
+        onRetryBots={onRetryBots}
+        onToggle={vi.fn()}
+      />,
+    )
+    expect(
+      screen.getByText("1 of your bots is in this server — couldn't load its details."),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    expect(onRetryBots).toHaveBeenCalledOnce()
+
+    view.rerender(
+      <ServerBotPrivacyView
+        hideMyBots={false}
+        allowWithoutOwner={false}
         ownedBotCount={2}
         bots={[]}
         botsError
@@ -663,7 +680,8 @@ describe("ServerBotPrivacyView & Hide My Bots Web security invariants", () => {
         onToggle={vi.fn()}
       />,
     )
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
-    expect(onRetryBots).toHaveBeenCalledOnce()
+    expect(
+      screen.getByText("2 of your bots are in this server — couldn't load their details."),
+    ).toBeInTheDocument()
   })
 })

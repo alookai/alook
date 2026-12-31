@@ -695,4 +695,97 @@ describe("MemberList deferred scroll-element attachment", () => {
     expect(status).toHaveTextContent("Loading…")
     view.unmount()
   })
+
+  it("renders localized remove-member confirmation copy and empty permission tab messages", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const roster: Member[] = [
+      {
+        id: "m-1",
+        userId: "u-1",
+        name: "Alice",
+        discriminator: "0001",
+        avatar: "A",
+        avatarVersion: 1,
+        role: "owner",
+        status: "online",
+        sub: "",
+      },
+      {
+        id: "m-2",
+        userId: "u-2",
+        name: "Bob",
+        discriminator: "0002",
+        avatar: "B",
+        avatarVersion: 1,
+        role: "member",
+        status: "online",
+        sub: "",
+      },
+    ]
+    for (const unitKind of ["thread", "channel"] as const) {
+      let resolveRemove!: () => void
+      const onRemove = vi.fn(() => new Promise<void>((resolve) => { resolveRemove = resolve }))
+      const view = render(
+        <CommunityTestProvider client={client} registry={registry} retainOwner>
+          <CurrentUserProvider initialUser={VIEWER_USER}>
+            <MemberList
+              scopeId={`remove-confirm-${unitKind}`}
+              members={roster}
+              currentUserId="u-1"
+              manageContext={{
+                viewerUserId: "u-1",
+                viewerIsCreator: true,
+                unitLabel: "Launch Crew",
+                unitKind,
+                onLeave: vi.fn(),
+                onRemove,
+              }}
+            />
+          </CurrentUserProvider>
+        </CommunityTestProvider>,
+      )
+      fireEvent.contextMenu(view.getByTestId(tid.memberRow("u-2")))
+      fireEvent.click(await waitFor(() => screen.getByRole("menuitem", { name: "Remove Bob" })))
+      expect(await waitFor(() => screen.getByText("Remove Bob?"))).toBeVisible()
+      expect(screen.getByText(
+        unitKind === "thread"
+          ? "They'll stop getting notified about new replies, but can still read this thread."
+          : "They'll lose access until they're added back.",
+      )).toBeVisible()
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }))
+      await waitFor(() => expect(screen.getByRole("button", { name: "Removing…" })).toBeDisabled())
+      await act(async () => {
+        resolveRemove()
+        await Promise.resolve()
+      })
+      view.unmount()
+    }
+
+    const emptyTabsView = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="empty-permission-tabs"
+            members={[]}
+            myRole="admin"
+            currentUserId="u-1"
+            readOnlyPosters={{
+              allowedUserIds: new Set(),
+              canManage: true,
+              botDefaultPermission: "none",
+              onSetBotDefaultPermission: vi.fn(),
+            }}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    expect(emptyTabsView.getByText("No members can post")).toBeVisible()
+    fireEvent.click(emptyTabsView.getByTestId(tid.memberListTabReadOnly))
+    expect(emptyTabsView.getByText("Everyone here can post")).toBeVisible()
+    fireEvent.click(emptyTabsView.getByTestId(tid.memberListTabNoAccess))
+    expect(emptyTabsView.getByText("Everyone here has access.")).toBeVisible()
+    emptyTabsView.unmount()
+  })
 })

@@ -281,6 +281,19 @@ describe("Bot notification display and actual mutation admission", () => {
       expect(toast).toHaveBeenCalledWith(expect.any(ApiError), "Failed to update bot notifications")
     })
   })
+
+  it("shows forbidden notice when the selected bot cannot access the server", async () => {
+    const user = setupUser()
+    const { wrapper } = setup()
+    api.mockImplementation((path: string) => {
+      if (path.endsWith("/my-preferences")) return Promise.resolve(myPreferencesResponse(["bot-a"]))
+      return Promise.reject(new ApiError("Forbidden", 403))
+    })
+
+    const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
+    await user.click(await view.findByRole("tab", { name: "Bot A" }))
+    expect(await view.findByText("This bot cannot access this server.")).toBeInTheDocument()
+  })
 })
 
 describe("SettingsMembers removal confirmation", () => {

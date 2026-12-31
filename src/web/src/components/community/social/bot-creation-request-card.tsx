@@ -1,6 +1,31 @@
 "use client"
 
-import { community_social_bot_creation_approving_many } from "#paraglide/messages/community_social_bot_creation_approving_many"
+import { community_channels_dm_mention_creating } from "#paraglide/messages/community_channels_dm_mention_creating"
+import {
+  community_social_bot_creation_agent_title,
+} from "#paraglide/messages/community_social_bot_creation_agent_title"
+import {
+  community_social_bot_creation_create_many,
+} from "#paraglide/messages/community_social_bot_creation_create_many"
+import { community_bots_create_submit } from "#paraglide/messages/community_bots_create_submit"
+import {
+  community_social_bot_creation_effort_title,
+} from "#paraglide/messages/community_social_bot_creation_effort_title"
+import {
+  community_social_bot_creation_machine_title,
+} from "#paraglide/messages/community_social_bot_creation_machine_title"
+import {
+  community_social_bot_creation_model_title,
+} from "#paraglide/messages/community_social_bot_creation_model_title"
+import { community_social_email_status_declined } from "#paraglide/messages/community_social_email_status_declined"
+import { community_social_request_approved } from "#paraglide/messages/community_social_request_approved"
+import { community_social_request_decline } from "#paraglide/messages/community_social_request_decline"
+import { community_social_request_declining } from "#paraglide/messages/community_social_request_declining"
+import { community_social_stamp_approved } from "#paraglide/messages/community_social_stamp_approved"
+import { community_social_stamp_declined } from "#paraglide/messages/community_social_stamp_declined"
+import {
+  community_social_bot_creation_approving_many,
+} from "#paraglide/messages/community_social_bot_creation_approving_many"
 import { community_social_bot_creation_approving_one } from "#paraglide/messages/community_social_bot_creation_approving_one"
 import { community_social_bot_creation_proposed_aria } from "#paraglide/messages/community_social_bot_creation_proposed_aria"
 import { community_social_bot_creation_request_aria } from "#paraglide/messages/community_social_bot_creation_request_aria"
@@ -90,11 +115,17 @@ export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpe
           <div className="flex justify-start gap-2" aria-busy={decide.isPending}>
             <Button size="lg" disabled={decide.isPending}
               data-testid={tid.botCreationApprove} onClick={() => submit("approve")}>
-              {decide.isPending && decide.variables?.decision === "approve" ? "Creating…" : `Create ${count === 1 ? "bot" : `${count} bots`}`}
+              {decide.isPending && decide.variables?.decision === "approve"
+                ? community_channels_dm_mention_creating()
+                : count === 1
+                  ? community_bots_create_submit()
+                  : community_social_bot_creation_create_many({ count })}
             </Button>
             <Button size="lg" variant="ghost" disabled={decide.isPending}
               data-testid={tid.botCreationDecline} onClick={() => submit("decline")}>
-              {decide.isPending && decide.variables?.decision === "decline" ? "Declining…" : "Decline"}
+              {decide.isPending && decide.variables?.decision === "decline"
+                ? community_social_request_declining()
+                : community_social_request_decline()}
             </Button>
           </div>
         </div>
@@ -118,8 +149,16 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
   return <article className="alook-bot-creation-card relative flex h-70 w-70 min-w-0 shrink-0 snap-start flex-col overflow-hidden rounded-xl border border-border bg-popover p-2" aria-label={bot.name}>
     {status !== "pending" && (
       <RubberStamp
-        label={status === "approved" ? "APPROVED" : "DECLINED"}
-        ariaLabel={status === "approved" ? "Approved" : "Declined"}
+        label={
+          status === "approved"
+            ? community_social_stamp_approved()
+            : community_social_stamp_declined()
+        }
+        ariaLabel={
+          status === "approved"
+            ? community_social_request_approved()
+            : community_social_email_status_declined()
+        }
         tone={status === "approved" ? "pass" : "destructive"}
         className="absolute right-3 top-3 z-10"
       />
@@ -156,18 +195,38 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
         <Badge
           variant="secondary"
           className={badgeClass}
-          title={`AI agent: ${runtimeLabel(bot.backendId)}`}
+          title={community_social_bot_creation_agent_title({
+            agent: runtimeLabel(bot.backendId),
+          })}
         >
           <ProviderLogo provider={bot.backendId} className="size-3.5 shrink-0" />
           <span className="truncate">{runtimeLabel(bot.backendId)}</span>
         </Badge>
-        <Badge variant="secondary" className={badgeClass} title={`Machine: ${bot.machineName}`}><Monitor aria-hidden className="shrink-0" /><span className="truncate">{bot.machineName}</span></Badge>
-        {bot.model && <Badge variant="secondary" className={badgeClass} title={`Model: ${bot.model}`}><Box aria-hidden className="shrink-0" /><span className="truncate">{bot.model}</span></Badge>}
+        <Badge
+          variant="secondary"
+          className={badgeClass}
+          title={community_social_bot_creation_machine_title({ machine: bot.machineName })}
+        >
+          <Monitor aria-hidden className="shrink-0" />
+          <span className="truncate">{bot.machineName}</span>
+        </Badge>
+        {bot.model && (
+          <Badge
+            variant="secondary"
+            className={badgeClass}
+            title={community_social_bot_creation_model_title({ model: bot.model })}
+          >
+            <Box aria-hidden className="shrink-0" />
+            <span className="truncate">{bot.model}</span>
+          </Badge>
+        )}
         {bot.reasoningEffort && (
           <Badge
             variant="secondary"
             className={badgeClass}
-            title={`Thinking effort: ${formatReasoningEffortLabel(bot.reasoningEffort)}`}
+            title={community_social_bot_creation_effort_title({
+              effort: formatReasoningEffortLabel(bot.reasoningEffort),
+            })}
           >
             <Gauge aria-hidden className="shrink-0" />
             <span className="truncate">{formatReasoningEffortLabel(bot.reasoningEffort)}</span>

@@ -1,5 +1,92 @@
 "use client"
 
+import { common_action_copy } from "#paraglide/messages/common_action_copy"
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
+import {
+  community_bots_local_triggers_delete_action,
+} from "#paraglide/messages/community_bots_local_triggers_delete_action"
+import {
+  community_bots_local_triggers_delete_loading,
+} from "#paraglide/messages/community_bots_local_triggers_delete_loading"
+import {
+  community_settings_automation_code_copied,
+} from "#paraglide/messages/community_settings_automation_code_copied"
+import {
+  community_settings_automation_copy_failed,
+} from "#paraglide/messages/community_settings_automation_copy_failed"
+import {
+  community_settings_automation_delete_aria,
+} from "#paraglide/messages/community_settings_automation_delete_aria"
+import {
+  community_settings_automation_delete_confirm,
+} from "#paraglide/messages/community_settings_automation_delete_confirm"
+import { community_bots_edit_title } from "#paraglide/messages/community_bots_edit_title"
+import { community_settings_automation_edit_title } from "#paraglide/messages/community_settings_automation_edit_title"
+import {
+  community_settings_automation_expiration_label,
+} from "#paraglide/messages/community_settings_automation_expiration_label"
+import {
+  community_settings_automation_expiration_save_hint,
+} from "#paraglide/messages/community_settings_automation_expiration_save_hint"
+import {
+  community_settings_automation_expires_in_label,
+} from "#paraglide/messages/community_settings_automation_expires_in_label"
+import {
+  community_settings_automation_fallback_code,
+} from "#paraglide/messages/community_settings_automation_fallback_code"
+import {
+  community_settings_automation_fixed_per_min,
+} from "#paraglide/messages/community_settings_automation_fixed_per_min"
+import { community_settings_automation_group_read } from "#paraglide/messages/community_settings_automation_group_read"
+import {
+  community_settings_automation_group_write,
+} from "#paraglide/messages/community_settings_automation_group_write"
+import {
+  community_settings_automation_limit_period_aria,
+} from "#paraglide/messages/community_settings_automation_limit_period_aria"
+import {
+  community_settings_automation_perm_create_bots,
+} from "#paraglide/messages/community_settings_automation_perm_create_bots"
+import {
+  community_settings_automation_perm_create_servers,
+} from "#paraglide/messages/community_settings_automation_perm_create_servers"
+import {
+  community_settings_automation_perm_invite_friends,
+} from "#paraglide/messages/community_settings_automation_perm_invite_friends"
+import {
+  community_settings_automation_perm_list_friends,
+} from "#paraglide/messages/community_settings_automation_perm_list_friends"
+import {
+  community_settings_automation_perm_list_machines,
+} from "#paraglide/messages/community_settings_automation_perm_list_machines"
+import {
+  community_settings_automation_perm_list_servers,
+} from "#paraglide/messages/community_settings_automation_perm_list_servers"
+import {
+  community_settings_automation_perm_sdk_read,
+} from "#paraglide/messages/community_settings_automation_perm_sdk_read"
+import {
+  community_settings_automation_perm_sdk_read_desc,
+} from "#paraglide/messages/community_settings_automation_perm_sdk_read_desc"
+import {
+  community_settings_automation_perm_sdk_write,
+} from "#paraglide/messages/community_settings_automation_perm_sdk_write"
+import {
+  community_settings_automation_perm_sdk_write_desc,
+} from "#paraglide/messages/community_settings_automation_perm_sdk_write_desc"
+import {
+  community_settings_automation_perm_send_messages,
+} from "#paraglide/messages/community_settings_automation_perm_send_messages"
+import {
+  community_settings_automation_request_limit_aria,
+} from "#paraglide/messages/community_settings_automation_request_limit_aria"
+import { community_bots_webhook_saved_it_confirm } from "#paraglide/messages/community_bots_webhook_saved_it_confirm"
+import {
+  community_bots_webhook_delete_quoted_title,
+} from "#paraglide/messages/community_bots_webhook_delete_quoted_title"
+import { community_settings_save_changes } from "#paraglide/messages/community_settings_save_changes"
+import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
+import { home_demo_edit } from "#paraglide/messages/home_demo_edit"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_done } from "#paraglide/messages/common_action_done"
 import { community_settings_automation_confirm_done_title } from "#paraglide/messages/community_settings_automation_confirm_done_title"
@@ -63,30 +150,50 @@ const expiryOptions = [
 ] as const
 const permissionOptions: ReadonlyArray<{
   permission: AutomationPermission
-  label: string
+  getLabel: () => string
   group: "Read" | "Write"
-  description?: string
+  getDescription?: () => string
   fixedPerMinute?: number
 }> = [
-  { permission: "bot.create", label: "Create bots", group: "Write" },
-  { permission: "server.create", label: "Create servers", group: "Write" },
-  { permission: "server.invite", label: "Invite friends to servers", group: "Write" },
-  { permission: "message.send", label: "Send messages", group: "Write" },
+  { permission: "bot.create", getLabel: () => community_settings_automation_perm_create_bots(), group: "Write" },
+  {
+    permission: "server.create",
+    getLabel: () => community_settings_automation_perm_create_servers(),
+    group: "Write",
+  },
+  {
+    permission: "server.invite",
+    getLabel: () => community_settings_automation_perm_invite_friends(),
+    group: "Write",
+  },
+  {
+    permission: "message.send",
+    getLabel: () => community_settings_automation_perm_send_messages(),
+    group: "Write",
+  },
   {
     permission: "sdk.write",
-    label: "Full app access (write)",
+    getLabel: () => community_settings_automation_perm_sdk_write(),
     group: "Write",
-    description: "Let external apps send messages and update your profile, friends, pages, and memes.",
+    getDescription: () => community_settings_automation_perm_sdk_write_desc(),
     fixedPerMinute: RATE_LIMITS["sdk:write"].max,
   },
-  { permission: "machine.read", label: "List machines", group: "Read" },
-  { permission: "friend.read", label: "List friends", group: "Read" },
-  { permission: "server.read", label: "List servers and members", group: "Read" },
+  {
+    permission: "machine.read",
+    getLabel: () => community_settings_automation_perm_list_machines(),
+    group: "Read",
+  },
+  { permission: "friend.read", getLabel: () => community_settings_automation_perm_list_friends(), group: "Read" },
+  {
+    permission: "server.read",
+    getLabel: () => community_settings_automation_perm_list_servers(),
+    group: "Read",
+  },
   {
     permission: "sdk.read",
-    label: "Full app access (read)",
+    getLabel: () => community_settings_automation_perm_sdk_read(),
     group: "Read",
-    description: "Let external apps read your channels, messages, pages, and live updates.",
+    getDescription: () => community_settings_automation_perm_sdk_read_desc(),
     fixedPerMinute: RATE_LIMITS["sdk:read"].max,
   },
 ]
@@ -155,7 +262,9 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
         if (!isAbortError(cause)) setError(getErrorMessage(cause, "Couldn't save this access code. Try again."))
       }
     }}>
-      <h2 className="text-base font-medium">{code ? "Edit access code" : "Create access code"}</h2>
+      <h2 className="text-base font-medium">
+        {code ? community_settings_automation_edit_title() : community_settings_automation_create_label()}
+      </h2>
       <div className="space-y-4">
         <div className="space-y-2">
           <label htmlFor="automation-name" className="text-sm font-medium">
@@ -176,7 +285,9 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
         </div>
         <div className="space-y-2">
           <label id="automation-expiry-label" className="text-sm font-medium">
-            {code ? "Expiration" : "Expires in"}
+            {code
+              ? community_settings_automation_expiration_label()
+              : community_settings_automation_expires_in_label()}
           </label>
           <Select value={expiry} onValueChange={(value) => { if (value) setExpiry(value) }} disabled={pending}>
             <SelectTrigger
@@ -203,7 +314,9 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
           </Select>
           {code ? (
             <p className="text-xs leading-5 text-muted-foreground">
-              {expiry === "keep" ? expiryLabel(code) : "The new expiration starts when you save."}
+              {expiry === "keep"
+                ? expiryLabel(code)
+                : community_settings_automation_expiration_save_hint()}
             </p>
           ) : null}
         </div>
@@ -213,15 +326,18 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
         <p className="text-sm text-muted-foreground">{community_settings_automation_permissions_desc()}</p>
         {(["Read", "Write"] as const).map((group) => <fieldset key={group} className="space-y-2">
           <legend className="mb-2 text-xs font-medium text-muted-foreground">
-            {group === "Read" ? "View only (Read)" : "Take actions (Write)"}
+            {group === "Read"
+              ? community_settings_automation_group_read()
+              : community_settings_automation_group_write()}
           </legend>
-          {permissionOptions.map(({ permission, label, group: permissionGroup, description }, index) => {
+          {permissionOptions.map(({ permission, getLabel, group: permissionGroup, getDescription }, index) => {
           if (permissionGroup !== group) return null
+          const label = getLabel()
           const policy = policies[index]
           const blockedByOnboarding = isOnboarding && isSdkPermission(permission)
           const detail = blockedByOnboarding
             ? "This setup code can't grant full app access — create a new access code instead."
-            : description
+            : getDescription?.()
           const descId = detail ? `automation-perm-desc-${permission}` : undefined
           return <div key={permission} className="space-y-0.5">
             <label
@@ -260,23 +376,37 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
           <p className="text-xs leading-5 text-muted-foreground">
             {community_settings_automation_limits_desc({ defaultPerHour: AUTOMATION_PERMISSION_LIMITS.hour })}
           </p>
-          {permissionOptions.map(({ permission, label, fixedPerMinute }, index) => {
+          {permissionOptions.map(({ permission, getLabel, fixedPerMinute }, index) => {
+            const label = getLabel()
             const policy = policies[index]
             if (!policy.enabled) return null
             if (fixedPerMinute !== undefined) {
               return <div key={permission} className="flex flex-col gap-1.5 @md:flex-row @md:items-center @md:justify-between @md:gap-3">
                 <span className="min-w-0 flex-1 text-sm">{label}</span>
                 <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-                  {`Fixed ${fixedPerMinute}/min`}
+                  {community_settings_automation_fixed_per_min({ count: fixedPerMinute })}
                 </span>
               </div>
             }
             return <div key={permission} className="flex flex-col gap-1.5 @md:flex-row @md:items-center @md:justify-between @md:gap-3">
               <span className="min-w-0 flex-1 text-sm">{label}</span>
               <div className="flex shrink-0 items-center gap-2">
-                <Input type="number" aria-label={`${label} request limit`} className={`${control} w-24 font-mono tabular-nums`} min={1} max={AUTOMATION_PERMISSION_LIMITS[policy.period]} step={1} required value={policy.limit} onChange={(event) => updatePolicy(index, { limit: event.target.value })} />
+                <Input
+                  type="number"
+                  aria-label={community_settings_automation_request_limit_aria({ label })}
+                  className={`${control} w-24 font-mono tabular-nums`}
+                  min={1}
+                  max={AUTOMATION_PERMISSION_LIMITS[policy.period]}
+                  step={1}
+                  required
+                  value={policy.limit}
+                  onChange={(event) => updatePolicy(index, { limit: event.target.value })}
+                />
                 <Select value={policy.period} onValueChange={(value) => { if (value) updatePolicy(index, { period: value }) }} disabled={pending}>
-                  <SelectTrigger className={selectControl} aria-label={`${label} limit period`}>
+                  <SelectTrigger
+                    className={selectControl}
+                    aria-label={community_settings_automation_limit_period_aria({ label })}
+                  >
                     <SelectValue>
                       {policy.period === "hour"
                         ? community_settings_automation_period_hour()
@@ -303,7 +433,11 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
           {common_action_cancel()}
         </Button>
         <Button type="submit" className={control} data-testid={tid.automationSave} disabled={pending || !dirty}>
-          {pending ? "Saving…" : code ? "Save changes" : "Create access code"}
+          {pending
+            ? community_settings_saving()
+            : code
+              ? community_settings_save_changes()
+              : community_settings_automation_create_label()}
         </Button>
       </div>
     </form>
@@ -342,8 +476,17 @@ function CreatedCode({ result, onDone }: { result: AutomationAccessCodeCreateRes
               }
             }
           }
-        }}><Copy className="size-4" />{copyState === "copied" ? "Copied" : "Copy code"}</Button>
-        <span role="status" className="text-xs text-muted-foreground">{copyState === "error" ? "Copy failed. Select the code and copy it manually." : copyState === "copied" ? "Code copied" : ""}</span>
+        }}>
+          <Copy className="size-4" />
+          {copyState === "copied" ? common_state_copied() : common_action_copy()}
+        </Button>
+        <span role="status" className="text-xs text-muted-foreground">
+          {copyState === "error"
+            ? community_settings_automation_copy_failed()
+            : copyState === "copied"
+              ? community_settings_automation_code_copied()
+              : ""}
+        </span>
       </div>
     </div>
     <div className="flex justify-end">
@@ -356,7 +499,7 @@ function CreatedCode({ result, onDone }: { result: AutomationAccessCodeCreateRes
       onOpenChange={setConfirmDone}
       title={community_settings_automation_confirm_done_title()}
       description={community_settings_automation_created_desc()}
-      confirmLabel="I've saved it"
+      confirmLabel={community_bots_webhook_saved_it_confirm()}
       confirmVariant="default"
       onConfirm={onDone}
     />
@@ -439,12 +582,62 @@ export function AutomationSettings({ userId }: { userId: string }) {
               ) : null}
             </h2>
             <div className="flex items-center gap-2">
-              <IconButton variant="ghost" size="icon" className="size-11 sm:size-8" disabled={!isCurrentRead(code.id)} tooltip="Edit" aria-label={`Edit ${code.name}`} onClick={() => { setError(null); setEditing(code) }}><Pencil className="size-4" /></IconButton>
-              <IconButton variant="ghost" size="icon" className="size-11 sm:size-8" disabled={!isCurrentRead(code.id)} tooltip="Delete" aria-label={`Delete ${code.name}`} onClick={() => { setError(null); setDeleting(code) }}><Trash2 className="size-4" /></IconButton>
+              <IconButton
+                variant="ghost"
+                size="icon"
+                className="size-11 sm:size-8"
+                disabled={!isCurrentRead(code.id)}
+                tooltip={home_demo_edit()}
+                aria-label={community_bots_edit_title({ name: code.name })}
+                onClick={() => {
+                  setError(null)
+                  setEditing(code)
+                }}
+              >
+                <Pencil className="size-4" />
+              </IconButton>
+              <IconButton
+                variant="ghost"
+                size="icon"
+                className="size-11 sm:size-8"
+                disabled={!isCurrentRead(code.id)}
+                tooltip={community_bots_local_triggers_delete_action()}
+                aria-label={community_settings_automation_delete_aria({ name: code.name })}
+                onClick={() => {
+                  setError(null)
+                  setDeleting(code)
+                }}
+              >
+                <Trash2 className="size-4" />
+              </IconButton>
             </div>
             <p className="col-span-2 text-xs leading-5 text-muted-foreground">{expiryLabel(code)}</p>
           </div>
-          <div className="flex flex-wrap gap-2">{(["Read", "Write"] as const).flatMap((group) => permissionOptions.filter((option) => option.group === group && code.permissions.some((policy) => policy.permission === option.permission)).map(({ permission, label }) => <Badge key={permission} variant="secondary" className={group === "Write" ? "automation-write-color" : tagColorClassName} style={permissionColors[group]} aria-label={`${group}: ${label}`} title={group}>{label}</Badge>))}</div>
+          <div className="flex flex-wrap gap-2">
+            {(["Read", "Write"] as const).flatMap((group) =>
+              permissionOptions
+                .filter(
+                  (option) =>
+                    option.group === group
+                    && code.permissions.some((policy) => policy.permission === option.permission),
+                )
+                .map(({ permission, getLabel }) => {
+                  const label = getLabel()
+                  return (
+                    <Badge
+                      key={permission}
+                      variant="secondary"
+                      className={group === "Write" ? "automation-write-color" : tagColorClassName}
+                      style={permissionColors[group]}
+                      aria-label={`${group}: ${label}`}
+                      title={group}
+                    >
+                      {label}
+                    </Badge>
+                  )
+                }),
+            )}
+          </div>
         </li>)}</ul>}
       {error ? <Alert variant="error" compact>{error}</Alert> : null}
       <div className="pt-2">
@@ -454,10 +647,12 @@ export function AutomationSettings({ userId }: { userId: string }) {
     <ConfirmDialog
       open={Boolean(deleting)}
       onOpenChange={(open) => { if (!open && !pending) setDeleting(null) }}
-      title={`Delete "${deleting?.name ?? "access code"}"?`}
+      title={community_bots_webhook_delete_quoted_title({
+        name: deleting?.name ?? community_settings_automation_fallback_code(),
+      })}
       description={community_settings_automation_delete_desc()}
-      confirmLabel="Delete code"
-      loadingLabel="Deleting…"
+      confirmLabel={community_settings_automation_delete_confirm()}
+      loadingLabel={community_bots_local_triggers_delete_loading()}
       loading={pending}
       onConfirm={async () => {
       if (!deleting || pending) return

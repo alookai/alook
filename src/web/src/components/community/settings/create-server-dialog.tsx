@@ -1,5 +1,6 @@
 "use client"
 
+import { community_settings_create_server_submit } from "#paraglide/messages/community_settings_create_server_submit"
 import { community_settings_server_create_title } from "#paraglide/messages/community_settings_server_create_title"
 import { community_settings_server_name_aria } from "#paraglide/messages/community_settings_server_name_aria"
 import { community_settings_server_name_placeholder } from "#paraglide/messages/community_settings_server_name_placeholder"
@@ -149,7 +150,7 @@ export function CreateServerDialog({ onClose, onCreateServer, previewName }: {
             disabled={!namePreview.slug}
             onClick={submit}
           >
-            Create server
+            {community_settings_create_server_submit()}
           </Button>
         )}
       >

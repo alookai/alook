@@ -1,5 +1,37 @@
 "use client"
 
+import { agents_detail_cta_connect } from "#paraglide/messages/agents_detail_cta_connect"
+import { community_machines_state_connecting } from "#paraglide/messages/community_machines_state_connecting"
+import {
+  community_social_bot_trigger_changes_applied,
+} from "#paraglide/messages/community_social_bot_trigger_changes_applied"
+import {
+  community_social_bot_trigger_connection_ready,
+} from "#paraglide/messages/community_social_bot_trigger_connection_ready"
+import { community_social_bot_trigger_removed } from "#paraglide/messages/community_social_bot_trigger_removed"
+import {
+  community_social_bot_trigger_retry_connect,
+} from "#paraglide/messages/community_social_bot_trigger_retry_connect"
+import {
+  community_social_bot_trigger_security_key_optional,
+} from "#paraglide/messages/community_social_bot_trigger_security_key_optional"
+import {
+  community_social_bot_trigger_sender_added,
+} from "#paraglide/messages/community_social_bot_trigger_sender_added"
+import {
+  community_social_bot_trigger_sender_already_allowed,
+} from "#paraglide/messages/community_social_bot_trigger_sender_already_allowed"
+import { community_social_bot_trigger_setup_steps } from "#paraglide/messages/community_social_bot_trigger_setup_steps"
+import {
+  community_social_bot_trigger_wechat_connected,
+} from "#paraglide/messages/community_social_bot_trigger_wechat_connected"
+import {
+  community_social_bot_trigger_wechat_finish_phone,
+} from "#paraglide/messages/community_social_bot_trigger_wechat_finish_phone"
+import { community_social_email_status_declined } from "#paraglide/messages/community_social_email_status_declined"
+import { community_social_request_approved } from "#paraglide/messages/community_social_request_approved"
+import { community_social_request_decline } from "#paraglide/messages/community_social_request_decline"
+import { community_social_request_declining } from "#paraglide/messages/community_social_request_declining"
 import { community_bots_webhook_security_key_label } from "#paraglide/messages/community_bots_webhook_security_key_label"
 import { community_social_bot_trigger_approve_first_hint } from "#paraglide/messages/community_social_bot_trigger_approve_first_hint"
 import { community_social_bot_trigger_copy_once_hint } from "#paraglide/messages/community_social_bot_trigger_copy_once_hint"
@@ -500,7 +532,11 @@ export function BotTriggerRequestCard({
                 ) : (
                   <X aria-hidden className="size-3" />
                 )}
-                <span>{effectiveRequest.status === "approved" ? "Approved" : "Declined"}</span>
+                <span>
+                  {effectiveRequest.status === "approved"
+                    ? community_social_request_approved()
+                    : community_social_email_status_declined()}
+                </span>
               </Badge>
             ) : null}
           </div>
@@ -581,8 +617,8 @@ export function BotTriggerRequestCard({
                 id={`${idPrefix}-webhook-secret`}
                 label={
                   isUpdateCredentials
-                    ? "Security key"
-                    : "Security key (optional — or paste after approving)"
+                    ? community_bots_webhook_security_key_label()
+                    : community_social_bot_trigger_security_key_optional()
                 }
                 testId={tid.botTriggerSigningSecretInput}
                 value={signingSecret}
@@ -657,7 +693,7 @@ export function BotTriggerRequestCard({
               <DisclosureToggle
                 open={postSetupStepsOpen}
                 onToggle={() => setPostSetupStepsOpen((open) => !open)}
-                label={`Setup steps for ${meta.label}`}
+                label={community_social_bot_trigger_setup_steps({ provider: meta.label })}
                 compact
               />
               {postSetupStepsOpen ? (
@@ -720,8 +756,8 @@ export function BotTriggerRequestCard({
           <div className="flex items-center justify-between gap-2 pt-1">
             <span className="text-xs text-muted-foreground">
               {effectiveRequest.result?.connectionStatus === "connected"
-                ? "WeChat connected."
-                : "Finish linking WeChat on your phone."}
+                ? community_social_bot_trigger_wechat_connected()
+                : community_social_bot_trigger_wechat_finish_phone()}
             </span>
             <Button
               type="button"
@@ -804,10 +840,10 @@ export function BotTriggerRequestCard({
                 }}
               >
                 {connectEmail.isPending
-                  ? "Connecting…"
+                  ? community_machines_state_connecting()
                   : postEmailConnectError
-                    ? `Retry ${meta.label} connect`
-                    : `Connect ${meta.label}`}
+                    ? community_social_bot_trigger_retry_connect({ provider: meta.label })
+                    : agents_detail_cta_connect({ name: meta.label })}
               </Button>
             </div>
           ) : (
@@ -818,14 +854,14 @@ export function BotTriggerRequestCard({
         ) : (
           <div className="pt-1 text-xs text-muted-foreground">
             {effectiveRequest.action === "delete"
-              ? "Connection removed."
+              ? community_social_bot_trigger_removed()
               : effectiveRequest.action === "allow_sender"
                 ? effectiveRequest.result?.added === false
-                  ? "Sender was already allowed."
-                  : "Sender added to approved list."
+                  ? community_social_bot_trigger_sender_already_allowed()
+                  : community_social_bot_trigger_sender_added()
                 : effectiveRequest.action === "update"
-                  ? "Changes applied."
-                  : "Connection set up."}
+                  ? community_social_bot_trigger_changes_applied()
+                  : community_social_bot_trigger_connection_ready()}
           </div>
         )
       ) : null}
@@ -880,8 +916,8 @@ export function BotTriggerRequestCard({
               }}
             >
               {decide.isPending && decide.variables?.decision === "decline"
-                ? "Declining…"
-                : "Decline"}
+                ? community_social_request_declining()
+                : community_social_request_decline()}
             </Button>
           </div>
         </form>

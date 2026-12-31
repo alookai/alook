@@ -162,4 +162,52 @@ describe("EmailSendApprovalCard", () => {
       invalidateSpy.mockRestore()
     }
   })
+
+  it("renders attachment counts, sent timestamps, and declined status copy", () => {
+    const view = render(
+      <EmailSendApprovalCard
+        embed={makeEmbed({
+          status: "approved",
+          decidedAt: "2026-12-08T10:05:00.000Z",
+          summary: {
+            ...makeEmbed().summary,
+            attachmentCount: 1,
+            attachments: [],
+          },
+        })}
+        botName="Maia"
+        canDecide={false}
+      />,
+    )
+    expect(view.getByText("1 attachment")).toBeInTheDocument()
+    expect(view.getByText(/^Sent · /)).toBeInTheDocument()
+
+    view.rerender(
+      <EmailSendApprovalCard
+        embed={makeEmbed({
+          status: "approved",
+          decidedAt: null,
+          summary: {
+            ...makeEmbed().summary,
+            attachmentCount: 2,
+            attachments: [],
+          },
+        })}
+        botName="Maia"
+        canDecide={false}
+      />,
+    )
+    expect(view.getByText("2 attachments")).toBeInTheDocument()
+    expect(view.getAllByText("Sent")).toHaveLength(2)
+
+    view.rerender(
+      <EmailSendApprovalCard
+        embed={makeEmbed({ status: "rejected", decidedAt: "2026-12-08T10:06:00.000Z" })}
+        botName="Maia"
+        canDecide={false}
+      />,
+    )
+    expect(view.getByText("Declined — email was not sent.")).toBeInTheDocument()
+    view.unmount()
+  })
 })

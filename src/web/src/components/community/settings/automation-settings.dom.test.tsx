@@ -314,7 +314,7 @@ describe("Automation settings", () => {
     await user.click(screen.getByRole("button", { name: "Create access code" }))
     await user.type(screen.getByRole("textbox", { name: "Name" }), "Test")
     await user.click(screen.getByRole("button", { name: "Create access code" }))
-    await user.click(await screen.findByRole("button", { name: "Copy code" }))
+    await user.click(await screen.findByRole("button", { name: "Copy" }))
     expect(screen.getByRole("status")).toHaveTextContent("Copy failed. Select the code and copy it manually.")
     expect(screen.getByDisplayValue("synthetic-only-copy-test")).toHaveAttribute("readonly")
     copy.mockRestore()

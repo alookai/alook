@@ -1,4 +1,5 @@
 "use client"
+import * as msg from "#paraglide/messages"
 import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
 import { community_members_bot_permissions } from "#paraglide/messages/community_members_bot_permissions"
 import { community_members_channel_permission } from "#paraglide/messages/community_members_channel_permission"
@@ -145,10 +146,10 @@ function groupMembers(members: Member[]): { label: string; list: Member[] }[] {
   const online = rest.filter((m) => isPresenceOnline(m.status))
   const offline = rest.filter((m) => isPresenceOffline(m.status))
   return [
-    { label: "Owner", list: owner },
-    { label: "Admin", list: admin },
-    { label: "Online", list: online },
-    { label: "Offline", list: offline },
+    { label: community_members_owner_badge(), list: owner },
+    { label: msg.community_members_admins_group(), list: admin },
+    { label: msg.common_status_online(), list: online },
+    { label: msg.community_shell_daemon_update_status_offline(), list: offline },
   ].filter((g) => g.list.length > 0)
 }
 
@@ -401,10 +402,12 @@ export function MemberList({
       <ConfirmDialog
         open={!!kickTargetId}
         onOpenChange={(o) => { if (!o && !kicking) setKickTargetId(null) }}
-        title={`Remove ${kickTarget?.name ?? "this member"} from this server?`}
+        title={msg.community_members_remove_from_server_title({
+          name: kickTarget?.name ?? msg.community_members_this_member(),
+        })}
         description={community_members_remove_confirm_desc()}
-        confirmLabel="Remove"
-        loadingLabel="Removing…"
+        confirmLabel={msg.common_action_remove()}
+        loadingLabel={msg.community_members_removing()}
         loading={kicking}
         confirmVariant="destructive"
         onConfirm={() => {
@@ -419,23 +422,31 @@ export function MemberList({
           title={
             manageConfirm.kind === "leave"
               ? manageContext?.unitKind === "group"
-                ? `Leave ${manageContext.unitLabel ?? ""}?`
+                ? msg.community_channels_leave_target_title({ name: manageContext.unitLabel ?? "" })
                 : manageContext?.unitKind === "thread"
-                  ? `Leave "${manageContext.unitLabel ?? ""}"?`
-                  : `Leave /${manageContext?.unitLabel ?? ""}?`
-              : `Remove ${manageTarget?.name ?? "this member"}?`
+                  ? msg.community_channels_leave_thread_title({ name: manageContext.unitLabel ?? "" })
+                  : msg.community_channels_leave_channel_title({ name: manageContext?.unitLabel ?? "" })
+              : msg.community_members_remove_confirm_title({
+                  name: manageTarget?.name ?? msg.community_members_this_member(),
+                })
           }
           description={
             manageContext?.unitKind === "thread"
               ? manageConfirm.kind === "leave"
-                ? "You'll stop getting notified about new replies. You can still read this thread or reply anytime."
-                : "They'll stop getting notified about new replies, but can still read this thread."
+                ? msg.community_members_leave_thread_desc()
+                : msg.community_members_remove_thread_desc()
               : manageConfirm.kind === "leave"
-                ? "You'll lose access until you're added back."
-                : "They'll lose access until they're added back."
+                ? msg.community_channels_leave_group_desc()
+                : msg.community_members_remove_access_desc()
           }
-          confirmLabel={manageConfirm.kind === "leave" ? "Leave" : "Remove"}
-          loadingLabel={manageConfirm.kind === "leave" ? "Leaving…" : "Removing…"}
+          confirmLabel={
+            manageConfirm.kind === "leave" ? community_members_leave() : msg.common_action_remove()
+          }
+          loadingLabel={
+            manageConfirm.kind === "leave"
+              ? msg.community_bots_memberships_leaving()
+              : msg.community_members_removing()
+          }
           loading={actioning}
           confirmVariant="destructive"
           onConfirm={() => {
@@ -450,7 +461,7 @@ export function MemberList({
           <div role="alert" className="flex shrink-0 items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
             <span>{getErrorMessage(error, known ? "Couldn't refresh members." : "Couldn't load members.")}</span>
             <Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>
-              {retrying ? "Retrying…" : "Retry"}
+              {retrying ? msg.common_state_retrying() : msg.common_action_retry()}
             </Button>
           </div>
         )}
@@ -543,7 +554,7 @@ export function MemberList({
                 type="button"
                 onClick={onAddMember}
                 className="grid size-9 shrink-0 place-items-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                tooltip="Add members"
+                tooltip={msg.community_channels_add_members()}
               >
                 <UserPlus className="size-4" />
               </IconButton>
@@ -597,10 +608,10 @@ export function MemberList({
             {showPermissionTabs && items.length === 0 ? (
               <div className="py-8 text-center text-xs text-muted-foreground">
                 {effectiveTab === "no_access"
-                  ? "Everyone here has access."
+                  ? msg.community_members_empty_no_access()
                   : effectiveTab === "read_only"
-                    ? "Everyone here can post"
-                    : "No members can post"}
+                    ? msg.community_members_empty_read_only()
+                    : msg.community_members_empty_can_post()}
               </div>
             ) : null}
             <VirtualRows

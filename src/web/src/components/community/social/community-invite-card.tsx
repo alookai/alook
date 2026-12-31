@@ -1,6 +1,15 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
+import {
+  community_settings_server_theme_preview_join,
+} from "#paraglide/messages/community_settings_server_theme_preview_join"
+import {
+  community_social_invite_expired_or_invalid,
+} from "#paraglide/messages/community_social_invite_expired_or_invalid"
 import { community_social_invite_go_to_server } from "#paraglide/messages/community_social_invite_go_to_server"
+import { community_social_invite_joining } from "#paraglide/messages/community_social_invite_joining"
 import { useCommunityRouter } from "@/contexts/community/module-route"
 import { useUiHandlers } from "@/stores/community"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -152,7 +161,16 @@ export function CommunityInviteCard({
         data-perspective={perspective}
       >
         <span>{loadMessage}</span>
-        {!rejected && <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => { void query.refetch() }}>{query.isFetching ? "Retrying…" : "Retry"}</Button>}
+        {!rejected && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={query.isFetching}
+            onClick={() => { void query.refetch() }}
+          >
+            {query.isFetching ? common_state_retrying() : common_action_retry()}
+          </Button>
+        )}
       </div>
     )
   }
@@ -183,7 +201,7 @@ export function CommunityInviteCard({
           <div className="text-xs text-muted-foreground">
             <span>
               {rejected
-                ? "This invite has expired or is no longer valid."
+                ? community_social_invite_expired_or_invalid()
                 : getErrorMessage(query.error, "Couldn't refresh invite.")}
             </span>
           </div>
@@ -207,10 +225,21 @@ export function CommunityInviteCard({
           onClick={onJoin}
           disabled={!currentInfo || joinServer.isPending}
         >
-          {joinServer.isPending ? "Joining…" : "Join"}
+          {joinServer.isPending
+            ? community_social_invite_joining()
+            : community_settings_server_theme_preview_join()}
         </Button>
       ) : null}
-      {isError && <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => { void query.refetch() }}>{query.isFetching ? "Retrying…" : "Retry"}</Button>}
+      {isError && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={query.isFetching}
+          onClick={() => { void query.refetch() }}
+        >
+          {query.isFetching ? common_state_retrying() : common_action_retry()}
+        </Button>
+      )}
     </div>
   )
 }

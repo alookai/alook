@@ -1,8 +1,12 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { community_channels_category_settings } from "#paraglide/messages/community_channels_category_settings"
 import { community_settings_category_name_aria } from "#paraglide/messages/community_settings_category_name_aria"
-import { community_settings_category_name_placeholder } from "#paraglide/messages/community_settings_category_name_placeholder"
+import {
+  community_settings_category_name_placeholder,
+} from "#paraglide/messages/community_settings_category_name_placeholder"
+import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { Button } from "@/components/ui/button"
@@ -36,8 +40,12 @@ export function CategorySettingsDialog({ name, isPrivate, onClose, onSave }: {
       title={community_channels_category_settings()}
       footer={(requestClose) => (
         <>
-          <Button variant="ghost" size="sm" onClick={requestClose}>Cancel</Button>
-          <Button size="sm" onClick={save} disabled={!trimmedName || !dirty}>Save</Button>
+          <Button variant="ghost" size="sm" onClick={requestClose}>
+            {common_action_cancel()}
+          </Button>
+          <Button size="sm" onClick={save} disabled={!trimmedName || !dirty}>
+            {tools_codex_save_prefix().trim()}
+          </Button>
         </>
       )}
     >

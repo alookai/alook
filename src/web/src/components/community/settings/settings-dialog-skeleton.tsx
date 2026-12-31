@@ -1,5 +1,6 @@
 "use client"
 
+import { community_settings_close_tooltip } from "#paraglide/messages/community_settings_close_tooltip"
 import { X } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -42,7 +43,7 @@ export function SettingsDialogSkeleton({
           size="icon-sm"
           className="size-11 sm:size-8"
           onClick={onClose}
-          tooltip="Close settings"
+          tooltip={community_settings_close_tooltip()}
           data-testid={tid.settingsClose}
         >
           <X className="size-4" />

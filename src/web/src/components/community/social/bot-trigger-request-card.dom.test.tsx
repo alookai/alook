@@ -1030,4 +1030,71 @@ describe("BotTriggerRequestCard", () => {
     renderCard(approvedGmail, "msg-gmail-nonowner", "other-viewer")
     expect(screen.getByText("Finish connecting Gmail from your machine.")).toBeInTheDocument()
   })
+
+  it("renders localized WeChat connected, already-allowed sender, Gmail connect CTA, and Feishu update rows", async () => {
+    const feishuUpdate = requestFixture({
+      requestId: "req-feishu-upd",
+      action: "update",
+      provider: "feishu",
+      category: "im",
+      targetTriggerId: "wh-fs-1",
+      targetName: "Feishu Ops",
+      create: undefined,
+      update: { feishuRegion: "global", requireMentionInGroups: true },
+    })
+    let finishDecline!: (res: { botTrigger: BotTriggerRequestPayload }) => void
+    mocks.request.mockImplementationOnce(
+      () => new Promise((resolve) => { finishDecline = resolve }),
+    )
+    const { rerender } = render(
+      <BotTriggerRequestCard request={feishuUpdate} messageId="msg-fs" viewerUserId="owner-1" />,
+    )
+    expect(screen.getByText("Region")).toBeInTheDocument()
+    expect(screen.getByText("Lark")).toBeInTheDocument()
+    expect(screen.getByText("Groups")).toBeInTheDocument()
+    expect(screen.getByText("@mention only")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId(tid.botTriggerDecline))
+    await waitFor(() => expect(screen.getByTestId(tid.botTriggerDecline)).toHaveTextContent("Declining…"))
+    finishDecline({ botTrigger: { ...feishuUpdate, status: "declined" } })
+
+    const connectedWechat = approvedPayload(
+      requestFixture({
+        requestId: "req-wx-done",
+        provider: "wechat",
+        category: "im",
+        targetName: "WeChat",
+      }),
+      "wh-wx-done",
+      { connectionStatus: "connected" },
+    )
+    rerender(
+      <BotTriggerRequestCard request={connectedWechat} messageId="msg-wx-done" viewerUserId="owner-1" />,
+    )
+    expect(screen.getByText("WeChat connected.")).toBeInTheDocument()
+
+    const alreadyAllowed = approvedPayload(
+      requestFixture({
+        requestId: "req-allow-dup",
+        action: "allow_sender",
+        provider: "telegram",
+        category: "im",
+        targetName: "Telegram",
+        create: undefined,
+        allowSender: { senderId: "u-99" },
+      }),
+      "wh-tg-1",
+      { added: false },
+    )
+    rerender(
+      <BotTriggerRequestCard request={alreadyAllowed} messageId="msg-allow-dup" viewerUserId="owner-1" />,
+    )
+    expect(screen.getByText("Sender was already allowed.")).toBeInTheDocument()
+
+    const approvedGmail = approvedPayload(gmailRequest({ requestId: "req-gmail-owner" }), "trig-gmail-2")
+    rerender(
+      <BotTriggerRequestCard request={approvedGmail} messageId="msg-gmail-owner" viewerUserId="owner-1" />,
+    )
+    expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeInTheDocument()
+  })
 })

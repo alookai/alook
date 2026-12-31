@@ -1,5 +1,59 @@
 "use client"
 
+import { auth_action_signing_in } from "#paraglide/messages/auth_action_signing_in"
+import { auth_state_verifying } from "#paraglide/messages/auth_state_verifying"
+import { community_machines_accounts_auto_switch } from "#paraglide/messages/community_machines_accounts_auto_switch"
+import {
+  community_machines_accounts_auto_switch_limit,
+} from "#paraglide/messages/community_machines_accounts_auto_switch_limit"
+import {
+  community_machines_accounts_auto_switch_limit_desc,
+} from "#paraglide/messages/community_machines_accounts_auto_switch_limit_desc"
+import {
+  community_machines_accounts_auto_switch_low_desc,
+} from "#paraglide/messages/community_machines_accounts_auto_switch_low_desc"
+import {
+  community_machines_accounts_browser_code_hint,
+} from "#paraglide/messages/community_machines_accounts_browser_code_hint"
+import {
+  community_machines_accounts_completing_sign_in,
+} from "#paraglide/messages/community_machines_accounts_completing_sign_in"
+import {
+  community_machines_accounts_dialog_limit_desc,
+} from "#paraglide/messages/community_machines_accounts_dialog_limit_desc"
+import {
+  community_machines_accounts_dialog_low_desc,
+} from "#paraglide/messages/community_machines_accounts_dialog_low_desc"
+import {
+  community_machines_accounts_finish_in_browser,
+} from "#paraglide/messages/community_machines_accounts_finish_in_browser"
+import {
+  community_machines_accounts_needs_attention,
+} from "#paraglide/messages/community_machines_accounts_needs_attention"
+import {
+  community_machines_accounts_opencode_key_hint,
+} from "#paraglide/messages/community_machines_accounts_opencode_key_hint"
+import {
+  community_machines_accounts_opencode_key_placeholder,
+} from "#paraglide/messages/community_machines_accounts_opencode_key_placeholder"
+import {
+  community_machines_accounts_paste_signin_code,
+} from "#paraglide/messages/community_machines_accounts_paste_signin_code"
+import {
+  community_machines_accounts_paste_verification_code,
+} from "#paraglide/messages/community_machines_accounts_paste_verification_code"
+import { community_machines_accounts_submit } from "#paraglide/messages/community_machines_accounts_submit"
+import {
+  community_machines_accounts_threshold_aria,
+} from "#paraglide/messages/community_machines_accounts_threshold_aria"
+import {
+  community_machines_accounts_verifying_sign_in,
+} from "#paraglide/messages/community_machines_accounts_verifying_sign_in"
+import {
+  community_machines_accounts_waiting_sign_in,
+} from "#paraglide/messages/community_machines_accounts_waiting_sign_in"
+import { community_settings_server_theme_default } from "#paraglide/messages/community_settings_server_theme_default"
+import { community_social_more_actions_for } from "#paraglide/messages/community_social_more_actions_for"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_remove } from "#paraglide/messages/common_action_remove"
 import { common_state_copied } from "#paraglide/messages/common_state_copied"
@@ -92,24 +146,15 @@ import { cn } from "@/lib/utils"
 
 const AUTO_SWITCH_THRESHOLD_OPTIONS = [5, 10, 15, 20] as const
 const POOL_TAB_LABELS: Readonly<Record<MachineAccountPoolId, string>> = { claude: "Claude", codex: "Codex", agy: "Antigravity", devin: "Devin", opencode: "OpenCode" }
-const CODE_INPUT_PROMPTS: Readonly<Record<"devin" | "opencode" | "default", { placeholder: string; hint: string }>> = {
-  devin: {
-    placeholder: "Paste sign-in code",
-    hint: "Sign in with the link above, then paste the code shown in your browser.",
-  },
-  opencode: {
-    placeholder: "Paste your OpenCode API key",
-    hint: "Create a key at opencode.ai/auth and paste it here (or paste provider:key for another provider).",
-  },
-  default: {
-    placeholder: "Paste verification code",
-    hint: "Sign in with the link above, then paste the code shown in your browser.",
-  },
-}
-
 const createFallbackPool = (poolId: MachineAccountPoolId): MachineAccountPoolState => ({
   poolId, activeAccountId: null, autoSwitchEnabled: false, switchThresholdPercent: 5,
-  accounts: [{ id: "default", label: "Default", isDefault: true, order: 0, status: "ready" }],
+  accounts: [{
+    id: "default",
+    label: community_settings_server_theme_default(),
+    isDefault: true,
+    order: 0,
+    status: "ready",
+  }],
 })
 
 function quotaTextTone(pct: number, threshold: number): string {
@@ -121,8 +166,23 @@ function accountTabLabel(runtimeId: string): string {
   return poolId ? POOL_TAB_LABELS[poolId] : compactRuntimeLabel(runtimeId)
 }
 
-function codeInputPrompt(poolId: MachineAccountPoolId) {
-  return poolId === "devin" ? CODE_INPUT_PROMPTS.devin : poolId === "opencode" ? CODE_INPUT_PROMPTS.opencode : CODE_INPUT_PROMPTS.default
+function codeInputPrompt(poolId: MachineAccountPoolId): { placeholder: string; hint: string } {
+  if (poolId === "devin") {
+    return {
+      placeholder: community_machines_accounts_paste_signin_code(),
+      hint: community_machines_accounts_browser_code_hint(),
+    }
+  }
+  if (poolId === "opencode") {
+    return {
+      placeholder: community_machines_accounts_opencode_key_placeholder(),
+      hint: community_machines_accounts_opencode_key_hint(),
+    }
+  }
+  return {
+    placeholder: community_machines_accounts_paste_verification_code(),
+    hint: community_machines_accounts_browser_code_hint(),
+  }
 }
 
 function distinctAccountEmail(account: MachineAccountSummary): string | null {
@@ -150,7 +210,9 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
     return (
       <span className={cn("flex min-w-0 items-center gap-1.5 text-xs", isErr ? "text-warning" : "text-muted-foreground")}>
         {isErr ? <CircleAlert aria-hidden="true" className="size-3.5 shrink-0" /> : <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" />}
-        <span className="truncate">{isErr ? "Needs attention" : "Signing in…"}</span>
+        <span className="truncate">
+          {isErr ? community_machines_accounts_needs_attention() : auth_action_signing_in()}
+        </span>
       </span>
     )
   }
@@ -267,7 +329,11 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
       <div className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground">
           <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" />
-          <span className="truncate">{submittingCode ? "Verifying sign-in…" : "Waiting for sign-in…"}</span>
+          <span className="truncate">
+            {submittingCode
+              ? community_machines_accounts_verifying_sign_in()
+              : community_machines_accounts_waiting_sign_in()}
+          </span>
         </span>
         <Button
           type="button"
@@ -354,17 +420,19 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
           <Input value={codeDraft} maxLength={4096} disabled={codeSubmitBusy} placeholder={prompt.placeholder} aria-label={prompt.placeholder} className="h-11 min-w-0 flex-1 font-mono text-xs sm:h-8" onChange={(event) => setCodeDraft(event.target.value)} />
           <Button type="submit" variant={flow.verificationUrl ? "secondary" : "default"} size="sm" disabled={codeSubmitBusy || !codeDraft.trim()} className="min-h-11 shrink-0 gap-1.5 px-3.5 sm:min-h-8">
             {submittingCode ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
-            <span>{submittingCode ? "Verifying…" : "Submit"}</span>
+            <span>
+              {submittingCode ? auth_state_verifying() : community_machines_accounts_submit()}
+            </span>
           </Button>
         </form>
       ) : null}
       {safeError ? <p className="text-xs text-destructive">{safeError}</p> : null}
       <p className="text-xs leading-relaxed text-muted-foreground">
         {submittingCode
-          ? "Completing sign-in on this machine — this usually takes a few seconds."
+          ? community_machines_accounts_completing_sign_in()
           : needsCodeInput
             ? prompt.hint
-            : "Finish signing in your browser — this list updates automatically."}
+            : community_machines_accounts_finish_in_browser()}
       </p>
     </div>
   )
@@ -461,7 +529,7 @@ export function MachineRuntimeAccountsSection({
             const menuButton = (
               <Button
                 type="button" variant="ghost" size="icon-xs" disabled={disabled}
-                aria-label={`More actions for ${account.label}`}
+                aria-label={community_social_more_actions_for({ name: account.label })}
                 data-testid={machineId ? tid.machineRuntimeAccountMenu(machineId, runtimeId, account.id) : undefined}
                 className={cn("size-11 shrink-0 rounded-xl text-muted-foreground hover:text-foreground sm:size-7 sm:rounded-lg", isRenaming && "hidden")}
               >
@@ -648,12 +716,14 @@ export function MachineRuntimeAccountsSection({
         <div className="flex min-w-0 items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <label htmlFor={autoSwitchId} className="cursor-pointer text-sm font-medium text-foreground select-none">
-              {reactiveOnly ? "Auto-switch at limit" : "Auto-switch"}
+              {reactiveOnly
+                ? community_machines_accounts_auto_switch_limit()
+                : community_machines_accounts_auto_switch()}
             </label>
             <p className="text-xs leading-relaxed text-muted-foreground">
               {reactiveOnly
-                ? "Switches to your next account automatically when this one hits its usage limit."
-                : "Switches to your next available account on the next reply when usage runs low."}
+                ? community_machines_accounts_auto_switch_limit_desc()
+                : community_machines_accounts_auto_switch_low_desc()}
             </p>
           </div>
           <Switch
@@ -681,7 +751,9 @@ export function MachineRuntimeAccountsSection({
             >
               <SelectTrigger
                 size="sm"
-                aria-label={`Auto-switch threshold: Below ${pool.switchThresholdPercent}%`}
+                aria-label={community_machines_accounts_threshold_aria({
+                  percent: pool.switchThresholdPercent,
+                })}
                 className="min-w-28 shrink-0 text-xs font-medium tabular-nums data-[size=sm]:h-8"
               >
                 <SelectValue>
@@ -873,7 +945,9 @@ export function MachineAccountsDialog({
         <DialogHeader className="shrink-0 px-5 pt-4 pb-2.5 pr-12">
           <DialogTitle>{community_machines_accounts_dialog_title()}</DialogTitle>
           <DialogDescription className="text-xs leading-relaxed">
-            {machineName} · {activeReactive ? "Switch automatically when a usage limit is reached." : "Switch automatically when usage runs low."}
+            {machineName} · {activeReactive
+              ? community_machines_accounts_dialog_limit_desc()
+              : community_machines_accounts_dialog_low_desc()}
           </DialogDescription>
         </DialogHeader>
         <MachineAccountsDialogBody {...bodyProps} />

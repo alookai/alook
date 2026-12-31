@@ -1,5 +1,28 @@
 "use client"
 
+import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
+import {
+  community_social_profile_accept_friend_request,
+} from "#paraglide/messages/community_social_profile_accept_friend_request"
+import { community_social_profile_accepting } from "#paraglide/messages/community_social_profile_accepting"
+import { community_social_profile_add_friend } from "#paraglide/messages/community_social_profile_add_friend"
+import {
+  community_social_profile_hidden_group_hint,
+} from "#paraglide/messages/community_social_profile_hidden_group_hint"
+import {
+  community_social_profile_hidden_group_previewing,
+} from "#paraglide/messages/community_social_profile_hidden_group_previewing"
+import {
+  community_social_profile_hidden_server_hint,
+} from "#paraglide/messages/community_social_profile_hidden_server_hint"
+import {
+  community_social_profile_hidden_server_previewing,
+} from "#paraglide/messages/community_social_profile_hidden_server_previewing"
+import {
+  community_social_profile_message_placeholder,
+} from "#paraglide/messages/community_social_profile_message_placeholder"
+import { community_social_profile_no_bio } from "#paraglide/messages/community_social_profile_no_bio"
+import { community_social_profile_open_owner_aria } from "#paraglide/messages/community_social_profile_open_owner_aria"
 import { common_action_back } from "#paraglide/messages/common_action_back"
 import { community_members_hidden_badge } from "#paraglide/messages/community_members_hidden_badge"
 import { community_social_profile_close } from "#paraglide/messages/community_social_profile_close"
@@ -394,11 +417,11 @@ function ProfileCardContent({
               <TooltipContent side="top" sideOffset={6} className="max-w-64 text-xs">
                 {effectiveHiddenScope === "group"
                   ? previewingAsOthers
-                    ? "Previewing how non-friends see this bot. Click to go back."
-                    : "Shown as a normal member to people who aren't your friends. Click to preview how they see it."
+                    ? community_social_profile_hidden_group_previewing()
+                    : community_social_profile_hidden_group_hint()
                   : previewingAsOthers
-                    ? "Previewing how other members see this bot. Click to go back."
-                    : "Shown as a normal member here. Click to preview how others see it."}
+                    ? community_social_profile_hidden_server_previewing()
+                    : community_social_profile_hidden_server_hint()}
               </TooltipContent>
             </Tooltip>
           </TooltipProvider>
@@ -531,7 +554,7 @@ function ProfileCardContent({
               cloakPhase !== "idle" && styles.cloakBodyMorph,
             )}
           >
-            {displayAbout || "No bio yet."}
+            {displayAbout || community_social_profile_no_bio()}
           </p>
           {(displayBotIdentity || data.contextLabel || mutual > 0) && (
             <div
@@ -566,7 +589,9 @@ function ProfileCardContent({
                     data-testid={tid.profileOwnerLink}
                     className="group/owner flex h-11 min-w-0 max-w-full items-center rounded-full text-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-5"
                     onClick={() => onOpenOwnerProfile?.(displayBotIdentity.ownerProfile)}
-                    aria-label={`Open owner profile @${displayBotIdentity.ownerProfile.handle}`}
+                    aria-label={community_social_profile_open_owner_aria({
+                      handle: displayBotIdentity.ownerProfile.handle,
+                    })}
                   >
                     <Badge
                       variant="secondary"
@@ -604,7 +629,7 @@ function ProfileCardContent({
                       send()
                     }}
                     className="h-9 pr-9 placeholder:text-sm"
-                    placeholder={`Message @${name}`}
+                    placeholder={community_social_profile_message_placeholder({ name })}
                   />
                   <Tooltip>
                     <TooltipTrigger
@@ -655,7 +680,11 @@ function ProfileCardContent({
                   ) : (
                     <UserPlus className="size-4" aria-hidden="true" />
                   )}
-                  <span>{friendAction.pending ? "Sending…" : "Add friend"}</span>
+                  <span>
+                    {friendAction.pending
+                      ? auth_state_sending()
+                      : community_social_profile_add_friend()}
+                  </span>
                 </Button>
               ) : friendAction.status === "incoming" ? (
                 <Button
@@ -670,7 +699,11 @@ function ProfileCardContent({
                   ) : (
                     <Check className="size-4" aria-hidden="true" />
                   )}
-                  <span>{friendAction.pending ? "Accepting…" : "Accept friend request"}</span>
+                  <span>
+                    {friendAction.pending
+                      ? community_social_profile_accepting()
+                      : community_social_profile_accept_friend_request()}
+                  </span>
                 </Button>
               ) : (
                 <Button

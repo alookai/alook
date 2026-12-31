@@ -1,4 +1,5 @@
 "use client"
+import * as msg from "#paraglide/messages"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
@@ -178,7 +179,7 @@ export function ServerSettings({
         <ConfirmDialog
           open={confirmDelete}
           onOpenChange={setConfirmDelete}
-          title={`Delete "${serverName}"?`}
+          title={msg.community_bots_webhook_delete_quoted_title({ name: serverName })}
           description={community_settings_server_delete_warning()}
           confirmLabel={community_settings_server_delete_label()}
           confirmVariant="destructive"
@@ -280,7 +281,10 @@ export function ServerSettings({
                   invitesKnown ? "Couldn't refresh invites." : "Couldn't load invites.",
                 )}</span>
                 <Button
-                  variant="ghost" size="sm" loading={invitesFetching} loadingText="Retrying…"
+                  variant="ghost"
+                  size="sm"
+                  loading={invitesFetching}
+                  loadingText={msg.common_state_retrying()}
                   onClick={() => { void retryInvites() }}
                 ><span>{common_action_retry()}</span></Button>
               </div>
@@ -563,7 +567,7 @@ export function SettingsMembers({
         <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
           <span>{getErrorMessage(error, known ? "Couldn't refresh members." : "Couldn't load members.")}</span>
           <Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>
-            {retrying ? "Retrying…" : "Retry"}
+            {retrying ? msg.common_state_retrying() : common_action_retry()}
           </Button>
         </div>
       )}
@@ -579,7 +583,11 @@ export function SettingsMembers({
         </div>
       )}
       <div className="mb-4 shrink-0 text-sm tabular-nums text-muted-foreground">
-        {known ? query ? `${members.length} matches` : `${shownCount} members` : "Members unavailable"}
+        {known
+          ? query
+            ? `${members.length} matches`
+            : `${shownCount} members`
+          : msg.community_settings_server_members_unavailable()}
       </div>
       <ScrollArea className="min-h-0 flex-1" viewportRef={scrollRef}>
         <VirtualRows
@@ -622,8 +630,8 @@ export function SettingsMembers({
                           <span className="font-medium">{capitalize(r)}</span>
                           <span className="text-xs text-muted-foreground">
                             {r === "admin"
-                              ? "Manage settings, channels, and members"
-                              : "Chat in public and invited channels"}
+                              ? msg.community_settings_server_role_admin_desc()
+                              : msg.community_settings_server_role_member_desc()}
                           </span>
                         </DropdownMenuItem>
                       ))}
@@ -638,7 +646,9 @@ export function SettingsMembers({
                           <TooltipTrigger render={
                             <Button
                               disabled={!onKickMember && !onBanMember}
-                              variant="ghost" size="icon-sm" aria-label="Member actions"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={msg.community_settings_server_member_actions()}
                               data-testid={tid.serverMemberActions(m.userId)}
                               className="text-muted-foreground hover:text-foreground"
                             />
@@ -646,7 +656,7 @@ export function SettingsMembers({
                         }>
                           <MoreHorizontal className="size-4" />
                         </DropdownMenuTrigger>
-                        <TooltipContent>Member actions</TooltipContent>
+                        <TooltipContent>{msg.community_settings_server_member_actions()}</TooltipContent>
                       </Tooltip>
                       <DropdownMenuContent align="end" className="w-48">
                         {onKickMember && (
@@ -654,7 +664,7 @@ export function SettingsMembers({
                             data-testid={tid.serverMemberKick(m.userId)}
                             onClick={() => setRemovingMember(m)}
                           >
-                            <UserMinus className="size-4" /> Remove from server
+                            <UserMinus className="size-4" /> {msg.community_settings_server_remove_from_server()}
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuItem
@@ -665,12 +675,21 @@ export function SettingsMembers({
                             setBanningMember(m)
                           }}
                         >
-                          <Ban className="size-4" /> Ban from server
+                          <Ban className="size-4" /> {msg.community_settings_server_ban_from_server()}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   ) : (
-                    <IconButton disabled={!onKickMember} variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" tooltip="Remove member" onClick={() => setRemovingMember(m)}><Trash2 className="size-4" /></IconButton>
+                    <IconButton
+                      disabled={!onKickMember}
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground hover:text-destructive"
+                      tooltip={msg.community_settings_server_remove_member_tooltip()}
+                      onClick={() => setRemovingMember(m)}
+                    >
+                      <Trash2 className="size-4" />
+                    </IconButton>
                   )
                 )}
               </div>
@@ -809,9 +828,11 @@ export function SettingsMembers({
       <ConfirmDialog
         open={removingMember !== null}
         onOpenChange={(o) => { if (!o) setRemovingMember(null) }}
-        title={`Remove ${removingMember?.name ?? "this member"} from this server?`}
+        title={msg.community_members_remove_from_server_title({
+          name: removingMember?.name ?? msg.community_members_this_member(),
+        })}
         description={community_settings_server_kick_confirm_desc()}
-        confirmLabel="Remove"
+        confirmLabel={msg.common_action_remove()}
         confirmVariant="destructive"
         onConfirm={() => {
           if (removingMember) onKickMember?.(removingMember.id)
@@ -827,9 +848,11 @@ export function SettingsMembers({
             setBanReason("")
           }
         }}
-        title={`Ban ${banningMember?.name ?? "this member"} from this server?`}
+        title={msg.community_settings_server_ban_confirm_title({
+          name: banningMember?.name ?? msg.community_members_this_member(),
+        })}
         description={community_settings_server_ban_confirm_desc()}
-        confirmLabel="Ban member"
+        confirmLabel={msg.community_settings_server_ban_member_confirm()}
         confirmVariant="destructive"
         confirmTestId={tid.serverBanConfirm}
         onConfirm={() => {
@@ -858,9 +881,11 @@ export function SettingsMembers({
       <ConfirmDialog
         open={unbanningUser !== null}
         onOpenChange={(o) => { if (!o) setUnbanningUser(null) }}
-        title={`Unban ${unbanningUser?.name ?? "this user"}?`}
+        title={msg.community_settings_server_unban_confirm_title({
+          name: unbanningUser?.name ?? msg.community_settings_this_user(),
+        })}
         description={community_settings_server_unban_confirm_desc()}
-        confirmLabel="Unban"
+        confirmLabel={community_settings_server_unban_label()}
         onConfirm={() => {
           if (unbanningUser) onUnbanMember?.(unbanningUser.userId)
           setUnbanningUser(null)
@@ -898,7 +923,11 @@ function SettingsInvites({
           <div className="min-w-0 flex-1">
             <div data-testid={tid.inviteToken} className="truncate font-mono text-sm">{iv.code}</div>
             <div className="text-xs tabular-nums text-muted-foreground" suppressHydrationWarning>
-              {`by ${iv.by} · ${iv.uses}${iv.maxUses ? ` / ${iv.maxUses}` : ""} uses · ${formatInviteExpiry(iv.expiresAt)}`}
+              {msg.community_settings_server_invite_meta({
+                by: iv.by,
+                usesText: iv.maxUses ? `${iv.uses} / ${iv.maxUses}` : String(iv.uses),
+                expiry: formatInviteExpiry(iv.expiresAt),
+              })}
             </div>
           </div>
           <Button
@@ -910,7 +939,16 @@ function SettingsInvites({
           >
             {common_action_copy()}
           </Button>
-          <IconButton disabled={!onRevokeInvite} variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" tooltip="Disable invite" onClick={() => setRevokingCode(iv.code)}><X className="size-4" /></IconButton>
+          <IconButton
+            disabled={!onRevokeInvite}
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground hover:text-destructive"
+            tooltip={msg.community_settings_server_invite_disable_label()}
+            onClick={() => setRevokingCode(iv.code)}
+          >
+            <X className="size-4" />
+          </IconButton>
         </div>
       ))}
       <ConfirmDialog
@@ -918,7 +956,7 @@ function SettingsInvites({
         onOpenChange={(o) => { if (!o) setRevokingCode(null) }}
         title={community_settings_server_invite_disable_title()}
         description={community_settings_server_invite_disable_desc()}
-        confirmLabel="Disable invite"
+        confirmLabel={msg.community_settings_server_invite_disable_label()}
         onConfirm={() => { if (revokingCode) onRevokeInvite?.(revokingCode); setRevokingCode(null) }}
       />
     </div>

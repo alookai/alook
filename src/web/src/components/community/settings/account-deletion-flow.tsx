@@ -1,7 +1,27 @@
 "use client"
 
+import { auth_action_resend_code } from "#paraglide/messages/auth_action_resend_code"
+import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
 import { common_action_back } from "#paraglide/messages/common_action_back"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import {
+  community_settings_account_delete_deleting,
+} from "#paraglide/messages/community_settings_account_delete_deleting"
+import {
+  community_settings_account_delete_resend_in,
+} from "#paraglide/messages/community_settings_account_delete_resend_in"
+import {
+  community_settings_account_delete_send_in,
+} from "#paraglide/messages/community_settings_account_delete_send_in"
+import {
+  community_settings_account_delete_sending_code,
+} from "#paraglide/messages/community_settings_account_delete_sending_code"
+import {
+  legal_privacy_delete_step_2_send_code,
+} from "#paraglide/messages/legal_privacy_delete_step_2_send_code"
+import {
+  legal_privacy_delete_step_delete_account,
+} from "#paraglide/messages/legal_privacy_delete_step_delete_account"
 import { community_settings_account_delete_code_aria } from "#paraglide/messages/community_settings_account_delete_code_aria"
 import { community_settings_account_delete_code_dest } from "#paraglide/messages/community_settings_account_delete_code_dest"
 import { community_settings_account_delete_code_sent } from "#paraglide/messages/community_settings_account_delete_code_sent"
@@ -341,10 +361,10 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
               data-testid={tid.accountDeletionSendCode}
             >
               {sending
-                ? "Sending code…"
+                ? community_settings_account_delete_sending_code()
                 : resendAfter > 0
-                  ? `Send deletion code in ${resendAfter}s`
-                  : "Send deletion code"}
+                  ? community_settings_account_delete_send_in({ seconds: resendAfter })
+                  : legal_privacy_delete_step_2_send_code()}
             </Button>
           </div>
         </section>
@@ -412,10 +432,10 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
                 disabled={deleting || sending || resendAfter > 0}
               >
                 {sending
-                  ? "Sending…"
+                  ? auth_state_sending()
                   : resendAfter > 0
-                    ? `Resend code in ${resendAfter}s`
-                    : "Resend code"}
+                    ? community_settings_account_delete_resend_in({ seconds: resendAfter })
+                    : auth_action_resend_code()}
               </Button>
             </div>
             <Button
@@ -425,7 +445,9 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
               disabled={deleting || otp.length !== 6}
               data-testid={tid.accountDeletionSubmit}
             >
-              {deleting ? "Deleting account…" : "Delete account"}
+              {deleting
+                ? community_settings_account_delete_deleting()
+                : legal_privacy_delete_step_delete_account()}
             </Button>
           </div>
         </section>

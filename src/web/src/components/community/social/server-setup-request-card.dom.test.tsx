@@ -101,4 +101,43 @@ describe("ServerSetupRequestCard", () => {
     expect(screen.queryByTestId(tid.serverSetupApprove)).toBeNull()
     expect(screen.getByTestId(tid.serverSetupOpen)).toBeInTheDocument()
   })
+
+  it("shows Creating…, Declining…, and Declined status labels across decision states", async () => {
+    let finishApprove!: (res: { serverSetup: ServerSetupPayload }) => void
+    mocks.request.mockImplementationOnce(
+      () => new Promise((resolve) => { finishApprove = resolve }),
+    )
+    const approveView = render(
+      <ServerSetupRequestCard request={fixture()} messageId="msg-1" viewerUserId="owner-1" />,
+    )
+    fireEvent.click(screen.getByTestId(tid.serverSetupApprove))
+    await waitFor(() => expect(screen.getByTestId(tid.serverSetupApprove)).toHaveTextContent("Creating…"))
+    finishApprove({ serverSetup: fixture({ status: "approved" }) })
+    approveView.unmount()
+
+    let finishDecline!: (res: { serverSetup: ServerSetupPayload }) => void
+    mocks.request.mockImplementationOnce(
+      () => new Promise((resolve) => { finishDecline = resolve }),
+    )
+    const declineView = render(
+      <ServerSetupRequestCard
+        request={fixture({ requestId: "req-2" })}
+        messageId="msg-2"
+        viewerUserId="owner-1"
+      />,
+    )
+    fireEvent.click(screen.getByTestId(tid.serverSetupDecline))
+    await waitFor(() => expect(screen.getByTestId(tid.serverSetupDecline)).toHaveTextContent("Declining…"))
+    finishDecline({ serverSetup: fixture({ requestId: "req-2", status: "declined" }) })
+
+    declineView.rerender(
+      <ServerSetupRequestCard
+        request={fixture({ requestId: "req-3", status: "declined" })}
+        messageId="msg-3"
+        viewerUserId="owner-1"
+      />,
+    )
+    expect(screen.getByText("Declined")).toBeInTheDocument()
+    declineView.unmount()
+  })
 })
