@@ -463,4 +463,40 @@ describe("AttachmentPreviewSheet", () => {
     fireEvent.click(shareBtn)
     await flush()
   })
+
+  it("emits media_preview.open spans for attachment_sheet and isolates multi-pane unmount cancellation", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const { peekAnalyticsTimerToken } = await import("@/lib/analytics-foundation")
+    const { startMediaPreviewOpen } = await import("@/lib/community/analytics/overlay-open-spans")
+    const analytics = captureAnalyticsBeaconEvents()
+
+    try {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("# Span Test", { status: 200 })))
+      startMediaPreviewOpen("attachment_sheet", "/attachments/a-span", { pointerDown: true })
+      const renderer = render(React.createElement(AttachmentPreviewSheet, {
+        attachment: file({ url: "/attachments/a-span", name: "secret-doc.md" }),
+        open: true,
+        onOpenChange: vi.fn(),
+      }))
+      await flush()
+      await waitFor(() => expect(renderer.container.querySelector("[data-markdown]")).not.toBeNull())
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+      })
+      const events = await analytics.flushAndRead()
+      expect(events.some((e) => (
+        e.name === "media_preview.open" && e.surface === "attachment_sheet" && e.outcome === "ok"
+      ))).toBe(true)
+      expect(events.some((e) => e.name === "ui.span.paint_gpu" && e.surface === "media_preview.open")).toBe(true)
+      expect(JSON.stringify(events)).not.toContain("secret-doc.md")
+
+      // P1-4(c): Unmounting Desktop Pane A must not cancel an active media_preview.open timer for Attachment B
+      const bToken = startMediaPreviewOpen("attachment_sheet", "att-b")
+      expect(bToken).toBeGreaterThan(0)
+      renderer.unmount()
+      expect(peekAnalyticsTimerToken("media_preview.open", "att-b")).toBe(bToken)
+    } finally {
+      analytics.restore()
+    }
+  })
 })

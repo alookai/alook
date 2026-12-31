@@ -203,4 +203,54 @@ describe("MessageList shared overlay host", () => {
     vi.useRealTimers()
     view.unmount()
   })
+
+  it("recovers hover toolbar on mouse pointermove when row transitions to interactive while pointer is parked", () => {
+    const view = renderCommunity(
+      <MessageList
+        channel="general"
+        messages={makeMessages(4)}
+        onOpenThread={() => {}}
+        onCopy={() => {}}
+      />,
+    )
+    const row1 = view.getByTestId(tid.message("m1")).querySelector<HTMLElement>("[data-page-swipe-reply-row]")!
+    expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(0)
+
+    // Simulate a pointer already inside the row moving slightly after interactivity hydrates
+    // (no fresh pointerenter event fires in Chromium when cursor was already parked inside).
+    fireEvent.pointerMove(row1, { pointerType: "mouse" })
+    expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(1)
+    view.unmount()
+
+    // Hover-capable non-mouse pointers (e.g. stylus/pen) also activate hover overlays
+    const origMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("hover: hover"),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    try {
+      const hoverView = renderCommunity(
+        <MessageList
+          channel="general"
+          messages={makeMessages(3)}
+          onOpenThread={() => {}}
+          onCopy={() => {}}
+        />,
+      )
+      const hoverRow = hoverView.getByTestId(tid.message("m1")).querySelector<HTMLElement>(
+        "[data-page-swipe-reply-row]",
+      )!
+      fireEvent.pointerEnter(hoverRow, { pointerType: "pen" })
+      expect(hoverView.queryAllByRole("button", { name: "More actions" })).toHaveLength(1)
+      hoverView.unmount()
+    } finally {
+      window.matchMedia = origMatchMedia
+    }
+  })
 })

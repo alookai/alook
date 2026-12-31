@@ -143,6 +143,9 @@ test.describe("direct messages", () => {
       const dmSkeletonProbe = await startSkeletonContinuityObserver(alice.page, {
         scrollerSelector: `[data-testid="${tid.messageScroller}"]`,
       })
+      // Reset pre-click GETs so background useInboxWarmup prefetch before the user clicks
+      // does not pollute the post-click DM entry single-request assertion.
+      targetGets.length = 0
       await alice.page.getByTestId(tid.dmRow(dmId)).click()
       await requested
       const dmHeader = alice.page.getByTestId(tid.dmHeader)

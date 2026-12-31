@@ -2,6 +2,8 @@
 
 import { ArrowUpRight } from "@/components/icons/lucide"
 import { InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
+import { isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
+import { startTaskDetailOpen } from "@/lib/community/analytics/overlay-open-spans"
 import {
   formatTaskBlockerLabel,
   formatTaskBlockerTooltip,
@@ -49,7 +51,16 @@ export function MessageTaskPill({ task, onOpen, hideSummary = false, className }
         data-testid={`message-task-pill-${task.id}`}
         data-task-id={task.id}
         data-task-status={task.status}
-        onClick={() => onOpen?.(task)}
+        onPointerDown={(event) => {
+          if (onOpen && isPrimaryUnmodifiedPointerDown(event)) {
+            startTaskDetailOpen(task.messageId, { surface: "message_pill", pointerDown: true })
+          }
+        }}
+        onClick={() => {
+          if (!onOpen) return
+          startTaskDetailOpen(task.messageId, { surface: "message_pill" })
+          onOpen(task)
+        }}
         aria-label={ariaLabel}
         title={hideSummary ? plainSummary : undefined}
         className={cn(styles.taskChip, "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none")}

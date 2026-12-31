@@ -1595,5 +1595,85 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     const textThreadRes = await req.human("GET", "/api/community/bots/tasks/msg_text_thread", { env })
     expect(textThreadRes.status).toBe(200)
     await expect(textThreadRes.json()).resolves.toMatchObject({ canReply: false })
+
+    // Wave-2 ownerUser hydration resolves owner blocker on teammate-authored task with 0 Wave-3 D1 calls
+    q.user.getUsersByIdsInternal.mockClear()
+    q.communityAttachment.listByMessageIds.mockClear()
+    q.communityMessage.getMessagesByIdsInChannels.mockClear()
+    q.communityBot.listBotsForOwner.mockResolvedValueOnce([
+      { id: "bot_1", name: "Alli", image: null, avatarVersion: 0 },
+    ])
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_single_wave",
+      channelId: "ch_1",
+      authorId: "u_teammate",
+      authorName: "Teammate",
+      authorImage: null,
+      authorAvatarVersion: 0,
+      authorIsVisibleBot: 0,
+      content: "Review release notes",
+      type: "default",
+      seq: 9,
+      replyToId: null,
+      createdAt: "2026-12-30T01:00:00.000Z",
+      deletedAt: null,
+    })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        surface: "channel",
+        canSend: true,
+        channel: {
+          id: "ch_1",
+          name: "general",
+          type: "text",
+          serverId: "srv_1",
+          parentChannelId: null,
+          archived: false,
+        },
+      },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      ownerUser: { id: "owner_1", name: "Gus", image: null, avatarVersion: 0 },
+      activeMarks: [{
+        botId: "bot_1",
+        note: "Waiting on Gus",
+        blocked: 1,
+        hold: 0,
+        blockedBy: '["owner_1"]',
+        holdBy: null,
+        createdAt: "2026-12-30T01:01:00.000Z",
+        updatedAt: "2026-12-30T01:02:00.000Z",
+      }],
+      doneEvents: [],
+      events: [{
+        id: "ev_1",
+        botId: "bot_1",
+        kind: "blocked",
+        note: "Waiting on Gus",
+        blockedBy: '["owner_1"]',
+        createdAt: "2026-12-30T01:02:00.000Z",
+      }],
+      hasMoreEvents: false,
+      directReplies: [],
+      threadReplies: [],
+      hasMoreThreadReplies: false,
+      threadChannelId: null,
+      threadArchived: false,
+      sourceHasAttachments: false,
+      sourceAttachments: [],
+      sourceReplyTo: null,
+    })
+    const singleWaveRes = await req.human("GET", "/api/community/bots/tasks/msg_single_wave", { env })
+    expect(singleWaveRes.status).toBe(200)
+    await expect(singleWaveRes.json()).resolves.toMatchObject({
+      task: {
+        status: "blocked",
+        blockedBy: [{ id: "owner_1", name: "Gus", avatar: "G" }],
+      },
+    })
+    expect(q.user.getUsersByIdsInternal).not.toHaveBeenCalled()
+    expect(q.communityAttachment.listByMessageIds).not.toHaveBeenCalled()
+    expect(q.communityMessage.getMessagesByIdsInChannels).not.toHaveBeenCalled()
   })
 })

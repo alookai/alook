@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useLayoutEffect, useRef } from "react"
+import type { AnalyticsEventOutcome } from "@alook/shared/analytics"
 import {
   analyticsNowMs,
   cancelAnalyticsTimer,
@@ -10,19 +11,31 @@ import {
   trackAnalyticsEvent,
 } from "@/lib/analytics-foundation"
 
-export function useAnalyticsOpenTimer(key: string, open: boolean, enabled = true): void {
-  const prev = useRef(false)
+export function useAnalyticsOpenTimer(
+  key: string,
+  open: boolean,
+  enabled = true,
+  matchId?: string,
+): void {
+  const active = useRef<{ open: boolean; matchId?: string }>({ open: false })
   useLayoutEffect(() => {
     if (!enabled) {
-      if (prev.current) cancelAnalyticsTimer(key)
-      prev.current = false
+      if (active.current.open) cancelAnalyticsTimer(key, undefined, active.current.matchId)
+      active.current = { open: false }
       return
     }
-    if (!open && prev.current) cancelAnalyticsTimer(key)
-    prev.current = open
-  }, [enabled, key, open])
+    if (
+      active.current.open
+      && (!open || (matchId !== undefined && active.current.matchId !== matchId))
+    ) {
+      cancelAnalyticsTimer(key, undefined, active.current.matchId)
+    }
+    active.current = { open, matchId: open ? matchId : undefined }
+  }, [enabled, key, matchId, open])
   useLayoutEffect(() => () => {
-    if (enabled) cancelAnalyticsTimer(key)
+    if (enabled && active.current.open) {
+      cancelAnalyticsTimer(key, undefined, active.current.matchId)
+    }
   }, [enabled, key])
 }
 
@@ -31,7 +44,7 @@ export function useFinishAnalyticsTimerOnPaint(
   ready: boolean,
   depKey?: string,
   options?: {
-    outcome?: "ok" | "error"
+    outcome?: AnalyticsEventOutcome
     errorCode?: string
     matchId?: string
     waiting?: boolean
@@ -66,6 +79,7 @@ export function useFinishAnalyticsTimerOnPaint(
     return () => cancelAnalyticsTimer(key, token)
   }, [key, ready, depKey, outcome, errorCode, matchId])
 }
+
 export function useTrackPaywallHit(open: boolean, surface: "bot_limit" | "machine_limit"): void {
   const prev = useRef(false)
   useEffect(() => { if (open && !prev.current) trackAnalyticsEvent({ kind: "interaction", name: "paywall.hit", surface, target: "limit_dialog" }); prev.current = open }, [open, surface])

@@ -2,6 +2,7 @@
 
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { isDataSaverEnabled } from "@/hooks/use-service-worker-entry-warm"
+import { registerOverlayLoader } from "@/lib/community/analytics/overlay-open-spans"
 
 const loadMediaOverlaysBundle = () => import("./media-overlays-bundle")
 
@@ -18,6 +19,16 @@ export const attachmentPreviewSheetLazy = createPreloadableLazy(
 export const forwardedMessagesSheetLazy = createPreloadableLazy(
   () => loadMediaOverlaysBundle().then((m) => m.ForwardedMessagesSheet),
 )
+
+registerOverlayLoader("image_lightbox", {
+  isLoaded: () => imageLightboxLazy.isLoaded(),
+  preload: () => { if (!isDataSaverEnabled()) void imageLightboxLazy.preload().catch(() => undefined) },
+})
+
+registerOverlayLoader("attachment_sheet", {
+  isLoaded: () => attachmentPreviewSheetLazy.isLoaded(),
+  preload: () => { if (!isDataSaverEnabled()) void attachmentPreviewSheetLazy.preload().catch(() => undefined) },
+})
 
 export function preloadMediaOverlays(): void {
   if (isDataSaverEnabled()) return

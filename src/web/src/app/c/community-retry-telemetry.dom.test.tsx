@@ -12,6 +12,8 @@ const fixtures = vi.hoisted(() => ({
   sessionError: null as Error | null,
   refetch: vi.fn(async () => {}),
   apiFetch: vi.fn((..._args: unknown[]) => new Promise(() => {})),
+  attention: { isError: false, isSuccess: true, isFetching: false, hasEmbeddedReadState: true, error: null as unknown },
+  readState: { isError: false, isSuccess: false, isFetching: false, error: null as unknown },
 }))
 
 vi.mock("@/lib/auth-client", () => ({
@@ -45,9 +47,12 @@ vi.mock("@/lib/api/client", () => ({
 vi.mock("@/hooks/community/use-community-ws", () => ({ useCommunityWs: vi.fn() }))
 vi.mock("@/hooks/community/use-notification-settings", () => ({ useNotificationSettings: vi.fn() }))
 vi.mock("@/hooks/community/use-account-attention", () => ({
-  useAccountAttention: () => ({ isError: false, isSuccess: true, hasEmbeddedReadState: true }),
+  useAccountAttention: () => fixtures.attention,
 }))
-vi.mock("@/lib/community/ws/read-state-reconciliation", () => ({ useAccountReadState: vi.fn() }))
+vi.mock("@/lib/community/ws/read-state-reconciliation", () => ({
+  useAccountReadState: () => fixtures.readState,
+  disposeAccountReadStateReconciliation: vi.fn(),
+}))
 vi.mock("@/components/perf/perf-trace-bootstrap", () => ({ PerfTraceBootstrap: () => null }))
 vi.mock("@/components/community/shell/community-ws-reconnect-overlay", () => ({
   CommunityWsReconnectBoundary: ({ children }: { children: ReactNode }) => children,
@@ -104,6 +109,14 @@ describe("CommunityLayoutClient & CommunityShell real Retry telemetry", () => {
     fixtures.sessionError = null
     fixtures.refetch.mockClear()
     fixtures.apiFetch.mockReset().mockImplementation(() => new Promise(() => {}))
+    fixtures.attention = {
+      isError: false,
+      isSuccess: true,
+      isFetching: false,
+      hasEmbeddedReadState: true,
+      error: null,
+    }
+    fixtures.readState = { isError: false, isSuccess: false, isFetching: false, error: null }
     stubHost("https://alook.ai/c/me")
     vi.stubGlobal("navigator", {
       get onLine() { return online },
@@ -183,5 +196,100 @@ describe("CommunityLayoutClient & CommunityShell real Retry telemetry", () => {
       && e.code === "try_again"
       && Array.isArray(e.stack) && e.stack.length === 0,
     )).toBe(true)
+  })
+
+  it("P1-3: measures non-zero ui.span.render on account_switch.converge and fails cleanly on dual read-state errors", async () => {
+    const {
+      flushAnalyticsEvents,
+      markAccountSwitchPending,
+      resetAnalyticsFoundationForTests,
+    } = await import("@/lib/analytics-foundation")
+    const { waitFor } = await import("@/test/react-dom-harness")
+    resetAnalyticsFoundationForTests()
+    fixtures.signedIn = true
+    fixtures.apiFetch.mockImplementation((url: unknown) => {
+      if (String(url).includes("/users/me/profile")) {
+        return Promise.resolve({
+          id: fixtures.user.id,
+          name: fixtures.user.name,
+          discriminator: "0001",
+          aboutMe: "",
+          bannerColor: null,
+          avatar: "A",
+          avatarVersion: 1,
+          statusEmoji: null,
+          statusText: "",
+        })
+      }
+      return new Promise(() => {})
+    })
+
+    // 1. Non-zero ui.span.render: advance performance.now() during child render so render cost > 0ms
+    let clock = 1_000
+    const perfNowSpy = vi.spyOn(performance, "now").mockImplementation(() => clock)
+    function SlowSwitchChild() {
+      clock += 14
+      return <div data-testid="switch-ready">Ready</div>
+    }
+    markAccountSwitchPending("in_app")
+    const okView = render(
+      <CommunityShell currentUser={{ id: fixtures.user.id, email: fixtures.user.email }}>
+        <SlowSwitchChild />
+      </CommunityShell>,
+    )
+    try {
+      await waitFor(() => expect(okView.getByTestId("switch-ready")).toBeInTheDocument())
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+      })
+      flushAnalyticsEvents()
+      const okEvents = await decodeBeacons(sendBeaconMock)
+      expect(okEvents.some((e) => e.name === "account_switch.converge" && e.outcome === "ok")).toBe(true)
+      const renderSpan = okEvents.find((e) => e.name === "ui.span.render" && e.surface === "account_switch.converge")
+      expect(renderSpan).toBeDefined()
+      expect(Number(renderSpan?.durationMs)).toBeGreaterThanOrEqual(10)
+    } finally {
+      okView.unmount()
+      perfNowSpy.mockRestore()
+    }
+
+    // 2. Dual failure (attentionQuery + readStateQuery both errored) emits terminal error instead of hanging
+    sendBeaconMock.mockClear()
+    resetAnalyticsFoundationForTests()
+    fixtures.attention = {
+      isError: true,
+      isSuccess: false,
+      isFetching: false,
+      hasEmbeddedReadState: false,
+      error: Object.assign(new Error("attention down"), { status: 502 }),
+    }
+    fixtures.readState = {
+      isError: true,
+      isSuccess: false,
+      isFetching: false,
+      error: Object.assign(new Error("read state down"), { status: 503 }),
+    }
+    markAccountSwitchPending("in_app")
+    const errView = render(
+      <CommunityShell currentUser={{ id: fixtures.user.id, email: fixtures.user.email }}>
+        <div data-testid="switch-err-ready">Ready</div>
+      </CommunityShell>,
+    )
+    try {
+      await waitFor(() => expect(errView.getByTestId("switch-err-ready")).toBeInTheDocument())
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+      })
+      flushAnalyticsEvents()
+      const errEvents = await decodeBeacons(sendBeaconMock)
+      expect(errEvents.some((e) => (
+        e.name === "account_switch.converge"
+        && e.outcome === "error"
+        && e.errorCode === "http_503"
+      ))).toBe(true)
+    } finally {
+      errView.unmount()
+      resetAnalyticsFoundationForTests()
+    }
   })
 })

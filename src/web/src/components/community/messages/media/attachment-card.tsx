@@ -6,7 +6,8 @@ import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { isDataSaverEnabled } from "@/hooks/use-service-worker-entry-warm"
-import { analyticsNowMs } from "@/lib/analytics-foundation"
+import { analyticsNowMs, isPrimaryUnmodifiedPointerDown } from "@/lib/analytics-foundation"
+import { startMediaPreviewOpen } from "@/lib/community/analytics/overlay-open-spans"
 import { cn } from "@/lib/utils"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useOptionalMediaOverlaysPreload } from "@/stores/community/runtime"
@@ -47,6 +48,10 @@ const panePreviewLazy = createPreloadableLazy(
   undefined,
   { label: "attachment" },
 )
+const panePreviewLoader = {
+  isLoaded: () => panePreviewLazy.isLoaded(),
+  preload: () => { if (!isDataSaverEnabled()) void panePreviewLazy.preload().catch(() => undefined) },
+}
 const PanePreview = panePreviewLazy.Component
 
 const CATEGORY_ICONS: Record<AttachmentCategory, LucideIcon> = {
@@ -242,8 +247,10 @@ function FileAttachmentCard({
   const openPane = useOpenDesktopPane()
   const preloadMediaOverlays = useOptionalMediaOverlaysPreload()
   const presentation = resolveAttachmentPresentation(attachment.name, attachment.contentType)
-  const preview = onPreview && openPane && attachment.id
+  const useDesktopPane = Boolean(onPreview && openPane && attachment.id)
+  const preview = useDesktopPane && openPane
     ? (file: FileAttachment) => {
+        startMediaPreviewOpen("attachment_sheet", file.id ?? file.url, { loader: panePreviewLoader })
         const channelId = quoteSource?.channelId
           ?? blockActions.channelId
           ?? buttonRef.current?.closest<HTMLElement>("[data-channel-id]")?.getAttribute("data-channel-id")
@@ -317,10 +324,8 @@ function FileAttachmentCard({
   )
   const handlePreviewIntent = canPreview
     ? () => {
-        preloadMediaOverlays()
-        if (openPane && attachment.id && !isDataSaverEnabled()) {
-          void panePreviewLazy.preload().catch(() => undefined)
-        }
+        if (useDesktopPane) panePreviewLoader.preload()
+        else preloadMediaOverlays()
       }
     : undefined
   const card = (
@@ -331,6 +336,16 @@ function FileAttachmentCard({
       data-testid={tid.attachmentCard(attachment.name)}
       data-attachment-category={presentation.category}
       onClick={handlePrimaryAction}
+      onPointerDown={canPreview
+        ? (event) => {
+            if (isPrimaryUnmodifiedPointerDown(event)) {
+              startMediaPreviewOpen("attachment_sheet", attachment.id ?? attachment.url, {
+                pointerDown: true,
+                ...(useDesktopPane ? { loader: panePreviewLoader } : {}),
+              })
+            }
+          }
+        : undefined}
       onPointerEnter={handlePreviewIntent}
       onFocus={handlePreviewIntent}
       onTouchStart={handlePreviewIntent}

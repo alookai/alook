@@ -339,14 +339,45 @@ test.describe("Slice 1: chat, thread, composer popups, and dark floating surface
     const scrollPillSurface = await readBackgroundAlpha(scrollBtn)
     expect(scrollPillSurface.alpha, `Expected opaque dark ScrollControl background, got ${scrollPillSurface.bg}`).toBeGreaterThanOrEqual(0.99)
 
-    // Receiving a new message while scrolled up must NOT yank the viewport down
-    const topBeforeLive = await scroller.evaluate((el) => el.scrollTop)
+    // Receiving a new message while scrolled up must NOT yank the viewport down.
+    // Measure visible anchor offset + distanceToBottom rather than raw scrollTop so
+    // an older-page prepend above the viewport (which preserves the visible anchor)
+    // is never misclassified as a jump-to-bottom regression.
+    const readAnchorSnapshot = () => scroller.evaluate((el) => {
+      const scrollerRect = el.getBoundingClientRect()
+      const rows = Array.from(el.querySelectorAll<HTMLElement>("[data-msg-id]"))
+      const visible = rows.find((row) => {
+        const rect = row.getBoundingClientRect()
+        return rect.height > 0 && rect.bottom > scrollerRect.top + 1 && rect.top < scrollerRect.bottom - 1
+      })
+      const visibleRect = visible?.getBoundingClientRect()
+      return {
+        anchorId: visible?.dataset.msgId ?? null,
+        anchorOffset: visibleRect ? visibleRect.top - scrollerRect.top : null,
+        scrollHeight: el.scrollHeight,
+        distanceToBottom: Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight),
+      }
+    })
+    const beforeLive = await readAnchorSnapshot()
+    expect(beforeLive.anchorId).not.toBeNull()
+    expect(beforeLive.distanceToBottom).toBeGreaterThan(500)
     const liveAwayText = `Live message while scrolled up ${Date.now()}`
     await seedMessage("bob", channelId, liveAwayText)
+    await expect.poll(async () => scroller.evaluate((el) => el.scrollHeight), { timeout: 10_000 })
+      .toBeGreaterThan(beforeLive.scrollHeight)
     await expect(scrollBtn).toBeVisible()
-    await page.waitForTimeout(400)
-    const topAfterLive = await scroller.evaluate((el) => el.scrollTop)
-    expect(Math.abs(topAfterLive - topBeforeLive)).toBeLessThanOrEqual(40)
+    const afterLive = await scroller.evaluate((el, anchorId) => {
+      const scrollerRect = el.getBoundingClientRect()
+      const row = el.querySelector<HTMLElement>(`[data-msg-id="${anchorId}"]`)
+      const rect = row?.getBoundingClientRect()
+      return {
+        anchorOffset: rect ? rect.top - scrollerRect.top : null,
+        distanceToBottom: Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight),
+      }
+    }, beforeLive.anchorId!)
+    expect(afterLive.anchorOffset).not.toBeNull()
+    expect(Math.abs(afterLive.anchorOffset! - beforeLive.anchorOffset!)).toBeLessThanOrEqual(2)
+    expect(afterLive.distanceToBottom).toBeGreaterThan(500)
 
     // Clicking ScrollControl jumps cleanly to the live bottom
     await scrollBtn.click()

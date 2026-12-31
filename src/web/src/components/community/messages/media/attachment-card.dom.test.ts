@@ -59,7 +59,11 @@ describe("AttachmentCard", () => {
     const onPreview = vi.fn()
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined)
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("bytes")))
-    vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:file"), revokeObjectURL: vi.fn() })
+    const OriginalURL = globalThis.URL
+    vi.stubGlobal("URL", class extends OriginalURL {
+      static override createObjectURL = vi.fn(() => "blob:file")
+      static override revokeObjectURL = vi.fn()
+    })
     const archive = attachment({ name: "report-€.zip", contentType: "application/zip" })
     let renderer: ReturnType<typeof render>
     act(() => {
@@ -162,7 +166,11 @@ describe("AttachmentCard", () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(stream))
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined)
     vi.stubGlobal("fetch", fetchMock)
-    vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:file"), revokeObjectURL: vi.fn() })
+    const OriginalURL = globalThis.URL
+    vi.stubGlobal("URL", class extends OriginalURL {
+      static override createObjectURL = vi.fn(() => "blob:file")
+      static override revokeObjectURL = vi.fn()
+    })
     const pdf = attachment({ name: "report.pdf", contentType: "application/pdf" })
     let renderer: ReturnType<typeof render>
     act(() => {
@@ -496,5 +504,69 @@ describe("AttachmentCard", () => {
     expect(img2.getAttribute("src")).toBe("/api/community/channels/c1/attachments/v5/thumbnail")
     act(() => { fireEvent.error(img2) })
     expect(card.querySelector("img")).toBeNull()
+  })
+
+  it("P1-4(b): Desktop openPane attachment preview checks panePreviewLazy without preloading modal bundle", async () => {
+    const { DesktopPaneContext } = await import("@/contexts/community/desktop-pane-context")
+    const {
+      finishAnalyticsTimer,
+      markAnalyticsTimerPhase,
+      peekAnalyticsTimerToken,
+      resetAnalyticsFoundationForTests,
+    } = await import("@/lib/analytics-foundation")
+    const { registerOverlayLoader } = await import("@/lib/community/analytics/overlay-open-spans")
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const modalPreload = vi.fn()
+    registerOverlayLoader("attachment_sheet", { isLoaded: () => false, preload: modalPreload })
+    const analytics = captureAnalyticsBeaconEvents()
+    const openPane = vi.fn()
+    const docFile = attachment({
+      id: "att_pane_1",
+      name: "spec.md",
+      url: "/api/community/channels/c1/attachments/att_pane_1",
+      contentType: "text/markdown",
+    })
+    let renderer!: ReturnType<typeof render>
+    try {
+      act(() => {
+        renderer = render(React.createElement(
+          DesktopPaneContext.Provider,
+          { value: openPane },
+          React.createElement(AttachmentCard, { attachment: docFile, onPreview: vi.fn() }),
+        ))
+      })
+      const btn = renderer.getByTestId("community-attachment-card-spec.md")
+      act(() => { fireEvent.pointerDown(btn, { button: 0 }) })
+      // Desktop openPane path must preload panePreviewLazy, NOT the modal media-overlays bundle.
+      expect(modalPreload).not.toHaveBeenCalled()
+      expect(peekAnalyticsTimerToken("media_preview.open", "att_pane_1")).toBeGreaterThan(0)
+      act(() => { fireEvent.click(btn) })
+      expect(openPane).toHaveBeenCalledOnce()
+
+      // Wait for panePreviewLazy preload to settle, then reopen via click — warm pane chunk must emit 0 ui.span.chunk
+      await act(async () => {
+        await import("./attachment-preview-sheet")
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      resetAnalyticsFoundationForTests()
+      act(() => { fireEvent.click(btn) })
+      expect(peekAnalyticsTimerToken("media_preview.open", "att_pane_1")).toBeGreaterThan(0)
+      markAnalyticsTimerPhase("media_preview.open", "chunk_ready", "att_pane_1")
+      markAnalyticsTimerPhase("media_preview.open", "fetch_start", "att_pane_1")
+      markAnalyticsTimerPhase("media_preview.open", "fetch_ready", "att_pane_1")
+      expect(finishAnalyticsTimer("media_preview.open", { matchId: "att_pane_1", afterPaint: false })).toBe(true)
+      const events = await analytics.flushAndRead()
+      expect(events.some((e) => (
+        e.name === "media_preview.open"
+        && e.surface === "attachment_sheet"
+        && e.outcome === "ok"
+      ))).toBe(true)
+      expect(events.some((e) => e.name === "ui.span.chunk" && e.surface === "media_preview.open")).toBe(false)
+      expect(modalPreload).not.toHaveBeenCalled()
+    } finally {
+      renderer?.unmount()
+      analytics.restore()
+    }
   })
 })

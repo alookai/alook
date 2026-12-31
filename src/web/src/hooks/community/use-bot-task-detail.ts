@@ -108,6 +108,7 @@ export function useBotTaskDetail(messageId: string | null | undefined) {
     data: merged,
     isLoading: query.isLoading,
     isError: query.isError,
+    error: query.error,
     hasMoreOlder: Boolean(merged?.hasMoreOlder),
     isLoadingOlder: isFetchingNextPage,
     loadOlder,

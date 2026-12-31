@@ -29,6 +29,7 @@ import { isRejectedSession } from "@/lib/session-rejection"
 import { useSession, currentSessionViewer } from "@/lib/auth-client"
 import { useRouter } from "next/navigation"
 import { usePersistedAccountLifecycle } from "@/hooks/use-persisted-account-lifecycle"
+import { markAccountSwitchPending } from "@/lib/analytics-foundation"
 import { registerAccountCacheResetHook, retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import {
   clearKnownLoadedImageSources,
@@ -283,6 +284,7 @@ function ScopedQueryProvider({
       communityDb.authenticationView.setState((state) => ({ active: false, generation: state.generation + 1 }))
       const viewer = communityDb.sessionViewer()
       if (viewer !== undefined && viewer !== communityDb.accountId) {
+        if (viewer && communityDb.accountId) markAccountSwitchPending("in_app")
         retireCommunityAccount(communityDb)
         restoreGate.release()
         void communityDb.retireDisk().catch(() => undefined)
@@ -306,6 +308,7 @@ function ScopedQueryProvider({
     if (!communityDb.runtime.lifecycle.get().active) return
     const viewer = sessionViewer()
     const switchedAccount = viewer !== undefined && viewer !== userId
+    if (switchedAccount && viewer && userId) markAccountSwitchPending("reload")
     retireCommunityAccount(communityDb, {
       clearLocalStorage: reason === "device" || switchedAccount,
     })

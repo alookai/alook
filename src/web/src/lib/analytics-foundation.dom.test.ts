@@ -2,13 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import {
   cancelAnalyticsTimer,
+  claimAccountSwitchTimer,
   clearAnalyticsAccountState,
   failAnalyticsTimer,
   finishAnalyticsTimer,
   flushAnalyticsEvents,
+  markAccountSwitchPending,
   markAnalyticsTimerPhase,
   measureAnalyticsOperation,
   peekAnalyticsTimerToken,
+  readInitialBootPreMountMs,
   resetAnalyticsFoundationForTests,
   startAnalyticsTimer,
   trackAnalyticsEvent,
@@ -775,5 +778,238 @@ describe("analytics-foundation client SDK", () => {
       vi.stubGlobal("window", previousWindow)
       window.history.replaceState({}, "", previousHref)
     }
+  })
+
+  it("emits app.boot ui.span.pre_mount anchored to navigationStart once without altering duration", async () => {
+    const perfNowSpy = vi.spyOn(performance, "now")
+    perfNowSpy.mockReturnValue(420)
+    const firstPreMount = readInitialBootPreMountMs()
+    expect(firstPreMount).toBe(420)
+    expect(readInitialBootPreMountMs()).toBeUndefined()
+
+    const raf = stubFakeRafQueue()
+    try {
+      perfNowSpy.mockReturnValue(430)
+      startAnalyticsTimer("app.boot", "app.boot", {
+        surface: "channel",
+        target: "cold",
+        preMountMs: firstPreMount,
+      })
+      perfNowSpy.mockReturnValue(490)
+      markAnalyticsTimerPhase("app.boot", "fetch_start")
+      perfNowSpy.mockReturnValue(550)
+      markAnalyticsTimerPhase("app.boot", "fetch_ready")
+      perfNowSpy.mockReturnValue(580)
+      expect(finishAnalyticsTimer("app.boot", { afterPaint: true, paintStartAt: 565 })).toBe(true)
+      perfNowSpy.mockReturnValue(596)
+      raf.flushNext(0)
+      perfNowSpy.mockReturnValue(612)
+      raf.flushNext(0)
+
+      flushAnalyticsEvents()
+      const payload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+      for (const ev of payload.events) {
+        expect(parseAnalyticsEvent(ev)).not.toBeNull()
+      }
+      const boot = payload.events.find((e) => e.name === "app.boot")
+      const preMount = payload.events.find((e) => e.name === "ui.span.pre_mount")
+      expect(boot).toMatchObject({ name: "app.boot", surface: "channel", target: "cold", outcome: "ok" })
+      expect(Number(boot?.durationMs)).toBeGreaterThanOrEqual(150)
+      expect(Number(boot?.durationMs)).toBeLessThan(300)
+      expect(preMount).toMatchObject({
+        name: "ui.span.pre_mount",
+        surface: "app.boot",
+        target: "pre_mount",
+        outcome: "ok",
+        durationMs: 420,
+      })
+    } finally {
+      vi.unstubAllGlobals()
+      perfNowSpy.mockRestore()
+    }
+  })
+
+  it("measures account_switch.converge across in-app and reload handoffs with 0-PII", async () => {
+    sessionStorage.clear()
+    const raf = stubFakeRafQueue()
+    try {
+      // 1. In-app account switch handoff
+      markAccountSwitchPending("in_app")
+      const inAppToken = claimAccountSwitchTimer("user_b")
+      expect(inAppToken).toBeGreaterThan(0)
+      expect(claimAccountSwitchTimer("user_b")).toBe(0)
+      vi.advanceTimersByTime(15)
+      markAnalyticsTimerPhase("account_switch.converge", "fetch_start", "user_b")
+      vi.advanceTimersByTime(40)
+      markAnalyticsTimerPhase("account_switch.converge", "fetch_ready", "user_b")
+      vi.advanceTimersByTime(10)
+      expect(finishAnalyticsTimer("account_switch.converge", { matchId: "user_b", afterPaint: true })).toBe(true)
+      raf.flushNext(16)
+      raf.flushNext(16)
+      flushAnalyticsEvents()
+      const inAppPayload = await readBeaconPayload(sendBeaconMock.mock.calls[0]?.[1])
+
+      // 2. Reload handoff stores strictly numeric timestamp in sessionStorage (zero PII)
+      markAccountSwitchPending("reload")
+      const rawStored = sessionStorage.getItem("alook:account-switch-started-at")
+      expect(rawStored).toMatch(/^\d+$/)
+      resetAnalyticsFoundationForTests()
+      sessionStorage.setItem("alook:account-switch-started-at", rawStored!)
+      const reloadToken = claimAccountSwitchTimer("user_c")
+      expect(reloadToken).toBeGreaterThan(0)
+      expect(sessionStorage.getItem("alook:account-switch-started-at")).toBeNull()
+      vi.advanceTimersByTime(25)
+      expect(finishAnalyticsTimer("account_switch.converge", { matchId: "user_c", afterPaint: true })).toBe(true)
+      raf.flushNext(16)
+      raf.flushNext(16)
+
+      flushAnalyticsEvents()
+      const reloadPayload = await readBeaconPayload(sendBeaconMock.mock.calls[1]?.[1])
+      const allEvents = [...inAppPayload.events, ...reloadPayload.events]
+      for (const ev of allEvents) {
+        expect(parseAnalyticsEvent(ev)).not.toBeNull()
+        expect(JSON.stringify(ev)).not.toContain("user_b")
+        expect(JSON.stringify(ev)).not.toContain("user_c")
+      }
+      const switches = allEvents.filter((e) => e.name === "account_switch.converge")
+      expect(switches.map((e) => [e.surface, e.target])).toEqual([
+        ["community", "in_app"],
+        ["community", "reload"],
+      ])
+      expect(allEvents.some((e) => e.name === "ui.span.fetch" && e.surface === "account_switch.converge")).toBe(true)
+      expect(allEvents.some((e) => (
+        e.name === "ui.span.paint_gpu" && e.surface === "account_switch.converge"
+      ))).toBe(true)
+
+      // 3. In-memory reload handoff cleans sessionStorage immediately on claim
+      markAccountSwitchPending("reload")
+      expect(sessionStorage.getItem("alook:account-switch-started-at")).toMatch(/^\d+$/)
+      expect(claimAccountSwitchTimer("user_d")).toBeGreaterThan(0)
+      expect(sessionStorage.getItem("alook:account-switch-started-at")).toBeNull()
+      cancelAnalyticsTimer("account_switch.converge")
+
+      // 4. P1-3(a): Reload handoff preserves full elapsedMs even when elapsedMs > performance.now()
+      const perfNowSpy = vi.spyOn(performance, "now").mockReturnValue(300)
+      try {
+        resetAnalyticsFoundationForTests()
+        markAccountSwitchPending("reload")
+        const reloadStarted = sessionStorage.getItem("alook:account-switch-started-at")!
+        vi.advanceTimersByTime(1_200)
+        resetAnalyticsFoundationForTests()
+        sessionStorage.setItem("alook:account-switch-started-at", reloadStarted)
+        expect(claimAccountSwitchTimer("user_reload_long")).toBeGreaterThan(0)
+        perfNowSpy.mockReturnValue(340)
+        expect(finishAnalyticsTimer("account_switch.converge", {
+          matchId: "user_reload_long",
+          afterPaint: true,
+          paintStartAt: 330,
+        })).toBe(true)
+        perfNowSpy.mockReturnValue(356)
+        raf.flushNext(0)
+        perfNowSpy.mockReturnValue(372)
+        raf.flushNext(0)
+        flushAnalyticsEvents()
+        const longReloadPayload = await readBeaconPayload(sendBeaconMock.mock.calls.at(-1)?.[1])
+        const longSwitch = longReloadPayload.events.find((e) => e.name === "account_switch.converge")
+        expect(longSwitch?.target).toBe("reload")
+        expect(Number(longSwitch?.durationMs)).toBeGreaterThanOrEqual(1_250)
+
+        // 5. P1-3(b): Repeated markAccountSwitchPending("in_app") preserves the earlier t0 timestamp
+        resetAnalyticsFoundationForTests()
+        perfNowSpy.mockReturnValue(500)
+        markAccountSwitchPending("in_app")
+        vi.advanceTimersByTime(260)
+        markAccountSwitchPending("in_app")
+        expect(claimAccountSwitchTimer("user_preserve_t0")).toBeGreaterThan(0)
+        perfNowSpy.mockReturnValue(520)
+        expect(finishAnalyticsTimer("account_switch.converge", {
+          matchId: "user_preserve_t0",
+          afterPaint: false,
+        })).toBe(true)
+        flushAnalyticsEvents()
+        const preservedPayload = await readBeaconPayload(sendBeaconMock.mock.calls.at(-1)?.[1])
+        const preservedSwitch = preservedPayload.events.find((e) => e.name === "account_switch.converge")
+        expect(Number(preservedSwitch?.durationMs)).toBeGreaterThanOrEqual(270)
+      } finally {
+        perfNowSpy.mockRestore()
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      sessionStorage.clear()
+    }
+  })
+
+  it("P2-2: skips ui.span.pre_mount for non-/c SPA entries and consumes initial hidden-tab loads", () => {
+    const perfNowSpy = vi.spyOn(performance, "now").mockReturnValue(5_000)
+    const getEntriesSpy = vi.spyOn(performance, "getEntriesByType")
+    const origVis = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    try {
+      // Non-/c landing or /sign-in SPA entry returns undefined and consumes once
+      resetAnalyticsFoundationForTests()
+      getEntriesSpy.mockReturnValue([{ name: "https://alook.ai/sign-in", startTime: 0 } as PerformanceEntry])
+      expect(readInitialBootPreMountMs()).toBeUndefined()
+
+      // /contact must NOT falsely match /c prefix
+      resetAnalyticsFoundationForTests()
+      getEntriesSpy.mockReturnValue([{ name: "https://alook.ai/contact", startTime: 0 } as PerformanceEntry])
+      expect(readInitialBootPreMountMs()).toBeUndefined()
+
+      // Real /c/channels/... entry reports pre_mount ms once
+      resetAnalyticsFoundationForTests()
+      getEntriesSpy.mockReturnValue([{ name: "https://alook.ai/c/channels/c1", startTime: 0 } as PerformanceEntry])
+      expect(readInitialBootPreMountMs()).toBe(5_000)
+      expect(readInitialBootPreMountMs()).toBeUndefined()
+
+      // Initial hidden tab consumes bootPreMountConsumed so later visibility does not log dwell time
+      resetAnalyticsFoundationForTests()
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+      expect(readInitialBootPreMountMs()).toBeUndefined()
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+      expect(readInitialBootPreMountMs()).toBeUndefined()
+    } finally {
+      if (origVis) Object.defineProperty(document, "visibilityState", origVis)
+      else Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+      getEntriesSpy.mockRestore()
+      perfNowSpy.mockRestore()
+    }
+  })
+
+  it("P2-1: clears pending account-switch handoff and sessionStorage when claimed in a hidden tab", () => {
+    sessionStorage.clear()
+    const origVis = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    try {
+      resetAnalyticsFoundationForTests()
+      markAccountSwitchPending("reload")
+      expect(sessionStorage.getItem("alook:account-switch-started-at")).toMatch(/^\d+$/)
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+      expect(claimAccountSwitchTimer("user_hidden")).toBe(0)
+      expect(sessionStorage.getItem("alook:account-switch-started-at")).toBeNull()
+
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+      expect(claimAccountSwitchTimer("user_after_hidden")).toBe(0)
+    } finally {
+      if (origVis) Object.defineProperty(document, "visibilityState", origVis)
+      else Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+      sessionStorage.clear()
+    }
+  })
+
+  it("P2-2: startTaskDetailOpen without surface disarms pointerdown fallback cancel on direct store open", async () => {
+    const { startTaskDetailOpen } = await import("@/lib/community/analytics/overlay-open-spans")
+    resetAnalyticsFoundationForTests()
+    const ptrToken = startTaskDetailOpen("msg_pd_direct", { surface: "tasks_card", pointerDown: true })
+    expect(ptrToken).toBeGreaterThan(0)
+    window.dispatchEvent(new Event("pointerup"))
+    expect(startTaskDetailOpen("msg_pd_direct")).toBe(ptrToken)
+    vi.advanceTimersByTime(500)
+    expect(peekAnalyticsTimerToken("task_detail.load", "msg_pd_direct")).toBe(ptrToken)
+    expect(finishAnalyticsTimer("task_detail.load", { matchId: "msg_pd_direct", afterPaint: false })).toBe(true)
+    flushAnalyticsEvents()
+    const payload = await readBeaconPayload(sendBeaconMock.mock.calls.at(-1)?.[1])
+    expect(payload.events.some((e) => (
+      e.name === "task_detail.load"
+      && e.surface === "tasks_card"
+      && e.outcome === "ok"
+    ))).toBe(true)
   })
 })

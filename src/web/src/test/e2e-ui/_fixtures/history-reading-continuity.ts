@@ -22,7 +22,7 @@ export async function prepare(actors: CaseActors, kind: "channel" | "dm", html =
     channelId = await actors.seed.seedChannel("alice", serverId, "reading-continuity")
   } else channelId = await actors.seed.seedDm("alice", actors.userId("bob"))
   let preview: Awaited<ReturnType<typeof seedResizableHtmlPreview>> | undefined
-  const profile: HistoricalRow[] = Array.from({ length: 300 }, (_, index) => html && index === 145
+  const profile: HistoricalRow[] = Array.from({ length: 350 }, (_, index) => html && index === 145
     ? { author: "alice", create: async () => {
       if (!opened) throw new Error("HTML preparation requires the existing channel actor")
       preview = await seedResizableHtmlPreview(opened.page, channelId, htmlOptions)
@@ -219,6 +219,18 @@ async function twoPages(page: Page, root: Locator, traffic: PageTraffic, directi
     const maxSteps = fast ? 250 : 100
     for (let step = 0; step < maxSteps; step++) {
       if (receipts.filter(receipt => receipt.direction === direction && receipt.status === 200).length >= initial + 2) break
+      if (requests.some(request => request.direction === direction && !request.finished)) {
+        // Don't burn fast wheel steps while a triggered page request is still in flight;
+        // let it settle so the newly appended/prepended content can be scrolled through.
+        await expect.poll(
+          () => requests.every(request => request.direction !== direction || request.finished),
+          { timeout: 15_000 },
+        ).toBe(true)
+        const settledCount = receipts.filter(
+          receipt => receipt.direction === direction && receipt.status === 200,
+        ).length
+        if (settledCount >= initial + 2) break
+      }
       const height = await root.evaluate(element => element.clientHeight)
       await page.mouse.wheel(0, (direction === "older" ? -1 : 1) * height * (fast ? 3 : 0.35))
       positions.push(await root.evaluate(element => ({ time: Date.now(), top: element.scrollTop, height: element.clientHeight, total: element.scrollHeight, admission: (element as HTMLElement).dataset.paginationEnabled })))

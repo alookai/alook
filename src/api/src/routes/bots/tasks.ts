@@ -452,19 +452,22 @@ export const botsTasksRoutes = new Hono<AppEnv>()
 
     const botById = buildBotMap(ownedBots)
     const isHumanOrHiddenAuthor = !sourceMessage.authorIsVisibleBot
+
     const detailData = await withD1Retry(
       () => queries.communityBotTask.getOwnerBotTaskDetailData(db, {
         ownerUserId: authUser.userId,
+        includeOwnerUser: sourceMessage.authorId !== authUser.userId,
         botIds: [...botById.keys()],
         messageId,
         channelId: sourceMessage.channelId,
         includeDoneEvents: isHumanOrHiddenAuthor,
-        ...(sourceMessage.replyToId ? { sourceReplyToId: sourceMessage.replyToId } : {}),
+        sourceReplyToId: sourceMessage.replyToId,
         ...(beforeCursor ? { before: beforeCursor } : {}),
         limit: pageLimit,
       }),
       { route: "community/bots/tasks/[messageId]:hydrate" },
     )
+    const ownerUser = detailData.ownerUser ?? null
 
     const eligibleActiveMarks = detailData.activeMarks.filter(
       (m) =>
@@ -551,7 +554,9 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     for (const bot of ownedBots) {
       knownBlockers.set(bot.id, formatTaskActor(bot))
     }
-    if (sourceAuthor.id === authUser.userId) {
+    if (ownerUser) {
+      knownBlockers.set(ownerUser.id, formatTaskActor(ownerUser))
+    } else if (sourceAuthor.id === authUser.userId) {
       knownBlockers.set(sourceAuthor.id, formatTaskActor(sourceAuthor))
     }
     const missingBlockerIds = [...blockerIds].filter((id) => !knownBlockers.has(id))

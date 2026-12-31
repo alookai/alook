@@ -145,29 +145,28 @@ export function useMessageInteractions({
         }
       }
     : undefined
-  const onPointerEnter = interactive && !selectMode
-    ? (event: React.PointerEvent<HTMLElement>) => {
-        if (!messageEventBelongsToRow(event.target, event.currentTarget)) return
-        const pointerType = messageLinkPointerType(event.nativeEvent)
-        if (pointerType === "mouse") {
-          const activeElement = typeof document === "undefined" ? null : document.activeElement
-          if (shouldAdoptDesktopMenuInput(pointerType, event.currentTarget, activeElement)) {
-            setMenuInputModality("desktop")
-          }
-          if (isMessageReactionStripTarget(event.target)) {
-            activateRowOverlay()
-          } else {
-            activateLinkOrOverlays?.(event)
-          }
-        } else if (hoverCapable) {
-          if (isMessageReactionStripTarget(event.target)) {
-            activateRowOverlay()
-          } else {
-            activateOverlays?.(event)
-          }
-        }
+  const handleHoverActivation = (event: React.PointerEvent<HTMLElement>) => {
+    if (!messageEventBelongsToRow(event.target, event.currentTarget)) return
+    const pointerType = messageLinkPointerType(event.nativeEvent)
+    if (pointerType === "mouse") {
+      const activeElement = typeof document === "undefined" ? null : document.activeElement
+      if (shouldAdoptDesktopMenuInput(pointerType, event.currentTarget, activeElement)) {
+        setMenuInputModality("desktop")
       }
-    : undefined
+      if (isMessageReactionStripTarget(event.target)) {
+        activateRowOverlay()
+      } else {
+        activateLinkOrOverlays?.(event)
+      }
+    } else if (hoverCapable) {
+      if (isMessageReactionStripTarget(event.target)) {
+        activateRowOverlay()
+      } else {
+        activateOverlays?.(event)
+      }
+    }
+  }
+  const onPointerEnter = interactive && !selectMode ? handleHoverActivation : undefined
 
   const openSharedContextMenu = (
     rowElement: HTMLElement,
@@ -291,10 +290,15 @@ export function useMessageInteractions({
       }
     : undefined
 
-  const onPointerMove = swipePointerEnabled
+  const hoverMoveRecoveryEnabled = interactive && !selectMode && !toolbarMounted
+  const onPointerMove = swipePointerEnabled || hoverMoveRecoveryEnabled
     ? (event: React.PointerEvent<HTMLElement>) => {
         if (!messageEventBelongsToRow(event.target, event.currentTarget)) return
-        if (event.pointerType !== "touch") return
+        if (event.pointerType !== "touch") {
+          if (hoverMoveRecoveryEnabled) handleHoverActivation(event)
+          return
+        }
+        if (!swipePointerEnabled) return
         const ignoredStart = ignoredSwipeStartRef.current
         if (ignoredStart) {
           if (ignoredStart.pointerId === event.pointerId) {

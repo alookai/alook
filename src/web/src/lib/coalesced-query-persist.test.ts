@@ -110,4 +110,53 @@ describe("subscribeCoalescedQueryPersist", () => {
 
     handle.unsubscribe()
   })
+
+  it("defers coalesced dehydrate into requestIdleCallback when available and cancels it on flush/unsubscribe", () => {
+    vi.useFakeTimers()
+    let nextIdleId = 1
+    const idleCallbacks = new Map<number, IdleRequestCallback>()
+    const reqIdle = vi.fn((cb: IdleRequestCallback) => {
+      const id = nextIdleId++
+      idleCallbacks.set(id, cb)
+      return id
+    })
+    const cancelIdle = vi.fn((id: number) => {
+      idleCallbacks.delete(id)
+    })
+    vi.stubGlobal("requestIdleCallback", reqIdle)
+    vi.stubGlobal("cancelIdleCallback", cancelIdle)
+    try {
+      const queryClient = new QueryClient()
+      const { persister } = createMemoryPersister()
+      const handle = subscribeCoalescedQueryPersist({
+        queryClient,
+        persister,
+        buster: "v3",
+        coalesceMs: DEHYDRATE_COALESCE_MS,
+      })
+
+      queryClient.setQueryData(["idle-key"], { v: 1 })
+      vi.advanceTimersByTime(DEHYDRATE_COALESCE_MS)
+      expect(reqIdle).toHaveBeenCalledTimes(1)
+      expect(persister.persistClient).not.toHaveBeenCalled()
+
+      // Running the idle callback executes the single coalesced persist.
+      const firstCb = idleCallbacks.get(1)!
+      idleCallbacks.delete(1)
+      firstCb({ didTimeout: false, timeRemaining: () => 12 })
+      expect(persister.persistClient).toHaveBeenCalledTimes(1)
+
+      // Synchronous flush() cancels any pending idle callback and writes immediately.
+      queryClient.setQueryData(["idle-key-2"], { v: 2 })
+      vi.advanceTimersByTime(DEHYDRATE_COALESCE_MS)
+      expect(reqIdle).toHaveBeenCalledTimes(2)
+      handle.flush()
+      expect(cancelIdle).toHaveBeenCalledWith(2)
+      expect(persister.persistClient).toHaveBeenCalledTimes(2)
+
+      handle.unsubscribe()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

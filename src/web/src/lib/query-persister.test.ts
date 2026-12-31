@@ -1032,4 +1032,40 @@ describe("createIdbPersister — validation cache and throttle flush", () => {
       persister.stopPersisting()
     }
   })
+
+  it("memoizes shouldPersistQuery per data object reference and short-circuits non-persisted keys", async () => {
+    const { shouldPersistQuery } = await import("./query-persister")
+    const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
+    const refPointersMod = await import("@/lib/community/messages/channel-ref-pointers")
+    const spy = vi.spyOn(refPointersMod, "readChannelRefPointers")
+    try {
+      const nonPersistedKey = ["community", "ephemeral", "typing"]
+      expect(shouldPersistQuery(nonPersistedKey, { anything: true })).toBe(false)
+      expect(spy).not.toHaveBeenCalled()
+
+      const refKey = ["community", "channel-ref-pointers"]
+      const validData = { schemaVersion: BUSINESS_SCHEMA_VERSION, accountId: "u_memo", pointers: {} }
+      expect(shouldPersistQuery(refKey, validData)).toBe(true)
+      expect(spy).toHaveBeenCalledTimes(1)
+
+      // Repeated dehydrate on the same object reference hits the WeakMap cache without re-parsing.
+      expect(shouldPersistQuery(refKey, validData)).toBe(true)
+      expect(spy).toHaveBeenCalledTimes(1)
+
+      // Cloned queryKey array with the same object reference populates byKey memo map and hits it.
+      const clonedRefKey = ["community", "channel-ref-pointers"]
+      expect(shouldPersistQuery(clonedRefKey, validData)).toBe(true)
+      expect(shouldPersistQuery(["community", "channel-ref-pointers"], validData)).toBe(true)
+      expect(spy).toHaveBeenCalledTimes(2)
+
+      // Non-object data falls through directly without touching WeakMap.
+      expect(shouldPersistQuery(refKey, null)).toBe(false)
+
+      // A new object reference re-validates cleanly.
+      expect(shouldPersistQuery(refKey, { ...validData })).toBe(true)
+      expect(spy).toHaveBeenCalledTimes(4)
+    } finally {
+      spy.mockRestore()
+    }
+  })
 })

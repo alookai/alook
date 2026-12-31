@@ -36,13 +36,16 @@ test.describe("threads", () => {
     await page.goto(`/c/channels/${serverId}/${channelId}`)
     await page.waitForURL(new RegExp(channelId), { timeout: 20_000 , waitUntil: "commit" })
 
-    // The seeded parent message renders (real id, not a racy optimistic row).
+    // The seeded parent message renders and interactive channel controls hydrate
+    // before hovering (avoiding a parked pointer over a non-interactive row).
     const row = page.getByText("thread parent", { exact: false }).first()
     await expect(row).toBeVisible({ timeout: 20_000 })
+    await expect(composerEditable(page)).toBeVisible({ timeout: 20_000 })
 
     // Open the message's more-menu → Create Thread. Retry the open since the
     // hover toolbar can close between the hover and the menu click.
     await expect(async () => {
+      await page.mouse.move(0, 0)
       await row.hover()
       await page.getByRole("button", { name: "More actions" }).first().click({ timeout: 3_000 })
       await page.getByRole("menuitem", { name: "Create Thread" }).click({ timeout: 3_000 })

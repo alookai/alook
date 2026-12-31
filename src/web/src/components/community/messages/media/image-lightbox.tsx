@@ -44,6 +44,7 @@ import {
 import { useRemoteImageAttempt } from "@/components/remote-image/remote-image-attempt"
 import { useImageLightboxZoom } from "./image-lightbox-zoom"
 import { useLatestRef } from "@/hooks/use-latest-ref"
+import { useAnalyticsOpenTimer, useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useLightboxFlight, useLightboxSession, type LightboxCloseRunner, type LightboxTransitionKind } from "@/hooks/use-lightbox-flight"
 
 function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseRunner, closing, transitionKind }: {
@@ -84,6 +85,19 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
   const thumbnailReady = !!image.thumbnailUrl && thumbnailStatus === "ready"
   const originalReady = originalStatus === "ready"
   const canInteract = thumbnailReady || originalReady
+  const previewMatchId = image.key ?? image.originalUrl
+  const previewFailed = originalStatus === "error" && !canInteract
+  useFinishAnalyticsTimerOnPaint(
+    "media_preview.open",
+    canInteract || previewFailed,
+    previewMatchId,
+    {
+      matchId: previewMatchId,
+      chunkReady: true,
+      waiting: !canInteract && originalStatus === "pending",
+      ...(previewFailed ? { outcome: "error" as const, errorCode: "image_load_failed" } : {}),
+    },
+  )
   const stageRef = useRef<HTMLDivElement>(null)
   const gestureRef = useRef<{ pointerId: number; x: number; y: number; suppressClose: boolean; swipe: boolean } | null>(null)
   const activePointersRef = useRef(new Set<number>())
@@ -599,6 +613,8 @@ function PreviewGallery({ image, onClose, registerCloseRunner, closing }: {
 
 export function ImageLightbox({ image, onClose }: { image: ImagePreview | null; onClose: () => void }) {
   const popupRef = useRef<HTMLDivElement>(null)
+  const matchId = image ? (image.key ?? image.originalUrl) : undefined
+  useAnalyticsOpenTimer("media_preview.open", image !== null, true, matchId)
   const { displayed, closing, generation, registerCloseRunner, requestClose, onOpenChangeComplete } = useLightboxSession(image, onClose)
 
   if (!displayed) return null

@@ -22,7 +22,8 @@ import {
   useTrackEmptyStateShown,
   type EmptyStateVariantMap,
 } from "@/hooks/community/use-empty-state-telemetry"
-import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { isPrimaryUnmodifiedPointerDown, trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { startTaskDetailOpen } from "@/lib/community/analytics/overlay-open-spans"
 import { useCanonicalServersById } from "@/lib/community-db/projections"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { avatarInitial } from "@/lib/community/media/avatar"
@@ -108,6 +109,7 @@ type FlatTaskRowProps = {
   groupKey: BotTaskOverviewGroupKey
   viewerUserId?: string | null
   serverName?: string | null
+  isPreview?: boolean
   onSelect: () => void
 }
 
@@ -116,6 +118,7 @@ function FlatTaskRow({
   groupKey,
   viewerUserId,
   serverName,
+  isPreview = false,
   onSelect,
 }: FlatTaskRowProps) {
   const meta = GROUP_META[groupKey]
@@ -164,7 +167,15 @@ function FlatTaskRow({
       data-blocked-by-you={isBlockedByYou ? "true" : undefined}
       aria-label={ariaLabel}
       title={rowTooltip}
-      onClick={onSelect}
+      onPointerDown={(event) => {
+        if (!isPreview && isPrimaryUnmodifiedPointerDown(event)) {
+          startTaskDetailOpen(task.messageId, { surface: "tasks_card", pointerDown: true })
+        }
+      }}
+      onClick={() => {
+        if (!isPreview) startTaskDetailOpen(task.messageId, { surface: "tasks_card" })
+        onSelect()
+      }}
       className={styles.overviewRow}
     >
       <span
@@ -345,6 +356,7 @@ export function BotTasksOverview({
             groupKey={groupKey}
             viewerUserId={resolvedViewerId}
             serverName={serverNameFor(task)}
+            isPreview={isPreview}
             onSelect={() => {
               if (!isPreview) {
                 trackAnalyticsEvent({

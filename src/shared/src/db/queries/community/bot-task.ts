@@ -549,6 +549,7 @@ export async function getOwnerBotTaskDetailData(
     messageId: string;
     channelId: string;
     includeDoneEvents?: boolean;
+    includeOwnerUser?: boolean;
     sourceReplyToId?: string | null;
     before?: BotTaskDetailCursor;
     limit?: number;
@@ -557,6 +558,9 @@ export async function getOwnerBotTaskDetailData(
   const uniqueBotIds = [...new Set(opts.botIds)];
   if (uniqueBotIds.length === 0) {
     return {
+      ...(opts.includeOwnerUser
+        ? { ownerUser: null as { id: string; name: string; image: string | null; avatarVersion: number } | null }
+        : {}),
       activeMarks: [],
       doneEvents: [],
       events: [],
@@ -768,6 +772,21 @@ export async function getOwnerBotTaskDetailData(
         .limit(1),
     [],
   );
+  const ownerUserSlot = plan.addIf(
+    Boolean(opts.includeOwnerUser && opts.ownerUserId),
+    () =>
+      db
+        .select({
+          id: user.id,
+          name: user.name,
+          image: user.image,
+          avatarVersion: user.avatarVersion,
+        })
+        .from(user)
+        .where(and(eq(user.id, opts.ownerUserId!), isNull(user.deletedAt)))
+        .limit(1),
+    [],
+  );
 
   const batch = await plan.execute(db);
   const activeMarks = batch.get(activeMarksSlot);
@@ -793,6 +812,7 @@ export async function getOwnerBotTaskDetailData(
   const sourceAttachments = sourceAttachmentRows.map((r) => ({ ...r, targetId: opts.channelId }));
 
   return {
+    ...(opts.includeOwnerUser ? { ownerUser: batch.get(ownerUserSlot)[0] ?? null } : {}),
     activeMarks,
     doneEvents,
     events,

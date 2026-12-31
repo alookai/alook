@@ -1786,4 +1786,37 @@ describe("useShellProfileController", () => {
       resetAnalyticsFoundationForTests()
     }
   })
+
+  it("starts media_preview.open timers in previewImage and previewAttachment and preserves pointerdown handoff", async () => {
+    await import("../media-overlays-lazy")
+    const { startMediaPreviewOpen } = await import("@/lib/community/analytics/overlay-open-spans")
+    resetAnalyticsFoundationForTests()
+    const hook = await renderController({ view: "server", activeServerId: "s1" })
+    try {
+      const imgPtrToken = startMediaPreviewOpen("image_lightbox", "img_1", { pointerDown: true })
+      expect(imgPtrToken).toBeGreaterThan(0)
+      await act(async () => {
+        hook.current.previewImage({ key: "img_1", originalUrl: "/img/1.png", name: "1.png" })
+      })
+      expect(peekAnalyticsTimerToken("media_preview.open", "img_1")).toBe(imgPtrToken)
+
+      const attPtrToken = startMediaPreviewOpen("attachment_sheet", "att_1", { pointerDown: true })
+      expect(attPtrToken).toBeGreaterThan(0)
+      await act(async () => {
+        hook.current.previewAttachment({
+          id: "att_1",
+          kind: "file",
+          name: "doc.md",
+          url: "/attachments/att_1",
+          contentType: "text/markdown",
+          sizeBytes: 10,
+          size: "10 B",
+        })
+      })
+      expect(peekAnalyticsTimerToken("media_preview.open", "att_1")).toBe(attPtrToken)
+    } finally {
+      hook.renderer.unmount()
+      resetAnalyticsFoundationForTests()
+    }
+  })
 })
