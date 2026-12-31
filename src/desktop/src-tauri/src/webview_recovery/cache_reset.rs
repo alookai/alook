@@ -1,10 +1,10 @@
 #[cfg(desktop)]
 use std::time::UNIX_EPOCH;
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -27,8 +27,13 @@ pub const RESET_WEB_CACHE_LABEL: &str = "Reset Cache & Reload";
 const INSTALL_STAMP_FILE: &str = "web-cache-stamp";
 const RETRY_MARKER_SEPARATOR: &str = "\tretry=";
 const MAX_INSTALL_STAMP_RETRIES: u8 = 3;
+#[cfg(target_os = "windows")]
+const STARTUP_CLEAR_TIMEOUT: Duration = Duration::from_secs(6);
+#[cfg(not(target_os = "windows"))]
 const STARTUP_CLEAR_TIMEOUT: Duration = Duration::from_secs(2);
-#[cfg(desktop)]
+#[cfg(all(desktop, target_os = "windows"))]
+const MANUAL_CLEAR_TIMEOUT: Duration = Duration::from_secs(6);
+#[cfg(all(desktop, not(target_os = "windows")))]
 const MANUAL_CLEAR_TIMEOUT: Duration = Duration::from_secs(3);
 #[cfg(desktop)]
 const UNLOAD_WAIT_TIMEOUT: Duration = Duration::from_millis(500);
@@ -36,6 +41,7 @@ const UNLOAD_WAIT_TIMEOUT: Duration = Duration::from_millis(500);
 const UNLOAD_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 static CACHE_RESET_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+static STAMP_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct ResetGuard<'a> {
     flag: &'a AtomicBool,
@@ -167,18 +173,90 @@ fn install_stamp_state(path: &Path, current_stamp: &str) -> InstallStampState {
     evaluate_install_stamp(stored.as_deref(), current_stamp, MAX_INSTALL_STAMP_RETRIES)
 }
 
-fn persist_install_stamp(path: &Path, stamp: &str) {
+fn persist_install_stamp(path: &Path, stamp: &str) -> bool {
     if let Some(parent) = path.parent() {
         if fs::create_dir_all(parent).is_err() {
-            return;
+            return false;
         }
     }
-    let tmp = path.with_extension("tmp");
+    let seq = STAMP_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(INSTALL_STAMP_FILE);
+    let tmp = path.with_file_name(format!("{file_name}.tmp.{}.{seq}", std::process::id()));
     if fs::write(&tmp, stamp).is_ok() && fs::rename(&tmp, path).is_ok() {
-        return;
+        return true;
     }
     let _ = fs::remove_file(&tmp);
-    let _ = fs::write(path, stamp);
+    fs::write(path, stamp).is_ok()
+}
+
+fn persist_late_ok_install_stamp(path: &Path, expected_stamp: &str) -> bool {
+    match fs::read_to_string(path) {
+        Ok(stored) => {
+            let trimmed = stored.trim();
+            if trimmed == expected_stamp {
+                return true;
+            }
+            if !trimmed
+                .strip_prefix(expected_stamp)
+                .is_some_and(|rest| rest.starts_with(RETRY_MARKER_SEPARATOR))
+            {
+                return false;
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return false,
+    }
+    persist_install_stamp(path, expected_stamp)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartupStampPhase {
+    Pending,
+    PrimaryWritten,
+    LateOkFirst,
+}
+
+struct StartupStampReconciler {
+    path: PathBuf,
+    stamp: String,
+    prior_attempts: u8,
+    phase: Mutex<StartupStampPhase>,
+}
+
+impl StartupStampReconciler {
+    fn new(path: PathBuf, stamp: String, prior_attempts: u8) -> Self {
+        Self {
+            path,
+            stamp,
+            prior_attempts,
+            phase: Mutex::new(StartupStampPhase::Pending),
+        }
+    }
+
+    fn record_primary(&self, result: Result<(), ()>) -> Result<(), ()> {
+        let mut phase = self.phase.lock().unwrap_or_else(|e| e.into_inner());
+        let effective = if result.is_ok() || *phase == StartupStampPhase::LateOkFirst {
+            Ok(())
+        } else {
+            Err(())
+        };
+        let payload = next_stamp_payload(&self.stamp, self.prior_attempts, effective);
+        let _ = persist_install_stamp(&self.path, &payload);
+        *phase = StartupStampPhase::PrimaryWritten;
+        effective
+    }
+
+    fn record_late_ok(&self) -> bool {
+        let mut phase = self.phase.lock().unwrap_or_else(|e| e.into_inner());
+        if *phase == StartupStampPhase::Pending {
+            *phase = StartupStampPhase::LateOkFirst;
+            return true;
+        }
+        persist_late_ok_install_stamp(&self.path, &self.stamp)
+    }
 }
 
 fn current_stamp_path_and_value(handle: &AppHandle) -> Option<(PathBuf, String)> {
@@ -245,6 +323,7 @@ fn run_once<T: Send + 'static>(
 fn clear_web_cache_with_timeout(
     window: &WebviewWindow,
     timeout: Duration,
+    on_late_ok: Option<Box<dyn FnOnce() + Send + Sync>>,
     on_done: impl FnOnce(Result<(), ()>) + Send + 'static,
 ) {
     let completed = Arc::new(AtomicBool::new(false));
@@ -278,6 +357,7 @@ fn clear_web_cache_with_timeout(
 
     let finish_ok = finish.clone();
     let completed_ok = Arc::clone(&completed);
+    let late_ok = Mutex::new(on_late_ok);
     let finish_err = finish.clone();
     let completed_err = Arc::clone(&completed);
     let completed_dispatch_err = Arc::clone(&completed);
@@ -299,6 +379,14 @@ fn clear_web_cache_with_timeout(
                         );
                         finish_ok(Err(()));
                     }
+                }
+            } else if result.is_ok() {
+                if let Some(callback) = late_ok
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                {
+                    tauri::async_runtime::spawn_blocking(callback);
                 }
             }
         };
@@ -352,10 +440,14 @@ pub(super) fn run_before_initial_navigation(
     };
     let app = window.app_handle().clone();
     let target_window = window.clone();
-    clear_web_cache_with_timeout(window, STARTUP_CLEAR_TIMEOUT, move |result| {
-        let payload = next_stamp_payload(&stamp, prior_attempts, result);
-        persist_install_stamp(&stamp_path, &payload);
-        if result.is_err() && prior_attempts.saturating_add(1) >= MAX_INSTALL_STAMP_RETRIES {
+    let reconciler = Arc::new(StartupStampReconciler::new(stamp_path, stamp, prior_attempts));
+    let late_reconciler = Arc::clone(&reconciler);
+    let on_late_ok: Box<dyn FnOnce() + Send + Sync> = Box::new(move || {
+        let _ = late_reconciler.record_late_ok();
+    });
+    clear_web_cache_with_timeout(window, STARTUP_CLEAR_TIMEOUT, Some(on_late_ok), move |result| {
+        let effective = reconciler.record_primary(result);
+        if effective.is_err() && prior_attempts.saturating_add(1) >= MAX_INSTALL_STAMP_RETRIES {
             crate::native_telemetry::report_non_fatal(
                 "native_boot_failed",
                 "cache_reset",
@@ -448,6 +540,7 @@ pub fn reset_web_cache_and_reload(handle: &AppHandle) {
                     clear_web_cache_with_timeout(
                         &clear_window,
                         MANUAL_CLEAR_TIMEOUT,
+                        None,
                         move |result| {
                             if result.is_ok() {
                                 if let Some((path, stamp)) = current_stamp_path_and_value(&nav_app)
@@ -832,5 +925,66 @@ mod tests {
         let park = reset_park_url();
         assert!(is_bootstrap_url(&park));
         assert!(navigation_allowed(&park, false));
+    }
+
+    #[test]
+    fn late_ok_after_timeout_upgrades_retry_stamp_without_clobbering_newer_builds() {
+        let dir = std::env::temp_dir().join(format!("alook-cache-late-ok-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let stamp_path = dir.join(INSTALL_STAMP_FILE);
+        let stamp_v1 = format_install_stamp("26.12.3002", Some(1_700_000_100));
+        let stamp_v2 = format_install_stamp("26.12.3003", Some(1_700_000_200));
+
+        // 1. Timeout writes retry=1; late Err(()) leaves retry=1; late Ok(()) upgrades to Completed.
+        let rec = StartupStampReconciler::new(stamp_path.clone(), stamp_v1.clone(), 0);
+        assert_eq!(rec.record_primary(Err(())), Err(()));
+        assert_eq!(install_stamp_state(&stamp_path, &stamp_v1), InstallStampState::NeedsClear { prior_attempts: 1 });
+        assert!(rec.record_late_ok());
+        assert_eq!(install_stamp_state(&stamp_path, &stamp_v1), InstallStampState::Completed);
+
+        // 2. Already-completed stamp skips redundant write; newer build stamp is never clobbered.
+        let writes_before = STAMP_TMP_COUNTER.load(Ordering::Relaxed);
+        assert!(rec.record_late_ok());
+        assert_eq!(STAMP_TMP_COUNTER.load(Ordering::Relaxed), writes_before);
+        assert!(persist_install_stamp(&stamp_path, &next_stamp_payload(&stamp_v2, 0, Err(()))));
+        assert!(!rec.record_late_ok());
+        assert_eq!(install_stamp_state(&stamp_path, &stamp_v2), InstallStampState::NeedsClear { prior_attempts: 1 });
+
+        // 3. Non-NotFound read error (directory at stamp path) fails closed without overwriting.
+        let dir_as_stamp = dir.join("dir-stamp");
+        fs::create_dir_all(&dir_as_stamp).unwrap();
+        assert!(!persist_late_ok_install_stamp(&dir_as_stamp, &stamp_v1));
+        assert!(dir_as_stamp.is_dir());
+
+        // 4. Race ordering: late Ok(()) beats timeout write -> resolves Ok(()) directly.
+        let _ = fs::remove_file(&stamp_path);
+        let race_rec = StartupStampReconciler::new(stamp_path.clone(), stamp_v1.clone(), 2);
+        assert!(race_rec.record_late_ok());
+        assert_eq!(race_rec.record_primary(Err(())), Ok(()));
+        assert_eq!(install_stamp_state(&stamp_path, &stamp_v1), InstallStampState::Completed);
+
+        // 5. Concurrent persist_install_stamp writes use unique temp files and never collide.
+        let handles: Vec<_> = (0..6).map(|_| {
+            let (p, s) = (stamp_path.clone(), stamp_v1.clone());
+            std::thread::spawn(move || persist_install_stamp(&p, &s))
+        }).collect();
+        for h in handles {
+            assert!(h.join().unwrap());
+        }
+        assert_eq!(install_stamp_state(&stamp_path, &stamp_v1), InstallStampState::Completed);
+
+        // 6. Platform timeout bounds: Windows uses 6s for startup & manual clear; non-Windows 2s/3s.
+        #[cfg(target_os = "windows")]
+        {
+            assert_eq!(STARTUP_CLEAR_TIMEOUT, Duration::from_secs(6));
+            assert_eq!(MANUAL_CLEAR_TIMEOUT, Duration::from_secs(6));
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            assert_eq!(STARTUP_CLEAR_TIMEOUT, Duration::from_secs(2));
+            #[cfg(desktop)]
+            assert_eq!(MANUAL_CLEAR_TIMEOUT, Duration::from_secs(3));
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

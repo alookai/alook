@@ -15,8 +15,10 @@ export function registerAutoReloadBlocker(isBlocked: AutoReloadBlocker): () => v
 
 export function registerAutoReloadCleanlinessProbe(isClean: AutoReloadCleanlinessProbe): () => void {
   autoReloadCleanlinessProbes.add(isClean)
+  notifyAutoReloadBlockerChanged()
   return () => {
     autoReloadCleanlinessProbes.delete(isClean)
+    notifyAutoReloadBlockerChanged()
   }
 }
 

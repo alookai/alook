@@ -23,6 +23,7 @@ import {
   isDocumentCleanForAutoUpdate,
   releasePushActivationLock,
   releaseShareInLock,
+  subscribeAutoReloadBlockerChanges,
 } from "@/lib/service-worker/auto-reload-guard"
 import {
   WORKER_VERSION_PROBE,
@@ -42,9 +43,11 @@ const VISIBLE_UPDATE_CHECK_INTERVAL_MS = 600_000
 const SW_UPDATE_COOLDOWN_MS = 60_000
 const SW_WAITING_STUCK_TIMEOUT_MS = 15_000
 const SW_LIFECYCLE_DEADLINE_MS = 5_000
+const SW_REGISTER_TIMEOUT_RETRY_DELAYS_MS = [1_500, 3_000] as const
 const SW_STALE_UPDATE_RETRY_DELAYS_MS = [1_500, 3_000] as const
 const SW_WAITING_RECOVERY_TIMEOUT_MS = 6_000
 const SW_UNREGISTER_RECOVERY_TIMEOUT_MS = 4_000
+const SW_HANDOVER_DEFER_TTL_MS = 3_000
 const SW_HANDOVER_RECOVERY_STORAGE_KEY = "alook:sw-handover-recovery"
 let waitingStuckReported = false
 let registerFailedReported = false
@@ -185,10 +188,31 @@ export function ServiceWorkerRegistration() {
     let trackedWaiting: ServiceWorker | null = null
     let waitingStuckTimer: ReturnType<typeof setTimeout> | undefined
     let waitingRecoveryTimer: ReturnType<typeof setTimeout> | undefined
+    let registerRetryTimer: ReturnType<typeof setTimeout> | undefined
+    let registerRetryAttempt = 0
     let staleRetryTimer: ReturnType<typeof setTimeout> | undefined
     let staleCheckSeq = 0
     let staleCheckActive = false
     let handoverEscalationInFlight = false
+    let pendingHandoverRegistration: ServiceWorkerRegistration | null = null
+    let pendingHandoverTimer: ReturnType<typeof setTimeout> | undefined
+    let unsubscribeHandoverBlocker: (() => void) | null = null
+    const swDebug = {
+      lastStage: "init",
+      timeouts: 0,
+      retriesScheduled: 0,
+      handoverDeferred: 0,
+      handoverEscalated: 0,
+    }
+    const updateSwDebug = (patch?: Partial<typeof swDebug>) => {
+      if (disposed) return
+      if (patch) Object.assign(swDebug, patch)
+      if (typeof window !== "undefined") {
+        (window as Window & { __ALOOK_SW_DEBUG__?: Readonly<typeof swDebug> }).__ALOOK_SW_DEBUG__ =
+          Object.freeze({ ...swDebug })
+      }
+    }
+    updateSwDebug()
 
     const isWaitingWatchActive = () => !disposed && document.visibilityState !== "hidden" && !pageFrozen && !nativeSuspended
     const isHandoverRecoveryActive = () =>
@@ -231,6 +255,33 @@ export function ServiceWorkerRegistration() {
       }
     }
 
+    const clearRegisterTimeoutRetry = (resetAttempts = false) => {
+      if (registerRetryTimer !== undefined) {
+        clearTimeout(registerRetryTimer)
+        registerRetryTimer = undefined
+      }
+      if (resetAttempts) registerRetryAttempt = 0
+    }
+
+    const clearPendingHandover = () => {
+      pendingHandoverRegistration = null
+      if (pendingHandoverTimer !== undefined) {
+        clearTimeout(pendingHandoverTimer)
+        pendingHandoverTimer = undefined
+      }
+      if (unsubscribeHandoverBlocker) {
+        unsubscribeHandoverBlocker()
+        unsubscribeHandoverBlocker = null
+      }
+    }
+
+    const clearRecoveryTimers = (includeWaiting = true) => {
+      if (includeWaiting) clearWaitingStuck()
+      clearStaleControllerRetry()
+      clearRegisterTimeoutRetry(true)
+      clearPendingHandover()
+    }
+
     const clearInstallingListener = () => {
       if (trackedInstalling) {
         trackedInstalling.removeEventListener?.("statechange", onInstallingStateChange)
@@ -257,7 +308,12 @@ export function ServiceWorkerRegistration() {
       if (!isHandoverRecoveryActive()) return false
       const controller = getSwContainer()?.controller
       if (!controller || typeof controller.postMessage !== "function") return false
-      const identity = await probeBusinessIdentity(controller, WORKER_VERSION_PROBE)
+      let identity: Awaited<ReturnType<typeof probeBusinessIdentity>>
+      try {
+        identity = await probeBusinessIdentity(controller, WORKER_VERSION_PROBE)
+      } catch {
+        return false
+      }
       if (!isHandoverRecoveryActive()) return false
       if (getSwContainer()?.controller !== controller) return false
       return Boolean(identity?.buildId && identity.buildId !== WEB_BUILD_ID)
@@ -269,17 +325,45 @@ export function ServiceWorkerRegistration() {
       void Promise.resolve(container.register("/sw.js", { scope: "/", updateViaCache: "none" })).catch(() => {})
     }
 
+    const deferHandoverUntilClean = (registration: ServiceWorkerRegistration) => {
+      if (!isHandoverRecoveryActive() || hasHandoverRecoveryAttempted() || registration.installing) return
+      pendingHandoverRegistration = registration
+      updateSwDebug({ lastStage: "handover_deferred", handoverDeferred: swDebug.handoverDeferred + 1 })
+      if (pendingHandoverTimer !== undefined) clearTimeout(pendingHandoverTimer)
+      pendingHandoverTimer = setTimeout(() => {
+        pendingHandoverTimer = undefined
+        clearPendingHandover()
+      }, SW_HANDOVER_DEFER_TTL_MS)
+      if (unsubscribeHandoverBlocker) return
+      unsubscribeHandoverBlocker = subscribeAutoReloadBlockerChanges(() => {
+        const pendingReg = pendingHandoverRegistration
+        if (!pendingReg || !isHandoverRecoveryActive() || hasHandoverRecoveryAttempted() || pendingReg.installing) {
+          clearPendingHandover()
+          return
+        }
+        if (!isDocumentCleanForAutoUpdate()) return
+        clearPendingHandover()
+        void escalateStaleControllerHandover(pendingReg)
+      })
+    }
+
     const escalateStaleControllerHandover = async (registration: ServiceWorkerRegistration) => {
       if (handoverEscalationInFlight) return
-      if (!canEscalateCleanReload() || hasHandoverRecoveryAttempted()) return
+      if (!isHandoverRecoveryActive() || hasHandoverRecoveryAttempted() || registration.installing) return
       if (typeof registration.unregister !== "function") return
       if (!buildCleanCurrentBusinessHref()) return
 
       handoverEscalationInFlight = true
       try {
         if (!(await hasStaleController())) return
-        if (!canEscalateCleanReload()) return
+        if (!isHandoverRecoveryActive() || hasHandoverRecoveryAttempted() || registration.installing) return
+        if (!isDocumentCleanForAutoUpdate()) {
+          deferHandoverUntilClean(registration)
+          return
+        }
+        clearPendingHandover()
         if (!markHandoverRecoveryAttempted()) return
+        updateSwDebug({ lastStage: "handover_escalated", handoverEscalated: swDebug.handoverEscalated + 1 })
 
         let unregisterResult: { timedOut: true } | { timedOut: false; value: boolean }
         try {
@@ -370,6 +454,7 @@ export function ServiceWorkerRegistration() {
     const onUpdateFound = () => {
       if (disposed || !trackedRegistration) return
       clearStaleControllerRetry()
+      clearPendingHandover()
       pokeWaitingWorker(trackedRegistration)
     }
 
@@ -384,12 +469,14 @@ export function ServiceWorkerRegistration() {
       }
       if (registration.waiting) {
         clearStaleControllerRetry()
+        if (trackedWaiting !== registration.waiting) clearPendingHandover()
         clearInstallingListener()
         watchWaitingWorker(registration, registration.waiting)
         return
       }
       if (registration.installing && trackedInstalling !== registration.installing) {
         clearStaleControllerRetry()
+        clearPendingHandover()
         clearInstallingListener()
         trackedInstalling = registration.installing
         trackedInstalling.addEventListener?.("statechange", onInstallingStateChange)
@@ -478,10 +565,25 @@ export function ServiceWorkerRegistration() {
       })()
     }
 
+    const scheduleRegisterTimeoutRetry = (stage: "get_reg_timeout" | "register_timeout") => {
+      updateSwDebug({ lastStage: stage, timeouts: swDebug.timeouts + 1 })
+      if (!isHandoverRecoveryActive() || registerRetryTimer !== undefined) return
+      if (registerRetryAttempt >= SW_REGISTER_TIMEOUT_RETRY_DELAYS_MS.length) return
+      const delayMs = SW_REGISTER_TIMEOUT_RETRY_DELAYS_MS[registerRetryAttempt]!
+      registerRetryAttempt += 1
+      updateSwDebug({ retriesScheduled: swDebug.retriesScheduled + 1 })
+      registerRetryTimer = setTimeout(() => {
+        registerRetryTimer = undefined
+        if (!isHandoverRecoveryActive()) return
+        ensureRegistered()
+      }, delayMs)
+    }
+
     const ensureRegistered = () => {
       if (disposed || registrationPromise) return
       const container = getSwContainer()
       if (!container || typeof container.register !== "function") return
+      clearRegisterTimeoutRetry(false)
       const shouldForceRegister = pendingForceRegisterRef.current
       const pending = (async () => {
         if (!shouldForceRegister && typeof container.getRegistration === "function") {
@@ -489,7 +591,11 @@ export function ServiceWorkerRegistration() {
             Promise.resolve(container.getRegistration("/")),
             SW_LIFECYCLE_DEADLINE_MS,
           ).catch(() => ({ timedOut: false as const, value: undefined }))
-          if (disposed || existingResult.timedOut) return
+          if (disposed) return
+          if (existingResult.timedOut) {
+            scheduleRegisterTimeoutRetry("get_reg_timeout")
+            return
+          }
           const existing = existingResult.value
           if (existing) {
             pokeWaitingWorker(existing)
@@ -501,18 +607,25 @@ export function ServiceWorkerRegistration() {
                   Promise.resolve(existing.update()),
                   SW_LIFECYCLE_DEADLINE_MS,
                 )
+                if (disposed) return
                 if (!updateResult.timedOut) {
                   lastSwUpdateAtRef.current = Date.now()
                   pokeWaitingWorker(existing)
+                  updateSwDebug({ lastStage: "updated" })
+                } else {
+                  updateSwDebug({ lastStage: "update_timeout", timeouts: swDebug.timeouts + 1 })
                 }
-                if (!disposed) scheduleStaleControllerCheck(existing)
+                clearRegisterTimeoutRetry(true)
+                scheduleStaleControllerCheck(existing)
                 return
               } catch {
                 // An uninstalling registration still resolves from getRegistration("/") while
                 // update() rejects per W3C SW spec; fall through to register() to recover /sw.js.
               }
             } else {
-              if (!disposed) scheduleStaleControllerCheck(existing)
+              updateSwDebug({ lastStage: "registered" })
+              clearRegisterTimeoutRetry(true)
+              scheduleStaleControllerCheck(existing)
               return
             }
           }
@@ -522,13 +635,17 @@ export function ServiceWorkerRegistration() {
           Promise.resolve(container.register("/sw.js", { scope: "/", updateViaCache: "none" })),
           SW_LIFECYCLE_DEADLINE_MS,
         )
-        if (disposed || registerResult.timedOut) return
+        if (disposed) return
+        if (registerResult.timedOut) {
+          scheduleRegisterTimeoutRetry("register_timeout")
+          return
+        }
+        clearRegisterTimeoutRetry(true)
         const registration = registerResult.value
         pendingForceRegisterRef.current = false
         pokeWaitingWorker(registration)
         if (
           shouldForceRegister
-          && !disposed
           && registration
           && !registration.installing
           && typeof registration.update === "function"
@@ -536,23 +653,30 @@ export function ServiceWorkerRegistration() {
           // Per W3C SW Register Step 6, re-registering an identical scope/scriptURL can resurrect
           // an uninstalling registration without triggering Update; run an explicit update check
           // even when a stale waiting worker is present so newer /sw.js can supersede it.
-          let updateSucceeded = false
+          let updateOutcome: "updated" | "timeout" | "rejected" = "rejected"
           try {
             const updateResult = await withSwDeadline(
               Promise.resolve(registration.update()),
               SW_LIFECYCLE_DEADLINE_MS,
             )
-            updateSucceeded = !updateResult.timedOut
+            updateOutcome = updateResult.timedOut ? "timeout" : "updated"
           } catch {}
-          if (updateSucceeded) lastSwUpdateAtRef.current = Date.now()
-          if (!disposed) {
-            pokeWaitingWorker(registration)
-            scheduleStaleControllerCheck(registration)
+          if (disposed) return
+          if (updateOutcome === "updated") {
+            lastSwUpdateAtRef.current = Date.now()
+            updateSwDebug({ lastStage: "updated" })
+          } else if (updateOutcome === "timeout") {
+            updateSwDebug({ lastStage: "update_timeout", timeouts: swDebug.timeouts + 1 })
+          } else {
+            updateSwDebug({ lastStage: "update_rejected" })
           }
+          pokeWaitingWorker(registration)
+          scheduleStaleControllerCheck(registration)
           return
         }
         lastSwUpdateAtRef.current = Date.now()
-        if (!disposed) scheduleStaleControllerCheck(registration)
+        updateSwDebug({ lastStage: "registered" })
+        scheduleStaleControllerCheck(registration)
       })()
         .catch((err: unknown) => {
           console.warn("Public asset service worker registration unavailable")
@@ -586,13 +710,12 @@ export function ServiceWorkerRegistration() {
     const signals = isBusinessRoute ? attachDocumentUpdateSignals(onCheck) : null
 
     const onControllerChange = () => {
-      clearWaitingStuck()
-      clearStaleControllerRetry()
+      clearRecoveryTimers()
       if (disposed || !isCurrentBusinessDocument()) return
       void discoverDocumentUpdate({ force: true })
     }
     const onOffline = () => {
-      clearStaleControllerRetry()
+      clearRecoveryTimers(false)
     }
     const swContainer = isBusinessRoute ? getSwContainer() : undefined
     if (swContainer && typeof swContainer.addEventListener === "function") {
@@ -615,8 +738,7 @@ export function ServiceWorkerRegistration() {
     const onVisibilityChange = () => {
       syncPeriodicCheck()
       if (document.visibilityState === "hidden") {
-        clearWaitingStuck()
-        clearStaleControllerRetry()
+        clearRecoveryTimers()
         if (!isBusinessRoute) return
         if (!businessSchemaLifecycle.get().availableBuildId) {
           if (isCurrentBusinessDocument()) void discoverDocumentUpdate()
@@ -635,8 +757,7 @@ export function ServiceWorkerRegistration() {
 
     const onFreeze = () => {
       pageFrozen = true
-      clearWaitingStuck()
-      clearStaleControllerRetry()
+      clearRecoveryTimers()
       clearPeriodicCheck()
       if (isBusinessRoute) notePageLifecycleFreeze()
     }
@@ -674,8 +795,7 @@ export function ServiceWorkerRegistration() {
         },
         suspended: () => {
           nativeSuspended = true
-          clearWaitingStuck()
-          clearStaleControllerRetry()
+          clearRecoveryTimers()
           noteNativeLifecycleState("suspended")
         },
       })
@@ -698,8 +818,10 @@ export function ServiceWorkerRegistration() {
 
     return () => {
       disposed = true
-      clearWaitingStuck()
-      clearStaleControllerRetry()
+      clearRecoveryTimers()
+      if (typeof window !== "undefined") {
+        delete (window as Window & { __ALOOK_SW_DEBUG__?: unknown }).__ALOOK_SW_DEBUG__
+      }
       clearInstallingListener()
       clearRegistrationListener()
       releasePushActivationLock()

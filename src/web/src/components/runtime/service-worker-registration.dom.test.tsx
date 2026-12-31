@@ -16,6 +16,11 @@ import {
   requestBusinessSchemaUpdate,
   resetBusinessSchemaLifecycleForTests,
 } from "@/lib/business-schema-lifecycle"
+import {
+  armPushActivationLock,
+  notifyAutoReloadBlockerChanged,
+  releasePushActivationLock,
+} from "@/lib/service-worker/auto-reload-guard"
 import { hasNativeBackOwner, requestNativeBack } from "@/components/ui/native-back-layer"
 
 beforeAll(async () => {
@@ -49,6 +54,7 @@ function onTestCleanup(fn: () => void) {
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!()
   resetBusinessSchemaLifecycleForTests()
+  Reflect.deleteProperty(window, "__ALOOK_SW_DEBUG__")
   vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
@@ -1623,5 +1629,258 @@ describe("ServiceWorkerRegistration overlay & /version.json discovery", () => {
         expect.objectContaining({ code: "sw_waiting_stuck" }),
       )
     })
+  })
+
+  it("retries hung getRegistration()/register() with bounded 1.5s/3s backoff on active foreground business routes and never loops infinitely", async () => {
+    setupProdEnv({ href: APP_URL })
+    const vis = stubVisibility("visible")
+
+    // (a) Hung getRegistration("/") times out at 5s -> retries automatically at +1.5s and recovers
+    const recoveredReg = makeFakeRegistration()
+    const getRegHangThenOk = vi.fn()
+      .mockImplementationOnce(() => new Promise<typeof recoveredReg | undefined>(() => {}))
+      .mockResolvedValueOnce(recoveredReg)
+    stubSwNavigator(recoveredReg, { getRegistration: getRegHangThenOk })
+    await withMounted(<ServiceWorkerRegistration />, async () => {
+      await advance(5_000)
+      expect(getRegHangThenOk).toHaveBeenCalledTimes(1)
+      await advance(1_499)
+      expect(getRegHangThenOk).toHaveBeenCalledTimes(1)
+      await advance(1)
+      expect(getRegHangThenOk).toHaveBeenCalledTimes(2)
+      expect(recoveredReg.update).toHaveBeenCalledTimes(1)
+      const swDebug = (
+        window as Window & {
+          __ALOOK_SW_DEBUG__?: {
+            timeouts: number
+            retriesScheduled: number
+            lastStage: string
+          }
+        }
+      ).__ALOOK_SW_DEBUG__
+      expect(swDebug?.timeouts).toBeGreaterThanOrEqual(1)
+      expect(swDebug?.retriesScheduled).toBe(1)
+      expect(swDebug?.lastStage).toBe("updated")
+      expect(Object.isFrozen(swDebug)).toBe(true)
+    })
+
+    // (b) Hung register("/sw.js") retries only twice (1.5s, 3s) and stops cleanly if all attempts hang
+    const alwaysHangRegister = vi.fn(() => new Promise<ReturnType<typeof makeFakeRegistration>>(() => {}))
+    stubSwNavigator(makeFakeRegistration(), {
+      getRegistration: vi.fn(async () => undefined),
+      register: alwaysHangRegister,
+    })
+    await withMounted(<ServiceWorkerRegistration />, async () => {
+      await advance(5_000)
+      expect(alwaysHangRegister).toHaveBeenCalledTimes(1)
+      await advance(1_500)
+      expect(alwaysHangRegister).toHaveBeenCalledTimes(2)
+      await advance(5_000 + 3_000)
+      expect(alwaysHangRegister).toHaveBeenCalledTimes(3)
+      // Bounded: no 4th attempt even after another 20s
+      await advance(20_000)
+      expect(alwaysHangRegister).toHaveBeenCalledTimes(3)
+    })
+
+    // (b2) Uninstalling existing registration whose update() rejects + hanging register("/sw.js")
+    //      still caps at strictly 2 retries (3 register calls total) without resetting attempt counter
+    const uninstallingReg = makeFakeRegistration({
+      update: vi.fn(async () => {
+        throw new Error("uninstalling registration")
+      }),
+    })
+    const hangAfterFallback = vi.fn(() => new Promise<ReturnType<typeof makeFakeRegistration>>(() => {}))
+    stubSwNavigator(uninstallingReg, {
+      getRegistration: vi.fn(async () => uninstallingReg),
+      register: hangAfterFallback,
+    })
+    await withMounted(<ServiceWorkerRegistration />, async () => {
+      await advance(5_000)
+      expect(hangAfterFallback).toHaveBeenCalledTimes(1)
+      await advance(1_500)
+      expect(hangAfterFallback).toHaveBeenCalledTimes(2)
+      await advance(5_000 + 3_000)
+      expect(hangAfterFallback).toHaveBeenCalledTimes(3)
+      await advance(20_000)
+      expect(hangAfterFallback).toHaveBeenCalledTimes(3)
+    })
+
+    // (c) Going hidden cancels pending timeout retry timer
+    const hangOnceForHidden = vi.fn(() => new Promise<ReturnType<typeof makeFakeRegistration>>(() => {}))
+    stubSwNavigator(makeFakeRegistration(), {
+      getRegistration: vi.fn(async () => undefined),
+      register: hangOnceForHidden,
+    })
+    await withMounted(<ServiceWorkerRegistration />, async () => {
+      await advance(5_000)
+      expect(hangOnceForHidden).toHaveBeenCalledTimes(1)
+      vis.set("hidden")
+      await dispatch(document, "visibilitychange")
+      await advance(10_000)
+      expect(hangOnceForHidden).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it("defers stale-controller handover during armPushActivationLock() and completes once the lock clears, while cleaning up on dirty/hidden/controllerchange/unmount", async () => {
+    setupProdEnv()
+    const vis = stubVisibility("visible")
+
+    // (a) Push activation lock (1.5s) active when 3s stale-controller retry exhausts -> defers, then escalates once lock releases
+    sessionStorage.clear()
+    useCleanProbe(() => true)
+    const staleController = makeFakeWorker("activated", { buildId: "prev-stale-build" })
+    const replace = stubLocation(APP_URL)
+    const reg = makeFakeRegistration({ active: staleController })
+    stubSwNavigator(reg, { controller: staleController })
+    await withMounted(<ServiceWorkerRegistration />, async () => {
+      await advance(4_000)
+      armPushActivationLock(1_500)
+      // 1.5s + 3.0s = 4.5s total -> escalation triggers at t=4.5s while push lock still holds until t=5.5s
+      await advance(500)
+      expect(reg.update).toHaveBeenCalledTimes(3)
+      expect(reg.unregister).not.toHaveBeenCalled()
+      expect(replace).not.toHaveBeenCalled()
+      const readSwDebug = () => (
+        window as Window & {
+          __ALOOK_SW_DEBUG__?: {
+            handoverDeferred: number
+            handoverEscalated: number
+          }
+        }
+      ).__ALOOK_SW_DEBUG__
+      expect(readSwDebug()?.handoverDeferred).toBe(1)
+
+      await advance(999)
+      expect(reg.unregister).not.toHaveBeenCalled()
+      await advance(1)
+      expect(reg.unregister).toHaveBeenCalledTimes(1)
+      expect(replace).toHaveBeenCalledExactlyOnceWith(APP_URL)
+      expect(readSwDebug()?.handoverEscalated).toBe(1)
+    })
+    expect((window as Window & { __ALOOK_SW_DEBUG__?: unknown }).__ALOOK_SW_DEBUG__).toBeUndefined()
+
+    // (b) Dirty draft, hidden, controllerchange, updatefound, and unmount cancel deferred handover
+    for (const guardMode of [
+      "dirty-ttl",
+      "hidden",
+      "controllerchange",
+      "updatefound",
+      "unmount",
+    ] as const) {
+      sessionStorage.clear()
+      releasePushActivationLock()
+      let dirty = false
+      const unsubClean = registerAutoReloadCleanlinessProbe(() => !dirty)
+      onTestCleanup(unsubClean)
+      const replaceCase = stubLocation(APP_URL)
+      const controllerCase = makeFakeWorker("activated", { buildId: "prev-stale-build" })
+      const regCase = makeFakeRegistration({ active: controllerCase })
+      const container = stubSwNavigator(regCase, { controller: controllerCase })
+      const view = mountView(<ServiceWorkerRegistration />)
+      try {
+        await advance(4_000)
+        armPushActivationLock(1_500)
+        await advance(500)
+        expect(regCase.unregister, guardMode).not.toHaveBeenCalled()
+
+        if (guardMode === "dirty-ttl") {
+          dirty = true
+          // Stay dirty past the 3s deferral TTL; cleaning up later must NOT reload active user
+          await advance(3_100)
+          dirty = false
+          notifyAutoReloadBlockerChanged()
+        } else if (guardMode === "hidden") {
+          vis.set("hidden")
+          await dispatch(document, "visibilitychange")
+        } else if (guardMode === "controllerchange") {
+          await dispatch(container, "controllerchange")
+        } else if (guardMode === "updatefound") {
+          regCase.installing = makeFakeWorker("installing")
+          await dispatch(regCase, "updatefound")
+        } else {
+          view.unmount()
+        }
+
+        await advance(2_000)
+        expect(regCase.unregister, guardMode).not.toHaveBeenCalled()
+        expect(replaceCase, guardMode).not.toHaveBeenCalled()
+      } finally {
+        releasePushActivationLock()
+        vis.set("visible")
+        if (guardMode !== "unmount") view.unmount()
+      }
+    }
+
+    // (c) Non-stale controller does NOT defer handover even while dirty/locked
+    sessionStorage.clear()
+    const unsubNonStaleDirty = registerAutoReloadCleanlinessProbe(() => false)
+    try {
+      const freshController = makeFakeWorker("activated", { buildId: WEB_BUILD_ID })
+      const waitingWorker = makeFakeWorker("installed")
+      const freshReg = makeFakeRegistration({ active: freshController, waiting: waitingWorker })
+      stubSwNavigator(freshReg, { controller: freshController })
+      await withMounted(<ServiceWorkerRegistration />, async () => {
+        await advance(6_500)
+        const debug = (
+          window as Window & { __ALOOK_SW_DEBUG__?: { handoverDeferred: number } }
+        ).__ALOOK_SW_DEBUG__
+        expect(debug?.handoverDeferred).toBe(0)
+        expect(freshReg.unregister).not.toHaveBeenCalled()
+      })
+    } finally {
+      unsubNonStaleDirty()
+    }
+
+    // (d) Rejected force-register update() records update_rejected without bumping timeouts
+    sessionStorage.clear()
+    useCleanProbe(() => true)
+    const rejectedReg = makeFakeRegistration({
+      update: vi.fn(async () => {
+        throw new Error("network rejected")
+      }),
+    })
+    stubLocation(upgradeUrl())
+    stubSwNavigator(rejectedReg)
+    await withMounted(<ServiceWorkerRegistration />, async () => {
+      await advance(100)
+      const debug = (
+        window as Window & { __ALOOK_SW_DEBUG__?: { lastStage: string; timeouts: number } }
+      ).__ALOOK_SW_DEBUG__
+      expect(debug?.lastStage).toBe("update_rejected")
+      expect(debug?.timeouts).toBe(0)
+    })
+
+    // (e) Waiting-recovery deferral survives benign focus on the same waiting worker,
+    //     but cancels when a newer waiting worker supersedes it
+    for (const replaceWaiting of [false, true]) {
+      sessionStorage.clear()
+      releasePushActivationLock()
+      useCleanProbe(() => true)
+      const replaceWait = stubLocation(APP_URL)
+      const staleCtrl = makeFakeWorker("activated", { buildId: "prev-stale-build" })
+      const stuckWaiting = makeFakeWorker("installed")
+      const waitReg = makeFakeRegistration({ active: staleCtrl, waiting: stuckWaiting })
+      stubSwNavigator(waitReg, { controller: staleCtrl })
+      await withMounted(<ServiceWorkerRegistration />, async () => {
+        await advance(5_500)
+        armPushActivationLock(1_500)
+        await advance(500)
+        expect(waitReg.unregister).not.toHaveBeenCalled()
+
+        if (replaceWaiting) {
+          waitReg.waiting = makeFakeWorker("installed")
+        }
+        await dispatch(window, "focus")
+        await advance(1_500)
+
+        if (replaceWaiting) {
+          expect(waitReg.unregister).not.toHaveBeenCalled()
+          expect(replaceWait).not.toHaveBeenCalled()
+        } else {
+          expect(waitReg.unregister).toHaveBeenCalledTimes(1)
+          expect(replaceWait).toHaveBeenCalledExactlyOnceWith(APP_URL)
+        }
+      })
+    }
   })
 })
