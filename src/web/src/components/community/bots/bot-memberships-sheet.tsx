@@ -145,7 +145,7 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
               <IconButton
                 variant="ghost"
                 size="icon"
-                className="size-11 shrink-0 text-muted-foreground hover:text-destructive"
+                className="size-11 shrink-0 text-muted-foreground hover:text-destructive sm:size-7"
                 disabled={!memberships.confirmed || memberships.pending || !server.canLeave}
                 tooltipWhenDisabled
                 aria-label={community_bots_memberships_leave_aria({ name: server.name })}
@@ -185,7 +185,7 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
               <IconButton
                 variant="ghost"
                 size="icon"
-                className="size-11 shrink-0 text-muted-foreground hover:text-destructive"
+                className="size-11 shrink-0 text-muted-foreground hover:text-destructive sm:size-7"
                 disabled={
                   !memberships.confirmed
                   || memberships.pending
@@ -239,7 +239,7 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
               <IconButton
                 variant="ghost"
                 size="icon"
-                className="size-11 shrink-0 text-muted-foreground hover:text-destructive"
+                className="size-11 shrink-0 text-muted-foreground hover:text-destructive sm:size-7"
                 disabled={!memberships.confirmed || memberships.pending || !group.canLeave}
                 tooltipWhenDisabled
                 aria-label={community_bots_memberships_leave_aria({ name: group.name })}

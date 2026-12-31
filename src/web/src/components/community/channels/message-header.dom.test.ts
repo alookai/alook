@@ -28,7 +28,7 @@ describe("MessageHeader", () => {
     render(createElement(MessageHeaderMobileBack, { onNavigate }))
 
     const back = screen.getByRole("button", { name: "Back" })
-    expect(back).toHaveClass("-ml-3", "size-11", "sm:hidden")
+    expect(back).toHaveClass("-ml-3", "size-11", "sm:ml-0", "sm:size-7", "sm:hidden")
     await user.click(back)
     expect(onNavigate).toHaveBeenCalledOnce()
   })
@@ -61,7 +61,7 @@ describe("MessageHeader", () => {
     }))
 
     const button = screen.getByRole("button", { name: "Back" })
-    expect(button).toHaveClass("size-11")
+    expect(button).toHaveClass("-ml-3", "size-11", "sm:ml-0", "sm:size-7")
     expect(button).not.toHaveClass("sm:hidden")
   })
 })

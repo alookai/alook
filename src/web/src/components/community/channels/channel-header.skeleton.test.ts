@@ -14,6 +14,8 @@ describe("ChannelHeaderSkeleton", () => {
     const leadingClasses = html.match(/data-slot="loading-mobile-leading"[^>]*class="([^"]*)"/)?.[1]
 
     expect(leadingClasses).toContain("size-11")
+    expect(leadingClasses).toContain("sm:ml-0")
+    expect(leadingClasses).toContain("sm:size-7")
     expect(leadingClasses?.includes("sm:hidden")).toBe(false)
     expect(html).not.toContain("<button")
   })

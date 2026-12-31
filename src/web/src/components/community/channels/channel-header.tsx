@@ -58,7 +58,11 @@ export function ChannelHeaderSkeleton({ kind = "text" }: { kind?: EntityKind } =
           data-slot="loading-mobile-leading"
           data-channel-header-full={kind === "thread" || undefined}
           aria-hidden
-          className={`-ml-3 grid size-11 shrink-0 place-items-center ${kind === "thread" ? "" : "sm:hidden"}`}
+          className={
+            `-ml-3 grid size-11 shrink-0 place-items-center ${
+              kind === "thread" ? "sm:ml-0 sm:size-7" : "sm:hidden"
+            }`
+          }
         >
           <Skeleton className="size-6 rounded-md" />
         </div>
