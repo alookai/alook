@@ -16,7 +16,9 @@ const WIDE_PX = 681, DEFAULT_MAX_PANE_PX = 640, MIN_PRIMARY_PX = 320, EXIT_MS = 
 const WIDTH_KEY = "community:desktopSidePaneWidth:v1"
 export const MIN_PANE_PX = 360
 
-export type DesktopPaneIcon = "doc" | "slides" | "page" | "code" | "table" | "file" | "html" | "forwarded" | "message" | "diagram" | "tasks"
+export type DesktopPaneIcon =
+  | "doc" | "slides" | "page" | "game" | "code" | "table"
+  | "file" | "html" | "forwarded" | "message" | "diagram" | "tasks"
 export type DesktopPaneScope = { serverId?: string | null; channelId?: string; parentChannelId?: string | null }
 export type DesktopPaneContent = {
   key: `attachment:${string}` | `page:${string}` | `message:${string}` | `block:${string}` | `task:${string}`

@@ -118,6 +118,7 @@ export { XIcon as X, XIcon } from "./animateicons/x"
 export {
   ClipboardCheck,
   EyeOff,
+  Gamepad2,
   Heart,
   Home,
   ImageDown,

@@ -20,14 +20,15 @@ describe("open-artifact", () => {
     vi.restoreAllMocks()
   })
 
-  it("extracts deduplicated alook_page embeds and preserves unrelated embeds", () => {
+  it("extracts deduplicated alook_page embeds including game type and preserves unrelated embeds", () => {
     const page1 = { kind: "alook_page", id: "pg_1", type: "page", title: "Launch brief" }
     const page1Dup = { kind: "alook_page", id: "pg_1", type: "page", title: "Launch brief" }
+    const game1 = { kind: "alook_page", id: "pg_game", type: "game", title: "Starlight Rally" }
     const pageInvalid = { kind: "alook_page", id: "", type: "page", title: "Broken" }
     const link = { title: "Docs", url: "https://example.com" }
 
-    const result = extractAlookPagesFromEmbeds([page1, page1Dup, pageInvalid, link])
-    expect(result.pages).toEqual([page1])
+    const result = extractAlookPagesFromEmbeds([page1, page1Dup, game1, pageInvalid, link])
+    expect(result.pages).toEqual([page1, game1])
     expect(result.otherEmbeds).toEqual([link])
   })
 
@@ -52,7 +53,11 @@ describe("open-artifact", () => {
     })
   })
 
-  it("describes static pages uniformly as Page", () => {
+  it("describes page, doc, slides, dashboard, and game artifact types accurately", () => {
+    expect(describePageType("docs")).toEqual({ kind: "docs", label: "Doc" })
+    expect(describePageType("slides")).toEqual({ kind: "slides", label: "Slides" })
+    expect(describePageType("dashboard")).toEqual({ kind: "dashboard", label: "Dashboard" })
+    expect(describePageType("game")).toEqual({ kind: "game", label: "Game" })
     expect(describePageType("page")).toEqual({ kind: "page", label: "Page" })
     expect(describePageType("")).toEqual({ kind: "page", label: "Page" })
   })
@@ -84,6 +89,20 @@ describe("open-artifact", () => {
       body: JSON.stringify({ sourceMessageId: "msg_42" }),
       signal: undefined,
     })
+
+    spy.mockResolvedValueOnce({
+      embedUrl: "https://art-game.alook.page/_p/v1/sig/index.html",
+      directUrl: "https://art-game.alook.page/_p/v1/sig/index.html",
+      allowedOrigins: ["https://art-game.alook.page"],
+      expiresAt: "2026-11-27T13:00:00Z",
+      isLive: true,
+      liveTicket: "ticket_live_1",
+      viewer: { id: "u_1", name: "Gus", avatarUrl: null },
+    })
+    const liveRes = await fetchPageViewerToken("pg_game")
+    expect(liveRes.isLive).toBe(true)
+    expect(liveRes.liveTicket).toBe("ticket_live_1")
+    expect(liveRes.viewer).toEqual({ id: "u_1", name: "Gus", avatarUrl: null })
   })
 
   it("resolves Page host preconnect origin from explicit env or production alook.ai hostnames only", () => {

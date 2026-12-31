@@ -247,6 +247,7 @@ export function OpenArtifactSheet({
   return (
     <Sheet
       open={open}
+      swipeEnabled={displayedPage?.type !== "game"}
       onOpenChange={onOpenChange}
       onOpenChangeComplete={(nextOpen) => {
         if (!nextOpen) {
@@ -501,7 +502,11 @@ function OpenArtifactSheetSurface({
         fullscreen={fullscreen}
         onToggleFullscreen={onToggleFullscreen}
         onClose={onClose}
-        closeTooltip={community_messages_media_close_page()}
+        closeTooltip={
+          typeInfo.kind === "game"
+            ? community_bots_tasks_close_tooltip()
+            : community_messages_media_close_page()
+        }
         leading={page && tokenQuery.data ? (
           <PageSharePopover
             pageId={page.id}

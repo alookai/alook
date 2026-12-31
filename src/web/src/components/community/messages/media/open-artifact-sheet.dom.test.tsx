@@ -2,7 +2,7 @@ import { useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { focusManager, onlineManager } from "@tanstack/react-query"
 import { parseAnalyticsEvent } from "@alook/shared/analytics"
-import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, mockElementGeometry, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
@@ -1207,5 +1207,240 @@ describe("OpenArtifactSheet", () => {
     const banner = screen.getByTestId(tid.docConflictBanner)
     expect(banner.className).not.toContain("border-b")
     bannerView.unmount()
+  })
+
+  it("opens type: game with localized Opening/Loading copy, live bridge init, and telemetry", async () => {
+    resetAnalyticsFoundationForTests()
+    const origBeaconDesc = Object.getOwnPropertyDescriptor(navigator, "sendBeacon")
+    const sendBeacon = stubSendBeacon()
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {
+      cb(0)
+      return 1
+    }))
+
+    let resolveToken!: (value: unknown) => void
+    const pendingToken = new Promise((resolve) => { resolveToken = resolve })
+    const gamePage = {
+      kind: "alook_page" as const,
+      id: "pg_game_live",
+      type: "game",
+      title: "Starlight Rally",
+    }
+    vi.spyOn(apiClient, "apiFetch").mockReturnValueOnce(pendingToken as Promise<never>)
+
+    const onOpenChange = vi.fn()
+    try {
+      startPageOpenTimer(gamePage)
+      const view = renderCommunity(<OpenArtifactSheet page={gamePage} open onOpenChange={onOpenChange} />)
+
+      expect(screen.getByTestId(tid.openArtifactStatus).textContent).toContain("Opening Game")
+      const desc = document.querySelector('[data-slot="sheet-description"]')
+      expect(desc?.textContent).toBe("Game")
+
+      act(() => {
+        resolveToken({
+          ...viewerTokenFixture("game-sig", { staticDirect: true, canManageShare: true }),
+          canWrite: true,
+          canSend: false,
+          isLive: true,
+          liveTicket: "live_ticket_game_1",
+          viewer: { id: "u_player", name: "Gus", avatarUrl: null },
+        })
+      })
+
+      const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
+      expect(screen.getByTestId(tid.publicPageLoading).textContent).toContain("Loading Game")
+      expect(screen.getByTestId(tid.openArtifactSheet).querySelector("header")).toBeNull()
+
+      const cornerBar = screen.getByTestId(tid.sheetCornerActions)
+      expect(cornerBar).toHaveClass("shadow-(--e2)", "ring-foreground/12")
+
+      const postMessage = vi.fn()
+      const fakeFrameWin = { postMessage } as unknown as Window
+      Object.defineProperty(frame, "contentWindow", { configurable: true, value: fakeFrameWin })
+      act(() => {
+        window.dispatchEvent(new MessageEvent("message", {
+          origin: "https://art-launch.alook.page",
+          source: fakeFrameWin,
+          data: { channel: "alook-page-v1", id: "init_game_1", method: "init", params: {} },
+        }))
+      })
+      expect(postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channel: "alook-page-v1",
+          id: "init_game_1",
+          ok: true,
+          result: expect.objectContaining({
+            pageId: "pg_game_live",
+            isLive: true,
+            liveTicket: "live_ticket_game_1",
+            viewer: { id: "u_player", name: "Gus", avatarUrl: null },
+          }),
+        }),
+        "https://art-launch.alook.page",
+      )
+
+      fireEvent.load(frame)
+      await waitFor(() => expect(screen.queryByTestId(tid.publicPageLoading)).toBeNull())
+
+      flushAnalyticsEvents()
+      const events = await readBeaconEvents(sendBeacon)
+      expect(events.find((e) => e.name === "page.open")).toMatchObject({
+        kind: "operation",
+        name: "page.open",
+        surface: "game",
+        outcome: "ok",
+      })
+
+      fireEvent.click(screen.getByLabelText("Close"))
+      expect(onOpenChange).toHaveBeenCalledWith(false)
+      view.unmount()
+
+      // Verify zh-CN localization for Opening/Loading, SheetDescription, and Close tooltip
+      const globalLocale = globalThis as { __ALOOK_LOCALE__?: string }
+      const prevLocale = globalLocale.__ALOOK_LOCALE__
+      globalLocale.__ALOOK_LOCALE__ = "zh-CN"
+      let resolveZh!: (value: unknown) => void
+      const pendingZh = new Promise((resolve) => { resolveZh = resolve })
+      vi.spyOn(apiClient, "apiFetch").mockReturnValueOnce(pendingZh as Promise<never>)
+      try {
+        const zhView = renderCommunity(
+          <OpenArtifactSheet page={{ ...gamePage, id: "pg_game_zh" }} open onOpenChange={vi.fn()} />,
+        )
+        expect(screen.getByTestId(tid.openArtifactStatus).textContent).toContain("正在打开游戏") // cjk-fixture
+        expect(document.querySelector('[data-slot="sheet-description"]')?.textContent).toBe("游戏") // cjk-fixture
+        expect(screen.getByLabelText("关闭")).toBeTruthy() // cjk-fixture
+
+        act(() => {
+          resolveZh(viewerTokenFixture("game-zh", { staticDirect: true }))
+        })
+        await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
+        expect(screen.getByTestId(tid.publicPageLoading).textContent).toContain("正在加载游戏") // cjk-fixture
+        zhView.unmount()
+      } finally {
+        if (prevLocale === undefined) delete globalLocale.__ALOOK_LOCALE__
+        else globalLocale.__ALOOK_LOCALE__ = prevLocale
+      }
+    } finally {
+      if (origBeaconDesc) Object.defineProperty(navigator, "sendBeacon", origBeaconDesc)
+      else Reflect.deleteProperty(navigator, "sendBeacon")
+      resetAnalyticsFoundationForTests()
+    }
+  })
+
+  it("keeps Escape scoped between iframe, Share popover, and outer Game sheet shell", async () => {
+    vi.spyOn(apiClient, "apiFetch")
+      .mockResolvedValueOnce(viewerTokenFixture("game-esc", { staticDirect: true, canManageShare: true }))
+      .mockResolvedValueOnce({ canManage: true, publicAccess: false, shareUrl: null })
+
+    const onOpenChange = vi.fn()
+    const gamePage = { kind: "alook_page" as const, id: "pg_game_esc", type: "game", title: "Pong Arena" }
+    renderCommunity(<OpenArtifactSheet page={gamePage} open onOpenChange={onOpenChange} />)
+
+    const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
+
+    // 1. Escape inside the iframe's own window never bubbles to host Sheet
+    const iframeKeyEvent = new KeyboardEvent("keydown", { key: "Escape", bubbles: false, cancelable: true })
+    frame.dispatchEvent(iframeKeyEvent)
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    // 2. Escape when Share popover is open closes popover first, keeping Game sheet open
+    const shareTrigger = screen.getByTestId(tid.openArtifactShareTrigger)
+    fireEvent.click(shareTrigger)
+    const shareSwitch = await waitFor(() => screen.getByTestId(tid.openArtifactShareSwitch))
+    expect(shareTrigger.getAttribute("aria-expanded")).toBe("true")
+    fireEvent.keyDown(shareSwitch, { key: "Escape" })
+    await waitFor(() => expect(shareTrigger.getAttribute("aria-expanded")).toBe("false"))
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    // 3. Escape on the outer Sheet shell dismisses the Game sheet cleanly
+    const sheet = screen.getByTestId(tid.openArtifactSheet)
+    fireEvent.keyDown(sheet, { key: "Escape" })
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(
+      false,
+      expect.objectContaining({ reason: "escape-key" }),
+    ))
+  })
+
+  it("disables mobile swipe-to-dismiss on Game sheets while preserving swipe on standard Page sheets", async () => {
+    vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
+      matches: query.includes("max-width") || query.includes("hover"),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
+    vi.spyOn(apiClient, "apiFetch")
+      .mockResolvedValueOnce(viewerTokenFixture("game-swipe", { staticDirect: true }))
+      .mockResolvedValueOnce(viewerTokenFixture("page-swipe", { staticDirect: true }))
+
+    const origHitTest = Object.getOwnPropertyDescriptor(document, "elementFromPoint")
+    const dispatchTouch = (
+      target: Element,
+      type: "touchStart" | "touchMove" | "touchEnd",
+      x: number,
+      y = 120,
+    ) => {
+      const point = { clientX: x, clientY: y, identifier: 0, target }
+      const event = new Event(type.toLowerCase(), { bubbles: true, cancelable: true })
+      Object.defineProperties(event, {
+        touches: { value: type === "touchEnd" ? [] : [point] },
+        changedTouches: { value: [point] },
+      })
+      fireEvent(target, event)
+    }
+
+    try {
+      const gameClose = vi.fn()
+      const gamePage = { kind: "alook_page" as const, id: "pg_game_swipe", type: "game", title: "Touch Runner" }
+      const gameView = renderCommunity(<OpenArtifactSheet page={gamePage} open onOpenChange={gameClose} />)
+      await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
+
+      const gameSheet = screen.getByTestId(tid.openArtifactSheet)
+      const gameSafeFrame = gameSheet.querySelector<HTMLElement>('[data-slot="sheet-safe-frame"]')!
+      const restoreGameGeom = mockElementGeometry(gameSheet, {
+        width: 390, height: 600, offsetWidth: 390, offsetHeight: 600, clientWidth: 390, clientHeight: 600,
+      })
+      Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => gameSafeFrame })
+      try {
+        dispatchTouch(gameSafeFrame, "touchStart", 40)
+        dispatchTouch(gameSafeFrame, "touchMove", 160)
+        dispatchTouch(gameSafeFrame, "touchMove", 360)
+        expect(gameSheet).not.toHaveAttribute("data-swiping")
+        dispatchTouch(gameSafeFrame, "touchEnd", 360)
+        expect(gameClose).not.toHaveBeenCalled()
+      } finally {
+        restoreGameGeom()
+        gameView.unmount()
+      }
+
+      // Standard Page sheet still admits right-swipe dismissal on mobile
+      const pageClose = vi.fn()
+      const pageView = renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={pageClose} />)
+      await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
+
+      const pageSheet = screen.getByTestId(tid.openArtifactSheet)
+      const pageSafeFrame = pageSheet.querySelector<HTMLElement>('[data-slot="sheet-safe-frame"]')!
+      const restorePageGeom = mockElementGeometry(pageSheet, {
+        width: 390, height: 600, offsetWidth: 390, offsetHeight: 600, clientWidth: 390, clientHeight: 600,
+      })
+      Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => pageSafeFrame })
+      try {
+        dispatchTouch(pageSafeFrame, "touchStart", 40)
+        dispatchTouch(pageSafeFrame, "touchMove", 160)
+        dispatchTouch(pageSafeFrame, "touchMove", 360)
+        await waitFor(() => expect(pageSheet).toHaveAttribute("data-swiping"))
+        dispatchTouch(pageSafeFrame, "touchEnd", 360)
+        await waitFor(() => expect(pageClose).toHaveBeenCalledWith(
+          false,
+          expect.objectContaining({ reason: "swipe" }),
+        ))
+      } finally {
+        restorePageGeom()
+        pageView.unmount()
+      }
+    } finally {
+      if (origHitTest) Object.defineProperty(document, "elementFromPoint", origHitTest)
+      else Reflect.deleteProperty(document, "elementFromPoint")
+    }
   })
 })

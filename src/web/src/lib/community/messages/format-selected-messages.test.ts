@@ -48,6 +48,13 @@ describe("formatSelectedMessagesForCopy", () => {
         pages: [{ kind: "alook_page", id: "pg_2", type: "slides", title: "Q3 Slides" }],
       }),
     ])).toBe("Deck ready\n[Slides: Q3 Slides]")
+
+    expect(formatSelectedMessagesForCopy([
+      msg({
+        content: "",
+        pages: [{ kind: "alook_page", id: "pg_3", type: "game", title: "Starlight Rally" }],
+      }),
+    ])).toBe("[Game: Starlight Rally]")
   })
 
   it("formats multiple messages chronologically with resolved author names and timestamps", () => {

@@ -125,7 +125,10 @@ export function ArtifactCornerActions({
   fullscreen, onToggleFullscreen, onClose, closeTooltip, leading,
 }: { fullscreen: boolean; onToggleFullscreen: () => void; onClose: () => void; closeTooltip: string; leading?: React.ReactNode }) {
   return (
-    <ArtifactActionBar testId={tid.sheetCornerActions} className="absolute top-3 right-3 z-30">
+    <ArtifactActionBar
+      testId={tid.sheetCornerActions}
+      className="absolute top-3 right-3 z-30 shadow-(--e2) ring-foreground/12 dark:ring-white/20"
+    >
       {leading}
       <ArtifactWindowButtons fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} onClose={onClose} closeTooltip={closeTooltip} />
     </ArtifactActionBar>
