@@ -417,4 +417,10 @@ console.log(JSON.stringify(res));`
       readFileSync(join(fixture, ".cache/paraglide/dicts", nextManifest.files["zh-CN"]!), "utf8"),
     ).toContain("Save ZH v2")
   })
+
+  it("throws a clear error when required Paraglide settings or locale catalogs are missing", () => {
+    const missingDir = mkdtempSync(join(tmpdir(), "alook-paraglide-missing-"))
+    tempDirs.push(missingDir)
+    expect(() => ensureParaglide(missingDir)).toThrow("Missing Paraglide input file:")
+  })
 })
