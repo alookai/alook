@@ -8,7 +8,7 @@ import {
 import { discoverDocumentUpdate, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { reportClientError } from "@/lib/client-errors"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
-import { isOwnerSignCancelled, needsLazyOwnerSigning, stripOwnerSignContext } from "@/lib/owner-auth/egress-stub"
+import { isOwnerSignCancelled, needsLazyOwnerSigning, stripOwnerSignContext } from "@/lib/owner-auth/sign-context"
 import {
   ApiError, formatApiError, getErrorMessage, isAbortError, UnauthorizedError, type FormattedApiError,
 } from "@/lib/errors"

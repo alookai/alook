@@ -61,6 +61,7 @@ describe("Owner Egress V2 Static & Boot-Bundle Contracts", () => {
       "lib/desktop-ws-activity.ts",
       "app/c/query-provider.tsx",
       "lib/community/notifications/desktop-local-bridge.ts",
+      "lib/owner-auth/sign-context.ts",
       "lib/owner-auth/egress-stub.ts",
       "hooks/community/use-desktop-local-daemon.ts",
       "hooks/community/use-desktop-machine-pair.ts",
@@ -83,8 +84,13 @@ describe("Owner Egress V2 Static & Boot-Bundle Contracts", () => {
         expect(forbidden.has(spec), `${rel} statically imports forbidden boot dep "${spec}"`).toBe(false)
       }
     }
-    expect(staticImportsOf("lib/owner-auth/egress-stub.ts")).toEqual(["@/lib/account-storage-reset"])
-    expect(fs.existsSync(path.join(SRC_ROOT, "lib/owner-auth/sign-context.ts"))).toBe(false)
+    expect(staticImportsOf("lib/owner-auth/sign-context.ts")).toEqual([])
+    expect(staticImportsOf("lib/owner-auth/egress-stub.ts").sort()).toEqual([
+      "./sign-context",
+      "@/lib/account-storage-reset",
+    ])
+    expect(staticImportsOf("lib/api/client.ts")).not.toContain("@/lib/owner-auth/egress-stub")
+    expect(staticImportsOf("lib/alook-sdk.ts")).not.toContain("@/lib/owner-auth/egress-stub")
     expect(fs.existsSync(path.join(SRC_ROOT, "lib/owner-auth/index.ts"))).toBe(false)
     expect(OWNER_DEVICE_CERT_HINT_PREFIX).toBe("alook:owner-device-cert-present:")
   })

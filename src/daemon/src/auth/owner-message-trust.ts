@@ -8,9 +8,14 @@ import {
 } from "@alook/shared/owner-auth";
 import type { Message, MessageContent } from "../server/contract.js";
 import {
+  INVISIBLE_HANDLE_STRIP_RE, isSafeAlookHandle, isSafeRefSegment,
+} from "./owner-crypto-journal.js";
+import {
   OwnerTrustStore, computeOwnerPayloadHashSync, computeSha256HexSync,
   type OwnerTrustRecord,
 } from "./owner-trust-store.js";
+
+export { isSafeAlookHandle, isSafeRefSegment };
 
 export const OWNER_SERVER_TAG = "[SERVER]" as const;
 
@@ -26,13 +31,7 @@ export interface OwnerMessageVerifyOpts {
 
 const STRICT_SEQ_RE = /^#[1-9]\d{0,11}$/;
 const STRICT_ISO_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
-export const INVISIBLE_CHAR_SOURCE =
-  "[\\p{Cf}\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\u00AD\\u034F\\u061C\\u115F\\u1160\\u180E\\u3164\\uFFA0]";
-const INVISIBLE_HANDLE_TEST_RE = new RegExp(INVISIBLE_CHAR_SOURCE, "u");
-const INVISIBLE_HANDLE_STRIP_RE = new RegExp(INVISIBLE_CHAR_SOURCE, "gu");
-const NON_ASCII_SPACE_RE = /[^\S ]/u;
 const TAG_FENCE_RE = /\[(\s*\/?\s*(?:server|unverified)\s*)\]/gi;
-const REF_CTRL_OR_INJECT_RE = /[\r\n\t\x00-\x1f\x7f:;`|<>\\$"]/;
 const FORUM_HINT_RE = /^This is a forum post, please reply in (\/[^\r\n\t\x00-\x1f]{1,180})\.$/;
 const VALID_PAGE_TYPES = new Set(["doc", "slides", "dashboard", "html"]);
 const ALLOWED_HISTORY_OUTER_KEYS = new Set([
@@ -45,32 +44,6 @@ type MsgRelation = NonNullable<Message["relation"]>;
 const VALID_EXTERNAL_RELS = new Set<MsgRelation>(["owner_friend", "bot_friend", "stranger"]);
 const VALID_ALL_RELS = new Set<MsgRelation>(["owner", "household_bot", "owner_friend", "bot_friend", "stranger"]);
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === "object" && !Array.isArray(v));
-
-export function isSafeRefSegment(seg: string): boolean {
-  if (
-    !seg
-    || seg.length > 48
-    || seg !== seg.trim()
-    || REF_CTRL_OR_INJECT_RE.test(seg)
-    || NON_ASCII_SPACE_RE.test(seg)
-    || INVISIBLE_HANDLE_TEST_RE.test(seg)
-    || seg.includes("  ")
-  ) {
-    return false;
-  }
-  let spaces = 0;
-  for (let i = 0; i < seg.length; i += 1) if (seg.charCodeAt(i) === 32 && ++spaces > 1) return false;
-  return true;
-}
-
-export function isSafeAlookHandle(raw: unknown): raw is string {
-  if (typeof raw !== "string" || raw.length === 0 || raw.length > 80) return false;
-  const body = raw.startsWith("@") ? raw.slice(1) : raw;
-  const hashIdx = body.lastIndexOf("#");
-  if (hashIdx <= 0 || !/^\d{4,}$/.test(body.slice(hashIdx + 1))) return false;
-  const name = body.slice(0, hashIdx);
-  return isSafeRefSegment(name) && !name.includes("@") && !name.includes("#") && !name.includes("\"");
-}
 
 export function tagServerText(raw: string): string {
   const body = raw.startsWith(`${OWNER_SERVER_TAG} `) ? raw.slice(OWNER_SERVER_TAG.length + 1) : raw;

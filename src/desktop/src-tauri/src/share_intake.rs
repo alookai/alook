@@ -3,6 +3,8 @@
 use crate::file_save::safe_name;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::fs::OpenOptions;
 use std::{
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
@@ -262,13 +264,46 @@ pub fn normalize_optional_url(raw: Option<String>) -> Result<Option<String>, Str
     Ok(Some(trimmed.to_owned()))
 }
 
+#[cfg(unix)]
 fn open_regular_nofollow(path: &Path) -> Result<File, String> {
-    match crate::managed_runtime::open_regular_file_nofollow(path) {
-        Ok(Some(file)) => Ok(file),
-        Ok(None) => Err("not_found".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => Err("invalid_file".into()),
-        Err(_) => Err("not_found".into()),
+    use std::os::unix::fs::OpenOptionsExt;
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    const O_NOFOLLOW: i32 = 0x0100;
+    #[cfg(all(
+        any(target_os = "android", target_os = "linux"),
+        any(target_arch = "aarch64", target_arch = "arm")
+    ))]
+    const O_NOFOLLOW: i32 = 0o0100000;
+    #[cfg(all(
+        any(target_os = "android", target_os = "linux"),
+        not(any(target_arch = "aarch64", target_arch = "arm"))
+    ))]
+    const O_NOFOLLOW: i32 = 0o0400000;
+
+    let meta = fs::symlink_metadata(path).map_err(|_| "not_found".to_owned())?;
+    if !meta.file_type().is_file() {
+        return Err("invalid_file".into());
     }
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOFOLLOW)
+        .open(path)
+        .map_err(|_| "not_found".to_owned())?;
+    let opened_meta = file.metadata().map_err(|_| "invalid_file".to_owned())?;
+    if !opened_meta.file_type().is_file() {
+        return Err("invalid_file".into());
+    }
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn open_regular_nofollow(path: &Path) -> Result<File, String> {
+    let meta = fs::symlink_metadata(path).map_err(|_| "not_found".to_owned())?;
+    if !meta.file_type().is_file() {
+        return Err("invalid_file".into());
+    }
+    File::open(path).map_err(|_| "not_found".to_owned())
 }
 
 fn ensure_contained_non_symlink_dir(root: &Path, batch_id: &str) -> Result<PathBuf, String> {

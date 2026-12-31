@@ -314,7 +314,7 @@ fn atomic_replace_file_windows(src: &Path, dst: &Path) -> Result<(), String> {
     }
 }
 
-pub(crate) fn open_regular_file_nofollow(path: &Path) -> std::io::Result<Option<fs::File>> {
+fn open_regular_file_nofollow(path: &Path) -> std::io::Result<Option<fs::File>> {
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::OpenOptionsExt;

@@ -13,6 +13,39 @@ import { readPrivateRegularFile, writePrivateTextAtomic } from "../cli/private-j
 
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 const PUBKEY_CACHE_MAX = 32;
+
+export const INVISIBLE_CHAR_SOURCE =
+  "[\\p{Cf}\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\u00AD\\u034F\\u061C\\u115F\\u1160\\u180E\\u3164\\uFFA0]";
+const INVISIBLE_HANDLE_TEST_RE = new RegExp(INVISIBLE_CHAR_SOURCE, "u");
+export const INVISIBLE_HANDLE_STRIP_RE = new RegExp(INVISIBLE_CHAR_SOURCE, "gu");
+const NON_ASCII_SPACE_RE = /[^\S ]/u;
+const REF_CTRL_OR_INJECT_RE = /[\r\n\t\x00-\x1f\x7f:;`|<>\\$"]/;
+
+export function isSafeRefSegment(seg: string): boolean {
+  if (
+    !seg
+    || seg.length > 48
+    || seg !== seg.trim()
+    || REF_CTRL_OR_INJECT_RE.test(seg)
+    || NON_ASCII_SPACE_RE.test(seg)
+    || INVISIBLE_HANDLE_TEST_RE.test(seg)
+    || seg.includes("  ")
+  ) {
+    return false;
+  }
+  let spaces = 0;
+  for (let i = 0; i < seg.length; i += 1) if (seg.charCodeAt(i) === 32 && ++spaces > 1) return false;
+  return true;
+}
+
+export function isSafeAlookHandle(raw: unknown): raw is string {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > 80) return false;
+  const body = raw.startsWith("@") ? raw.slice(1) : raw;
+  const hashIdx = body.lastIndexOf("#");
+  if (hashIdx <= 0 || !/^\d{4,}$/.test(body.slice(hashIdx + 1))) return false;
+  const name = body.slice(0, hashIdx);
+  return isSafeRefSegment(name) && !name.includes("@") && !name.includes("#") && !name.includes("\"");
+}
 // Worst-case compacted math (< 1.55 MiB, < 40% of OWNER_JOURNAL_MAX_BYTES = 4 MiB):
 // - replayNonces: 1,024 * <=226 B = <=231 KiB
 // - seenMsgs:     1,536 * <=492 B = <=756 KiB

@@ -1,8 +1,9 @@
 import { formatRef, parseFullMessageRef, parseRef } from "@alook/shared";
 import { z } from "zod";
 import { stripTrailingSlashes } from "../credentials/credential-broker.js";
-import { computeSha256HexSync } from "./owner-crypto-journal.js";
-import { INVISIBLE_CHAR_SOURCE, isSafeAlookHandle } from "./owner-message-trust.js";
+import {
+  INVISIBLE_CHAR_SOURCE, computeSha256HexSync, isSafeAlookHandle,
+} from "./owner-crypto-journal.js";
 
 export const SAFE_SCHEDULE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const SHELL_UNSAFE_SCHEDULE_ARG_RE = /[\r\n\t\x00-\x1f\x7f:;`|<>\\$&'"()!{}%^*?[\]]/;

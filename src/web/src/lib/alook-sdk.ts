@@ -7,7 +7,7 @@ import {
   type AlookTransportHooks,
 } from "@alook/sdk/transport"
 import { apiFetch } from "@/lib/api/client"
-import { OwnerEgressDeniedError, normalizeOwnerAuthPath } from "@/lib/owner-auth/egress-stub"
+import { OwnerEgressDeniedError, normalizeOwnerAuthPath } from "@/lib/owner-auth/sign-context"
 
 const RAW_BLOCKED_PATTERNS: readonly [readonly string[], RegExp][] = [
   [["POST"], /^\/api\/community\/channels\/[^/]+\/messages$/],
