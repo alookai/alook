@@ -894,13 +894,13 @@ describe("message-list-height-cache", () => {
     const foldMixed = { ...baseFold, foldedAttachments: [soloImg, secondImg, makeFile(1)] }
     const foldExpanded = { ...foldMixed, expanded: true, paddingBottom: 4 }
 
-    expect(resolveItemHeightFingerprint(foldSolo)).toBe("mcf:0:2:1:1:a=1:1120x660:0")
-    expect(resolveItemHeightFingerprint(foldUnknownSolo)).toBe("mcf:0:2:1:1:a=1:0x0:0")
-    expect(resolveItemHeightFingerprint(foldStack)).toBe("mcf:0:2:1:1:a=2:0")
-    expect(resolveItemHeightFingerprint(foldTwoFiles)).toBe("mcf:0:2:1:1:a=0:2")
-    expect(resolveItemHeightFingerprint(foldFourFiles)).toBe("mcf:0:2:1:1:a=0:3+")
-    expect(resolveItemHeightFingerprint(foldMixed)).toBe("mcf:0:2:1:1:a=2:1")
-    expect(resolveItemHeightFingerprint(foldExpanded)).toBe("mcf:1:2:1:1")
+    expect(resolveItemHeightFingerprint(foldSolo)).toBe("mcf:0:1:1:a=1:1120x660:0")
+    expect(resolveItemHeightFingerprint(foldUnknownSolo)).toBe("mcf:0:1:1:a=1:0x0:0")
+    expect(resolveItemHeightFingerprint(foldStack)).toBe("mcf:0:1:1:a=2:0")
+    expect(resolveItemHeightFingerprint(foldTwoFiles)).toBe("mcf:0:1:1:a=0:2")
+    expect(resolveItemHeightFingerprint(foldFourFiles)).toBe("mcf:0:1:1:a=0:3+")
+    expect(resolveItemHeightFingerprint(foldMixed)).toBe("mcf:0:1:1:a=2:1")
+    expect(resolveItemHeightFingerprint(foldExpanded)).toBe("mcf:1:1:1")
 
     const foldOneFile = { ...baseFold, foldedAttachments: [makeFile(1)] }
     const foldImgAndFile = { ...baseFold, foldedAttachments: [soloImg, makeFile(1)] }
@@ -924,5 +924,41 @@ describe("message-list-height-cache", () => {
     expect(estimateFlatItemSize(foldFourFiles, 640, 1)).toBe(54 + 6 + 56 * 3 + 12 + 28 + 16)
     expect(estimateFlatItemSize(foldMixed, 640, 1)).toBe(54 + 6 + 162 + 6 + 56 + 16)
     expect(estimateFlatItemSize(foldExpanded, 640, 1)).toBe(54 + 12)
+  })
+
+  it("scales divider estimates and narrow-mobile memory-update private_event estimates accurately", () => {
+    const divider: FlatItem = { kind: "divider", key: "date:1", messageId: "m1", dateLabel: "Today" }
+    expect(estimateFlatItemSize(divider, 390, 1.25)).toBe(Math.round(34 * 1.25))
+    const newOnly: FlatItem = { kind: "divider", key: "new:1", messageId: "m1", newDivider: true }
+    expect(estimateFlatItemSize(newOnly, 390, 1.25)).toBe(Math.round(24 * 1.25))
+    const memPrivate: FlatItem = {
+      kind: "private_event",
+      key: "pe:mem-1",
+      event: {
+        id: "mem-1",
+        eventKind: "system",
+        source: "Bot",
+        summary: "Updated memory",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        memoryUpdate: {
+          kind: "bot_memory_updated",
+          version: 1,
+          botId: "b1",
+          eventId: "e1",
+          occurredAt: "2026-01-01T00:00:00.000Z",
+          memoryChanged: true,
+          addedLines: 1,
+          removedLines: 0,
+          piiFiltered: false,
+          truncated: false,
+          sections: [],
+          experiences: [],
+        },
+      },
+      paddingTop: 2,
+      paddingBottom: 4,
+    }
+    expect(estimateFlatItemSize(memPrivate, 390, 1)).toBe(30)
+    expect(estimateFlatItemSize(memPrivate, 800, 1)).toBe(26)
   })
 })

@@ -185,3 +185,113 @@ export function useVirtualizerOrderMeasure<TScrollElement extends Element, TItem
     prevOrderKeyRef.current = orderKey
   }, [orderKey, virtualizer])
 }
+
+export function readVirtualizerHoldOffset<TScrollElement extends Element, TItemElement extends Element>(
+  instance: Virtualizer<TScrollElement, TItemElement>,
+): number {
+  const first = instance.getVirtualItems()[0]
+  if (!first) return 0
+  const raw = instance.measurementsCache[first.index]
+  return raw && raw.key === first.key ? raw.start - first.start : 0
+}
+
+export function prepositionCommitVirtualRow<TScrollElement extends Element>(
+  instance: Virtualizer<TScrollElement, HTMLElement>,
+  node: HTMLElement,
+): void {
+  const idx = Number(node.getAttribute(instance.options.indexAttribute))
+  const measurement = Number.isInteger(idx) ? instance.measurementsCache[idx] : undefined
+  if (!measurement || measurement.key !== instance.options.getItemKey(idx)) return
+  const hold = readVirtualizerHoldOffset(instance)
+  const nextTop = `${measurement.start - hold - instance.options.scrollMargin}px`
+  if (node.style.top !== nextTop) node.style.top = nextTop
+}
+
+export function syncVirtualizerHoldPositions<TScrollElement extends Element>(
+  instance: Virtualizer<TScrollElement, HTMLElement>,
+  nodes: readonly HTMLElement[],
+): void {
+  const hold = readVirtualizerHoldOffset(instance)
+  if (hold === 0) return
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]!
+    if (!node.isConnected) continue
+    const idx = instance.indexFromElement(node)
+    const item = Number.isInteger(idx) ? instance.measurementsCache[idx] : undefined
+    if (!item || item.key !== instance.options.getItemKey(idx)) continue
+    const nextTop = `${item.start - hold - instance.options.scrollMargin}px`
+    if (node.style.top !== nextTop) node.style.top = nextTop
+  }
+}
+
+export function invalidateVirtualizerMeasurements<TScrollElement extends Element, TItemElement extends Element>(
+  instance: Virtualizer<TScrollElement, TItemElement>,
+  getItemKey: (index: number) => string | number | bigint,
+): void {
+  instance.setOptions({
+    ...instance.options,
+    getItemKey: (index) => getItemKey(index),
+  })
+}
+
+export function pruneDisconnectedItemKeys<TScrollElement extends Element>(
+  instance: Virtualizer<TScrollElement, HTMLElement>,
+  trackedKeys: Set<string>,
+): void {
+  for (const key of trackedKeys) {
+    if (!instance.elementsCache.get(key)?.isConnected) {
+      instance.itemSizeCache.delete(key)
+      trackedKeys.delete(key)
+    }
+  }
+}
+
+export function premeasureConnectedVirtualNodes<TScrollElement extends Element>(
+  instance: Virtualizer<TScrollElement, HTMLElement>,
+  connectedNodes: readonly HTMLElement[],
+  isZeroSizeIndex: (index: number) => boolean,
+): { sizes: Map<HTMLElement, number>; nodes: HTMLElement[] } {
+  const sizes = new Map<HTMLElement, number>()
+  const nodes: HTMLElement[] = []
+  for (const node of connectedNodes) {
+    const idx = instance.indexFromElement(node)
+    const zeroSize = Number.isInteger(idx) && isZeroSizeIndex(idx)
+    const liveSize = zeroSize ? 0 : readCommunityVirtualizerElementSize(node, undefined, instance)
+    if (zeroSize || liveSize > 0) {
+      sizes.set(node, liveSize)
+      nodes.push(node)
+    }
+  }
+  return { sizes, nodes }
+}
+
+export function reconcileUnmountedBucketSizes<TScrollElement extends Element>(
+  instance: Virtualizer<TScrollElement, HTMLElement>,
+  mountedNodes: readonly HTMLElement[],
+  resolveCachedSize: (index: number) => number | undefined,
+  preserveUnmeasured = true,
+): boolean {
+  const mountedKeys = new Set(mountedNodes.map((node) => instance.options.getItemKey(instance.indexFromElement(node))))
+  const measurements = instance.measurementsCache
+  let invalidated = false
+  for (let i = 0; i < measurements.length; i += 1) {
+    const measurement = measurements[i]!
+    if (mountedKeys.has(measurement.key)) {
+      if (measurement.size > 0 && !instance.itemSizeCache.has(measurement.key)) {
+        instance.itemSizeCache.set(measurement.key, measurement.size)
+      }
+      continue
+    }
+    const cached = resolveCachedSize(i)
+    if (cached !== undefined && cached > 0) {
+      if ((instance.itemSizeCache.get(measurement.key) ?? measurement.size) !== cached) {
+        instance.itemSizeCache.set(measurement.key, cached)
+        invalidated = true
+      }
+    } else if (!instance.itemSizeCache.has(measurement.key)) {
+      if (preserveUnmeasured && measurement.size > 0) instance.itemSizeCache.set(measurement.key, measurement.size)
+      else invalidated = true
+    }
+  }
+  return invalidated
+}

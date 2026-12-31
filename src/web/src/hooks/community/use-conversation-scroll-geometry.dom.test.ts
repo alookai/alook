@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { computeBelowCount, type FlatItem } from "@/lib/community/messages/message-list-items"
+import { messageRailTailPaddingEnd } from "@/lib/community/navigation/conversation-layout"
 import {
   captureRowKeyAnchor,
   captureVisibleAnchor,
@@ -10,6 +11,7 @@ import {
   computeTrackedMessageVisibility,
   distanceFromEnd,
   estimatePrependPrefixDelta,
+  findMessageIndex,
   isInteractiveScrollTarget,
   isLeadingFirstKeyFoldTransition,
   isUpwardScrollAwayFromTailGeometry,
@@ -685,5 +687,103 @@ describe("use-conversation-scroll-geometry", () => {
     expect(isUpwardScrollAwayFromTailGeometry(prev, clamped, 0)).toBe(true)
     expect(isUpwardScrollAwayFromTailGeometry(prev, clamped, 0, 80)).toBe(false)
     expect(isUpwardScrollAwayFromTailGeometry(prev, { ...clamped, scrollTop: 1119 }, 0, 80)).toBe(true)
+  })
+
+  it("handles private_event_fold anchoring, leading-fold classification, tail padding, and detached fast-path", () => {
+    const foldItem: FlatItem = {
+      kind: "private_event_fold",
+      key: "private-event-fold:sys:s1",
+      groupId: "sys:s1",
+      memberGroupIds: ["sys:s1", "sys:s2", "sys:s3", "sys:s4"],
+      hiddenMessageIds: ["s1", "s2"],
+      count: 2,
+      expanded: false,
+      paddingTop: 4,
+      paddingBottom: 2,
+    }
+    const items: FlatItem[] = [foldItem, makeMessageItem("s3", 3), makeMessageItem("s4", 4)]
+    expect(findMessageIndex(items, "s1")).toBe(0)
+    expect(isLeadingFirstKeyFoldTransition(items, "msg:id:s1", "msg:s3")).toBe(true)
+
+    const root = makeScrollRoot({ clientHeight: 500, scrollHeight: 1500, scrollTop: 100 })
+    const foldRow = document.createElement("div")
+    foldRow.setAttribute("data-message-row-key", foldItem.key)
+    mockRect(foldRow, { top: 40, bottom: 68 })
+    root.appendChild(foldRow)
+    expect(resolveAnchorBounds(root, { items }, {
+      anchorId: "s1",
+      anchorKey: "msg:id:s1",
+      viewportOffset: 40,
+      firstMessageKey: "msg:s3",
+    })).toEqual({ top: 40, bottom: 68, height: 28 })
+
+    // Tail private_event / private_event_fold preserve bottom padding parity with message rows.
+    expect(messageRailTailPaddingEnd({ ...foldItem, paddingBottom: 4 }, 40)).toBe(36)
+    expect(messageRailTailPaddingEnd({
+      kind: "private_event",
+      key: "pe:1",
+      event: {
+        id: "1",
+        eventKind: "schedule",
+        source: "Schedule",
+        summary: "Job",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      paddingBottom: 4,
+    }, 40)).toBe(36)
+
+    // Detached pure-tail private_event_fold update stays on zero-DOM fast path when anchor offset is unchanged.
+    const tailFoldItems: FlatItem[] = [
+      makeMessageItem("m1", 1),
+      makeMessageItem("m2", 2),
+      { ...foldItem, key: "private-event-fold:pe-1", groupId: "pe-1", collapseAll: true, count: 8 },
+    ]
+    const fastGeo = tryDetachedPureTailAppendGeometry({
+      root,
+      items: tailFoldItems,
+      anchor: { anchorId: "m1", anchorKey: "msg:m1", viewportOffset: 28, firstMessageKey: "msg:m1" },
+      bridge: {
+        getTotalSize: () => 1524,
+        getListTopOffset: () => 0,
+        getItemBounds: (idx) => (idx === 0 ? { start: 120, end: 200, size: 80 } : null),
+        findLastIndexAbove: () => 0,
+        findFirstMessageAtOrBelow: () => 0,
+        estimatePrefixHeight: () => 0,
+        syncScrollOffset: vi.fn(),
+        setTransientPinKeys: vi.fn(),
+      },
+      lastGeometry: { clientHeight: 500, clientWidth: 390, scrollHeight: 1500, scrollTop: 100, tailPaddingEnd: 36 },
+      lastSyncedLayout: {
+        root,
+        mode: "detached",
+        itemsLength: 3,
+        firstKey: "msg:m1",
+        tailKey: "msg:m2",
+        totalSize: 1500,
+        tailPaddingEnd: 36,
+        viewportInsetEnd: 40,
+        dataState: "ready",
+        hasMoreNewer: false,
+        trackedMessageId: null,
+      },
+      firstKey: "msg:m1",
+      tailKey: "msg:m2",
+      hadPrevFirst: "msg:m1",
+      hadPrevTail: "msg:m2",
+      leadingChanged: false,
+      tailPaddingEnd: 36,
+      viewportInsetEnd: 40,
+      hasMoreNewer: false,
+      scrollBookkeepingNeedsAnchor: false,
+      hasPendingJump: false,
+      hasPreviewAnchor: false,
+    })
+    expect(fastGeo).toEqual({
+      clientHeight: 500,
+      clientWidth: 390,
+      scrollHeight: 1524,
+      scrollTop: 100,
+      tailPaddingEnd: 36,
+    })
   })
 })

@@ -21,9 +21,45 @@ export type { AuditEvent, AuditLogPage } from "@/lib/community/models/audit"
 const PAGE_SIZE = 50
 const WAKE_TRIGGER_PAGE_SIZE = 100
 export const UNOBSERVED_AUDIT_HEAD_LIMIT = 200
+const EMPTY_PRIVATE_EVENTS: PrivateEventItem[] = []
+const privateEventCache = new WeakMap<AuditEvent, PrivateEventItem | null>()
+const pendingWakeAppends = new WeakMap<QueryClient, Map<string, { key: QueryKey; rows: AuditEvent[] }>>()
 
+function toCachedPrivateEvent(event: AuditEvent): PrivateEventItem | null {
+  if (privateEventCache.has(event)) return privateEventCache.get(event) ?? null
+  const mapped = privateEventFromAuditEvent(event)
+  privateEventCache.set(event, mapped)
+  return mapped
+}
 
-function reconcileAuditLogPages(previous: unknown, incoming: unknown, unobserved = false) {
+function enqueueWakeTriggerAppend(queryClient: QueryClient, botId: string, key: QueryKey, row: AuditEvent) {
+  let byBot = pendingWakeAppends.get(queryClient)
+  if (!byBot) {
+    byBot = new Map()
+    pendingWakeAppends.set(queryClient, byBot)
+  }
+  const existing = byBot.get(botId)
+  if (existing) {
+    existing.rows.push(row)
+    return
+  }
+  const entry = { key, rows: [row] }
+  byBot.set(botId, entry)
+  queueMicrotask(() => {
+    const queued = pendingWakeAppends.get(queryClient)
+    if (!queued || queued.get(botId) !== entry) return
+    queued.delete(botId)
+    if (!queryClient.getQueryState(entry.key)) return
+    appendAuditEventsToCache(queryClient, entry.key, entry.rows)
+  })
+}
+
+function reconcileAuditLogPages(
+  previous: unknown,
+  incoming: unknown,
+  unobserved = false,
+  retainOlderConfirmed = false,
+) {
   const prev = previous as InfiniteData<AuditLogPage> | undefined
   const next = incoming as InfiniteData<AuditLogPage> | undefined
   if (!next?.pages[0]) return replaceEqualDeep(previous, incoming)
@@ -32,9 +68,13 @@ function reconcileAuditLogPages(previous: unknown, incoming: unknown, unobserved
   const liveIds = new Set([...(prev?.pages[0]?.liveIds ?? []), ...incomingLive].filter((id) => !confirmed.has(id)))
   const rows = new Map(next.pages[0].events.map((event) => [event.id, event]))
   const laterPageIds = new Set(next.pages.slice(1).flatMap((page) => page.events.map((event) => event.id)))
-  for (const event of prev?.pages[0]?.events ?? []) if (liveIds.has(event.id) && !rows.has(event.id) && !laterPageIds.has(event.id)) rows.set(event.id, event)
+  for (const event of prev?.pages[0]?.events ?? []) {
+    if ((liveIds.has(event.id) || retainOlderConfirmed) && !rows.has(event.id) && !laterPageIds.has(event.id)) {
+      rows.set(event.id, event)
+    }
+  }
   const ordered = [...rows.values()].sort(compareAuditEventsNewestFirst)
-  const events = unobserved ? ordered.slice(0, UNOBSERVED_AUDIT_HEAD_LIMIT) : ordered
+  const events = (unobserved || retainOlderConfirmed) ? ordered.slice(0, UNOBSERVED_AUDIT_HEAD_LIMIT) : ordered
   const retained = new Set(events.map((event) => event.id))
   const [first, ...rest] = next.pages
   return replaceEqualDeep(previous, { ...next, pages: [{ ...first, events, liveIds: [...liveIds].filter((id) => retained.has(id)) }, ...rest] })
@@ -45,7 +85,9 @@ export function appendBotAuditEvent(queryClient: QueryClient, botId: string, row
   const previewKey = communityKeys.botAuditPreview(botId)
   if (row.kind === "text" && queryClient.getQueryState(previewKey)) appendAuditEventsToCache(queryClient, previewKey, [row])
   const wakeKey = communityKeys.botWakeTriggers(botId)
-  if (row.kind === "wake_trigger" && queryClient.getQueryState(wakeKey)) appendAuditEventsToCache(queryClient, wakeKey, [row])
+  if (row.kind === "wake_trigger" && toCachedPrivateEvent(row) !== null && queryClient.getQueryState(wakeKey)) {
+    enqueueWakeTriggerAppend(queryClient, botId, wakeKey, row)
+  }
 }
 
 function appendAuditEventsToCache(queryClient: QueryClient, key: QueryKey, rows: readonly AuditEvent[]) {
@@ -97,33 +139,42 @@ function useBotAuditLogQuery(
   const query = useInfiniteQuery<AuditLogPage>({
     enabled,
     queryKey,
-    structuralSharing: (prev, next) => reconcileAuditLogPages(prev, next, !qc.getQueryCache().find({ queryKey, exact: true })?.getObserversCount()),
+    structuralSharing: (prev, next) => reconcileAuditLogPages(
+      prev,
+      next,
+      !qc.getQueryCache().find({ queryKey, exact: true })?.getObserversCount(),
+      mode === "wake_trigger",
+    ),
     initialPageParam: null as AuditLogPage["nextCursor"],
     queryFn: async (context) => {
       const resource = qc.getQueryCache().find({ queryKey, exact: true })
       const { pageParam } = context
       const cursor = pageParam as AuditLogPage["nextCursor"]
-      const page = {
-        ...await loadBotDirectory<AuditLogPage>(
-          context,
-          (options) => webSdk.bots.getAuditLog<AuditLogPage>(
-            botId!,
-            {
-              limit: mode === "text" ? 10 : mode === "wake_trigger" ? WAKE_TRIGGER_PAGE_SIZE : PAGE_SIZE,
-              ...(mode === "text"
-                ? { kind: "text" as const }
-                : mode === "wake_trigger" ? { kind: "wake_trigger" as const } : {}),
-              ...(cursor ? { beforeCreatedAt: cursor.beforeCreatedAt, beforeId: cursor.beforeId } : {}),
-            },
-            options,
-          ),
+      const loaded = await loadBotDirectory<AuditLogPage>(
+        context,
+        (options) => webSdk.bots.getAuditLog<AuditLogPage>(
+          botId!,
+          {
+            limit: mode === "text" ? 10 : mode === "wake_trigger" ? WAKE_TRIGGER_PAGE_SIZE : PAGE_SIZE,
+            ...(mode === "text"
+              ? { kind: "text" as const }
+              : mode === "wake_trigger" ? { kind: "wake_trigger" as const } : {}),
+            ...(cursor ? { beforeCreatedAt: cursor.beforeCreatedAt, beforeId: cursor.beforeId } : {}),
+          },
+          options,
         ),
+      )
+      const page = {
+        ...loaded,
+        events: mode === "wake_trigger"
+          ? loaded.events.filter((event) => toCachedPrivateEvent(event) !== null)
+          : loaded.events,
         authoritative: true,
       }
       if (context.signal.aborted || resource && qc.getQueryCache().find({ queryKey, exact: true }) !== resource) throw new DOMException("Retired activity read", "AbortError")
       if (cursor) return page
       const retained = qc.getQueryData<InfiniteData<AuditLogPage>>(queryKey)
-      if (retained?.pages.length) {
+      if (retained && retained.pages.length > 1) {
         const known = new Set(retained.pages.flatMap(previous => previous.events.map(event => event.id)))
         const added = page.events.filter(event => !known.has(event.id))
         if (added.length) appendAuditEventsToCache(qc, queryKey, added)
@@ -179,12 +230,12 @@ export function useBotPrivateEvents(
 ): PrivateEventItem[] {
   const { events } = useBotAuditLogQuery(botId, "wake_trigger", enabled)
   return useMemo(() => {
-    if (!botId || events.length === 0) return []
+    if (!botId || events.length === 0) return EMPTY_PRIVATE_EVENTS
     const out: PrivateEventItem[] = []
     for (const event of events) {
-      const mapped = privateEventFromAuditEvent(event)
+      const mapped = toCachedPrivateEvent(event)
       if (mapped) out.push(mapped)
     }
-    return out
+    return out.length > 0 ? out : EMPTY_PRIVATE_EVENTS
   }, [botId, events])
 }

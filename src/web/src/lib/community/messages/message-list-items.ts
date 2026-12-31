@@ -24,6 +24,8 @@ const MESSAGE_GROUPED_ROW_PADDING_PX = MESSAGE_ROW_VERTICAL_PADDING_PX / 2
 const PRIVATE_EVENT_ROW_PADDING_PX = 2
 const PRIVATE_EVENT_FOLD_THRESHOLD = 4
 const PRIVATE_EVENT_VISIBLE_TAIL = 2
+const PRIVATE_EVENT_TAIL_FOLD_THRESHOLD = 2
+const PRIVATE_EVENT_TAIL_VISIBLE_TAIL = 0
 const BOT_ERROR_FOLD_THRESHOLD = 2
 const BOT_ERROR_FOLD_BOTTOM_PADDING_PX = 2
 
@@ -91,8 +93,10 @@ export type FlatItem = {
   key: string
   groupId: string
   memberGroupIds?: readonly string[]
+  hiddenMessageIds?: readonly string[]
   count: number
   expanded: boolean
+  collapseAll?: boolean
   paddingTop?: number
   paddingBottom?: number
 } | {
@@ -176,9 +180,12 @@ function flushMutedEventRun(
   run: MutedEventFlatItem[],
   expandedPrivateEventGroups?: ReadonlySet<string>,
   disablePrivateEventFolding = false,
+  isTail = false,
 ) {
   if (run.length === 0) return
-  if (disablePrivateEventFolding || run.length < PRIVATE_EVENT_FOLD_THRESHOLD) {
+  const collapseTailPrivateRun = isTail && run.every((item) => item.kind === "private_event")
+  const foldThreshold = collapseTailPrivateRun ? PRIVATE_EVENT_TAIL_FOLD_THRESHOLD : PRIVATE_EVENT_FOLD_THRESHOLD
+  if (disablePrivateEventFolding || run.length < foldThreshold) {
     items.push(...run)
     run.length = 0
     return
@@ -186,21 +193,27 @@ function flushMutedEventRun(
   const first = run[0]!
   const groupId = first.kind === "private_event" ? first.event.id : `sys:${first.m.id}`
   const memberGroupIds = run.map((item) => (item.kind === "private_event" ? item.event.id : `sys:${item.m.id}`))
-  const hiddenCount = run.length - PRIVATE_EVENT_VISIBLE_TAIL
+  const visibleTail = collapseTailPrivateRun ? PRIVATE_EVENT_TAIL_VISIBLE_TAIL : PRIVATE_EVENT_VISIBLE_TAIL
+  const hiddenCount = run.length - visibleTail
+  const hiddenMessageIds = run
+    .slice(0, hiddenCount)
+    .flatMap((item) => (item.kind === "message" ? [item.m.id] : []))
   const expanded = Boolean(memberGroupIds.some((id) => expandedPrivateEventGroups?.has(id)))
   items.push({
     kind: "private_event_fold",
     key: `private-event-fold:${groupId}`,
     groupId,
     memberGroupIds,
+    ...(hiddenMessageIds.length > 0 ? { hiddenMessageIds } : {}),
     count: hiddenCount,
     expanded,
+    ...(collapseTailPrivateRun ? { collapseAll: true } : {}),
     paddingTop: first.paddingTop,
-    paddingBottom: PRIVATE_EVENT_ROW_PADDING_PX,
+    paddingBottom: expanded || visibleTail > 0 ? PRIVATE_EVENT_ROW_PADDING_PX : MESSAGE_GROUPED_ROW_PADDING_PX,
   })
   if (expanded) {
     items.push({ ...first, paddingTop: PRIVATE_EVENT_ROW_PADDING_PX }, ...run.slice(1))
-  } else {
+  } else if (visibleTail > 0) {
     const tailStart = run[hiddenCount]!
     items.push({ ...tailStart, paddingTop: PRIVATE_EVENT_ROW_PADDING_PX }, ...run.slice(hiddenCount + 1))
   }
@@ -649,7 +662,7 @@ export function flattenMessageItems(
     pushPrivateEvent(scopedEvents[eventIndex]!)
     eventIndex += 1
   }
-  flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups, disablePrivateEventFolding)
+  flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups, disablePrivateEventFolding, !hasMoreNewer)
 
   if ((messages.length > 0 || scopedEvents.length > 0) && showNewerLoading) {
     items.push({ kind: "trailing", key: "rail:trailing" })
