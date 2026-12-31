@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
+  ACTIVE_LOCALES,
   BASE_LOCALE,
   LOCALE_COOKIE_NAME,
   LOCALE_ENDONYMS,
+  buildClientShellDictBootstrapScript,
   buildLocaleBootstrapScript,
   buildLocaleCookieHeader,
   evaluateClientLocaleBootstrap,
   getBuildTimeLocale,
+  getDocumentSsrLocale,
   isClientShellPath,
   isLocalePreference,
   isSupportedLocale,
@@ -30,27 +33,45 @@ describe("i18n locale resolver", () => {
     }
   })
 
-  it("maps Simplified Chinese variants to zh-CN, excludes Traditional Chinese, and falls back to en", () => {
+  it("maps BCP-47 variants across all 5 supported locales while clamping negotiation to active locales", () => {
     for (const tag of ["zh", "zh-CN", "zh-cn", "zh_CN", "zh-SG", "zh-Hans", "zh-Hans-CN", "zh-Hans-SG", "zh-chs"]) {
       expect(normalizeLocaleTag(tag), tag).toBe("zh-CN")
+    }
+    for (const tag of ["zh-TW", "zh-HK", "zh-MO", "zh-CHT", "zh-cht", "zh-Hant", "zh-Hant-TW", "zh-Hant-HK"]) {
+      expect(normalizeLocaleTag(tag), tag).toBe("zh-TW")
+    }
+    expect(ACTIVE_LOCALES).toContain("en")
+    expect(ACTIVE_LOCALES).toContain("zh-CN")
+    for (const tag of ["ja", "ja-JP", "JA_jp"]) {
+      expect(normalizeLocaleTag(tag), tag).toBe("ja")
+    }
+    for (const tag of ["ko", "ko-KR", "KO_kr"]) {
+      expect(normalizeLocaleTag(tag), tag).toBe("ko")
     }
     for (const tag of ["en", "en-US", "en_GB", "EN-au"]) {
       expect(normalizeLocaleTag(tag), tag).toBe("en")
     }
-    for (const tag of ["zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-TW", "fr-FR", "ja", "", "   "]) {
+    for (const tag of ["fr-FR", "de-DE", "", "   "]) {
       expect(normalizeLocaleTag(tag), tag).toBeNull()
     }
     expect(normalizeLocaleTag(null)).toBeNull()
     expect(normalizeLocaleTag(123)).toBeNull()
     expect(isSupportedLocale("en")).toBe(true)
     expect(isSupportedLocale("zh-CN")).toBe(true)
+    expect(isSupportedLocale("zh-TW")).toBe(true)
+    expect(isSupportedLocale("ja")).toBe(true)
+    expect(isSupportedLocale("ko")).toBe(true)
     expect(isSupportedLocale("fr")).toBe(false)
     expect(isLocalePreference("auto")).toBe(true)
     expect(isLocalePreference("zh-CN")).toBe(true)
+    expect(isLocalePreference("ja")).toBe(true)
     expect(isLocalePreference("de")).toBe(false)
     expect(LOCALE_ENDONYMS.auto).toBe("Auto")
     expect(LOCALE_ENDONYMS.en).toBe("English")
     expect(LOCALE_ENDONYMS["zh-CN"]).toBe("\u7b80\u4f53\u4e2d\u6587")
+    expect(LOCALE_ENDONYMS["zh-TW"]).toBe("\u7e41\u9ad4\u4e2d\u6587")
+    expect(LOCALE_ENDONYMS.ja).toBe("\u65e5\u672c\u8a9e")
+    expect(LOCALE_ENDONYMS.ko).toBe("\ud55c\uad6d\uc5b4")
   })
 
   it("parses alook_locale cookies and negotiates Accept-Language with q-values", () => {
@@ -63,6 +84,9 @@ describe("i18n locale resolver", () => {
 
     expect(resolveLocaleFromAcceptLanguage("zh-Hans-CN,zh;q=0.9,en;q=0.8")).toBe("zh-CN")
     expect(resolveLocaleFromAcceptLanguage("zh-TW,zh-HK;q=0.9,en-US;q=0.8")).toBe("en")
+    expect(resolveLocaleFromAcceptLanguage("zh-TW,zh-HK;q=0.9,en-US;q=0.8", ["en", "zh-CN", "zh-TW"])).toBe("zh-TW")
+    expect(resolveLocaleFromAcceptLanguage("ja-JP,en;q=0.8", ["en", "zh-CN", "ja"])).toBe("ja")
+    expect(resolveLocaleFromAcceptLanguage("ko-KR,en;q=0.8", ["en", "zh-CN", "ko"])).toBe("ko")
     expect(resolveLocaleFromAcceptLanguage("zh-CN;q=0,en;q=0.5")).toBe("en")
     expect(resolveLocaleFromAcceptLanguage("zh-SG;q=invalid,en;q=0.5")).toBe("en")
     expect(resolveLocaleFromAcceptLanguage("fr-FR,de-DE;q=0.8")).toBeNull()
@@ -114,11 +138,24 @@ describe("i18n locale resolver", () => {
     expect(toAnalyticsLocaleSlug("auto")).toBe("auto")
     expect(toAnalyticsLocaleSlug("en")).toBe("en")
     expect(toAnalyticsLocaleSlug("zh-CN")).toBe("zh-cn")
+    expect(toAnalyticsLocaleSlug("zh-TW")).toBe("zh-tw")
+    expect(toAnalyticsLocaleSlug("ja")).toBe("ja")
+    expect(toAnalyticsLocaleSlug("ko")).toBe("ko")
+
+    expect(buildClientShellDictBootstrapScript({})).toBe("")
+    expect(buildClientShellDictBootstrapScript({ en: "/_next/static/i18n/en.0123456789ab.js" })).toBe("")
+    const shellDictScript = buildClientShellDictBootstrapScript({
+      "zh-CN": "/_next/static/i18n/zh-CN.0123456789ab.js",
+    })
+    expect(shellDictScript).toContain("__ALOOK_LOCALE_DICT_READY__")
+    expect(shellDictScript).toContain("/_next/static/i18n/zh-CN.0123456789ab.js")
+    expect(getDocumentSsrLocale()).toBe("en")
 
     expect(buildLocaleCookieHeader("zh-CN", true)).toContain("alook_locale=zh-CN")
     expect(buildLocaleCookieHeader("zh-CN", true)).toContain("Secure")
     expect(buildLocaleCookieHeader(null, false)).toContain("Max-Age=0")
     expect(buildLocaleCookieHeader(null, false)).not.toContain("Secure")
+    expect(buildLocaleBootstrapScript("en")).toContain("data-alook-ssr-locale")
     expect(buildLocaleBootstrapScript("en", ["en"])).toContain("data-alook-ssr-locale")
     expect(buildLocaleBootstrapScript("en", ["en"]).length).toBeLessThan(260)
   })

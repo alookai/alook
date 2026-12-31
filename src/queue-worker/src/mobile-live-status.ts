@@ -580,6 +580,7 @@ export async function processMobileLiveStatusTask(
         const providerResult = await dependencies.sendFcmLiveStatus({
           providerToken,
           accessToken,
+          viewerUserId: task.viewerUserId,
           snapshot,
           highPriority: highUrgency,
           config: getFcmProjectConfig(env),

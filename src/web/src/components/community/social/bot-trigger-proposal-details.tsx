@@ -10,18 +10,39 @@ import { community_social_bot_trigger_emails_read } from "#paraglide/messages/co
 import { community_social_bot_trigger_folder } from "#paraglide/messages/community_social_bot_trigger_folder"
 import { community_social_bot_trigger_groups } from "#paraglide/messages/community_social_bot_trigger_groups"
 import {
+  community_social_bot_trigger_hide_details,
+} from "#paraglide/messages/community_social_bot_trigger_hide_details"
+import {
   community_social_bot_trigger_login_details,
 } from "#paraglide/messages/community_social_bot_trigger_login_details"
 import { community_social_bot_trigger_pairing } from "#paraglide/messages/community_social_bot_trigger_pairing"
 import { community_social_bot_trigger_region } from "#paraglide/messages/community_social_bot_trigger_region"
+import {
+  community_social_bot_trigger_rotate_link_key,
+} from "#paraglide/messages/community_social_bot_trigger_rotate_link_key"
+import { community_social_bot_trigger_rules_many } from "#paraglide/messages/community_social_bot_trigger_rules_many"
+import { community_social_bot_trigger_rules_one } from "#paraglide/messages/community_social_bot_trigger_rules_one"
 import { community_social_bot_trigger_sending } from "#paraglide/messages/community_social_bot_trigger_sending"
+import {
+  community_social_bot_trigger_show_details,
+} from "#paraglide/messages/community_social_bot_trigger_show_details"
+import {
+  community_social_bot_trigger_wechat_reconnect,
+} from "#paraglide/messages/community_social_bot_trigger_wechat_reconnect"
 import { community_social_bot_trigger_account } from "#paraglide/messages/community_social_bot_trigger_account"
 import { community_social_bot_trigger_allowed_senders } from "#paraglide/messages/community_social_bot_trigger_allowed_senders"
 import { community_social_bot_trigger_app_id } from "#paraglide/messages/community_social_bot_trigger_app_id"
+import {
+  community_social_bot_trigger_clear_approved_list,
+} from "#paraglide/messages/community_social_bot_trigger_clear_approved_list"
+import {
+  community_social_bot_trigger_clear_instruction,
+} from "#paraglide/messages/community_social_bot_trigger_clear_instruction"
 import { community_social_bot_trigger_delete_prefix } from "#paraglide/messages/community_social_bot_trigger_delete_prefix"
 import { community_social_bot_trigger_delete_suffix } from "#paraglide/messages/community_social_bot_trigger_delete_suffix"
 import { community_social_bot_trigger_instruction } from "#paraglide/messages/community_social_bot_trigger_instruction"
 import { community_social_bot_trigger_proposed_changes } from "#paraglide/messages/community_social_bot_trigger_proposed_changes"
+import { useState } from "react"
 import { BOT_WEBHOOK_PROVIDER_META, type BotTriggerRequestPayload } from "@alook/shared"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -29,8 +50,20 @@ import {
   formatEmailOutboundPolicyLabel,
   formatEmailReadScopeLabel,
 } from "@/components/community/bots/bot-email-trigger-fields"
-import { TriggerProposalFilterDetails } from "@/components/community/bots/bot-trigger-shared"
+import { DisclosureToggle, TriggerProposalFilterDetails } from "@/components/community/bots/bot-trigger-shared"
 import { cn } from "@/lib/utils"
+
+function resolvedDetailsToggleLabel(open: boolean, ruleCount: number): string {
+  if (open) return community_social_bot_trigger_hide_details()
+  if (ruleCount > 0) {
+    const rulesText =
+      ruleCount === 1
+        ? community_social_bot_trigger_rules_one({ count: "1" })
+        : community_social_bot_trigger_rules_many({ count: String(ruleCount) })
+    return `${rulesText} · ${community_social_bot_trigger_show_details()}`
+  }
+  return community_social_bot_trigger_show_details()
+}
 
 function AllowedSendersList({ senders, emptyLabel }: { senders: readonly string[]; emptyLabel?: string }) {
   return (
@@ -84,7 +117,12 @@ export function BotTriggerProposalDetails({
   showEmailAccountRow?: boolean
   showSecretInputs?: boolean
 }) {
+  const [expandedRequestId, setExpandedRequestId] = useState<string | null>(null)
   const meta = BOT_WEBHOOK_PROVIDER_META[request.provider]
+  const resolved = request.status !== "pending"
+  const resolvedExpanded = expandedRequestId === request.requestId
+  const toggleResolvedExpanded = () =>
+    setExpandedRequestId((current) => (current === request.requestId ? null : request.requestId))
 
   if (request.action === "create" && request.create) {
     const spec = request.create
@@ -104,29 +142,24 @@ export function BotTriggerProposalDetails({
         : []),
     ].filter((item): item is string => Boolean(item))
 
-    const hasDetails =
+    const ruleCount =
+      (spec.eventFilter?.length ?? 0) +
+      (spec.payloadFilter?.rules.length ?? 0) +
+      (spec.coalesce ? 1 : 0)
+    const hasCollapsible =
       badges.length > 0 ||
-      (showFeishuAppIdRow && Boolean(spec.feishuAppId)) ||
-      (showEmailAccountRow && Boolean(spec.accountEmail)) ||
       Boolean(spec.allowedSenders?.length) ||
-      Boolean(spec.eventFilter?.length) ||
-      Boolean(spec.payloadFilter?.rules.length) ||
-      Boolean(spec.coalesce) ||
+      ruleCount > 0 ||
       Boolean(spec.instruction)
-    if (!hasDetails) return null
+    const hasDirectRows =
+      (showFeishuAppIdRow && Boolean(spec.feishuAppId)) ||
+      (showEmailAccountRow && Boolean(spec.accountEmail))
+    if (!hasCollapsible && !hasDirectRows) return null
+
+    const showCollapsibleBody = !resolved || resolvedExpanded
 
     return (
-      <div className="space-y-2 pt-1 text-xs">
-        {badges.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {badges.map((item) => (
-              <Badge key={item} variant="secondary" className="font-normal">
-                {item}
-              </Badge>
-            ))}
-          </div>
-        ) : null}
-
+      <div className="space-y-1.5 text-xs">
         {showFeishuAppIdRow && spec.feishuAppId ? (
           <dl><KeyValueRow label={community_social_bot_trigger_app_id()} value={spec.feishuAppId} mono /></dl>
         ) : null}
@@ -135,18 +168,41 @@ export function BotTriggerProposalDetails({
           <dl><KeyValueRow label={community_social_bot_trigger_account()} value={spec.accountEmail} mono /></dl>
         ) : null}
 
-        {spec.allowedSenders && spec.allowedSenders.length > 0 ? (
-          <AllowedSendersList senders={spec.allowedSenders} />
+        {resolved && hasCollapsible ? (
+          <DisclosureToggle
+            open={resolvedExpanded}
+            onToggle={toggleResolvedExpanded}
+            label={resolvedDetailsToggleLabel(resolvedExpanded, ruleCount)}
+            compact
+          />
         ) : null}
 
-        <TriggerProposalFilterDetails
-          mode="create"
-          eventFilter={spec.eventFilter}
-          payloadFilter={spec.payloadFilter}
-          coalesce={spec.coalesce}
-        />
+        {showCollapsibleBody && hasCollapsible ? (
+          <div className="space-y-1.5">
+            {badges.length > 0 ? (
+              <div className="flex flex-wrap gap-1">
+                {badges.map((item) => (
+                  <Badge key={item} variant="secondary" className="font-normal">
+                    {item}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
 
-        {spec.instruction ? <InstructionBlock text={spec.instruction} /> : null}
+            {spec.allowedSenders && spec.allowedSenders.length > 0 ? (
+              <AllowedSendersList senders={spec.allowedSenders} />
+            ) : null}
+
+            <TriggerProposalFilterDetails
+              mode="create"
+              eventFilter={spec.eventFilter}
+              payloadFilter={spec.payloadFilter}
+              coalesce={spec.coalesce}
+            />
+
+            {spec.instruction ? <InstructionBlock text={spec.instruction} /> : null}
+          </div>
+        ) : null}
       </div>
     )
   }
@@ -190,16 +246,20 @@ export function BotTriggerProposalDetails({
       u.rotateCredentials && {
         key: "rotate",
         label: community_social_bot_trigger_login_details(),
-        value: "Generate a new link & security key",
+        value: community_social_bot_trigger_rotate_link_key(),
       },
       u.updateCredentials && {
         key: "updateCreds",
         label: community_social_bot_trigger_login_details(),
         value: meta.category === "email"
           ? "Update Google App Password"
-          : showSecretInputs
-            ? "Update key (you'll enter it below)"
-            : "Update key",
+          : request.provider === "wechat"
+            ? community_social_bot_trigger_wechat_reconnect()
+            : meta.secretMode === "generated"
+              ? community_social_bot_trigger_rotate_link_key()
+              : showSecretInputs
+                ? "Update key (you'll enter it below)"
+                : "Update key",
       },
       u.accountEmail !== undefined && {
         key: "accountEmail",
@@ -229,29 +289,61 @@ export function BotTriggerProposalDetails({
       },
     ]
     const rows = candidateRows.filter((row): row is ProposalRow => Boolean(row))
+    const ruleCount =
+      (u.eventFilter?.length ?? 0) +
+      (u.payloadFilter?.rules.length ?? 0) +
+      (u.coalesce ? 1 : 0)
+    const hasCollapsible =
+      u.eventFilter !== undefined ||
+      u.payloadFilter !== undefined ||
+      u.coalesce !== undefined ||
+      u.allowedSenders !== undefined ||
+      u.instruction !== undefined
+    const showCollapsibleBody = !resolved || resolvedExpanded
 
     return (
-      <div className="space-y-2 pt-1 text-xs">
+      <div className="space-y-1.5 text-xs">
         <p className="font-medium text-foreground">{community_social_bot_trigger_proposed_changes()}</p>
         {rows.length > 0 ? (
-          <dl className="space-y-1.5">
-            {rows.map((row) => <KeyValueRow key={row.key} label={row.label} value={row.value} mono={row.mono} />)}
+          <dl className="space-y-1">
+            {rows.map((row) => (
+              <KeyValueRow key={row.key} label={row.label} value={row.value} mono={row.mono} />
+            ))}
           </dl>
         ) : null}
 
-        <TriggerProposalFilterDetails
-          mode="update"
-          eventFilter={u.eventFilter}
-          payloadFilter={u.payloadFilter}
-          coalesce={u.coalesce}
-        />
-
-        {u.allowedSenders !== undefined ? (
-          <AllowedSendersList senders={u.allowedSenders} emptyLabel="Clear approved list" />
+        {resolved && hasCollapsible ? (
+          <DisclosureToggle
+            open={resolvedExpanded}
+            onToggle={toggleResolvedExpanded}
+            label={resolvedDetailsToggleLabel(resolvedExpanded, ruleCount)}
+            compact
+          />
         ) : null}
 
-        {u.instruction !== undefined ? (
-          <InstructionBlock text={u.instruction} emptyLabel="Clear instruction" />
+        {showCollapsibleBody && hasCollapsible ? (
+          <div className="space-y-1.5">
+            <TriggerProposalFilterDetails
+              mode="update"
+              eventFilter={u.eventFilter}
+              payloadFilter={u.payloadFilter}
+              coalesce={u.coalesce}
+            />
+
+            {u.allowedSenders !== undefined ? (
+              <AllowedSendersList
+                senders={u.allowedSenders}
+                emptyLabel={community_social_bot_trigger_clear_approved_list()}
+              />
+            ) : null}
+
+            {u.instruction !== undefined ? (
+              <InstructionBlock
+                text={u.instruction}
+                emptyLabel={community_social_bot_trigger_clear_instruction()}
+              />
+            ) : null}
+          </div>
         ) : null}
       </div>
     )

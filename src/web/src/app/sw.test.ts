@@ -508,6 +508,93 @@ it("handles WARM_COMMUNITY_ENTRY_ASSETS only on matching buildId, skipping cache
   expect(stored.get(appAssetsCache)?.has(badUrl)).toBe(false)
 })
 
+it("warms the active non-en locale dict asset via __ALOOK_LOCALE_DICT_URLS and ignores unknown locales", async () => {
+  vi.stubEnv("NODE_ENV", "production")
+  const fakeIndexedDB = await import("fake-indexeddb")
+  for (const [name, value] of Object.entries(fakeIndexedDB)) {
+    if (name.startsWith("IDB")) vi.stubGlobal(name, value)
+  }
+  vi.stubGlobal("indexedDB", new fakeIndexedDB.IDBFactory())
+  stubWorkerEventGlobals()
+  const { WARM_COMMUNITY_ENTRY_ASSETS } = await import("../lib/service-worker/business-upgrade")
+  const { WEB_BUILD_ID } = await import("../lib/web-build")
+  const location = new URL("https://example.test/sw.js")
+  const appAssetsCache = publicWorkerRuntimeCacheNames().assets
+  const stored = new Map<string, Map<string, Response>>()
+  const urlOf = (key: RequestInfo | URL) =>
+    typeof key === "string" ? new URL(key, location).href : key instanceof URL ? key.href : key.url
+  const dictPath = "/_next/static/i18n/zh-CN.0123456789ab.js"
+  const dictUrl = `${location.origin}${dictPath}`
+  const entryPath = "/_next/static/chunks/w2-locale.js"
+  const entryUrl = `${location.origin}${entryPath}`
+
+  const storage = {
+    keys: vi.fn(async () => [...stored.keys()]),
+    delete: vi.fn(async (name: string) => stored.delete(name)),
+    match: async (key: RequestInfo | URL, opts?: MultiCacheQueryOptions) => {
+      if (opts?.cacheName) return stored.get(opts.cacheName)?.get(urlOf(key))?.clone()
+      for (const map of stored.values()) {
+        const found = map.get(urlOf(key))
+        if (found) return found.clone()
+      }
+      return undefined
+    },
+    open: async (name: string) => {
+      if (!stored.has(name)) stored.set(name, new Map())
+      const map = stored.get(name)!
+      return {
+        match: async (key: RequestInfo | URL) => map.get(urlOf(key))?.clone(),
+        put: async (key: RequestInfo | URL, value: Response) => { map.set(urlOf(key), value.clone()) },
+        delete: async (key: RequestInfo | URL) => map.delete(urlOf(key)),
+        keys: async () => [...map.keys()].map(url => new Request(url)),
+      }
+    },
+  }
+  const network = vi.fn<typeof fetch>(async () => new Response("warm-asset", {
+    status: 200,
+    headers: {
+      "Content-Type": "application/javascript",
+      "Cache-Control": "public, max-age=31536000, immutable",
+    },
+  }))
+  const listeners = new Map<string, WorkerListener[]>()
+  vi.stubGlobal("fetch", network)
+  vi.stubGlobal("caches", storage)
+  vi.stubGlobal("location", location)
+  vi.stubGlobal("self", {
+    location,
+    caches: storage,
+    fetch: network,
+    skipWaiting: vi.fn(async () => undefined),
+    registration: { scope: `${location.origin}/` },
+    clients: { claim: vi.fn(async () => undefined), matchAll: vi.fn(async () => []) },
+    __SW_MANIFEST: [{ url: shellUrl, revision: null }],
+    __ALOOK_COMMUNITY_ENTRY_ASSETS: [entryPath],
+    __ALOOK_LOCALE_DICT_URLS: { "zh-CN": dictPath },
+    addEventListener: (type: string, listener: WorkerListener) => {
+      listeners.set(type, [...listeners.get(type) ?? [], listener])
+    },
+  })
+  await import("./sw")
+
+  const unknownEvent = Object.assign(new MockWorkerEvent("message"), {
+    data: { type: WARM_COMMUNITY_ENTRY_ASSETS, buildId: WEB_BUILD_ID, locale: "toString" },
+    ports: [],
+  })
+  for (const listener of listeners.get("message") ?? []) listener(unknownEvent as never)
+  while (unknownEvent.pending.length > 0) await Promise.all(unknownEvent.pending.splice(0))
+  expect(stored.get(appAssetsCache)?.has(entryUrl)).toBe(true)
+  expect(stored.get(appAssetsCache)?.has(dictUrl)).toBe(false)
+
+  const zhEvent = Object.assign(new MockWorkerEvent("message"), {
+    data: { type: WARM_COMMUNITY_ENTRY_ASSETS, buildId: WEB_BUILD_ID, locale: "zh-CN" },
+    ports: [],
+  })
+  for (const listener of listeners.get("message") ?? []) listener(zhEvent as never)
+  while (zhEvent.pending.length > 0) await Promise.all(zhEvent.pending.splice(0))
+  expect(stored.get(appAssetsCache)?.has(dictUrl)).toBe(true)
+})
+
 describe("community shell navigation strategy", () => {
   async function setupNavigationWorker(networkImpl: typeof fetch) {
     vi.stubEnv("NODE_ENV", "production")

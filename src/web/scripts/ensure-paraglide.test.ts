@@ -3,8 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { performance } from "node:perf_hooks"
+import { runInNewContext } from "node:vm"
 import { afterEach, describe, expect, it } from "vitest"
-import { computeParaglideStamp, ensureParaglide, isParaglideFresh } from "./ensure-paraglide.mjs"
+import {
+  computeParaglideStamp,
+  ensureParaglide,
+  isParaglideFresh,
+  readLocaleDictManifest,
+} from "./ensure-paraglide.mjs"
 
 const WEB_ROOT = resolve(import.meta.dirname, "..")
 const ENSURE_SCRIPT = resolve(import.meta.dirname, "ensure-paraglide.mjs")
@@ -141,11 +147,12 @@ console.log(JSON.stringify(res));`
     expect(readdirSync(join(fixture, ".cache"))).toEqual(["paraglide"])
   })
 
-  it("hashes all configured locales in settings.json and registers custom-alookLocale runtime strategy", async () => {
+  it("compiles en-only leaves + hashed dicts across 5 locales with CSP interpolation and fallback", async () => {
     const fixture = createFixtureWebRoot({
       common_save: "Save",
       common_brand: "Alook",
       common_greet: "Hello {name}",
+      common_quota: "{limit}/{limit} slots ({count})",
       common_tag: "#{tag}",
     })
     writeFileSync(
@@ -154,7 +161,7 @@ console.log(JSON.stringify(res));`
         {
           $schema: "https://inlang.com/schema/project-settings",
           baseLocale: "en",
-          locales: ["en", "zh-CN"],
+          locales: ["en", "zh-CN", "zh-TW", "ja", "ko"],
           modules: ["./node_modules/@inlang/plugin-message-format/dist/index.js"],
           "plugin.inlang.messageFormat": { pathPattern: "./messages/{locale}.json" },
         },
@@ -163,34 +170,78 @@ console.log(JSON.stringify(res));`
       ),
       "utf8",
     )
-    writeFileSync(
-      join(fixture, "messages/zh-CN.json"),
-      JSON.stringify(
-        {
-          $schema: "https://inlang.com/schema/inlang-message-format",
-          common_save: "Save ZH",
-          common_brand: "Alook",
-          // cjk-fixture
-          common_greet: "你好 {name}",
-          common_tag: "#{tag}",
-        },
-        null,
-        2,
-      ),
-      "utf8",
-    )
+    const localeMessages: Record<string, Record<string, string>> = {
+      "zh-CN": {
+        common_save: "Save ZH",
+        common_brand: "Alook",
+        // cjk-fixture
+        common_greet: "你好 {name}",
+        // cjk-fixture
+        common_quota: "{limit}/{limit} 配额 ({count})",
+        common_tag: "#{tag}",
+      },
+      "zh-TW": {
+        common_save: "Save ZHTW",
+        common_brand: "Alook",
+        // cjk-fixture
+        common_greet: "哈囉 {name}",
+        // cjk-fixture
+        common_quota: "{limit}/{limit} 配額 ({count})",
+        common_tag: "#{tag}",
+      },
+      ja: {
+        common_save: "Save JA",
+        common_brand: "Alook",
+        // cjk-fixture
+        common_greet: "こんにちは {name}",
+        // cjk-fixture
+        common_quota: "{limit}/{limit} 枠 ({count})",
+        common_tag: "#{tag}",
+      },
+      ko: {
+        common_save: "Save KO",
+        common_brand: "Alook",
+        common_greet: "Annyeong {name}",
+        common_quota: "{limit}/{limit} slots KO ({count})",
+        common_tag: "#{tag}",
+      },
+    }
+    for (const [loc, msgs] of Object.entries(localeMessages)) {
+      writeFileSync(
+        join(fixture, `messages/${loc}.json`),
+        JSON.stringify(
+          { $schema: "https://inlang.com/schema/inlang-message-format", ...msgs },
+          null,
+          2,
+        ),
+        "utf8",
+      )
+    }
 
     const initial = ensureParaglide(fixture)
     expect(initial.compiled).toBe(true)
+    const manifest = readLocaleDictManifest(fixture)
+    expect(manifest.rev).toMatch(/^[a-f0-9]{8}$/)
+    expect(Object.keys(manifest.files).sort()).toEqual(["ja", "ko", "zh-CN", "zh-TW"])
+    for (const loc of ["zh-CN", "zh-TW", "ja", "ko"]) {
+      expect(manifest.urls[loc]).toMatch(new RegExp(`^/_next/static/i18n/${loc}\\.[a-f0-9]{12}\\.js$`))
+      expect(existsSync(join(fixture, ".cache/paraglide/dicts", manifest.files[loc]!))).toBe(true)
+    }
+
     const runtimeJs = readFileSync(join(fixture, ".cache/paraglide/runtime.js"), "utf8")
     expect(runtimeJs).toContain('"custom-alookLocale"')
     expect(runtimeJs).toContain("__ALOOK_LOCALE__")
-    expect(runtimeJs).toContain("defineCustomClientStrategy")
-    expect(runtimeJs).toContain("experimentalStaticLocale = undefined")
     expect(runtimeJs).toContain("export function _m(")
+    expect(runtimeJs).toContain("export function _t(")
+    expect(runtimeJs).not.toContain("eval(")
+    expect(runtimeJs).not.toContain("new Function")
+    expect(runtimeJs).not.toContain("Save ZH")
 
     const compactedSimple = readFileSync(join(fixture, ".cache/paraglide/messages/common_save.js"), "utf8")
     expect(compactedSimple).toContain("import { _m } from '../runtime.js'")
+    expect(compactedSimple).toContain('"Save"')
+    expect(compactedSimple).not.toContain("Save ZH")
+    expect(compactedSimple).not.toContain("Save JA")
     expect(compactedSimple).not.toContain("experimentalStaticLocale")
 
     const identicalConst = readFileSync(join(fixture, ".cache/paraglide/messages/common_brand.js"), "utf8")
@@ -198,25 +249,68 @@ console.log(JSON.stringify(res));`
     expect(identicalConst).toContain('() => "Alook"')
 
     const compactedParam = readFileSync(join(fixture, ".cache/paraglide/messages/common_greet.js"), "utf8")
-    expect(compactedParam).toContain("import { _m } from '../runtime.js'")
-    expect(compactedParam).toContain("export const common_greet = (i, o) => _m(")
-    expect(compactedParam).not.toContain("experimentalStaticLocale")
+    expect(compactedParam).toContain("import { _t } from '../runtime.js'")
+    expect(compactedParam).toContain('"Hello {name}"')
+    expect(compactedParam).not.toContain("你好") // cjk-fixture
 
     const identicalParam = readFileSync(join(fixture, ".cache/paraglide/messages/common_tag.js"), "utf8")
     expect(identicalParam).not.toContain("import ")
-    expect(identicalParam).toContain("export const common_tag = (i) => `#${i?.tag}`")
+    expect(identicalParam).toContain('export const common_tag = (i) => `#${i?.tag ?? ""}`')
 
     const saveMod = await import(join(fixture, ".cache/paraglide/messages/common_save.js"))
     const greetMod = await import(join(fixture, ".cache/paraglide/messages/common_greet.js"))
+    const quotaMod = await import(join(fixture, ".cache/paraglide/messages/common_quota.js"))
     const tagMod = await import(join(fixture, ".cache/paraglide/messages/common_tag.js"))
     const runtimeMod = await import(join(fixture, ".cache/paraglide/runtime.js"))
     expect(saveMod.common_save({}, { locale: "en" })).toBe("Save")
     expect(saveMod.common_save({}, { locale: "zh-CN" })).toBe("Save ZH")
+    expect(saveMod.common_save({}, { locale: "zh-TW" })).toBe("Save ZHTW")
+    expect(saveMod.common_save({}, { locale: "ja" })).toBe("Save JA")
+    expect(saveMod.common_save({}, { locale: "ko" })).toBe("Save KO")
     expect(greetMod.common_greet({ name: "Ada" }, { locale: "en" })).toBe("Hello Ada")
     // cjk-fixture
     expect(greetMod.common_greet({ name: "Ada" }, { locale: "zh-CN" })).toBe("你好 Ada")
+    // CSP-safe callback interpolation: handles 0, repeated placeholders, and $& / $$ safely.
+    expect(quotaMod.common_quota({ limit: 0, count: 0 }, { locale: "en" })).toBe("0/0 slots (0)")
+    // cjk-fixture
+    expect(quotaMod.common_quota({ limit: 5, count: 0 }, { locale: "zh-CN" })).toBe("5/5 配额 (0)")
+    expect(greetMod.common_greet({ name: "$& $$ $1" }, { locale: "en" })).toBe("Hello $& $$ $1")
+    expect(greetMod.common_greet(undefined, { locale: "en" })).toBe("Hello {name}")
+    expect(greetMod.common_greet({}, { locale: "en" })).toBe("Hello ")
     expect(tagMod.common_tag({ tag: "release" }, { locale: "en" })).toBe("#release")
-    expect(tagMod.common_tag({ tag: "release" }, { locale: "zh-CN" })).toBe("#release")
+    expect(tagMod.common_tag({ tag: "release" }, { locale: "ja" })).toBe("#release")
+
+    // Browser sandbox (NO process global): verifies dict script execution + fail-closed en fallback.
+    const zhScript = readFileSync(join(fixture, ".cache/paraglide/dicts", manifest.files["zh-CN"]!), "utf8")
+    const browserRuntimeCode = runtimeJs
+      .replaceAll("export const ", "const ")
+      .replaceAll("export let ", "let ")
+      .replaceAll("export function ", "function ")
+      .replaceAll("import.meta?.url", "undefined")
+      .replaceAll("import.meta.url", "undefined")
+      + "\nglobalThis.__rt = { _m, _t, getLocale };"
+    const sandbox: Record<string, unknown> = { window: {}, document: { cookie: "" } }
+    sandbox.globalThis = sandbox
+    runInNewContext(browserRuntimeCode, sandbox)
+    const rt = sandbox.__rt as {
+      _m: (id: number, en: string, o?: { locale?: string | null }) => string
+      _t: (id: number, en: string, i?: Record<string, unknown>, o?: { locale?: string | null }) => string
+    }
+    const saveIdMatch = compactedSimple.match(/_m\((\d+),/)
+    const saveId = Number(saveIdMatch![1])
+    // 1. Dict not loaded yet -> exact en fallback.
+    sandbox.__ALOOK_LOCALE__ = "zh-CN"
+    expect(rt._m(saveId, "Save")).toBe("Save")
+    // 2. Load hashed zh-CN dict script -> renders translated copy.
+    runInNewContext(zhScript, sandbox)
+    expect(rt._m(saveId, "Save")).toBe("Save ZH")
+    // 3. Stale DICT_REV mismatch -> fails closed to exact en fallback.
+    sandbox.__ALOOK_LOCALE_DICT_REV__ = "deadbeef"
+    expect(rt._m(saveId, "Save")).toBe("Save")
+    // 4. Multi-locale dict map with mismatched rev -> fails closed to exact en fallback.
+    delete sandbox.__ALOOK_LOCALE_DICT_LOCALE__
+    sandbox.__ALOOK_LOCALE_DICTS__ = { "zh-CN": { rev: "deadbeef", d: ["WRONG"] } }
+    expect(rt._m(saveId, "Save")).toBe("Save")
 
     // Fast-path parity: Node/SSR ignores __ALOOK_LOCALE__ in favor of ALOOK_BUILD_LOCALE,
     // { locale: null } falls back to getLocale(), and browser fast-path reads __ALOOK_LOCALE__.
@@ -246,8 +340,8 @@ console.log(JSON.stringify(res));`
       runtimeMod.setLocale("en")
       expect(saveMod.common_save()).toBe("Save")
       // overwriteGetLocale disables the __ALOOK_LOCALE__ fast-path
-      runtimeMod.overwriteGetLocale(() => "zh-CN")
-      expect(saveMod.common_save()).toBe("Save ZH")
+      runtimeMod.overwriteGetLocale(() => "ja")
+      expect(saveMod.common_save()).toBe("Save JA")
     } finally {
       g.__ALOOK_LOCALE__ = prevGlobalLocale
       if (prevWindow === undefined) delete g.window
@@ -261,11 +355,8 @@ console.log(JSON.stringify(res));`
       JSON.stringify(
         {
           $schema: "https://inlang.com/schema/inlang-message-format",
+          ...localeMessages["zh-CN"],
           common_save: "Save ZH v2",
-          common_brand: "Alook",
-          // cjk-fixture
-          common_greet: "你好 {name}",
-          common_tag: "#{tag}",
         },
         null,
         2,
@@ -276,6 +367,10 @@ console.log(JSON.stringify(res));`
     expect(nextStamp).not.toBe(initial.stamp)
     const recompiled = ensureParaglide(fixture)
     expect(recompiled.compiled).toBe(true)
-    expect(readFileSync(join(fixture, ".cache/paraglide/messages/common_save.js"), "utf8")).toContain("Save ZH v2")
+    const nextManifest = readLocaleDictManifest(fixture)
+    expect(nextManifest.files["zh-CN"]).not.toBe(manifest.files["zh-CN"])
+    expect(
+      readFileSync(join(fixture, ".cache/paraglide/dicts", nextManifest.files["zh-CN"]!), "utf8"),
+    ).toContain("Save ZH v2")
   })
 })

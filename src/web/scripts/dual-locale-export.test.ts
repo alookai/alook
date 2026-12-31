@@ -3,8 +3,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  assertSyncLocaleDictScriptOrder,
   extractNextStaticRefs,
+  injectSyncLocaleDictScript,
   isLocalizableExportArtifact,
+  stageLocaleDictScripts,
   stageLocalizedExportArtifacts,
 } from "./dual-locale-export"
 import {
@@ -125,6 +128,94 @@ describe("dual-locale static export staging", () => {
     expect(isLocalizableExportArtifact("c/me.html")).toBe(false)
     expect(isLocalizableExportArtifact(".well-known/security.txt")).toBe(false)
     expect(isLocalizableExportArtifact("llms.txt")).toBe(false)
+  })
+
+  it("stages hashed locale dict scripts and enforces sync ordering before hydration chunks", () => {
+    const webRoot = makeTempDir("alook-dict-web-")
+    const baseOut = makeTempDir("alook-dict-base-")
+    const zhOut = makeTempDir("alook-dict-zh-")
+    const dictFile = "zh-CN.a1b2c3d4e5f6.js"
+    const dictUrl = `/_next/static/i18n/${dictFile}`
+
+    writeFixtureFile(
+      webRoot,
+      ".cache/paraglide/dicts/manifest.json",
+      JSON.stringify({
+        baseLocale: "en",
+        locales: ["en", "zh-CN"],
+        rev: "12345678",
+        files: { "zh-CN": dictFile },
+        urls: { "zh-CN": dictUrl },
+      }),
+    )
+    writeFixtureFile(webRoot, `.cache/paraglide/dicts/${dictFile}`, "globalThis.__ALOOK_LOCALE_DICT__=[];")
+    const stagedUrls = stageLocaleDictScripts({ webRoot, baseOutDir: baseOut })
+    expect(stagedUrls).toEqual({ "zh-CN": dictUrl })
+    expect(existsSync(join(baseOut, `_next/static/i18n/${dictFile}`))).toBe(true)
+
+    writeFixtureFile(baseOut, "_next/static/chunks/app-abc.js", "console.log(1)")
+    writeFixtureFile(
+      baseOut,
+      "index.html",
+      '<!doctype html><html lang="en"><head><script src="/_next/static/chunks/app-abc.js"></script></head></html>',
+    )
+    writeFixtureFile(
+      zhOut,
+      "index.html",
+      '<!doctype html><html lang="zh-CN"><head>'
+      + '<script src="/_next/static/chunks/app-abc.js" async=""></script></head></html>',
+    )
+    const ok = stageLocalizedExportArtifacts({
+      baseOutDir: baseOut,
+      localeOutDir: zhOut,
+      locale: "zh-CN",
+      localeDictUrl: dictUrl,
+    })
+    expect(ok.copiedHtmlCount).toBe(1)
+    const stagedIndexHtml = readFileSync(join(baseOut, "_locales/zh-CN/index.html"), "utf8")
+    expect(stagedIndexHtml).toContain(`<script src="${dictUrl}"></script><script src="/_next/static/chunks/app-abc.js"`)
+    expect(injectSyncLocaleDictScript("<head></head>", dictUrl)).toBe(`<head><script src="${dictUrl}"></script></head>`)
+    expect(injectSyncLocaleDictScript("<body></body>", dictUrl)).toBe(`<script src="${dictUrl}"></script><body></body>`)
+    expect(injectSyncLocaleDictScript(stagedIndexHtml, dictUrl)).toBe(stagedIndexHtml)
+
+    expect(() =>
+      assertSyncLocaleDictScriptOrder(
+        `<script async src="${dictUrl}"></script><script src="/_next/static/chunks/app-abc.js"></script>`,
+        dictUrl,
+        "test",
+      ),
+    ).toThrow(/synchronous/)
+    expect(() =>
+      assertSyncLocaleDictScriptOrder(
+        `<script src="/_next/static/chunks/app-abc.js"></script><script src="${dictUrl}"></script>`,
+        dictUrl,
+        "test",
+      ),
+    ).toThrow(/before Next\.js hydration chunks/)
+    expect(() =>
+      assertSyncLocaleDictScriptOrder(
+        '<script src="/_next/static/chunks/app-abc.js"></script>',
+        dictUrl,
+        "test",
+      ),
+    ).toThrow(/missing synchronous locale dictionary script/)
+
+    rmSync(join(baseOut, `_next/static/i18n/${dictFile}`))
+    expect(() =>
+      stageLocalizedExportArtifacts({
+        baseOutDir: baseOut,
+        localeOutDir: zhOut,
+        locale: "zh-CN",
+        localeDictUrl: dictUrl,
+      }),
+    ).toThrow(/missing staged dictionary asset/)
+
+    writeFixtureFile(
+      webRoot,
+      ".cache/paraglide/dicts/manifest.json",
+      JSON.stringify({ files: { "zh-CN": "../escape.js" } }),
+    )
+    expect(() => stageLocaleDictScripts({ webRoot, baseOutDir: baseOut })).toThrow(/Invalid locale dictionary/)
   })
 })
 

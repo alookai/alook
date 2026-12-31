@@ -180,11 +180,17 @@ describe("dispatchAppAction", () => {
     })
     expect(openSettings).toHaveBeenCalledWith("appearance")
 
+    expect(dispatchAppAction({ type: "open_settings", tab: "language" }, deps)).toEqual({
+      ok: true,
+      handled: true,
+    })
+    expect(openSettings).toHaveBeenLastCalledWith("language")
+
     expect(
       dispatchAppAction({ type: "open_server_settings", tab: "overview", fallbackTab: "profile" }, deps),
     ).toEqual({ ok: true, handled: true })
     expect(handledServer).toHaveBeenCalledWith("overview", "profile")
-    expect(openSettings).toHaveBeenCalledTimes(1)
+    expect(openSettings).toHaveBeenCalledTimes(2)
 
     // When openServerSettings returns false or is omitted, falls back to openSettings(fallbackTab).
     const declinedServer = vi.fn(() => false)

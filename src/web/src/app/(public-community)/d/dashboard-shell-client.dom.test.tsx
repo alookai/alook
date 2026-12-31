@@ -1,5 +1,9 @@
+import {
+  community_pages_opening_dashboard,
+} from "#paraglide/messages/community_pages_opening_dashboard"
+import { renderToString } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen, waitFor } from "@/test/react-dom-harness"
+import { act, render, screen, waitFor } from "@/test/react-dom-harness"
 import { dashboardPollInterval } from "@/components/community/pages/alook-dashboard-view"
 
 const mockPathname = vi.fn<() => string | null>()
@@ -79,5 +83,44 @@ describe("DashboardShellClient", () => {
     expect(
       screen.getByText("This dashboard couldn't load right now. Check your connection and try again."),
     ).toBeTruthy()
+  })
+
+  it("gates dashboard fetch behind the loading overlay while SSR or non-en dict script is pending", async () => {
+    mockPathname.mockReturnValue(`/d/${TOKEN}`)
+    const ssrHtml = renderToString(<DashboardShellClient />)
+    expect(ssrHtml).toContain("Opening Dashboard")
+
+    const win = window as Window & {
+      __ALOOK_LOCALE__?: string
+      __ALOOK_LOCALE_DICT_READY__?: Promise<void>
+    }
+    let resolveDict!: () => void
+    win.__ALOOK_LOCALE__ = "zh-CN"
+    win.__ALOOK_LOCALE_DICT_READY__ = new Promise<void>((resolve) => {
+      resolveDict = resolve
+    })
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({ title: "Public Pulse", markdown: VALID_MARKDOWN }),
+    )
+    const view = render(<DashboardShellClient />)
+    try {
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(
+        screen.getByText(community_pages_opening_dashboard({}, { locale: "zh-CN" })),
+      ).toBeTruthy()
+
+      await act(async () => {
+        delete win.__ALOOK_LOCALE_DICT_READY__
+        resolveDict()
+        await Promise.resolve()
+      })
+      await waitFor(() => expect(screen.getByText("$150K")).toBeTruthy())
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      delete win.__ALOOK_LOCALE__
+      delete win.__ALOOK_LOCALE_DICT_READY__
+      view.unmount()
+    }
   })
 })

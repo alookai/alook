@@ -17,7 +17,6 @@ import { community_bots_trigger_clear_event } from "#paraglide/messages/communit
 import { community_bots_trigger_clear_match_rules } from "#paraglide/messages/community_bots_trigger_clear_match_rules"
 import { community_bots_trigger_connected_via } from "#paraglide/messages/community_bots_trigger_connected_via"
 import { community_bots_trigger_copy_err_enter } from "#paraglide/messages/community_bots_trigger_copy_err_enter"
-import { community_bots_trigger_copy_err_manual } from "#paraglide/messages/community_bots_trigger_copy_err_manual"
 import { community_bots_trigger_copy_pairing_code } from "#paraglide/messages/community_bots_trigger_copy_pairing_code"
 import { community_bots_trigger_event_filter } from "#paraglide/messages/community_bots_trigger_event_filter"
 import { community_bots_trigger_feishu_enc_label } from "#paraglide/messages/community_bots_trigger_feishu_enc_label"
@@ -84,7 +83,6 @@ import {
 } from "#paraglide/messages/community_onboarding_no_agents_refreshing"
 import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
 import { community_social_bot_trigger_app_id } from "#paraglide/messages/community_social_bot_trigger_app_id"
-import { security_cmd_copy_aria } from "#paraglide/messages/security_cmd_copy_aria"
 import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { useState, type ReactNode } from "react"
 import {
@@ -99,111 +97,22 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useBotImQrStatus } from "@/hooks/community/use-bot-webhooks"
-import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { getErrorMessage } from "@/lib/api/client"
-import { copyTextToClipboard } from "@/lib/clipboard"
 import { encodeQrCode } from "@/lib/community/qr-code"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 import {
-  DisclosureToggle, MonoInputField, SetupStepsList, TRIGGER_COMPACT_CONTROL_CLASS, TRIGGER_CONTROL_CLASS,
+  CopyableWellField, DisclosureToggle, MonoInputField, SetupStepsList, TRIGGER_COMPACT_CONTROL_CLASS,
+  TRIGGER_CONTROL_CLASS, useCopyText,
 } from "./bot-trigger-primitives"
 
-export { DisclosureToggle, MonoInputField, SetupStepsList, TRIGGER_CONTROL_CLASS }
+export { CopyableWellField, DisclosureToggle, MonoInputField, SetupStepsList, TRIGGER_CONTROL_CLASS }
 
 export function triggerUrlLabel(provider: BotWebhookProvider): string {
   if (isFeishuFamilyProvider(provider)) return "Event Callback URL"
   if (provider === "slack") return "Event Request URL"
   return "Trigger link"
-}
-
-function useCopyText(sourceKey: string) {
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle")
-  const source = useCommunityViewSource(sourceKey)
-
-  const copy = async (text: string) => {
-    const assert = source.capture()
-    try {
-      assert()
-      await copyTextToClipboard(text)
-      assert()
-      setCopyState("copied")
-    } catch (cause) {
-      if (!isAbortError(cause)) {
-        try {
-          assert()
-          setCopyState("error")
-        } catch {
-          return
-        }
-      }
-    }
-  }
-
-  return { copyState, setCopyState, copy }
-}
-
-export function CopyableWellField({
-  id,
-  label,
-  value,
-  testId,
-  compact = false,
-}: {
-  id: string
-  label: string
-  value: string
-  testId: string
-  compact?: boolean
-}) {
-  const { copyState, copy } = useCopyText(`webhook-copy:${id}`)
-  const control = compact ? TRIGGER_COMPACT_CONTROL_CLASS : TRIGGER_CONTROL_CLASS
-
-  return (
-    <div
-      data-slot="invite-link-well"
-      className={compact ? "space-y-1.5 rounded-lg p-2.5" : "space-y-2 rounded-xl p-3"}
-    >
-      <Label htmlFor={id} className="text-xs text-muted-foreground">
-        {label}
-      </Label>
-      <div className={compact ? "flex items-center gap-1.5" : "flex items-center gap-2"}>
-        <Input
-          id={id}
-          data-testid={testId}
-          className={`${control} min-w-0 flex-1 font-mono text-xs`}
-          readOnly
-          value={value}
-          autoComplete="off"
-          spellCheck={false}
-          onFocus={(event) => event.target.select()}
-        />
-        <Button
-          type="button"
-          variant="ghost"
-          size={compact ? "sm" : undefined}
-          className={cn(control, "shrink-0 gap-1.5", compact ? "px-2.5" : "px-3")}
-          aria-label={security_cmd_copy_aria({ command: label })}
-          onClick={() => {
-            void copy(value)
-          }}
-        >
-          {copyState === "copied" ? (
-            <Check className={compact ? "size-3.5" : "size-4"} aria-hidden />
-          ) : (
-            <Copy className={compact ? "size-3.5" : "size-4"} aria-hidden />
-          )}
-          <span>{copyState === "copied" ? common_state_copied() : common_action_copy()}</span>
-        </Button>
-      </div>
-      {copyState === "error" ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          {community_bots_trigger_copy_err_manual()}
-        </p>
-      ) : null}
-    </div>
-  )
 }
 
 export function ExternalSecretSaveForm({

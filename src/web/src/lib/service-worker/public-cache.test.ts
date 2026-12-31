@@ -56,6 +56,7 @@ describe("public service worker cache boundary", () => {
     ["/blog-static/_next/static/media/font.woff2", "fonts"],
     ["/blog/example-article/hero.webp", "images"],
     [script, "assets"],
+    ["/_next/static/i18n/zh-CN.0123456789ab.js", "assets"],
     ["/_next/static/chunks/styles123.css", "assets"],
     ["/_next/static/media/font123.woff2", "assets"],
     ["/_next/static/media/pdf.worker.min.35m0adryw15hm.mjs", "assets"],
@@ -88,6 +89,8 @@ describe("public service worker cache boundary", () => {
     ["/_next/static/PGQscKRC0WsRFC5mS4zSH/_buildManifest.js", "application/javascript"],
     ["/_next/static/PGQscKRC0WsRFC5mS4zSH/_clientMiddlewareManifest.js", "application/javascript"],
     ["/_next/static/PGQscKRC0WsRFC5mS4zSH/_ssgManifest.js", "application/javascript"],
+    ["/_next/static/i18n/zh-CN.0123456789ab.js", "application/javascript"],
+    ["/_next/static/i18n/ja.abcdef012345.js", "text/javascript"],
   ])("caches an explicitly public resource with its real MIME: %s", (path, type) => {
     expect(isPublicAssetRequest(request(path), origin)).toBe(true)
     expect(isPublicAssetResponse(request(path), response({ "Content-Type": type }))).toBe(true)
@@ -161,6 +164,17 @@ describe("public service worker cache boundary", () => {
   })
 
   it.each(["/c", "/c/channels/server/channel", "/sign-in", "/api/community/servers/icon", "/api/community/files/attachment", "/api/auth/get-session", "/_next/image", "/_next/static/chunks/code.js.map", "/_next/static/chunks/data.json", "/_next/static/media/unknown.mjs", "/_next/static/media/other.worker.min.35m0adryw15hm.mjs", "/_next/static/media/pdf.worker.min.mjs", "/_next/static/chunks/pdf.worker.min.35m0adryw15hm.mjs", "/attachments/pdf.worker.min.35m0adryw15hm.mjs", "/landing/unknown.svg", "/landing/people/unknown.webp", "/contact/private.jpeg", "/fonts/dm-sans-600.ttf", "/fonts/jgs5/LICENSE.txt", "/analytics-events.html", "/unknown.json", "/unknown.png", "/serwist/sw.js", "/sw.js"])("excludes private and unknown paths: %s", path => {
+    expect(isPublicAssetPath(path)).toBe(false)
+    expect(isPublicAssetRequest(request(path), origin)).toBe(false)
+    expect(isPublicAssetResponse(request(path), response())).toBe(false)
+  })
+
+  it.each([
+    "/_next/static/i18n/zh-CN.js",
+    "/_next/static/i18n/zh-CN.0123456789ab.js.map",
+    "/_next/static/i18n/nested/zh-CN.0123456789ab.js",
+    "/_next/static/i18n/zh-CN.0123456789AB.js",
+  ])("excludes malformed or unhashed locale dictionary paths: %s", path => {
     expect(isPublicAssetPath(path)).toBe(false)
     expect(isPublicAssetRequest(request(path), origin)).toBe(false)
     expect(isPublicAssetResponse(request(path), response())).toBe(false)

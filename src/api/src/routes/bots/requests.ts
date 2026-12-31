@@ -1,4 +1,22 @@
-import { BOT_CREATION_BODY_MAX_BYTES, BOT_TRIGGER_REQUEST_BODY_MAX_BYTES, BotCreationDecisionSchema, BotCreationSubmitSchema, BotTriggerDecisionSchema, BotTriggerRequestSubmitSchema, BotWebhookCreateSchema, BotWebhookUpdateSchema, EmailSendApprovalCardCreateSchema, V26BotTriggerRequestPayloadSchema, findForbiddenBotSecretField, formatHandle, readBoundedJsonRequest, WS_EVENTS, type BotTriggerStoredResult, type BotWebhookSummary } from "@alook/shared"
+import {
+  BOT_CREATION_BODY_MAX_BYTES,
+  BOT_TRIGGER_REQUEST_BODY_MAX_BYTES,
+  BOT_WEBHOOK_PROVIDER_META,
+  BotCreationDecisionSchema,
+  BotCreationSubmitSchema,
+  BotTriggerDecisionSchema,
+  BotTriggerRequestSubmitSchema,
+  BotWebhookCreateSchema,
+  BotWebhookUpdateSchema,
+  EmailSendApprovalCardCreateSchema,
+  V26BotTriggerRequestPayloadSchema,
+  findForbiddenBotSecretField,
+  formatHandle,
+  readBoundedJsonRequest,
+  WS_EVENTS,
+  type BotTriggerStoredResult,
+  type BotWebhookSummary,
+} from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
@@ -395,19 +413,20 @@ export const botsRequestRoutes = new Hono<AppEnv>()
           }
           const { updateCredentials, ...restUpdate } = updateSpec
           const providedCredentials = pickTriggerCredentials(body)
-          const isEmailCredentialsOnly =
-            row.spec.category === "email"
+          const meta = BOT_WEBHOOK_PROVIDER_META[row.spec.provider]
+          const isDaemonPollCredentialsOnly =
+            (row.spec.category === "email" || row.spec.provider === "wechat")
             && updateCredentials === true
             && Object.keys(restUpdate).length === 0
             && Object.keys(providedCredentials).length === 0
-          if (isEmailCredentialsOnly) {
+          if (isDaemonPollCredentialsOnly) {
             const existing = await queries.communityBotWebhook.getBotWebhookById(
               db,
               actor.userId,
               ownedBot.id,
               targetId,
             )
-            if (!existing || existing.category !== "email") {
+            if (!existing || existing.provider !== row.spec.provider) {
               await release()
               return c.json({ error: "trigger not found" }, 404)
             }
@@ -415,8 +434,11 @@ export const botsRequestRoutes = new Hono<AppEnv>()
             webhook = toBotWebhookSummary(existing, null, machineContext)
             storedResult = toStoredTriggerResult(webhook)
           } else {
+            const rotateFromGeneratedCreds =
+              updateCredentials === true && meta.secretMode === "generated"
             const merged = BotWebhookUpdateSchema.safeParse({
               ...restUpdate,
+              ...(rotateFromGeneratedCreds ? { rotateCredentials: true } : {}),
               ...providedCredentials,
               ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}),
             })

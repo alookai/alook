@@ -457,7 +457,17 @@ function CreatedCode({ result, onDone }: { result: AutomationAccessCodeCreateRes
     </div>
     <div className="space-y-2">
       <label htmlFor="automation-secret" className="block wrap-break-word text-sm font-medium">{result.accessCode.name}</label>
-      <Input id="automation-secret" data-testid={tid.automationSecret} className={`${control} font-mono`} readOnly value={result.secret} autoComplete="off" spellCheck={false} onFocus={(event) => event.target.select()} />
+      <Input
+        id="automation-secret"
+        data-testid={tid.automationSecret}
+        data-alook-touch-audit-ignore=""
+        className="h-9 font-mono text-xs sm:h-8"
+        readOnly
+        value={result.secret}
+        autoComplete="off"
+        spellCheck={false}
+        onFocus={(event) => event.target.select()}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" className={control} onClick={async () => {
           const assert = source.capture()

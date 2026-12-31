@@ -34,6 +34,7 @@ declare global {
   interface WorkerGlobalScope extends SerwistGlobalConfig {
     __SW_MANIFEST: (PrecacheEntry | string)[] | undefined
     __ALOOK_COMMUNITY_ENTRY_ASSETS?: readonly string[]
+    __ALOOK_LOCALE_DICT_URLS?: Readonly<Record<string, string>>
   }
 }
 
@@ -41,6 +42,10 @@ declare const self: ServiceWorkerGlobalScope
 
 const entries = self.__SW_MANIFEST ?? []
 const communityEntryAssets = Array.isArray(self.__ALOOK_COMMUNITY_ENTRY_ASSETS) ? self.__ALOOK_COMMUNITY_ENTRY_ASSETS : []
+const localeDictUrls =
+  self.__ALOOK_LOCALE_DICT_URLS && typeof self.__ALOOK_LOCALE_DICT_URLS === "object"
+    ? self.__ALOOK_LOCALE_DICT_URLS
+    : {}
 const shells = entries.map(entry => typeof entry === "string" ? entry : entry.url).filter(url => communityShellHash(url))
 if (shells.length !== 1) throw new Error("A complete public community shell is required")
 const shellUrl = shells[0]
@@ -181,8 +186,17 @@ self.addEventListener("message", event => {
     return
   }
   if (event.data?.type === WARM_COMMUNITY_ENTRY_ASSETS) {
-    if (event.data.buildId !== WEB_BUILD_ID || !appAssetsHandler || communityEntryAssets.length === 0) return
-    event.waitUntil(warmPublicAssets(self.location.origin, communityEntryAssets, appAssetsHandler, event))
+    if (event.data.buildId !== WEB_BUILD_ID || !appAssetsHandler) return
+    const locale = typeof event.data.locale === "string" ? event.data.locale : undefined
+    const localeDictUrl =
+      locale && Object.prototype.hasOwnProperty.call(localeDictUrls, locale)
+        ? localeDictUrls[locale]
+        : undefined
+    const assetsToWarm = localeDictUrl
+      ? [...communityEntryAssets, localeDictUrl]
+      : communityEntryAssets
+    if (assetsToWarm.length === 0) return
+    event.waitUntil(warmPublicAssets(self.location.origin, assetsToWarm, appAssetsHandler, event))
     return
   }
   if (event.data?.type === WEB_NOTIFICATION_SHOW) {

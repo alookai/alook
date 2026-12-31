@@ -168,6 +168,7 @@ describe("feature spotlight pure-TS contract", () => {
       expect(isValidSpotlightInternalPath(bad)).toBe(false)
     }
 
+    expect(SPOTLIGHT_USER_SETTINGS_TABS).toContain("language")
     expect(SPOTLIGHT_USER_SETTINGS_TABS).toContain("computer_use")
     expect(SPOTLIGHT_SERVER_SETTINGS_TABS).toContain("appearance")
     expect(SPOTLIGHT_DIALOG_IDS).toContain("quick-switcher")

@@ -1,6 +1,14 @@
+import { readFileSync } from "fs"
+import { resolve } from "path"
 import { expect, test } from "./_fixtures/community-fixture"
 import { MIN_TOUCH_TARGET_BOUND, expectMinTouchTarget } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
+
+const ACTIVE_E2E_LOCALES: readonly string[] = (
+  JSON.parse(
+    readFileSync(resolve(__dirname, "../../../project.inlang/settings.json"), "utf8"),
+  ) as { locales: string[] }
+).locales
 
 test("homepage SSR keeps product demos out of the heading tree", async ({ page, request }) => {
   const response = await request.get("/")
@@ -1027,7 +1035,7 @@ test("homepage and /sign-in stay collision-free and overflow-free across en and 
   baseURL,
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
-  for (const locale of ["en", "zh-CN"] as const) {
+  for (const locale of ACTIVE_E2E_LOCALES) {
     await context.addCookies([
       { name: "alook_locale", value: locale, url: baseURL! },
     ])

@@ -9,7 +9,6 @@ const DICT_MANIFEST_SPECIFIER = "#paraglide/dict-manifest"
 
 const RUNTIME_VIRTUAL_ID = "\0alook-paraglide:runtime"
 const BARREL_VIRTUAL_ID = "\0alook-paraglide:messages"
-const LEAF_VIRTUAL_PREFIX = "\0alook-paraglide:msg:"
 const DICT_MANIFEST_VIRTUAL_ID = "\0alook-paraglide:dict-manifest"
 
 const HAS_PLACEHOLDER_RE = /\{[a-zA-Z][a-zA-Z0-9_]*\}/
@@ -336,24 +335,6 @@ function buildVirtualBarrelCode(snap) {
 
 /**
  * @param {ReturnType<ReturnType<typeof createCatalogLoader>["load"]>} snap
- * @param {string} key
- */
-function buildVirtualLeafCode(snap, key) {
-  const enVal = snap.baseCatalog[key]
-  const id = snap.keyToId.get(key)
-  const isParam = snap.paramKeys.has(key)
-  const lines = []
-  if (isParam) {
-    lines.push(`import { _t } from ${JSON.stringify(RUNTIME_SPECIFIER)};`)
-  } else if (id !== undefined) {
-    lines.push(`import { _m } from ${JSON.stringify(RUNTIME_SPECIFIER)};`)
-  }
-  lines.push(buildMessageExportLine(key, enVal, id, isParam), "")
-  return lines.join("\n")
-}
-
-/**
- * @param {ReturnType<ReturnType<typeof createCatalogLoader>["load"]>} snap
  */
 function buildVirtualDictManifestCode(snap) {
   return [
@@ -396,10 +377,11 @@ export function createParaglideVirtualPlugin(webRoot) {
 
   function invalidateGraph() {
     loader.invalidate()
-    if (!devServer?.moduleGraph) return
+    const graph = devServer?.moduleGraph
+    if (!graph) return
     for (const id of [RUNTIME_VIRTUAL_ID, BARREL_VIRTUAL_ID, DICT_MANIFEST_VIRTUAL_ID]) {
-      const mod = devServer.moduleGraph.getModuleById(id)
-      if (mod) devServer.moduleGraph.invalidateModule(mod)
+      const mod = graph.getModuleById(id)
+      if (mod) graph.invalidateModule(mod)
     }
   }
 
@@ -427,19 +409,13 @@ export function createParaglideVirtualPlugin(webRoot) {
         snap = loader.load(false)
         if (!snap.keySet.has(key)) return null
       }
-      return `${LEAF_VIRTUAL_PREFIX}${key}`
+      return BARREL_VIRTUAL_ID
     },
     /** @param {string} id */
     load(id) {
-      if (id === RUNTIME_VIRTUAL_ID) return buildVirtualRuntimeCode(loader.load(false))
-      if (id === BARREL_VIRTUAL_ID) return buildVirtualBarrelCode(loader.load(false))
-      if (id === DICT_MANIFEST_VIRTUAL_ID) return buildVirtualDictManifestCode(loader.load(false))
-      if (id.startsWith(LEAF_VIRTUAL_PREFIX)) {
-        const key = id.slice(LEAF_VIRTUAL_PREFIX.length)
-        const snap = loader.load(false)
-        if (!snap.keySet.has(key)) return null
-        return buildVirtualLeafCode(snap, key)
-      }
+      if (id === RUNTIME_VIRTUAL_ID) return buildVirtualRuntimeCode(loader.load(true))
+      if (id === BARREL_VIRTUAL_ID) return buildVirtualBarrelCode(loader.load(true))
+      if (id === DICT_MANIFEST_VIRTUAL_ID) return buildVirtualDictManifestCode(loader.load(true))
       return null
     },
   }

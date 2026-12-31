@@ -57,7 +57,27 @@ describe("complete build shell and worker staging", () => {
     expect(options?.esbuildOptions).toEqual({ format: "iife", sourcemap: false, minify: true, define: {
       "process.env.NODE_ENV": JSON.stringify("production"), "process.env.NEXT_PUBLIC_WEB_BUILD_ID": JSON.stringify("fixture-build"),
       "self.__ALOOK_COMMUNITY_ENTRY_ASSETS": JSON.stringify([]),
+      "self.__ALOOK_LOCALE_DICT_URLS": JSON.stringify({}),
     } })
+  })
+  it("injects allowlisted locale dict URLs into SW define without precaching them", async () => {
+    const root = fixture()
+    mkdirSync(resolve(root, ".cache/paraglide/dicts"), { recursive: true })
+    writeFileSync(
+      resolve(root, ".cache/paraglide/dicts/manifest.json"),
+      JSON.stringify({
+        urls: {
+          "zh-CN": "/_next/static/i18n/zh-CN.0123456789ab.js",
+          bad: "/api/private.js",
+        },
+      }),
+    )
+    await stageServiceWorker(root)
+    const options = mocks.options as RouteOptions | null
+    const define = (options?.esbuildOptions as { define?: Record<string, string> } | undefined)?.define
+    expect(JSON.parse(define?.["self.__ALOOK_LOCALE_DICT_URLS"] ?? "{}")).toEqual({
+      "zh-CN": "/_next/static/i18n/zh-CN.0123456789ab.js",
+    })
   })
   it("retains only the current shell, core community boot assets, build manifests, and favicon while excluding non-boot and private assets", async () => {
     const root = fixture()

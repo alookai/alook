@@ -103,17 +103,17 @@ export function ServerSetupRequestCard({
       data-message-interactive-surface=""
     >
       <article
-        className="relative flex w-full min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3.5"
+        className="relative flex w-full min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-card p-3"
         aria-label={request.name}
       >
-        <div className="flex items-start gap-3">
+        <div className="flex items-start gap-2.5">
           <ServerIcon
             id={seed}
             name={request.name}
             initial={avatarInitial(request.name)}
             icon={null}
-            size={44}
-            className="shrink-0 rounded-xl"
+            size={36}
+            className="shrink-0 rounded-lg"
           />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <div className="flex items-center justify-between gap-2">
@@ -140,7 +140,7 @@ export function ServerSetupRequestCard({
             </div>
             <p
               title={request.createdServer ? request.createdServer.handle : request.name}
-              className="flex min-w-0 items-baseline text-base font-semibold leading-snug tracking-tight text-foreground"
+              className="flex min-w-0 items-baseline text-sm font-semibold leading-snug tracking-tight text-foreground"
             >
               <span className="min-w-0 truncate">{request.name}</span>
               {request.createdServer && (
@@ -150,7 +150,7 @@ export function ServerSetupRequestCard({
               )}
             </p>
             {request.description && (
-              <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+              <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">
                 {request.description}
               </p>
             )}
@@ -160,9 +160,18 @@ export function ServerSetupRequestCard({
         <OverlayScrollArea
           className="flex min-h-0 flex-col"
           viewportProps={{ tabIndex: 0, "aria-label": `${request.name} reason` }}
-          viewportClassName="max-h-24 overscroll-y-contain rounded-sm pr-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          viewportClassName={
+            "max-h-20 overscroll-y-contain rounded-sm pr-1 outline-none " +
+            "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          }
         >
-          <p className="wrap-anywhere whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
+          <p
+            className={
+              pending
+                ? "wrap-anywhere whitespace-pre-wrap text-xs leading-5 text-muted-foreground"
+                : "line-clamp-2 wrap-anywhere whitespace-pre-wrap text-xs leading-5 text-muted-foreground"
+            }
+          >
             {request.reason}
           </p>
         </OverlayScrollArea>
@@ -195,11 +204,11 @@ export function ServerSetupRequestCard({
             <Button
               size="sm"
               variant="outline"
-              className="h-9 gap-1.5"
+              className="h-8 gap-1.5"
               data-testid={tid.serverSetupOpen}
               onClick={() => uiHandlers.navigate?.(request.createdServer!.id, request.createdServer!.defaultChannelId)}
             >
-              {community_social_server_setup_open()}
+              <span>{community_social_server_setup_open()}</span>
               <ArrowUpRight aria-hidden className="size-3.5" />
             </Button>
           )}
@@ -215,7 +224,7 @@ export function ServerSetupRequestCard({
           )}
           <div className="flex justify-start gap-2" aria-busy={decide.isPending}>
             <Button
-              size="lg"
+              size="default"
               disabled={decide.isPending}
               data-testid={tid.serverSetupApprove}
               onClick={() => submit("approve")}
@@ -225,7 +234,7 @@ export function ServerSetupRequestCard({
                 : community_settings_create_server_submit()}
             </Button>
             <Button
-              size="lg"
+              size="default"
               variant="ghost"
               disabled={decide.isPending}
               data-testid={tid.serverSetupDecline}

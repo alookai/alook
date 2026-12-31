@@ -146,11 +146,11 @@ test.describe("Inbox/read refresh ownership", () => {
     await trigger.click()
     const card = page.getByTestId(tid.inboxUnreadCard(channelId))
     const sibling = page.getByTestId(tid.inboxUnreadCard(siblingId))
-    await expect(card.getByLabel("1 unread message")).toBeVisible()
     await expect(sibling).toBeVisible()
     await expect(count).toHaveAttribute("data-count", "2")
     try {
       await focusInboxDeckCard(page, tid.inboxUnreadCard(channelId))
+      await expect(card.getByLabel("1 unread message")).toBeVisible()
       await card.getByTestId(tid.inboxMarkChannelRead(channelId)).click()
       await expect(card).toHaveCount(0)
       await expect(sibling).toBeVisible()
@@ -163,8 +163,8 @@ test.describe("Inbox/read refresh ownership", () => {
       await expect(count).toHaveAttribute("data-count", "2")
       const later = `Later ${stamp}`
       await seed.seedMessage("alice", channelId, later)
-      await expect(card.getByLabel("2 unread messages")).toBeVisible()
       await focusInboxDeckCard(page, tid.inboxUnreadCard(channelId))
+      await expect(card.getByLabel("2 unread messages")).toBeVisible()
       const receipt = page.waitForResponse(response => response.request().method() === "PUT" && response.url().endsWith(`/channels/${channelId}/read`))
       await retry.click()
       expect((await receipt).status()).toBe(200)

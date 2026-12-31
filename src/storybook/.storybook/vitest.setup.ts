@@ -4,6 +4,7 @@ import { afterEach as vitestAfterEach } from "vitest"
 import { page, userEvent } from "vitest/browser"
 import { clearMessageListHeightCache } from "@/components/community/messages/list/message-list-height-cache"
 import { countUtilitiesLayerSheets } from "../audit/focus-geometry-audit"
+import { resetStoryLocaleState } from "../audit/story-locale-reset"
 import {
   createPerformanceMetricsCollector,
   createRuntimeHygieneCollector,
@@ -144,6 +145,7 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
   }
 }).__alookStoryAuditHooks = {
   beforeEach(context) {
+    resetStoryLocaleState()
     clearMessageListHeightCache()
     activeAudit?.runtime.dispose()
     activeAudit?.perf.dispose()
@@ -159,6 +161,7 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
       perf: createPerformanceMetricsCollector(),
     }
     return () => {
+      resetStoryLocaleState()
       document.body.style.padding = prevBodyPadding
       activeAudit?.runtime.dispose()
       activeAudit?.perf.dispose()

@@ -277,22 +277,23 @@ describe("Daemon background-wake cooldown gates", () => {
       source: 'export default async function () { return { fire: true, prompt: "ping" }; }',
       start: true,
     });
+    try {
+      // Periodic scheduled ticks skipped cleanly with 0 failures and trigger still enabled
+      await mgr.runScheduledTick("bot_1", summary.id);
+      await mgr.runScheduledTick("bot_1", summary.id);
+      expect(deliverWake).not.toHaveBeenCalled();
+      const afterSkip = mgr.status("bot_1", summary.id);
+      expect("trigger" in afterSkip && afterSkip.trigger.consecutiveFailures).toBe(0);
+      expect("trigger" in afterSkip && afterSkip.trigger.enabled).toBe(true);
 
-    // Periodic scheduled ticks skipped cleanly with 0 failures and trigger still enabled
-    await mgr.runScheduledTick("bot_1", summary.id);
-    await mgr.runScheduledTick("bot_1", summary.id);
-    expect(deliverWake).not.toHaveBeenCalled();
-    const afterSkip = mgr.status("bot_1", summary.id);
-    expect("trigger" in afterSkip && afterSkip.trigger.consecutiveFailures).toBe(0);
-    expect("trigger" in afterSkip && afterSkip.trigger.enabled).toBe(true);
-
-    // Manual runNow bypasses scheduled cooldown gate (even while trigger is running)
-    mgr.runNow("bot_1", summary.id);
-    await vi.waitFor(() => {
-      expect(deliverWake).toHaveBeenCalledTimes(1);
-    }, { timeout: 5_000 });
-
-    await mgr.stopAll();
+      // Manual runNow bypasses scheduled cooldown gate (even while trigger is running)
+      mgr.runNow("bot_1", summary.id);
+      await vi.waitFor(() => {
+        expect(deliverWake).toHaveBeenCalledTimes(1);
+      }, { timeout: 5_000 });
+    } finally {
+      await mgr.stopAll();
+    }
   });
 
   it("suppresses schrun_ cloud schedules in AgentRouter while keeping human agent:wake allowed and clearing on reset/config", async () => {
@@ -426,23 +427,26 @@ describe("Daemon background-wake cooldown gates", () => {
       canRunBackgroundWake: () => false,
     });
 
-    mgr.register("bot_grok", {
-      runtimeConfig: { version: 1, runtime: "grok", model: { kind: "default" }, mode: "default" } as never,
-    });
-    mgr.deliver("bot_grok", { id: "m1", text: "hello" });
+    try {
+      mgr.register("bot_grok", {
+        runtimeConfig: { version: 1, runtime: "grok", model: { kind: "default" }, mode: "default" } as never,
+      });
+      mgr.deliver("bot_grok", { id: "m1", text: "hello" });
 
-    await vi.waitFor(() => {
-      expect(errors).toEqual([{
+      await vi.waitFor(() => {
+        expect(errors).toEqual([{
+          code: "authentication_required",
+          message: "Grok authentication failed; run `grok login` and retry",
+        }]);
+      });
+      expect(runtimeErrors).toEqual([{
+        agentId: "bot_grok",
         code: "authentication_required",
         message: "Grok authentication failed; run `grok login` and retry",
       }]);
-    });
-    expect(runtimeErrors).toEqual([{
-      agentId: "bot_grok",
-      code: "authentication_required",
-      message: "Grok authentication failed; run `grok login` and retry",
-    }]);
-    await mgr.stopAll();
+    } finally {
+      await mgr.stopAll();
+    }
   });
 
   it("suppresses maintain_idle_memory effect during cooldown and gates DaemonRecovery interrupted_turn/marked_reconnect", async () => {

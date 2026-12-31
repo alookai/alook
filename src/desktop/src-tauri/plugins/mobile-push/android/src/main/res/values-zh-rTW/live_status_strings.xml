@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alook_channel_live_status">即時狀態</string> <!-- cjk-fixture -->
+    <string name="alook_live_chip_live">%1$d進行中</string> <!-- cjk-fixture -->
+    <string name="alook_live_chip_live_overflow">99+進行中</string> <!-- cjk-fixture -->
+    <string name="alook_live_chip_need">%1$d待處理</string> <!-- cjk-fixture -->
+    <string name="alook_live_chip_need_overflow">99+待處理</string> <!-- cjk-fixture -->
+    <string name="alook_live_chip_task">%1$d任務</string> <!-- cjk-fixture -->
+    <string name="alook_live_chip_task_overflow">99+任務</string> <!-- cjk-fixture -->
+    <string name="alook_live_count_live">%1$d 進行中</string> <!-- cjk-fixture -->
+    <string name="alook_live_count_needs_you">%1$d 待處理</string> <!-- cjk-fixture -->
+    <plurals name="alook_live_count_tasks">
+        <item quantity="other">%1$d 個任務</item> <!-- cjk-fixture -->
+    </plurals>
+    <string name="alook_live_action_review">去確認</string> <!-- cjk-fixture -->
+    <string name="alook_live_action_open_tasks">查看任務</string> <!-- cjk-fixture -->
+    <string name="alook_live_status_review_ready">待確認</string> <!-- cjk-fixture -->
+    <string name="alook_live_status_blocked">已受阻</string> <!-- cjk-fixture -->
+    <string name="alook_live_status_working">處理中</string> <!-- cjk-fixture -->
+    <string name="alook_live_status_live">進行中</string> <!-- cjk-fixture -->
+    <string name="alook_live_status_active_sessions">%1$d 個活躍</string> <!-- cjk-fixture -->
+</resources>

@@ -122,6 +122,12 @@ internal fun pushDismissalLedgerShouldSuppressAlert(
     return pushDismissalLedgerIsFresh(match.updatedAtMs, nowMs) && seq <= match.watermarkSeq
 }
 
+internal enum class ConversationDismissAction {
+    IGNORE,
+    REPOST_PRUNED,
+    CANCEL,
+}
+
 internal fun mobilePushNotificationShouldCancelForDismissal(
     tag: String?,
     extrasSeq: Long?,
@@ -130,10 +136,15 @@ internal fun mobilePushNotificationShouldCancelForDismissal(
     postTimeMs: Long,
     dismissal: MobilePushDismissal,
 ): Boolean {
-    val parsed = parseMobilePushNotificationTag(tag) ?: return false
-    if (parsed.viewerUserId != dismissal.viewerUserId) return false
+    val parsed = parseAnyMobilePushNotificationTag(tag) ?: return false
+    val (viewerUserId, targetId) = when (parsed) {
+        is ParsedMobilePushTag.Conversation -> parsed.viewerUserId to parsed.targetId
+        is ParsedMobilePushTag.MessageV2 -> parsed.viewerUserId to parsed.targetId
+        is ParsedMobilePushTag.Summary -> return false
+    }
+    if (viewerUserId != dismissal.viewerUserId) return false
     if (dismissal.targetId != null) {
-        if (parsed.targetId != dismissal.targetId) return false
+        if (targetId != dismissal.targetId) return false
         val readThroughSeq = dismissal.readThroughSeq
         if (readThroughSeq != null && extrasSeq != null && extrasSeq > 0L) return extrasSeq <= readThroughSeq
         return postTimeMs <= dismissal.issuedAtMs
@@ -145,4 +156,51 @@ internal fun mobilePushNotificationShouldCancelForDismissal(
         else -> false
     }
     return scopeMatches && postTimeMs <= dismissal.issuedAtMs
+}
+
+internal fun decideConversationDismissAction(
+    tag: String?,
+    stackedEntries: List<StackedPushMessage>,
+    extrasSeq: Long?,
+    extrasTargetKind: String?,
+    extrasServerId: String?,
+    postTimeMs: Long,
+    dismissal: MobilePushDismissal,
+): ConversationDismissAction {
+    val parsed = parseAnyMobilePushNotificationTag(tag) ?: return ConversationDismissAction.IGNORE
+    if (parsed is ParsedMobilePushTag.Summary) return ConversationDismissAction.IGNORE
+    val (viewerUserId, targetId) = when (parsed) {
+        is ParsedMobilePushTag.Conversation -> parsed.viewerUserId to parsed.targetId
+        is ParsedMobilePushTag.MessageV2 -> parsed.viewerUserId to parsed.targetId
+        is ParsedMobilePushTag.Summary -> return ConversationDismissAction.IGNORE
+    }
+    if (viewerUserId != dismissal.viewerUserId) return ConversationDismissAction.IGNORE
+    if (dismissal.targetId != null && targetId != dismissal.targetId) {
+        return ConversationDismissAction.IGNORE
+    }
+    if (dismissal.targetId == null) {
+        val scopeMatches = when (dismissal.scope) {
+            "all" -> true
+            "dm" -> extrasTargetKind == "dm" || (extrasTargetKind == null && extrasServerId == null)
+            "server" -> extrasTargetKind == "server" || extrasServerId != null
+            else -> false
+        }
+        if (!scopeMatches) return ConversationDismissAction.IGNORE
+    }
+    if (stackedEntries.isEmpty()) {
+        return if (mobilePushNotificationShouldCancelForDismissal(
+                tag, extrasSeq, extrasTargetKind, extrasServerId, postTimeMs, dismissal,
+            )
+        ) {
+            ConversationDismissAction.CANCEL
+        } else {
+            ConversationDismissAction.IGNORE
+        }
+    }
+    val remaining = pruneStackedMessagesForDismissal(stackedEntries, dismissal)
+    return when {
+        remaining.isEmpty() -> ConversationDismissAction.CANCEL
+        remaining.size < stackedEntries.size -> ConversationDismissAction.REPOST_PRUNED
+        else -> ConversationDismissAction.IGNORE
+    }
 }

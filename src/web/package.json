@@ -210,6 +210,10 @@
       "types": "./blog/blog-og-routes.d.ts",
       "default": "./blog/out/_internal/blog-og-routes.js"
     },
+    "#paraglide/dict-manifest": {
+      "types": "./.cache/paraglide/dicts/manifest.d.ts",
+      "default": "./.cache/paraglide/dicts/manifest.js"
+    },
     "#paraglide/messages": {
       "types": "./.cache/paraglide/messages.d.ts",
       "default": "./.cache/paraglide/messages.js"

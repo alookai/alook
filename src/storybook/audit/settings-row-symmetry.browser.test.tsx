@@ -10,6 +10,7 @@ import { BusinessFixtures } from "../preview/business-fixtures"
 import { SAMPLE_DB_PARTNER_PACK } from "../stories/business/server-themes-fixtures"
 import { BotPiiList } from "@/components/community/bots/bot-pii-list"
 import { AppearanceSettings } from "@/components/community/settings/appearance-settings"
+import { LanguageSettings } from "@/components/community/settings/language-settings"
 import { AutomationCodeForm } from "@/components/community/settings/automation-settings"
 import { ServerSettingsAdminTheme } from "@/components/community/settings/server-settings-theme"
 import { InboxPopover } from "@/components/community/shell/inbox/community-inbox-popover"
@@ -77,24 +78,22 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
       expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1)
 
       const rows = Array.from(card.children) as HTMLElement[]
-      expect(rows).toHaveLength(3)
+      expect(rows).toHaveLength(2)
 
       const metrics = rows.map((row) => {
         const label = row.querySelector<HTMLElement>('[data-slot="label"]')!
-        const tabsList = row.querySelector<HTMLElement>('[data-slot="tabs-list"]')
-        const selectTrigger = row.querySelector<HTMLElement>('[data-slot="select-trigger"]')
-        const control = tabsList ?? selectTrigger!
-        const controlBox = tabsList?.closest<HTMLElement>('[data-slot="tabs-list-scroll"]') ?? control
+        const tabsList = row.querySelector<HTMLElement>('[data-slot="tabs-list"]')!
+        const controlBox = tabsList.closest<HTMLElement>('[data-slot="tabs-list-scroll"]') ?? tabsList
         const triggers = Array.from(row.querySelectorAll<HTMLElement>('[data-slot="tabs-trigger"]'))
         const rowStyle = getComputedStyle(row)
         expect(rowStyle.borderTopWidth).toBe("0px")
         expect(rowStyle.borderBottomWidth).toBe("0px")
         expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth + 1)
-        expect(control.scrollWidth).toBeLessThanOrEqual(control.clientWidth + 1)
+        expect(tabsList.scrollWidth).toBeLessThanOrEqual(tabsList.clientWidth + 1)
         for (const trigger of triggers) {
           expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1)
         }
-        const tStyle = triggers[0] ? getComputedStyle(triggers[0]) : null
+        const tStyle = getComputedStyle(triggers[0]!)
         const labelRect = label.getBoundingClientRect()
         const controlRect = controlBox.getBoundingClientRect()
         return {
@@ -102,9 +101,7 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
           stacked: controlRect.top >= labelRect.bottom - 1,
           controlLeft: controlRect.left,
           controlRight: controlRect.right,
-          typography: tStyle
-            ? [tStyle.fontSize, tStyle.fontWeight, tStyle.paddingLeft, tStyle.paddingRight]
-            : null,
+          typography: [tStyle.fontSize, tStyle.fontWeight, tStyle.paddingLeft, tStyle.paddingRight],
         }
       })
 
@@ -112,15 +109,39 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
         expect(m.direction).toBe(expectedDirection)
         expect(m.stacked).toBe(expectedDirection === "column")
       }
-      const tabsMetrics = metrics.filter((m) => m.typography !== null)
-      expect(tabsMetrics).toHaveLength(2)
-      expect(tabsMetrics[1]!.typography).toEqual(tabsMetrics[0]!.typography)
-      for (const m of metrics.slice(1)) {
-        const edgeDelta = expectedDirection === "column"
-          ? Math.abs(metrics[0]!.controlLeft - m.controlLeft)
-          : Math.abs(metrics[0]!.controlRight - m.controlRight)
-        expect(edgeDelta).toBeLessThanOrEqual(1)
-      }
+      expect(metrics[1]!.typography).toEqual(metrics[0]!.typography)
+      const edgeDelta = expectedDirection === "column"
+        ? Math.abs(metrics[0]!.controlLeft - metrics[1]!.controlLeft)
+        : Math.abs(metrics[0]!.controlRight - metrics[1]!.controlRight)
+      expect(edgeDelta).toBeLessThanOrEqual(1)
+    },
+  )
+
+  it.each([
+    { widthPx: 358, expectedDirection: "column" as const, scale: "default" as const },
+    { widthPx: 414, expectedDirection: "column" as const, scale: "default" as const },
+    { widthPx: 576, expectedDirection: "row" as const, scale: "default" as const },
+    { widthPx: 350, expectedDirection: "column" as const, scale: "xlarge" as const },
+    { widthPx: 640, expectedDirection: "row" as const, scale: "xlarge" as const },
+  ])(
+    "keeps Language selector row responsive with zero horizontal overflow (width=$widthPx, scale=$scale)",
+    async ({ widthPx, expectedDirection, scale }) => {
+      if (scale === "xlarge") document.documentElement.setAttribute(TEXT_SCALE_ATTR, "xlarge")
+      const host = await mountAtWidth(<LanguageSettings />, widthPx)
+      const card = host.querySelector<HTMLElement>("[data-language-settings-group]")!
+      expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1)
+
+      const row = card.firstElementChild as HTMLElement
+      const label = row.querySelector<HTMLElement>('[data-slot="label"]')!
+      const trigger = row.querySelector<HTMLElement>('[data-slot="select-trigger"]')!
+      const rowStyle = getComputedStyle(row)
+      expect(rowStyle.flexDirection).toBe(expectedDirection)
+      expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth + 1)
+      expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1)
+
+      const labelRect = label.getBoundingClientRect()
+      const triggerRect = trigger.getBoundingClientRect()
+      expect(triggerRect.top >= labelRect.bottom - 1).toBe(expectedDirection === "column")
     },
   )
 

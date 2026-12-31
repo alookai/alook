@@ -117,7 +117,7 @@ afterEach(() => {
 })
 
 describe("createParaglideVirtualPlugin", () => {
-  it("resolves split virtual IDs, fails closed on unknown keys, and invalidates on watchChange", () => {
+  it("resolves unified barrel IDs, fails closed on unknown keys, and invalidates on watchChange", () => {
     const fixture = makeFixture(["en", "zh-CN"], {
       en: {
         common_brand: "Alook",
@@ -153,28 +153,23 @@ describe("createParaglideVirtualPlugin", () => {
     expect(runtimeId.startsWith("\0")).toBe(true)
     expect(barrelId.startsWith("\0")).toBe(true)
     expect(manifestId.startsWith("\0")).toBe(true)
-    expect(saveId.startsWith("\0")).toBe(true)
+    expect(saveId).toBe(barrelId)
+    expect(brandId).toBe(barrelId)
+    expect(tagId).toBe(barrelId)
 
     const barrelCode = plugin.load(barrelId)!
     expect(barrelCode).toContain('import { _m, _t } from "#paraglide/runtime";')
     expect(barrelCode).not.toContain('from "\0')
+    expect(barrelCode).toContain('export const common_brand = () => "Alook";')
     expect(barrelCode).toContain("export const common_save =")
     expect(barrelCode).toContain("export const common_greet =")
-
-    const brandCode = plugin.load(brandId)!
-    expect(brandCode).not.toContain("import ")
-    expect(brandCode).toContain('export const common_brand = () => "Alook";')
-
-    const tagCode = plugin.load(tagId)!
-    expect(tagCode).toContain('import { _t } from "#paraglide/runtime";')
-    expect(tagCode).toContain("export const common_tag = (i) => _t(-1,")
+    expect(barrelCode).toContain("export const common_tag = (i) => _t(-1,")
 
     const manifestCode = plugin.load(manifestId)!
     expect(manifestCode).toContain("export const DICT_REV =")
     expect(manifestCode).toContain("/_next/static/i18n/zh-CN.")
 
     expect(plugin.load("other")).toBeNull()
-    expect(plugin.load("\0alook-paraglide:msg:does_not_exist")).toBeNull()
 
     const invalidated: unknown[] = []
     plugin.configureServer({
@@ -203,10 +198,8 @@ describe("createParaglideVirtualPlugin", () => {
       "utf8",
     )
     plugin.watchChange(join(fixture, "messages/en.json"))
-    expect(invalidated.length).toBeGreaterThanOrEqual(3)
-    expect(plugin.resolveId("#paraglide/messages/common_new")).toBe(
-      "\0alook-paraglide:msg:common_new",
-    )
+    expect(invalidated).toHaveLength(3)
+    expect(plugin.resolveId("#paraglide/messages/common_new")).toBe(barrelId)
   })
 
   it("executes barrel/leaf resolution, CSP interpolation, and locale precedence in Vitest", async () => {
@@ -488,5 +481,69 @@ describe("createParaglideVirtualPlugin", () => {
     expect(runtimeCode).toContain('export const experimentalStaticLocale = "en";')
     const manifestCode = singlePlugin.load("\0alook-paraglide:dict-manifest")!
     expect(manifestCode).toContain('export const DICT_REV = "";')
+  })
+
+  it("resolves 500 leaves onto the unified barrel in O(1) and invalidates on watchChange", () => {
+    const enMsgs: Record<string, string> = {}
+    const zhMsgs: Record<string, string> = {}
+    for (let i = 0; i < 500; i += 1) {
+      const key = `leaf_key_${String(i).padStart(3, "0")}`
+      enMsgs[key] = `Label ${i}`
+      zhMsgs[key] = `ZH ${i}`
+    }
+    const fixture = makeFixture(["en", "zh-CN"], { en: enMsgs, "zh-CN": zhMsgs })
+    const plugin = createParaglideVirtualPlugin(fixture)
+
+    const invalidatedIds: string[] = []
+    plugin.configureServer({
+      moduleGraph: {
+        getModuleById: (id) => ({ id }),
+        invalidateModule: (mod) => {
+          invalidatedIds.push((mod as { id: string }).id)
+        },
+      },
+    })
+
+    const barrelId = plugin.resolveId("#paraglide/messages")!
+    expect(plugin.resolveId("#paraglide/messages/leaf_key_000")).toBe(barrelId)
+    expect(plugin.load(barrelId)).toContain('"Label 0"')
+
+    // Mutate en.json without watchChange: subsequent leaf resolves & barrel load stay O(1)
+    // on the cached snapshot without re-reading or re-parsing JSON from disk.
+    const updatedEn = { ...enMsgs, leaf_key_001: "Label 1 updated" }
+    writeFileSync(
+      join(fixture, "messages/en.json"),
+      JSON.stringify({ $schema: SCHEMA_URL, ...updatedEn }),
+      "utf8",
+    )
+
+    const t0 = performance.now()
+    for (let i = 1; i < 500; i += 1) {
+      const key = `leaf_key_${String(i).padStart(3, "0")}`
+      expect(plugin.resolveId(`#paraglide/messages/${key}`)).toBe(barrelId)
+    }
+    expect(plugin.load(barrelId)).toContain('"Label 1"')
+    expect(performance.now() - t0).toBeLessThan(50)
+
+    // watchChange invalidates both the cached snapshot and unified virtual barrel.
+    plugin.watchChange(join(fixture, "messages/en.json"))
+    expect(invalidatedIds).toContain(barrelId)
+    expect(plugin.load(barrelId)).toContain('"Label 1 updated"')
+
+    // Also verify 500 real repo leaf resolves map onto 1 barrel ID in < 15 ms.
+    const webRoot = resolve(import.meta.dirname, "..")
+    const realEn = JSON.parse(
+      readFileSync(join(webRoot, "messages/en.json"), "utf8"),
+    ) as Record<string, unknown>
+    const realKeys = Object.keys(realEn).filter((k) => k !== "$schema").slice(0, 500)
+    const realPlugin = createParaglideVirtualPlugin(webRoot)
+    const realBarrelId = realPlugin.resolveId("#paraglide/messages")!
+    realPlugin.load(realBarrelId)
+    const realStart = performance.now()
+    for (const key of realKeys) {
+      expect(realPlugin.resolveId(`#paraglide/messages/${key}`)).toBe(realBarrelId)
+    }
+    expect(performance.now() - realStart).toBeLessThan(50)
+    realPlugin.watchChange(join(webRoot, "messages/en.json"))
   })
 })

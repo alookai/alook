@@ -230,6 +230,19 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
   })
 
   it("catches JSX-in-props, conditional expressions, and UI config objects without false positives", () => {
+    const emptyLabelHit = scanHardcodedCopyInSource(
+      "src/web/src/components/empty-label.tsx",
+      `export function EmptyLabelLeaky({ cond }: { cond: boolean }) {
+        return (
+          <>
+            <List emptyLabel="No items" />
+            <List emptyLabel={cond ? "No matches found" : "No items yet"} />
+          </>
+        )
+      }`,
+    )
+    expect(emptyLabelHit).toEqual({ base: 0, blindSpot: 3, total: 3 })
+
     const leaky = scanHardcodedCopyInSource(
       "src/web/src/components/leaky.tsx",
       `const TABS = [

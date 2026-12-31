@@ -1,6 +1,6 @@
 import React from "react"
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
+import { fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { AutomationPermissionSchema, RATE_LIMITS, type AutomationAccessCode } from "@alook/shared"
 import { ApiError } from "@/lib/errors"
 import { AutomationCodeForm, AutomationSettings } from "./automation-settings"
@@ -318,6 +318,21 @@ describe("Automation settings", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Copy failed. Select the code and copy it manually.")
     expect(screen.getByDisplayValue("synthetic-only-copy-test")).toHaveAttribute("readonly")
     copy.mockRestore()
+  })
+  it("selects the read-only access code input when focused", async () => {
+    const user = setupUser()
+    state.execute.mockImplementation(async (_command, created) =>
+      created?.({ accessCode: fixture, secret: "synthetic-focus-select-test" }),
+    )
+    render(<AutomationSettings userId="owner" />)
+    await user.click(screen.getByRole("button", { name: "Create access code" }))
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "Focus test")
+    await user.click(screen.getByRole("button", { name: "Create access code" }))
+    const secretInput = (await screen.findByDisplayValue("synthetic-focus-select-test")) as HTMLInputElement
+    const selectSpy = vi.spyOn(secretInput, "select")
+    fireEvent.focus(secretInput)
+    expect(selectSpy).toHaveBeenCalledOnce()
+    selectSpy.mockRestore()
   })
   it("shows a compact permission summary and preserves expiration when editing details", async () => {
     state.data = { accessCodes: [fixture] }; state.execute.mockResolvedValue(undefined)

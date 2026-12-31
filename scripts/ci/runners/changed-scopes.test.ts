@@ -36,9 +36,10 @@ function nativeRepository() {
     if (!existsSync(join(source, file))) continue
     const target = join(root, file)
     mkdirSync(dirname(target), { recursive: true })
-    const metadata = /(?:^|\/)package\.json$/.test(file) || /\.json$/.test(file)
+    const metadata = /(?:^|\/)package\.json$/.test(file) || file.endsWith(".json")
       || ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "turbo.json", ".gitignore", "codecov.yml"].includes(file)
       || /^scripts\/ci\/.*\.mjs$/.test(file) || file === "scripts/workspace-packages.mjs"
+      || file === "src/web/.gitignore" || file === "src/web/scripts/ensure-paraglide.mjs"
     writeFileSync(target, metadata ? readFileSync(join(source, file)) : "")
   }
   symlinkSync(join(source, "node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir")
@@ -1133,7 +1134,9 @@ describe("canonical execution plan", () => {
   it("runs the dual-build update gate only for update-mechanism sources, full plans and never main smoke", () => {
     const updateGateSources = [
       "src/web/src/app/sw.ts",
+      "src/web/scripts/dual-locale-export.ts",
       "src/web/scripts/ensure-paraglide.mjs",
+      "src/web/src/lib/i18n/locale.ts",
       "src/web/src/lib/business-schema-lifecycle.ts",
       "src/web/src/test/e2e-ui/_qa/public-static/versions.qa.ts",
       "src/web/public/_headers",

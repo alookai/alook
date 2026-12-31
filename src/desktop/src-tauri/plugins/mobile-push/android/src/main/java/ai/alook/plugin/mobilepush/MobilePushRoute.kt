@@ -10,6 +10,7 @@ internal const val MOBILE_PUSH_FLAG_LAUNCHED_FROM_HISTORY = 0x00100000
 internal const val EXTRA_INTENT_SECRET = "alookIntentSecret"
 internal const val MOBILE_PUSH_SYSTEM_TRAY_ACTION = "android.intent.action.MAIN"
 internal const val MOBILE_PUSH_OPEN_TASKS_DEEP_LINK = "/c/me?panel=tasks"
+internal const val MOBILE_PUSH_ANON_VIEWER = "anon"
 private val MOBILE_PUSH_ALLOWED_PANEL_IDS = setOf("tasks")
 
 internal data class PendingMobilePushActivation(
@@ -30,6 +31,42 @@ internal fun mobilePushActivationIsFresh(savedAtMs: Long, nowMs: Long): Boolean 
 
 internal fun mobilePushNotificationRequestCode(notificationId: String): Int =
     notificationId.hashCode() and Int.MAX_VALUE
+
+internal fun mobilePushDeterministicNotificationId(seed: String): Int {
+    val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
+    val raw = ((digest[0].toInt() and 0xFF) shl 24) or
+        ((digest[1].toInt() and 0xFF) shl 16) or
+        ((digest[2].toInt() and 0xFF) shl 8) or
+        (digest[3].toInt() and 0xFF)
+    val positive = raw and Int.MAX_VALUE
+    return if (positive == 0) 1 else positive
+}
+
+internal fun mobilePushCanonicalViewer(viewerUserId: String?): String =
+    viewerUserId?.takeIf(::validMobilePushTargetId) ?: MOBILE_PUSH_ANON_VIEWER
+
+internal fun mobilePushConversationNotificationTag(
+    viewerUserId: String?,
+    targetId: String,
+): String = "alook:v3:conv:${mobilePushCanonicalViewer(viewerUserId)}:$targetId"
+
+internal fun mobilePushConversationNotificationId(
+    viewerUserId: String?,
+    targetId: String,
+): Int = mobilePushDeterministicNotificationId(
+    "alook:conv:${mobilePushCanonicalViewer(viewerUserId)}:$targetId",
+)
+
+internal fun mobilePushAccountGroupKey(viewerUserId: String?): String =
+    "alook:group:v1:${mobilePushCanonicalViewer(viewerUserId)}"
+
+internal fun mobilePushAccountSummaryTag(viewerUserId: String?): String =
+    "alook:v3:summary:${mobilePushCanonicalViewer(viewerUserId)}"
+
+internal fun mobilePushAccountSummaryId(viewerUserId: String?): Int =
+    mobilePushDeterministicNotificationId(
+        "alook:summary:${mobilePushCanonicalViewer(viewerUserId)}",
+    )
 
 internal fun mobilePushNotificationAction(packageName: String, notificationId: String): String =
     "$packageName.mobilepush.notification.$notificationId"
@@ -221,6 +258,21 @@ data class MobilePushNotificationTag(
     val notificationId: String,
 )
 
+internal sealed class ParsedMobilePushTag {
+    data class Conversation(
+        val viewerUserId: String,
+        val targetId: String,
+    ) : ParsedMobilePushTag()
+
+    data class Summary(val viewerUserId: String) : ParsedMobilePushTag()
+
+    data class MessageV2(
+        val viewerUserId: String,
+        val targetId: String,
+        val notificationId: String,
+    ) : ParsedMobilePushTag()
+}
+
 internal fun mobilePushNotificationTag(
     viewerUserId: String,
     targetId: String,
@@ -242,14 +294,40 @@ internal fun parseMobilePushNotificationTag(value: String?): MobilePushNotificat
     )
 }
 
+internal fun parseAnyMobilePushNotificationTag(value: String?): ParsedMobilePushTag? {
+    if (value == null) return null
+    val parts = value.split(':')
+    if (parts.size == 5 && parts[0] == "alook" && parts[1] == "v3" && parts[2] == "conv") {
+        val viewer = parts[3]
+        val target = parts[4]
+        if (!validMobilePushTargetId(viewer) || !validMobilePushTargetId(target)) return null
+        return ParsedMobilePushTag.Conversation(viewer, target)
+    }
+    if (parts.size == 4 && parts[0] == "alook" && parts[1] == "v3" && parts[2] == "summary") {
+        val viewer = parts[3]
+        if (!validMobilePushTargetId(viewer)) return null
+        return ParsedMobilePushTag.Summary(viewer)
+    }
+    val v2 = parseMobilePushNotificationTag(value) ?: return null
+    return ParsedMobilePushTag.MessageV2(v2.viewerUserId, v2.targetId, v2.notificationId)
+}
+
+internal fun mobilePushNotificationTagIsSummary(value: String?): Boolean =
+    parseAnyMobilePushNotificationTag(value) is ParsedMobilePushTag.Summary
+
 internal fun mobilePushNotificationTagMatchesConversation(
     value: String?,
     viewerUserId: String,
     targetId: String,
 ): Boolean {
     if (!validMobilePushTargetId(viewerUserId) || !validMobilePushTargetId(targetId)) return false
-    val parsed = parseMobilePushNotificationTag(value) ?: return false
-    return parsed.viewerUserId == viewerUserId && parsed.targetId == targetId
+    return when (val parsed = parseAnyMobilePushNotificationTag(value)) {
+        is ParsedMobilePushTag.Conversation ->
+            parsed.viewerUserId == viewerUserId && parsed.targetId == targetId
+        is ParsedMobilePushTag.MessageV2 ->
+            parsed.viewerUserId == viewerUserId && parsed.targetId == targetId
+        else -> false
+    }
 }
 
 internal fun mobilePushNotificationTagMatchesViewer(
@@ -257,7 +335,12 @@ internal fun mobilePushNotificationTagMatchesViewer(
     viewerUserId: String,
 ): Boolean {
     if (!validMobilePushTargetId(viewerUserId)) return false
-    return parseMobilePushNotificationTag(value)?.viewerUserId == viewerUserId
+    return when (val parsed = parseAnyMobilePushNotificationTag(value)) {
+        is ParsedMobilePushTag.Conversation -> parsed.viewerUserId == viewerUserId
+        is ParsedMobilePushTag.Summary -> parsed.viewerUserId == viewerUserId
+        is ParsedMobilePushTag.MessageV2 -> parsed.viewerUserId == viewerUserId
+        null -> false
+    }
 }
 
 private fun legacyMobilePushNotificationId(value: String?): String? {

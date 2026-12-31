@@ -1,18 +1,18 @@
 package ai.alook.plugin.mobilepush
 
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import com.fasterxml.jackson.databind.ObjectMapper
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.Executors
 
 internal const val ACTION_DIRECT_REPLY = "ai.alook.plugin.mobilepush.ACTION_DIRECT_REPLY"
@@ -56,7 +56,8 @@ internal fun buildDirectReplyAction(
     meta: DirectReplyMeta,
     intentSecret: String,
 ): NotificationCompat.Action {
-    val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY).setLabel("Reply").build()
+    val replyLabel = context.getString(R.string.alook_direct_reply_label)
+    val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY).setLabel(replyLabel).build()
     val replyIntent = Intent(context, DirectReplyReceiver::class.java).apply {
         action = ACTION_DIRECT_REPLY
         putExtra(EXTRA_INTENT_SECRET, intentSecret)
@@ -66,6 +67,7 @@ internal fun buildDirectReplyAction(
         meta.route.viewerUserId?.let { putExtra("viewerUserId", it) }
         meta.route.targetKind?.let { putExtra("targetKind", it) }
         meta.route.serverId?.let { putExtra("serverId", it) }
+        meta.route.seq?.let { putExtra("seq", it.toString()) }
         putExtra("drSenderName", meta.senderName)
         putExtra("drOriginalBody", meta.originalBody)
         putExtra("drConversationTitle", meta.conversationTitle)
@@ -78,12 +80,54 @@ internal fun buildDirectReplyAction(
         replyIntent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
     )
-    return NotificationCompat.Action.Builder(R.drawable.ic_alook_notification, "Reply", pi)
+    return NotificationCompat.Action.Builder(R.drawable.ic_alook_notification, replyLabel, pi)
         .addRemoteInput(remoteInput)
         .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
         .setShowsUserInterface(false)
         .setAllowGeneratedReplies(false)
         .build()
+}
+
+internal fun applyDirectReplyOutcomeToStackedMessages(
+    existing: List<StackedPushMessage>,
+    meta: DirectReplyMeta,
+    replyText: String,
+    selfName: String,
+    outcome: DirectReplyOutcome,
+    nowMs: Long,
+): List<StackedPushMessage> {
+    val base = if (existing.isNotEmpty()) {
+        existing
+    } else if (meta.originalBody.isNotEmpty()) {
+        listOf(
+            StackedPushMessage(
+                notificationId = meta.route.notificationId,
+                messageId = meta.route.messageId,
+                seq = meta.route.seq,
+                senderName = meta.senderName,
+                text = meta.originalBody,
+                timestampMs = (nowMs - 1_000L).coerceAtLeast(1L),
+                isSelf = false,
+            ),
+        )
+    } else {
+        emptyList()
+    }
+    if (outcome !is DirectReplyOutcome.Sent) return base
+    val replyNid = UUID.nameUUIDFromBytes(
+        "dr:${meta.route.notificationId}:$nowMs:$replyText".toByteArray(Charsets.UTF_8),
+    ).toString()
+    val replyEntry = StackedPushMessage(
+        notificationId = replyNid,
+        messageId = "dr_${outcome.seq ?: nowMs}",
+        seq = outcome.seq,
+        senderId = meta.route.viewerUserId,
+        senderName = selfName,
+        text = replyText,
+        timestampMs = nowMs.coerceAtLeast(1L),
+        isSelf = true,
+    )
+    return mergeStackedPushMessage(base, replyEntry)
 }
 
 internal class DirectReplyProcessor(
@@ -140,14 +184,16 @@ class DirectReplyReceiver : BroadcastReceiver() {
             intent.getStringExtra("targetId"),
             intent.getStringExtra("viewerUserId"),
             intent.getStringExtra("serverId"),
-            null,
+            intent.getStringExtra("seq"),
             intent.getStringExtra("targetKind"),
         ) ?: return
         val senderName = intent.getStringExtra("drSenderName") ?: "Alook"
         val tag = intent.getStringExtra("drNotificationTag")
-            ?: route.viewerUserId?.let { mobilePushNotificationTag(it, route.targetId, route.notificationId) }
-            ?: route.notificationId
-        val reqCode = intent.getIntExtra("drRequestCode", mobilePushNotificationRequestCode(route.notificationId))
+            ?: mobilePushConversationNotificationTag(route.viewerUserId, route.targetId)
+        val reqCode = intent.getIntExtra(
+            "drRequestCode",
+            mobilePushConversationNotificationId(route.viewerUserId, route.targetId),
+        )
         val meta = DirectReplyMeta(
             route = route,
             senderName = senderName,
@@ -199,45 +245,61 @@ class DirectReplyReceiver : BroadcastReceiver() {
         nowMs: Long,
     ) {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
-        val selfPerson = Person.Builder().setName("You").build()
-        val senderPerson = Person.Builder().setName(meta.senderName).build()
-        val style = NotificationCompat.MessagingStyle(selfPerson)
-            .setConversationTitle(meta.conversationTitle.takeIf { it != meta.senderName })
-            .setGroupConversation(meta.route.targetKind == "server")
-        if (meta.originalBody.isNotEmpty()) style.addMessage(meta.originalBody, nowMs - 1_000L, senderPerson)
-        when (outcome) {
-            is DirectReplyOutcome.Sent -> style.addMessage(replyText, nowMs, selfPerson)
-            is DirectReplyOutcome.Unauthorized -> style.addMessage("Sign in to reply", nowMs, senderPerson)
-            is DirectReplyOutcome.TransientFailure ->
-                style.addMessage("Couldn't send — tap Reply to retry", nowMs, senderPerson)
+        if (outcome is DirectReplyOutcome.Rejected) return
+        val selfName = context.getString(R.string.alook_push_self_name)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val active = manager?.activeNotifications?.firstOrNull {
+            it.tag == meta.notificationTag && it.id == meta.requestCode
+        }
+        val existing = extractExistingStackedMessages(active, meta.route, selfName)
+        val updatedEntries = applyDirectReplyOutcomeToStackedMessages(
+            existing = existing,
+            meta = meta,
+            replyText = replyText,
+            selfName = selfName,
+            outcome = outcome,
+            nowMs = nowMs,
+        )
+        val transientNotice = when (outcome) {
+            is DirectReplyOutcome.Sent -> null
+            is DirectReplyOutcome.Unauthorized -> context.getString(R.string.alook_direct_reply_sign_in)
+            is DirectReplyOutcome.TransientFailure -> context.getString(R.string.alook_direct_reply_retry)
             is DirectReplyOutcome.Rejected -> return
         }
-        val launchIntent = buildMobilePushLaunchIntent(context, meta.route, intentSecret) ?: return
-        val contentIntent = PendingIntent.getActivity(
-            context, meta.requestCode, launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val extras = Bundle().apply {
-            meta.route.viewerUserId?.let { putString(EXTRA_NOTIFICATION_VIEWER_USER_ID, it) }
-            putString(EXTRA_NOTIFICATION_TARGET_ID, meta.route.targetId)
-            meta.route.targetKind?.let { putString(EXTRA_NOTIFICATION_TARGET_KIND, it) }
-            meta.route.serverId?.let { putString(EXTRA_NOTIFICATION_SERVER_ID, it) }
-            if (outcome is DirectReplyOutcome.Sent && outcome.seq != null && outcome.seq > 0L) {
-                putLong(EXTRA_NOTIFICATION_SEQ, outcome.seq)
-            }
+        val updatedRoute = if (outcome is DirectReplyOutcome.Sent && outcome.seq != null && outcome.seq > 0L) {
+            meta.route.copy(seq = maxOf(meta.route.seq ?: 0L, outcome.seq))
+        } else {
+            meta.route
         }
-        val builder = NotificationCompat.Builder(context, AlookFirebaseMessagingService.CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_alook_notification)
-            .setStyle(style)
-            .setAutoCancel(MOBILE_PUSH_NOTIFICATION_AUTO_CANCEL)
-            .setOnlyAlertOnce(true)
-            .setContentIntent(contentIntent)
-            .setGroup(meta.route.targetId)
-            .addExtras(extras)
-        if (outcome is DirectReplyOutcome.TransientFailure) {
-            builder.addAction(buildDirectReplyAction(context, meta, intentSecret))
+        val icons = active?.let { extractCachedSenderIcons(it.notification) } ?: emptyMap()
+        val keepReplyAction = outcome is DirectReplyOutcome.Sent || outcome is DirectReplyOutcome.TransientFailure
+        val entriesForBuild = updatedEntries.ifEmpty {
+            listOf(
+                StackedPushMessage(
+                    notificationId = updatedRoute.notificationId,
+                    messageId = updatedRoute.messageId,
+                    seq = updatedRoute.seq,
+                    senderName = meta.senderName,
+                    text = meta.originalBody.ifEmpty { context.getString(R.string.alook_push_fallback_body) },
+                    timestampMs = (nowMs - 1_000L).coerceAtLeast(1L),
+                    isSelf = false,
+                ),
+            )
         }
-        notifyIfPermitted(context, meta.notificationTag, meta.requestCode, builder.build())
+        val rebuilt = buildConversationNotification(
+            context = context,
+            route = updatedRoute,
+            conversationTitle = meta.conversationTitle,
+            entries = entriesForBuild,
+            intentSecret = intentSecret,
+            canDirectReply = keepReplyAction,
+            senderIcons = icons,
+            silent = true,
+            transientNotice = transientNotice,
+            transientNoticeTimeMs = nowMs,
+        ) ?: return
+        notifyIfPermitted(context, meta.notificationTag, meta.requestCode, rebuilt)
+        reconcileAccountNotificationSummary(context, meta.route.viewerUserId)
     }
 
     private fun executeHttpDirectReply(

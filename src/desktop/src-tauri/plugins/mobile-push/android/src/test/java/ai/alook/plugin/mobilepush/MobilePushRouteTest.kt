@@ -561,6 +561,32 @@ class MobilePushRouteTest {
                 hasAlookTargetExtra = false,
             ),
         )
+
+        // v3 per-account summary tags are cleared on badge == 0 across API 24-36.
+        val summaryTag = mobilePushAccountSummaryTag("viewer_1")
+        assertTrue(
+            mobilePushNotificationMatchesMessageBadgeClear(
+                sdkInt = 36,
+                channelId = null,
+                targetChannelId = AlookFirebaseMessagingService.CHANNEL_ID,
+                hasAlookTargetExtra = false,
+                tag = summaryTag,
+            ),
+        )
+        assertTrue(
+            mobilePushNotificationMatchesMessageBadgeClear(
+                sdkInt = 25,
+                channelId = null,
+                targetChannelId = AlookFirebaseMessagingService.CHANNEL_ID,
+                hasAlookTargetExtra = false,
+                tag = summaryTag,
+            ),
+        )
+        assertTrue(mobilePushNotificationTagMatchesViewer(summaryTag, "viewer_1"))
+        assertFalse(mobilePushNotificationTagMatchesViewer(summaryTag, "viewer_2"))
+        val convTag = mobilePushConversationNotificationTag("viewer_1", "channel_1")
+        assertTrue(mobilePushNotificationTagMatchesConversation(convTag, "viewer_1", "channel_1"))
+        assertFalse(mobilePushNotificationTagMatchesConversation(convTag, "viewer_2", "channel_1"))
     }
 
     @Test

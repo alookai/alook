@@ -325,6 +325,7 @@ export async function sendFcmLiveStatusNotification(
   input: {
     providerToken: string
     accessToken: string
+    viewerUserId: string
     snapshot: LiveStatusSnapshotV1
     highPriority: boolean
     config: Pick<FcmConfig, "projectId">
@@ -338,6 +339,7 @@ export async function sendFcmLiveStatusNotification(
       token: input.providerToken,
       data: {
         kind: "live_status",
+        viewerUserId: input.viewerUserId,
         revision: String(input.snapshot.revision),
         phase: input.snapshot.phase,
         snapshot: serializeLiveStatusSnapshot(input.snapshot),

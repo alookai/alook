@@ -671,6 +671,7 @@ describe("FCM HTTP v1 adapter", () => {
     await expect(sendFcmLiveStatusNotification({
       providerToken: "android-token",
       accessToken: "access-token",
+      viewerUserId: "user-1",
       snapshot,
       highPriority: true,
       config: { projectId: "test-project" },
@@ -684,6 +685,7 @@ describe("FCM HTTP v1 adapter", () => {
       token: "android-token",
       data: {
         kind: "live_status",
+        viewerUserId: "user-1",
         revision: "12",
         phase: "active",
         snapshot: serializeLiveStatusSnapshot(snapshot),
@@ -697,13 +699,19 @@ describe("FCM HTTP v1 adapter", () => {
     await expect(sendFcmLiveStatusNotification({
       providerToken: "android-token",
       accessToken: "access-token",
+      viewerUserId: "user-1",
       snapshot,
       highPriority: false,
       config: { projectId: "test-project" },
     }, fetchMock as typeof fetch)).resolves.toEqual({ outcome: "sent" })
     const [, normalInit] = fetchMock.mock.calls[1]!
     expect(
-      (JSON.parse(String(normalInit?.body)) as { message: { android: { priority: string } } }).message.android.priority,
-    ).toBe("normal")
+      (JSON.parse(String(normalInit?.body)) as {
+        message: { data: { viewerUserId: string }; android: { priority: string } }
+      }).message,
+    ).toMatchObject({
+      data: { viewerUserId: "user-1" },
+      android: { priority: "normal" },
+    })
   })
 })

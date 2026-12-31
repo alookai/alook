@@ -740,6 +740,42 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    fn attach_udzo_dmg_with_retry(dmg_path: &Path, mount_point: &Path) {
+        const ATTACH_RETRY_DELAYS: [Duration; 3] = [
+            Duration::from_millis(200),
+            Duration::from_millis(500),
+            Duration::from_millis(1000),
+        ];
+        let dmg_str = dmg_path.to_str().unwrap();
+        let mut attempts = Vec::new();
+        for attempt in 0..=ATTACH_RETRY_DELAYS.len() {
+            let output = Command::new(HDIUTIL_PATH)
+                .args(["attach", dmg_str, "-nobrowse", "-readonly"])
+                .output()
+                .unwrap();
+            if output.status.success() {
+                return;
+            }
+            attempts.push(format!(
+                "attempt {}: status={}, stdout={:?}, stderr={:?}",
+                attempt + 1,
+                output.status,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            ));
+            if let Some(delay) = ATTACH_RETRY_DELAYS.get(attempt) {
+                thread::sleep(*delay);
+            }
+        }
+        panic!(
+            "hdiutil attach failed for {} (mount_point={}) after {} attempts:\n{}",
+            dmg_path.display(),
+            mount_point.display(),
+            attempts.len(),
+            attempts.join("\n"),
+        );
+    }
+
     #[test]
     fn udzo_dmg_end_to_end_detect_install_codesign_and_whole_disk_detach() {
         struct SmokeCleanup {
@@ -846,17 +882,7 @@ mod tests {
         let dmg_bytes_before = fs::read(&dmg_path).unwrap();
         let dmg_mtime_before = fs::symlink_metadata(&dmg_path).unwrap().modified().unwrap();
 
-        let attach = Command::new(HDIUTIL_PATH)
-            .args([
-                "attach",
-                dmg_path.to_str().unwrap(),
-                "-nobrowse",
-                "-readonly",
-                "-quiet",
-            ])
-            .output()
-            .unwrap();
-        assert!(attach.status.success(), "hdiutil attach failed: {attach:?}");
+        attach_udzo_dmg_with_retry(&dmg_path, &mount_point);
         assert!(mount_point.join(APP_BUNDLE_NAME).is_dir());
 
         let images = query_hdiutil_images().unwrap();

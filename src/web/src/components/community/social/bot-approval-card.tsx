@@ -1,11 +1,15 @@
 "use client"
 
 import { auth_mobile_action_approve } from "#paraglide/messages/auth_mobile_action_approve"
+import { community_social_bot_approval_denied } from "#paraglide/messages/community_social_bot_approval_denied"
 import { community_social_bot_approval_deny } from "#paraglide/messages/community_social_bot_approval_deny"
 import { community_social_bot_approval_prompt } from "#paraglide/messages/community_social_bot_approval_prompt"
+import { community_social_request_approved } from "#paraglide/messages/community_social_request_approved"
 import { toast } from "sonner"
 import type { FriendApprovalPayload } from "@alook/shared"
+import { Check, X } from "@/components/icons/lucide"
 import { useOwnerDecision } from "@/hooks/community/mutations/friends"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ProfileAvatar } from "@/components/avatar"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
@@ -46,21 +50,39 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
   }
 
   const cardBase =
-    "flex max-w-100 flex-col gap-3 rounded-md border border-border bg-card p-3"
+    "flex w-full max-w-100 min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-card p-3"
+
+  const resolvedBadge =
+    status === "approved" ? (
+      <Badge variant="secondary" className="shrink-0 gap-1 text-approval-pass">
+        <Check aria-hidden className="size-3" />
+        <span>{community_social_request_approved()}</span>
+      </Badge>
+    ) : status === "denied" ? (
+      <Badge variant="secondary" className="shrink-0 gap-1 text-destructive">
+        <X aria-hidden className="size-3" />
+        <span>{community_social_bot_approval_denied()}</span>
+      </Badge>
+    ) : null
 
   // Header — who wants to friend whom. Symmetric wording; no isBot leak.
   const header = (
-    <div className="flex items-center gap-3">
+    <div className="flex items-start gap-2.5">
       <ProfileAvatar
         label={other.name}
         seed={other.id}
         src={other.avatar}
-        size={40}
+        size={36}
         data-testid="bot-approval-avatar"
       />
-      <div className="min-w-0 flex-1">
-        <div className="truncate font-medium">{otherHandle}</div>
-        <div className="text-xs text-muted-foreground">
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="truncate text-sm font-semibold leading-snug tracking-tight text-foreground">
+            {otherHandle}
+          </div>
+          {resolvedBadge}
+        </div>
+        <div className="text-xs leading-5 text-muted-foreground">
           {community_social_bot_approval_prompt({ otherName: other.name, botName: bot.name })}
         </div>
       </div>
@@ -68,7 +90,12 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
   )
 
   const chip = (label: string, dim = false) => (
-    <div className={cardBase} data-testid="bot-approval-card" data-approval-status={status} data-message-interactive-surface="">
+    <div
+      className={cardBase}
+      data-testid="bot-approval-card"
+      data-approval-status={status}
+      data-message-interactive-surface=""
+    >
       {header}
       <div className={`text-xs font-medium ${dim ? "text-muted-foreground italic" : "text-muted-foreground"}`}>
         {label}
@@ -76,8 +103,18 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
     </div>
   )
 
-  if (status === "approved") return chip("Approved")
-  if (status === "denied") return chip("Denied")
+  if (status === "approved" || status === "denied") {
+    return (
+      <div
+        className={cardBase}
+        data-testid="bot-approval-card"
+        data-approval-status={status}
+        data-message-interactive-surface=""
+      >
+        {header}
+      </div>
+    )
+  }
   if (status === "superseded") return chip("Replaced by a newer request", true)
   if (status === "cancelled") return chip(`${other.name} withdrew the request`, true)
 
@@ -89,11 +126,16 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
   if (readOnly) return chip("Awaiting your decision")
 
   return (
-    <div className={cardBase} data-testid="bot-approval-card" data-approval-status={status} data-message-interactive-surface="">
+    <div
+      className={cardBase}
+      data-testid="bot-approval-card"
+      data-approval-status={status}
+      data-message-interactive-surface=""
+    >
       {header}
       <div className="flex gap-2">
         <Button
-          size="lg"
+          size="default"
           className="flex-1"
           onClick={() => onDecide("approve")}
           disabled={decide.isPending}
@@ -101,7 +143,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
           {auth_mobile_action_approve()}
         </Button>
         <Button
-          size="lg"
+          size="default"
           variant="destructive"
           className="flex-1"
           onClick={() => onDecide("deny")}

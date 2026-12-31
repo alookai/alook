@@ -3,7 +3,7 @@ const INTERNAL_PATH_RE = /^\/(?!\/)[A-Za-z0-9/_-]{1,127}$/
 const FORBIDDEN_JSON_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"])
 
 export const APP_ACTION_USER_SETTINGS_TABS = [
-  "profile", "appearance", "advanced", "privacy", "terms", "billing",
+  "profile", "appearance", "language", "advanced", "privacy", "terms", "billing",
   "storage", "automation", "notifications", "startup", "computer_use",
 ] as const
 export type AppActionUserSettingsTab = (typeof APP_ACTION_USER_SETTINGS_TABS)[number]

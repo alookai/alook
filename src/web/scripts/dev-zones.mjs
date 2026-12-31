@@ -280,6 +280,7 @@ const ingress = createZoneIngress({
   phaseGate,
   wsBackend: manifest ? { hostname: "127.0.0.1", port: workerEndpoints.ws.port } : undefined,
   qaFaultControlDir: manifest ? manifest.controlDirectory : undefined,
+  localeDictsDir: !workerMode ? resolve(process.cwd(), ".cache/paraglide/dicts") : undefined,
 })
 
 function failPhase(error) {

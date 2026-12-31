@@ -20,6 +20,8 @@ import {
 import { PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
 import { NotFoundContent } from "@/components/layout/not-found-content"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { getDocumentSsrLocale, toCompiledLocale } from "@/lib/i18n/locale"
+import { useLocaleDictReady } from "@/lib/i18n/locale-dict-client"
 
 const PUBLIC_DASHBOARD_PATH = /^\/d\/([A-Za-z0-9_-]{43})\/?$/
 
@@ -87,12 +89,14 @@ function PublicDashboardInner({ token }: { token: string }) {
 
 export function DashboardShellClient() {
   const hydrated = useHydratedClient()
+  const dictReady = useLocaleDictReady()
   const pathname = usePathname()
   const [queryClient] = useState(() => new QueryClient())
-  if (!hydrated) {
+  if (!hydrated || !dictReady) {
+    const labelOptions = hydrated ? undefined : { locale: toCompiledLocale(getDocumentSsrLocale()) }
     return (
       <div className="relative min-h-dvh bg-background">
-        <PageLoadingOverlay compact label={m.community_pages_opening_dashboard()} />
+        <PageLoadingOverlay compact label={m.community_pages_opening_dashboard({}, labelOptions)} />
       </div>
     )
   }

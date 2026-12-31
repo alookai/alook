@@ -519,4 +519,19 @@ describe("FeatureSpotlightGate & Option C host", () => {
     )
     expect(screen.getByTestId("latest-probe").textContent).toBe("rel-cached")
   })
+
+  it("cancels in-flight spotlight catalog queries on pagehide", async () => {
+    const { client, registry } = await createCommunityQueryOwner()
+    const cancelSpy = vi.spyOn(client, "cancelQueries")
+    const view = render(
+      <CommunityTestProvider client={client} registry={registry}>
+        <FeatureSpotlightGate accountId="u_1" breakpoint="desktop" hasActiveShellOverlay={false} />
+      </CommunityTestProvider>,
+    )
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"))
+    })
+    expect(cancelSpy).toHaveBeenCalledWith({ queryKey: FEATURE_SPOTLIGHT_CATALOG_QUERY_KEY })
+    view.unmount()
+  })
 })

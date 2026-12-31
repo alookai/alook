@@ -12,7 +12,7 @@ export const INBOX_SKELETON_SELECTOR =
   '[data-slot="inbox-pinned-skeleton"], [role="dialog"][aria-label="Inbox"] [data-slot="skeleton"]'
 export const MENTION_OPTION_SELECTOR = '[data-testid^="community-mention-option-"]'
 export const RICH_PREVIEW_SKELETON_SELECTOR =
-  '[data-html-preview] [data-slot="skeleton"], [data-html-preview][data-html-preview-status="loading"]'
+  '[data-html-preview][data-html-preview-status="loading"], [data-html-preview]:has([data-slot="skeleton"])'
 export const RICH_PREVIEW_FRAME_SELECTOR =
   '[data-html-preview][data-html-preview-status="ready"], iframe[data-testid^="community-html-preview-frame-"]'
 
