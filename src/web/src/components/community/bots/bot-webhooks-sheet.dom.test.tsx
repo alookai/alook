@@ -1,5 +1,7 @@
 import React from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { privacyHref } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
@@ -1594,5 +1596,111 @@ describe("BotWebhooksSheet", () => {
         "Could not generate a WeChat QR code. Try again.",
       )
     })
+  })
+
+  afterEach(() => {
+    setLocale("en", { reload: false })
+  })
+
+  it("covers Feishu cred validation, Telegram rotate/connect toasts, test toasts, toggle enable, and empty external secret edit", async () => {
+    setLocale("zh-CN", { reload: false })
+
+    // 1. Feishu missing App ID & Secret validation + Telegram connect without pairing code
+    mocks.webhooks = []
+    mocks.createWebhook.mockResolvedValueOnce({
+      webhook: imItem({
+        id: "im_tg_direct",
+        name: "Telegram Direct",
+        provider: "telegram",
+        botUsername: "maia_direct",
+        pairingCode: null,
+      }),
+    })
+    const view = renderSheet()
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("feishu")))
+    fireEvent.submit(view.getByTestId(tid.botWebhookSubmit).closest("form")!)
+    expect(view.getByRole("alert")).toHaveTextContent(
+      m.community_bots_webhook_err_feishu_creds_req(),
+    )
+
+    fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("telegram")))
+    fireEvent.change(view.getByTestId(tid.botImBotTokenInput), {
+      target: { value: "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11" },
+    })
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        m.community_bots_webhook_toast_connected_as({ handle: "@maia_direct" }),
+      ),
+    )
+
+    // 2. Telegram rotate confirm description + toast; toggle enable toast; test dispatched & failed toasts
+    const tgItem = imItem({
+      id: "im_tg_rot",
+      name: "Telegram Ops",
+      provider: "telegram",
+      enabled: false,
+    })
+    const sentryNoKey = webhookItem({
+      id: "wh_sentry_nokey",
+      name: "Sentry Prod",
+      provider: "sentry",
+      hasSigningSecret: false,
+    })
+    mocks.webhooks = [tgItem, sentryNoKey]
+    mocks.updateWebhook
+      .mockResolvedValueOnce({ webhook: { ...tgItem, enabled: true } })
+      .mockResolvedValueOnce({ webhook: tgItem })
+    mocks.testWebhook
+      .mockResolvedValueOnce({
+        delivery: deliveryItem({
+          id: "d-ok",
+          webhookId: "wh_sentry_nokey",
+          eventType: "test",
+          summary: "Test event",
+          status: "dispatched",
+          lastError: null,
+        }),
+      })
+      .mockResolvedValueOnce({
+        delivery: deliveryItem({
+          id: "d-fail",
+          webhookId: "wh_sentry_nokey",
+          eventType: "test",
+          summary: "Test event",
+          status: "failed",
+          lastError: null,
+        }),
+      })
+    view.rerenderSheet()
+
+    fireEvent.click(view.getByTestId(tid.botWebhookToggle("im_tg_rot")))
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        m.community_bots_webhook_toast_enabled({ name: "Telegram Ops" }),
+      ),
+    )
+
+    // Switch to Apps tab: test dispatched + test failed without lastError + edit external secret without existing secret
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
+    fireEvent.click(view.getByTestId(tid.botWebhookTest("wh_sentry_nokey")))
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        m.community_bots_webhook_toast_test_sent({ name: "Evan" }),
+      ),
+    )
+    fireEvent.click(view.getByTestId(tid.botWebhookTest("wh_sentry_nokey")))
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        m.community_bots_webhook_toast_wake_failed(),
+      ),
+    )
+
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_sentry_nokey")))
+    expect(
+      view.getByPlaceholderText(m.community_bots_webhook_provider_ph_paste_sentry_secret()),
+    ).toBeInTheDocument()
+    view.unmount()
   })
 })

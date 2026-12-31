@@ -7,12 +7,14 @@ import { community_bots_im_pairing_linked_desc } from "#paraglide/messages/commu
 import { community_bots_im_pairing_verified_desc } from "#paraglide/messages/community_bots_im_pairing_verified_desc"
 import { community_bots_im_pairing_verified_title } from "#paraglide/messages/community_bots_im_pairing_verified_title"
 import { community_bots_im_pairing_verify_title } from "#paraglide/messages/community_bots_im_pairing_verify_title"
+import { community_bots_trigger_err_refresh_code } from "#paraglide/messages/community_bots_trigger_err_refresh_code"
 import { community_bots_trigger_ready_title } from "#paraglide/messages/community_bots_trigger_ready_title"
 import { community_shell_onboarding_skip } from "#paraglide/messages/community_shell_onboarding_skip"
-import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookSummary } from "@alook/shared"
+import type { BotWebhookSummary } from "@alook/shared"
 import { CircleCheck } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { getErrorMessage } from "@/lib/api/client"
+import { getWebhookProviderLabel } from "@/lib/community/bots/webhook-provider-copy"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
 import { ImPairingCodeWell, TRIGGER_CONTROL_CLASS as control } from "./bot-trigger-shared"
@@ -31,7 +33,7 @@ export function ImPairingSection({
   onRefreshCode: (webhookId: string) => Promise<void>
 }) {
   const [refreshError, setRefreshError] = useAtom(useCreateAtom<string | null>(null))
-  const meta = BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)]
+  const providerLabel = getWebhookProviderLabel(effectiveWebhookProvider(webhook))
   const isPaired = webhook.accessPolicy === "anyone" || webhook.allowedSenders.length > 0
   const code = webhook.pairingCode
   const isExpired = !code && Boolean(webhook.pairingExpiresAt)
@@ -42,7 +44,7 @@ export function ImPairingSection({
       await onRefreshCode(webhook.id)
     } catch (cause) {
       if (!isAbortError(cause)) {
-        setRefreshError(getErrorMessage(cause, "Could not generate a new pairing code. Try again."))
+        setRefreshError(getErrorMessage(cause, community_bots_trigger_err_refresh_code()))
       }
     }
   }
@@ -59,7 +61,7 @@ export function ImPairingSection({
             {community_bots_im_pairing_verified_title()}
           </p>
           <p className="text-xs leading-5 text-muted-foreground">
-            {community_bots_im_pairing_verified_desc({ botName, platform: meta.label })}
+            {community_bots_im_pairing_verified_desc({ botName, platform: providerLabel })}
           </p>
         </div>
       </div>
@@ -99,7 +101,7 @@ export function ImPairingPanel({
   onRefreshCode: (webhookId: string) => Promise<void>
   onDone: () => void
 }) {
-  const meta = BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)]
+  const providerLabel = getWebhookProviderLabel(effectiveWebhookProvider(webhook))
   const isPaired = webhook.accessPolicy === "anyone" || webhook.allowedSenders.length > 0
 
   return (
@@ -115,7 +117,7 @@ export function ImPairingPanel({
         </div>
         <p className="text-sm leading-6 text-muted-foreground">
           {isPaired
-            ? community_bots_im_pairing_linked_desc({ platform: meta.label, botName })
+            ? community_bots_im_pairing_linked_desc({ platform: providerLabel, botName })
             : community_bots_im_pairing_check_desc({ botName })}
         </p>
       </div>

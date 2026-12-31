@@ -36,6 +36,17 @@ import { community_bots_webhook_sending_test } from "#paraglide/messages/communi
 import {
   community_bots_webhook_wechat_machine_note,
 } from "#paraglide/messages/community_bots_webhook_wechat_machine_note"
+import { common_action_back } from "#paraglide/messages/common_action_back"
+import { community_bots_trigger_your_machine } from "#paraglide/messages/community_bots_trigger_your_machine"
+import { community_bots_webhook_err_wechat_qr } from "#paraglide/messages/community_bots_webhook_err_wechat_qr"
+import { community_bots_webhook_later } from "#paraglide/messages/community_bots_webhook_later"
+import {
+  community_bots_webhook_reveal_banner_both,
+} from "#paraglide/messages/community_bots_webhook_reveal_banner_both"
+import { community_bots_webhook_reveal_banner_key } from "#paraglide/messages/community_bots_webhook_reveal_banner_key"
+import {
+  community_bots_webhook_reveal_banner_link,
+} from "#paraglide/messages/community_bots_webhook_reveal_banner_link"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookSummary } from "@alook/shared"
 import { ChevronLeft, Play } from "@/components/icons/lucide"
@@ -43,6 +54,7 @@ import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { useSyncUnsavedDirty } from "@/hooks/use-unsaved-close-guard"
 import { getErrorMessage } from "@/lib/api/client"
+import { getWebhookProviderCopy } from "@/lib/community/bots/webhook-provider-copy"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
 import {
@@ -63,10 +75,12 @@ export type RevealedCredentials = {
 }
 
 export function describeOneTimeSecrets(hasUrl: boolean, hasSecret: boolean) {
-  const copyTarget = hasUrl && hasSecret ? "link and key" : hasUrl ? "link" : "security key"
-  const pronoun = hasUrl && hasSecret ? "them" : "it"
   return {
-    banner: `Copy this ${copyTarget} now. You cannot view ${pronoun} again after leaving this screen.`,
+    banner: hasUrl && hasSecret
+      ? community_bots_webhook_reveal_banner_both()
+      : hasUrl
+        ? community_bots_webhook_reveal_banner_link()
+        : community_bots_webhook_reveal_banner_key(),
     title: hasUrl && hasSecret
       ? community_bots_webhook_saved_both_title()
       : hasUrl
@@ -107,7 +121,9 @@ export function CredentialsReveal({
   onRequestDone: (needsConfirm: boolean) => void
 }) {
   const [externalSecret, setExternalSecret] = useAtom(useCreateAtom(""))
-  const meta = BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(liveWebhook)]
+  const effectiveProvider = effectiveWebhookProvider(liveWebhook)
+  const meta = BOT_WEBHOOK_PROVIDER_META[effectiveProvider]
+  const copy = getWebhookProviderCopy(effectiveProvider)
   const isIm = liveWebhook.category === "im"
   const showImPairing =
     isIm &&
@@ -175,7 +191,7 @@ export function CredentialsReveal({
         </div>
       ) : null}
 
-      <SetupStepsList label={meta.label} steps={meta.setupSteps} />
+      <SetupStepsList label={copy.label} steps={copy.setupSteps} />
 
       {showImPairing ? (
         <ImPairingSection
@@ -225,7 +241,7 @@ export function WeChatQrPanel({
   onBack: () => void
 }) {
   const [startError, setStartError] = useAtom(useCreateAtom<string | null>(null))
-  const machineLabel = webhook.machineName ?? "your machine"
+  const machineLabel = webhook.machineName ?? community_bots_trigger_your_machine()
 
   const triggerGenerate = async () => {
     setStartError(null)
@@ -233,7 +249,7 @@ export function WeChatQrPanel({
       await onStartQr(webhook.id)
     } catch (cause) {
       if (!isAbortError(cause)) {
-        setStartError(getErrorMessage(cause, "Could not generate a WeChat QR code. Try again."))
+        setStartError(getErrorMessage(cause, community_bots_webhook_err_wechat_qr()))
       }
     }
   }
@@ -282,9 +298,9 @@ export function WeChatQrPanel({
         svgTestId={tid.botImQrSvg}
         statusTestId={tid.botImQrStatus}
         generateTestId={tid.botImQrGenerate}
-        backAction={renderCloseButton("Back", "ghost")}
-        laterAction={renderCloseButton("Later", "ghost")}
-        doneAction={renderCloseButton("Done")}
+        backAction={renderCloseButton(common_action_back(), "ghost")}
+        laterAction={renderCloseButton(community_bots_webhook_later(), "ghost")}
+        doneAction={renderCloseButton(common_action_done())}
       />
     </section>
   )

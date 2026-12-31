@@ -84,9 +84,35 @@ import {
 import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
 import { community_social_bot_trigger_app_id } from "#paraglide/messages/community_social_bot_trigger_app_id"
 import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
+import {
+  community_bots_trigger_err_key_min_length,
+} from "#paraglide/messages/community_bots_trigger_err_key_min_length"
+import { community_bots_trigger_err_save_key } from "#paraglide/messages/community_bots_trigger_err_save_key"
+import {
+  community_bots_trigger_guide_feishu_creds,
+} from "#paraglide/messages/community_bots_trigger_guide_feishu_creds"
+import { community_bots_trigger_guide_slack_creds } from "#paraglide/messages/community_bots_trigger_guide_slack_creds"
+import {
+  community_bots_trigger_guide_telegram_token,
+} from "#paraglide/messages/community_bots_trigger_guide_telegram_token"
+import {
+  community_bots_trigger_next_feishu_compact,
+} from "#paraglide/messages/community_bots_trigger_next_feishu_compact"
+import { community_bots_trigger_next_feishu_full } from "#paraglide/messages/community_bots_trigger_next_feishu_full"
+import {
+  community_bots_trigger_next_slack_compact,
+} from "#paraglide/messages/community_bots_trigger_next_slack_compact"
+import { community_bots_trigger_next_slack_full } from "#paraglide/messages/community_bots_trigger_next_slack_full"
+import {
+  community_bots_trigger_url_event_callback,
+} from "#paraglide/messages/community_bots_trigger_url_event_callback"
+import { community_bots_trigger_url_event_request } from "#paraglide/messages/community_bots_trigger_url_event_request"
+import { community_bots_trigger_url_link } from "#paraglide/messages/community_bots_trigger_url_link"
+import { community_bots_trigger_wechat_qr_aria } from "#paraglide/messages/community_bots_trigger_wechat_qr_aria"
+import { community_bots_trigger_your_machine } from "#paraglide/messages/community_bots_trigger_your_machine"
 import { useState, type ReactNode } from "react"
 import {
-  BOT_WEBHOOK_PROVIDER_META, BOT_WEBHOOK_SECRET_MAX_LENGTH, BOT_WEBHOOK_SECRET_MIN_LENGTH,
+  BOT_WEBHOOK_SECRET_MAX_LENGTH, BOT_WEBHOOK_SECRET_MIN_LENGTH,
   BotWebhookUpdateSchema, formatCoalesceSummary, formatPayloadFilterRule, isFeishuFamilyProvider,
   type BotWebhookCoalesce, type BotWebhookPayloadFilter, type BotWebhookProvider,
 } from "@alook/shared"
@@ -98,6 +124,7 @@ import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useBotImQrStatus } from "@/hooks/community/use-bot-webhooks"
 import { getErrorMessage } from "@/lib/api/client"
+import { getWebhookProviderCopy, getWebhookProviderLabel } from "@/lib/community/bots/webhook-provider-copy"
 import { encodeQrCode } from "@/lib/community/qr-code"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
@@ -110,9 +137,9 @@ import {
 export { CopyableWellField, DisclosureToggle, MonoInputField, SetupStepsList, TRIGGER_CONTROL_CLASS }
 
 export function triggerUrlLabel(provider: BotWebhookProvider): string {
-  if (isFeishuFamilyProvider(provider)) return "Event Callback URL"
-  if (provider === "slack") return "Event Request URL"
-  return "Trigger link"
+  if (isFeishuFamilyProvider(provider)) return community_bots_trigger_url_event_callback()
+  if (provider === "slack") return community_bots_trigger_url_event_request()
+  return community_bots_trigger_url_link()
 }
 
 export function ExternalSecretSaveForm({
@@ -139,14 +166,14 @@ export function ExternalSecretSaveForm({
   compact?: boolean
 }) {
   const [error, setError] = useState<string | null>(null)
-  const meta = BOT_WEBHOOK_PROVIDER_META[provider]
+  const copy = getWebhookProviderCopy(provider)
   const control = compact ? TRIGGER_COMPACT_CONTROL_CLASS : TRIGGER_CONTROL_CLASS
 
   if (saved) {
     return (
       <p className={cn("flex items-center gap-2 text-foreground", compact ? "text-xs" : "text-sm")}>
         <Check className="size-4 shrink-0 text-status-online" aria-hidden />
-        <span>{community_bots_trigger_key_saved({ provider: meta.label })}</span>
+        <span>{community_bots_trigger_key_saved({ provider: copy.label })}</span>
       </p>
     )
   }
@@ -162,7 +189,7 @@ export function ExternalSecretSaveForm({
         if (!parsed.success || !parsed.data.signingSecret) {
           setError(
             parsed.error?.issues[0]?.message ??
-              `Key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters.`,
+              community_bots_trigger_err_key_min_length({ min: BOT_WEBHOOK_SECRET_MIN_LENGTH }),
           )
           return
         }
@@ -172,13 +199,13 @@ export function ExternalSecretSaveForm({
           })
           .catch((cause) => {
             if (!isAbortError(cause)) {
-              setError(getErrorMessage(cause, "Could not save security key. Try again."))
+              setError(getErrorMessage(cause, community_bots_trigger_err_save_key()))
             }
           })
       }}
     >
       <Label htmlFor={id} className={compact ? "text-xs" : undefined}>
-        {community_bots_trigger_paste_key_from({ provider: meta.label })}
+        {community_bots_trigger_paste_key_from({ provider: copy.label })}
       </Label>
       <div className={compact ? "flex items-center gap-1.5" : "flex items-center gap-2"}>
         <Input
@@ -189,7 +216,7 @@ export function ExternalSecretSaveForm({
           value={value}
           onChange={(event) => onChange(event.target.value)}
           maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
-          placeholder={meta.secretPlaceholder}
+          placeholder={copy.secretPlaceholder}
           autoComplete="new-password"
           disabled={saving}
         />
@@ -239,7 +266,7 @@ export function ImPairingCodeWell({
   compact?: boolean
 }) {
   const { copyState, setCopyState, copy } = useCopyText(sourceKey)
-  const meta = BOT_WEBHOOK_PROVIDER_META[provider]
+  const providerLabel = getWebhookProviderLabel(provider)
   const formattedCode = code && code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code
   const tgHandle =
     provider === "telegram" && botUsername ? botUsername.replace(/^@/, "") : null
@@ -249,12 +276,12 @@ export function ImPairingCodeWell({
     <>
       <div className={compact ? "space-y-0.5" : "space-y-1 pt-1"}>
         <p className={cn("font-medium text-foreground", compact ? "text-xs" : "text-sm")}>
-          {community_bots_trigger_verify_account({ provider: meta.label })}
+          {community_bots_trigger_verify_account({ provider: providerLabel })}
         </p>
         <p className="text-xs leading-5 text-muted-foreground">
           {tgHandle
             ? community_bots_trigger_pair_tg_hint({ handle: tgHandle })
-            : community_bots_trigger_pair_im_hint({ provider: meta.label })}
+            : community_bots_trigger_pair_im_hint({ provider: providerLabel })}
         </p>
       </div>
 
@@ -314,7 +341,7 @@ export function ImPairingCodeWell({
 
           {copyState === "error" ? (
             <p role="status" className="text-xs text-muted-foreground">
-              {community_bots_trigger_copy_err_enter({ code, provider: meta.label })}
+              {community_bots_trigger_copy_err_enter({ code, provider: providerLabel })}
             </p>
           ) : null}
         </div>
@@ -399,7 +426,7 @@ export function WeChatQrStage({
 }) {
   const qrQuery = useBotImQrStatus(botId, triggerId, !starting)
   const qrState = qrQuery.qrState
-  const machineLabel = machineName ?? "your machine"
+  const machineLabel = machineName ?? community_bots_trigger_your_machine()
   const isOffline = machineOnline === false || qrState?.connectionStatus === "machine_offline"
   const control = compact ? TRIGGER_COMPACT_CONTROL_CLASS : TRIGGER_CONTROL_CLASS
   const qrSize = compact ? 176 : 200
@@ -506,7 +533,7 @@ export function WeChatQrStage({
             <svg
               data-testid={svgTestId}
               role="img"
-              aria-label="WeChat login QR code"
+              aria-label={community_bots_trigger_wechat_qr_aria()}
               viewBox={`0 0 ${qrMatrix.size} ${qrMatrix.size}`}
               width={qrSize}
               height={qrSize}
@@ -701,7 +728,7 @@ export function ImProviderCredentialFields({
 }) {
   const [setupStepsOpen, setSetupStepsOpen] = useState(false)
   const [feishuSecurityOpen, setFeishuSecurityOpen] = useState(false)
-  const meta = BOT_WEBHOOK_PROVIDER_META[provider]
+  const copy = getWebhookProviderCopy(provider)
   const compact = mode === "card"
   const renderStepsDisclosure = (toggleLabel: string, stepsLabel: string, intro?: string) => (
     <div className={intro ? (compact ? "space-y-1.5" : "space-y-2") : "flex flex-col gap-1.5"}>
@@ -713,7 +740,7 @@ export function ImProviderCredentialFields({
           label={toggleLabel}
           compact={compact}
         />
-        {setupStepsOpen ? <SetupStepsList label={stepsLabel} steps={meta.setupSteps} boxed={compact} /> : null}
+        {setupStepsOpen ? <SetupStepsList label={stepsLabel} steps={copy.setupSteps} boxed={compact} /> : null}
       </div>
     </div>
   )
@@ -744,7 +771,7 @@ export function ImProviderCredentialFields({
           disabled={disabled}
           compact={compact}
         />
-        {renderStepsDisclosure("How to get a Telegram Bot Token", "Telegram")}
+        {renderStepsDisclosure(community_bots_trigger_guide_telegram_token(), "Telegram")}
       </>
     )
   }
@@ -786,7 +813,7 @@ export function ImProviderCredentialFields({
           placeholder={
             !compact && hasOutboundCredentials
               ? community_bots_trigger_secret_keep_ph()
-              : meta.secretPlaceholder
+              : copy.secretPlaceholder
           }
           required={!isEdit}
           disabled={disabled}
@@ -829,14 +856,14 @@ export function ImProviderCredentialFields({
         </div>
         {!isEdit
           ? renderStepsDisclosure(
-              `How to get a ${meta.label} App ID & Secret`,
-              meta.label,
+              community_bots_trigger_guide_feishu_creds({ provider: copy.label }),
+              copy.label,
               compact
-                ? `Next: Alook creates an Event Callback URL for ${meta.label} Open Platform.`
-                : `Next: Alook creates an Event Callback URL for you to paste into ${meta.label} Open Platform.`,
+                ? community_bots_trigger_next_feishu_compact({ provider: copy.label })
+                : community_bots_trigger_next_feishu_full({ provider: copy.label }),
             )
           : !compact
-            ? <SetupStepsList label={meta.label} steps={meta.setupSteps} />
+            ? <SetupStepsList label={copy.label} steps={copy.setupSteps} />
             : null}
       </>
     )
@@ -862,7 +889,7 @@ export function ImProviderCredentialFields({
         placeholder={
           !compact && hasSigningSecret
             ? community_bots_trigger_secret_keep_ph()
-            : meta.secretPlaceholder
+            : copy.secretPlaceholder
         }
         required={!isEdit}
         disabled={disabled}
@@ -893,14 +920,14 @@ export function ImProviderCredentialFields({
       />
       {!isEdit
         ? renderStepsDisclosure(
-            "How to get a Slack Signing Secret & Bot Token",
+            community_bots_trigger_guide_slack_creds(),
             "Slack",
             compact
-              ? "Next: Alook creates an Event Request URL for Slack Event Subscriptions."
-              : "Next: Alook creates an Event Request URL to paste into Slack Event Subscriptions.",
+              ? community_bots_trigger_next_slack_compact()
+              : community_bots_trigger_next_slack_full(),
           )
         : !compact
-          ? <SetupStepsList label="Slack" steps={meta.setupSteps} />
+          ? <SetupStepsList label="Slack" steps={copy.setupSteps} />
           : null}
     </>
   )

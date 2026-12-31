@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest"
 import React from "react"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { render as renderDom, setupUser, waitFor, within } from "@/test/react-dom-harness"
 
 import { BotActivityRow } from "./bot-activity-row"
@@ -10,7 +12,10 @@ beforeEach(() => {
   mobile = false
   vi.stubGlobal("matchMedia", vi.fn((query: string) => ({ matches: query.includes("max-width: 639px") && mobile, media: query, onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn() })))
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  setLocale("en", { reload: false })
+  vi.unstubAllGlobals()
+})
 
 function render(event: AuditEvent) {
   return renderDom(React.createElement(BotActivityRow, { event }))
@@ -463,5 +468,107 @@ describe("BotActivityRow native detail owners", () => {
     await user.keyboard("{Escape}")
     await waitFor(() => expect(view.queryByRole("dialog")).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
+  it("localizes lifecycle resets, fallback wake triggers, and singular omitted chars across locales", async () => {
+    setLocale("zh-CN", { reload: false })
+
+    const resetReq = render({
+      id: "lc-1",
+      kind: "session_reset",
+      payload: {},
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-10-14T00:00:00.000Z",
+    })
+    expect(rowText(resetReq, "bot-activity-event-session_reset")).toContain(
+      m.community_bots_activity_fresh_requested_lead(),
+    )
+    resetReq.unmount()
+
+    const resetDone = render({
+      id: "lc-2",
+      kind: "nap",
+      payload: {},
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-10-14T00:00:00.000Z",
+    })
+    expect(rowText(resetDone, "bot-activity-event-nap")).toContain(
+      m.community_bots_activity_fresh_started_lead(),
+    )
+    resetDone.unmount()
+
+    const imFallback = render({
+      id: "w-im-fb",
+      kind: "wake_trigger",
+      payload: { reason: "im", triggerId: "t1", triggerName: "", senderLabel: "Sam" },
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-10-14T00:00:00.000Z",
+    })
+    expect(rowText(imFallback, "bot-activity-event-wake_trigger")).toContain(
+      m.community_bots_triggers_tab_messaging(),
+    )
+    imFallback.unmount()
+
+    const whNoSummary = render({
+      id: "w-wh-ns",
+      kind: "wake_trigger",
+      payload: { reason: "webhook", triggerId: "w1", provider: "generic", triggerName: "", summary: "" },
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-10-14T00:00:00.000Z",
+    })
+    expect(rowText(whNoSummary, "bot-activity-event-wake_trigger")).toBe(
+      `${m.community_bots_activity_triggered_by()} ${m.community_bots_activity_trigger_fallback()}`,
+    )
+    whNoSummary.unmount()
+
+    const schedNoChannel = render({
+      id: "w-sched-nc",
+      kind: "wake_trigger",
+      payload: { reason: "schedule", scheduleId: "s1", title: "Daily" },
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-10-14T00:00:00.000Z",
+    })
+    expect(rowText(schedNoChannel, "bot-activity-event-wake_trigger")).toBe(
+      `${m.community_schedule_heading()} · Daily`,
+    )
+    schedNoChannel.unmount()
+
+    const chatNoChannel = render({
+      id: "w-chat-nc",
+      kind: "wake_trigger",
+      payload: { reason: "unread", senderHandle: "@alice#1234", channel: "" },
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-10-14T00:00:00.000Z",
+    })
+    expect(rowText(chatNoChannel, "bot-activity-event-wake_trigger")).toContain(
+      m.community_bots_activity_conversation_unavailable(),
+    )
+    chatNoChannel.unmount()
+
+    const oneOmitted = render({
+      id: "txt-1-omitted",
+      kind: "text",
+      payload: { text: "ab", truncated: true, chars: 3 },
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-10-14T00:00:00.000Z",
+    })
+    expect(oneOmitted.getByTestId("bot-activity-event-text").textContent).toContain(
+      m.community_bots_activity_truncated(),
+    )
+    const user = setupUser()
+    await user.hover(oneOmitted.getByRole("button"))
+    await waitFor(() =>
+      expect(oneOmitted.getByRole("tooltip").textContent).toContain(
+        m.community_bots_activity_omitted_char_one({ count: 1 }),
+      ),
+    )
+    oneOmitted.unmount()
   })
 })
