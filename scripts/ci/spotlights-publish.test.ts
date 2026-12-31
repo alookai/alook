@@ -141,6 +141,33 @@ describe("feature spotlight local publish CLI", () => {
     expect(() =>
       validateSpotlightPublishBundle({ ...VALID_SPEC, expiresAt: VALID_SPEC.publishedAt }),
     ).toThrow(/strictly after/)
+    expect(() =>
+      validateSpotlightPublishBundle({
+        ...VALID_SPEC,
+        status: "active",
+        publishedAt: "2027-01-01T00:00:00.000Z",
+        now: "2026-12-31T22:00:00.000Z",
+      }),
+    ).toThrow(/--allow-future-published-at/)
+    expect(
+      validateSpotlightPublishBundle(
+        {
+          ...VALID_SPEC,
+          status: "active",
+          publishedAt: "2027-01-01T00:00:00.000Z",
+          now: "2026-12-31T22:00:00.000Z",
+        },
+        { allowFuturePublishedAt: true },
+      ).publishedAt,
+    ).toBe("2027-01-01T00:00:00.000Z")
+    expect(
+      validateSpotlightPublishBundle({
+        ...VALID_SPEC,
+        status: "draft",
+        publishedAt: "2027-01-01T00:00:00.000Z",
+        now: "2026-12-31T22:00:00.000Z",
+      }).status,
+    ).toBe("draft")
 
     expect(parseSpotlightPublishArgs(["--spec", "a.json", "--dry-run", "--d1", "db", "--r2", "bkt"])).toEqual({
       specPath: "a.json",
@@ -150,6 +177,9 @@ describe("feature spotlight local publish CLI", () => {
       d1Database: "db",
       r2Bucket: "bkt",
     })
+    expect(
+      parseSpotlightPublishArgs(["--spec", "a.json", "--allow-future-published-at"]).allowFuturePublishedAt,
+    ).toBe(true)
     expect(() => parseSpotlightPublishArgs([])).toThrow(/--spec/)
     expect(() => parseSpotlightPublishArgs(["--spec", "a.json", "--bogus"])).toThrow(/Unknown CLI/)
     expect(() => parseSpotlightPublishArgs(["--spec", "a.json", "--asset"])).toThrow(/--asset/)
@@ -254,7 +284,35 @@ describe("feature spotlight local publish CLI", () => {
     expect(res.dryRun).toBe(true)
     expect(runner).not.toHaveBeenCalled()
     expect(res.bundle.id).toBe("alook-2027-01-highlights")
+    expect(res.bundle.publishedAt).toBe("2026-12-31T00:00:00.000Z")
     expect(res.bundle.payload.slides).toHaveLength(4)
+
+    // CLI fails closed on future active publishedAt in both dry-run and apply unless flag is set
+    const futureDir = mkdtempSync(join(tmpdir(), "spotlight-future-"))
+    tempDirs.push(futureDir)
+    const futureScenePath = join(futureDir, "scene.html")
+    writeFileSync(futureScenePath, SCENE_BYTES)
+    const futureSpecPath = join(futureDir, "spec.json")
+    writeFileSync(futureSpecPath, JSON.stringify({
+      ...VALID_SPEC,
+      publishedAt: "2099-01-01T00:00:00.000Z",
+      expiresAt: "2099-03-01T00:00:00.000Z",
+      now: undefined,
+    }))
+    expect(() =>
+      runSpotlightPublishCli(["--spec", futureSpecPath, "--asset", futureScenePath]),
+    ).toThrow(/--allow-future-published-at/)
+    expect(() =>
+      runSpotlightPublishCli(
+        ["--spec", futureSpecPath, "--asset", futureScenePath, "--apply"],
+        { runCommand: runner },
+      ),
+    ).toThrow(/--allow-future-published-at/)
+    const scheduledRes = runSpotlightPublishCli(
+      ["--spec", futureSpecPath, "--asset", futureScenePath, "--allow-future-published-at"],
+      { runCommand: runner },
+    )
+    expect(scheduledRes.bundle.publishedAt).toBe("2099-01-01T00:00:00.000Z")
     expect(Buffer.byteLength(res.bundle.payloadJson, "utf8")).toBeLessThan(16_384)
     expect(res.assets).toHaveLength(4)
     expect(res.commands).toHaveLength(5)

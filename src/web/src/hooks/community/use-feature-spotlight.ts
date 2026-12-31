@@ -2,6 +2,7 @@
 
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import { QueryClient, QueryClientContext, useQuery, useQueryClient } from "@tanstack/react-query"
+import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { getClientPlatform, isDesktop, isMobile, isTauri } from "@alook/shared/mode"
 import {
   selectEligibleFeatureSpotlight,
@@ -13,6 +14,7 @@ import {
 } from "@alook/shared/feature-spotlight"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { useRegisterFeatureSpotlightOpener } from "@/hooks/community/use-community-dialog-triggers"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { useDesktopOnboardingCompleted } from "@/lib/community/desktop-onboarding-bridge"
 import {
   FEATURE_SPOTLIGHT_CATALOG_QUERY_KEY,
@@ -111,10 +113,18 @@ export function useSpotlightSceneBundle({
 
   const activeCacheKey = activeAssetKey ? `${resolveAssetUrl(activeAssetKey)}::${activeAssetKey}` : null
   const [asyncResult, setAsyncResult] = useState<{ readonly key: string; readonly html: string | null } | null>(null)
+  const failedKeysRef = useRef<Set<string>>(new Set())
+  const openSessionRef = useRef(0)
 
   useEffect(() => {
-    if (!open || !activeAssetKey || syncOverride.hasValue) return
+    if (!open) {
+      failedKeysRef.current.clear()
+      openSessionRef.current += 1
+      return
+    }
+    if (!activeAssetKey || syncOverride.hasValue) return
     let cancelled = false
+    const session = openSessionRef.current
 
     const resolveKey = (assetKey: string): Promise<string | null> => {
       if (resolveSceneBundle) {
@@ -125,7 +135,14 @@ export function useSpotlightSceneBundle({
         }).catch(() => null)
       }
       const url = resolveAssetUrl(assetKey)
-      return loadCachedSceneBundle(`${url}::${assetKey}`, url)
+      const cacheKey = `${url}::${assetKey}`
+      if (failedKeysRef.current.has(cacheKey)) return Promise.resolve(null)
+      return loadCachedSceneBundle(cacheKey, url).then((html) => {
+        if (html === null && openSessionRef.current === session) {
+          failedKeysRef.current.add(cacheKey)
+        }
+        return html
+      })
     }
 
     const activePromise = syncOverride.promise ?? resolveKey(activeAssetKey)
@@ -421,7 +438,25 @@ export function useFeatureSpotlight({
   ])
 
   const activeSpotlight = manualOpen ? latestSpotlight : autoSpotlight
+  const activeSpotlightId = activeSpotlight?.id ?? null
   const open = activeSpotlight !== null
+  const lastShownKeyRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!open || !activeSpotlightId) {
+      lastShownKeyRef.current = null
+      return
+    }
+    const showKey = `${manualOpen ? "manual" : "auto"}:${activeSpotlightId}`
+    if (lastShownKeyRef.current === showKey) return
+    lastShownKeyRef.current = showKey
+    trackAnalyticsEvent({
+      kind: "feature",
+      name: "spotlight.shown",
+      surface: manualOpen ? "spotlight_manual" : "spotlight_auto",
+      target: sanitizeAnalyticsSlug(activeSpotlightId),
+    })
+  }, [activeSpotlightId, manualOpen, open])
 
   const dismissSpotlight = useCallback((
     spotlight: FeatureSpotlightCatalogEntry,

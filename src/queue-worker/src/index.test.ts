@@ -850,7 +850,43 @@ describe("queue-worker development HTTP entrypoint", () => {
       binding: "ENCRYPTION_KEY_STORE",
       reason: "read_failed",
     })
-    expect(writeDataPoint.mock.calls.some((call) => call[0].blobs[8] === "error")).toBe(true)
+    const secretQueueCalls = writeDataPoint.mock.calls
+      .map((call) => call[0] as { blobs: string[]; doubles: number[] })
+      .filter((dp) => dp.blobs[1] === "queue.consume" && dp.blobs[8] === "error")
+    expect(secretQueueCalls).toHaveLength(1)
+    expect(secretQueueCalls[0]!.blobs[6]).toBe("mobile_push")
+    expect(secretQueueCalls[0]!.blobs[7]).toBe("encryption_key_store")
+    expect(secretQueueCalls[0]!.blobs[9]).toBe("secret_read_failed")
+    expect(secretQueueCalls[0]!.doubles[0]).toBeGreaterThanOrEqual(0)
+
+    // 3b. Empty value & missing binding emit granular secret_empty_value / secret_binding_missing
+    writeDataPoint.mockClear()
+    const emptyMsg = makeMessage(mobilePush)
+    await handler.queue(
+      { queue: "alook-queue", messages: [emptyMsg] } as never,
+      {
+        ...failingStoreEnv,
+        ENCRYPTION_KEY_STORE: { get: vi.fn(async () => "   ") },
+      } as unknown as Env,
+    )
+    const emptyCall = writeDataPoint.mock.calls[0]![0] as { blobs: string[] }
+    expect(emptyCall.blobs[7]).toBe("encryption_key_store")
+    expect(emptyCall.blobs[9]).toBe("secret_empty_value")
+
+    writeDataPoint.mockClear()
+    const missingMsg = makeMessage(mobilePush)
+    await handler.queue(
+      { queue: "alook-queue", messages: [missingMsg] } as never,
+      {
+        ...baseStoreEnv,
+        ENVIRONMENT: "production",
+        ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset,
+        MEDIA_SIGNING_SECRET_STORE: undefined,
+      } as unknown as Env,
+    )
+    const missingCall = writeDataPoint.mock.calls[0]![0] as { blobs: string[] }
+    expect(missingCall.blobs[7]).toBe("media_signing_secret_store")
+    expect(missingCall.blobs[9]).toBe("secret_binding_missing")
 
     // 4. Dev-only HTTP fetch falls back to .dev.vars plaintext when NODE_ENV=development
     const devEnv = {
@@ -865,5 +901,44 @@ describe("queue-worker development HTTP entrypoint", () => {
     expect(devRes.status).toBe(202)
     const devExecEnv = mockExecuteQueueTask.mock.calls.at(-1)?.[1] as Env
     expect(devExecEnv.ENCRYPTION_KEY).toBe("legacy-enc")
+
+    // 5. Dev HTTP fetch catches SecretResolutionError -> 503 + no-store + worker.secret_resolve WAE
+    writeDataPoint.mockClear()
+    mockLogError.mockClear()
+    let envChecks = 0
+    const strictDevFailEnv = {
+      ...devEnv,
+      ENVIRONMENT: undefined,
+      ENCRYPTION_KEY: undefined,
+      ENCRYPTION_KEY_STORE: {
+        get: vi.fn(async () => {
+          throw new Error("store unavailable")
+        }),
+      },
+      get NODE_ENV() {
+        envChecks += 1
+        return envChecks <= 1 ? "development" : "test"
+      },
+    } as unknown as Env
+    const dev503Res = await handler.fetch(
+      request("POST", [mobilePush], { Authorization: "Bearer dev-internal-token" }),
+      strictDevFailEnv,
+    )
+    expect(dev503Res.status).toBe(503)
+    expect(dev503Res.headers.get("cache-control")).toBe("no-store")
+    await expect(dev503Res.json()).resolves.toEqual({ error: "service temporarily unavailable" })
+    expect(mockLogError).toHaveBeenCalledWith("queue_secret_resolution_failed", {
+      binding: "ENCRYPTION_KEY_STORE",
+      reason: "read_failed",
+    })
+    expect(writeDataPoint).toHaveBeenCalledTimes(1)
+    const devDp = writeDataPoint.mock.calls[0]![0] as { blobs: string[]; doubles: number[] }
+    expect(devDp.blobs[0]).toBe("operation")
+    expect(devDp.blobs[1]).toBe("worker.secret_resolve")
+    expect(devDp.blobs[6]).toBe("queue_dev_http")
+    expect(devDp.blobs[7]).toBe("encryption_key_store")
+    expect(devDp.blobs[8]).toBe("error")
+    expect(devDp.blobs[9]).toBe("read_failed")
+    expect(devDp.doubles[0]).toBeGreaterThanOrEqual(0)
   })
 })

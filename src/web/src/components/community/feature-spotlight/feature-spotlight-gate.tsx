@@ -77,6 +77,7 @@ function FeatureSpotlightGateLive({
     _slide: FeatureSpotlightSlide,
     cta: SpotlightActionCta,
   ) => {
+    const startedAtMs = Date.now()
     const runtime = getCommunityRuntime(queryClient)
     const navigate = (path: string) => {
       runtime.ui.actions.setCurrentChannelId(null)
@@ -108,6 +109,7 @@ function FeatureSpotlightGateLive({
       source: "spotlight",
       isMobile: breakpoint === "mobile",
       currentPathname: typeof window !== "undefined" ? window.location.pathname : undefined,
+      startedAtMs,
       openTasksPanel: () => runtime.ui.actions.openTasksPanel(),
       navigate,
       openSettings,

@@ -26,6 +26,7 @@ interface BootWindow extends Window {
   __ALOOK_LOCALE_BOOT__?: LocaleBootRecord
   __ALOOK_LOCALE_DICT_LOCALE__?: string
   __ALOOK_LOCALE_DICT_READY__?: Promise<void>
+  __ALOOK_LOCALE_DICT_FAILED__?: number | boolean
 }
 
 function SampleLocalizedBanner() {
@@ -53,6 +54,7 @@ describe("i18n pre-hydration bootstrap and cookie-blocked hydration guard", () =
     delete (window as BootWindow).__ALOOK_LOCALE_BOOT__
     delete (window as BootWindow).__ALOOK_LOCALE_DICT_LOCALE__
     delete (window as BootWindow).__ALOOK_LOCALE_DICT_READY__
+    delete (window as BootWindow).__ALOOK_LOCALE_DICT_FAILED__
     resetLocaleBootTelemetryForTests()
     vi.restoreAllMocks()
   })
@@ -325,9 +327,113 @@ describe("i18n pre-hydration bootstrap and cookie-blocked hydration guard", () =
       await win.__ALOOK_LOCALE_DICT_READY__
     })
     expect(view.container.textContent).toBe("ready")
+    expect(win.__ALOOK_LOCALE_DICT_FAILED__).toBe(1)
+
+    // 4. Already-failed dict script emits dict_load_failed synchronously on reportLocaleBootTelemetry.
+    resetLocaleBootTelemetryForTests()
+    win.__ALOOK_LOCALE_BOOT__ = {
+      locale: "zh-CN",
+      desired: "zh-CN",
+      source: "cookie",
+      outcome: "ok",
+    }
+    const syncFailedEvents: Array<Record<string, unknown>> = []
+    reportLocaleBootTelemetry((event) => {
+      expect(parseAnalyticsEvent(event)).not.toBeNull()
+      syncFailedEvents.push(event)
+    })
+    expect(syncFailedEvents).toEqual([
+      expect.objectContaining({
+        kind: "operation",
+        name: "i18n.boot_locale",
+        surface: "web_boot",
+        target: "zh-cn",
+        entrySource: "cookie",
+        outcome: "error",
+        errorCode: "dict_load_failed",
+      }),
+    ])
 
     view.unmount()
     injected?.remove()
+
+    // 5. Pending dict script when reportLocaleBootTelemetry runs: defers single emit until onerror.
+    resetLocaleBootTelemetryForTests()
+    delete win.__ALOOK_LOCALE_DICT_FAILED__
+    delete win.__ALOOK_LOCALE_DICT_LOCALE__
+    win.__ALOOK_LOCALE__ = "ja"
+    win.__ALOOK_LOCALE_BOOT__ = {
+      locale: "ja",
+      desired: "ja",
+      source: "navigator",
+      outcome: "ok",
+    }
+    const jaUrl = "/_next/static/i18n/ja.abcdef012345.js"
+    new Function(buildClientShellDictBootstrapScript({ ja: jaUrl }))()
+    const jaScript = document.head.querySelector<HTMLScriptElement>(`script[src="${jaUrl}"]`)
+    expect(jaScript).not.toBeNull()
+    const deferredErrEvents: Array<Record<string, unknown>> = []
+    const firstPending = reportLocaleBootTelemetry((event) => {
+      expect(parseAnalyticsEvent(event)).not.toBeNull()
+      deferredErrEvents.push(event)
+    })
+    const duplicatePending = reportLocaleBootTelemetry((event) => deferredErrEvents.push(event))
+    expect(firstPending?.locale).toBe("ja")
+    expect(duplicatePending).toBeNull()
+    expect(deferredErrEvents).toHaveLength(0)
+
+    const pendingErrPromise = win.__ALOOK_LOCALE_DICT_READY__
+    jaScript!.onerror?.(new Event("error"))
+    await pendingErrPromise
+    await Promise.resolve()
+    expect(deferredErrEvents).toEqual([
+      expect.objectContaining({
+        kind: "operation",
+        name: "i18n.boot_locale",
+        surface: "web_boot",
+        target: "ja",
+        entrySource: "navigator",
+        outcome: "error",
+        errorCode: "dict_load_failed",
+      }),
+    ])
+    jaScript?.remove()
+
+    // 6. Pending dict script resolving via onload emits single ok event with zero errorCode.
+    resetLocaleBootTelemetryForTests()
+    delete win.__ALOOK_LOCALE_DICT_FAILED__
+    delete win.__ALOOK_LOCALE_DICT_LOCALE__
+    win.__ALOOK_LOCALE__ = "ko"
+    win.__ALOOK_LOCALE_BOOT__ = {
+      locale: "ko",
+      desired: "ko",
+      source: "local_storage",
+      outcome: "ok",
+    }
+    const koUrl = "/_next/static/i18n/ko.123456abcdef.js"
+    new Function(buildClientShellDictBootstrapScript({ ko: koUrl }))()
+    const koScript = document.head.querySelector<HTMLScriptElement>(`script[src="${koUrl}"]`)
+    expect(koScript).not.toBeNull()
+    const deferredOkEvents: Array<Record<string, unknown>> = []
+    reportLocaleBootTelemetry((event) => {
+      expect(parseAnalyticsEvent(event)).not.toBeNull()
+      deferredOkEvents.push(event)
+    })
+    const pendingOkPromise = win.__ALOOK_LOCALE_DICT_READY__
+    koScript!.onload?.(new Event("load"))
+    await pendingOkPromise
+    await Promise.resolve()
+    expect(deferredOkEvents).toEqual([
+      {
+        kind: "operation",
+        name: "i18n.boot_locale",
+        surface: "web_boot",
+        target: "ko",
+        entrySource: "local_storage",
+        outcome: "ok",
+      },
+    ])
+    koScript?.remove()
   })
 
   it("matches Safari BCP-47 tags consistently in inline bootstrap and normalizeLocaleTag", () => {
