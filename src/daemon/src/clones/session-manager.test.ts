@@ -14,6 +14,7 @@ import {
   FakeCloneDaemonSession,
   type CloneTestEvent,
 } from "../test-utils/clone-test-session.js";
+import { pickUnusedCloneHandle } from "../test-utils/unused-clone-handle.js";
 import { createDaemonLocalCloneRuntime } from "./daemon-runtime.js";
 import { buildCloneSystemPrompt } from "./prompt.js";
 import {
@@ -1070,8 +1071,9 @@ describe("LocalCloneRuntime, workspace isolation, adapter & prompt", () => {
     finishTurn(s2, "claude-sess-1");
 
     // 4. Restart via closeAll() -> new LocalCloneRuntime -> `.alook/` survives AND 0-boot-IO (orphan untouched at boot)
-    const orphanDir = r1.cloneDir("Elwira#8700#9999");
-    r1.writeAlook("Elwira#8700#9999", "stale.txt", "orphan");
+    const orphanHandle = pickUnusedCloneHandle("Elwira#8700", [c1.handle]);
+    const orphanDir = r1.cloneDir(orphanHandle);
+    r1.writeAlook(orphanHandle, "stale.txt", "orphan");
 
     await r1.runtime.closeAll();
     expect(fs.existsSync(claudeSessionFile)).toBe(true);
@@ -2227,8 +2229,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     const cA = await runtime.createClone("bot-391", "Active Worker A");
     expect(sessionsByHandle.get(cA.handle)?.[0]?.closed).toBe(false);
 
+    const nonexistentHandle = pickUnusedCloneHandle("Elwira#8700", [cA.handle, cB.handle]);
     sendMain("Unmentioned root note");
-    sendMain("@Elwira#8700#9999 nonexistent");
+    sendMain(`@${nonexistentHandle} nonexistent`);
     await sleep(30);
     expect(sessionsByHandle.get(cA.handle)![0]!.sent).toHaveLength(0);
     expect(sessionsByHandle.get(cB.handle)).toHaveLength(1);

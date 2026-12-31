@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLONE_HANDLE_RE, inferSenderRole, readEntriesFromFile, type MsgIndexEntry } from "./jsonl-log.js";
 import { formatLocalUnreadPrompt, MAX_INLINE_UNREAD_BYTES } from "../manager/unread-delivery.js";
+import { pickUnusedCloneHandle } from "../test-utils/unused-clone-handle.js";
 import { LocalClonesError, LocalClonesStore, extractMentionTargets } from "./store.js";
 
 const tmpDirs: string[] = [];
@@ -764,7 +765,8 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     // 1–2. Targeted root mention wakes ONLY target; unmentioned & invalid @handle drop silently
     expect(appendMsg(store, "bot-root", main, `@${cloneA.handle} start task A`).wakeTargets).toEqual([cloneA.handle]);
     expect(appendMsg(store, "bot-root", main, "general root note without mention").wakeTargets).toEqual([]);
-    expect(appendMsg(store, "bot-root", main, "@Elwira#8700#9999 deleted clone mention").wakeTargets).toEqual([]);
+    const deletedHandle = pickUnusedCloneHandle(main, [cloneA.handle, cloneB.handle]);
+    expect(appendMsg(store, "bot-root", main, `@${deletedHandle} deleted clone mention`).wakeTargets).toEqual([]);
 
     // 3. Clone A sends 20KB report to @main -> wakes ONLY main; Clone B has 0 unread & 0 alignment block
     expect(appendMsg(store, "bot-root", main, `@${main} DONE:\n${"x".repeat(20_000)}`, { sender: cloneA.handle }).wakeTargets).toEqual([main]);
@@ -964,11 +966,17 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
       store3.closeAll();
       const clonesPath = path.join(dir, "bot-ov.clones.json");
       const rawList = JSON.parse(fs.readFileSync(clonesPath, "utf8")) as Array<Record<string, unknown>>;
-      rawList.push({ handle: "Elwira#8700#9999", purpose: "Corrupt override", createdAt: new Date(now).toISOString(), override: { backendId: "   " } });
+      const corruptHandle = pickUnusedCloneHandle("Elwira#8700", [c.handle, cBackendOnly.handle]);
+      rawList.push({
+        handle: corruptHandle,
+        purpose: "Corrupt override",
+        createdAt: new Date(now).toISOString(),
+        override: { backendId: "   " },
+      });
       fs.writeFileSync(clonesPath, JSON.stringify(rawList));
       const store4 = new LocalClonesStore(dir);
       expect(store4.getClone("bot-ov", cBackendOnly.handle)?.override).toEqual({ backendId: "agy" });
-      expect(store4.getClone("bot-ov", "Elwira#8700#9999")?.override).toBeUndefined();
+      expect(store4.getClone("bot-ov", corruptHandle)?.override).toBeUndefined();
       store4.closeAll();
     } finally {
       nowSpy.mockRestore();
