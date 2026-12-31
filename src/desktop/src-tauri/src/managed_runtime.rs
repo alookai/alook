@@ -320,6 +320,8 @@ fn open_regular_file_nofollow(path: &Path) -> std::io::Result<Option<fs::File>> 
         use std::os::unix::fs::OpenOptionsExt;
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         const O_NOFOLLOW: i32 = 0x0100;
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        const O_NONBLOCK: i32 = 0x0004;
         #[cfg(all(any(target_os = "android", target_os = "linux"), any(target_arch = "aarch64", target_arch = "arm")))]
         const O_NOFOLLOW: i32 = 0o0100000;
         #[cfg(all(
@@ -327,7 +329,10 @@ fn open_regular_file_nofollow(path: &Path) -> std::io::Result<Option<fs::File>> 
             not(any(target_arch = "aarch64", target_arch = "arm"))
         ))]
         const O_NOFOLLOW: i32 = 0o0400000;
-        match fs::OpenOptions::new().read(true).custom_flags(O_NOFOLLOW).open(path) {
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        const O_NONBLOCK: i32 = 0o0004000;
+        // O_NONBLOCK prevents opening a FIFO/named pipe from hanging indefinitely before `is_file()` rejects it.
+        match fs::OpenOptions::new().read(true).custom_flags(O_NOFOLLOW | O_NONBLOCK).open(path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => {

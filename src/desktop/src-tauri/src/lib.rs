@@ -77,6 +77,10 @@ mod public_probe_input;
 mod startup_assets;
 mod startup_log;
 #[cfg(desktop)]
+mod ssh_config;
+#[cfg(desktop)]
+mod ssh_remote_pair;
+#[cfg(desktop)]
 mod system_notifications;
 mod unread_badge;
 mod webview_recovery;
@@ -147,6 +151,7 @@ pub fn run() {
             .manage(desktop_chrome::DesktopChromeState::default())
             .manage(updater::UpdaterState::default())
             .manage(daemon_coordinator::DaemonCoordinatorState::default())
+            .manage(ssh_remote_pair::SshRemotePairState::default())
             .manage(local_preview_proxy::LocalPreviewProxyState::new())
             .append_invoke_initialization_script(zoom::shortcut_script(std::env::consts::OS))
             .plugin(tauri_plugin_notification::init())
@@ -330,6 +335,9 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         daemon_local_machines::daemon_start_local,
         daemon_local_machines::daemon_cleanup_deleted_local_machine,
         daemon_commands::daemon_pair,
+        ssh_config::ssh_discover_hosts,
+        ssh_remote_pair::ssh_remote_pair_prepare,
+        ssh_remote_pair::ssh_remote_pair_activate,
         daemon_coordinator::desktop_set_active_account,
         daemon_coordinator::daemon_auto_pair_eligibility,
         daemon_coordinator::desktop_runtime_boot_listen,
@@ -509,6 +517,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             desktop_chrome::retire_page_state(webview.app_handle());
             window_lifecycle::retire_listener(webview.app_handle());
             local_preview_proxy::close_all(webview.app_handle());
+            ssh_remote_pair::retire(webview.app_handle());
         }
         #[cfg(target_os = "windows")]
         if webview.label() == "main"
@@ -574,6 +583,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             desktop_chrome::retire_page_state(window.app_handle());
             window_lifecycle::retire_listener(window.app_handle());
             local_preview_proxy::close_all(window.app_handle());
+            ssh_remote_pair::retire(window.app_handle());
         }
         if window.label() == "main"
             && matches!(
