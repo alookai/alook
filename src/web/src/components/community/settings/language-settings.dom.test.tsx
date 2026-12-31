@@ -6,6 +6,7 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { tid } from "@/lib/community/testids"
 import {
+  ACTIVE_LOCALES,
   LOCALE_COOKIE_NAME,
   LOCALE_ENDONYMS,
   LOCALE_STORAGE_KEY,
@@ -78,7 +79,7 @@ describe("LanguageSettings", () => {
     fireEvent.click(trigger)
     await act(async () => {})
     const options = screen.getAllByRole("option")
-    expect(options).toHaveLength(3)
+    expect(options).toHaveLength(1 + ACTIVE_LOCALES.length)
 
     // Auto -> "Auto" + "Follow browser"
     expect(options[0]).toHaveTextContent("Auto")
@@ -91,6 +92,10 @@ describe("LanguageSettings", () => {
     // Simplified Chinese -> endonym + English secondary label
     expect(options[2]).toHaveTextContent(LOCALE_ENDONYMS["zh-CN"])
     expect(options[2]).toHaveTextContent("Simplified Chinese")
+
+    // Traditional Chinese -> endonym + English secondary label
+    expect(options[3]).toHaveTextContent(LOCALE_ENDONYMS["zh-TW"])
+    expect(options[3]).toHaveTextContent("Traditional Chinese")
 
     // Re-selecting the active Auto option is a no-op
     await clickOption(options[0]!)
@@ -134,7 +139,7 @@ describe("LanguageSettings", () => {
     fireEvent.click(trigger)
     await act(async () => {})
     const options = screen.getAllByRole("option")
-    expect(options).toHaveLength(3)
+    expect(options).toHaveLength(1 + ACTIVE_LOCALES.length)
 
     // Auto -> localized primary + localized secondary
     expect(options[0]).toHaveTextContent("\u81ea\u52a8")
@@ -147,6 +152,41 @@ describe("LanguageSettings", () => {
     // Simplified Chinese -> Endonym only, no duplicate secondary when active locale is zh-CN
     expect(options[2]).toHaveTextContent(LOCALE_ENDONYMS["zh-CN"])
     expect(options[2]!.querySelectorAll("span > span")).toHaveLength(1)
+
+    // Traditional Chinese -> Endonym + zh-CN secondary
+    expect(options[3]).toHaveTextContent(LOCALE_ENDONYMS["zh-TW"])
+    expect(options[3]).toHaveTextContent("\u7e41\u4f53\u4e2d\u6587")
+
+    view.unmount()
+  })
+
+  it("renders dual-column labels in zh-TW and omits duplicate Traditional Chinese secondary", async () => {
+    setLocale("zh-TW", { reload: false })
+    const view = render(<LanguageSettings />)
+    const trigger = screen.getByTestId(tid.settingsLanguageSelect)
+    expect(trigger).toHaveAccessibleName("\u986f\u793a\u8a9e\u8a00")
+    expect(trigger).toHaveTextContent("\u81ea\u52d5")
+
+    fireEvent.click(trigger)
+    await act(async () => {})
+    const options = screen.getAllByRole("option")
+    expect(options).toHaveLength(1 + ACTIVE_LOCALES.length)
+
+    // Auto -> Taiwan localized primary + secondary
+    expect(options[0]).toHaveTextContent("\u81ea\u52d5")
+    expect(options[0]).toHaveTextContent("\u8ddf\u96a8\u700f\u89bd\u5668")
+
+    // English -> Endonym "English" + Taiwan secondary
+    expect(options[1]).toHaveTextContent("English")
+    expect(options[1]).toHaveTextContent("\u82f1\u6587")
+
+    // Simplified Chinese -> Endonym + Taiwan secondary
+    expect(options[2]).toHaveTextContent(LOCALE_ENDONYMS["zh-CN"])
+    expect(options[2]).toHaveTextContent("\u7c21\u9ad4\u4e2d\u6587")
+
+    // Traditional Chinese -> Endonym only, no duplicate secondary when active locale is zh-TW
+    expect(options[3]).toHaveTextContent(LOCALE_ENDONYMS["zh-TW"])
+    expect(options[3]!.querySelectorAll("span > span")).toHaveLength(1)
 
     view.unmount()
   })
