@@ -65,6 +65,7 @@ export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
   "scripts/ci/contracts/web-view-effect-contract.test.ts",
   "scripts/ci/contracts/worker-analytics-contract.test.ts",
   "scripts/ci/contracts/worker-cron-contract.test.ts",
+  "scripts/ci/contracts/worker-edge-cache-origin-contract.test.ts",
   "scripts/ci/contracts/worker-github-api-egress-contract.test.ts",
   "scripts/ci/contracts/workers-stream-and-r2-contract.test.ts",
   "scripts/ci/contracts/write-fence-contract.test.ts",
