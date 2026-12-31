@@ -294,18 +294,28 @@ describe("API worker PUBLIC_SHARE_HOSTS trailing-dot normalization", () => {
         ENCRYPTION_KEY_STORE: { get: encGet },
       } as unknown as ApiEnv
 
-      // 1. Pure GET /api/health bypasses Secrets Store resolution completely
+      // 1. Pure GET /api/health and retired legacy daemon probes bypass Secrets Store resolution completely
+      const failingStoresEnv = {
+        MEDIA_SIGNING_SECRET_STORE: { get: vi.fn(async () => { throw new Error("store down") }) },
+        BETTER_AUTH_SECRET_STORE: { get: vi.fn(async () => { throw new Error("store down") }) },
+        ENCRYPTION_KEY_STORE: { get: vi.fn(async () => { throw new Error("store down") }) },
+      } as unknown as ApiEnv
       const healthRes = await worker.fetch!(
         new Request("https://alook.ai/api/health", { method: "GET" }),
-        {
-          MEDIA_SIGNING_SECRET_STORE: { get: vi.fn(async () => { throw new Error("store down") }) },
-          BETTER_AUTH_SECRET_STORE: { get: vi.fn(async () => { throw new Error("store down") }) },
-          ENCRYPTION_KEY_STORE: { get: vi.fn(async () => { throw new Error("store down") }) },
-        } as unknown as ApiEnv,
+        failingStoresEnv,
         makeCtx(),
       )
       expect(healthRes.status).toBe(200)
       expect(mocks.appFetch).toHaveBeenCalledTimes(1)
+
+      for (const legacyUrl of ["https://alook.ai/api/daemon/register", "https://alook.ai/api/ws/daemon"]) {
+        const legacyRes = await worker.fetch!(new Request(legacyUrl, { method: "POST" }), failingStoresEnv, makeCtx())
+        expect(legacyRes.status).toBe(404)
+        expect(legacyRes.headers.get("cache-control")).toBe("no-store")
+      }
+      expect(failingStoresEnv.MEDIA_SIGNING_SECRET_STORE!.get).not.toHaveBeenCalled()
+      expect(failingStoresEnv.BETTER_AUTH_SECRET_STORE!.get).not.toHaveBeenCalled()
+      expect(failingStoresEnv.ENCRYPTION_KEY_STORE!.get).not.toHaveBeenCalled()
 
       // 2. Normal routes resolve all 3 bindings per request (observing live rotation)
       mocks.appFetch.mockClear()

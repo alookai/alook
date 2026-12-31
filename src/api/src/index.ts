@@ -231,6 +231,16 @@ const worker: ExportedHandler<ApiEnv> = {
       return await fetchApp(sanitized, url, env, ctx)
     }
 
+    if (!previewUrl && !isPublicShare && isLegacyDaemonPath(url.pathname)) {
+      return Response.json(
+        { error: "not found" },
+        {
+          status: 404,
+          headers: { "Cache-Control": "no-store" },
+        },
+      )
+    }
+
     let resolvedEnv: ApiEnv
     try {
       resolvedEnv = await resolveWorkerSecrets(env, API_SECRET_SPECS)
@@ -259,16 +269,6 @@ const worker: ExportedHandler<ApiEnv> = {
     }
     if (isPublicShare) {
       return await handlePublicShareHost(sanitized, url, resolvedEnv, ctx)
-    }
-
-    if (isLegacyDaemonPath(url.pathname)) {
-      return Response.json(
-        { error: "not found" },
-        {
-          status: 404,
-          headers: { "Cache-Control": "no-store" },
-        },
-      )
     }
 
     const isWsUpgrade = sanitized.headers.get("Upgrade")?.toLowerCase() === "websocket"
