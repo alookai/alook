@@ -104,6 +104,14 @@ export class AlookDocConflictError extends Error {
   }
 }
 
+const PageViewerIdentitySchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  avatarUrl: z.string().trim().min(1).nullable().optional(),
+})
+
+export type PageViewerIdentity = z.infer<typeof PageViewerIdentitySchema>
+
 const PageViewerTokenResponseSchema = z.object({
   embedUrl: z.string().trim().min(1),
   directUrl: z.string().trim().min(1).optional(),
@@ -116,6 +124,10 @@ const PageViewerTokenResponseSchema = z.object({
   canWrite: z.boolean().optional(),
   canSend: z.boolean().optional(),
   botName: z.string().nullable().optional(),
+  isLive: z.boolean().optional(),
+  liveTicket: z.string().trim().min(1).nullable().optional(),
+  defaultRoomCode: z.string().trim().min(1).nullable().optional(),
+  viewer: PageViewerIdentitySchema.nullable().optional(),
 })
 
 export type PageViewerTokenResponse = z.infer<typeof PageViewerTokenResponseSchema>

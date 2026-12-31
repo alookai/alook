@@ -254,4 +254,377 @@ describe("usePageInteractiveBridge", () => {
       ALLOWED_ORIGIN,
     )
   })
+
+  it("passes additive live fields in init, refreshes live.ticket via viewer-token, aborts on unmount, and handles room.invite", async () => {
+    const { iframeRef, contentWindow, postMessage } = makeIframeRef()
+    const onRoomInvite = vi.fn()
+    const apiSpy = vi.spyOn(apiClient, "apiFetch")
+      .mockResolvedValueOnce({
+        embedUrl: "https://art-demo.alook.page/_p/v1/sig/index.html",
+        allowedOrigins: [ALLOWED_ORIGIN],
+        expiresAt: "2026-12-31T20:00:00Z",
+        isLive: true,
+        liveTicket: "tkt_refreshed_1",
+        defaultRoomCode: "ROOM42",
+        viewer: { id: "u_1", name: "Gus", avatarUrl: "/a.png" },
+      })
+      .mockResolvedValueOnce({
+        embedUrl: "https://art-demo.alook.page/_p/v1/sig/index.html",
+        allowedOrigins: [ALLOWED_ORIGIN],
+        expiresAt: "2026-12-31T20:05:00Z",
+      })
+      .mockRejectedValueOnce(new ApiError("Network down", 503))
+
+    const { unmount } = renderHook(() =>
+      usePageInteractiveBridge({
+        iframeRef,
+        allowedOrigin: ALLOWED_ORIGIN,
+        pageId: "pg_live",
+        sourceMessageId: "msg_1",
+        canWrite: true,
+        canSend: false,
+        botName: null,
+        enabled: true,
+        isLive: true,
+        liveTicket: "tkt_initial",
+        defaultRoomCode: "ROOM42",
+        viewer: { id: "u_1", name: "Gus", avatarUrl: "/a.png" },
+        onRoomInvite,
+      }),
+    )
+
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", id: "init1", method: "init" },
+    }))
+    expect(postMessage).toHaveBeenCalledWith(
+      {
+        channel: "alook-page-v1",
+        id: "init1",
+        ok: true,
+        result: {
+          mode: "collaborate",
+          pageId: "pg_live",
+          canWrite: true,
+          canSend: false,
+          botName: null,
+          isLive: true,
+          liveTicket: "tkt_initial",
+          defaultRoomCode: "ROOM42",
+          viewer: { id: "u_1", name: "Gus", avatarUrl: "/a.png" },
+        },
+      },
+      ALLOWED_ORIGIN,
+    )
+
+    // Refresh live.ticket succeeds
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", id: "tk1", method: "live.ticket" },
+    }))
+    await waitFor(() => {
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: "alook-page-v1",
+          id: "tk1",
+          ok: true,
+          result: {
+            liveTicket: "tkt_refreshed_1",
+            expiresAt: "2026-12-31T20:00:00Z",
+            isLive: true,
+            defaultRoomCode: "ROOM42",
+            viewer: { id: "u_1", name: "Gus", avatarUrl: "/a.png" },
+          },
+        },
+        ALLOWED_ORIGIN,
+      )
+    })
+    expect(apiSpy).toHaveBeenCalledWith(
+      "/api/community/pages/pg_live/viewer-token",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ sourceMessageId: "msg_1" }),
+        signal: expect.any(AbortSignal),
+      }),
+    )
+
+    // N-1 backend without liveTicket returns UNAVAILABLE
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", id: "tk2", method: "live.ticket" },
+    }))
+    await waitFor(() => {
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: "alook-page-v1",
+          id: "tk2",
+          ok: false,
+          error: { code: "UNAVAILABLE", message: "Live session unavailable" },
+        },
+        ALLOWED_ORIGIN,
+      )
+    })
+
+    // Fetch error returns TICKET_FAILED
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", id: "tk3", method: "live.ticket" },
+    }))
+    await waitFor(() => {
+      expect(postMessage).toHaveBeenCalledWith(
+        { channel: "alook-page-v1", id: "tk3", ok: false, error: { code: "TICKET_FAILED", message: "Network down" } },
+        ALLOWED_ORIGIN,
+      )
+    })
+
+    // room.invite opens parent share dialog
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", id: "inv1", method: "room.invite" },
+    }))
+    expect(onRoomInvite).toHaveBeenCalledTimes(1)
+    expect(postMessage).toHaveBeenCalledWith(
+      { channel: "alook-page-v1", id: "inv1", ok: true, result: { opened: true } },
+      ALLOWED_ORIGIN,
+    )
+
+    // Unmount aborts in-flight live.ticket without posting after unmount
+    let capturedSignal: AbortSignal | undefined
+    apiSpy.mockImplementationOnce((_url, init) => {
+      capturedSignal = init?.signal as AbortSignal | undefined
+      return new Promise(() => {})
+    })
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: contentWindow,
+      data: { channel: "alook-page-v1", id: "tk4", method: "live.ticket" },
+    }))
+    unmount()
+    expect(capturedSignal?.aborted).toBe(true)
+
+    // Without onRoomInvite, room.invite replies UNAVAILABLE
+    const { iframeRef: ref2, contentWindow: win2, postMessage: post2 } = makeIframeRef()
+    renderHook(() =>
+      usePageInteractiveBridge({
+        iframeRef: ref2,
+        allowedOrigin: ALLOWED_ORIGIN,
+        pageId: "pg_no_inv",
+        canWrite: false,
+        canSend: false,
+        botName: null,
+        enabled: true,
+      }),
+    )
+    window.dispatchEvent(new MessageEvent("message", {
+      origin: ALLOWED_ORIGIN,
+      source: win2,
+      data: { channel: "alook-page-v1", id: "inv2", method: "room.invite" },
+    }))
+    expect(post2).toHaveBeenCalledWith(
+      {
+        channel: "alook-page-v1",
+        id: "inv2",
+        ok: false,
+        error: { code: "UNAVAILABLE", message: "Share dialog unavailable" },
+      },
+      ALLOWED_ORIGIN,
+    )
+  })
+
+  it("stabilizes listener on viewer change, coalesces live.ticket, clears pendingSend, rejects bad origin/source", async () => {
+    const { iframeRef, contentWindow, postMessage } = makeIframeRef()
+    const onRoomInvite = vi.fn()
+    const addListenerSpy = vi.spyOn(window, "addEventListener")
+
+    let resolveTicket!: (value: unknown) => void
+    let capturedSignal: AbortSignal | undefined
+    const apiSpy = vi.spyOn(apiClient, "apiFetch").mockImplementation((_url, init) => {
+      capturedSignal = init?.signal as AbortSignal | undefined
+      return new Promise((resolve) => {
+        resolveTicket = resolve
+      })
+    })
+
+    const { result, rerender } = renderHook(
+      (props: {
+        enabled: boolean
+        viewer: { id: string; name: string; avatarUrl: string | null }
+      }) =>
+        usePageInteractiveBridge({
+          iframeRef,
+          allowedOrigin: ALLOWED_ORIGIN,
+          pageId: "pg_stable",
+          canWrite: true,
+          canSend: true,
+          botName: "Alli",
+          enabled: props.enabled,
+          isLive: true,
+          liveTicket: "tkt_v1",
+          defaultRoomCode: "ROOM1",
+          viewer: props.viewer,
+          onRoomInvite,
+        }),
+      {
+        initialProps: {
+          enabled: true,
+          viewer: { id: "u_1", name: "Gus", avatarUrl: null as string | null },
+        },
+      },
+    )
+
+    const initialMessageListeners = addListenerSpy.mock.calls.filter(
+      ([eventName]) => String(eventName) === "message",
+    ).length
+
+    // Reject wrong origin and wrong source for live.ticket and room.invite
+    const foreignWindow = { postMessage: vi.fn() } as unknown as Window
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "https://evil.example",
+        source: contentWindow,
+        data: { channel: "alook-page-v1", id: "bad_o1", method: "live.ticket" },
+      }),
+    )
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "https://evil.example",
+        source: contentWindow,
+        data: { channel: "alook-page-v1", id: "bad_o2", method: "room.invite" },
+      }),
+    )
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: ALLOWED_ORIGIN,
+        source: foreignWindow,
+        data: { channel: "alook-page-v1", id: "bad_s1", method: "live.ticket" },
+      }),
+    )
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: ALLOWED_ORIGIN,
+        source: foreignWindow,
+        data: { channel: "alook-page-v1", id: "bad_s2", method: "room.invite" },
+      }),
+    )
+    expect(apiSpy).not.toHaveBeenCalled()
+    expect(onRoomInvite).not.toHaveBeenCalled()
+    expect(postMessage).not.toHaveBeenCalled()
+
+    // Start two concurrent live.ticket calls -> single-flight coalesced to 1 fetch
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: ALLOWED_ORIGIN,
+        source: contentWindow,
+        data: { channel: "alook-page-v1", id: "tk_a", method: "live.ticket" },
+      }),
+    )
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: ALLOWED_ORIGIN,
+        source: contentWindow,
+        data: { channel: "alook-page-v1", id: "tk_b", method: "live.ticket" },
+      }),
+    )
+    expect(apiSpy).toHaveBeenCalledTimes(1)
+
+    // Queue a pendingSend, then rerender with a new viewer object identity
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: ALLOWED_ORIGIN,
+          source: contentWindow,
+          data: {
+            channel: "alook-page-v1",
+            id: "send_1",
+            method: "send",
+            params: { text: "Check in" },
+          },
+        }),
+      )
+    })
+    expect(result.current.pendingSend).toEqual({
+      reqId: "send_1",
+      text: "Check in",
+      pageId: "pg_stable",
+    })
+
+    rerender({
+      enabled: true,
+      viewer: { id: "u_1", name: "Gus Updated", avatarUrl: "/new.png" },
+    })
+    const afterRerenderListeners = addListenerSpy.mock.calls.filter(
+      ([eventName]) => String(eventName) === "message",
+    ).length
+    expect(afterRerenderListeners).toBe(initialMessageListeners)
+    expect(capturedSignal?.aborted).toBe(false)
+    expect(result.current.pendingSend).toEqual({
+      reqId: "send_1",
+      text: "Check in",
+      pageId: "pg_stable",
+    })
+
+    // Resolve shared ticket -> both concurrent callers receive ok
+    resolveTicket({
+      embedUrl: `${ALLOWED_ORIGIN}/_p/v1/shared/index.html`,
+      allowedOrigins: [ALLOWED_ORIGIN],
+      expiresAt: "2026-12-31T21:00:00Z",
+      liveTicket: "tkt_shared",
+      isLive: true,
+      defaultRoomCode: "ROOM1",
+      viewer: { id: "u_1", name: "Gus Updated", avatarUrl: "/new.png" },
+    })
+    await waitFor(() => {
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: "alook-page-v1",
+          id: "tk_a",
+          ok: true,
+          result: {
+            liveTicket: "tkt_shared",
+            expiresAt: "2026-12-31T21:00:00Z",
+            isLive: true,
+            defaultRoomCode: "ROOM1",
+            viewer: { id: "u_1", name: "Gus Updated", avatarUrl: "/new.png" },
+          },
+        },
+        ALLOWED_ORIGIN,
+      )
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          channel: "alook-page-v1",
+          id: "tk_b",
+          ok: true,
+          result: {
+            liveTicket: "tkt_shared",
+            expiresAt: "2026-12-31T21:00:00Z",
+            isLive: true,
+            defaultRoomCode: "ROOM1",
+            viewer: { id: "u_1", name: "Gus Updated", avatarUrl: "/new.png" },
+          },
+        },
+        ALLOWED_ORIGIN,
+      )
+    })
+
+    // Disabling runs cancelStale() and clears pendingSend cleanly (even if re-enabled)
+    rerender({
+      enabled: false,
+      viewer: { id: "u_1", name: "Gus Updated", avatarUrl: "/new.png" },
+    })
+    expect(result.current.pendingSend).toBeNull()
+    expect(postMessage).toHaveBeenCalledWith(
+      { channel: "alook-page-v1", id: "send_1", ok: true, result: { sent: false, cancelled: true } },
+      ALLOWED_ORIGIN,
+    )
+    rerender({
+      enabled: true,
+      viewer: { id: "u_1", name: "Gus Updated", avatarUrl: "/new.png" },
+    })
+    expect(result.current.pendingSend).toBeNull()
+  })
 })

@@ -156,7 +156,7 @@ export function ConversationPickerBody({
   isSelected: (targetId: string) => boolean
   onSelect: (target: ForwardTarget) => void
   disabled?: boolean
-  slotPrefix: "forward" | "share-in"
+  slotPrefix: "forward" | "share-in" | "page-share"
   searchTestId: string
   searchPlaceholder: string
   searchAriaLabel: string

@@ -4,6 +4,7 @@ import { focusManager, onlineManager } from "@tanstack/react-query"
 import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
+import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import { ApiError } from "@/lib/errors"
 import * as apiClient from "@/lib/api/client"
@@ -309,14 +310,22 @@ describe("OpenArtifactSheet", () => {
     })
   })
 
-  it("hides Share trigger when viewer is not the page owner", async () => {
-    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce(viewerTokenFixture("sig", { canManageShare: false }))
+  it("shows Send to chat only (without Public link) when viewer is not the page owner", async () => {
+    const fetchSpy = vi.spyOn(apiClient, "apiFetch")
+      .mockResolvedValueOnce(viewerTokenFixture("sig", { canManageShare: false }))
 
     renderCommunity(<OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />)
 
     await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
-    expect(screen.queryByTestId(tid.openArtifactShareTrigger)).toBeNull()
+    const shareTrigger = screen.getByTestId(tid.openArtifactShareTrigger)
     expect(screen.queryByTestId(tid.publicPageBadge)).toBeNull()
+
+    fireEvent.click(shareTrigger)
+    await waitFor(() => {
+      expect(document.querySelector("[data-page-share-send-trigger]")).not.toBeNull()
+    })
+    expect(screen.queryByTestId(tid.openArtifactShareSwitch)).toBeNull()
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
   })
 
   it("consumes a fresh hover-prefetched directUrl on click with 0 extra fetches and fetches fresh on reopen", async () => {
@@ -1198,5 +1207,43 @@ describe("OpenArtifactSheet", () => {
     const banner = screen.getByTestId(tid.docConflictBanner)
     expect(banner.className).not.toContain("border-b")
     bannerView.unmount()
+  })
+
+  it("opens PageShareToChatDialog when the interactive iframe posts room.invite", async () => {
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce(
+      viewerTokenFixture("sig-invite", { canManageShare: false }),
+    )
+
+    renderCommunity(
+      <CurrentUserProvider initialUser={{ id: "user_1", email: "gus@example.com" }}>
+        <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />
+      </CurrentUserProvider>,
+    )
+
+    const frame = (await waitFor(() => screen.getByTestId(tid.openArtifactFrame))) as HTMLIFrameElement
+    const postMessage = vi.fn()
+    const contentWindow = { postMessage } as unknown as Window
+    Object.defineProperty(frame, "contentWindow", { configurable: true, value: contentWindow })
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "https://art-launch.alook.page",
+          source: contentWindow,
+          data: { channel: "alook-page-v1", id: "inv_sheet_1", method: "room.invite" },
+        }),
+      )
+    })
+
+    const dialog = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("[data-page-share-dialog]")
+      expect(el).not.toBeNull()
+      return el!
+    })
+    expect(dialog.textContent).toContain("Q4 Product Brief")
+    expect(postMessage).toHaveBeenCalledWith(
+      { channel: "alook-page-v1", id: "inv_sheet_1", ok: true, result: { opened: true } },
+      "https://art-launch.alook.page",
+    )
   })
 })

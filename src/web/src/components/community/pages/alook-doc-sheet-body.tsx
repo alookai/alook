@@ -75,7 +75,7 @@ export function AlookDocSheetSurface({
   onClose: () => void
   titleSlot: (title: string, srOnly?: boolean) => React.ReactNode
   tocTrigger: (headings: DocHeading[]) => React.ReactNode
-  shareTrigger: (pageId: string) => React.ReactNode
+  shareTrigger: (pageId: string, canManageShare?: boolean) => React.ReactNode
 }) {
   const [savedDoc, setSavedDoc] = useState<AlookDocPayload | null>(null)
   const [editing, setEditing] = useState(false)
@@ -236,7 +236,7 @@ export function AlookDocSheetSurface({
           </Button>
         </>
       )}
-      {page && doc?.canManageShare && !editing && shareTrigger(page.id)}
+      {page && doc && !editing && shareTrigger(page.id, Boolean(doc.canManageShare))}
     </>
   )
 

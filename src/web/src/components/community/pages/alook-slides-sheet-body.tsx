@@ -125,7 +125,8 @@ export function AlookSlidesSheetSurface({
 }: {
   openNonce: number; page: AlookPageOpenTarget | null; sourceMessageId?: string; open: boolean; fullscreen: boolean
   onToggleFullscreen: () => void; onClose: () => void
-  titleSlot: (title: string, srOnly?: boolean) => React.ReactNode; shareTrigger: (pageId: string) => React.ReactNode
+  titleSlot: (title: string, srOnly?: boolean) => React.ReactNode
+  shareTrigger: (pageId: string, canManageShare?: boolean) => React.ReactNode
 }) {
   const [savedDoc, setSavedDoc] = useState<AlookDocPayload | null>(null)
   const [editing, setEditing] = useState(false)
@@ -508,7 +509,7 @@ export function AlookSlidesSheetSurface({
                   <Pencil className="size-3.5" aria-hidden="true" />
                   <span>{home_demo_edit()}</span>
                 </Button>
-                {page && doc?.canManageShare && shareTrigger(page.id)}
+                {page && doc && shareTrigger(page.id, Boolean(doc.canManageShare))}
               </>
             ) : (
               <>
@@ -551,7 +552,13 @@ export function AlookSlidesSheetSurface({
       ) : (
         <>
           <div className="sr-only">{titleSlot(displayTitle, true)}</div>
-          <ArtifactCornerActions fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} onClose={onClose} closeTooltip="Close slides" />
+          <ArtifactCornerActions
+            fullscreen={fullscreen}
+            onToggleFullscreen={onToggleFullscreen}
+            onClose={onClose}
+            closeTooltip="Close slides"
+            leading={page && doc ? shareTrigger(page.id, Boolean(doc.canManageShare)) : undefined}
+          />
         </>
       )}
 

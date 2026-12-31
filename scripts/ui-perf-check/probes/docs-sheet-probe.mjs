@@ -245,6 +245,24 @@ export async function runDocsSheetProbe({
       samples.sort((a, b) => a.openToPaintMs - b.openToPaintMs)
       docsSheetProbe = buildProbeResult(samples[Math.floor(samples.length / 2)])
     }
+
+    // Exercise PageSharePopover + PageShareToChatDialog after docs_sheet_open_50kb settles.
+    await cardLoc.click()
+    await readerLoc.waitFor({ state: 'visible', timeout: 10000 })
+    const shareTrigger = page.locator('[data-testid="community-open-artifact-share-trigger"]').first()
+    if (await shareTrigger.count()) {
+      await shareTrigger.click()
+      const sendToChatBtn = page.locator('[data-page-share-send-trigger]').first()
+      await sendToChatBtn.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
+      if (await sendToChatBtn.count()) {
+        await sendToChatBtn.click()
+        const shareDialog = page.locator('[data-page-share-dialog]').first()
+        await shareDialog.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
+        await page.keyboard.press('Escape')
+        await shareDialog.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {})
+      }
+    }
+    await ensureClosed()
   } finally {
     page.off?.('request', onRequest)
     page.off?.('response', onResponse)

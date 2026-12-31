@@ -9,7 +9,8 @@ import {
   type PageShareState,
 } from "@/lib/community/media/open-artifact"
 
-export function usePageSharePopover(pageId: string) {
+export function usePageSharePopover(pageId: string, options?: { enabled?: boolean }) {
+  const canLoadShare = options?.enabled ?? true
   const [open, setOpen] = useState(false)
   const [share, setShare] = useState<PageShareState | null>(null)
   const [loading, setLoading] = useState(false)
@@ -28,7 +29,7 @@ export function usePageSharePopover(pageId: string) {
 
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     setOpen(nextOpen)
-    if (!nextOpen || share !== null || loading) return
+    if (!nextOpen || !canLoadShare || share !== null || loading) return
     loadControllerRef.current?.abort()
     const controller = new AbortController()
     loadControllerRef.current = controller
@@ -46,7 +47,7 @@ export function usePageSharePopover(pageId: string) {
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
       })
-  }, [loading, pageId, share])
+  }, [canLoadShare, loading, pageId, share])
 
   const handleToggle = useCallback(async (nextPublic: boolean) => {
     setPending(true)

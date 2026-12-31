@@ -6076,8 +6076,7 @@
         "DocTocPopover",
         "OpenArtifactSheet",
         "OpenArtifactSheetContainer",
-        "OpenArtifactSheetSurface",
-        "PageSharePopover"
+        "OpenArtifactSheetSurface"
       ],
       "kind": "direct",
       "examples": [
@@ -6091,6 +6090,48 @@
         }
       ],
       "reason": "The authored story mounts the original OpenArtifactSheet component in active and revoked states; cross-origin OA Shell handshakes require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/page-share-popover.tsx",
+      "application": "Web",
+      "candidates": [
+        "PageSharePopover"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-page-share-in-chat--share-popover-owner",
+          "region": "Owner PageSharePopover with Public link toggle and Send to chat entry"
+        },
+        {
+          "story": "web-business-page-share-in-chat--share-popover-viewer-only",
+          "region": "Non-owner viewer PageSharePopover showing Send to chat only"
+        }
+      ],
+      "reason": "The authored stories mount PageSharePopover directly in owner and viewer-only preview states."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/page-share-to-chat-dialog.tsx",
+      "application": "Web",
+      "candidates": [
+        "LivePageShareToChatDialog",
+        "PageShareToChatDialog",
+        "PageShareToChatDialogFrame",
+        "PageTypeIcon",
+        "PreviewPageShareToChatDialog"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-page-share-in-chat--share-to-chat-dialog-light",
+          "region": "Light die-cut Dialog with Page preview strip and ConversationPickerBody"
+        },
+        {
+          "story": "web-business-page-share-in-chat--share-to-chat-dialog-dark",
+          "region": "Dark die-cut Dialog with Page preview strip and ConversationPickerBody"
+        }
+      ],
+      "reason": "The authored stories mount PageShareToChatDialog directly in preview mode across light and dark themes."
     },
     {
       "source": "src/web/src/components/community/messages/media/pdf-preview.tsx",
@@ -15812,6 +15853,36 @@
       "title": "Web/Business/Open Artifact",
       "name": "Shipmas Toolbar Concentricity",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-page-share-in-chat--share-popover-owner",
+      "title": "Web/Business/Page Share In Chat",
+      "name": "Share Popover Owner",
+      "source": "src/storybook/stories/business/page-share-in-chat.stories.tsx"
+    },
+    {
+      "id": "web-business-page-share-in-chat--share-popover-viewer-only",
+      "title": "Web/Business/Page Share In Chat",
+      "name": "Share Popover Viewer Only",
+      "source": "src/storybook/stories/business/page-share-in-chat.stories.tsx"
+    },
+    {
+      "id": "web-business-page-share-in-chat--share-to-chat-dialog-light",
+      "title": "Web/Business/Page Share In Chat",
+      "name": "Share To Chat Dialog Light",
+      "source": "src/storybook/stories/business/page-share-in-chat.stories.tsx"
+    },
+    {
+      "id": "web-business-page-share-in-chat--share-to-chat-dialog-dark",
+      "title": "Web/Business/Page Share In Chat",
+      "name": "Share To Chat Dialog Dark",
+      "source": "src/storybook/stories/business/page-share-in-chat.stories.tsx"
+    },
+    {
+      "id": "web-business-page-share-in-chat--shared-page-in-message-list",
+      "title": "Web/Business/Page Share In Chat",
+      "name": "Shared Page In Message List",
+      "source": "src/storybook/stories/business/page-share-in-chat.stories.tsx"
     },
     {
       "id": "web-business-personal-thread-pins--default-light",
