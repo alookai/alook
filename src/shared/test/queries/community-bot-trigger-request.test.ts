@@ -403,5 +403,41 @@ describe("bot trigger requests on real migrated SQLite", () => {
         reason: "Invalid allow_sender on webhook",
       }),
     ).rejects.toMatchObject({ code: "INVALID_PROPOSAL", status: 400, details: { field: "targetTriggerId" } })
+
+    // Reject rotateCredentials on daemon_poll triggers (gmail & wechat)
+    await expect(
+      submitBotTriggerRequest(db, "owner", "bot-1", {
+        requestId: "req-gm-rotate",
+        action: "update",
+        targetTriggerId: existingGmail.webhook.id,
+        rotateCredentials: true,
+        reason: "Should fail on Gmail daemon_poll",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_PROPOSAL", status: 400, details: { field: "rotateCredentials" } })
+
+    const existingWechat = await createBotWebhook(db, {
+      ownerUserId: "owner",
+      botUserId: "bot-1",
+      name: "Personal WeChat",
+      provider: "wechat",
+      category: "im",
+      transport: "daemon_poll",
+      tokenHash: "hash_wx_rot",
+      signingSecretEnc: null,
+      outboundCredsEnc: null,
+      eventFilter: null,
+      instruction: "",
+    })
+    if (!existingWechat.ok) throw new Error("expected wechat trigger")
+
+    await expect(
+      submitBotTriggerRequest(db, "owner", "bot-1", {
+        requestId: "req-wx-rotate",
+        action: "update",
+        targetTriggerId: existingWechat.webhook.id,
+        rotateCredentials: true,
+        reason: "Should fail on WeChat daemon_poll",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_PROPOSAL", status: 400, details: { field: "rotateCredentials" } })
   })
 })

@@ -726,6 +726,7 @@ export function InviteDialog({
                   <div className="flex items-center gap-2">
                     <Input
                       readOnly
+                      data-alook-touch-audit-ignore=""
                       value={inviteUrl(token)}
                       className="h-9 font-mono text-xs"
                     />

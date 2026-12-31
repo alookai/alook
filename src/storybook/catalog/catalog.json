@@ -3064,6 +3064,7 @@
       "source": "src/web/src/components/community/bots/bot-trigger-primitives.tsx",
       "application": "Web",
       "candidates": [
+        "CopyableWellField",
         "DisclosureToggle",
         "MonoInputField",
         "SetupStepsList"
@@ -3100,7 +3101,6 @@
       "source": "src/web/src/components/community/bots/bot-trigger-shared.tsx",
       "application": "Web",
       "candidates": [
-        "CopyableWellField",
         "ExternalSecretSaveForm",
         "ImPairingCodeWell",
         "ImProviderCredentialFields",

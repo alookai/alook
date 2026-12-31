@@ -102,12 +102,21 @@ function assertTriggerProposalCompatible(
     allowedSenders?: unknown
     requireMentionInGroups?: unknown
     requireSecret?: boolean
+    rotateCredentials?: boolean
     accountEmail?: unknown
     folderOrLabel?: unknown
     outboundPolicy?: unknown
     readScope?: unknown
   },
 ) {
+  if (meta.transport === "daemon_poll" && input.rotateCredentials === true) {
+    throw new BotTriggerRequestError(
+      "INVALID_PROPOSAL",
+      `${meta.label} triggers do not support credential rotation; use updateCredentials to reconnect`,
+      400,
+      { field: "rotateCredentials" },
+    )
+  }
   if (meta.category !== "webhook" && (input.payloadFilter != null || input.coalesce != null)) {
     throw new BotTriggerRequestError(
       "INVALID_PROPOSAL",
