@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query"
 import { render, waitFor } from "@testing-library/react"
 import { createElement } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useBotTaskDetail } from "@/hooks/community/use-bot-task-detail"
+import { ApiError } from "@/lib/errors"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 import { handleMessageCreate, handleMessageDelete, handleMessageUpdated } from "./message-events"
@@ -358,6 +359,63 @@ describe("bot-task-detail WS parent-channel refresh filter", () => {
         errSpy.mockRestore()
         retryClient.clear()
       }
+    }
+  })
+
+  it("cancels in-flight fetch on terminal 404, drops armed 404 timers, and clears inactive 404 cache", async () => {
+    const actualRefresh = await vi.importActual<typeof import("./bot-task-detail-refresh")>(
+      "./bot-task-detail-refresh",
+    )
+    vi.useFakeTimers()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const key = communityKeys.botTaskDetail("m_inflight_404")
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => {}))
+    try {
+      // 1. In-flight fetch gets cancelled when marked terminal 404
+      void client.query({
+        queryKey: key,
+        queryFn: ({ signal }) => fetch("/api/community/bots/tasks/m_inflight_404", { signal }),
+      }).catch(() => undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      const q = client.getQueryCache().find({ queryKey: key, exact: true })!
+      expect(q.state.fetchStatus).toBe("fetching")
+      actualRefresh.markBotTaskDetailNotFound(client, "m_inflight_404")
+      expect(q.state.status).toBe("error")
+      expect(q.state.fetchStatus).toBe("idle")
+
+      // 2. Inactive (0-observer) terminal 404 entry is removed on allowNotFoundRecovery
+      expect(q.getObserversCount()).toBe(0)
+      actualRefresh.scheduleBotTaskDetailNewestRefresh(client, "m_inflight_404", {
+        allowNotFoundRecovery: true,
+      })
+      expect(client.getQueryCache().find({ queryKey: key, exact: true })).toBeUndefined()
+
+      // 3. Armed refresh timer whose query becomes terminal 404 before firing aborts cleanly
+      const activeKey = communityKeys.botTaskDetail("m_timer_404")
+      const timerPage = makePage({
+        task: { id: "m_timer_404", messageId: "m_timer_404", channelId: "ch_parent" },
+      })
+      client.setQueryData(activeKey, { pages: [timerPage], pageParams: [null] })
+      const unsub = new QueryObserver(client, { queryKey: activeKey, enabled: false }).subscribe(() => {})
+      try {
+        actualRefresh.scheduleBotTaskDetailNewestRefresh(client, "m_timer_404", { delayMs: 200 })
+        const activeQuery = client.getQueryCache().find({ queryKey: activeKey, exact: true })!
+        activeQuery.setState({
+          ...activeQuery.state,
+          status: "error",
+          error: new ApiError("task not found", 404),
+          fetchStatus: "idle",
+        })
+        fetchSpy.mockClear()
+        await vi.advanceTimersByTimeAsync(300)
+        expect(fetchSpy).not.toHaveBeenCalled()
+      } finally {
+        unsub()
+      }
+    } finally {
+      fetchSpy.mockRestore()
+      client.clear()
+      vi.useRealTimers()
     }
   })
 })

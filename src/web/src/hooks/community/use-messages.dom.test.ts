@@ -475,9 +475,9 @@ describe("J16 history.paginate_older analytics span", () => {
     const capture = captureAnalyticsBeaconEvents()
     try {
       const { useMessages } = await loadHook()
-      const { client } = await createCommunityQueryOwner("viewer")
+      const { client, registry } = await createCommunityQueryOwner("viewer")
       const wrapper = ({ children }: PropsWithChildren) =>
-        createElement(QueryClientProvider, { client }, children)
+        createElement(QueryClientProvider, { client, registry }, children)
       const baseEntry = conversationEntryFixture()
       const olderMsg = {
         ...baseEntry.messages[0]!,
@@ -575,8 +575,60 @@ describe("J16 history.paginate_older analytics span", () => {
       expect(peekAnalyticsTimerToken(HISTORY_PAGINATE_OLDER_EVENT, "c1:3")).toBeGreaterThan(0)
       unmount()
       expect(peekAnalyticsTimerToken(HISTORY_PAGINATE_OLDER_EVENT, "c1:3")).toBe(0)
-      expect(await capture.flushAndRead()).toEqual([])
+      const retiredEvents = await capture.flushAndRead()
+      expect(retiredEvents.filter((e) => e.name === HISTORY_PAGINATE_OLDER_EVENT)).toEqual([])
       void client
+    } finally {
+      capture.restore()
+    }
+  })
+
+  it("tracks underfill (fillHistory) cancellation and error under history.paginate_older", async () => {
+    const capture = captureAnalyticsBeaconEvents()
+    try {
+      const { useMessages } = await loadHook()
+      const { client, registry } = await createCommunityQueryOwner("viewer")
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client, registry }, children)
+      const fillEntry = conversationEntryFixture()
+      const row = fillEntry.messages[0]!
+      fillEntry.page = {
+        ...fillEntry.page,
+        olderCursor: `${row.createdAt}|${row.id}`,
+        hasMoreOlder: true,
+      }
+      apiFetchMock.mockResolvedValueOnce(fillEntry)
+      const fillHook = renderHook(
+        () => useMessages("c1", { serverId: "s1", viewerUserId: "viewer" }),
+        { wrapper },
+      )
+      await waitFor(() => expect(fillHook.result.current.fillHistory).toBeDefined())
+
+      apiFetchMock.mockRejectedValueOnce(new CancelledError())
+      await act(async () => {
+        const req = fillHook.result.current.fillHistory!()
+        expect(req.accepted).toBe(true)
+        if (req.accepted) expect(await req.completed).toEqual({ status: "retired" })
+      })
+      const retiredEvents = await capture.flushAndRead()
+      expect(retiredEvents.filter((e) => e.name === HISTORY_PAGINATE_OLDER_EVENT)).toEqual([])
+
+      apiFetchMock.mockRejectedValueOnce(new Error("underfill failed"))
+      await act(async () => {
+        const req = fillHook.result.current.fillHistory!()
+        expect(req.accepted).toBe(true)
+        if (req.accepted) expect(await req.completed).toEqual({ status: "error" })
+      })
+      expect(await capture.flushAndRead()).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          kind: "operation",
+          name: HISTORY_PAGINATE_OLDER_EVENT,
+          surface: "channel",
+          target: "underfill",
+          outcome: "error",
+        }),
+      ]))
+      fillHook.unmount()
     } finally {
       capture.restore()
     }

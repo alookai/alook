@@ -163,6 +163,17 @@ describe("J23/J24 bot interaction spans", () => {
     cancelBotReplyTtftForNonce("n_cancel")
     expect(peekAnalyticsTimerToken(BOT_REPLY_TTFT_EVENT, "dm_bot")).toBe(0)
     expect(await capture.flushAndRead()).toEqual([])
+
+    // Exceeding MAX_TRACKED_NONCES evicts the oldest tracked nonce cleanly.
+    for (let i = 0; i < 35; i += 1) {
+      startBotReplyTtftForNonce(client, dmScope, `n_cap_${i}`, {
+        content: `msg ${i}`,
+        authorId: "u_viewer",
+      })
+    }
+    expect(failBotReplyTtftForNonce("n_cap_0", new Error("evicted"))).toBe(false)
+    cancelBotReplyTtftForNonce("n_cap_34")
+    expect(await capture.flushAndRead()).toEqual([])
   })
 
   it("tracks J24 bot.steer_ack across turn_interrupt ack, runtime offline error, timeout, and task_reply", async () => {
