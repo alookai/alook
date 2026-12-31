@@ -663,6 +663,10 @@ const BUSY_REASONS: LocalDaemonBusyReason[] = [
   "launch_lock",
   "replace_lock",
   "pid_unknown",
+  "pid_access_denied",
+  "pid_file_corrupt",
+  "pid_file_unreadable",
+  "pid_probe_error",
 ]
 
 function mockLocalStart(
@@ -2348,7 +2352,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     })
   })
 
-  it("allowlists only the 5 busyReason values in normalizeLocalMachine and detects busyReason changes in localMachinesEqual", async () => {
+  it("allowlists all busyReason values including granular pid_* sub-reasons in normalizeLocalMachine and detects busyReason changes in localMachinesEqual", async () => {
     const normRecord = (busyReason?: string) => ({
       ...makeLocalRecord({ machineId: "cm_norm00001", busy: true }),
       ...(busyReason !== undefined ? { busyReason } : {}),
@@ -2361,14 +2365,16 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
         mocks.tauriInvoke.mockResolvedValueOnce(expected)
         const res = await discoverLocalDaemonMachines()
         expect(res).toEqual(expected)
+        expect(normalizeDesktopBootProbeReason(reason)).toBe(reason)
       }
-      // Each distinct busyReason change notified subscribers (5 transitions).
-      expect(listener).toHaveBeenCalledTimes(5)
+      // Each distinct busyReason change notified subscribers.
+      expect(listener).toHaveBeenCalledTimes(BUSY_REASONS.length)
 
       // Repeating identical busyReason must NOT notify subscribers.
-      mocks.tauriInvoke.mockResolvedValueOnce({ status: "known", machines: [normRecord("pid_unknown")] })
+      const lastReason = BUSY_REASONS[BUSY_REASONS.length - 1]!
+      mocks.tauriInvoke.mockResolvedValueOnce({ status: "known", machines: [normRecord(lastReason)] })
       await discoverLocalDaemonMachines()
-      expect(listener).toHaveBeenCalledTimes(5)
+      expect(listener).toHaveBeenCalledTimes(BUSY_REASONS.length)
 
       // Unrecognized / PII-like busyReason is stripped (0-PII) and triggers equality change.
       mocks.tauriInvoke.mockResolvedValueOnce({
@@ -2378,10 +2384,28 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       const stripped = await discoverLocalDaemonMachines()
       expect(stripped).toEqual({ status: "known", machines: [normRecord()] })
       expect(getLocalDaemonStateSnapshot().localMachines[0]?.busyReason).toBeUndefined()
-      expect(listener).toHaveBeenCalledTimes(6)
+      expect(listener).toHaveBeenCalledTimes(BUSY_REASONS.length + 1)
     } finally {
       unsubscribe()
     }
+  })
+
+  it("avoids machine_busy wedging on pid_access_denied when Bridge /v1/health proves ownership", async () => {
+    mocks.refreshLocalBridgeStatus.mockResolvedValue({
+      available: true,
+      machineId: "cm_local00001",
+      ownerUserId: "u_alice",
+      installSource: "managed",
+    })
+    mockTauri(
+      { daemon_local_machines: [makeLocalRecord({ busy: true, busyReason: "pid_access_denied" })] },
+      { strict: (cmd) => `should not spawn daemon when Bridge already proves ownership: ${cmd}` },
+    )
+    await expectBoot(
+      { blocking: false, phase: "ready", outcome: "connected", detail: "cm_local00001" },
+      { busyRecheckDelayMs: 5 },
+    )
+    expect(mocks.reportClientError).not.toHaveBeenCalledWith(expect.anything(), MACHINE_BUSY_MATCHER)
   })
 
   it("silently auto-rechecks transient owned.busy and recovers via Bridge v1 or cleared startLocalDaemon", async () => {

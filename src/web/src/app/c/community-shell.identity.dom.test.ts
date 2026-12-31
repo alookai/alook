@@ -805,7 +805,7 @@ it("gates app.boot per viewerId across warm/cold boot, post-boot refetch error, 
   const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
   Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
 
-  const readBootEvents = async () => {
+  const readAllEvents = async () => {
     flushAnalyticsEvents()
     const batches = await Promise.all(
       sendBeacon.mock.calls.map(async ([, body]) =>
@@ -815,8 +815,9 @@ it("gates app.boot per viewerId across warm/cold boot, post-boot refetch error, 
       ),
     )
     sendBeacon.mockClear()
-    return batches.flatMap((b) => b.events).filter((e) => e.name === "app.boot")
+    return batches.flatMap((b) => b.events)
   }
+  const readBootEvents = async () => (await readAllEvents()).filter((e) => e.name === "app.boot")
 
   const flushDoubleRaf = () => act(async () => {
     await new Promise<void>((resolve) => {
@@ -828,9 +829,11 @@ it("gates app.boot per viewerId across warm/cold boot, post-boot refetch error, 
   try {
     await waitFor(() => expect(view.getByText("content")).toBeDefined())
     await flushDoubleRaf()
-    expect(await readBootEvents()).toEqual([
+    const webColdEvents = await readAllEvents()
+    expect(webColdEvents.filter((e) => e.name === "app.boot")).toEqual([
       expect.objectContaining({ name: "app.boot", surface: "community", target: "cold", outcome: "ok" }),
     ])
+    expect(webColdEvents.some((e) => e.name === "ui.span.runtime_boot")).toBe(false)
     expect(peekAnalyticsTimerToken("app.boot", "user-a")).toBe(0)
 
     // Post-boot /me/profile refetch error MUST NOT start an orphan app.boot timer or emit a bogus app.boot error.
@@ -916,5 +919,68 @@ it("does not mount OwnerDeviceAuthHost on unprotected Web/Mobile /c boot until o
   } finally {
     resetOwnerStubForTest()
     view.unmount()
+  }
+})
+
+it("isolates Desktop runtimeBootBlocking wait into ui.span.runtime_boot without inflating ui.span.render or altering total app.boot", async () => {
+  await import("@/components/community/shell/desktop-runtime-boot-host")
+  const { flushAnalyticsEvents, resetAnalyticsFoundationForTests } = await import("@/lib/analytics-foundation")
+  const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+  Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+
+  let nowMs = 1_000
+  const perfNowSpy = vi.spyOn(performance, "now").mockImplementation(() => nowMs)
+  ;(window as unknown as Record<string, unknown>).__TAURI__ = {}
+  fixtures.useInternalBootState = true
+  resetAnalyticsFoundationForTests()
+
+  const view = render(tree())
+  try {
+    await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
+    await waitFor(() => expect(fixtures.setInternalBootBlocking).not.toBeNull())
+
+    // Simulate 4,000 ms of native Desktop daemon provisioning / first-pair wait after profile fetch finished.
+    nowMs += 4_000
+    act(() => { fixtures.setInternalBootBlocking?.(false) })
+    // Simulate 35 ms of post-unblock React render before paint.
+    nowMs += 35
+    await waitFor(() => expect(view.getByText("content")).toBeDefined())
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          nowMs += 16
+          requestAnimationFrame(() => {
+            nowMs += 18
+            resolve()
+          })
+        })
+      })
+    })
+    flushAnalyticsEvents()
+    expect(sendBeacon).toHaveBeenCalledTimes(1)
+    const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as {
+      events: Array<{ name: string; surface?: string; target?: string; durationMs?: number; outcome?: string }>
+    }
+    const appBoot = payload.events.find((e) => e.name === "app.boot")
+    const runtimeBootSpan = payload.events.find((e) => e.name === "ui.span.runtime_boot")
+    const renderSpan = payload.events.find((e) => e.name === "ui.span.render")
+    expect(appBoot).toMatchObject({ name: "app.boot", surface: "community", outcome: "ok" })
+    expect(Number(appBoot?.durationMs)).toBeGreaterThanOrEqual(4_000)
+    expect(runtimeBootSpan).toMatchObject({
+      name: "ui.span.runtime_boot",
+      surface: "app.boot",
+      target: "runtime_boot",
+      outcome: "ok",
+    })
+    expect(Number(runtimeBootSpan?.durationMs)).toBeGreaterThanOrEqual(4_000)
+    expect(renderSpan).toMatchObject({ name: "ui.span.render", surface: "app.boot", target: "render" })
+    expect(Number(renderSpan?.durationMs)).toBeLessThan(1_000)
+  } finally {
+    fixtures.useInternalBootState = false
+    fixtures.setInternalBootBlocking = null
+    delete (window as unknown as Record<string, unknown>).__TAURI__
+    perfNowSpy.mockRestore()
+    view.unmount()
+    resetAnalyticsFoundationForTests()
   }
 })

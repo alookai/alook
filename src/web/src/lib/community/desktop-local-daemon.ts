@@ -27,6 +27,10 @@ export type LocalDaemonBusyReason =
   | "launch_lock"
   | "replace_lock"
   | "pid_unknown"
+  | "pid_access_denied"
+  | "pid_file_corrupt"
+  | "pid_file_unreadable"
+  | "pid_probe_error"
 
 export type LocalDaemonMachine = {
   machineId: string
@@ -157,6 +161,10 @@ function normalizeBusyReason(raw: unknown): LocalDaemonBusyReason | null {
     || raw === "launch_lock"
     || raw === "replace_lock"
     || raw === "pid_unknown"
+    || raw === "pid_access_denied"
+    || raw === "pid_file_corrupt"
+    || raw === "pid_file_unreadable"
+    || raw === "pid_probe_error"
   ) {
     return raw
   }

@@ -602,7 +602,13 @@ pub(crate) fn classify_boot_error_reason(raw_error: &str) -> &'static str {
         "shell_env_parse_entry_invalid", "shell_env_parse_home_missing",
         "shell_env_parse_path_invalid", "shell_env_parse_failed",
         "shell_env_non_posix_shell", "shell_lookup_failed",
-        "shell_path_missing", "external_cli_probe_failed", "managed_root_unavailable",
+        "shell_path_missing",
+        "ext_stat_failed", "ext_shim_unrecognized", "ext_node_not_found",
+        "ext_node_too_old", "ext_node_probe_failed", "ext_daemon_ver_failed",
+        "ext_daemon_caps_missing",
+        "external_cli_probe_failed", "managed_root_unavailable",
+        "publish_access_denied", "publish_sharing_lock", "publish_rename_failed",
+        "disk_full", "dir_create_failed", "file_sync_failed",
         "runtime_probe_join_error",
         "header_timeout", "idle_timeout", "total_timeout",
         "stream_truncated", "stream_read_failed",
@@ -663,6 +669,49 @@ pub(crate) fn classify_boot_error_reason(raw_error: &str) -> &'static str {
     }
     if lower.contains("receipt") {
         return "receipt_failed";
+    }
+    if lower.contains("os error 112")
+        || lower.contains("no space left on device")
+        || lower.contains("not enough space")
+        || lower.contains("disk full")
+        || lower.contains("enospc")
+    {
+        return "disk_full";
+    }
+    let is_publish_rename = lower.contains("failed moving aside")
+        || lower.contains("failed replacing slot")
+        || lower.contains("failed replacing node runtime")
+        || lower.contains("failed publishing staged slot")
+        || lower.contains("failed publishing node runtime")
+        || lower.contains("movefileexw")
+        || lower.contains("failed renaming");
+    if lower.contains("os error 5")
+        || (is_publish_rename
+            && (lower.contains("access is denied") || lower.contains("permission denied")))
+    {
+        return "publish_access_denied";
+    }
+    if lower.contains("os error 32")
+        || lower.contains("sharing violation")
+        || lower.contains("being used by another process")
+    {
+        return "publish_sharing_lock";
+    }
+    if is_publish_rename {
+        return "publish_rename_failed";
+    }
+    if lower.contains("failed creating directory")
+        || lower.contains("failed creating dir")
+        || lower.contains("failed creating parent dir")
+        || lower.contains("failed creating node dir")
+        || lower.contains("failed setting 0700")
+        || lower.contains("refusing symlink directory")
+        || lower.contains("expected directory at")
+    {
+        return "dir_create_failed";
+    }
+    if lower.contains("failed syncing") || lower.contains("failed fsyncing") {
+        return "file_sync_failed";
     }
     if lower.contains("extract")
         || lower.contains("archive")
@@ -5031,6 +5080,13 @@ mod tests {
             ("shell_lookup_failed: no login shell", NativeBootFailureStage::ShellEnv, "shell_lookup_failed"),
             ("shell_path_missing: Shell PATH is unavailable for external Alook CLI lookup.", NativeBootFailureStage::ShellEnv, "shell_path_missing"),
             ("external_cli_probe_failed: Installed external Alook CLI could not be verified.", NativeBootFailureStage::ExternalProbe, "external_cli_probe_failed"),
+            ("external_cli_probe_failed: ext_stat_failed: Installed external Alook CLI could not be verified.", NativeBootFailureStage::ExternalProbe, "ext_stat_failed"),
+            ("external_cli_probe_failed: ext_shim_unrecognized: Installed external Alook CLI could not be verified.", NativeBootFailureStage::ExternalProbe, "ext_shim_unrecognized"),
+            ("external_cli_probe_failed: ext_node_not_found: Installed external Alook CLI could not be verified.", NativeBootFailureStage::ExternalProbe, "ext_node_not_found"),
+            ("external_cli_probe_failed: ext_node_too_old: Installed external Alook CLI could not be verified.", NativeBootFailureStage::ExternalProbe, "ext_node_too_old"),
+            ("external_cli_probe_failed: ext_node_probe_failed: Installed external Alook CLI could not be verified.", NativeBootFailureStage::ExternalProbe, "ext_node_probe_failed"),
+            ("external_cli_probe_failed: ext_daemon_ver_failed: Installed external Alook CLI could not be verified.", NativeBootFailureStage::ExternalProbe, "ext_daemon_ver_failed"),
+            ("external_cli_probe_failed: ext_daemon_caps_missing: Installed external Alook CLI could not be verified.", NativeBootFailureStage::ExternalProbe, "ext_daemon_caps_missing"),
             ("managed_root_unavailable: Alook managed runtime folder is unavailable.", NativeBootFailureStage::CacheResolve, "managed_root_unavailable"),
             ("runtime_probe_join_error: task panicked", NativeBootFailureStage::CacheResolve, "runtime_probe_join_error"),
             ("io_error: permission denied", NativeBootFailureStage::CacheResolve, "io_error"),
@@ -5038,11 +5094,28 @@ mod tests {
         for (raw, expected_stage, expected_reason) in cases {
             assert_eq!(startup_prewarm_unavailable_stage(raw), expected_stage, "stage mismatch for {raw}");
             assert_eq!(classify_boot_error_reason(raw), expected_reason, "reason mismatch for {raw}");
+            assert!(expected_reason.len() <= 32, "reason too long: {expected_reason}");
             assert_eq!(
                 crate::native_telemetry::sanitize_analytics_slug(expected_reason),
                 expected_reason,
                 "analytics slug mismatch for {expected_reason}"
             );
+        }
+        // Windows publish / rename / extraction OS error classification (<= 24ch, never .unknown).
+        for (raw, expected_reason) in [
+            ("publish_access_denied: failed publishing staged slot to C:\\runtime\\slots\\0.1.124: Access is denied. (os error 5)", "publish_access_denied"),
+            ("failed moving aside broken slot C:\\runtime\\slots\\0.1.124: Access is denied. (os error 5)", "publish_access_denied"),
+            ("failed replacing Node runtime C:\\runtime\\node\\v22.24.0: The process cannot access the file because it is being used by another process. (os error 32)", "publish_sharing_lock"),
+            ("failed writing extracted file: There is not enough space on the disk. (os error 112)", "disk_full"),
+            ("failed creating dir dist/cli: No space left on device", "disk_full"),
+            ("failed publishing staged slot to /tmp/slots/0.1.124: cross-device link", "publish_rename_failed"),
+            ("failed creating directory /tmp/staging: permission denied", "dir_create_failed"),
+            ("failed syncing dist/cli/index.js: input/output error", "file_sync_failed"),
+        ] {
+            let reason = classify_boot_error_reason(raw);
+            assert_eq!(reason, expected_reason, "mismatch for {raw}");
+            assert!(reason.len() <= 24, "slug exceeded 24ch: {reason}");
+            assert_eq!(crate::native_telemetry::sanitize_analytics_slug(reason), reason);
         }
         assert_eq!(NativeBootFailureStage::ShellEnv.as_code(), "shell_env");
         assert_eq!(NativeBootFailureStage::ExternalProbe.as_code(), "external_probe");
