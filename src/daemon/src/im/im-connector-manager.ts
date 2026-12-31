@@ -123,6 +123,14 @@ export class ImConnectorManager {
     return this.connectors.has(this.key(botId, triggerId));
   }
 
+  getTriggerConfig(botId: string, triggerId: string): DaemonImTriggerConfig | undefined {
+    return this.connectors.get(this.key(botId, triggerId))?.triggerConfig;
+  }
+
+  listTriggerConfigs(): DaemonImTriggerConfig[] {
+    return [...this.connectors.values()].map((c) => c.triggerConfig);
+  }
+
   private key(botId: string, triggerId: string): string { return `${botId}:${triggerId}`; }
 
   private report(report: DaemonImDeliveryReport): void {

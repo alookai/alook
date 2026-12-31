@@ -1,4 +1,5 @@
 import type * as http from "http";
+import type { DaemonGateway } from "../auth/daemon-gateway.js";
 import type { Cursor, Message } from "../server/contract.js";
 import {
   accumulateMaxSeq,
@@ -7,6 +8,12 @@ import {
   normalizeChannelKey,
   parsePositiveSeq,
 } from "./inbox-ack-beacon-store.js";
+import {
+  OWNER_VERIFY_MAX_BUFFER_BYTES,
+  readBoundedJsonStream,
+  writeOwnerAuthVerifyFailed502,
+  writeRewrittenResponse,
+} from "./json-response-pipeline.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
 import type { AckStateConsumer } from "./proxy-ack-rewrite.js";
 import {
@@ -34,6 +41,7 @@ export interface HandleInboxPullOrAckResponseParams {
   isInboxPull: boolean;
   isInboxAck: boolean;
   requestAckPulled: boolean;
+  requestedAckCursors?: ReadonlyArray<{ channel: string; seq: number }>;
   shouldObserveInboxPull: boolean;
   shouldTrackInboxPullStart: boolean;
   inboxPullObservationToken: unknown;
@@ -56,8 +64,17 @@ export interface HandleInboxPullOrAckResponseParams {
     | undefined;
   pendingPullObservations: Map<ReturnType<typeof setImmediate>, () => void>;
   reportInboxPullObservationError: (failure: InboxPullObservationFailure) => void;
+  ownerIngress?: DaemonGateway;
+  botSelfUserId?: string;
+  botSelfHandle?: string;
+  fallbackOwnerHandle?: string;
   appendLocalInboxPull?: (cloudCount: number) => { messages: Message[]; hasMore: boolean; ackApplied: Cursor[] } | null;
 }
+
+const ALLOWED_INBOX_OUTER_KEYS = new Set([
+  "messages", "hasMore", "markedCount", "ackCursors", "ackApplied", "ackFailed",
+  "unackedCount", "nextCursor", "serverTime", "pulledAt",
+]);
 
 export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckResponseParams): void {
   const {
@@ -67,6 +84,7 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
     isInboxPull,
     isInboxAck,
     requestAckPulled,
+    requestedAckCursors,
     shouldObserveInboxPull,
     shouldTrackInboxPullStart,
     inboxPullObservationToken,
@@ -77,29 +95,51 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
     onPullSettled,
     pendingPullObservations,
     reportInboxPullObservationError,
+    ownerIngress,
+    botSelfUserId,
+    botSelfHandle,
+    fallbackOwnerHandle,
     appendLocalInboxPull,
   } = params;
 
-  const chunks: Buffer[] = [];
-  upstreamRes.on("data", (chunk: Buffer) => chunks.push(chunk));
-  upstreamRes.on("end", () => {
-    const body = Buffer.concat(chunks);
-    const contentEncoding = normalizeContentEncoding(upstreamRes.headers["content-encoding"]);
-    let parsedJson: unknown;
-    let jsonValid = false;
-    if (contentEncoding === "identity") {
-      try {
-        parsedJson = JSON.parse(body.toString("utf8"));
-        jsonValid = true;
-      } catch {
-        jsonValid = false;
+  const requireOwnerVerify = Boolean(isInboxPull && ownerIngress?.isPinned());
+  const contentEncoding = normalizeContentEncoding(upstreamRes.headers["content-encoding"]);
+
+  const failClosed = (error: string, reason: InboxPullObservationFailureReason) => {
+    releaseInFlightPull?.();
+    writeOwnerAuthVerifyFailed502(res, error);
+    if (shouldTrackInboxPullStart) reportInboxPullObservationError({ agentId, reason, contentEncoding });
+  };
+
+  const handleBuffered = (body: Buffer, parsedJson: unknown, jsonValid: boolean, decompressed = false) => {
+    if (requireOwnerVerify) {
+      const validShape = jsonValid && parsedJson && typeof parsedJson === "object"
+        && !Array.isArray(parsedJson) && Array.isArray((parsedJson as { messages?: unknown }).messages)
+        && (parsedJson as { messages: unknown[] }).messages.every(
+          (item) => Boolean(item && typeof item === "object" && !Array.isArray(item)),
+        );
+      if (!validShape) {
+        failClosed(
+          "invalid inbox response failed owner verification",
+          !jsonValid ? "invalid_json" : "invalid_inbox_shape",
+        );
+        return;
       }
     }
     let responseBody = body;
-    const outHeaders: http.OutgoingHttpHeaders = { ...upstreamRes.headers };
+    let bodyChanged = false;
+    let verifyFailed = false;
     try {
       if (jsonValid && parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)) {
         if (isInboxPull && Array.isArray((parsedJson as { messages?: unknown }).messages)) {
+          const pullRecord = parsedJson as Record<string, unknown>;
+          let bodyRewritten = decompressed;
+          for (const k of Object.keys(pullRecord)) {
+            if (!ALLOWED_INBOX_OUTER_KEYS.has(k)) {
+              delete pullRecord[k];
+              bodyRewritten = true;
+            }
+          }
           const pullObj = parsedJson as {
             messages: Message[];
             ackCursors?: unknown;
@@ -107,6 +147,15 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
             ackFailed?: unknown;
             hasMore?: unknown;
           };
+          if (ownerIngress && pullObj.messages.length > 0) {
+            pullObj.messages = ownerIngress.verifyInboxMessages(pullObj.messages, {
+              actorKey: agentId,
+              botSelfUserId,
+              botSelfHandle,
+              fallbackOwnerHandle,
+            });
+            bodyRewritten = true;
+          }
           const ackCursors = parseValidChannelIdCursors(pullObj.ackCursors);
           pullSendAlignmentGuard.recordInboxPull(agentId, {
             messages: pullObj.messages,
@@ -114,6 +163,12 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
           });
           const idByChannel = new Map((ackCursors ?? []).map((c) => [normalizeChannelKey(c.channel), c.channelId]));
           const applied = consumeAckState(pullObj.ackApplied, pullObj.ackFailed, false, idByChannel);
+          if (requestedAckCursors && requestedAckCursors.length > 0) {
+            ownerIngress?.recordInboxAckedCursors(agentId, requestedAckCursors);
+          }
+          if (requestAckPulled && pullObj.messages.length > 0) {
+            ownerIngress?.recordDeliveredOwnerCursors(agentId, pullObj.messages);
+          }
           const emptyFinalPull = pullObj.messages.length === 0 && pullObj.hasMore === false;
           const appliedIndex = createMaxSeqIndex();
           accumulateMaxSeq(appliedIndex, applied);
@@ -146,7 +201,6 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
               if (localPull.messages.length > 0) {
                 pullSendAlignmentGuard.recordInboxPull(agentId, { messages: localPull.messages });
               }
-              const pullRecord = parsedJson as Record<string, unknown>;
               const merged: Record<string, unknown> = {
                 ...pullRecord,
                 messages: localPull.messages.length > 0
@@ -165,27 +219,39 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
                 }
               }
               responseBody = Buffer.from(JSON.stringify(merged), "utf8");
-              delete outHeaders["transfer-encoding"];
-              outHeaders["content-length"] = responseBody.byteLength;
+              bodyChanged = true;
+              bodyRewritten = false;
             }
           }
-        } else if (isInboxAck && Array.isArray((parsedJson as { applied?: unknown }).applied)) {
-          const ackObj = parsedJson as { applied?: unknown; failed?: unknown };
-          consumeAckState(ackObj.applied, ackObj.failed, true);
+          if (bodyRewritten) {
+            responseBody = Buffer.from(JSON.stringify(parsedJson), "utf8");
+            bodyChanged = true;
+          }
+        } else if (isInboxAck) {
+          if (Array.isArray((parsedJson as { applied?: unknown }).applied)) {
+            const ackObj = parsedJson as { applied?: unknown; failed?: unknown };
+            consumeAckState(ackObj.applied, ackObj.failed, true);
+          }
+          if (requestedAckCursors && requestedAckCursors.length > 0) {
+            ownerIngress?.recordInboxAckedCursors(agentId, requestedAckCursors);
+          }
         }
+      }
+    } catch {
+      if (requireOwnerVerify) {
+        verifyFailed = true;
+        writeOwnerAuthVerifyFailed502(res, "inbox owner verification threw");
       }
     } finally {
       releaseInFlightPull?.();
     }
-    if (!res.destroyed && !res.writableEnded) {
-      res.writeHead(upstreamRes.statusCode!, outHeaders);
-      res.end(responseBody);
-    }
+    if (verifyFailed) return;
+    writeRewrittenResponse(res, upstreamRes.statusCode!, upstreamRes.headers, responseBody, bodyChanged, decompressed);
     if (!shouldTrackInboxPullStart) return;
     const runObservation = () => {
       const reportPullErr = (reason: InboxPullObservationFailureReason) =>
         reportInboxPullObservationError({ agentId, reason, contentEncoding });
-      if (contentEncoding !== "identity") {
+      if (contentEncoding !== "identity" && !decompressed) {
         reportPullErr("unexpected_content_encoding");
         return;
       }
@@ -217,5 +283,18 @@ export function handleInboxPullOrAckResponse(params: HandleInboxPullOrAckRespons
     } else {
       runObservation();
     }
+  };
+
+  void readBoundedJsonStream(upstreamRes, OWNER_VERIFY_MAX_BUFFER_BYTES, {
+    allowDecompress: (!requireOwnerVerify || isInboxAck) && Boolean(ownerIngress),
+    passthroughCompressed: !requireOwnerVerify && !ownerIngress,
+    allowInvalidJson: !requireOwnerVerify,
+    enforceMaxBytes: isInboxPull,
+  }).then((buffered) => {
+    if (!buffered.ok) {
+      failClosed(buffered.error, buffered.reason === "compressed" ? "unexpected_content_encoding" : "invalid_json");
+      return;
+    }
+    handleBuffered(buffered.rawBody, buffered.parsed, buffered.jsonValid, buffered.decompressed);
   });
 }

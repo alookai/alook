@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { OwnerAuthEnvelopeSchema } from "../contracts/owner-auth-contract"
 import {
   EMAIL_FOLDER_MAX_LENGTH,
   EmailOutboundPolicySchema,
@@ -345,6 +346,7 @@ export const BotTriggerDecisionSchema = z.strictObject({
   feishuAppSecret: OwnerSecretFieldSchema.optional(),
   feishuVerificationToken: z.string().trim().max(256).optional(),
   feishuEncryptKey: z.string().trim().max(256).optional(),
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 })
 export type BotTriggerDecisionInput = z.infer<typeof BotTriggerDecisionSchema>
 

@@ -12,6 +12,7 @@ import {
   computeBotTriggerConnectionStatus,
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
+import { OptionalOwnerAuthBodySchema, OptionalOwnerAuthOnlySchema } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import {
@@ -37,7 +38,12 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, parseValidatedJsonBody, resolveOwnedBotPrimary } from "../route-helpers"
+import {
+  makeFanoutDeps,
+  parseOptionalValidatedJsonBody,
+  parseValidatedJsonBody,
+  resolveOwnedBotPrimary,
+} from "../route-helpers"
 
 const enforceNoStore = async (c: { header: (k: string, v: string) => void; res: Response }, next: () => Promise<void>) => {
   await next()
@@ -157,6 +163,14 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     const webhookId = c.req.param("webhookId")
     const db = getPrimaryDb(c.env.DB)
 
+    const [parsedBody, bodyErr] = await parseOptionalValidatedJsonBody(
+      c.req.raw,
+      OptionalOwnerAuthBodySchema,
+      "invalid ownerAuth payload",
+    )
+    if (bodyErr) return bodyErr
+    const ownerAuth = parsedBody?.ownerAuth
+
     const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
     const result = await executeDeleteBotWebhook(
       c.env,
@@ -165,6 +179,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       bot ? { id: bot.id, machineId: bot.machineId ?? null } : null,
       botId,
       webhookId,
+      ownerAuth,
     )
     if (!result.ok) return c.json({ error: result.error }, result.status)
 
@@ -186,6 +201,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       { id: bot.id, machineId: bot.machineId ?? null },
       webhookId,
       data.senderId,
+      data.ownerAuth,
     )
     if (!result.ok) return c.json({ error: result.error }, result.status)
 
@@ -266,12 +282,22 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       return c.json({ error: "This machine is offline.", code: "machine_offline" }, 409)
     }
 
+    const [parsedQrReq, bodyErr] = await parseOptionalValidatedJsonBody(
+      c.req.raw,
+      OptionalOwnerAuthOnlySchema,
+      "Invalid QR login request.",
+      { invalidJsonError: "Invalid JSON body." },
+    )
+    if (bodyErr) return bodyErr
+    const ownerAuth = parsedQrReq?.ownerAuth
+
     const started = await startImQrLoginOnMachine(c.env, bot.machineId, {
       type: "im:qr_start",
       requestId: `imqr_${generateApiId(12)}`,
       botId,
       triggerId: trigger.id,
       provider: "wechat",
+      ...(ownerAuth ? { ownerAuth } : {}),
     })
 
     if (!started.ok) {
@@ -415,6 +441,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       provider: "gmail",
       accountEmail: data.accountEmail,
       appPassword: data.appPassword,
+      ...(data.ownerAuth ? { ownerAuth: data.ownerAuth } : {}),
     })
     if (!connected.ok) {
       const status = connected.code === "timeout" ? 504 : connected.code === "unavailable" ? 503 : 409
@@ -463,6 +490,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       approvalId,
       decision: body.decision,
       digest: body.digest,
+      ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}),
     })
     if (!result.ok) {
       const status = result.code === "timeout" ? 504 : result.code === "unavailable" ? 503 : 409

@@ -3,6 +3,7 @@ import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityChannel,
   communityChannelMember,
+  communityFriendship,
   communityMessage,
   communityServer,
 } from "../../community-schema";
@@ -15,6 +16,7 @@ import {
   type ChannelRef,
   type ReplyRef,
 } from "../../../community/cli-contract";
+import type { MessageSenderRelation } from "../../../community/cli-contract-messages";
 import { formatHandle } from "../../../lib/discriminator";
 import type { StoredChannelType } from "../../../lib/community-roles";
 import { getMessagesByIdsInChannels } from "./message";
@@ -39,6 +41,8 @@ export type PrefetchedAgentUser = {
   id: string;
   name: string;
   discriminator: string;
+  isBot?: boolean | null;
+  ownerUserId?: string | null;
 };
 
 export type ToAgentMessageOptions = {
@@ -46,6 +50,8 @@ export type ToAgentMessageOptions = {
   prefetchedScopeRefs?: ReadonlyMap<string, PrefetchedScopeInfo>;
   prefetchedUsers?: ReadonlyMap<string, PrefetchedAgentUser>;
   prefetchedReplyRefs?: ReadonlyMap<string, ReplyRef | null>;
+  botOwnerId?: string;
+  includeOwnerAuth?: boolean;
 };
 
 export type UnreadNoticeChannelHint = PrefetchedScopeChannel;
@@ -337,4 +343,114 @@ export async function resolveAgentReplyRefs(
     });
   }
   return out;
+}
+
+export function buildScopeInfo(
+  ch: PrefetchedScopeChannel,
+  ctx: {
+    peerSegment?: string;
+    parent?: { id: string; name: string | null; type: string | null };
+    rootSeq?: number;
+    serverHandle?: string;
+  },
+): PrefetchedScopeInfo | null {
+  const storedType = (ch.type ?? "text") as StoredChannelType;
+  const emitType: StoredChannelType =
+    ch.parentChannelId && ch.parentMessageId && ctx.parent && ctx.rootSeq !== undefined
+      ? "thread"
+      : storedType;
+  const ref = formatCanonicalRef({
+    type: emitType,
+    serverHandle: ctx.serverHandle,
+    name: ch.name ?? undefined,
+    parentName: ctx.parent?.name ?? undefined,
+    rootSeq: ctx.rootSeq,
+    peerSegment: ctx.peerSegment,
+    groupId:
+      storedType === "group_dm"
+        ? ch.id
+        : ctx.parent?.type === "group_dm"
+          ? ctx.parent.id
+          : undefined,
+  });
+  return ref === null
+    ? null
+    : {
+        ref,
+        isThread: emitType === "thread",
+        isDm: storedType === "dm",
+        isForum: storedType === "forum",
+      };
+}
+
+/**
+ * Batch-resolve accepted friendships for both `botOwnerId` and `botUserId`
+ * against `candidateAuthorIds` using the partial unique index
+ * `uq_friendship_active(MIN(requester_id, addressee_id), MAX(requester_id, addressee_id))`
+ * in 1 single SQLite query (0 table scans, 0 queries when empty).
+ */
+export async function resolveSenderFriendRelations(
+  db: Database,
+  botOwnerId: string,
+  botUserId: string,
+  candidateAuthorIds: readonly string[],
+): Promise<{ ownerFriendIds: Set<string>; botFriendIds: Set<string> }> {
+  const ownerFriendIds = new Set<string>();
+  const botFriendIds = new Set<string>();
+  if (!botOwnerId || candidateAuthorIds.length === 0) return { ownerFriendIds, botFriendIds };
+  const subjects = botUserId && botUserId !== botOwnerId ? [botOwnerId, botUserId] : [botOwnerId];
+  const pairs: Array<[string, string]> = [];
+  const seenPairs = new Set<string>();
+  for (const s of subjects) {
+    for (const a of candidateAuthorIds) {
+      if (a === s) continue;
+      const lo = s < a ? s : a;
+      const hi = s < a ? a : s;
+      const key = `${lo}\u0000${hi}`;
+      if (seenPairs.has(key)) continue;
+      seenPairs.add(key);
+      pairs.push([lo, hi]);
+    }
+  }
+  if (pairs.length === 0) return { ownerFriendIds, botFriendIds };
+  const pairsJson = JSON.stringify(pairs);
+  const rows = await db
+    .select({
+      requesterId: communityFriendship.requesterId,
+      addresseeId: communityFriendship.addresseeId,
+    })
+    .from(sql`json_each(${pairsJson}) AS _fp`)
+    .innerJoin(
+      communityFriendship,
+      and(
+        sql`MIN(${communityFriendship.requesterId}, ${communityFriendship.addresseeId})`
+          .append(sql` = json_extract(_fp.value, '$[0]')`),
+        sql`MAX(${communityFriendship.requesterId}, ${communityFriendship.addresseeId})`
+          .append(sql` = json_extract(_fp.value, '$[1]')`),
+        sql`${communityFriendship.status} IN ('pending', 'accepted')`,
+        sql`+${communityFriendship.status} = 'accepted'`,
+      ),
+    );
+  for (const r of rows) {
+    if (r.requesterId === botOwnerId) ownerFriendIds.add(r.addresseeId);
+    else if (r.addresseeId === botOwnerId) ownerFriendIds.add(r.requesterId);
+    if (botUserId && botUserId !== botOwnerId) {
+      if (r.requesterId === botUserId) botFriendIds.add(r.addresseeId);
+      else if (r.addresseeId === botUserId) botFriendIds.add(r.requesterId);
+    }
+  }
+  return { ownerFriendIds, botFriendIds };
+}
+
+export function classifySenderRelation(
+  authorId: string,
+  botOwnerId: string,
+  author: PrefetchedAgentUser | undefined,
+  friends: { ownerFriendIds: ReadonlySet<string>; botFriendIds: ReadonlySet<string> },
+): MessageSenderRelation {
+  if (authorId === botOwnerId) return "owner";
+  if (author?.isBot && author.ownerUserId === botOwnerId) return "household_bot";
+  if (friends.ownerFriendIds.has(authorId)) return "owner_friend";
+  if (friends.botFriendIds.has(authorId)) return "bot_friend";
+  return "stranger";
 }

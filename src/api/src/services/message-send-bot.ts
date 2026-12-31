@@ -9,6 +9,7 @@ import {
   type CommunityCliAckResponse,
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
+import { type OwnerMessageAuthInput } from "@alook/shared/owner-auth"
 import { preparePagePublication } from "@alook/shared/page-publish"
 import { flattenError } from "zod"
 import { recordAnalyticsEvent } from "./analytics"
@@ -27,6 +28,7 @@ import {
   prefetchLocalMachineBotIds,
   scheduleDeferredBroadcast,
 } from "./message-dispatcher"
+import { appendOwnerMessageAuthEmbed } from "./message-payload"
 import {
   prepareBotDecisionCard,
   resolveBotLocalWakes,
@@ -53,6 +55,7 @@ interface BotDeliveryPayload {
   ackCursors?: CommunityAgentCursor[]
   skipAlignment?: boolean
   nonce?: string
+  ownerMessageAuth?: OwnerMessageAuthInput
   forwardEmbeds?: string
   forwardExtraStatementsForMessage?: (messageId: string) => unknown[]
   localBotsPromise?: ReturnType<typeof prefetchLocalMachineBotIds>
@@ -130,6 +133,7 @@ export async function handleBotSend(
       ackCursors: body.ackCursors,
       skipAlignment: body.skipAlignment,
       nonce: body.nonce,
+      ownerMessageAuth: body.ownerMessageAuth,
       localBotsPromise,
     },
     options,
@@ -317,11 +321,15 @@ async function executeBotMessageDelivery(
         : {}),
     })
 
+  const mergeAuthEmbed = (baseEmbeds: string | undefined): string | undefined =>
+    appendOwnerMessageAuthEmbed(baseEmbeds, body.ownerMessageAuth)
+
   let pagePublication:
     | Extract<Awaited<ReturnType<typeof preparePagePublication>>, { ok: true }>
     | undefined
-  const createForumOpener = (serverId: string, expectedSeq?: number, skipNoncePrecheck = false) =>
-    createMessageWithThread(deps, {
+  const createForumOpener = (serverId: string, expectedSeq?: number, skipNoncePrecheck = false) => {
+    const mergedEmbeds = mergeAuthEmbed(pagePublication?.embeds)
+    return createMessageWithThread(deps, {
       authorId: botUserId,
       authorKind,
       ...(options.ownerUserId ? { authorOwnerUserId: options.ownerUserId } : {}),
@@ -336,9 +344,10 @@ async function executeBotMessageDelivery(
         : {}),
       source: "cli",
       ...(skipOwnerDmAlignment ? { skipAuthorWatermark: true } : {}),
-      ...(pagePublication?.embeds ? { embeds: pagePublication.embeds } : {}),
+      ...(mergedEmbeds ? { embeds: mergedEmbeds } : {}),
       ...(pagePublication ? { extraStatementsForMessage: pagePublication.statements } : {}),
     })
+  }
 
   const resolvedChannel = resolved.access.channel
   const resolvedChannelAccess =
@@ -792,14 +801,14 @@ async function executeBotMessageDelivery(
       ...(preparedQuestion
         ? {
             type: preparedQuestion.type,
-            embeds: preparedQuestion.embeds,
+            embeds: mergeAuthEmbed(preparedQuestion.embeds),
             explicitMentionedUserIds: preparedQuestion.explicitMentionedUserIds,
           }
         : {}),
       ...(!preparedQuestion && body.forwardEmbeds
-        ? { embeds: body.forwardEmbeds, allowEmbedOnly: true }
-        : !preparedQuestion && pagePublication?.embeds
-          ? { embeds: pagePublication.embeds }
+        ? { embeds: mergeAuthEmbed(body.forwardEmbeds), allowEmbedOnly: true }
+        : !preparedQuestion && (pagePublication?.embeds || body.ownerMessageAuth)
+          ? { embeds: mergeAuthEmbed(pagePublication?.embeds) }
           : {}),
       ...(extraStatementsForMessage ? { extraStatementsForMessage } : {}),
     })

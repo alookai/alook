@@ -119,6 +119,24 @@ export function makeFakeR2Bucket(
   }
 }
 
+export function makeSampleOwnerAuth(overrides: Record<string, unknown> = {}) {
+  return {
+    v: 1 as const,
+    alg: "ed25519" as const,
+    keyId: "B".repeat(22),
+    pubKey: "A".repeat(43),
+    ownerUserId: "owner-1",
+    machineId: "mach-1",
+    scope: "pii:manage" as const,
+    nonce: "N".repeat(24),
+    iat: 1_700_000_000_000,
+    exp: 1_700_000_060_000,
+    payloadHash: "a".repeat(64),
+    sig: "C".repeat(86),
+    ...overrides,
+  }
+}
+
 export function makeSignedSessionCookie(
   secret: string,
   token = "tok_test",

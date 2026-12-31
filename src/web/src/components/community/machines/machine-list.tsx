@@ -31,6 +31,7 @@ import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
 import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
+import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { HomeMobileHeader } from "../home-mobile-header"
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
@@ -64,7 +65,7 @@ import { overlayLoad } from "@/lib/overlay-load"
 import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
-import { getErrorMessage } from "@/lib/api/client"
+import { getErrorMessage, isOwnerSignCancelled } from "@/lib/api/client"
 import { isApiErrorCode } from "@/lib/errors"
 import { cn, getAppMode } from "@/lib/utils"
 import { machineName } from "@/lib/community/bots/machine-name"
@@ -272,7 +273,13 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         token,
         (options) => (
           kind === "delete"
-            ? webSdk.machines.delete(id, options)
+            ? webSdk.machines.delete(
+              id,
+              withOwnerSign(options, {
+                kind: "control", scope: "machine:delete", machineId: id,
+                payload: { type: "machine:delete", machineId: id },
+              }),
+            )
             : kind === "stop"
               ? webSdk.machines.stop(id, options)
               : webSdk.machines.refresh(id, options)
@@ -417,7 +424,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       }
     } catch (error) {
       try { assert() } catch { return }
-      if (error instanceof DOMException && error.name === "AbortError") return
+      if ((error instanceof DOMException && error.name === "AbortError") || isOwnerSignCancelled(error)) return
       toast.error(isApiErrorCode(error, "MACHINE_HAS_BOTS")
         ? "This machine now has bots on it — delete or move them first" : getErrorMessage(error, "Couldn't delete the machine"))
     }
@@ -477,7 +484,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         toast.success("Update requested — the machine will restart and reconnect")
       }
     } catch (error) {
-      if (!isOwnerCurrent()) {
+      if (!isOwnerCurrent() || isOwnerSignCancelled(error)) {
         clearMachineUpdates(queryClient, { machineId: machine.id, requestId })
         return
       }

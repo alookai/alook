@@ -356,3 +356,30 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
     },
   };
 }
+
+export function createMachineIdentityVerifier(opts: {
+  serverUrl: string;
+  machineKey: string;
+  isStopping: () => boolean;
+  stopSignal: AbortSignal;
+}): () => Promise<"valid" | "unauthorized" | "transient"> {
+  let end = opts.serverUrl.length;
+  while (end > 0 && opts.serverUrl.charCodeAt(end - 1) === 47) end -= 1;
+  const baseUrl = opts.serverUrl.slice(0, end);
+  return async () => {
+    if (opts.isStopping() || opts.stopSignal.aborted) return "transient";
+    try {
+      const res = await fetch(`${baseUrl}/api/community/daemon/identity`, {
+        method: "GET",
+        headers: { authorization: `Bearer ${opts.machineKey}` },
+        redirect: "error",
+        signal: AbortSignal.any([opts.stopSignal, AbortSignal.timeout(5_000)]),
+      });
+      if (res.status === 401) return "unauthorized";
+      if (res.status === 200) return "valid";
+      return "transient";
+    } catch {
+      return "transient";
+    }
+  };
+}

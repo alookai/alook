@@ -13,8 +13,9 @@ import {
   type RuntimeLatestVersionsResponse,
 } from "@alook/shared"
 import { toast } from "sonner"
-import { getErrorMessage } from "@/lib/api/client"
+import { getErrorMessage, isOwnerSignCancelled } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
+import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
@@ -162,7 +163,14 @@ export function useTriggerRuntimeUpdate() {
     const opts = getCommunityDbRegistry(client)
       ? communityRequestOptions(client, captureCommunityLiveSnapshotToken(client))
       : {}
-    await webSdk.machines.updateRuntime(machineId, runtimeId, opts)
+    await webSdk.machines.updateRuntime(
+      machineId,
+      runtimeId,
+      withOwnerSign(opts, {
+        kind: "control", scope: "machine:update", machineId,
+        payload: { type: "machine:update_runtime", machineId, runtimeId },
+      }),
+    )
   }, [client])
 
   const triggerUpdate = useCallback(async (input: RuntimeUpdateTarget): Promise<boolean> => {
@@ -172,6 +180,7 @@ export function useTriggerRuntimeUpdate() {
       void client.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
       return true
     } catch (error) {
+      if (isOwnerSignCancelled(error)) return false
       toast.error(getErrorMessage(error, "Couldn’t start the update — check this machine is online and try again."))
       return false
     }
@@ -182,17 +191,24 @@ export function useTriggerRuntimeUpdate() {
     if (runtimeIds.length === 1) return triggerUpdate({ machineId, runtimeId: runtimeIds[0]! })
     const results = await Promise.allSettled(runtimeIds.map((runtimeId) => postRuntimeUpdate(machineId, runtimeId)))
     const succeeded = results.filter((result) => result.status === "fulfilled").length
-    const firstFailure = results.find((result): result is PromiseRejectedResult => result.status === "rejected")
+    const failures = results.filter((result): result is PromiseRejectedResult => result.status === "rejected")
+    const nonCancelledFailure = failures.find((result) => !isOwnerSignCancelled(result.reason))
     if (succeeded > 0) void client.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
-    if (!firstFailure) {
+    if (failures.length === 0) {
       toast.success(`Update requested for ${succeeded} agents — versions refresh once installed.`)
       return true
     }
+    if (!nonCancelledFailure) return succeeded > 0
     if (succeeded > 0) {
       toast.error(`Started ${succeeded} of ${runtimeIds.length} agent updates — ${runtimeIds.length - succeeded} couldn’t start.`)
       return false
     }
-    toast.error(getErrorMessage(firstFailure.reason, "Couldn’t start agent updates — check this machine is online and try again."))
+    toast.error(
+      getErrorMessage(
+        nonCancelledFailure.reason,
+        "Couldn’t start agent updates — check this machine is online and try again.",
+      ),
+    )
     return false
   }, [client, postRuntimeUpdate, triggerUpdate])
 

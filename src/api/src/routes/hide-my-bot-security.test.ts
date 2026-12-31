@@ -1984,7 +1984,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       //     loadCommittedMessageCore fetches parentChannelType='dm' and keeps owner's bot as kind:'bot'!
       const ownerCore = await loadCommittedMessageCore(db, "msg_dm_own_sc_bot", {})
       expect(ownerCore.parentChannelType).toBe("dm")
-      const ownerBuilt = await hydrateBrowserMessage(db, ownerCore, 26)
+      const ownerBuilt = await hydrateBrowserMessage(db, ownerCore, BUSINESS_SCHEMA_VERSION)
       expect(ownerBuilt.messageEvent.profiles.find((p) => p.id === "bot_stealth")).toMatchObject({
         id: "bot_stealth",
         kind: "bot",
@@ -2006,7 +2006,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       // 2. Stranger 1:1 DM sidechat STILL masks hidden bot as kind:'human'!
       const strangerCore = await loadCommittedMessageCore(db, "msg_dm_str_sc_bot", {})
       expect(strangerCore.parentChannelType).toBe("dm")
-      const strangerBuilt = await hydrateBrowserMessage(db, strangerCore, 26)
+      const strangerBuilt = await hydrateBrowserMessage(db, strangerCore, BUSINESS_SCHEMA_VERSION)
       expect(strangerBuilt.messageEvent.profiles.find((p) => p.id === "bot_stealth")).toMatchObject({
         id: "bot_stealth",
         kind: "human",
@@ -2015,7 +2015,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       // 3. Group DM sidechat STILL masks bot as kind:'human'!
       const groupCore = await loadCommittedMessageCore(db, "msg_gdm_sc_bot", {})
       expect(groupCore.parentChannelType).toBe("group_dm")
-      const groupBuilt = await hydrateBrowserMessage(db, groupCore, 26)
+      const groupBuilt = await hydrateBrowserMessage(db, groupCore, BUSINESS_SCHEMA_VERSION)
       expect(groupBuilt.messageEvent.profiles.find((p) => p.id === "bot_stealth")).toMatchObject({
         id: "bot_stealth",
         kind: "human",
@@ -2159,7 +2159,7 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         const slowProfiles = await Promise.all(
           ["msg_iso_np", "msg_iso_wp", "msg_iso_bot"].map(async (mid) => {
             const core = await loadCommittedMessageCore(db, mid, {})
-            const built = await hydrateBrowserMessage(db, core, 26)
+            const built = await hydrateBrowserMessage(db, core, BUSINESS_SCHEMA_VERSION)
             return built.messageEvent.profiles[0] as unknown as Record<string, unknown>
           }),
         )

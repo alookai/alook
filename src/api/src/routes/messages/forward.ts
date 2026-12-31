@@ -28,11 +28,13 @@ import {
   type ForwardedMessageItem,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import { type OwnerMessageAuthInput } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { flattenError } from "zod"
 import { requireCommunityActor } from "../../middleware/auth"
 import { ATTACHMENT_REUPLOAD_HINT } from "../../services/attachment-upload"
 import { getPrimaryDb } from "../../services/db"
+import { appendOwnerMessageAuthEmbed } from "../../services/message-payload"
 import { sendBotForwardedMessage, sendHumanForwardedMessage } from "../../services/message-send"
 import { checkRateLimit } from "../../services/rate-limit"
 import { resolveMessageTarget, type ApiDoorTarget } from "../../services/resolve-ref"
@@ -330,11 +332,14 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
     let assets: CollectedForwardAssets
     let comment: string | undefined
     let nonce: string | undefined
+    let ownerMessageAuth: OwnerMessageAuthInput | undefined
+    let humanForwardSourceIds: string[] | undefined
     let botDeliveryMeta:
       | {
           targetRef: string
           seenUpToSeq?: number
           ackCursors?: Array<{ channel: string; channelId?: string; seq: number }>
+          sourceRefs: string[]
         }
       | undefined
     let humanContract = COMMUNITY_RESOURCE_CONTRACT_VERSION
@@ -359,6 +364,7 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       const { messageRefs, target, seenUpToSeq, ackCursors } = parsed.data
       comment = parsed.data.comment
       nonce = parsed.data.nonce
+      ownerMessageAuth = parsed.data.ownerMessageAuth
       const parsedRefs = parseForwardMessageRefs(messageRefs)
       if (!parsedRefs.ok) {
         return c.json({ error: parsedRefs.error, code: parsedRefs.code }, 400)
@@ -485,7 +491,7 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
         if (createdTarget.value.target.kind === "forum") return forumTargetResponse()
         targetResolved = createdTarget
       }
-      botDeliveryMeta = { targetRef: parsedTarget.targetRef, seenUpToSeq, ackCursors }
+      botDeliveryMeta = { targetRef: parsedTarget.targetRef, seenUpToSeq, ackCursors, sourceRefs: messageRefs }
     } else {
       humanContract =
         requestedCommunityContract(c.req.raw.headers) ?? COMMUNITY_RESOURCE_CONTRACT_VERSION
@@ -497,7 +503,9 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       const { sourceChannelId, targetChannelId, messageIds } = parsed.data
       comment = parsed.data.comment
       nonce = parsed.data.nonce
+      ownerMessageAuth = parsed.data.ownerMessageAuth
       const uniqueMessageIds = [...new Set(messageIds)]
+      humanForwardSourceIds = uniqueMessageIds
 
       const [rateLimit, srcRes, dstRes] = await Promise.all([
         checkRateLimit(c.env, "community:msgSend", actor.userId),
@@ -571,14 +579,19 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
 
     if (actor.kind === "bot") {
       const localMachineId = parseLocalMachineIdHeader(c.req.raw.headers)
+      const trimmedBotComment = comment?.trim() ?? ""
+      const botForwardEmbeds = appendOwnerMessageAuthEmbed([forwardEmbed], ownerMessageAuth, {
+        forwardSourceMessageRefs: botDeliveryMeta!.sourceRefs,
+        forwardComment: trimmedBotComment,
+      })!
       return sendBotForwardedMessage(
         sendDeps,
         actor.userId,
         {
           resolvedTarget: targetResolved.value,
           targetRef: botDeliveryMeta!.targetRef,
-          content: comment?.trim() ?? "",
-          embeds: JSON.stringify([forwardEmbed]),
+          content: trimmedBotComment,
+          embeds: botForwardEmbeds,
           attachmentIds:
             assets.reusedAttachmentIds.length > 0 ? assets.reusedAttachmentIds : undefined,
           extraStatementsForMessage,
@@ -598,11 +611,18 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       )
     }
 
+    const trimmedComment = comment?.trim() ?? ""
+    const humanForwardEmbeds = appendOwnerMessageAuthEmbed([forwardEmbed], ownerMessageAuth, {
+      ...(humanForwardSourceIds && humanForwardSourceIds.length > 0
+        ? { forwardSourceMessageIds: humanForwardSourceIds }
+        : {}),
+      forwardComment: trimmedComment,
+    })!
     return sendHumanForwardedMessage(sendDeps, {
       authorId: actor.userId,
       target: targetResolved.value.target,
-      content: comment?.trim() ?? "",
-      embeds: JSON.stringify([forwardEmbed]),
+      content: trimmedComment,
+      embeds: humanForwardEmbeds,
       attachmentIds: assets.reusedAttachmentIds.length > 0 ? assets.reusedAttachmentIds : undefined,
       extraStatementsForMessage,
       clientNonce: nonce,

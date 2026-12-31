@@ -26,6 +26,7 @@ import { DaemonUpdateRailAlert } from "./rail/daemon-update-rail-alert"
 import { GentleRemindersRailAlert } from "./rail/gentle-reminders-rail-alert"
 import { OfflineMachineRailAlert } from "./rail/offline-machine-rail-alert"
 import { UserBar } from "./user-bar/user-bar"
+import { MainComputerSetupBanner } from "./user-bar/main-computer-setup-banner"
 import { LazyInboxPopover } from "./inbox/community-inbox-popover-lazy"
 import { InboxDockTrigger } from "./inbox/inbox-dock-trigger"
 import { ShellFrameOverlays } from "./shell-frame-overlays"
@@ -418,6 +419,7 @@ export function ShellFrameView({
         onNavigate={rail.onOpenHref}
         onPopoverOpen={collapseDaemonUpdate}
       />
+      <MainComputerSetupBanner />
       <RailStatusDock
         closeSignal={railDockCloseSignal}
         onPopoverOpen={collapseDaemonUpdate}

@@ -430,8 +430,8 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     await expect(h.botSync.enrollAgent("bot_removed")).resolves.toBe("crk_live");
     expect(h.botSync.getEnrolledKey("bot_removed")).toBe("crk_live");
     expect(h.botSync.hasBot("bot_removed")).toBe(true);
-    // bot_clone_only was not in serverBots on initial warmup -> already torn down.
-    expect(h.cloneCommandCalls).toContainEqual({ botId: "bot_clone_only", cmd: "removed" });
+    // bot_clone_only was not in serverBots on initial warmup -> non-destructive stop (never wipes clones).
+    expect(h.cloneCommandCalls).toContainEqual({ botId: "bot_clone_only", cmd: "stop" });
     const fetchesBeforeAuthCheck = fetchMock.mock.calls.length;
     expect(await h.botSync.isAllowedRemoteBot("bot_remote_ok")).toBe(true);
     expect(await h.botSync.isAllowedPeerMachine?.("cm_peer_ok")).toBe(true);
@@ -453,12 +453,14 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     expect(h.botSync.hasBot("bot_removed")).toBe(false);
     expect(h.botSync.hasBot("bot_keep")).toBe(true);
     expect(h.botSync.getEnrolledKey("bot_removed")).toBeUndefined();
-    expect(h.cloneCommandCalls).toEqual([{ botId: "bot_removed", cmd: "removed" }]);
-    expect(h.stopCalls).toEqual([
-      { botId: "bot_removed", options: { awaitPendingSpawn: true, clearAgentConfig: true } },
-    ]);
-    expect(h.teardownCalls).toEqual([{ botId: "bot_removed", deleted: false }]);
-    expect(h.cacheRemovedCalls).toEqual(["bot_removed"]);
+    expect(h.cloneCommandCalls).toContainEqual({ botId: "bot_removed", cmd: "stop" });
+    expect(h.cloneCommandCalls.every((c) => c.cmd === "stop")).toBe(true);
+    expect(h.stopCalls).toContainEqual({
+      botId: "bot_removed",
+      options: { awaitPendingSpawn: true, clearAgentConfig: true },
+    });
+    expect(h.teardownCalls).toContainEqual({ botId: "bot_removed", deleted: false });
+    expect(h.cacheRemovedCalls).toContain("bot_removed");
     // Non-destructive teardown: never delete managed dir because deactivate vs delete is unknown on reconnect.
     expect(h.removedDirs).toEqual([]);
     const fetchesAfterReconnect = fetchMock.mock.calls.length;

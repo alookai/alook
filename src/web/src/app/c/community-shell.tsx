@@ -57,6 +57,7 @@ import { useCommunityWsStore } from "@/stores/community/ws"
 import { OwnerServerDeleteRouteGuard } from "@/components/community/shell/owner-server-delete-route-guard"
 import { CommunityRestoreBoundary } from "@/components/community/shell/community-restore-bootstrap"
 import { isDesktop } from "@alook/shared/mode"
+import { useOwnerAuthHostGate } from "@/hooks/community/use-owner-auth-host-gate"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { CommunitySessionPendingFrame } from "@/components/community/shell/community-session-pending-frame"
 
@@ -64,6 +65,11 @@ const LazyDesktopRuntimeBootHost = createPreloadableLazy(
   () => import("@/components/community/shell/desktop-runtime-boot-host").then(mod => mod.DesktopRuntimeBootHost),
   undefined,
   { label: "desktop runtime" },
+).Component
+const LazyOwnerDeviceAuthHost = createPreloadableLazy(
+  () => import("@/components/community/shell/owner-device-auth-host").then(m => m.OwnerDeviceAuthHost),
+  undefined,
+  { label: "device approval" },
 ).Component
 
 const canonicalSelfProfileSchema = CommunitySelfProfileReadSchema.strip()
@@ -143,6 +149,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const hasCanonicalSelf = canonicalSelf.success && canonicalSelf.data.id === viewerId
   const desktopHostEnabled = isDesktop()
   const [desktopBootBlocking, setDesktopBootBlocking] = useState(desktopHostEnabled)
+  const ownerAuthHostGate = useOwnerAuthHostGate(viewerId, desktopHostEnabled, onlineAccount)
   const runtimeBootBlocking = desktopHostEnabled && desktopBootBlocking
   const [stallRetry, setStallRetry] = useState(0)
   const bootMeasuredViewerRef = useRef<string | null>(null)
@@ -394,6 +401,12 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
           <PerfTraceBootstrap />
           <CommunityWsReconnectBoundary>
             <OwnerServerDeleteRouteGuard />
+            {ownerAuthHostGate.shouldMount ? (
+              <LazyOwnerDeviceAuthHost
+                viewerId={viewerId}
+                initialAuthEvent={ownerAuthHostGate.initialAuthEvent}
+              />
+            ) : null}
             {children}
           </CommunityWsReconnectBoundary>
         </>

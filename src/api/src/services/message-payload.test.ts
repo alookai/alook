@@ -7,8 +7,17 @@ import {
   type FriendApprovalPayload,
   type ServerSetupPayload,
 } from "@alook/shared"
+import { OWNER_MESSAGE_AUTH_EMBED_KIND, type OwnerMessageAuthInput } from "@alook/shared/owner-auth"
 import { queries, type Database } from "@alook/shared/db"
-import { loadApiMessageContext, mapMessageForApi, mapMessageForWs, type ApiMessagePayloadRow } from "./message-payload"
+import {
+  appendOwnerMessageAuthEmbed,
+  loadApiMessageContext,
+  mapMessageForApi,
+  mapMessageForWs,
+  stripViewerHiddenEmbeds,
+  type ApiMessagePayloadRow,
+} from "./message-payload"
+import { createActorEgress } from "./actor-egress"
 
 function baseRow(overrides: Partial<ApiMessagePayloadRow> = {}): ApiMessagePayloadRow {
   return {
@@ -158,5 +167,72 @@ describe("loadApiMessageContext card sidecar hydration", () => {
     expect(ctx.respondedUserIdsByMessageId?.get("m_q1")).toEqual(["u_r1"])
     expect(ctx.respondedUserIdsByMessageId?.get("m_q2")).toEqual(["u_r2"])
     expect(ctx.dismissedQuestionMessageIds).toEqual(new Set(["m_q1", "m_q2"]))
+  })
+})
+
+describe("stripViewerHiddenEmbeds and actor-egress batch projection", () => {
+  it("strips owner_message_auth, pii_redactions, and bot_trigger_request while keeping public embeds", async () => {
+    const publicEmbed = { kind: "link_preview", url: "https://example.com" }
+    const hiddenEmbeds = [
+      { kind: "owner_message_auth", envelope: { ownerUserId: "u_owner", scope: "bot:message" } },
+      { kind: "pii_redactions", spans: [] },
+      { kind: "bot_trigger_request", payload: { requestId: "tr_1" } },
+      publicEmbed,
+    ]
+    expect(stripViewerHiddenEmbeds(hiddenEmbeds, true)).toEqual([publicEmbed])
+    expect(stripViewerHiddenEmbeds(hiddenEmbeds, false)).toEqual([
+      { kind: "bot_trigger_request", payload: { requestId: "tr_1" } },
+      publicEmbed,
+    ])
+
+    const egress = createActorEgress({} as Database, "viewer_1")
+    const projected = await egress.projectBatchMessages(
+      { kind: "dm", viewerId: "viewer_1" },
+      [{
+        authorId: "viewer_1",
+        authorImage: null,
+        authorAvatarVersion: 0,
+        authorIsBot: false,
+        authorOwnerUserId: null,
+        clientNonce: "nonce-1",
+        embeds: hiddenEmbeds,
+      }],
+    )
+    expect(projected[0]!.embeds).toEqual([publicEmbed])
+  })
+
+  it("appendOwnerMessageAuthEmbed handles array, JSON string, malformed JSON, extra fields, and absent auth", () => {
+    const auth: OwnerMessageAuthInput = {
+      envelope: {
+        v: 1,
+        alg: "ed25519",
+        keyId: "C".repeat(22),
+        pubKey: "A".repeat(43),
+        ownerUserId: "u_owner",
+        scope: "bot:message",
+        nonce: "D".repeat(24),
+        iat: 1_700_000_000_000,
+        payloadHash: "a".repeat(64),
+        sig: "B".repeat(86),
+      },
+      clientMsgId: "cm_1",
+    }
+    const pub = { kind: "link_preview", url: "https://example.com" }
+
+    expect(appendOwnerMessageAuthEmbed(undefined, undefined)).toBeUndefined()
+    expect(appendOwnerMessageAuthEmbed('[{"kind":"x"}]', undefined)).toBe('[{"kind":"x"}]')
+    expect(appendOwnerMessageAuthEmbed([pub], undefined)).toBe(JSON.stringify([pub]))
+
+    const fromArr = JSON.parse(appendOwnerMessageAuthEmbed([pub], auth, { forwarded: true })!)
+    expect(fromArr).toEqual([pub, { kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1, ...auth, forwarded: true }])
+
+    const fromJson = JSON.parse(appendOwnerMessageAuthEmbed(JSON.stringify([pub]), auth)!)
+    expect(fromJson).toEqual([pub, { kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1, ...auth }])
+
+    const fromMalformed = JSON.parse(appendOwnerMessageAuthEmbed("{not-json", auth)!)
+    expect(fromMalformed).toEqual([{ kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1, ...auth }])
+
+    const fromUndef = JSON.parse(appendOwnerMessageAuthEmbed(undefined, auth)!)
+    expect(fromUndef).toEqual([{ kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1, ...auth }])
   })
 })

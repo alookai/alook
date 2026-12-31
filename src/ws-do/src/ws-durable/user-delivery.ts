@@ -8,6 +8,7 @@ import {
   isValidCommunityUserTarget,
   prepareValidatedCommunityDeliveryEvents,
 } from "@alook/shared"
+import { OWNER_DEVICE_WS_TYPES } from "@alook/shared/owner-auth"
 import { createDb, withD1Retry } from "@alook/shared/db"
 import {
   invalidCommunityBrowserEventResponse,
@@ -25,6 +26,7 @@ import {
   handleOwnedBotRuntimeRequest,
   projectSdkBotRuntimeUpdate,
 } from "./owned-bot-runtime"
+import { handleOwnerSecurityInternalFetch } from "./owner-device-pairing"
 import { evictRevokedFocusForControlEvents } from "./presence-typing"
 import { deactivateUserSocket, isCurrentBusinessSocket } from "./user-auth"
 import { handleUserBroadcastBatch } from "./user-broadcast-batch"
@@ -35,6 +37,7 @@ const SDK_BLOCKED_WS_EVENTS = new Set<string>([
   WS_EVENTS.BOT_CONTEXT_USAGE, WS_EVENTS.BOT_TASK_UPDATE,
   WS_EVENTS.MACHINE_ACCOUNTS, WS_EVENTS.MACHINE_QUOTA_UPDATED, WS_EVENTS.MACHINE_UPDATE_STATUS,
   WS_EVENTS.RUNTIME_MODELS, WS_EVENTS.BOT_IM_STATUS, WS_EVENTS.INVITE_CREATE,
+  ...OWNER_DEVICE_WS_TYPES,
 ])
 
 const USER_FETCH_REFRESH_PATHS = new Set([
@@ -376,6 +379,10 @@ export async function handleUserFetch(
     }
     await scheduleLiveStatusPushForTaskEvents(context, targetUserId, bundle.prepared.events)
     return deliverCommunityBundle(context, bundle, targetUserId)
+  }
+
+  if (url.pathname.startsWith("/internal/owner-security/")) {
+    return handleOwnerSecurityInternalFetch(context, request, url)
   }
 
   if (url.pathname === "/owned-bot-runtime" && (request.method === "GET" || request.method === "POST")) {

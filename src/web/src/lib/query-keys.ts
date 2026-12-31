@@ -146,6 +146,7 @@ export const communityKeys = {
 
   // ── Machines / daemons ──────────────────────────────────────────────────
   machines: () => [...communityKeys.all, "machines"] as const,
+  ownerSecurityInventory: () => [...communityKeys.all, "owner-security", "inventory"] as const,
   machineAccounts: (machineId: string) =>
     [...communityKeys.machines(), machineId, "accounts"] as const,
   runtimeLatestVersions: () => [...communityKeys.all, "runtime-latest-versions"] as const,

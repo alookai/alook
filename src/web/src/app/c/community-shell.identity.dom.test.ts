@@ -22,6 +22,8 @@ const fixtures = vi.hoisted(() => ({
   setInternalBootBlocking: null as ((blocking: boolean) => void) | null,
   bootHostMounts: 0,
   bootHostUnmounts: 0,
+  ownerDeviceAuthHostMounts: 0,
+  lastInitialAuthEvent: null as unknown,
 }))
 vi.mock("@/lib/auth-client", () => ({
   useSession: () => ({ data: fixtures.signedIn ? { user: fixtures.user } : null, isPending: fixtures.pending, error: fixtures.sessionError, refetch: fixtures.refetch }),
@@ -61,6 +63,15 @@ vi.mock("@/components/perf/perf-trace-bootstrap", () => ({ PerfTraceBootstrap: (
 vi.mock("@/components/community/shell/community-ws-reconnect-overlay", () => ({ CommunityWsReconnectBoundary: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock("@/components/community/shell/community-restore-bootstrap", () => ({ CommunityRestoreBoundary: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock("@/components/community/shell/owner-server-delete-route-guard", () => ({ OwnerServerDeleteRouteGuard: () => null }))
+vi.mock("@/components/community/shell/owner-device-auth-host", () => ({
+  OwnerDeviceAuthHost: ({ initialAuthEvent }: { initialAuthEvent?: unknown }) => {
+    React.useEffect(() => {
+      fixtures.ownerDeviceAuthHostMounts += 1
+    }, [])
+    fixtures.lastInitialAuthEvent = initialAuthEvent ?? null
+    return null
+  },
+}))
 vi.mock("@/hooks/community/use-desktop-local-daemon", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/hooks/community/use-desktop-local-daemon")>()
   return {
@@ -141,6 +152,8 @@ beforeEach(async () => {
   fixtures.notifications.mockClear()
   fixtures.projectionError = false
   fixtures.runtimeBootBlocking = false
+  fixtures.ownerDeviceAuthHostMounts = 0
+  fixtures.lastInitialAuthEvent = null
   fixtures.ws.mockClear()
   fixtures.attention.mockClear()
   registries.clear(); seen.length = 0
@@ -884,5 +897,24 @@ it("gates app.boot per viewerId across warm/cold boot, post-boot refetch error, 
   } finally {
     view.unmount()
     resetAnalyticsFoundationForTests()
+  }
+})
+
+it("does not mount OwnerDeviceAuthHost on unprotected Web/Mobile /c boot until onOwnerAuthRequired fires", async () => {
+  const { emitOwnerAuthRequired, resetOwnerStubForTest } = await import("@/lib/owner-auth/egress-stub")
+  resetOwnerStubForTest()
+  const view = render(tree())
+  try {
+    await waitFor(() => expect(view.getByText("content")).toBeDefined())
+    await vi.dynamicImportSettled()
+    expect(fixtures.ownerDeviceAuthHostMounts).toBe(0)
+
+    const event = { kind: "control" as const, scope: "bot:create", pathname: "/api/community/bots" }
+    act(() => { emitOwnerAuthRequired(event) })
+    await waitFor(() => expect(fixtures.ownerDeviceAuthHostMounts).toBe(1))
+    expect(fixtures.lastInitialAuthEvent).toEqual(event)
+  } finally {
+    resetOwnerStubForTest()
+    view.unmount()
   }
 })

@@ -7,8 +7,9 @@ export async function replaceDaemonForRefresh(input: {
   context: RefreshContext;
   requestId: string;
   priorEnvironment: NodeJS.ProcessEnv;
+  nativeRebindSecret?: string;
 }): Promise<void> {
-  const { context, requestId } = input;
+  const { context, requestId, nativeRebindSecret } = input;
   const launch = readDaemonLaunchRecord(context.baseDir, context.machineId);
   if (launch.daemonVersion !== readDaemonVersion() || !ownsDaemon(context)) throw new Error("ownership_changed");
   const lock = acquireDaemonReplacementLock({ baseDir: context.baseDir, machineId: context.machineId, requestId });
@@ -16,11 +17,21 @@ export async function replaceDaemonForRefresh(input: {
     if (!ownsDaemon(context)) throw new Error("ownership_changed");
     await stopExactDaemonPid(context.pid);
     try {
-      await daemonResume({ id: context.machineId, baseDir: context.baseDir, requestId });
+      await daemonResume({
+        id: context.machineId,
+        baseDir: context.baseDir,
+        requestId,
+        ...(nativeRebindSecret ? { nativeRebindSecret } : {}),
+      });
     } catch {
       for (const key of Object.keys(process.env)) delete process.env[key];
       Object.assign(process.env, input.priorEnvironment);
-      await daemonResume({ id: context.machineId, baseDir: context.baseDir, requestId });
+      await daemonResume({
+        id: context.machineId,
+        baseDir: context.baseDir,
+        requestId,
+        ...(nativeRebindSecret ? { nativeRebindSecret } : {}),
+      });
     }
   } finally { removeReplacementLockIfMatches(lock.path, lock.lock); }
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
 
 export const PII_CAPABILITY = "pii-v1";
 export const PII_MAX_PLUGINS = 32;
@@ -29,6 +30,7 @@ export const PiiOperationSchema = z.discriminatedUnion("action", [
 export const PiiRequestSchema = z.strictObject({
   requestId: z.string().min(1).max(128),
   operation: PiiOperationSchema,
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 export const PiiCommandSchema = PiiRequestSchema.extend({
   type: z.literal("pii:manage"),

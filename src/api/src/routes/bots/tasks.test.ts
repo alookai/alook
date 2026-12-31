@@ -1,3 +1,4 @@
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,
@@ -723,7 +724,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     // Bot-token rejection: human-only endpoint rejects bot runner keys (401) even with valid contract header
     expect((await req.bot("GET", "/api/community/bots/tasks", {
       env,
-      headers: { "X-Alook-Community-Contract": "26" },
+      headers: { "X-Alook-Community-Contract": String(BUSINESS_SCHEMA_VERSION) },
     })).status).toBe(401)
 
     // Detail: 404 when deleted/missing
@@ -1675,5 +1676,123 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(q.user.getUsersByIdsInternal).not.toHaveBeenCalled()
     expect(q.communityAttachment.listByMessageIds).not.toHaveBeenCalled()
     expect(q.communityMessage.getMessagesByIdsInChannels).not.toHaveBeenCalled()
+  })
+
+  it("strips owner_message_auth, pii_redactions, and bot_trigger_request embeds from task detail source and replies", async () => {
+    const env = makeApiEnv(SECRET)
+    const ownerAuthEmbed = {
+      kind: "owner_message_auth",
+      envelope: {
+        v: 1,
+        ownerUserId: "owner_1",
+        scope: "message:send",
+        cert: { allowedScopes: ["message:send"], deviceLabel: "MacBook Pro" },
+      },
+    }
+    const hiddenBotAuthEmbed = {
+      kind: "owner_message_auth",
+      envelope: {
+        v: 1,
+        ownerUserId: "owner_2",
+        machineId: "m_hidden_1",
+        scope: "bot:message",
+        cert: { allowedScopes: ["bot:message"], deviceLabel: "Hidden Daemon" },
+      },
+    }
+    const piiEmbed = { kind: "pii_redactions", spans: [{ start: 0, end: 5 }] }
+    const triggerEmbed = { kind: "bot_trigger_request", payload: { requestId: "tr_1" } }
+    const publicEmbed = { kind: "link_preview", url: "https://example.com" }
+
+    q.communityBot.listBotsForOwner.mockResolvedValue([
+      { id: "bot_1", name: "Alli", image: null, avatarVersion: 0 },
+    ])
+    q.user.getUsersByIdsInternal.mockResolvedValue([
+      { id: "owner_1", name: "gus", discriminator: "1813", image: null, avatarVersion: 0 },
+      { id: "bot_hidden", name: "StealthBot", discriminator: "6011", image: null, avatarVersion: 0 },
+    ])
+    const makeTaskMsg = (overrides: Record<string, unknown>) => ({
+      channelId: "ch_pub",
+      authorId: "owner_1",
+      authorName: "Gus",
+      authorImage: null,
+      authorAvatarVersion: 0,
+      hasAttachments: false,
+      type: "chat",
+      replyToId: null,
+      ...overrides,
+    })
+
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      ...makeTaskMsg({
+        id: "msg_signed_src",
+        content: "Signed source task",
+        seq: 10,
+        embeds: JSON.stringify([ownerAuthEmbed, piiEmbed, triggerEmbed, publicEmbed]),
+        createdAt: "2026-12-30T01:00:00.000Z",
+      }),
+      authorIsVisibleBot: false,
+      deletedAt: null,
+    })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        surface: "channel",
+        canSend: true,
+        channel: {
+          id: "ch_pub", type: "text", name: "general", serverId: "srv_1",
+          parentChannelId: null, parentMessageId: null, archived: 0,
+        },
+      },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      activeMarks: [{
+        botId: "bot_1", note: "Working", blocked: 0, blockedBy: null, hold: 0, holdBy: null,
+        createdAt: "2026-12-30T01:00:00.000Z", updatedAt: "2026-12-30T01:01:00.000Z",
+      }],
+      doneEvents: [],
+      events: [],
+      hasMoreEvents: false,
+      directReplies: [makeTaskMsg({
+        id: "msg_reply_hidden_bot",
+        authorId: "bot_hidden",
+        authorName: "StealthBot",
+        content: "Hidden bot signed reply",
+        seq: 11,
+        replyToId: "msg_signed_src",
+        embeds: JSON.stringify([hiddenBotAuthEmbed, piiEmbed, triggerEmbed, publicEmbed]),
+        createdAt: "2026-12-30T01:02:00.000Z",
+      })],
+      threadReplies: [makeTaskMsg({
+        id: "msg_thread_reply_signed",
+        channelId: "th_pub",
+        content: "Owner signed thread reply",
+        seq: 1,
+        embeds: JSON.stringify([ownerAuthEmbed, piiEmbed]),
+        createdAt: "2026-12-30T01:03:00.000Z",
+      })],
+      hasMoreThreadReplies: false,
+      threadChannelId: "th_pub",
+      threadArchived: false,
+      sourceHasAttachments: false,
+      sourceAttachments: [],
+      sourceReplyTo: null,
+    })
+
+    const res = await req.human("GET", "/api/community/bots/tasks/msg_signed_src", { env })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      sourceMessage: { embeds?: Array<{ kind?: string }> }
+      replies: Array<{ id: string; embeds?: Array<{ kind?: string }> }>
+    }
+    expect(body.sourceMessage.embeds).toEqual([publicEmbed])
+    expect(body.replies).toHaveLength(2)
+    expect(body.replies[0]!.embeds).toEqual([publicEmbed])
+    expect(body.replies[1]!.embeds).toBeUndefined()
+    const serialized = JSON.stringify(body)
+    expect(serialized).not.toContain("owner_message_auth")
+    expect(serialized).not.toContain("bot:message")
+    expect(serialized).not.toContain("m_hidden_1")
+    expect(serialized).not.toContain("pii_redactions")
+    expect(serialized).not.toContain("bot_trigger_request")
   })
 })

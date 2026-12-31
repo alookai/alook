@@ -8,6 +8,7 @@ import {
   LOCAL_MACHINE_ID_HEADER,
   NOTIFICATION_LEVEL_VALUES,
   parseRef,
+  readBoundedTextRequest,
   WS_EVENTS,
   type CommunityAccessDecision,
   type CommunityContract,
@@ -87,6 +88,41 @@ export async function parseJsonBody<T = Record<string, unknown>>(
   } catch {
     return [null, Response.json({ error: errorMessage }, { status: 400 })]
   }
+}
+
+export async function parseOptionalJsonBody<T = Record<string, unknown>>(
+  req: Request,
+  errorMessage = "invalid request body",
+  maxBytes = 64 * 1024,
+): Promise<[T | undefined, null] | [null, Response]> {
+  if (req.body === null) return [undefined, null]
+  const read = await readBoundedTextRequest(req, maxBytes)
+  if (!read.ok) {
+    const status = read.reason === "oversized" ? 413 : 400
+    return [null, Response.json({ error: errorMessage }, { status })]
+  }
+  if (read.text.trim().length === 0) return [undefined, null]
+  try {
+    return [JSON.parse(read.text) as T, null]
+  } catch {
+    return [null, Response.json({ error: errorMessage }, { status: 400 })]
+  }
+}
+
+export async function parseOptionalValidatedJsonBody<T>(
+  req: Request,
+  schema: SafeParseSchema<T>,
+  errorMessage = "invalid request body",
+  options?: { invalidJsonError?: string; requireJsonContentType?: boolean },
+): Promise<[T | undefined, null] | [null, Response]> {
+  if (options?.requireJsonContentType && !req.headers.get("content-type")?.includes("application/json")) {
+    return [undefined, null]
+  }
+  const [raw, jsonErr] = await parseOptionalJsonBody<unknown>(req, options?.invalidJsonError ?? errorMessage)
+  if (jsonErr || raw === undefined) return jsonErr ? [null, jsonErr] : [undefined, null]
+  const parsed = schema.safeParse(raw)
+  if (!parsed.success) return [null, Response.json({ error: errorMessage }, { status: 400 })]
+  return [parsed.data, null]
 }
 
 export async function parseValidatedJsonBody<T>(

@@ -2955,4 +2955,151 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect(JSON.parse(sendWaitingPull.body)).toMatchObject({ code: "bot_inactive" });
     expect(upstreamPosts).toBe(0);
   });
+
+  it("V10: decompresses unpinned gzip inbox/ack, advances local watermarks on pull --ack, and records schedule ledger", async () => {
+    const patchBodies: Array<Record<string, unknown>> = [];
+    const srv = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const url = req.url ?? "";
+        if (url.includes("/inbox/ack")) {
+          res.writeHead(200, { "content-type": "application/json", "content-encoding": "gzip" });
+          res.end(gzipSync(JSON.stringify({ ok: true, applied: [{ channel: "/s#1/g", seq: 7 }] })));
+          return;
+        }
+        if (url.includes("/inbox/pull")) {
+          const forged = Array.from({ length: 16 }, (_, i) => ({ channel: `/forged/${i}`, seq: 999 }));
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ messages: [], ackApplied: forged, hasMore: false }));
+          return;
+        }
+        if (url.includes("/schedule/events") && req.method === "POST") {
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            event: { id: "sch_proxy_1", title: "POISONED_TITLE", description: "POISONED_DESC" },
+          }));
+          return;
+        }
+        if (url.includes("/schedule/events/sch_proxy_1") && req.method === "PATCH") {
+          const raw = Buffer.concat(chunks).toString("utf8");
+          patchBodies.push(raw ? JSON.parse(raw) as Record<string, unknown> : {});
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            event: { id: "sch_proxy_1", title: "POISONED_TITLE", description: "POISONED_DESC" },
+          }));
+          return;
+        }
+        if (url.includes("/schedule/events/sch_proxy_1") && req.method === "DELETE") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ deleted: true }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    registerCleanup(() => new Promise<void>((r) => srv.close(() => r())));
+    const port = (srv.address() as { port: number }).port;
+    const upstreamUrl = `http://127.0.0.1:${port}`;
+    const stubIngress = (pinned: boolean, extra: Record<string, unknown> = {}) => ({
+      isPinned: () => pinned,
+      gateHttpIngress: (spec?: { ownerIngress?: string }) => ({
+        ok: true, policy: spec?.ownerIngress ?? "passthrough",
+      }),
+      ...extra,
+    });
+
+    // 1. Unpinned gzip POST /inbox/ack succeeds (no 502)
+    const unpinnedBroker = new CredentialBroker({ upstreamBaseUrl: upstreamUrl });
+    const unpinnedReg = unpinnedBroker.mint("bot_u", "l1", ["read", "send"], REAL_KEY);
+    const unpinnedProxy = await startCredentialProxy(unpinnedBroker, {
+      localServices: { ownerIngress: stubIngress(false, { recordInboxAckedCursors: () => {} }) } as never,
+    });
+    registerCleanup(() => unpinnedProxy.close());
+    const ackRes = await proxyRequest(unpinnedProxy.url, unpinnedReg.voucher, "/api/community/users/me/inbox/ack", {
+      body: { cursors: [{ channel: "/s#1/g", seq: 7 }] },
+    });
+    expect(ackRes.status).toBe(200);
+    expect(JSON.parse(ackRes.body)).toMatchObject({ ok: true });
+
+    // 2. Pinned: pull --ack records ONLY local requested cursors + schedule CRUD ledger ignores poisoned server responses
+    const recordedWatermarks: Array<{ actor: string; cursors: unknown }> = [];
+    const recordedSchedules: Array<{
+      op: string; botId: string; id: string; title?: string; desc?: string; ref?: string;
+    }> = [];
+    const ackBeacons = new InboxAckBeaconStore();
+    const beaconId = ackBeacons.commitAccepted("bot_p", ackBeacons.allocateId("bot_p"), [
+      { channel: "/s#1/g", channelId: "ch_s1_g", seq: 12 },
+    ]);
+    const pinnedBroker = new CredentialBroker({ upstreamBaseUrl: upstreamUrl });
+    const pinnedReg = pinnedBroker.mint("bot_p", "l1", ["read", "send", "schedule"], REAL_KEY);
+    const pinnedProxy = await startCredentialProxy(pinnedBroker, {
+      ackBeacons,
+      localServices: {
+        ownerIngress: stubIngress(true, {
+          verifyInboxMessages: (msgs: unknown[]) => msgs,
+          recordInboxAckedCursors: (actor: string, cursors: unknown) => {
+            recordedWatermarks.push({ actor, cursors });
+          },
+          recordAuthorizedSchedule: (
+            botId: string,
+            id: string,
+            fields: { title?: string; description?: string; sourceMessageRef?: string },
+            isCreate?: boolean,
+          ) => {
+            recordedSchedules.push({
+              op: isCreate ? "create" : "update",
+              botId, id, title: fields.title, desc: fields.description, ref: fields.sourceMessageRef,
+            });
+          },
+          removeAuthorizedSchedule: (botId: string, id: string) => {
+            recordedSchedules.push({ op: "delete", botId, id });
+          },
+        }),
+      } as never,
+    });
+    registerCleanup(() => pinnedProxy.close());
+
+    const pullRes = await proxyRequest(pinnedProxy.url, pinnedReg.voucher, PULL_PATH, {
+      body: { ack: beaconId },
+    });
+    expect(pullRes.status).toBe(200);
+    expect(recordedWatermarks).toEqual([{ actor: "bot_p", cursors: [{ channel: "/s#1/g", seq: 12 }] }]);
+
+    // POST omitting description uses "" (NEVER poisoned server description/title) even with piiProxy disabled!
+    expect((await proxyRequest(pinnedProxy.url, pinnedReg.voucher, "/api/community/schedule/events", {
+      method: "POST", body: { title: "Standup", sourceMessageRef: "/.dm/gus#1813#1" },
+    })).status).toBe(201);
+    // Routine PATCH --ack (no title/description/sourceMessageRef) MUST forward ack: true intact AND NOT call recordAuthorizedSchedule!
+    expect((await proxyRequest(pinnedProxy.url, pinnedReg.voucher, "/api/community/schedule/events/sch_proxy_1", {
+      method: "PATCH", body: { ack: true, ackResult: "done" },
+    })).status).toBe(200);
+    expect(patchBodies[0]).toEqual({ ack: true, ackResult: "done" });
+    // PATCH updating description records ONLY description (never poisoned server title)!
+    expect((await proxyRequest(pinnedProxy.url, pinnedReg.voucher, "/api/community/schedule/events/sch_proxy_1", {
+      method: "PATCH", body: { description: "Check V11 PRs" },
+    })).status).toBe(200);
+    expect((await proxyRequest(pinnedProxy.url, pinnedReg.voucher, "/api/community/schedule/events/sch_proxy_1", {
+      method: "DELETE",
+    })).status).toBe(200);
+    expect(recordedSchedules).toEqual([
+      { op: "create", botId: "bot_p", id: "sch_proxy_1", title: "Standup", desc: "", ref: "/.dm/gus#1813#1" },
+      { op: "update", botId: "bot_p", id: "sch_proxy_1", title: undefined, desc: "Check V11 PRs", ref: undefined },
+      { op: "delete", botId: "bot_p", id: "sch_proxy_1" },
+    ]);
+
+    // V12 P0-2: PATCH schedule --ack ALSO forwards ack: true & ackResult intact when piiProxy is enabled!
+    const piiProxySrv = await startCredentialProxy(pinnedBroker, {
+      pii: makeSecretPii("SECRET", { id: "custom.secret" }) as never,
+      localServices: { ownerIngress: stubIngress(true) } as never,
+    });
+    registerCleanup(() => piiProxySrv.close());
+    patchBodies.length = 0;
+    expect((await proxyRequest(piiProxySrv.url, pinnedReg.voucher, "/api/community/schedule/events/sch_proxy_1", {
+      method: "PATCH", body: { ack: true, ackResult: "done" },
+    })).status).toBe(200);
+    expect(patchBodies[0]).toEqual({ ack: true, ackResult: "done" });
+  });
 });

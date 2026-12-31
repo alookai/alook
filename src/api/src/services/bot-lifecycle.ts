@@ -35,6 +35,7 @@ import {
   type ReasoningEffort,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import type { OwnerAuthEnvelope } from "@alook/shared/owner-auth"
 import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { recordAnalyticsEvent } from "./analytics"
 import { fanOutBotActivation } from "./bot-fanout"
@@ -194,6 +195,7 @@ type CreatedBotLifecycleTarget = {
   reasoningEffort?: ReasoningEffort | null
   runtimeConfigRevision?: number
   seedMemoryMd?: string
+  ownerAuth?: OwnerAuthEnvelope
 }
 
 export async function completeBotCreation(
@@ -396,6 +398,7 @@ export async function createBotFromValidatedBody(
   let created: Awaited<ReturnType<typeof queries.communityBot.createBot>>
   try {
     created = await queries.communityBot.createBot(db, {
+      ...(body.botId ? { botId: body.botId } : {}),
       ownerId: userId,
       name: body.name,
       description: body.description,
@@ -407,6 +410,13 @@ export async function createBotFromValidatedBody(
       allowRemoteMachines,
     })
   } catch (error) {
+    if (
+      (typeof queries.communityBot.BotIdConflictError === "function"
+        && error instanceof queries.communityBot.BotIdConflictError)
+      || (error instanceof Error && (error as { code?: unknown }).code === "BOT_ID_CONFLICT")
+    ) {
+      return Response.json({ error: "Bot ID already exists", code: "BOT_ID_CONFLICT" }, { status: 409 })
+    }
     if (!queries.communityBot.isBotEntitlementLimitError(error)) throw error
     const currentCapacity = await queries.productPlan.getBotCapacitySummary(db, userId)
     recordAnalyticsEvent(env, {
@@ -439,6 +449,7 @@ export async function createBotFromValidatedBody(
         reasoningEffort: effortResolution.canonicalEffort,
         runtimeConfigRevision: 0,
         ...(body.memoryMd !== undefined ? { seedMemoryMd: body.memoryMd } : {}),
+        ...(body.ownerAuth !== undefined ? { ownerAuth: body.ownerAuth } : {}),
       },
     ],
     { greet: body.greet, executionCtx: options.executionCtx },

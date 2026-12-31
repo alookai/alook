@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OwnerAuthEnvelopeSchema } from "../contracts/owner-auth-contract";
 
 export type EntitlementValue =
   | null
@@ -28,6 +29,8 @@ export const SELF_HOSTED_PLAN_ID = "self_hosted";
 
 export const CommunityBotActivationRequestSchema = z.strictObject({
   active: z.boolean(),
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+  remoteTeardownOwnerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 
 export type ResolvedProductPlan = {

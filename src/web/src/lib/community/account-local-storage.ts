@@ -94,6 +94,7 @@ export const ACCOUNT_SCOPED_PREFIXES = [
   "alook:first-touch-v1",
   "alook:wae-dau:",
   "alook:genui-reply:",
+  "alook:owner-device-cert-present:",
 ] as const
 
 const ACCOUNT_SCOPED_SESSION_PREFIXES = [
@@ -181,6 +182,11 @@ export function clearAccountLocalStorage(accountId?: string | null): void {
   }
   clearAnalyticsAccountState()
   resetNavigationMemoryCache()
+  try {
+    if (typeof indexedDB !== "undefined") indexedDB.deleteDatabase("alook-owner-device-auth")
+  } catch {
+    // Best-effort cold-tab cleanup of dedicated owner device auth DB.
+  }
   notifyAccountStorageReset()
 }
 

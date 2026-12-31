@@ -1,0 +1,146 @@
+import { EventEmitter } from "node:events";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { Command } from "commander";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { OWNER_REVOCATION_MAX_TTL_MS } from "@alook/shared/owner-auth";
+import { OwnerTrustStore } from "../auth/owner-trust-store.js";
+import {
+  generateEd25519KeyPair,
+  makeDeviceCert,
+  makeRevocationList,
+  makeTempDirFactory,
+  seedMachineCredentialFile,
+} from "../auth/owner-auth.test-helpers.js";
+import { registerDaemonCommands } from "./cli-daemon-commands.js";
+import { daemonRunFromIpc } from "./daemon-ipc-run.js";
+import { daemonDirById, pidfilePathById } from "./daemon-state.js";
+
+const tmp = makeTempDirFactory("alook-cli-owner-cov-");
+const OWNER_ID = "owner_cli_1";
+const MACHINE_ID = "cm_cli_1234567890";
+
+afterEach(() => {
+  tmp.cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("cli-daemon-commands owner security subcommands coverage", () => {
+  function runCli(argv: string[]): Promise<{ stdout: string; error?: unknown }> {
+    const chunks: string[] = [];
+    const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(((chunk: unknown) => {
+      chunks.push(String(chunk));
+      return true;
+    }) as never);
+    const program = new Command();
+    program.exitOverride();
+    registerDaemonCommands(program);
+    return program.parseAsync(["node", "alook", ...argv])
+      .then(() => ({ stdout: chunks.join("") }))
+      .catch((error: unknown) => ({ stdout: chunks.join(""), error }))
+      .finally(() => { writeSpy.mockRestore(); });
+  }
+
+  it("executes daemon trust-owner, status, revoke-owner-device, and pair-bots error paths cleanly", async () => {
+    const baseDir = tmp.mkDir();
+    const root = generateEd25519KeyPair();
+    seedMachineCredentialFile(baseDir, MACHINE_ID, { ownerUserId: OWNER_ID });
+
+    // 1. daemon trust-owner (initial pin with --seed-bot-id)
+    const trustOk = await runCli([
+      "daemon", "trust-owner", root.pubKey, "--id", MACHINE_ID, "--seed-bot-id", "bot_1", "--base-dir", baseDir,
+    ]);
+    expect(trustOk.error).toBeUndefined();
+    expect(JSON.parse(trustOk.stdout)).toMatchObject({
+      success: { machineId: MACHINE_ID, ownerUserId: OWNER_ID, rootKeyId: root.keyId, seededBotIds: ["bot_1"] },
+    });
+
+    // 1b. Install --bot-cert via trust-owner re-run
+    const daemonDir = daemonDirById(baseDir, MACHINE_ID);
+    const ma = new OwnerTrustStore({ daemonDir, machineId: MACHINE_ID }).ensureMachineAuthKey()!;
+    const botCert = makeDeviceCert({
+      root, device: ma, ownerUserId: OWNER_ID, allowedScopes: ["bot:message"],
+      issuedAt: Date.now(), expiresAt: Date.now() + 86_400_000,
+    });
+    const trustCertOk = await runCli([
+      "daemon", "trust-owner", root.pubKey, "--id", MACHINE_ID,
+      "--bot-cert", JSON.stringify(botCert), "--base-dir", baseDir,
+    ]);
+    expect(trustCertOk.error).toBeUndefined();
+    expect(JSON.parse(trustCertOk.stdout)).toMatchObject({
+      success: { machineBotCertExpiresAt: botCert.expiresAt },
+    });
+
+    // 2. daemon trust-owner invalid pubKey -> throws CliError
+    expect((await runCli(["daemon", "trust-owner", "bad-key", "--base-dir", baseDir])).error).toBeDefined();
+
+    // 3. daemon status includes ownerSecurity summary when pinned
+    const statusOk = await runCli(["daemon", "status", "--base-dir", baseDir]);
+    expect(statusOk.error).toBeUndefined();
+    expect(JSON.parse(statusOk.stdout)).toMatchObject({
+      success: { ownerSecurity: { machineId: MACHINE_ID, pinned: true, rootKeyId: root.keyId } },
+    });
+
+    // 4. daemon revoke-owner-device success & invalid JSON error
+    const crl = makeRevocationList({
+      root, ownerUserId: OWNER_ID, rev: 2, revokedKeyIds: [],
+      issuedAt: Date.now(), expiresAt: Date.now() + OWNER_REVOCATION_MAX_TTL_MS,
+    });
+    const revOk = await runCli([
+      "daemon", "revoke-owner-device", "--json", JSON.stringify(crl), "--base-dir", baseDir,
+    ]);
+    expect(revOk.error).toBeUndefined();
+    expect(JSON.parse(revOk.stdout)).toMatchObject({ success: { machineId: MACHINE_ID, revocationRev: 2 } });
+    expect((await runCli(["daemon", "revoke-owner-device", "--json", "{bad", "--base-dir", baseDir])).error)
+      .toBeDefined();
+
+    // 5. daemon pair-bots error path (missing saved machine in empty dir -> throws CliError cleanly)
+    const emptyDir = tmp.mkDir();
+    expect((await runCli([
+      "daemon", "pair-bots", "--ws-url", "ws://127.0.0.1:0", "--token", "tok_1", "--base-dir", emptyDir,
+    ])).error).toBeDefined();
+  });
+});
+
+describe("daemon-ipc-run coverage", () => {
+  it("rejects on premature disconnect, invalid prepared payload, and pidfile ownership mismatch", async () => {
+    const makeFakeIpc = () => {
+      const ee = new EventEmitter();
+      return Object.assign(ee, {
+        connected: true,
+        pid: process.pid,
+        send: vi.fn(),
+        disconnect: vi.fn(),
+      });
+    };
+
+    // 1. Disconnect before prepared payload
+    const ipc1 = makeFakeIpc();
+    const p1 = daemonRunFromIpc(ipc1 as unknown as typeof process);
+    ipc1.emit("disconnect");
+    await expect(p1).rejects.toThrow(/disconnected before prepared payload/);
+
+    // 2. Invalid prepared payload
+    const ipc2 = makeFakeIpc();
+    const p2 = daemonRunFromIpc(ipc2 as unknown as typeof process);
+    ipc2.emit("message", { type: "wrong" });
+    await expect(p2).rejects.toThrow(/invalid daemon prepared payload/);
+
+    // 3. Ownership validation mismatch
+    const baseDir = tmp.mkDir();
+    const pidPath = pidfilePathById(baseDir, MACHINE_ID);
+    fs.mkdirSync(path.dirname(pidPath), { recursive: true });
+    fs.writeFileSync(pidPath, JSON.stringify({
+      pid: process.pid,
+      machineId: MACHINE_ID,
+      ownerToken: "different_token",
+    }));
+    const ipc3 = makeFakeIpc();
+    const p3 = daemonRunFromIpc(ipc3 as unknown as typeof process);
+    ipc3.emit("message", {
+      type: "daemon:prepared",
+      prepared: { baseDir, machineId: MACHINE_ID, ownerToken: "expected_token" },
+    });
+    await expect(p3).rejects.toThrow(/ownership validation failed/);
+  });
+});

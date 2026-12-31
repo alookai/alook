@@ -4,6 +4,7 @@ import { formatReasoningEffortLabel, resolveReasoningEffort } from "./bot-reason
 import { requiresExplicitModel, validateRuntimeModelFormat } from "./bot-model"
 import type { CommunityMachineRuntime } from "../schemas"
 import { CommunityBotCreateRequestSchema } from "../schemas"
+import { OwnerAuthEnvelopeSchema } from "../contracts/owner-auth-contract"
 
 export const BOT_CREATION_MAX_ITEMS = 20
 export const BOT_CREATION_BODY_MAX_BYTES = 131072
@@ -14,6 +15,8 @@ const BotCreationBaseShape = CommunityBotCreateRequestSchema.omit({
   greet: true,
   allowRemoteMachines: true,
   memoryMd: true,
+  botId: true,
+  ownerAuth: true,
 }).shape
 
 export const BotCreationCliInputSchema = z.strictObject({
@@ -56,7 +59,16 @@ export const BotCreationPayloadSchema = z.strictObject({
   bots: z.array(BotCreationItemSchema).min(1).max(BOT_CREATION_MAX_ITEMS),
 })
 
-export const BotCreationDecisionSchema = z.strictObject({ decision: z.enum(["approve", "decline"]) })
+export const BotCreationDecisionSchema = z.strictObject({
+  decision: z.enum(["approve", "decline"]),
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+  ownerAuthByBotId: z
+    .record(z.string().min(1).max(128), OwnerAuthEnvelopeSchema)
+    .refine((map) => Object.keys(map).length <= BOT_CREATION_MAX_ITEMS, {
+      error: `ownerAuthByBotId supports at most ${BOT_CREATION_MAX_ITEMS} entries`,
+    })
+    .optional(),
+})
 export type BotCreationProposal = z.infer<typeof BotCreationProposalSchema>
 export type BotCreationSubmit = z.infer<typeof BotCreationSubmitSchema>
 export type BotCreationItem = z.infer<typeof BotCreationItemSchema>

@@ -27,6 +27,9 @@
     "overlay:src/web/src/components/community/machines/mobile-sign-in-dialog.tsx": [
       "home_module_routes"
     ],
+    "overlay:src/web/src/components/community/machines/trusted-devices-dialogs.tsx": [
+      "device_protection_help_dialog"
+    ],
     "overlay:src/web/src/components/community/messages/composer/composer-view.tsx": [
       "composer_typing"
     ],
@@ -171,6 +174,9 @@
     ],
     "overlay:src/web/src/components/community/machines/mobile-sign-in-dialog.tsx": [
       "[data-testid=\"community-machine-mobile-sign-in-dialog\"]"
+    ],
+    "overlay:src/web/src/components/community/machines/trusted-devices-dialogs.tsx": [
+      "[data-testid=\"device-protection-help-dialog\"]"
     ],
     "overlay:src/web/src/components/community/messages/media/open-artifact-sheet.tsx": [
       "[data-testid=\"community-open-artifact-sheet\"]"

@@ -7,6 +7,9 @@ import { applyManagedComputerHelperEnv } from "./computer-driver-factory.js";
 import { ALOOK_INSTALL_SOURCE_ENV, resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
 import { sanitizeReceiptBootTiming, writeDaemonStartupReceipt, type DaemonStartupBootPathSource } from "./daemon-startup-receipt.js";
 import { applyCachedPathSnapshot, refreshPathSnapshotInBackground } from "./path-snapshot-cache.js";
+import { pinOwnerPubKeyOnStart } from "../auth/owner-trust-cli.js";
+import { LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV } from "../auth/daemon-gateway.js";
+export { daemonRunFromIpc } from "./daemon-ipc-run.js";
 /**
  * `alook daemon start|stop|list` — daemon lifecycle commands.
  *
@@ -308,6 +311,12 @@ export interface DaemonStartOpts {
   onBeforeLaunchLock?: (machineId: string) => void;
   /** Internal expected ownerUserId when launching from a persisted credential. */
   expectedOwnerUserId?: string;
+  /** Optional Ed25519 owner root public key (43ch base64url) to pin locally on first start. */
+  ownerPubKey?: string;
+  /** Optional owner Alook handle (e.g. name#1234) pinned alongside ownerPubKey. */
+  ownerHandle?: string;
+  /** Internal in-memory Desktop native rebind secret (never re-exported to process.env or bots). */
+  nativeRebindSecret?: string;
 }
 
 export interface DaemonReconnectOpts {
@@ -456,6 +465,12 @@ interface PreparedStart {
 }
 
 async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart> {
+  const runnerRebindSecret = opts.runnerEnv
+    ? consumeEnvVarCaseInsensitive(LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV, opts.runnerEnv)?.trim()
+    : undefined;
+  const nativeRebindSecret = opts.nativeRebindSecret?.trim()
+    || consumeEnvVarCaseInsensitive(LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV)?.trim()
+    || runnerRebindSecret;
   const serverUrl = opts.serverUrl || process.env.ALOOK_SERVER_URL || DEFAULT_SERVER_URL;
   const wsUrl = opts.wsUrl || process.env.ALOOK_SERVER_WS_URL || DEFAULT_WS_URL;
   const rawKey = opts.machineKey;
@@ -594,6 +609,15 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
       daemonVersion,
       installSource,
     });
+    if (opts.ownerPubKey) {
+      pinOwnerPubKeyOnStart({
+        baseDir,
+        machineId,
+        ownerUserId,
+        ownerPubKey: opts.ownerPubKey,
+        ...(opts.ownerHandle ? { ownerHandle: opts.ownerHandle } : {}),
+      });
+    }
     if (
       process.env.NODE_ENV === "test" &&
       process.env.ALOOK_DAEMON_TEST_FAIL_AFTER_ACTIVATE === "1" &&
@@ -629,6 +653,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         ...(deviceFingerprint ? { deviceFingerprint } : {}),
         ownerToken,
         startedAt,
+        ...(nativeRebindSecret ? { nativeRebindSecret } : {}),
       },
     };
   } catch (error) {
@@ -639,7 +664,11 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
 }
 
 export async function daemonResume(opts: {
-  id: string; baseDir?: string; requestId: string; startupReceiptPath?: string;
+  id: string;
+  baseDir?: string;
+  requestId: string;
+  startupReceiptPath?: string;
+  nativeRebindSecret?: string;
 }): Promise<void> {
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(opts.requestId)) throw new Error("invalid replacement request id");
   const baseDir = opts.baseDir || process.env.ALOOK_DATA_DIR || DEFAULT_BASE_DIR;
@@ -665,23 +694,35 @@ export async function daemonResume(opts: {
     resumeRequestId: opts.requestId,
     ...(opts.startupReceiptPath ? { startupReceiptPath: opts.startupReceiptPath } : {}),
     ...(record.installSource ? { installSource: record.installSource } : {}),
+    ...(opts.nativeRebindSecret ? { nativeRebindSecret: opts.nativeRebindSecret } : {}),
     runnerEnv,
   });
 }
 
 export async function daemonStartById(opts: {
-  id: string; baseDir?: string; foreground?: boolean; startupReceiptPath?: string; installSource?: DaemonInstallSource;
+  id: string;
+  baseDir?: string;
+  foreground?: boolean;
+  startupReceiptPath?: string;
+  installSource?: DaemonInstallSource;
+  ownerPubKey?: string;
+  ownerHandle?: string;
 }): Promise<void> {
   consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
   const baseDir = opts.baseDir || process.env.ALOOK_DATA_DIR || DEFAULT_BASE_DIR;
   const record = readDaemonLaunchRecord(baseDir, opts.id);
   await daemonStart({
-    machineKey: record.credential, serverUrl: record.serverUrl, wsUrl: record.wsUrl, baseDir,
+    machineKey: record.credential,
+    serverUrl: record.serverUrl,
+    wsUrl: record.wsUrl,
+    baseDir,
     expectedMachineId: record.machineId,
     ...(record.ownerUserId ? { expectedOwnerUserId: record.ownerUserId } : {}),
     foreground: opts.foreground,
     ...(opts.startupReceiptPath ? { startupReceiptPath: opts.startupReceiptPath } : {}),
     ...(opts.installSource ? { installSource: opts.installSource } : {}),
+    ...(opts.ownerPubKey ? { ownerPubKey: opts.ownerPubKey } : {}),
+    ...(opts.ownerHandle ? { ownerHandle: opts.ownerHandle } : {}),
   });
 }
 
@@ -936,60 +977,5 @@ export async function daemonStart(opts: DaemonStartOpts): Promise<void> {
     removeOwnedFile(finalPidfile, child.pid, prepared.ownerToken);
     removeOwnedFile(launchLockPath, process.pid, prepared.ownerToken);
     throw error;
-  }
-}
-
-export async function daemonRunFromIpc(ipc: typeof process = process): Promise<never> {
-  if (typeof ipc.send !== "function") throw new Error("daemon run requires parent IPC");
-  if (!ipc.connected) throw new Error("daemon parent disconnected before prepared payload");
-  return await new Promise<never>((_resolve, reject) => {
-    let received = false;
-    ipc.once("disconnect", () => {
-      if (!received) reject(new Error("daemon parent disconnected before prepared payload"));
-    });
-    ipc.once("message", (message: unknown) => {
-      received = true;
-      const payload = message as { type?: string; prepared?: PreparedDaemon };
-      const prepared = payload.prepared;
-      payload.prepared = undefined;
-      if (payload.type !== "daemon:prepared" || !prepared) {
-        reject(new Error("invalid daemon prepared payload"));
-        return;
-      }
-      const finalPidfile = pidfilePathById(prepared.baseDir, prepared.machineId);
-      const owner = readPidFile(finalPidfile);
-      if (owner?.pid !== ipc.pid || owner.machineId !== prepared.machineId || owner.ownerToken !== prepared.ownerToken) {
-        reject(new Error("daemon ownership validation failed"));
-        return;
-      }
-      void runPreparedDaemon(prepared, {
-        foreground: false,
-        onAccepted: () => {
-          sendIpcBestEffort(ipc, { type: "daemon:accepted", pid: ipc.pid, machineId: prepared.machineId });
-        },
-        onReady: (receipt) => {
-          if (process.env.NODE_ENV === "test" && process.env.ALOOK_DAEMON_TEST_SKIP_READY === "1") return;
-          sendIpcBestEffort(ipc, receipt, true);
-        },
-        releaseOwnership: () => {
-          const marker = process.env.ALOOK_DAEMON_TEST_RELEASE_MARKER;
-          if (process.env.NODE_ENV === "test" && marker) fs.appendFileSync(marker, `${ipc.pid}\n`, { mode: 0o600 });
-          removeOwnedFile(finalPidfile, ipc.pid, prepared.ownerToken);
-        },
-      }).catch(reject);
-    });
-  });
-}
-
-function sendIpcBestEffort(ipc: typeof process, message: unknown, disconnectAfter = false): void {
-  if (!ipc.connected || typeof ipc.send !== "function") return;
-  const disconnect = (): void => {
-    if (!disconnectAfter) return;
-    try { ipc.disconnect?.(); } catch { /* parent notification is best effort */ }
-  };
-  try {
-    ipc.send(message, () => disconnect());
-  } catch {
-    disconnect();
   }
 }

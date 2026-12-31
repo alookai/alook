@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   clearWeb: vi.fn(),
   clearUnreadBadge: vi.fn(),
   discardAllShareIn: vi.fn(),
+  clearAllStoredDeviceAuth: vi.fn(),
   sessionViewer: vi.fn<() => string | null>(() => null),
 }))
 
@@ -69,6 +70,10 @@ vi.mock("@/lib/community/notifications/mobile-live-status-sync", () => ({
   clearMobileLiveStatus: mocks.clearLiveStatus,
 }))
 
+vi.mock("@/lib/owner-auth/device-auth", () => ({
+  clearAllStoredDeviceAuth: mocks.clearAllStoredDeviceAuth,
+}))
+
 import { PUSH_INSTALLATION_ID_HEADER } from "@/lib/community/notifications/notification-device-schema"
 import { signOut } from "./auth-client"
 
@@ -82,6 +87,7 @@ beforeEach(() => {
   mocks.clearWeb.mockResolvedValue(undefined)
   mocks.clearUnreadBadge.mockResolvedValue(undefined)
   mocks.discardAllShareIn.mockResolvedValue(undefined)
+  mocks.clearAllStoredDeviceAuth.mockResolvedValue(undefined)
   mocks.sessionViewer.mockReturnValue(null)
   mocks.readPending.mockReturnValue(null)
   mocks.underlyingSignOut.mockResolvedValue({ data: null, error: null })
@@ -170,6 +176,38 @@ describe("auth client sign out", () => {
 
       await signOut()
       expect(cookieWrites).toContain("alook_ft=; Path=/; Max-Age=0; SameSite=Lax")
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("holds the session sign-out lease during signOut and releases it before awaiting stored device auth cleanup", async () => {
+    const transportMod = await import("./session-transport")
+    const nativeFetch = vi.fn(async () => new Response("ok"))
+    const fakeWindow = { location: { origin: "https://alook.test" }, fetch: nativeFetch as typeof fetch }
+    vi.stubGlobal("window", fakeWindow)
+    try {
+      transportMod.installSessionTransport()
+      vi.stubGlobal("fetch", fakeWindow.fetch)
+      const sessionFetch = transportMod.sessionFetch(nativeFetch)
+      let resolveSignOut!: (v: { data: null; error: null }) => void
+      mocks.underlyingSignOut.mockReturnValueOnce(new Promise((resolve) => { resolveSignOut = resolve }))
+      let resolveClear!: () => void
+      mocks.clearAllStoredDeviceAuth.mockReturnValueOnce(new Promise<void>((resolve) => { resolveClear = resolve }))
+
+      const pendingSignOut = signOut()
+      await vi.waitFor(() => expect(mocks.underlyingSignOut).toHaveBeenCalledOnce())
+      // While underlying signOut is in flight, activeLease MUST block concurrent /api/auth/get-session calls.
+      await expect(sessionFetch("https://alook.test/api/auth/get-session")).rejects.toMatchObject({ name: "AbortError" })
+
+      resolveSignOut({ data: null, error: null })
+      await vi.waitFor(() => expect(mocks.clearAllStoredDeviceAuth).toHaveBeenCalledOnce())
+      expect(mocks.clearAllStoredDeviceAuth).toHaveBeenCalledWith(expect.any(Number))
+      // While clearAllStoredDeviceAuth is still pending, activeLease MUST already be released.
+      await expect(sessionFetch("https://alook.test/api/auth/get-session")).resolves.toMatchObject({ status: 200 })
+
+      resolveClear()
+      await expect(pendingSignOut).resolves.toEqual({ data: null, error: null })
     } finally {
       vi.unstubAllGlobals()
     }

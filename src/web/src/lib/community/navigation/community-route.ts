@@ -436,13 +436,16 @@ export function dmHref(dmId: string): string {
   return `/c/me/${encodeURIComponent(dmId)}`
 }
 
-export type PrivacyTab = "filters" | "triggers" | "visibility"
+export type PrivacyTab = "devices" | "filters" | "triggers" | "visibility"
 
 export function privacyHref(
   botId?: string | null,
   filterId?: string | null,
   options?: { tab?: PrivacyTab; serverId?: string | null },
 ): string {
+  if (options?.tab === "devices") {
+    return "/c/me/privacy?tab=devices"
+  }
   if (options?.tab === "visibility") {
     const trimmedServer = options.serverId?.trim()
     return trimmedServer
@@ -457,6 +460,7 @@ export function privacyHref(
   }
   const trimmedFilter = filterId?.trim()
   const query: string[] = []
+  if (options?.tab === "filters") query.push("tab=filters")
   if (trimmedBot) query.push(`bot=${encodeURIComponent(trimmedBot)}`)
   if (trimmedFilter) query.push(`filter=${encodeURIComponent(trimmedFilter)}`)
   return query.length > 0 ? `/c/me/privacy?${query.join("&")}` : "/c/me/privacy"

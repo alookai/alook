@@ -1,4 +1,5 @@
 import { createDb, queries } from "@alook/shared/db"
+import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { decodePathSegment, type RouterContext } from "../router-context"
 
 export type MachineCommandForwarding =
@@ -121,13 +122,12 @@ export async function dispatchMachineCommandRoute(
   const reqLog = log.child({ traceId, machineId })
   if (spec.debugMessage) reqLog.debug(spec.debugMessage)
 
-  let payload: unknown
-  try {
-    payload = await request.json()
-  } catch {
-    return Response.json({ error: spec.invalidJsonError ?? "invalid payload" }, { status: 400 })
+  const parsed = await readBoundedJsonRequest(request, 64 * 1024)
+  if (!parsed.ok) {
+    const status = parsed.reason === "oversized" ? 413 : 400
+    return Response.json({ error: spec.invalidJsonError ?? "invalid payload" }, { status })
   }
-  const frame = spec.parseFrame(payload)
+  const frame = spec.parseFrame(parsed.value)
   if (!frame) return Response.json({ error: spec.invalidPayloadError ?? "invalid payload" }, { status: 400 })
 
   const outcome = await forwardMachineCommand(env, machineId, spec.destination, JSON.stringify(frame), {

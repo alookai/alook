@@ -173,6 +173,11 @@ vi.mock("@/hooks/community/use-start-bot-chat", () => ({
   useStartBotChat: () => ({ start: vi.fn(), pending: false }),
 }))
 vi.mock("@/components/avatar", () => ({ AgentAvatar: () => <span />, SeededBackdrop: () => <span /> }))
+vi.mock("../machines/trusted-devices-section", () => ({
+  TrustedDevicesTab: ({ enabled }: { enabled: boolean }) => (
+    <div data-testid="mock-trusted-devices-tab" data-enabled={String(enabled)}>Trusted Devices Panel</div>
+  ),
+}))
 
 function renderAt(href: string) {
   return (
@@ -300,9 +305,9 @@ describe("MePrivacyPage", () => {
     view.unmount()
   })
 
-  it("handles plain /c/me/privacy and unknown ?bot= fallback cleanly", async () => {
+  it("handles Local Filters (?tab=filters / ?tab=pii) and unknown ?bot= fallback cleanly", async () => {
     const user = setupUser()
-    const view = render(renderAt("/c/me/privacy"))
+    const view = render(renderAt("/c/me/privacy?tab=filters"))
 
     expect(screen.getByTestId("pii-bot-select")).toHaveTextContent("Alli")
     await user.click(screen.getByTestId("pii-bot-select"))
@@ -312,7 +317,7 @@ describe("MePrivacyPage", () => {
     view.rerender(renderAt("/c/me/privacy?bot=bot-moose"))
     expect(screen.getByTestId("pii-bot-select")).toHaveTextContent("Moose")
 
-    view.rerender(renderAt("/c/me/privacy"))
+    view.rerender(renderAt("/c/me/privacy?tab=pii"))
     expect(screen.getByTestId("pii-bot-select")).toHaveTextContent("Alli")
 
     view.rerender(renderAt("/c/me/privacy?bot=deleted-bot"))
@@ -651,6 +656,42 @@ describe("MePrivacyPage", () => {
       target: "bot_privacy_help",
     })
     expect(await screen.findByTestId(tid.botPrivacyHelpGallery)).toBeVisible()
+    view.unmount()
+  })
+
+  it("defaults /c/me/privacy to Trusted Devices as the 1st tab and switches cleanly across all 4 tabs", async () => {
+    const user = setupUser()
+    const view = render(renderAt("/c/me/privacy"))
+    const tabs = screen.getAllByRole("tab")
+    expect(tabs.map((el) => el.getAttribute("data-testid"))).toEqual([
+      tid.privacyTab("devices"),
+      tid.privacyTab("filters"),
+      tid.privacyTab("triggers"),
+      tid.privacyTab("visibility"),
+    ])
+    expect(await screen.findByTestId("mock-trusted-devices-tab")).toBeVisible()
+
+    await user.click(screen.getByTestId(tid.privacyTab("filters")))
+    expect(mocks.replace).toHaveBeenCalledWith("/c/me/privacy?tab=filters")
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "privacy.tab_switch",
+      surface: "privacy",
+      target: "filters",
+    })
+    view.rerender(renderAt("/c/me/privacy?tab=filters"))
+    expect(screen.queryByTestId("mock-trusted-devices-tab")).toBeNull()
+
+    await user.click(screen.getByTestId(tid.privacyTab("devices")))
+    expect(mocks.replace).toHaveBeenCalledWith("/c/me/privacy?tab=devices")
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "privacy.tab_switch",
+      surface: "privacy",
+      target: "devices",
+    })
+    view.rerender(renderAt("/c/me/privacy?tab=bots"))
+    expect(screen.getByRole("heading", { name: "Alook Studio", level: 2 })).toBeVisible()
     view.unmount()
   })
 })

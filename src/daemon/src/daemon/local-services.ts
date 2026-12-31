@@ -3,7 +3,7 @@ import type { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { LocalCommitResult } from "../memory/proxy.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import type { PiiProxy } from "../pii/proxy.js";
-import type { ExternalSendResponse } from "../server/contract.js";
+import type { ExternalSendResponse, DaemonImTriggerConfig } from "../server/contract.js";
 import type {
   LocalWakeBoundaryCounters,
   LocalWakeIngressOutcome,
@@ -17,6 +17,8 @@ import type { LocalSelfUploadCache, CachedSelfUploadAttachment } from "./local-s
 import type { LocalTriggerManager } from "../triggers/manager.js";
 import type { BotWriteFence } from "./daemon-bot-sync.js";
 import type { RuntimeReprobeResult } from "./runtime-self-heal.js";
+import type { OwnerBotProfilePin } from "../auth/owner-trust-store.js";
+import type { DaemonGateway } from "../auth/daemon-gateway.js";
 
 interface LocalMemoryService {
   commit: (
@@ -69,6 +71,13 @@ export interface DaemonLocalServices {
   ackBeacons?: InboxAckBeaconStore;
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
+  ownerIngress?: DaemonGateway;
+  onOwnerTrustChanged?: (change?: { readyChanged?: boolean; trustRootChanged?: boolean }) => void;
+  getOwnerTrustSeeds?: () => {
+    seedBotIds: string[];
+    seedBotProfiles?: Record<string, OwnerBotProfilePin>;
+    seedImTriggers: DaemonImTriggerConfig[];
+  };
   wakeIngress: (frame: unknown) => Promise<LocalWakeIngressOutcome>;
   reprobeRuntimes?: () => Promise<RuntimeReprobeResult>;
   getWakeCounters?: () => LocalWakeBoundaryCounters;

@@ -101,7 +101,13 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
           limit: limit.value,
         },
       )
-      const messages = await queries.communityAgentInbox.toAgentMessages(db, items, actor.userId)
+      const messages = await queries.communityAgentInbox.toAgentMessages(
+        db,
+        items,
+        actor.userId,
+        undefined,
+        actor.kind === "bot" ? { botOwnerId: actor.ownerUserId } : undefined,
+      )
       return c.json({
         items: messages,
         hasMore,

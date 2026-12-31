@@ -109,6 +109,7 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
       | "bugReport"
       | "memes"
       | "runtimeLatestVersions"
+      | "ownerSecurityInventory"
     >,
     () => readonly unknown[]
   >
@@ -202,6 +203,7 @@ const EXEMPT_COMMUNITY_KEY_FACTORIES: ReadonlySet<CommunityKeyFactoryName> = new
   "billing",
   "bugReport",
   "memes",
+  "ownerSecurityInventory",
   "runtimeLatestVersions",
 ])
 

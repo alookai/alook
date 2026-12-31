@@ -115,18 +115,32 @@ const ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS = new Set([
   "agentHandle",
 ]);
 
+const SINGLE_LINE_CTRL_RE = /[\r\n\t\x00-\x1f\x7f]+/g;
+
+function sanitizeSingleLineIdentity(value: unknown, maxLen: number): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = value.replace(SINGLE_LINE_CTRL_RE, " ").trim().slice(0, maxLen).trim();
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
 export function stripUntrustedRuntimeConfigOverrides(value: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record);
-  if (keys.every((key) => ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS.has(key))) {
-    return value;
-  }
   const sanitized: Record<string, unknown> = {};
+  let changed = false;
   for (const key of keys) {
-    if (ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS.has(key)) {
-      sanitized[key] = record[key];
+    if (!ALLOWED_REMOTE_RUNTIME_CONFIG_KEYS.has(key)) {
+      changed = true;
+      continue;
     }
+    if (key === "agentName" || key === "agentHandle") {
+      const cleaned = sanitizeSingleLineIdentity(record[key], key === "agentName" ? 80 : 128);
+      if (cleaned !== record[key]) changed = true;
+      if (cleaned !== undefined) sanitized[key] = cleaned;
+      continue;
+    }
+    sanitized[key] = record[key];
   }
-  return sanitized;
+  return changed ? sanitized : value;
 }

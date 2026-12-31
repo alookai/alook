@@ -113,6 +113,30 @@ describe("ws-do router", () => {
       }
     })
 
+    it("forwards valid ownerAuth on machine:update and rejects malformed ownerAuth", async () => {
+      mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a"])
+      suite.doMock.stubFetch.mockResolvedValueOnce(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
+      const ownerAuth = {
+        v: 1, alg: "ed25519", keyId: "A".repeat(22), pubKey: "B".repeat(43),
+        ownerUserId: "usr_1", machineId: "machine-1", scope: "machine:update",
+        nonce: "N".repeat(24), iat: 1_700_000_000_000, exp: 1_700_000_060_000,
+        payloadHash: "a".repeat(64), sig: "C".repeat(86),
+      }
+      const okRes = await suite.handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/machine-1/forward-update",
+        { method: "POST", body: JSON.stringify({ ownerAuth, command: "ignored" }) },
+      ), suite.env as any)
+      expect(okRes.status).toBe(200)
+      const forwarded = suite.doMock.stubFetch.mock.calls[0]![0] as Request
+      expect(await forwarded.clone().json()).toEqual({ type: "machine:update", ownerAuth })
+
+      const badRes = await suite.handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/machine-1/forward-update",
+        { method: "POST", body: JSON.stringify({ ownerAuth: { bad: true } }) },
+      ), suite.env as any)
+      expect(badRes.status).toBe(400)
+    })
+
     it("returns 503 when resolution fails or every live DO delivery is transiently inconclusive", async () => {
       mockGetActiveDoNamesForMachine.mockRejectedValueOnce(new Error("D1 down"))
       const resolutionFailure = await suite.handler.fetch(new Request(
@@ -382,6 +406,44 @@ describe("ws-do router", () => {
       const internal = suite.doMock.stubFetch.mock.calls[0][0] as Request
       expect(internal.url).toBe("http://internal/force-close")
       expect(await internal.json()).toEqual(payload)
+    })
+  })
+
+  describe("forward-update & forward-owner-revocation-list validation", () => {
+    it("handles invalid JSON, array JSON, and owner revocation list forwarding", async () => {
+      mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a"])
+      suite.doMock.stubFetch.mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ sent: 1, unsupported: 0 }))),
+      )
+
+      expect((await suite.handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/cm_1/forward-update",
+        { method: "POST", body: "{bad" },
+      ), suite.env as any)).status).toBe(400)
+
+      expect((await suite.handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/cm_1/forward-update",
+        { method: "POST", body: "[]" },
+      ), suite.env as any)).status).toBe(200)
+
+      expect((await suite.handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/cm_1/forward-owner-revocation-list",
+        { method: "POST", body: JSON.stringify([]) },
+      ), suite.env as any)).status).toBe(400)
+
+      const now = Date.now()
+      expect((await suite.handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/cm_1/forward-owner-revocation-list",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            revocationList: {
+              v: 1, ownerUserId: "usr_1", rev: 1, revokedKeyIds: [],
+              issuedAt: now, expiresAt: now + 3_600_000, issuerKeyId: "A".repeat(22), issuerSig: "B".repeat(86),
+            },
+          }),
+        },
+      ), suite.env as any)).status).toBe(200)
     })
   })
 })

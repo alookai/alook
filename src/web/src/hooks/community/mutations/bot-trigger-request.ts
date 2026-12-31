@@ -14,6 +14,7 @@ import {
   type BotImQrStartResponse,
   type BotImQrStatusResponse,
   type BotTriggerDecisionInput,
+  type BotTriggerRequestPayload,
   type BotWebhookSummary,
   type BotWebhookUpdateResponse,
   type EmailConnectRequest,
@@ -23,6 +24,16 @@ import {
 import { completeCommunityPublication, publishCommunityMessageFields } from "@/lib/community-db/sync"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
+import { isOwnerSigningActive, withOwnerSign, type OwnerSignSpec } from "@/lib/owner-auth/egress-stub"
+import {
+  asImProvider,
+  buildEmailConnectSignSpec,
+  buildImPolicyControlSpec,
+  buildImPolicyUpdateSpec,
+  buildImQrSignSpec,
+  isToggleOnlyImPatch,
+} from "../im-policy-sign"
+import { resolveBotForOwnerSign, resolveBotWebhookForOwnerSign } from "../resolve-bot-sign-meta"
 import { useCommunityCommandMutation } from "../use-community-command-mutation"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { webSdk } from "@/lib/alook-sdk"
@@ -43,6 +54,42 @@ export type BotTriggerDecisionResponse = z.infer<typeof BotTriggerDecisionRespon
 export type BotTriggerDecisionMutationInput = BotTriggerDecisionInput & {
   requestId: string
   messageId: string
+  triggerRequest?: BotTriggerRequestPayload
+}
+
+function buildTriggerDecisionSignSpec(
+  decision: BotTriggerDecisionInput["decision"],
+  req: BotTriggerRequestPayload | undefined,
+  machineId: string | undefined,
+  existing?: BotWebhookSummary,
+): OwnerSignSpec | null {
+  const provider = asImProvider(req?.provider)
+  if (decision !== "approve" || !req || !machineId || !provider) {
+    return null
+  }
+  if (req.action === "delete") {
+    return buildImPolicyControlSpec({
+      botId: req.requesterId, triggerId: req.targetTriggerId ?? undefined,
+      machineId, provider, action: "delete",
+    })
+  }
+  if (req.action === "allow_sender" && req.allowSender?.senderId) {
+    return buildImPolicyControlSpec({
+      botId: req.requesterId, triggerId: req.targetTriggerId ?? undefined,
+      machineId, provider, action: "allow_sender", senderId: req.allowSender.senderId,
+    })
+  }
+  if (req.action === "update") {
+    return buildImPolicyUpdateSpec({
+      botId: req.requesterId, triggerId: req.targetTriggerId ?? undefined,
+      machineId, provider, existing, patch: (req.update as Record<string, unknown> | undefined) ?? {},
+    })
+  }
+  return buildImPolicyControlSpec({
+    botId: req.requesterId, triggerId: req.targetTriggerId ?? undefined,
+    machineId, provider, action: "upsert",
+    fields: (req.create as Record<string, unknown> | undefined) ?? {},
+  })
 }
 
 export function useBotTriggerDecision() {
@@ -59,6 +106,7 @@ export function useBotTriggerDecision() {
       requestId,
       messageId,
       decision,
+      triggerRequest,
       signingSecret,
       botToken,
       feishuAppId,
@@ -76,9 +124,33 @@ export function useBotTriggerDecision() {
         ...(feishuVerificationToken !== undefined ? { feishuVerificationToken } : {}),
         ...(feishuEncryptKey !== undefined ? { feishuEncryptKey } : {}),
       })
+      let existingTrigger: BotWebhookSummary | undefined
+      const signReq = decision === "approve" && triggerRequest && asImProvider(triggerRequest.provider)
+        ? triggerRequest
+        : null
+      const triggerMachineId = signReq
+        ? (await resolveBotForOwnerSign(client, signReq.requesterId))?.machineId
+        : undefined
+      origin.assert(original)
+      if (signReq && triggerMachineId && signReq.action === "update" && signReq.targetTriggerId) {
+        const isToggleOnly = isToggleOnlyImPatch(signReq.update as Record<string, unknown> | undefined)
+        if (!isToggleOnly) {
+          existingTrigger = await resolveBotWebhookForOwnerSign(
+            client,
+            signReq.requesterId,
+            signReq.targetTriggerId,
+            () => origin.runWith(original, (options) => webSdk.bots.listWebhooks(signReq.requesterId, options)),
+          )
+          origin.assert(original)
+          if (!existingTrigger && isOwnerSigningActive()) {
+            throw new Error("Could not load the current trigger settings before signing. Reload and try again.")
+          }
+        }
+      }
+      const spec = buildTriggerDecisionSignSpec(decision, triggerRequest, triggerMachineId, existingTrigger)
       const raw = await origin.runWith(
         original,
-        (options) => webSdk.bots.decideTriggerRequest(requestId, payload, options),
+        (options) => webSdk.bots.decideTriggerRequest(requestId, payload, withOwnerSign(options, spec)),
       )
       const parsed = BotTriggerDecisionResponseSchema.parse(raw)
       if (parsed.botTrigger.requestId !== requestId) {
@@ -173,9 +245,12 @@ export function useBotTriggerStartImQr(botId: string) {
     mutationKey: ["community", "bot-trigger", "start-im-qr", botId],
     retry: false,
     mutationFn: async ({ triggerId, original }) => {
+      const machineId = (await resolveBotForOwnerSign(client, botId))?.machineId
+      origin.assert(original)
+      const spec = buildImQrSignSpec(botId, triggerId, machineId)
       const raw = await origin.runWith(
         original,
-        (options) => webSdk.bots.startImQr(botId, triggerId, options),
+        (options) => webSdk.bots.startImQr(botId, triggerId, withOwnerSign(options, spec)),
       )
       const started = BotImQrStartResponseSchema.parse(raw)
       origin.assert(original)
@@ -215,9 +290,14 @@ export function useBotTriggerConnectEmail(botId: string) {
     mutationKey: ["community", "bot-trigger", "connect-email", botId],
     retry: false,
     mutationFn: async ({ triggerId, accountEmail, appPassword, original }) => {
+      const machineId = (await resolveBotForOwnerSign(client, botId))?.machineId
+      origin.assert(original)
+      const spec = buildEmailConnectSignSpec(botId, triggerId, machineId, accountEmail)
       const raw = await origin.runWith(
         original,
-        (options) => webSdk.bots.connectEmailTrigger(botId, triggerId, { accountEmail, appPassword }, options),
+        (options) => webSdk.bots.connectEmailTrigger(
+          botId, triggerId, { accountEmail, appPassword }, withOwnerSign(options, spec),
+        ),
       )
       const result = EmailConnectResultSchema.parse(raw)
       origin.assert(original)
@@ -256,11 +336,22 @@ export function useEmailSendApprovalDecision(botId: string) {
         digest: embed.digest,
         messageId,
       })
+      const machineId = (await resolveBotForOwnerSign(client, botId))?.machineId
+      origin.assert(original)
+      const spec: OwnerSignSpec | null = machineId
+        ? {
+          kind: "control", scope: "email:approve_send", machineId,
+          payload: {
+            type: "email:approve_send", botId, approvalId: embed.approvalId, decision,
+            digest: embed.digest.trim().toLowerCase(),
+          },
+        }
+        : null
       let raw: unknown
       try {
         raw = await origin.runWith(
           original,
-          (options) => webSdk.bots.decideEmailApproval(botId, embed.approvalId, payload, options),
+          (options) => webSdk.bots.decideEmailApproval(botId, embed.approvalId, payload, withOwnerSign(options, spec)),
         )
       } catch (err) {
         if (err instanceof ApiError && err.status === 410) {

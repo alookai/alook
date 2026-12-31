@@ -1,6 +1,13 @@
 import { isSelfHostedEnv, projectMachineBackends, projectModelOptions, WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
 import { queries } from "@alook/shared/db"
+import {
+  OwnerAuthEnvelopeSchema,
+  verifyOwnerControlEnvelope,
+  type OwnerRevocationList,
+  type OwnerSecurityInventory,
+} from "@alook/shared/owner-auth"
 import { Hono } from "hono"
+import { z } from "zod"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
 import {
@@ -25,7 +32,20 @@ import {
 } from "../../services/media-cleanup"
 import { checkRateLimit } from "../../services/rate-limit"
 import type { ApiEnv, AppEnv } from "../../types"
-import { makeFanoutDeps, rateLimitExceededResponse, runBoundedTasks, tryGetExecutionCtx } from "../route-helpers"
+import {
+  makeFanoutDeps,
+  parseOptionalValidatedJsonBody,
+  rateLimitExceededResponse,
+  runBoundedTasks,
+  tryGetExecutionCtx,
+} from "../route-helpers"
+import { fetchUserOwnerSecurity } from "./owner-security"
+
+const DeleteMachineBodySchema = z.object({
+  cascade: z.boolean().optional(),
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+  remoteTeardownOwnerAuthByBotId: z.record(z.string().min(1).max(128), OwnerAuthEnvelopeSchema).optional(),
+})
 
 export function buildMachinePairPayload(
   token: { tokenId: string; expiresAt: string },
@@ -131,17 +151,48 @@ export const machineCoreRoutes = new Hono<AppEnv>()
     if (!machine) return c.json({ error: "machine not found" }, 404)
 
     const bots = await queries.communityBot.listBotsBoundToMachine(db, id, human.userId)
-    let cascade = false
-    try {
-      const body = (await c.req.raw.clone().json().catch(() => null)) as {
-        cascade?: boolean
-      } | null
-      if (body?.cascade === true) cascade = true
-    } catch {
-      // No JSON body keeps cascade false.
-    }
+    const [parsedBody, bodyErr] = await parseOptionalValidatedJsonBody(
+      c.req.raw,
+      DeleteMachineBodySchema,
+      "invalid machine delete payload",
+      { invalidJsonError: "invalid JSON body" },
+    )
+    if (bodyErr) return bodyErr
+    const cascade = parsedBody?.cascade === true
+    const ownerAuth = parsedBody?.ownerAuth
+    const teardownAuthByBotId = parsedBody?.remoteTeardownOwnerAuthByBotId
     if (bots.length > 0 && !cascade) {
       return c.json({ error: "MACHINE_HAS_BOTS", bots }, 409)
+    }
+
+    // Track B P0-4 / P1-2: Fail closed (503) if DO inventory is unavailable; when protection is enabled,
+    // verify `machine:delete` ownerAuth against pinned root/cert + revocation list before deleting.
+    const fetchedInv = await fetchUserOwnerSecurity<{
+      inventory?: OwnerSecurityInventory
+      revocationList?: OwnerRevocationList | null
+    }>(c.env, human.userId, "inventory")
+    if (!fetchedInv.ok) return fetchedInv.response
+    const invData = fetchedInv.data
+    const rootPubKey = invData.inventory?.rootPubKey
+    const rootKeyId = invData.inventory?.rootKeyId
+    if (rootPubKey && rootKeyId) {
+      if (!ownerAuth) {
+        return c.json({ error: "owner signature required", code: "OWNER_SIG_REQUIRED" }, 403)
+      }
+      const valid = await verifyOwnerControlEnvelope({
+        ownerAuth,
+        expectedRootPubKey: rootPubKey,
+        expectedRootKeyId: rootKeyId,
+        expectedOwnerUserId: human.userId,
+        expectedScope: "machine:delete",
+        expectedMachineId: id,
+        expectedPayload: { type: "machine:delete", machineId: id },
+        revokedKeyIds: invData.revocationList?.revokedKeyIds,
+        currentRevocationRev: invData.revocationList?.rev,
+      }).catch(() => false)
+      if (!valid) {
+        return c.json({ error: "invalid owner signature", code: "OWNER_SIG_INVALID" }, 403)
+      }
     }
 
     const executionContext = bots.length > 0 ? tryGetExecutionCtx(c) : undefined
@@ -167,12 +218,16 @@ export const machineCoreRoutes = new Hono<AppEnv>()
           avatarKeys.push(before.avatarObjectKey)
         }
         avatarKeys.push(buildBotAvatarKey(bot.id))
+        const teardownAuth = teardownAuthByBotId?.[bot.id]
         fanoutTasks.push(
           ...buildBotSoftDeleteFanoutTasks(cascadeFanoutDeps, {
             botId: bot.id,
             ownerId: human.userId,
             snapshot: deleteSnapshot,
-            teardownRemoteLocalClones: { hostMachineId: id },
+            teardownRemoteLocalClones: {
+              hostMachineId: id,
+              ...(teardownAuth ? { ownerAuth: teardownAuth } : {}),
+            },
           }),
         )
       }

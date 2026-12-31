@@ -229,6 +229,10 @@ export function EditBotSheet({
       setModelError(nextModelError)
       return
     }
+    const trimmedName = name.trim()
+    const trimmedDescription = description.trim()
+    const nameChanged = trimmedName !== (baseline?.name ?? bot.name).trim()
+    const descriptionChanged = trimmedDescription !== (baseline?.description ?? bot.description ?? "").trim()
     const modelChanged = model !== (bot.modelName ?? null)
     const runtimeChanged = runtime !== bot.runtime
     const reasoningEffortChanged = reasoningEffort !== (bot.reasoningEffort ?? null)
@@ -240,8 +244,8 @@ export function EditBotSheet({
       const result = await update.mutateAsync({
         assertActive: assert,
         id: bot.id,
-        name: name.trim(),
-        description: description.trim(),
+        ...(nameChanged ? { name: trimmedName } : {}),
+        ...(descriptionChanged ? { description: trimmedDescription } : {}),
         image: avatarDraft.kind === "procedural" ? avatarDraft.image : undefined,
         // Only send `model` when it actually changed, so an unrelated edit
         // never triggers a stop-and-rewake.

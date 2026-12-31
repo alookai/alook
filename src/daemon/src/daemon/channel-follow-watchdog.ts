@@ -1,4 +1,5 @@
-import type { DaemonFollowedChannelEntry } from "@alook/shared";
+import { parseFullMessageRef, parseRef, type DaemonFollowedChannelEntry } from "@alook/shared";
+import { isSafeAlookHandle, isSafeRefSegment } from "../auth/owner-message-trust.js";
 import { clampTimeoutMs } from "../util/security.js";
 
 export const FOLLOW_BACKOFF_SCHEDULE_MS = [
@@ -134,13 +135,39 @@ function formatIdleDuration(ms: number): string {
   return `${ms}ms`;
 }
 
+const FOLLOW_CTRL_CHAR_RE = /[\r\n\t\x00-\x1f\x7f]/;
+
+function isSafeFollowChannelRef(raw: string): boolean {
+  if (!raw || raw.length > 160 || raw !== raw.trim() || FOLLOW_CTRL_CHAR_RE.test(raw)) return false;
+  try {
+    const p = parseRef(raw);
+    if (p.server === ".local" || p.seq !== undefined) return false;
+    const serverOk = p.server === ".dm" || p.server === ".group" || isSafeRefSegment(p.server);
+    const channelOk = p.server === ".dm"
+      ? isSafeAlookHandle(p.channel)
+      : isSafeRefSegment(p.channel);
+    return serverOk && channelOk;
+  } catch {
+    return false;
+  }
+}
+
+function isSafeFollowMarkRef(raw: string): boolean {
+  if (!raw || raw.length > 180 || raw !== raw.trim() || FOLLOW_CTRL_CHAR_RE.test(raw)) return false;
+  const full = parseFullMessageRef(raw);
+  return full !== null && isSafeFollowChannelRef(full.channelRef);
+}
+
 function buildFollowPrompt(items: readonly DueFollowReminderItem[]): string {
   const lines: string[] = [];
   for (const item of items) {
-    lines.push(`- ${item.entry.channel} (idle ${formatIdleDuration(item.idleMs)})`);
+    const channel = isSafeFollowChannelRef(item.entry.channel) ? item.entry.channel : "[invalid-channel]";
+    lines.push(`- ${channel} (idle ${formatIdleDuration(item.idleMs)})`);
     for (const msgRef of item.entry.markRefs ?? []) {
-      const blockers = item.entry.blockedByRef?.[msgRef];
-      if (blockers !== undefined) {
+      if (!isSafeFollowMarkRef(msgRef)) continue;
+      const rawBlockers = item.entry.blockedByRef?.[msgRef];
+      if (rawBlockers !== undefined) {
+        const blockers = rawBlockers.filter((h) => isSafeAlookHandle(h));
         const suffix = blockers.length > 0 ? ` (blocked: ${blockers.join(", ")})` : " (blocked)";
         lines.push(`  • ${msgRef}${suffix}`);
       } else {

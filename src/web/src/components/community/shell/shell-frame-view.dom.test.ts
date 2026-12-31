@@ -1436,6 +1436,7 @@ describe("ShellFrameView", () => {
         "OfflineMachineRailAlert",
         "DaemonUpdateRailAlert",
         "GentleRemindersRailAlert",
+        "MainComputerSetupBanner",
         "RailStatusDock",
       ])
       expect(typeof railProps.renderLowerSection).toBe("function")

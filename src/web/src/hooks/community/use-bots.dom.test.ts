@@ -8,6 +8,7 @@ import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/co
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { useCommunityWsStore } from "@/stores/community/ws"
+import { OwnerEgressDeniedError, rememberActiveOwnerUserId, resetOwnerStubForTest } from "@/lib/owner-auth/egress-stub"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 
 function QueryClientProvider({ client, children }: { client: QueryClient; children?: React.ReactNode }) {
@@ -656,4 +657,69 @@ it("P2-5: useResetBotSession and useResetMachineAgents invalidate cached communi
     await registry.cleanup()
     qc.clear()
   }
+})
+
+it("P1-2: probes /inventory when /bots is warm, /inventory is cold, and profile is missing on activate/update", async () => {
+  const { useSetBotActive, useUpdateBot } = await import("./use-bots")
+  const runCase = async (rootKeyId: string | null) => {
+    resetOwnerStubForTest()
+    rememberActiveOwnerUserId("u_p1_2")
+    apiFetchMock.mockReset()
+    const { client, registry } = await createCommunityQueryOwner()
+    client.setQueryData(communityKeys.bots(), {
+      bots: [{ id: "bot_warm", machineId: "cm_1", isActive: false }],
+    })
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/community/owner-security/inventory") {
+        return { inventory: { rootKeyId } }
+      }
+      return { bot: { id: "bot_warm", isActive: true }, changed: true }
+    })
+    let setActive!: ReturnType<typeof useSetBotActive>
+    let updateBot!: ReturnType<typeof useUpdateBot>
+    function Probe() {
+      const a = useSetBotActive()
+      const u = useUpdateBot()
+      useLayoutEffect(() => {
+        setActive = a
+        updateBot = u
+      })
+      return null
+    }
+    const renderer = render(
+      React.createElement(
+        TanStackQueryClientProvider,
+        { client },
+        React.createElement(CommunityDbProvider, { registry }, React.createElement(Probe)),
+      ),
+    )
+    try {
+      if (rootKeyId) {
+        let activeErr: unknown
+        let updateErr: unknown
+        await act(async () => {
+          activeErr = await setActive.mutateAsync({ id: "bot_warm", active: true }).catch((e) => e)
+          updateErr = await updateBot.mutateAsync({ id: "bot_warm", description: "New bio" }).catch((e) => e)
+        })
+        expect(activeErr).toBeInstanceOf(OwnerEgressDeniedError)
+        expect((activeErr as OwnerEgressDeniedError).code).toBe("OWNER_SIGN_META_UNAVAILABLE")
+        expect(updateErr).toBeInstanceOf(OwnerEgressDeniedError)
+        expect((updateErr as OwnerEgressDeniedError).code).toBe("OWNER_SIGN_META_UNAVAILABLE")
+        expect(apiFetchMock.mock.calls.filter(([u]) => String(u).includes("/bots"))).toHaveLength(0)
+      } else {
+        await act(async () => {
+          await setActive.mutateAsync({ id: "bot_warm", active: true })
+        })
+        expect(apiFetchMock.mock.calls.filter(([u]) => u === "/api/community/bots")).toHaveLength(0)
+        expect(apiFetchMock.mock.calls.filter(([u]) => u === "/api/community/bots/bot_warm/active")).toHaveLength(1)
+      }
+    } finally {
+      renderer.unmount()
+      await registry.cleanup()
+      client.clear()
+      resetOwnerStubForTest()
+    }
+  }
+  await runCase("rk_primary")
+  await runCase(null)
 })
