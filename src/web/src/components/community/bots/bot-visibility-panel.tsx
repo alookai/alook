@@ -12,6 +12,25 @@ import {
 } from "#paraglide/messages/community_bots_visibility_load_servers_error"
 import { community_bots_visibility_loading_aria } from "#paraglide/messages/community_bots_visibility_loading_aria"
 import { community_bots_visibility_sync_note } from "#paraglide/messages/community_bots_visibility_sync_note"
+import {
+  community_bots_visibility_tooltip_hidden_all,
+} from "#paraglide/messages/community_bots_visibility_tooltip_hidden_all"
+import {
+  community_bots_visibility_tooltip_hidden_mixed,
+} from "#paraglide/messages/community_bots_visibility_tooltip_hidden_mixed"
+import {
+  community_bots_visibility_tooltip_hidden_none,
+} from "#paraglide/messages/community_bots_visibility_tooltip_hidden_none"
+import {
+  community_bots_visibility_tooltip_private_mixed,
+} from "#paraglide/messages/community_bots_visibility_tooltip_private_mixed"
+import {
+  community_bots_visibility_tooltip_private_on,
+} from "#paraglide/messages/community_bots_visibility_tooltip_private_on"
+import {
+  community_bots_visibility_tooltip_readonly_mixed,
+} from "#paraglide/messages/community_bots_visibility_tooltip_readonly_mixed"
+import { community_members_perm_read_only } from "#paraglide/messages/community_members_perm_read_only"
 import type { AlookServerBotPreference, BotAccessMode } from "@alook/sdk"
 import { EyeOff } from "@/components/icons/lucide"
 import { ServerIcon } from "@/components/community/server-icon"
@@ -66,9 +85,25 @@ function formatServerTooltip(server: BotVisibilityServerItem): string {
   const ro = server.botPreferences.filter((i) => i.botAccessMode === "read_only").length
   return [
     server.name,
-    pick(hidden, server.hideMyBots, `${hidden} of ${n} bots hidden`, "Bots hidden", "Bots visible"),
-    pick(priv, server.allowBotInPrivateWithoutOwner, `Private channels (${priv} of ${n})`, "Private channels on"),
-    pick(ro, server.botAccessMode === "read_only", `Read-only (${ro} of ${n})`, "Read-only"),
+    pick(
+      hidden,
+      server.hideMyBots,
+      community_bots_visibility_tooltip_hidden_mixed({ count: String(hidden), total: String(n) }),
+      community_bots_visibility_tooltip_hidden_all(),
+      community_bots_visibility_tooltip_hidden_none(),
+    ),
+    pick(
+      priv,
+      server.allowBotInPrivateWithoutOwner,
+      community_bots_visibility_tooltip_private_mixed({ count: String(priv), total: String(n) }),
+      community_bots_visibility_tooltip_private_on(),
+    ),
+    pick(
+      ro,
+      server.botAccessMode === "read_only",
+      community_bots_visibility_tooltip_readonly_mixed({ count: String(ro), total: String(n) }),
+      community_members_perm_read_only(),
+    ),
   ].filter(Boolean).join(" · ")
 }
 

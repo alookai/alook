@@ -1,5 +1,6 @@
 "use client"
 
+import { common_time_now } from "#paraglide/messages/common_time_now"
 import { community_onboarding_create_tile_alt } from "#paraglide/messages/community_onboarding_create_tile_alt"
 import { community_onboarding_create_tile_hello } from "#paraglide/messages/community_onboarding_create_tile_hello"
 import { home_demo_alli_name } from "#paraglide/messages/home_demo_alli_name"
@@ -40,7 +41,7 @@ export function CreateTile({ idPrefix = "ot-create" }: { idPrefix?: string }) {
               {home_demo_alli_name()}
             </text>
             <text x="112" y="60" fontSize="12" className={styles.mutedInk}>
-              now
+              {common_time_now()}
             </text>
             <text x="82" y="80" fontSize="15" className={styles.ink}>
               {community_onboarding_create_tile_hello()}

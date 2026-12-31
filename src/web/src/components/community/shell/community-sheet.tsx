@@ -1,5 +1,6 @@
 "use client"
 
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
 import { useDesktopPaneGuard } from "@/contexts/community/desktop-pane-context"
 import * as React from "react"
 import { XIcon } from "@/components/icons/lucide";
@@ -67,7 +68,7 @@ export function CommunitySheet({
   bodyRef,
   desktopWidth = COMMUNITY_SHEET_WIDTH,
   resizable = false,
-  closeLabel = "Close",
+  closeLabel = community_bots_tasks_close_tooltip(),
   contentTestId,
   bodyTestId,
 }: CommunitySheetProps) {

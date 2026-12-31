@@ -13,6 +13,9 @@ import { legal_analytics_heading } from "#paraglide/messages/legal_analytics_hea
 import { legal_analytics_only_necessary } from "#paraglide/messages/legal_analytics_only_necessary"
 import { legal_analytics_reading_choice } from "#paraglide/messages/legal_analytics_reading_choice"
 import { legal_analytics_save_error } from "#paraglide/messages/legal_analytics_save_error"
+import { legal_analytics_status_allowed } from "#paraglide/messages/legal_analytics_status_allowed"
+import { legal_analytics_status_default } from "#paraglide/messages/legal_analytics_status_default"
+import { legal_analytics_status_off } from "#paraglide/messages/legal_analytics_status_off"
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import {
   ANALYTICS_CONSENT_CHANGE_EVENT,
@@ -370,10 +373,10 @@ export function AnalyticsPreferenceControl() {
   const { ready, decision } = useStoredAnalyticsConsent()
   const { choose, saving, error } = useAnalyticsConsentChoice()
   const status = decision === "granted"
-    ? "Analytics and conversion measurement allowed"
+    ? legal_analytics_status_allowed()
     : decision === "denied"
-      ? "Analytics and conversion measurement turned off"
-      : "Analytics and conversion measurement allowed by default"
+      ? legal_analytics_status_off()
+      : legal_analytics_status_default()
 
   return (
     <section

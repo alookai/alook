@@ -1,3 +1,7 @@
+import { download_for_linux } from "#paraglide/messages/download_for_linux"
+import { download_for_mac } from "#paraglide/messages/download_for_mac"
+import { download_for_windows } from "#paraglide/messages/download_for_windows"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -151,6 +155,18 @@ describe("resolveHeroDownloadAction", () => {
       .toEqual({ label: "Download for Windows", href: "/download#windows", sizeLabel: "~5\u00A0MB", iconPlatform: "windows" })
     expect(resolveHeroDownloadAction({ platform: "linux", architecture: "x64" }, [], "Download Desktop"))
       .toEqual({ label: "Download for Linux", href: "/download#linux", sizeLabel: undefined, iconPlatform: "linux" })
+
+    setLocale("zh-CN")
+    try {
+      expect(resolveHeroDownloadAction({ platform: "macos", architecture: "arm64" }, [], "Fallback").label)
+        .toBe(download_for_mac())
+      expect(resolveHeroDownloadAction({ platform: "windows", architecture: "x64" }, [], "Fallback").label)
+        .toBe(download_for_windows())
+      expect(resolveHeroDownloadAction({ platform: "linux", architecture: "x64" }, [], "Fallback").label)
+        .toBe(download_for_linux())
+    } finally {
+      setLocale("en")
+    }
   })
 })
 

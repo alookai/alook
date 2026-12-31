@@ -13,13 +13,23 @@ import {
 import {
   community_settings_bot_privacy_hide_label,
 } from "#paraglide/messages/community_settings_bot_privacy_hide_label"
+import { community_onboarding_privacy_hide_body } from "#paraglide/messages/community_onboarding_privacy_hide_body"
 import { community_onboarding_privacy_private_alt } from "#paraglide/messages/community_onboarding_privacy_private_alt"
+import {
+  community_onboarding_privacy_private_body,
+} from "#paraglide/messages/community_onboarding_privacy_private_body"
 import {
   community_onboarding_privacy_private_pill,
 } from "#paraglide/messages/community_onboarding_privacy_private_pill"
 import {
+  community_onboarding_privacy_private_room_label,
+} from "#paraglide/messages/community_onboarding_privacy_private_room_label"
+import {
   community_onboarding_privacy_readonly_alt,
 } from "#paraglide/messages/community_onboarding_privacy_readonly_alt"
+import {
+  community_onboarding_privacy_readonly_body,
+} from "#paraglide/messages/community_onboarding_privacy_readonly_body"
 import {
   community_settings_bot_privacy_readonly_label,
 } from "#paraglide/messages/community_settings_bot_privacy_readonly_label"
@@ -75,7 +85,9 @@ function PrivateInvitesTile({ idPrefix = "ot-bpa-private" }: { idPrefix?: string
           <rect x="96" y="36" width="88" height="76" rx="12" className={styles.surface} />
           <rect x="104" y="44" width="60" height="16" rx="6" className={styles.recessed} />
           <TileIcon id={id.lock} x={109} y={47} size={10} style={{ color: "var(--tn-blue, var(--primary))" }} />
-          <text x="122" y="54.8" fontSize="7.4" fontWeight="600" className={styles.ink}>private</text>
+          <text x="122" y="54.8" fontSize="7.4" fontWeight="600" className={styles.ink}>
+            {community_onboarding_privacy_private_room_label()}
+          </text>
           <TileMemberSilhouette cx={164} cy={84} r={10.5} opacity={0.6} />
           <TileCheckBadge x={176} y={44} r={7.5} checkId={id.check} className={styles.bpaInviteCheck} />
 
@@ -143,23 +155,21 @@ function ReadOnlyTile({ idPrefix = "ot-bpa-readonly" }: { idPrefix?: string }) {
 export const BOT_PRIVACY_HELP_SLIDES: readonly HelpGallerySlide[] = [
   {
     key: "hide",
-    title: community_settings_bot_privacy_hide_label(),
+    get title() { return community_settings_bot_privacy_hide_label() },
     tile: BotPrivacyTile,
-    body: "Use this when you want your bots to blend in with the team. Others here see them as regular members.",
+    get body() { return community_onboarding_privacy_hide_body() },
   },
   {
     key: "private-channels",
-    title: community_onboarding_privacy_private_pill(),
+    get title() { return community_onboarding_privacy_private_pill() },
     tile: PrivateInvitesTile,
-    body: "Use this when teammates work with your bots in their own rooms. They can add them to private channels.",
+    get body() { return community_onboarding_privacy_private_body() },
   },
   {
     key: "read-only",
-    title: community_settings_bot_privacy_readonly_label(),
+    get title() { return community_settings_bot_privacy_readonly_label() },
     tile: ReadOnlyTile,
-    body:
-      "Use this when you want your bots to follow along without speaking. "
-      + "They can read messages here, but can't send anything.",
+    get body() { return community_onboarding_privacy_readonly_body() },
   },
 ] as const
 

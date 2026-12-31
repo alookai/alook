@@ -5,23 +5,22 @@ import {
   community_bots_local_triggers_starting_chat,
 } from "#paraglide/messages/community_bots_local_triggers_starting_chat"
 import { community_bots_pii_add_with_bot } from "#paraglide/messages/community_bots_pii_add_with_bot"
+import { community_bots_pii_default_prompt } from "#paraglide/messages/community_bots_pii_default_prompt"
+import { community_bots_pii_start_chat_error } from "#paraglide/messages/community_bots_pii_start_chat_error"
 import { Plus } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useStartBotChat } from "@/hooks/community/use-start-bot-chat"
 
-const DEFAULT_PII_PROMPT =
-  "Help me set up a privacy filter to block sensitive info (like phone numbers, emails, or passwords) before anything leaves my computer. First ask me what information I want you to protect."
-
 export function useBotPiiChatStarter(botId: string) {
   const source = useCommunityViewSource(`pii-chat:${botId}`)
   const { start, pending } = useStartBotChat(source)
   const startPrompt = useCallback(
-    (prompt: string = DEFAULT_PII_PROMPT) => {
+    (prompt: string = community_bots_pii_default_prompt()) => {
       void start({
         botId,
         content: prompt,
-        errorMessage: "Couldn’t start the filter chat. Try again.",
+        errorMessage: community_bots_pii_start_chat_error(),
       })
     },
     [botId, start],

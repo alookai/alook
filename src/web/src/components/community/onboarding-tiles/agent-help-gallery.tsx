@@ -1,7 +1,11 @@
 "use client"
 
 import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
+import { community_bots_trigger_history } from "#paraglide/messages/community_bots_trigger_history"
 import { community_members_hidden_badge } from "#paraglide/messages/community_members_hidden_badge"
+import {
+  community_messages_memory_update_notes,
+} from "#paraglide/messages/community_messages_memory_update_notes"
 import {
   community_onboarding_agent_background_alt,
 } from "#paraglide/messages/community_onboarding_agent_background_alt"
@@ -13,7 +17,14 @@ import { community_onboarding_agent_doc_label } from "#paraglide/messages/commun
 import { community_onboarding_agent_gallery_desc } from "#paraglide/messages/community_onboarding_agent_gallery_desc"
 import { community_onboarding_agent_gallery_title } from "#paraglide/messages/community_onboarding_agent_gallery_title"
 import { community_onboarding_agent_memory_alt } from "#paraglide/messages/community_onboarding_agent_memory_alt"
+import { community_onboarding_agent_memory_body } from "#paraglide/messages/community_onboarding_agent_memory_body"
+import {
+  community_onboarding_agent_memory_prefs_label,
+} from "#paraglide/messages/community_onboarding_agent_memory_prefs_label"
 import { community_onboarding_agent_memory_title } from "#paraglide/messages/community_onboarding_agent_memory_title"
+import {
+  community_onboarding_agent_parallel_body,
+} from "#paraglide/messages/community_onboarding_agent_parallel_body"
 import {
   community_onboarding_agent_parallel_title,
 } from "#paraglide/messages/community_onboarding_agent_parallel_title"
@@ -22,6 +33,7 @@ import {
   community_onboarding_agent_privacy_title,
 } from "#paraglide/messages/community_onboarding_agent_privacy_title"
 import { community_onboarding_agent_rich_alt } from "#paraglide/messages/community_onboarding_agent_rich_alt"
+import { community_onboarding_agent_rich_body } from "#paraglide/messages/community_onboarding_agent_rich_body"
 import { community_onboarding_agent_rich_title } from "#paraglide/messages/community_onboarding_agent_rich_title"
 import { community_onboarding_agent_schedule_alt } from "#paraglide/messages/community_onboarding_agent_schedule_alt"
 import {
@@ -47,13 +59,13 @@ export function MemoryTile({ idPrefix = "ot-memory" }: { idPrefix?: string }) {
           <rect x="64" y="6" width="72" height="16" rx="8" className={styles.surface} />
           {(
             [
-              ["Preferences", styles.memLabel0, false],
-              ["History", styles.memLabel1, true],
-              ["Notes", styles.memLabel2, true],
+              ["preferences", community_onboarding_agent_memory_prefs_label(), styles.memLabel0, false],
+              ["history", community_bots_trigger_history(), styles.memLabel1, true],
+              ["notes", community_messages_memory_update_notes(), styles.memLabel2, true],
             ] as const
-          ).map(([label, cls, rmHide]) => (
+          ).map(([key, label, cls, rmHide]) => (
             <text
-              key={label}
+              key={key}
               x="100"
               y="16.5"
               textAnchor="middle"
@@ -309,33 +321,33 @@ export function BotPrivacyTile({ idPrefix = "ot-bot-privacy" }: { idPrefix?: str
 export const AGENT_HELP_SLIDES: readonly HelpGallerySlide[] = [
   {
     key: "memory",
-    title: community_onboarding_agent_memory_title(),
+    get title() { return community_onboarding_agent_memory_title() },
     tile: MemoryTile,
-    body: "Your bot remembers your preferences, rules, and context across chats — even after a restart.",
+    get body() { return community_onboarding_agent_memory_body() },
   },
   {
     key: "parallel",
-    title: community_onboarding_agent_parallel_title(),
+    get title() { return community_onboarding_agent_parallel_title() },
     tile: BotParallelWorkTile,
-    body: "Keep chatting while your bot handles longer work in the background and tracks active tasks.",
+    get body() { return community_onboarding_agent_parallel_body() },
   },
   {
     key: "rich-output",
-    title: community_onboarding_agent_rich_title(),
+    get title() { return community_onboarding_agent_rich_title() },
     tile: BotRichOutputTile,
-    body: "Beyond plain text — bots share interactive cards, live Docs, Slides, and shareable Pages right in chat.",
+    get body() { return community_onboarding_agent_rich_body() },
   },
   {
     key: "schedules",
-    title: community_onboarding_agent_schedules_title(),
+    get title() { return community_onboarding_agent_schedules_title() },
     tile: BotScheduleTriggerTile,
-    body: "Set recurring schedules or connect email and apps so your bot follows up on time.",
+    get body() { return community_onboarding_agent_schedule_alt() },
   },
   {
     key: "privacy",
-    title: community_onboarding_agent_privacy_title(),
+    get title() { return community_onboarding_agent_privacy_title() },
     tile: BotPrivacyTile,
-    body: "Hide your bots as regular members in servers, block sensitive data locally, and choose where they act.",
+    get body() { return community_onboarding_agent_privacy_alt() },
   },
 ] as const
 

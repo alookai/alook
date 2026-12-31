@@ -1,9 +1,27 @@
-import { describe, expect, it } from "vitest"
+import { common_filter_all } from "#paraglide/messages/common_filter_all"
+import {
+  community_channels_default_notif_inherit_label,
+} from "#paraglide/messages/community_channels_default_notif_inherit_label"
+import {
+  community_channels_default_notif_short_mentions,
+} from "#paraglide/messages/community_channels_default_notif_short_mentions"
+import {
+  community_channels_default_notif_source_channel,
+} from "#paraglide/messages/community_channels_default_notif_source_channel"
+import {
+  community_channels_default_notif_source_hint,
+} from "#paraglide/messages/community_channels_default_notif_source_hint"
+import {
+  community_settings_trust_notif_mentions,
+} from "#paraglide/messages/community_settings_trust_notif_mentions"
+import { setLocale } from "#paraglide/runtime"
+import { afterEach, describe, expect, it } from "vitest"
 import {
   CHANNEL_DEFAULT_NOTIFICATION_INHERIT,
   fromChannelDefaultNotificationSelectValue,
   getChannelDefaultNotificationOptions,
   resolveChannelInheritedNotification,
+  serverDefaultNotificationLabel,
 } from "./default-notification-options"
 
 describe("channel default notification options & SSOT inheritance", () => {
@@ -36,5 +54,26 @@ describe("channel default notification options & SSOT inheritance", () => {
       .toMatchObject({ level: "Only @mentions", source: "server_default", defaultHint: "Server default (Mentions)" })
     expect(resolveChannelInheritedNotification({}))
       .toMatchObject({ level: "All Messages", source: "default", defaultHint: "Server default (All)" })
+  })
+
+  it("localizes option labels, server default label, and inherited hints reactively", () => {
+    setLocale("zh-CN")
+    expect(serverDefaultNotificationLabel("mentions")).toBe(community_settings_trust_notif_mentions())
+    expect(getChannelDefaultNotificationOptions("mentions")[0]!.label).toBe(
+      community_channels_default_notif_inherit_label({
+        level: community_channels_default_notif_short_mentions(),
+      }),
+    )
+    expect(resolveChannelInheritedNotification({ channelDefaultLevel: "all", serverDefaultLevel: "mentions" }))
+      .toMatchObject({
+        defaultHint: community_channels_default_notif_source_hint({
+          source: community_channels_default_notif_source_channel(),
+          level: common_filter_all(),
+        }),
+      })
+  })
+
+  afterEach(() => {
+    setLocale("en")
   })
 })

@@ -1,6 +1,13 @@
+import { auth_email_placeholder } from "#paraglide/messages/auth_email_placeholder"
+import { auth_error_turnstile_failed } from "#paraglide/messages/auth_error_turnstile_failed"
 import { auth_mobile_use_code_cta } from "#paraglide/messages/auth_mobile_use_code_cta"
 import { auth_qr_use_phone_cta } from "#paraglide/messages/auth_qr_use_phone_cta"
-import * as m from "#paraglide/messages"
+import { auth_step_connect_ai } from "#paraglide/messages/auth_step_connect_ai"
+import { auth_step_create_room } from "#paraglide/messages/auth_step_create_room"
+import { auth_step_invite_chat } from "#paraglide/messages/auth_step_invite_chat"
+import { auth_steps_aria } from "#paraglide/messages/auth_steps_aria"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_email } from "#paraglide/messages/common_email"
 import { Fragment, lazy, Suspense, type ComponentProps, type RefObject } from "react"
 import { ArrowRight, KeyRound, QrCode } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -114,16 +121,16 @@ export function SignInSecondaryTrigger({
 }
 
 const SIGN_IN_STEPS = [
-  { step: "1", label: m.auth_step_create_room() },
-  { step: "2", label: m.auth_step_connect_ai() },
-  { step: "3", label: m.auth_step_invite_chat() },
+  { step: "1", getLabel: auth_step_create_room },
+  { step: "2", getLabel: auth_step_connect_ai },
+  { step: "3", getLabel: auth_step_invite_chat },
 ] as const
 
 export function SignInSteps() {
   return (
     <div className={stepsStyles.root}>
       <ol
-        aria-label={m.auth_steps_aria()}
+        aria-label={auth_steps_aria()}
         className={cn(stepsStyles.list, "text-xs text-muted-foreground")}
       >
         {SIGN_IN_STEPS.map((item, index) => (
@@ -137,7 +144,7 @@ export function SignInSteps() {
               <Kbd className="h-5 min-w-5 px-1.5 font-mono text-xs font-semibold text-foreground">
                 {item.step}
               </Kbd>
-              <span className="font-medium text-foreground">{item.label}</span>
+              <span className="font-medium text-foreground">{item.getLabel()}</span>
             </li>
           </Fragment>
         ))}
@@ -159,9 +166,9 @@ export function TurnstileSlot({ containerRef, interactive, failed, onRetry, test
       <div ref={containerRef} data-testid={testId} className={cn("w-full", interactive && "min-h-16.25")} />
       {failed ? (
         <div className={cn("flex items-center justify-between gap-2", interactive && "mt-1")}>
-          <FieldError>{m.auth_error_turnstile_failed()}</FieldError>
+          <FieldError>{auth_error_turnstile_failed()}</FieldError>
           <Button variant="ghost" size="sm" type="button" className="h-7 shrink-0 px-2 text-xs" onClick={onRetry}>
-            {m.common_action_retry()}
+            {common_action_retry()}
           </Button>
         </div>
       ) : null}
@@ -198,14 +205,14 @@ export function SignInEmailField({
   return (
     <Field data-invalid={!!error}>
       <FieldLabel htmlFor="email" className="sr-only">
-        {m.common_email()}
+        {common_email()}
       </FieldLabel>
       <Input
         id="email"
         name="email"
         type="email"
         autoComplete="email"
-        placeholder={m.auth_email_placeholder()}
+        placeholder={auth_email_placeholder()}
         className="h-11 px-4"
         value={email}
         onChange={onChange}

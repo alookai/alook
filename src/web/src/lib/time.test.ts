@@ -1,9 +1,16 @@
+import { common_time_days_ago } from "#paraglide/messages/common_time_days_ago";
+import { common_time_hours_ago } from "#paraglide/messages/common_time_hours_ago";
+import { common_time_just_now } from "#paraglide/messages/common_time_just_now";
+import { common_time_minutes_ago } from "#paraglide/messages/common_time_minutes_ago";
+import { common_time_never } from "#paraglide/messages/common_time_never";
+import { setLocale } from "#paraglide/runtime";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { relativeTime, timeAgo } from "./time.js";
 
 describe("relativeTime", () => {
   afterEach(() => {
     vi.useRealTimers();
+    setLocale("en");
   });
 
   it("returns empty string for invalid date", () => {
@@ -39,17 +46,23 @@ describe("relativeTime", () => {
     vi.useRealTimers();
   });
 
-  it("returns formatted date for 7+ days", () => {
+  it("returns UTC formatted date for 7+ days and follows active locale", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-08-13T12:00:00Z"));
-    const localeSpy = vi.spyOn(Date.prototype, "toLocaleDateString");
-    const result = relativeTime("2026-08-06T04:20:00Z");
-    expect(result).toBe("Aug 6");
-    expect(localeSpy).toHaveBeenCalledWith("en-US", {
+    expect(relativeTime("2026-08-06T04:20:00Z")).toBe("Aug 6");
+
+    setLocale("zh-CN");
+    const expectedZhDate = new Intl.DateTimeFormat("zh-CN", {
       month: "short",
       day: "numeric",
       timeZone: "UTC",
-    });
+    }).format(new Date("2026-08-06T04:20:00Z"));
+    expect(relativeTime("2026-08-06T04:20:00Z")).toBe(expectedZhDate);
+    expect(relativeTime("2026-08-13T11:59:45Z")).toBe(common_time_just_now());
+    expect(relativeTime("2026-08-13T11:55:00Z")).toBe(common_time_minutes_ago({ count: "5" }));
+    expect(relativeTime("2026-08-13T09:00:00Z")).toBe(common_time_hours_ago({ count: "3" }));
+    expect(relativeTime("2026-08-11T12:00:00Z")).toBe(common_time_days_ago({ count: "2" }));
+    expect(timeAgo(null)).toBe(common_time_never());
     vi.useRealTimers();
   });
 });

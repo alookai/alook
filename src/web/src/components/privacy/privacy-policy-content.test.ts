@@ -1,8 +1,11 @@
+import { legal_privacy_short_description } from "#paraglide/messages/legal_privacy_short_description"
+import { legal_privacy_title } from "#paraglide/messages/legal_privacy_title"
+import { setLocale } from "#paraglide/runtime"
 import rawContractInput0 from "../../app/privacy/page.tsx?raw"
 import rawContractInput1 from "../community/settings/user-settings.tsx?raw"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import PrivacyPage, { metadata } from "@/app/privacy/page"
 
 import {
@@ -77,5 +80,16 @@ describe("shared Privacy policy", () => {
       title: `${PRIVACY_POLICY.title} — Alook`,
       images: expect.any(Array),
     })
+  })
+
+  it("evaluates PRIVACY_POLICY fields dynamically without freezing on initial locale", () => {
+    setLocale("zh-CN")
+    expect(PRIVACY_POLICY.title).toBe(legal_privacy_title())
+    expect(PRIVACY_POLICY.description).toBe(legal_privacy_short_description())
+    expect(PRIVACY_POLICY.title).not.toBe("Privacy Policy")
+  })
+
+  afterEach(() => {
+    setLocale("en")
   })
 })

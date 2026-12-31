@@ -39,15 +39,15 @@ import {
   type NativeOauthView,
 } from "@/lib/native-oauth-client"
 
-const messages = {
-  start_failed: auth_oauth_error_start_failed(),
-  expired: auth_oauth_error_expired(),
-  denied: auth_oauth_callback_access_denied(),
-  invalid_callback: auth_oauth_error_invalid_callback(),
-  handoff_incomplete: auth_oauth_error_handoff_incomplete(),
-  retry_required: auth_oauth_error_retry_required(),
-  unavailable: auth_oauth_error_unavailable(),
-  apple_update_required: auth_oauth_error_apple_update(),
+const messageGetters = {
+  start_failed: auth_oauth_error_start_failed,
+  expired: auth_oauth_error_expired,
+  denied: auth_oauth_callback_access_denied,
+  invalid_callback: auth_oauth_error_invalid_callback,
+  handoff_incomplete: auth_oauth_error_handoff_incomplete,
+  retry_required: auth_oauth_error_retry_required,
+  unavailable: auth_oauth_error_unavailable,
+  apple_update_required: auth_oauth_error_apple_update,
 } as const
 
 function buildOauthErrorCallbackUrl(provider: NativeOauthProvider, postLoginUrl: string): string {
@@ -168,11 +168,11 @@ export function SocialSignIn({
   const unsupported = native?.phase === "unsupported"
   const appleUpdateRequired = native?.message === "apple_update_required"
   const text = browser.failed
-    ? messages.start_failed
+    ? messageGetters.start_failed()
     : unsupported
     ? auth_oauth_status_unsupported()
     : native?.message
-    ? messages[native.message]
+    ? messageGetters[native.message]()
     : native?.phase === "preparing"
     ? auth_oauth_status_opening()
     : native?.phase === "exchanging" || native?.phase === "checking_status"

@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { auth_oauth_callback_access_denied } from "#paraglide/messages/auth_oauth_callback_access_denied"
+import { setLocale } from "#paraglide/runtime"
+import { afterEach, describe, expect, it } from "vitest"
 import { authFailureParams, oauthCallbackErrorMessage } from "./auth-failure"
 
 describe("authentication failure details", () => {
@@ -76,5 +78,15 @@ describe("authentication failure details", () => {
   it.each([null, "private@example.test", new Error("token=secret"), { code: "__proto__", status: 999 }])("handles an unrecognized error without leaking its contents", error => {
     expect(authFailureParams(error))
       .toEqual({ error_code: "UNKNOWN_ERROR", error_reason: "No recognized error detail returned" })
+  })
+
+  it("resolves OAuth callback error copy dynamically without module-top-level freeze", () => {
+    setLocale("zh-CN")
+    expect(oauthCallbackErrorMessage("ACCESS_DENIED")).toBe(auth_oauth_callback_access_denied())
+    expect(oauthCallbackErrorMessage("ACCESS_DENIED")).not.toBe("Sign-in cancelled. Try again.")
+  })
+
+  afterEach(() => {
+    setLocale("en")
   })
 })

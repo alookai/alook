@@ -1,4 +1,7 @@
-import { beforeAll, describe, expect, it, vi } from "vitest"
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_action_remove } from "#paraglide/messages/common_action_remove"
+import { setLocale } from "#paraglide/runtime"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { installMatchMediaMock } from "@/test/react-dom-harness"
 import { ConfirmDialog } from "./confirm-dialog"
@@ -121,5 +124,24 @@ describe("ConfirmDialog", () => {
       />,
     )
     expect(screen.getByTestId("default-spinner-confirm").querySelector('[data-slot="spinner"]')).toBeNull()
+  })
+
+  it("localizes default Cancel and Remove labels dynamically when locale changes", () => {
+    setLocale("zh-CN")
+    render(
+      <ConfirmDialog
+        open
+        onOpenChange={vi.fn()}
+        title="Remove?"
+        description="Confirm."
+        onConfirm={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole("button", { name: common_action_cancel() })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: common_action_remove() })).toBeInTheDocument()
+  })
+
+  afterEach(() => {
+    setLocale("en")
   })
 })
