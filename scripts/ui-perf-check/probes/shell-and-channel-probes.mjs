@@ -557,17 +557,27 @@ export async function runServerResizeAndDragProbes({
     const srvABtn = page.locator(`[data-testid="community-server-icon-${dataset.serverA.id}"]`).first()
     if (await srvBBtn.count() && await srvABtn.count()) {
       coveredSurfaces.add('server_switch')
+      const serverBLargeRow = page.locator(`[data-testid="community-channel-row-${dataset.serverB.largeCh}"]`)
       await settleChannelWarmVisit(
         page,
         dataset.serverB.largeCh,
         async () => {
           await srvBBtn.click()
-          await page.locator(`[data-testid="community-channel-row-${dataset.serverB.largeCh}"]`).waitFor({ state: 'visible', timeout: 15000 })
-          await page.locator(`[data-testid="community-channel-row-${dataset.serverB.largeCh}"]`).click()
+          await serverBLargeRow.waitFor({ state: 'visible', timeout: 15000 })
+          await serverBLargeRow.click()
         },
         waitForPainted,
         { expectReadAck: true },
       )
+      await page.waitForFunction(
+        (cid) => {
+          const row = document.querySelector(`[data-testid="community-channel-row-${cid}"]`)
+          const dot = row?.querySelector('[data-slot="community-channel-unread-indicator"]')
+          return !dot || dot.getBoundingClientRect().height === 0
+        },
+        dataset.serverB.largeCh,
+        { timeout: 3000 },
+      ).catch(() => {})
       await settleChannelWarmVisit(page, dataset.serverA.largeCh, () => srvABtn.click(), waitForPainted)
       await settleChannelWarmVisit(page, dataset.serverB.largeCh, () => srvBBtn.click(), waitForPainted)
       await settleChannelWarmVisit(page, dataset.serverA.largeCh, () => srvABtn.click(), waitForPainted)

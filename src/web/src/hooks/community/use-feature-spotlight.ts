@@ -238,6 +238,7 @@ export function useFeatureSpotlight({
     if (!accountId || typeof window === "undefined") return
     const handlePageHide = () => {
       void queryClient.cancelQueries({ queryKey: FEATURE_SPOTLIGHT_CATALOG_QUERY_KEY })
+      void queryClient.cancelQueries({ queryKey: featureSpotlightStateQueryKey(accountId) })
     }
     window.addEventListener("pagehide", handlePageHide)
     return () => {
