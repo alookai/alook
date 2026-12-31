@@ -1,6 +1,10 @@
 "use client"
 
 import { community_messages_timeline_aria } from "#paraglide/messages/community_messages_timeline_aria"
+import { community_messages_timeline_tick_aria } from "#paraglide/messages/community_messages_timeline_tick_aria"
+import {
+  community_messages_timeline_tick_detail_aria,
+} from "#paraglide/messages/community_messages_timeline_tick_detail_aria"
 import { memo, useRef, type KeyboardEvent, type RefObject } from "react"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import {
@@ -439,7 +443,18 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
               data-highlighted={anchor.id === highlightedId ? "true" : undefined}
               tabIndex={anchor.id === rovingId ? 0 : -1}
               aria-current={isActive ? "true" : undefined}
-              aria-label={`Timeline ${index + 1} of ${anchors.length}: ${anchor.author}${detailParts ? `, ${detailParts}` : ""}`}
+              aria-label={detailParts
+                ? community_messages_timeline_tick_detail_aria({
+                    index: index + 1,
+                    total: anchors.length,
+                    author: anchor.author,
+                    details: detailParts,
+                  })
+                : community_messages_timeline_tick_aria({
+                    index: index + 1,
+                    total: anchors.length,
+                    author: anchor.author,
+                  })}
               onPointerEnter={(e) => { if (e.pointerType !== "touch") onPreview({ id: anchor.id, kind: "hover" }) }}
               onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) onPreview({ id: anchor.id, kind: "focus" }) }}
               onClick={() => onSelectAnchor(anchor)}

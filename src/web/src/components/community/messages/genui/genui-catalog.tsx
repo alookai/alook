@@ -1,6 +1,9 @@
 "use client"
 
+import { community_messages_genui_input_aria } from "#paraglide/messages/community_messages_genui_input_aria"
 import { community_messages_genui_partial_error } from "#paraglide/messages/community_messages_genui_partial_error"
+import { community_messages_genui_progress_aria } from "#paraglide/messages/community_messages_genui_progress_aria"
+import { community_messages_genui_slider_aria } from "#paraglide/messages/community_messages_genui_slider_aria"
 import { createElement, Fragment, type ReactNode } from "react"
 import { AlertTriangle, CheckCircle2, ChevronRight, Info, OctagonAlert } from "lucide-react"
 import { isSafeSvgAttrValue, SAFE_SVG_ATTRS, SAFE_SVG_TAGS } from "@alook/shared/genui-parser"
@@ -110,10 +113,22 @@ function resolveGap(raw: unknown, fallback: string): { className?: string; style
     : { className: GAP_CLS[asString(raw, fallback)] ?? GAP_CLS[fallback] }
 }
 
-function ProgressBar({ value, max = 100, tone = "primary", label = "Progress" }: { value: number; max?: number; tone?: string; label?: string }) {
+function ProgressBar({ value, max = 100, tone = "primary", label }: {
+  value: number
+  max?: number
+  tone?: string
+  label?: string
+}) {
   const pct = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0
   return (
-    <div role="progressbar" aria-label={label || "Progress"} aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={max} className="h-2 w-full overflow-hidden rounded-full bg-muted">
+    <div
+      role="progressbar"
+      aria-label={label || community_messages_genui_progress_aria()}
+      aria-valuenow={Math.round(value)}
+      aria-valuemin={0}
+      aria-valuemax={max}
+      className="h-2 w-full overflow-hidden rounded-full bg-muted"
+    >
       <div className={cn("h-full rounded-full", BAR_TONE_CLS[tone] ?? BAR_TONE_CLS.primary)} style={{ width: `${pct}%` }} />
     </div>
   )
@@ -236,7 +251,16 @@ export function renderGenUiNode(
         <div key={key} className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card p-3 sm:p-3.5 text-card-foreground">
           {label && <span className="truncate text-xs font-medium text-muted-foreground">{label}</span>}
           <span className="text-xl sm:text-2xl font-bold tracking-tight tabular-nums text-foreground">{value}</span>
-          {props.progress !== undefined && props.progress !== null && <div className="mt-1"><ProgressBar value={asNumber(props.progress, 0)} max={asNumber(props.max, 100)} tone={asString(props.tone, "primary")} label={label || "Progress"} /></div>}
+          {props.progress !== undefined && props.progress !== null && (
+            <div className="mt-1">
+              <ProgressBar
+                value={asNumber(props.progress, 0)}
+                max={asNumber(props.max, 100)}
+                tone={asString(props.tone, "primary")}
+                label={label || community_messages_genui_progress_aria()}
+              />
+            </div>
+          )}
           {caption && <span className="text-xs text-muted-foreground">{caption}</span>}
         </div>
       )
@@ -350,8 +374,21 @@ export function renderGenUiNode(
       return (
         <div key={key} className="flex min-w-0 flex-col gap-1.5">
           {label && <div className="flex items-baseline justify-between gap-2 text-sm"><span className="font-medium text-foreground">{label}</span><span className="font-mono text-xs font-semibold tabular-nums text-foreground">{value.toLocaleString()}{unit}</span></div>}
-          <Slider value={value} min={min} max={max} step={step} disabled={Boolean(props.disabled)} onValueChange={(next) => { const n = Array.isArray(next) ? Number(next[0]) : Number(next); if (Number.isFinite(n)) onChange?.(n) }}>
-            <SliderControl><SliderTrack><SliderRange /></SliderTrack><SliderThumb aria-label={label || "Slider"} /></SliderControl>
+          <Slider
+            value={value}
+            min={min}
+            max={max}
+            step={step}
+            disabled={Boolean(props.disabled)}
+            onValueChange={(next) => {
+              const n = Array.isArray(next) ? Number(next[0]) : Number(next)
+              if (Number.isFinite(n)) onChange?.(n)
+            }}
+          >
+            <SliderControl>
+              <SliderTrack><SliderRange /></SliderTrack>
+              <SliderThumb aria-label={label || community_messages_genui_slider_aria()} />
+            </SliderControl>
           </Slider>
         </div>
       )
@@ -411,7 +448,15 @@ export function renderGenUiNode(
       const onChange = typeof props.onChange === "function" ? (props.onChange as (v: string) => void) : undefined
       return (
         <FieldShell key={key} label={label}>
-          <Input type={type} value={asString(props.value)} placeholder={placeholder} disabled={Boolean(props.disabled)} aria-label={label || placeholder || "Input"} onChange={(e) => onChange?.(e.target.value)} className="min-w-0 max-sm:h-10" />
+          <Input
+            type={type}
+            value={asString(props.value)}
+            placeholder={placeholder}
+            disabled={Boolean(props.disabled)}
+            aria-label={label || placeholder || community_messages_genui_input_aria()}
+            onChange={(e) => onChange?.(e.target.value)}
+            className="min-w-0 max-sm:h-10"
+          />
         </FieldShell>
       )
     }

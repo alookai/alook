@@ -2,7 +2,10 @@
 
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { community_channels_forum_count_error } from "#paraglide/messages/community_channels_forum_count_error"
-import { community_channels_forum_count_retry_aria } from "#paraglide/messages/community_channels_forum_count_retry_aria"
+import {
+  community_channels_forum_count_retry_aria,
+} from "#paraglide/messages/community_channels_forum_count_retry_aria"
+import { community_channels_forum_count_unknown } from "#paraglide/messages/community_channels_forum_count_unknown"
 import { createContext, useContext, useMemo, type ReactNode } from "react"
 import { Loader2 } from "@/components/icons/lucide";
 import { useForumPostCounts } from "@/hooks/community/use-forum-post-counts"
@@ -48,7 +51,13 @@ export function ForumPostCount({ channelId, previewCount }: { channelId: string;
   const label = unavailable ? "Unarchived post count unavailable" : count === undefined ? "Loading unarchived post count" : `${count.toLocaleString("en-US")} unarchived posts`
   return (
     <span className={`ml-auto flex h-5 w-[9ch] shrink-0 items-center justify-end text-xs leading-5 font-normal text-muted-foreground tabular-nums${count === 0 ? " invisible" : ""}`} title={count === 0 ? undefined : label} aria-label={count === 0 ? undefined : label} aria-hidden={count === 0 || undefined}>
-      {count === 0 ? null : unavailable ? "Unknown" : count === undefined ? <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" /> : <>{count > 999 ? "999+" : count} open</>}
+      {count === 0
+        ? null
+        : unavailable
+          ? <span>{community_channels_forum_count_unknown()}</span>
+          : count === undefined
+            ? <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />
+            : <>{count > 999 ? "999+" : count} open</>}
     </span>
   )
 }

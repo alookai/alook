@@ -1,6 +1,13 @@
 "use client"
 
+import { common_action_copy } from "#paraglide/messages/common_action_copy"
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
 import { community_messages_code_wrap } from "#paraglide/messages/community_messages_code_wrap"
+import { community_messages_copy_failed } from "#paraglide/messages/community_messages_copy_failed"
+import {
+  community_messages_html_preview_copy_failed,
+} from "#paraglide/messages/community_messages_html_preview_copy_failed"
+import { community_pages_doc_copy_code_aria } from "#paraglide/messages/community_pages_doc_copy_code_aria"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef } from "react"
 import { Check, Copy, WrapText } from "@/components/icons/lucide"
@@ -79,10 +86,22 @@ export function CodePreview({
           variant="ghost"
           size="sm"
           onClick={() => void copyContent()}
-          aria-label={copyState === "failed" ? "Copy failed" : copyState === "copied" ? "Copied" : "Copy code"}
+          aria-label={
+            copyState === "failed"
+              ? community_messages_copy_failed()
+              : copyState === "copied"
+                ? common_state_copied()
+                : community_pages_doc_copy_code_aria()
+          }
         >
           {copyState === "copied" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-          {copyState === "copied" ? "Copied" : copyState === "failed" ? "Retry copy" : "Copy"}
+          <span>
+            {copyState === "copied"
+              ? common_state_copied()
+              : copyState === "failed"
+                ? community_messages_html_preview_copy_failed()
+                : common_action_copy()}
+          </span>
         </Button>
       </div>
       <HighlightedCodeScrollArea

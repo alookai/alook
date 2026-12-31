@@ -1,3 +1,14 @@
+import {
+  community_bots_local_triggers_delete_loading,
+} from "#paraglide/messages/community_bots_local_triggers_delete_loading"
+import { community_messages_delete_confirm_label } from "#paraglide/messages/community_messages_delete_confirm_label"
+import { community_messages_delete_desc } from "#paraglide/messages/community_messages_delete_desc"
+import {
+  community_messages_delete_thread_confirm_label,
+} from "#paraglide/messages/community_messages_delete_thread_confirm_label"
+import { community_messages_delete_thread_desc } from "#paraglide/messages/community_messages_delete_thread_desc"
+import { community_messages_delete_thread_title } from "#paraglide/messages/community_messages_delete_thread_title"
+import { community_messages_delete_title } from "#paraglide/messages/community_messages_delete_title"
 import { community_messages_list_loading_older } from "#paraglide/messages/community_messages_list_loading_older"
 import { overlayLoad } from "@/lib/overlay-load"
 import type { ReactNode, RefObject } from "react"
@@ -135,13 +146,21 @@ export function renderMessageListView(
           alert
           open
           onOpenChange={(open) => { if (!open) controller.closeDeleteDialog() }}
-          title={controller.deletingMessageHasThread ? "Delete message and thread?" : "Delete message?"}
+          title={
+            controller.deletingMessageHasThread
+              ? community_messages_delete_thread_title()
+              : community_messages_delete_title()
+          }
           description={controller.deletingMessageHasThread
-            ? "This permanently deletes this message and all replies in its thread. This can't be undone."
-            : "This permanently deletes the message for everyone in this conversation."}
+            ? community_messages_delete_thread_desc()
+            : community_messages_delete_desc()}
           error={controller.deletingError}
-          confirmLabel={controller.deletingMessageHasThread ? "Delete message & thread" : "Delete message"}
-          loadingLabel="Deleting…"
+          confirmLabel={
+            controller.deletingMessageHasThread
+              ? community_messages_delete_thread_confirm_label()
+              : community_messages_delete_confirm_label()
+          }
+          loadingLabel={community_bots_local_triggers_delete_loading()}
           loading={controller.deletingPending}
           onConfirm={controller.confirmDeleteMessage}
         />

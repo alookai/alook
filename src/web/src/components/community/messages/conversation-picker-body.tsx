@@ -3,8 +3,15 @@
 import { common_label_recent } from "#paraglide/messages/common_label_recent"
 import { common_label_to } from "#paraglide/messages/common_label_to"
 import { common_loading_channels } from "#paraglide/messages/common_loading_channels"
+import { community_messages_picker_clear_search } from "#paraglide/messages/community_messages_picker_clear_search"
 import { community_messages_picker_direct_messages } from "#paraglide/messages/community_messages_picker_direct_messages"
+import {
+  community_messages_picker_home_dms_tooltip,
+} from "#paraglide/messages/community_messages_picker_home_dms_tooltip"
 import { community_messages_picker_select_target } from "#paraglide/messages/community_messages_picker_select_target"
+import {
+  community_shell_quick_switcher_filter_channels,
+} from "#paraglide/messages/community_shell_quick_switcher_filter_channels"
 import { Fragment, useMemo } from "react"
 import {
   MessageSquareLock,
@@ -191,7 +198,7 @@ export function ConversationPickerBody({
               type="button"
               variant="ghost"
               size="icon-xs"
-              tooltip="Clear search"
+              tooltip={community_messages_picker_clear_search()}
               disabled={disabled}
               onClick={() => onQueryChange("")}
               className="absolute right-2 size-6 rounded-md text-muted-foreground hover:text-foreground"
@@ -251,7 +258,7 @@ export function ConversationPickerBody({
                     <RailIndicator active={activeScope === "dms"} />
                     <button
                       type="button"
-                      aria-label="Direct Messages"
+                      aria-label={community_messages_picker_direct_messages()}
                       aria-pressed={activeScope === "dms"}
                       data-testid={railDmsTestId}
                       onClick={() => onActiveScopeChange("dms")}
@@ -270,7 +277,9 @@ export function ConversationPickerBody({
                   </div>
                 )}
               />
-              <TooltipContent side="right" sideOffset={8}>Home · Direct Messages</TooltipContent>
+              <TooltipContent side="right" sideOffset={8}>
+                {community_messages_picker_home_dms_tooltip()}
+              </TooltipContent>
             </Tooltip>
           </>
         )}
@@ -288,7 +297,7 @@ export function ConversationPickerBody({
               />
             )}
             <span className="truncate text-sm font-semibold text-foreground">
-              {picker.activeServer?.name ?? "Channels"}
+              {picker.activeServer?.name ?? community_shell_quick_switcher_filter_channels()}
             </span>
           </div>
         )}

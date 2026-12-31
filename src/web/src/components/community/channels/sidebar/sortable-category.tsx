@@ -1,7 +1,18 @@
 "use client"
 
+import {
+  community_bots_local_triggers_delete_title,
+} from "#paraglide/messages/community_bots_local_triggers_delete_title"
+import { community_channels_category_private } from "#paraglide/messages/community_channels_category_private"
+import { community_channels_category_public } from "#paraglide/messages/community_channels_category_public"
 import { community_channels_category_settings } from "#paraglide/messages/community_channels_category_settings"
+import {
+  community_channels_category_settings_for_aria,
+} from "#paraglide/messages/community_channels_category_settings_for_aria"
 import { community_channels_create_channel } from "#paraglide/messages/community_channels_create_channel"
+import {
+  community_channels_create_channel_in_aria,
+} from "#paraglide/messages/community_channels_create_channel_in_aria"
 import { community_channels_delete_category } from "#paraglide/messages/community_channels_delete_category"
 import { community_channels_delete_category_desc } from "#paraglide/messages/community_channels_delete_category_desc"
 import { IconButton } from "@/components/ui/icon-button"
@@ -129,7 +140,7 @@ export const SortableCategory = memo(function SortableCategory({
         <span className="pointer-events-none flex-1 truncate text-left">{name}</span>
       </button>
       <span id={descriptionId} className="sr-only">
-        {isPrivate ? "Private category" : "Public category"}
+        {isPrivate ? community_channels_category_private() : community_channels_category_public()}
       </span>
       {onSettings && (
       <IconButton variant="ghost" size="icon"
@@ -138,8 +149,8 @@ export const SortableCategory = memo(function SortableCategory({
         onDragStart={(e) => { e.preventDefault(); e.stopPropagation() }}
         onClick={(e) => { e.stopPropagation(); onSettings(catDndId) }}
         className="hidden size-4 place-items-center rounded hover:bg-accent sm:grid sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
-        tooltip="Category settings"
-        aria-label={`Category settings for ${name}`}
+        tooltip={community_channels_category_settings()}
+        aria-label={community_channels_category_settings_for_aria({ name })}
       >
         <Settings className="size-3" />
       </IconButton>
@@ -151,8 +162,8 @@ export const SortableCategory = memo(function SortableCategory({
         onDragStart={(e) => { e.preventDefault(); e.stopPropagation() }}
         onClick={(e) => { e.stopPropagation(); onAddChannel(catDndId) }}
         className="hidden size-4 place-items-center rounded hover:bg-accent sm:grid sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
-        tooltip="Create channel"
-        aria-label={`Create channel in ${name}`}
+        tooltip={community_channels_create_channel()}
+        aria-label={community_channels_create_channel_in_aria({ name })}
       >
         <Plus className="size-3" />
       </IconButton>
@@ -216,9 +227,9 @@ export const SortableCategory = memo(function SortableCategory({
         <ConfirmDialog
           open={confirmingDelete}
           onOpenChange={setConfirmingDelete}
-          title={`Delete ${name}?`}
+          title={community_bots_local_triggers_delete_title({ name })}
           description={community_channels_delete_category_desc()}
-          confirmLabel="Delete category"
+          confirmLabel={community_channels_delete_category()}
           onConfirm={() => { setConfirmingDelete(false); onDelete(catDndId) }}
         />
       )}

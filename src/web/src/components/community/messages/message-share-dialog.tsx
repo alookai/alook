@@ -1,9 +1,15 @@
 "use client"
 
+import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_action_share } from "#paraglide/messages/common_action_share"
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
+import { community_messages_action_share_message } from "#paraglide/messages/community_messages_action_share_message"
+import { community_messages_share_count_title } from "#paraglide/messages/community_messages_share_count_title"
 import { community_messages_share_preparing } from "#paraglide/messages/community_messages_share_preparing"
 import { community_messages_share_reset_highlight } from "#paraglide/messages/community_messages_share_reset_highlight"
-import { common_action_share } from "#paraglide/messages/common_action_share"
+import { nav_download } from "#paraglide/messages/nav_download"
+import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -350,7 +356,11 @@ export function MessageShareDialog({ m, open, onClose }: {
     <Dialog open={visible} onOpenChange={(o) => !o && close()} onOpenChangeComplete={(next) => { if (!next) onClose() }}>
       <DialogContent data-alook="stage-dialog" className="flex w-180 min-w-0 max-w-[calc(var(--app-safe-width)-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(var(--app-safe-width)-2rem)]">
         <DialogHeader className="shrink-0 px-5 pt-5 pb-3">
-          <DialogTitle>{snapshot.messages.length > 1 ? `Share ${snapshot.messages.length} messages` : "Share message"}</DialogTitle>
+          <DialogTitle>
+            {snapshot.messages.length > 1
+              ? community_messages_share_count_title({ count: snapshot.messages.length })
+              : community_messages_action_share_message()}
+          </DialogTitle>
         </DialogHeader>
 
         <ScrollArea
@@ -458,7 +468,11 @@ export function MessageShareDialog({ m, open, onClose }: {
               {busy === "download"
                 ? <Spinner />
                 : transferCaps.saveImageToPhotos ? <ImageDown /> : <Download />}
-              <span>{transferCaps.saveImageToPhotos ? "Save" : "Download"}</span>
+              <span>
+                {transferCaps.saveImageToPhotos
+                  ? tools_codex_save_prefix().trim()
+                  : nav_download()}
+              </span>
             </Button>
             {transferCaps.shareFile && (
               <Button
@@ -482,7 +496,7 @@ export function MessageShareDialog({ m, open, onClose }: {
                 disabled={busy !== null || session.status !== "ready"}
               >
                 {busy === "copy" ? <Spinner /> : copied ? <Check /> : <Copy />}
-                <span>{copied ? "Copied" : "Copy"}</span>
+                <span>{copied ? common_state_copied() : common_action_copy()}</span>
               </Button>
             )}
           </div>

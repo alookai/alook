@@ -3,9 +3,11 @@
 import { community_messages_attachment_prepare_failed } from "#paraglide/messages/community_messages_attachment_prepare_failed"
 import { community_messages_attachment_preparing } from "#paraglide/messages/community_messages_attachment_preparing"
 import { community_messages_composer_add_file } from "#paraglide/messages/community_messages_composer_add_file"
+import { community_messages_composer_cancel_reply } from "#paraglide/messages/community_messages_composer_cancel_reply"
 import { community_messages_composer_choose_files } from "#paraglide/messages/community_messages_composer_choose_files"
 import { community_messages_composer_drop_files } from "#paraglide/messages/community_messages_composer_drop_files"
 import { community_messages_composer_photo_library } from "#paraglide/messages/community_messages_composer_photo_library"
+import { community_messages_composer_remove_file } from "#paraglide/messages/community_messages_composer_remove_file"
 import { community_messages_composer_take_photo } from "#paraglide/messages/community_messages_composer_take_photo"
 import { community_messages_memes_label } from "#paraglide/messages/community_messages_memes_label"
 import { community_messages_memes_open_aria } from "#paraglide/messages/community_messages_memes_open_aria"
@@ -205,7 +207,7 @@ function PendingAttachmentChip({
         size="icon"
         onClick={onRemove}
         className="grid size-6 shrink-0 place-items-center rounded-full hover:bg-destructive/10 hover:text-destructive sm:size-4"
-        tooltip="Remove file"
+        tooltip={community_messages_composer_remove_file()}
       >
         <X className="size-3" />
       </IconButton>
@@ -470,7 +472,7 @@ export function ComposerView({
                   size="icon"
                   onClick={onCancelReply}
                   className="ml-auto grid size-6 shrink-0 place-items-center rounded-full hover:bg-foreground/10 hover:text-foreground max-sm:-mr-1 sm:size-4"
-                  tooltip="Cancel reply"
+                  tooltip={community_messages_composer_cancel_reply()}
                 >
                   <X className="size-3.5" />
                 </IconButton>
@@ -594,7 +596,7 @@ export function ComposerView({
               type="button"
               data-testid={attachTestId ?? tid.composerAttach}
               className="alook-btn-touch absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
-              tooltip="Add file"
+              tooltip={community_messages_composer_add_file()}
               onPointerDown={preserveEditorFocusOnPointerDown}
               onMouseDown={preserveEditorFocusOnMouseDown}
               onClick={onUploadFile}

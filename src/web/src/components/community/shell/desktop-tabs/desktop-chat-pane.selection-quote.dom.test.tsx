@@ -342,7 +342,9 @@ describe("DesktopChatPane split-pane selection quoting", () => {
 
     // Selecting inside CodePreview toolbar button is ignored
     const copyBtn = screen.getByTestId(tid.codePreviewCopy)
-    const copyText = Array.from(copyBtn.childNodes).find((n) => n.nodeType === 3)!
+    const copyText = collectNonGutterTextNodes(copyBtn)[0]
+    expect(copyText).toBeDefined()
+    if (!copyText) throw new Error("Expected Copy button text node")
     act(() => { selectRange(copyText, 0, copyText, 1) })
     expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
   })

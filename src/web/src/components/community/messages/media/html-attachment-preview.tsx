@@ -4,6 +4,10 @@ import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { common_state_copied } from "#paraglide/messages/common_state_copied"
+import { community_messages_block_collapse_preview } from "#paraglide/messages/community_messages_block_collapse_preview"
+import { community_messages_block_expand_preview } from "#paraglide/messages/community_messages_block_expand_preview"
+import { community_messages_block_open_side_panel } from "#paraglide/messages/community_messages_block_open_side_panel"
+import { community_messages_block_view_fullscreen } from "#paraglide/messages/community_messages_block_view_fullscreen"
 import { community_messages_html_preview_copy_failed } from "#paraglide/messages/community_messages_html_preview_copy_failed"
 import { community_messages_html_preview_failed } from "#paraglide/messages/community_messages_html_preview_failed"
 import { community_messages_html_preview_source_failed } from "#paraglide/messages/community_messages_html_preview_source_failed"
@@ -775,7 +779,11 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
           )}
           {canExpand && (
             <MessageBlockActionButton
-              label={expanded ? "Collapse preview" : "Expand preview"}
+              label={
+                expanded
+                  ? community_messages_block_collapse_preview()
+                  : community_messages_block_expand_preview()
+              }
               pressed={expanded}
               onClick={() => setExpanded((prev) => !prev)}
             >
@@ -783,7 +791,11 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
             </MessageBlockActionButton>
           )}
           <MessageBlockActionButton
-            label={openPane ? "Open in side panel" : "View fullscreen"}
+            label={
+              openPane
+                ? community_messages_block_open_side_panel()
+                : community_messages_block_view_fullscreen()
+            }
             onClick={openFullscreen}
           >
             <Maximize2 />

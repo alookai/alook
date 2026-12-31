@@ -1,5 +1,7 @@
 "use client"
 
+import { common_label_message } from "#paraglide/messages/common_label_message"
+import { community_messages_seq_title } from "#paraglide/messages/community_messages_seq_title"
 import type { ComponentProps } from "react"
 import { overlayLoad } from "@/lib/overlay-load"
 import { useDesktopPaneItem, useDesktopPaneRequest, useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
@@ -59,7 +61,9 @@ export function LazyMessageContextSheet(props: ContextProps) {
     requestKey,
     () => ({
       key: `message:${requestKey}`,
-      title: props.targetSeq == null ? "Message" : `Message #${props.targetSeq}`,
+      title: props.targetSeq == null
+        ? common_label_message()
+        : community_messages_seq_title({ seq: props.targetSeq }),
       icon: "message",
       scope: { serverId: props.serverId ?? null, channelId: props.channelId },
       body: (close) => <MessageContextPaneBody snapshot={props} close={close} />,

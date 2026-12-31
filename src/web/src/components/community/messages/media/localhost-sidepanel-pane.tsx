@@ -1,7 +1,29 @@
 "use client"
 
 import { useRef, useState } from "react"
-import * as m from "#paraglide/messages"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import {
+  community_messages_local_preview_action_open,
+} from "#paraglide/messages/community_messages_local_preview_action_open"
+import {
+  community_messages_local_preview_action_open_browser,
+} from "#paraglide/messages/community_messages_local_preview_action_open_browser"
+import {
+  community_messages_local_preview_confirm_desc,
+} from "#paraglide/messages/community_messages_local_preview_confirm_desc"
+import {
+  community_messages_local_preview_confirm_title,
+} from "#paraglide/messages/community_messages_local_preview_confirm_title"
+import {
+  community_messages_local_preview_loading,
+} from "#paraglide/messages/community_messages_local_preview_loading"
+import {
+  community_messages_local_preview_opening,
+} from "#paraglide/messages/community_messages_local_preview_opening"
+import { community_messages_local_preview_reload } from "#paraglide/messages/community_messages_local_preview_reload"
+import {
+  community_messages_local_preview_unreachable,
+} from "#paraglide/messages/community_messages_local_preview_unreachable"
 import { ExternalLink, LoaderCircle, RefreshCw } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
@@ -43,7 +65,7 @@ function LocalhostPreviewFrame({ session, proxyUrl, label, bindings, onReady, on
   })
   return (
     <>
-      {!frameLoaded && <LocalPreviewSpinner label={m.community_messages_local_preview_loading()} overlay />}
+      {!frameLoaded && <LocalPreviewSpinner label={community_messages_local_preview_loading()} overlay />}
       <iframe
         ref={frameRef} title={label} src={initialProxyUrl} sandbox={SANDBOX} allow={ALLOW}
         referrerPolicy="no-referrer"
@@ -97,7 +119,11 @@ export function LocalhostSidepanelPane({
       toolbarActions={(
         <>
           <IconButton
-            type="button" variant="ghost" size="icon-xs" tooltip="Reload preview" tooltipSide="bottom"
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            tooltip={community_messages_local_preview_reload()}
+            tooltipSide="bottom"
             disabled={!confirmed || preview.status === "loading"}
             onClick={() => (readySession ? setFrameNonce((p) => p + 1) : setAttempt((p) => p + 1))}
           >
@@ -105,7 +131,7 @@ export function LocalhostSidepanelPane({
           </IconButton>
           <IconButton
             type="button" variant="ghost" size="icon-xs" tooltipSide="bottom"
-            tooltip={m.community_messages_local_preview_action_open_browser()} onClick={openExternally}
+            tooltip={community_messages_local_preview_action_open_browser()} onClick={openExternally}
           >
             <ExternalLink className="size-3.5" aria-hidden="true" />
           </IconButton>
@@ -118,33 +144,37 @@ export function LocalhostSidepanelPane({
             <div data-slot="local-preview-confirm" className={`${CENTER_CLS} gap-3 p-6`}>
               <div className="flex max-w-xs flex-col items-center gap-1.5">
                 <p className="text-sm font-medium text-foreground">
-                  {`Preview ${formatLocalPreviewOrigin(targetUrl)} in Alook?`}
+                  {community_messages_local_preview_confirm_title({
+                    origin: formatLocalPreviewOrigin(targetUrl),
+                  })}
                 </p>
-                <p className="text-xs text-muted-foreground">{m.community_messages_local_preview_confirm_desc()}</p>
+                <p className="text-xs text-muted-foreground">
+                  {community_messages_local_preview_confirm_desc()}
+                </p>
               </div>
               <span className={PILL_CLS}>{label}</span>
               <div className="flex items-center gap-2 pt-1">
                 <Button type="button" size="sm" onClick={() => setConfirmedUrl(targetUrl)}>
-                  {m.community_messages_local_preview_action_open()}
+                  {community_messages_local_preview_action_open()}
                 </Button>
                 <Button type="button" variant="outline" size="sm" onClick={openExternally}>
-                  {m.community_messages_local_preview_action_open_browser()}
+                  {community_messages_local_preview_action_open_browser()}
                 </Button>
               </div>
             </div>
           )}
           {confirmed && preview.status === "loading" && (
-            <LocalPreviewSpinner label={m.community_messages_local_preview_opening()} />
+            <LocalPreviewSpinner label={community_messages_local_preview_opening()} />
           )}
           {confirmed && preview.status === "error" && (
             <div role="alert" className={`${CENTER_CLS} gap-2 p-4 text-sm text-muted-foreground`}>
-              <span>{m.community_messages_local_preview_unreachable()}</span>
+              <span>{community_messages_local_preview_unreachable()}</span>
               <div className="flex items-center gap-2">
                 <Button type="button" variant="outline" size="sm" onClick={() => setAttempt((p) => p + 1)}>
-                  {m.common_action_retry()}
+                  {common_action_retry()}
                 </Button>
                 <Button type="button" variant="ghost" size="sm" onClick={openExternally}>
-                  {m.community_messages_local_preview_action_open_browser()}
+                  {community_messages_local_preview_action_open_browser()}
                 </Button>
               </div>
             </div>

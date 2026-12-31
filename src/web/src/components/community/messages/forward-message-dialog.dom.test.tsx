@@ -391,4 +391,36 @@ describe("ForwardMessageDialog", () => {
       expect(onForwarded).toHaveBeenCalledWith(DMS[0])
     })
   })
+
+  it("shows Read-only badge on non-writable search results and thread rows", () => {
+    const readOnlyThread: ForwardTarget = {
+      id: "th-ro-1",
+      kind: "thread",
+      label: "Locked thread",
+      parentChannelId: "ch-issues",
+      parentChannelName: "issues",
+      parentChannelType: "forum",
+      serverId: "srv-acme",
+      serverName: "Acme HQ",
+      href: "/c/channels/th-ro-1",
+      canWrite: false,
+      activityAt: "2026-12-09T11:00:00.000Z",
+    }
+    const view = render(makeDialogElement({
+      previewData: {
+        channelsByServer: {
+          "srv-acme": [...CHANNELS_BY_SERVER["srv-acme"]!, readOnlyThread],
+        },
+      },
+    }))
+
+    fireEvent.change(view.getByTestId(tid.forwardSearchInput), { target: { value: "Locked thread" } })
+    expect(view.getByTestId("forward-target-th-ro-1")).toHaveTextContent("Read-only")
+    expect(view.getByTestId("forward-target-th-ro-1")).toBeDisabled()
+
+    fireEvent.change(view.getByTestId(tid.forwardSearchInput), { target: { value: "" } })
+    fireEvent.click(view.getByTestId("forward-rail-server-srv-acme"))
+    expect(view.getByTestId("forward-target-th-ro-1")).toHaveTextContent("Read-only")
+    expect(view.getByTestId("forward-target-th-ro-1")).toBeDisabled()
+  })
 })

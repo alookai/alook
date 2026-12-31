@@ -1,5 +1,7 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
 import { AlertCircle } from "@/components/icons/lucide"
 import { getErrorMessage } from "@/lib/errors"
 import { tid } from "@/lib/community/testids"
@@ -50,7 +52,7 @@ export function ConversationResolutionErrorFrame({
         <p className="text-xs leading-relaxed text-muted-foreground">{subtitle}</p>
       </div>
       <Button data-testid={tid.conversationLoadRetry} variant="outline" size="lg" className="min-w-24 px-4" onClick={handleRetry} disabled={retrying}>
-        {retrying ? "Retrying…" : "Retry"}
+        {retrying ? common_state_retrying() : common_action_retry()}
       </Button>
     </Element>
   )

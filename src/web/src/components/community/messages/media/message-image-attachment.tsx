@@ -1,5 +1,12 @@
 "use client"
 
+import {
+  community_messages_image_unavailable_aria,
+} from "#paraglide/messages/community_messages_image_unavailable_aria"
+import { community_messages_memes_save_item_aria } from "#paraglide/messages/community_messages_memes_save_item_aria"
+import { community_messages_memes_saved_item_aria } from "#paraglide/messages/community_messages_memes_saved_item_aria"
+import { community_settings_saved_label } from "#paraglide/messages/community_settings_saved_label"
+import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { toast } from "sonner"
 import { Check, Heart, ImageOff, LoaderCircle } from "@/components/icons/lucide"
 import { RemoteContentImage } from "@/components/remote-image/remote-image"
@@ -95,7 +102,9 @@ export function MessageImageAttachment({
           ? "pointer-events-none select-none [-webkit-user-drag:none] [-webkit-touch-callout:none]"
           : "rounded-lg",
       )}
-      errorLabel={<ImageOff role="img" aria-label="Image unavailable" className="size-7" />}
+      errorLabel={
+        <ImageOff role="img" aria-label={community_messages_image_unavailable_aria()} className="size-7" />
+      }
       onReady={onReady}
       renderFrame={(frame) => (
         <AttachmentContextMenu
@@ -138,12 +147,14 @@ export function MessageImageAttachment({
         data-testid={tid.attachmentSaveMeme}
         data-saved={saveMeme.saved ? "true" : "false"}
         disabled={saveMeme.saving || saveMeme.saved}
-        aria-label={saveMeme.saved ? `Saved ${attachment.name} to Memes` : `Save ${attachment.name} to Memes`}
+        aria-label={saveMeme.saved
+          ? community_messages_memes_saved_item_aria({ name: attachment.name })
+          : community_messages_memes_save_item_aria({ name: attachment.name })}
         onClick={(e) => { e.stopPropagation(); saveMeme.save() }}
         className="pointer-events-none absolute top-1 right-1 z-2 inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground opacity-0 shadow-(--e1) transition-opacity duration-150 group-hover/media:pointer-events-auto group-hover/media:opacity-100 group-focus-within/media:pointer-events-auto group-focus-within/media:opacity-100 hover:bg-muted focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:text-muted-foreground motion-reduce:transition-none"
       >
         {saveMeme.saving ? <LoaderCircle aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" /> : saveMeme.saved ? <Check aria-hidden="true" className="size-3" /> : <Heart aria-hidden="true" className="size-3" />}
-        <span>{saveMeme.saved ? "Saved" : "Save"}</span>
+        <span>{saveMeme.saved ? community_settings_saved_label() : tools_codex_save_prefix().trim()}</span>
       </button>
     </div>
   )

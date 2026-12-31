@@ -2008,4 +2008,19 @@ describe("Message selected-text menu focus", () => {
     view.rerender(makeTree({ m: msg, onOpenThread }))
     expect(swipeRow.querySelector('[data-slot="message-chain-rail"]')).toBeNull()
   })
+
+  it("wires hover quick-copy button when copy action is available", () => {
+    const onCopy = vi.fn()
+    const view = mount({
+      m: baseMsg({ content: "Copy me" }),
+      hoverCapable: true,
+      onCopy,
+      showQuickCopy: true,
+    })
+    activate(view)
+    const copyBtn = view.getByRole("button", { name: "Copy text" })
+    fireEvent.click(copyBtn)
+    expect(onCopy).toHaveBeenCalledOnce()
+    view.unmount()
+  })
 })

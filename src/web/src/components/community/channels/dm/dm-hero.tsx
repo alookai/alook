@@ -1,6 +1,9 @@
 "use client"
 
 import { community_channels_dm_hero_body } from "#paraglide/messages/community_channels_dm_hero_body"
+import {
+  community_channels_dm_hero_open_profile_aria,
+} from "#paraglide/messages/community_channels_dm_hero_open_profile_aria"
 import type { DM } from "@/lib/community/models/people"
 import type { OpenProfile } from "../../social/profile-types"
 import { Avatar } from "../../community-avatar"
@@ -11,7 +14,7 @@ export function DmHero({ dm, onOpenProfile }: { dm: Pick<DM, "name" | "avatar" |
       <button
         type="button"
         data-slot="dm-hero-avatar"
-        aria-label={`Open ${dm.name}'s profile`}
+        aria-label={community_channels_dm_hero_open_profile_aria({ name: dm.name })}
         disabled={!onOpenProfile}
         onClick={(event) => onOpenProfile?.(dm.name, event, dm.discriminator ?? undefined, dm.userId)}
         className="group relative mt-4 mb-2 w-fit rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"

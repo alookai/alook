@@ -1,8 +1,11 @@
 "use client"
 
 import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
+import { community_channels_dm_pin_to_top } from "#paraglide/messages/community_channels_dm_pin_to_top"
+import { community_channels_dm_unpin_from_top } from "#paraglide/messages/community_channels_dm_unpin_from_top"
 import { community_channels_forum_active_at } from "#paraglide/messages/community_channels_forum_active_at"
 import { community_channels_forum_archived } from "#paraglide/messages/community_channels_forum_archived"
+import { community_channels_forum_more_tags_aria } from "#paraglide/messages/community_channels_forum_more_tags_aria"
 import { memo, useCallback, useState, type ReactNode } from "react"
 import { PinOff } from "lucide-react"
 import { Archive, MessagesSquare, Pin } from "@/components/icons/lucide"
@@ -54,7 +57,7 @@ function ForumTagSummary({ tags }: { tags: string[] }) {
               <Button variant="ghost" size="sm"
                 type="button"
                 className="h-auto shrink-0 px-1 py-0.5 text-xs"
-                aria-label={`Show ${hidden.length} more tags`}
+                aria-label={community_channels_forum_more_tags_aria({ count: hidden.length })}
                 onClick={(event) => event.stopPropagation()}
               >
                 +{hidden.length}
@@ -252,7 +255,7 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
             }}
           >
             {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-            <span>{isPinned ? "Unpin from top" : "Pin to top"}</span>
+            <span>{isPinned ? community_channels_dm_unpin_from_top() : community_channels_dm_pin_to_top()}</span>
           </ContextMenuItem>
         </ContextMenuContent>
       )}

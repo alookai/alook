@@ -1,5 +1,11 @@
 "use client"
 
+import { community_messages_local_file_copied_aria } from "#paraglide/messages/community_messages_local_file_copied_aria"
+import {
+  community_messages_local_file_copied_title,
+} from "#paraglide/messages/community_messages_local_file_copied_title"
+import { community_messages_local_file_copy_aria } from "#paraglide/messages/community_messages_local_file_copy_aria"
+import { community_messages_local_file_ref_aria } from "#paraglide/messages/community_messages_local_file_ref_aria"
 import type { ReactNode } from "react"
 import type { Element, Root } from "hast"
 import type { Plugin } from "unified"
@@ -79,13 +85,13 @@ export function LocalFileLinkPill({
       type="button"
       data-local-file-link=""
       data-copied={copied ? "true" : undefined}
-      title={copied ? `Copied: ${filePath}` : filePath || undefined}
+      title={copied ? community_messages_local_file_copied_title({ path: filePath }) : filePath || undefined}
       aria-label={
         copied
-          ? `Copied path ${filePath}`
+          ? community_messages_local_file_copied_aria({ path: filePath })
           : filePath
-            ? `Copy local file path ${filePath}`
-            : "Local file reference"
+            ? community_messages_local_file_copy_aria({ path: filePath })
+            : community_messages_local_file_ref_aria()
       }
       onClick={(event) => {
         event.stopPropagation()

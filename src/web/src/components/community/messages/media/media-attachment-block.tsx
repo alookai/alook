@@ -1,8 +1,23 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { community_messages_media_blocked } from "#paraglide/messages/community_messages_media_blocked"
+import { community_messages_media_cancel_download } from "#paraglide/messages/community_messages_media_cancel_download"
 import { community_messages_media_loading } from "#paraglide/messages/community_messages_media_loading"
+import {
+  community_messages_media_loading_item_aria,
+} from "#paraglide/messages/community_messages_media_loading_item_aria"
+import { community_messages_media_loading_short } from "#paraglide/messages/community_messages_media_loading_short"
 import { community_messages_media_play_error } from "#paraglide/messages/community_messages_media_play_error"
+import { community_messages_media_play_video } from "#paraglide/messages/community_messages_media_play_video"
+import { community_messages_media_retry_download } from "#paraglide/messages/community_messages_media_retry_download"
+import { community_messages_media_retry_item_aria } from "#paraglide/messages/community_messages_media_retry_item_aria"
+import { community_messages_media_retry_playback } from "#paraglide/messages/community_messages_media_retry_playback"
+import { community_messages_media_stop } from "#paraglide/messages/community_messages_media_stop"
+import { community_messages_media_stop_item_aria } from "#paraglide/messages/community_messages_media_stop_item_aria"
+import { home_faq_replay_pause } from "#paraglide/messages/home_faq_replay_pause"
+import { home_faq_replay_play } from "#paraglide/messages/home_faq_replay_play"
+import { nav_download } from "#paraglide/messages/nav_download"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useRef, type MouseEvent } from "react"
 import { flushSync } from "react-dom"
@@ -183,7 +198,11 @@ export function MediaAttachmentBlock({
               aria-label={`${status === "error" ? "Retry" : "Play video"} ${attachment.name}`}
             >
               {status === "error" ? <RefreshCw className="size-7" /> : <Play className="size-8" />}
-              <span className="text-xs font-medium">{status === "error" ? "Retry playback" : "Play video"}</span>
+              <span className="text-xs font-medium">
+                {status === "error"
+                  ? community_messages_media_retry_playback()
+                  : community_messages_media_play_video()}
+              </span>
             </button>
           )}
           {mounted && status === "loading" && (
@@ -235,8 +254,14 @@ export function MediaAttachmentBlock({
             size="icon-sm"
             className="size-11 text-muted-foreground hover:text-foreground focus-visible:text-foreground sm:size-8"
             onClick={togglePlayback}
-            tooltip={audioLoading ? "Loading" : isPlaying ? "Pause" : "Play"}
-            aria-label={audioLoading ? `Loading ${attachment.name}` : playbackLabel}
+            tooltip={audioLoading
+              ? community_messages_media_loading_short()
+              : isPlaying
+                ? home_faq_replay_pause()
+                : home_faq_replay_play()}
+            aria-label={audioLoading
+              ? community_messages_media_loading_item_aria({ name: attachment.name })
+              : playbackLabel}
             aria-busy={audioLoading}
             disabled={audioLoading}
           >
@@ -258,8 +283,8 @@ export function MediaAttachmentBlock({
             size="icon-sm"
             className="size-11 text-muted-foreground hover:text-foreground focus-visible:text-foreground sm:size-8"
             onClick={retryPlayer}
-            tooltip="Retry"
-            aria-label={`Retry ${attachment.name}`}
+            tooltip={common_action_retry()}
+            aria-label={community_messages_media_retry_item_aria({ name: attachment.name })}
           >
             <RefreshCw className="size-4" />
           </IconButton>
@@ -272,8 +297,8 @@ export function MediaAttachmentBlock({
           className="size-11 text-muted-foreground hover:text-foreground focus-visible:text-foreground sm:size-8"
           onClick={stopPlayer}
           disabled={!canStop}
-          tooltip="Stop"
-          aria-label={`Stop playback ${attachment.name}`}
+          tooltip={community_messages_media_stop()}
+          aria-label={community_messages_media_stop_item_aria({ name: attachment.name })}
         >
           <Square className="size-4" />
         </IconButton>
@@ -285,10 +310,10 @@ export function MediaAttachmentBlock({
           className="size-11 text-muted-foreground hover:text-foreground focus-visible:text-foreground sm:size-8"
           onClick={handleDownload}
           tooltip={attachmentDownload.state.status === "downloading"
-            ? "Cancel download"
+            ? community_messages_media_cancel_download()
             : attachmentDownload.state.status === "error"
-              ? "Retry download"
-              : "Download"}
+              ? community_messages_media_retry_download()
+              : nav_download()}
           aria-label={`${attachmentDownload.state.status === "downloading"
             ? "Cancel download"
             : attachmentDownload.state.status === "error"

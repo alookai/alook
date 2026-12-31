@@ -1,11 +1,26 @@
 "use client"
 
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
+import { community_channels_add_members } from "#paraglide/messages/community_channels_add_members"
+import { community_channels_dm_mention_creating } from "#paraglide/messages/community_channels_dm_mention_creating"
+import {
+  community_channels_group_dm_add_members_named,
+} from "#paraglide/messages/community_channels_group_dm_add_members_named"
+import {
+  community_channels_group_dm_create_count,
+} from "#paraglide/messages/community_channels_group_dm_create_count"
 import { community_channels_group_dm_max_members } from "#paraglide/messages/community_channels_group_dm_max_members"
 import { community_channels_group_dm_name_aria } from "#paraglide/messages/community_channels_group_dm_name_aria"
-import { community_channels_group_dm_name_placeholder } from "#paraglide/messages/community_channels_group_dm_name_placeholder"
+import {
+  community_channels_group_dm_name_placeholder,
+} from "#paraglide/messages/community_channels_group_dm_name_placeholder"
 import { community_channels_group_dm_new_title } from "#paraglide/messages/community_channels_group_dm_new_title"
 import { community_channels_group_dm_search_aria } from "#paraglide/messages/community_channels_group_dm_search_aria"
+import {
+  community_channels_group_dm_select_candidate_aria,
+} from "#paraglide/messages/community_channels_group_dm_select_candidate_aria"
+import { community_channels_group_dm_your_bot } from "#paraglide/messages/community_channels_group_dm_your_bot"
 import { useMemo, useState } from "react"
 import { Bot, Search, X } from "@/components/icons/lucide"
 import { MAX_GROUP_DM_MEMBERS, MAX_GROUP_DM_NAME_LENGTH, isSelfBotFriendship, type CommunityGroupDmReadItem } from "@alook/shared"
@@ -297,7 +312,11 @@ export function CreateGroupDmDialog({
                         {candidate.isBot && (
                           <Badge variant="secondary" className="gap-1 px-1.5 py-0 text-xs">
                             <Bot className="size-3" />
-                            {candidate.isOwnBot ? "Your Bot" : "Bot"}
+                            <span>
+                              {candidate.isOwnBot
+                                ? community_channels_group_dm_your_bot()
+                                : community_bots_privacy_bot_label()}
+                            </span>
                           </Badge>
                         )}
                       </div>
@@ -309,7 +328,7 @@ export function CreateGroupDmDialog({
                       checked={selected}
                       disabled={disabled}
                       onCheckedChange={() => toggleCandidate(candidate.userId)}
-                      aria-label={`Select ${candidate.name}`}
+                      aria-label={community_channels_group_dm_select_candidate_aria({ name: candidate.name })}
                       className="shrink-0"
                     />
                   </FieldLabel>
@@ -328,7 +347,9 @@ export function CreateGroupDmDialog({
             onClick={() => { void handleConfirm() }}
             disabled={selectedIds.length === 0 || submitting}
           >
-            {submitting ? "Creating…" : `Create Group (${projectedTotal})`}
+            {submitting
+              ? community_channels_dm_mention_creating()
+              : community_channels_group_dm_create_count({ count: projectedTotal })}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -358,7 +379,9 @@ export function GroupDmInviteDialog({
   return (
     <AddMembersDialog
       scopeId={`group-dm:${channelId}`}
-      title={groupName ? `Add members to ${groupName}` : "Add members"}
+      title={groupName
+        ? community_channels_group_dm_add_members_named({ name: groupName })
+        : community_channels_add_members()}
       subtitle={`Friends and your bots (${currentMemberCount} / ${MAX_GROUP_DM_MEMBERS}).`}
       candidates={candidates.map((candidate) => ({
         userId: candidate.userId,

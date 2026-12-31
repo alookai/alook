@@ -3,6 +3,7 @@
 import { common_action_hide } from "#paraglide/messages/common_action_hide"
 import { common_action_show } from "#paraglide/messages/common_action_show"
 import { community_messages_decision_answered } from "#paraglide/messages/community_messages_decision_answered"
+import { community_messages_decision_collapse_aria } from "#paraglide/messages/community_messages_decision_collapse_aria"
 import type { Ref } from "react"
 import { Check, ChevronDown } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
@@ -192,7 +193,7 @@ export function GenUiExpandedReviewBar({
         type="button"
         data-genui-toggle=""
         aria-expanded={true}
-        aria-label={`Collapse ${title}`}
+        aria-label={community_messages_decision_collapse_aria({ title })}
         onClick={onCollapse}
         className={cn(
           TOGGLE_BASE_CLS,

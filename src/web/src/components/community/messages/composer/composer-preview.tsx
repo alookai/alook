@@ -1,5 +1,6 @@
 "use client"
 
+import { home_demo_msg_general_placeholder } from "#paraglide/messages/home_demo_msg_general_placeholder"
 import { useRef, type ReactNode } from "react"
 import { ComposerView } from "./composer-view"
 import { EMPTY_MENTION_STATE } from "@/lib/community/messages/mention-extension"
@@ -30,7 +31,11 @@ export function ComposerPreview({ children, hasText = false }: { children?: Reac
       sendDisabled={!hasText}
       onSend={ignore}
       onUploadFile={ignore}
-      editorContent={children ?? <div className="min-h-6 text-base chat-input-line-height"><span className="text-muted-foreground">Message /general</span></div>}
+      editorContent={children ?? (
+        <div className="min-h-6 text-base chat-input-line-height">
+          <span className="text-muted-foreground">{home_demo_msg_general_placeholder()}</span>
+        </div>
+      )}
     />
   )
 }

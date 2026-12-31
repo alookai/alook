@@ -1,16 +1,35 @@
 "use client"
 
 import { common_filter_all } from "#paraglide/messages/common_filter_all"
-import { community_members_perm_read_only } from "#paraglide/messages/community_members_perm_read_only"
-import { community_channels_forum_delete_post_title } from "#paraglide/messages/community_channels_forum_delete_post_title"
-import { community_channels_forum_filter_posts_aria } from "#paraglide/messages/community_channels_forum_filter_posts_aria"
-import { community_channels_forum_filter_posts_placeholder } from "#paraglide/messages/community_channels_forum_filter_posts_placeholder"
-import { community_channels_forum_loading_tags_aria } from "#paraglide/messages/community_channels_forum_loading_tags_aria"
+import { community_channels_forum_archive_post } from "#paraglide/messages/community_channels_forum_archive_post"
+import { community_channels_forum_archived } from "#paraglide/messages/community_channels_forum_archived"
+import { community_channels_forum_clear_filter } from "#paraglide/messages/community_channels_forum_clear_filter"
+import { community_channels_forum_delete_post } from "#paraglide/messages/community_channels_forum_delete_post"
+import {
+  community_channels_forum_delete_post_desc,
+} from "#paraglide/messages/community_channels_forum_delete_post_desc"
+import {
+  community_channels_forum_delete_post_title,
+} from "#paraglide/messages/community_channels_forum_delete_post_title"
+import { community_channels_forum_edit_tags } from "#paraglide/messages/community_channels_forum_edit_tags"
+import {
+  community_channels_forum_filter_posts_aria,
+} from "#paraglide/messages/community_channels_forum_filter_posts_aria"
+import {
+  community_channels_forum_filter_posts_placeholder,
+} from "#paraglide/messages/community_channels_forum_filter_posts_placeholder"
+import {
+  community_channels_forum_loading_tags_aria,
+} from "#paraglide/messages/community_channels_forum_loading_tags_aria"
 import {
   community_channels_forum_new_post_placeholder,
 } from "#paraglide/messages/community_channels_forum_new_post_placeholder"
 import { community_channels_forum_retry_tags } from "#paraglide/messages/community_channels_forum_retry_tags"
-import { community_channels_forum_tag_filters_aria } from "#paraglide/messages/community_channels_forum_tag_filters_aria"
+import {
+  community_channels_forum_tag_filters_aria,
+} from "#paraglide/messages/community_channels_forum_tag_filters_aria"
+import { community_channels_forum_unarchive_post } from "#paraglide/messages/community_channels_forum_unarchive_post"
+import { community_members_perm_read_only } from "#paraglide/messages/community_members_perm_read_only"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { ArchiveRestore, Archive, PencilOff, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
@@ -112,7 +131,7 @@ const ForumViewPostRow = memo(function ForumViewPostRow({
             onEditTagsClick(post.id, event.currentTarget)
           }}
           className={cn(POST_ACTION_CLASS, "hover:bg-accent hover:text-foreground")}
-          tooltip="Edit tags"
+          tooltip={community_channels_forum_edit_tags()}
           aria-expanded={editingTagsOpen}
         >
           <Tag className="size-4" />
@@ -128,7 +147,7 @@ const ForumViewPostRow = memo(function ForumViewPostRow({
             onToggleArchive(post)
           }}
           className={cn(POST_ACTION_CLASS, "hover:bg-accent hover:text-foreground")}
-          tooltip={archived ? "Unarchive post" : "Archive post"}
+          tooltip={archived ? community_channels_forum_unarchive_post() : community_channels_forum_archive_post()}
           aria-pressed={archived}
         >
           {archived
@@ -146,7 +165,7 @@ const ForumViewPostRow = memo(function ForumViewPostRow({
             onDeleteClick(post)
           }}
           className={cn(POST_ACTION_CLASS, "hover:bg-accent hover:text-destructive")}
-          tooltip="Delete post"
+          tooltip={community_channels_forum_delete_post()}
         >
           <Trash2 className="size-4" />
         </IconButton>
@@ -380,7 +399,7 @@ export function ForumView({
                         data-testid={tid.forumTagChip(t)}
                         onClick={() => onTagChange(t)}
                       >
-                        {t === FORUM_ARCHIVE_TAG ? "Archived" : `#${t}`}
+                        {t === FORUM_ARCHIVE_TAG ? community_channels_forum_archived() : `#${t}`}
                       </Button>
                     ))}
                   </>
@@ -402,7 +421,7 @@ export function ForumView({
                     type="button"
                     variant="ghost"
                     size="icon-xs"
-                    tooltip="Clear post filter"
+                    tooltip={community_channels_forum_clear_filter()}
                     onClick={() => setSearchQuery("")}
                     className="absolute right-1 top-1/2 size-5 -translate-y-1/2 rounded text-muted-foreground hover:text-foreground"
                   >
@@ -496,8 +515,8 @@ export function ForumView({
           open
           onOpenChange={(v) => { if (!v) setDeletingFor(null) }}
           title={community_channels_forum_delete_post_title()}
-          description={`This permanently deletes “${deletingFor.name}” and all of its replies. This can't be undone.`}
-          confirmLabel="Delete post"
+          description={community_channels_forum_delete_post_desc({ name: deletingFor.name })}
+          confirmLabel={community_channels_forum_delete_post()}
           onConfirm={() => { const post = deletingFor; setDeletingFor(null); onDeletePost?.(post) }}
         />
       )}

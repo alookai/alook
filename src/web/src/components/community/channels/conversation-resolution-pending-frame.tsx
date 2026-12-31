@@ -1,6 +1,8 @@
 "use client"
 
 import { community_channels_loading_conversation } from "#paraglide/messages/community_channels_loading_conversation"
+import { community_channels_loading_forum } from "#paraglide/messages/community_channels_loading_forum"
+import { community_channels_loading_thread } from "#paraglide/messages/community_channels_loading_thread"
 import type { ReactNode } from "react"
 import { UnresolvedMainSkeleton } from "../shell/unresolved-main-skeleton"
 import { ChannelHeaderSkeleton } from "./channel-header"
@@ -34,7 +36,7 @@ export function ConversationResolutionPendingFrame({
         <Body
           data-testid={embedded ? undefined : tid.conversationResolutionPending}
           aria-busy={embedded ? undefined : true}
-          aria-label={embedded ? undefined : "Loading forum"}
+          aria-label={embedded ? undefined : community_channels_loading_forum()}
           data-community-conversation-subtype="forum"
           className="flex min-h-0 min-w-0 flex-1 flex-col"
         >
@@ -51,7 +53,13 @@ export function ConversationResolutionPendingFrame({
           data-slot="community-conversation-surface"
           data-testid={embedded ? undefined : tid.conversationResolutionPending}
           aria-busy={embedded ? undefined : true}
-          aria-label={embedded ? undefined : subtype === "thread" ? "Loading thread" : "Loading conversation"}
+          aria-label={
+            embedded
+              ? undefined
+              : subtype === "thread"
+                ? community_channels_loading_thread()
+                : community_channels_loading_conversation()
+          }
           data-community-conversation-subtype={subtype}
           className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col"
         >

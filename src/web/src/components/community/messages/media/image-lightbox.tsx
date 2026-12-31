@@ -1,13 +1,51 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_action_share } from "#paraglide/messages/common_action_share"
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
 import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
+import { community_messages_copying } from "#paraglide/messages/community_messages_copying"
+import { community_messages_lightbox_cancel_aria } from "#paraglide/messages/community_messages_lightbox_cancel_aria"
 import { community_messages_lightbox_close_aria } from "#paraglide/messages/community_messages_lightbox_close_aria"
 import { community_messages_lightbox_controls_aria } from "#paraglide/messages/community_messages_lightbox_controls_aria"
+import { community_messages_lightbox_copied_aria } from "#paraglide/messages/community_messages_lightbox_copied_aria"
+import { community_messages_lightbox_copy_aria } from "#paraglide/messages/community_messages_lightbox_copy_aria"
+import { community_messages_lightbox_fit } from "#paraglide/messages/community_messages_lightbox_fit"
+import { community_messages_lightbox_index_aria } from "#paraglide/messages/community_messages_lightbox_index_aria"
 import { community_messages_lightbox_load_error } from "#paraglide/messages/community_messages_lightbox_load_error"
 import { community_messages_lightbox_loading_aria } from "#paraglide/messages/community_messages_lightbox_loading_aria"
-import { community_messages_lightbox_loading_original } from "#paraglide/messages/community_messages_lightbox_loading_original"
+import {
+  community_messages_lightbox_loading_original,
+} from "#paraglide/messages/community_messages_lightbox_loading_original"
 import { community_messages_lightbox_nav_aria } from "#paraglide/messages/community_messages_lightbox_nav_aria"
+import { community_messages_lightbox_next } from "#paraglide/messages/community_messages_lightbox_next"
+import { community_messages_lightbox_prev } from "#paraglide/messages/community_messages_lightbox_prev"
+import { community_messages_lightbox_preview_aria } from "#paraglide/messages/community_messages_lightbox_preview_aria"
+import {
+  community_messages_lightbox_region_gallery_aria,
+} from "#paraglide/messages/community_messages_lightbox_region_gallery_aria"
+import {
+  community_messages_lightbox_region_single_aria,
+} from "#paraglide/messages/community_messages_lightbox_region_single_aria"
+import { community_messages_lightbox_save_photo } from "#paraglide/messages/community_messages_lightbox_save_photo"
+import {
+  community_messages_lightbox_save_photo_aria,
+} from "#paraglide/messages/community_messages_lightbox_save_photo_aria"
+import { community_messages_lightbox_saved_photos } from "#paraglide/messages/community_messages_lightbox_saved_photos"
+import {
+  community_messages_lightbox_saved_photos_aria,
+} from "#paraglide/messages/community_messages_lightbox_saved_photos_aria"
+import { community_messages_lightbox_share_aria } from "#paraglide/messages/community_messages_lightbox_share_aria"
+import { community_messages_memes_save } from "#paraglide/messages/community_messages_memes_save"
+import { community_messages_memes_save_item_aria } from "#paraglide/messages/community_messages_memes_save_item_aria"
+import { community_messages_memes_saved } from "#paraglide/messages/community_messages_memes_saved"
+import { community_messages_memes_saved_item_aria } from "#paraglide/messages/community_messages_memes_saved_item_aria"
+import { community_messages_sharing } from "#paraglide/messages/community_messages_sharing"
+import { community_messages_zoom_in } from "#paraglide/messages/community_messages_zoom_in"
+import { community_messages_zoom_out } from "#paraglide/messages/community_messages_zoom_out"
+import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import {
@@ -326,27 +364,33 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
       >
         <IconButton
           variant="ghost" size="icon" className="hidden size-11 sm:inline-flex sm:size-9"
-          tooltip="Zoom out" disabled={!canInteract} onClick={zoomOut}
+          tooltip={community_messages_zoom_out()} disabled={!canInteract} onClick={zoomOut}
         ><MinusIcon /></IconButton>
         <IconButton
           variant="ghost"
           size="icon"
           className="hidden size-11 sm:inline-flex sm:size-9"
-          tooltip="Fit image"
+          tooltip={community_messages_lightbox_fit()}
           disabled={!canInteract || (view.scale === 1 && view.x === 0 && view.y === 0)}
           onClick={reset}
         ><RotateCcwIcon /></IconButton>
         <IconButton
           variant="ghost" size="icon" className="hidden size-11 sm:inline-flex sm:size-9"
-          tooltip="Zoom in" disabled={!canInteract} onClick={zoomIn}
+          tooltip={community_messages_zoom_in()} disabled={!canInteract} onClick={zoomIn}
         ><PlusIcon /></IconButton>
         <Separator orientation="vertical" aria-hidden className="mx-0.5 hidden h-5 data-vertical:self-auto sm:block" />
         {saveMeme.canSave && (
           <IconButton
             variant="ghost" size="icon" data-testid={tid.lightboxSaveMeme} data-saved={saveMeme.saved ? "true" : "false"}
             className="size-11 sm:size-9" disabled={saveMeme.saving || saveMeme.saved} aria-busy={saveMeme.saving}
-            aria-label={saveMeme.saved ? `Saved ${image.name} to Memes` : `Save ${image.name} to Memes`}
-            tooltip={saveMeme.saved ? "Saved to Memes" : saveMeme.saving ? "Saving…" : "Save to Memes"}
+            aria-label={saveMeme.saved
+              ? community_messages_memes_saved_item_aria({ name: image.name })
+              : community_messages_memes_save_item_aria({ name: image.name })}
+            tooltip={saveMeme.saved
+              ? community_messages_memes_saved()
+              : saveMeme.saving
+                ? community_settings_saving()
+                : community_messages_memes_save()}
             onClick={saveMeme.save}
           >
             {saveMeme.saving ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : saveMeme.saved ? <Check /> : <Heart />}
@@ -360,8 +404,14 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
             className="size-11 sm:size-9"
             disabled={transfer.busyAction !== null}
             aria-busy={transfer.busyAction === "copy"}
-            aria-label={transfer.copied ? `Copied ${image.name}` : `Copy ${image.name}`}
-            tooltip={transfer.busyAction === "copy" ? "Copying…" : transfer.copied ? "Copied" : "Copy"}
+            aria-label={transfer.copied
+              ? community_messages_lightbox_copied_aria({ name: image.name })
+              : community_messages_lightbox_copy_aria({ name: image.name })}
+            tooltip={transfer.busyAction === "copy"
+              ? community_messages_copying()
+              : transfer.copied
+                ? common_state_copied()
+                : common_action_copy()}
             onClick={() => { void transfer.copyImage() }}
           >
             {transfer.busyAction === "copy"
@@ -379,15 +429,15 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
             aria-busy={transfer.busyAction === "photos"}
             aria-label={
               transfer.savedToPhotos
-                ? `Saved ${image.name} to Photos`
-                : `Save photo ${image.name}`
+                ? community_messages_lightbox_saved_photos_aria({ name: image.name })
+                : community_messages_lightbox_save_photo_aria({ name: image.name })
             }
             tooltip={
               transfer.busyAction === "photos"
-                ? "Saving…"
+                ? community_settings_saving()
                 : transfer.savedToPhotos
-                  ? "Saved to Photos"
-                  : "Save photo"
+                  ? community_messages_lightbox_saved_photos()
+                  : community_messages_lightbox_save_photo()
             }
             onClick={() => { void transfer.saveToPhotos() }}
           >
@@ -401,9 +451,11 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
             variant="ghost"
             size="icon"
             className="size-11 sm:size-9"
-            aria-label={downloading ? `Cancel ${image.name}` : `${downloadActionLabel} ${image.name}`}
+            aria-label={downloading
+              ? community_messages_lightbox_cancel_aria({ name: image.name })
+              : `${downloadActionLabel} ${image.name}`}
             aria-busy={downloading}
-            tooltip={downloading ? "Cancel" : downloadStatus ?? downloadActionLabel}
+            tooltip={downloading ? common_action_cancel() : downloadStatus ?? downloadActionLabel}
             onClick={() => {
               if (downloading) {
                 download.cancel()
@@ -431,8 +483,8 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
             className="size-11 sm:size-9"
             disabled={transfer.busyAction !== null}
             aria-busy={transfer.busyAction === "share"}
-            aria-label={`Share ${image.name}`}
-            tooltip={transfer.busyAction === "share" ? "Sharing…" : "Share"}
+            aria-label={community_messages_lightbox_share_aria({ name: image.name })}
+            tooltip={transfer.busyAction === "share" ? community_messages_sharing() : common_action_share()}
             onClick={() => { void transfer.share() }}
           >
             {transfer.busyAction === "share"
@@ -463,9 +515,8 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         role="region"
         aria-label={
           onNavigate
-            ? "Image preview. Use left and right arrows to change image, plus and minus to zoom, "
-              + "Shift plus arrow keys or up and down arrows to pan, and zero to fit."
-            : "Image preview. Use plus and minus to zoom, arrow keys to pan, and zero to fit."
+            ? community_messages_lightbox_region_gallery_aria()
+            : community_messages_lightbox_region_single_aria()
         }
         tabIndex={canInteract || onNavigate ? 0 : -1}
         className={`relative z-0 min-h-0 w-full flex-1 select-none overflow-visible ${canInteract ? "cursor-grab active:cursor-grabbing" : "cursor-default"}`}
@@ -603,9 +654,35 @@ function PreviewGallery({ image, onClose, registerCloseRunner, closing }: {
         data-closing={closing ? "true" : undefined}
         className="alook-lightbox-chrome relative z-20 flex shrink-0 items-center gap-2 self-center rounded-lg border border-border bg-background p-1"
       >
-      <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Previous image" disabled={index === 0} onClick={() => navigate(-1)}><ChevronLeftIcon /></IconButton>
-      <span role="status" aria-live="polite" aria-atomic="true" className="min-w-12 text-center text-sm tabular-nums" aria-label={`Image ${index + 1} of ${images.length}`}>{index + 1} / {images.length}</span>
-      <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Next image" disabled={index === images.length - 1} onClick={() => navigate(1)}><ChevronRightIcon /></IconButton>
+      <IconButton
+        variant="ghost"
+        size="icon"
+        className="size-11 sm:size-9"
+        tooltip={community_messages_lightbox_prev()}
+        disabled={index === 0}
+        onClick={() => navigate(-1)}
+      >
+        <ChevronLeftIcon />
+      </IconButton>
+      <span
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="min-w-12 text-center text-sm tabular-nums"
+        aria-label={community_messages_lightbox_index_aria({ index: index + 1, total: images.length })}
+      >
+        {index + 1} / {images.length}
+      </span>
+      <IconButton
+        variant="ghost"
+        size="icon"
+        className="size-11 sm:size-9"
+        tooltip={community_messages_lightbox_next()}
+        disabled={index === images.length - 1}
+        onClick={() => navigate(1)}
+      >
+        <ChevronRightIcon />
+      </IconButton>
       </div>
     )}
   </>
@@ -627,7 +704,11 @@ export function ImageLightbox({ image, onClose }: { image: ImagePreview | null; 
         disableContentAnimation
         overlayClassName={closing ? "alook-lightbox-overlay-closing" : "alook-lightbox-overlay"}
         initialFocus={displayed.images && displayed.images.length > 1 ? () => popupRef.current?.querySelector<HTMLElement>(`[data-testid="${tid.imageLightbox}"]`) ?? false : undefined}
-        aria-label={displayed.images && displayed.images.length > 1 ? "Image preview" : displayed.name}
+        aria-label={
+          displayed.images && displayed.images.length > 1
+            ? community_messages_lightbox_preview_aria()
+            : displayed.name
+        }
         className="top-4 right-4 left-4 flex flex-col gap-2 h-[calc(100%-2rem)] w-auto max-w-none translate-x-0 translate-y-0 overflow-visible border-none bg-transparent p-0 shadow-none ring-0 sm:max-w-none"
         showCloseButton={false}
       >

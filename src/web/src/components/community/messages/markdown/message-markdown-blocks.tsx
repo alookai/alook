@@ -1,12 +1,9 @@
 "use client"
 
-import { common_action_retry } from "#paraglide/messages/common_action_retry"
-import { community_messages_diagram_canvas_aria } from "#paraglide/messages/community_messages_diagram_canvas_aria"
-import { community_messages_diagram_controls_aria } from "#paraglide/messages/community_messages_diagram_controls_aria"
-import { community_messages_diagram_label } from "#paraglide/messages/community_messages_diagram_label"
-import { community_messages_diagram_load_error } from "#paraglide/messages/community_messages_diagram_load_error"
-import { community_messages_diagram_loading } from "#paraglide/messages/community_messages_diagram_loading"
-import { community_messages_quote_block } from "#paraglide/messages/community_messages_quote_block"
+import * as m from "#paraglide/messages"
+
+const paneActionLabel = (canOpenPane: boolean) =>
+  canOpenPane ? m.community_messages_block_open_side_panel() : m.community_messages_block_view_fullscreen()
 import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import {
@@ -18,7 +15,7 @@ import {
   useIsCodeFenceIncomplete, type DiagramPlugin, type ExtraProps, type StreamdownProps,
 } from "streamdown/core"
 import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
-import { Check, Copy, Maximize2, MinusIcon, PlusIcon, RotateCcwIcon } from "@/components/icons/lucide"
+import { Check, Copy, Maximize2 } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { IconButton } from "@/components/ui/icon-button"
@@ -46,6 +43,7 @@ import { LazyMessageBlockFullscreenModal } from "./message-body-extras-lazy"
 import {
   MessageBlockActionBar,
   MessageBlockActionButton,
+  renderMermaidZoomButtons,
   useMessageBlockActions,
 } from "./message-block-action-bar"
 import { useMessagePaneNavigation } from "../message-pane-navigation"
@@ -358,7 +356,7 @@ function MarkdownBlockquoteView({
         {(hasOverflow || expanded) && !shareMode && (
           <MessageBlockActionBar placement="inline" visible ariaLabel="Quote actions" className="-mr-1 -mt-0.5">
             <MessageBlockActionButton
-              label={expanded ? "Collapse quote" : "Expand quote"}
+              label={expanded ? m.community_messages_block_collapse_quote() : m.community_messages_block_expand_quote()}
               pressed={expanded}
               onClick={(event) => {
                 event.stopPropagation()
@@ -536,21 +534,21 @@ export function MarkdownTableBlock({
       >
         {actions.onQuoteBlock && (
           <MessageBlockActionButton
-            label={community_messages_quote_block()}
+            label={m.community_messages_quote_block()}
             onClick={handleQuote}
           >
             <Quote />
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton
-          label={copied ? "Copied" : "Copy table"}
+          label={copied ? m.common_state_copied() : m.community_messages_block_copy_table()}
           onClick={handleCopy}
         >
           {copied ? <Check /> : <Copy />}
         </MessageBlockActionButton>
         {hasOverflow && (
           <MessageBlockActionButton
-            label={expanded ? "Collapse table" : "Expand table"}
+            label={expanded ? m.community_messages_block_collapse_table() : m.community_messages_block_expand_table()}
             pressed={expanded}
             onClick={() => setExpanded((prev) => !prev)}
           >
@@ -558,9 +556,9 @@ export function MarkdownTableBlock({
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton
-          label={openPane && storageKey ? "Open in side panel" : "View fullscreen"}
+          label={paneActionLabel(Boolean(openPane && storageKey))}
           onClick={() => openPane && storageKey ? openPane({
-            key: `block:${storageKey}`, title: "Table", icon: "table",
+            key: `block:${storageKey}`, title: m.community_messages_table_title(), icon: "table",
             quoteSource: buildBlockPaneQuoteSource(actions, scrollRef.current, messageId),
             body: (c) => <TableBlockSheet open onOpenChange={(n) => !n && c()}>{children}</TableBlockSheet>,
           }) : setFullscreenOpen(true)}
@@ -663,7 +661,7 @@ function MarkdownCodeBlock({
       >
         {actions.onQuoteBlock && (
           <MessageBlockActionButton
-            label={community_messages_quote_block()}
+            label={m.community_messages_quote_block()}
             onClick={() => {
               const payload = buildCodeBlockQuote(code, language)
               if (payload) actions.onQuoteBlock?.(payload)
@@ -673,7 +671,7 @@ function MarkdownCodeBlock({
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton
-          label={copied ? "Copied" : "Copy code"}
+          label={copied ? m.common_state_copied() : m.community_pages_doc_copy_code_aria()}
           data-streamdown="code-block-copy-button"
           onClick={() => void copyText(code)}
         >
@@ -681,7 +679,7 @@ function MarkdownCodeBlock({
         </MessageBlockActionButton>
         {(hasOverflow || expanded) && (
           <MessageBlockActionButton
-            label={expanded ? "Collapse code" : "Expand code"}
+            label={expanded ? m.community_messages_block_collapse_code() : m.community_messages_block_expand_code()}
             pressed={expanded}
             onClick={() => setExpanded((prev) => !prev)}
           >
@@ -689,9 +687,9 @@ function MarkdownCodeBlock({
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton
-          label={openPane && storageKey ? "Open in side panel" : "View fullscreen"}
+          label={paneActionLabel(Boolean(openPane && storageKey))}
           onClick={() => openPane && storageKey ? openPane({
-            key: `block:${storageKey}`, title: "Code", icon: "code",
+            key: `block:${storageKey}`, title: m.community_messages_block_code_title(), icon: "code",
             quoteSource: buildBlockPaneQuoteSource(actions, wrapperRef.current),
             body: (c) => <CodeBlockSheet open onOpenChange={(n) => !n && c()} {...codeProps} />,
           }) : setFullscreenOpen(true)}
@@ -728,7 +726,7 @@ function MermaidZoomCanvas({ svg, zoom, onBackdropClick }: { svg: string; zoom: 
   return (
     <div
       role="region" tabIndex={0} draggable={false} data-zoom-scale={zoom.view.scale} data-dragging={zoom.isDragging ? "true" : undefined}
-      aria-label={community_messages_diagram_canvas_aria()}
+      aria-label={m.community_messages_diagram_canvas_aria()}
       className="relative flex size-full min-h-0 flex-1 cursor-grab items-center justify-center overflow-hidden p-6 select-none active:cursor-grabbing"
       style={{ touchAction: "none" }}
       onDragStart={(event) => event.preventDefault()}
@@ -740,7 +738,7 @@ function MermaidZoomCanvas({ svg, zoom, onBackdropClick }: { svg: string; zoom: 
     >
       <div
         role="img"
-        aria-label={community_messages_diagram_label()}
+        aria-label={m.community_messages_diagram_label()}
         draggable={false}
         onDragStart={(event) => event.preventDefault()}
         className={cn(
@@ -761,13 +759,16 @@ function MermaidPaneView({ svg }: { svg: string }) {
     <div data-streamdown="mermaid-side-panel" className="relative flex size-full min-h-0 flex-1 flex-col bg-background">
       <div
         role="toolbar"
-        aria-label={community_messages_diagram_controls_aria()}
+        aria-label={m.community_messages_diagram_controls_aria()}
         className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-full border border-border bg-card p-1 text-foreground shadow-sm"
       >
-        <IconButton variant="ghost" size="icon-sm" className="size-8" tooltip="Zoom out" disabled={!zoom.canZoomOut} onClick={zoom.zoomOut}><MinusIcon className="size-4" /></IconButton>
-        <IconButton variant="ghost" size="icon-sm" className="size-8" tooltip="Reset zoom" disabled={zoom.isDefault} onClick={zoom.reset}><RotateCcwIcon className="size-4" /></IconButton>
-        <IconButton variant="ghost" size="icon-sm" className="size-8" tooltip="Zoom in" disabled={!zoom.canZoomIn} onClick={zoom.zoomIn}><PlusIcon className="size-4" /></IconButton>
-        <IconButton variant="ghost" size="icon-sm" className="size-8" tooltip="Expand to full screen" onClick={() => setFullscreenOpen(true)}><Maximize2 className="size-4" /></IconButton>
+        {renderMermaidZoomButtons({ zoom, size: "icon-sm", className: "size-8", iconClassName: "size-4" })}
+        <IconButton
+          variant="ghost" size="icon-sm" className="size-8"
+          tooltip={m.community_messages_block_expand_fullscreen()} onClick={() => setFullscreenOpen(true)}
+        >
+          <Maximize2 className="size-4" />
+        </IconButton>
       </div>
       <MermaidZoomCanvas svg={svg} zoom={zoom} />
       {fullscreenOpen && <MermaidFullscreenCanvas svg={svg} open onOpenChange={setFullscreenOpen} />}
@@ -782,17 +783,11 @@ function MermaidFullscreenCanvas({ svg, onOpenChange, open }: { svg: string; ope
       loadControl={{ active: open }}
       open={open}
       onOpenChange={(nextOpen) => { if (!nextOpen) zoom.reset(); onOpenChange(nextOpen) }}
-      title={community_messages_diagram_label()}
+      title={m.community_messages_diagram_label()}
       blockKind="mermaid"
-      toolbarLabel={community_messages_diagram_controls_aria()}
+      toolbarLabel={m.community_messages_diagram_controls_aria()}
       data-streamdown="mermaid-fullscreen"
-      toolbarControls={(
-        <>
-          <IconButton variant="ghost" size="icon" className="size-10 sm:size-8" tooltip="Zoom out" disabled={!zoom.canZoomOut} onClick={zoom.zoomOut}><MinusIcon /></IconButton>
-          <IconButton variant="ghost" size="icon" className="size-10 sm:size-8" tooltip="Reset zoom" disabled={zoom.isDefault} onClick={zoom.reset}><RotateCcwIcon /></IconButton>
-          <IconButton variant="ghost" size="icon" className="size-10 sm:size-8" tooltip="Zoom in" disabled={!zoom.canZoomIn} onClick={zoom.zoomIn}><PlusIcon /></IconButton>
-        </>
-      )}
+      toolbarControls={renderMermaidZoomButtons({ zoom, size: "icon", className: "size-10 sm:size-8" })}
     >
       <MermaidZoomCanvas svg={svg} zoom={zoom} onBackdropClick={() => onOpenChange(false)} />
     </LazyMessageBlockFullscreenModal>
@@ -825,7 +820,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
     >
       <MessageBlockActionBar
         placement="header"
-        leading={<span className="font-mono">Diagram</span>}
+        leading={<span className="font-mono">{m.community_messages_diagram_label()}</span>}
         ariaLabel="Diagram actions"
         data-streamdown="mermaid-block-actions"
         visible={copied}
@@ -833,7 +828,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
       >
         {actions.onQuoteBlock && (
           <MessageBlockActionButton
-            label={community_messages_quote_block()}
+            label={m.community_messages_quote_block()}
             onClick={() => {
               const payload = buildMermaidBlockQuote(restoredChart)
               if (payload) actions.onQuoteBlock?.(payload)
@@ -843,14 +838,18 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton
-          label={copied ? "Copied" : "Copy diagram text"}
+          label={copied ? m.common_state_copied() : m.community_messages_block_copy_diagram()}
           onClick={() => void copyText(restoredChart)}
         >
           {copied ? <Check /> : <Copy />}
         </MessageBlockActionButton>
         {hasOverflow && (
           <MessageBlockActionButton
-            label={expanded ? "Collapse diagram" : "Expand diagram"}
+            label={
+              expanded
+                ? m.community_messages_block_collapse_diagram()
+                : m.community_messages_block_expand_diagram()
+            }
             pressed={expanded}
             onClick={() => setExpanded((prev) => !prev)}
           >
@@ -858,10 +857,12 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton
-          label={openPane ? "Open in side panel" : "View fullscreen"}
+          label={paneActionLabel(Boolean(openPane))}
           disabled={!svg}
           onClick={() => openPane && svg ? openPane({
-            key: `block:mermaid:${storageKey ?? restoredChart.slice(0, 80)}`, title: "Diagram", icon: "diagram",
+            key: `block:mermaid:${storageKey ?? restoredChart.slice(0, 80)}`,
+            title: m.community_messages_diagram_label(),
+            icon: "diagram",
             quoteSource: buildBlockPaneQuoteSource(actions, viewportRef.current),
             body: <MermaidPaneView svg={svg} />,
           }) : setFullscreenOpen(true)}
@@ -880,12 +881,12 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
         {loading && !markup && (
           <div
             role="status"
-            aria-label={community_messages_diagram_loading()}
+            aria-label={m.community_messages_diagram_loading()}
             aria-busy="true"
             data-share-pending="true"
             className="flex flex-col items-center justify-center py-6"
           >
-            <span className="sr-only">{community_messages_diagram_loading()}</span>
+            <span className="sr-only">{m.community_messages_diagram_loading()}</span>
             <div aria-hidden="true" className="flex w-full max-w-sm flex-col items-center gap-3">
               <Skeleton className="h-9 w-36 rounded-lg" />
               <Skeleton className="h-4 w-0.5 rounded-full" />
@@ -901,9 +902,9 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
         {error && !markup && (
           <div role="alert" className="flex flex-col gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs">{community_messages_diagram_load_error()}</span>
+              <span className="text-xs">{m.community_messages_diagram_load_error()}</span>
               <Button type="button" variant="outline" size="sm" onClick={retry}>
-                {common_action_retry()}
+                {m.common_action_retry()}
               </Button>
             </div>
             <ScrollArea
@@ -920,7 +921,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
         {markup && (
           <div
             role="img"
-            aria-label={community_messages_diagram_label()}
+            aria-label={m.community_messages_diagram_label()}
             className="flex justify-center [&_svg]:h-auto [&_svg]:max-w-full"
             dangerouslySetInnerHTML={markup}
           />

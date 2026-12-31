@@ -2,10 +2,22 @@
 
 import { common_label_message } from "#paraglide/messages/common_label_message"
 import { community_messages_reacted_by } from "#paraglide/messages/community_messages_reacted_by"
+import { community_messages_reaction_aria_hover } from "#paraglide/messages/community_messages_reaction_aria_hover"
+import { community_messages_reaction_aria_touch } from "#paraglide/messages/community_messages_reaction_aria_touch"
+import { community_messages_reaction_count_one } from "#paraglide/messages/community_messages_reaction_count_one"
+import { community_messages_reaction_count_other } from "#paraglide/messages/community_messages_reaction_count_other"
+import {
+  community_messages_reaction_state_not_reacted,
+} from "#paraglide/messages/community_messages_reaction_state_not_reacted"
+import {
+  community_messages_reaction_state_reacted,
+} from "#paraglide/messages/community_messages_reaction_state_reacted"
 import { community_messages_reaction_types_aria } from "#paraglide/messages/community_messages_reaction_types_aria"
 import { community_messages_reactions_empty } from "#paraglide/messages/community_messages_reactions_empty"
 import { community_messages_reactions_group_aria } from "#paraglide/messages/community_messages_reactions_group_aria"
-import { community_messages_reactions_loading_aria } from "#paraglide/messages/community_messages_reactions_loading_aria"
+import {
+  community_messages_reactions_loading_aria,
+} from "#paraglide/messages/community_messages_reactions_loading_aria"
 import { Smile } from "@/components/icons/lucide"
 import { EmptyState } from "../empty-state"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
@@ -146,13 +158,23 @@ function ReactionChip({
   }
   useEffect(() => clearHold, [])
 
+  const countLabel = reaction.count === 1
+    ? community_messages_reaction_count_one({ count: reaction.count })
+    : community_messages_reaction_count_other({ count: reaction.count })
+  const stateLabel = reaction.me
+    ? community_messages_reaction_state_reacted()
+    : community_messages_reaction_state_not_reacted()
+  const chipAriaLabel = hoverCapable
+    ? community_messages_reaction_aria_hover({ emoji: reaction.emoji, countLabel, stateLabel })
+    : community_messages_reaction_aria_touch({ emoji: reaction.emoji, countLabel, stateLabel })
+
   const chip = (
     <button
       ref={buttonRef}
       type="button"
       data-testid={tid.reactionChip(messageId, reaction.emoji)}
       data-message-reaction={reaction.emoji}
-      aria-label={`${reaction.emoji}, ${reaction.count} ${reaction.count === 1 ? "reaction" : "reactions"}, ${reaction.me ? "you reacted" : "you have not reacted"}. Press to toggle${hoverCapable ? "" : "; long press for details"}`}
+      aria-label={chipAriaLabel}
       aria-pressed={reaction.me}
       aria-haspopup={hoverCapable ? undefined : "dialog"}
       className={[

@@ -1,8 +1,17 @@
 "use client"
 
 import { community_messages_alook_page_label } from "#paraglide/messages/community_messages_alook_page_label"
+import { community_messages_markdown_web_preview } from "#paraglide/messages/community_messages_markdown_web_preview"
 import { community_messages_original_deleted } from "#paraglide/messages/community_messages_original_deleted"
-import { community_messages_reply_earlier_fallback } from "#paraglide/messages/community_messages_reply_earlier_fallback"
+import {
+  community_messages_reply_earlier_fallback,
+} from "#paraglide/messages/community_messages_reply_earlier_fallback"
+import { community_messages_share_file_kind_audio } from "#paraglide/messages/community_messages_share_file_kind_audio"
+import { community_messages_share_file_kind_file } from "#paraglide/messages/community_messages_share_file_kind_file"
+import { community_messages_share_file_kind_video } from "#paraglide/messages/community_messages_share_file_kind_video"
+import {
+  community_settings_channels_deleted_user,
+} from "#paraglide/messages/community_settings_channels_deleted_user"
 import { memo, useRef } from "react"
 import { Film } from "lucide-react"
 import { Code2Icon, FileText, Globe, Volume2 } from "@/components/icons/lucide"
@@ -32,10 +41,12 @@ function shareFileKindMeta(attachment: FileAttachment): {
   icon: "video" | "audio" | "html" | "file"
 } {
   const mime = attachment.contentType?.toLowerCase() ?? ""
-  if (mime.startsWith("video/")) return { label: "Video", icon: "video" }
-  if (mime.startsWith("audio/")) return { label: "Audio", icon: "audio" }
-  if (mime === "text/html" || /\.html?$/i.test(attachment.name)) return { label: "Web preview", icon: "html" }
-  return { label: "File", icon: "file" }
+  if (mime.startsWith("video/")) return { label: community_messages_share_file_kind_video(), icon: "video" }
+  if (mime.startsWith("audio/")) return { label: community_messages_share_file_kind_audio(), icon: "audio" }
+  if (mime === "text/html" || /\.html?$/i.test(attachment.name)) {
+    return { label: community_messages_markdown_web_preview(), icon: "html" }
+  }
+  return { label: community_messages_share_file_kind_file(), icon: "file" }
 }
 
 function ShareFileIcon({ kind }: { kind: "video" | "audio" | "html" | "file" }) {
@@ -149,7 +160,7 @@ export const ShareCard = memo(function ShareCard({
                         : (
                             <div data-share-identity-id={msg.authorId} className="size-10 shrink-0">
                               <Avatar
-                                label={author?.name ?? msg.authorName ?? "Deleted user"}
+                                label={author?.name ?? msg.authorName ?? community_settings_channels_deleted_user()}
                                 src={author?.avatar}
                                 seed={msg.authorId}
                                 size={40}
