@@ -127,21 +127,36 @@ const metadataProjection = {
   disabledAt: communityPushDevice.disabledAt,
 };
 
+function buildPushDeviceOwnershipProof(input: {
+  userId: string;
+  providerTokenHash?: string;
+  previousProviderTokenHash?: string;
+}) {
+  return or(
+    eq(communityPushDevice.userId, input.userId),
+    input.providerTokenHash
+      ? eq(communityPushDevice.providerTokenHash, input.providerTokenHash)
+      : undefined,
+    input.previousProviderTokenHash
+      ? eq(communityPushDevice.providerTokenHash, input.previousProviderTokenHash)
+      : undefined,
+  );
+}
+
+function activeInstallationWhere(userId: string, installationId: string) {
+  return and(
+    eq(communityPushDevice.installationId, installationId),
+    eq(communityPushDevice.userId, userId),
+    isNull(communityPushDevice.disabledAt),
+  );
+}
+
 export async function registerPushDevice(
   db: Database,
   input: RegisterPushDeviceInput,
 ): Promise<RegisterPushDeviceResult> {
   const capabilities = normalizePushDeviceCapabilityMask(input.capabilities);
-  const ownershipProof = or(
-    eq(communityPushDevice.userId, input.userId),
-    eq(communityPushDevice.providerTokenHash, input.providerTokenHash),
-    input.previousProviderTokenHash
-      ? eq(
-          communityPushDevice.providerTokenHash,
-          input.previousProviderTokenHash,
-        )
-      : undefined,
-  );
+  const ownershipProof = buildPushDeviceOwnershipProof(input);
 
   // Preserve Live Activity & Direct Reply tokens across same-owner refreshes,
   // but wipe them atomically if ownership transfers to a different user.
@@ -275,18 +290,7 @@ export async function disablePushDevice(
   db: Database,
   input: DisablePushDeviceInput,
 ): Promise<boolean> {
-  const ownershipProof = or(
-    eq(communityPushDevice.userId, input.userId),
-    input.providerTokenHash
-      ? eq(communityPushDevice.providerTokenHash, input.providerTokenHash)
-      : undefined,
-    input.previousProviderTokenHash
-      ? eq(
-          communityPushDevice.providerTokenHash,
-          input.previousProviderTokenHash,
-        )
-      : undefined,
-  );
+  const ownershipProof = buildPushDeviceOwnershipProof(input);
 
   const rows = await db
     .update(communityPushDevice)
@@ -330,13 +334,7 @@ export async function updatePushDeviceLiveActivityTokens(
       liveActivityUpdatedAt: input.now,
       updatedAt: input.now,
     })
-    .where(
-      and(
-        eq(communityPushDevice.installationId, input.installationId),
-        eq(communityPushDevice.userId, input.userId),
-        isNull(communityPushDevice.disabledAt),
-      ),
-    )
+    .where(activeInstallationWhere(input.userId, input.installationId))
     .returning({ id: communityPushDevice.id });
   return rows.length > 0;
 }
@@ -352,13 +350,7 @@ export async function clearPushDeviceLiveActivityPushToken(
       liveActivityUpdatedAt: input.now,
       updatedAt: input.now,
     })
-    .where(
-      and(
-        eq(communityPushDevice.installationId, input.installationId),
-        eq(communityPushDevice.userId, input.userId),
-        isNull(communityPushDevice.disabledAt),
-      ),
-    )
+    .where(activeInstallationWhere(input.userId, input.installationId))
     .returning({ id: communityPushDevice.id });
   return rows.length > 0;
 }
@@ -375,13 +367,7 @@ export async function setPushDeviceDirectReplyTokenHash(
       directReplyTokenIssuedAt: input.now,
       updatedAt: input.now,
     })
-    .where(
-      and(
-        eq(communityPushDevice.installationId, input.installationId),
-        eq(communityPushDevice.userId, input.userId),
-        isNull(communityPushDevice.disabledAt),
-      ),
-    )
+    .where(activeInstallationWhere(input.userId, input.installationId))
     .returning({ id: communityPushDevice.id });
   return rows.length > 0;
 }

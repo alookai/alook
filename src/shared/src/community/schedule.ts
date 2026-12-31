@@ -1,14 +1,13 @@
 import { z } from "zod"
+import { utf8ByteLength } from "../lib/utf8"
 import { formatCanonicalMessageRef, formatRef, parseRef } from "./cli-contract"
+
+export { utf8ByteLength }
 
 export const SCHEDULE_TITLE_MAX_LENGTH = 160
 export const SCHEDULE_DESCRIPTION_MAX_LENGTH = 4000
 export const SCHEDULE_ACK_RESULT_MAX_BYTES = 1024
 export const SCHEDULE_DEFAULT_DURATION_MINUTES = 30
-
-export function utf8ByteLength(value: string): number {
-  return new TextEncoder().encode(value).byteLength
-}
 export const SCHEDULE_MIN_DURATION_MINUTES = 5
 export const SCHEDULE_MAX_DURATION_MINUTES = 1440
 export const SCHEDULE_MAX_RANGE_MS = 62 * 24 * 60 * 60 * 1000

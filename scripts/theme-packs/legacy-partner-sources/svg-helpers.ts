@@ -3,6 +3,163 @@ export interface LegacyPackSeedTokens {
   readonly dark: Readonly<Record<string, string>>
 }
 
+export interface PartnerCoreTokenSpec {
+  readonly background: string
+  readonly appFrame: string
+  readonly foreground: string
+  readonly card: string
+  readonly popover?: string
+  readonly paper: string
+  readonly settingsFrame?: string
+  readonly primary: string
+  readonly primaryForeground: string
+  readonly brandAccent?: string
+  readonly brandAccentForeground?: string
+  readonly secondary: string
+  readonly muted: string
+  readonly mutedForeground: string
+  readonly accent: string
+  readonly link: string
+  readonly border: string
+  readonly input: string
+  readonly radius?: string
+  readonly surfaceRaised?: string
+  readonly surfaceRecessed: string
+  readonly surfaceHover: string
+  readonly surfaceSelected: string
+  readonly messageDateDivider?: string
+  readonly sidebar: string
+  readonly sidebarAccent?: string
+  readonly sidebarAccentForeground?: string
+  readonly sidebarBorder: string
+  readonly codeBlockBg: string
+  readonly codeBlockFg?: string
+  readonly codeBlockBorder?: string
+  readonly diagramBg?: string
+  readonly diagramSurface?: string
+  readonly diagramBorder: string
+}
+
+export function buildPartnerCoreTokens(spec: PartnerCoreTokenSpec): Record<string, string> {
+  const brand = spec.brandAccent ?? spec.primary
+  const brandFg = spec.brandAccentForeground ?? spec.primaryForeground
+  const raised = spec.surfaceRaised ?? spec.card
+  return {
+    "--background": spec.background,
+    "--app-bg": spec.background,
+    "--app-frame": spec.appFrame,
+    "--foreground": spec.foreground,
+    "--card": spec.card,
+    "--card-foreground": spec.foreground,
+    "--popover": spec.popover ?? spec.card,
+    "--popover-foreground": spec.foreground,
+    "--paper": spec.paper,
+    "--settings-frame": spec.settingsFrame ?? spec.sidebar,
+    "--primary": spec.primary,
+    "--primary-foreground": spec.primaryForeground,
+    "--secondary": spec.secondary,
+    "--secondary-foreground": spec.foreground,
+    "--muted": spec.muted,
+    "--muted-foreground": spec.mutedForeground,
+    "--accent": spec.accent,
+    "--accent-foreground": spec.foreground,
+    "--link": spec.link,
+    "--running-bots-accent": brand,
+    "--border": spec.border,
+    "--input": spec.input,
+    "--ring": brand,
+    ...(spec.radius
+      ? {
+          "--radius": spec.radius,
+          "--shell-radius": spec.radius,
+          "--shell-edge-width": "1px",
+        }
+      : {}),
+    "--shell-edge-color": spec.border,
+    "--surface-base": spec.background,
+    "--surface-raised": raised,
+    "--surface-recessed": spec.surfaceRecessed,
+    "--surface-hover": spec.surfaceHover,
+    "--surface-selected": spec.surfaceSelected,
+    "--surface-border": spec.border,
+    "--message-date-divider": spec.messageDateDivider ?? spec.border,
+    "--sidebar": spec.sidebar,
+    "--sidebar-foreground": spec.foreground,
+    "--sidebar-primary": brand,
+    "--sidebar-primary-foreground": brandFg,
+    "--sidebar-accent": spec.sidebarAccent ?? spec.surfaceSelected,
+    "--sidebar-accent-foreground": spec.sidebarAccentForeground ?? spec.foreground,
+    "--sidebar-border": spec.sidebarBorder,
+    "--sidebar-ring": brand,
+    "--code-block-bg": spec.codeBlockBg,
+    "--code-block-fg": spec.codeBlockFg ?? spec.foreground,
+    "--code-block-border": spec.codeBlockBorder ?? spec.border,
+    "--diagram-bg": spec.diagramBg ?? spec.paper,
+    "--diagram-surface": spec.diagramSurface ?? raised,
+    "--diagram-border": spec.diagramBorder,
+    "--diagram-text": spec.foreground,
+    "--diagram-line": brand,
+  }
+}
+
+export interface LegacyPartnerTokenSpec extends PartnerCoreTokenSpec {
+  readonly statusOffline: string
+  readonly e1: string
+  readonly e2: string
+  readonly shimmer: string
+  readonly shimmerPeak: string
+  readonly bubbleGlow: string
+  readonly forumTagTextL: string
+  readonly forumTagTextC: string
+  readonly forumTagBgL?: string
+  readonly forumTagBgC?: string
+  readonly recessedShadow?: string
+  readonly extra: Readonly<Record<string, string>>
+}
+
+const LEGACY_STATUS_TOKENS = {
+  light: {
+    "--destructive": "oklch(0.55 0.21 25)",
+    "--warning": "oklch(0.6 0.14 70)",
+    "--approval-pass": "oklch(0.5 0.15 155)",
+    "--status-online": "oklch(0.56 0.17 145)",
+  },
+  dark: {
+    "--destructive": "oklch(0.704 0.191 22.216)",
+    "--warning": "oklch(0.76 0.1 75)",
+    "--approval-pass": "oklch(0.8 0.14 155)",
+    "--status-online": "oklch(0.75 0.18 145)",
+  },
+} as const
+
+export function buildLegacyPartnerTokens(
+  mode: "light" | "dark",
+  spec: LegacyPartnerTokenSpec,
+): Readonly<Record<string, string>> {
+  const brand = spec.brandAccent ?? spec.primary
+  const brandFg = spec.brandAccentForeground ?? spec.primaryForeground
+  return {
+    ...buildPartnerCoreTokens(spec),
+    ...LEGACY_STATUS_TOKENS[mode],
+    "--status-offline": spec.statusOffline,
+    "--inbox-unread": brand,
+    "--inbox-unread-foreground": brandFg,
+    ...(spec.recessedShadow !== undefined
+      ? { "--surface-recessed-shadow": spec.recessedShadow }
+      : {}),
+    "--e1": spec.e1,
+    "--e2": spec.e2,
+    "--shimmer": spec.shimmer,
+    "--shimmer-peak": spec.shimmerPeak,
+    "--bubble-glow": spec.bubbleGlow,
+    "--forum-tag-text-l": spec.forumTagTextL,
+    "--forum-tag-text-c": spec.forumTagTextC,
+    "--forum-tag-bg-l": spec.forumTagBgL ?? "0.93",
+    "--forum-tag-bg-c": spec.forumTagBgC ?? "0.03",
+    ...spec.extra,
+  }
+}
+
 export interface LegacySlotSvgs {
   readonly ambient: string
   readonly motif: string

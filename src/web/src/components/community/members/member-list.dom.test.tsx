@@ -17,18 +17,50 @@ const VIEWER_USER = {
   avatarVersion: 1,
 }
 
-function makeMembers(count: number): Member[] {
-  return Array.from({ length: count }, (_, i) => ({
-    id: `mem-${i}`,
-    userId: `u-${i}`,
-    name: `Member${i}`,
-    discriminator: String(i).padStart(4, "0"),
-    avatar: "M",
+function makeMember(overrides: Partial<Member> & { id: string; userId: string; name: string }): Member {
+  return {
+    discriminator: "0001",
+    avatar: overrides.name[0] ?? "M",
     avatarVersion: 1,
-    role: i === 0 ? "owner" : "member",
+    role: "member",
     status: "online",
     sub: "",
-  }))
+    ...overrides,
+  }
+}
+
+function makeMembers(count: number): Member[] {
+  return Array.from({ length: count }, (_, i) =>
+    makeMember({
+      id: `mem-${i}`,
+      userId: `u-${i}`,
+      name: `Member${i}`,
+      discriminator: String(i).padStart(4, "0"),
+      avatar: "M",
+      role: i === 0 ? "owner" : "member",
+    }),
+  )
+}
+
+async function createMemberListHarness() {
+  const { client, registry } = await createCommunityQueryOwner("viewer", {
+    defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+  })
+  const wrap = (props: React.ComponentProps<typeof MemberList>) => (
+    <CommunityTestProvider client={client} registry={registry} retainOwner>
+      <CurrentUserProvider initialUser={VIEWER_USER}>
+        <MemberList {...props} />
+      </CurrentUserProvider>
+    </CommunityTestProvider>
+  )
+  const renderList = (props: React.ComponentProps<typeof MemberList>) => {
+    const view = render(wrap(props))
+    return {
+      ...view,
+      rerenderList: (nextProps: React.ComponentProps<typeof MemberList>) => view.rerender(wrap(nextProps)),
+    }
+  }
+  return { client, registry, renderList }
 }
 
 describe("MemberList deferred scroll-element attachment", () => {
@@ -37,9 +69,7 @@ describe("MemberList deferred scroll-element attachment", () => {
   })
 
   it("paints visible rows immediately from initialRect before rAF and attaches ResizeObserver on the next frame", async () => {
-    const { client, registry } = await createCommunityQueryOwner("viewer", {
-      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
-    })
+    const { renderList } = await createMemberListHarness()
 
     const rafCallbacks = new Map<number, FrameRequestCallback>()
     let nextRafId = 1
@@ -62,15 +92,9 @@ describe("MemberList deferred scroll-element attachment", () => {
       disconnect() {}
     } as unknown as typeof ResizeObserver
 
-    let view: ReturnType<typeof render> | null = null
+    let view: ReturnType<typeof renderList> | null = null
     try {
-      view = render(
-        <CommunityTestProvider client={client} registry={registry} retainOwner>
-          <CurrentUserProvider initialUser={VIEWER_USER}>
-            <MemberList scopeId="srv-defer" members={makeMembers(30)} />
-          </CurrentUserProvider>
-        </CommunityTestProvider>,
-      )
+      view = renderList({ scopeId: "srv-defer", members: makeMembers(30) })
 
       // Frame 1: rows are already painted from MEMBER_LIST_INITIAL_RECT with zero blank flash
       const initialRows = view.container.querySelectorAll('[data-testid^="community-member-row-"]')
@@ -94,13 +118,7 @@ describe("MemberList deferred scroll-element attachment", () => {
 
       // Unmount while a fresh instance has a pending rAF cancels it cleanly
       view.unmount()
-      view = render(
-        <CommunityTestProvider client={client} registry={registry} retainOwner>
-          <CurrentUserProvider initialUser={VIEWER_USER}>
-            <MemberList scopeId="srv-cancel" members={makeMembers(5)} />
-          </CurrentUserProvider>
-        </CommunityTestProvider>,
-      )
+      view = renderList({ scopeId: "srv-cancel", members: makeMembers(5) })
       view.unmount()
       view = null
       expect(cancelRafSpy).toHaveBeenCalled()
@@ -111,34 +129,29 @@ describe("MemberList deferred scroll-element attachment", () => {
   })
 
   it("switches between Can post and Read-only tabs and puts Allow posting / Set to read-only in the member context menu for admins", async () => {
-    const { client, registry } = await createCommunityQueryOwner("viewer", {
-      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
-    })
+    const { renderList } = await createMemberListHarness()
     const onTogglePoster = vi.fn()
     const roster: Member[] = [
-      { id: "m-owner", userId: "u-owner", name: "Alice", discriminator: "0001", avatar: "A", avatarVersion: 1, role: "owner", status: "online", sub: "" },
-      { id: "m-admin", userId: "u-admin", name: "Carol", discriminator: "0003", avatar: "C", avatarVersion: 1, role: "admin", status: "online", sub: "" },
-      { id: "m-allowed", userId: "u-bob", name: "Bob", discriminator: "0002", avatar: "B", avatarVersion: 1, role: "member", status: "online", sub: "" },
-      { id: "m-readonly", userId: "u-dan", name: "Dan", discriminator: "0004", avatar: "D", avatarVersion: 1, role: "member", status: "offline", sub: "", kind: "bot" },
+      makeMember({ id: "m-owner", userId: "u-owner", name: "Alice", discriminator: "0001", role: "owner" }),
+      makeMember({ id: "m-admin", userId: "u-admin", name: "Carol", discriminator: "0003", role: "admin" }),
+      makeMember({ id: "m-allowed", userId: "u-bob", name: "Bob", discriminator: "0002" }),
+      makeMember({
+        id: "m-readonly",
+        userId: "u-dan",
+        name: "Dan",
+        discriminator: "0004",
+        status: "offline",
+        kind: "bot",
+      }),
     ]
 
-    const adminView = render(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="readonly-admin"
-            members={roster}
-            myRole="owner"
-            currentUserId="u-owner"
-            readOnlyPosters={{
-              allowedUserIds: new Set(["u-bob"]),
-              canManage: true,
-              onTogglePoster,
-            }}
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    const adminView = renderList({
+      scopeId: "readonly-admin",
+      members: roster,
+      myRole: "owner",
+      currentUserId: "u-owner",
+      readOnlyPosters: { allowedUserIds: new Set(["u-bob"]), canManage: true, onTogglePoster },
+    })
 
     expect(adminView.getByTestId(tid.memberListTabCanPost)).toHaveTextContent("Can post3")
     expect(adminView.getByTestId(tid.memberListTabReadOnly)).toHaveTextContent("Read-only1")
@@ -166,22 +179,13 @@ describe("MemberList deferred scroll-element attachment", () => {
     adminView.unmount()
 
     // Non-admin sees the same tabs without context menu toggle items.
-    const viewerView = render(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="readonly-member"
-            members={roster}
-            myRole="member"
-            currentUserId="u-bob"
-            readOnlyPosters={{
-              allowedUserIds: new Set(["u-bob"]),
-              canManage: false,
-            }}
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    const viewerView = renderList({
+      scopeId: "readonly-member",
+      members: roster,
+      myRole: "member",
+      currentUserId: "u-bob",
+      readOnlyPosters: { allowedUserIds: new Set(["u-bob"]), canManage: false },
+    })
     expect(viewerView.getByTestId(tid.memberListTabCanPost)).toHaveTextContent("Can post3")
     expect(viewerView.getByTestId(tid.memberListTabReadOnly)).toHaveTextContent("Read-only1")
     fireEvent.contextMenu(viewerView.getByTestId(tid.memberRow("u-bob")))
@@ -190,41 +194,43 @@ describe("MemberList deferred scroll-element attachment", () => {
   })
 
   it("hides no-access bots from regular members and lets admins manage 3-tier permissions via tabs and context menu without public add/remove buttons", async () => {
-    const { client, registry } = await createCommunityQueryOwner("viewer", {
-      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
-    })
+    const { renderList } = await createMemberListHarness()
     const onSetPermission = vi.fn()
     const onResetPermission = vi.fn()
     const roster: Member[] = [
-      { id: "m-owner", userId: "u-owner", name: "Owner", discriminator: "0001", avatar: "O", avatarVersion: 1, role: "owner", status: "online", sub: "" },
-      { id: "m-bob", userId: "u-bob", name: "Bob", discriminator: "0002", avatar: "B", avatarVersion: 1, role: "member", status: "online", sub: "" },
-      { id: "m-b-admin", userId: "b-admin", name: "AdminBot", discriminator: "0003", avatar: "A", avatarVersion: 1, role: "member", status: "online", sub: "", kind: "bot" },
-      { id: "m-b-read", userId: "b-read", name: "ReaderBot", discriminator: "0004", avatar: "R", avatarVersion: 1, role: "member", status: "online", sub: "", kind: "bot" },
-      { id: "m-b-none", userId: "b-none", name: "HiddenBot", discriminator: "0005", avatar: "H", avatarVersion: 1, role: "member", status: "offline", sub: "", kind: "bot" },
+      makeMember({ id: "m-owner", userId: "u-owner", name: "Owner", discriminator: "0001", role: "owner" }),
+      makeMember({ id: "m-bob", userId: "u-bob", name: "Bob", discriminator: "0002" }),
+      makeMember({ id: "m-b-admin", userId: "b-admin", name: "AdminBot", discriminator: "0003", kind: "bot" }),
+      makeMember({ id: "m-b-read", userId: "b-read", name: "ReaderBot", discriminator: "0004", kind: "bot" }),
+      makeMember({
+        id: "m-b-none",
+        userId: "b-none",
+        name: "HiddenBot",
+        discriminator: "0005",
+        status: "offline",
+        kind: "bot",
+      }),
     ]
+    const sharedPosters = {
+      allowedUserIds: new Set(["b-admin"]),
+      isReadOnlyChannel: false,
+      botDefaultPermission: "none" as const,
+      readOnlyUserIds: new Set(["b-read"]),
+      noAccessUserIds: new Set(["b-none"]),
+      overridesByUserId: new Map<"b-admin" | "b-read", "write" | "read">([
+        ["b-admin", "write"],
+        ["b-read", "read"],
+      ]),
+    }
 
     // Regular member: hidden bot is excluded, no "No access" tab, no Add member button on public channel.
-    const memberView = render(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="unified-member"
-            members={roster}
-            myRole="member"
-            currentUserId="u-bob"
-            readOnlyPosters={{
-              allowedUserIds: new Set(["b-admin"]),
-              canManage: false,
-              isReadOnlyChannel: false,
-              botDefaultPermission: "none",
-              readOnlyUserIds: new Set(["b-read"]),
-              noAccessUserIds: new Set(["b-none"]),
-              overridesByUserId: new Map([["b-admin", "write"], ["b-read", "read"]]),
-            }}
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    const memberView = renderList({
+      scopeId: "unified-member",
+      members: roster,
+      myRole: "member",
+      currentUserId: "u-bob",
+      readOnlyPosters: { ...sharedPosters, canManage: false },
+    })
     expect(memberView.getByTestId(tid.memberListTabCanPost)).toHaveTextContent("Can post3")
     expect(memberView.getByTestId(tid.memberListTabReadOnly)).toHaveTextContent("Read-only1")
     expect(memberView.queryByTestId(tid.memberListTabNoAccess)).toBeNull()
@@ -233,29 +239,13 @@ describe("MemberList deferred scroll-element attachment", () => {
     memberView.unmount()
 
     // Admin: sees all 3 tabs including No access, can promote HiddenBot to Can write and reset overrides.
-    const adminView = render(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="unified-admin"
-            members={roster}
-            myRole="admin"
-            currentUserId="u-owner"
-            readOnlyPosters={{
-              allowedUserIds: new Set(["b-admin"]),
-              canManage: true,
-              isReadOnlyChannel: false,
-              botDefaultPermission: "none",
-              readOnlyUserIds: new Set(["b-read"]),
-              noAccessUserIds: new Set(["b-none"]),
-              overridesByUserId: new Map([["b-admin", "write"], ["b-read", "read"]]),
-              onSetPermission,
-              onResetPermission,
-            }}
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    const adminView = renderList({
+      scopeId: "unified-admin",
+      members: roster,
+      myRole: "admin",
+      currentUserId: "u-owner",
+      readOnlyPosters: { ...sharedPosters, canManage: true, onSetPermission, onResetPermission },
+    })
     expect(adminView.getByTestId(tid.memberListTabCanPost)).toHaveTextContent("Can post3")
     expect(adminView.getByTestId(tid.memberListTabReadOnly)).toHaveTextContent("Read-only1")
     expect(adminView.getByTestId(tid.memberListTabNoAccess)).toHaveTextContent("No access1")
@@ -267,14 +257,12 @@ describe("MemberList deferred scroll-element attachment", () => {
   })
 
   it("renders admin Bot permissions dropdown in header, switches permissions without duplicate calls, and switches icon to BotOff on none", async () => {
-    const { client, registry } = await createCommunityQueryOwner("viewer", {
-      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
-    })
+    const { renderList } = await createMemberListHarness()
     const onSetBotDefaultPermission = vi.fn()
     const onAddMember = vi.fn()
     const roster: Member[] = [
-      { id: "m-owner", userId: "u-owner", name: "Alice", discriminator: "0001", avatar: "A", avatarVersion: 1, role: "owner", status: "online", sub: "" },
-      { id: "m-bot", userId: "b-1", name: "OpsBot", discriminator: "0002", avatar: "O", avatarVersion: 1, role: "member", status: "online", sub: "", kind: "bot" },
+      makeMember({ id: "m-owner", userId: "u-owner", name: "Alice", discriminator: "0001", role: "owner" }),
+      makeMember({ id: "m-bot", userId: "b-1", name: "OpsBot", discriminator: "0002", kind: "bot" }),
     ]
 
     const renderView = (opts: {
@@ -283,32 +271,26 @@ describe("MemberList deferred scroll-element attachment", () => {
       actionsEnabled?: boolean
       withAddMember?: boolean
     }) =>
-      render(
-        <CommunityTestProvider client={client} registry={registry} retainOwner>
-          <CurrentUserProvider initialUser={VIEWER_USER}>
-            <MemberList
-              scopeId="bot-perm-admin"
-              members={roster}
-              myRole="admin"
-              currentUserId="u-owner"
-              actionsEnabled={opts.actionsEnabled ?? true}
-              onSearch={vi.fn()}
-              onAddMember={opts.withAddMember ? onAddMember : undefined}
-              readOnlyPosters={{
-                allowedUserIds: new Set(),
-                canManage: true,
-                isReadOnlyChannel: false,
-                botDefaultPermission: opts.botDefaultPermission ?? "write",
-                readOnlyUserIds: opts.botDefaultPermission === "read" ? new Set(["b-1"]) : new Set(),
-                noAccessUserIds: opts.botDefaultPermission === "none" ? new Set(["b-1"]) : new Set(),
-                overridesByUserId: new Map(),
-                onSetBotDefaultPermission,
-                botDefaultPermissionPending: opts.botDefaultPermissionPending ?? false,
-              }}
-            />
-          </CurrentUserProvider>
-        </CommunityTestProvider>,
-      )
+      renderList({
+        scopeId: "bot-perm-admin",
+        members: roster,
+        myRole: "admin",
+        currentUserId: "u-owner",
+        actionsEnabled: opts.actionsEnabled ?? true,
+        onSearch: vi.fn(),
+        onAddMember: opts.withAddMember ? onAddMember : undefined,
+        readOnlyPosters: {
+          allowedUserIds: new Set(),
+          canManage: true,
+          isReadOnlyChannel: false,
+          botDefaultPermission: opts.botDefaultPermission ?? "write",
+          readOnlyUserIds: opts.botDefaultPermission === "read" ? new Set(["b-1"]) : new Set(),
+          noAccessUserIds: opts.botDefaultPermission === "none" ? new Set(["b-1"]) : new Set(),
+          overridesByUserId: new Map(),
+          onSetBotDefaultPermission,
+          botDefaultPermissionPending: opts.botDefaultPermissionPending ?? false,
+        },
+      })
 
     const view = renderView({ botDefaultPermission: "write", withAddMember: true })
     const trigger = view.getByTestId(tid.memberListBotPermissionsTrigger)
@@ -358,98 +340,64 @@ describe("MemberList deferred scroll-element attachment", () => {
   })
 
   it("hides Bot permissions dropdown for non-admins, threads without handler, and DMs/Group DMs", async () => {
-    const { client, registry } = await createCommunityQueryOwner("viewer", {
-      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
-    })
-    const roster: Member[] = [
-      { id: "m-1", userId: "u-1", name: "Alice", discriminator: "0001", avatar: "A", avatarVersion: 1, role: "owner", status: "online", sub: "" },
-    ]
+    const { renderList } = await createMemberListHarness()
+    const roster: Member[] = [makeMember({ id: "m-1", userId: "u-1", name: "Alice", role: "owner" })]
 
     // Non-admin viewer (even if a callback is accidentally passed).
-    const nonAdminView = render(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="bot-perm-non-admin"
-            members={roster}
-            myRole="member"
-            currentUserId="u-2"
-            onSearch={vi.fn()}
-            readOnlyPosters={{
-              allowedUserIds: new Set(),
-              canManage: false,
-              botDefaultPermission: "write",
-              onSetBotDefaultPermission: vi.fn(),
-            }}
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    const nonAdminView = renderList({
+      scopeId: "bot-perm-non-admin",
+      members: roster,
+      myRole: "member",
+      currentUserId: "u-2",
+      onSearch: vi.fn(),
+      readOnlyPosters: {
+        allowedUserIds: new Set(),
+        canManage: false,
+        botDefaultPermission: "write",
+        onSetBotDefaultPermission: vi.fn(),
+      },
+    })
     expect(nonAdminView.queryByTestId(tid.memberListBotPermissionsTrigger)).toBeNull()
     nonAdminView.unmount()
 
     // Thread/child channel (canManage true for per-member context menu, but no channel-level handler).
-    const threadView = render(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="bot-perm-thread"
-            members={roster}
-            myRole="admin"
-            currentUserId="u-1"
-            onSearch={vi.fn()}
-            readOnlyPosters={{
-              allowedUserIds: new Set(),
-              canManage: true,
-              botDefaultPermission: "write",
-            }}
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    const threadView = renderList({
+      scopeId: "bot-perm-thread",
+      members: roster,
+      myRole: "admin",
+      currentUserId: "u-1",
+      onSearch: vi.fn(),
+      readOnlyPosters: { allowedUserIds: new Set(), canManage: true, botDefaultPermission: "write" },
+    })
     expect(threadView.queryByTestId(tid.memberListBotPermissionsTrigger)).toBeNull()
     threadView.unmount()
 
     // DM / Group DM (no readOnlyPosters at all).
-    const dmView = render(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="bot-perm-dm"
-            members={roster}
-            onSearch={vi.fn()}
-            onAddMember={vi.fn()}
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    const dmView = renderList({
+      scopeId: "bot-perm-dm",
+      members: roster,
+      onSearch: vi.fn(),
+      onAddMember: vi.fn(),
+    })
     expect(dmView.queryByTestId(tid.memberListBotPermissionsTrigger)).toBeNull()
     dmView.unmount()
   })
 
   it("renders matching toolbar skeleton slots and scroll-fade viewport while loading", async () => {
-    const { client, registry } = await createCommunityQueryOwner("viewer", {
-      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    const { renderList } = await createMemberListHarness()
+    const loadingView = renderList({
+      scopeId: "loading-toolbar",
+      members: [],
+      loading: true,
+      onSearch: vi.fn(),
+      onAddMember: vi.fn(),
+      readOnlyPosters: {
+        allowedUserIds: new Set(),
+        canManage: true,
+        botDefaultPermission: "write",
+        onSetBotDefaultPermission: vi.fn(),
+      },
     })
-    const loadingView = render(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="loading-toolbar"
-            members={[]}
-            loading
-            onSearch={vi.fn()}
-            onAddMember={vi.fn()}
-            readOnlyPosters={{
-              allowedUserIds: new Set(),
-              canManage: true,
-              botDefaultPermission: "write",
-              onSetBotDefaultPermission: vi.fn(),
-            }}
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
     const aside = loadingView.container.querySelector("aside")
     expect(aside).not.toBeNull()
     const toolbar = aside?.firstElementChild
@@ -460,52 +408,14 @@ describe("MemberList deferred scroll-element attachment", () => {
   })
 
   it("renders top-heavy spacing on subsequent group headings with member-list-group-header", async () => {
-    const { client, registry } = await createCommunityQueryOwner("viewer", {
-      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
-    })
+    const { renderList } = await createMemberListHarness()
     const roster: Member[] = [
-      {
-        id: "m-owner",
-        userId: "u-owner",
-        name: "Owner",
-        discriminator: "0001",
-        avatar: "O",
-        avatarVersion: 1,
-        role: "owner",
-        status: "online",
-        sub: "",
-      },
-      {
-        id: "m-online",
-        userId: "u-online",
-        name: "Alice",
-        discriminator: "0002",
-        avatar: "A",
-        avatarVersion: 1,
-        role: "member",
-        status: "online",
-        sub: "",
-      },
-      {
-        id: "m-offline",
-        userId: "u-offline",
-        name: "Bob",
-        discriminator: "0003",
-        avatar: "B",
-        avatarVersion: 1,
-        role: "member",
-        status: "offline",
-        sub: "",
-      },
+      makeMember({ id: "m-owner", userId: "u-owner", name: "Owner", discriminator: "0001", role: "owner" }),
+      makeMember({ id: "m-online", userId: "u-online", name: "Alice", discriminator: "0002" }),
+      makeMember({ id: "m-offline", userId: "u-offline", name: "Bob", discriminator: "0003", status: "offline" }),
     ]
 
-    const view = render(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList scopeId="heading-proximity" members={roster} />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    const view = renderList({ scopeId: "heading-proximity", members: roster })
 
     const headers = [...view.container.querySelectorAll('[data-slot="member-list-group-header"]')]
     expect(headers).toHaveLength(3)
@@ -517,93 +427,55 @@ describe("MemberList deferred scroll-element attachment", () => {
     expect(headers[2]!.className).toContain("pt-4")
     expect(headers[2]!.className).toContain("pb-0.5")
 
-    view.rerender(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="heading-proximity"
-            members={roster}
-            failed
-            error={new ApiError("Couldn't connect. Try another network.", 403, undefined, "/api/community/members", {
-              kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false,
-            })}
-            onRetry={vi.fn()}
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    view.rerenderList({
+      scopeId: "heading-proximity",
+      members: roster,
+      failed: true,
+      error: new ApiError("Couldn't connect. Try another network.", 403, undefined, "/api/community/members", {
+        kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false,
+      }),
+      onRetry: vi.fn(),
+    })
     expect(view.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network.")
 
-    view.rerender(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="heading-proximity"
-            members={roster}
-            known
-            failed
-            error={new Error("raw member refresh failure")}
-            onRetry={vi.fn()}
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    view.rerenderList({
+      scopeId: "heading-proximity",
+      members: roster,
+      known: true,
+      failed: true,
+      error: new Error("raw member refresh failure"),
+      onRetry: vi.fn(),
+    })
     expect(view.getByRole("alert")).toHaveTextContent("Couldn't refresh members.")
 
-    view.rerender(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="heading-proximity"
-            members={[]}
-            known={false}
-            failed
-            error={new Error("raw member load failure")}
-            onRetry={vi.fn()}
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    view.rerenderList({
+      scopeId: "heading-proximity",
+      members: [],
+      known: false,
+      failed: true,
+      error: new Error("raw member load failure"),
+      onRetry: vi.fn(),
+    })
     expect(view.getByRole("alert")).toHaveTextContent("Couldn't load members.")
     view.unmount()
   })
 
   it("uses scrollable TabsList without grid-cols-3 collision or stacked header border-b dividers", async () => {
-    const { client, registry } = await createCommunityQueryOwner("viewer", {
-      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
-    })
-    const roster: Member[] = [
-      {
-        id: "m-1",
-        userId: "u-1",
-        name: "Alice",
-        discriminator: "0001",
-        avatar: "A",
-        avatarVersion: 1,
-        role: "owner",
-        status: "online",
-        sub: "",
+    const { renderList } = await createMemberListHarness()
+    const roster: Member[] = [makeMember({ id: "m-1", userId: "u-1", name: "Alice", role: "owner" })]
+    const view = renderList({
+      scopeId: "scrollable-tabs-check",
+      members: roster,
+      myRole: "admin",
+      currentUserId: "u-1",
+      onSearch: vi.fn(),
+      readOnlyPosters: {
+        allowedUserIds: new Set(),
+        canManage: true,
+        botDefaultPermission: "write",
+        onSetBotDefaultPermission: vi.fn(),
       },
-    ]
-    const view = render(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="scrollable-tabs-check"
-            members={roster}
-            myRole="admin"
-            currentUserId="u-1"
-            onSearch={vi.fn()}
-            readOnlyPosters={{
-              allowedUserIds: new Set(),
-              canManage: true,
-              botDefaultPermission: "write",
-              onSetBotDefaultPermission: vi.fn(),
-            }}
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    })
     const tablist = view.getByRole("tablist")
     expect(tablist).not.toHaveClass("min-w-full")
     expect(tablist).not.toHaveClass("grid-cols-3")
@@ -617,41 +489,21 @@ describe("MemberList deferred scroll-element attachment", () => {
     ["thread", 'Leave "Launch Crew"?'],
     ["channel", "Leave /Launch Crew?"],
   ] as const)("formats self-leave confirmation title for %s manageContext", async (unitKind, expectedTitle) => {
-    const { client, registry } = await createCommunityQueryOwner("viewer", {
-      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
-    })
-    const roster: Member[] = [
-      {
-        id: "m-1",
-        userId: "u-1",
-        name: "Alice",
-        discriminator: "0001",
-        avatar: "A",
-        avatarVersion: 1,
-        role: "member",
-        status: "online",
-        sub: "",
+    const { renderList } = await createMemberListHarness()
+    const roster: Member[] = [makeMember({ id: "m-1", userId: "u-1", name: "Alice" })]
+    const view = renderList({
+      scopeId: `leave-title-${unitKind}`,
+      members: roster,
+      currentUserId: "u-1",
+      manageContext: {
+        viewerUserId: "u-1",
+        viewerIsCreator: false,
+        unitLabel: "Launch Crew",
+        unitKind,
+        onLeave: vi.fn(),
+        onRemove: vi.fn(),
       },
-    ]
-    const view = render(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId={`leave-title-${unitKind}`}
-            members={roster}
-            currentUserId="u-1"
-            manageContext={{
-              viewerUserId: "u-1",
-              viewerIsCreator: false,
-              unitLabel: "Launch Crew",
-              unitKind,
-              onLeave: vi.fn(),
-              onRemove: vi.fn(),
-            }}
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    })
     const row = view.getByTestId(tid.memberRow("u-1"))
     fireEvent.contextMenu(row)
     const leaveItem = await waitFor(() => screen.getByRole("menuitem", { name: "Leave" }))
@@ -661,35 +513,16 @@ describe("MemberList deferred scroll-element attachment", () => {
   })
 
   it("renders Owner badge for creators and Loading more members status while paginating", async () => {
-    const { client, registry } = await createCommunityQueryOwner("viewer", {
-      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
-    })
+    const { renderList } = await createMemberListHarness()
     const roster: Member[] = [
-      {
-        id: "m-creator",
-        userId: "u-creator",
-        name: "Founder",
-        discriminator: "0001",
-        avatar: "F",
-        avatarVersion: 1,
-        role: "owner",
-        isCreator: true,
-        status: "online",
-        sub: "",
-      },
+      makeMember({ id: "m-creator", userId: "u-creator", name: "Founder", role: "owner", isCreator: true }),
     ]
-    const view = render(
-      <CommunityTestProvider client={client} registry={registry} retainOwner>
-        <CurrentUserProvider initialUser={VIEWER_USER}>
-          <MemberList
-            scopeId="creator-loading-more"
-            members={roster}
-            hasMore
-            loadingMore
-          />
-        </CurrentUserProvider>
-      </CommunityTestProvider>,
-    )
+    const view = renderList({
+      scopeId: "creator-loading-more",
+      members: roster,
+      hasMore: true,
+      loadingMore: true,
+    })
     expect(view.getByText("Owner")).toBeVisible()
     const status = view.getByRole("status", { name: "Loading more members" })
     expect(status).toHaveTextContent("Loading…")

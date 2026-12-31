@@ -258,6 +258,34 @@ const imItem = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSummary =
     ...overrides,
   })
 
+const deliveryItem = (
+  overrides: Partial<BotWebhookDelivery> & { id: string; webhookId: string; eventType: string; summary: string },
+): BotWebhookDelivery => ({
+  direction: "inbound",
+  senderId: null,
+  senderLabel: null,
+  chatLabel: null,
+  status: "ignored",
+  lastError: null,
+  externalDeliveryId: null,
+  createdAt: "2026-11-27T08:05:00.000Z",
+  dispatchedAt: null,
+  ...overrides,
+})
+
+const EVAN_BOT = { id: "bot_1", name: "Evan", image: null }
+const renderSheet = (
+  bot: { id: string; name: string; image: string | null } = EVAN_BOT,
+  onOpenChange: (open: boolean) => void = () => {},
+) => {
+  const view = render(<BotWebhooksSheet bot={bot} open onOpenChange={onOpenChange} />)
+  return {
+    ...view,
+    rerenderSheet: (nextBot = bot, nextOnOpenChange = onOpenChange) =>
+      view.rerender(<BotWebhooksSheet bot={nextBot} open onOpenChange={nextOnOpenChange} />),
+  }
+}
+
 describe("BotWebhooksSheet", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -284,9 +312,7 @@ describe("BotWebhooksSheet", () => {
       signingSecret: "whsec_abc123",
     })
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     expect(view.getByText("Triggers")).toBeInTheDocument()
     expect(view.getByTestId(tid.botTriggersTab("im"))).toHaveAttribute("aria-selected", "true")
@@ -360,9 +386,7 @@ describe("BotWebhooksSheet", () => {
       webhook: { ...created, hasSigningSecret: true, connectionStatus: "connected" },
     })
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("stripe")))
@@ -405,9 +429,7 @@ describe("BotWebhooksSheet", () => {
       webhook: { ...created, pairingCode: "739201", pairingExpiresAt: futureExpiry },
     })
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     expect(view.getByText("Connect a messaging platform")).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("telegram"))).toHaveClass("stagger-fade")
@@ -458,9 +480,7 @@ describe("BotWebhooksSheet", () => {
         pairingExpiresAt: null,
       },
     ]
-    view.rerender(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    view.rerenderSheet()
     expect(view.getByText("Account verified")).toBeInTheDocument()
   })
 
@@ -479,9 +499,7 @@ describe("BotWebhooksSheet", () => {
       signingSecret: null,
     })
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("lark")))
     fireEvent.change(view.getByTestId(tid.botImFeishuAppIdInput), { target: { value: "cli_12345" } })
@@ -516,9 +534,7 @@ describe("BotWebhooksSheet", () => {
       signingSecret: null,
     })
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("slack")))
     fireEvent.change(view.getByTestId(tid.botWebhookExternalSecretInput), {
@@ -554,9 +570,7 @@ describe("BotWebhooksSheet", () => {
     })
     mocks.webhooks = [unpaired]
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     expect(view.queryByTitle("Connected")).not.toBeInTheDocument()
     const pairButton = view.getByTestId(tid.botImPairOpen("im_tg_unpaired"))
@@ -571,10 +585,9 @@ describe("BotWebhooksSheet", () => {
     const tg = imItem({ id: "im_tg_1", name: "Telegram", allowedSenders: [] })
     mocks.webhooks = [tg]
     mocks.deliveries = [
-      {
+      deliveryItem({
         id: "del_blocked",
         webhookId: "im_tg_1",
-        direction: "inbound",
         senderId: "998877",
         senderLabel: "Alice",
         chatLabel: "DM",
@@ -584,32 +597,26 @@ describe("BotWebhooksSheet", () => {
         lastError: "sender_not_allowed",
         externalDeliveryId: "tg-1",
         createdAt: "2026-11-28T08:05:00.000Z",
-        dispatchedAt: null,
-      },
-      {
+      }),
+      deliveryItem({
         id: "del_reply",
         webhookId: "im_tg_1",
         direction: "outbound",
-        senderId: null,
-        senderLabel: null,
         chatLabel: "DM",
         eventType: "im.reply",
         summary: "Yes, loud and clear!",
         status: "dispatched",
-        lastError: null,
         externalDeliveryId: "tg-2",
         createdAt: "2026-11-28T08:06:00.000Z",
         dispatchedAt: "2026-11-28T08:06:00.000Z",
-      },
+      }),
     ]
     mocks.allowSender.mockResolvedValue({
       webhook: { ...tg, allowedSenders: ["998877"] },
       added: true,
     })
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     expect(view.queryByTestId(tid.botWebhookTest("im_tg_1"))).not.toBeInTheDocument()
     fireEvent.click(view.getByTestId(tid.botWebhookDeliveriesToggle("im_tg_1")))
@@ -650,9 +657,7 @@ describe("BotWebhooksSheet", () => {
       error: null,
     }
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     expect(view.getByText("Sign-in expired")).toBeInTheDocument()
     mocks.startingQrTriggerId = "im_wx_1"
@@ -662,17 +667,13 @@ describe("BotWebhooksSheet", () => {
     expect(mocks.imQrStatusCalls.at(-1)).toEqual(["bot_1", "im_wx_1", false])
 
     mocks.startingQrTriggerId = null
-    view.rerender(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    view.rerenderSheet()
     expect(mocks.imQrStatusCalls.at(-1)).toEqual(["bot_1", "im_wx_1", true])
     expect(view.getByTestId(tid.botImQrSvg)).toBeInTheDocument()
     expect(view.getByText("Scan with WeChat on your phone.")).toBeInTheDocument()
 
     mocks.qrState = { ...mocks.qrState, qrStatus: "scanned" }
-    view.rerender(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    view.rerenderSheet()
     expect(view.getByText("Scanned — confirm on phone")).toBeInTheDocument()
 
     mocks.qrState = {
@@ -681,9 +682,7 @@ describe("BotWebhooksSheet", () => {
       connectionStatus: "connected",
       botAccountLabel: "a5ac…@im.bot",
     }
-    view.rerender(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    view.rerenderSheet()
     expect(view.getByText("Connected via Gus's MacBook")).toBeInTheDocument()
     expect(view.getByText("a5ac…@im.bot")).toBeInTheDocument()
   })
@@ -708,9 +707,7 @@ describe("BotWebhooksSheet", () => {
       signingSecret: null,
     })
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("wechat")))
     expect(
@@ -736,36 +733,21 @@ describe("BotWebhooksSheet", () => {
   it("supports toggling enabled, sending test notifications, trigger history, reset link, and delete for webhooks", async () => {
     mocks.webhooks = [webhookItem()]
     mocks.deliveries = [
-      {
+      deliveryItem({
         id: "whd_1",
         webhookId: "wh_1",
-        direction: "inbound",
-        senderId: null,
-        senderLabel: null,
-        chatLabel: null,
         eventType: "test",
         summary: "Test notification for alook CI",
         status: "pending",
         lastError: "machine_offline",
-        externalDeliveryId: null,
-        createdAt: "2026-11-27T08:05:00.000Z",
-        dispatchedAt: null,
-      },
-      {
+      }),
+      deliveryItem({
         id: "whd_ping",
         webhookId: "wh_1",
-        direction: "inbound",
-        senderId: null,
-        senderLabel: null,
-        chatLabel: null,
         eventType: "ping",
         summary: "GitHub ping from alookai/alook",
-        status: "ignored",
-        lastError: null,
-        externalDeliveryId: null,
         createdAt: "2026-11-27T08:00:00.000Z",
-        dispatchedAt: null,
-      },
+      }),
     ]
     mocks.updateWebhook.mockResolvedValue({
       webhook: webhookItem({ enabled: false, connectionStatus: "paused" }),
@@ -775,9 +757,7 @@ describe("BotWebhooksSheet", () => {
     mocks.testWebhook.mockResolvedValue({ delivery: mocks.deliveries[0] })
     mocks.deleteWebhook.mockResolvedValue(undefined)
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     expect(view.getByTestId(tid.botTriggersTab("webhook"))).toHaveAttribute("aria-selected", "true")
     expect(view.getByTestId(tid.botTriggersTab("webhook")).querySelector('[data-slot="tabs-count"]')).toHaveTextContent("1")
@@ -812,17 +792,13 @@ describe("BotWebhooksSheet", () => {
   it("shows load error with retry action when fetch fails", () => {
     mocks.isError = true
     mocks.isPending = false
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
     expect(view.getByText("Could not load triggers.")).toBeInTheDocument()
   })
 
   it("shows collapsible Feishu and Slack setup steps and folds empty sender allowlist by default", () => {
     mocks.webhooks = []
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("feishu")))
 
@@ -872,9 +848,7 @@ describe("BotWebhooksSheet", () => {
       webhook: { ...created, eventFilter: null },
     })
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     // IM forms must not expose webhook eventFilter controls
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("telegram")))
@@ -929,9 +903,7 @@ describe("BotWebhooksSheet", () => {
         ],
       },
     ]
-    view.rerender(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    view.rerenderSheet()
 
     const filterBadges = view.getByTestId(tid.botWebhookEventFilters("wh_filtered"))
     expect(filterBadges).toHaveTextContent("workflow_run.completed")
@@ -961,9 +933,7 @@ describe("BotWebhooksSheet", () => {
     mocks.webhooks = Array.from({ length: 20 }, (_, i) =>
       imItem({ id: `im_lim_${i}`, name: `Telegram ${i}` }),
     )
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
     expect(view.getByText("Connect an app")).toBeInTheDocument()
@@ -995,41 +965,27 @@ describe("BotWebhooksSheet", () => {
       webhook: { ...created, payloadFilter: null, coalesce: null },
     })
     mocks.deliveries = [
-      {
+      deliveryItem({
         id: "del_pf",
         webhookId: "wh_pf_1",
-        direction: "inbound",
-        senderId: null,
-        senderLabel: null,
-        chatLabel: null,
         eventType: "workflow_run.completed",
-        status: "ignored",
         lastError: "payload_filtered",
         summary: "alookai/alook: Cache Cleanup completed",
         externalDeliveryId: "ext_pf",
         createdAt: "2026-12-17T10:00:00.000Z",
-        dispatchedAt: null,
-      },
-      {
+      }),
+      deliveryItem({
         id: "del_coal",
         webhookId: "wh_pf_1",
-        direction: "inbound",
-        senderId: null,
-        senderLabel: null,
-        chatLabel: null,
         eventType: "workflow_run.completed",
-        status: "ignored",
         lastError: "coalesced",
         summary: "alookai/alook: CI failure (duplicate)",
         externalDeliveryId: "ext_coal",
         createdAt: "2026-12-17T09:59:00.000Z",
-        dispatchedAt: null,
-      },
+      }),
     ]
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("github")))
@@ -1065,9 +1021,7 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(view.getByRole("button", { name: "I've saved them" }))
 
     mocks.webhooks = [created]
-    view.rerender(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    view.rerenderSheet()
 
     const badges = view.getByTestId(tid.botWebhookEventFilters("wh_pf_1"))
     expect(badges).toHaveTextContent("2 match rules")
@@ -1106,9 +1060,7 @@ describe("BotWebhooksSheet", () => {
 
   it("keeps filter section collapsed in edit mode when eventFilter, payloadFilter, and coalesce are all empty", () => {
     mocks.webhooks = [webhookItem({ id: "wh_empty", name: "Plain Hook", provider: "github" })]
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_empty")))
     expect(view.getByTestId(tid.botWebhookEventFilterToggle)).toHaveAttribute("aria-expanded", "false")
@@ -1139,9 +1091,7 @@ describe("BotWebhooksSheet", () => {
       webhook: { ...cliWebhook, name: "Release Watch Renamed" },
     })
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_cli_empty_val")))
     fireEvent.change(view.getByTestId(tid.botWebhookNameInput), {
@@ -1170,9 +1120,7 @@ describe("BotWebhooksSheet", () => {
         daemonLastError: "Gmail rejected the App Password.",
       }),
     ]
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
     const reconnectBtn = view.getByRole("button", { name: "Reconnect" })
@@ -1214,9 +1162,7 @@ describe("BotWebhooksSheet", () => {
     })
     mocks.connectEmail.mockResolvedValueOnce({ ok: true, accountEmail: "owner@gmail.com", status: "connected" })
 
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     // Switch to empty Email tab -> shows Email provider chooser -> click Gmail
     fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
@@ -1308,9 +1254,7 @@ describe("BotWebhooksSheet", () => {
     // Edit an already-connected Gmail trigger -> collapsible guide toggle works & saves without password
     mocks.webhooks = [{ ...createdGmail, connectionStatus: "connected", machineName: "MacBook Pro", machineOnline: true }]
     mocks.updateWebhook.mockResolvedValueOnce({ webhook: { ...createdGmail, connectionStatus: "connected", outboundPolicy: "approval_required" } })
-    view.rerender(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    view.rerenderSheet()
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_new_1")))
     fireEvent.click(view.getByRole("button", { name: /How to get a 16-letter Google App Password/ }))
     fireEvent.click(view.getByTestId(tid.botEmailOutboundPolicy("approval_required")))
@@ -1338,9 +1282,7 @@ describe("BotWebhooksSheet", () => {
       webhookItem({ id: "wh_stripe", name: "Stripe", provider: "stripe", hasSigningSecret: true }),
       webhookItem({ id: "wh_plain", name: "Plain hook", provider: "generic", hasSigningSecret: false }),
     ]
-    const view = render(
-      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
-    )
+    const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botWebhookRotate("wh_stripe")))
     expect(
@@ -1374,13 +1316,7 @@ describe("BotWebhooksSheet", () => {
       signingSecret: "whsec_created_secret_987654",
     })
 
-    const view = render(
-      <BotWebhooksSheet
-        bot={{ id: "bot_1", name: "Evan", image: null }}
-        open
-        onOpenChange={() => {}}
-      />,
-    )
+    const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_stripe_edit")))
     expect(view.getByLabelText("Replace security key (optional)")).toBeInTheDocument()
@@ -1405,13 +1341,7 @@ describe("BotWebhooksSheet", () => {
 
   it("expands Feishu Security keys (optional) disclosure with helper copy and inputs", () => {
     mocks.webhooks = []
-    const view = render(
-      <BotWebhooksSheet
-        bot={{ id: "bot_1", name: "Evan", image: null }}
-        open
-        onOpenChange={() => {}}
-      />,
-    )
+    const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("feishu")))
     const toggle = view.getByRole("button", { name: "Security keys (optional)" })

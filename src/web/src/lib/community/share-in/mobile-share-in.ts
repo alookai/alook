@@ -4,6 +4,7 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_ATTACHMENT_SIZE_BYTES,
   tauriInvoke,
+  utf8ByteLength,
 } from "@alook/shared"
 import { NOTIFICATION_UUID_RE } from "@/lib/community/notifications/system-notification-route"
 import { fileSaveName } from "@/lib/file-save"
@@ -75,10 +76,6 @@ function isSafeId(value: unknown): value is string {
 
 function isPositiveSafeInt(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0
-}
-
-function utf8ByteLength(value: string): number {
-  return new TextEncoder().encode(value).length
 }
 
 function parseOptionalText(value: unknown): string | undefined | false {

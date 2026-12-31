@@ -60,7 +60,11 @@ describe("ImPairingCodeWell", () => {
 })
 
 describe("BotTriggersListPanel mobile readability", () => {
-  const sampleItem = (id: string, category: "im" | "email" | "webhook"): BotTriggerDisplayItem => ({
+  const sampleItem = (
+    id: string,
+    category: "im" | "email" | "webhook",
+    overrides: Partial<BotTriggerDisplayItem> = {},
+  ): BotTriggerDisplayItem => ({
     id,
     name: `${category} trigger`,
     category,
@@ -72,7 +76,55 @@ describe("BotTriggersListPanel mobile readability", () => {
     requireMentionInGroups: true,
     lastTriggeredAt: null,
     machineName: "Studio Mac",
+    ...overrides,
   })
+
+  const sampleDelivery = (
+    id: string,
+    overrides: Partial<BotWebhookDelivery> = {},
+  ): BotWebhookDelivery => ({
+    id,
+    webhookId: "im-1",
+    externalDeliveryId: null,
+    direction: "inbound",
+    senderId: "u1",
+    senderLabel: "Alex",
+    chatLabel: "Ops",
+    status: "dispatched",
+    eventType: "message",
+    summary: "Deployment green",
+    lastError: null,
+    dispatchedAt: null,
+    createdAt: "2026-12-28T01:00:00.000Z",
+    ...overrides,
+  })
+
+  const renderPanel = (
+    props: Partial<React.ComponentProps<typeof BotTriggersListPanel>> & {
+      activeTab: "im" | "email" | "webhook"
+    },
+  ) => (
+    <BotTriggersListPanel
+      botName="Maia"
+      imTriggers={[]}
+      emailTriggers={[]}
+      webhookTriggers={[]}
+      {...props}
+    />
+  )
+
+  const renderHistory = (
+    webhook: BotTriggerDisplayItem,
+    overrides: Partial<React.ComponentProps<typeof BotTriggerHistoryList>> = {},
+  ) => (
+    <BotTriggerHistoryList
+      webhook={webhook}
+      deliveries={[]}
+      isLoading={false}
+      isError={false}
+      {...overrides}
+    />
+  )
 
   it("fits category tabs cleanly on mobile and stacks description above CTA", () => {
     const ui = render(
@@ -105,99 +157,50 @@ describe("BotTriggersListPanel mobile readability", () => {
 
   it("groups BotTriggerHistoryList delivery rows into source and status chunks without inner dividers", () => {
     const onAllowSender = vi.fn()
-    const webhook: BotTriggerDisplayItem = {
-      ...sampleItem("im-1", "im"),
-      allowedSenders: ["sender_allowed"],
-    }
+    const webhook = sampleItem("im-1", "im", { allowedSenders: ["sender_allowed"] })
     const deliveries: BotWebhookDelivery[] = [
-      {
-        id: "del-ok",
-        webhookId: "im-1",
-        externalDeliveryId: null,
-        direction: "inbound",
-        senderId: "u1",
-        senderLabel: "Alex",
-        chatLabel: "Ops",
-        status: "dispatched",
-        eventType: "message",
-        summary: "Deployment green",
-        lastError: null,
-        dispatchedAt: "2026-12-28T01:00:02.000Z",
-        createdAt: "2026-12-28T01:00:00.000Z",
-      },
-      {
-        id: "del-ok-warn",
-        webhookId: "im-1",
-        externalDeliveryId: null,
-        direction: "inbound",
+      sampleDelivery("del-ok", { dispatchedAt: "2026-12-28T01:00:02.000Z" }),
+      sampleDelivery("del-ok-warn", {
         senderId: "u2",
         senderLabel: "Casey",
-        chatLabel: "Ops",
-        status: "dispatched",
-        eventType: "message",
         summary: "Delivered after retry",
         lastError: "Retry succeeded after transient 502",
         dispatchedAt: "2026-12-28T01:02:02.000Z",
         createdAt: "2026-12-28T01:02:00.000Z",
-      },
-      {
-        id: "del-err",
-        webhookId: "im-1",
-        externalDeliveryId: null,
-        direction: "inbound",
+      }),
+      sampleDelivery("del-err", {
         senderId: null,
         senderLabel: null,
         chatLabel: null,
         status: "failed",
-        eventType: "message",
         summary: "Hook timed out",
         lastError: "Upstream 504 gateway timeout",
-        dispatchedAt: null,
         createdAt: "2026-12-28T01:05:00.000Z",
-      },
-      {
-        id: "del-blocked",
-        webhookId: "im-1",
-        externalDeliveryId: null,
-        direction: "inbound",
+      }),
+      sampleDelivery("del-blocked", {
         senderId: "sender_new",
         senderLabel: "Taylor",
         chatLabel: "DM",
         status: "blocked",
-        eventType: "message",
         summary: "Can you check status?",
-        lastError: null,
-        dispatchedAt: null,
         createdAt: "2026-12-28T01:10:00.000Z",
-      },
-      {
-        id: "del-allowed",
-        webhookId: "im-1",
-        externalDeliveryId: null,
-        direction: "inbound",
+      }),
+      sampleDelivery("del-allowed", {
         senderId: "sender_allowed",
         senderLabel: "Jordan",
         chatLabel: "DM",
         status: "blocked",
-        eventType: "message",
         summary: "Follow-up ping",
-        lastError: null,
-        dispatchedAt: null,
         createdAt: "2026-12-28T01:12:00.000Z",
-      },
+      }),
     ]
 
-    const ui = render(
-      <BotTriggerHistoryList
-        webhook={webhook}
-        deliveries={deliveries}
-        isLoading={false}
-        isError={false}
-        isRefreshing={false}
-        allowingSenderKey={null}
-        onAllowSender={onAllowSender}
-      />,
-    )
+    const ui = render(renderHistory(webhook, {
+      deliveries,
+      isRefreshing: false,
+      allowingSenderKey: null,
+      onAllowSender,
+    }))
 
     const list = ui.container.querySelector("ul")!
     expect(list.className).toContain("gap-4")
@@ -209,20 +212,17 @@ describe("BotTriggersListPanel mobile readability", () => {
     expect(okRow).toHaveTextContent("Ops · Alex")
     expect(okRow).toHaveTextContent("Deployment green")
 
+    const fallbackErr = "Couldn't deliver this event. Check the connection and try again."
     const okWarnRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-ok-warn"))
     expect(okWarnRow.children).toHaveLength(2)
     expect(okWarnRow.querySelectorAll(".rounded-full")).toHaveLength(1)
     expect(okWarnRow.children[0]!.querySelectorAll(".rounded-full")).toHaveLength(1)
-    expect(okWarnRow).toHaveTextContent(
-      "Couldn't deliver this event. Check the connection and try again.",
-    )
+    expect(okWarnRow).toHaveTextContent(fallbackErr)
 
     const errRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-err"))
     expect(errRow.children).toHaveLength(2)
     expect(errRow.querySelectorAll(".rounded-full")).toHaveLength(1)
-    expect(errRow).toHaveTextContent(
-      "Couldn't deliver this event. Check the connection and try again.",
-    )
+    expect(errRow).toHaveTextContent(fallbackErr)
 
     const blockedRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-blocked"))
     expect(blockedRow.children).toHaveLength(2)
@@ -234,17 +234,12 @@ describe("BotTriggersListPanel mobile readability", () => {
     expect(allowedRow.querySelectorAll(".rounded-full")).toHaveLength(1)
     expect(allowedRow).toHaveTextContent("Allowed")
 
-    ui.rerender(
-      <BotTriggerHistoryList
-        webhook={webhook}
-        deliveries={deliveries}
-        isLoading={false}
-        isError={false}
-        isRefreshing={false}
-        allowingSenderKey="im-1:sender_new"
-        onAllowSender={onAllowSender}
-      />,
-    )
+    ui.rerender(renderHistory(webhook, {
+      deliveries,
+      isRefreshing: false,
+      allowingSenderKey: "im-1:sender_new",
+      onAllowSender,
+    }))
     expect(ui.getByTestId(tid.botImAllowSender("del-blocked"))).toHaveTextContent("Allowing…")
     ui.unmount()
   })
@@ -269,33 +264,22 @@ describe("BotTriggersListPanel mobile readability", () => {
   })
 
   it("hides unknown delivery error codes and raw daemonLastError behind plain guidance", () => {
-    expect(formatDeliveryError("unmapped_internal_code")).toBe(
-      "Couldn't deliver this event. Check the connection and try again.",
-    )
-    expect(formatDeliveryError("toString")).toBe(
-      "Couldn't deliver this event. Check the connection and try again.",
-    )
-    expect(formatDeliveryError("constructor")).toBe(
-      "Couldn't deliver this event. Check the connection and try again.",
-    )
+    const fallbackErr = "Couldn't deliver this event. Check the connection and try again."
+    for (const code of ["unmapped_internal_code", "toString", "constructor"]) {
+      expect(formatDeliveryError(code)).toBe(fallbackErr)
+    }
     expect(formatDeliveryError("invalid_credentials")).toBe(
       "Sign-in failed — update your connection details to reconnect",
     )
-    const ui = render(
-      <BotTriggersListPanel
-        botName="Maia"
-        activeTab="webhook"
-        imTriggers={[]}
-        emailTriggers={[]}
-        webhookTriggers={[
-          {
-            ...sampleItem("t-err", "webhook"),
-            connectionStatus: "error",
-            daemonLastError: "ECONNREFUSED 127.0.0.1:9999",
-          },
-        ]}
-      />,
-    )
+    const ui = render(renderPanel({
+      activeTab: "webhook",
+      webhookTriggers: [
+        sampleItem("t-err", "webhook", {
+          connectionStatus: "error",
+          daemonLastError: "ECONNREFUSED 127.0.0.1:9999",
+        }),
+      ],
+    }))
     expect(ui.getByText("Connection error — edit or reconnect to fix it.")).toBeInTheDocument()
     expect(ui.queryByText(/ECONNREFUSED/)).toBeNull()
   })
@@ -366,15 +350,7 @@ describe("BotTriggersListPanel mobile readability", () => {
   })
 
   it("renders loading skeleton status for BotTriggerHistoryList", () => {
-    const ui = render(
-      <BotTriggerHistoryList
-        webhook={sampleItem("im-loading", "im")}
-        deliveries={[]}
-        isLoading={true}
-        isError={false}
-        isRefreshing={false}
-      />,
-    )
+    const ui = render(renderHistory(sampleItem("im-loading", "im"), { isLoading: true, isRefreshing: false }))
     expect(ui.getByRole("status", { name: "Loading trigger history" })).toBeInTheDocument()
     ui.unmount()
   })
@@ -399,18 +375,13 @@ describe("BotTriggersListPanel mobile readability", () => {
     ).toBeInTheDocument()
     expired.unmount()
 
+    const rule = [{ path: "action", op: "eq" as const, value: "opened" }]
     const anyRules = render(
-      <TriggerProposalFilterDetails
-        mode="create"
-        payloadFilter={{ match: "any", rules: [{ path: "action", op: "eq", value: "opened" }] }}
-      />,
+      <TriggerProposalFilterDetails mode="create" payloadFilter={{ match: "any", rules: rule }} />,
     )
     expect(anyRules.getByText("Match rules · Any")).toBeInTheDocument()
     anyRules.rerender(
-      <TriggerProposalFilterDetails
-        mode="create"
-        payloadFilter={{ match: "all", rules: [{ path: "action", op: "eq", value: "opened" }] }}
-      />,
+      <TriggerProposalFilterDetails mode="create" payloadFilter={{ match: "all", rules: rule }} />,
     )
     expect(anyRules.getByText("Match rules · All")).toBeInTheDocument()
     anyRules.unmount()
@@ -431,135 +402,51 @@ describe("BotTriggersListPanel mobile readability", () => {
       feishuVerificationToken: "",
       feishuEncryptKey: "",
     }
-    const creds = render(
+    const credsEl = (
+      provider: "telegram" | "feishu" | "slack",
+      mode: "card" | "sheet",
+      isEdit: boolean,
+      idPrefix: string,
+      extra: { hasSigningSecret?: boolean; hasOutboundCredentials?: boolean } = {},
+    ) => (
       <ImProviderCredentialFields
-        provider="telegram"
-        mode="card"
-        isEdit={false}
+        provider={provider}
+        mode={mode}
+        isEdit={isEdit}
         disabled={false}
-        idPrefix="t1"
+        idPrefix={idPrefix}
         testIds={testIds}
         values={values}
         onChange={vi.fn()}
-      />,
+        {...extra}
+      />
     )
+    const creds = render(credsEl("telegram", "card", false, "t1"))
     expect(creds.getByLabelText("Bot Token")).toBeInTheDocument()
-    creds.rerender(
-      <ImProviderCredentialFields
-        provider="telegram"
-        mode="card"
-        isEdit={true}
-        disabled={false}
-        idPrefix="t1"
-        testIds={testIds}
-        values={values}
-        onChange={vi.fn()}
-      />,
-    )
+    creds.rerender(credsEl("telegram", "card", true, "t1"))
     expect(creds.getByLabelText("New Bot Token")).toBeInTheDocument()
-    creds.rerender(
-      <ImProviderCredentialFields
-        provider="telegram"
-        mode="sheet"
-        isEdit={true}
-        disabled={false}
-        idPrefix="t1"
-        hasOutboundCredentials={true}
-        testIds={testIds}
-        values={values}
-        onChange={vi.fn()}
-      />,
-    )
+    creds.rerender(credsEl("telegram", "sheet", true, "t1", { hasOutboundCredentials: true }))
     expect(creds.getByLabelText("Replace Bot Token (optional)")).toHaveAttribute(
       "placeholder",
       "Leave blank to keep current token",
     )
-    creds.rerender(
-      <ImProviderCredentialFields
-        provider="feishu"
-        mode="card"
-        isEdit={false}
-        disabled={false}
-        idPrefix="f1"
-        testIds={testIds}
-        values={values}
-        onChange={vi.fn()}
-      />,
-    )
+    creds.rerender(credsEl("feishu", "card", false, "f1"))
     expect(creds.getByLabelText("App Secret")).toBeInTheDocument()
-    creds.rerender(
-      <ImProviderCredentialFields
-        provider="feishu"
-        mode="card"
-        isEdit={true}
-        disabled={false}
-        idPrefix="f1"
-        testIds={testIds}
-        values={values}
-        onChange={vi.fn()}
-      />,
-    )
+    creds.rerender(credsEl("feishu", "card", true, "f1"))
     expect(creds.getByLabelText("App ID (optional)")).toBeInTheDocument()
     expect(creds.getByLabelText("New App Secret (optional)")).toBeInTheDocument()
-    creds.rerender(
-      <ImProviderCredentialFields
-        provider="feishu"
-        mode="sheet"
-        isEdit={true}
-        disabled={false}
-        idPrefix="f1"
-        hasOutboundCredentials={true}
-        testIds={testIds}
-        values={values}
-        onChange={vi.fn()}
-      />,
-    )
+    creds.rerender(credsEl("feishu", "sheet", true, "f1", { hasOutboundCredentials: true }))
     expect(creds.getByLabelText("Replace App Secret (optional)")).toHaveAttribute(
       "placeholder",
       "Leave blank to keep current secret",
     )
-    creds.rerender(
-      <ImProviderCredentialFields
-        provider="slack"
-        mode="card"
-        isEdit={false}
-        disabled={false}
-        idPrefix="s1"
-        testIds={testIds}
-        values={values}
-        onChange={vi.fn()}
-      />,
-    )
+    creds.rerender(credsEl("slack", "card", false, "s1"))
     expect(creds.getByLabelText("Signing Secret")).toBeInTheDocument()
     expect(creds.getByLabelText("Bot User OAuth Token (xoxb-...)")).toBeInTheDocument()
-    creds.rerender(
-      <ImProviderCredentialFields
-        provider="slack"
-        mode="card"
-        isEdit={true}
-        disabled={false}
-        idPrefix="s1"
-        testIds={testIds}
-        values={values}
-        onChange={vi.fn()}
-      />,
-    )
+    creds.rerender(credsEl("slack", "card", true, "s1"))
     expect(creds.getByLabelText("New Signing Secret (optional)")).toBeInTheDocument()
     expect(creds.getByLabelText("New Bot Token (xoxb-..., optional)")).toBeInTheDocument()
-    creds.rerender(
-      <ImProviderCredentialFields
-        provider="slack"
-        mode="sheet"
-        isEdit={true}
-        disabled={false}
-        idPrefix="s1"
-        hasSigningSecret={true}
-        hasOutboundCredentials={true}
-        testIds={testIds}
-        values={values}
-        onChange={vi.fn()}
-      />,
-    )
+    creds.rerender(credsEl("slack", "sheet", true, "s1", { hasSigningSecret: true, hasOutboundCredentials: true }))
     expect(creds.getByLabelText("Replace Signing Secret (optional)")).toHaveAttribute(
       "placeholder",
       "Leave blank to keep current secret",
@@ -574,36 +461,19 @@ describe("BotTriggersListPanel mobile readability", () => {
   it("renders status badges, empty histories, and primary actions across trigger categories", () => {
     const onEdit = vi.fn()
     const onOpenQr = vi.fn()
-    const imList = render(
-      <BotTriggersListPanel
-        botName="Maia"
-        activeTab="im"
-        imTriggers={[
-          { ...sampleItem("im-paused", "im"), enabled: false, connectionStatus: "paused" },
-          { ...sampleItem("im-setup", "im"), connectionStatus: "setup_required" },
-          { ...sampleItem("wc-scan", "im"), provider: "wechat", connectionStatus: "scan_required" },
-          {
-            ...sampleItem("wc-ok", "im"),
-            name: "WeChat Connected",
-            provider: "wechat",
-            connectionStatus: "connected",
-          },
-          {
-            ...sampleItem("wc-off", "im"),
-            name: "WeChat Offline",
-            provider: "wechat",
-            connectionStatus: "machine_offline",
-          },
-        ]}
-        emailTriggers={[
-          { ...sampleItem("em-setup", "email"), connectionStatus: "setup_required" },
-        ]}
-        webhookTriggers={[
-          { ...sampleItem("wh-setup", "webhook"), connectionStatus: "setup_required" },
-        ]}
-        actions={{ onEdit, onOpenQr }}
-      />,
-    )
+    const imList = render(renderPanel({
+      activeTab: "im",
+      imTriggers: [
+        sampleItem("im-paused", "im", { enabled: false, connectionStatus: "paused" }),
+        sampleItem("im-setup", "im", { connectionStatus: "setup_required" }),
+        sampleItem("wc-scan", "im", { provider: "wechat", connectionStatus: "scan_required" }),
+        sampleItem("wc-ok", "im", { name: "WeChat Connected", provider: "wechat", connectionStatus: "connected" }),
+        sampleItem("wc-off", "im", { name: "WeChat Offline", provider: "wechat", connectionStatus: "machine_offline" }),
+      ],
+      emailTriggers: [sampleItem("em-setup", "email", { connectionStatus: "setup_required" })],
+      webhookTriggers: [sampleItem("wh-setup", "webhook", { connectionStatus: "setup_required" })],
+      actions: { onEdit, onOpenQr },
+    }))
     expect(imList.getByText("Paused")).toBeInTheDocument()
     expect(imList.getByText("Scan to connect")).toBeInTheDocument()
     expect(imList.getByText("Machine offline")).toBeInTheDocument()
@@ -614,55 +484,27 @@ describe("BotTriggersListPanel mobile readability", () => {
     expect(onEdit).toHaveBeenCalledTimes(1)
     expect(onOpenQr).toHaveBeenCalledTimes(2)
 
-    imList.rerender(
-      <BotTriggersListPanel
-        botName="Maia"
-        activeTab="email"
-        imTriggers={[]}
-        emailTriggers={[
-          { ...sampleItem("em-setup", "email"), connectionStatus: "setup_required" },
-        ]}
-        webhookTriggers={[]}
-        actions={{ onEdit }}
-      />,
-    )
+    imList.rerender(renderPanel({
+      activeTab: "email",
+      emailTriggers: [sampleItem("em-setup", "email", { connectionStatus: "setup_required" })],
+      actions: { onEdit },
+    }))
     expect(imList.getByRole("button", { name: "Connect Gmail" })).toBeInTheDocument()
 
-    imList.rerender(
-      <BotTriggersListPanel
-        botName="Maia"
-        activeTab="webhook"
-        imTriggers={[]}
-        emailTriggers={[]}
-        webhookTriggers={[
-          { ...sampleItem("wh-setup", "webhook"), connectionStatus: "setup_required" },
-        ]}
-        actions={{ onEdit }}
-      />,
-    )
+    imList.rerender(renderPanel({
+      activeTab: "webhook",
+      webhookTriggers: [sampleItem("wh-setup", "webhook", { connectionStatus: "setup_required" })],
+      actions: { onEdit },
+    }))
     expect(imList.getByRole("button", { name: "Add key" })).toBeInTheDocument()
     imList.unmount()
 
-    const emptyIm = render(
-      <BotTriggerHistoryList
-        webhook={sampleItem("im-empty", "im")}
-        deliveries={[]}
-        isLoading={false}
-        isError={false}
-      />,
-    )
+    const emptyIm = render(renderHistory(sampleItem("im-empty", "im")))
     expect(emptyIm.getByText("Recent messages")).toBeInTheDocument()
     expect(
       emptyIm.getByText("No messages yet. Message your bot in Telegram to verify the connection."),
     ).toBeInTheDocument()
-    emptyIm.rerender(
-      <BotTriggerHistoryList
-        webhook={sampleItem("em-empty", "email")}
-        deliveries={[]}
-        isLoading={false}
-        isError={false}
-      />,
-    )
+    emptyIm.rerender(renderHistory(sampleItem("em-empty", "email")))
     expect(emptyIm.getByText("Recent emails")).toBeInTheDocument()
     expect(
       emptyIm.getByText("No emails yet. New messages from allowed senders will appear here."),

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { isRecord as isPlainObject } from "@alook/shared";
 import { ensurePrivateDir } from "../cli/private-json-file.js";
 import { scrubStrictChildEnv } from "../util/security.js";
 import { REMOTE_TRANSFER_MAX_BYTES } from "../server/contract.js";
@@ -57,10 +58,6 @@ export function isHostComputerMutationOp(op: string): boolean {
 const hostOpError = transferError;
 const mapFsError = mapTransferFsError;
 const expandPath = expandTransferPath;
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 function requireParamsObject(op: string, params: unknown): Record<string, unknown> {
   if (params === undefined) return {};
