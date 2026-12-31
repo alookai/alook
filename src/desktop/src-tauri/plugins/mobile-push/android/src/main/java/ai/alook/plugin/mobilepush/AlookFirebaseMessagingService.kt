@@ -191,7 +191,14 @@ class AlookFirebaseMessagingService : FirebaseMessagingService() {
     private fun handleLiveStatusMessage(data: Map<String, String>) {
         val viewer = data["viewerUserId"]?.takeIf(::validMobilePushTargetId)
         val snapshotJson = data["snapshot"] ?: return
-        runCatching { MobileLiveStatusNotifier.applySnapshotJson(applicationContext, viewer, snapshotJson) }
+        runCatching {
+            MobileLiveStatusNotifier.applySnapshotJson(
+                applicationContext,
+                viewer,
+                snapshotJson,
+                clearWidgetWhenViewerMissing = false,
+            )
+        }
     }
 
     private fun handleSilentDismissal(data: Map<String, String>) {

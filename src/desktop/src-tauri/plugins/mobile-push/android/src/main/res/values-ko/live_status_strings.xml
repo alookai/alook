@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alook_channel_live_status">실시간 상태</string> <!-- cjk-fixture -->
+    <string name="alook_live_chip_live">%1$d 진행</string> <!-- cjk-fixture -->
+    <string name="alook_live_chip_live_overflow">99+진행</string> <!-- cjk-fixture -->
+    <string name="alook_live_chip_need">%1$d 확인</string> <!-- cjk-fixture -->
+    <string name="alook_live_chip_need_overflow">99+확인</string> <!-- cjk-fixture -->
+    <string name="alook_live_chip_task">%1$d 작업</string> <!-- cjk-fixture -->
+    <string name="alook_live_chip_task_overflow">99+작업</string> <!-- cjk-fixture -->
+    <string name="alook_live_count_live">%1$d개 진행 중</string> <!-- cjk-fixture -->
+    <string name="alook_live_count_needs_you">%1$d건 확인 필요</string> <!-- cjk-fixture -->
+    <plurals name="alook_live_count_tasks">
+        <item quantity="other">작업 %1$d개</item> <!-- cjk-fixture -->
+    </plurals>
+    <string name="alook_live_action_review">확인하기</string> <!-- cjk-fixture -->
+    <string name="alook_live_action_open_tasks">작업 열기</string> <!-- cjk-fixture -->
+    <string name="alook_live_status_review_ready">검토 대기</string> <!-- cjk-fixture -->
+    <string name="alook_live_status_blocked">차단됨</string> <!-- cjk-fixture -->
+    <string name="alook_live_status_working">작업 중</string> <!-- cjk-fixture -->
+    <string name="alook_live_status_live">진행 중</string> <!-- cjk-fixture -->
+    <string name="alook_live_status_active_sessions">%1$d개 활성</string> <!-- cjk-fixture -->
+</resources>
