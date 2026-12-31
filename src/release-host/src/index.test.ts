@@ -10,7 +10,11 @@ import {
   RELEASE_HOST_GITHUB_OIDC_REPOSITORY_OWNER,
   RELEASE_HOST_GITHUB_OIDC_WORKFLOW_REF,
 } from "./github-oidc"
-import { handleReleaseHostRequest, type ReleaseHostEnv } from "./index"
+import {
+  handleReleaseHostRequest,
+  resolveValidatedCacheOrigin,
+  type ReleaseHostEnv,
+} from "./index"
 import { RELEASE_HOST_MAX_BYTES, resolveReleaseHostRoute } from "./routes"
 import type { ReleaseHostFetchFn } from "./upstream"
 
@@ -933,7 +937,9 @@ describe("release-host caches.default edge caching", () => {
 
     // 1. OIDC sync v1 populates R2 and awaits atomic channel-pair cache put BEFORE returning 200 (P2-1)
     expect((await syncTag("daemon-v0.1.114")).status).toBe(200)
-    expect([...edge.entries.keys()]).toEqual(["https://release-host.internal/channel-pair/stable"])
+    expect([...edge.entries.keys()]).toEqual([
+      "https://releases.alook.ai/__release_host_edge/channel-pair/stable",
+    ])
 
     // 2. Warm GET (manifest & .minisig), HEAD, and 304 hit edge cache with 0 R2 calls, preserved BOM, and accurate remaining max-age
     headSpy.mockClear(); getSpy.mockClear()
@@ -1019,7 +1025,9 @@ describe("release-host caches.default edge caching", () => {
     expect(coldRange.headers.get("content-range")).toBe(`bytes 0-5/${shasumsA.length}`)
     expect(await coldRange.text()).toBe("abc123")
     await flush()
-    expect(edge.entries.has("https://release-host.internal/immutable/node/v22.15.1/SHASUMS256.txt")).toBe(false)
+    expect(edge.entries.has(
+      "https://releases.alook.ai/__release_host_edge/immutable/node/v22.15.1/SHASUMS256.txt",
+    )).toBe(false)
 
     // Cold small immutable GET caches under canonical r2Key; warm GET/HEAD/304 hit with 0 R2 calls
     const cold = await req("/node/v22.15.0/SHASUMS256.txt")
@@ -1027,7 +1035,9 @@ describe("release-host caches.default edge caching", () => {
     const etag = cold.headers.get("etag")!
     expect(etag).toBeTruthy(); expect(await cold.text()).toBe(shasumsA)
     await flush()
-    expect(edge.entries.has("https://release-host.internal/immutable/node/v22.15.0/SHASUMS256.txt")).toBe(true)
+    expect(edge.entries.has(
+      "https://releases.alook.ai/__release_host_edge/immutable/node/v22.15.0/SHASUMS256.txt",
+    )).toBe(true)
 
     getSpy.mockClear(); headSpy.mockClear()
     const warm = await req("/node/v22.15.0/SHASUMS256.txt")
@@ -1046,7 +1056,9 @@ describe("release-host caches.default edge caching", () => {
     await bucket.put(largeKey, largeBytes, { httpMetadata: { contentType: "application/gzip" } })
     const warmLarge = await req(`/${largeKey}`)
     expect(warmLarge.status).toBe(200); await warmLarge.arrayBuffer(); await flush()
-    expect(edge.entries.has(`https://release-host.internal/immutable/${largeKey}`)).toBe(false)
+    expect(edge.entries.has(
+      `https://releases.alook.ai/__release_host_edge/immutable/${largeKey}`,
+    )).toBe(false)
 
     getSpy.mockClear()
     const rangedLarge = await req(`/${largeKey}`, { headers: { Range: "bytes=0-3" } })
@@ -1075,7 +1087,7 @@ describe("release-host caches.default edge caching", () => {
 
     // Corrupted JSON and non-200 cache entries are ignored cleanly
     for (const bad of [{ body: "not-json", status: 200 }, { body: "{}", status: 500 }]) {
-      edge.entries.set("https://release-host.internal/channel-pair/stable", {
+      edge.entries.set("https://releases.alook.ai/__release_host_edge/channel-pair/stable", {
         body: new TextEncoder().encode(bad.body),
         headers: [["content-type", "application/json"]],
         status: bad.status,
@@ -1096,6 +1108,159 @@ describe("release-host caches.default edge caching", () => {
     const res = await req("/node/v22.15.0/SHASUMS256.txt", undefined, brokenCache, okFetch)
     expect(res.status).toBe(200); expect(await res.text()).toBe(shasums)
     await flush()
+  })
+
+  it("isolates caches.default keys by validated request origin and fails closed on invalid or non-HTTPS origins", async () => {
+    expect(resolveValidatedCacheOrigin("https://RELEASES.ALOOK.AI.:443/daemon/manifest.json")).toBe(
+      "https://releases.alook.ai",
+    )
+    expect(resolveValidatedCacheOrigin("https://releases.alook.ai:8443/daemon/manifest.json")).toBe(
+      "https://releases.alook.ai:8443",
+    )
+    expect(resolveValidatedCacheOrigin("http://localhost:8799/daemon/manifest.json")).toBe(
+      "http://localhost:8799",
+    )
+    expect(resolveValidatedCacheOrigin("http://app.localhost:8799/daemon/manifest.json")).toBe(
+      "http://app.localhost:8799",
+    )
+    expect(resolveValidatedCacheOrigin("http://127.0.0.1:8799/daemon/manifest.json")).toBe(
+      "http://127.0.0.1:8799",
+    )
+    expect(resolveValidatedCacheOrigin("http://[::1]:8799/daemon/manifest.json")).toBe(
+      "http://[::1]:8799",
+    )
+    for (const badUrl of [
+      "not-a-url",
+      "https://user:pass@releases.alook.ai/daemon/manifest.json",
+      "https://.../daemon/manifest.json",
+      "http://releases.alook.ai/daemon/manifest.json",
+      "ftp://releases.alook.ai/daemon/manifest.json",
+    ]) {
+      expect(resolveValidatedCacheOrigin(badUrl)).toBeNull()
+    }
+
+    const sharedEdge = createFakeEdgeCache()
+    const matchSpy = vi.spyOn(sharedEdge.cache, "match")
+    const putSpy = vi.spyOn(sharedEdge.cache, "put")
+    const { ctx, flush } = createWaitUntilCollector()
+    const nowMs = 1_700_000_000_000
+    const oidc = await createSignedOidcFixture(nowMs)
+
+    const tarProd = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 1, 2, 3])
+    const tarStaging = new Uint8Array([0x1f, 0x8b, 0x08, 0x00, 9, 8, 7])
+    const prodManifest = await makeManifest("0.1.120", tarProd)
+    const prodSig = makeSig("0.1.120", 10)
+    const prodTarSig = makeSig("0.1.120", 10, "alook-daemon-0.1.120.tar.gz")
+    const stagingManifest = await makeManifest("0.1.121", tarStaging)
+    const stagingSig = makeSig("0.1.121", 11)
+    const stagingTarSig = makeSig("0.1.121", 11, "alook-daemon-0.1.121.tar.gz")
+    const makeFetch = (entries: Record<string, string | Uint8Array>): ReleaseHostFetchFn =>
+      vi.fn<ReleaseHostFetchFn>(async (input) => {
+        const url = String(input)
+        for (const [suffix, body] of Object.entries(entries)) {
+          if (url === suffix || url.endsWith(suffix)) {
+            const len = typeof body === "string"
+              ? new TextEncoder().encode(body).byteLength
+              : body.byteLength
+            return new Response(body, { status: 200, headers: { "Content-Length": String(len) } })
+          }
+        }
+        throw new Error(`unexpected fetch: ${url}`)
+      })
+
+    const prodEnv: ReleaseHostEnv = { RELEASES_BUCKET: createFakeR2Bucket().bucket }
+    const stagingEnv: ReleaseHostEnv = { RELEASES_BUCKET: createFakeR2Bucket().bucket }
+    const prodFetch = makeFetch({
+      [RELEASE_HOST_GITHUB_OIDC_JWKS_URL]: oidc.jwksJson,
+      "/daemon-v0.1.120/manifest.json": prodManifest,
+      "/daemon-v0.1.120/manifest.json.minisig": prodSig,
+      "/daemon-v0.1.120/alook-daemon-0.1.120.tar.gz": tarProd,
+      "/daemon-v0.1.120/alook-daemon-0.1.120.tar.gz.minisig": prodTarSig,
+      "/dist/v22.15.0/SHASUMS256.txt": "prod-sha\n",
+    })
+    const stagingFetch = makeFetch({
+      [RELEASE_HOST_GITHUB_OIDC_JWKS_URL]: oidc.jwksJson,
+      "/daemon-v0.1.121/manifest.json": stagingManifest,
+      "/daemon-v0.1.121/manifest.json.minisig": stagingSig,
+      "/daemon-v0.1.121/alook-daemon-0.1.121.tar.gz": tarStaging,
+      "/daemon-v0.1.121/alook-daemon-0.1.121.tar.gz.minisig": stagingTarSig,
+      "/dist/v22.15.0/SHASUMS256.txt": "staging-sha\n",
+    })
+
+    // Sync staging first, then prod on a shared zone caches.default instance
+    expect((await handleReleaseHostRequest(
+      new Request("https://staging-releases.alook.ai/daemon/sync", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${oidc.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ channel: "stable", tag: "daemon-v0.1.121" }),
+      }),
+      stagingEnv,
+      ctx,
+      { fetchFn: stagingFetch, now: () => nowMs, cache: sharedEdge.cache },
+    )).status).toBe(200)
+
+    expect((await handleReleaseHostRequest(
+      new Request("https://releases.alook.ai/daemon/sync", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${oidc.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ channel: "stable", tag: "daemon-v0.1.120" }),
+      }),
+      prodEnv,
+      ctx,
+      { fetchFn: prodFetch, now: () => nowMs, cache: sharedEdge.cache },
+    )).status).toBe(200)
+
+    // Prod & staging serve strictly their own channel pair and immutable assets without cross-env collision
+    const prodManifestRes = await handleReleaseHostRequest(
+      new Request("https://releases.alook.ai/daemon/manifest.json"),
+      prodEnv,
+      ctx,
+      { fetchFn: prodFetch, now: () => nowMs + 1000, cache: sharedEdge.cache },
+    )
+    const stagingManifestRes = await handleReleaseHostRequest(
+      new Request("https://staging-releases.alook.ai/daemon/manifest.json"),
+      stagingEnv,
+      ctx,
+      { fetchFn: stagingFetch, now: () => nowMs + 1000, cache: sharedEdge.cache },
+    )
+    expect(await prodManifestRes.text()).toBe(prodManifest)
+    expect(await stagingManifestRes.text()).toBe(stagingManifest)
+
+    const prodImm = await handleReleaseHostRequest(
+      new Request("https://releases.alook.ai/node/v22.15.0/SHASUMS256.txt"),
+      prodEnv,
+      ctx,
+      { fetchFn: prodFetch, now: () => nowMs, cache: sharedEdge.cache },
+    )
+    const stagingImm = await handleReleaseHostRequest(
+      new Request("https://staging-releases.alook.ai/node/v22.15.0/SHASUMS256.txt"),
+      stagingEnv,
+      ctx,
+      { fetchFn: stagingFetch, now: () => nowMs, cache: sharedEdge.cache },
+    )
+    await flush()
+    expect(await prodImm.text()).toBe("prod-sha\n")
+    expect(await stagingImm.text()).toBe("staging-sha\n")
+    expect([...sharedEdge.entries.keys()].sort()).toEqual([
+      "https://releases.alook.ai/__release_host_edge/channel-pair/stable",
+      "https://releases.alook.ai/__release_host_edge/immutable/node/v22.15.0/SHASUMS256.txt",
+      "https://staging-releases.alook.ai/__release_host_edge/channel-pair/stable",
+      "https://staging-releases.alook.ai/__release_host_edge/immutable/node/v22.15.0/SHASUMS256.txt",
+    ])
+
+    // Non-HTTPS non-loopback origin fails closed (bypasses caches.default while serving directly)
+    matchSpy.mockClear()
+    putSpy.mockClear()
+    const insecureRes = await handleReleaseHostRequest(
+      new Request("http://releases.alook.ai/daemon/manifest.json"),
+      prodEnv,
+      ctx,
+      { fetchFn: prodFetch, now: () => nowMs, cache: sharedEdge.cache },
+    )
+    expect(insecureRes.status).toBe(200)
+    expect(await insecureRes.text()).toBe(prodManifest)
+    expect(matchSpy).not.toHaveBeenCalled()
+    expect(putSpy).not.toHaveBeenCalled()
   })
 })
 
@@ -1204,7 +1369,7 @@ describe("release-host daemon tarball pinning & anti-poisoning", () => {
 
     // 6. Re-sync overwrites corrupted R2 tarball and purges stale immutable edge cache.
     await bucket.put(tarKey, poisonedTarball)
-    const staleEdgeKey = `https://release-host.internal/immutable/${tarKey}.minisig`
+    const staleEdgeKey = `https://releases.alook.ai/__release_host_edge/immutable/${tarKey}.minisig`
     await edge.cache.put(staleEdgeKey, new Response("stale-sig", { status: 200 }))
     expect((await postSync()).status).toBe(200)
     expect(store.get(tarKey)?.bytes).toEqual(validTarball)

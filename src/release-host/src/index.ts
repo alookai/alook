@@ -40,6 +40,11 @@ interface CachedChannelPair {
   readonly expiresAtMs: number
 }
 
+interface ScopedEdgeCache {
+  readonly cache: Cache
+  readonly origin: string
+}
+
 const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 const CHANNEL_CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=300"
 const CHANNEL_EDGE_CACHE_TTL_MS = 60_000
@@ -47,10 +52,36 @@ const BEARER_TOKEN_RE = /^Bearer\s+(\S+)$/i
 const UTF8_DECODER = new TextDecoder("utf-8", { ignoreBOM: true })
 const UTF8_ENCODER = new TextEncoder()
 
-const channelPairCacheKey = (channel: ReleaseHostChannel) =>
-  new Request(`https://release-host.internal/channel-pair/${channel}`, { method: "GET" })
-const immutableEdgeCacheKey = (r2Key: string) =>
-  new Request(`https://release-host.internal/immutable/${r2Key}`, { method: "GET" })
+function isLoopbackHostname(hostname: string): boolean {
+  return (
+    hostname === "localhost"
+    || hostname.endsWith(".localhost")
+    || hostname === "127.0.0.1"
+    || hostname === "[::1]"
+  )
+}
+
+export function resolveValidatedCacheOrigin(requestUrl: string): string | null {
+  let parsed: URL
+  try {
+    parsed = new URL(requestUrl)
+  } catch {
+    return null
+  }
+  if (parsed.username || parsed.password) return null
+  const hostname = parsed.hostname.toLowerCase().replace(/\.+$/, "")
+  if (!hostname) return null
+  const isHttps = parsed.protocol === "https:"
+  const isLocalHttp = parsed.protocol === "http:" && isLoopbackHostname(hostname)
+  if (!isHttps && !isLocalHttp) return null
+  const port = parsed.port ? `:${parsed.port}` : ""
+  return `${parsed.protocol}//${hostname}${port}`
+}
+
+const channelPairCacheKey = (cacheOrigin: string, channel: ReleaseHostChannel) =>
+  new Request(`${cacheOrigin}/__release_host_edge/channel-pair/${channel}`, { method: "GET" })
+const immutableEdgeCacheKey = (cacheOrigin: string, r2Key: string) =>
+  new Request(`${cacheOrigin}/__release_host_edge/immutable/${r2Key}`, { method: "GET" })
 const remainingChannelTtlSec = (expiresAtMs: number, nowMs: number) =>
   Math.min(60, Math.max(1, Math.floor((expiresAtMs - nowMs) / 1000)))
 
@@ -301,11 +332,16 @@ function serveChannelPairResponse(
 
 async function tryServeChannelPairFromEdgeCache(
   request: Request,
-  cache: Cache | null,
+  edgeCache: ScopedEdgeCache | null,
   route: ReleaseHostChannelRoute,
   nowMs: number,
 ): Promise<Response | null> {
-  const hit = await matchEdge200(request, cache, channelPairCacheKey(route.channel))
+  if (!edgeCache) return null
+  const hit = await matchEdge200(
+    request,
+    edgeCache.cache,
+    channelPairCacheKey(edgeCache.origin, route.channel),
+  )
   if (!hit) return null
   try {
     const parsed: unknown = await hit.json()
@@ -317,12 +353,12 @@ async function tryServeChannelPairFromEdgeCache(
 }
 
 function putChannelPairInEdgeCache(
-  cache: Cache | null,
+  edgeCache: ScopedEdgeCache | null,
   channel: ReleaseHostChannel,
   pair: CachedChannelPair,
   nowMs: number,
 ): Promise<void> {
-  if (!cache) return Promise.resolve()
+  if (!edgeCache) return Promise.resolve()
   const edgeResponse = new Response(JSON.stringify(pair), {
     status: 200,
     headers: {
@@ -330,17 +366,19 @@ function putChannelPairInEdgeCache(
       "Cache-Control": `public, max-age=${remainingChannelTtlSec(pair.expiresAtMs, nowMs)}`,
     },
   })
-  return cache.put(channelPairCacheKey(channel), edgeResponse).catch(() => undefined)
+  return edgeCache.cache
+    .put(channelPairCacheKey(edgeCache.origin, channel), edgeResponse)
+    .catch(() => undefined)
 }
 
 function storeImmutableInEdgeCache(
   request: Request,
-  cache: Cache | null,
-  cacheKey: Request,
+  edgeCache: ScopedEdgeCache | null,
+  r2Key: string,
   response: Response,
   ctx: Pick<ExecutionContext, "waitUntil">,
 ): void {
-  if (!cache || request.method !== "GET" || request.headers.has("range") || response.status !== 200) return
+  if (!edgeCache || request.method !== "GET" || request.headers.has("range") || response.status !== 200) return
   const contentLength = Number(response.headers.get("content-length"))
   if (
     !Number.isFinite(contentLength)
@@ -355,7 +393,8 @@ function storeImmutableInEdgeCache(
   } catch {
     return
   }
-  ctx.waitUntil(cache.put(cacheKey, cloned).catch(() => cancelResponseBodySafely(cloned)))
+  const cacheKey = immutableEdgeCacheKey(edgeCache.origin, r2Key)
+  ctx.waitUntil(edgeCache.cache.put(cacheKey, cloned).catch(() => cancelResponseBodySafely(cloned)))
 }
 
 async function serveR2Object(options: {
@@ -419,7 +458,7 @@ async function handleSyncRequest(options: {
   readonly env: ReleaseHostEnv
   readonly fetchFn: ReleaseHostFetchFn
   readonly nowMs: number
-  readonly cache: Cache | null
+  readonly edgeCache: ScopedEdgeCache | null
 }): Promise<Response> {
   const token = extractBearerToken(options.request)
   if (!token) {
@@ -465,7 +504,7 @@ async function handleSyncRequest(options: {
   }
 
   await putChannelPairInEdgeCache(
-    options.cache,
+    options.edgeCache,
     sync.channel,
     {
       manifest: UTF8_DECODER.decode(sync.manifestBytes),
@@ -476,10 +515,11 @@ async function handleSyncRequest(options: {
     },
     options.nowMs,
   )
-  if (options.cache) {
+  if (options.edgeCache) {
+    const { cache, origin } = options.edgeCache
     const staleKeys = [sync.manifestKey, sync.sigKey, sync.tarballKey, sync.tarballSigKey]
     await Promise.all(
-      staleKeys.map((key) => options.cache!.delete(immutableEdgeCacheKey(key)).catch(() => false)),
+      staleKeys.map((key) => cache.delete(immutableEdgeCacheKey(origin, key)).catch(() => false)),
     )
   }
 
@@ -499,10 +539,10 @@ async function handleChannelRequest(options: {
   readonly ctx: Pick<ExecutionContext, "waitUntil">
   readonly route: ReleaseHostChannelRoute
   readonly nowMs: number
-  readonly cache: Cache | null
+  readonly edgeCache: ScopedEdgeCache | null
 }): Promise<Response> {
-  const { request, env, ctx, route, nowMs, cache } = options
-  const edgeHit = await tryServeChannelPairFromEdgeCache(request, cache, route, nowMs)
+  const { request, env, ctx, route, nowMs, edgeCache } = options
+  const edgeHit = await tryServeChannelPairFromEdgeCache(request, edgeCache, route, nowMs)
   if (edgeHit) return edgeHit
 
   const resolution = await resolveChannelAssetKey({
@@ -513,7 +553,7 @@ async function handleChannelRequest(options: {
     return errorResponse(resolution.status, resolution.message)
   }
 
-  if (cache && !request.headers.has("range")) {
+  if (edgeCache && !request.headers.has("range")) {
     const [manifestObj, sigObj] = await Promise.all([
       env.RELEASES_BUCKET.get(resolution.manifestKey),
       env.RELEASES_BUCKET.get(resolution.sigKey),
@@ -527,7 +567,7 @@ async function handleChannelRequest(options: {
         sigEtag: sigObj.httpEtag,
         expiresAtMs: nowMs + CHANNEL_EDGE_CACHE_TTL_MS,
       }
-      ctx.waitUntil(putChannelPairInEdgeCache(cache, route.channel, pair, nowMs))
+      ctx.waitUntil(putChannelPairInEdgeCache(edgeCache, route.channel, pair, nowMs))
       return serveChannelPairResponse(request, route, pair, nowMs)
     }
     if (manifestObj && hasR2Body(manifestObj)) void manifestObj.body.cancel().catch(() => undefined)
@@ -554,10 +594,9 @@ async function persistAndServeImmutableBytes(options: {
   readonly ctx: Pick<ExecutionContext, "waitUntil">
   readonly route: ReleaseHostImmutableRoute
   readonly bytes: Uint8Array
-  readonly cache: Cache | null
-  readonly cacheKey: Request
+  readonly edgeCache: ScopedEdgeCache | null
 }): Promise<Response> {
-  const { request, env, ctx, route, bytes, cache, cacheKey } = options
+  const { request, env, ctx, route, bytes, edgeCache } = options
   const putObj = await env.RELEASES_BUCKET.put(route.r2Key, bytes, {
     httpMetadata: { contentType: route.contentType },
   })
@@ -579,7 +618,7 @@ async function persistAndServeImmutableBytes(options: {
     cacheControl: IMMUTABLE_CACHE_CONTROL,
     etag: putObj?.httpEtag ?? null,
   })
-  storeImmutableInEdgeCache(request, cache, cacheKey, response, ctx)
+  storeImmutableInEdgeCache(request, edgeCache, route.r2Key, response, ctx)
   return response
 }
 
@@ -589,11 +628,12 @@ async function handleImmutableRequest(options: {
   readonly ctx: Pick<ExecutionContext, "waitUntil">
   readonly route: ReleaseHostImmutableRoute
   readonly fetchFn: ReleaseHostFetchFn
-  readonly cache: Cache | null
+  readonly edgeCache: ScopedEdgeCache | null
 }): Promise<Response> {
-  const { request, env, ctx, route, fetchFn, cache } = options
-  const cacheKey = immutableEdgeCacheKey(route.r2Key)
-  const edgeHit = await matchEdge200(request, cache, cacheKey)
+  const { request, env, ctx, route, fetchFn, edgeCache } = options
+  const edgeHit = edgeCache
+    ? await matchEdge200(request, edgeCache.cache, immutableEdgeCacheKey(edgeCache.origin, route.r2Key))
+    : null
   if (edgeHit) {
     const rawLen = edgeHit.headers.get("content-length")
     const parsedLen = rawLen !== null ? Number(rawLen) : Number.NaN
@@ -615,7 +655,7 @@ async function handleImmutableRequest(options: {
     cacheControl: IMMUTABLE_CACHE_CONTROL,
   })
   if (cached) {
-    storeImmutableInEdgeCache(request, cache, cacheKey, cached, ctx)
+    storeImmutableInEdgeCache(request, edgeCache, route.r2Key, cached, ctx)
     return cached
   }
 
@@ -654,7 +694,7 @@ async function handleImmutableRequest(options: {
   if (syncedDaemon) {
     const verified = await readVerifiedDaemonTarball(upstream.response, upstream.contentLength, syncedDaemon)
     if (!verified.ok) return errorResponse(502, verified.message)
-    return persistAndServeImmutableBytes({ request, env, ctx, route, bytes: verified.bytes, cache, cacheKey })
+    return persistAndServeImmutableBytes({ request, env, ctx, route, bytes: verified.bytes, edgeCache })
   }
 
   // Buffer small assets atomically; never pin unverified daemon assets to R2/immutable CDN.
@@ -683,7 +723,7 @@ async function handleImmutableRequest(options: {
         etag: null,
       })
     }
-    return persistAndServeImmutableBytes({ request, env, ctx, route, bytes: read.bytes, cache, cacheKey })
+    return persistAndServeImmutableBytes({ request, env, ctx, route, bytes: read.bytes, edgeCache })
   }
 
   if (
@@ -725,15 +765,19 @@ export async function handleReleaseHostRequest(
   const route = resolveReleaseHostRoute(request.url)
   const fetchFn = deps.fetchFn ?? globalThis.fetch.bind(globalThis)
   const nowMs = (deps.now ?? Date.now)()
-  const cache = deps.cache !== undefined
+  const rawCache = deps.cache !== undefined
     ? deps.cache
     : ((globalThis as { caches?: { default?: Cache } }).caches?.default ?? null)
+  const cacheOrigin = rawCache ? resolveValidatedCacheOrigin(request.url) : null
+  const edgeCache: ScopedEdgeCache | null = rawCache && cacheOrigin
+    ? { cache: rawCache, origin: cacheOrigin }
+    : null
 
   if (route.kind === "sync") {
     if (request.method !== "POST") {
       return errorResponse(405, "Method Not Allowed", { Allow: "POST" })
     }
-    return handleSyncRequest({ request, env, fetchFn, nowMs, cache })
+    return handleSyncRequest({ request, env, fetchFn, nowMs, edgeCache })
   }
 
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -750,10 +794,10 @@ export async function handleReleaseHostRequest(
   }
 
   if (route.kind === "channel") {
-    return handleChannelRequest({ request, env, ctx, route, nowMs, cache })
+    return handleChannelRequest({ request, env, ctx, route, nowMs, edgeCache })
   }
 
-  return handleImmutableRequest({ request, env, ctx, route, fetchFn, cache })
+  return handleImmutableRequest({ request, env, ctx, route, fetchFn, edgeCache })
 }
 
 export default {

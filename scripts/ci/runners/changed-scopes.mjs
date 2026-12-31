@@ -83,6 +83,7 @@ const FRONTEND_ONLY_WEB_FILES = [
 const STORYBOOK_RELEVANT_DIRECTORIES = [
   "src/storybook",
   "src/web/blog",
+  "src/web/messages",
   "src/web/src/components",
   "src/web/src/contexts",
   "src/web/src/hooks",
@@ -90,8 +91,7 @@ const STORYBOOK_RELEVANT_DIRECTORIES = [
   "src/web/src/stores",
 ]
 const STORYBOOK_RELEVANT_FILES = [
-  /^src\/web\/src\/app\/(?:globals\.css|fonts\.ts)$/,
-  /^src\/web\/src\/lib\/utils\.ts$/,
+  /^src\/web\/(?:src\/(?:app\/(?:globals\.css|fonts\.ts)|lib\/utils\.ts)|scripts\/pseudo-locale\.mjs)$/,
 ]
 const BLOG_MULTIZONE_DIRECTORIES = [
   "src/web/blog",

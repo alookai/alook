@@ -10,13 +10,11 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { type DesktopHandoffState, useDesktopMobileSignIn } from "@/hooks/use-mobile-sign-in-handoff"
 import { useTransientState } from "@/hooks/use-transient-state"
+import { QrCodeSvg } from "@/components/auth/qr-code-svg"
 import { copyTextToClipboard } from "@/lib/clipboard"
-import { encodeQrCode } from "@/lib/community/qr-code"
 import { tid } from "@/lib/community/testids"
 import { formatSixDigitCode } from "@/lib/mobile-handoff-client"
 
-const QR_SIZE = 192
-const QR_WRAP = "inline-flex items-center justify-center rounded-xl border border-border/70 bg-white p-3.5 shadow-xs"
 const CARD = "flex flex-col items-center gap-2 rounded-xl border border-border/80 bg-muted/30 p-5 text-center"
 const CODE_PILL =
   "rounded-lg border border-border/70 bg-muted/40 px-4 py-1.5 font-mono text-lg "
@@ -62,26 +60,14 @@ export function MobileSignInDialogBody({ state, onRefresh, onApprove, onReject, 
   }
 
   if (state.phase === "waiting") {
-    let qrMatrix: ReturnType<typeof encodeQrCode> | null = null
-    try { qrMatrix = encodeQrCode(state.qrUrl) } catch { qrMatrix = null }
     return (
       <div className="flex flex-col items-center gap-4 py-2">
-        <div className={QR_WRAP}>
-          {qrMatrix ? (
-            <svg
-              data-testid={tid.machineMobileSignInQr} role="img" aria-label={m.auth_mobile_qr_aria()}
-              viewBox={`0 0 ${qrMatrix.size} ${qrMatrix.size}`} width={QR_SIZE} height={QR_SIZE}
-              shapeRendering="crispEdges" className="text-black"
-            >
-              <rect width={qrMatrix.size} height={qrMatrix.size} className="fill-white" />
-              <path d={qrMatrix.pathData} fill="currentColor" />
-            </svg>
-          ) : (
-            <div className="flex size-48 items-center justify-center text-center text-xs text-black/70">
-              {m.auth_mobile_error_generic()}
-            </div>
-          )}
-        </div>
+        <QrCodeSvg
+          value={state.qrUrl}
+          ariaLabel={m.auth_mobile_qr_aria()}
+          errorLabel={m.auth_mobile_error_generic()}
+          testId={tid.machineMobileSignInQr}
+        />
         <div className="flex flex-col items-center gap-1.5">
           <div data-testid={tid.machineMobileSignInCode} className={CODE_PILL}>{formatSixDigitCode(state.code)}</div>
           <p className="text-xs text-muted-foreground">

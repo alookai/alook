@@ -76,8 +76,8 @@ export const INTENTIONAL_SOFT_DELETE_BOT_FK_ALLOWLIST: Readonly<Record<string, s
     "account.userId", "automation_access_code.owner_id", "billing_analytics_consent.user_id",
     "billing_purchase_delivery.user_id", "community_channel_pin.user_id", "community_push_device.user_id",
     "community_server.owner_id", "community_server_folder.user_id", "community_server_rail.user_id",
-    "community_user_meme.owner_user_id", "session.userId", "user_attribution.user_id",
-    "user_billing.user_id", "user_product_plan.user_id",
+    "community_user_meme.owner_user_id", "community_user_spotlight_dismissal.user_id", "session.userId",
+    "user_attribution.user_id", "user_billing.user_id", "user_product_plan.user_id",
   ]),
   ...allowGroup("Human owner column; bot rows cleaned via bot column in softDeleteBot.", [
     "community_agent_runner_key.user_id", "community_bot_im_reply_ref.owner_user_id",

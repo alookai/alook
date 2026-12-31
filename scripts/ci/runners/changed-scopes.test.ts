@@ -763,6 +763,17 @@ describe("canonical execution plan", () => {
     expect(result.jobs.storybook_audit).toBe(true)
   })
 
+  it.each([
+    "src/web/messages/en.json",
+    "src/web/messages/zh-CN.json",
+    "src/web/scripts/pseudo-locale.mjs",
+  ])("enables storybook-audit for i18n message and pseudo-locale change %s", (path) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.jobs.storybook_audit).toBe(true)
+    expect(projectPlan(result).run_storybook_audit).toBe("true")
+  })
+
   it("scopes @alook/db-query-check library edits without fanning out to unrelated product packages", () => {
     const result = plan(["src/db-query-check/src/analyzer/analyze.mjs"])
 
@@ -1816,6 +1827,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "web-icon-button-tooltip-contract",
         "web-sdk-transport-contract",
         "web-view-effect-contract",
+        "worker-edge-cache-origin-contract",
         "worker-github-api-egress-contract",
       ),
     ],
@@ -1827,6 +1839,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "web-api-import-boundary-contract",
         "web-copy-hygiene-contract",
         "web-view-effect-contract",
+        "worker-edge-cache-origin-contract",
       ),
     ],
     [
@@ -1843,6 +1856,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "shared-extensionless-import-contract",
         "soft-delete-message-fk-contract",
         "system-message-type-contract",
+        "worker-edge-cache-origin-contract",
         "worker-github-api-egress-contract",
         "workers-stream-and-r2-contract",
       ),
@@ -1867,6 +1881,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "web-sdk-transport-contract",
         "web-view-effect-contract",
         "webview-route-policy-contract",
+        "worker-edge-cache-origin-contract",
         "worker-github-api-egress-contract",
       ),
     ],
@@ -1891,6 +1906,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "web-copy-hygiene-contract",
         "web-icon-button-tooltip-contract",
         "web-sdk-transport-contract",
+        "worker-edge-cache-origin-contract",
         "worker-github-api-egress-contract",
       ),
     ],
@@ -1934,6 +1950,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "web-icon-button-tooltip-contract",
         "web-sdk-transport-contract",
         "web-view-effect-contract",
+        "worker-edge-cache-origin-contract",
         "worker-github-api-egress-contract",
       ),
     ],
@@ -1955,6 +1972,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "web-copy-hygiene-contract",
         "web-icon-button-tooltip-contract",
         "web-sdk-transport-contract",
+        "worker-edge-cache-origin-contract",
         "worker-github-api-egress-contract",
       ),
     ],
@@ -1972,6 +1990,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "rate-limit-policy-contract",
         "system-message-type-contract",
         "web-api-import-boundary-contract",
+        "worker-edge-cache-origin-contract",
         "worker-github-api-egress-contract",
         "workers-stream-and-r2-contract",
       ),
@@ -1986,6 +2005,21 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(result.full).toBe(false)
     expect(result.suites.ci_contracts).toEqual(expectedContracts)
     expect(projectPlan(result).ci_contract_tests).toBe(JSON.stringify(expectedContracts))
+  })
+
+  it.each([
+    "src/release-host/src/index.ts",
+    "src/page-host/src/static-host.mjs",
+    "src/web/blog/custom-worker.ts",
+    "src/web/auth/src/index.ts",
+    "scripts/ci/contracts/worker-edge-cache-origin-contract.ts",
+    "scripts/ci/contracts/worker-edge-cache-origin-contract.test.ts",
+  ])("selects worker-edge-cache-origin-contract in affected mode for %s", (path) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.suites.ci_contracts).toContain(
+      "scripts/ci/contracts/worker-edge-cache-origin-contract.test.ts",
+    )
   })
 
   it.each([
