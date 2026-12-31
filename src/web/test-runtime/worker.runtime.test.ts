@@ -20,7 +20,7 @@ describe("Web thin edge Worker workerd runtime", () => {
     expect(trailingSlash.headers.get("Location")).toBe("/pricing")
   })
 
-  it("serves /c/* application routes with SPA fallback, locale negotiation, and private no-store headers", async () => {
+  it("serves /c/* application routes with SPA fallback and private no-store headers", async () => {
     const response = await worker.fetch(new Request("https://alook.ai/c/channels/server-1/channel-1"))
     expect(response.status).toBe(200)
     expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8")
