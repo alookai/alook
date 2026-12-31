@@ -33,13 +33,6 @@ export type PageDocSaveResult<T = unknown> =
   | { ok: true; data: T }
   | { ok: false; conflict: true; message: string; current?: unknown }
 
-export type PageStateUpdateInput = {
-  baseVersion: number
-  replace?: boolean
-  state?: Record<string, unknown>
-  patch?: Record<string, unknown>
-}
-
 export function createPagesDomain(t: AlookTransport) {
   return {
     getViewerToken: <T = unknown>(pageId: string, sourceMessageId?: string, opts?: Opts) => {
@@ -98,14 +91,6 @@ export function createPagesDomain(t: AlookTransport) {
       return raw as T
     },
 
-    getState: <T = unknown>(pageId: string, sourceMessageId?: string, opts?: Opts) =>
-      t.get<T>(`${page(pageId)}/state`, withSource(sourceMessageId, opts)),
-    updateState: <T = unknown>(
-      pageId: string,
-      body: PageStateUpdateInput,
-      sourceMessageId?: string,
-      opts?: Opts,
-    ) => t.put<T>(`${page(pageId)}/state`, body, withSource(sourceMessageId, opts)),
     send: (pageId: string, text: string, sourceMessageId?: string, opts?: Opts) =>
       t.post<void>(`${page(pageId)}/send`, { text }, withSource(sourceMessageId, opts)),
   }

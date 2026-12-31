@@ -106,7 +106,7 @@ describe("buildCliSystemPrompt", () => {
     expect(bound).toContain("/.dm/alice#0001/#7");
     expect(bound).toContain("send durable updates");
     expect(bound).toContain("channel list|history|member|rename");
-    expect(bound).toContain("page preview|read|list|upload|write|state|asset");
+    expect(bound).toContain("page preview|read|list|upload|write|kv|asset");
     expect(bound).toContain("platform machine|bot|server");
     expect(bound).toContain("schedule list|create");
     expect(bound).not.toContain("clone_read_only");
@@ -270,7 +270,8 @@ describe("buildCliSystemPrompt", () => {
     );
     expect(guidesSection).not.toContain("Workbench");
     expect(guidesSection).toContain("platform machine -h");
-    expect(mainRendered).toContain("page preview|upload|asset|read|write|state|list|delete");
+    expect(mainRendered).toContain("page preview|upload|asset|read|write|kv|list|delete");
+    expect(mainRendered).not.toContain("write|state|list");
     expect(mainRendered).toContain("clone list|create|delete|recover");
   });
 
@@ -362,7 +363,7 @@ describe("buildCliSystemPrompt", () => {
     );
     const cloneCliTokens = [
       "channel list|history|member|rename",
-      "upload|write|state|asset",
+      "upload|write|kv|asset",
       "`page delete`",
       "schedule list|create",
       "computer schema|run",
@@ -373,9 +374,10 @@ describe("buildCliSystemPrompt", () => {
 
     const guideBoundary = lineStarting(ALOOK_LOCAL_CLONES_GUIDE_CONTENT, "- **Full local execution;");
     const [guideAllow = "", guideDeny = ""] = guideBoundary.split("Main-bot self-resources");
-    for (const token of ["upload|write|state|asset", "channel rename", "create scoped schedules", "computer schema|run"]) {
+    for (const token of ["upload|write|kv|asset", "channel rename", "create scoped schedules", "computer schema|run"]) {
       expect(guideAllow).toContain(token);
     }
+    expect(guideAllow).not.toContain("upload|write|state|asset");
     const guideDenyTokens = [
       "`commit`", "`page delete`", "triggers", "clones",
       "PII", "profile", "friends/leave", "external IM/email", "`403`",
@@ -410,7 +412,10 @@ describe("buildCliSystemPrompt", () => {
       "schedule.events.item:PATCH", "schedule.events.item:DELETE", "pages.delete:DELETE",
     ]);
     for (const [id, method] of [
-      ["pages.collection", "POST"], ["pages.doc.write", "PUT"], ["pages.state.write", "PUT"], ["pages.assets.upload", "POST"],
+      ["pages.collection", "POST"],
+      ["pages.doc.write", "PUT"],
+      ["pages.kv.write", "POST"],
+      ["pages.assets.upload", "POST"],
       ["channels.messages.send", "POST"], ["channels.rename", "PATCH"], ["schedule.events.collection", "POST"], ["local.computer", "POST"],
     ] as const) {
       const spec = PROXY_ROUTE_TABLE.find((entry) => entry.id === id);

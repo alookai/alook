@@ -27,94 +27,97 @@ function makeStdin(text: string, isTTY = false): CliInputStream {
   return stream;
 }
 
-describe("CLI page state commands", () => {
+describe("CLI page kv commands", () => {
   afterEach(() => {
     setApiForTesting(null);
     vi.restoreAllMocks();
   });
 
-  it("supports page state get and page state set (--patch, --replace, --stdin, --file)", async () => {
-    const pageStateGet = vi.fn(async () => ({
-      pageId: "pg_1",
-      state: { count: 1 },
-      version: 1,
-      updatedAt: "2026-12-23T00:00:00.000Z",
-      updatedBy: "u_1",
-      canWrite: true,
-    }));
-    const pageStateSet = vi.fn(async (req) => ({
-      pageId: req.id,
-      state: req.replace ? req.state! : { count: 1, ...(req.patch ?? {}) },
-      version: req.baseVersion + 1,
-      updatedAt: "2026-12-23T00:01:00.000Z",
-      updatedBy: "bot_1",
-    }));
-    setApiForTesting({ pageStateGet, pageStateSet } as unknown as ServerApi);
+  it("supports page kv get, set (--value, --stdin, --file, BOM), inc (--delta), and del", async () => {
+    const pageKvGet = vi.fn(async (req: { id: string; key?: string }) =>
+      req.key ? { key: req.key, value: 42 } : { entries: { score: 42 } },
+    );
+    const pageKvWrite = vi.fn(async (req: { id: string; op: string; key: string; value?: unknown; delta?: number }) =>
+      req.op === "del"
+        ? { key: req.key, deleted: true }
+        : { key: req.key, value: req.op === "inc" ? 42 + (req.delta ?? 1) : req.value },
+    );
+    setApiForTesting({ pageKvGet, pageKvWrite } as unknown as ServerApi);
 
-    // get
+    // get all
     let cap = captureStdout();
-    await main(["page", "state", "get", "--id", "pg_1"]);
-    expect(cap.json()).toEqual({
-      success: {
-        pageId: "pg_1",
-        state: { count: 1 },
-        version: 1,
-        updatedAt: "2026-12-23T00:00:00.000Z",
-        updatedBy: "u_1",
-        canWrite: true,
-      },
-    });
+    await main(["page", "kv", "get", "--id", "pg_1"]);
+    expect(pageKvGet).toHaveBeenLastCalledWith({ id: "pg_1" });
+    expect(cap.json()).toEqual({ success: { entries: { score: 42 } } });
     cap.restore();
 
-    // set --patch
+    // get single key
     cap = captureStdout();
-    await main(["page", "state", "set", "--id", "pg_1", "--base-version", "1", "--patch", '{"done":true}']);
-    expect(pageStateSet).toHaveBeenLastCalledWith({ id: "pg_1", baseVersion: 1, patch: { done: true } });
-    expect(cap.json()).toMatchObject({ success: { version: 2, state: { count: 1, done: true } } });
+    await main(["page", "kv", "get", "--id", "pg_1", "--key", "score"]);
+    expect(pageKvGet).toHaveBeenLastCalledWith({ id: "pg_1", key: "score" });
+    expect(cap.json()).toEqual({ success: { key: "score", value: 42 } });
     cap.restore();
 
-    // set --replace --stdin
+    // set --value
     cap = captureStdout();
-    await main(["page", "state", "set", "--id", "pg_1", "--base-version", "2", "--replace", "--stdin"], {
-      stdin: makeStdin('{"fresh":true}'),
-    });
-    expect(pageStateSet).toHaveBeenLastCalledWith({
-      id: "pg_1",
-      baseVersion: 2,
-      state: { fresh: true },
-      replace: true,
-    });
-    expect(cap.json()).toMatchObject({ success: { version: 3, state: { fresh: true } } });
+    await main(["page", "kv", "set", "--id", "pg_1", "--key", "status", "--value", '{"done":true}']);
+    expect(pageKvWrite).toHaveBeenLastCalledWith({ id: "pg_1", op: "set", key: "status", value: { done: true } });
+    expect(cap.json()).toEqual({ success: { key: "status", value: { done: true } } });
     cap.restore();
 
-    // set --file
-    const tmpDir = await fsp.mkdtemp(join(tmpdir(), "alook-page-state-cli-"));
+    // set --stdin (primitive JSON value)
+    cap = captureStdout();
+    await main(["page", "kv", "set", "--id", "pg_1", "--key", "flag", "--stdin"], {
+      stdin: makeStdin("true"),
+    });
+    expect(pageKvWrite).toHaveBeenLastCalledWith({ id: "pg_1", op: "set", key: "flag", value: true });
+    cap.restore();
+
+    // inc default delta + explicit delta
+    cap = captureStdout();
+    await main(["page", "kv", "inc", "--id", "pg_1", "--key", "score"]);
+    expect(pageKvWrite).toHaveBeenLastCalledWith({ id: "pg_1", op: "inc", key: "score" });
+    expect(cap.json()).toEqual({ success: { key: "score", value: 43 } });
+    cap.restore();
+
+    cap = captureStdout();
+    await main(["page", "kv", "inc", "--id", "pg_1", "--key", "score", "--delta", "5"]);
+    expect(pageKvWrite).toHaveBeenLastCalledWith({ id: "pg_1", op: "inc", key: "score", delta: 5 });
+    expect(cap.json()).toEqual({ success: { key: "score", value: 47 } });
+    cap.restore();
+
+    // del
+    cap = captureStdout();
+    await main(["page", "kv", "del", "--id", "pg_1", "--key", "score"]);
+    expect(pageKvWrite).toHaveBeenLastCalledWith({ id: "pg_1", op: "del", key: "score" });
+    expect(cap.json()).toEqual({ success: { key: "score", deleted: true } });
+    cap.restore();
+
+    // set --file (plain, UTF-8 BOM, invalid UTF-8)
+    const tmpDir = await fsp.mkdtemp(join(tmpdir(), "alook-page-kv-cli-"));
     try {
-      const jsonFile = join(tmpDir, "state.json");
+      const jsonFile = join(tmpDir, "val.json");
       await fsp.writeFile(jsonFile, '{"fromFile":42}', "utf8");
       cap = captureStdout();
-      await main(["page", "state", "set", "--id", "pg_1", "--base-version", "3", "--file", jsonFile]);
-      expect(pageStateSet).toHaveBeenLastCalledWith({ id: "pg_1", baseVersion: 3, patch: { fromFile: 42 } });
-      expect(cap.json()).toMatchObject({ success: { version: 4 } });
+      await main(["page", "kv", "set", "--id", "pg_1", "--key", "cfg", "--file", jsonFile]);
+      expect(pageKvWrite).toHaveBeenLastCalledWith({ id: "pg_1", op: "set", key: "cfg", value: { fromFile: 42 } });
       cap.restore();
-      // set --file with UTF-8 BOM
-      const bomFile = join(tmpDir, "state-bom.json");
+
+      const bomFile = join(tmpDir, "val-bom.json");
       const cjkLabel = "中文"; // cjk-fixture
       await fsp.writeFile(
         bomFile,
         Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify({ label: cjkLabel }), "utf8")]),
       );
       cap = captureStdout();
-      await main(["page", "state", "set", "--id", "pg_1", "--base-version", "4", "--file", bomFile]);
-      expect(pageStateSet).toHaveBeenLastCalledWith({ id: "pg_1", baseVersion: 4, patch: { label: cjkLabel } });
-      expect(cap.json()).toMatchObject({ success: { version: 5 } });
+      await main(["page", "kv", "set", "--id", "pg_1", "--key", "cfg", "--file", bomFile]);
+      expect(pageKvWrite).toHaveBeenLastCalledWith({ id: "pg_1", op: "set", key: "cfg", value: { label: cjkLabel } });
       cap.restore();
 
-      // set --file with invalid UTF-8 fails closed
       const badUtf8 = join(tmpDir, "bad-utf8.json");
       await fsp.writeFile(badUtf8, Buffer.from([0xff, 0xfe, 0x7b, 0x7d]));
       cap = captureStdout();
-      await main(["page", "state", "set", "--id", "pg_1", "--base-version", "5", "--file", badUtf8]);
+      await main(["page", "kv", "set", "--id", "pg_1", "--key", "cfg", "--file", badUtf8]);
       expect(String(cap.json().error)).toContain("valid UTF-8");
       cap.restore();
     } finally {
@@ -122,49 +125,76 @@ describe("CLI page state commands", () => {
     }
   });
 
-  it("validates flags/JSON and surfaces 409 STATE_VERSION_CONFLICT with code, hint, and current", async () => {
+  it("validates flags/JSON and surfaces 403 NOT_LIVE from upstream", async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
-      error: "Page was updated by someone else",
-      code: "STATE_VERSION_CONFLICT",
-      hint: "Re-read current state (version 5) with `page state get --id pg_1` (or inspect `current`), merge your changes, and retry with `--base-version 5`.",
-      current: { state: { step: 5 }, version: 5, updatedAt: "2026-12-23T00:05:00.000Z", updatedBy: "u_2" },
-    }), { status: 409, headers: { "content-type": "application/json" } }));
+      error: "Live disabled",
+      code: "NOT_LIVE",
+    }), { status: 403, headers: { "content-type": "application/json" } }));
     setApiForTesting(createProxyServerApi({ proxyUrl: "http://proxy.test", voucher: "vch_1", fetchImpl: fetchImpl as typeof fetch }));
 
     let cap = captureStdout();
-    await main(["page", "state", "set", "--id", "pg_1", "--base-version", "4", "--patch", '{"step":6}']);
-    expect(cap.json()).toEqual({
-      error: "Page was updated by someone else",
-      code: "STATE_VERSION_CONFLICT",
-      hint: "Re-read current state (version 5) with `page state get --id pg_1` (or inspect `current`), merge your changes, and retry with `--base-version 5`.",
-      current: { state: { step: 5 }, version: 5, updatedAt: "2026-12-23T00:05:00.000Z", updatedBy: "u_2" },
-    });
+    await main(["page", "kv", "get", "--id", "pg_1"]);
+    expect(cap.json()).toEqual({ error: "Live disabled", code: "NOT_LIVE" });
     cap.restore();
 
     // Missing/bad inputs
     for (const [argv, expected] of [
-      [["page", "state", "get"], "--id is required"],
-      [["page", "state", "set", "--id", "pg_1", "--base-version", "-1", "--patch", "{}"], "--base-version must be a non-negative integer"],
-      [["page", "state", "set", "--id", "pg_1", "--base-version", "0"], "pass exactly one of --patch"],
-      [["page", "state", "set", "--id", "pg_1", "--base-version", "0", "--patch", "[]"], "payload must be a JSON object"],
-      [["page", "state", "set", "--id", "pg_1", "--base-version", "0", "--patch", "{bad"], "payload must be valid JSON"],
+      [["page", "kv", "get"], "--id is required"],
+      [["page", "kv", "get", "--id", "pg_1", "--key", " "], "--key must be non-empty"],
+      [["page", "kv", "set", "--key", "k", "--value", "1"], "--id is required"],
+      [["page", "kv", "set", "--id", "pg_1", "--value", "1"], "--key is required"],
+      [["page", "kv", "set", "--id", "pg_1", "--key", "k"], "pass exactly one of --value"],
+      [["page", "kv", "set", "--id", "pg_1", "--key", "k", "--value", "{bad"], "value must be valid JSON"],
+      [
+        ["page", "kv", "set", "--id", "pg_1", "--key", "k", "--value", JSON.stringify("a".repeat(4100))],
+        "4096 byte limit",
+      ],
+      [["page", "kv", "inc", "--key", "k"], "--id is required"],
+      [["page", "kv", "inc", "--id", "pg_1"], "--key is required"],
+      [["page", "kv", "inc", "--id", "pg_1", "--key", "k", "--delta", "NaN"], "--delta must be a finite number"],
+      [["page", "kv", "inc", "--id", "pg_1", "--key", "k", "--delta", ""], "--delta must be a finite number"],
+      [["page", "kv", "inc", "--id", "pg_1", "--key", "k", "--delta", "   "], "--delta must be a finite number"],
+      [["page", "kv", "del", "--key", "k"], "--id is required"],
+      [["page", "kv", "del", "--id", "pg_1"], "--key is required"],
     ] as const) {
       cap = captureStdout();
       await main([...argv]);
       expect(String(cap.json().error)).toContain(expected);
       cap.restore();
     }
+
+    // Unsupported API client guards
+    setApiForTesting({} as unknown as ServerApi);
+    for (const argv of [
+      ["page", "kv", "get", "--id", "pg_1"],
+      ["page", "kv", "set", "--id", "pg_1", "--key", "k", "--value", "1"],
+      ["page", "kv", "inc", "--id", "pg_1", "--key", "k"],
+      ["page", "kv", "del", "--id", "pg_1", "--key", "k"],
+    ] as const) {
+      cap = captureStdout();
+      await main([...argv]);
+      expect(String(cap.json().error)).toContain("not supported");
+      cap.restore();
+    }
   });
 
-  it("renders self-consistent help for page, page state, page state get, and page state set", async () => {
+  it("renders self-consistent help for page and page kv subcommands", async () => {
     for (const [argv, snippets] of [
-      [["page", "-h"], ["state", "--dashboard", "@alook-rich-format.md"]],
+      [
+        ["page", "-h"],
+        ["read/write live KV", "(preview|upload|read|write|kv|list|delete)", "--dashboard", "@alook-rich-format.md"],
+      ],
       [["page", "upload", "-h"], ["--dashboard", "Dashboard JSON", "no 8/9", "percent uses points", "compareBy", "seriesBy pivots y[0]", "Example:", "--stdin"]],
       [["page", "read", "-h"], ["returns content, title, etag"]],
       [["page", "write", "-h"], ["--dir", "--if-match", "returns content, title, etag", "preserves Dashboard/HTML title or derives Doc/Slides title from H1"]],
-      [["page", "state", "-h"], ["--base-version", "never wake bots", "get", "set"]],
-      [["page", "state", "get", "-h"], ["Returns:", '"version":0', '"canWrite":true']],
-      [["page", "state", "set", "-h"], ["--base-version", "--patch", "--file", "--stdin", "--replace", "STATE_VERSION_CONFLICT", "current.version"]],
+      [["page", "kv", "-h"], ["window.alook.kv", "never wake bots", "get", "set", "inc", "del"]],
+      [["page", "kv", "get", "-h"], ["--id", "--key", '"entries"']],
+      [
+        ["page", "kv", "set", "-h"],
+        ["--id", "--key", "--value", "--file", "--stdin", "Example: $ALOOK_CLI page kv set --id <id>"],
+      ],
+      [["page", "kv", "inc", "-h"], ["--id", "--key", "--delta"]],
+      [["page", "kv", "del", "-h"], ["--id", "--key", '"deleted":true']],
     ] as const) {
       const cap = captureStdout();
       await main([...argv]);

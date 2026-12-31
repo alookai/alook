@@ -24,7 +24,7 @@ describe("API global analytics middleware", () => {
     expect(normalizeApiRouteGroup("/p")).toBe("public_share")
     expect(normalizeApiRouteGroup("/auth/native/return")).toBe("native_oauth")
     expect(normalizeApiRouteGroup("/c/preview/att_1")).toBe("attachment_preview")
-    expect(normalizeApiRouteGroup("/api/public/pages/tok/state")).toBe("public_pages")
+    expect(normalizeApiRouteGroup("/api/public/pages/tok/viewer-token")).toBe("public_pages")
     expect(normalizeApiRouteGroup("/api/community/channels/ch_1/attachments/att_1")).toBe("community_attachments")
     expect(normalizeApiRouteGroup("/api/community/channels/ch_1/messages")).toBe("community_messages")
     expect(normalizeApiRouteGroup("/api/community/channels/ch_1")).toBe("community_channels")

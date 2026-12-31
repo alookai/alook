@@ -70,8 +70,8 @@ describe("Community browser event runtime contract", () => {
   const fixtures = Object.values(communityWsEventFixtures)
   const names = Object.values(WS_EVENTS).sort()
 
-  it("locks the exact 65-event inventory", () => {
-    expect(names).toHaveLength(65)
+  it("locks the exact 64-event inventory", () => {
+    expect(names).toHaveLength(64)
     expect(Object.keys(communityWsEventFixtures).sort()).toEqual(names)
     expect(Object.keys(requiredFixturePaths).sort()).toEqual(names)
   })
@@ -351,10 +351,11 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // optional serverId lives on non-strict communityProfileUpdateSchema (stripped by N-1 v26 browsers),
 // optional email lives on non-strict MachineAccountSummarySchema (stripped by N-1 v26 browsers),
 // optional emailSendApproval on community:message.updated had zero N-1 emitter,
-// and the 6 additive managed-slot DAEMON_UPDATE_STATUS_CODES deploy ws-do + web before daemon.
+// the 6 additive managed-slot DAEMON_UPDATE_STATUS_CODES deploy ws-do + web before daemon,
+// and retired community:page.state_updated has zero producer once PUT /:id/state is removed.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "8fa646dbf9559a550931ea82cbe7f223574ba34b0b2ccc2f779475670f70a971",
+  fingerprint: "71fe65358d404b402c1fc1ee169ec4cab87e80d36c7e3b822f7f72bf47f7db61",
 } as const
 
 function assertCommunityWsContractLock(

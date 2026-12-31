@@ -616,13 +616,6 @@ const communityScheduleChangedSchema = z.strictObject({
   reason: z.enum(["created", "updated", "deleted", "run_updated"]),
 })
 
-const communityPageStateUpdatedSchema = z.strictObject({
-  type: z.literal("community:page.state_updated"),
-  pageId: string,
-  version: z.number().int().nonnegative(),
-  updatedAt: string,
-})
-
 const commonCommunityEventSchemas = [
   communityBotPiiSchema,
   communityMachineAccountsSchema,
@@ -681,7 +674,6 @@ const commonCommunityEventSchemas = [
   communityBotRuntimeUpdateSchema,
   communityBotContextUsageSchema,
   communityScheduleChangedSchema,
-  communityPageStateUpdatedSchema,
 ] as const
 
 export const CommunityWsEventSchema = z.discriminatedUnion("type", [
@@ -869,7 +861,6 @@ export const WS_EVENTS = {
   BOT_RUNTIME_UPDATE: "community:bot.runtime_update",
   BOT_CONTEXT_USAGE: "community:bot.context_usage",
   SCHEDULE_CHANGED: "community:schedule.changed",
-  PAGE_STATE_UPDATED: "community:page.state_updated",
 } as const satisfies Record<string, CommunityWsEvent["type"]>
 
 type DeclaredCommunityEventType = (typeof WS_EVENTS)[keyof typeof WS_EVENTS]

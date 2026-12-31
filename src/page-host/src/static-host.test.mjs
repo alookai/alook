@@ -1091,9 +1091,6 @@ describe("static HTML page host", () => {
       WebSocket: function FakeWebSocket() { wsOpened += 1; throw new Error("Public page must never open WebSocket"); },
       fetch: async (url, init) => {
         fetchCalls.push({ url, credentials: init?.credentials, method: init?.method });
-        if (String(url).endsWith("/state")) {
-          return { ok: true, status: 200, json: async () => ({ state: { done: 2 }, version: 3, updatedAt: "2026-12-23T00:00:00Z" }) };
-        }
         return { ok: true, status: 200, json: async () => ({ contentOrigin: "https://art-vmcheck12345.alook.page", directUrl: "https://art-vmcheck12345.alook.page/_pub/v2/refreshed/index.html" }) };
       },
     };
@@ -1116,10 +1113,13 @@ describe("static HTML page host", () => {
     dispatchMsg({ source: {}, origin: "https://art-vmcheck12345.alook.page", data: { channel: "alook-page-v1", id: "bad2", method: "init" } });
     expect(postedToFrame).toHaveLength(0);
 
-    // Valid init + state.get succeed; state.set & send are rejected with READ_ONLY; 0 WS opened
+    // Valid init succeeds; send and unknown methods are rejected with READ_ONLY; 0 WS opened
     dispatchMsg({ source: frameWindow, origin: "https://art-vmcheck12345.alook.page", data: { channel: "alook-page-v1", id: "r1", method: "init" } });
-    dispatchMsg({ source: frameWindow, origin: "https://art-vmcheck12345.alook.page", data: { channel: "alook-page-v1", id: "r2", method: "state.get" } });
-    dispatchMsg({ source: frameWindow, origin: "https://art-vmcheck12345.alook.page", data: { channel: "alook-page-v1", id: "r3", method: "state.set", params: { baseVersion: 3, patch: { x: 1 } } } });
+    dispatchMsg({
+      source: frameWindow,
+      origin: "https://art-vmcheck12345.alook.page",
+      data: { channel: "alook-page-v1", id: "r3", method: "state.get" },
+    });
     dispatchMsg({ source: frameWindow, origin: "https://art-vmcheck12345.alook.page", data: { channel: "alook-page-v1", id: "r4", method: "send", params: { text: "hello" } } });
     await new Promise((r) => setTimeout(r, 0));
 
@@ -1142,44 +1142,22 @@ describe("static HTML page host", () => {
       },
       { origin: "https://art-vmcheck12345.alook.page", msg: { channel: "alook-page-v1", id: "r3", ok: false, error: { code: "READ_ONLY", message: "This shared link is view only" } } },
       { origin: "https://art-vmcheck12345.alook.page", msg: { channel: "alook-page-v1", id: "r4", ok: false, error: { code: "READ_ONLY", message: "This shared link is view only" } } },
-      { origin: "https://art-vmcheck12345.alook.page", msg: { channel: "alook-page-v1", id: "r2", ok: true, result: { state: { done: 2 }, version: 3, updatedAt: "2026-12-23T00:00:00Z" } } },
     ]);
     expect(wsOpened).toBe(0);
 
     els["alook-public-retry"].emit("click");
     await new Promise((r) => setTimeout(r, 0));
     expect(fetchCalls).toEqual([
-      { url: `/api/public/pages/${token}/state`, credentials: "omit", method: "GET" },
       { url: `/api/public/pages/${token}/viewer-token`, credentials: "omit", method: "POST" },
     ]);
     expect(els["alook-public-frame"].src).toBe("https://art-vmcheck12345.alook.page/_pub/v2/refreshed/index.html");
     expect(els["alook-public-retry"].disabled).toBe(false);
   });
 
-  it("serves /_alook/sdk.js with strict headers/CSP (no 15s send timeout) and proxies public state reads forwarding cf-connecting-ip and retry-after", async () => {
+  it("serves /_alook/sdk.js (no legacy alook.state, no 15s send timeout) and rejects retired /state", async () => {
     const bucket = createMemoryR2();
     const token = "S".repeat(43);
-    const upstreamRequests = [];
-    let rateLimited = false;
-    const env = makeEnv(bucket, {
-      ALOOK_WEB: {
-        async fetch(req) {
-          upstreamRequests.push({
-            method: req.method,
-            url: req.url,
-            auth: req.headers.get("authorization"),
-            ip: req.headers.get("cf-connecting-ip"),
-          });
-          if (rateLimited) {
-            return new Response(JSON.stringify({ error: "Too many requests" }), {
-              status: 429,
-              headers: { "content-type": "application/json", "retry-after": "27" },
-            });
-          }
-          return Response.json({ state: { count: 7 }, version: 2, updatedAt: "2026-12-23T00:00:00Z" });
-        },
-      },
-    });
+    const env = makeEnv(bucket);
 
     const sdkRes = await handleStaticPageHostRequest(new Request("https://art-sdkcheck1234.alook.page/_alook/sdk.js"), env);
     expect(sdkRes.status).toBe(200);
@@ -1201,13 +1179,18 @@ describe("static HTML page host", () => {
     });
     expect(sdkWin.alook.__v).toBe(1);
     expect(typeof sdkWin.alook.ready).toBe("function");
-    expect(typeof sdkWin.alook.state.get).toBe("function");
-    expect(typeof sdkWin.alook.state.set).toBe("function");
-    expect(typeof sdkWin.alook.state.onChange).toBe("function");
+    expect(sdkWin.alook.state).toBeUndefined();
     expect(typeof sdkWin.alook.send).toBe("function");
+    expect(typeof sdkWin.alook.kv.get).toBe("function");
+    expect(typeof sdkWin.alook.kv.set).toBe("function");
+    expect(typeof sdkWin.alook.kv.inc).toBe("function");
+    expect(typeof sdkWin.alook.kv.delete).toBe("function");
+    expect(typeof sdkWin.alook.kv.subscribe).toBe("function");
 
-    // ready() clears cached promise on failure so subsequent calls can retry
+    // ready() arms a 15s timeout and clears cached promise on failure so subsequent calls can retry
     const failedReady = sdkWin.alook.ready();
+    expect(timers).toHaveLength(1);
+    expect(timers[0].ms).toBe(15000);
     onMsg({ source: sdkWin.parent, data: { channel: "alook-page-v1", id: sentToParent[0].id, ok: false, error: { code: "TIMEOUT", message: "Host timed out" } } });
     await expect(failedReady).rejects.toThrow("Host timed out");
     const retriedReady = sdkWin.alook.ready();
@@ -1215,47 +1198,30 @@ describe("static HTML page host", () => {
     onMsg({ source: sdkWin.parent, data: { channel: "alook-page-v1", id: sentToParent[1].id, ok: true, result: { mode: "collaborate" } } });
     await expect(retriedReady).resolves.toEqual({ mode: "collaborate" });
 
-    // state.get arms a 15s timeout, while send omits the timeout so human confirmation >15s never spuriously rejects
-    const timersBeforeGet = timers.length;
-    const getPromise = sdkWin.alook.state.get();
-    expect(timers).toHaveLength(timersBeforeGet + 1);
-    expect(timers.at(-1).ms).toBe(15000);
-    onMsg({ source: sdkWin.parent, data: { channel: "alook-page-v1", id: sentToParent[2].id, ok: true, result: { state: {}, version: 0 } } });
-    await expect(getPromise).resolves.toEqual({ state: {}, version: 0 });
-
+    // send omits the timeout so human confirmation >15s never spuriously rejects
     const timersBeforeSend = timers.length;
     const sendPromise = sdkWin.alook.send({ text: "Ship it" });
     expect(timers).toHaveLength(timersBeforeSend);
-    onMsg({ source: sdkWin.parent, data: { channel: "alook-page-v1", id: sentToParent[3].id, ok: true, result: { sent: true, cancelled: false } } });
+    onMsg({
+      source: sdkWin.parent,
+      data: {
+        channel: "alook-page-v1",
+        id: sentToParent[2].id,
+        ok: true,
+        result: { sent: true, cancelled: false },
+      },
+    });
     await expect(sendPromise).resolves.toEqual({ sent: true, cancelled: false });
 
     const headRes = await handleStaticPageHostRequest(new Request("https://art-sdkcheck1234.alook.page/_alook/sdk.js", { method: "HEAD" }), env);
     expect(headRes.status).toBe(200);
     expect(await headRes.text()).toBe("");
 
-    const stateRes = await handleStaticPageHostRequest(
-      new Request(`https://alook.page/api/public/pages/${token}/state`, {
-        headers: { "cf-connecting-ip": "203.0.113.42" },
-      }),
+    const retiredStateRes = await handleStaticPageHostRequest(
+      new Request(`https://alook.page/api/public/pages/${token}/state`),
       env,
     );
-    expect(stateRes.status).toBe(200);
-    expect(stateRes.headers.get("cache-control")).toContain("no-store");
-    await expect(stateRes.json()).resolves.toEqual({ state: { count: 7 }, version: 2, updatedAt: "2026-12-23T00:00:00Z" });
-
-    rateLimited = true;
-    const limitedRes = await handleStaticPageHostRequest(
-      new Request(`https://alook.page/api/public/pages/${token}/state`, {
-        headers: { "cf-connecting-ip": "203.0.113.42" },
-      }),
-      env,
-    );
-    expect(limitedRes.status).toBe(429);
-    expect(limitedRes.headers.get("retry-after")).toBe("27");
-    expect(upstreamRequests).toEqual([
-      { method: "GET", url: `https://alook.ai/api/public/pages/${token}/state`, auth: null, ip: "203.0.113.42" },
-      { method: "GET", url: `https://alook.ai/api/public/pages/${token}/state`, auth: null, ip: "203.0.113.42" },
-    ]);
+    expect(retiredStateRes.status).toBe(404);
   });
 
   it("reads public.json and asset concurrently, cancels asset stream on revoked public.json, streams >2 MiB assets without arrayBuffer/cache.put, and unpacks Uint8Array ZIP zero-copy", async () => {

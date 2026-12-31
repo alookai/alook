@@ -17,6 +17,7 @@ import { resolveDocAccess, resolvePageCreatorBot, resolvePageInteractiveAccess }
 import {
   issuePageViewer,
   issuePublicPageViewer,
+  proxyPageLiveKv,
   syncPageHostPublicShare,
 } from "../../src/community/page-viewer";
 import { dispatchBotPrivateInboxEvent } from "../../src/community/bot-private-inbox-dispatch";
@@ -27,20 +28,17 @@ import {
   deleteOwnedPage,
   getOwnedPage,
   getPageByPublicShareToken,
-  getPageState,
   getReadableAndOwnedPage,
   getReadablePage,
   getReadableResource,
   listByMessageIds,
   listOwnedPages,
-  listPageLinkedChannelIds,
   listReadablePageChannels,
   pageBindingStatement,
   publicShareTokenHash,
   setPagePublicShareToken,
   updateOwnedStaticPage,
   updatePageTitle,
-  writePageStateCas,
 } from "../../src/db/queries/community/page";
 
 describe("Page ownership, bindings, and public share", () => {
@@ -692,58 +690,9 @@ describe("Page ownership, bindings, and public share", () => {
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
 
-  it("enforces atomic CAS on community_page_state, cascades on delete, checks interactive access, and delivers page private-inbox notifications", async () => {
+  it("checks interactive access, delivers page private-inbox notifications, and cascades on delete", async () => {
     const created = await resource("interactive-1");
     expect(created).toMatchObject({ id: "interactive-1" });
-    expect(await getPageState(store.db, "interactive-1")).toBeNull();
-
-    // Non-zero baseVersion against missing row conflicts (returns null)
-    expect(await writePageStateCas(store.db, {
-      pageId: "interactive-1",
-      baseVersion: 1,
-      stateJson: '{"step":1}',
-      updatedAt: "2026-12-23T00:00:00Z",
-      updatedBy: "owner",
-    })).toBeNull();
-
-    // baseVersion 0 creates version 1
-    const v1 = await writePageStateCas(store.db, {
-      pageId: "interactive-1",
-      baseVersion: 0,
-      stateJson: '{"step":1}',
-      updatedAt: "2026-12-23T00:00:01Z",
-      updatedBy: "owner",
-    });
-    expect(v1).toMatchObject({ pageId: "interactive-1", stateJson: '{"step":1}', version: 1, updatedBy: "owner" });
-
-    // Stale baseVersion 0 conflicts without mutating row
-    expect(await writePageStateCas(store.db, {
-      pageId: "interactive-1",
-      baseVersion: 0,
-      stateJson: '{"step":99}',
-      updatedAt: "2026-12-23T00:00:02Z",
-      updatedBy: "reader",
-    })).toBeNull();
-
-    // Matching baseVersion 1 increments to version 2
-    const v2 = await writePageStateCas(store.db, {
-      pageId: "interactive-1",
-      baseVersion: 1,
-      stateJson: '{"step":2}',
-      updatedAt: "2026-12-23T00:00:03Z",
-      updatedBy: "reader",
-    });
-    expect(v2).toMatchObject({ pageId: "interactive-1", stateJson: '{"step":2}', version: 2, updatedBy: "reader" });
-
-    // Mismatched baseVersion 1 conflicts
-    expect(await writePageStateCas(store.db, {
-      pageId: "interactive-1",
-      baseVersion: 1,
-      stateJson: '{"step":3}',
-      updatedAt: "2026-12-23T00:00:04Z",
-      updatedBy: "bot",
-    })).toBeNull();
-    expect((await getPageState(store.db, "interactive-1"))?.version).toBe(2);
 
     await pageBindingStatement(store.db, binding("interactive-1", "public-message", "bot"));
     await pageBindingStatement(store.db, binding("interactive-1", "private-message", "bot"));
@@ -757,12 +706,6 @@ describe("Page ownership, bindings, and public share", () => {
       .toMatchObject({ canWrite: true });
     expect(await resolvePageInteractiveAccess(store.db, "interactive-1", { kind: "human", userId: "outsider" }))
       .toBeNull();
-
-    // Linked channels remain indexed without business table scans
-    reads = [];
-    const linkedChannels = await listPageLinkedChannelIds(store.db, "interactive-1", "owner");
-    expect(linkedChannels.sort()).toEqual(["public", "thread"]);
-    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
 
     // Private inbox page notification: online dispatch + offline pending persistence
     store.sqlite.exec(`
@@ -816,10 +759,8 @@ describe("Page ownership, bindings, and public share", () => {
     expect(offlineRes.outcome).toBe("pending");
     expect(offlineRes.event.lastError).toBe("machine_offline");
 
-    // ON DELETE CASCADE clears community_page_state when page is deleted
+    // Page deletion removes owned page cleanly
     expect(await deleteOwnedPage(store.db, "interactive-1", "owner")).toEqual({ id: "interactive-1" });
-    expect(await getPageState(store.db, "interactive-1")).toBeNull();
-    expect(store.sqlite.prepare("SELECT count(*) AS n FROM community_page_state").get()).toEqual({ n: 0 });
   });
 
   it("enforces Hide My Bots (server & Group DM), forwarded/read-only delegation, foreign bot, and blocked user guards against real SQLite", async () => {
@@ -1321,58 +1262,6 @@ describe("Page ownership, bindings, and public share", () => {
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
 
-  it("restricts listPageLinkedChannelIds WS fanout to direct owner-household bindings without scans", async () => {
-    await resource("ws-fanout-page");
-    store.sqlite.exec(`
-      INSERT INTO user (id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES
-        ('ext-fwd-human','ExtHuman','ext-h@example.invalid','now','now',0,NULL),
-        ('ext-repub-bot','ExtBot','ext-b@example.invalid','now','now',1,'outsider');
-      INSERT INTO community_server (id,name,owner_id,created_at) VALUES ('srv-att','srv-att','ext-fwd-human','now');
-      INSERT INTO community_server_member (id,server_id,user_id,role,joined_at) VALUES
-        ('ext-h-s1','server','ext-fwd-human','member','now'),
-        ('ext-b-s1','server','ext-repub-bot','member','now'),
-        ('ext-h-sa','srv-att','ext-fwd-human','owner','now'),
-        ('ext-b-sa','srv-att','ext-repub-bot','member','now');
-      INSERT INTO community_channel (id,server_id,type,category_id,creator_id,created_at) VALUES
-        ('ch-owner-direct','server','text',NULL,'owner','now'),
-        ('ch-owner-fwd','server','text',NULL,'owner','now'),
-        ('ch-att-fwd','srv-att','text',NULL,'ext-fwd-human','now'),
-        ('ch-att-repub','srv-att','text',NULL,'ext-fwd-human','now');
-    `);
-
-    const fwdEmbed = JSON.stringify([{
-      kind: "forwarded_message",
-      sourceKind: "channel",
-      items: [{ authorName: "Owner", content: "hi", createdAt: "2026-12-28T00:00:00.000Z" }],
-    }]);
-    const deceptiveTitleEmbed = JSON.stringify([{
-      kind: "alook_page",
-      id: "ws-fanout-page",
-      type: "page",
-      title: 'About "forwarded_message" protocol',
-    }]);
-
-    const insertMsg = store.sqlite.prepare(
-      "INSERT INTO community_message (id,channel_id,author_id,content,type,seq,embeds,created_at)"
-      + " VALUES (?,?,?,?,?,?,?,?)",
-    );
-    insertMsg.run("m-owner-direct", "ch-owner-direct", "owner", "direct", "default", 1, deceptiveTitleEmbed, "now");
-    insertMsg.run("m-owner-fwd", "ch-owner-fwd", "owner", "", "default", 1, fwdEmbed, "now");
-    insertMsg.run("m-att-fwd", "ch-att-fwd", "ext-fwd-human", "", "default", 1, fwdEmbed, "now");
-    insertMsg.run("m-att-repub", "ch-att-repub", "ext-repub-bot", "stolen", "default", 1, deceptiveTitleEmbed, "now");
-
-    await pageBindingStatement(store.db, binding("ws-fanout-page", "public-message", "bot"));
-    await pageBindingStatement(store.db, binding("ws-fanout-page", "m-owner-direct", "owner"));
-    await pageBindingStatement(store.db, binding("ws-fanout-page", "m-owner-fwd", "owner"));
-    await pageBindingStatement(store.db, binding("ws-fanout-page", "m-att-fwd", "ext-fwd-human"));
-    await pageBindingStatement(store.db, binding("ws-fanout-page", "m-att-repub", "ext-repub-bot"));
-
-    reads = [];
-    const channels = await listPageLinkedChannelIds(store.db, "ws-fanout-page", "owner", 20);
-    expect(channels.sort()).toEqual(["ch-owner-direct", "public"]);
-    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
-  });
-
   it(
     "blocks archived page delegation and creator-bot wakes on read-only/muted/unfriended surfaces",
     async () => {
@@ -1588,6 +1477,55 @@ describe("Page ownership, bindings, and public share", () => {
       .toBe(false);
     expect(await syncPageHostPublicShare({ ...baseEnv, ALOOK_PAGE_HOST: throwHost }, "art_1234567890", "a".repeat(24)))
       .toBe(false);
+
+    // proxyPageLiveKv: missing config, prod binding, localhost dev origin, and network throw
+    expect(await proxyPageLiveKv({}, "art_1234567890", { method: "GET" })).toBeNull();
+    expect(await proxyPageLiveKv({ ...baseEnv, NODE_ENV: "production" }, "art_1234567890", { method: "GET" }))
+      .toBeNull();
+    const seenKvReqs: Request[] = [];
+    const kvHost = {
+      fetch: async (req: Request) => {
+        seenKvReqs.push(req);
+        return Response.json({ entries: { score: 1 } });
+      },
+    };
+    const kvGet = await proxyPageLiveKv(
+      { ...baseEnv, ALOOK_PAGE_HOST: kvHost },
+      "art_1234567890",
+      { method: "GET", key: "score" },
+    );
+    expect(kvGet?.status).toBe(200);
+    expect(seenKvReqs[0]!.url).toBe("https://art-1234567890.page.alook.ai/_alook/live/kv?k=score");
+    expect(seenKvReqs[0]!.headers.get("origin")).toBe("https://art-1234567890.page.alook.ai");
+    expect(seenKvReqs[0]!.headers.get("authorization")).toMatch(/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    const kvLocalPost = await proxyPageLiveKv(
+      {
+        ALOOK_PAGE_ORIGIN: "http://localhost:8795",
+        ALOOK_PAGE_SERVICE_KEY: secret,
+        ALOOK_PAGE_HOST: kvHost,
+        NODE_ENV: "development",
+      },
+      "art_1234567890",
+      { method: "POST", body: { op: "set", key: "score", value: 2 } },
+    );
+    expect(kvLocalPost?.status).toBe(200);
+    expect(seenKvReqs[1]!.url).toBe("http://art-1234567890.localhost:8795/_alook/live/kv");
+    for (const loopbackOrigin of ["http://127.0.0.1:8795", "http://[::1]:8795"]) {
+      const res = await proxyPageLiveKv(
+        {
+          ALOOK_PAGE_ORIGIN: loopbackOrigin,
+          ALOOK_PAGE_SERVICE_KEY: secret,
+          ALOOK_PAGE_HOST: kvHost,
+          NODE_ENV: "development",
+        },
+        "art_1234567890",
+        { method: "GET" },
+      );
+      expect(res?.status).toBe(200);
+      expect(seenKvReqs.at(-1)!.url).toBe("http://art-1234567890.localhost:8795/_alook/live/kv");
+    }
+    expect(await proxyPageLiveKv({ ...baseEnv, ALOOK_PAGE_HOST: throwHost }, "art_1234567890", { method: "GET" }))
+      .toBeNull();
     for (const q of reads) assertNoBusinessTableScans(store.sqlite, q);
   });
 });

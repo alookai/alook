@@ -65,7 +65,9 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "",
   "### Workflows & rules",
   "",
-  "**Unified commands**: `page upload` (create) · `page read` (returns `content`, `title`, `etag`) · `page write --id <id>` (update any Page type in place) · `page list` · `page delete`. Run `$ALOOK_CLI page <subcommand> -h` for flags and schemas.",
+  "**Unified commands**: `page upload` (create) · `page read` (returns `content`, `title`, `etag`) "
+    + "· `page write --id <id>` (update any Page type in place) · `page kv` · `page list` · `page delete`. "
+    + "Run `$ALOOK_CLI page <subcommand> -h` for flags and schemas.",
   "",
   "- **Alook Docs (Markdown)**:",
   "  - **Publish**: `$ALOOK_CLI page upload --file <doc.md> [--title \"...\"]` → `$ALOOK_CLI message send --target <ref> --page <page_id> --stdin` (no preview/cover needed).",
@@ -89,8 +91,9 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
     + "(new number), `kv.delete(key)`, `kv.subscribe(cb)` (alias `kv.watch`, returns `unsub`; `cb` "
     + "receives `{type:\"all\",entries}` then `{type:\"kv\",op:\"set\"|\"inc\"|\"del\",key,value?}`; "
     + "`<=500` keys, `<=4 KiB`/val, `<=256 KiB` total, daily caps HTTP `429`/WS `4002`; live KV works "
-    + "on public links while public sharing is on, disabling disconnects). `alook.ready()` resolves host "
-    + "info (`{isLive}`; rejects outside Alook); `alook.send({ text })` notifies the creator bot "
+    + "on public links while public sharing is on, disabling disconnects). Read/write the same KV from CLI via "
+    + "`$ALOOK_CLI page kv get|set|inc|del --id <page_id>` (run `page kv -h` for flags/examples). `alook.ready()` "
+    + "resolves host info (`{isLive}`; rejects outside Alook); `alook.send({ text })` notifies the creator bot "
     + "(in-app only; rejects on public links).",
   "- **Manage**: `$ALOOK_CLI page list` / `$ALOOK_CLI page delete --id <page_id>`.",
   "  - `page delete` permanently destroys the hosted files and unlinks all cards; deleting a message removes only that link.",
@@ -330,7 +333,7 @@ export const ALOOK_LOCAL_CLONES_GUIDE_CONTENT = [
     + "access on this machine (coding, building, `page preview`, tests, local files/worktrees) "
     + "and `computer schema|run`. Bound clones reply directly to your owner, upload attachments, run `channel "
     + "rename`, submit Bot/Server approval cards, and create scoped schedules inside `ownerDmRef`, plus write "
-    + "bot-owned Pages (`upload|write|state|asset`) and read cloud channels/history/marks/members/pages/attachments. "
+    + "bot-owned Pages (`upload|write|kv|asset`) and read cloud channels/history/marks/members/pages/attachments. "
     + "Main-bot self-resources (`memory.md`/`experiences/`/`commit`, `page delete`, triggers, clones, PII, "
     + "profile, friends/leave, external IM/email) and writes to other cloud channels return `403`. Clones "
     + "receive read-only snapshots of `memory.md`, `experiences/`, and `.commits.jsonl` at `clone create` "

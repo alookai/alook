@@ -605,7 +605,7 @@ interface MockPageResp {
 
 interface MockPageEntry {
   doc?: MockPageResp;
-  state?: MockPageResp;
+  kv?: MockPageResp;
   cover?: MockPageResp;
   assets?: Record<string, MockPageResp>;
 }
@@ -671,9 +671,9 @@ async function startPageScanUpstream(
         respond(res, pages[decodeURIComponent(docMatch[1]!)]?.doc, "Doc not found");
         return;
       }
-      const stateMatch = /^\/api\/community\/pages\/([^/]+)\/state$/.exec(rawUrl);
-      if (method === "GET" && stateMatch) {
-        respond(res, pages[decodeURIComponent(stateMatch[1]!)]?.state, "Page not found");
+      const kvMatch = /^\/api\/community\/pages\/([^/]+)\/kv(?:\?meta=1)?$/.exec(rawUrl);
+      if (method === "GET" && kvMatch) {
+        respond(res, pages[decodeURIComponent(kvMatch[1]!)]?.kv, "Page not found");
         return;
       }
       const coverMatch = /^\/api\/community\/pages\/([^/]+)\/cover$/.exec(rawUrl);
@@ -807,7 +807,7 @@ describe("referenced Page PII/DLP egress gate on channels.messages.send", () => 
     expect(upstream.calls.filter((c) => c.method === "POST")).toHaveLength(2);
   });
 
-  it("scans static Page title/state/archive via selfUploads or live fetch, failing closed on N-1", async () => {
+  it("scans static Page title/kv/archive (200 + 403 NOT_LIVE), failing closed on N-1", async () => {
     const selfUploads = new LocalSelfUploadCache();
     selfUploads.set("bot_1", "att_self_clean", {
       bytes: Buffer.from("<html><body>clean cached archive</body></html>", "utf8"),
@@ -820,61 +820,55 @@ describe("referenced Page PII/DLP egress gate on channels.messages.send", () => 
     const pages: Record<string, MockPageEntry> = {
       page_static_cached: {
         doc: { status: 404, body: { error: "Doc not found" } },
-        state: {
-          status: 200,
+        kv: {
+          status: 403,
           body: {
-            pageId: "page_static_cached",
+            error: "Live disabled",
+            code: "NOT_LIVE",
             title: "Clean Board",
             archiveAttachmentId: "att_self_clean",
-            state: { items: ["ok"] },
-            version: 1,
           },
         },
       },
       page_static_live_secret: {
         doc: { status: 404, body: { error: "Doc not found" } },
-        state: {
+        kv: {
           status: 200,
           body: {
-            pageId: "page_static_live_secret",
+            entries: { items: ["ok"] },
             title: "Sibling Board",
             archiveAttachmentId: "att_live_secret_zip",
-            state: { items: ["ok"] },
-            version: 1,
           },
         },
       },
       page_static_secret_title: {
         doc: { status: 404, body: { error: "Doc not found" } },
-        state: {
-          status: 200,
+        kv: {
+          status: 403,
           body: {
-            pageId: "page_static_secret_title",
+            error: "Live disabled",
+            code: "NOT_LIVE",
             title: "Board SECRET_TOKEN_42",
             archiveAttachmentId: "att_self_clean",
-            state: {},
-            version: 0,
           },
         },
       },
-      page_static_secret_state: {
+      page_static_secret_kv: {
         doc: { status: 404, body: { error: "Doc not found" } },
-        state: {
+        kv: {
           status: 200,
           body: {
-            pageId: "page_static_secret_state",
+            entries: { secret: "SECRET_TOKEN_42" },
             title: "Clean Board",
             archiveAttachmentId: "att_self_clean",
-            state: { secret: "SECRET_TOKEN_42" },
-            version: 2,
           },
         },
       },
       page_static_missing_archive: {
         doc: { status: 404, body: { error: "Doc not found" } },
-        state: {
+        kv: {
           status: 200,
-          body: { pageId: "page_static_missing_archive", state: {}, version: 0 },
+          body: { entries: {} },
         },
       },
     };
@@ -898,7 +892,7 @@ describe("referenced Page PII/DLP egress gate on channels.messages.send", () => 
     });
     cleanups.push(() => proxy.close());
 
-    // 1. selfUploads hit -> 0 attachment fetch calls + clean title/state -> 201
+    // 1. selfUploads hit -> 0 attachment fetch calls + clean title/kv -> 201
     const okRes = await postPage(proxy.url, reg.voucher, "page_static_cached", "n_cached");
     expect(okRes.status).toBe(201);
     expect(upstream.calls.filter((c) => c.url.includes("/attachments/"))).toHaveLength(0);
@@ -910,8 +904,8 @@ describe("referenced Page PII/DLP egress gate on channels.messages.send", () => 
     await expect(liveBlocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
     expect(upstream.calls.some((c) => c.url.includes("/attachments/att_live_secret_zip"))).toBe(true);
 
-    // 3. Secret in static title or /state -> 422 PII_BLOCKED
-    for (const id of ["page_static_secret_title", "page_static_secret_state"]) {
+    // 3. Secret in static title or /kv -> 422 PII_BLOCKED
+    for (const id of ["page_static_secret_title", "page_static_secret_kv"]) {
       const blocked = await postPage(proxy.url, reg.voucher, id, `n_${id}`);
       expect(blocked.status).toBe(422);
       await expect(blocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
@@ -928,20 +922,20 @@ describe("referenced Page PII/DLP egress gate on channels.messages.send", () => 
     const upstream = await startPageScanUpstream({
       page_missing: {
         doc: { status: 404, body: { error: "Doc not found" } },
-        state: { status: 404, body: { error: "Page not found" } },
+        kv: { status: 404, body: { error: "Page not found" } },
       },
       page_doc_429: { doc: { status: 429, body: { error: "rate limited", code: "rate_limited" } } },
-      page_state_429: {
+      page_kv_429: {
         doc: { status: 404, body: { error: "Doc not found" } },
-        state: { status: 429, body: { error: "rate limited" } },
+        kv: { status: 429, body: { error: "rate limited" } },
       },
       page_doc_403: { doc: { status: 403, body: { error: "forbidden", hint: "denied" } } },
       page_doc_503: { doc: { status: 503, body: { error: "storage unavailable" } } },
       page_doc_timeout: { doc: { status: 200, body: { markdown: "late" }, delayMs: 400 } },
       page_doc_bad_json: { doc: { status: 200, rawBody: "not-valid-json{" } },
-      page_state_503: {
+      page_kv_503: {
         doc: { status: 404, body: { error: "Doc not found" } },
-        state: { status: 503, body: { error: "db outage" } },
+        kv: { status: 503, body: { error: "db outage" } },
       },
     });
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
@@ -957,12 +951,12 @@ describe("referenced Page PII/DLP egress gate on channels.messages.send", () => 
     await expect(missing.json()).resolves.toEqual({ error: "Page not found" });
 
     expect((await postPage(proxy.url, reg.voucher, "page_doc_429", "n_d429")).status).toBe(429);
-    expect((await postPage(proxy.url, reg.voucher, "page_state_429", "n_s429")).status).toBe(429);
+    expect((await postPage(proxy.url, reg.voucher, "page_kv_429", "n_s429")).status).toBe(429);
     expect((await postPage(proxy.url, reg.voucher, "page_doc_403", "n_403")).status).toBe(422);
     expect((await postPage(proxy.url, reg.voucher, "page_doc_503", "n_503")).status).toBe(503);
     expect((await postPage(proxy.url, reg.voucher, "page_doc_timeout", "n_to")).status).toBe(502);
     expect((await postPage(proxy.url, reg.voucher, "page_doc_bad_json", "n_bad")).status).toBe(502);
-    expect((await postPage(proxy.url, reg.voucher, "page_state_503", "n_s503")).status).toBe(503);
+    expect((await postPage(proxy.url, reg.voucher, "page_kv_503", "n_s503")).status).toBe(503);
     expect(upstream.calls.filter((c) => c.method === "POST")).toHaveLength(0);
 
     const throwingProxy = await startCredentialProxy(broker, {
@@ -1105,11 +1099,9 @@ describe("referenced Page PII/DLP egress gate on channels.messages.send", () => 
       },
       page_cover_leak: {
         doc: { status: 404, body: { error: "Doc not found" } },
-        state: {
+        kv: {
           status: 200,
-          body: {
-            pageId: "page_cover_leak", title: "Clean", archiveAttachmentId: "att_page_clean", state: {}, version: 0,
-          },
+          body: { entries: {}, title: "Clean", archiveAttachmentId: "att_page_clean" },
         },
         cover: { status: 200, bytes: secretPng },
       },
@@ -1167,11 +1159,9 @@ describe("referenced Page PII/DLP egress gate on channels.messages.send", () => 
       },
       page_cover_503: {
         doc: { status: 404, body: { error: "Doc not found" } },
-        state: {
+        kv: {
           status: 200,
-          body: {
-            pageId: "page_cover_503", title: "Clean", archiveAttachmentId: "att_page_clean", state: {}, version: 0,
-          },
+          body: { entries: {}, title: "Clean", archiveAttachmentId: "att_page_clean" },
         },
         cover: { status: 503, body: { error: "r2 down" } },
       },

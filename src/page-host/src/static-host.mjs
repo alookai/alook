@@ -562,17 +562,6 @@ async function handlePublicShareHost(request, url, env, ctx) {
     return pub;
   };
 
-  const publicStateMatch = /^\/api\/public\/pages\/([A-Za-z0-9_-]{43})\/state$/.exec(url.pathname);
-  if (publicStateMatch && request.method === "GET") {
-    const ip = request.headers.get("cf-connecting-ip");
-    const upstream = await webFetch(env, `/api/public/pages/${encodeURIComponent(publicStateMatch[1])}/state`, undefined, "GET", ip ? { "cf-connecting-ip": ip } : {}, false);
-    const retryAfter = upstream.headers.get("retry-after");
-    return new Response(await upstream.text(), {
-      status: upstream.status,
-      headers: { ...PRIVATE_HEADERS, "content-type": upstream.headers.get("content-type") ?? "application/json; charset=utf-8", ...(retryAfter ? { "retry-after": retryAfter } : {}) },
-    });
-  }
-
   const viewerTokenMatch = /^\/api\/public\/pages\/([A-Za-z0-9_-]{43})\/viewer-token$/.exec(url.pathname);
   if (viewerTokenMatch && request.method === "POST") {
     const token = viewerTokenMatch[1];

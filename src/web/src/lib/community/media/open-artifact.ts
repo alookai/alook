@@ -15,7 +15,7 @@ import { community_pages_artifact_signin_title } from "#paraglide/messages/commu
 import { community_pages_artifact_temp_desc } from "#paraglide/messages/community_pages_artifact_temp_desc"
 import { community_pages_artifact_temp_title } from "#paraglide/messages/community_pages_artifact_temp_title"
 import { z } from "zod"
-import type { AlookDocPageKind, AlookPageEmbed, CommunityWsEvent } from "@alook/shared"
+import type { AlookDocPageKind, AlookPageEmbed } from "@alook/shared"
 import { webSdk } from "@/lib/alook-sdk"
 import type { DocHeading, DocNode } from "@alook/shared/doc-markdown-ast"
 import { ApiError, CommunityResourceError } from "@/lib/errors"
@@ -214,20 +214,6 @@ export async function updatePageShareState(
 ): Promise<PageShareState> {
   const data = await webSdk.pages.updateShare(pageId, publicAccess, { signal: options?.signal })
   return PageShareStateSchema.parse(data)
-}
-
-type PageStateEvent = Extract<CommunityWsEvent, { type: "community:page.state_updated" }>
-const pageStateListeners = new Set<(event: PageStateEvent | null) => void>()
-
-export function subscribePageStateUpdated(listener: (event: PageStateEvent | null) => void): () => void {
-  pageStateListeners.add(listener)
-  return () => { pageStateListeners.delete(listener) }
-}
-
-export function emitPageStateUpdated(event: PageStateEvent | null): void {
-  pageStateListeners.forEach((fn) => {
-    try { fn(event) } catch {}
-  })
 }
 
 export type PageViewerErrorKind = "unauthenticated" | "revoked" | "unavailable" | "error"

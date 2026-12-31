@@ -250,13 +250,6 @@ export function renderPublicSharePageResponse(input, extraHeaders = {}) {
     if(m.method==='init'){
       return replyFrame(m.id,true,{mode:'public',canWrite:false,canSend:false,botName:null,${initLiveFields}});
     }${liveMsgJs}
-    if(m.method==='state.get'){
-      fetch('/api/public/pages/'+encodeURIComponent(cfg.token)+'/state',{method:'GET',credentials:'omit'})
-        .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
-        .then(function(d){replyFrame(m.id,true,d);})
-        .catch(function(){replyFrame(m.id,false,{code:'LOAD_FAILED',message:'Could not load page data'});});
-      return;
-    }
     replyFrame(m.id,false,{code:'READ_ONLY',message:'This shared link is view only'});
   });
   if(frame){frame.addEventListener('load',function(){reveal();});}

@@ -1,11 +1,10 @@
 export const ALOOK_PAGE_SDK_JS = `(function(){
   if (window.alook && window.alook.__v === 1) return;
-  var CH = "alook-page-v1", KV = "/_alook/live/kv", seq = 0, pending = new Map(), listeners = new Set(), readyP = null;
+  var CH = "alook-page-v1", KV = "/_alook/live/kv", seq = 0, pending = new Map(), readyP = null;
   var kvSubs = new Set(), kvConn = null, kvSnap = null, ticket = null, refreshP = null;
   function makeErr(p) {
     var e = new Error((p && p.message) || "Alook request failed");
     if (p && p.code) e.code = p.code;
-    if (p && p.current !== undefined) e.current = p.current;
     if (p && p.opensAt !== undefined) e.opensAt = p.opensAt;
     if (p && p.retryAfterSec !== undefined) e.retryAfterSec = p.retryAfterSec;
     return e;
@@ -28,10 +27,6 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
     if (ev.source !== window.parent) return;
     var m = ev.data;
     if (!m || typeof m !== "object" || m.channel !== CH) return;
-    if (m.event === "state.changed" && m.data) {
-      listeners.forEach(function(fn) { try { fn(m.data); } catch (_) {} });
-      return;
-    }
     var entry = typeof m.id === "string" && pending.get(m.id);
     if (!entry) return;
     pending.delete(m.id);
@@ -167,18 +162,6 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
   window.alook = Object.freeze({
     __v: 1,
     ready: ready,
-    state: Object.freeze({
-      get: function() { return call("state.get", {}); },
-      set: function(val, opts) {
-        var o = opts || {};
-        return call("state.set", o.replace ? { baseVersion: o.baseVersion, state: val, replace: true } : { baseVersion: o.baseVersion, patch: val });
-      },
-      onChange: function(cb) {
-        if (typeof cb !== "function") return function() {};
-        listeners.add(cb);
-        return function() { listeners.delete(cb); };
-      },
-    }),
     send: function(opts) { return call("send", { text: typeof opts === "string" ? opts : (opts && opts.text) }); },
     kv: Object.freeze({
       get: function(k) {

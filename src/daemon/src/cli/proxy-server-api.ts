@@ -907,13 +907,18 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
       });
       return parseJsonResponse<{ path: string; name: string; contentType: string; size: number; url: string }>(response, "pageAssetUpload");
     },
-    pageStateGet: (req) => platformCall(`/pages/${encodeURIComponent(req.id)}/state`, "GET") as ReturnType<NonNullable<ServerApi["pageStateGet"]>>,
-    pageStateSet: (req) => platformCall(`/pages/${encodeURIComponent(req.id)}/state`, "PUT", {
-      baseVersion: req.baseVersion,
-      ...(req.patch !== undefined ? { patch: req.patch } : {}),
-      ...(req.state !== undefined ? { state: req.state } : {}),
-      ...(req.replace ? { replace: true } : {}),
-    }) as ReturnType<NonNullable<ServerApi["pageStateSet"]>>,
+    pageKvGet: (req) => {
+      const q = req.key !== undefined ? `?key=${encodeURIComponent(req.key)}` : "";
+      return platformCall(`/pages/${encodeURIComponent(req.id)}/kv${q}`, "GET") as ReturnType<
+        NonNullable<ServerApi["pageKvGet"]>
+      >;
+    },
+    pageKvWrite: (req) => platformCall(`/pages/${encodeURIComponent(req.id)}/kv`, "POST", {
+      op: req.op,
+      key: req.key,
+      ...(req.op === "set" ? { value: req.value } : {}),
+      ...(req.op === "inc" && req.delta !== undefined ? { delta: req.delta } : {}),
+    }) as ReturnType<NonNullable<ServerApi["pageKvWrite"]>>,
     read: callRead,
     resolve: callResolve,
     listMembers: callListMembers,

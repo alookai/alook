@@ -359,8 +359,14 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(
       "`alook.send({ text })` notifies the creator bot (in-app only; rejects on public links).",
     );
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("· `page kv` · `page list`");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(
+      "Read/write the same KV from CLI via `$ALOOK_CLI page kv get|set|inc|del --id <page_id>`",
+    );
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).not.toContain("- **Static HTML Alook Page**:");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).not.toContain("public links are read-only");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).not.toContain("page state get");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).toContain("upload|write|kv|asset");
+    expect(ALOOK_LOCAL_CLONES_GUIDE_CONTENT).not.toContain("upload|write|state|asset");
   });
 });

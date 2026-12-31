@@ -4,7 +4,7 @@ import {
 } from "drizzle-orm";
 import type { Database } from "../..";
 import { runBatch } from "../../batch";
-import { communityMessagePage, communityPage, communityPageState } from "../../page-schema";
+import { communityMessagePage, communityPage } from "../../page-schema";
 import { communityChannel, communityMessage, communityServerMember } from "../../community-schema";
 import { ALOOK_FORWARD_EMBED_KIND } from "../../../community/forward";
 import { user } from "../../schema";
@@ -551,51 +551,4 @@ export async function setPagePublicShareToken(db: Database, id: string, ownerUse
       publicShareToken: communityPage.publicShareToken,
     });
   return row ?? null;
-}
-
-export async function getPageState(db: Database, pageId: string) {
-  const [row] = await db.select().from(communityPageState).where(eq(communityPageState.pageId, pageId)).limit(1);
-  return row ?? null;
-}
-
-export async function writePageStateCas(
-  db: Database,
-  data: { pageId: string; baseVersion: number; stateJson: string; updatedAt: string; updatedBy: string },
-) {
-  if (data.baseVersion === 0) {
-    const [inserted] = await db.insert(communityPageState)
-      .values({ pageId: data.pageId, stateJson: data.stateJson, version: 1, updatedAt: data.updatedAt, updatedBy: data.updatedBy })
-      .onConflictDoNothing({ target: communityPageState.pageId })
-      .returning();
-    if (inserted) return inserted;
-  }
-  const [updated] = await db.update(communityPageState)
-    .set({ stateJson: data.stateJson, version: sql`${communityPageState.version} + 1`, updatedAt: data.updatedAt, updatedBy: data.updatedBy })
-    .where(and(eq(communityPageState.pageId, data.pageId), eq(communityPageState.version, data.baseVersion)))
-    .returning();
-  return updated ?? null;
-}
-
-export async function listPageLinkedChannelIds(
-  db: Database,
-  pageId: string,
-  ownerUserId: string,
-  limit = 20,
-): Promise<string[]> {
-  const rows = await db
-    .selectDistinct({ channelId: communityMessage.channelId })
-    .from(communityMessagePage)
-    .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
-    .innerJoin(pageAuthor, eq(pageAuthor.id, communityMessage.authorId))
-    .where(and(
-      eq(communityMessagePage.pageId, pageId),
-      isNull(communityMessage.deletedAt),
-      or(
-        eq(communityMessage.authorId, ownerUserId),
-        and(sql`+${pageAuthor.isBot} = 1`, eq(pageAuthor.ownerUserId, ownerUserId)),
-      ),
-      nonForwardedMessageEmbedsSql(),
-    ))
-    .limit(limit);
-  return rows.map((row) => row.channelId);
 }

@@ -513,13 +513,17 @@ describe("live credential-proxy fail-closed PII egress contracts (Slides assets,
       const url = req.url ?? ""
       if (
         req.method === "GET"
-        && (url === "/api/community/pages/page_cover_pii/state"
-          || url === "/api/community/pages/page_cover_clean/state")
+        && (url === "/api/community/pages/page_cover_pii/kv?meta=1"
+          || url === "/api/community/pages/page_cover_clean/kv?meta=1")
       ) {
-        const pageId = url.includes("clean") ? "page_cover_clean" : "page_cover_pii"
-        res.writeHead(200, { "content-type": "application/json" })
+        const isClean = url.includes("clean")
+        res.writeHead(isClean ? 403 : 200, { "content-type": "application/json" })
         res.end(
-          JSON.stringify({ pageId, title: "Clean App", archiveAttachmentId: "att_clean", state: {}, version: 0 }),
+          JSON.stringify(
+            isClean
+              ? { error: "Live disabled", code: "NOT_LIVE", title: "Clean App", archiveAttachmentId: "att_clean" }
+              : { entries: {}, title: "Clean App", archiveAttachmentId: "att_clean" },
+          ),
         )
       } else if (req.method === "GET" && url.includes("/attachments/att_clean")) {
         res.writeHead(200, { "content-type": "text/html", "x-alook-filename": "index.html" })

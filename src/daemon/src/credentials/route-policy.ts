@@ -538,8 +538,8 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
   cloudRoute("pages.doc.write", ["PUT"], /^\/api\/community\/pages\/[^/]+\/doc$/, "send", PUB, {
     requestTransform: "piiDocWrite",
   }),
-  cloudRoute("pages.state.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/state$/, "read", PUB),
-  cloudRoute("pages.state.write", ["PUT"], /^\/api\/community\/pages\/[^/]+\/state$/, "send", PUB, {
+  cloudRoute("pages.kv.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/kv$/, "read", PUB),
+  cloudRoute("pages.kv.write", ["POST"], /^\/api\/community\/pages\/[^/]+\/kv$/, "send", PUB, {
     requestTransform: "piiJsonStrings",
   }),
   cloudRoute("pages.cover", ["PUT"], /^\/api\/community\/pages\/[^/]+\/cover$/, "attach", PUB, {
