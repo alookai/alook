@@ -1,6 +1,9 @@
 "use client"
 
 import * as msg from "#paraglide/messages"
+import { community_social_friends_empty_none } from "#paraglide/messages/community_social_friends_empty_none"
+import { community_social_friends_empty_online } from "#paraglide/messages/community_social_friends_empty_online"
+import { community_social_friends_empty_search } from "#paraglide/messages/community_social_friends_empty_search"
 import { searchCommunityUsers } from "@/lib/community/social/user-search"
 import { useCommunityPreviewProfiles } from "@/stores/community/profile-preview"
 
@@ -583,10 +586,10 @@ export function FriendsPage({
               }
               count={filteredFriends.length}
               emptyLabel={debouncedFilter.trim()
-                ? "No friends match that search."
+                ? community_social_friends_empty_search()
                 : presenceFilter === "online"
-                  ? "No friends are online right now."
-                  : "No friends yet"}
+                  ? community_social_friends_empty_online()
+                  : community_social_friends_empty_none()}
               emptyDescription={!debouncedFilter.trim() && presenceFilter === "all"
                 ? msg.community_social_friends_empty_desc()
                 : undefined}

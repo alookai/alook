@@ -32,6 +32,12 @@ import {
 import { community_social_bot_trigger_account } from "#paraglide/messages/community_social_bot_trigger_account"
 import { community_social_bot_trigger_allowed_senders } from "#paraglide/messages/community_social_bot_trigger_allowed_senders"
 import { community_social_bot_trigger_app_id } from "#paraglide/messages/community_social_bot_trigger_app_id"
+import {
+  community_social_bot_trigger_clear_approved_list,
+} from "#paraglide/messages/community_social_bot_trigger_clear_approved_list"
+import {
+  community_social_bot_trigger_clear_instruction,
+} from "#paraglide/messages/community_social_bot_trigger_clear_instruction"
 import { community_social_bot_trigger_delete_prefix } from "#paraglide/messages/community_social_bot_trigger_delete_prefix"
 import { community_social_bot_trigger_delete_suffix } from "#paraglide/messages/community_social_bot_trigger_delete_suffix"
 import { community_social_bot_trigger_instruction } from "#paraglide/messages/community_social_bot_trigger_instruction"
@@ -325,11 +331,17 @@ export function BotTriggerProposalDetails({
             />
 
             {u.allowedSenders !== undefined ? (
-              <AllowedSendersList senders={u.allowedSenders} emptyLabel="Clear approved list" />
+              <AllowedSendersList
+                senders={u.allowedSenders}
+                emptyLabel={community_social_bot_trigger_clear_approved_list()}
+              />
             ) : null}
 
             {u.instruction !== undefined ? (
-              <InstructionBlock text={u.instruction} emptyLabel="Clear instruction" />
+              <InstructionBlock
+                text={u.instruction}
+                emptyLabel={community_social_bot_trigger_clear_instruction()}
+              />
             ) : null}
           </div>
         ) : null}

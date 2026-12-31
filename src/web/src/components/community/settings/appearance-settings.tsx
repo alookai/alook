@@ -1,8 +1,5 @@
 "use client"
 
-import {
-  community_settings_appearance_language_label,
-} from "#paraglide/messages/community_settings_appearance_language_label"
 import { community_settings_appearance_palette_aria } from "#paraglide/messages/community_settings_appearance_palette_aria"
 import { community_settings_appearance_palette_label } from "#paraglide/messages/community_settings_appearance_palette_label"
 import {
@@ -17,32 +14,17 @@ import { community_settings_theme_label } from "#paraglide/messages/community_se
 import { community_settings_theme_mode_dark } from "#paraglide/messages/community_settings_theme_mode_dark"
 import { community_settings_theme_mode_light } from "#paraglide/messages/community_settings_theme_mode_light"
 import { community_settings_theme_mode_system } from "#paraglide/messages/community_settings_theme_mode_system"
-import { tools_common_auto } from "#paraglide/messages/tools_common_auto"
-import { memo, useSyncExternalStore, type CSSProperties } from "react"
+import { memo, type CSSProperties } from "react"
 import { flushSync } from "react-dom"
 import { Monitor, Moon, Sun } from "@/components/icons/lucide"
 import { useTheme } from "next-themes"
 import { Card } from "@/components/ui/card"
 import { FieldLegend, FieldSet } from "@/components/ui/field"
 import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useTextScale } from "@/hooks/use-text-scale"
 import { tid } from "@/lib/community/testids"
-import {
-  LOCALE_ENDONYMS,
-  applyLocalePreference,
-  readStoredLocalePreference,
-  subscribeLocalePreference,
-  type LocalePreference,
-} from "@/lib/i18n/locale"
 import {
   usePersonalAppearance,
   type PersonalPalettePresetId,
@@ -78,16 +60,6 @@ const STYLE_OPTIONS: readonly {
   { id: "technostalgia", getLabel: community_settings_appearance_style_technostalgia },
   { id: "clean-warm", getLabel: community_settings_appearance_style_clean_warm },
 ] as const
-
-const LOCALE_OPTIONS: readonly LocalePreference[] = ["auto", "en", "zh-CN"] as const
-
-function getServerLocalePreferenceSnapshot(): LocalePreference {
-  return "auto"
-}
-
-function getLocaleOptionLabel(preference: LocalePreference): string {
-  return preference === "auto" ? tools_common_auto() : LOCALE_ENDONYMS[preference]
-}
 
 function buildModeSwatchSpec(
   preset: PersonalPalettePresetId,
@@ -249,12 +221,6 @@ const AppearanceSettingsForm = memo(function AppearanceSettingsForm({
 }) {
   const { scaleId, setScaleId, options: textScaleOptions } = useTextScale()
   const activeScaleId: TextScaleId = mounted ? scaleId : "default"
-  const storedLocale = useSyncExternalStore(
-    subscribeLocalePreference,
-    readStoredLocalePreference,
-    getServerLocalePreferenceSnapshot,
-  )
-  const activeLocale: LocalePreference = mounted ? storedLocale : "auto"
 
   return (
     <Card className="@container gap-0 bg-card/40 py-1.5" data-slot="appearance-settings-group">
@@ -315,35 +281,6 @@ const AppearanceSettingsForm = memo(function AppearanceSettingsForm({
             ))}
           </TabsList>
         </Tabs>
-      </div>
-
-      <div className={SETTINGS_ROW_CLASS}>
-        <Label id="appearance-language-label" className="shrink-0">
-          {community_settings_appearance_language_label()}
-        </Label>
-        <Select
-          value={activeLocale}
-          onValueChange={(nextValue) => {
-            if (!nextValue || nextValue === activeLocale) return
-            applyLocalePreference(nextValue)
-          }}
-        >
-          <SelectTrigger
-            size="sm"
-            aria-labelledby="appearance-language-label"
-            data-testid={tid.appearanceLanguageSelect}
-            className="min-w-36 max-w-full text-xs"
-          >
-            <SelectValue>{getLocaleOptionLabel(activeLocale)}</SelectValue>
-          </SelectTrigger>
-          <SelectContent align="end" alignItemWithTrigger={false} className="min-w-36">
-            {LOCALE_OPTIONS.map((option) => (
-              <SelectItem key={option} value={option}>
-                {getLocaleOptionLabel(option)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
       </div>
     </Card>
   )

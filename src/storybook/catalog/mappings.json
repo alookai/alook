@@ -2206,6 +2206,20 @@
     ],
     "reason": "UserSettings mounts the original AppearanceSettings controls. Theme selection is local; operating-system resolution requires separate runtime evidence."
   },
+  "src/web/src/components/community/settings/language-settings.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-language-settings--english-light",
+        "region": "UserSettings > Language: standalone Language tab with dual-column locale dropdown (Light, English)"
+      },
+      {
+        "story": "web-business-language-settings--simplified-chinese-dark",
+        "region": "UserSettings > Language: standalone Language tab with dual-column locale dropdown (Dark, Simplified Chinese)"
+      }
+    ],
+    "reason": "UserSettings mounts the original LanguageSettings controls. Locale persistence writes cookie and localStorage; page reload requires full browser runtime evidence."
+  },
   "src/web/src/components/community/settings/user-settings.tsx": {
     "kind": "composition",
     "examples": [
