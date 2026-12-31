@@ -1,5 +1,11 @@
 [
   {
+    "version": "v26.12.3102",
+    "date": "2026-12-31",
+    "summary": "Full 5-Language UI & Hot-Updatable Feature Spotlights",
+    "highlightCount": 4
+  },
+  {
     "version": "v26.12.3101",
     "date": "2026-12-31",
     "summary": "Multi-locale UI, mobile push avatars, and Remote SSH onboarding",

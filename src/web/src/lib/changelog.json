@@ -1,5 +1,17 @@
 [
   {
+    "version": "v26.12.3102",
+    "date": "2026-12-31",
+    "summary": "Full 5-Language UI & Hot-Updatable Feature Spotlights",
+    "highlights": [
+      "Complete 5-locale UI localization (English, Simplified Chinese, Traditional Chinese, Japanese, Korean) across privacy settings, channels, messages, Alook Pages, bots, webhooks, schedules, machines, and billing, with aligned Chinese product terminology and unread divider labels.",
+      "Hot-updatable zero-JS sandboxed Feature Spotlight scene bundles with generic BCP-47 locale fallback for instant multi-language feature highlights.",
+      "Unified Cloudflare Secrets Store integration across Web, API, and Queue Workers with strict production and staging isolation.",
+      "Daemon security hardening, clone supervisor improvements, and Alook Page live hosting updates."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v26.12.3102"
+  },
+  {
     "version": "v26.12.3101",
     "date": "2026-12-31",
     "summary": "Multi-locale UI, mobile push avatars, and Remote SSH onboarding",
