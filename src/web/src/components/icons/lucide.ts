@@ -121,6 +121,7 @@ export {
   Heart,
   Home,
   ImageDown,
+  Languages,
   PenLine,
   Power,
   Share2,

@@ -1,5 +1,5 @@
 export const BASE_LOCALE = "en" as const
-const SUPPORTED_LOCALES = ["en", "zh-CN"] as const
+export const SUPPORTED_LOCALES = ["en", "zh-CN"] as const
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number]
 export type LocalePreference = "auto" | SupportedLocale
 
@@ -460,7 +460,7 @@ export function applyLocalePreference(
       : Date.now()
   ))
   const startedAt = now()
-  const surface = options.surface ?? "appearance_settings"
+  const surface = options.surface ?? "language_settings"
   const emit = options.trackEvent ?? emitTelemetryFallback
 
   if (!isLocalePreference(nextPreference)) {

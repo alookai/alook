@@ -6,6 +6,9 @@ import {
   community_social_bot_parallel_empty_active,
 } from "#paraglide/messages/community_social_bot_parallel_empty_active"
 import { community_social_bot_parallel_empty_idle } from "#paraglide/messages/community_social_bot_parallel_empty_idle"
+import {
+  community_social_bot_parallel_empty_label,
+} from "#paraglide/messages/community_social_bot_parallel_empty_label"
 import { community_messages_media_stop } from "#paraglide/messages/community_messages_media_stop"
 import { community_social_bot_stop_aria } from "#paraglide/messages/community_social_bot_stop_aria"
 import { community_social_bot_stopping } from "#paraglide/messages/community_social_bot_stopping"
@@ -373,7 +376,7 @@ export function BotMarkStickerView({
               nowMs={nowMs}
               fallbackModelProvider={fallbackModelProvider}
               fallbackModelLabel={fallbackModelLabel}
-              emptyLabel="No parallel tasks"
+              emptyLabel={community_social_bot_parallel_empty_label()}
               emptyDescription={
                 active
                   ? community_social_bot_parallel_empty_active()

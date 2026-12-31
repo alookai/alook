@@ -1096,5 +1096,21 @@ describe("BotTriggerRequestCard", () => {
       <BotTriggerRequestCard request={approvedGmail} messageId="msg-gmail-owner" viewerUserId="owner-1" />,
     )
     expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeInTheDocument()
+
+    const clearUpdate = requestFixture({
+      requestId: "req-clear-upd",
+      action: "update",
+      provider: "telegram",
+      category: "im",
+      targetTriggerId: "wh-tg-clear",
+      targetName: "Telegram Clear",
+      create: undefined,
+      update: { allowedSenders: [], instruction: "" },
+    })
+    rerender(
+      <BotTriggerRequestCard request={clearUpdate} messageId="msg-clear-upd" viewerUserId="owner-1" />,
+    )
+    expect(screen.getByText("Clear approved list")).toBeInTheDocument()
+    expect(screen.getByText("Clear instruction")).toBeInTheDocument()
   })
 })

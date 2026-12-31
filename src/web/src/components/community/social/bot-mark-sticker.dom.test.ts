@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { BotCloneSummary } from "@alook/shared"
 import { fireEvent } from "@/test/react-dom-harness"
 import { renderCommunity as renderDom } from "@/test/community-owner-harness"
+import { BotParallelTasksList } from "./bot-parallel-tasks-list"
 
 const mocks = vi.hoisted(() => ({
   result: {
@@ -372,5 +373,11 @@ describe("BotMarkSticker", () => {
     expect(renderer.container).toHaveTextContent("Marked messages unavailable")
     fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
     expect(refetch).toHaveBeenCalledOnce()
+  })
+
+  it("renders the default localized emptyLabel in BotParallelTasksList when omitted", () => {
+    const renderer = renderDom(React.createElement(BotParallelTasksList, { tasks: [] }))
+    expect(renderer.container).toHaveTextContent("No parallel tasks")
+    renderer.unmount()
   })
 })
