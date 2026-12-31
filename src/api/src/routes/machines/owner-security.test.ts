@@ -61,6 +61,7 @@ import { stripMessageRowPiiFilterMetadataForViewer } from "../../services/messag
 import { parseOptionalJsonBody } from "../route-helpers";
 
 const SECRET = "owner-security-test-secret";
+const SAME_ORIGIN = { Origin: "https://alook.ai" };
 const NOW = 1_700_000_000_000;
 const SAMPLE_REV_LIST = {
   v: 1 as const,
@@ -217,13 +218,60 @@ describe("owner-security API routes, ownerAuth route coverage & message-plane vi
       expect((await req.human("GET", "/api/community/owner-security/inventory")).status).toBe(503);
     }
 
+    // PUT /inventory: fresh-session + same-origin cookie enforcement
+    const invBody = {
+      primaryDeviceLabel: "Mac", rootPubKey: "E".repeat(43), rootKeyId: "B".repeat(22),
+      revocationRev: 1, trustedDevices: [], revocationList: SAMPLE_REV_LIST, ownerAuth: SAMPLE_INV_AUTH,
+    };
+    // Missing Origin -> 403
+    expect((await req.human("PUT", "/api/community/owner-security/inventory", { body: invBody })).status).toBe(403);
+    // Cross-origin -> 403
+    expect((await req.human("PUT", "/api/community/owner-security/inventory", {
+      headers: { Origin: "https://evil.example" }, body: invBody,
+    })).status).toBe(403);
+    // Authorization Bearer (SDK/runner) rejected -> 401
+    expect((await req.human("PUT", "/api/community/owner-security/inventory", {
+      headers: { ...SAME_ORIGIN, Authorization: `Bearer aac_${"a".repeat(64)}` }, body: invBody,
+    })).status).toBe(401);
+    // Missing cookie -> 401
+    expect((await req.raw("PUT", "/api/community/owner-security/inventory", {
+      headers: { ...SAME_ORIGIN, [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      body: invBody,
+    })).status).toBe(401);
+    // Revoked DB session rejected even if a valid cached session_data cookie is present -> 401
+    const cacheExp = Date.now() + 300_000;
+    const cacheSession = {
+      session: { token: "tok_test", expiresAt: "2099-01-01T00:00:00.000Z" },
+      user: { id: "usr_owner_1", email: "gus@example.com", isBot: false },
+      version: "1",
+    };
+    const cacheSig = crypto
+      .createHmac("sha256", SECRET)
+      .update(JSON.stringify({ ...cacheSession, expiresAt: cacheExp }))
+      .digest("base64url");
+    const encodedCache = Buffer.from(
+      JSON.stringify({ session: cacheSession, expiresAt: cacheExp, signature: cacheSig }),
+    ).toString("base64url");
+    m.getSessionWithUserByToken.mockResolvedValueOnce(null);
+    const tokenCookie = `better-auth.session_token=${encodeURIComponent(
+      `tok_test.${crypto.createHmac("sha256", SECRET).update("tok_test").digest("base64")}`,
+    )}`;
+    const secureTokenCookie = `__Secure-${tokenCookie}`;
+    const staleRes = await req.raw("PUT", "/api/community/owner-security/inventory", {
+      headers: {
+        ...SAME_ORIGIN,
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        Cookie: `${secureTokenCookie}; __Secure-better-auth.session_data=${encodeURIComponent(encodedCache)}`,
+      },
+      body: invBody,
+    });
+    expect(staleRes.status).toBe(401);
+
     // PUT /inventory: fan-out, rate limit 429, owner mismatch 403, 409 pass-through, 502 -> 500
     wsCalls.length = 0;
     const putInv = await req.human("PUT", "/api/community/owner-security/inventory", {
-      body: {
-        primaryDeviceLabel: "Mac", rootPubKey: "E".repeat(43), rootKeyId: "B".repeat(22),
-        revocationRev: 1, trustedDevices: [], revocationList: SAMPLE_REV_LIST, ownerAuth: SAMPLE_INV_AUTH,
-      },
+      headers: SAME_ORIGIN,
+      body: invBody,
     });
     expect(putInv.status).toBe(200);
     expect(await putInv.json()).toMatchObject({ pushedMachines: 1 });
@@ -233,20 +281,24 @@ describe("owner-security API routes, ownerAuth route coverage & message-plane vi
 
     m.checkRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 15 });
     expect((await req.human("PUT", "/api/community/owner-security/inventory", {
+      headers: SAME_ORIGIN,
       body: { primaryDeviceLabel: "Mac", trustedDevices: [], ownerAuth: SAMPLE_INV_AUTH },
     })).status).toBe(429);
 
     expect((await req.human("PUT", "/api/community/owner-security/inventory", {
+      headers: SAME_ORIGIN,
       body: { ownerAuth: { ...SAMPLE_INV_AUTH, ownerUserId: "usr_other" }, trustedDevices: [], revocationRev: 0 },
     })).status).toBe(403);
 
     wsFetch.mockResolvedValueOnce(Response.json({ error: "replayed", code: "OWNER_SIG_REPLAYED" }, { status: 409 }));
     expect((await req.human("PUT", "/api/community/owner-security/inventory", {
+      headers: SAME_ORIGIN,
       body: { primaryDeviceLabel: "Mac", trustedDevices: [], ownerAuth: SAMPLE_INV_AUTH },
     })).status).toBe(409);
 
     wsFetch.mockResolvedValueOnce(Response.json({ error: "boom" }, { status: 502 }));
     expect((await req.human("PUT", "/api/community/owner-security/inventory", {
+      headers: SAME_ORIGIN,
       body: { primaryDeviceLabel: "Mac", trustedDevices: [], ownerAuth: SAMPLE_INV_AUTH },
     })).status).toBe(500);
 

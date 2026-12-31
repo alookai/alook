@@ -20,6 +20,7 @@ vi.mock("../services/rate-limit", () => ({
   checkRateLimit: vi.fn(async () => ({ allowed: true, remaining: 99, resetAt: Date.now() + 60_000 })),
 }))
 
+import { hashAutomationSecret } from "../services/automation-crypto"
 import { app } from "../app"
 
 const SECRET = "sec26-api-auth-regressions-secret"
@@ -335,5 +336,221 @@ describe("Track 1 security regressions: delegated bot auth, bots marks scope, st
       error: { message: "cannot promote a bot to admin" },
     })
     expect((await callApi("PATCH", "/servers/srv_sec/members/sm_lab", ownerAuth, { role: "member" })).status).toBe(200)
+  })
+
+  it("enforces private Page share boundary and blocks SDK tokens on POST /channels/:id/messages", async () => {
+    fx.users([
+      ["alice", "Alice", "0001"],
+      ["bob", "Bob", "0002"],
+      ["carol", "Carol", "0003"],
+    ])
+    fx.session("alice", "tok_alice")
+    fx.session("bob", "tok_bob")
+    fx.servers([["srv_bob", "BobGuild", "4001", "bob"]])
+    fx.members([
+      ["sm_bob", "srv_bob", "bob", "owner", 0],
+      ["sm_alice", "srv_bob", "alice", "member", 0],
+    ])
+    fx.channels([
+      { id: "dm_ab", type: "dm", creatorId: "alice" },
+      { id: "dm_bc", type: "dm", creatorId: "bob" },
+      { id: "gdm_abc", type: "group_dm", name: "Group", creatorId: "alice" },
+      { id: "ch_bob", srvId: "srv_bob", name: "public", creatorId: "bob" },
+      { id: "ch_bob_2", srvId: "srv_bob", name: "archive", creatorId: "bob" },
+    ])
+    fx.channelMembers([
+      ["cm_dm_a", "dm_ab", "alice", "access"],
+      ["cm_dm_b", "dm_ab", "bob", "access"],
+      ["cm_dm_bc_b", "dm_bc", "bob", "access"],
+      ["cm_dm_bc_c", "dm_bc", "carol", "access"],
+      ["cm_gdm_a", "gdm_abc", "alice", "access"],
+      ["cm_gdm_b", "gdm_abc", "bob", "access"],
+      ["cm_gdm_c", "gdm_abc", "carol", "access"],
+    ])
+    store.sqlite.exec(`
+      INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES
+        ('fr_ab', 'alice', 'bob', 'accepted', '${STAMP}', '${STAMP}'),
+        ('fr_bc', 'bob', 'carol', 'accepted', '${STAMP}', '${STAMP}');
+      INSERT INTO community_attachment (
+        id, uploader_id, r2_key, filename, content_type, size, upload_scope, created_at
+      ) VALUES
+        ('att_p1', 'alice', 'attachments/p1.zip', 'p1.zip', 'application/zip', 64, 'human', '${STAMP}'),
+        ('att_p2', 'alice', 'attachments/p2.zip', 'p2.zip', 'application/zip', 64, 'human', '${STAMP}'),
+        ('att_p3', 'alice', 'attachments/p3.zip', 'p3.zip', 'application/zip', 64, 'human', '${STAMP}');
+      INSERT INTO community_page (
+        id, artifact_id, archive_attachment_id, owner_user_id, bot_id, public_share_token, type, title, created_at
+      ) VALUES
+        ('pg_priv', 'art_p1', 'att_p1', 'alice', NULL, NULL, 'page', 'Alice Private Note', '${STAMP}'),
+        ('pg_dm_th', 'art_p2', 'att_p2', 'alice', NULL, NULL, 'page', 'Alice DM Thread Note', '${STAMP}'),
+        ('pg_gdm', 'art_p3', 'att_p3', 'alice', NULL, NULL, 'page', 'Alice Group Note', '${STAMP}');
+      INSERT INTO community_message (id, author_id, content, type, channel_id, seq, created_at) VALUES
+        ('m_dm_1', 'alice', '', 'default', 'dm_ab', 1, '${STAMP}'),
+        ('m_gdm_1', 'alice', '', 'default', 'gdm_abc', 1, '${STAMP}');
+      INSERT INTO community_channel (
+        id, server_id, parent_channel_id, parent_message_id, name, type, topic, position, archived,
+        message_count, created_at, creator_id, posting_policy, bot_default_permission
+      ) VALUES (
+        'dm_th_ab', NULL, 'dm_ab', 'm_dm_1', 'Sidechat', 'thread', '', 0, 0,
+        1, '${STAMP}', 'alice', 'everyone', 'write'
+      );
+      INSERT INTO community_message (id, author_id, content, type, channel_id, seq, created_at) VALUES
+        ('m_dm_th_1', 'alice', '', 'default', 'dm_th_ab', 1, '${STAMP}');
+      INSERT INTO community_message_page (message_id, page_id) VALUES
+        ('m_dm_1', 'pg_priv'),
+        ('m_dm_th_1', 'pg_dm_th'),
+        ('m_gdm_1', 'pg_gdm');
+    `)
+
+    // 1. DM peer Bob cannot re-bind Alice's private 1:1 DM Page (or 1:1 DM thread Page) into Bob's
+    // server or another 1:1 DM -> 403, but CAN share into the SAME 1:1 DM -> 201
+    const peerShare = await callApi("POST", "/channels/ch_bob/messages", humanHeaders("tok_bob"), {
+      content: "",
+      page: { id: "pg_priv" },
+    })
+    expect(peerShare.status).toBe(403)
+    const peerOtherDmShare = await callApi("POST", "/channels/dm_bc/messages", humanHeaders("tok_bob"), {
+      content: "",
+      page: { id: "pg_priv" },
+    })
+    expect(peerOtherDmShare.status).toBe(403)
+    const peerDmThreadOutward = await callApi("POST", "/channels/ch_bob/messages", humanHeaders("tok_bob"), {
+      content: "",
+      page: { id: "pg_dm_th" },
+    })
+    expect(peerDmThreadOutward.status).toBe(403)
+    expect(
+      store.sqlite
+        .prepare("SELECT COUNT(*) AS cnt FROM community_message_page WHERE page_id = 'pg_priv'")
+        .get(),
+    ).toEqual({ cnt: 1 })
+
+    const peerSameDmShare = await callApi("POST", "/channels/dm_ab/messages", humanHeaders("tok_bob"), {
+      content: "",
+      page: { id: "pg_priv" },
+    })
+    expect(peerSameDmShare.status).toBe(201)
+
+    // 1b. Non-owner Bob CAN share a private Page from a readable Group DM to another chat -> 201
+    const peerGdmShare = await callApi("POST", "/channels/ch_bob/messages", humanHeaders("tok_bob"), {
+      content: "",
+      page: { id: "pg_gdm" },
+    })
+    expect(peerGdmShare.status).toBe(201)
+
+    // 2. SDK aac_* write token cannot attach { page: { id } } even for the Page owner -> 403
+    const sdkToken = `aac_${"b".repeat(64)}`
+    await queries.automation.createAccessCode(
+      store.db,
+      "alice",
+      {
+        name: "SDK Writer",
+        expiresIn: "30d",
+        permissions: [
+          { permission: "sdk.read", limit: 100, period: "day" },
+          { permission: "sdk.write", limit: 100, period: "day" },
+        ],
+      },
+      await hashAutomationSecret(sdkToken),
+    )
+    const sdkHeaders = { Authorization: `Bearer ${sdkToken}`, ...CONTRACT }
+    const sdkPageRes = await callApi("POST", "/channels/ch_bob/messages", sdkHeaders, {
+      content: "",
+      page: { id: "pg_priv" },
+    })
+    expect(sdkPageRes.status).toBe(403)
+    const sdkNullPageRes = await callApi("POST", "/channels/ch_bob/messages", sdkHeaders, {
+      content: "sneaky",
+      page: null,
+    })
+    expect(sdkNullPageRes.status).toBe(403)
+
+    // Plain SDK text message without page still works -> 201
+    const sdkTextRes = await callApi("POST", "/channels/ch_bob/messages", sdkHeaders, {
+      content: "plain sdk message",
+    })
+    expect(sdkTextRes.status).toBe(201)
+
+    // 2b. Forward route: DM peer Bob cannot forward Alice's private DM Page into Bob's server -> 403
+    const peerFwdPriv = await callApi("POST", "/messages/forward", humanHeaders("tok_bob"), {
+      sourceChannelId: "dm_ab",
+      targetChannelId: "ch_bob",
+      messageIds: ["m_dm_1"],
+    })
+    expect(peerFwdPriv.status).toBe(403)
+    expect(
+      store.sqlite
+        .prepare("SELECT COUNT(*) AS cnt FROM community_message_page WHERE page_id = 'pg_priv'")
+        .get(),
+    ).toEqual({ cnt: 2 })
+
+    // 2c. Forward route: owner Alice's SDK aac_* token cannot forward her own private Page -> 403,
+    // while forwarding a plain text message without a Page still succeeds -> 201
+    store.sqlite.exec(`
+      INSERT INTO community_message (id, author_id, content, type, channel_id, seq, created_at)
+      VALUES ('m_dm_text', 'alice', 'plain note', 'default', 'dm_ab', 3, '${STAMP}');
+    `)
+    const sdkFwdPage = await callApi("POST", "/messages/forward", sdkHeaders, {
+      sourceChannelId: "dm_ab",
+      targetChannelId: "ch_bob",
+      messageIds: ["m_dm_1"],
+    })
+    expect(sdkFwdPage.status).toBe(403)
+    const sdkFwdText = await callApi("POST", "/messages/forward", sdkHeaders, {
+      sourceChannelId: "dm_ab",
+      targetChannelId: "ch_bob",
+      messageIds: ["m_dm_text"],
+    })
+    expect(sdkFwdText.status).toBe(201)
+
+    // 3. Page owner Alice shares her private Page to server channel ch_bob -> 201
+    const ownerShare = await callApi("POST", "/channels/ch_bob/messages", humanHeaders("tok_alice"), {
+      content: "",
+      page: { id: "pg_priv" },
+    })
+    expect(ownerShare.status).toBe(201)
+    const ownerShareBody = (await ownerShare.json()) as { message: { id: string } }
+
+    // 3b. Once bound in readable server channel ch_bob, non-owner teammate Bob CAN share it to
+    // chat via POST /channels/:id/messages { page } (201) AND forward it (201), while SDK aac_*
+    // stays blocked (403) on BOTH routes, and outward 1:1 DM forward from dm_ab stays blocked (403)
+    const peerServerShare = await callApi("POST", "/channels/ch_bob_2/messages", humanHeaders("tok_bob"), {
+      content: "",
+      page: { id: "pg_priv" },
+    })
+    expect(peerServerShare.status).toBe(201)
+    const peerServerFwd = await callApi("POST", "/messages/forward", humanHeaders("tok_bob"), {
+      sourceChannelId: "ch_bob",
+      targetChannelId: "ch_bob_2",
+      messageIds: [ownerShareBody.message.id],
+    })
+    expect(peerServerFwd.status).toBe(201)
+    const sdkServerFwd = await callApi("POST", "/messages/forward", sdkHeaders, {
+      sourceChannelId: "ch_bob",
+      targetChannelId: "ch_bob_2",
+      messageIds: [ownerShareBody.message.id],
+    })
+    expect(sdkServerFwd.status).toBe(403)
+    const peerStillDmOutwardFwd = await callApi("POST", "/messages/forward", humanHeaders("tok_bob"), {
+      sourceChannelId: "dm_ab",
+      targetChannelId: "ch_bob_2",
+      messageIds: ["m_dm_1"],
+    })
+    expect(peerStillDmOutwardFwd.status).toBe(403)
+
+    // 4. Once Alice enables publicShareToken, Bob (with read access) can share or forward even from 1:1 DM -> 201
+    store.sqlite
+      .prepare("UPDATE community_page SET public_share_token = 'pub_tok_1' WHERE id = 'pg_priv'")
+      .run()
+    const peerPublicShare = await callApi("POST", "/channels/ch_bob/messages", humanHeaders("tok_bob"), {
+      content: "",
+      page: { id: "pg_priv" },
+    })
+    expect(peerPublicShare.status).toBe(201)
+    const peerPublicFwd = await callApi("POST", "/messages/forward", humanHeaders("tok_bob"), {
+      sourceChannelId: "dm_ab",
+      targetChannelId: "ch_bob",
+      messageIds: ["m_dm_1"],
+    })
+    expect(peerPublicFwd.status).toBe(201)
   })
 })

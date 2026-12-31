@@ -22,6 +22,7 @@ import {
 import { dispatchBotPrivateInboxEvent } from "../../src/community/bot-private-inbox-dispatch";
 import { enqueuePrivateInboxEvent } from "../../src/db/queries/community/bot-private-inbox";
 import {
+  canHumanSharePageToChannel,
   createPage,
   deleteOwnedPage,
   getOwnedPage,
@@ -111,22 +112,95 @@ describe("Page ownership, bindings, and public share", () => {
     expect(store.sqlite.prepare("SELECT count(*) AS n FROM community_attachment").get()).toEqual({ n: 1 });
   });
 
-  it("rechecks resource access inside the atomic link mutation for external bots", async () => {
+  it("enforces atomic DM-only share boundary and server-link revocation in pageBindingStatement", async () => {
+    // 1. Server-channel binding allows non-owner sharing, and fails closed atomically on
+    //    concurrent membership or server-channel link revocation.
     await resource(); await pageBindingStatement(store.db, binding());
-    store.sqlite.prepare('INSERT INTO user (id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES (?,?,?,?,?,?,?)').run("forwarder", "forwarder", "forwarder@invalid", "now", "now", 1, "reader");
-    store.sqlite.prepare("INSERT INTO community_server_member(id,server_id,user_id,role,joined_at) VALUES ('forwarder-member','server','forwarder','member','now')").run();
-    await expect(getReadableResource(store.db, "page", "forwarder")).resolves.not.toBeNull();
-    const pendingLink = pageBindingStatement(store.db, binding("page", "forwarded-message", "forwarder"));
-    store.sqlite.prepare("DELETE FROM community_server_member WHERE id='forwarder-member'").run();
-    const write = store.sqlite.transaction(() => {
-      store.sqlite.prepare("INSERT INTO community_message(id,channel_id,author_id,content,type,seq,created_at) VALUES ('forwarded-message','dm','forwarder','','default',2,'now')").run();
-      pendingLink.run();
+    store.sqlite.prepare(
+      'INSERT INTO user (id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES (?,?,?,?,?,?,?)',
+    ).run("forwarder", "forwarder", "forwarder@invalid", "now", "now", 1, "reader");
+    store.sqlite.prepare(
+      "INSERT INTO community_server_member(id,server_id,user_id,role,joined_at)"
+      + " VALUES ('forwarder-member','server','forwarder','member','now')",
+    ).run();
+    await expect(canHumanSharePageToChannel(store.db, "page", "forwarder", "dm")).resolves.toBe(true);
+    const pendingSrv = pageBindingStatement(store.db, {
+      ...binding("page", "forwarded-message", "forwarder"),
+      targetChannelId: "dm",
     });
-    expect(write).toThrow(/NOT NULL/);
-    expect(store.sqlite.prepare("SELECT id FROM community_message WHERE id='forwarded-message'").get()).toBeUndefined();
-    store.sqlite.prepare("INSERT INTO community_server_member(id,server_id,user_id,role,joined_at) VALUES ('forwarder-member','server','forwarder','member','now')").run();
-    write();
-    await expect(getReadablePage(store.db, "page", "reader", "forwarded-message")).resolves.toMatchObject({ artifactId: "art_page", sourceBotId: "forwarder", channelId: "dm" });
+    const writeSrv = store.sqlite.transaction(() => {
+      store.sqlite.prepare(
+        "INSERT INTO community_message(id,channel_id,author_id,content,type,seq,created_at)"
+        + " VALUES ('forwarded-message','dm','forwarder','','default',2,'now')",
+      ).run();
+      pendingSrv.run();
+    });
+    store.sqlite.prepare("DELETE FROM community_server_member WHERE id='forwarder-member'").run();
+    expect(writeSrv).toThrow(/NOT NULL/);
+    store.sqlite.prepare(
+      "INSERT INTO community_server_member(id,server_id,user_id,role,joined_at)"
+      + " VALUES ('forwarder-member','server','forwarder','member','now')",
+    ).run();
+    // Concurrent soft-delete of the server-channel binding also fails closed atomically.
+    store.sqlite.prepare("UPDATE community_message SET deleted_at = 'now' WHERE id = 'public-message'").run();
+    expect(writeSrv).toThrow(/NOT NULL/);
+    store.sqlite.prepare("UPDATE community_message SET deleted_at = NULL WHERE id = 'public-message'").run();
+    writeSrv();
+    await expect(getReadablePage(store.db, "page", "reader", "forwarded-message")).resolves.toMatchObject({
+      artifactId: "art_page",
+      sourceBotId: "forwarder",
+      channelId: "dm",
+    });
+
+    // 2. 1:1 DM-only private Page blocks outward sharing (targetChannelId != dm), allows same 1:1 DM,
+    //    allows outward once publicShareToken is set, and fails closed on concurrent token revocation.
+    await resource("dm-only");
+    await pageBindingStatement(store.db, binding("dm-only", "dm-message"));
+    await expect(canHumanSharePageToChannel(store.db, "dm-only", "reader", "public")).resolves.toBe(false);
+    await expect(canHumanSharePageToChannel(store.db, "dm-only", "reader", "dm")).resolves.toBe(true);
+
+    const pendingOutward = pageBindingStatement(store.db, {
+      ...binding("dm-only", "reader-outward", "reader"),
+      targetChannelId: "public",
+    });
+    const writeOutward = store.sqlite.transaction(() => {
+      store.sqlite.prepare(
+        "INSERT INTO community_message(id,channel_id,author_id,content,type,seq,created_at)"
+        + " VALUES ('reader-outward','public','reader','','default',3,'now')",
+      ).run();
+      pendingOutward.run();
+    });
+    expect(writeOutward).toThrow(/NOT NULL/);
+
+    const pendingSameDm = pageBindingStatement(store.db, {
+      ...binding("dm-only", "reader-same-dm", "reader"),
+      targetChannelId: "dm",
+    });
+    store.sqlite.transaction(() => {
+      store.sqlite.prepare(
+        "INSERT INTO community_message(id,channel_id,author_id,content,type,seq,created_at)"
+        + " VALUES ('reader-same-dm','dm','reader','','default',3,'now')",
+      ).run();
+      pendingSameDm.run();
+    })();
+
+    await setPagePublicShareToken(store.db, "dm-only", "owner", "pub-tok-dm-only");
+    writeOutward();
+
+    const pendingRevoked = pageBindingStatement(store.db, {
+      ...binding("dm-only", "reader-revoked", "reader"),
+      targetChannelId: "public",
+    });
+    await setPagePublicShareToken(store.db, "dm-only", "owner", null);
+    store.sqlite.prepare("DELETE FROM community_message_page WHERE message_id = 'reader-outward'").run();
+    const writeRevoked = store.sqlite.transaction(() => {
+      store.sqlite.prepare(
+        "INSERT INTO community_message(id,channel_id,author_id,content,type,seq,created_at)"
+        + " VALUES ('reader-revoked','public','reader','','default',4,'now')",
+      ).run();
+      pendingRevoked.run();
+    });
+    expect(writeRevoked).toThrow(/NOT NULL/);
   });
 
   it("inherits private parent access and revokes after membership, account or source deletion", async () => {

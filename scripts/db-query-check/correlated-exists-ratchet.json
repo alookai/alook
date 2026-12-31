@@ -42,7 +42,6 @@
     "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:update:2": 5,
     "src/shared/src/db/queries/community/page.ts:getReadableResourceQuery:select:1": 4,
     "src/shared/src/db/queries/community/page.ts:listReadablePageChannels:select:1": 4,
-    "src/shared/src/db/queries/community/page.ts:pageBindingStatement:insert:1": 4,
     "src/shared/src/db/queries/community/page.ts:readablePageQuery:select:1": 4,
     "src/shared/src/db/queries/community/read-state-revision.ts:advanceReadStateRevisionsForUsersBuilder:select:2": 5,
     "src/shared/src/db/queries/community/read-state.ts:advanceReadStateRevisionWhenBuilder:select:2": 2,

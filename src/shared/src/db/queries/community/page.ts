@@ -40,6 +40,45 @@ function householdActorOfPage(db: Database, actorId: string) {
   )));
 }
 
+function readableShareableLinkQuery(
+  db: Database,
+  pageId: string,
+  readerId: string,
+  options?: { targetChannelId?: string; includeAllChannels?: boolean },
+) {
+  const readPlan = createFlatChannelReadablePlan("ps_read", readerId);
+  const nonOneToOneDm = ne(readPlan.anchorChannel.type, "dm");
+  const channelGuard = options?.includeAllChannels
+    ? undefined
+    : options?.targetChannelId
+      ? or(nonOneToOneDm, eq(communityMessage.channelId, options.targetChannelId))!
+      : nonOneToOneDm;
+  return readPlan
+    .apply(
+      db
+        .select({ id: communityMessagePage.messageId })
+        .from(communityMessagePage)
+        .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
+        .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId)),
+    )
+    .where(and(
+      eq(communityMessagePage.pageId, pageId),
+      isNull(communityMessage.deletedAt),
+      channelGuard,
+      readPlan.where,
+    ));
+}
+
+export async function canHumanSharePageToChannel(
+  db: Database,
+  pageId: string,
+  userId: string,
+  targetChannelId: string,
+): Promise<boolean> {
+  const [row] = await readableShareableLinkQuery(db, pageId, userId, { targetChannelId }).limit(1);
+  return Boolean(row);
+}
+
 function readableLinks(db: Database, readerId: string) {
   return db.select({ id: communityMessagePage.pageId }).from(communityMessagePage)
     .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
@@ -215,6 +254,7 @@ export function pageBindingStatement(
     messageId: string;
     authorId: string;
     botPublishTargetChannelId?: string;
+    targetChannelId?: string;
   },
 ) {
   const scopeGuard = data.botPublishTargetChannelId !== undefined
@@ -225,7 +265,16 @@ export function pageBindingStatement(
           targetChannelId: data.botPublishTargetChannelId,
         }),
       )
-    : or(householdActorOfPage(db, data.authorId), exists(readableLinks(db, data.authorId)));
+    : or(
+        householdActorOfPage(db, data.authorId),
+        and(
+          isNotNull(communityPage.publicShareToken),
+          exists(readableShareableLinkQuery(db, data.id, data.authorId, { includeAllChannels: true })),
+        ),
+        exists(readableShareableLinkQuery(db, data.id, data.authorId, {
+          targetChannelId: data.targetChannelId,
+        })),
+      );
   const authorized = db.select({ id: communityPage.id }).from(communityPage).where(and(
     eq(communityPage.id, data.id),
     activeActor(db, data.authorId),
@@ -443,7 +492,9 @@ export async function isPageBoundToReadOnlyServerForBot(
   const [row] = await db
     .select({ id: communityMessagePage.messageId })
     .from(communityMessagePage)
+    .innerJoin(communityPage, eq(communityPage.id, communityMessagePage.pageId))
     .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
+    .innerJoin(pageAuthor, eq(pageAuthor.id, communityMessage.authorId))
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
     .innerJoin(
       communityServerMember,
@@ -457,6 +508,10 @@ export async function isPageBoundToReadOnlyServerForBot(
       isNull(communityMessage.deletedAt),
       isNotNull(communityChannel.serverId),
       eq(communityServerMember.botAccessMode, "read_only"),
+      or(
+        eq(communityMessage.authorId, communityPage.ownerUserId),
+        and(sql`+${pageAuthor.isBot} = 1`, eq(pageAuthor.ownerUserId, communityPage.ownerUserId)),
+      ),
       nonForwardedMessageEmbedsSql(),
     ))
     .limit(1);
