@@ -208,8 +208,8 @@ describe("landing content contract", () => {
     expect(staticContractInput11).toContain('url: "/favicon.ico", type: "image/x-icon"')
     expect(staticContractInput11).toContain('url: "/apple-touch-icon.png", sizes: "180x180"')
     expect(staticContractInput12).toContain("description: BRAND_SLOGAN")
-    expect(staticContractInput13).toContain("m.auth_gallery_machine_label()")
-    expect(staticContractInput13).toContain("m.auth_gallery_machine_description()")
+    expect(staticContractInput13).toContain("auth_gallery_machine_label()")
+    expect(staticContractInput13).toContain("auth_gallery_machine_description()")
     expect(m.auth_gallery_machine_label()).toBe("Bring your own agents")
     expect(m.auth_gallery_machine_description()).toBe(
       "Use your own computer and existing agent subscriptions.",
