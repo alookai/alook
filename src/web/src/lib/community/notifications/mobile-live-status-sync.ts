@@ -12,6 +12,7 @@ import {
   type LiveStatusRowV1,
   type LiveStatusSnapshotV1,
 } from "@alook/shared"
+import { webInternalTransport } from "@/lib/alook-sdk"
 import {
   isTaskBlockedByViewer,
   type BotTask,
@@ -246,14 +247,14 @@ async function encodeAvatarBlobToJpegBase64(blob: Blob): Promise<string | null> 
 
 async function prefetchLiveStatusAvatars(viewerUserId: string, liveBots: readonly LiveStatusBotV1[]): Promise<void> {
   const state = getAvatarState()
-  if (state.unsupported || typeof fetch !== "function") return
+  if (state.unsupported) return
   for (const { avatarUrl } of liveBots) {
     if (!avatarUrl || !isValidLiveStatusAvatarUrl(avatarUrl)) continue
     const key = `${viewerUserId}:${avatarUrl}`
     if (state.synced.has(key) || state.inFlight.has(key)) continue
     state.inFlight.add(key)
     try {
-      const res = await fetch(avatarUrl, { credentials: "same-origin" })
+      const res = await webInternalTransport.fetchLiveStatusAvatar(avatarUrl)
       if (!res.ok || !(res.headers?.get("content-type")?.toLowerCase() ?? "").startsWith("image/")) continue
       const dataBase64 = await encodeAvatarBlobToJpegBase64(await res.blob())
       if (!dataBase64 || state.unsupported) continue

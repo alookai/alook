@@ -349,7 +349,10 @@ describe("mobile-live-status-sync", () => {
           dataBase64: smallB64,
         })
       })
-      expect(fetchMock).toHaveBeenCalledWith("/api/community/users/bot_1/avatar?v=3", { credentials: "same-origin" })
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/community/users/bot_1/avatar?v=3",
+        expect.objectContaining({ credentials: "include" }),
+      )
       expect(createdCanvas.width).toBe(64)
       expect(createdCanvas.height).toBe(64)
       expect(drawImageSpy).toHaveBeenCalledWith(expect.anything(), 16, 0, 96, 96, 0, 0, 64, 64)
