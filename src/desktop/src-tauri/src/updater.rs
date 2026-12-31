@@ -1,3 +1,8 @@
+use crate::updater_error::{
+    format_updater_error_code, UPDATER_AUTO_BUILD_FAILED, UPDATER_AUTO_CHECK_FAILED,
+    UPDATER_BUILD_FAILED, UPDATER_CHECK_FAILED, UPDATER_DOWNLOAD_FAILED, UPDATER_INSTALL_FAILED,
+};
+use std::borrow::Cow;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -488,6 +493,19 @@ fn report_update(
     );
 }
 
+fn report_updater_failure(surface: &str, code: &str, error_text: &str, started: Instant) {
+    crate::native_telemetry::report_non_fatal(
+        "updater_failed",
+        "updater",
+        "UpdaterError",
+        code,
+        error_text,
+        None,
+        None,
+    );
+    report_update(surface, "failed", "error", Some(code), started);
+}
+
 fn update_install_failed_message(target_os: &str) -> &'static str {
     match target_os {
         "windows" => "Alook couldn’t install the update. Try again from the system tray.",
@@ -530,7 +548,7 @@ async fn download_and_stage(
     handle: &AppHandle,
     mut update: tauri_plugin_updater::Update,
     show_menu_progress: bool,
-) -> Result<String, (&'static str, String)> {
+) -> Result<String, (Cow<'static, str>, String)> {
     let version = update.version.clone();
     let state = handle.state::<UpdaterState>();
     if state.is_same_version_staged(&version) {
@@ -562,15 +580,20 @@ async fn download_and_stage(
             || {},
         )
         .await
-        .map_err(|error| ("updater_download_failed", error.to_string()))?;
+        .map_err(|error| {
+            (
+                Cow::Owned(format_updater_error_code(UPDATER_DOWNLOAD_FAILED, &error)),
+                error.to_string(),
+            )
+        })?;
 
-    let (path, tmp_path) =
-        staged_artifact_paths(handle).map_err(|error| ("updater_stage_path_failed", error))?;
+    let (path, tmp_path) = staged_artifact_paths(handle)
+        .map_err(|error| (Cow::Borrowed("updater_stage_path_failed"), error))?;
     let write_path = path.clone();
     tauri::async_runtime::spawn_blocking(move || write_staged_artifact(&write_path, &tmp_path, &bytes))
         .await
-        .map_err(|error| ("updater_stage_join_failed", error.to_string()))?
-        .map_err(|error| ("updater_stage_write_failed", error.to_string()))?;
+        .map_err(|error| (Cow::Borrowed("updater_stage_join_failed"), error.to_string()))?
+        .map_err(|error| (Cow::Borrowed("updater_stage_write_failed"), error.to_string()))?;
 
     state.stage(StagedUpdate {
         version: version.clone(),
@@ -598,23 +621,9 @@ async fn manual_check_and_stage(handle: &AppHandle) {
         Ok(updater) => updater,
         Err(error) => {
             restore_idle_menu(handle);
+            let code = format_updater_error_code(UPDATER_BUILD_FAILED, &error);
             let error_text = error.to_string();
-            crate::native_telemetry::report_non_fatal(
-                "updater_failed",
-                "updater",
-                "UpdaterError",
-                "updater_build_failed",
-                &error_text,
-                None,
-                None,
-            );
-            report_update(
-                "manual_check",
-                "failed",
-                "error",
-                Some("updater_build_failed"),
-                check_started,
-            );
+            report_updater_failure("manual_check", &code, &error_text, check_started);
             show_check_error(handle, &error_text);
             return;
         }
@@ -647,16 +656,7 @@ async fn manual_check_and_stage(handle: &AppHandle) {
                 }
                 Err((code, error_text)) => {
                     eprintln!("[alook-updater] manual update staging failed: {error_text}");
-                    crate::native_telemetry::report_non_fatal(
-                        "updater_failed",
-                        "updater",
-                        "UpdaterError",
-                        code,
-                        &error_text,
-                        None,
-                        None,
-                    );
-                    report_update("manual_stage", "failed", "error", Some(code), stage_started);
+                    report_updater_failure("manual_stage", &code, &error_text, stage_started);
                     restore_idle_menu(handle);
                     show_install_error(handle);
                 }
@@ -677,23 +677,9 @@ async fn manual_check_and_stage(handle: &AppHandle) {
         }
         Err(error) => {
             restore_idle_menu(handle);
+            let code = format_updater_error_code(UPDATER_CHECK_FAILED, &error);
             let error_text = error.to_string();
-            crate::native_telemetry::report_non_fatal(
-                "updater_failed",
-                "updater",
-                "UpdaterError",
-                "updater_check_failed",
-                &error_text,
-                None,
-                None,
-            );
-            report_update(
-                "manual_check",
-                "failed",
-                "error",
-                Some("updater_check_failed"),
-                check_started,
-            );
+            report_updater_failure("manual_check", &code, &error_text, check_started);
             show_check_error(handle, &error_text);
         }
     }
@@ -727,14 +713,17 @@ fn apply_staged_and_restart(handle: &AppHandle) {
                 Err(error) => {
                     return (
                         update,
-                        Err(("updater_staged_read_failed", error.to_string())),
+                        Err((Cow::Borrowed("updater_staged_read_failed"), error.to_string())),
                     );
                 }
             };
             let update = update.restart_after_install(true);
-            let result = update
-                .install(&bytes)
-                .map_err(|error| ("updater_install_failed", error.to_string()));
+            let result = update.install(&bytes).map_err(|error| {
+                (
+                    Cow::Owned(format_updater_error_code(UPDATER_INSTALL_FAILED, &error)),
+                    error.to_string(),
+                )
+            });
             (update, result)
         })
         .await;
@@ -748,16 +737,7 @@ fn apply_staged_and_restart(handle: &AppHandle) {
             }
             Ok((update, Err((code, error_text)))) => {
                 eprintln!("[alook-updater] staged update install failed: {error_text}");
-                crate::native_telemetry::report_non_fatal(
-                    "updater_failed",
-                    "updater",
-                    "UpdaterError",
-                    code,
-                    &error_text,
-                    None,
-                    None,
-                );
-                report_update("install", "failed", "error", Some(code), install_started);
+                report_updater_failure("install", &code, &error_text, install_started);
                 if path.is_file() {
                     app.state::<UpdaterState>().restore_if_empty(StagedUpdate {
                         version,
@@ -773,20 +753,10 @@ fn apply_staged_and_restart(handle: &AppHandle) {
             Err(error) => {
                 let error_text = error.to_string();
                 eprintln!("[alook-updater] staged update task failed: {error_text}");
-                crate::native_telemetry::report_non_fatal(
-                    "updater_failed",
-                    "updater",
-                    "UpdaterError",
+                report_updater_failure(
+                    "install",
                     "updater_install_join_failed",
                     &error_text,
-                    None,
-                    None,
-                );
-                report_update(
-                    "install",
-                    "failed",
-                    "error",
-                    Some("updater_install_join_failed"),
                     install_started,
                 );
                 restore_idle_menu(&app);
@@ -842,11 +812,16 @@ async fn check_automatic_update_once(handle: AppHandle) {
         .timeout(UPDATE_CHECK_TIMEOUT)
         .build()
     {
-        Ok(updater) => updater
-            .check()
-            .await
-            .map_err(|err| ("updater_auto_check_failed", err.to_string())),
-        Err(err) => Err(("updater_auto_build_failed", err.to_string())),
+        Ok(updater) => updater.check().await.map_err(|err| {
+            (
+                format_updater_error_code(UPDATER_AUTO_CHECK_FAILED, &err),
+                err.to_string(),
+            )
+        }),
+        Err(err) => Err((
+            format_updater_error_code(UPDATER_AUTO_BUILD_FAILED, &err),
+            err.to_string(),
+        )),
     };
 
     let found = match check_result {
@@ -865,16 +840,7 @@ async fn check_automatic_update_once(handle: AppHandle) {
             found
         }
         Err((code, error_text)) => {
-            crate::native_telemetry::report_non_fatal(
-                "updater_failed",
-                "updater",
-                "UpdaterError",
-                code,
-                &error_text,
-                None,
-                None,
-            );
-            report_update("auto_check", "failed", "error", Some(code), check_started);
+            report_updater_failure("auto_check", &code, &error_text, check_started);
             None
         }
     };
@@ -894,16 +860,7 @@ async fn check_automatic_update_once(handle: AppHandle) {
             }
             Err((code, error_text)) => {
                 eprintln!("[alook-updater] silent update staging failed: {error_text}");
-                crate::native_telemetry::report_non_fatal(
-                    "updater_failed",
-                    "updater",
-                    "UpdaterError",
-                    code,
-                    &error_text,
-                    None,
-                    None,
-                );
-                report_update("auto_stage", "failed", "error", Some(code), stage_started);
+                report_updater_failure("auto_stage", &code, &error_text, stage_started);
             }
         }
     }
@@ -991,382 +948,5 @@ fn simulate_failure(handle: &AppHandle) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn test_staged(version: &str, path: PathBuf) -> StagedUpdate {
-        StagedUpdate {
-            version: version.to_string(),
-            path,
-            update: None,
-        }
-    }
-
-    #[test]
-    fn schedule_and_timeout_constants_match_silent_updater_policy() {
-        assert_eq!(AUTO_CHECK_INITIAL_DELAY, Duration::from_secs(30));
-        assert_eq!(AUTO_CHECK_INTERVAL, Duration::from_secs(60 * 60));
-        assert_eq!(WAKE_RECONNECT_DEBOUNCE, Duration::from_secs(15 * 60));
-        assert_eq!(UPDATE_CHECK_TIMEOUT, Duration::from_secs(15));
-        assert_eq!(UPDATE_DOWNLOAD_TIMEOUT, Duration::from_secs(10 * 60));
-    }
-
-    #[test]
-    fn wake_or_reconnect_check_honors_debounce_staged_and_in_progress_guards() {
-        let t0 = Instant::now();
-        assert!(should_trigger_wake_or_reconnect(
-            None,
-            t0,
-            WAKE_RECONNECT_DEBOUNCE,
-            false,
-            false
-        ));
-        assert!(!should_trigger_wake_or_reconnect(
-            Some(t0),
-            t0 + Duration::from_secs(60),
-            WAKE_RECONNECT_DEBOUNCE,
-            false,
-            false
-        ));
-        assert!(should_trigger_wake_or_reconnect(
-            Some(t0),
-            t0 + WAKE_RECONNECT_DEBOUNCE,
-            WAKE_RECONNECT_DEBOUNCE,
-            false,
-            false
-        ));
-        assert!(!should_trigger_wake_or_reconnect(
-            None,
-            t0,
-            WAKE_RECONNECT_DEBOUNCE,
-            true,
-            false
-        ));
-        assert!(!should_trigger_wake_or_reconnect(
-            None,
-            t0,
-            WAKE_RECONNECT_DEBOUNCE,
-            false,
-            true
-        ));
-    }
-
-    #[test]
-    fn staged_update_state_skips_same_version_and_prevents_double_take() {
-        let dir = tempfile::tempdir().unwrap();
-        let (path, tmp_path) = staged_artifact_paths_in(dir.path());
-        write_staged_artifact(&path, &tmp_path, b"signed-archive-bytes").unwrap();
-
-        let state = UpdaterState::default();
-        assert!(!state.has_staged());
-        assert!(!state.is_same_version_staged("2.0.0"));
-
-        state.stage(test_staged("2.0.0", path.clone()));
-        assert!(state.has_staged());
-        assert!(state.is_same_version_staged("2.0.0"));
-        assert!(!state.is_same_version_staged("2.1.0"));
-
-        // Taking once clears the slot so restart cannot double-install on Exit.
-        let taken = state.take_staged().unwrap();
-        assert_eq!(taken.version, "2.0.0");
-        assert!(!state.has_staged());
-        assert!(state.take_staged().is_none());
-
-        // Restoring on recoverable failure keeps staged state intact.
-        state.restore_if_empty(taken);
-        assert!(state.has_staged());
-
-        // Missing file on disk invalidates staged skip check.
-        fs::remove_file(&path).unwrap();
-        assert!(!state.has_staged());
-        assert!(!state.is_same_version_staged("2.0.0"));
-    }
-
-    #[test]
-    fn should_skip_download_requires_matching_version_and_existing_artifact() {
-        assert!(!should_skip_download_for_staged(None, "2.0.0", true));
-        assert!(!should_skip_download_for_staged(Some("1.9.0"), "2.0.0", true));
-        assert!(!should_skip_download_for_staged(Some("2.0.0"), "2.0.0", false));
-        assert!(should_skip_download_for_staged(Some("2.0.0"), "2.0.0", true));
-    }
-
-    #[test]
-    fn updater_state_wake_check_respects_mark_check_started_and_staged_slot() {
-        let dir = tempfile::tempdir().unwrap();
-        let (path, tmp_path) = staged_artifact_paths_in(dir.path());
-        write_staged_artifact(&path, &tmp_path, b"payload").unwrap();
-
-        let state = UpdaterState::default();
-        let t0 = Instant::now();
-        assert!(state.should_trigger_wake_check(t0, false));
-        assert!(!state.should_trigger_wake_check(t0, true));
-
-        state.mark_check_started(t0);
-        assert!(!state.should_trigger_wake_check(t0 + Duration::from_secs(60), false));
-        assert!(state.should_trigger_wake_check(t0 + WAKE_RECONNECT_DEBOUNCE, false));
-
-        state.stage(test_staged("2.0.0", path));
-        assert!(!state.should_trigger_wake_check(t0 + WAKE_RECONNECT_DEBOUNCE, false));
-    }
-
-    #[test]
-    fn updater_state_stage_replaces_older_version_and_restore_does_not_clobber() {
-        let dir = tempfile::tempdir().unwrap();
-        let (path, tmp_path) = staged_artifact_paths_in(dir.path());
-        write_staged_artifact(&path, &tmp_path, b"payload").unwrap();
-
-        let state = UpdaterState::default();
-        state.stage(test_staged("2.0.0", path.clone()));
-        state.stage(test_staged("2.1.0", path.clone()));
-        assert!(state.is_same_version_staged("2.1.0"));
-        assert!(!state.is_same_version_staged("2.0.0"));
-
-        state.restore_if_empty(test_staged("1.9.0", path));
-        assert!(state.is_same_version_staged("2.1.0"));
-    }
-
-    #[test]
-    fn write_staged_artifact_is_atomic_restrictive_and_cleaned_up() {
-        let dir = tempfile::tempdir().unwrap();
-        let (path, tmp_path) = staged_artifact_paths_in(dir.path());
-
-        write_staged_artifact(&path, &tmp_path, b"first-payload").unwrap();
-        assert_eq!(fs::read(&path).unwrap(), b"first-payload");
-        assert!(!tmp_path.exists());
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600);
-        }
-
-        // Overwriting replaces atomically with the newer payload.
-        write_staged_artifact(&path, &tmp_path, b"second-payload").unwrap();
-        assert_eq!(fs::read(&path).unwrap(), b"second-payload");
-        assert!(!tmp_path.exists());
-
-        cleanup_staged_artifacts_in(dir.path());
-        assert!(!path.exists());
-        assert!(!tmp_path.exists());
-    }
-
-    #[test]
-    fn write_staged_artifact_creates_nested_cache_dir_and_cleanup_removes_temp_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let nested = dir.path().join("nested").join("cache");
-        let (path, tmp_path) = staged_artifact_paths_in(&nested);
-        assert_eq!(path, nested.join(STAGED_UPDATE_FILE));
-        assert_eq!(tmp_path, nested.join(STAGED_UPDATE_TMP_FILE));
-
-        write_staged_artifact(&path, &tmp_path, b"nested-bytes").unwrap();
-        fs::write(&tmp_path, b"stale-temp").unwrap();
-        assert!(path.is_file());
-        assert!(tmp_path.is_file());
-
-        cleanup_staged_artifacts_in(&nested);
-        assert!(!path.exists());
-        assert!(!tmp_path.exists());
-    }
-
-    #[test]
-    fn silent_quit_install_policy_avoids_interactive_auth_prompts() {
-        assert!(can_install_silently_on_quit("windows", false, false));
-        assert!(can_install_silently_on_quit("macos", true, false));
-        assert!(!can_install_silently_on_quit("macos", false, false));
-        assert!(can_install_silently_on_quit("linux", false, true));
-        assert!(!can_install_silently_on_quit("linux", false, false));
-        assert!(!can_install_silently_on_quit("freebsd", true, true));
-    }
-
-    #[test]
-    fn macos_bundle_path_and_writability_probe_validate_bundle_layout() {
-        assert_eq!(
-            macos_app_bundle_path(Path::new("/Applications/Alook.app/Contents/MacOS/Alook")),
-            Some(PathBuf::from("/Applications/Alook.app"))
-        );
-        assert_eq!(
-            macos_app_bundle_path(Path::new("/usr/local/bin/alook")),
-            None
-        );
-
-        let dir = tempfile::tempdir().unwrap();
-        let bundle = dir.path().join("Alook.app");
-        fs::create_dir_all(&bundle).unwrap();
-        assert!(is_macos_bundle_writable(&bundle));
-    }
-
-    #[test]
-    fn macos_bundle_path_rejects_non_app_and_missing_directories_are_not_writable() {
-        assert_eq!(
-            macos_app_bundle_path(Path::new("/Applications/Alook.dir/Contents/MacOS/Alook")),
-            None
-        );
-        assert_eq!(
-            macos_app_bundle_path(Path::new("/Applications/Alook.app/Contents/Helpers/Alook")),
-            None
-        );
-        assert_eq!(macos_app_bundle_path(Path::new("/Alook")), None);
-
-        let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("Missing.app");
-        assert!(!is_macos_bundle_writable(&missing));
-    }
-
-    #[test]
-    fn update_lock_releases_on_every_scope_exit() {
-        let flag = AtomicBool::new(false);
-        let guard = UpdateInProgressGuard::acquire(&flag).unwrap();
-        assert!(flag.load(Ordering::SeqCst));
-        assert!(UpdateInProgressGuard::acquire(&flag).is_none());
-        drop(guard);
-        assert!(!flag.load(Ordering::SeqCst));
-        assert!(UpdateInProgressGuard::acquire(&flag).is_some());
-    }
-
-    #[test]
-    fn progress_is_stable_for_unknown_zero_and_oversized_totals() {
-        assert_eq!(normalized_progress(10, None), 0.0);
-        assert_eq!(normalized_progress(10, Some(0)), 0.0);
-        assert_eq!(normalized_progress(50, Some(100)), 50.0);
-        assert_eq!(normalized_progress(120, Some(100)), 100.0);
-    }
-
-    #[test]
-    fn menu_routes_checks_and_repository_through_the_app_handler() {
-        assert_eq!(
-            menu_action(CHECK_FOR_UPDATES_MENU_ID),
-            Some(UpdateMenuAction::Check)
-        );
-        assert_eq!(
-            menu_action(GITHUB_REPOSITORY_MENU_ID),
-            Some(UpdateMenuAction::OpenRepository)
-        );
-        assert_eq!(menu_action("update"), None);
-        assert_eq!(menu_action("unknown"), None);
-    }
-
-    #[cfg(debug_assertions)]
-    #[test]
-    fn debug_simulator_menu_actions_route_distinctly() {
-        assert_eq!(
-            menu_action(SIMULATE_AVAILABLE_MENU_ID),
-            Some(UpdateMenuAction::SimulateAvailable)
-        );
-        assert_eq!(
-            menu_action(SIMULATE_PROGRESS_MENU_ID),
-            Some(UpdateMenuAction::SimulateProgress)
-        );
-        assert_eq!(
-            menu_action(SIMULATE_COMPLETE_MENU_ID),
-            Some(UpdateMenuAction::SimulateComplete)
-        );
-        assert_eq!(
-            menu_action(SIMULATE_FAILURE_MENU_ID),
-            Some(UpdateMenuAction::SimulateFailure)
-        );
-    }
-
-    #[test]
-    fn labels_and_failure_copy_match_each_desktop_platform() {
-        assert_eq!(DEFAULT_UPDATE_LABEL, "Check for Updates…");
-        assert_eq!(RESTART_TO_UPDATE_LABEL, "Restart to Update");
-        assert_eq!(
-            update_install_failed_message("windows"),
-            "Alook couldn’t install the update. Try again from the system tray."
-        );
-        assert_eq!(
-            update_install_failed_message("macos"),
-            "Alook couldn’t install the update. Try again from the Alook menu."
-        );
-        assert_eq!(
-            update_install_failed_message("linux"),
-            "Alook couldn’t install the update. Try again from the Help menu or system tray."
-        );
-    }
-
-    #[test]
-    fn native_update_menu_uses_each_platform_convention() {
-        assert_eq!(
-            update_menu_layout("macos"),
-            UpdateMenuLayout {
-                location: UpdateMenuLocation::Application,
-                repository_position: 1,
-                check_position: 3,
-                separator_position: 4,
-                simulator_position: 5,
-            }
-        );
-        for target_os in ["windows", "linux"] {
-            assert_eq!(
-                update_menu_layout(target_os),
-                UpdateMenuLayout {
-                    location: UpdateMenuLocation::Help,
-                    repository_position: 1,
-                    check_position: 0,
-                    separator_position: 1,
-                    simulator_position: 1,
-                }
-            );
-        }
-    }
-
-    #[test]
-    fn tauri_config_sets_passive_windows_updater_install_mode() {
-        let config: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert_eq!(
-            config["plugins"]["updater"]["windows"]["installMode"].as_str(),
-            Some("passive")
-        );
-    }
-
-    #[test]
-    fn desktop_lifecycle_wires_quit_install_and_wake_reconnect_checks() {
-        let lib_source = include_str!("lib.rs");
-        let lifecycle_source = include_str!("window_lifecycle.rs");
-        assert!(lib_source.contains("updater::UpdaterState::default()"));
-        assert!(lib_source.contains("updater::install_staged_on_quit(app)"));
-        assert_eq!(lib_source.matches("updater::handle_menu_event").count(), 1);
-        assert!(
-            lifecycle_source
-                .matches("updater::trigger_wake_or_reconnect_check")
-                .count()
-                >= 2
-        );
-    }
-
-    #[test]
-    fn background_updater_is_async_and_non_interruptive() {
-        let full = include_str!("updater.rs");
-        let prod = full.split("#[cfg(test)]").next().unwrap();
-        assert!(prod.contains("tokio::time::sleep(AUTO_CHECK_INITIAL_DELAY).await"));
-        assert!(prod.contains("tokio::time::sleep(AUTO_CHECK_INTERVAL).await"));
-        assert!(prod.contains("update.restart_after_install(true)"));
-        assert!(prod.contains("update.restart_after_install(false)"));
-        assert!(!prod.contains("show_main_window"));
-        assert!(!prod.contains("NotificationExt"));
-        assert!(!prod.contains("download_and_install"));
-    }
-
-    #[test]
-    fn write_staged_artifact_removes_temp_file_when_rename_fails() {
-        let dir = tempfile::tempdir().unwrap();
-        let (path, tmp_path) = staged_artifact_paths_in(dir.path());
-        fs::create_dir_all(path.join("nested")).unwrap();
-
-        let err = write_staged_artifact(&path, &tmp_path, b"signed-bytes");
-        assert!(err.is_err());
-        assert!(!tmp_path.exists());
-    }
-
-    #[test]
-    fn manual_restart_and_quit_paths_use_explicit_timeout_deadlines() {
-        let full = include_str!("updater.rs");
-        let prod = full.split("#[cfg(test)]").next().unwrap();
-        assert!(prod.matches(".timeout(UPDATE_CHECK_TIMEOUT)").count() >= 2);
-        assert!(prod.contains("update.timeout = Some(UPDATE_DOWNLOAD_TIMEOUT)"));
-        assert!(prod.contains("write_staged_artifact"));
-        assert!(prod.contains("cleanup_stale_staged_artifacts"));
-    }
-}
+#[path = "updater_tests.rs"]
+mod tests;

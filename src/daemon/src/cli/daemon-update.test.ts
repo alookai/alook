@@ -43,6 +43,7 @@ import {
   type DaemonUpdateStatusEvent,
   type NpmLaunchFileProbe,
 } from "./daemon-self-update";
+import { readBoundedShimText } from "./npm-launch";
 import { createSelfUpdateCommandListener } from "../daemon/self-update-command";
 
 const machineId = "cm_update_unit_123456";
@@ -525,6 +526,175 @@ describe("daemon self-update lifecycle", () => {
       nodePath: "C:\\node\\node.exe",
       probe,
     })).toThrow("no safe npm executable was found on PATH");
+  });
+
+  it("never selects extensionless POSIX npm scripts on Windows and unquotes quoted PATH entries", () => {
+    const posixSibling = "C:\\Users\\dev\\scoop\\shims\\npm";
+    const posixOnPath = "C:\\Users\\dev\\AppData\\Roaming\\npm\\npm";
+    const quotedCmd = "C:\\Program Files\\nodejs\\npm.cmd";
+    const quotedCli = "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js";
+    const files = new Set([posixSibling, posixOnPath, quotedCmd, quotedCli]);
+    const probe: NpmLaunchFileProbe = {
+      isFile: (filePath) => files.has(filePath),
+      isExecutable: () => true,
+    };
+
+    expect(resolveNpmLaunchCommand({
+      env: { Path: "C:\\Users\\dev\\AppData\\Roaming\\npm; \"C:\\Program Files\\nodejs\" " },
+      platform: "win32",
+      nodePath: "C:\\Users\\dev\\scoop\\shims\\node.exe",
+      probe,
+    })).toEqual({
+      file: "C:\\Users\\dev\\scoop\\shims\\node.exe",
+      prefixArgs: [quotedCli],
+    });
+
+    expect(() => resolveNpmLaunchCommand({
+      env: { Path: "C:\\Users\\dev\\AppData\\Roaming\\npm" },
+      platform: "win32",
+      nodePath: "C:\\Users\\dev\\scoop\\shims\\node.exe",
+      probe: {
+        isFile: (filePath) => filePath === posixSibling || filePath === posixOnPath,
+        isExecutable: () => true,
+      },
+    })).toThrow("no safe npm executable was found on PATH");
+  });
+
+  it("resolves Windows .cmd shims and realpath targets to verified npm-cli.js while rejecting unsafe targets", () => {
+    const shimCmd = "C:\\Users\\dev\\scoop\\shims\\npm.cmd";
+    const targetCli = "C:\\Users\\dev\\scoop\\apps\\nodejs\\current\\node_modules\\npm\\bin\\npm-cli.js";
+    const hopCmd = "C:\\Users\\dev\\scoop\\apps\\nodejs\\current\\npm.cmd";
+    const files = new Set([shimCmd, targetCli]);
+
+    // 1) Relative %~dp0 shim target
+    expect(resolveNpmLaunchCommand({
+      env: { PATH: "C:\\Users\\dev\\scoop\\shims" },
+      platform: "win32",
+      nodePath: "C:\\node\\node.exe",
+      probe: {
+        isFile: (f) => files.has(f),
+        isExecutable: () => false,
+        readFileText: (f) => f === shimCmd
+          ? '@echo off\r\n"%~dp0\\..\\apps\\nodejs\\current\\node_modules\\npm\\bin\\npm-cli.js" %*\r\n'
+          : null,
+        realpath: () => null,
+      },
+    })).toEqual({ file: "C:\\node\\node.exe", prefixArgs: [targetCli] });
+
+    // 2) 1-hop .cmd shim (Scoop wrapper pointing at real npm.cmd)
+    expect(resolveNpmLaunchCommand({
+      env: { PATH: "C:\\Users\\dev\\scoop\\shims" },
+      platform: "win32",
+      nodePath: "C:\\node\\node.exe",
+      probe: {
+        isFile: (f) => files.has(f),
+        isExecutable: () => false,
+        readFileText: (f) => f === shimCmd ? `@"${hopCmd}" %*\r\n` : null,
+      },
+    })).toEqual({ file: "C:\\node\\node.exe", prefixArgs: [targetCli] });
+
+    // 3) Rejects non-npm-cli.js, UNC path, NUL, and shell-control chars in shim or env
+    const evilFiles = new Set([
+      shimCmd,
+      "C:\\evil\\not-npm.js",
+      "\\\\evil\\share\\node_modules\\npm\\bin\\npm-cli.js",
+      "C:\\bad&calc\\npm-cli.js",
+    ]);
+    for (const badBody of [
+      '"C:\\evil\\not-npm.js" %*',
+      '"\\\\evil\\share\\node_modules\\npm\\bin\\npm-cli.js" %*',
+      '"C:\\bad&calc\\npm-cli.js" %*',
+      '"%UNEXPANDED%\\npm-cli.js" %*',
+      '"C:\\tools\\npm-cli.js\0evil" %*',
+    ]) {
+      expect(() => resolveNpmLaunchCommand({
+        env: { PATH: "C:\\Users\\dev\\scoop\\shims", NPM_EXECPATH: "\\\\evil\\share\\npm-cli.js" },
+        platform: "win32",
+        nodePath: "C:\\node\\node.exe",
+        probe: {
+          isFile: (f) => evilFiles.has(f),
+          isExecutable: () => false,
+          readFileText: () => badBody,
+          realpath: () => null,
+        },
+      })).toThrow("no safe npm executable was found on PATH");
+    }
+
+    // 4) Symlink/junction realpath on node.exe and npm.cmd resolves sibling npm-cli.js
+    const realNode = "C:\\Users\\dev\\nvm\\v22.14.0\\node.exe";
+    const realCli = "C:\\Users\\dev\\nvm\\v22.14.0\\node_modules\\npm\\bin\\npm-cli.js";
+    expect(resolveNpmLaunchCommand({
+      env: {},
+      platform: "win32",
+      nodePath: "C:\\Program Files\\nodejs\\node.exe",
+      probe: {
+        isFile: (f) => f === realCli,
+        isExecutable: () => false,
+        realpath: (f) => (f === "C:\\Program Files\\nodejs\\node.exe" ? realNode : null),
+      },
+    })).toEqual({ file: "C:\\Program Files\\nodejs\\node.exe", prefixArgs: [realCli] });
+
+    const realCmd = "C:\\Users\\dev\\nvm\\v22.14.0\\npm.cmd";
+    expect(resolveNpmLaunchCommand({
+      env: { PATH: "C:\\Users\\dev\\scoop\\shims" },
+      platform: "win32",
+      nodePath: "C:\\node\\node.exe",
+      probe: {
+        isFile: (f) => f === shimCmd || f === realCli,
+        isExecutable: () => false,
+        realpath: (f) => (f === shimCmd ? realCmd : null),
+      },
+    })).toEqual({ file: "C:\\node\\node.exe", prefixArgs: [realCli] });
+
+    // 5) Bounded shim reader accepts small files and rejects empty, oversized, and missing files
+    const smallShim = path.join(baseDir, "small.cmd");
+    const emptyShim = path.join(baseDir, "empty.cmd");
+    const bigShim = path.join(baseDir, "big.cmd");
+    fs.writeFileSync(smallShim, "@echo off\r\n");
+    fs.writeFileSync(emptyShim, "");
+    fs.writeFileSync(bigShim, "a".repeat(9 * 1024));
+    expect(readBoundedShimText(smallShim)).toBe("@echo off\r\n");
+    expect(readBoundedShimText(emptyShim)).toBeNull();
+    expect(readBoundedShimText(bigShim)).toBeNull();
+    expect(readBoundedShimText(path.join(baseDir, "missing.cmd"))).toBeNull();
+  });
+
+  it("supports case-insensitive NPM_EXECPATH and standard Windows fallback dirs only after sibling and PATH miss", () => {
+    const execCli = "C:\\custom\\npm-cli.js";
+    expect(resolveNpmLaunchCommand({
+      env: { NPM_EXECPATH: execCli },
+      platform: "win32",
+      nodePath: "C:\\node\\node.exe",
+      probe: {
+        isFile: (f) => f === execCli,
+        isExecutable: () => false,
+      },
+    })).toEqual({ file: "C:\\node\\node.exe", prefixArgs: [execCli] });
+
+    const fallbackCli = "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js";
+    const pathCli = "C:\\preferred\\node_modules\\npm\\bin\\npm-cli.js";
+    const pathCmd = "C:\\preferred\\npm.cmd";
+    // Fallback used when PATH is empty
+    expect(resolveNpmLaunchCommand({
+      env: { ProgramFiles: "C:\\Program Files", APPDATA: "\\\\unc\\ignored" },
+      platform: "win32",
+      nodePath: "C:\\isolated\\node.exe",
+      probe: {
+        isFile: (f) => f === fallbackCli,
+        isExecutable: () => false,
+      },
+    })).toEqual({ file: "C:\\isolated\\node.exe", prefixArgs: [fallbackCli] });
+
+    // PATH wins ahead of standard Windows fallback dirs
+    expect(resolveNpmLaunchCommand({
+      env: { PATH: "C:\\preferred", ProgramFiles: "C:\\Program Files" },
+      platform: "win32",
+      nodePath: "C:\\isolated\\node.exe",
+      probe: {
+        isFile: (f) => f === pathCmd || f === pathCli || f === fallbackCli,
+        isExecutable: () => false,
+      },
+    })).toEqual({ file: "C:\\isolated\\node.exe", prefixArgs: [pathCli] });
   });
 
   it("does not spawn when only the pidfile ownerToken differs from the running owner", () => {
