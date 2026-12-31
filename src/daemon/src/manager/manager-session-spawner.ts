@@ -117,9 +117,12 @@ export function spawnAgentSession(
     && timelineResolution.stalledSessionId === sessionId
     ? timelineResolution.stalledSessionId
     : null;
-  const description = runtimeConfig.instruction ?? base.config?.description ?? runtimeConfig.agentName;
-  const agentName = runtimeConfig.agentName ?? base.config?.agentName;
-  const agentHandle = runtimeConfig.agentHandle ?? base.config?.agentHandle;
+  const ownerPinned = host.opts.isOwnerPinned?.() === true;
+  const agentName = ownerPinned ? base.config?.agentName : (base.config?.agentName ?? runtimeConfig.agentName);
+  const agentHandle = ownerPinned ? base.config?.agentHandle : (base.config?.agentHandle ?? runtimeConfig.agentHandle);
+  const description = ownerPinned
+    ? (base.config?.description ?? agentName)
+    : (runtimeConfig.instruction ?? base.config?.description ?? agentName);
   const config: HostLaunchContext["config"] = {
     ...(base.config ?? {}),
     runtimeConfig,
@@ -327,7 +330,7 @@ export function spawnAgentSession(
           const rejectUnread = host.takeUnreadRejecter(agentId, state, commandId);
           host.settlePendingDelivery(state, commandId);
           rejectUnread?.(false);
-          reportSpawnFailure(reason, { message: receipt.error?.message });
+          reportSpawnFailure(reason, { message: receipt.error?.message, details: receipt.error?.details });
           void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
           return;
         }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
 
 export const REMOTE_COMPUTER_CAPABILITY = "remote-computer-v1";
 export const LOCAL_CLONES_MAX_TEXT_BYTES = 256 * 1024;
@@ -46,13 +47,21 @@ export function parseMachineMetadataObject(metadata: string | null | undefined):
 export function mergeMachineMetadata(
   existing: string | null | undefined,
   patch: string | null | undefined,
+  clearIfAbsent?: readonly string[],
 ): string | null {
-  if (patch === undefined) return existing ?? null;
   if (patch === null) return null;
   const base = parseMachineMetadataObject(existing);
-  const delta = parseMachineMetadataObject(patch);
-  if (Object.keys(delta).length === 0) return existing ?? patch;
-  return JSON.stringify({ ...base, ...delta });
+  const delta = patch === undefined ? {} : parseMachineMetadataObject(patch);
+  const merged: Record<string, unknown> = { ...base, ...delta };
+  if (clearIfAbsent) {
+    for (const key of clearIfAbsent) {
+      if (!Object.hasOwn(delta, key)) delete merged[key];
+    }
+  }
+  if (patch === undefined && Object.keys(merged).length === Object.keys(base).length) {
+    return existing ?? null;
+  }
+  return Object.keys(merged).length > 0 ? JSON.stringify(merged) : null;
 }
 
 export function extractMachineE2eePubKey(metadata: string | null | undefined): string | undefined {
@@ -125,6 +134,7 @@ export const LocalClonesTeardownRemoteCommandSchema = z.object({
   type: z.literal("local_clones:teardown_remote"),
   agentId: z.string().min(1).max(128),
   issuedAt: z.number().int().nonnegative().optional(),
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 export type LocalClonesTeardownRemoteCommand = z.infer<typeof LocalClonesTeardownRemoteCommandSchema>;
 

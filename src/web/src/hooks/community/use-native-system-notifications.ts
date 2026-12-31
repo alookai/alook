@@ -6,7 +6,9 @@ import type { ActiveViewGuard } from "@/lib/community/messages/message-send-inpu
 import {
   recordClientErrorBreadcrumb,
   reportClientError,
+  type MobilePushWakeOutcome,
   type MobilePushWakeSource,
+  type NotifPipelineOutcome,
 } from "@/lib/client-errors"
 import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react"
@@ -43,6 +45,7 @@ import {
   ackMobileSystemNotificationActivation,
   acknowledgeMobileSystemNotificationRegistration,
   checkMobileSystemNotificationPermission,
+  classifyMobilePushPeekError,
   clearMobileDirectReplyToken,
   clearMobileSystemNotificationsForViewer,
   clearPendingMobileSystemNotificationUnregistration,
@@ -77,14 +80,14 @@ import {
 
 export type RequestNativeConversationDismissal = (viewerUserId: string, target: NativeSystemNotificationConversation) => void
 const nativeRetryDelays = [1_000, 5_000, 30_000, 60_000] as const
-const MOBILE_WAKE_TO_NOTIF_OUTCOME = {
+const MOBILE_WAKE_TO_NOTIF_OUTCOME: Record<MobilePushWakeOutcome, NotifPipelineOutcome | null> = {
   navigated: "ok",
   viewer_mismatch: "stale",
   aborted: "suppressed",
-  peek_failed: "error",
   navigate_failed: "error",
   ack_failed: "error",
-} as const
+  peek_failed: null,
+}
 function toOwnerGuard(assertOwner: () => void, signal: AbortSignal): ActiveViewGuard {
   return Object.assign(() => assertOwner(), { signal })
 }
@@ -730,24 +733,31 @@ export function useNativeSystemNotifications(
       shouldAbortAck: () => businessSchemaLifecycle.get().phase !== "current",
       onOutcome: (event) => {
         const wakeSource = (event.source as MobilePushWakeSource | undefined) ?? "mount"
-        reportClientError("Mobile push activation wake", {
-          kind: "mobile_push_wake",
-          boundary: "mobile_push_wake",
-          code: event.outcome,
-          noStack: true,
-          breadcrumbs: [],
-          force: true,
-          state: {
-            wakeSource,
-            wakeOutcome: event.outcome,
-            durationMs: Math.round(event.durationMs),
+        const peekReason = event.outcome === "peek_failed"
+          ? classifyMobilePushPeekError(event.error)
+          : undefined
+        reportClientError(
+          peekReason
+            ? { name: peekReason, message: "Mobile push activation wake" }
+            : "Mobile push activation wake",
+          {
+            kind: "mobile_push_wake",
+            boundary: "mobile_push_wake",
+            code: event.outcome,
+            noStack: true,
+            breadcrumbs: [],
+            force: true,
+            state: {
+              wakeSource,
+              wakeOutcome: event.outcome,
+              durationMs: Math.round(event.durationMs),
+            },
           },
-        })
-        reportNotificationPipeline(
-          "tap",
-          MOBILE_WAKE_TO_NOTIF_OUTCOME[event.outcome],
-          event.durationMs,
         )
+        const notifOutcome = MOBILE_WAKE_TO_NOTIF_OUTCOME[event.outcome]
+        if (notifOutcome) {
+          reportNotificationPipeline("tap", notifOutcome, event.durationMs)
+        }
       },
     })
     let disposed = false

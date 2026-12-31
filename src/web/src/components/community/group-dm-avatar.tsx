@@ -25,7 +25,8 @@ export function GroupDmAvatar({
       <span
         data-slot="group-dm-avatar"
         className={cn(
-          "grid shrink-0 place-items-center bg-muted text-muted-foreground ring-1 ring-border/60",
+          "grid shrink-0 place-items-center bg-foreground/8 text-muted-foreground",
+          "ring-1 ring-inset ring-foreground/10",
           radiusClass,
           className,
         )}
@@ -54,7 +55,8 @@ export function GroupDmAvatar({
       data-slot="group-dm-avatar"
       aria-hidden
       className={cn(
-        "grid shrink-0 grid-cols-2 grid-rows-2 place-items-center overflow-hidden bg-muted/75 ring-1 ring-border/60",
+        "grid shrink-0 grid-cols-2 grid-rows-2 place-items-center overflow-hidden",
+        "bg-foreground/8 ring-1 ring-inset ring-foreground/10",
         radiusClass,
         paddingClass,
         className,

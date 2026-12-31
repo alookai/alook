@@ -10,6 +10,7 @@ import {
   makeHumanSession,
   makeMockDbServices,
   makeRunnerKeyAuth,
+  makeSampleOwnerAuth,
   mockSharedDbQueries,
 } from "../route-test-helpers"
 
@@ -202,6 +203,46 @@ describe("community bots creation-requests and trigger-requests routes", () => {
           }),
         }),
       ]),
+    }))
+
+    // R3-P1-1: Multi-bot creation-request approval forwards distinct ownerAuthByBotId[botId] on bot:added
+    const authA = makeSampleOwnerAuth({ scope: "bot:bind", nonce: "A".repeat(24) })
+    const authB = makeSampleOwnerAuth({ scope: "bot:bind", nonce: "B".repeat(24) })
+    const makeCreatedBot = (description: string, id: string, name: string, discriminator: string) => ({
+      description,
+      machineId: "mach-1",
+      createdBot: {
+        id, name, discriminator, runtime: "claude",
+        modelName: null, reasoningEffort: null, runtimeConfigRevision: 0,
+      },
+    })
+    q.communityBotCreation.decideCreationRequest.mockResolvedValueOnce({
+      changed: true,
+      row: {
+        id: "cr-multi", status: "approved", channelId: "dm-owner", messageId: "msg-multi",
+        bots: [makeCreatedBot("First", "bot-a", "Alpha", "1111"), makeCreatedBot("Second", "bot-b", "Beta", "2222")],
+      },
+    })
+    q.communityBotCreation.projectCreationRequest.mockReturnValueOnce({ id: "cr-multi", status: "approved" })
+    const multiWsBodies: unknown[] = []
+    const multiWsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if (typeof init?.body === "string") multiWsBodies.push(JSON.parse(init.body))
+      return Response.json({ sent: 1 })
+    })
+    const multiRes = await req.human("PATCH", "/api/community/bots/creation-requests/cr-multi", {
+      body: { decision: "approve", ownerAuthByBotId: { "bot-a": authA, "bot-b": authB } },
+      env: makeEnv(multiWsFetch),
+    })
+    expect(multiRes.status).toBe(200)
+    expect(multiWsBodies).toContainEqual(expect.objectContaining({
+      type: "bot:added",
+      botId: "bot-a",
+      ownerAuth: authA,
+    }))
+    expect(multiWsBodies).toContainEqual(expect.objectContaining({
+      type: "bot:added",
+      botId: "bot-b",
+      ownerAuth: authB,
     }))
   })
 

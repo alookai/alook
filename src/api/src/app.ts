@@ -17,6 +17,7 @@ import { healthRoutes } from "./routes/health"
 import { internalRoutes } from "./routes/internal"
 import { invitesRoutes } from "./routes/invites"
 import { machinesRoutes } from "./routes/machines"
+import { ownerSecurityRoutes } from "./routes/machines/owner-security"
 import { memesRoutes } from "./routes/memes"
 import { nativeOauthWebRoutes } from "./routes/native-oauth-web"
 import { runtimesRoutes } from "./routes/runtimes"
@@ -65,6 +66,7 @@ const apiApp = new Hono<AppEnv>()
   .route("/community/bots", botsRoutes)
   .route("/community/daemon", daemonRoutes)
   .route("/community/machines", machinesRoutes)
+  .route("/community/owner-security", ownerSecurityRoutes)
   .route("/community/runtimes", runtimesRoutes)
   .route("/community/automation", automationRoutes)
   .route("/community/invites", invitesRoutes)

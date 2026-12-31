@@ -18,6 +18,7 @@ import {
   type BotVisibilityServerItem,
 } from "@/components/community/bots/bot-visibility-panel"
 import { PrivacyPageShell } from "@/components/community/bots/me-privacy-route"
+import { TrustedDevicesSection } from "@/components/community/machines/trusted-devices-section"
 import type { PrivacyTab } from "@/lib/community/navigation/community-route"
 import technostalgia from "@/components/brand/technostalgia-community"
 
@@ -287,6 +288,21 @@ function BotVisibilityShowcase({
         onTabChange={setTab}
         onBack={fn()}
         showMobileHeader={mobile}
+        devicesContent={(
+          <TrustedDevicesSection
+            primaryDevice={{ deviceLabel: "MacBook Pro", current: true }}
+            trustedDevices={[
+              {
+                deviceKeyId: "k-demo-1",
+                deviceLabel: "Safari on iPhone",
+                kind: "phone",
+                lastUsedLabel: "Last used 2h ago",
+              },
+            ]}
+            viewerRole="main_computer"
+            onRemoveDevice={fn()}
+          />
+        )}
         filtersContent={<DemoLocalFiltersContent embedded />}
         triggersContent={<DemoLocalTriggersContent {...triggersProps} />}
         visibilityContent={(

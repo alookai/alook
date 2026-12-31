@@ -6,6 +6,7 @@ import { buildBotHostConfig } from "../clones/runtime.js";
 import type { CredentialBroker } from "../credentials/index.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import type { Logger } from "../logger.js";
+import type { DaemonGateway } from "../auth/daemon-gateway.js";
 import { UnknownBotError, UnknownRuntimeError, type AgentRouterOpts } from "../manager/agent-router.js";
 import { sanitizeRemoteRuntimeConfig } from "../runtime-config.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
@@ -88,6 +89,7 @@ export interface DaemonManagerOptionsDeps {
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   log: Logger;
   isStopping: () => boolean;
+  isOwnerPinned?: () => boolean;
   getManager: () => AgentProcessManager | null;
   getRouter: () => AgentRouter | null;
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
@@ -204,6 +206,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       return opts.driverFor(agentId, runtimeConfig);
     },
     sessionFactory: deps.sessionFactory,
+    ...(deps.isOwnerPinned ? { isOwnerPinned: deps.isOwnerPinned } : {}),
     onRuntimeSpawnFailed: (runtimeId, reason) => {
       deps.getRouter()?.recordRuntimeSpawnFailure(runtimeId, reason);
     },
@@ -488,6 +491,7 @@ export function createDaemonRouter(args: {
   routeWakeToClone?: ConstructorParameters<typeof AgentRouter>[0]["routeWakeToClone"];
   e2eePubKey?: string;
   hostFingerprint?: string;
+  ownerIngress?: Pick<DaemonGateway, "getReadySecurityFields">;
   appendRecentContext: ConstructorParameters<typeof AgentRouter>[0]["appendRecentContext"];
   wakeCooldown?: WakeCooldownController;
   stopSignal?: AbortSignal;
@@ -509,6 +513,7 @@ export function createDaemonRouter(args: {
     deviceFingerprint: opts.deviceFingerprint,
     ...(args.e2eePubKey ? { e2eePubKey: args.e2eePubKey } : {}),
     ...(args.hostFingerprint ? { hostFingerprint: args.hostFingerprint } : {}),
+    ...(args.ownerIngress ? { ownerIngress: args.ownerIngress } : {}),
     timeZone: () => args.telemetry.dailyTokenUsage.timeZone,
     providerQuotas: args.telemetry.providerQuotaSnapshots,
     runningAgents: args.telemetry.activeAgentIds,

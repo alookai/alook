@@ -21,6 +21,8 @@ import { useMutation, useQueryClient, type QueryClient, type UseMutationResult }
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
+import { resolveCanonicalMessageSignSpec } from "@/lib/community/messages/owner-message-sign-context"
+import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { ApiError, isAbortError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { applySoftDeletedMessageToDb, captureCommunityLiveSnapshotToken, publishCommunityMessages, publishCommunityCreatedChannel } from "@/lib/community-db/sync"
@@ -254,17 +256,21 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       const signal = assertCommand ? undefined : assertActive?.signal
       return runScopedSendFifo(queryClient, scope.id, signal, async () => {
         origin.assert(token); (assertCommand ?? assertActive)?.()
+        const resolvedReplyId = replyTo?.id ?? replyToId
+        const signSpec = resolveCanonicalMessageSignSpec(origin.registry, scope.id, token.viewerId, {
+          replyToId: resolvedReplyId,
+        })
         const result = await measureAnalyticsOperation(
           args.analyticsOperation ?? "message.send",
           () => origin.runWith(
             token,
             (options) => webSdk.messages.send<SendMessageResult>(scope.id, {
               content,
-              replyToId: replyTo?.id ?? replyToId,
+              replyToId: resolvedReplyId,
               mentionType: args.mentionType,
               attachments: attachments?.map((attachment) => attachment.id),
               nonce,
-            }, options),
+            }, withOwnerSign(options, signSpec)),
             { signal, assertActive: assertCommand ?? assertActive },
           ),
           { surface: scope.kind },
@@ -377,12 +383,15 @@ export function useSubmitInboxDecisionCard() {
   >({
     mutationFn: ({ input: { channelId, messageId, content, nonce }, original }) => runWithAutoReloadBlocker(async () => {
       origin.assert(original)
+      const signSpec = resolveCanonicalMessageSignSpec(origin.registry, channelId, original.viewerId, {
+        replyToId: messageId,
+      })
       const result = await measureAnalyticsOperation(
         "decision_card.respond",
         () => origin.runWith(original, (options) => webSdk.messages.send<SendMessageResult>(
           channelId,
           { content, replyToId: messageId, nonce, preserveReadState: true },
-          options,
+          withOwnerSign(options, signSpec),
         )),
         { surface: "inbox" },
       )
@@ -509,6 +518,9 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
           origin.assert(original)
           uploadedIds = uploads.map((upload) => upload.id)
         }
+        const signSpec = resolveCanonicalMessageSignSpec(origin.registry, channelId, original.viewerId, {
+          replyToId,
+        })
         const result = await measureAnalyticsOperation(
           "message.send",
           () => origin.runWith(original, (options) => webSdk.messages.send<SendMessageResult>(channelId, {
@@ -517,7 +529,7 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
             ...(replyToId ? { replyToId } : {}),
             ...(mentionType ? { mentionType } : {}),
             ...(uploadedIds ? { attachments: uploadedIds } : {}),
-          }, options)),
+          }, withOwnerSign(options, signSpec))),
           { surface: "inbox" },
         )
         await publishPostedChannelMessage(queryClient, origin, original, channelId, nonce, result)

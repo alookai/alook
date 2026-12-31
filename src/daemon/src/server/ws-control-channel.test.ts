@@ -654,7 +654,7 @@ describe("WsControlChannel — downlink HostCommand validation (convergence #6)"
   const realWake: HostCommand = {
     type: "agent:wake",
     agentId: "bot_1",
-    config: { runtime: "claude", model: { kind: "default" }, agentName: "Melisa" } as never,
+    config: { runtime: "claude", model: { kind: "default" } } as never,
     sessionId: "sess_abc",
     launchId: "launch_1",
     unreadNotice: {

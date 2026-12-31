@@ -8,6 +8,7 @@ export type QuotaReadOptions = {
   accountKey?: string;
   readCredentialsFile?: (path: string) => Promise<string>;
   readKeychain?: (service?: string, account?: string) => Promise<string>;
+  readWindowsDpapi?: (path: string) => Promise<string | null>;
   fetchUsage?: typeof fetch;
   proxyTlsConnect?: (opts: { socket: import("node:net").Socket; servername: string }) => import("node:net").Socket;
   proxyTimeoutMs?: number;

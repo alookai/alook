@@ -722,4 +722,153 @@ describe("ProcessLane stop", () => {
     await ocStopP;
     await expect(ocStartP).rejects.toThrow("oc aborted");
   });
+
+  it("preserves 0-PII spawnStage and errno across async error events and Windows runner markers into failed_to_start", async () => {
+    const { WINDOWS_RUNNER_SPAWN_ERROR_PREFIX } = await import("../internal/kill-tree.js");
+    const { LogicalAgentSession } = await import("./logical-session.js");
+    const { createFakeAgentDriverHost } = await import("../testing/fake-host.js");
+    const { AcpLaneBase } = await import("../internal/acp-lane-base.js");
+
+    // 1. Async proc.on("error") with EPERM -> failed_to_start with details { spawnStage, errno } and retryable: false
+    const asyncCtx = controllableDriver(() => [], { execution: RPC_EXECUTION });
+    const lane = new ProcessLane(asyncCtx.driver, minimalCtx());
+    const laneErrors: unknown[] = [];
+    lane.on("error", (err) => laneErrors.push(err));
+    const startPromise = lane.start({ text: "hello" });
+    await Promise.resolve();
+    const eperm = Object.assign(new Error("spawn /Users/private/secret/codex EPERM"), { code: "EPERM" });
+    asyncCtx.process.emit("error", eperm);
+    const admission = await startPromise;
+    expect(laneErrors).toEqual([eperm]);
+    const expectedStage = process.platform === "win32" ? "supervisor_powershell" : "target_binary";
+    expect(admission).toEqual({
+      ok: false,
+      reason: "runtime_error",
+      error: `Failed to start runtime (stage=${expectedStage}, errno=EPERM)`,
+      details: { spawnStage: expectedStage, errno: "EPERM" },
+      retryable: false,
+    });
+
+    // 2. Windows runner __ALOOK_SPAWN_ERROR__ stderr marker is stripped from user stderr and emitted on exit -> LogicalSession failed_to_start
+    const stderrLines: string[] = [];
+    const markerCtx = controllableDriver(() => [], { execution: RPC_EXECUTION });
+    const adapter = {
+      id: "codex-cli" as const,
+      instructionDelivery: { kind: "native" as const },
+      execution: RPC_EXECUTION,
+      probe: async () => ({ status: "healthy" as const }),
+      openLane: async (ctx: AdapterLaunchContext) => {
+        const l = new ProcessLane(markerCtx.driver, ctx);
+        l.on("stderr", (line) => stderrLines.push(line));
+        return l;
+      },
+    };
+    const host = createFakeAgentDriverHost();
+    const prep = await host.prepareExecution({
+      backend: "codex-cli",
+      launchId: "launch-eperm-marker",
+      workingDirectory: process.cwd(),
+    });
+    if (!prep.ok) throw new Error("prepareExecution failed");
+    const session = new LogicalAgentSession<import("../contract.js").BuiltinBackendSpecs, "codex-cli">(
+      "codex-cli",
+      { model: { kind: "default" }, mode: "default" },
+      {
+        workingDirectory: process.cwd(),
+        instructions: "",
+        launchId: "launch-eperm-marker",
+      },
+      adapter as never,
+      {
+        modelSelection: "launchable",
+        providerConfiguration: false,
+        reasoningEffort: true,
+        fastMode: true,
+        disallowedTools: false,
+        commandOverride: true,
+        resume: "by_id",
+        sessionLifetime: "persistent",
+        midTurnDelivery: "steer",
+        interrupt: true,
+      },
+      host,
+      prep.resource,
+      1_000,
+    );
+    const receiptPromise = session.start({ id: "cmd-1", kind: "user", text: "hi" });
+    await vi.waitFor(() => expect(markerCtx.process.listenerCount("exit")).toBeGreaterThan(0));
+    const markerStderr = markerCtx.process.stderr as PassThrough;
+    // Chunk-split __ALOOK_SPAWN_ERROR__ across multiple data chunks + trailing non-newline line on end
+    markerStderr.write(`${WINDOWS_RUNNER_SPAWN_ERROR_PREFIX.slice(0, 10)}`);
+    markerStderr.write(`${WINDOWS_RUNNER_SPAWN_ERROR_PREFIX.slice(10)}{"stage":"target_`);
+    markerStderr.write(`binary","errno":"EPERM"}\nvisible `);
+    markerStderr.write("warning");
+    markerStderr.end();
+    markerCtx.process.emit("exit", 1, null);
+    const receipt = await receiptPromise;
+    const closed = await session.closed;
+
+    await vi.waitFor(() => expect(stderrLines).toEqual(["visible warning"]));
+    expect(stderrLines.join("\n")).not.toContain("__ALOOK_SPAWN_ERROR__");
+    expect(receipt).toMatchObject({
+      status: "rejected",
+      reason: "runtime_unavailable",
+      error: {
+        category: "process",
+        code: "failed_to_start",
+        retryable: false,
+        details: { spawnStage: "target_binary", errno: "EPERM" },
+      },
+    });
+    expect(closed).toMatchObject({
+      outcome: "failed_to_start",
+      error: {
+        code: "failed_to_start",
+        retryable: false,
+        details: { spawnStage: "target_binary", errno: "EPERM" },
+      },
+    });
+    expect(JSON.stringify(closed)).not.toContain("/Users/");
+
+    // 3. AcpLaneBase also handles chunk-split runner markers and preserves spawnStage/errno
+    const acpStderr: string[] = [];
+    const acpProcCtx = controllableDriver();
+    class MarkerAcpLane extends AcpLaneBase<never> {
+      constructor() {
+        super(
+          { label: "test-acp", source: "test.acp", errorPrefix: "test", permissionMode: "active_prompt" },
+          { spawn: async () => ({ process: acpProcCtx.process }) },
+          minimalCtx(),
+          {},
+        );
+      }
+      override async send() { return { ok: false as const, reason: "closed" }; }
+      protected override async handshake() {
+        const acpStderrStream = acpProcCtx.process.stderr as PassThrough;
+        acpStderrStream.write(`${WINDOWS_RUNNER_SPAWN_ERROR_PREFIX.slice(0, 8)}`);
+        acpStderrStream.write(`${WINDOWS_RUNNER_SPAWN_ERROR_PREFIX.slice(8)}{"stage":"target_binary",`);
+        acpStderrStream.write(`"errno":"EPERM"}\nacp err`);
+        acpStderrStream.end();
+        throw new Error("acp process exited during startup");
+      }
+      protected override admitInitialPrompt() { return { ok: false as const, reason: "closed" }; }
+      protected override onStopReset() {}
+      protected override onProcessTerminalCleanup() {}
+      protected override completePrompt() {}
+      protected override failPrompt() {}
+      protected override handleSessionUpdate() {}
+    }
+    const markerAcp = new MarkerAcpLane();
+    markerAcp.on("stderr", (line) => acpStderr.push(line));
+    const acpAdmission = await markerAcp.start({ text: "hi" });
+    await vi.waitFor(() => expect(acpStderr).toEqual(["acp err"]));
+    expect(acpStderr.join("\n")).not.toContain("__ALOOK_SPAWN_ERROR__");
+    expect(acpAdmission).toEqual({
+      ok: false,
+      reason: "runtime_error",
+      error: "Failed to start runtime (stage=target_binary, errno=EPERM)",
+      details: { spawnStage: "target_binary", errno: "EPERM" },
+      retryable: false,
+    });
+  });
 });

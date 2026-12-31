@@ -6,6 +6,7 @@ import {
   type OwnedBotRuntimeEntry,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import type { OwnerAuthEnvelope } from "@alook/shared/owner-auth"
 import { createActorEgress } from "./actor-egress"
 import { fanOutRemoteLocalClonesTeardown, pushBotEventToMachine } from "./bot-push"
 import { broadcastToUsers, type ApiCommunityUserDelivery } from "./broadcast"
@@ -395,7 +396,7 @@ export function buildBotSoftDeleteFanoutTasks(
     botId: string
     ownerId: string
     snapshot: BotSoftDeleteSnapshot
-    teardownRemoteLocalClones?: { hostMachineId: string | null }
+    teardownRemoteLocalClones?: { hostMachineId: string | null; ownerAuth?: OwnerAuthEnvelope }
     skipOwnerDeliveries?: boolean
   },
 ): Array<() => Promise<unknown>> {
@@ -498,7 +499,15 @@ export function buildBotSoftDeleteFanoutTasks(
   if (teardownRemoteLocalClones) {
     tasks.unshift(() =>
       fanOutRemoteLocalClonesTeardown(
-        deps.env, deps.db, ownerId, botId, teardownRemoteLocalClones.hostMachineId, { includeHostMachine: false },
+        deps.env,
+        deps.db,
+        ownerId,
+        botId,
+        teardownRemoteLocalClones.hostMachineId,
+        {
+          includeHostMachine: false,
+          ...(teardownRemoteLocalClones.ownerAuth ? { ownerAuth: teardownRemoteLocalClones.ownerAuth } : {}),
+        },
       ),
     )
   }
@@ -538,6 +547,7 @@ export type BotLifecycleFanoutTarget = {
   avatarVersion?: number
   ownerUserId?: string | null
   seedMemoryMd?: string
+  ownerAuth?: OwnerAuthEnvelope
 }
 
 export async function fanOutBotActivationFollowUpdates(
@@ -617,6 +627,7 @@ export async function fanOutBotActivation(
               ownerName: owner.name,
               ownerDiscriminator: owner.discriminator,
               ...(bot.seedMemoryMd !== undefined ? { seedMemoryMd: bot.seedMemoryMd } : {}),
+              ...(bot.ownerAuth !== undefined ? { ownerAuth: bot.ownerAuth } : {}),
             }).catch((err) => {
               log.warn("bot_activation_push_failed", { botId: bot.id, err: String(err) })
             })
@@ -698,7 +709,7 @@ export async function fanOutBotActivation(
 
 export async function fanOutBotDeactivation(
   deps: ApiFanoutDeps,
-  input: { ownerId: string; bot: string | BotLifecycleFanoutTarget; route: string },
+  input: { ownerId: string; bot: string | BotLifecycleFanoutTarget; route: string; ownerAuth?: OwnerAuthEnvelope },
 ): Promise<void> {
   const { ownerId, route } = input
   const botId = typeof input.bot === "string" ? input.bot : input.bot.id
@@ -718,7 +729,15 @@ export async function fanOutBotDeactivation(
       { botId },
     )
     await fanOutRemoteLocalClonesTeardown(
-      deps.env, deps.db, ownerId, botId, hostMachineId, { includeHostMachine: false },
+      deps.env,
+      deps.db,
+      ownerId,
+      botId,
+      hostMachineId,
+      {
+        includeHostMachine: false,
+        ...(input.ownerAuth ? { ownerAuth: input.ownerAuth } : {}),
+      },
     )
     const isStillInactive = async () => {
       const current = await queries.communityBot.getBotOwnedBy(deps.db, botId, ownerId)

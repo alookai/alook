@@ -304,7 +304,13 @@ const EXPECTED_POLICY: ReadonlyArray<DaemonLogPolicyEntry> = [
     header: "@alook/daemon:manager",
     message: "spawn failed",
     scope: "target",
-    fields: { agentId: STR_128, runtime: STR_64, reason: { type: "string", maxChars: 64, scrub: true } },
+    fields: {
+      agentId: STR_128,
+      runtime: STR_64,
+      reason: { type: "string", maxChars: 64, scrub: true },
+      spawnStage: { type: "string", maxChars: 32, values: ["supervisor_powershell", "target_binary", "cwd"] },
+      errno: { type: "string", maxChars: 32, scrub: true },
+    },
   },
   {
     header: "@alook/daemon:manager",

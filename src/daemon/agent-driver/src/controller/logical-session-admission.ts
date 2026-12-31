@@ -5,10 +5,17 @@ import type {
 } from "../contract.js";
 import type { LaneAdmission } from "../internal/adapter.js";
 import {
+  formatSpawnFailureMessage,
+  getSpawnFailureDetails,
+  isDefinitiveSpawnErrno,
+  toSpawnFailureJsonDetails,
+} from "../internal/kill-tree.js";
+import {
   driverError,
   emptySemanticAssembler,
   metricNow,
   QUEUED_BATCH_SEPARATOR,
+  SpawnStartFailureError,
   StructuredLaneAdmissionError,
   takeBatch,
   TransientStartFailureError,
@@ -288,6 +295,15 @@ async function startSessionTurn<Specs, Id extends BackendId<Specs>>(
       if (!isStartCurrent(ctx, generation, turnId) || admission.finalized) {
         return admission.accepted ? acceptedReceipt : { status: "rejected", reason: "closed" };
       }
+      const spawnDetails = error instanceof SpawnStartFailureError
+        ? error.details
+        : (() => {
+            const direct = getSpawnFailureDetails(error);
+            return direct ? toSpawnFailureJsonDetails(direct) : undefined;
+          })();
+      const spawnRetryable = error instanceof SpawnStartFailureError
+        ? error.retryable
+        : !isDefinitiveSpawnErrno(typeof spawnDetails?.errno === "string" ? spawnDetails.errno : undefined);
       const failure = error instanceof StructuredLaneAdmissionError
         ? driverError(
           error.code === "authentication_required" ? "authentication" : "configuration",
@@ -298,8 +314,14 @@ async function startSessionTurn<Specs, Id extends BackendId<Specs>>(
         : driverError(
           "process",
           "failed_to_start",
-          error instanceof TransientStartFailureError ? error.message : String(error),
-          true,
+          error instanceof TransientStartFailureError || error instanceof SpawnStartFailureError
+            ? error.message
+            : (() => {
+                const direct = getSpawnFailureDetails(error);
+                return direct ? formatSpawnFailureMessage(direct) : String(error);
+              })(),
+          spawnRetryable,
+          spawnDetails,
         );
       if (ctx.launch.resumeSessionId && ctx.resumeOutcome === "pending") {
         ctx.resumeOutcome = error instanceof StructuredLaneAdmissionError && error.code === "reset_required"

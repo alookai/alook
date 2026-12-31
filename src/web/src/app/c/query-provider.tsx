@@ -61,6 +61,7 @@ import { invalidateGenUiSourceMemoryCache, warmGenUiMemorySources } from "@/lib/
 import { warmVideoMemoryDimensions } from "@/lib/community/media/video-preview-cache"
 import { mediaCache } from "@/lib/media-cache"
 import { hydratePartnerThemeTokenCache } from "@/lib/theme/partner-theme-token-cache"
+import { clearDesktopOwnerAuthCaches, rememberActiveOwnerUserId } from "@/lib/owner-auth/egress-stub"
 
 if (typeof window !== "undefined") {
   hydratePartnerThemeTokenCache()
@@ -72,6 +73,7 @@ registerAccountCacheResetHook(clearHtmlPreviewSandboxUnavailable)
 registerAccountCacheResetHook(invalidateHtmlPreviewSourceMemoryCache)
 registerAccountCacheResetHook(invalidateGenUiSourceMemoryCache)
 registerAccountCacheResetHook(() => mediaCache.evictMemoryUrls())
+registerAccountCacheResetHook(clearDesktopOwnerAuthCaches)
 
 const COMMUNITY_DEHYDRATE_OPTIONS = {
   shouldDehydrateQuery: shouldDehydrateCommunityQuery,
@@ -238,6 +240,7 @@ function ScopedQueryProvider({
   ), [userId])
   useLayoutEffect(() => {
     bindAccountLocalStorageOwner(userId)
+    rememberActiveOwnerUserId(userId)
     communityDb.bindAuthentication(sessionViewer, persister.retireAccount, persister.retireChannels, persister.retireAuxiliaryScopes, persister.captureAuxiliaryReadEpoch)
     if (!mediaCacheAdapter) return
     return registerMediaCacheAdapter(mediaCacheAdapter)

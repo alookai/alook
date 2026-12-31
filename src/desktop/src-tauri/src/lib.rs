@@ -38,6 +38,8 @@ pub mod linux_dmabuf;
 mod local_bridge;
 #[cfg(desktop)]
 mod local_preview_proxy;
+#[cfg(desktop)]
+mod owner_auth;
 mod file_save;
 #[cfg(desktop)]
 mod file_save_journal;
@@ -337,6 +339,10 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         local_bridge::daemon_local_bridge_status,
         local_bridge::daemon_local_bridge_push_wakes,
         local_bridge::daemon_local_bridge_reprobe_runtimes,
+        owner_auth::owner_auth_get_state,
+        owner_auth::owner_auth_sign,
+        owner_auth::owner_auth_pairing,
+        owner_auth::owner_auth_sync_local_daemon,
         local_preview_proxy::local_preview_open,
         local_preview_proxy::local_preview_close,
         commands::set_window_theme,

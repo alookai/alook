@@ -7,6 +7,17 @@ import { community_machines_action_reconnect } from "#paraglide/messages/communi
 import { community_machines_actions_label } from "#paraglide/messages/community_machines_actions_label"
 import { community_machines_menu_disconnect } from "#paraglide/messages/community_machines_menu_disconnect"
 import { community_machines_menu_install_update } from "#paraglide/messages/community_machines_menu_install_update"
+import { community_machines_protection_badge_not } from "#paraglide/messages/community_machines_protection_badge_not"
+import {
+  community_machines_protection_badge_ok_aria,
+} from "#paraglide/messages/community_machines_protection_badge_ok_aria"
+import { community_machines_protection_tip_ok } from "#paraglide/messages/community_machines_protection_tip_ok"
+import {
+  community_machines_protection_tip_unpinned,
+} from "#paraglide/messages/community_machines_protection_tip_unpinned"
+import {
+  community_machines_protection_tip_update,
+} from "#paraglide/messages/community_machines_protection_tip_update"
 import { community_machines_accounts_dialog_title } from "#paraglide/messages/community_machines_accounts_dialog_title"
 import { community_machines_action_restart } from "#paraglide/messages/community_machines_action_restart"
 import { community_machines_runtime_error_detail } from "#paraglide/messages/community_machines_runtime_error_detail"
@@ -16,9 +27,10 @@ import { community_machines_state_reconnecting } from "#paraglide/messages/commu
 import { community_machines_state_restarting } from "#paraglide/messages/community_machines_state_restarting"
 import { errors_updating } from "#paraglide/messages/errors_updating"
 import { PresenceStatus } from "../presence-status"
-import { useMemo, useState, type ReactNode } from "react"
-import { ArrowUp, Check, Copy, Monitor, MoreVertical } from "@/components/icons/lucide"
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
+import { ArrowUp, Check, Copy, Monitor, MoreVertical, Shield, ShieldAlert } from "@/components/icons/lucide"
 import { isPresenceOnline, resolveMachineAccountPoolId } from "@alook/shared"
+import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -32,6 +44,7 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu"
 import { toast } from "sonner"
+import { cn } from "@/lib/utils"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { timeAgo } from "@/lib/time"
 import { machineName } from "@/lib/community/bots/machine-name"
@@ -39,6 +52,7 @@ import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { tid } from "@/lib/community/testids"
+import { getAccountProtectionEnabled, subscribeAccountProtection } from "@/lib/owner-auth/egress-stub"
 import {
   getUpgradableRuntimeIds,
   type MachineWithOptionalCapabilities,
@@ -55,7 +69,7 @@ import { useCommunityPreviewNavigation } from "../shell/community-preview-naviga
 import { MachineRuntimes } from "./machine-runtimes"
 
 const MachineAccountsDialog = createPreloadableLazy(
-  () => import("./machine-runtime-accounts").then((m) => m.MachineAccountsDialog),
+  () => import("./machine-runtime-accounts").then((mod) => mod.MachineAccountsDialog),
 ).Component
 Object.assign(MachineAccountsDialog, { displayName: "MachineAccountsDialog" })
 
@@ -84,6 +98,57 @@ interface MachineCardProps {
   latestRuntimeVersions?: Readonly<Record<string, string | null>>
   onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
   onTriggerMachineRuntimeUpdates?: (machineId: string, runtimeIds: readonly string[]) => unknown | Promise<unknown>
+}
+
+function ProtectionBadge({ status }: { status: "protected" | "upgrade_needed" | "unpinned" }) {
+  const isProtected = status === "protected"
+  const tooltip = isProtected
+    ? community_machines_protection_tip_ok()
+    : status === "unpinned"
+      ? community_machines_protection_tip_unpinned()
+      : community_machines_protection_tip_update()
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          isProtected ? (
+            <button
+              type="button"
+              aria-label={community_machines_protection_badge_ok_aria()}
+              className={cn(
+                "relative inline-flex size-5 shrink-0 items-center justify-center rounded-full",
+                "bg-status-online/12 text-approval-pass transition-colors hover:bg-status-online/20",
+                "dark:text-status-online focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                "max-sm:after:absolute max-sm:after:-inset-3 max-sm:after:content-['']",
+              )}
+            />
+          ) : (
+            <Badge
+              variant="ghost"
+              render={<button type="button" />}
+              className={cn(
+                "relative bg-warning/14 text-warning hover:bg-warning/22 hover:text-warning",
+                "max-sm:after:absolute max-sm:after:-inset-y-3 max-sm:after:-inset-x-1 max-sm:after:content-['']",
+              )}
+            />
+          )
+        }
+      >
+        {isProtected ? (
+          <Shield className="size-3" aria-hidden="true" />
+        ) : (
+          <>
+            <ShieldAlert aria-hidden="true" />
+            <span>{community_machines_protection_badge_not()}</span>
+          </>
+        )}
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={4}>
+        {tooltip}
+      </TooltipContent>
+    </Tooltip>
+  )
 }
 
 export function MachineCard(props: MachineCardProps) {
@@ -123,6 +188,19 @@ function MachineCardBody({
   const [manageAccountsOpen, setManageAccountsOpen] = useState(false)
   const [selectedAccountRuntimeId, setSelectedAccountRuntimeId] = useState<string | undefined>(undefined)
   const isOnline = isPresenceOnline(machine.status)
+  const ownerSecurity = machine.ownerSecurity
+  const protectionEnabled = useSyncExternalStore(
+    subscribeAccountProtection,
+    () => getAccountProtectionEnabled() === true,
+    () => false,
+  )
+  const badgeStatus = !isOnline || !ownerSecurity
+    ? null
+    : ownerSecurity.ownerSig && ownerSecurity.ownerSigEnforced
+      ? "protected"
+      : protectionEnabled
+        ? (ownerSecurity.ownerSig ? "unpinned" : "upgrade_needed")
+        : null
   const supportedAccountRuntimeIds = useMemo(() => {
     const seenPools = new Set<string>()
     const ids: string[] = []
@@ -216,11 +294,12 @@ function MachineCardBody({
             <Monitor className="size-5" />
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <span className="truncate text-base font-medium leading-snug text-foreground">
                 {machineName(machine)}
               </span>
               <PresenceStatus online={isOnline} known={machine.status !== undefined} label={machine.status === undefined ? "Checking…" : isOnline ? "Online" : "Offline"} />
+              {badgeStatus ? <ProtectionBadge status={badgeStatus} /> : null}
             </div>
             <span className="truncate text-xs text-muted-foreground">
               {`${platformLabel ?? ""}${machine.daemonVersion ? `${platformLabel ? " · " : ""}v${machine.daemonVersion}` : ""}${(platformLabel || machine.daemonVersion) ? " · " : ""}`}

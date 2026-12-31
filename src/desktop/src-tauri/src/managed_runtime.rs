@@ -314,6 +314,82 @@ fn atomic_replace_file_windows(src: &Path, dst: &Path) -> Result<(), String> {
     }
 }
 
+fn open_regular_file_nofollow(path: &Path) -> std::io::Result<Option<fs::File>> {
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        const O_NOFOLLOW: i32 = 0x0100;
+        #[cfg(all(any(target_os = "android", target_os = "linux"), any(target_arch = "aarch64", target_arch = "arm")))]
+        const O_NOFOLLOW: i32 = 0o0100000;
+        #[cfg(all(
+            any(target_os = "android", target_os = "linux"),
+            not(any(target_arch = "aarch64", target_arch = "arm"))
+        ))]
+        const O_NOFOLLOW: i32 = 0o0400000;
+        match fs::OpenOptions::new().read(true).custom_flags(O_NOFOLLOW).open(path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                if fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_file()) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"));
+                }
+                return Err(e);
+            }
+        }
+    };
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use windows::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+        let f = match fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(path)
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let meta = f.metadata()?;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0 || !meta.file_type().is_file() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"));
+        }
+        f
+    };
+    #[cfg(all(not(unix), not(windows)))]
+    let file = {
+        match fs::symlink_metadata(path) {
+            Ok(m) if m.file_type().is_file() => {}
+            Ok(_) => return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        }
+        fs::File::open(path)?
+    };
+    if !file.metadata()?.file_type().is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"));
+    }
+    Ok(Some(file))
+}
+
+pub(crate) fn read_regular_file_nofollow(path: &Path, max_bytes: u64) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read as _;
+    let Some(file) = open_regular_file_nofollow(path)? else { return Ok(None); };
+    let meta = file.metadata()?;
+    if meta.len() > max_bytes {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "file exceeds size limit"));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(max_bytes + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "file exceeds size limit"));
+    }
+    Ok(Some(bytes))
+}
+
 pub(crate) fn write_private_bytes_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = target
         .parent()

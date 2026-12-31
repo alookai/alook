@@ -99,10 +99,10 @@ export const daemonLifecycleRoutes = new Hono<AppEnv>()
           result.machineId,
         )
         if (machine) {
-          const summary = queries.communityMachine.toSummary(machine)
+          const { ownerSecurity: _wsOmittedOwnerSecurity, ...wsSummary } = queries.communityMachine.toSummary(machine)
           const event: CommunityMachineCreated = {
             type: WS_EVENTS.MACHINE_CREATED,
-            machine: summary,
+            machine: wsSummary,
             tokenId,
           }
           await broadcastToUser({ env: c.env }, result.userId, event)

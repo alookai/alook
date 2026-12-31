@@ -16,7 +16,16 @@ export function createMockCtx() {
   const store = new Map<string, unknown>()
   let alarm: number | null = null
   const storage = {
-    get: vi.fn(async (key: string) => store.get(key)),
+    get: vi.fn(async (key: string) => {
+      if (Array.isArray(key)) {
+        const out = new Map<string, unknown>()
+        for (const k of key as string[]) {
+          if (store.has(k)) out.set(k, store.get(k))
+        }
+        return out
+      }
+      return store.get(key)
+    }),
     put: vi.fn(async (keyOrEntries: string | Record<string, unknown>, value?: unknown) => {
       if (typeof keyOrEntries === "string") {
         store.set(keyOrEntries, value)

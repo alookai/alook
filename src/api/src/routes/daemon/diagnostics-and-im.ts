@@ -28,6 +28,7 @@ import {
   type ApiDiagnosticUploadResult,
 } from "../../services/diagnostic-upload"
 import { wsDoFetch } from "../../services/ws-do-client"
+import { fetchUserOwnerSecurity } from "../machines/owner-security"
 import { tryGetExecutionCtx } from "../route-helpers"
 import type { AppEnv } from "../../types"
 
@@ -208,6 +209,16 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
           : {}),
       }))
     return c.json({ triggers }, 200)
+  })
+  .get("/owner-revocations", requireDaemonAuth(), async (c) => {
+    const daemon = c.get("daemonAuth")!
+    const fetched = await fetchUserOwnerSecurity<{ revocationList?: unknown }>(
+      c.env,
+      daemon.userId,
+      "revocations",
+    )
+    if (!fetched.ok) return fetched.response
+    return c.json({ revocationList: fetched.data.revocationList ?? null }, 200)
   })
   .post(
     "/im-deliveries",

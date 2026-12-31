@@ -209,6 +209,7 @@ export const botsSessionRoutes = new Hono<AppEnv>()
       requestId: `lt_${generateApiId(12)}`,
       botId,
       operation: payload.data.operation,
+      ...(payload.data.ownerAuth ? { ownerAuth: payload.data.ownerAuth } : {}),
     })
     if (!waited.ok) {
       switch (waited.code) {
@@ -299,6 +300,8 @@ export const botsSessionRoutes = new Hono<AppEnv>()
         agentId: report.agentId,
         fromMs: report.fromMs,
         deadlineAt: report.deadlineAt,
+        clientNonce: body.clientNonce,
+        ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}),
       })
       if (delivery.kind === "attempted" || delivery.kind === "ambiguous") {
         return diagnosticEnvelope("unknown", report, nowMs, 202)

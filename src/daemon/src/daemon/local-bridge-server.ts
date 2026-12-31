@@ -10,6 +10,7 @@ import {
   MAX_LOCAL_BRIDGE_WAKE_FRAMES,
 } from "@alook/shared";
 import { mapWithConcurrency } from "@alook/shared/concurrency";
+import { LOCAL_BRIDGE_NATIVE_REBIND_HEADER } from "../auth/daemon-gateway.js";
 import { ensurePrivateDir } from "../cli/private-json-file.js";
 import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
 import { resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
@@ -18,6 +19,7 @@ import type { DaemonLocalServices, LocalWakeCounters } from "./local-services.js
 
 const LOCAL_BRIDGE_PROTOCOL_VERSION = 1;
 export const LOCAL_BRIDGE_EXPECTED_OWNER_HEADER = "x-alook-expected-owner";
+export { LOCAL_BRIDGE_NATIVE_REBIND_HEADER };
 const DEFAULT_SOCKET_TIMEOUT_MS = 2_000;
 const DEFAULT_REPROBE_TIMEOUT_MS = 15_000;
 const STALE_PROBE_TIMEOUT_MS = 150;
@@ -33,6 +35,9 @@ export interface LocalBridgeServerOptions {
     | "machineId"
     | "ownerUserId"
     | "installSource"
+    | "ownerIngress"
+    | "onOwnerTrustChanged"
+    | "getOwnerTrustSeeds"
     | "wakeIngress"
     | "reprobeRuntimes"
     | "getWakeCounters"
@@ -526,6 +531,38 @@ export async function startLocalBridgeServer(
         } finally {
           if (timer) clearTimeout(timer);
         }
+        return;
+      }
+
+      if (pathname.startsWith("/v1/owner-trust/")) {
+        if (!localServices.ownerIngress) {
+          req.resume();
+          writeJson(res, 404, { error: "owner trust store unavailable" });
+          return;
+        }
+        let record: Record<string, unknown> | undefined;
+        if (method === "POST") {
+          const parsed = await readJsonObjectBody();
+          if (!parsed) return;
+          record = parsed;
+        } else {
+          req.resume();
+        }
+        const result = localServices.ownerIngress.handleLocalTrustRequest({
+          method,
+          pathname,
+          req,
+          record,
+          daemonOwnerUserId: localServices.ownerUserId,
+          getSeeds: localServices.getOwnerTrustSeeds,
+        });
+        if (result.readyChanged || result.trustRootChanged) {
+          localServices.onOwnerTrustChanged?.({
+            readyChanged: result.readyChanged,
+            trustRootChanged: result.trustRootChanged,
+          });
+        }
+        writeJson(res, result.status, result.body);
         return;
       }
 

@@ -11,7 +11,9 @@ import {
   SELF_UPDATE_MIN_DAEMON_VERSION,
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
+import { OwnerAuthEnvelopeSchema } from "@alook/shared/owner-auth"
 import { Hono, type Context } from "hono"
+import { z } from "zod"
 import { requireCookieHumanAuth, requireHumanAuth } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
 import {
@@ -27,7 +29,13 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import { generateApiId } from "../../services/member-dto"
 import { checkRateLimit } from "../../services/rate-limit"
 import type { AppEnv } from "../../types"
+import { parseOptionalValidatedJsonBody } from "../route-helpers"
 import { buildMachinePairPayload } from "./core"
+
+const OptionalOwnerAuthFieldSchema = z.preprocess(
+  (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {}),
+  z.object({ ownerAuth: OwnerAuthEnvelopeSchema.optional() }),
+)
 
 type OwnedMachine = NonNullable<
   Awaited<ReturnType<typeof queries.communityMachine.getMachineByIdForUser>>
@@ -174,7 +182,14 @@ export const machineControlRoutes = new Hono<AppEnv>()
         409,
       )
     }
-    const result = await pushMachineUpdate(c.env, resolved.machineId)
+    const [parsedBody, bodyErr] = await parseOptionalValidatedJsonBody(
+      c.req.raw,
+      OptionalOwnerAuthFieldSchema,
+      "invalid ownerAuth",
+      { invalidJsonError: "invalid json" },
+    )
+    if (bodyErr) return bodyErr
+    const result = await pushMachineUpdate(c.env, resolved.machineId, parsedBody?.ownerAuth)
     if (result.deliveryError) return c.json({ error: "Couldn't start the update on this machine. Try again." }, 503)
     if (result.sent === 0) return c.json({ error: offlineMessage }, 409)
     return c.json({ dispatched: true }, 200)
@@ -214,7 +229,15 @@ export const machineControlRoutes = new Hono<AppEnv>()
         )
       }
 
-      const result = await pushMachineRuntimeUpdate(c.env, resolved.machineId, runtimeId)
+      const [parsedBody, bodyErr] = await parseOptionalValidatedJsonBody(
+        c.req.raw,
+        OptionalOwnerAuthFieldSchema,
+        "invalid ownerAuth",
+        { invalidJsonError: "invalid json" },
+      )
+      if (bodyErr) return bodyErr
+
+      const result = await pushMachineRuntimeUpdate(c.env, resolved.machineId, runtimeId, parsedBody?.ownerAuth)
       return lifecycleCommandResponse(c, result, {
         deliveryError: "Couldn't start the AI agent update. Try again.",
         unsupported: {

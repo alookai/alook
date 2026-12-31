@@ -601,4 +601,72 @@ describe("thin edge Worker runtime", () => {
     const unknownTxt = await runFetch("https://alook.ai/unknown-file.txt", { ASSETS: assets })
     expect(unknownTxt.status).toBe(404)
   })
+
+  it("serves localized /c/* and /c/invite/:token shells with Vary and private no-store", async () => {
+    const enShell =
+      '<html lang="en" data-alook-ssr-locale="en"><head><title>Alook EN</title></head><body>en-shell</body></html>'
+    const zhShell =
+      '<html lang="zh-CN" data-alook-ssr-locale="zh-CN">' +
+      "<head><title>Alook ZH</title></head><body>zh-shell</body></html>"
+    const assets = makeAssets({
+      "/c": enShell,
+      "/_locales/zh-CN/c": zhShell,
+      "/c/invite-shell": '<html lang="en" data-alook-ssr-locale="en"><body>en-invite</body></html>',
+      "/_locales/zh-CN/c/invite-shell":
+        '<html lang="zh-CN" data-alook-ssr-locale="zh-CN"><body>zh-invite</body></html>',
+      "/404": "<main>404</main>",
+    })
+
+    for (const pathname of ["/c", "/c/me", "/c/me/bots", "/c/me/machines"]) {
+      const zhRes = await runFetch(`https://alook.ai${pathname}`, { ASSETS: assets }, {
+        headers: { Cookie: "alook_locale=zh-CN", "Accept-Language": "en-US" },
+      })
+      expect(zhRes.status, pathname).toBe(200)
+      expect(zhRes.headers.get("Vary"), pathname).toBe("Accept-Language, Cookie")
+      expect(zhRes.headers.get("Cache-Control"), pathname).toBe(
+        "private, no-cache, no-store, max-age=0, must-revalidate",
+      )
+      expect(zhRes.headers.get("X-Robots-Tag"), pathname).toBe("noindex, nofollow")
+      const zhHtml = await zhRes.text()
+      expect(zhHtml, pathname).toContain('lang="zh-CN"')
+      expect(zhHtml, pathname).toContain('data-alook-ssr-locale="zh-CN"')
+      expect(zhHtml, pathname).toContain("<title>Alook ZH</title>")
+    }
+
+    const botsZhAccept = await runFetch("https://alook.ai/c/me", { ASSETS: assets }, {
+      headers: { "Accept-Language": "zh-Hans-CN,zh;q=0.9,en;q=0.8" },
+    })
+    expect(botsZhAccept.status).toBe(200)
+    expect(await botsZhAccept.text()).toContain("zh-shell")
+    expect(botsZhAccept.headers.get("Vary")).toBe("Accept-Language, Cookie")
+
+    const inviteZh = await runFetch("https://alook.ai/c/invite/secret-token", { ASSETS: assets }, {
+      headers: { Cookie: "alook_locale=zh-CN" },
+    })
+    expect(inviteZh.status).toBe(200)
+    expect(inviteZh.headers.get("Vary")).toBe("Accept-Language, Cookie")
+    expect(inviteZh.headers.get("Referrer-Policy")).toBe("no-referrer")
+    expect(inviteZh.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await inviteZh.text()).toContain("zh-invite")
+
+    // Falls back cleanly to Pass 1 /c shell when localized /c asset is absent.
+    const enOnlyAssets = makeAssets({
+      "/c": '<html lang="en" data-alook-ssr-locale="en"><body>en-only-shell</body></html>',
+      "/404": "<main>404</main>",
+    })
+    const fallback = await runFetch("https://alook.ai/c/me/bots", { ASSETS: enOnlyAssets }, {
+      headers: { Cookie: "alook_locale=zh-CN" },
+    })
+    expect(fallback.status).toBe(200)
+    expect(fallback.headers.get("Vary")).toBe("Accept-Language, Cookie")
+    expect(await fallback.text()).toContain("en-only-shell")
+
+    // Direct /_locales/zh-CN/c* access remains strictly 404 noindex.
+    for (const blockedPath of ["/_locales/zh-CN/c", "/_locales/zh-CN/c/invite-shell"]) {
+      const blocked = await runFetch(`https://alook.ai${blockedPath}`, { ASSETS: assets })
+      expect(blocked.status).toBe(404)
+      expect(blocked.headers.get("Cache-Control")).toBe("no-store")
+      expect(blocked.headers.get("X-Robots-Tag")).toBe("noindex")
+    }
+  })
 })

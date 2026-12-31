@@ -1,8 +1,184 @@
 import type * as http from "node:http";
+import * as zlib from "node:zlib";
 import { AgentWakeCommandSchema, MAX_LOCAL_BRIDGE_WAKE_FRAMES } from "@alook/shared";
 import type { LocalWakeIngressResult } from "../daemon/local-services.js";
+import { normalizeContentEncoding } from "./proxy-body-helpers.js";
 
 const DEFAULT_JSON_PIPELINE_MAX_BYTES = 64 * 1024;
+export const OWNER_VERIFY_MAX_BUFFER_BYTES = 2 * 1024 * 1024;
+
+type AsyncDecompressor = (
+  buf: Buffer,
+  opts: { maxOutputLength: number },
+  cb: (err: Error | null, result: Buffer) => void,
+) => void;
+
+const DECOMPRESSORS = new Map<string, AsyncDecompressor>([
+  ["gzip", zlib.gunzip],
+  ["x-gzip", zlib.gunzip],
+  ["deflate", zlib.inflate],
+  ["br", zlib.brotliDecompress],
+]);
+
+function decompressBoundedBuffer(
+  raw: Buffer,
+  encodingHeader: string | string[] | undefined,
+  maxBytes: number,
+): Promise<{ ok: true; body: Buffer } | { ok: false; error: string }> {
+  const enc = (Array.isArray(encodingHeader) ? encodingHeader.join(",") : encodingHeader ?? "").trim().toLowerCase();
+  if (!enc || enc === "identity") {
+    return Promise.resolve(
+      raw.byteLength > maxBytes ? { ok: false, error: "response exceeded buffer limit" } : { ok: true, body: raw },
+    );
+  }
+  const fn = DECOMPRESSORS.get(enc);
+  if (!fn) return Promise.resolve({ ok: false, error: `unsupported content-encoding: ${enc}` });
+  return new Promise((resolve) => {
+    fn(raw, { maxOutputLength: maxBytes }, (err, body) => {
+      if (!err) return resolve({ ok: true, body });
+      const tooLarge = (err as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE";
+      resolve({
+        ok: false,
+        error: tooLarge ? "decompressed response exceeded buffer limit" : "failed decompressing response",
+      });
+    });
+  });
+}
+
+export function writeRewrittenResponse(
+  res: http.ServerResponse,
+  statusCode: number,
+  headers: http.OutgoingHttpHeaders,
+  body: Buffer,
+  rewritten: boolean,
+  decompressed = false,
+): void {
+  const outHeaders: http.OutgoingHttpHeaders = { ...headers };
+  if (decompressed) delete outHeaders["content-encoding"];
+  if (rewritten || decompressed) {
+    delete outHeaders["transfer-encoding"];
+    delete outHeaders.etag;
+    outHeaders["content-length"] = String(body.byteLength);
+  }
+  if (!res.destroyed && !res.writableEnded) {
+    res.writeHead(statusCode, outHeaders);
+    res.end(body);
+  }
+}
+
+export function writeOwnerAuthVerifyFailed502(
+  res: http.ServerResponse,
+  error: string,
+  code = "owner_auth_verify_failed",
+): void {
+  if (res.destroyed || res.writableEnded) return;
+  const payload = Buffer.from(JSON.stringify({ error, code }), "utf8");
+  res.writeHead(502, { "content-type": "application/json", "content-length": String(payload.byteLength) });
+  res.end(payload);
+}
+
+export type BoundedJsonStreamResult =
+  | { ok: true; rawBody: Buffer; parsed: unknown; jsonValid: boolean; decompressed: boolean }
+  | { ok: false; reason: "compressed" | "overflow" | "invalid_json"; error: string };
+
+export function readBoundedJsonStream(
+  upstreamRes: http.IncomingMessage,
+  maxBytes = OWNER_VERIFY_MAX_BUFFER_BYTES,
+  opts?: {
+    allowDecompress?: boolean;
+    passthroughCompressed?: boolean;
+    allowInvalidJson?: boolean;
+    enforceMaxBytes?: boolean;
+  },
+): Promise<BoundedJsonStreamResult> {
+  const isIdentity = normalizeContentEncoding(upstreamRes.headers["content-encoding"]) === "identity";
+  const allowDecompress = opts?.allowDecompress === true;
+  const passthroughCompressed = opts?.passthroughCompressed === true;
+  const enforceMaxBytes = opts?.enforceMaxBytes !== false;
+  if (!isIdentity && !allowDecompress && !passthroughCompressed) {
+    upstreamRes.destroy();
+    return Promise.resolve({
+      ok: false,
+      reason: "compressed",
+      error: "compressed response cannot be owner-verified",
+    });
+  }
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+    let ended = false;
+    const finish = (result: BoundedJsonStreamResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    upstreamRes.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      const copy = Buffer.from(chunk);
+      totalBytes += copy.byteLength;
+      if (enforceMaxBytes && totalBytes > maxBytes) {
+        chunks.length = 0;
+        finish({ ok: false, reason: "overflow", error: "response exceeded owner verification buffer" });
+        upstreamRes.destroy();
+        return;
+      }
+      chunks.push(copy);
+    });
+    upstreamRes.on("end", () => {
+      ended = true;
+      if (settled) return;
+      void (async () => {
+        try {
+          let rawBody: Buffer = Buffer.concat(chunks, totalBytes);
+          let decompressed = false;
+          if (!isIdentity) {
+            if (!allowDecompress) {
+              finish({ ok: true, rawBody, parsed: undefined, jsonValid: false, decompressed: false });
+              return;
+            }
+            const dec = await decompressBoundedBuffer(rawBody, upstreamRes.headers["content-encoding"], maxBytes);
+            if (!dec.ok) {
+              finish({ ok: false, reason: "overflow", error: dec.error });
+              return;
+            }
+            rawBody = dec.body;
+            decompressed = true;
+          }
+          try {
+            finish({
+              ok: true,
+              rawBody,
+              parsed: JSON.parse(rawBody.toString("utf8")),
+              jsonValid: true,
+              decompressed,
+            });
+          } catch {
+            if (opts?.allowInvalidJson) {
+              finish({ ok: true, rawBody, parsed: undefined, jsonValid: false, decompressed });
+            } else {
+              finish({ ok: false, reason: "invalid_json", error: "invalid JSON response failed owner verification" });
+            }
+          }
+        } catch (err) {
+          finish({
+            ok: false,
+            reason: "invalid_json",
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      })();
+    });
+    upstreamRes.on("error", () => {
+      finish({ ok: false, reason: "invalid_json", error: "upstream read error during owner verification" });
+    });
+    upstreamRes.on("close", () => {
+      if (!ended) {
+        finish({ ok: false, reason: "invalid_json", error: "upstream closed before completing response" });
+      }
+    });
+  });
+}
 
 interface JsonResponseTransformContext {
   statusCode: number;
@@ -17,12 +193,49 @@ export type JsonResponseTransform = (
 
 export interface JsonResponsePipelineOptions {
   maxBufferBytes?: number;
+  failClosedOnOverflow?: boolean;
+  allowBoundedDecompress?: boolean;
   transforms: readonly JsonResponseTransform[];
 }
 
-function isIdentityEncoding(headerValue: string | string[] | undefined): boolean {
-  const normalized = (Array.isArray(headerValue) ? headerValue.join(",") : headerValue ?? "").trim().toLowerCase();
-  return !normalized || normalized === "identity";
+async function applyTransformsAndWrite(args: {
+  statusCode: number;
+  baseHeaders: http.OutgoingHttpHeaders;
+  rawBody: Buffer;
+  parsed: unknown;
+  transforms: readonly JsonResponseTransform[];
+  downstreamRes: http.ServerResponse;
+  failClosed: boolean;
+  decompressed?: boolean;
+}): Promise<void> {
+  const { statusCode, baseHeaders, rawBody, parsed, transforms, downstreamRes, failClosed, decompressed } = args;
+  let output = rawBody;
+  const outHeaders: http.OutgoingHttpHeaders = { ...baseHeaders };
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    if (failClosed) {
+      writeOwnerAuthVerifyFailed502(downstreamRes, "non-object JSON response failed owner verification");
+      return;
+    }
+  } else {
+    const ctx: JsonResponseTransformContext = {
+      statusCode,
+      headers: outHeaders,
+      body: parsed as Record<string, unknown>,
+      bodyModified: false,
+    };
+    for (const transform of transforms) {
+      try {
+        await transform(ctx);
+      } catch {
+        if (failClosed) {
+          writeOwnerAuthVerifyFailed502(downstreamRes, "owner verification transform failed");
+          return;
+        }
+      }
+    }
+    if (ctx.bodyModified) output = Buffer.from(JSON.stringify(ctx.body));
+  }
+  writeRewrittenResponse(downstreamRes, statusCode, outHeaders, output, output !== rawBody, decompressed);
 }
 
 export function pipeJsonResponse(
@@ -33,14 +246,42 @@ export function pipeJsonResponse(
   const statusCode = upstreamRes.statusCode ?? 502;
   const isSuccess = statusCode >= 200 && statusCode < 300;
   const baseHeaders: http.OutgoingHttpHeaders = { ...upstreamRes.headers };
+  const failClosed = options.failClosedOnOverflow === true;
+  const maxBytes = options.maxBufferBytes ?? DEFAULT_JSON_PIPELINE_MAX_BYTES;
 
-  if (!isSuccess || options.transforms.length === 0 || !isIdentityEncoding(upstreamRes.headers["content-encoding"])) {
+  if (!isSuccess || options.transforms.length === 0) {
+    downstreamRes.writeHead(statusCode, baseHeaders);
+    upstreamRes.pipe(downstreamRes);
+    return;
+  }
+  if (failClosed) {
+    void (async () => {
+      const buffered = await readBoundedJsonStream(upstreamRes, maxBytes, {
+        allowDecompress: options.allowBoundedDecompress === true,
+      });
+      if (!buffered.ok) {
+        writeOwnerAuthVerifyFailed502(downstreamRes, buffered.error);
+        return;
+      }
+      await applyTransformsAndWrite({
+        statusCode,
+        baseHeaders,
+        rawBody: buffered.rawBody,
+        parsed: buffered.parsed,
+        transforms: options.transforms,
+        downstreamRes,
+        failClosed: true,
+        decompressed: buffered.decompressed,
+      });
+    })();
+    return;
+  }
+  if (normalizeContentEncoding(upstreamRes.headers["content-encoding"]) !== "identity") {
     downstreamRes.writeHead(statusCode, baseHeaders);
     upstreamRes.pipe(downstreamRes);
     return;
   }
 
-  const maxBytes = options.maxBufferBytes ?? DEFAULT_JSON_PIPELINE_MAX_BYTES;
   const chunks: Buffer[] = [];
   let totalBytes = 0;
   let streaming = false;
@@ -57,9 +298,8 @@ export function pipeJsonResponse(
       writeChunk(chunk);
       return;
     }
-    const copy = Buffer.from(chunk);
-    chunks.push(copy);
-    totalBytes += copy.byteLength;
+    chunks.push(chunk);
+    totalBytes += chunk.byteLength;
     if (totalBytes > maxBytes) {
       streaming = true;
       downstreamRes.writeHead(statusCode, baseHeaders);
@@ -74,43 +314,18 @@ export function pipeJsonResponse(
         downstreamRes.end();
         return;
       }
-      const rawBody = Buffer.concat(chunks);
-      let output = rawBody;
-      const outHeaders: http.OutgoingHttpHeaders = { ...baseHeaders };
-
-      try {
-        const parsed: unknown = JSON.parse(rawBody.toString("utf8"));
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          const ctx: JsonResponseTransformContext = {
-            statusCode,
-            headers: outHeaders,
-            body: parsed as Record<string, unknown>,
-            bodyModified: false,
-          };
-          for (const transform of options.transforms) {
-            try {
-              await transform(ctx);
-            } catch {
-              // Keep subsequent transforms and response forwarding resilient.
-            }
-          }
-          if (ctx.bodyModified) {
-            output = Buffer.from(JSON.stringify(ctx.body));
-          }
-        }
-      } catch {
-        // Non-JSON or malformed response passes through unmodified.
-      }
-
-      if (output !== rawBody) {
-        delete outHeaders["transfer-encoding"];
-        delete outHeaders.etag;
-        outHeaders["content-length"] = String(output.byteLength);
-      }
-      if (!downstreamRes.destroyed && !downstreamRes.writableEnded) {
-        downstreamRes.writeHead(statusCode, outHeaders);
-        downstreamRes.end(output);
-      }
+      const rawBody = Buffer.concat(chunks, totalBytes);
+      let parsed: unknown;
+      try { parsed = JSON.parse(rawBody.toString("utf8")); } catch {}
+      await applyTransformsAndWrite({
+        statusCode,
+        baseHeaders,
+        rawBody,
+        parsed,
+        transforms: options.transforms,
+        downstreamRes,
+        failClosed: false,
+      });
     })();
   });
 }

@@ -34,6 +34,7 @@ vi.mock("@alook/shared/mode", async (importOriginal) => ({
   isDesktop: mocks.isDesktop,
   isMobile: mocks.isMobile,
   isTauri: mocks.isTauri,
+  tauriInvoke: mocks.invoke,
 }))
 
 vi.mock("@/hooks/use-hydrated-client", () => ({
@@ -82,6 +83,11 @@ vi.mock("@/components/community/shell/community-sheet", () => ({
 }))
 
 import { ApiError } from "@/lib/errors"
+import {
+  rememberActiveOwnerUserId,
+  resetOwnerStubForTest,
+  setAccountProtectionEnabled,
+} from "@/lib/owner-auth/egress-stub"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useDesktopMachinePair } from "@/hooks/community/use-desktop-machine-pair"
@@ -123,6 +129,8 @@ describe("PairMachineSheet desktop daemon integration", () => {
     mocks.isMobileViewport.mockReturnValue(false)
     mocks.downloadPlatform.mockReturnValue("unknown")
     mocks.isLocalServiceEnvironment.mockReturnValue(false)
+    mocks.toastSuccess.mockClear()
+    resetOwnerStubForTest()
     mocks.apiFetch.mockReset().mockResolvedValue({ tokenId: "cmt_generated", expiresAt: "soon" })
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "daemon_runtime_capability") {
@@ -237,6 +245,38 @@ describe("PairMachineSheet desktop daemon integration", () => {
     }))
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Reconnecting machine…")
     expect(mocks.toastSuccess).not.toHaveBeenCalledWith("Machine reconnected")
+  })
+
+  it("R9 P0-3: emits --owner-pubkey only when server inventory rootPubKey matches local desktop root key", async () => {
+    const trustedPub = "A".repeat(43)
+    const trustedId = "A".repeat(22)
+    rememberActiveOwnerUserId("viewer")
+    setAccountProtectionEnabled("viewer", true)
+    mocks.apiFetch.mockImplementation(async (url: string) => {
+      if (url === "/api/community/owner-security/inventory") {
+        return { inventory: { rootKeyId: "K".repeat(22), rootPubKey: "E".repeat(43) }, revocationList: null }
+      }
+      return { tokenId: "cmt_desktop_token", expiresAt: "soon" }
+    })
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "daemon_runtime_capability") {
+        return { available: true, reason: null, nodeVersion: "v22.12.0" }
+      }
+      if (command === "owner_auth_get_state") {
+        return {
+          ownerUserId: "viewer", rootKeyId: trustedId, rootPubKey: trustedPub,
+          isPrimary: true, revocationRev: 1, trustedDevices: [], revocationList: null,
+        }
+      }
+      return { success: true, message: "ok" }
+    })
+    const renderer = renderSheet()
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("owner_auth_get_state"))
+    const command = (await renderer.findByTestId(tid.machinePairCommand)).textContent ?? ""
+    expect(command).toContain("--machine-key cmt_desktop_token")
+    expect(command).not.toContain("--owner-pubkey")
+    renderer.unmount()
+    resetOwnerStubForTest()
   })
 
   it("re-enables retry with a timeout hint when the daemon starts without confirming over WebSocket", async () => {
@@ -567,6 +607,13 @@ describe("portable pairing commands", () => {
     expect(buildPairCommand("test-key", undefined, "0.1.109")).toBe(
       "npx --yes @alook/daemon@0.1.109 daemon start --machine-key test-key",
     )
+
+    const pinnedCmd = buildPairCommand("code_1", undefined, undefined, {
+      ownerPubKey: "P".repeat(43),
+      ownerHandle: "@gus#1813",
+    })
+    expect(pinnedCmd).toContain(`--owner-pubkey ${"P".repeat(43)}`)
+    expect(pinnedCmd).toContain("--owner-handle gus#1813")
   })
 
   it("keeps the help popover free of outbound links and pins daemonVersion in PairMachineSheet", async () => {

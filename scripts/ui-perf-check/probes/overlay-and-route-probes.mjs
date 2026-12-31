@@ -841,12 +841,8 @@ export async function runMobileViewportNavigation({
 }
 
 export async function runHomeModuleRoutesProbe({
-  page,
-  cdp,
-  coveredSurfaces,
-  scenarioTraces,
-  settleFramesFn = settleFrames,
-  withCdpTraceFn = withAlookCdpTrace,
+  page, cdp, coveredSurfaces, scenarioTraces,
+  settleFramesFn = settleFrames, withCdpTraceFn = withAlookCdpTrace,
 }) {
   const presentLinks = []
   for (const href of HOME_MODULE_ROUTE_PATHS) {
@@ -962,6 +958,22 @@ export async function runHomeModuleRoutesProbe({
     scenarioTraces.push(analysis)
   } finally {
     if (routed && typeof page.unroute === 'function') await page.unroute(isEmptyBotsOverrideUrl, emptyBotsHandler)
+  }
+
+  const devicesTab = page.locator('[data-testid="privacy-tab-devices"]:visible').first()
+  if ((await devicesTab.count()) > 0) {
+    await devicesTab.click()
+    await settleFramesFn(page, 2)
+    const helpTriggerSel = 'button[aria-label="How device protection works"]:visible'
+    const helpDialogSel = '[data-testid="device-protection-help-dialog"]'
+    if ((await page.locator(helpTriggerSel).first().count()) > 0) {
+      await exerciseDialog(helpTriggerSel, helpDialogSel)
+      coveredSurfaces.add('device_protection_help_dialog')
+      const { analysis: helpAnalysis } = await withCdpTraceFn(cdp, page, 'device_protection_help_dialog', () =>
+        exerciseDialog(helpTriggerSel, helpDialogSel),
+      )
+      scenarioTraces.push(helpAnalysis)
+    }
   }
 
   const triggersTab = page.locator('[data-testid="privacy-tab-triggers"]:visible').first()

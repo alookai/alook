@@ -7,6 +7,11 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
 import { handleMachineUpdated } from "@/lib/community/ws/presence-machine-events"
+import {
+  rememberActiveOwnerUserId,
+  resetOwnerStubForTest,
+  setAccountProtectionEnabled,
+} from "@/lib/owner-auth/egress-stub"
 import { useMachines, type MachinesResponse } from "./use-machines"
 
 const load = vi.hoisted(() => vi.fn())
@@ -100,6 +105,72 @@ describe("machine list primary readiness", () => {
     expect(hook.result.current.machines[1]).not.toHaveProperty("quota")
     expect(client.getQueryData<MachinesResponse>(communityKeys.machines())?.machines[0]).not.toHaveProperty("quota")
     hook.unmount()
+  })
+
+  it("refreshes machine ownerSecurity on version/online update ONLY when protection is enabled and not yet enforced", async () => {
+    const base = {
+      id: "m1", hostname: "host", displayName: "Host", platform: "darwin", arch: "arm64", osRelease: "24",
+      daemonVersion: "0.1.7", lastSeenAt: null, status: "online" as const, availableRuntimes: [],
+      createdAt: "created", updatedAt: "updated",
+    }
+    try {
+      // 1. Protected + ownerSigEnforced !== true -> invalidates & refetches machines?view=list
+      resetOwnerStubForTest()
+      rememberActiveOwnerUserId("u_prot")
+      setAccountProtectionEnabled("u_prot", true)
+      const { client: c1 } = await createCommunityQueryOwner()
+      const enforced = {
+        ...base,
+        daemonVersion: "0.1.53",
+        ownerSecurity: { ownerSig: true, ownerSigEnforced: true, ownerMsgSig: true },
+      }
+      let listCalls = 0
+      load.mockImplementation((url: string) => {
+        if (!url.endsWith("view=list")) return Promise.resolve({ quotas: [] })
+        listCalls += 1
+        return Promise.resolve({ machines: [listCalls === 1 ? base : enforced], complete: true })
+      })
+      const w1 = ({ children }: PropsWithChildren) => createElement(CommunityTestProvider, { client: c1 }, children)
+      const h1 = renderHook(() => useMachines(), { wrapper: w1 })
+      await waitFor(() => expect(h1.result.current.machines[0]?.daemonVersion).toBe("0.1.7"))
+      await act(async () => handleMachineUpdated(
+        { type: "community:machine.updated", machine: { ...base, daemonVersion: "0.1.53" } },
+        { queryClient: c1 },
+      ))
+      await waitFor(() => expect(h1.result.current.machines[0]?.ownerSecurity?.ownerSigEnforced).toBe(true))
+      expect(listCalls).toBe(2)
+
+      // 2. Protected + ALREADY ownerSigEnforced === true -> no extra refetch on subsequent version bump
+      await act(async () => handleMachineUpdated(
+        { type: "community:machine.updated", machine: { ...base, daemonVersion: "0.1.54" } },
+        { queryClient: c1 },
+      ))
+      await waitFor(() => expect(h1.result.current.machines[0]?.daemonVersion).toBe("0.1.54"))
+      expect(listCalls).toBe(2)
+      h1.unmount()
+
+      // 3. Unprotected (false) -> no extra refetch on version bump
+      resetOwnerStubForTest()
+      rememberActiveOwnerUserId("u_unprot")
+      setAccountProtectionEnabled("u_unprot", false)
+      load.mockReset()
+      const { client: c2 } = await createCommunityQueryOwner()
+      load.mockImplementation((url: string) =>
+        Promise.resolve(url.endsWith("view=list") ? { machines: [base], complete: true } : { quotas: [] }),
+      )
+      const w2 = ({ children }: PropsWithChildren) => createElement(CommunityTestProvider, { client: c2 }, children)
+      const h2 = renderHook(() => useMachines(), { wrapper: w2 })
+      await waitFor(() => expect(h2.result.current.machines[0]?.daemonVersion).toBe("0.1.7"))
+      await act(async () => handleMachineUpdated(
+        { type: "community:machine.updated", machine: { ...base, daemonVersion: "0.1.55" } },
+        { queryClient: c2 },
+      ))
+      await waitFor(() => expect(h2.result.current.machines[0]?.daemonVersion).toBe("0.1.55"))
+      expect(load.mock.calls.filter(([url]) => url.endsWith("view=list"))).toHaveLength(1)
+      h2.unmount()
+    } finally {
+      resetOwnerStubForTest()
+    }
   })
 
 })

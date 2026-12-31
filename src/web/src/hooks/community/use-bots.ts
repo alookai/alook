@@ -15,6 +15,12 @@ import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import { botProfilePatch, botUsageOptions, botsOptions, type BotSummary, type BotUsageResponse, type BotsResourceResponse } from "@/lib/community/bots/bots"
+import {
+  OwnerEgressDeniedError,
+  withOwnerSign,
+  type OwnerSignSpec,
+} from "@/lib/owner-auth/egress-stub"
+import { resolveBotForOwnerSign, resolveColdProtectionRequired } from "./resolve-bot-sign-meta"
 
 
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
@@ -23,6 +29,32 @@ import { useCommunityMutationOrigin as useBotMutationOrigin } from "./community-
 export type { BotUsageDay, BotTokenUsage, BotSummary, BotCapacitySummary, BotsResourceResponse } from "@/lib/community/bots/bots"
 
 type BotViewInput = { assertActive?: ActiveViewGuard }
+
+async function assertBotNameForSign(
+  context: Pick<BotCommandContext, "client" | "assert">,
+  machineId: string | undefined,
+  botName: string,
+): Promise<void> {
+  if (!machineId || botName) return
+  const requireSignMeta = await resolveColdProtectionRequired(context.client)
+  context.assert()
+  if (requireSignMeta) {
+    throw new OwnerEgressDeniedError("OWNER_SIGN_META_UNAVAILABLE", "Missing bot profile metadata for signing")
+  }
+}
+
+const remoteTeardownSecondary = (agentId: string) => ({
+  field: "remoteTeardownOwnerAuth" as const,
+  scope: "local_clones:teardown_remote" as const,
+  payload: { type: "local_clones:teardown_remote", agentId },
+})
+
+const remoteTeardownSpec = (agentId: string): OwnerSignSpec => ({
+  kind: "control",
+  scope: "local_clones:teardown_remote",
+  bodyField: "remoteTeardownOwnerAuth",
+  payload: { type: "local_clones:teardown_remote", agentId },
+})
 
 export function useBots(options?: { refetchInterval?: number | false; enabled?: boolean }): UseQueryResult<BotsResourceResponse> & { bots: BotSummary[]; profilesPending: boolean } {
   const query = useQuery({ ...botsOptions(), ...options })
@@ -49,6 +81,7 @@ export function useBotUsage(enabled = true): UseQueryResult<BotUsageResponse> {
 
 type BotCommandContext = {
   client: ReturnType<typeof useQueryClient>
+  registry: ReturnType<typeof useBotMutationOrigin>["registry"]
   resources: Query[]
   assert: () => void
   run: <T>(load: (options: ApiRequestOptions) => Promise<T>) => Promise<T>
@@ -76,7 +109,7 @@ function useBotCommand<TInput extends BotViewInput, TResult>(kind: string, execu
       assert()
       const snapshot = beginCommunityProfileSeed(origin.registry)
       const context: BotCommandContext = {
-        client, resources, assert,
+        client, registry: origin.registry, resources, assert,
         run: (load) => origin.runWith(original, load, { signal: input.assertActive?.signal, assertActive: assert }),
         publishProfile: async (patch) => { assert(); await writeCommunityProfilePatches([patch], origin.registry, { snapshot, command: true }) },
         removeProfile: async (id) => { assert(); if (origin.registry) await retireCommunityProfile(id, origin.registry) },
@@ -125,8 +158,20 @@ export function invalidateBotSurfaces(client: ReturnType<typeof useQueryClient>,
 
 export function useCreateBot() {
   return useBotCommand<CreateBotMutationInput, { bot: BotSummary; dmId?: string | null }>("create-command", async ({ assertActive: _assertActive, ...input }, context) => {
+    const botId = `bot_${crypto.randomUUID().replace(/-/g, "")}`
+    const spec = input.machineId.trim() && input.name.trim()
+      ? {
+        kind: "control" as const, scope: "bot:bind", machineId: input.machineId.trim(),
+        payload: {
+          type: "bot:added", botId, name: input.name.trim(),
+          ...(input.description?.trim() ? { description: input.description.trim() } : {}),
+          ...(input.memoryMd ? { seedMemoryMd: input.memoryMd } : {}),
+        },
+        patchBody: { botId },
+      }
+      : null
     const data = await context.run((options) =>
-      webSdk.bots.create<{ bot: BotSummary; dmId?: string | null }>(input, options),
+      webSdk.bots.create<{ bot: BotSummary; dmId?: string | null }>(input, withOwnerSign(options, spec)),
     )
     await context.publishProfile(botProfilePatch(data.bot))
     return data
@@ -140,7 +185,23 @@ export function useSetBotActive() {
   return useBotCommand<SetBotActiveInput, SetBotActiveResponse>("active-command", async ({ id, active }, context) => {
     const key = communityKeys.bots(), resource = context.resources.find((resource) => resource.queryHash === context.client.getQueryCache().find({ queryKey: key, exact: true })?.queryHash)
     const before = resource?.state.dataUpdateCount
-    const data = await context.run((options) => webSdk.bots.setActive<SetBotActiveResponse>(id, active, options))
+    const cachedBot = await resolveBotForOwnerSign(context.client, id)
+    context.assert()
+    const profile = context.registry?.collections.profiles.get(id)
+    const botName = (profile?.name ?? "").trim()
+    const botDesc = profile?.aboutMe?.trim()
+    if (active) await assertBotNameForSign(context, cachedBot?.machineId, botName)
+    const spec: OwnerSignSpec | null = active && cachedBot?.machineId && botName
+      ? {
+        kind: "control", scope: "bot:bind", machineId: cachedBot.machineId,
+        payload: { type: "bot:added", botId: id, name: botName, ...(botDesc ? { description: botDesc } : {}) },
+      }
+      : !active && cachedBot?.allowRemoteMachines === true
+        ? remoteTeardownSpec(id)
+        : null
+    const data = await context.run((options) =>
+      webSdk.bots.setActive<SetBotActiveResponse>(id, active, withOwnerSign(options, spec)),
+    )
     context.assert()
     if (resource && context.client.getQueryCache().find({ queryKey: key, exact: true }) === resource && resource.state.dataUpdateCount === before) context.client.setQueryData<BotsResourceResponse>(key, (current) => {
       if (!current) return current
@@ -185,9 +246,35 @@ export type UpdateBotResponse = {
 
 export function useUpdateBot() {
   return useBotCommand<UpdateBotInput, UpdateBotResponse>("update-command", async ({ id, assertActive: _assertActive, ...input }, context) => {
-    const data = await context.run((options) => webSdk.bots.update<UpdateBotResponse>(id, input, options))
+    const key = communityKeys.bots()
+    const cachedBot = await resolveBotForOwnerSign(context.client, id)
+    context.assert()
+    const profile = context.registry?.collections.profiles.get(id)
+    const nextName = (input.name !== undefined ? input.name : (profile?.name ?? "")).trim()
+    const nextDesc = (input.description !== undefined ? input.description : (profile?.aboutMe ?? "")).trim()
+    const profileChanged = input.name !== undefined || input.description !== undefined
+    if (profileChanged) await assertBotNameForSign(context, cachedBot?.machineId, nextName)
+    const nextInput = input.description !== undefined ? { ...input, description: nextDesc } : input
+    const teardownRemote = input.allowRemoteMachines === false
+    const spec: OwnerSignSpec | null = profileChanged && cachedBot?.machineId && nextName
+      ? {
+        kind: "control", scope: "bot:bind", machineId: cachedBot.machineId,
+        payload: {
+          type: "bot:updated", botId: id, name: nextName,
+          ...(input.description !== undefined ? { description: nextDesc } : nextDesc ? { description: nextDesc } : {}),
+        },
+        ...(teardownRemote ? { secondaryControl: remoteTeardownSecondary(id) } : {}),
+      }
+      : teardownRemote
+        ? remoteTeardownSpec(id)
+        : null
+    const data = await context.run((options) =>
+      webSdk.bots.update<UpdateBotResponse>(id, nextInput, withOwnerSign(options, spec)),
+    )
     await context.publishProfile(botProfilePatch(data.bot))
-    const key = communityKeys.bots(), resource = context.resources.find((resource) => context.client.getQueryCache().find({ queryKey: key, exact: true }) === resource)
+    const resource = context.resources.find(
+      (item) => context.client.getQueryCache().find({ queryKey: key, exact: true }) === item,
+    )
     context.assert()
     if (resource) context.client.setQueryData<BotsResourceResponse>(key, current => current && ({
       ...current,
@@ -236,7 +323,15 @@ export function useDeleteBot() {
   const native = useBotCommand<BotIdInput, void>(
     "delete-command",
     async ({ id }, context) => {
-      await context.run((options) => webSdk.bots.delete(id, options))
+      const cached = await resolveBotForOwnerSign(context.client, id)
+      context.assert()
+      const spec: OwnerSignSpec = {
+        kind: "control", scope: "bot:delete",
+        ...(cached?.machineId ? { machineId: cached.machineId } : {}),
+        payload: { type: "bot:delete", botId: id },
+        ...(cached?.allowRemoteMachines === true ? { secondaryControl: remoteTeardownSecondary(id) } : {}),
+      }
+      await context.run((options) => webSdk.bots.delete(id, withOwnerSign(options, spec)))
       await context.removeProfile(id)
     },
     botIdSurfaceKeys,

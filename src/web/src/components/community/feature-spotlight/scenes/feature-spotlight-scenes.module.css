@@ -1,0 +1,678 @@
+/* Pure-GPU Feature Spotlight Scenes & Option C Modal Chrome
+ * Invariant: ALL keyframes and transitions animate `transform` and `opacity` ONLY.
+ * Light & Dark parity: Dark selectors override CSS custom property values ONLY.
+ */
+
+/* ── Option C Modal Chrome ────────────────────────────────────────────────── */
+
+.heroStageWrap {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-bottom: 1px solid color-mix(in oklch, var(--foreground) 9%, transparent);
+  touch-action: pan-y;
+}
+
+.slideTrack { width: 100%; }
+.slideEnterForward { animation: spSlideInForward 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.slideEnterBackward { animation: spSlideInBackward 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+
+@keyframes spSlideInForward {
+  from { opacity: 0; transform: translate3d(24px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes spSlideInBackward {
+  from { opacity: 0; transform: translate3d(-24px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.closePill {
+  --sp-close-bg: color-mix(in oklch, var(--popover) 84%, transparent);
+  --sp-close-border: color-mix(in oklch, var(--foreground) 14%, transparent);
+  --sp-close-shadow: 0 2px 8px -2px rgb(24 20 14 / 0.16);
+
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 20;
+  border-radius: 9999px;
+  border: 1px solid var(--sp-close-border);
+  background: var(--sp-close-bg);
+  color: var(--foreground);
+  box-shadow: var(--sp-close-shadow);
+}
+
+:global(.dark) .closePill,
+:global([data-theme-mode="dark"]) .closePill,
+:global([data-color-mode="dark"]) .closePill,
+:global([data-tn-mode="dark"]) .closePill {
+  --sp-close-bg: color-mix(in oklch, var(--popover) 78%, transparent);
+  --sp-close-border: color-mix(in oklch, var(--foreground) 18%, transparent);
+  --sp-close-shadow: 0 4px 12px -2px rgb(0 0 0 / 0.55);
+}
+
+.copyBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 6px;
+  min-height: 92px;
+  padding: 18px 20px 14px;
+}
+
+@media (min-width: 640px) {
+  .copyBlock {
+    min-height: 96px;
+    padding: 20px 24px 16px;
+  }
+}
+
+.headline {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--foreground);
+}
+
+.bodyCopy {
+  font-size: 14px;
+  line-height: 1.52;
+  color: var(--muted-foreground);
+  max-width: 48ch;
+}
+
+.splitFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px 18px;
+  border-top: 1px solid color-mix(in oklch, var(--foreground) 7%, transparent);
+}
+
+@media (min-width: 640px) {
+  .splitFooter {
+    padding: 12px 24px 20px;
+  }
+}
+
+.paginationCluster { display: inline-flex; align-items: center; gap: 4px; }
+.paginationArrow { color: var(--muted-foreground); opacity: 0.78; transition: opacity 150ms ease; }
+@media (hover: hover) { .paginationArrow:hover:not(:disabled) { opacity: 1; } }
+
+.carouselDots { display: inline-flex; align-items: center; gap: 2px; }
+
+.carouselDotButton {
+  --sp-dot-bg: color-mix(in oklch, var(--foreground) 20%, transparent);
+  --sp-dot-active: color-mix(in oklch, var(--foreground) 72%, transparent);
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+}
+
+.carouselDotButton:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
+
+.carouselDotPill {
+  display: block;
+  width: 14px;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--sp-dot-bg);
+  transform: scaleX(0.36);
+  opacity: 0.75;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.carouselDotButton[data-active="true"] .carouselDotPill {
+  background: var(--sp-dot-active);
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+:global(.dark) .carouselDotButton,
+:global([data-theme-mode="dark"]) .carouselDotButton,
+:global([data-color-mode="dark"]) .carouselDotButton,
+:global([data-tn-mode="dark"]) .carouselDotButton {
+  --sp-dot-bg: color-mix(in oklch, var(--foreground) 24%, transparent);
+  --sp-dot-active: color-mix(in oklch, var(--foreground) 76%, transparent);
+}
+
+/* ── Shared Scene Stage & Light/Dark Tokens ───────────────────────────────── */
+
+.stage {
+  --sp-stage-bg: color-mix(in oklch, var(--muted) 56%, var(--popover));
+  --sp-stage-grid: color-mix(in oklch, var(--foreground) 6%, transparent);
+  --sp-frame-recessed: var(--surface-recessed);
+  --sp-frame-border: color-mix(in oklch, var(--foreground) 12%, transparent);
+  --sp-frame-shadow: 0 14px 32px -12px rgb(24 20 14 / 0.16), 0 2px 6px -1px rgb(24 20 14 / 0.08);
+  --sp-line-strong: color-mix(in oklch, var(--foreground) 22%, transparent);
+  --sp-line-soft: color-mix(in oklch, var(--foreground) 11%, transparent);
+  --sp-orb-ring: color-mix(in oklch, var(--foreground) 45%, transparent);
+  --sp-orb-shadow: 0 4px 10px -2px rgb(24 20 14 / 0.18);
+
+  --sp-p1-canvas: #f4f6f0;
+  --sp-p1-rail: #e3e7dc;
+  --sp-p1-sidebar: #ebeee4;
+  --sp-p1-surface: #ffffff;
+  --sp-p1-ink: #171a14;
+  --sp-p1-muted: rgba(23, 26, 20, 0.22);
+  --sp-p1-accent: #1d7430;
+  --sp-p1-beam: #7ce669;
+  --sp-p1-aura: radial-gradient(circle at 72% 24%, rgba(124, 230, 105, 0.34), transparent 64%);
+
+  --sp-p2-canvas: #f4f3ef;
+  --sp-p2-rail: #e2e1da;
+  --sp-p2-sidebar: #eae9e2;
+  --sp-p2-surface: #ffffff;
+  --sp-p2-ink: #0f1433;
+  --sp-p2-muted: rgba(15, 20, 51, 0.22);
+  --sp-p2-accent: #2d2de6;
+  --sp-p2-beam: #7c3aed;
+  --sp-p2-stop-1: #2d2de6;
+  --sp-p2-stop-2: #7c01fc;
+  --sp-p2-stop-3: #24fffc;
+  --sp-p2-aura: radial-gradient(circle at 30% 24%, rgba(79, 70, 229, 0.26), transparent 64%);
+
+  --sp-p3-canvas: #fbf4e6;
+  --sp-p3-rail: #ede0c6;
+  --sp-p3-sidebar: #f4e8d1;
+  --sp-p3-surface: #fffaf0;
+  --sp-p3-ink: #241911;
+  --sp-p3-muted: rgba(36, 25, 17, 0.22);
+  --sp-p3-accent: #c97d10;
+  --sp-p3-beam: #d93b1f;
+  --sp-p3-bulb-gold: #eab034;
+  --sp-p3-bulb-vermilion: #d93b1f;
+  --sp-p3-bulb-pine: #0f6e5c;
+  --sp-p3-aura: radial-gradient(circle at 52% 22%, rgba(234, 176, 52, 0.34), transparent 64%);
+
+  --sp-mask-show: #ffffff;
+  --sp-mask-cut: #000000;
+
+  --sp-desktop-wallpaper: linear-gradient(160deg, oklch(0.955 0.012 78), oklch(0.925 0.018 242));
+  --sp-menubar-bg: color-mix(in oklch, var(--popover) 88%, transparent);
+  --sp-menubar-border: color-mix(in oklch, var(--foreground) 10%, transparent);
+  --sp-tray-ink: var(--foreground);
+  --sp-wake-card-bg: var(--card);
+  --sp-wake-card-shadow: 0 18px 34px -12px rgb(24 20 14 / 0.22), 0 2px 8px -2px rgb(24 20 14 / 0.1);
+  --sp-avatar-a: #4f7f78;
+  --sp-avatar-b: #687fa3;
+
+  --sp-phone-bezel: oklch(0.84 0.012 76);
+  --sp-phone-bezel-inner: oklch(0.97 0.008 78);
+  --sp-phone-screen: linear-gradient(175deg, oklch(0.96 0.014 78), oklch(0.915 0.02 246));
+  --sp-phone-shadow: 0 18px 36px -14px rgb(24 20 14 / 0.24), 0 2px 8px -2px rgb(24 20 14 / 0.08);
+  --sp-island-bg: #121316;
+  --sp-island-border: rgba(255, 255, 255, 0.14);
+  --sp-island-bar: #6ee7b7;
+  --sp-widget-bg: color-mix(in oklch, var(--card) 94%, transparent);
+  --sp-widget-shadow: 0 12px 24px -10px rgb(24 20 14 / 0.18), 0 1px 4px rgb(24 20 14 / 0.08);
+  --sp-app-tile: color-mix(in oklch, var(--foreground) 9%, var(--card));
+
+  position: relative;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  min-height: 220px;
+  overflow: hidden;
+  user-select: none;
+  background: var(--sp-stage-bg);
+}
+
+@container (min-width: 460px) {
+  .partnerStack { transform: scale(1.16); }
+  .desktopWindow { transform: scale(1.12); }
+  .phoneBezel { transform: scale(1.1); transform-origin: center bottom; }
+}
+
+:global(.dark) .stage,
+:global([data-theme-mode="dark"]) .stage,
+:global([data-color-mode="dark"]) .stage,
+:global([data-tn-mode="dark"]) .stage {
+  --sp-stage-bg: color-mix(in oklch, var(--muted) 42%, var(--background));
+  --sp-stage-grid: color-mix(in oklch, var(--foreground) 7%, transparent);
+  --sp-frame-border: color-mix(in oklch, var(--foreground) 14%, transparent);
+  --sp-frame-shadow: 0 18px 38px -12px rgb(0 0 0 / 0.56), 0 2px 8px -2px rgb(0 0 0 / 0.36);
+  --sp-line-strong: color-mix(in oklch, var(--foreground) 26%, transparent);
+  --sp-line-soft: color-mix(in oklch, var(--foreground) 12%, transparent);
+  --sp-orb-ring: color-mix(in oklch, var(--foreground) 64%, transparent);
+  --sp-orb-shadow: 0 6px 14px -2px rgb(0 0 0 / 0.48);
+
+  --sp-p1-canvas: #0e100f;
+  --sp-p1-rail: #090a09;
+  --sp-p1-sidebar: #141715;
+  --sp-p1-surface: #1a1e1b;
+  --sp-p1-ink: #eef4ec;
+  --sp-p1-muted: rgba(238, 244, 236, 0.24);
+  --sp-p1-accent: #afff9f;
+  --sp-p1-beam: #afff9f;
+  --sp-p1-aura: radial-gradient(circle at 72% 24%, rgba(175, 255, 159, 0.22), transparent 64%);
+
+  --sp-p2-canvas: #090b12;
+  --sp-p2-rail: #06070d;
+  --sp-p2-sidebar: #101423;
+  --sp-p2-surface: #171c31;
+  --sp-p2-ink: #edf0ff;
+  --sp-p2-muted: rgba(237, 240, 255, 0.24);
+  --sp-p2-accent: #7484ff;
+  --sp-p2-beam: #a855f7;
+  --sp-p2-aura: radial-gradient(circle at 30% 24%, rgba(116, 132, 255, 0.26), transparent 64%);
+
+  --sp-p3-canvas: #120f0a;
+  --sp-p3-rail: #0b0906;
+  --sp-p3-sidebar: #19140d;
+  --sp-p3-surface: #221b12;
+  --sp-p3-ink: #f6e7c8;
+  --sp-p3-muted: rgba(246, 231, 200, 0.24);
+  --sp-p3-accent: #eab034;
+  --sp-p3-beam: #e85a3c;
+  --sp-p3-aura: radial-gradient(circle at 52% 22%, rgba(234, 176, 52, 0.22), transparent 64%);
+
+  --sp-desktop-wallpaper: linear-gradient(160deg, oklch(0.2 0.014 252), oklch(0.15 0.01 70));
+  --sp-menubar-bg: color-mix(in oklch, var(--popover) 84%, transparent);
+  --sp-menubar-border: color-mix(in oklch, var(--foreground) 12%, transparent);
+  --sp-wake-card-shadow: 0 20px 38px -12px rgb(0 0 0 / 0.62), 0 2px 10px -2px rgb(0 0 0 / 0.42);
+  --sp-avatar-a: #5ea097;
+  --sp-avatar-b: #7b96be;
+
+  --sp-phone-bezel: oklch(0.32 0.01 255);
+  --sp-phone-bezel-inner: oklch(0.22 0.01 255);
+  --sp-phone-screen: linear-gradient(175deg, oklch(0.2 0.018 255), oklch(0.14 0.012 72));
+  --sp-phone-shadow: 0 20px 42px -14px rgb(0 0 0 / 0.66), 0 2px 10px -2px rgb(0 0 0 / 0.42);
+  --sp-island-bg: #08090c;
+  --sp-island-border: rgba(255, 255, 255, 0.16);
+  --sp-widget-bg: color-mix(in oklch, var(--card) 92%, transparent);
+  --sp-widget-shadow: 0 14px 28px -10px rgb(0 0 0 / 0.56), 0 1px 4px rgb(0 0 0 / 0.34);
+  --sp-app-tile: color-mix(in oklch, var(--foreground) 11%, var(--card));
+}
+
+.stageGrid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(var(--sp-stage-grid) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+/* ── Scene 1: Partner Themes ──────────────────────────────────────────────── */
+
+.auraLayer { position: absolute; inset: 0; pointer-events: none; }
+.auraLayerOne { background: var(--sp-p1-aura); animation: spPhase1 9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.auraLayerTwo { background: var(--sp-p2-aura); animation: spPhase2 9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.auraLayerThree { background: var(--sp-p3-aura); animation: spPhase3 9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+
+.partnerStack { position: relative; display: flex; flex-direction: column; align-items: center; gap: 16px; }
+
+.workspaceShell {
+  position: relative;
+  width: 296px;
+  height: 152px;
+  border-radius: 14px;
+  border: 1px solid var(--sp-frame-border);
+  box-shadow: var(--sp-frame-shadow);
+  overflow: hidden;
+  background: var(--sp-p1-canvas);
+}
+
+@container (max-width: 420px) {
+  .partnerStack { gap: 10px; }
+  .workspaceShell { width: 228px; height: 117px; border-radius: 11px; }
+}
+
+.workspaceLayer { position: absolute; inset: 0; width: 100%; height: 100%; }
+.workspaceLayerOne { animation: spPhase1 9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.workspaceLayerTwo { animation: spPhase2 9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.workspaceLayerThree { animation: spPhase3 9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+
+.swatchDock { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.swatchSlot { position: relative; display: grid; place-items: center; width: 34px; height: 34px; }
+
+.swatchHalo {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1.5px solid var(--sp-orb-ring);
+  pointer-events: none;
+}
+
+.swatchHaloOne { animation: spHalo1 9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.swatchHaloTwo { animation: spHalo2 9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.swatchHaloThree { animation: spHalo3 9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+
+.swatchOrb {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  overflow: hidden;
+  border: 1px solid var(--sp-frame-border);
+  box-shadow: var(--sp-orb-shadow);
+}
+
+.swatchOrbOne { animation: spOrb1 9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.swatchOrbTwo { animation: spOrb2 9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.swatchOrbThree { animation: spOrb3 9s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+
+@keyframes spPhase1 { 0%, 27% { opacity: 1; } 33%, 93% { opacity: 0; } 100% { opacity: 1; } }
+@keyframes spPhase2 { 0%, 27% { opacity: 0; } 33%, 60% { opacity: 1; } 66%, 100% { opacity: 0; } }
+@keyframes spPhase3 { 0%, 60% { opacity: 0; } 66%, 93% { opacity: 1; } 100% { opacity: 0; } }
+
+@keyframes spOrb1 {
+  0%, 27%, 100% { transform: translate3d(0, -3px, 0) scale(1.12); opacity: 1; }
+  33%, 93% { transform: translate3d(0, 0, 0) scale(0.94); opacity: 0.72; }
+}
+@keyframes spOrb2 {
+  0%, 27%, 66%, 100% { transform: translate3d(0, 0, 0) scale(0.94); opacity: 0.72; }
+  33%, 60% { transform: translate3d(0, -3px, 0) scale(1.12); opacity: 1; }
+}
+@keyframes spOrb3 {
+  0%, 60%, 100% { transform: translate3d(0, 0, 0) scale(0.94); opacity: 0.72; }
+  66%, 93% { transform: translate3d(0, -3px, 0) scale(1.12); opacity: 1; }
+}
+
+@keyframes spHalo1 {
+  0%, 27%, 100% { transform: translate3d(0, -3px, 0) scale(1); opacity: 1; }
+  33%, 93% { transform: translate3d(0, 0, 0) scale(0.76); opacity: 0; }
+}
+@keyframes spHalo2 {
+  0%, 27%, 66%, 100% { transform: translate3d(0, 0, 0) scale(0.76); opacity: 0; }
+  33%, 60% { transform: translate3d(0, -3px, 0) scale(1); opacity: 1; }
+}
+@keyframes spHalo3 {
+  0%, 60%, 100% { transform: translate3d(0, 0, 0) scale(0.76); opacity: 0; }
+  66%, 93% { transform: translate3d(0, -3px, 0) scale(1); opacity: 1; }
+}
+
+/* ── Scene 2: Desktop Silent Launch ───────────────────────────────────────── */
+
+.desktopWindow {
+  position: relative;
+  width: 312px;
+  height: 192px;
+  border-radius: 14px;
+  border: 1px solid var(--sp-frame-border);
+  box-shadow: var(--sp-frame-shadow);
+  background: var(--sp-desktop-wallpaper);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.menuBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  padding-inline: 12px;
+  background: var(--sp-menubar-bg);
+  border-bottom: 1px solid var(--sp-menubar-border);
+}
+
+.menuBarLeft { display: flex; align-items: center; gap: 8px; }
+.menuDot { width: 7px; height: 7px; border-radius: 9999px; background: var(--sp-line-strong); }
+.menuBarPill { width: 24px; height: 4px; border-radius: 9999px; background: var(--sp-line-soft); }
+.menuBarPillShort { width: 16px; height: 4px; border-radius: 9999px; background: var(--sp-line-soft); }
+
+.trayCluster { display: flex; align-items: center; gap: 10px; color: var(--sp-tray-ink); }
+.trayIconSlot { position: relative; display: grid; place-items: center; width: 20px; height: 20px; }
+.trayMark { width: 18px; height: 18px; animation: spTrayNudge 3.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite; }
+
+.trayUnreadRing {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  border: 1px solid currentColor;
+  pointer-events: none;
+  animation: spTrayPulseRing 2.6s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+.desktopBody {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 16px 14px;
+}
+
+.wakeCardFloat { width: 244px; animation: spCardFloat 4.2s ease-in-out infinite; }
+
+.wakeCard {
+  position: relative;
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--sp-frame-border);
+  background: var(--sp-wake-card-bg);
+  box-shadow: var(--sp-wake-card-shadow);
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wakeHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wakeBrandGroup { display: flex; align-items: center; gap: 7px; }
+.wakeTitleBar { width: 58px; height: 6px; border-radius: 9999px; background: var(--sp-line-strong); }
+
+.wakeStatusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 9999px;
+  background: var(--sp-frame-recessed);
+}
+
+.wakeStatusDot { width: 6px; height: 6px; border-radius: 9999px; background: var(--status-online); }
+.wakeStatusBar { width: 22px; height: 4px; border-radius: 9999px; background: var(--sp-line-strong); }
+.wakeRows { display: flex; flex-direction: column; gap: 8px; }
+.wakeRow { display: flex; align-items: center; gap: 8px; }
+.wakeAvatar { width: 20px; height: 20px; border-radius: 9999px; flex-shrink: 0; }
+.wakeAvatarA { background: var(--sp-avatar-a); }
+.wakeAvatarB { background: var(--sp-avatar-b); }
+.wakeLines { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.wakeLinePrimary { height: 5px; border-radius: 9999px; background: var(--sp-line-strong); }
+.wakeLineSecondary { height: 4px; border-radius: 9999px; background: var(--sp-line-soft); }
+
+.wakeUnreadPip {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--inbox-unread);
+  flex-shrink: 0;
+  animation: spSoftBlink 2.6s ease-in-out infinite;
+}
+
+.wakeComposer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 22px;
+  border-radius: 9999px;
+  padding-inline: 9px 5px;
+  background: var(--sp-frame-recessed);
+  border: 1px solid var(--sp-frame-border);
+}
+
+.wakeComposerLine { width: 72px; height: 4px; border-radius: 9999px; background: var(--sp-line-soft); }
+.wakeComposerSend { width: 14px; height: 14px; border-radius: 9999px; background: var(--primary); }
+
+@keyframes spTrayPulseRing {
+  0% { transform: scale(0.85); opacity: 0.78; }
+  62%, 100% { transform: scale(2.4); opacity: 0; }
+}
+@keyframes spTrayNudge {
+  0%, 74%, 100% { transform: scale(1); }
+  82% { transform: scale(1.1); }
+  90% { transform: scale(0.98); }
+}
+@keyframes spCardFloat {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -3px, 0); }
+}
+@keyframes spSoftBlink {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.86); }
+}
+
+/* ── Scene 3: Mobile Widgets & Live Activity ──────────────────────────────── */
+
+.phoneAnchor {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding-top: 20px;
+}
+
+.phoneBezel {
+  width: 226px;
+  height: 226px;
+  padding: 7px 7px 0;
+  border-top-left-radius: 34px;
+  border-top-right-radius: 34px;
+  border: 1px solid var(--sp-frame-border);
+  border-bottom-width: 0;
+  background: var(--sp-phone-bezel);
+  box-shadow: var(--sp-phone-shadow);
+  display: flex;
+  flex-direction: column;
+}
+
+.phoneScreen {
+  flex: 1;
+  border-top-left-radius: 27px;
+  border-top-right-radius: 27px;
+  border: 1px solid var(--sp-phone-bezel-inner);
+  border-bottom-width: 0;
+  background: var(--sp-phone-screen);
+  padding: 12px 13px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  overflow: hidden;
+}
+
+.islandCapsule {
+  width: 152px;
+  height: 30px;
+  border-radius: 9999px;
+  background: var(--sp-island-bg);
+  border: 1px solid var(--sp-island-border);
+  padding-inline: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  transform-origin: center top;
+}
+
+.islandLeft { display: flex; align-items: center; gap: 7px; }
+.islandLines { display: flex; flex-direction: column; gap: 3px; }
+.islandLineTop { width: 44px; height: 4px; border-radius: 9999px; background: rgba(255, 255, 255, 0.78); }
+.islandLineBottom { width: 28px; height: 3px; border-radius: 9999px; background: rgba(255, 255, 255, 0.36); }
+.waveGroup { display: flex; align-items: center; gap: 2.5px; height: 12px; }
+
+.waveBar {
+  width: 2.5px;
+  height: 12px;
+  border-radius: 9999px;
+  background: var(--sp-island-bar);
+  transform-origin: center bottom;
+}
+
+.waveBarOne { animation: spWave1 1.35s ease-in-out infinite; }
+.waveBarTwo { animation: spWave2 1.15s ease-in-out infinite; }
+.waveBarThree { animation: spWave3 1.45s ease-in-out infinite; }
+.waveBarFour { animation: spWave4 1.25s ease-in-out infinite; }
+
+.widgetCard {
+  width: 100%;
+  border-radius: 16px;
+  border: 1px solid var(--sp-frame-border);
+  background: var(--sp-widget-bg);
+  box-shadow: var(--sp-widget-shadow);
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.widgetHeader { display: flex; align-items: center; justify-content: space-between; }
+.widgetTitleGroup { display: flex; align-items: center; gap: 6px; }
+.widgetTitleBar { width: 46px; height: 5px; border-radius: 9999px; background: var(--sp-line-strong); }
+.widgetRows { display: flex; flex-direction: column; gap: 7px; }
+.widgetRow { display: flex; align-items: center; gap: 7px; }
+.widgetAvatar { width: 18px; height: 18px; border-radius: 9999px; flex-shrink: 0; }
+.widgetLines { flex: 1; display: flex; flex-direction: column; gap: 3.5px; }
+.widgetLineTop { height: 4.5px; border-radius: 9999px; background: var(--sp-line-strong); }
+.widgetLineSub { height: 3.5px; border-radius: 9999px; background: var(--sp-line-soft); }
+.appGridRow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; width: 100%; padding-inline: 2px; }
+.appTile { height: 34px; border-radius: 9px; background: var(--sp-app-tile); border: 1px solid var(--sp-frame-border); }
+
+@keyframes spWave1 { 0%, 100% { transform: scaleY(0.42); opacity: 0.72; } 50% { transform: scaleY(0.92); opacity: 1; } }
+@keyframes spWave2 { 0%, 100% { transform: scaleY(0.88); opacity: 1; } 50% { transform: scaleY(0.36); opacity: 0.7; } }
+@keyframes spWave3 { 0%, 100% { transform: scaleY(0.55); opacity: 0.82; } 50% { transform: scaleY(1); opacity: 1; } }
+@keyframes spWave4 { 0%, 100% { transform: scaleY(0.74); opacity: 0.9; } 50% { transform: scaleY(0.34); opacity: 0.68; } }
+
+/* ── Reduced Motion (explicit attribute + OS preference) ─────────────────── */
+
+.stage[data-reduced-motion="true"] .auraLayerOne,
+.stage[data-reduced-motion="true"] .workspaceLayerOne { animation: none; opacity: 1; }
+.stage[data-reduced-motion="true"] .auraLayerTwo,
+.stage[data-reduced-motion="true"] .auraLayerThree,
+.stage[data-reduced-motion="true"] .workspaceLayerTwo,
+.stage[data-reduced-motion="true"] .workspaceLayerThree { animation: none; opacity: 0; }
+.stage[data-reduced-motion="true"] .swatchOrbOne { animation: none; transform: translate3d(0, -3px, 0) scale(1.12); opacity: 1; }
+.stage[data-reduced-motion="true"] .swatchHaloOne { animation: none; transform: translate3d(0, -3px, 0) scale(1); opacity: 1; }
+.stage[data-reduced-motion="true"] .swatchOrbTwo,
+.stage[data-reduced-motion="true"] .swatchOrbThree { animation: none; transform: translate3d(0, 0, 0) scale(0.94); opacity: 0.72; }
+.stage[data-reduced-motion="true"] .swatchHaloTwo,
+.stage[data-reduced-motion="true"] .swatchHaloThree { animation: none; transform: translate3d(0, 0, 0) scale(0.76); opacity: 0; }
+.stage[data-reduced-motion="true"] .trayMark,
+.stage[data-reduced-motion="true"] .wakeCardFloat,
+.stage[data-reduced-motion="true"] .wakeUnreadPip { animation: none; transform: none; opacity: 1; }
+.stage[data-reduced-motion="true"] .trayUnreadRing { animation: none; opacity: 0; }
+.stage[data-reduced-motion="true"] .waveBarOne { animation: none; transform: scaleY(0.55); opacity: 0.82; }
+.stage[data-reduced-motion="true"] .waveBarTwo { animation: none; transform: scaleY(0.92); opacity: 1; }
+.stage[data-reduced-motion="true"] .waveBarThree { animation: none; transform: scaleY(0.72); opacity: 0.9; }
+.stage[data-reduced-motion="true"] .waveBarFour { animation: none; transform: scaleY(0.46); opacity: 0.76; }
+
+@media (prefers-reduced-motion: reduce) {
+  .slideEnterForward, .slideEnterBackward { animation: none; }
+  .carouselDotPill, .paginationArrow { transition: none; }
+  .auraLayerOne, .workspaceLayerOne { animation: none; opacity: 1; }
+  .auraLayerTwo, .auraLayerThree, .workspaceLayerTwo, .workspaceLayerThree { animation: none; opacity: 0; }
+  .swatchOrbOne { animation: none; transform: translate3d(0, -3px, 0) scale(1.12); opacity: 1; }
+  .swatchHaloOne { animation: none; transform: translate3d(0, -3px, 0) scale(1); opacity: 1; }
+  .swatchOrbTwo, .swatchOrbThree { animation: none; transform: translate3d(0, 0, 0) scale(0.94); opacity: 0.72; }
+  .swatchHaloTwo, .swatchHaloThree { animation: none; transform: translate3d(0, 0, 0) scale(0.76); opacity: 0; }
+  .trayMark, .wakeCardFloat, .wakeUnreadPip { animation: none; transform: none; opacity: 1; }
+  .trayUnreadRing { animation: none; opacity: 0; }
+  .waveBarOne { animation: none; transform: scaleY(0.55); opacity: 0.82; }
+  .waveBarTwo { animation: none; transform: scaleY(0.92); opacity: 1; }
+  .waveBarThree { animation: none; transform: scaleY(0.72); opacity: 0.9; }
+  .waveBarFour { animation: none; transform: scaleY(0.46); opacity: 0.76; }
+}

@@ -10,6 +10,8 @@ describe("sanitizeChildEnv", () => {
       alook_proxy_token_extra: "voucher_extra", ALOOK_PROXY_CONFIG: "/tmp/proxy-config.json",
       alook_proxy_config: "/tmp/proxy-config-lower.json", ALOOK_LOCAL_BRIDGE_TOKEN_PATH: "/tmp/bridge.token",
       alook_local_bridge_token: "bridge_raw", ALOOK_PAGE_SERVICE_KEY: "page_service_secret",
+      ALOOK_DESKTOP_NATIVE_REBIND_SECRET: "rebind_secret_123456789012345678901234567890",
+      alook_desktop_native_rebind_secret: "rebind_secret_lower",
       npm_config_package: "@alook/daemon@latest", NPM_CONFIG_PACKAGE: "@alook/daemon@0.1.60",
       PATH: "/custom/bin", HOME: "/home/dev", ALOOK_DATA_DIR: "/home/dev/.alook",
       ALOOK_CLI: "/usr/local/bin/alook", ALOOK_SERVER_URL: "https://alook.ai",

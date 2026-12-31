@@ -6,6 +6,7 @@ import { PII_TEXT_MAX_BYTES, utf8ByteLength, type PiiOperation, type PiiSnapshot
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useMachineCommandRpc } from "./use-machine-command-rpc"
+import { isOwnerSignCancelled, withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { webSdk } from "@/lib/alook-sdk"
 
 export type BotPiiState = {
@@ -42,8 +43,19 @@ export function useBotPii(botId: string, machineId: string, online: boolean) {
   const run = useMachineCommandRpc<BotPiiState, PiiOperation>({
     scopeKey: `pii:${machineId}:${botId}`,
     queryKey: key,
-    dispatch: (requestId, operation, options) =>
-      webSdk.bots.runPiiOperation(botId, requestId, operation, options),
+    dispatch: (requestId, operation, options) => {
+      const weakening = operation.action === "remove" || (operation.action === "setEnabled" && !operation.enabled)
+      const signedOpts = withOwnerSign(
+        options,
+        weakening
+          ? {
+            kind: "control", scope: "pii:manage", machineId,
+            payload: { type: "pii:manage", botId, operation },
+          }
+          : null,
+      )
+      return webSdk.bots.runPiiOperation(botId, requestId, operation, signedOpts)
+    },
     active: online && connected,
     canStart: (current) => current?.status !== "pending",
     onStart: (requestId, operation) => {
@@ -53,9 +65,13 @@ export function useBotPii(botId: string, machineId: string, online: boolean) {
     classify: (current, requestId) =>
       current?.requestId !== requestId ? "failed" : current.status === "pending" ? "pending" : current.status === "complete" ? "success" : "failed",
     onFail: (requestId, operation, reason, error) => {
-      const code = error instanceof Error && error.message ? error.message : undefined
       const current = client.getQueryData<BotPiiState>(key)
       if (current?.requestId !== requestId || current.status !== "pending") return
+      if (isOwnerSignCancelled(error)) {
+        client.setQueryData<BotPiiState>(key, { requestId: "", status: "complete", snapshot: current.snapshot })
+        return
+      }
+      const code = error instanceof Error && error.message ? error.message : undefined
       client.setQueryData<BotPiiState>(key, {
         ...current,
         status: "error",

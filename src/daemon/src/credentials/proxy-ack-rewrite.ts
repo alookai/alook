@@ -88,6 +88,9 @@ export async function prepareRequestBodyAndAckState(params: {
   const isPageArchiveWrite =
     (matched?.spec.id === "pages.collection" && req.method === "POST")
     || (matched?.spec.id === "pages.update" && req.method === "PUT");
+  const isScheduleWrite =
+    (matched?.spec.id === "schedule.events.collection" && req.method === "POST")
+    || (matched?.spec.id === "schedule.events.item" && req.method === "PATCH");
   const piiSubjectId = reg.agentId;
   const failPii = (error: unknown): { handled: true } => {
     logPiiFailure(error, { botId: piiSubjectId, route: matched?.spec.id ?? "proxy.request", log });
@@ -220,7 +223,7 @@ export async function prepareRequestBodyAndAckState(params: {
       return failPii(error);
     }
     if (res.destroyed) return { handled: true };
-  } else if (isCommunitySend || isMessageForward || isCommunityInboxPull || isCloneApprovalCard) {
+  } else if (isCommunitySend || isMessageForward || isCommunityInboxPull || isCloneApprovalCard || isScheduleWrite) {
     if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
       req.resume();
       writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
@@ -284,18 +287,21 @@ export async function prepareRequestBodyAndAckState(params: {
             forwardMessageRefs = bodyObj.messageRefs.filter((v): v is string => typeof v === "string");
           }
         }
+        const isMsgOrPull = isCommunitySend || isMessageForward || isCommunityInboxPull;
         const needPullScope = isCommunityInboxPull && (Boolean(reg.clone?.ownerDmChannelId) || !reg.clone);
         if (
-          "ack" in bodyObj || "ackCursors" in bodyObj
+          (isMsgOrPull && ("ack" in bodyObj || "ackCursors" in bodyObj))
           || ((isCommunitySend || isMessageForward) && ("piiSpans" in bodyObj || "skipAlignment" in bodyObj))
           || hasUtf8Bom || needPullScope || isCloneApprovalCard
         ) {
-          const rawAck = bodyObj.ack;
+          const rawAck = isMsgOrPull ? bodyObj.ack : undefined;
           const rewritten: Record<string, unknown> = { ...bodyObj };
           // Never pass caller-supplied raw `ackCursors`, `piiSpans`, or `skipAlignment` through the proxy;
           // only daemon-managed beacons/PII filtering/alerts may populate them.
-          delete rewritten.ack;
-          delete rewritten.ackCursors;
+          if (isMsgOrPull) {
+            delete rewritten.ack;
+            delete rewritten.ackCursors;
+          }
           if (isCommunitySend || isMessageForward) {
             delete rewritten.piiSpans;
             delete rewritten.skipAlignment;

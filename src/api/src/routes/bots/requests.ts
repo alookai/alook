@@ -158,11 +158,16 @@ export const botsRequestRoutes = new Hono<AppEnv>()
             db,
             actor.userId,
             owner,
-            result.row.bots.flatMap((item) =>
-              item.createdBot
-                ? [{ ...item.createdBot, description: item.description, machineId: item.machineId }]
-                : [],
-            ),
+            result.row.bots.flatMap((item) => {
+              if (!item.createdBot) return []
+              const botOwnerAuth = body.ownerAuthByBotId?.[item.createdBot.id] ?? body.ownerAuth
+              return [{
+                ...item.createdBot,
+                description: item.description,
+                machineId: item.machineId,
+                ...(botOwnerAuth ? { ownerAuth: botOwnerAuth } : {}),
+              }]
+            }),
             { executionCtx: tryGetExecutionCtx(c) },
           )
         }
@@ -356,6 +361,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
             ...createSpec,
             provider: row.spec.provider,
             ...pickTriggerCredentials(body),
+            ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}),
           })
           if (!merged.success) {
             await release()
@@ -412,6 +418,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
             const merged = BotWebhookUpdateSchema.safeParse({
               ...restUpdate,
               ...providedCredentials,
+              ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}),
             })
             if (!merged.success) {
               await release()
@@ -455,6 +462,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
             ownedBot,
             ownedBot.id,
             targetId,
+            body.ownerAuth,
           )
           if (!removed.ok) {
             await release()
@@ -483,6 +491,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
             ownedBot,
             targetId,
             senderId,
+            body.ownerAuth,
           )
           if (!allowed.ok) {
             await release()

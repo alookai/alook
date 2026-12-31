@@ -22,6 +22,7 @@ import {
   handleMachineNap,
   handleMachineReset,
   handleMachineLifecycleCommand,
+  handleMachineOwnerRevocationList,
   handleMachineRuntimeUpdate,
   handleMachineTunnel,
 } from "./routes/community-machine-lifecycle"
@@ -32,6 +33,7 @@ import {
 } from "./routes/community-machine-switch"
 import { handleHealth, handleInternalReady } from "./routes/health"
 import { handleOwnerSchedule } from "./routes/owner-schedule"
+import { handleOwnerSecurity } from "./routes/owner-security"
 import { handleBatchPresence } from "./routes/presence"
 import { handleRateLimit } from "./routes/rate-limit"
 import { log, type RouterContext } from "./router-context"
@@ -138,6 +140,8 @@ export default {
     if (response) return response
     response = await handleMachineRuntimeUpdate(context)
     if (response) return response
+    response = await handleMachineOwnerRevocationList(context)
+    if (response) return response
     response = await handleMachineBatchReset(context)
     if (response) return response
     response = await handleMachineModelSwitch(context)
@@ -151,6 +155,8 @@ export default {
     response = await handleMachineForceClose(context)
     if (response) return response
     response = await handleOwnerSchedule(context)
+    if (response) return response
+    response = await handleOwnerSecurity(context)
     if (response) return response
 
     return handleUpgrade(context)

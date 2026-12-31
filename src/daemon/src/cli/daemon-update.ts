@@ -2,7 +2,8 @@ import { readDaemonOwnership, sameDaemonOwnership } from "./daemon-ownership.js"
 import * as fs from "node:fs";
 import { spawn } from "node:child_process";
 import { parseReleaseVersion, releaseVersionGte } from "@alook/shared";
-import { sanitizeChildEnv } from "@alook/shared/child-env";
+import { consumeEnvVarCaseInsensitive, sanitizeChildEnv } from "@alook/shared/child-env";
+import { LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV } from "../auth/daemon-gateway.js";
 import { readDaemonVersion } from "../version.js";
 import { resolveDaemonInstallSource } from "./daemon-install-source.js";
 import { daemonResume } from "./daemon-start.js";
@@ -52,10 +53,17 @@ function terminateRollbackChild(child: ReturnType<typeof spawn>, env: NodeJS.Pro
 
 async function spawnRollbackResume(
   file: string, argv: string[], env: NodeJS.ProcessEnv, baseDir: string, machineId: string, timeoutMs = 25_000,
+  nativeRebindSecret?: string,
 ): Promise<void> {
   const fd = openUpdateLog(baseDir, machineId);
   try {
-    const child = spawn(file, argv, { env: sanitizeChildEnv(env), shell: false, windowsHide: true, stdio: ["ignore", fd, fd] });
+    const child = spawn(file, argv, {
+      env: sanitizeChildEnv(
+        env,
+        nativeRebindSecret ? { [LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV]: nativeRebindSecret } : undefined,
+      ),
+      shell: false, windowsHide: true, stdio: ["ignore", fd, fd],
+    });
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       let timedOut = false;
@@ -110,6 +118,7 @@ export async function daemonReplace(opts: {
   lockTimeoutMs?: number;
   rollbackTimeoutMs?: number;
 }): Promise<void> {
+  const nativeRebindSecret = consumeEnvVarCaseInsensitive(LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV)?.trim();
   if (!REQUEST_ID_PATTERN.test(opts.requestId)) throw new Error("invalid replacement request id");
   const baseDir = opts.baseDir ?? process.env.ALOOK_DATA_DIR;
   if (!baseDir) throw new Error("daemon replace requires --base-dir");
@@ -171,7 +180,12 @@ export async function daemonReplace(opts: {
           }
         }, opts.lockTimeoutMs);
       }
-      await daemonResume({ id: opts.id, baseDir, requestId: opts.requestId });
+      await daemonResume({
+        id: opts.id,
+        baseDir,
+        requestId: opts.requestId,
+        ...(nativeRebindSecret ? { nativeRebindSecret } : {}),
+      });
       appendUpdateLog(baseDir, opts.id, "replacement_ready", { version: currentVersion });
     } catch (error) {
       appendUpdateLog(baseDir, opts.id, "replacement_start_failed", { error });
@@ -188,7 +202,7 @@ export async function daemonReplace(opts: {
         const [rbFile, rbArgs, rbEnv] = installSource === "managed-slot"
           ? [process.execPath, ["--use-system-ca", managedSlotEntryPath(managedRoot!, livePriorVersion), "daemon", "resume", "--id", opts.id, "--base-dir", baseDir, "--request-id", opts.requestId], { ...process.env, ALOOK_INSTALL_SOURCE: "managed-slot", ALOOK_MANAGED_ROOT: managedRoot!, ALOOK_DAEMON_SLOT_ID: livePriorVersion }]
           : [npmLaunch!.file, [...npmLaunch!.prefixArgs, ...fixedNpmArgs({ packageSpec: packageSpec(baseDir, opts.id, livePriorVersion), command: "resume", machineId: opts.id, baseDir, requestId: opts.requestId })], envWithNodeDirOnPath(process.env, process.execPath, process.platform)];
-        await spawnRollbackResume(rbFile, rbArgs, rbEnv, baseDir, opts.id, opts.rollbackTimeoutMs);
+        await spawnRollbackResume(rbFile, rbArgs, rbEnv, baseDir, opts.id, opts.rollbackTimeoutMs, nativeRebindSecret);
       } catch (rollbackError) {
         if ((rollbackError as { code?: unknown } | undefined)?.code === "rollback_child_still_alive") {
           keepLockForLiveRollback = true;

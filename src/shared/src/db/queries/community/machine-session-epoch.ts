@@ -187,7 +187,11 @@ async function transitionLiveLease(
       const nextTimeZone = command.metadata.timeZone ?? prior.timeZone;
       const incomingFingerprint = normalizeDeviceFingerprint(command.metadata.deviceFingerprint);
       const nextDeviceFingerprint = prior.deviceFingerprint ?? incomingFingerprint ?? null;
-      const nextMetadata = mergeMachineMetadata(prior.metadata, command.metadata.metadata);
+      const nextMetadata = mergeMachineMetadata(
+        prior.metadata,
+        command.metadata.metadata,
+        ["ownerSecurity"],
+      );
       const nextAvailableRuntimes = command.metadata.availableRuntimes !== undefined
         ? command.metadata.availableRuntimes
         : prior.availableRuntimes;

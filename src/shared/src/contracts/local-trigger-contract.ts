@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OWNER_AUTH_ERROR_CODES, OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
 
 export const LOCAL_TRIGGERS_CAPABILITY = "local-triggers-v1";
 export const LOCAL_TRIGGERS_MAX_PER_BOT = 32;
@@ -51,6 +52,7 @@ export const LocalTriggerOperationSchema = z.discriminatedUnion("action", [
 
 export const LocalTriggerRequestSchema = z.strictObject({
   operation: LocalTriggerOperationSchema,
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 
 export const LocalTriggerCommandSchema = z.strictObject({
@@ -58,6 +60,7 @@ export const LocalTriggerCommandSchema = z.strictObject({
   requestId: z.string().min(1).max(128),
   botId: z.string().min(1).max(128),
   operation: LocalTriggerOperationSchema,
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 
 export const LocalTriggerRpcErrorCodeSchema = z.enum([
@@ -66,6 +69,7 @@ export const LocalTriggerRpcErrorCodeSchema = z.enum([
   "BOT_INACTIVE",
   "TRIGGER_UNAVAILABLE",
   "INVALID_REQUEST",
+  ...OWNER_AUTH_ERROR_CODES,
 ]);
 
 export const LocalTriggerRpcResultSchema = z.discriminatedUnion("status", [

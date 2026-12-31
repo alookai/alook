@@ -619,6 +619,54 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     expect(setTimeoutSpy).toHaveBeenCalledWith(15_000, expect.any(Function));
   });
 
+  it("handles /v1/owner-trust/* 404 when ownerIngress is absent and drains GET requests when present", async () => {
+    const noTrust = await startTestBridge("owner-trust-absent", {
+      machineId: "cm_no_trust",
+      authTokenPath: null,
+      localServices: {},
+    });
+    const missing = await noTrust.request("GET", "/v1/owner-trust/status");
+    expect(missing.status).toBe(404);
+    expect(missing.json).toEqual({ error: "owner trust store unavailable" });
+
+    const onChanged = vi.fn();
+    const handleLocalTrustRequest = vi.fn(() => ({
+      status: 200,
+      body: { ok: true, pinned: true },
+      readyChanged: true,
+      trustRootChanged: false,
+    }));
+    const withTrust = await startTestBridge("owner-trust-present", {
+      machineId: "cm_with_trust",
+      authTokenPath: null,
+      localServices: {
+        ownerUserId: "u_owner",
+        ownerIngress: { handleLocalTrustRequest } as never,
+        onOwnerTrustChanged: onChanged,
+      },
+    });
+    const statusRes = await withTrust.request("GET", "/v1/owner-trust/status");
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.json).toEqual({ ok: true, pinned: true });
+    expect(handleLocalTrustRequest).toHaveBeenCalledWith(expect.objectContaining({
+      method: "GET",
+      pathname: "/v1/owner-trust/status",
+      record: undefined,
+      daemonOwnerUserId: "u_owner",
+    }));
+    expect(onChanged).toHaveBeenCalledWith({ readyChanged: true, trustRootChanged: false });
+
+    const postRes = await withTrust.request("POST", "/v1/owner-trust/bootstrap", {
+      body: { ownerUserId: "u_owner" },
+    });
+    expect(postRes.status).toBe(200);
+    expect(handleLocalTrustRequest).toHaveBeenCalledWith(expect.objectContaining({
+      method: "POST",
+      pathname: "/v1/owner-trust/bootstrap",
+      record: { ownerUserId: "u_owner" },
+    }));
+  });
+
   it("enforces auth, owner header, strict machineId-only body, timeout, and slow-reprobe survival on POST /v1/runtimes/reprobe", async () => {
     let mode: "slow_ok" | "timeout" | "stopping" | "boom" = "slow_ok";
     const reprobeRuntimes = vi.fn(async () => {

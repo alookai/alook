@@ -15,6 +15,7 @@ import {
   makeHumanSession,
   makeMockDbServices,
   makeRunnerKeyAuth,
+  makeSampleOwnerAuth,
   mockSharedDbQueries,
 } from "../route-test-helpers"
 
@@ -1083,5 +1084,51 @@ describe("community bots webhook and IM trigger routes", () => {
     q.communityBotWebhook.updateEmailSendApprovalDmCardStatus.mockRejectedValueOnce(new Error("d1 transient"))
     expect((await decideEmail(decideBody, envApproved)).status).toBe(200)
     expect(wsPayloads.filter((p) => p.body?.type === WS_EVENTS.MESSAGE_UPDATED)).toEqual([])
+  })
+
+  it("pushes im:config_sync action set_enabled on toggle-only PATCH and upsert on field edit", async () => {
+    const pushed: Record<string, unknown>[] = []
+    const wsFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.body) pushed.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+      return Response.json({ ok: true })
+    })
+    const env = makeEnv(wsFetch)
+    const wechatRow = makeImRow("wechat", {
+      id: "wh_wc_1",
+      transport: "daemon_poll",
+      enabled: false,
+      name: "WeChat",
+      instruction: "",
+    })
+    const sampleOwnerAuth = makeSampleOwnerAuth({ keyId: "A".repeat(22), pubKey: "B".repeat(43), scope: "im:policy" })
+    const patchCases: Array<{
+      existing: typeof wechatRow
+      updated: typeof wechatRow
+      patch: Record<string, unknown>
+      expected: Record<string, unknown>
+    }> = [
+      {
+        existing: wechatRow,
+        updated: { ...wechatRow, enabled: true },
+        patch: { enabled: true },
+        expected: { action: "set_enabled", enabled: true },
+      },
+      {
+        existing: { ...wechatRow, enabled: true },
+        updated: { ...wechatRow, enabled: true, name: "WeChat VIP" },
+        patch: { enabled: true, name: "WeChat VIP" },
+        expected: { action: "upsert", name: "WeChat VIP" },
+      },
+    ]
+    for (const c of patchCases) {
+      pushed.length = 0
+      q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(c.existing)
+      q.communityBotWebhook.updateBotWebhook.mockResolvedValueOnce(c.updated)
+      expect((await patchWh("wh_wc_1", { ...c.patch, ownerAuth: sampleOwnerAuth }, { env })).status).toBe(200)
+      expect(pushed).toContainEqual(expect.objectContaining({
+        type: "im:config_sync", botId: "bot-1", triggerId: "wh_wc_1", provider: "wechat",
+        ...c.expected, ownerAuth: sampleOwnerAuth,
+      }))
+    }
   })
 })

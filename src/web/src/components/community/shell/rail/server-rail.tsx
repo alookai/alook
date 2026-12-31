@@ -714,7 +714,17 @@ function ServerRailContent({
                 data-slot="community-rail-folder-backdrop"
                 data-folder-motion={animateRailDisplacement && !isMega ? "true" : undefined}
                 style={showExpandedLayout ? { transformOrigin: "top center" } : undefined}
-                className={`pointer-events-none absolute bg-accent/50 dark:bg-accent ${showExpandedLayout ? "inset-x-1 inset-y-0 rounded-[12px]" : `inset-x-2 top-0 h-10 ${active ? "rounded-xl" : "rounded-[18px] group-hover/folder:rounded-xl"}`} ${operation === "combine" ? "ring-2 ring-primary" : ""}`}
+                className={`pointer-events-none absolute bg-foreground/8 ${
+                  showExpandedLayout
+                    ? "inset-x-1 inset-y-0 rounded-[12px]"
+                    : `inset-x-2 top-0 h-10 ${
+                        active ? "rounded-xl" : "rounded-[18px] group-hover/folder:rounded-xl"
+                      }`
+                } ${
+                  operation === "combine"
+                    ? "ring-2 ring-primary"
+                    : "ring-1 ring-inset ring-foreground/10"
+                }`}
               />
               {operation && operation !== "combine" && <span data-slot="community-server-rail-insert" className={`pointer-events-none absolute inset-x-2 z-10 h-0.5 rounded-full bg-primary ${operation === "reorder-before" ? "-top-1 -translate-y-1/2" : "-bottom-1 translate-y-1/2"}`} />}
               <div

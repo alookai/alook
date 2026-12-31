@@ -1,4 +1,5 @@
-import { isValidLocalMachineId, MachineUpdateRuntimeCommandSchema } from "@alook/shared"
+import { isValidLocalMachineId, MachineUpdateRuntimeCommandSchema, readBoundedTextRequest } from "@alook/shared"
+import { OwnerAuthEnvelopeSchema, OwnerRevocationListHostCommandSchema } from "@alook/shared/owner-auth"
 import { relayTunnelToMachine } from "../ws-durable/machine-control"
 import {
   dispatchMachineCommandRoute,
@@ -26,7 +27,28 @@ export async function handleMachineLifecycleCommand({ request, env, url, traceId
   const reqLog = log.child({ traceId, machineId })
   reqLog.debug("forwarding machine lifecycle command", { command })
 
-  const outcome = await forwardMachineCommand(env, machineId, destination, JSON.stringify({ type: command }), { gated })
+  let frame: Record<string, unknown> = { type: command }
+  if (command === "machine:update" && request.body !== null) {
+    const read = await readBoundedTextRequest(request, 64 * 1024)
+    if (!read.ok) return Response.json({ error: "invalid json" }, { status: read.reason === "oversized" ? 413 : 400 })
+    if (read.text.trim().length > 0) {
+      let parsedJson: unknown
+      try {
+        parsedJson = JSON.parse(read.text)
+      } catch {
+        return Response.json({ error: "invalid json" }, { status: 400 })
+      }
+      const rawAuth = parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)
+        ? (parsedJson as Record<string, unknown>).ownerAuth
+        : undefined
+      if (rawAuth !== undefined) {
+        const checked = OwnerAuthEnvelopeSchema.safeParse(rawAuth)
+        if (!checked.success) return Response.json({ error: "invalid ownerAuth" }, { status: 400 })
+        frame = { type: command, ownerAuth: checked.data }
+      }
+    }
+  }
+  const outcome = await forwardMachineCommand(env, machineId, destination, JSON.stringify(frame), { gated })
   if (outcome.kind === "resolution-failed") {
     reqLog.error("failed to resolve machine doNames", { command, err: outcome.cause })
     return Response.json({ error: "failed to resolve machine" }, { status: 503 })
@@ -50,6 +72,26 @@ export async function handleMachineRuntimeUpdate(context: RouterContext): Promis
       const parsed = MachineUpdateRuntimeCommandSchema.safeParse(
         raw && typeof raw === "object" && !Array.isArray(raw)
           ? { type: "machine:update_runtime", ...(raw as Record<string, unknown>) }
+          : null,
+      )
+      return parsed.success ? (parsed.data as unknown as Record<string, unknown>) : null
+    },
+  })
+}
+
+export async function handleMachineOwnerRevocationList(context: RouterContext): Promise<Response | null> {
+  return dispatchMachineCommandRoute(context, {
+    pattern: /^\/community-machine\/by-id\/([^/]+)\/forward-owner-revocation-list$/,
+    destination: "/owner-revocation-list",
+    gated: true,
+    invalidJsonError: "invalid json",
+    invalidPayloadError: "invalid owner revocation list payload",
+    resolveErrorLog: "failed to resolve machine doNames for owner revocation list",
+    forwardError: "failed to forward owner revocation list",
+    parseFrame: (raw) => {
+      const parsed = OwnerRevocationListHostCommandSchema.safeParse(
+        raw && typeof raw === "object" && !Array.isArray(raw)
+          ? { type: "owner:revocation_list", ...(raw as Record<string, unknown>) }
           : null,
       )
       return parsed.success ? (parsed.data as unknown as Record<string, unknown>) : null

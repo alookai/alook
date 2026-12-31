@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation"
 import { NotFoundContent } from "@/components/layout/not-found-content"
 import { SignupTracker } from "@/components/runtime/signup-tracker"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { useLocaleDocumentTitle } from "@/hooks/use-locale-document-title"
 import { NATIVE_APP_HOME_PATH } from "@/lib/native-app-routes"
 import { InviteAcceptClient } from "./invite-accept-client"
 import { InviteLoadingSkeleton, InviteShellFrame } from "./invite-shell-frame"
@@ -17,6 +18,7 @@ function parseInviteTokenFromPathname(pathname: string | null): string | null {
 }
 
 export function InviteShellClient() {
+  useLocaleDocumentTitle()
   const hydrated = useHydratedClient()
   const pathname = usePathname()
   if (!hydrated) {

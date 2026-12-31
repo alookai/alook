@@ -1231,6 +1231,7 @@
         "CommunityBootstrap",
         "CommunityShell",
         "LazyDesktopRuntimeBootHost",
+        "LazyOwnerDeviceAuthHost",
         "ProfileAccountBoundary"
       ],
       "kind": "environment",
@@ -3248,7 +3249,8 @@
       "application": "Web",
       "candidates": [
         "MePrivacyPage",
-        "PrivacyPageShell"
+        "PrivacyPageShell",
+        "TrustedDevicesTab"
       ],
       "kind": "composition",
       "examples": [
@@ -4290,6 +4292,96 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/feature-spotlight/feature-spotlight-dialog.tsx",
+      "application": "Web",
+      "candidates": [
+        "FeatureSpotlightDialog",
+        "SpotlightSlideVisual"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-feature-spotlight--desktop-partner-themes-light",
+          "region": "Option C desktop fullBleed feature spotlight carousel in Light mode"
+        },
+        {
+          "story": "web-business-feature-spotlight--desktop-partner-themes-dark",
+          "region": "Option C desktop fullBleed feature spotlight carousel in Dark mode"
+        },
+        {
+          "story": "web-business-feature-spotlight--mobile-compact-light",
+          "region": "Option C mobile fullBleed feature spotlight carousel in Light mode"
+        },
+        {
+          "story": "web-business-feature-spotlight--media-slide-light",
+          "region": "Option C feature spotlight rendering a raster media slide"
+        }
+      ],
+      "reason": "The authored stories mount FeatureSpotlightDialog directly across Desktop and Mobile fullBleed dialogs, Light and Dark modes, en and zh-CN locales, and scene plus raster media slides."
+    },
+    {
+      "source": "src/web/src/components/community/feature-spotlight/scenes/desktop-silent-launch-scene.tsx",
+      "application": "Web",
+      "candidates": [
+        "DesktopSilentLaunchScene",
+        "MonochromeTrayMark",
+        "TraySystemGlyphs"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-feature-spotlight--desktop-silent-launch-light",
+          "region": "Desktop Silent Launch menu-bar tray pulse and wake card in Light mode"
+        },
+        {
+          "story": "web-business-feature-spotlight--desktop-silent-launch-dark",
+          "region": "Desktop Silent Launch menu-bar tray pulse and wake card in Dark mode"
+        }
+      ],
+      "reason": "Rendered directly inside FeatureSpotlightDialog for the desktop-silent-launch scene slide."
+    },
+    {
+      "source": "src/web/src/components/community/feature-spotlight/scenes/mobile-widgets-scene.tsx",
+      "application": "Web",
+      "candidates": [
+        "MobileWidgetsScene",
+        "UnreadCountBadgeSvg"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-feature-spotlight--desktop-mobile-widgets-light",
+          "region": "Mobile Widgets Dynamic Island and home screen digest card in Light mode"
+        },
+        {
+          "story": "web-business-feature-spotlight--desktop-mobile-widgets-dark",
+          "region": "Mobile Widgets Dynamic Island and home screen digest card in Dark mode"
+        }
+      ],
+      "reason": "Rendered directly inside FeatureSpotlightDialog for the mobile-widgets scene slide."
+    },
+    {
+      "source": "src/web/src/components/community/feature-spotlight/scenes/partner-themes-scene.tsx",
+      "application": "Web",
+      "candidates": [
+        "MiniWorkspaceSvg",
+        "PartnerThemesScene",
+        "SwatchOrbSvg"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-feature-spotlight--desktop-partner-themes-light",
+          "region": "Partner Themes layered mini-workspace crossfade and swatch orbs in Light mode"
+        },
+        {
+          "story": "web-business-feature-spotlight--desktop-partner-themes-dark",
+          "region": "Partner Themes layered mini-workspace crossfade and swatch orbs in Dark mode"
+        }
+      ],
+      "reason": "Rendered directly inside FeatureSpotlightDialog for the partner-themes scene slide."
+    },
+    {
       "source": "src/web/src/components/community/group-dm-avatar.tsx",
       "application": "Web",
       "candidates": [
@@ -4399,7 +4491,8 @@
         "MachineCard",
         "MachineCardBody",
         "MachineCardFrame",
-        "MachineCardWithAccounts"
+        "MachineCardWithAccounts",
+        "ProtectionBadge"
       ],
       "kind": "composition",
       "examples": [
@@ -4589,6 +4682,62 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/machines/trusted-devices-dialogs.tsx",
+      "application": "Web",
+      "candidates": [
+        "DesktopApprovalPrompt",
+        "DeviceApprovalRequestDialog",
+        "DeviceProtectionHelpDialog",
+        "DeviceRow",
+        "Icon",
+        "SecurityCodeBox"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-trusted-devices--mobile-enter-code",
+          "region": "Mobile DeviceApprovalRequestDialog with 6-digit numeric verification code input"
+        },
+        {
+          "story": "web-business-trusted-devices--desktop-show-code",
+          "region": "Main Computer DesktopApprovalPrompt showing the 6-digit verification code"
+        },
+        {
+          "story": "web-business-trusted-devices--desktop-secondary-blocking",
+          "region": "Non-dismissible blocking verification modal for secondary desktop with Sign out and Lost your main computer? escape hatches"
+        },
+        {
+          "story": "web-business-trusted-devices--help-dialog",
+          "region": "On-demand DeviceProtectionHelpDialog plain-language protection overview"
+        }
+      ],
+      "reason": "The authored stories mount the real DeviceApprovalRequestDialog, DesktopApprovalPrompt, and DeviceProtectionHelpDialog components."
+    },
+    {
+      "source": "src/web/src/components/community/machines/trusted-devices-section.tsx",
+      "application": "Web",
+      "candidates": [
+        "TrustedDevicesSection",
+        "TrustedDevicesTab"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-trusted-devices--trusted-devices-main-computer",
+          "region": "TrustedDevicesSection (main computer role)"
+        },
+        {
+          "story": "web-business-trusted-devices--trusted-devices-secondary-desktop",
+          "region": "TrustedDevicesSection showing emergency local recovery on secondary desktop"
+        },
+        {
+          "story": "web-business-trusted-devices--trusted-devices-mobile",
+          "region": "TrustedDevicesSection 390px mobile layout with quiet main-computer guidance"
+        }
+      ],
+      "reason": "The authored stories mount TrustedDevicesSection across all 3 viewerRole states."
     },
     {
       "source": "src/web/src/components/community/members/add-members-dialog.tsx",
@@ -7964,6 +8113,16 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/shell/owner-device-auth-host.tsx",
+      "application": "Web",
+      "candidates": [
+        "OwnerDeviceAuthHost"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Global authenticated WS/owner-auth host renders null at rest and lazily mounts the non-dismissible DeviceApprovalRequestDialog (covered by Web/Business/Trusted Devices stories); runtime pairing, desktop approval, and takeover wiring are verified by owner-device-auth-host.dom.test.tsx."
+    },
+    {
       "source": "src/web/src/components/community/shell/owner-server-delete-route-guard.tsx",
       "application": "Web",
       "candidates": [
@@ -8523,6 +8682,22 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/user-bar/main-computer-setup-banner.tsx",
+      "application": "Web",
+      "candidates": [
+        "MainComputerSetupBanner",
+        "MainComputerSetupBannerView"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-trusted-devices--sidebar-setup-main-computer-warning",
+          "region": "Compact Desktop-only sidebar warning pill shown above UserBar when machines exist and no main computer is configured"
+        }
+      ],
+      "reason": "The authored story mounts MainComputerSetupBannerView; live Desktop/machine/inventory gating is verified by main-computer-setup-banner.dom.test.tsx."
     },
     {
       "source": "src/web/src/components/community/shell/user-bar/user-bar-extension-drawer.tsx",
@@ -14391,6 +14566,96 @@
       "source": "src/storybook/stories/business/empty-states.stories.tsx"
     },
     {
+      "id": "web-business-feature-spotlight--interactive-playground",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Interactive Playground",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--desktop-partner-themes-light",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Desktop Partner Themes Light",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--desktop-partner-themes-dark",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Desktop Partner Themes Dark",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--desktop-silent-launch-light",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Desktop Silent Launch Light",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--desktop-silent-launch-dark",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Desktop Silent Launch Dark",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--desktop-mobile-widgets-light",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Desktop Mobile Widgets Light",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--desktop-mobile-widgets-dark",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Desktop Mobile Widgets Dark",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--mobile-compact-light",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Mobile Compact Light",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--mobile-compact-dark",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Mobile Compact Dark",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--desktop-zh-cn-light",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Desktop Zh Cn Light",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--desktop-zh-cn-dark",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Desktop Zh Cn Dark",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--mobile-zh-cn-light",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Mobile Zh Cn Light",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--mobile-zh-cn-dark",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Mobile Zh Cn Dark",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--media-slide-light",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Media Slide Light",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
+      "id": "web-business-feature-spotlight--media-slide-dark",
+      "title": "Web/Business/Feature spotlight",
+      "name": "Media Slide Dark",
+      "source": "src/storybook/stories/business/feature-spotlight.stories.tsx"
+    },
+    {
       "id": "web-business-forum-toolbar--responsive-panes",
       "title": "Web/Business/Forum toolbar",
       "name": "Responsive Panes",
@@ -16243,6 +16508,102 @@
       "title": "Web/Business/Timeline navigation",
       "name": "Split And Narrow",
       "source": "src/storybook/stories/business/timeline-navigation.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--trusted-devices-opt-in-desktop",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Trusted Devices Opt In Desktop",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--trusted-devices-opt-in-mobile",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Trusted Devices Opt In Mobile",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--trusted-devices-main-computer",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Trusted Devices Main Computer",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--trusted-devices-secondary-desktop",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Trusted Devices Secondary Desktop",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--trusted-devices-mobile",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Trusted Devices Mobile",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--mobile-waiting",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Mobile Waiting",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--mobile-enter-code",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Mobile Enter Code",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--mobile-enter-code-error",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Mobile Enter Code Error",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--mobile-code-failed",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Mobile Code Failed",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--desktop-show-code",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Desktop Show Code",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--mobile-desktop-offline",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Mobile Desktop Offline",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--desktop-secondary-blocking",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Desktop Secondary Blocking",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--desktop-replace-main-computer-confirm",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Desktop Replace Main Computer Confirm",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--mobile-lost-main-computer",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Mobile Lost Main Computer",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--help-dialog",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Help Dialog",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--sidebar-setup-main-computer-warning",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Sidebar Setup Main Computer Warning",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
     },
     {
       "id": "web-business-user-bar-machine-update--available",

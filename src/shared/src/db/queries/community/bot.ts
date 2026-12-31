@@ -54,7 +54,8 @@ import {
 import { currentModelObservation, type StoredModelObservation } from "../../../models/model-observation";
 import { communityMachine } from "../../community-machine-schema";
 import type { Database } from "../..";
-import { communityBotSyntheticEmail } from "../../../constants";
+import { BotIdConflictError, buildBotCreationStatements, isBotIdUniqueConflict } from "./bot-creation-helpers";
+import type { CreateBotInput } from "./bot-creation-helpers";
 import { withUniqueDiscriminator } from "../user";
 import { nanoid } from "nanoid";
 import type { ReasoningEffort } from "../../../runtime-config";
@@ -82,6 +83,7 @@ export {
   normalizeMachineRuntimes,
   updateBotAllowRemoteMachines,
 };
+export { BotIdConflictError, buildBotCreationStatements, type CreateBotInput };
 
 export type BotRow = {
   id: string;
@@ -902,79 +904,25 @@ export async function listBotsBoundToMachine(
     );
 }
 
-export type CreateBotInput = {
-  ownerId: string;
-  name: string;
-  description?: string;
-  machineId: string;
-  runtime: string;
-  image?: string | null;
-  modelName?: string | null;
-  reasoningEffort?: ReasoningEffort | null;
-  allowRemoteMachines?: boolean;
-};
-
-/**
- * Atomic bot creation. Three statements:
- *   1. INSERT `user` (isBot=true, ownerUserId, synthetic email, image).
- *   2. INSERT `community_bot_binding` (machineId + runtime).
- *   3. INSERT `community_user_profile` (aboutMe = description).
- *
- * Batched so all commit or none. `withUniqueDiscriminator` wraps the WHOLE
- * batch (not just statement 1) — a discriminator collision retries all three
- * statements together so the binding/profile rows always land alongside the
- * user row that actually won the discriminator. Returns the bot row.
- */
-export function buildBotCreationStatements(
-  db: Database,
-  data: CreateBotInput,
-  identity: { botId: string; discriminator: string; nowIso: string },
-  guard?: SQL,
-) {
-  const { botId, discriminator, nowIso } = identity;
-  const description = data.description ?? "";
-  return [
-    db.insert(user).values({
-      id: botId,
-      name: guard ? sql<string>`CASE WHEN ${guard} THEN ${data.name} ELSE NULL END` : data.name,
-      email: communityBotSyntheticEmail(botId),
-      emailVerified: true,
-      image: data.image ?? null,
-      isBot: true,
-      ownerUserId: data.ownerId,
-      discriminator,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    }),
-    db.insert(communityBotBinding).values({
-      userId: botId,
-      machineId: data.machineId,
-      runtime: data.runtime,
-      modelName: data.modelName ?? null,
-      reasoningEffort: data.reasoningEffort ?? null,
-      allowRemoteMachines: data.allowRemoteMachines ?? true,
-      createdAt: nowIso,
-    }),
-    db.insert(communityUserProfile).values({ userId: botId, aboutMe: description })
-      .onConflictDoUpdate({ target: communityUserProfile.userId, set: { aboutMe: description } }),
-  ];
-}
-
 export async function createBot(
   db: Database,
   data: CreateBotInput
 ): Promise<{ botId: string; name: string; discriminator: string; description: string; image: string | null }> {
-  const botId = nanoid();
+  const botId = data.botId ?? nanoid();
   const nowIso = new Date().toISOString();
   const description = data.description ?? "";
 
   const discriminator = await withUniqueDiscriminator(
     db,
     { id: botId, name: data.name },
-    async (discriminator) => {
-
-      await db.batch(buildBotCreationStatements(db, data, { botId, discriminator, nowIso }) as never);
-      return discriminator;
+    async (disc) => {
+      try {
+        await db.batch(buildBotCreationStatements(db, data, { botId, discriminator: disc, nowIso }) as never);
+        return disc;
+      } catch (err) {
+        if (data.botId && isBotIdUniqueConflict(err)) throw new BotIdConflictError(botId);
+        throw err;
+      }
     }
   );
 

@@ -14,7 +14,9 @@ import { getErrorMessage, type ApiRequestOptions } from "@/lib/api/client"
 import { fetchLatestDaemonVersion } from "@/lib/api/config"
 import type { PresenceMachineEventContext } from "./handler-context"
 
-export const DAEMON_UPDATE_TIMEOUT_MS = 180_000
+// 30s headroom over daemon DEFAULT_HELPER_TIMEOUT_MS (180_000ms) so real daemon
+// failure/rollback status frames arrive before the client fallback timer fires.
+export const DAEMON_UPDATE_TIMEOUT_MS = 210_000
 export const MACHINE_UPDATE_REQUEST_TIMEOUT_MS = 15_000
 export const LATEST_DAEMON_VERSION_QUERY_KEY = ["community", "latest-daemon-version"] as const
 
@@ -91,6 +93,7 @@ export function isMachineUpdateActive(entry: MachineUpdateEntry | undefined): bo
 interface InternalEntry extends MachineUpdateEntry {
   readonly deadlineMs?: number
   readonly startedAtMs?: number
+  readonly outcomeReported?: boolean
 }
 
 function sanitizeTelemetryVersion(version: string | null | undefined): string | undefined {
@@ -176,6 +179,7 @@ function flushExpiredEntries(store: MachineUpdateStore): void {
         baselineVersion: entry.baselineVersion,
         startedAtMs: entry.startedAtMs,
         reason: UPDATE_TIMEOUT_REASON,
+        outcomeReported: true,
       })
       timedOut.push({ id, baselineVersion: entry.baselineVersion, startedAtMs: entry.startedAtMs })
     }
@@ -325,6 +329,7 @@ export function handleMachineUpdateStatus(
   const store = getStore(queryClient, true)
   const current = store.entries.get(event.machineId)
   const wasActive = isMachineUpdateActive(current)
+  const alreadyReported = current?.phase === "failed" && current.outcomeReported === true
   const reason = DAEMON_UPDATE_STATUS_MESSAGES[event.code]
   store.entries.set(event.machineId, {
     phase: "failed",
@@ -332,9 +337,18 @@ export function handleMachineUpdateStatus(
     baselineVersion: current?.baselineVersion ?? null,
     startedAtMs: current?.startedAtMs,
     reason,
+    outcomeReported: true,
   })
   commitStore(store)
-  reportDaemonUpdateOutcome(event.phase === "rolled_back" ? "rolled_back" : "failed", event.code, current?.baselineVersion ?? null, null, current?.startedAtMs)
+  if (!alreadyReported) {
+    reportDaemonUpdateOutcome(
+      event.phase === "rolled_back" ? "rolled_back" : "failed",
+      event.code,
+      current?.baselineVersion ?? null,
+      null,
+      current?.startedAtMs,
+    )
+  }
   notifyFailureListeners(store, event.machineId, reason, wasActive)
 }
 

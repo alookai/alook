@@ -91,7 +91,25 @@ describe("bot creation request gallery", () => {
     expect(view.queryByText("Offline")).toBeNull()
     fireEvent.click(view.getByRole("button", { name: "Create 2 bots" }))
     expect(command.mutate).toHaveBeenCalledExactlyOnceWith(
-      { requestId: "request-1", messageId: "message-1", decision: "approve" },
+      {
+        requestId: "request-1",
+        messageId: "message-1",
+        decision: "approve",
+        bots: [
+          {
+            botId: first.itemId,
+            machineId: first.machineId,
+            name: first.name,
+            ...(first.description.trim() ? { description: first.description.trim() } : {}),
+          },
+          {
+            botId: "item-2",
+            machineId: first.machineId,
+            name: "Reviewer",
+            ...(first.description.trim() ? { description: first.description.trim() } : {}),
+          },
+        ],
+      },
       { onSuccess: expect.any(Function) },
     )
     expect(triggerMobileHaptic).not.toHaveBeenCalled()

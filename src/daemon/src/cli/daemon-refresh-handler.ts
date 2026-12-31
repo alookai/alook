@@ -9,6 +9,7 @@ import type { DaemonOwnerContext } from "./daemon-ownership.js";
 
 type RefreshContext = DaemonOwnerContext & {
   installSource?: DaemonInstallSource;
+  nativeRebindSecret?: string;
 };
 
 function setEnvCaseInsensitive(env: NodeJS.ProcessEnv, key: string, value: string): void {
@@ -25,7 +26,7 @@ export function createDaemonRefreshHandler(context: RefreshContext, options: {
   currentEnv?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
 } = {}): () => Promise<void> {
-  const { installSource: explicitInstallSource, ...ownerContext } = context;
+  const { installSource: explicitInstallSource, nativeRebindSecret, ...ownerContext } = context;
   let active = false;
   return async () => {
     if (active) return;
@@ -56,7 +57,15 @@ export function createDaemonRefreshHandler(context: RefreshContext, options: {
       await new Promise<void>((resolve, reject) => {
         helper.once("error", reject);
         helper.once("exit", (code) => code === 0 ? resolve() : reject(new Error("restart_failed")));
-        helper.send!({ context: ownerContext, requestId: randomUUID(), priorEnvironment }, (error) => { if (error) reject(error); });
+        helper.send!(
+          {
+            context: ownerContext,
+            requestId: randomUUID(),
+            priorEnvironment,
+            ...(nativeRebindSecret ? { nativeRebindSecret } : {}),
+          },
+          (error) => { if (error) reject(error); },
+        );
         helper.unref();
         helper.channel?.unref();
       });

@@ -218,7 +218,7 @@ export const tid = {
   serverBotReadOnlySwitch: (botId: string) => `community-server-bot-read-only-${botId}`,
   serverBotPrivacyHelp: "community-server-bot-privacy-help",
   botPrivacyHelpGallery: "bot-privacy-help-gallery",
-  privacyTab: (tab: "filters" | "triggers" | "visibility") => `privacy-tab-${tab}`,
+  privacyTab: (tab: "devices" | "filters" | "triggers" | "visibility") => `privacy-tab-${tab}`,
   privacyVisibilityRailServer: (id: string) => `privacy-visibility-rail-server-${id}`,
   serverThemeDarkOptIn: "community-server-theme-dark-opt-in",
   serverThemePartnerToggle: "community-server-theme-partner-toggle",

@@ -37,6 +37,7 @@ import {
   type MachineTunnelResFrame,
 } from "@alook/shared"
 import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
+import { OwnerRevocationListHostCommandSchema } from "@alook/shared/owner-auth"
 import { createDb, queries } from "@alook/shared/db"
 import { recordWsDoAnalyticsEvent } from "./analytics"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
@@ -115,6 +116,13 @@ export async function handleMachineControlFetch(
     const command = PiiCommandSchema.safeParse(input.ok ? input.value : null)
     if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
     return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "pii"))
+  }
+
+  if (url.pathname === "/owner-revocation-list" && request.method === "POST") {
+    const input = await readBoundedJsonRequest(request, 64 * 1024)
+    const command = OwnerRevocationListHostCommandSchema.safeParse(input.ok ? input.value : null)
+    if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
+    return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "ownerSig"))
   }
 
   if (url.pathname === "/local-triggers" && request.method === "POST") {
@@ -547,6 +555,21 @@ type MachineForwardCapability =
   | "imConnector"
   | "emailConnector"
   | "remoteComputer"
+  | "ownerSig"
+
+function stripOwnerAuthForLegacyDaemon(message: string): string {
+  if (!message.includes('"ownerAuth"')) return message
+  try {
+    const parsed = JSON.parse(message) as unknown
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !("ownerAuth" in parsed)) {
+      return message
+    }
+    const { ownerAuth: _omitted, ...rest } = parsed as Record<string, unknown>
+    return JSON.stringify(rest)
+  } catch {
+    return message
+  }
+}
 
 function forwardToCommunityMachine(
   context: WsDurableContext,
@@ -574,6 +597,7 @@ function forwardToCommunityMachine(
       return recency(b.state) - recency(a.state)
     })
   }
+  let strippedMessage: string | undefined
   for (const { ws, state } of candidates) {
     if (capability && !state[capability]) {
       const isPreReady =
@@ -581,7 +605,10 @@ function forwardToCommunityMachine(
       if (!isPreReady) unsupported++
       continue
     }
-    if (safeSendWebSocket(ws, message)) {
+    const wireMessage = state.ownerSig !== true
+      ? (strippedMessage ??= stripOwnerAuthForLegacyDaemon(message))
+      : message
+    if (safeSendWebSocket(ws, wireMessage)) {
       sent++
       if (singleSocket) break
     }
@@ -591,12 +618,16 @@ function forwardToCommunityMachine(
 
 function forwardBatchToCommunityMachine(context: WsDurableContext, frames: readonly string[]): { sent: number } {
   let sent = 0
+  let strippedFrames: string[] | undefined
   for (const ws of context.ctx.getWebSockets()) {
     if (!isWebSocketOpen(ws)) continue
     const state = ws.deserializeAttachment() as ConnectionState
     if (state?.type !== "community-machine" || !state.authenticated) continue
+    const wireFrames = state.ownerSig !== true
+      ? (strippedFrames ??= frames.map((frame) => stripOwnerAuthForLegacyDaemon(frame)))
+      : frames
     let deliveredAll = true
-    for (const frame of frames) {
+    for (const frame of wireFrames) {
       if (!safeSendWebSocket(ws, frame)) {
         deliveredAll = false
         break

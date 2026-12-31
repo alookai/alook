@@ -24,6 +24,7 @@ import {
 } from "./internal"
 import { getPendingLiveStatusAlarmAt } from "./live-status-push"
 import { sendOwnedBotRuntimeSnapshot } from "./owned-bot-runtime"
+import { cleanupPendingOwnerDeviceRequestsForSocket, handleOwnerDeviceWsFrame } from "./owner-device-pairing"
 import {
   FOCUS_RENEW_INTERVAL_MS,
   enqueueUserPresenceTransition,
@@ -59,6 +60,7 @@ export async function deactivateUserSocket(context: WsDurableContext, ws: WebSoc
   const state = ws.deserializeAttachment() as ConnectionState
   if (state?.type !== "user" || !state.authenticated) return
   ws.serializeAttachment({ ...state, authenticated: false } as ConnectionState)
+  await cleanupPendingOwnerDeviceRequestsForSocket(context, ws, state.userId, state.sessionId)
   // Drain in-flight focus updates before emitting offline presence so an
   // in-flight `focus({ markOnline: true })` cannot re-insert the closed user.
   await unregisterSocketFocus(context, ws, state).catch(() => { })
@@ -458,6 +460,7 @@ export async function handleWebSocketMessage(
     return
   }
   if (state.type === "user") {
+    if (await handleOwnerDeviceWsFrame(context, ws, state, parsed as Record<string, unknown>, message)) return
     if (await handleUserAgentInterrupt(context, state, parsed, ws)) return
     if (msg.type === COMMUNITY_BOT_RUNTIME_RESYNC_EVENT) {
       retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, state.userId, { source: "resync" }))

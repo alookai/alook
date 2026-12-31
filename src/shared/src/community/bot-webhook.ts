@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { OwnerAuthEnvelopeSchema } from "../contracts/owner-auth-contract"
 import {
   BOT_TRIGGER_CATEGORIES,
   BOT_TRIGGER_TRANSPORTS,
@@ -344,6 +345,7 @@ export const BotWebhookCreateSchema = z.strictObject({
   provider: BotWebhookProviderSchema,
   instruction: z.string().trim().max(BOT_WEBHOOK_INSTRUCTION_MAX_LENGTH).optional().default(""),
   ...BOT_WEBHOOK_SHARED_OPTIONAL_FIELDS,
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 })
 export type BotWebhookCreateInput = z.infer<typeof BotWebhookCreateSchema>
 
@@ -355,11 +357,16 @@ export const BotWebhookUpdateSchema = z
     rotateCredentials: z.boolean().optional(),
     regeneratePairingCode: z.boolean().optional(),
     ...BOT_WEBHOOK_SHARED_OPTIONAL_FIELDS,
+    ownerAuth: OwnerAuthEnvelopeSchema.optional(),
   })
   .refine(
     (v) =>
       Object.entries(v).some(([k, val]) =>
-        k === "rotateCredentials" || k === "regeneratePairingCode" ? val === true : val !== undefined,
+        k === "ownerAuth"
+          ? false
+          : k === "rotateCredentials" || k === "regeneratePairingCode"
+            ? val === true
+            : val !== undefined,
       ),
     { error: "At least one field must be provided" },
   )
@@ -394,6 +401,7 @@ export type BotWebhookTestResponse = z.infer<typeof BotWebhookTestResponseSchema
 
 export const BotImAllowSenderRequestSchema = z.strictObject({
   senderId: ImAllowedSenderSchema,
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 })
 
 export const BotImAllowSenderResponseSchema = z.strictObject({

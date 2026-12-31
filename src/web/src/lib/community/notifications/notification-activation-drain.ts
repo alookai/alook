@@ -12,6 +12,7 @@ export type NotificationActivationDrainOutcomeEvent = {
   source?: string
   outcome: MobilePushWakeOutcome
   durationMs: number
+  error?: unknown
 }
 
 export function createNotificationActivationDrain<
@@ -77,6 +78,7 @@ export function createNotificationActivationDrain<
                   source: activeSource,
                   outcome: "peek_failed",
                   durationMs: Math.max(0, analyticsNowMs() - peekStartedAt),
+                  error,
                 })
               }
               break

@@ -3,6 +3,11 @@ import { useCallback, useEffect, useRef } from "react"
 import { createWebWsController, WEB_WS_DEFAULTS, type WebWsPhase } from "@alook/sdk/internal/web-ws"
 import type { CommunityWsEvent } from "@alook/shared"
 import { COMMUNITY_CONTRACT_VERSION, type CommunityContract } from "@alook/shared/community-contract"
+import {
+  dispatchIncomingOwnerDeviceFrame,
+  setActiveOwnerWsSender,
+  wrapUserWsSender,
+} from "@/lib/owner-auth/egress-stub"
 import { webSdk } from "@/lib/alook-sdk"
 import { authClient } from "@/lib/auth-client"
 import { requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
@@ -153,6 +158,7 @@ function createUserWsController(
       return `${base}?${params.toString()}`
     },
     onMessage: (msg, assertCurrent, contract) => {
+      if (dispatchIncomingOwnerDeviceFrame(msg)) return
       const callback = onMessageRef.current
       const assertLatest = assertCurrent && (() => {
         assertCurrent()
@@ -165,6 +171,7 @@ function createUserWsController(
     onAuthenticated: ({ isReconnect, reconnectDurationMs }) => {
       pendingOnlineValidation = false
       reconcileOnlineManager()
+      setActiveOwnerWsSender(sendGated)
       runLifecycleCallback("authenticated", currentOptions?.onAuthenticated)
       if (!stream.isAuthenticated()) return
       if (isReconnect) runLifecycleCallback("reconnect", () => currentOptions?.onReconnect?.({ reconnectDurationMs }))
@@ -185,7 +192,10 @@ function createUserWsController(
       pendingOnlineValidation = false
       runLifecycleCallback("disconnect", currentOptions?.onDisconnect)
     },
-    onSocketClosed: () => activityReporter?.onSocketClosed(),
+    onSocketClosed: () => {
+      setActiveOwnerWsSender(null)
+      activityReporter?.onSocketClosed()
+    },
     onClose: ({ code }) => { if (Number.isInteger(code)) recordClientErrorBreadcrumb(`ws:close:${code}`) },
     onCredentialRejected: () => {
       if (viewerUserId === undefined || refetchUsed) return
@@ -464,6 +474,7 @@ function createUserWsController(
     }, WS_FOREGROUND_SENTINEL_INTERVAL_MS)
 
     return () => {
+      setActiveOwnerWsSender(null)
       reporter.dispose()
       activityReporter = null
       unlistenNative()
@@ -480,11 +491,13 @@ function createUserWsController(
     }
   }
 
+  const sendGated = wrapUserWsSender((frame) => stream.send(frame))
+
   return {
     syncOptions: (next: UseUserWsOptions | undefined) => { currentOptions = next },
     syncViewer,
     mountLifecycle,
-    send: stream.send,
+    send: sendGated,
     reconnectNow: () => {
       refetchUsed = false
       consumeOfflineRecovery()

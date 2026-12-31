@@ -6,6 +6,7 @@ import {
   DaemonUpdateStatusPhaseSchema,
 } from "../contracts/machine-update-contract"
 import { EmailSendApprovalEmbedSchema } from "../contracts/email-trigger-contract"
+import type { OwnerAuthEnvelope } from "../contracts/owner-auth-contract"
 import { z } from "zod"
 import {
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
@@ -458,9 +459,13 @@ const communityProfileUpdateSchema = CommunityResourceProfileSchema.pick({
   serverId: string.optional(),
 })
 
+const CommunityMachineWsSummarySchema = z.strictObject(
+  CommunityMachineSummarySchema.omit({ ownerSecurity: true }).shape,
+)
+
 const communityMachineCreatedSchema = z.strictObject({
   type: z.literal("community:machine.created"),
-  machine: CommunityMachineSummarySchema,
+  machine: CommunityMachineWsSummarySchema,
   tokenId: string,
 })
 
@@ -473,7 +478,7 @@ const communityMachineStatusSchema = z.strictObject({
 
 const communityMachineUpdatedSchema = z.strictObject({
   type: z.literal("community:machine.updated"),
-  machine: CommunityMachineSummarySchema,
+  machine: CommunityMachineWsSummarySchema,
 })
 
 const communityMachineRemovedSchema = z.strictObject({
@@ -770,6 +775,7 @@ export type BotAddedFrame = {
   ownerName: string
   ownerDiscriminator: string
   seedMemoryMd?: string
+  ownerAuth?: OwnerAuthEnvelope
 }
 
 export type BotUpdatedFrame = {

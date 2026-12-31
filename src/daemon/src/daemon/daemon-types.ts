@@ -29,6 +29,7 @@ import type { DiagnosticFailureReport } from "./diagnostics-command.js";
 import type { RunningLivenessReminderOptions } from "./running-liveness-reminder.js";
 import type { MemoryReminderOptions } from "../memory/size-reminder.js";
 import type { RuntimeReprobeOptions, RuntimeSelfHealOptions } from "./runtime-self-heal.js";
+import type { OwnerTrustStore } from "../auth/owner-trust-store.js";
 
 export type DaemonBot = {
   id: string;
@@ -87,6 +88,10 @@ export interface CreateDaemonOptions {
   machineId?: string;
   /** Optional owner user id exposed on the local bridge health endpoint for multi-account guard. */
   ownerUserId?: string;
+  /** Optional in-memory Desktop native rebind secret (never persisted or exposed to bot children). */
+  nativeRebindSecret?: string;
+  /** Optional injected OwnerTrustStore (defaults to `<daemonDir>/<machineId>.owner-trust.json`). */
+  ownerTrustStore?: OwnerTrustStore;
   daemonDir?: string;
   /** Shared daemon data root (`~/.alook/daemon`) used for the OS-private local IPC bridge. */
   daemonDataDir?: string;

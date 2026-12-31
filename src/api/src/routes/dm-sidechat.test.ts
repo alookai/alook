@@ -322,5 +322,42 @@ describe("DM sidechat pure-reuse API routes", () => {
       "/api/community/users/me/dms", ownerH,
     )
     expect(dmsAfterDel.conversations.find((d) => d.id === "dm_bot")?.hasSidechats).toBeUndefined()
+
+    // Validate ownerMessageAuth on handleHumanSend (400 on invalid, persisted + viewer-stripped on valid)
+    const badAuthRes = await post("/api/community/channels/dm_bot/messages", ownerH, {
+      content: "bad auth",
+      ownerMessageAuth: { bad: true },
+    })
+    expect(badAuthRes.status).toBe(400)
+    await expect(badAuthRes.json()).resolves.toMatchObject({ error: { message: "invalid ownerMessageAuth" } })
+
+    const validAuth = {
+      envelope: {
+        v: 1 as const,
+        alg: "ed25519" as const,
+        keyId: "C".repeat(22),
+        pubKey: "A".repeat(43),
+        ownerUserId: "owner_u",
+        scope: "bot:message" as const,
+        nonce: "D".repeat(24),
+        iat: 1_700_000_000_000,
+        payloadHash: "a".repeat(64),
+        sig: "B".repeat(86),
+      },
+      clientMsgId: "cm_auth_1",
+    }
+    const goodAuthRes = await post("/api/community/channels/dm_bot/messages", ownerH, {
+      content: "signed dm msg",
+      ownerMessageAuth: validAuth,
+    })
+    expect(goodAuthRes.status).toBe(201)
+    const goodAuthBody = (await goodAuthRes.json()) as { message: { id: string; embeds?: unknown[] } }
+    expect(goodAuthBody.message.embeds ?? []).toEqual([])
+    const persistedRow = sqlite
+      .prepare("SELECT embeds FROM community_message WHERE id = ?")
+      .get(goodAuthBody.message.id) as { embeds: string | null } | undefined
+    expect(JSON.parse(persistedRow?.embeds ?? "[]")).toEqual([
+      { kind: "owner_message_auth", v: 1, ...validAuth },
+    ])
   })
 })

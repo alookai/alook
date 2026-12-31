@@ -18,6 +18,7 @@ import {
   type StoredBotWebhook,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import type { OwnerAuthEnvelope } from "@alook/shared/owner-auth"
 import type { ApiCommunityActor } from "../types"
 import {
   decryptOutboundImCreds,
@@ -149,11 +150,12 @@ function assignDefined<T, K extends keyof T>(target: T, key: K, value: T[K] | un
   return true
 }
 
-async function syncBotTriggerToMachine(
+async function pushDaemonImDelta(
   env: ApiWsDoEnv,
+  machineId: string | null | undefined,
   botId: string,
-  machineId: string | null,
   webhook: StoredBotWebhook,
+  fields: Omit<Parameters<typeof pushImConfigSyncToMachine>[2], "type" | "botId" | "triggerId" | "provider">,
 ): Promise<void> {
   if (!machineId || webhook.transport !== "daemon_poll" || !isDaemonTriggerProvider(webhook.provider)) {
     return
@@ -163,6 +165,18 @@ async function syncBotTriggerToMachine(
     botId,
     triggerId: webhook.id,
     provider: webhook.provider,
+    ...fields,
+  })
+}
+
+async function syncBotTriggerToMachine(
+  env: ApiWsDoEnv,
+  botId: string,
+  machineId: string | null,
+  webhook: StoredBotWebhook,
+  ownerAuth?: OwnerAuthEnvelope,
+): Promise<void> {
+  await pushDaemonImDelta(env, machineId, botId, webhook, {
     action: "upsert",
     enabled: webhook.enabled,
     name: webhook.name,
@@ -177,6 +191,7 @@ async function syncBotTriggerToMachine(
           readScope: webhook.config.readScope ?? DEFAULT_EMAIL_READ_SCOPE,
         }
       : {}),
+    ...(ownerAuth ? { ownerAuth } : {}),
   })
 }
 
@@ -380,7 +395,7 @@ export async function executeCreateBotWebhook(
     }
   }
 
-  await syncBotTriggerToMachine(env, bot.id, bot.machineId, created.webhook)
+  await syncBotTriggerToMachine(env, bot.id, bot.machineId, created.webhook, body.ownerAuth)
 
   const machineContext = await getBotMachineContext(db, ownerUserId, bot.machineId)
   return {
@@ -684,7 +699,19 @@ export async function executeUpdateBotWebhook(
     await queries.communityBotWebhook.deleteBotImReplyRefsByTrigger(db, webhookId)
   }
 
-  await syncBotTriggerToMachine(env, bot.id, bot.machineId, updated)
+  const isToggleOnly = body.enabled !== undefined
+    && Object.keys(body).every(
+      (k) => k === "enabled" || k === "ownerAuth" || (body as Record<string, unknown>)[k] === undefined,
+    )
+  if (isToggleOnly) {
+    await pushDaemonImDelta(env, bot.machineId, bot.id, updated, {
+      action: "set_enabled",
+      enabled: updated.enabled,
+      ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}),
+    })
+  } else {
+    await syncBotTriggerToMachine(env, bot.id, bot.machineId, updated, body.ownerAuth)
+  }
 
   const [lastDelivery, machineContext] = await Promise.all([
     queries.communityBotWebhook.getLatestDeliveryForWebhook(db, webhookId),
@@ -722,6 +749,7 @@ export async function executeDeleteBotWebhook(
   bot: ApiOwnedTriggerBot | null,
   botId: string,
   webhookId: string,
+  ownerAuth?: OwnerAuthEnvelope,
 ): Promise<
   | { ok: true; existing: StoredBotWebhook }
   | { ok: false; status: 404; error: string }
@@ -747,17 +775,10 @@ export async function executeDeleteBotWebhook(
     if (creds?.platform === "telegram") {
       await deleteTelegramWebhook(creds.botToken)
     }
-  } else if (
-    existing.transport === "daemon_poll"
-    && isDaemonTriggerProvider(existing.provider)
-    && bot?.machineId
-  ) {
-    await pushImConfigSyncToMachine(env, bot.machineId, {
-      type: "im:config_sync",
-      botId,
-      triggerId: existing.id,
-      provider: existing.provider,
+  } else {
+    await pushDaemonImDelta(env, bot?.machineId, botId, existing, {
       action: "delete",
+      ...(ownerAuth ? { ownerAuth } : {}),
     })
   }
 
@@ -771,6 +792,7 @@ export async function executeAllowBotImSender(
   bot: ApiOwnedTriggerBot,
   webhookId: string,
   senderId: string,
+  ownerAuth?: OwnerAuthEnvelope,
 ): Promise<
   | { ok: true; webhook: BotWebhookSummary; added: boolean }
   | { ok: false; status: 400 | 404; error: string }
@@ -795,7 +817,15 @@ export async function executeAllowBotImSender(
     return { ok: false, status: 400, error: "maximum allowed senders reached" }
   }
 
-  await syncBotTriggerToMachine(env, bot.id, bot.machineId, result.webhook)
+  if (ownerAuth) {
+    await pushDaemonImDelta(env, bot.machineId, bot.id, result.webhook, {
+      action: "allow_sender",
+      senderId,
+      ownerAuth,
+    })
+  } else {
+    await syncBotTriggerToMachine(env, bot.id, bot.machineId, result.webhook, ownerAuth)
+  }
 
   const [machineContext, lastDelivery] = await Promise.all([
     getBotMachineContext(db, ownerUserId, bot.machineId),

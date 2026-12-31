@@ -1,5 +1,6 @@
 import { USER_WS_CLIENT_ACTIVITY_EVENT, type UserWsClientActivityFrame, type UserWsClientKind } from "@alook/shared"
 import { isDesktop, isMobile, tauriInvoke } from "@alook/shared/mode"
+import { sendUserWsFrame } from "@/lib/owner-auth/egress-stub"
 
 export const DESKTOP_ACTIVITY_REFRESH_THROTTLE_MS = 60_000
 export const DESKTOP_ACTIVITY_IDLE_TIMEOUT_MS = 120_000
@@ -70,7 +71,10 @@ export function createDesktopWsActivityReporter(options: {
     const ws = options.getAuthenticatedSocket()
     if (!ws) return false
     try {
-      ws.send(JSON.stringify({ type: USER_WS_CLIENT_ACTIVITY_EVENT, active } satisfies UserWsClientActivityFrame))
+      sendUserWsFrame(
+        (frame) => ws.send(JSON.stringify(frame)),
+        { type: USER_WS_CLIENT_ACTIVITY_EVENT, active } satisfies UserWsClientActivityFrame,
+      )
       return true
     } catch {
       return false

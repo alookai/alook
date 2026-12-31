@@ -275,6 +275,7 @@ export interface ManagerRuntimeOpts {
   };
   sessionFactory?: SessionFactory;
   credentialProxy?: HostLaunchContext["credentialProxy"];
+  isOwnerPinned?: () => boolean;
   staleThresholdMs?: number;
   idleTimeoutMs?: number;
   idleResetTimeoutMs?: number;
@@ -325,6 +326,8 @@ export interface ManagerRuntimeOpts {
     accountId?: string | null;
     resetsAt?: string;
     hasCustomEndpoint?: boolean;
+    spawnStage?: string;
+    errno?: string;
   }) => void;
   canRunBackgroundWake?: (agentId: string, source: "maintain_idle_memory") => boolean;
   onBotAuditEvent?: (
@@ -390,6 +393,7 @@ type OptionalRuntimeOptKeys =
   | "sessionFactory"
   | "now"
   | "credentialProxy"
+  | "isOwnerPinned"
   | "onAgentSession"
   | "onAgentActivity"
   | "onTurnStarted"

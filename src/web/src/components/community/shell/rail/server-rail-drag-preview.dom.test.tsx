@@ -87,9 +87,19 @@ describe("server rail moving preview", () => {
     expect(preview.querySelector('[data-slot="community-server-rail-drag-name"]')).toHaveTextContent("Team")
     expect(preview.querySelector('[role="img"]')).toHaveAttribute("aria-label", "Alpha")
     expect(preview.querySelector('[data-slot="community-server-rail-indicator"]')).toBeNull()
-    expect(preview.querySelector('[data-slot="community-server-rail-drag-folder"]')).toHaveClass("size-10", "rounded-xl")
+    const dragFolder = preview.querySelector('[data-slot="community-server-rail-drag-folder"]')
+    expect(dragFolder).toHaveClass(
+      "size-10",
+      "rounded-xl",
+      "bg-foreground/8",
+      "ring-1",
+      "ring-inset",
+      "ring-foreground/10",
+    )
+    expect(dragFolder).not.toHaveClass("bg-accent/50")
+    expect(dragFolder).not.toHaveClass("dark:bg-accent")
     expect(preview.firstElementChild).toHaveClass("size-11")
     view.rerender(<ServerRailDragPreview {...props} activeServerId="other" />)
-    expect(preview.querySelector('[data-slot="community-server-rail-drag-folder"]')).toHaveClass("size-10", "rounded-[18px]")
+    expect(dragFolder).toHaveClass("size-10", "rounded-[18px]")
   })
 })

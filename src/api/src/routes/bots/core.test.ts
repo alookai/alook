@@ -7,6 +7,7 @@ import {
   makeHumanSession,
   makeMockDbServices,
   makeRunnerKeyAuth,
+  makeSampleOwnerAuth,
   mockSharedDbQueries,
 } from "../route-test-helpers"
 
@@ -517,6 +518,41 @@ describe("community bots core routes", () => {
     expect(pushedBodies).toContainEqual(expect.objectContaining({ type: "agent:event", agentId: "bot-new" }))
     expect(q.communityBot.getBotWakeContext).not.toHaveBeenCalled()
     expectOnlinePresenceAndRuntime(pushedBodies, "bot-new")
+
+    // R2-P1-1: reserved/invalid botId fails 400; colliding pre-supplied botId maps BotIdConflictError -> 409
+    const badBotId = await postBot({
+      name: "Beta",
+      machineId: "mach-1",
+      runtime: "claude",
+      botId: "work_threads",
+    })
+    expect(badBotId.status).toBe(400)
+
+    setupCreateBotMocks({
+      botId: "bot_1234567890abcdef",
+      name: "Beta",
+      discriminator: "5678",
+      description: "Dup",
+      dmId: "dm-1",
+      capacity: { ownedCount: 1, activeCount: 1 },
+      once: true,
+    })
+    const conflictErr = Object.assign(new Error("Bot ID already exists: bot_1234567890abcdef"), {
+      name: "BotIdConflictError",
+      code: "BOT_ID_CONFLICT",
+    })
+    q.communityBot.createBot.mockReset()
+    q.communityBot.createBot.mockRejectedValueOnce(conflictErr)
+    const dupRes = await postBot({
+      name: "Beta",
+      machineId: "mach-1",
+      runtime: "claude",
+      botId: "bot_1234567890abcdef",
+    })
+    expect(dupRes.status).toBe(409)
+    await expect(dupRes.json()).resolves.toMatchObject({
+      error: { message: "Bot ID already exists" },
+    })
   })
 
   it("handles PATCH /bots/:id avatar cleanup fail-closed 500 and online model switch", async () => {
@@ -1138,5 +1174,54 @@ describe("community bots core routes", () => {
     expect(failRes.status).toBe(500)
     const failJson = (await failRes.json()) as { error: { message: string } }
     expect(failJson.error.message).toBe("Couldn't save thinking effort settings. Try again.")
+  })
+
+  it("emits description: '' on bot:updated when PATCH sends explicit empty description", async () => {
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(
+      makeOwnedBot({ id: "bot-1", name: "OldName", description: null }),
+    )
+    q.communityBot.updateBot.mockResolvedValueOnce(
+      makeUpdatedBot({ id: "bot-1", name: "NewName", description: "" }),
+    )
+    const ws = makeWsRecorder()
+    const { ctx, flush } = makeExecutionCtx()
+    const res = await patchBot("bot-1", { name: "NewName", description: "" }, { env: ws.env, execCtx: ctx })
+    await flush()
+    expect(res.status).toBe(200)
+    expect(ws.bodies()).toContainEqual(
+      expect.objectContaining({ type: "bot:updated", botId: "bot-1", name: "NewName", description: "" }),
+    )
+  })
+
+  it("skips remote teardown when allowRemoteMachines is false and never forwards bot:delete auth", async () => {
+    const deleteAuth = makeSampleOwnerAuth({ keyId: "A".repeat(22), pubKey: "B".repeat(43), scope: "bot:delete" })
+    q.communityBot.listBotServerMemberships.mockResolvedValue([])
+    q.communityBot.listBotChannelFollowTargets.mockResolvedValue([])
+    q.communityBot.listBotScheduleEventIds.mockResolvedValue([])
+    q.communityGroupDm.listGroupDmChannelIdsForUser.mockResolvedValue([])
+    q.communityBot.softDeleteBot.mockResolvedValue(true)
+    q.communityMachine.listMachinesForUser.mockResolvedValue([
+      { id: "mach-1", status: "online" },
+      { id: "mach-2", status: "online" },
+    ])
+
+    const runDelete = async (allowRemoteMachines: boolean) => {
+      q.communityBot.getBotOwnedBy.mockResolvedValueOnce(
+        makeOwnedBot({ id: "bot-1", machineId: "mach-1", allowRemoteMachines }),
+      )
+      const ws = makeWsRecorder()
+      const exec = makeExecutionCtx()
+      const res = await req.human("DELETE", `${BOTS_PATH}/bot-1`, {
+        body: { ownerAuth: deleteAuth }, env: ws.env, execCtx: exec.ctx,
+      })
+      await exec.flush()
+      expect(res.status).toBe(204)
+      return ws.bodies().filter((b) => b.type === "local_clones:teardown_remote")
+    }
+
+    expect(await runDelete(false)).toEqual([])
+    const teardownFrames = await runDelete(true)
+    expect(teardownFrames).toHaveLength(1)
+    expect(teardownFrames[0]?.ownerAuth).toBeUndefined()
   })
 })

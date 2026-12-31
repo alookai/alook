@@ -12,6 +12,7 @@ import {
 } from "@alook/shared"
 import { discoverVisibleChannelIdsForUser } from "@alook/shared/messaging-kernel"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
+import { OWNER_AUTH_CAPABILITY_HEADER } from "@alook/shared/owner-auth"
 import { Hono, type Context } from "hono"
 import { flattenError } from "zod"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -220,7 +221,10 @@ export const usersInboxRoutes = new Hono<AppEnv>()
               rows.map((row) => row.message),
               userId,
               attachmentsArg,
-              prefetchedChannels.size > 0 ? { prefetchedChannels } : undefined,
+              {
+                ...(prefetchedChannels.size > 0 ? { prefetchedChannels } : {}),
+                ...(actor.kind === "bot" ? { botOwnerId: actor.ownerUserId } : {}),
+              },
             ),
             queries.communityMessageMark.listOtherBotMarks(db, userId, messageIds),
             uniqueBlockerIds.length > 0 && queries.user?.getUsersByIdsInternal
@@ -498,6 +502,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
         ).then(groupAttachmentRefsByMessageId)
       }
 
+      const includeOwnerAuth = c.req.raw.headers.get(OWNER_AUTH_CAPABILITY_HEADER) === "1"
       let messages = await withD1Retry(
         () =>
           queries.communityAgentInbox.toAgentMessages(
@@ -509,6 +514,8 @@ export const usersInboxRoutes = new Hono<AppEnv>()
               prefetchedChannels: resolvedChannels,
               ...(prefetchedScopeRefs.size > 0 ? { prefetchedScopeRefs } : {}),
               ...(prefetchedUsers.size > 0 ? { prefetchedUsers } : {}),
+              botOwnerId: actor.ownerUserId,
+              ...(includeOwnerAuth ? { includeOwnerAuth: true } : {}),
             },
           ),
         { route: "community/users/me/inbox/pull:hydrate" },

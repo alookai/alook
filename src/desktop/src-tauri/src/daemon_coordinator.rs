@@ -2742,6 +2742,10 @@ async fn run_managed_daemon_command_once(
     let mut env_entries = sanitize_managed_daemon_env(raw_env);
     env_entries.push(("ALOOK_INSTALL_SOURCE".to_string(), "managed-slot".to_string()));
     env_entries.push((
+        "ALOOK_DESKTOP_NATIVE_REBIND_SECRET".to_string(),
+        crate::owner_auth::native_rebind_secret().to_string(),
+    ));
+    env_entries.push((
         ALOOK_MANAGED_ROOT_ENV.to_string(),
         launch.managed_root.to_string_lossy().into_owned(),
     ));
@@ -2878,6 +2882,10 @@ async fn run_external_daemon_command_once(
     let mut env_entries = sanitize_managed_daemon_env(raw_env.iter().cloned());
     env_entries.retain(|(k, _)| !matches!(k.to_ascii_uppercase().as_str(), ALOOK_MANAGED_ROOT_ENV | ALOOK_DAEMON_SLOT_ID_ENV));
     env_entries.push(("ALOOK_INSTALL_SOURCE".into(), "npm".into()));
+    env_entries.push((
+        "ALOOK_DESKTOP_NATIVE_REBIND_SECRET".into(),
+        crate::owner_auth::native_rebind_secret().into(),
+    ));
     let has_stdin = stdin_payload.is_some();
     let (node_bin, owner_owned) = (ext.node_bin.clone(), expected_owner.map(str::to_string));
     let output = tauri::async_runtime::spawn_blocking(move || {
@@ -3062,6 +3070,7 @@ pub async fn desktop_set_active_account(
     if crate::autostart::is_silent_boot_active() {
         crate::autostart::schedule_macos_silent_boot_activity_release();
     }
+    crate::owner_auth::clear_identity_cache_for_account_switch();
     Ok(set_active_account_user_id(user_id))
 }
 

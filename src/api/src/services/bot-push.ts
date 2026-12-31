@@ -13,6 +13,11 @@ import {
   type SidechatRenamedFrame,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import type {
+  OwnerAuthEnvelope,
+  OwnerRevocationList,
+  OwnerRevocationListHostCommand,
+} from "@alook/shared/owner-auth"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 
 const log = createLogger({ service: "api-community-bot-push" })
@@ -24,6 +29,7 @@ export type ApiBotEventFrame =
   | SidechatDeletedFrame
   | SidechatRenamedFrame
   | LocalClonesTeardownRemoteCommand
+  | OwnerRevocationListHostCommand
   | Extract<HostCommand, { type: "agent:event" }>
 
 export type ApiMachineUpdatePushResult =
@@ -177,18 +183,42 @@ export function pushMachineRuntimeUpdate(
   env: ApiWsDoEnv,
   machineId: string,
   runtimeId: string,
+  ownerAuth?: OwnerAuthEnvelope,
 ): Promise<ApiMachineLifecyclePushResult> {
   return pushMachineLifecycle(env, machineId, "forward-runtime-update", "machine:update_runtime", {
     runtimeId,
+    ...(ownerAuth !== undefined ? { ownerAuth } : {}),
   })
+}
+
+export function pushOwnerRevocationListToMachine(
+  env: ApiWsDoEnv,
+  machineId: string,
+  revocationList: OwnerRevocationList,
+): Promise<ApiMachineLifecyclePushResult> {
+  return pushMachineLifecycle(
+    env,
+    machineId,
+    "forward-owner-revocation-list",
+    "owner:revocation_list",
+    { revocationList },
+    true,
+  )
 }
 
 export async function pushMachineUpdate(
   env: ApiWsDoEnv,
   machineId: string,
+  ownerAuth?: OwnerAuthEnvelope,
 ): Promise<ApiMachineUpdatePushResult> {
   try {
-    const response = await postMachinePath(env, machineId, "forward-update", "machine:update")
+    const response = await postMachinePath(
+      env,
+      machineId,
+      "forward-update",
+      "machine:update",
+      ownerAuth !== undefined ? { ownerAuth } : undefined,
+    )
     if (!response.ok) {
       void response.body?.cancel()
       log.warn("machine:update push non-ok", { machineId, status: response.status })
@@ -274,7 +304,7 @@ export async function fanOutRemoteLocalClonesTeardown(
   ownerUserId: string,
   agentId: string,
   hostMachineId: string | null,
-  options: { includeHostMachine: boolean },
+  options: { includeHostMachine: boolean; ownerAuth?: OwnerAuthEnvelope },
 ): Promise<void> {
   try {
     const machines = await queries.communityMachine.listMachinesForUser(db, ownerUserId)
@@ -290,6 +320,7 @@ export async function fanOutRemoteLocalClonesTeardown(
       type: "local_clones:teardown_remote",
       agentId,
       issuedAt: Date.now(),
+      ...(options.ownerAuth ? { ownerAuth: options.ownerAuth } : {}),
     }
     await Promise.allSettled(
       [...targets].map((machineId) => pushBotEventToMachine(env, machineId, event)),

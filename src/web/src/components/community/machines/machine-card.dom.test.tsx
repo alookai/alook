@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
 import { act, render, fireEvent } from "@/test/react-dom-harness"
+import {
+  rememberActiveOwnerUserId,
+  resetOwnerStubForTest,
+  setAccountProtectionEnabled,
+} from "@/lib/owner-auth/egress-stub"
 import { MachineCard } from "./machine-card"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 
@@ -308,5 +313,27 @@ describe("restored machine observations", () => {
       />,
     )
     expect(view.queryByText(/No AI agents found on this machine/i)).toBeNull()
+  })
+
+  it("reactively renders Not protected badge when account protection state resolves", () => {
+    resetOwnerStubForTest()
+    rememberActiveOwnerUserId("u-card-reactive")
+    const view = render(
+      <MachineCard
+        machine={{
+          ...stable,
+          status: "online",
+          ownerSecurity: { ownerSig: true, ownerSigEnforced: false, ownerMsgSig: true },
+        }}
+        onDelete={() => {}}
+        onReconnect={() => {}}
+      />,
+    )
+    expect(view.queryByText("Not protected")).toBeNull()
+    act(() => { setAccountProtectionEnabled("u-card-reactive", true) })
+    expect(view.getByText("Not protected")).toBeInTheDocument()
+    act(() => { setAccountProtectionEnabled("u-card-reactive", false) })
+    expect(view.queryByText("Not protected")).toBeNull()
+    resetOwnerStubForTest()
   })
 })

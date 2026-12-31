@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
 export const DIAGNOSTIC_REPORT_FAILURE_CODES = [
   "offline",
   "timeout",
@@ -31,9 +32,12 @@ const AgentIdSchema = z.string().min(1).regex(/^[A-Za-z0-9_-]+$/);
 export const DiagnosticReportIdSchema = z.string().regex(/^dbr_[A-Za-z0-9_-]+$/);
 export const DiagnosticReportFailureCodeSchema = z.enum(DIAGNOSTIC_REPORT_FAILURE_CODES);
 
+const ClientNonceSchema = z.string().min(16).max(64).regex(/^[A-Za-z0-9_-]+$/);
+
 export const DiagnosticReportCreateRequestSchema = z
   .object({
-    clientNonce: z.string().min(16).max(64).regex(/^[A-Za-z0-9_-]+$/),
+    clientNonce: ClientNonceSchema,
+    ownerAuth: OwnerAuthEnvelopeSchema.optional(),
   })
   .strict();
 
@@ -43,6 +47,8 @@ export const DiagnosticCollectPayloadSchema = z
     agentId: AgentIdSchema,
     fromMs: SafeEpochSchema,
     deadlineAt: SafeEpochSchema,
+    clientNonce: ClientNonceSchema.optional(),
+    ownerAuth: OwnerAuthEnvelopeSchema.optional(),
   })
   .strict();
 
@@ -53,6 +59,8 @@ export const DiagnosticCollectCommandSchema = z
     agentId: AgentIdSchema,
     fromMs: SafeEpochSchema,
     deadlineAt: SafeEpochSchema,
+    clientNonce: ClientNonceSchema.optional(),
+    ownerAuth: OwnerAuthEnvelopeSchema.optional(),
   })
   .strict()
   .refine(

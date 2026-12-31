@@ -22,6 +22,13 @@ import { BOT_INITIAL_MEMORY_MAX_BYTES, BotInitialMemorySchema } from "./communit
 export { BOT_INITIAL_MEMORY_MAX_BYTES, BotInitialMemorySchema };
 import { BotMemoryUpdatePayloadSchema } from "./community/bot-memory-update";
 import { E2EE_PUBKEY_RE, HOST_FINGERPRINT_RE } from "./contracts/remote-clones-contract";
+import {
+  OWNER_ED25519_PUBKEY_RE,
+  OWNER_KEY_ID_RE,
+  OwnerAuthEnvelopeSchema,
+  OwnerMachineSecurityMetadataSchema,
+  OwnerMessageAuthInputSchema,
+} from "./contracts/owner-auth-contract";
 import { BOT_FORWARD_COMMENT_MAX_BYTES, MAX_FORWARDED_MESSAGES } from "./community/forward";
 import { DecisionCardInputSchema } from "./community/decision-card";
 import {
@@ -198,6 +205,7 @@ export const CommunityMachineSummarySchema = z.strictObject({
       at: z.string(),
     })
     .optional(),
+  ownerSecurity: OwnerMachineSecurityMetadataSchema.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -214,7 +222,7 @@ export const DeviceFingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/);
 export const HostReadyMessageSchema = z.object({
   type: z.literal("ready"),
   runtimeReport: CommunityMachineRuntimeListSchema,
-  capabilities: z.array(z.string().min(1).max(64)).max(16).optional().default([]),
+  capabilities: z.array(z.string().min(1).max(64)).max(32).optional().default([]),
   runningAgents: CommunityRunningAgentListSchema.default([]),
   runningMainAgents: CommunityRunningAgentListSchema.optional(),
   hostname: z.string().optional(),
@@ -226,6 +234,9 @@ export const HostReadyMessageSchema = z.object({
   deviceFingerprint: DeviceFingerprintSchema.optional(),
   e2eePubKey: z.string().regex(E2EE_PUBKEY_RE).optional(),
   hostFingerprint: z.string().regex(HOST_FINGERPRINT_RE).optional(),
+  machineBotKeyId: z.string().regex(OWNER_KEY_ID_RE).optional(),
+  machineBotPubKey: z.string().regex(OWNER_ED25519_PUBKEY_RE).optional(),
+  machineBotCertExpiresAt: z.number().int().nonnegative().optional(),
   providerQuotas: ProviderQuotaSnapshotListSchema.optional().default([]),
 });
 export type HostReadyMessage = z.infer<typeof HostReadyMessageSchema>;
@@ -415,6 +426,8 @@ export const CommunityBotCreateRequestSchema = z.object({
   allowRemoteMachines: z.boolean().optional(),
   greet: z.boolean().optional(),
   memoryMd: BotInitialMemorySchema.optional(),
+  botId: z.string().regex(/^bot_[A-Za-z0-9_-]{16,48}$/).optional(),
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
 export type CommunityBotCreateRequest = z.infer<typeof CommunityBotCreateRequestSchema>;
 
@@ -435,6 +448,8 @@ export const CommunityBotPatchRequestSchema = z
     runtime: z.string().trim().min(1).max(COMMUNITY_RUNTIME_ID_MAX).optional(),
     reasoningEffort: ReasoningEffortSchema.nullable().optional(),
     allowRemoteMachines: z.boolean().optional(),
+    ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+    remoteTeardownOwnerAuth: OwnerAuthEnvelopeSchema.optional(),
   })
   .refine(
     (v) =>
@@ -523,6 +538,7 @@ export const CommunityAgentSendRequestSchema = z
     skipAlignment: z.boolean().optional(),
     nonce: z.string().min(1).max(128).optional(),
     piiSpans: PiiRedactionSpansInputSchema.optional(),
+    ownerMessageAuth: OwnerMessageAuthInputSchema.optional(),
   })
   .superRefine((d, ctx) => {
     if (d.page && (!d.nonce || d.question)) {
@@ -589,6 +605,7 @@ export const BotForwardMessagesRequestSchema = z.strictObject({
     .max(128)
     .refine((value) => !value.startsWith("srv:"), "Invalid nonce")
     .optional(),
+  ownerMessageAuth: OwnerMessageAuthInputSchema.optional(),
 });
 export type BotForwardMessagesRequest = z.infer<typeof BotForwardMessagesRequestSchema>;
 

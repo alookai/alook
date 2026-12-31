@@ -4,14 +4,18 @@ import {
   PII_ATTACHMENT_FILTERED_HEADER,
   PII_ATTACHMENT_FILTERS_HEADER,
 } from "@alook/shared";
+import { OWNER_AUTH_CAPABILITY_HEADER } from "@alook/shared/owner-auth";
 import type * as http from "http";
 import type * as https from "https";
 import type { URL } from "url";
+import type { DaemonGateway } from "../auth/daemon-gateway.js";
+import { SAFE_SCHEDULE_ID_RE } from "../auth/owner-schedule-ledger.js";
 import type { ChannelFollowMutation } from "../daemon/channel-follow-watchdog.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import type { InboxAckBeaconStore } from "./inbox-ack-beacon-store.js";
 import {
+  OWNER_VERIFY_MAX_BUFFER_BYTES,
   createIngestLocalWakesTransform,
   createSyncChannelFollowTransform,
   pipeJsonResponse,
@@ -23,7 +27,7 @@ import {
   createSelfUploadCapture,
   resolveUpstreamTimeoutMs,
 } from "./proxy-attachment-transport.js";
-import { joinPath, writeJson } from "./proxy-body-helpers.js";
+import { joinPath, parseValidCursors, writeJson } from "./proxy-body-helpers.js";
 import {
   handleInboxPullOrAckResponse,
   type InboxPullObservationFailure,
@@ -73,12 +77,96 @@ export interface ForwardProxyRequestParams {
   };
   pendingPullObservations: Map<ReturnType<typeof setImmediate>, () => void>;
   reportInboxPullObservationError: (failure: InboxPullObservationFailure) => void;
+  ownerIngress?: DaemonGateway;
+  botSelfHandle?: string;
+  fallbackOwnerHandle?: string;
   onChannelRenamed?: (agentId: string, channelId: string, name: string) => void;
   appendLocalInboxPull?: (cloudCount: number) => {
     messages: import("../server/contract.js").Message[];
     hasMore: boolean;
     ackApplied: import("../server/contract.js").Cursor[];
   } | null;
+}
+
+function parseRequestedAckCursors(
+  filteredBody: Buffer | undefined,
+  field: "cursors" | "ackCursors",
+): Array<{ channel: string; seq: number }> {
+  if (!filteredBody) return [];
+  try {
+    const parsed = JSON.parse(filteredBody.toString("utf8")) as Record<string, unknown>;
+    return parseValidCursors(parsed?.[field]).map(({ channel, seq }) => ({ channel, seq }));
+  } catch {
+    return [];
+  }
+}
+
+function prepareScheduleLedgerAudit(args: {
+  matched: MatchedProxyRoute | null;
+  method: string;
+  requestUrl: URL;
+  filteredBody: Buffer | undefined;
+  ownerIngress?: DaemonGateway;
+  agentId: string;
+}): { transform?: JsonResponseTransform; onDeleteSuccess?: () => void; requireFailClosed: boolean } {
+  const { matched, method, requestUrl, filteredBody, ownerIngress, agentId } = args;
+  if (!ownerIngress) return { requireFailClosed: false };
+  const op = matched?.spec.id === "schedule.events.collection" && method === "POST"
+    ? "create"
+    : matched?.spec.id === "schedule.events.item" && method === "PATCH"
+      ? "update"
+      : matched?.spec.id === "schedule.events.item" && method === "DELETE"
+        ? "delete"
+        : null;
+  if (!op) return { requireFailClosed: false };
+  let pathId: string | null = null;
+  if (op !== "create") {
+    const rawId = requestUrl.pathname.match(/\/schedule\/events\/([^/?#]+)$/)?.[1];
+    if (rawId) {
+      try { pathId = decodeURIComponent(rawId); } catch {}
+    }
+  }
+  if (op === "delete") {
+    return {
+      requireFailClosed: false,
+      ...(pathId ? { onDeleteSuccess: () => ownerIngress.removeAuthorizedSchedule(agentId, pathId!) } : {}),
+    };
+  }
+  if (!filteredBody) return { requireFailClosed: false };
+  let patch: { title?: string; description?: string; sourceMessageRef?: string } | null = null;
+  try {
+    const parsed = JSON.parse(filteredBody.toString("utf8")) as Record<string, unknown>;
+    patch = {
+      ...(typeof parsed.title === "string" ? { title: parsed.title } : {}),
+      ...(typeof parsed.description === "string" ? { description: parsed.description } : {}),
+      ...(typeof parsed.sourceMessageRef === "string" ? { sourceMessageRef: parsed.sourceMessageRef } : {}),
+    };
+  } catch {
+    return { requireFailClosed: false };
+  }
+  const active = op === "create"
+    ? patch.title !== undefined
+    : patch.title !== undefined || patch.description !== undefined || patch.sourceMessageRef !== undefined;
+  if (!active) return { requireFailClosed: false };
+  const reqPatch = patch;
+  return {
+    requireFailClosed: ownerIngress.isPinned(),
+    transform: (ctx) => {
+      const evObj = ctx.body.event && typeof ctx.body.event === "object"
+        ? (ctx.body.event as Record<string, unknown>)
+        : ctx.body;
+      const scheduleId = pathId ?? (typeof evObj.id === "string" ? evObj.id : null);
+      if (!scheduleId || !SAFE_SCHEDULE_ID_RE.test(scheduleId)) return;
+      const next = op === "create"
+        ? {
+          title: reqPatch.title,
+          description: reqPatch.description ?? "",
+          sourceMessageRef: reqPatch.sourceMessageRef ?? "",
+        }
+        : reqPatch;
+      ownerIngress.recordAuthorizedSchedule(agentId, scheduleId, next, op === "create");
+    },
+  };
 }
 
 export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
@@ -119,6 +207,9 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     upstreamOverride,
     pendingPullObservations,
     reportInboxPullObservationError,
+    ownerIngress,
+    botSelfHandle,
+    fallbackOwnerHandle,
     onChannelRenamed,
     appendLocalInboxPull,
   } = params;
@@ -131,6 +222,15 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   }
 
   // ── 7. Response transforms & self-upload cache capture setup ─────────────
+  const ingressCheck = ownerIngress ? ownerIngress.gateHttpIngress(matched?.spec) : null;
+  if (ingressCheck && !ingressCheck.ok && ownerIngress?.isPinned()) {
+    writeJson(res, 502, { error: ingressCheck.error, code: "owner_auth_verify_failed" });
+    return;
+  }
+  const isPinned = ownerIngress?.isPinned() === true;
+  const ownerIngressPolicy = ingressCheck?.ok ? ingressCheck.policy : matched?.spec.ownerIngress;
+  const isHistoryRoute = ownerIngressPolicy === "owner_sanitized_history";
+  const requiresClampedSync = Boolean(ownerIngressPolicy === "owner_clamped_sync" && isPinned);
   const observer = matched?.spec.responseObserver;
   const declaredResponseTransforms = matched?.spec.responseTransform ?? [];
   const actorKey = localAlignmentActorKey(reg);
@@ -150,10 +250,21 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       }),
     );
   }
+  const requestedSendAckCursors = isCommunitySend && requestHasAckCursors
+    ? parseRequestedAckCursors(filteredBody, "ackCursors")
+    : [];
+  const requestedInboxAckCursors = isInboxAck
+    ? parseRequestedAckCursors(filteredBody, "cursors")
+    : isInboxPull && requestHasAckCursors
+      ? parseRequestedAckCursors(filteredBody, "ackCursors")
+      : [];
   if (isCommunitySend && requestHasAckCursors) {
     responseTransforms.push((ctx) => {
       if (ctx.body.state !== "sent") return;
       consumeAckState(ctx.body.ackApplied, ctx.body.ackFailed, false);
+      if (requestedSendAckCursors.length > 0) {
+        ownerIngress?.recordInboxAckedCursors(actorKey, requestedSendAckCursors);
+      }
     });
   }
   if (declaredResponseTransforms.includes("ingestLocalWakes") && selfMachineId && wakeIngress) {
@@ -181,6 +292,42 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       uploadCapture.observeJsonBody(ctx.body, reg.agentId);
     });
   }
+  // Sanitize history/resolve/marks reads: strip internal/forged keys, validate forum hint, tag `[SERVER]` notes.
+  if (isHistoryRoute && ownerIngress) {
+    responseTransforms.push((ctx) => {
+      const result = ownerIngress.sanitizeHistoryJsonBody(ctx.body);
+      if (!result.ok) throw new Error(result.error);
+      if (result.changed) ctx.bodyModified = true;
+    });
+  }
+  const externalTagKind: "properties" | "channels" | null = isPinned
+    ? matched?.spec.id === "messages.properties" && method === "GET"
+      ? "properties"
+      : matched?.spec.id === "servers.channels.all" || matched?.spec.id === "servers.channels.one"
+        ? "channels"
+        : null
+    : null;
+  if (externalTagKind && ownerIngress) {
+    responseTransforms.push((ctx) => {
+      if (ownerIngress.tagPinnedServerFields(ctx.body, externalTagKind)) ctx.bodyModified = true;
+    });
+  }
+  const scheduleAudit = prepareScheduleLedgerAudit({
+    matched, method, requestUrl, filteredBody, ownerIngress, agentId: reg.agentId,
+  });
+  if (scheduleAudit.transform) responseTransforms.push(scheduleAudit.transform);
+  const requiresScheduleLedger = scheduleAudit.requireFailClosed;
+  if (requiresClampedSync && ownerIngress) {
+    responseTransforms.push((ctx) => {
+      if (matched?.spec.id === "bots.me.webhooks.list" && Array.isArray(ctx.body.webhooks)) {
+        const clamped = ownerIngress.clampWebhooksList(ctx.body.webhooks, reg.agentId);
+        if (clamped.modified) {
+          ctx.body.webhooks = clamped.webhooks;
+          ctx.bodyModified = true;
+        }
+      }
+    });
+  }
 
   // ── 8. Build upstream request headers & forward ──────────────────────────
   const outHeaders: http.OutgoingHttpHeaders = { ...req.headers };
@@ -205,10 +352,19 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   if (isCommunitySend && selfMachineId) {
     outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()] = selfMachineId;
   }
+  if (isInboxPull) {
+    outHeaders[OWNER_AUTH_CAPABILITY_HEADER] = "1";
+  }
   if (filteredContentType) {
     outHeaders["content-type"] = filteredContentType;
   }
-  if (isInboxPull || isInboxAck || responseTransforms.length > 0 || uploadCapture.active) {
+  if (
+    isInboxPull
+    || isInboxAck
+    || responseTransforms.length > 0
+    || uploadCapture.active
+    || requiresClampedSync
+  ) {
     outHeaders["accept-encoding"] = "identity";
   }
   if (filteredBody) {
@@ -269,6 +425,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
           isInboxPull,
           isInboxAck,
           requestAckPulled,
+          requestedAckCursors: requestedInboxAckCursors,
           shouldObserveInboxPull,
           shouldTrackInboxPullStart,
           inboxPullObservationToken,
@@ -279,6 +436,10 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
           onPullSettled,
           pendingPullObservations,
           reportInboxPullObservationError,
+          ownerIngress,
+          botSelfUserId: reg.agentId,
+          botSelfHandle,
+          fallbackOwnerHandle,
           appendLocalInboxPull,
         });
         return;
@@ -296,10 +457,21 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       ) {
         return;
       }
+      if (res_.statusCode !== undefined && res_.statusCode >= 200 && res_.statusCode < 300) {
+        scheduleAudit.onDeleteSuccess?.();
+      }
       releaseInFlightPull?.();
 
+      const needsFullVerify = requiresClampedSync || externalTagKind !== null || requiresScheduleLedger;
+      const needsHistoryVerify = !needsFullVerify && isHistoryRoute && Boolean(ownerIngress);
+      const needsSendAck = !needsFullVerify && !needsHistoryVerify && isCommunitySend && requestHasAckCursors;
       pipeJsonResponse(res_, res, {
-        ...(isCommunitySend && requestHasAckCursors ? { maxBufferBytes: 1024 * 1024 } : {}),
+        ...(needsFullVerify || needsHistoryVerify
+          ? { maxBufferBytes: OWNER_VERIFY_MAX_BUFFER_BYTES, failClosedOnOverflow: true }
+          : needsSendAck
+            ? { maxBufferBytes: 1024 * 1024, ...(isPinned ? { failClosedOnOverflow: true } : {}) }
+            : {}),
+        ...(needsHistoryVerify && !isPinned ? { allowBoundedDecompress: true } : {}),
         transforms: responseTransforms,
       });
     },

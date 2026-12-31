@@ -1,11 +1,16 @@
 "use client"
 
-import { useCallback, useRef, useState } from "react"
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useCallback, useRef, useState, useSyncExternalStore } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
 import { getErrorMessage } from "@/lib/api/client"
 import { isApiErrorCode } from "@/lib/errors"
+import { fetchOwnerSecurityServer } from "@/hooks/community/use-owner-security-inventory"
+import {
+  getAccountProtectionEnabled,
+  subscribeAccountProtection,
+} from "@/lib/owner-auth/egress-stub"
 import type { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCancelTimerOnConnected } from "@/hooks/community/use-desktop-pair-sync"
@@ -84,6 +89,52 @@ export function useDesktopMachinePair({
         origin.assert(token)
         if (signal.aborted) throw new DOMException("Cancelled native runtime check", "AbortError")
         throw error
+      }
+    },
+  })
+
+  const queryClient = useQueryClient()
+  const protectionEnabled = useSyncExternalStore(
+    subscribeAccountProtection,
+    () => getAccountProtectionEnabled() === true,
+    () => false,
+  )
+  const ownerKeyQuery = useQuery({
+    queryKey: ["community", "desktop-owner-public-key", protectionEnabled],
+    enabled: enabled && source.online && !machineId && protectionEnabled,
+    subscribed: enabled && protectionEnabled,
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const token = origin.begin().token
+      origin.assert(token)
+      const server = await fetchOwnerSecurityServer(queryClient, token.viewerId)
+      origin.assert(token)
+      if (signal.aborted) throw new DOMException("Cancelled owner key lookup", "AbortError")
+      const rootPubKey = server?.inventory?.rootKeyId ? (server.inventory.rootPubKey ?? null) : null
+      if (!rootPubKey) return { pubKey: null, ownerHandle: null }
+      const [signerMod, deviceMod] = await Promise.all([
+        import("@/lib/owner-auth/owner-signer"),
+        import("@/lib/owner-auth/device-auth"),
+      ])
+      origin.assert(token)
+      if (signal.aborted) throw new DOMException("Cancelled owner key lookup", "AbortError")
+      const [desktopState, storedDevice] = await Promise.all([
+        signerMod.getDesktopOwnerState().catch(() => null),
+        deviceMod.getStoredDeviceAuth(token.viewerId).catch(() => null),
+      ])
+      origin.assert(token)
+      if (signal.aborted) throw new DOMException("Cancelled owner key lookup", "AbortError")
+      const verifiedRootPubKey =
+        desktopState?.isPrimary && desktopState.rootPubKey === rootPubKey
+          ? desktopState.rootPubKey
+          : storedDevice?.cert && storedDevice.ownerRootPubKey === rootPubKey
+            ? storedDevice.ownerRootPubKey
+            : null
+      if (!verifiedRootPubKey) return { pubKey: null, ownerHandle: null }
+      return {
+        pubKey: verifiedRootPubKey,
+        ownerHandle: signerMod.resolveCurrentOwnerHandle(token.viewerId) ?? null,
       }
     },
   })
@@ -205,6 +256,8 @@ export function useDesktopMachinePair({
 
   return {
     runtimeCapability,
+    ownerPubKey: ownerKeyQuery.data?.pubKey ?? null,
+    ownerHandle: ownerKeyQuery.data?.ownerHandle ?? null,
     checkingRuntime,
     fetchingRuntime,
     refetchRuntimeCapability,

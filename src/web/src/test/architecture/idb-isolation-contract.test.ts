@@ -15,6 +15,8 @@ const CORE_PERSISTER_INFRA = new Set([
 
 const DEDICATED_MEDIA_CACHE_INFRA = new Set([
   "lib/media-cache/index.ts",
+  "lib/owner-auth/device-auth.ts",
+  "lib/community/account-local-storage.ts",
 ])
 
 const IDB_KEYVAL_WRITES = new Set(["set", "setMany", "update"])
@@ -490,42 +492,42 @@ describe("IndexedDB account isolation contract", () => {
     expect(collectViolations("safe-cache.ts", analyzeIdbCacheModule(compliant, null))).toEqual([])
   })
 
+  const collectImports = (sf: ts.SourceFile): string[] => {
+    const specs: string[] = []
+    const visit = (node: ts.Node): void => {
+      if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+        specs.push(node.moduleSpecifier.text)
+      } else if (
+        ts.isCallExpression(node)
+        && node.expression.kind === ts.SyntaxKind.ImportKeyword
+        && node.arguments.length === 1
+        && ts.isStringLiteral(node.arguments[0]!)
+      ) {
+        specs.push(node.arguments[0]!.text)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    return specs
+  }
+
+  const collectStringLiterals = (sf: ts.SourceFile): Set<string> => {
+    const strings = new Set<string>()
+    const visit = (node: ts.Node): void => {
+      if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+        strings.add(node.text)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    return strings
+  }
+
   it(
     "enforces dedicated alook-media-cache-v1 isolation from business DBs and account lifecycle auto-clear wiring",
     () => {
     const storeSf = parseTs("lib/media-cache/index.ts")
     const persisterSf = parseTs("lib/query-persister.ts")
-
-    const collectImports = (sf: ts.SourceFile): string[] => {
-      const specs: string[] = []
-      const visit = (node: ts.Node): void => {
-        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-          specs.push(node.moduleSpecifier.text)
-        } else if (
-          ts.isCallExpression(node)
-          && node.expression.kind === ts.SyntaxKind.ImportKeyword
-          && node.arguments.length === 1
-          && ts.isStringLiteral(node.arguments[0]!)
-        ) {
-          specs.push(node.arguments[0]!.text)
-        }
-        ts.forEachChild(node, visit)
-      }
-      visit(sf)
-      return specs
-    }
-
-    const collectStringLiterals = (sf: ts.SourceFile): Set<string> => {
-      const strings = new Set<string>()
-      const visit = (node: ts.Node): void => {
-        if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-          strings.add(node.text)
-        }
-        ts.forEachChild(node, visit)
-      }
-      visit(sf)
-      return strings
-    }
 
     const storeImports = collectImports(storeSf)
     expect(storeImports).not.toContain("@/lib/query-cache-store")
@@ -560,6 +562,60 @@ describe("IndexedDB account isolation contract", () => {
         calls.has("clearAll") || calls.has("clearAccount"),
         `${rel} must clear mediaCache on account retirement`,
       ).toBe(true)
+    }
+  })
+
+  it("enforces dedicated alook-owner-device-auth isolation and cold-tab account switch cleanup", async () => {
+    const deviceAuthSf = parseTs("lib/owner-auth/device-auth.ts")
+    const authClientSf = parseTs("lib/auth-client.ts")
+    const accountStorageSf = parseTs("lib/community/account-local-storage.ts")
+
+    const deviceImports = collectImports(deviceAuthSf)
+    expect(deviceImports).not.toContain("@/lib/query-cache-store")
+    expect(deviceImports).not.toContain("idb-keyval")
+    const summary = summarizeNode(deviceAuthSf)
+    expect(summary.calls.has("cacheTransaction")).toBe(false)
+    expect(summary.calls.has("registerAccountStorageResetListener")).toBe(true)
+    expect(summary.calls.has("clear")).toBe(true)
+
+    const deviceStrings = collectStringLiterals(deviceAuthSf)
+    expect(deviceStrings.has("alook-owner-device-auth")).toBe(true)
+    expect(deviceStrings.has("keyval-store")).toBe(false)
+
+    expect(collectImports(authClientSf)).toContain("@/lib/owner-auth/device-auth")
+    expect(summarizeNode(authClientSf).calls.has("clearAllStoredDeviceAuth")).toBe(true)
+
+    // Cold-tab account switch clears alook-owner-device-auth directly without statically importing device-auth.ts!
+    expect(collectImports(accountStorageSf)).not.toContain("@/lib/owner-auth/device-auth")
+    expect(collectStringLiterals(accountStorageSf).has("alook-owner-device-auth")).toBe(true)
+    expect(summarizeNode(accountStorageSf).calls.has("deleteDatabase")).toBe(true)
+
+    const deletedDbs: string[] = []
+    const prevIdb = globalThis.indexedDB
+    const prevWindow = globalThis.window
+    const prevStorage = globalThis.localStorage
+    const fakeStore = new Map<string, string>()
+    const fakeLocalStorage = {
+      get length() { return fakeStore.size },
+      key: (i: number) => [...fakeStore.keys()][i] ?? null,
+      getItem: (k: string) => fakeStore.get(k) ?? null,
+      setItem: (k: string, v: string) => { fakeStore.set(k, v) },
+      removeItem: (k: string) => { fakeStore.delete(k) },
+    }
+    try {
+      Object.defineProperty(globalThis, "window", { value: globalThis, configurable: true })
+      Object.defineProperty(globalThis, "localStorage", { value: fakeLocalStorage, configurable: true })
+      Object.defineProperty(globalThis, "indexedDB", {
+        value: { deleteDatabase: (name: string) => { deletedDbs.push(name) } },
+        configurable: true,
+      })
+      const { clearAccountLocalStorage } = await import("@/lib/community/account-local-storage")
+      clearAccountLocalStorage("u_alice")
+      expect(deletedDbs).toContain("alook-owner-device-auth")
+    } finally {
+      Object.defineProperty(globalThis, "indexedDB", { value: prevIdb, configurable: true })
+      Object.defineProperty(globalThis, "localStorage", { value: prevStorage, configurable: true })
+      Object.defineProperty(globalThis, "window", { value: prevWindow, configurable: true })
     }
   })
 })

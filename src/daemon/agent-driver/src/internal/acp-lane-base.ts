@@ -19,12 +19,19 @@ import type {
 import { buildAcpInteractivePermissionRequest, type AcpToolCallTracker } from "./acp-lane-helpers.js";
 import { combineAbortSignals } from "./cli-transport.js";
 import {
+  attachWindowsRunnerStderrConsumer,
+  classifySpawnErrorIfErrno,
+  formatSpawnFailureMessage,
+  getSpawnFailureDetails,
+  isDefinitiveSpawnErrno,
   killProcessTree,
   SESSION_STOP_GRACE_MS,
   supervisedProcessTimeoutMs,
+  toSpawnFailureJsonDetails,
+  type SpawnFailureDetails,
 } from "./kill-tree.js";
 import { acpModelObservation } from "./model-observation.js";
-import { Utf8LineFramer, Utf8TextDecoder } from "./utf8-lines.js";
+import { Utf8LineFramer } from "./utf8-lines.js";
 import { asRecord } from "./utils.js";
 
 const ACP_PROTOCOL_VERSION = 1;
@@ -141,6 +148,7 @@ export abstract class AcpLaneBase<
   protected processTerminal = false;
   protected processActivated = false;
   protected processStartError: Error | null = null;
+  protected spawnFailureDetails?: SpawnFailureDetails;
 
   protected constructor(
     protected readonly config: AcpLaneConfig,
@@ -224,6 +232,22 @@ export abstract class AcpLaneBase<
       }
       const mapped = this.mapStartError?.(error);
       if (mapped) return mapped;
+      const details = getSpawnFailureDetails(error)
+        ?? this.spawnFailureDetails
+        ?? classifySpawnErrorIfErrno(
+          error,
+          this.ctx.workingDirectory,
+          process.platform === "win32" ? "supervisor_powershell" : "target_binary",
+        );
+      if (details) {
+        return {
+          ok: false,
+          reason: "runtime_error",
+          error: formatSpawnFailureMessage(details),
+          details: toSpawnFailureJsonDetails(details),
+          retryable: !isDefinitiveSpawnErrno(details.errno),
+        };
+      }
       throw error;
     }
   }
@@ -581,7 +605,6 @@ export abstract class AcpLaneBase<
 
   private attachProcess(proc: SpawnedProcessHandle): void {
     const stdout = new Utf8LineFramer();
-    const stderr = new Utf8TextDecoder();
     proc.stdout?.on("data", (chunk) => {
       const lines = stdout.write(chunk);
       for (const line of lines) {
@@ -605,13 +628,13 @@ export abstract class AcpLaneBase<
         }
       }
     });
-    proc.stderr?.on("data", (chunk) => {
-      const text = stderr.write(chunk).trim();
-      if (text) this.events.emit("stderr", text);
-    });
-    proc.stderr?.on("end", () => {
-      const text = stderr.end().trim();
-      if (text) this.events.emit("stderr", text);
+    attachWindowsRunnerStderrConsumer(proc.stderr, {
+      onSpawnError: (details) => {
+        this.spawnFailureDetails ??= details;
+      },
+      onVisibleText: (visible) => {
+        this.events.emit("stderr", visible);
+      },
     });
     proc.stdin?.on?.("error", (error) => {
       if (this.process !== proc || this.processTerminal) return;

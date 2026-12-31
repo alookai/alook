@@ -89,6 +89,11 @@ describe("zero-dependency local-clones-ref parity with parseRef", () => {
       e2eePubKey: pub,
       hostFingerprint: fp,
     })
+    expect(JSON.parse(mergeMachineMetadata(
+      JSON.stringify({ custom: 1, ownerSecurity: { pinned: true, rootKeyId: "old" } }),
+      JSON.stringify({ e2eePubKey: pub }),
+      ["ownerSecurity"],
+    )!)).toEqual({ custom: 1, e2eePubKey: pub })
 
     expect(E2eeEnvelopeSchema.safeParse({ epk: pub, iv: "a".repeat(16), tag: "b".repeat(22), ct: "c" }).success).toBe(true)
     expect(E2eeEnvelopeSchema.safeParse({ epk: pub, iv: "a".repeat(12), tag: "b".repeat(22), ct: "c" }).success).toBe(false)

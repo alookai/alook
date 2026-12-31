@@ -39,6 +39,7 @@ import {
   type CommunityWsEvent,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
+import { getAccountProtectionEnabled } from "@/lib/owner-auth/egress-stub"
 import { hasVisibleBotServerCache, isViewerOwnedBotId } from "@/lib/community/bots/bot-cache-lifecycle"
 import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
 import { handleDesktopOnboardingAuditError } from "@/lib/community/desktop-onboarding-bridge"
@@ -282,16 +283,20 @@ export async function handleMachineCreated(
           || (existing.status === "online" && existing.lastSeenAt >= event.machine.lastSeenAt)
           || existing.lastSeenAt > event.machine.lastSeenAt)
       const next = prev.machines.slice()
+      const preservedOwnerSecurity = existing.ownerSecurity !== undefined
+        ? { ownerSecurity: existing.ownerSecurity }
+        : {}
       next[idx] = keepLiveStatus
         ? {
             ...event.machine,
+            ...preservedOwnerSecurity,
             status: existing.status ?? event.machine.status,
             lastSeenAt: existing.lastSeenAt ?? event.machine.lastSeenAt,
             ...(existing.availableRuntimes?.length && !event.machine.availableRuntimes.length
               ? { availableRuntimes: existing.availableRuntimes }
               : {}),
           }
-        : event.machine
+        : { ...event.machine, ...preservedOwnerSecurity }
       return replaceMachines(prev, next)
     },
   )
@@ -325,14 +330,22 @@ export async function handleMachineUpdated(
 ) {
   const original = captureMachinesPublication(queryClient)
   let becameOnline = false
+  let versionChanged = false
+  let prevOwnerSigEnforced = false
   const published = await publishMachines(queryClient, original,
     (prev) => {
-      becameOnline = event.machine.status === "online" && prev?.machines.find(machine => machine.id === event.machine.id)?.status !== "online"
+      const prevMachine = prev?.machines.find((machine) => machine.id === event.machine.id)
+      becameOnline = event.machine.status === "online" && prevMachine?.status !== "online"
+      versionChanged = Boolean(prevMachine && prevMachine.daemonVersion !== event.machine.daemonVersion)
+      prevOwnerSigEnforced = prevMachine?.ownerSecurity?.ownerSigEnforced === true
       if (!prev) return { machines: [event.machine], complete: false }
       const idx = prev.machines.findIndex((m) => m.id === event.machine.id)
       if (idx === -1) return replaceMachines(prev, [event.machine, ...prev.machines])
       const next: MachinesResponse["machines"] = prev.machines.slice()
-      next[idx] = event.machine
+      const existing = prev.machines[idx]!
+      next[idx] = existing.ownerSecurity !== undefined
+        ? { ...event.machine, ownerSecurity: existing.ownerSecurity }
+        : event.machine
       return replaceMachines(prev, next)
     },
   )
@@ -341,7 +354,13 @@ export async function handleMachineUpdated(
   if (queryClient.getQueryCache().get(original.query.queryHash) !== original.query) return
   if (becameOnline) onMachineOnline?.()
   const current = queryClient.getQueryData<MachinesResponse>(original.query.queryKey)
-  if (current?.complete === false || current?.observed === false) void queryClient.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
+  const needsOwnerSecurityRefresh =
+    (becameOnline || versionChanged)
+    && getAccountProtectionEnabled() === true
+    && !prevOwnerSigEnforced
+  if (needsOwnerSecurityRefresh || current?.complete === false || current?.observed === false) {
+    void queryClient.invalidateQueries({ queryKey: communityKeys.machines(), exact: true, refetchType: "active" })
+  }
 }
 
 export async function handleMachineRemoved(

@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { execFileSync, spawn, type ChildProcess } from "child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -22,7 +23,14 @@ import {
   spawnAgentProcess,
   supervisedProcessTimeoutMs,
 } from "./kill-tree.js";
-import { copyWindowsEnvironment, WINDOWS_JOB_BOOTSTRAP } from "./windows-job-supervisor.js";
+import {
+  copyWindowsEnvironment,
+  WINDOWS_JOB_BOOTSTRAP,
+  WINDOWS_JOB_ENV_CHUNK_PREFIX,
+  WINDOWS_JOB_ENV_COUNT_ENV,
+  WINDOWS_JOB_PAYLOAD_ENV,
+  WINDOWS_JOB_RUNNER,
+} from "./windows-job-supervisor.js";
 
 /**
  * These tests spawn real child processes rather than mocking
@@ -1080,4 +1088,177 @@ describe("spawnAgentProcess", () => {
     },
     60_000,
   );
+
+  it("classifies 0-PII spawn stages, errnos, and Windows runner error markers cleanly", async () => {
+    const {
+      classifySpawnError,
+      classifySpawnErrorIfErrno,
+      formatSpawnFailureMessage,
+      getSpawnFailureDetails,
+      isDefinitiveSpawnErrno,
+      isSpawnFailureStage,
+      normalizeSpawnErrno,
+      parseWindowsRunnerSpawnErrorMarker,
+      toSpawnFailureJsonDetails,
+      WINDOWS_RUNNER_SPAWN_ERROR_PREFIX,
+    } = await import("./kill-tree.js");
+
+    expect(isSpawnFailureStage("supervisor_powershell")).toBe(true);
+    expect(isSpawnFailureStage("target_binary")).toBe(true);
+    expect(isSpawnFailureStage("cwd")).toBe(true);
+    expect(isSpawnFailureStage("other")).toBe(false);
+
+    expect(normalizeSpawnErrno(" eperm ")).toBe("EPERM");
+    expect(normalizeSpawnErrno("bad/path")).toBeUndefined();
+    expect(normalizeSpawnErrno(42)).toBeUndefined();
+    expect(isDefinitiveSpawnErrno("EPERM")).toBe(true);
+    expect(isDefinitiveSpawnErrno("ECONNRESET")).toBe(false);
+
+    const validDir = mkdtempSync(join(tmpdir(), "alook-spawn-stage-"));
+    tempDirs.push(validDir);
+    const fileAsCwd = join(validDir, "not-a-dir.txt");
+    writeFileSync(fileAsCwd, "x");
+
+    const psErr = Object.assign(new Error("spawn powershell.exe EPERM"), { code: "EPERM" });
+    expect(classifySpawnError(psErr, validDir, "supervisor_powershell")).toEqual({
+      spawnStage: "supervisor_powershell",
+      errno: "EPERM",
+    });
+    expect(getSpawnFailureDetails(psErr)).toEqual({ spawnStage: "supervisor_powershell", errno: "EPERM" });
+    expect(toSpawnFailureJsonDetails({ spawnStage: "supervisor_powershell", errno: "EPERM" }))
+      .toEqual({ spawnStage: "supervisor_powershell", errno: "EPERM" });
+    expect(formatSpawnFailureMessage({ spawnStage: "supervisor_powershell", errno: "EPERM" }))
+      .toBe("Failed to start runtime (stage=supervisor_powershell, errno=EPERM)");
+
+    const missingCwdErr = Object.assign(new Error("spawn EPERM"), { code: "EPERM" });
+    expect(classifySpawnError(missingCwdErr, join(validDir, "missing-dir"), "supervisor_powershell")).toEqual({
+      spawnStage: "cwd",
+      errno: "EPERM",
+    });
+    const fileCwdErr = new Error("not dir");
+    expect(classifySpawnError(fileCwdErr, fileAsCwd, "target_binary")).toEqual({
+      spawnStage: "cwd",
+      errno: "ENOTDIR",
+    });
+    expect(classifySpawnErrorIfErrno(new Error("no errno"), validDir, "target_binary")).toBeUndefined();
+
+    const markerLine = `${WINDOWS_RUNNER_SPAWN_ERROR_PREFIX}{"stage":"target_binary","errno":"EPERM"}`;
+    expect(parseWindowsRunnerSpawnErrorMarker(markerLine))
+      .toEqual({ spawnStage: "target_binary", errno: "EPERM" });
+    expect(parseWindowsRunnerSpawnErrorMarker(`${WINDOWS_RUNNER_SPAWN_ERROR_PREFIX}{"stage":"invalid"}`)).toBeNull();
+    expect(parseWindowsRunnerSpawnErrorMarker(`${WINDOWS_RUNNER_SPAWN_ERROR_PREFIX}{bad-json`)).toBeNull();
+    expect(parseWindowsRunnerSpawnErrorMarker("plain stderr line")).toBeNull();
+
+    // Verify Windows async error + sync throw tagging in spawnAgentProcess using mocked spawn
+    const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const fakeProc = Object.assign(new (await import("node:events")).EventEmitter(), {
+      pid: undefined,
+      stdin: null,
+      stdout: null,
+      stderr: null,
+      kill: vi.fn(() => true),
+    });
+    const asyncErr = Object.assign(new Error("spawn powershell EPERM"), { code: "EPERM" });
+    const syncErr = Object.assign(new Error("spawn sync EPERM"), { code: "EPERM" });
+    const mockSpawn = vi.fn()
+      .mockReturnValueOnce(fakeProc)
+      .mockImplementationOnce(() => { throw syncErr; });
+    try {
+      vi.resetModules();
+      vi.doMock("child_process", async () => ({
+        ...(await vi.importActual<typeof import("child_process")>("child_process")),
+        spawn: mockSpawn,
+      }));
+      const winMod = await import("./kill-tree.js");
+      const p = winMod.spawnAgentProcess("codex.cmd", [], { cwd: validDir, stdin: "ignore" });
+      p.emit("error", asyncErr);
+      expect(winMod.getSpawnFailureDetails(asyncErr)).toEqual({
+        spawnStage: "supervisor_powershell",
+        errno: "EPERM",
+      });
+      expect(() => winMod.spawnAgentProcess("codex.cmd", [], { cwd: validDir, stdin: "ignore" })).toThrow(syncErr);
+      expect(winMod.getSpawnFailureDetails(syncErr)).toEqual({
+        spawnStage: "supervisor_powershell",
+        errno: "EPERM",
+      });
+    } finally {
+      vi.doUnmock("child_process");
+      vi.resetModules();
+      platformSpy.mockRestore();
+    }
+
+    // POSIX non-searchable (0400) cwd maps to stage="cwd"
+    if (process.platform !== "win32" && typeof process.getuid === "function" && process.getuid() !== 0) {
+      const noExecDir = join(validDir, "no-exec-dir");
+      mkdirSync(noExecDir, { mode: 0o400 });
+      try {
+        const noExecErr = Object.assign(new Error("spawn EACCES"), { code: "EACCES" });
+        expect(classifySpawnError(noExecErr, noExecDir, "target_binary")).toEqual({
+          spawnStage: "cwd",
+          errno: "EACCES",
+        });
+      } finally {
+        chmodSync(noExecDir, 0o700);
+      }
+    }
+
+    // WINDOWS_JOB_RUNNER emits bounded 0-PII marker + exits 1 even when child_process.spawn throws synchronously
+    const runRunnerSyncThrow = (cwdPath: string) => {
+      const payload = Buffer.from(JSON.stringify({
+        command: "codex.cmd",
+        args: [],
+        cwd: cwdPath,
+        shell: false,
+      }), "utf8").toString("base64");
+      const envChunk = Buffer.from(JSON.stringify({ PATH: "/usr/bin" }), "utf8").toString("base64");
+      const harness = [
+        "const Module = require('node:module');",
+        "const origLoad = Module._load;",
+        "Module._load = function(req, parent, isMain) {",
+        "  if (req === 'child_process' || req === 'node:child_process') {",
+        "    return {",
+        "      spawn: () => { throw Object.assign(new Error('sync EPERM'), { code: 'EPERM' }); },",
+        "    };",
+        "  }",
+        "  return origLoad.apply(this, arguments);",
+        "};",
+        WINDOWS_JOB_RUNNER,
+      ].join("\n");
+      const result = spawn(process.execPath, ["-e", harness], {
+        env: {
+          PATH: process.env.PATH ?? "",
+          [WINDOWS_JOB_PAYLOAD_ENV]: payload,
+          [WINDOWS_JOB_ENV_COUNT_ENV]: "1",
+          [`${WINDOWS_JOB_ENV_CHUNK_PREFIX}0`]: envChunk,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
+        let stderr = "";
+        result.stderr.on("data", (chunk) => { stderr += String(chunk); });
+        result.once("error", reject);
+        result.once("close", (code) => resolve({ code, stderr }));
+      });
+    };
+
+    const validCwdRunner = await runRunnerSyncThrow(validDir);
+    expect(validCwdRunner.code).toBe(1);
+    const validMarkerLine = validCwdRunner.stderr
+      .split(/\r?\n/)
+      .find((line) => line.startsWith(WINDOWS_RUNNER_SPAWN_ERROR_PREFIX));
+    expect(parseWindowsRunnerSpawnErrorMarker(validMarkerLine ?? "")).toEqual({
+      spawnStage: "target_binary",
+      errno: "EPERM",
+    });
+
+    const missingCwdRunner = await runRunnerSyncThrow(join(validDir, "missing-runner-cwd"));
+    expect(missingCwdRunner.code).toBe(1);
+    const missingMarkerLine = missingCwdRunner.stderr
+      .split(/\r?\n/)
+      .find((line) => line.startsWith(WINDOWS_RUNNER_SPAWN_ERROR_PREFIX));
+    expect(parseWindowsRunnerSpawnErrorMarker(missingMarkerLine ?? "")).toEqual({
+      spawnStage: "cwd",
+      errno: "EPERM",
+    });
+  });
 });

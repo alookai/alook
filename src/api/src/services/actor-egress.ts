@@ -20,6 +20,7 @@ import {
   type FriendCard,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import { stripViewerHiddenEmbeds } from "./message-payload"
 
 interface ApiMemberRow {
   id: string
@@ -694,9 +695,7 @@ export function createActorEgress(db: Database, viewerId: string) {
           ...rest
         } = row
         const filteredEmbeds = Array.isArray(rest.embeds)
-          ? rest.embeds.filter(
-              (item) => !(item && typeof item === "object" && (item as { kind?: unknown }).kind === "bot_trigger_request"),
-            )
+          ? stripViewerHiddenEmbeds(rest.embeds, true)
           : rest.embeds
         const rawNonce = rest.clientNonce
         const safeNonce =

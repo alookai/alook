@@ -161,9 +161,10 @@ describe("createNotificationActivationDrain push deep-link lock", () => {
     }
   })
 
-  it("reports onOutcome for real drains, viewer mismatch, peek error, and concurrent rerun source only", async () => {
-    const outcomes: Array<{ source?: string; outcome: string }> = []
+  it("reports onOutcome for real drains, viewer mismatch, peek error (with error detail), and concurrent rerun source only", async () => {
+    const outcomes: Array<{ source?: string; outcome: string; error?: unknown }> = []
     let releaseFirstPeek!: (value: { notificationId: string; viewerUserId: string } | null) => void
+    const peekError = new Error("store unavailable")
     const peek = vi
       .fn()
       .mockImplementationOnce(
@@ -174,7 +175,7 @@ describe("createNotificationActivationDrain push deep-link lock", () => {
       .mockResolvedValueOnce({ notificationId: "n_other", viewerUserId: "u_other" })
       .mockResolvedValueOnce({ notificationId: "n_ok", viewerUserId: "u1" })
       .mockResolvedValueOnce(null)
-      .mockRejectedValueOnce(new Error("store unavailable"))
+      .mockRejectedValueOnce(peekError)
       .mockResolvedValueOnce(null)
 
     const drain = createNotificationActivationDrain({
@@ -186,7 +187,11 @@ describe("createNotificationActivationDrain push deep-link lock", () => {
       queueDismiss: vi.fn(),
       navigate: vi.fn(),
       onOutcome: (event) => {
-        outcomes.push({ source: event.source, outcome: event.outcome })
+        outcomes.push({
+          source: event.source,
+          outcome: event.outcome,
+          ...(event.error !== undefined ? { error: event.error } : {}),
+        })
       },
     })
 
@@ -201,7 +206,7 @@ describe("createNotificationActivationDrain push deep-link lock", () => {
     expect(outcomes).toEqual([
       { source: "resume", outcome: "viewer_mismatch" },
       { source: "resume", outcome: "navigated" },
-      { source: "channel", outcome: "peek_failed" },
+      { source: "channel", outcome: "peek_failed", error: peekError },
     ])
   })
 

@@ -1690,6 +1690,81 @@ describe("current native conversation",()=>{
     rendered.unmount()
   })
 
+  it("reports zero-PII classified peek_failed without polluting notification_pipeline tap_error, while navigate_failed and ack_failed still emit tap_error", async () => {
+    hookMocks.desktop = false
+    hookMocks.mobile = true
+    hookMocks.reportClientError.mockReset()
+    setRoute("/c/me")
+    const owner = await createCommunityQueryOwner("viewer")
+    const wrapped = makeOwnedWrapper(owner, { userId: "viewer" })
+
+    // 1. peek_failed must emit mobile_push_wake with zero-PII error.name and ZERO notification_pipeline tap_error.
+    hookMocks.mobilePeek.mockRejectedValueOnce(new Error("store_unavailable: /data/user/0/secret"))
+    const peekFailRendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
+    await waitFor(() => {
+      expect(hookMocks.reportClientError).toHaveBeenCalledWith(
+        { name: "store_unavailable", message: "Mobile push activation wake" },
+        expect.objectContaining({
+          kind: "mobile_push_wake",
+          code: "peek_failed",
+          state: expect.objectContaining({ wakeSource: "mount", wakeOutcome: "peek_failed" }),
+        }),
+      )
+    })
+    const notifPipelineCallsAfterPeekFail = (hookMocks.reportClientError.mock.calls as unknown[][]).filter(
+      (call) => (call[1] as { kind?: string } | undefined)?.kind === "notification_pipeline",
+    )
+    expect(notifPipelineCallsAfterPeekFail).toEqual([])
+    expect(JSON.stringify(hookMocks.reportClientError.mock.calls)).not.toContain("/data/user/0/secret")
+    peekFailRendered.unmount()
+
+    // 2. navigate_failed MUST still emit notification_pipeline tap_error.
+    hookMocks.reportClientError.mockReset()
+    hookMocks.mobilePeek.mockResolvedValueOnce({
+      notificationId: activation.notificationId,
+      messageId: "m_nav_fail",
+      targetId: "dm_1",
+      targetKind: "dm" as const,
+      viewerUserId: "viewer",
+    })
+    vi.mocked(route.navigation.pushImmediate).mockImplementationOnce(() => {
+      throw new Error("router offline")
+    })
+    const navFailRendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
+    await waitFor(() => {
+      expect(hookMocks.reportClientError).toHaveBeenCalledWith(
+        "Notification tap: error",
+        expect.objectContaining({
+          kind: "notification_pipeline",
+          state: expect.objectContaining({ notifStage: "tap", notifOutcome: "error" }),
+        }),
+      )
+    })
+    navFailRendered.unmount()
+
+    // 3. ack_failed MUST still emit notification_pipeline tap_error.
+    hookMocks.reportClientError.mockReset()
+    hookMocks.mobilePeek.mockResolvedValueOnce({
+      notificationId: activation.notificationId,
+      messageId: "m_ack_fail",
+      targetId: "dm_2",
+      targetKind: "dm" as const,
+      viewerUserId: "viewer",
+    }).mockResolvedValueOnce(null)
+    hookMocks.mobileAckActivation.mockRejectedValueOnce(new Error("ipc timeout"))
+    const ackFailRendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
+    await waitFor(() => {
+      expect(hookMocks.reportClientError).toHaveBeenCalledWith(
+        "Notification tap: error",
+        expect.objectContaining({
+          kind: "notification_pipeline",
+          state: expect.objectContaining({ notifStage: "tap", notifOutcome: "error" }),
+        }),
+      )
+    })
+    ackFailRendered.unmount()
+  })
+
   it("dispatches open_panel(tasks) deep-links to /c/me and opens the shell Tasks panel", async () => {
     hookMocks.desktop = false
     hookMocks.mobile = true
