@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, type KeyboardEvent, type SubmitEvent } from "react"
+import * as m from "#paraglide/messages"
 import { isImeConfirming } from "@/lib/ime"
 import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
@@ -20,11 +21,11 @@ export function generateReplyNonce(): string {
 
 export function formatInlineReplyError(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.status === 429) return "You're sending messages too quickly — wait a moment and try again."
+    if (error.status === 429) return m.community_shell_inbox_reply_rate_limited()
     if (error.message.trim()) return error.message
   }
   if (error instanceof Error && error.message.trim()) return error.message
-  return "Could not send reply — try again."
+  return m.community_shell_inbox_reply_send_failed()
 }
 
 export type InboxInlineReplyOutcome = void | { accepted?: boolean; error?: string }
@@ -81,7 +82,7 @@ export function InboxInlineReply({
         if (outcome && outcome.accepted === false) {
           restoreOnFailure(payload, submitEpoch)
           if (isMounted()) {
-            setErrorMessage(outcome.error ?? "Could not send reply — try again.")
+            setErrorMessage(outcome.error ?? m.community_shell_inbox_reply_send_failed())
           }
         }
       } catch (error) {
@@ -148,7 +149,7 @@ export function InboxInlineReply({
         <ComposerSendButton
           type="submit"
           testId={sendTestId}
-          ariaLabel="Send reply"
+          ariaLabel={m.community_shell_inbox_reply_send_aria()}
           disabled={!canSend}
         />
       </div>

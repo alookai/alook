@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_shell_rail_server_settings } from "#paraglide/messages/community_shell_rail_server_settings"
 import {
   community_shell_sidebar_load_channels_error,
@@ -453,7 +454,7 @@ function ServerSidebar({
   })
 
   const onBlockedCreate = useCallback(() => {
-    toast("Only admins can create channels here")
+    toast(m.community_shell_sidebar_admin_only_channels())
   }, [])
 
   const serverMuted = notifLevel === notifLevelDisplay("nothing")
@@ -474,40 +475,66 @@ function ServerSidebar({
       const res = await createChannelMut.mutateAsync({ serverId, categoryId, name, type, ...opts })
       return res.channel.id
     } catch (e) {
-      toastApiError(e, "Failed to create channel")
+      toastApiError(e, m.community_shell_sidebar_channel_create_failed())
       return null
     }
   }, [createChannelMut, serverId])
   const onCreateCategoryInSidebar = useCallback((name: string, opts?: { private?: boolean }) => {
     createCategoryMut.mutate(
       { serverId, name, private: opts?.private },
-      { onError: (e) => toastApiError(e, "Failed to create category") },
+      { onError: (e) => toastApiError(e, m.community_shell_sidebar_category_create_failed()) },
     )
   }, [createCategoryMut, serverId])
   const onRenameChannel = useCallback((channelId: string, name: string, opts?: { postingPolicy?: ChannelPostingPolicy; botDefaultPermission?: ChannelBotDefaultPermission; defaultNotificationLevel?: ChannelDefaultNotificationLevel | null }) => {
-    renameChannelMut.mutate({ serverId, channelId, name, ...opts }, { onError: (e) => toastApiError(e, "Failed to update channel") })
+    renameChannelMut.mutate(
+      { serverId, channelId, name, ...opts },
+      { onError: (e) => toastApiError(e, m.community_shell_sidebar_channel_update_failed()) },
+    )
   }, [renameChannelMut, serverId])
   const onDeleteChannelInSidebar = useCallback((channelId: string) => {
-    deleteChannelMut.mutate({ serverId, channelId }, { onError: (e) => toastApiError(e, "Failed to delete channel") })
+    deleteChannelMut.mutate(
+      { serverId, channelId },
+      { onError: (e) => toastApiError(e, m.community_shell_sidebar_channel_delete_failed()) },
+    )
   }, [deleteChannelMut, serverId])
   const onDeleteCategoryInSidebar = useCallback((categoryId: string) => {
-    deleteCategoryMut.mutate({ serverId, categoryId }, { onError: (e) => toastApiError(e, "Failed to delete category") })
+    deleteCategoryMut.mutate(
+      { serverId, categoryId },
+      { onError: (e) => toastApiError(e, m.community_shell_sidebar_category_delete_failed()) },
+    )
   }, [deleteCategoryMut, serverId])
   const onUpdateCategoryInSidebar = useCallback((categoryId: string, opts: { name?: string }) => {
-    updateCategoryMut.mutate({ serverId, categoryId, name: opts.name }, { onError: (e) => toastApiError(e, "Failed to update category") })
+    updateCategoryMut.mutate(
+      { serverId, categoryId, name: opts.name },
+      { onError: (e) => toastApiError(e, m.community_shell_sidebar_category_update_failed()) },
+    )
   }, [updateCategoryMut, serverId])
   const onReorderCategoriesInSidebar = useCallback((categoryIds: string[]) => {
-    reorderCategoriesMut.mutate({ serverId, categoryIds }, { onError: (e) => toastApiError(e, "Failed to save category order") })
+    reorderCategoriesMut.mutate(
+      { serverId, categoryIds },
+      { onError: (e) => toastApiError(e, m.community_shell_sidebar_category_order_failed()) },
+    )
   }, [reorderCategoriesMut, serverId])
   const onReorderChannelsInSidebar = useCallback((channelIds: string[], move?: Parameters<typeof reorderChannelsMut.mutate>[0]["move"]) => {
-    reorderChannelsMut.mutate({ serverId, channelIds, move }, { onError: (e) => toastApiError(e, "Failed to save channel order") })
+    reorderChannelsMut.mutate(
+      { serverId, channelIds, move },
+      { onError: (e) => toastApiError(e, m.community_shell_sidebar_channel_order_failed()) },
+    )
   }, [reorderChannelsMut, serverId])
   const pinThreadMut = usePinThread()
   const onTogglePinThreadInSidebar = useCallback((thread: ForumSidebarThread) => {
     const nextPinned = !thread.pinnedAt
     pinThreadMut.mutate(
       { channelId: thread.id, serverId, parentChannelId: thread.parentChannelId, pinned: nextPinned },
-      { onError: (e) => toastApiError(e, nextPinned ? "Failed to pin thread" : "Failed to unpin thread") },
+      {
+        onError: (e) =>
+          toastApiError(
+            e,
+            nextPinned
+              ? m.community_shell_sidebar_pin_thread_failed()
+              : m.community_shell_sidebar_unpin_thread_failed(),
+          ),
+      },
     )
   }, [pinThreadMut, serverId])
   const onLeaveThreadInSidebar = useSidebarThreadLeaveAction({
@@ -681,7 +708,7 @@ function ServerSettingsHost({
   const deleteServerMut = useDeleteServer({
     routeToken: ownerDeleteRouteToken,
     onSuccess: ({ serverId: deletedServerId, isUiCurrent }, { needsNavigation }) => {
-      if (isUiCurrent?.()) toast("Server deleted")
+      if (isUiCurrent?.()) toast(m.community_shell_sidebar_server_deleted())
       clearLastChannel(deletedServerId)
       if (!needsNavigation || !ownerDeleteRouteToken) return
       void (async () => {
@@ -699,7 +726,13 @@ function ServerSettingsHost({
         router.replace(destination)
       })()
     },
-    onError: (error, { isUiCurrent }) => { if (isUiCurrent?.()) toastApiError(error, "Failed to delete server", () => { if (!isUiCurrent?.()) throw new DOMException("Retired delete navigation", "AbortError") }) },
+    onError: (error, { isUiCurrent }) => {
+      if (isUiCurrent?.()) {
+        toastApiError(error, m.community_shell_sidebar_server_delete_failed(), () => {
+          if (!isUiCurrent?.()) throw new DOMException("Retired delete navigation", "AbortError")
+        })
+      }
+    },
   })
   const updateServerMut = useUpdateServer()
   const transferServerOwnershipMut = useTransferServerOwnership()
@@ -722,9 +755,9 @@ function ServerSettingsHost({
       {
         onSuccess: () => {
           if (!assertActive.isOwnerCurrent()) return
-          toast("Server icon updated")
+          toast(m.community_shell_sidebar_icon_updated())
         },
-        onError: (e) => toastApiError(e, "Failed to upload icon", assertActive),
+        onError: (e) => toastApiError(e, m.community_shell_sidebar_icon_upload_failed(), assertActive),
       },
     )
   }, [serverId, uploadServerIconMutate])
@@ -742,6 +775,13 @@ function ServerSettingsHost({
     disabled: settingsEditor.pending,
     onClose: closeSettings,
   })
+
+  const toastIfActive = (assert: () => void, message: string) => {
+    try {
+      assert()
+      toast(message)
+    } catch {}
+  }
 
   return (
     <>
@@ -768,7 +808,7 @@ function ServerSettingsHost({
             notificationLevel={notifLevel}
             hasServerNotificationOverride={hasServerNotificationOverride}
             onSetNotificationLevel={(level) => setServerNotifMut.mutate({ serverId, level }, {
-              onError: (e) => toastApiError(e, "Failed to update notification level"),
+              onError: (e) => toastApiError(e, m.community_shell_sidebar_notif_update_failed()),
             })}
             savingPolicy={updateServerMut.isPending}
             savingTheme={updateServerMut.isPending}
@@ -777,8 +817,11 @@ function ServerSettingsHost({
             onUpdateTheme={(theme) => {
               const assert = settingsView.capture()
               updateServerMut.mutate({ serverId, theme }, {
-                onSuccess: () => { try { assert(); toast(theme ? "Server theme updated" : "Server theme reset to default") } catch {} },
-                onError: (e) => toastApiError(e, "Failed to update server theme", assert),
+                onSuccess: () => toastIfActive(
+                  assert,
+                  theme ? m.community_shell_sidebar_theme_updated() : m.community_shell_sidebar_theme_reset(),
+                ),
+                onError: (e) => toastApiError(e, m.community_shell_sidebar_theme_update_failed(), assert),
               })
             }}
             onUpdatePolicies={(patch: {
@@ -788,15 +831,19 @@ function ServerSettingsHost({
             }) => {
               const assert = settingsView.capture()
               updateServerMut.mutate({ serverId, ...patch }, {
-                onSuccess: () => { try { assert(); toast("Trust settings updated") } catch {} },
-                onError: (e) => toastApiError(e, "Failed to update trust settings", assert),
+                onSuccess: () => toastIfActive(assert, m.community_shell_sidebar_trust_updated()),
+                onError: (e) => toastApiError(e, m.community_shell_sidebar_trust_update_failed(), assert),
               })
             }}
             onTransferOwnership={(targetUserId, targetName) => {
               const assert = settingsView.capture()
               transferServerOwnershipMut.mutate({ serverId, targetUserId }, {
-                onSuccess: () => { try { assert(); toast(`Ownership transferred to ${targetName}`) } catch {} },
-                onError: (e) => toastApiError(e, "Failed to transfer ownership", assert),
+                onSuccess: () => toastIfActive(
+                  assert,
+                  m.community_shell_sidebar_ownership_transferred({ name: targetName }),
+                ),
+                onError: (e) =>
+                  toastApiError(e, m.community_shell_sidebar_ownership_transfer_failed(), assert),
               })
             }}
             section={settingsSection}
@@ -822,51 +869,46 @@ function ServerSettingsHost({
               if (!membersHook.isCurrentRead()) return
               const assert = settingsView.capture()
               kickMemberMut.mutate({ serverId, memberId, assertActive: assert }, {
-                onSuccess: () => { try { assert(); toast("Member removed") } catch {} },
-                onError: (e) => toastApiError(e, "Failed to remove member", assert),
+                onSuccess: () => toastIfActive(assert, m.community_shell_sidebar_member_removed()),
+                onError: (e) => toastApiError(e, m.community_shell_sidebar_remove_member_failed(), assert),
               })
             } : undefined}
             onBanMember={membersHook.observed ? (memberId, userId, reason) => {
               if (!membersHook.isCurrentRead()) return
               const assert = settingsView.capture()
               banMemberMut.mutate({ serverId, memberId, userId, reason, assertActive: assert }, {
-                onSuccess: () => { try { assert(); toast("Member banned") } catch {} },
-                onError: (e) => toastApiError(e, "Failed to ban member", assert),
+                onSuccess: () => toastIfActive(assert, m.community_shell_sidebar_member_banned()),
+                onError: (e) => toastApiError(e, m.community_shell_sidebar_ban_member_failed(), assert),
               })
             } : undefined}
             onUnbanMember={(userId) => {
               const assert = settingsView.capture()
               unbanMemberMut.mutate({ serverId, userId, assertActive: assert }, {
-                onSuccess: () => { try { assert(); toast("User unbanned") } catch {} },
-                onError: (e) => toastApiError(e, "Failed to unban user", assert),
+                onSuccess: () => toastIfActive(assert, m.community_shell_sidebar_user_unbanned()),
+                onError: (e) => toastApiError(e, m.community_shell_sidebar_unban_failed(), assert),
               })
             }}
             onSetRole={membersHook.observed ? (memberId, role) => {
               if (!membersHook.isCurrentRead()) return
               const assert = settingsView.capture()
               setMemberRoleMut.mutate({ serverId, memberId, role, assertActive: assert }, {
-                onSuccess: () => { try { assert(); toast("Role updated") } catch {} },
-                onError: (e) => toastApiError(e, "Failed to update role", assert),
+                onSuccess: () => toastIfActive(assert, m.community_shell_sidebar_role_updated()),
+                onError: (e) => toastApiError(e, m.community_shell_sidebar_role_update_failed(), assert),
               })
             } : undefined}
             onRevokeInvite={(code) => {
               const assert = settingsView.capture()
               revokeInviteMut.mutate({ serverId, code, assertActive: assert }, {
-                onSuccess: () => { try { assert(); toast("Invite disabled") } catch {} },
-                onError: (e) => toastApiError(e, "Failed to disable invite", assert),
+                onSuccess: () => toastIfActive(assert, m.community_shell_sidebar_invite_disabled()),
+                onError: (e) => toastApiError(e, m.community_shell_sidebar_invite_disable_failed(), assert),
               })
             }}
             onCopyInvite={(code) => {
               const assert = settingsView.capture()
               assert()
               void copyTextToClipboard(`${window.location.origin}/c/invite/${code}`).then(
-                () => {
-                  try {
-                    assert()
-                    toast("Invite copied")
-                  } catch {}
-                },
-                (error) => toastApiError(error, "Couldn't copy invite", assert),
+                () => toastIfActive(assert, m.community_shell_sidebar_invite_copied()),
+                (error) => toastApiError(error, m.community_shell_sidebar_invite_copy_failed(), assert),
               )
             }}
             onDeleteServer={async () => {

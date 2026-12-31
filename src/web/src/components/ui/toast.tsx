@@ -1,7 +1,11 @@
 "use client"
 
 import * as React from "react"
-import * as m from "#paraglide/messages"
+import { common_notifications_aria } from "#paraglide/messages/common_notifications_aria"
+import {
+  community_bots_tasks_close_tooltip,
+} from "#paraglide/messages/community_bots_tasks_close_tooltip"
+import { errors_toast_close_notification } from "#paraglide/messages/errors_toast_close_notification"
 import { Toast as ToastPrimitive } from "@base-ui/react/toast"
 import { CircleCheckIcon, InfoIcon, Loader2Icon, OctagonXIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button"
@@ -32,7 +36,7 @@ function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
   const { activePackId, bodyClass, effectiveMode } = useThemePack()
   return (
     <ToastPrimitive.Viewport
-      aria-label={m.common_notifications_aria()}
+      aria-label={common_notifications_aria()}
       data-slot="message-notification-viewport"
       data-alook-theme={activePackId}
       data-theme-mode={effectiveMode}
@@ -131,7 +135,7 @@ function ToastClose({
   ...props
 }: ToastPrimitive.Close.Props & { tooltip?: React.ReactNode }) {
   const hoverCapable = useHoverCapable()
-  const resolvedTooltip = tooltip ?? props["aria-label"] ?? "Close"
+  const resolvedTooltip = tooltip ?? props["aria-label"] ?? community_bots_tasks_close_tooltip()
   const closeElement = (
     <ToastPrimitive.Close
       data-slot="message-notification-close"
@@ -206,7 +210,7 @@ function ToastList() {
   return toasts.map((toastItem) => {
     const icon = resolveToastIcon(toastItem)
     const hasIcon = Boolean(icon)
-    const closeLabel = toastItem.data?.closeLabel ?? "Close notification"
+    const closeLabel = toastItem.data?.closeLabel ?? errors_toast_close_notification()
 
     return (
       <Toast

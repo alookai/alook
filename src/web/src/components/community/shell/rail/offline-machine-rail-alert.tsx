@@ -1,12 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import {
-  community_shell_rail_offline_machines_open,
-} from "#paraglide/messages/community_shell_rail_offline_machines_open"
-import {
-  community_shell_rail_offline_machines_title,
-} from "#paraglide/messages/community_shell_rail_offline_machines_title"
+import * as m from "#paraglide/messages"
 import { ArrowRight, Monitor, TriangleAlertIcon } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -21,7 +16,9 @@ import { useCommunityPreviewNavigation } from "../community-preview-navigation"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 
 function formatOfflineBotCount(count: number): string {
-  return count === 1 ? "1 bot offline" : `${count} bots offline`
+  return count === 1
+    ? m.community_shell_rail_bots_offline_one()
+    : m.community_shell_rail_bots_offline_many({ count })
 }
 
 export function OfflineMachineRailAlert({
@@ -43,8 +40,8 @@ export function OfflineMachineRailAlert({
 
   const count = affected.length
   const label = count === 1
-    ? "1 offline machine (bots offline)"
-    : `${count} offline machines (bots offline)`
+    ? m.community_shell_rail_machines_offline_one()
+    : m.community_shell_rail_machines_offline_many({ count })
 
   const handleOpenMachines = () => {
     setOpen(false)
@@ -99,11 +96,11 @@ export function OfflineMachineRailAlert({
               <TriangleAlertIcon size={14} />
             </span>
             <span className="truncate text-xs font-semibold leading-snug text-foreground">
-              {community_shell_rail_offline_machines_title()}
+              {m.community_shell_rail_offline_machines_title()}
             </span>
           </div>
           <span className="shrink-0 rounded-full bg-destructive/15 px-2 py-0.5 text-xs font-medium tabular-nums text-destructive">
-            {count} offline
+            {count} {m.community_shell_rail_offline_lower()}
           </span>
         </div>
 
@@ -112,8 +109,8 @@ export function OfflineMachineRailAlert({
             {affected.map(({ machine, activeBotCount }) => {
               const name = machineName(machine)
               const seenLabel = machine.lastSeenAt
-                ? `Last seen ${timeAgo(machine.lastSeenAt)}`
-                : "Not connected yet"
+                ? m.community_shell_rail_last_seen({ time: timeAgo(machine.lastSeenAt) })
+                : m.community_shell_rail_not_connected_yet()
               return (
                 <button
                   key={machine.id}
@@ -151,7 +148,7 @@ export function OfflineMachineRailAlert({
             onClick={handleOpenMachines}
             className="w-full justify-between"
           >
-            <span>{community_shell_rail_offline_machines_open()}</span>
+            <span>{m.community_shell_rail_offline_machines_open()}</span>
             <ArrowRight size={14} />
           </Button>
         </div>

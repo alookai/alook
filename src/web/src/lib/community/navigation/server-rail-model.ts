@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { MAX_SERVER_RAIL_FOLDERS, serverRailTopOrder, type ServerRailCommand, type ServerRailEntry } from "@alook/shared"
 import type { CommunityFolder } from "@/lib/community/models/navigation"
 
@@ -228,9 +229,28 @@ export function railOperationAvailability(state: RailState, source: RailEntity |
     combine: !!source && railInstructionIsAvailable(state, { operation: "combine", source, target }),
   }
 }
-export function railMoveAnnouncement(instruction: RailInstruction, names: { servers: ReadonlyMap<string, string>; folders: ReadonlyMap<string, string> }): string {
-  const source = instruction.source.kind === "server" ? names.servers.get(instruction.source.id) ?? "Server" : names.folders.get(instruction.source.id) ?? "Group"
-  if (instruction.operation === "append") return `${source} moved to the end of ${instruction.target.kind === "root" ? "the server list" : names.folders.get(instruction.target.id) ?? "group"}`
-  const target = instruction.target.kind === "server" ? names.servers.get(instruction.target.id) ?? "server" : names.folders.get(instruction.target.id) ?? "group"
-  return instruction.operation === "combine" ? `${source} moved into ${target}` : `${source} moved ${instruction.operation === "reorder-before" ? "before" : "after"} ${target}`
+export function railMoveAnnouncement(
+  instruction: RailInstruction,
+  names: { servers: ReadonlyMap<string, string>; folders: ReadonlyMap<string, string> },
+): string {
+  const source = instruction.source.kind === "server"
+    ? names.servers.get(instruction.source.id) ?? m.tools_mcp_server_trigger()
+    : names.folders.get(instruction.source.id) ?? m.community_shell_rail_group_fallback()
+  if (instruction.operation === "append") {
+    return instruction.target.kind === "root"
+      ? m.community_shell_rail_move_append_list({ source })
+      : m.community_shell_rail_move_append_target({
+          source,
+          target: names.folders.get(instruction.target.id) ?? m.community_shell_rail_group_lower(),
+        })
+  }
+  const target = instruction.target.kind === "server"
+    ? names.servers.get(instruction.target.id) ?? m.community_shell_rail_server_lower()
+    : names.folders.get(instruction.target.id) ?? m.community_shell_rail_group_lower()
+  if (instruction.operation === "combine") {
+    return m.community_shell_rail_move_into({ source, target })
+  }
+  return instruction.operation === "reorder-before"
+    ? m.community_shell_rail_move_before({ source, target })
+    : m.community_shell_rail_move_after({ source, target })
 }

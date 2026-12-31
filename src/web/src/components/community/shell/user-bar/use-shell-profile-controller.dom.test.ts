@@ -1819,4 +1819,33 @@ describe("useShellProfileController", () => {
       resetAnalyticsFoundationForTests()
     }
   })
+
+  it("emits localized error toasts on addProfileFriend, acceptProfileFriend, and unknown profile lookup", async () => {
+    const m = await import("#paraglide/messages")
+    const { setLocale } = await import("#paraglide/runtime")
+    setLocale("zh-CN", { reload: false })
+    const hook = await renderController({ view: "server", activeServerId: "s1" })
+    try {
+      const boom = new Error("boom")
+      mocks.query.mockRejectedValueOnce(boom)
+      act(() => hook.current.addProfileFriend("u_remote"))
+      await waitFor(() => {
+        expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_shell_profile_friend_send_failed())
+      })
+
+      mocks.query.mockRejectedValueOnce(boom)
+      act(() => hook.current.acceptProfileFriend("fr_1"))
+      await waitFor(() => {
+        expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_shell_profile_accept_failed())
+      })
+
+      await act(async () => {
+        await hook.current.profileMessage("", "hi")
+      })
+      expect(mocks.toast).toHaveBeenCalledWith(m.community_shell_profile_user_not_found())
+    } finally {
+      hook.renderer.unmount()
+      setLocale("en", { reload: false })
+    }
+  })
 })

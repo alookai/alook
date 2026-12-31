@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useMemo } from "react"
+import * as m from "#paraglide/messages"
 import { useMutationState, useQueryClient } from "@tanstack/react-query"
 import { isAbortError } from "@/lib/errors"
 
@@ -25,7 +26,18 @@ export function useFriendRequestActionState<T extends FriendRequestRow>({ rows, 
       const command = latestById.get(row.id)
       if (!command || command.status === "success" || isAbortError(command.error)) return { row }
       const status = command.status === "pending" ? "pending" : command.status === "error" ? "error" : undefined
-      return { row, action: command.action, status, ...(status === "error" ? { error: `Couldn’t ${command.action} this request. Try again.` } : {}) }
+      return {
+        row,
+        action: command.action,
+        status,
+        ...(status === "error"
+          ? {
+              error: command.action === "accept"
+                ? m.community_social_friends_accept_retry_failed()
+                : m.community_social_friends_reject_retry_failed(),
+            }
+          : {}),
+      }
     })
   }, [commands, rows])
   const run = useCallback((item: ActionableFriendRequest<T>, action: FriendRequestAction, retry: boolean) => {

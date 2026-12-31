@@ -1,4 +1,5 @@
 "use client"
+import { community_shell_inbox_post_fallback } from "#paraglide/messages/community_shell_inbox_post_fallback"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
 import { FORUM_ARCHIVE_TAG, FORUM_SIDEBAR_MAX_PER_PARENT, FORUM_SIDEBAR_ACTIVE_WITHIN, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS as SIDEBAR_ACTIVITY_WINDOW_MS, BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { getServerDirectoryWindow } from "@/lib/community/channels/server-directory-window"
@@ -98,7 +99,7 @@ function projectForumSidebarThreads(data: SidebarThreadEnvelope) {
         parentType,
         channel.name,
         openerById.get(channel.parentMessageId)?.content,
-        parentType === "text" ? "" : "Post",
+        parentType === "text" ? "" : community_shell_inbox_post_fallback(),
       ),
       activityAt: channel.activityAt,
       expiresAt: channel.expiresAt,

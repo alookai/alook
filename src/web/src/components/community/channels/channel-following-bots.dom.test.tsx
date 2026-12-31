@@ -180,4 +180,27 @@ describe("channel following bots sidebar helpers", () => {
     unmount()
     qc.clear()
   })
+
+  it("renders localized multi-bot following label when multiple bots follow a channel", async () => {
+    const m = await import("#paraglide/messages")
+    const { setLocale } = await import("#paraglide/runtime")
+    setLocale("zh-CN", { reload: false })
+    try {
+      const bots = [
+        makeBot(1, { id: "b1", name: "Alpha", running: true }),
+        makeBot(2, { id: "b2", name: "Beta", running: true }),
+      ]
+      const view = render(
+        createElement(ChannelRowFollowingBots, { channelId: "ch_multi", previewBots: bots }),
+      )
+      const indicator = view.getByTestId(tid.channelRowFollowingBots("ch_multi"))
+      expect(indicator).toHaveAttribute(
+        "aria-label",
+        m.community_channels_following_many({ names: "Alpha, Beta" }),
+      )
+      view.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
+  })
 })

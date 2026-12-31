@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest"
-import { railStateFromData, railTopLevel } from "./server-rail-model"
+import { afterEach, describe, expect, it } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
+import { railMoveAnnouncement, railStateFromData, railTopLevel } from "./server-rail-model"
+
+afterEach(() => {
+  setLocale("en", { reload: false })
+})
 import {
   RAIL_END_DROP_ACTIVE_HEIGHT,
   RAIL_FOLDER_DRAWER_OFFSET,
@@ -176,5 +182,48 @@ describe("server-rail-layout", () => {
     expect(endDropKey).not.toBe(baseKey)
     expect(dragKey).not.toBe(baseKey)
     expect(RAIL_ITEM_GAP).toBe(8)
+  })
+
+  it("announces rail moves across root, folder, and fallback names in multiple locales", () => {
+    const empty = { servers: new Map<string, string>(), folders: new Map<string, string>() }
+    const named = {
+      servers: new Map([["s1", "Alpha"]]),
+      folders: new Map([["f1", "Work"], ["f2", "Fun"]]),
+    }
+
+    expect(railMoveAnnouncement({
+      operation: "append",
+      source: { kind: "folder", id: "f-missing" },
+      target: { kind: "root", id: "root" },
+    }, empty)).toBe("Server group moved to the end of the server list")
+
+    expect(railMoveAnnouncement({
+      operation: "append",
+      source: { kind: "server", id: "s1" },
+      target: { kind: "folder-content", id: "f-missing" },
+    }, named)).toBe("Alpha moved to the end of group")
+
+    expect(railMoveAnnouncement({
+      operation: "reorder-before",
+      source: { kind: "folder", id: "f1" },
+      target: { kind: "folder", id: "f-missing" },
+    }, named)).toBe("Work moved before group")
+
+    setLocale("zh-CN", { reload: false })
+    expect(railMoveAnnouncement({
+      operation: "append",
+      source: { kind: "folder", id: "f-missing" },
+      target: { kind: "root", id: "root" },
+    }, empty)).toBe(m.community_shell_rail_move_append_list({
+      source: m.community_shell_rail_group_fallback(),
+    }))
+    expect(railMoveAnnouncement({
+      operation: "append",
+      source: { kind: "server", id: "s1" },
+      target: { kind: "folder-content", id: "f2" },
+    }, named)).toBe(m.community_shell_rail_move_append_target({
+      source: "Alpha",
+      target: "Fun",
+    }))
   })
 })

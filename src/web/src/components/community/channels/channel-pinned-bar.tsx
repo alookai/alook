@@ -3,8 +3,12 @@
 import { common_action_jump } from "#paraglide/messages/common_action_jump"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
+import { community_channels_pinned_count } from "#paraglide/messages/community_channels_pinned_count"
 import { community_channels_pinned_empty } from "#paraglide/messages/community_channels_pinned_empty"
 import { community_channels_pinned_menu_item } from "#paraglide/messages/community_channels_pinned_menu_item"
+import {
+  community_channels_pinned_message_fallback,
+} from "#paraglide/messages/community_channels_pinned_message_fallback"
 import { community_channels_pinned_load_error } from "#paraglide/messages/community_channels_pinned_load_error"
 import { community_channels_pinned_refresh_error } from "#paraglide/messages/community_channels_pinned_refresh_error"
 import { community_channels_pinned_retry_aria } from "#paraglide/messages/community_channels_pinned_retry_aria"
@@ -58,7 +62,7 @@ function trackPinned(action: "open" | "jump" | "unpin") {
 }
 
 function pinnedPreview(message: Msg): string {
-  return messagePreviewText(message) || "Pinned message"
+  return messagePreviewText(message) || community_channels_pinned_message_fallback()
 }
 
 function authorOf(message: Msg, profiles: ReadonlyMap<string, CommunityProfile>) {
@@ -322,7 +326,7 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
               "font-sans text-xs font-medium tabular-nums text-foreground/80 ring-1 ring-border/60 dark:bg-muted",
             )}
           >
-            <span>{pinned.length} pinned</span>
+            <span>{community_channels_pinned_count({ count: pinned.length })}</span>
             <ChevronDown
               aria-hidden="true"
               className={cn(

@@ -247,10 +247,10 @@ export function DaemonUpdateRailAlert({
   }
   const { retry, updating, Icon } = updateDisplay(update)
   const label = retry
-    ? "Retry machine update"
+    ? m.community_shell_rail_machine_update_retry()
     : updating
-      ? "Machine update in progress"
-      : "Open machine update"
+      ? m.community_shell_rail_machine_update_in_progress()
+      : m.community_shell_rail_machine_update_open()
 
   return (
     <Popover open={effectiveOpen} onOpenChange={handleOpenChange} modal={false} dismissOutside={isMobile}>

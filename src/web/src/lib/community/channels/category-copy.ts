@@ -1,7 +1,13 @@
-export const PRIVATE_CATEGORY_LABEL = "Private category"
+import * as m from "#paraglide/messages"
 
-export const PRIVATE_CATEGORY_DESC =
-  "Channels created here are private by default — only the creator and invited members can see them."
+export function getPrivateCategoryLabel(): string {
+  return m.community_channels_category_private()
+}
 
-export const PRIVATE_CATEGORY_LOCKED_SUFFIX =
-  "Privacy can’t be changed after creation."
+export function getPrivateCategoryDesc(): string {
+  return m.community_channels_category_private_desc()
+}
+
+export function getPrivateCategoryLockedSuffix(): string {
+  return m.community_channels_category_private_locked()
+}

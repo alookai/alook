@@ -1,5 +1,8 @@
 "use client";
 
+import { common_go_home } from "#paraglide/messages/common_go_home";
+import { errors_not_found_body } from "#paraglide/messages/errors_not_found_body";
+import { errors_not_found_subject } from "#paraglide/messages/errors_not_found_subject";
 import { buttonVariants } from "@/components/ui/button";
 import { TypewriterStatusPage } from "./typewriter-status-page";
 
@@ -13,8 +16,8 @@ export function NotFoundContent({
 	return (
 		<TypewriterStatusPage
 			from="postmaster@alook.ai"
-			subject="Undeliverable — page not found"
-			body="The page you're looking for doesn't exist or has been moved. Check the address and try again."
+			subject={errors_not_found_subject()}
+			body={errors_not_found_body()}
 			homeHref={homeHref}
 			hardHomeNavigation={hardHomeNavigation}
 			homeVariant="default"
@@ -33,7 +36,7 @@ export function NotFoundContent({
 					>
 						<path d="M19 12H5M12 19l-7-7 7-7" />
 					</svg>
-					Go home
+					{common_go_home()}
 				</>
 			}
 		/>

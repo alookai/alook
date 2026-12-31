@@ -10,6 +10,8 @@ import {
   community_shell_inbox_loading_unread_messages,
 } from "#paraglide/messages/community_shell_inbox_loading_unread_messages"
 import { community_shell_inbox_no_unread_messages } from "#paraglide/messages/community_shell_inbox_no_unread_messages"
+import { community_shell_inbox_post_fallback } from "#paraglide/messages/community_shell_inbox_post_fallback"
+import { community_shell_inbox_unknown_user } from "#paraglide/messages/community_shell_inbox_unknown_user"
 import { community_shell_inbox_unread_load_error } from "#paraglide/messages/community_shell_inbox_unread_load_error"
 import { FORUM_ARCHIVE_TAG, messagePreview, messagePreviewText } from "@alook/shared"
 import { useInboxMessagesOpenTelemetry } from "@/lib/community/inbox/inbox-open-telemetry"
@@ -101,7 +103,7 @@ export function InboxUnreadMessages({
   }, [isForumChannel, messages, openForumPosts])
   const profiles = useCanonicalIdentitiesByUserId(profileIds, profileIds.length > 0)
   const resolveUserName = useCallback((userId: string) => (
-    profiles.get(userId)?.name ?? "Unknown user"
+    profiles.get(userId)?.name ?? community_shell_inbox_unknown_user()
   ), [profiles])
   const previewIds = useMemo(() => messages.flatMap(message => {
     if ((!isForumChannel && !openForumPosts?.has(message.id)) || !message.thread) return []
@@ -273,7 +275,7 @@ export function InboxUnreadMessages({
               const fallbackOpenForumPost = !openForumPost && isForumChannel && rawThread && onOpenForumPost
                 ? () => onOpenForumPost({
                     channelId: rawThread.id,
-                    channelName: rawThread.name || messagePreview(item.m) || "Post",
+                    channelName: rawThread.name || messagePreview(item.m) || community_shell_inbox_post_fallback(),
                     openerMessageId: item.m.id,
                     ...(item.m.seq === undefined ? {} : { openerSeq: item.m.seq }),
                     lastMessageAt: postChannel?.lastMessageAt ?? rawThread.lastReplyAt ?? item.m.createdAt ?? "",
@@ -339,7 +341,7 @@ export function InboxUnreadMessages({
               }
               const resolvedAuthorName = (item.m.authorId ? profiles.get(item.m.authorId)?.name : undefined)
                 ?? item.m.authorName
-                ?? "Unknown user"
+                ?? community_shell_inbox_unknown_user()
               return <InboxMessagePreview key={item.key} rowKey={item.key} message={item.m} continuation={continuation}
                 scopeServerId={resolvedServerId}
                 first={index === 0}

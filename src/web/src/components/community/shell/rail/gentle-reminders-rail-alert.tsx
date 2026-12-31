@@ -2,6 +2,12 @@
 
 import { useState } from "react"
 import { community_shell_rail_usage_low_badge } from "#paraglide/messages/community_shell_rail_usage_low_badge"
+import {
+  community_shell_rail_usage_low_many,
+} from "#paraglide/messages/community_shell_rail_usage_low_many"
+import {
+  community_shell_rail_usage_low_one,
+} from "#paraglide/messages/community_shell_rail_usage_low_one"
 import { community_shell_rail_usage_low_title } from "#paraglide/messages/community_shell_rail_usage_low_title"
 import { community_shell_rail_usage_low_view } from "#paraglide/messages/community_shell_rail_usage_low_view"
 import { tools_shell_dismiss } from "#paraglide/messages/tools_shell_dismiss"
@@ -51,8 +57,11 @@ export function GentleRemindersRailAlert({
 
   const first = reminders[0]!
   const label = reminders.length === 1
-    ? `Usage running low · ${first.title} (${first.remainingPercent}% left)`
-    : `Usage running low · ${reminders.length} AI agents under 5% left`
+    ? community_shell_rail_usage_low_one({
+        agent: first.title,
+        percent: first.remainingPercent,
+      })
+    : community_shell_rail_usage_low_many({ count: reminders.length })
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next)

@@ -22,6 +22,9 @@ import {
 import {
   community_shell_rail_active_sessions_title,
 } from "#paraglide/messages/community_shell_rail_active_sessions_title"
+import {
+  community_shell_rail_bot_dm_open_failed,
+} from "#paraglide/messages/community_shell_rail_bot_dm_open_failed"
 import { community_shell_rail_bots } from "#paraglide/messages/community_shell_rail_bots"
 import {
   community_social_parallel_task_idle,
@@ -279,7 +282,7 @@ function ActiveSessionsLivePopoverBody(props: ActiveSessionsPopoverBodyProps) {
     openingBotRef.current = true
     void createOrGetDm.mutateAsync({ userId: botId })
       .then(({ conversation }) => registry?.runtime.ui.get().uiHandlers.navigatePath?.(dmHref(conversation.id)))
-      .catch((error) => toastApiError(error, "Failed to open bot DM"))
+      .catch((error) => toastApiError(error, community_shell_rail_bot_dm_open_failed()))
       .finally(() => { openingBotRef.current = false })
   }
   const openSidechat = (channelId: string) => {

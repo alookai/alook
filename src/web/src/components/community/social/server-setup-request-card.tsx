@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_channels_dm_mention_creating } from "#paraglide/messages/community_channels_dm_mention_creating"
 import { community_settings_create_server_submit } from "#paraglide/messages/community_settings_create_server_submit"
 import { community_social_email_status_declined } from "#paraglide/messages/community_social_email_status_declined"
@@ -189,14 +190,16 @@ export function ServerSetupRequestCard({
               {overflowCount > 0 && (
                 <span
                   className="relative grid size-6 place-items-center rounded-full bg-secondary text-xs font-semibold tabular-nums text-secondary-foreground ring-2 ring-card"
-                  title={`${overflowCount} more`}
+                  title={m.community_social_invite_more_count({ count: overflowCount })}
                 >
                   +{overflowCount}
                 </span>
               )}
             </div>
             <span className="text-xs tabular-nums text-muted-foreground">
-              {request.members.length} {request.members.length === 1 ? "member" : "members"}
+              {request.members.length === 1
+                ? m.community_social_invite_member_count_one()
+                : m.community_social_invite_member_count_many({ count: request.members.length })}
             </span>
           </div>
 

@@ -1,5 +1,6 @@
 import rawContractInput0 from "./server-rail.tsx?raw"
 import globalsCss from "../../../../app/globals.css?raw"
+import { seo_home_breadcrumb } from "#paraglide/messages/seo_home_breadcrumb"
 import { describe, expect, it } from "vitest"
 
 describe("ServerRail Home brand mark", () => {
@@ -11,7 +12,8 @@ describe("ServerRail Home brand mark", () => {
     expect(source).toContain('aria-label={homeAriaLabel}')
     expect(source).toContain('data-testid={tid.homeButton}')
     expect(source).toContain('<TooltipContent side="right" sideOffset={8}>{homeTooltipLabel}</TooltipContent>')
-    expect(source).toContain('"Home"')
+    expect(source).toContain("seo_home_breadcrumb()")
+    expect(seo_home_breadcrumb()).toBe("Home")
     expect(source).not.toContain('>Direct Messages</TooltipContent>')
     expect(source).toContain("group/alook grid size-10")
     expect(source).toContain("relative flex min-h-0 w-14 shrink-0 flex-col items-center overflow-visible pt-3")

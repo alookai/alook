@@ -1,4 +1,7 @@
 "use client"
+import {
+  community_settings_channels_deleted_user,
+} from "#paraglide/messages/community_settings_channels_deleted_user"
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
 import { CommunityInvitesReadSchema, CommunityPresenceReadSchema, type CommunityPresenceRead } from "@alook/shared"
@@ -106,7 +109,15 @@ export function useInvites(
   const pending = useMutationState({ filters: { mutationKey: ["community", "invite-revoke"], status: "pending" }, select: (mutation) => mutation.state.variables as { serverId: string; code: string; resource?: unknown } | undefined })
   const resource = client.getQueryCache().find({ queryKey: communityKeys.invites(serverId ?? "__none__"), exact: true })
   const hidden = new Set(pending.filter((intent) => intent?.serverId === serverId && intent.resource === resource).map((intent) => intent!.code))
-  const invites = query.data?.invites.filter((row) => !hidden.has(row.code) && (row.creatorId === null || profileProjection.resourceProfiles.has(row.creatorId))).map((row) => ({ ...row, by: row.creatorId ? profiles.get(row.creatorId)!.name || "Deleted user" : "Deleted user" }))
+  const invites = query.data?.invites
+    .filter((row) => !hidden.has(row.code)
+      && (row.creatorId === null || profileProjection.resourceProfiles.has(row.creatorId)))
+    .map((row) => ({
+      ...row,
+      by: row.creatorId
+        ? profiles.get(row.creatorId)!.name || community_settings_channels_deleted_user()
+        : community_settings_channels_deleted_user(),
+    }))
   const complete = !!query.data && profileProjection.isReady && profileProjection.isEnabled && !profileProjection.isError
     && query.data.invites.every(row => row.creatorId === null || profileProjection.resourceProfiles.has(row.creatorId))
   const failed = admitted && !complete && (query.isError || profileProjection.isError || !!query.data && profileProjection.isReady)

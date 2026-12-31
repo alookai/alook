@@ -20,8 +20,14 @@ import { community_shell_download_smoother_desc } from "#paraglide/messages/comm
 import { community_shell_download_smoother_title } from "#paraglide/messages/community_shell_download_smoother_title"
 import { community_shell_download_start_question } from "#paraglide/messages/community_shell_download_start_question"
 import {
+  community_shell_download_desktop_app,
+} from "#paraglide/messages/community_shell_download_desktop_app"
+import { community_shell_download_for_macos } from "#paraglide/messages/community_shell_download_for_macos"
+import {
   community_shell_download_terminal_command,
 } from "#paraglide/messages/community_shell_download_terminal_command"
+import { download_for_linux } from "#paraglide/messages/download_for_linux"
+import { download_for_windows } from "#paraglide/messages/download_for_windows"
 import { overlayLoad } from "@/lib/overlay-load"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { isTauri } from "@alook/shared/mode"
@@ -104,7 +110,7 @@ export function resolveWebDesktopDownloadAction(
     return {
       href: directInstaller ? directInstaller.url : "/download#macos",
       openInNewTab: !directInstaller,
-      primaryLabel: "Download for macOS",
+      primaryLabel: community_shell_download_for_macos(),
       specLabel: specParts.join(" · "),
       platformIcon: "apple",
       showAllPlatforms: true,
@@ -115,7 +121,7 @@ export function resolveWebDesktopDownloadAction(
     return {
       href: directInstaller ? directInstaller.url : "/download#windows",
       openInNewTab: !directInstaller,
-      primaryLabel: "Download for Windows",
+      primaryLabel: download_for_windows(),
       specLabel: directInstaller ? `Windows · x64 · v${directInstaller.version}` : "Windows",
       platformIcon: "windows",
       showAllPlatforms: true,
@@ -130,7 +136,7 @@ export function resolveWebDesktopDownloadAction(
     return {
       href: directInstaller ? directInstaller.url : "/download#linux",
       openInNewTab: !directInstaller,
-      primaryLabel: "Download for Linux",
+      primaryLabel: download_for_linux(),
       specLabel: specParts.join(" · "),
       platformIcon: "linux",
       showAllPlatforms: true,
@@ -140,7 +146,7 @@ export function resolveWebDesktopDownloadAction(
   return {
     href: "/download",
     openInNewTab: true,
-    primaryLabel: "Download Desktop App",
+    primaryLabel: community_shell_download_desktop_app(),
     specLabel: "macOS · Windows · Linux",
     platformIcon: "monitor",
     showAllPlatforms: false,

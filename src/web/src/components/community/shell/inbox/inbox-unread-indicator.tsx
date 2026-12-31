@@ -1,6 +1,5 @@
 "use client"
-import { community_shell_inbox_no_unread_items } from "#paraglide/messages/community_shell_inbox_no_unread_items"
-import { community_shell_inbox_unread_sr_count } from "#paraglide/messages/community_shell_inbox_unread_sr_count"
+import * as m from "#paraglide/messages"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useLayoutEffect, useMemo, type ComponentProps, type CSSProperties, type ReactNode, type Ref } from "react"
 
@@ -240,15 +239,17 @@ export function resolveInboxDirectCardMeta({ channel, parentChannel, peer, paren
   const isDmThread = isThread && (peer?.kind === "dm" || parentChannel?.type === "dm")
   const isGroupThread = isThread && !isDmThread
   const isGroupDm = isGroupThread || (!isDmThread && (peer?.kind === "group_dm" || channel?.type === "group_dm"))
-  const parentName = peer?.name ?? (isGroupThread ? (parentChannel?.name ?? (fallbackServer || "Group chat"))
-    : isDmThread ? (fallbackServer || "Direct Messages") : (channel?.name ?? fallbackChannel ?? ""))
+  const groupChat = m.community_shell_inbox_group_chat()
+  const directMessages = m.community_messages_picker_direct_messages()
+  const parentName = peer?.name ?? (isGroupThread ? (parentChannel?.name ?? (fallbackServer || groupChat))
+    : isDmThread ? (fallbackServer || directMessages) : (channel?.name ?? fallbackChannel ?? ""))
   const rawTopic = channel?.name ?? fallbackChannel
   return {
     isGroupDm,
     hasTopic: isDmThread && Boolean(normalizeSidechatTopic(rawTopic)),
     name: isThread ? formatDirectThreadTitle(parentName, rawTopic, isDmThread) : parentName,
-    context: isGroupThread ? (peer?.name ?? parentChannel?.name ?? (fallbackServer || "Group chat"))
-      : isGroupDm ? "Group chat" : "Direct Messages",
+    context: isGroupThread ? (peer?.name ?? parentChannel?.name ?? (fallbackServer || groupChat))
+      : isGroupDm ? groupChat : directMessages,
   }
 }
 
@@ -300,7 +301,9 @@ export function InboxUnreadOverflowIcon() {
 export function InboxDeckCountPill({ count }: { count: number }) {
   const displayCount = useRetainedInboxCount(count)
   if (count <= 0) return null
-  const label = `${count} unread ${count === 1 ? "message" : "messages"}`
+  const label = count === 1
+    ? m.community_shell_inbox_unread_message_one({ count })
+    : m.community_shell_inbox_unread_message_many({ count })
   return (
     <span
       role="img"
@@ -465,8 +468,8 @@ export function InboxUnreadIndicator({ count, fallbackCount = 0, partial = false
       <span id={descriptionId} className="sr-only">
         {description ?? (
           count > 0
-            ? community_shell_inbox_unread_sr_count({ count: `${count}${partial ? "+" : ""}` })
-            : community_shell_inbox_no_unread_items()
+            ? m.community_shell_inbox_unread_sr_count({ count: `${count}${partial ? "+" : ""}` })
+            : m.community_shell_inbox_no_unread_items()
         )}
       </span>
       <span className={`${styles.indicator} ${styles.motion}`} data-unread={total > 0 && !open} data-count={count} data-partial={partial} aria-hidden="true" data-slot="inbox-unread-indicator">

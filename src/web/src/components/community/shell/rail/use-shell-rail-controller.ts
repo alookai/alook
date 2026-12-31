@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { readCommunityServerRailServers } from "@/lib/community-db/server-rail"
 
 import { useCallback, useMemo, useLayoutEffect } from "react"
@@ -149,16 +150,23 @@ export function useShellRailController({
       const data = await createServerAsync({ name })
       assertUi()
       const newId = data.server.id
-      toast(`Server "${name}" created`)
+      toast(m.community_shell_rail_server_created({ name }))
       if (icon) {
         uploadServerIconMutate(
           { serverId: newId, file: icon },
-          { onError: (error) => toastApiError(error, "Server created, but the icon failed to upload", assertUi) },
+          {
+            onError: (error) =>
+              toastApiError(
+                error,
+                m.community_shell_rail_server_created_icon_failed(),
+                assertUi,
+              ),
+          },
         )
       }
       viewOwner.get().navigation.push(`/c/channels/${newId}`)
     } catch (error) {
-      toastApiError(error, "Failed to create server", assertUi)
+      toastApiError(error, m.community_shell_rail_create_server_failed(), assertUi)
     }
   }, [captureOperation, createServerAsync, uploadServerIconMutate, viewOwner, viewCurrent])
   const onLeaveServer = useCallback((id: string) => {
@@ -172,7 +180,10 @@ export function useShellRailController({
       {
         onSuccess: () => {
           try { assertAccount() } catch { return }
-          try { assertUi(); toast("Left server") } catch {}
+          try {
+            assertUi()
+            toast(m.community_shell_rail_left_server())
+          } catch {}
           const currentNavigation = viewOwner.get().navigation
           if (currentNavigation && communityServerId(currentNavigation.navigationPending
             ? currentNavigation.pendingHref ?? ""
@@ -183,7 +194,7 @@ export function useShellRailController({
         },
         onError: (error) => {
           consumeVoluntaryLeave(queryClient, id)
-          toastApiError(error, "Failed to leave server", assertUi)
+          toastApiError(error, m.community_shell_rail_leave_server_failed(), assertUi)
         },
       },
     )

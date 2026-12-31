@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_channels_thread_dm_intro } from "#paraglide/messages/community_channels_thread_dm_intro"
 import { useCallback, useContext } from "react"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
@@ -171,7 +172,7 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
         } catch (error) {
           if (!isAbortError(error)) {
             assert()
-            toastApiError(error, "Failed to rename")
+            toastApiError(error, m.community_channels_thread_rename_failed())
           }
           throw error
         }
@@ -191,7 +192,7 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
           consumeVoluntaryGroupDmExit(channelId)
           if (!isAbortError(error)) {
             assert()
-            toastApiError(error, "Failed to delete chat")
+            toastApiError(error, m.community_channels_dm_delete_chat_failed())
           }
           throw error
         }
@@ -241,7 +242,7 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
     />
   ) : undefined
 
-  const sidechatBotName = sidechatPeer?.name?.trim() || "Bot"
+  const sidechatBotName = sidechatPeer?.name?.trim() || m.community_bots_privacy_bot_label()
   const sidechatTopic = normalizeSidechatTopic(channelName)
   const sidechatAvatar = (size: number) => sidechatPeer
     && <Avatar label={sidechatPeer.avatar} seed={sidechatPeer.userId} size={size} presence={sidechatPeer.presence} />
@@ -268,8 +269,11 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
       retryingTitle={retryingTitle}
       kind="thread"
       {...(isDmSidechat ? {
-        leadingIcon: sidechatAvatar(24), secondaryTopic: { value: sidechatTopic, placeholder: "Untitled" },
-        allowFreeformRename: true, renameValue: sidechatTopic, renameTitle: "Rename chat",
+        leadingIcon: sidechatAvatar(24),
+        secondaryTopic: { value: sidechatTopic, placeholder: m.community_channels_thread_untitled() },
+        allowFreeformRename: true,
+        renameValue: sidechatTopic,
+        renameTitle: m.community_channels_thread_rename_chat(),
         onDelete: deleteSidechat,
         deleteLabel: DELETE_BOT_CHAT_DIALOG_COPY.label,
         deleteTitle: DELETE_BOT_CHAT_DIALOG_COPY.title,
@@ -280,7 +284,10 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
       onToggle={togglePanel}
       noServerDefaultNotif={serverId === null && parentChannelId === null}
       defaultNotifLabel={serverId === null && parentChannelId !== null
-        ? (isDmSidechat ? "Use DM default" : "Use group default") : undefined}
+        ? (isDmSidechat
+          ? m.community_channels_thread_use_dm_default()
+          : m.community_channels_thread_use_group_default())
+        : undefined}
       notifLevel={notificationLevel}
       inheritedNotifLevel={inheritedNotificationLevel}
       defaultNotifHint={defaultNotificationHint}
@@ -319,7 +326,11 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
           canRestore={canRestoreArchivedPost}
         />
       ) : undefined}
-      composerPlaceholder={isDmSidechat ? `Message ${sidechatBotName}` : undefined}
+      composerPlaceholder={
+        isDmSidechat
+          ? m.community_channels_thread_composer_placeholder({ name: sidechatBotName })
+          : undefined
+      }
       autoFocusComposer={breakpoint === "desktop"}
       deferEditorMount={breakpoint !== "unknown" || Boolean(props.embedded)}
       draftKey={`${serverId ?? "dm"}/${channelId}`}

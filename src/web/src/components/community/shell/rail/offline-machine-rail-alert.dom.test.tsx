@@ -270,4 +270,21 @@ describe("OfflineMachineRailAlert", () => {
     fireEvent.click(trigger)
     expect(onPopoverOpen).toHaveBeenCalledTimes(1)
   })
+
+  it("renders localized not-connected-yet copy when an offline machine has never been seen", async () => {
+    const m = await import("#paraglide/messages")
+    const { setLocale } = await import("#paraglide/runtime")
+    setLocale("zh-CN", { reload: false })
+    try {
+      const { getByTestId, getByText } = renderWithState(
+        [makeMachine({ id: "m-new", displayName: "Fresh Mac", status: "offline", lastSeenAt: null })],
+        [makeBot({ id: "b1", machineId: "m-new", isActive: true })],
+        <OfflineMachineRailAlert onOpenMachines={vi.fn()} />,
+      )
+      fireEvent.click(getByTestId(tid.serverRailOfflineMachines))
+      expect(getByText(m.community_shell_rail_not_connected_yet())).toBeInTheDocument()
+    } finally {
+      setLocale("en", { reload: false })
+    }
+  })
 })

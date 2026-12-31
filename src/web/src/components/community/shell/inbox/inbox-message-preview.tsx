@@ -3,6 +3,9 @@
 import type { MouseEvent } from "react"
 import { community_shell_inbox_answer } from "#paraglide/messages/community_shell_inbox_answer"
 import { community_shell_inbox_open_message } from "#paraglide/messages/community_shell_inbox_open_message"
+import {
+  community_shell_inbox_pending_question,
+} from "#paraglide/messages/community_shell_inbox_pending_question"
 import { community_shell_inbox_question } from "#paraglide/messages/community_shell_inbox_question"
 import { ArrowUpRight } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
@@ -164,7 +167,8 @@ export function InboxTodoReferenceRow({
   first?: boolean
 }) {
   const card = todo.m.decisionCard
-  const title = card?.summary ?? card?.questions[0]?.question ?? todo.m.content ?? "Pending question"
+  const title =
+    card?.summary ?? card?.questions[0]?.question ?? todo.m.content ?? community_shell_inbox_pending_question()
   return (
     <div style={{ paddingBlock: `${first ? 8 : MESSAGE_ROW_VERTICAL_PADDING_PX}px ${MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}>
       <button

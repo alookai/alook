@@ -13,7 +13,7 @@ import { MAX_STATUS_TEXT_LENGTH } from "@alook/shared"
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover"
 import { Input } from "@/components/ui/input"
 import { EmojiPickerPopover } from "../messages/emoji-picker"
-import { STATUS_PRESETS, matchingPreset, hasStatus } from "./status-presets"
+import { STATUS_PRESETS, getStatusPresetLabel, matchingPreset, hasStatus } from "./status-presets"
 
 export { hasStatus } from "./status-presets"
 
@@ -65,7 +65,7 @@ export function StatusEditor({
               ].join(" ")}
             >
               <span className="text-base">{preset.emoji}</span>
-              <span>{preset.text}</span>
+              <span>{getStatusPresetLabel(preset.text)}</span>
             </Button>
           ))}
         </div>

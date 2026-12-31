@@ -402,7 +402,9 @@ export function FriendsPage({
         return result
       } catch (error) {
         assertActive()
-        if (!isAbortError(error)) toastApiError(error, "Search failed", assertActive)
+        if (!isAbortError(error)) {
+          toastApiError(error, msg.community_social_friends_search_failed(), assertActive)
+        }
         throw error
       }
     },
@@ -812,7 +814,13 @@ export function FriendsPage({
                   {searchResults.map((userId) => {
                     const u = readCommunityProfile(profilesByUserId.get(userId), userId)
                     const rel = relById.get(userId)
-                    const relLabel = rel === "friend" ? "Friends" : rel === "pending" ? "Pending" : rel === "blocked" ? "Blocked" : null
+                    const relLabel = rel === "friend"
+                      ? msg.community_social_friends_tab()
+                      : rel === "pending"
+                        ? msg.community_social_friends_rel_pending()
+                        : rel === "blocked"
+                          ? msg.community_social_friends_rel_blocked()
+                          : null
                     return (
                       <button
                         key={userId}

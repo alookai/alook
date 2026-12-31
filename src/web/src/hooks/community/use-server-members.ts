@@ -1,5 +1,8 @@
 "use client"
 
+import {
+  community_social_friends_search_failed,
+} from "#paraglide/messages/community_social_friends_search_failed"
 import { useCallback, useEffect, useMemo } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { useInfiniteQuery, useMutationState, useQueryClient, replaceEqualDeep, type InfiniteData, type Query, type QueryKey, type QueryClient } from "@tanstack/react-query"
@@ -428,7 +431,7 @@ export function useServerMemberSearch(serverId: string | null, base: UseServerMe
     if (!searchReady || !search.error || search.isFetching) return
     const assertActive = source.tryCapture()
     if (!assertActive) return
-    toastApiError(search.error, "Search failed", assertActive)
+    toastApiError(search.error, community_social_friends_search_failed(), assertActive)
   }, [searchReady, search.error, search.isFetching, source])
   const searchData = searchReady ? search.data : undefined
   const projectedSearch = useProjectedServerMemberWindow(serverId, searchData, searching, search)

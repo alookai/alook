@@ -1,6 +1,10 @@
 "use client"
 
 import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from "react"
+import {
+  community_shell_profile_your_profile,
+} from "#paraglide/messages/community_shell_profile_your_profile"
+import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
 import { isImeConfirming } from "@/lib/ime"
 import { useKeyboardTransitionAttr, useNativeKeyboard, useNativeKeyboardOpen } from "@/hooks/use-native-keyboard"
 import { tid } from "@/lib/community/testids"
@@ -135,7 +139,9 @@ export function UserBarExtensionSlot({
     onInitialFocus?.()
   }, [active, interactive, focusOnOpen, onInitialFocus])
 
-  const title = active === "inbox" ? "Inbox" : "Your profile"
+  const title = active === "inbox"
+    ? home_preview_inbox()
+    : community_shell_profile_your_profile()
 
   return (
     <div

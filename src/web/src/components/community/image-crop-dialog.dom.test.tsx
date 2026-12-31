@@ -1,6 +1,11 @@
+import { useEffect } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, mockElementGeometry, render, screen } from "@/test/react-dom-harness"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
+import { toast } from "sonner"
+import { fireEvent, mockElementGeometry, render, screen, waitFor } from "@/test/react-dom-harness"
 import { canStartSwipe } from "@/components/ui/swipe-gesture-policy"
+import * as imageCrop from "@/lib/community/media/image-crop"
 
 let isMobile = false
 
@@ -8,10 +13,24 @@ vi.mock("@/hooks/use-mobile", () => ({
   useIsMobile: () => isMobile,
 }))
 
+type CropArea = { x: number; y: number; width: number; height: number }
+
 vi.mock("react-easy-crop", () => ({
-  default: ({ zoom }: { zoom: number }) => (
-    <div data-testid="mock-cropper" data-zoom={zoom.toFixed(2)} />
-  ),
+  default: function MockCropper({
+    zoom,
+    onCropComplete,
+  }: {
+    zoom: number
+    onCropComplete?: (area: CropArea, pixels: CropArea) => void
+  }) {
+    useEffect(() => {
+      onCropComplete?.(
+        { x: 0, y: 0, width: 100, height: 100 },
+        { x: 0, y: 0, width: 100, height: 100 },
+      )
+    }, [onCropComplete])
+    return <div data-testid="mock-cropper" data-zoom={zoom.toFixed(2)} />
+  },
 }))
 
 import { ImageCropDialog } from "./image-crop-dialog"
@@ -238,5 +257,39 @@ describe("ImageCropDialog zoom slider inside overlay Dialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
     const popup = document.querySelector<HTMLElement>('[data-slot="dialog-content"]')
     expect(popup === null || !popup.hasAttribute("data-open")).toBe(true)
+  })
+
+  it("toasts localized error copy when blob creation returns null or rejects", async () => {
+    const toastErrorSpy = vi.spyOn(toast, "error").mockImplementation(() => "")
+    const blobSpy = vi.spyOn(imageCrop, "getCroppedIconBlob")
+    setLocale("zh-CN", { reload: false })
+    try {
+      const view = render(
+        <ImageCropDialog
+          imageSrc="blob:crop-source"
+          originalFileName="avatar.png"
+          maskShape="circle"
+          onCancel={vi.fn()}
+          onCropped={vi.fn()}
+        />,
+      )
+      const saveBtn = view.getByRole("button", { name: m.tools_codex_save_prefix().trim() })
+
+      blobSpy.mockResolvedValueOnce(null)
+      fireEvent.click(saveBtn)
+      await waitFor(() => {
+        expect(toastErrorSpy).toHaveBeenCalledWith(m.community_shell_image_crop_failed())
+      })
+
+      toastErrorSpy.mockClear()
+      blobSpy.mockRejectedValueOnce("non-error")
+      fireEvent.click(saveBtn)
+      await waitFor(() => {
+        expect(toastErrorSpy).toHaveBeenCalledWith(m.community_shell_image_crop_failed())
+      })
+      view.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

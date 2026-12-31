@@ -1,6 +1,9 @@
 "use client"
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import {
+  community_shell_rail_servers_label,
+} from "#paraglide/messages/community_shell_rail_servers_label"
 import { AppSurface } from "@/components/ui/app-surface"
 import { ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -34,7 +37,7 @@ export function EmbeddedServerRailShell({
   onSelectServer,
   topSlot,
   railHidden = false,
-  railLabel = "Servers",
+  railLabel = community_shell_rail_servers_label(),
   railSlot,
   serverSlot,
   serverTestId,

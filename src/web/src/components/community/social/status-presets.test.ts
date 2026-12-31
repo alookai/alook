@@ -1,5 +1,11 @@
-import { describe, it, expect } from "vitest"
-import { STATUS_PRESETS, hasStatus, matchingPreset } from "./status-presets"
+import { afterEach, describe, it, expect } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
+import { STATUS_PRESETS, getStatusPresetLabel, hasStatus, matchingPreset } from "./status-presets"
+
+afterEach(() => {
+  setLocale("en", { reload: false })
+})
 
 describe("hasStatus", () => {
   it("false when both emoji and text are null/undefined/empty", () => {
@@ -41,5 +47,34 @@ describe("matchingPreset", () => {
     for (const preset of STATUS_PRESETS) {
       expect(matchingPreset(preset.emoji, preset.text)).toEqual(preset)
     }
+  })
+})
+
+describe("getStatusPresetLabel", () => {
+  it("maps every preset label in English and passes through custom text", () => {
+    expect(STATUS_PRESETS.map((p) => getStatusPresetLabel(p.text))).toEqual([
+      "Vibing",
+      "Gaming",
+      "Chillin'",
+      "Snack break",
+      "On a call",
+      "Afk",
+      "Do not disturb",
+    ])
+    expect(getStatusPresetLabel("Shipping PR")).toBe("Shipping PR")
+  })
+
+  it("localizes every preset label dynamically when locale changes", () => {
+    setLocale("zh-CN", { reload: false })
+    expect(STATUS_PRESETS.map((p) => getStatusPresetLabel(p.text))).toEqual([
+      m.community_social_status_preset_vibing(),
+      m.community_social_status_preset_gaming(),
+      m.community_social_status_preset_chillin(),
+      m.community_social_status_preset_snack_break(),
+      m.community_social_status_preset_on_a_call(),
+      m.community_social_status_preset_afk(),
+      m.community_social_status_preset_dnd(),
+    ])
+    expect(getStatusPresetLabel("Custom text")).toBe("Custom text")
   })
 })

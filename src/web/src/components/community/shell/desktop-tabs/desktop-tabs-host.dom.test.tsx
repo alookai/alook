@@ -1,8 +1,14 @@
 import { createElement } from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { render } from "@/test/react-dom-harness"
 import type { DesktopTabViewItem } from "./desktop-tab-item"
 import { DesktopTabsHost } from "./desktop-tabs-host"
+
+afterEach(() => {
+  setLocale("en", { reload: false })
+})
 
 type MockAttentionScope = {
   scopeId: string
@@ -310,5 +316,36 @@ describe("DesktopTabsHost scoped DB subscriptions", () => {
         badge: { unread: false, mentionCount: 0 },
       },
     ])
+  })
+
+  it("resolves localized home section titles for root, machines, privacy, and schedule tabs", () => {
+    mocks.tabs = [
+      { id: "t-root", routeKey: "/c/me", kind: "home", cachedTitle: "", pinned: false, ephemeral: false },
+      { id: "t-machines", routeKey: "/c/me/machines", kind: "home", cachedTitle: "", pinned: false, ephemeral: false },
+      { id: "t-privacy", routeKey: "/c/me/privacy", kind: "home", cachedTitle: "", pinned: false, ephemeral: false },
+      { id: "t-schedule", routeKey: "/c/me/schedule", kind: "home", cachedTitle: "", pinned: false, ephemeral: false },
+    ]
+    const hostProps = {
+      accountId: "acc-1",
+      frameHref: "/c/me",
+      frameTabId: null,
+      onNavigate: vi.fn(),
+      onBridgeChange: vi.fn(),
+    }
+    const view = render(<DesktopTabsHost {...hostProps} />)
+    const enTabs = (mocks.tabBarProps.mock.calls.at(-1)![0] as { tabs: DesktopTabViewItem[] }).tabs
+    expect(enTabs.map((t) => t.title)).toEqual(["Home", "Machines", "Privacy", "Schedule"])
+    view.unmount()
+
+    setLocale("zh-CN", { reload: false })
+    const zhView = render(<DesktopTabsHost {...hostProps} />)
+    const zhTabs = (mocks.tabBarProps.mock.calls.at(-1)![0] as { tabs: DesktopTabViewItem[] }).tabs
+    expect(zhTabs.map((t) => t.title)).toEqual([
+      m.seo_home_breadcrumb(),
+      m.home_preview_machines_heading(),
+      m.community_bots_privacy_heading(),
+      m.community_schedule_heading(),
+    ])
+    zhView.unmount()
   })
 })

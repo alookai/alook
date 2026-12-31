@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { resolveCommunityModulePlan } from "./community-route"
 
 type BuiltInTabKind =
@@ -112,7 +113,7 @@ function matchBuiltInCommunityRoute(
       kind: "channel",
       ephemeral: false,
       supportsAnchorSeq: false,
-      defaultTitle: "Server",
+      defaultTitle: m.tools_mcp_server_trigger(),
       entity: { type: "server-root", serverId },
     }
   }
@@ -127,7 +128,13 @@ function matchBuiltInCommunityRoute(
       kind,
       ephemeral: false,
       supportsAnchorSeq: kind !== "forum",
-      defaultTitle: kind === "forum" ? "Forum" : kind === "post" ? "Post" : kind === "thread" ? "Thread" : "Channel",
+      defaultTitle: kind === "forum"
+        ? m.community_settings_channel_type_forum()
+        : kind === "post"
+          ? m.community_shell_inbox_post_fallback()
+          : kind === "thread"
+            ? m.home_demo_thread_title()
+            : m.community_onboarding_privacy_channel_label(),
       entity: { type: "server-channel", serverId, channelId: leafId },
     }
   }
@@ -142,7 +149,9 @@ function matchBuiltInCommunityRoute(
       kind,
       ephemeral: false,
       supportsAnchorSeq: true,
-      defaultTitle: kind === "thread" ? "Thread" : "Direct Message",
+      defaultTitle: kind === "thread"
+        ? m.home_demo_thread_title()
+        : m.community_shell_tabs_direct_message(),
       entity: { type: "dm", dmId },
     }
   }
@@ -165,37 +174,50 @@ function matchBuiltInCommunityRoute(
   return null
 }
 
-const HOME_ROUTE_SPECS: Partial<
-  Record<
-    ReturnType<typeof resolveCommunityModulePlan>["route"],
-    {
-      routeKey: string
-      defaultTitle: string
-      section: Extract<TabRouteEntity, { type: "home" }>["section"]
-      allowedParams?: readonly string[]
-    }
-  >
-> = {
-  "me-friends": { routeKey: "/c/me/friends", defaultTitle: "Friends", section: "friends", allowedParams: ["tab"] },
-  "me-machines": { routeKey: "/c/me/machines", defaultTitle: "Machines", section: "machines" },
-  "me-bots": { routeKey: "/c/me/bots", defaultTitle: "Bots", section: "bots", allowedParams: ["machineId"] },
-  "me-privacy": {
-    routeKey: "/c/me/privacy", defaultTitle: "Privacy", section: "privacy",
-    allowedParams: ["tab", "bot", "filter", "server"],
-  },
-  "me-schedule": { routeKey: "/c/me/schedule", defaultTitle: "Schedule", section: "schedule" },
-  "me-root": { routeKey: "/c/me", defaultTitle: "Home", section: "root" },
+type HomeRouteSpec = {
+  routeKey: string
+  defaultTitle: string
+  section: Extract<TabRouteEntity, { type: "home" }>["section"]
+  allowedParams?: readonly string[]
+}
+
+function homeRouteSpec(
+  routeKey: string,
+  getDefaultTitle: () => string,
+  section: HomeRouteSpec["section"],
+  allowedParams?: readonly string[],
+): HomeRouteSpec {
+  return {
+    routeKey,
+    get defaultTitle() { return getDefaultTitle() },
+    section,
+    ...(allowedParams ? { allowedParams } : {}),
+  }
+}
+
+const HOME_ROUTE_SPECS: Partial<Record<ReturnType<typeof resolveCommunityModulePlan>["route"], HomeRouteSpec>> = {
+  "me-friends": homeRouteSpec("/c/me/friends", () => m.community_social_friends_tab(), "friends", ["tab"]),
+  "me-machines": homeRouteSpec("/c/me/machines", () => m.home_preview_machines_heading(), "machines"),
+  "me-bots": homeRouteSpec("/c/me/bots", () => m.community_shell_rail_bots(), "bots", ["machineId"]),
+  "me-privacy": homeRouteSpec(
+    "/c/me/privacy",
+    () => m.community_bots_privacy_heading(),
+    "privacy",
+    ["tab", "bot", "filter", "server"],
+  ),
+  "me-schedule": homeRouteSpec("/c/me/schedule", () => m.community_schedule_heading(), "schedule"),
+  "me-root": homeRouteSpec("/c/me", () => m.seo_home_breadcrumb(), "root"),
 }
 
 function createBuiltInDescriptor(
   kind: BuiltInTabKind,
-  defaultTitle: string,
+  getDefaultTitle: () => string,
   supportsAnchorSeq: boolean,
 ): TabKindDescriptor {
   return {
     kind,
     priority: 0,
-    defaultTitle,
+    get defaultTitle() { return getDefaultTitle() },
     supportsAnchorSeq,
     match: (pathname, search, hints) => {
       const target = matchBuiltInCommunityRoute(pathname, search, hints)
@@ -205,12 +227,12 @@ function createBuiltInDescriptor(
 }
 
 const BUILT_IN_DESCRIPTORS: readonly TabKindDescriptor[] = [
-  createBuiltInDescriptor("channel", "Channel", true),
-  createBuiltInDescriptor("forum", "Forum", false),
-  createBuiltInDescriptor("post", "Post", true),
-  createBuiltInDescriptor("thread", "Thread", true),
-  createBuiltInDescriptor("dm", "Direct Message", true),
-  createBuiltInDescriptor("home", "Home", false),
+  createBuiltInDescriptor("channel", () => m.community_onboarding_privacy_channel_label(), true),
+  createBuiltInDescriptor("forum", () => m.community_settings_channel_type_forum(), false),
+  createBuiltInDescriptor("post", () => m.community_shell_inbox_post_fallback(), true),
+  createBuiltInDescriptor("thread", () => m.home_demo_thread_title(), true),
+  createBuiltInDescriptor("dm", () => m.community_shell_tabs_direct_message(), true),
+  createBuiltInDescriptor("home", () => m.seo_home_breadcrumb(), false),
 ]
 
 export function createTabKindRegistry(

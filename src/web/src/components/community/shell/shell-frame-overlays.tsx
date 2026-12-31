@@ -1,6 +1,9 @@
 "use client"
 
 import {
+  community_shell_image_preview_load_failed,
+} from "#paraglide/messages/community_shell_image_preview_load_failed"
+import {
   legal_privacy_delete_step_1_user_settings,
 } from "#paraglide/messages/legal_privacy_delete_step_1_user_settings"
 import { overlayLoad } from "@/lib/overlay-load"
@@ -98,7 +101,7 @@ export const ShellFrameOverlays = memo(function ShellFrameOverlays({
   const { preview, closePreview } = controller
   const handlePreviewError = useCallback(() => {
     closePreview()
-    toast.error("Couldn’t load the image preview. Open the image to try again.")
+    toast.error(community_shell_image_preview_load_failed())
     void discoverDocumentUpdate({ reloadIfClean: true, force: true })
   }, [closePreview])
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false)

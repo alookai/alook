@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import * as m from "#paraglide/messages"
 import { MAX_GROUP_DM_MEMBERS } from "@alook/shared"
 import { extractChatMentionedUserIds } from "@alook/shared/chat-markdown"
 import type { BotSummary } from "@/lib/community/bots/bots"
@@ -161,9 +162,21 @@ export function resolveDmMentionedOtherContacts({
 
 export function formatProposedGroupNames(members: readonly Pick<DmMentionGroupParticipant, "name">[]): string {
   const names = members.map((member) => member.name.trim()).filter(Boolean)
-  if (names.length === 0) return "these contacts"
+  if (names.length === 0) return m.community_channels_group_mention_contacts()
   if (names.length === 1) return names[0]!
-  if (names.length === 2) return `${names[0]} and ${names[1]}`
-  if (names.length === 3) return `${names[0]}, ${names[1]}, and ${names[2]}`
-  return `${names[0]}, ${names[1]}, and ${names.length - 2} others`
+  if (names.length === 2) {
+    return m.community_channels_group_mention_two({ first: names[0]!, second: names[1]! })
+  }
+  if (names.length === 3) {
+    return m.community_channels_group_mention_three({
+      first: names[0]!,
+      second: names[1]!,
+      third: names[2]!,
+    })
+  }
+  return m.community_channels_group_mention_many({
+    first: names[0]!,
+    second: names[1]!,
+    count: names.length - 2,
+  })
 }

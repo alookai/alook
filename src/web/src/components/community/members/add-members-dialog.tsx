@@ -1,5 +1,6 @@
 "use client"
 
+import * as msg from "#paraglide/messages"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { community_members_adding } from "#paraglide/messages/community_members_adding"
 import { community_members_load_more } from "#paraglide/messages/community_members_load_more"
@@ -124,7 +125,7 @@ export function AddMembersDialog({
   subtitle,
   candidates,
   queryState,
-  emptyMessage = "Everyone is already here.",
+  emptyMessage = msg.community_members_dialog_all_here(),
   emptyDescription,
   emptyAction,
   hasMore = false,
@@ -162,7 +163,7 @@ export function AddMembersDialog({
     mutationKey: key,
     gcTime: 0,
     mutationFn: async ({ userId, assert }: Intent) => { assert(); await onAdd(userId, assert); assert() },
-    onError: (error, intent) => toastApiError(error, "Couldn't add member", intent.assert),
+    onError: (error, intent) => toastApiError(error, msg.community_members_dialog_add_failed(), intent.assert),
   })
   const [query, setQuery] = useAtom(useCreateAtom(""))
   // In-flight adds, keyed by userId — each row spins independently, so adding
@@ -256,8 +257,11 @@ export function AddMembersDialog({
           <PeoplePickerBody
             state={pickerState}
             loading={<PeoplePickerRowsSkeleton actionClassName="w-14" />}
-            errorMessage={getErrorMessage(queryState.errorCause, "Couldn't load people.")}
-            refreshErrorMessage={getErrorMessage(queryState.errorCause, "Couldn't refresh people.")}
+            errorMessage={getErrorMessage(queryState.errorCause, msg.community_members_dialog_load_people_failed())}
+            refreshErrorMessage={getErrorMessage(
+              queryState.errorCause,
+              msg.community_members_dialog_refresh_people_failed(),
+            )}
             emptyMessage={emptyMessage}
             emptyDescription={emptyDescription}
             emptyAction={emptyAction}

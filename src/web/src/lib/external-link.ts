@@ -1,5 +1,8 @@
 "use client"
 
+import {
+  community_shell_link_open_failed,
+} from "#paraglide/messages/community_shell_link_open_failed"
 import { isTauri } from "@alook/shared/mode"
 import {
   isPreviewRoutePath,
@@ -10,6 +13,10 @@ import { toast } from "sonner"
 import { isCommunityRoutePath } from "@/lib/native-app-routes"
 
 export const EXTERNAL_LINK_OPEN_ERROR = "Couldn't open link in your browser"
+
+export function getExternalLinkOpenError(): string {
+  return community_shell_link_open_failed()
+}
 
 export type ExternalOpenUrl = (url: string) => Promise<void>
 export type ExternalOpenWindow = (url: string, target: string, features: string) => Window | null
@@ -125,7 +132,7 @@ export function openExternalLink(
     onError?: () => void
   } = {},
 ): Promise<void> {
-  const onError = options.onError ?? (() => toast.error(EXTERNAL_LINK_OPEN_ERROR))
+  const onError = options.onError ?? (() => toast.error(getExternalLinkOpenError()))
   if (!isAllowedExternalLinkUrl(href)) {
     onError()
     return Promise.resolve()

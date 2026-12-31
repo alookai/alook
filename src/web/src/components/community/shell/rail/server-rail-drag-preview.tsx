@@ -1,5 +1,8 @@
 "use client"
 
+import {
+  community_shell_rail_group_fallback,
+} from "#paraglide/messages/community_shell_rail_group_fallback"
 import { DndDragPreview } from "../../dnd-drag-preview"
 import type { NavigationServer } from "@/lib/community/models/navigation"
 import { RailServerIcon } from "./rail-server-icon"
@@ -21,7 +24,7 @@ export function ServerRailDragPreview({ dnd, servers, folderNames, state, active
   const { entity, offset, returning } = useServerRailDrag(dnd)
   if (!entity || !offset) return null
   const server = entity.kind === "server" ? servers.get(entity.id) : undefined
-  const name = server?.name ?? folderNames.get(entity.id) ?? "Group"
+  const name = server?.name ?? folderNames.get(entity.id) ?? community_shell_rail_group_fallback()
   const children = (state.folders[entity.id] ?? []).flatMap((id) => {
     const child = servers.get(id)
     return child ? [child] : []

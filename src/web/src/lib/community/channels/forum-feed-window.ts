@@ -1,3 +1,4 @@
+import { community_shell_inbox_post_fallback } from "#paraglide/messages/community_shell_inbox_post_fallback"
 import { FORUM_ARCHIVE_TAG, communityReadSchemas, messagePreviewText, type CommunityChannelResource, type CommunityThreadsRead, type CommunityMessageResource, type CommunityMemberRelation } from "@alook/shared"
 import { replaceEqualDeep, type InfiniteData } from "@tanstack/react-query"
 import { avatarInitial } from "@/lib/community/media/avatar"
@@ -8,7 +9,12 @@ import type { ChannelRow } from "@/lib/community-db/schema"
 export function projectThread(thread: ChannelRow, opener: Msg | undefined, parentType: string, first?: Msg): Thread {
   return {
     id: thread.id,
-    name: resolveSidebarThreadTitle(parentType, thread.name, opener?.content, parentType === "forum" ? "Post" : ""),
+    name: resolveSidebarThreadTitle(
+      parentType,
+      thread.name,
+      opener?.content,
+      parentType === "forum" ? community_shell_inbox_post_fallback() : "",
+    ),
     messageCount: thread.messageCount ?? 0,
     lastMessageAt: thread.lastMessageAt ?? "",
     ...(thread.pinnedAt === undefined ? {} : { pinnedAt: thread.pinnedAt }),

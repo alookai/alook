@@ -1,6 +1,9 @@
 "use client"
 
 import { useEffect } from "react"
+import {
+  community_shell_tabs_workbench_moved,
+} from "#paraglide/messages/community_shell_tabs_workbench_moved"
 import { toast } from "sonner"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useCommunityRouter } from "@/contexts/community/module-route"
@@ -22,7 +25,7 @@ export function useLegacyWorkRedirect(active: boolean) {
   const router = useCommunityRouter()
   useEffect(() => {
     if (!active) return
-    toast.info("Workbench has moved to My Bots", { id: "legacy-work-redirect" })
+    toast.info(community_shell_tabs_workbench_moved(), { id: "legacy-work-redirect" })
     router.replace("/c/me/bots")
   }, [active, router])
 }

@@ -1,6 +1,8 @@
+import * as m from "#paraglide/messages"
 import { community_channels_dm_legacy_mentions_note } from "#paraglide/messages/community_channels_dm_legacy_mentions_note"
 import { community_channels_dm_notifications_aria } from "#paraglide/messages/community_channels_dm_notifications_aria"
 import { community_channels_dm_retry_recipient } from "#paraglide/messages/community_channels_dm_retry_recipient"
+import { getNotifLevelCopy } from "@/lib/community/channels/notif-level-copy"
 import { RotateCcw } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
@@ -87,10 +89,10 @@ function DmNotifDropdown({ level, onSetLevel }: { level: NotifLevel; onSetLevel?
   const legacyMentions = level === DM_LEGACY_MENTIONS_LEVEL
   const notifState = muted ? "muted" : legacyMentions ? "mentions" : "all"
   const tooltipLabel = muted
-    ? "Direct message notifications · Muted"
+    ? m.community_channels_dm_notif_muted()
     : legacyMentions
-      ? "Direct message notifications · Replies only"
-      : "Direct message notifications · Every message"
+      ? m.community_channels_dm_notif_replies()
+      : m.community_channels_dm_notif_all()
   const triggerButton = (
     <Button
       variant="ghost"
@@ -125,14 +127,17 @@ function DmNotifDropdown({ level, onSetLevel }: { level: NotifLevel; onSetLevel?
           value={level}
           onValueChange={(next) => onSetLevel?.(next as NotifLevel)}
         >
-          {DM_NOTIF_OPTIONS.map((option) => (
-            <DropdownMenuRadioItem key={option.value} value={option.display} closeOnClick>
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="text-sm">{option.label}</span>
-                <span className="text-xs text-muted-foreground">{option.hint}</span>
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
+          {DM_NOTIF_OPTIONS.map((option) => {
+            const copy = getNotifLevelCopy(option.value)
+            return (
+              <DropdownMenuRadioItem key={option.value} value={option.display} closeOnClick>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-sm">{copy.label}</span>
+                  <span className="text-xs text-muted-foreground">{copy.hint}</span>
+                </span>
+              </DropdownMenuRadioItem>
+            )
+          })}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>

@@ -62,4 +62,22 @@ describe("DmHeader notifications", () => {
     fireEvent.click(everyMessage)
     expect(onSetNotifLevel).toHaveBeenCalledExactlyOnceWith("All Messages")
   })
+
+  it("renders localized muted notification tooltip when DM is muted", async () => {
+    const m = await import("#paraglide/messages")
+    const { setLocale } = await import("#paraglide/runtime")
+    setLocale("zh-CN", { reload: false })
+    try {
+      const view = render(createElement(DmHeader, {
+        dm,
+        notifLevel: "Nothing",
+        onSetNotifLevel: vi.fn(),
+      }))
+      const trigger = view.getByRole("button", { name: m.community_channels_dm_notifications_aria() })
+      expect(trigger).toHaveAttribute("data-notif-state", "muted")
+      view.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
+  })
 })

@@ -1,3 +1,6 @@
+import {
+  community_shell_sidebar_ejected,
+} from "#paraglide/messages/community_shell_sidebar_ejected"
 import type { NavigationServer } from "../models/navigation"
 import { ApiError } from "@/lib/errors"
 import { communityServerId } from "../navigation/community-route"
@@ -195,7 +198,7 @@ export function runAuthoritativeServerEject(args: {
   if (args.ownerDeleteRouteProtected) return false
   args.clearLastChannel(args.serverId)
   const voluntary = args.consumeVoluntaryLeave(args.serverId)
-  if (!voluntary) args.toast("You're no longer in this server")
+  if (!voluntary) args.toast(community_shell_sidebar_ejected())
   const coldEntryFailure = args.accountId && args.routeHref
     ? consumeCommunityColdEntryFailure(args.accountId, args.routeHref)
     : false

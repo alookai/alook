@@ -1,10 +1,7 @@
 "use client"
 
 import { memo, useCallback, useId, type Ref } from "react"
-import {
-  community_shell_inbox_tooltip_with_desc,
-} from "#paraglide/messages/community_shell_inbox_tooltip_with_desc"
-import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
+import * as m from "#paraglide/messages"
 import { Inbox } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { NumberTicker } from "@/components/ui/number-ticker"
@@ -34,7 +31,9 @@ function resolveInboxDockState({
 }
 
 function formatInboxQuestionCue(todoCount: number): string {
-  return todoCount === 1 ? "1 question" : `${todoCount} questions`
+  return todoCount === 1
+    ? m.community_shell_inbox_dock_question_one()
+    : m.community_shell_inbox_dock_question_many({ count: todoCount })
 }
 
 export const InboxDockTrigger = memo(function InboxDockTrigger({
@@ -91,18 +90,29 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
   })
   const overflow = retainedCount > 99
   const countText = total > 99 ? "99+" : `${total}${effectivePartial ? "+" : ""}`
-  const baseLabel = mobile ? (open || opening ? "Close Inbox" : "Open Inbox") : "Inbox"
+  const baseLabel = mobile
+    ? (open || opening ? m.community_shell_inbox_close_label() : m.community_messages_route_open_inbox())
+    : m.home_preview_inbox()
+  const questionCue = effectiveTodoCount > 0 ? formatInboxQuestionCue(effectiveTodoCount) : ""
   const ariaLabel = effectiveTodoCount > 0 && !open
     ? effectiveUnreadCount > 0
-      ? `${baseLabel}, ${formatInboxQuestionCue(effectiveTodoCount)}, ${countText} unread`
-      : `${baseLabel}, ${formatInboxQuestionCue(effectiveTodoCount)}`
+      ? m.community_shell_inbox_dock_aria_questions_unread({
+          baseLabel,
+          questions: questionCue,
+          count: countText,
+        })
+      : m.community_shell_inbox_dock_aria_questions({ baseLabel, questions: questionCue })
     : effectiveUnreadCount > 0 && !open
-      ? `${baseLabel}, ${countText} unread`
+      ? m.community_shell_inbox_dock_aria_unread({ baseLabel, count: countText })
       : baseLabel
-  const questions = effectiveTodoCount > 0 ? `${formatInboxQuestionCue(effectiveTodoCount)} waiting for your response` : ""
+  const questions = effectiveTodoCount > 0
+    ? m.community_shell_inbox_dock_questions_waiting({ questions: questionCue })
+    : ""
   const srDescription = effectiveUnreadCount > 0
-    ? `${countText} unread conversations or requests${questions ? `, including ${questions}` : ""}`
-    : questions || "No unread items"
+    ? (questions
+      ? m.community_shell_inbox_dock_unread_with_questions({ count: countText, questions })
+      : m.community_shell_inbox_unread_sr_count({ count: countText }))
+    : questions || m.community_shell_inbox_no_unread_items()
 
   return (
     <IconButton
@@ -112,8 +122,8 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
         open || opening
           ? null
           : questions
-            ? community_shell_inbox_tooltip_with_desc({ description: srDescription })
-            : home_preview_inbox()
+            ? m.community_shell_inbox_tooltip_with_desc({ description: srDescription })
+            : m.home_preview_inbox()
       }
       ref={buttonRef}
       type="button"
@@ -150,7 +160,7 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
           <Inbox aria-hidden="true" className="size-4.5 shrink-0" />
         </span>
         <span data-slot="inbox-action-label" className={cn(styles.label, "relative z-1 inline-grid flex-none items-center text-sm leading-normal whitespace-nowrap", showCount ? "font-semibold" : "font-medium")}>
-          <span className="min-w-0 overflow-hidden">{home_preview_inbox()}</span>
+          <span className="min-w-0 overflow-hidden">{m.home_preview_inbox()}</span>
         </span>
         <span
           data-slot="inbox-unread-indicator" data-count={String(effectiveUnreadCount)} data-unread={showCount ? "true" : "false"} data-partial={effectivePartial ? "true" : "false"} aria-hidden="true"

@@ -1,6 +1,12 @@
 "use client"
 
 import { Component, type ErrorInfo, type ReactNode } from "react"
+import { common_action_reload } from "#paraglide/messages/common_action_reload"
+import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
+import { errors_lazy_display_failed } from "#paraglide/messages/errors_lazy_display_failed"
+import { errors_lazy_load_failed } from "#paraglide/messages/errors_lazy_load_failed"
+import { errors_lazy_this_view } from "#paraglide/messages/errors_lazy_this_view"
+import { tools_shell_dismiss } from "#paraglide/messages/tools_shell_dismiss"
 import { Button } from "@/components/ui/button"
 import { toLazyStallStage, useReportLazyFeedbackFailure } from "@/hooks/use-client-error-telemetry"
 import { discoverDocumentUpdate, isChunkLoadError } from "./business-schema-lifecycle"
@@ -44,7 +50,7 @@ export function LazyFeedback({
   label,
 }: FeedbackProps) {
   const { dismiss, wrapStatus } = control
-  const displayLabel = label ?? "this view"
+  const displayLabel = label ?? errors_lazy_this_view()
   const failureState = {
     stallStage: toLazyStallStage(label),
     ...(elapsedMs !== undefined ? { elapsedMs } : {}),
@@ -65,8 +71,8 @@ export function LazyFeedback({
   }
   if (Recovery) return <Recovery compact={compact} chunk={phase === "failed"} retry={handleRetry} />
   const message = phase === "render"
-    ? "Couldn’t display this content."
-    : `Couldn't load ${displayLabel}.`
+    ? errors_lazy_display_failed()
+    : errors_lazy_load_failed({ label: displayLabel })
   if (control.reload) {
     const handleReload = () => {
       reportClientError(hasError ? error : `Lazy fallback reload: ${displayLabel}`, {
@@ -83,8 +89,8 @@ export function LazyFeedback({
       <div role="alert" data-slot="lazy-feedback-error" className="pointer-events-auto flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
         <p>{message}</p>
         <div className="flex flex-wrap justify-center gap-2">
-          <Button type="button" variant="outline" onClick={handleRetry}>Try again</Button>
-          <Button type="button" variant="outline" onClick={handleReload}>Reload</Button>
+          <Button type="button" variant="outline" onClick={handleRetry}>{common_action_try_again()}</Button>
+          <Button type="button" variant="outline" onClick={handleReload}>{common_action_reload()}</Button>
         </div>
       </div>
     )
@@ -94,8 +100,8 @@ export function LazyFeedback({
     <div className="pointer-events-auto flex flex-col items-center justify-center gap-2 p-3 text-center text-xs text-muted-foreground">
       <span role="alert" data-slot="community-chunk-load-error">{message}</span>
       <div className="flex flex-wrap justify-center gap-2">
-        <Button type="button" size="sm" variant="outline" onClick={handleRetry}>Try again</Button>
-        {dismiss && <Button type="button" size="sm" variant="ghost" onClick={dismiss}>Dismiss</Button>}
+        <Button type="button" size="sm" variant="outline" onClick={handleRetry}>{common_action_try_again()}</Button>
+        {dismiss && <Button type="button" size="sm" variant="ghost" onClick={dismiss}>{tools_shell_dismiss()}</Button>}
       </div>
     </div>
   )

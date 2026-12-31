@@ -84,4 +84,32 @@ describe("ChannelAddMembersDialog", () => {
       retrying: true,
     }))
   })
+
+  it("maps owner_not_in_channel restriction to a localized disabledReason", async () => {
+    const m = await import("#paraglide/messages")
+    const { setLocale } = await import("#paraglide/runtime")
+    setLocale("zh-CN", { reload: false })
+    try {
+      mocks.members = [{
+        userId: "bot_1",
+        name: "Helper",
+        avatar: "H",
+        addRestrictedReason: "owner_not_in_channel",
+      } as never]
+      mocks.data = { members: mocks.members }
+      mocks.isLoading = false
+      mocks.isError = false
+      render(createElement(ChannelAddMembersDialog, {
+        serverId: "server_1",
+        channelId: "channel_1",
+        channelName: "private",
+        onClose: vi.fn(),
+      }))
+      expect(mockedDialog.mock.calls.at(-1)![0].candidates[0]?.disabledReason).toBe(
+        m.community_members_dialog_add_bot_owner_first(),
+      )
+    } finally {
+      setLocale("en", { reload: false })
+    }
+  })
 })

@@ -1,12 +1,15 @@
 "use client"
 
 import type { ReactNode } from "react"
+import {
+  community_shell_share_load_failed,
+} from "#paraglide/messages/community_shell_share_load_failed"
 import type { LoadControl } from "./lazy-feedback"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 
 export function LoadingOverlay({
   dismiss,
-  title = "Couldn't load",
+  title = community_shell_share_load_failed(),
   children,
 }: {
   dismiss: () => void

@@ -1,5 +1,18 @@
 "use client"
 
+import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
+import {
+  errors_view_recovery_check_connection,
+} from "#paraglide/messages/errors_view_recovery_check_connection"
+import {
+  errors_view_recovery_display_failed,
+} from "#paraglide/messages/errors_view_recovery_display_failed"
+import {
+  errors_view_recovery_load_failed,
+} from "#paraglide/messages/errors_view_recovery_load_failed"
+import {
+  errors_view_recovery_try_opening_again,
+} from "#paraglide/messages/errors_view_recovery_try_opening_again"
 import { AlertCircle } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 
@@ -18,15 +31,17 @@ export function ViewRecovery({ compact, chunk, retry }: { compact?: boolean; chu
           <AlertCircle className="size-6" aria-hidden />
         </div>
         <p className="text-sm leading-snug font-medium">
-          {chunk ? "Couldn't load this view" : "Couldn't display this view"}
+          {chunk ? errors_view_recovery_load_failed() : errors_view_recovery_display_failed()}
         </p>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          {chunk ? "Check your connection and try again." : "Try opening this view again."}
+          {chunk
+            ? errors_view_recovery_check_connection()
+            : errors_view_recovery_try_opening_again()}
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
         <Button variant="outline" size={compact ? "sm" : "lg"} onClick={retry}>
-          Try again
+          {common_action_try_again()}
         </Button>
       </div>
     </Element>

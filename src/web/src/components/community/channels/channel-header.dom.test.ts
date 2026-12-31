@@ -673,4 +673,25 @@ describe("ChannelHeader — overflow Delete action & secondaryTopic ellipsis", (
     expect(screen.getByTestId(tid.groupDmRenameInput)).toHaveAttribute("maxlength", "64")
     groupView.unmount()
   })
+
+  it("localizes edit topic tooltip when a secondary topic value is present", async () => {
+    const m = await import("#paraglide/messages")
+    const { setLocale } = await import("#paraglide/runtime")
+    setLocale("zh-CN", { reload: false })
+    try {
+      const topicView = renderHeader({
+        channel: "Evan You",
+        kind: "thread",
+        secondaryTopic: { value: "", placeholder: "" },
+        allowFreeformRename: true,
+        renameValue: "",
+        onRename: vi.fn(),
+      })
+      const topicBtn = topicView.container.querySelector('[data-slot="channel-header-topic"]')!
+      expect(topicBtn).toHaveAttribute("aria-label", m.community_channels_header_edit_topic())
+      topicView.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
+  })
 })

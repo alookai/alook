@@ -6,6 +6,9 @@ import { community_channels_dm_unpin_from_top } from "#paraglide/messages/commun
 import { community_channels_forum_active_at } from "#paraglide/messages/community_channels_forum_active_at"
 import { community_channels_forum_archived } from "#paraglide/messages/community_channels_forum_archived"
 import { community_channels_forum_more_tags_aria } from "#paraglide/messages/community_channels_forum_more_tags_aria"
+import {
+  community_channels_forum_post_archived_aria,
+} from "#paraglide/messages/community_channels_forum_post_archived_aria"
 import { memo, useCallback, useState, type ReactNode } from "react"
 import { PinOff } from "lucide-react"
 import { Archive, MessagesSquare, Pin } from "@/components/icons/lucide"
@@ -93,10 +96,15 @@ const ForumPostTitle = memo(function ForumPostTitle({
   pinned?: boolean
   archived?: boolean
 }) {
+  const titleWithSeq = `${name}${seq === undefined ? "" : ` #${seq}`}`
   return (
     <h3
       data-testid={tid.forumThreadTitle(postId)}
-      aria-label={`${name}${seq === undefined ? "" : ` #${seq}`}${archived ? " (Archived)" : ""}`}
+      aria-label={
+        archived
+          ? community_channels_forum_post_archived_aria({ title: titleWithSeq })
+          : titleWithSeq
+      }
       title={name}
       className="w-full min-w-0 max-w-full self-center text-base font-semibold leading-snug"
     >

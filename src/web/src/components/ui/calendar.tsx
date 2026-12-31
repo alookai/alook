@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { errors_calendar_today_date } from "#paraglide/messages/errors_calendar_today_date"
 import {
   DayPicker,
   getDefaultClassNames,
@@ -58,7 +59,7 @@ function Calendar({
       labels={{
         labelDayButton: (date, modifiers) => {
           const formatted = dayLabelFormatter.format(date)
-          return modifiers.today ? `Today, ${formatted}` : formatted
+          return modifiers.today ? errors_calendar_today_date({ date: formatted }) : formatted
         },
         ...labels,
       }}

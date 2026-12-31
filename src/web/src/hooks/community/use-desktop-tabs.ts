@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import {
   isDesktopPaneGuarded, mayRemoveDesktopPane, tryCloseFocusedDesktopSidePane,
 } from "@/contexts/community/desktop-pane-context"
@@ -45,8 +46,14 @@ function withSeqParam(href: string, seq: number): string {
 
 function cappedTabToastMessage(accountId: string, tabs: readonly DesktopTab[], action: "open" | "reopen"): string {
   const hasGuarded = tabs.some(tab => !tab.pinned && isDesktopPaneGuarded(desktopSlotId(accountId, tab.id)))
-  if (hasGuarded) return `Close, unpin, or save an open tab to ${action} another`
-  return `Close or unpin a tab to ${action} another`
+  if (hasGuarded) {
+    return action === "open"
+      ? m.community_shell_tabs_cap_guarded_open()
+      : m.community_shell_tabs_cap_guarded_reopen()
+  }
+  return action === "open"
+    ? m.community_shell_tabs_cap_open()
+    : m.community_shell_tabs_cap_reopen()
 }
 
 function captureActiveConversationAnchor(

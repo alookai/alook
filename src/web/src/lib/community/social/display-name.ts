@@ -1,4 +1,10 @@
-export const UNAVAILABLE_MEMBER = "Member unavailable"
+import {
+  community_social_profile_member_unavailable,
+} from "#paraglide/messages/community_social_profile_member_unavailable"
+
+export function getUnavailableMemberLabel(): string {
+  return community_social_profile_member_unavailable()
+}
 
 export function emailPrefix(email?: string | null): string {
   return email?.split("@")[0]?.trim() ?? ""
@@ -12,7 +18,7 @@ export function displayName(user?: {
   if (name) return name
   const prefix = emailPrefix(user?.email)
   if (prefix) return prefix
-  return UNAVAILABLE_MEMBER
+  return getUnavailableMemberLabel()
 }
 
 export function makeUserNameResolver(
@@ -28,5 +34,5 @@ export function makeUserNameResolver(
     const key = row.userId ?? row.id
     if (key && !namesById.has(key)) namesById.set(key, displayName(row))
   }
-  return (userId: string) => namesById.get(userId) ?? UNAVAILABLE_MEMBER
+  return (userId: string) => namesById.get(userId) ?? getUnavailableMemberLabel()
 }

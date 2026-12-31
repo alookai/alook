@@ -12,6 +12,9 @@ import {
 import {
   community_social_bot_working_parallel_one,
 } from "#paraglide/messages/community_social_bot_working_parallel_one"
+import {
+  community_social_parallel_task_working,
+} from "#paraglide/messages/community_social_parallel_task_working"
 import { community_social_parallel_tasks_heading } from "#paraglide/messages/community_social_parallel_tasks_heading"
 import type { BotCloneSummary } from "@alook/shared"
 import { ChevronRight } from "@/components/icons/lucide"
@@ -46,7 +49,7 @@ export function BotWorkingBadgeView({
   authorName,
   isWorking,
   statusEmoji,
-  statusLabel = "Working",
+  statusLabel = community_social_parallel_task_working(),
   tasks,
   ownedByViewer,
   fallbackModelProvider = null,
@@ -61,7 +64,7 @@ export function BotWorkingBadgeView({
   if (!isWorking) return null
 
   const emoji = statusEmoji?.trim() || null
-  const label = statusLabel.trim() || "Working"
+  const label = statusLabel.trim() || community_social_parallel_task_working()
   const activeTaskCount = ownedByViewer
     ? tasks.reduce((count, task) => (task.status === "working" ? count + 1 : count), 0)
     : 0

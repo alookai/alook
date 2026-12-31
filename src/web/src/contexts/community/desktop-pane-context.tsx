@@ -1,6 +1,9 @@
 "use client"
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react"
+import {
+  community_shell_tabs_close_guard_toast,
+} from "#paraglide/messages/community_shell_tabs_close_guard_toast"
 import { toast } from "sonner"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -188,7 +191,7 @@ export function guardDesktopPane(slot: string) {
 export const isDesktopPaneGuarded = (slot: string) => guardedSlots.has(slot)
 export function mayRemoveDesktopPane(slot: string) {
   if (!guardedSlots.has(slot)) return true
-  toast("Save or discard your changes before closing this tab")
+  toast(community_shell_tabs_close_guard_toast())
   return false
 }
 

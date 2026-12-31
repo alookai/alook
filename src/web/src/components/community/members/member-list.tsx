@@ -265,7 +265,16 @@ export function MemberList({
         ? state.kickTargetId === intent.memberId ? { ...state, kickTargetId: null } : state
         : state.manageConfirm?.memberId === intent.memberId && state.manageConfirm.kind === intent.kind ? { ...state, manageConfirm: null } : state)
     },
-    onError: (error, intent) => toastApiError(error, intent.kind === "kick" ? "Couldn't remove member" : intent.kind === "leave" ? "Failed to leave" : "Failed to remove", intent.assert),
+    onError: (error, intent) =>
+      toastApiError(
+        error,
+        intent.kind === "kick"
+          ? msg.community_members_list_remove_member_failed()
+          : intent.kind === "leave"
+            ? msg.community_members_list_leave_failed()
+            : msg.community_members_list_remove_failed(),
+        intent.assert,
+      ),
   })
   const kicking = command.isPending && command.variables?.kind === "kick" && command.variables.assert.signal === source.signal
   const actioning = command.isPending && command.variables?.kind !== "kick" && command.variables?.assert.signal === source.signal
@@ -459,7 +468,12 @@ export function MemberList({
       <aside className="flex h-full flex-col alook-rounded-inherit bg-background">
         {failed && (
           <div role="alert" className="flex shrink-0 items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
-            <span>{getErrorMessage(error, known ? "Couldn't refresh members." : "Couldn't load members.")}</span>
+            <span>
+              {getErrorMessage(
+                error,
+                known ? msg.community_members_list_refresh_failed() : msg.community_members_list_load_failed(),
+              )}
+            </span>
             <Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>
               {retrying ? msg.common_state_retrying() : msg.common_action_retry()}
             </Button>
@@ -759,11 +773,11 @@ function MemberRow({
         >
           {effectivePermission === "write" ? (
             <>
-              <Lock className="size-4" /> Set to read-only
+              <Lock className="size-4" /> {msg.community_members_perm_set_read_only()}
             </>
           ) : (
             <>
-              <Pencil className="size-4" /> Allow posting
+              <Pencil className="size-4" /> {msg.community_members_perm_allow_posting()}
             </>
           )}
         </ContextMenuItem>

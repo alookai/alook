@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useMemo, useState } from "react"
+import * as m from "#paraglide/messages"
 import { toast } from "sonner"
 import { MAX_GROUP_DM_MEMBERS } from "@alook/shared"
 import type { RightPanel } from "@/components/community/shell/panel-types"
@@ -133,7 +134,7 @@ export function useGroupDmView({
         status: member.status,
         statusEmoji: member.statusEmoji ?? null,
         statusText: member.statusText ?? "",
-        sub: inviterName ? `Invited by ${inviterName}` : "",
+        sub: inviterName ? m.community_channels_group_invited_by({ name: inviterName }) : "",
         role: "member",
         source: member.source,
         isCreator: member.isCreator,
@@ -205,7 +206,7 @@ export function useGroupDmView({
     try {
       await renameGroupDm.mutateAsync(nextName || null)
     } catch (error) {
-      toastApiError(error, "Failed to rename group")
+      toastApiError(error, m.community_channels_group_rename_failed())
       throw error
     }
   }, [renameGroupDm])
@@ -213,10 +214,10 @@ export function useGroupDmView({
   const handleLeave = useCallback(async () => {
     try {
       await removeGroupDmMember.mutateAsync({ userId: currentUserId, isSelf: true })
-      toast("Left the group chat.")
+      toast(m.community_channels_group_left())
       exitGroup()
     } catch (error) {
-      toastApiError(error, "Failed to leave group")
+      toastApiError(error, m.community_channels_group_leave_failed())
       throw error
     }
   }, [currentUserId, exitGroup, removeGroupDmMember])
@@ -228,10 +229,10 @@ export function useGroupDmView({
   const handleDissolve = useCallback(async () => {
     try {
       await dissolveGroupDm.mutateAsync()
-      toast("Group chat deleted.")
+      toast(m.community_channels_group_deleted())
       exitGroup()
     } catch (error) {
-      toastApiError(error, "Couldn't delete group")
+      toastApiError(error, m.community_channels_group_delete_failed())
       throw error
     }
   }, [dissolveGroupDm, exitGroup])

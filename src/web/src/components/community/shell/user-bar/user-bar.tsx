@@ -1,6 +1,13 @@
 "use client"
 
 import {
+  community_messages_route_open_inbox,
+} from "#paraglide/messages/community_messages_route_open_inbox"
+import { community_shell_inbox_close_label } from "#paraglide/messages/community_shell_inbox_close_label"
+import {
+  community_shell_inbox_dock_aria_unread,
+} from "#paraglide/messages/community_shell_inbox_dock_aria_unread"
+import {
   community_shell_userbar_open_profile,
 } from "#paraglide/messages/community_shell_userbar_open_profile"
 import {
@@ -365,9 +372,16 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
           const effectivePartial = unreadCountPartial ?? (unreadCount === undefined && hasUnread)
           const showUnreadButton = effectiveUnreadCount > 0 && !inboxOpen
           const showsNumericUnreadCount = showUnreadButton && effectiveUnreadCount <= 99 && !effectivePartial
-          const baseInboxLabel = mobile ? (inboxOpen || inboxOpening ? "Close Inbox" : "Open Inbox") : "Inbox"
+          const baseInboxLabel = mobile
+            ? (inboxOpen || inboxOpening
+              ? community_shell_inbox_close_label()
+              : community_messages_route_open_inbox())
+            : home_preview_inbox()
           const inboxAriaLabel = showsNumericUnreadCount
-            ? `${baseInboxLabel}, ${effectiveUnreadCount} unread`
+            ? community_shell_inbox_dock_aria_unread({
+                baseLabel: baseInboxLabel,
+                count: effectiveUnreadCount,
+              })
             : baseInboxLabel
           return (
           <IconButton variant={showUnreadButton ? "unread" : "ghost"} size="icon-sm"

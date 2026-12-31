@@ -111,7 +111,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
   const formattedLoadError = query.error
     ? formatInviteError(
         query.error,
-        "Couldn't load this invite right now. Check your connection and try again.",
+        m.community_shell_invite_load_failed(),
       )
     : null
   const error = formattedLoadError
@@ -181,11 +181,11 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
         router.push(`/sign-in?redirect=${encodeURIComponent(returnTo)}`)
         return
       }
-      toast("Joined server")
+      toast(m.community_shell_invite_joined())
       router.push(`/c/channels/${result.serverId}`)
     } catch (error) {
       try { original.assert() } catch { return }
-      toastApiError(error, "Couldn't join this server right now. Try again.", original.assert)
+      toastApiError(error, m.community_shell_invite_join_failed(), original.assert)
     }
   }, [source, mutateJoin, router, encodedToken, canJoin, autojoinIntent])
   const autojoin = searchParams.get("autojoin") === "1"

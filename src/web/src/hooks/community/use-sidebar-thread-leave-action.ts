@@ -1,6 +1,9 @@
 "use client"
 
 import { useCallback, useLayoutEffect, useRef } from "react"
+import {
+  community_shell_sidebar_leave_thread_failed,
+} from "#paraglide/messages/community_shell_sidebar_leave_thread_failed"
 import { useCreateAtom } from "@tanstack/react-store"
 import { toastApiError } from "@/lib/api/client"
 import { channelHref, resolveCommunityModulePlan, serverRootHref } from "@/lib/community/navigation/community-route"
@@ -104,7 +107,7 @@ export function useSidebarThreadLeaveAction({
           navigateParentIfViewing()
         },
         (error) => {
-          toastApiError(error, "Failed to leave thread", assertUi)
+          toastApiError(error, community_shell_sidebar_leave_thread_failed(), assertUi)
         },
       )
       .finally(() => {

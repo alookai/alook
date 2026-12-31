@@ -1,6 +1,9 @@
 "use client";
 
 import { common_action_try_again } from "#paraglide/messages/common_action_try_again";
+import { common_go_home } from "#paraglide/messages/common_go_home";
+import { errors_content_body } from "#paraglide/messages/errors_content_body";
+import { errors_global_title } from "#paraglide/messages/errors_global_title";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useChunkErrorDiscovery } from "@/hooks/use-auto-reload-blocker";
 import { useReportClientError } from "@/hooks/use-client-error-telemetry";
@@ -28,13 +31,13 @@ export function ErrorContent({
 	return (
 		<TypewriterStatusPage
 			from="system@alook.ai"
-			subject="Something went wrong"
-			body="An unexpected error occurred. Our team has been notified. You can try again or head back home."
+			subject={errors_global_title()}
+			body={errors_content_body()}
 			homeHref={homeHref}
 			hardHomeNavigation={hardHomeNavigation}
 			homeVariant="secondary"
 			homeClassName={buttonVariants({ variant: "secondary", size: "lg", className: "h-11 px-5" })}
-			homeContent="Go home"
+			homeContent={common_go_home()}
 			primaryAction={
 				<Button
 					onClick={() => {

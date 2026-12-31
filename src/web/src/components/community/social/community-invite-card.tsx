@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
 import {
@@ -36,10 +37,12 @@ export function resolveInviteCardPresentation(
   perspective: MessagePerspective,
   alreadyMember: boolean,
 ): { eyebrow: string; action: "join" | "open" | null } {
-  if (perspective === "sender") return { eyebrow: "Invite sent", action: null }
-  if (perspective === "neutral") return { eyebrow: "Server invite", action: null }
+  if (perspective === "sender") return { eyebrow: m.community_social_invite_eyebrow_sent(), action: null }
+  if (perspective === "neutral") return { eyebrow: m.community_social_invite_eyebrow_server(), action: null }
   return {
-    eyebrow: alreadyMember ? "Server invite" : "Invited to join",
+    eyebrow: alreadyMember
+      ? m.community_social_invite_eyebrow_server()
+      : m.community_social_invite_eyebrow_invited(),
     action: alreadyMember ? "open" : "join",
   }
 }
@@ -113,11 +116,11 @@ export function CommunityInviteCard({
     try {
       const result = await joinServer.mutateAsync({ inviteCode: token })
       assert()
-      toast.success("Joined server")
+      toast.success(m.community_shell_invite_joined())
       router.push(`/c/channels/${result.serverId}`)
     } catch (err) {
       try { assert() } catch { return }
-      toastApiError(err, "Couldn't join the server — try again", assert)
+      toastApiError(err, m.community_social_invite_join_server_failed(), assert)
     }
   }
 
@@ -152,8 +155,8 @@ export function CommunityInviteCard({
 
   if (!data) {
     const loadMessage = rejected
-      ? "This invite has expired or is no longer valid."
-      : getErrorMessage(query.error, "Couldn't load invite.")
+      ? community_social_invite_expired_or_invalid()
+      : getErrorMessage(query.error, m.community_social_invite_load_card_failed())
     return (
       <div
         className={`${cardBase} text-sm text-muted-foreground`}
@@ -195,14 +198,16 @@ export function CommunityInviteCard({
         </div>
         <div className="truncate font-medium">{data.serverName}</div>
         <div className="truncate text-xs text-muted-foreground">
-          {data.memberCount} {data.memberCount === 1 ? "member" : "members"}
+          {data.memberCount === 1
+            ? m.community_social_invite_member_count_one()
+            : m.community_social_invite_member_count_many({ count: data.memberCount })}
         </div>
         {isError && (
           <div className="text-xs text-muted-foreground">
             <span>
               {rejected
                 ? community_social_invite_expired_or_invalid()
-                : getErrorMessage(query.error, "Couldn't refresh invite.")}
+                : getErrorMessage(query.error, m.community_social_invite_refresh_card_failed())}
             </span>
           </div>
         )}

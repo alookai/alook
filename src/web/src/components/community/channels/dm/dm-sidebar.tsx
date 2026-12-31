@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { agents_preview_my_bots } from "#paraglide/messages/agents_preview_my_bots"
 import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
 import { community_bots_privacy_heading } from "#paraglide/messages/community_bots_privacy_heading"
@@ -154,7 +155,7 @@ function DmBotSidechatFolderWithActions({
       await deleteChannel.mutateAsync({ serverId: null, channelId: taskId, parentChannelId: dmChannelId })
     } catch (error) {
       if (wasActive) consumeVoluntaryGroupDmExit(taskId)
-      if (!isAbortError(error)) toastApiError(error, "Failed to delete chat")
+      if (!isAbortError(error)) toastApiError(error, m.community_channels_dm_delete_chat_failed())
       throw error
     }
     if (!wasActive) return
@@ -200,7 +201,9 @@ function NewBotChatMenuItem({ dmId, botId, onOpenSidechat }: {
           name: community_channels_dm_new_chat(),
         })
           .then((created) => onOpenSidechat(created.id))
-          .catch((error) => { if (!isAbortError(error)) toastApiError(error, "Failed to create chat") })
+          .catch((error) => {
+            if (!isAbortError(error)) toastApiError(error, m.community_channels_dm_create_chat_failed())
+          })
       }}
     >
       {createThread.isPending ? <BotTaskSpinner /> : <Plus className="size-4" />}
