@@ -107,6 +107,14 @@ describe("json-response-pipeline coverage", () => {
         1024, { allowDecompress: true }, { ok: false, reason: "overflow" },
       ],
       [
+        () => makeIncoming([jsonBuf], { "content-encoding": "__proto__" }),
+        1024, { allowDecompress: true }, { ok: false, reason: "overflow" },
+      ],
+      [
+        () => makeIncoming([jsonBuf], { "content-encoding": "constructor" }),
+        1024, { allowDecompress: true }, { ok: false, reason: "overflow" },
+      ],
+      [
         () => makeIncoming([bigGzip], { "content-encoding": "gzip" }),
         128, { allowDecompress: true }, { ok: false, reason: "overflow" },
       ],
@@ -161,6 +169,14 @@ describe("json-response-pipeline coverage", () => {
     expect(rDecomp.status).toBe(200);
     expect(rDecomp.headers["content-encoding"]).toBeUndefined();
     expect(rDecomp.headers.etag).toBeUndefined();
+
+    for (const badEnc of ["__proto__", "constructor"]) {
+      const rBadEnc = await runPipe(
+        makeIncoming(['{"a":1}'], { "content-encoding": badEnc }),
+        { transforms: [() => {}], failClosedOnOverflow: true, allowBoundedDecompress: true },
+      );
+      expect(rBadEnc.status).toBe(502);
+    }
   });
 });
 

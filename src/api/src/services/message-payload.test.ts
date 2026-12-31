@@ -7,8 +7,10 @@ import {
   type FriendApprovalPayload,
   type ServerSetupPayload,
 } from "@alook/shared"
+import { OWNER_MESSAGE_AUTH_EMBED_KIND, type OwnerMessageAuthInput } from "@alook/shared/owner-auth"
 import { queries, type Database } from "@alook/shared/db"
 import {
+  appendOwnerMessageAuthEmbed,
   loadApiMessageContext,
   mapMessageForApi,
   mapMessageForWs,
@@ -197,5 +199,40 @@ describe("stripViewerHiddenEmbeds and actor-egress batch projection", () => {
       }],
     )
     expect(projected[0]!.embeds).toEqual([publicEmbed])
+  })
+
+  it("appendOwnerMessageAuthEmbed handles array, JSON string, malformed JSON, extra fields, and absent auth", () => {
+    const auth: OwnerMessageAuthInput = {
+      envelope: {
+        v: 1,
+        alg: "ed25519",
+        keyId: "C".repeat(22),
+        pubKey: "A".repeat(43),
+        ownerUserId: "u_owner",
+        scope: "bot:message",
+        nonce: "D".repeat(24),
+        iat: 1_700_000_000_000,
+        payloadHash: "a".repeat(64),
+        sig: "B".repeat(86),
+      },
+      clientMsgId: "cm_1",
+    }
+    const pub = { kind: "link_preview", url: "https://example.com" }
+
+    expect(appendOwnerMessageAuthEmbed(undefined, undefined)).toBeUndefined()
+    expect(appendOwnerMessageAuthEmbed('[{"kind":"x"}]', undefined)).toBe('[{"kind":"x"}]')
+    expect(appendOwnerMessageAuthEmbed([pub], undefined)).toBe(JSON.stringify([pub]))
+
+    const fromArr = JSON.parse(appendOwnerMessageAuthEmbed([pub], auth, { forwarded: true })!)
+    expect(fromArr).toEqual([pub, { kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1, ...auth, forwarded: true }])
+
+    const fromJson = JSON.parse(appendOwnerMessageAuthEmbed(JSON.stringify([pub]), auth)!)
+    expect(fromJson).toEqual([pub, { kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1, ...auth }])
+
+    const fromMalformed = JSON.parse(appendOwnerMessageAuthEmbed("{not-json", auth)!)
+    expect(fromMalformed).toEqual([{ kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1, ...auth }])
+
+    const fromUndef = JSON.parse(appendOwnerMessageAuthEmbed(undefined, auth)!)
+    expect(fromUndef).toEqual([{ kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1, ...auth }])
   })
 })

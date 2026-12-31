@@ -13,12 +13,12 @@ type AsyncDecompressor = (
   cb: (err: Error | null, result: Buffer) => void,
 ) => void;
 
-const DECOMPRESSORS: Readonly<Record<string, AsyncDecompressor>> = {
-  gzip: zlib.gunzip,
-  "x-gzip": zlib.gunzip,
-  deflate: zlib.inflate,
-  br: zlib.brotliDecompress,
-};
+const DECOMPRESSORS = new Map<string, AsyncDecompressor>([
+  ["gzip", zlib.gunzip],
+  ["x-gzip", zlib.gunzip],
+  ["deflate", zlib.inflate],
+  ["br", zlib.brotliDecompress],
+]);
 
 function decompressBoundedBuffer(
   raw: Buffer,
@@ -31,7 +31,7 @@ function decompressBoundedBuffer(
       raw.byteLength > maxBytes ? { ok: false, error: "response exceeded buffer limit" } : { ok: true, body: raw },
     );
   }
-  const fn = DECOMPRESSORS[enc];
+  const fn = DECOMPRESSORS.get(enc);
   if (!fn) return Promise.resolve({ ok: false, error: `unsupported content-encoding: ${enc}` });
   return new Promise((resolve) => {
     fn(raw, { maxOutputLength: maxBytes }, (err, body) => {
@@ -129,35 +129,43 @@ export function readBoundedJsonStream(
       ended = true;
       if (settled) return;
       void (async () => {
-        let rawBody: Buffer = Buffer.concat(chunks, totalBytes);
-        let decompressed = false;
-        if (!isIdentity) {
-          if (!allowDecompress) {
-            finish({ ok: true, rawBody, parsed: undefined, jsonValid: false, decompressed: false });
-            return;
-          }
-          const dec = await decompressBoundedBuffer(rawBody, upstreamRes.headers["content-encoding"], maxBytes);
-          if (!dec.ok) {
-            finish({ ok: false, reason: "overflow", error: dec.error });
-            return;
-          }
-          rawBody = dec.body;
-          decompressed = true;
-        }
         try {
-          finish({
-            ok: true,
-            rawBody,
-            parsed: JSON.parse(rawBody.toString("utf8")),
-            jsonValid: true,
-            decompressed,
-          });
-        } catch {
-          if (opts?.allowInvalidJson) {
-            finish({ ok: true, rawBody, parsed: undefined, jsonValid: false, decompressed });
-          } else {
-            finish({ ok: false, reason: "invalid_json", error: "invalid JSON response failed owner verification" });
+          let rawBody: Buffer = Buffer.concat(chunks, totalBytes);
+          let decompressed = false;
+          if (!isIdentity) {
+            if (!allowDecompress) {
+              finish({ ok: true, rawBody, parsed: undefined, jsonValid: false, decompressed: false });
+              return;
+            }
+            const dec = await decompressBoundedBuffer(rawBody, upstreamRes.headers["content-encoding"], maxBytes);
+            if (!dec.ok) {
+              finish({ ok: false, reason: "overflow", error: dec.error });
+              return;
+            }
+            rawBody = dec.body;
+            decompressed = true;
           }
+          try {
+            finish({
+              ok: true,
+              rawBody,
+              parsed: JSON.parse(rawBody.toString("utf8")),
+              jsonValid: true,
+              decompressed,
+            });
+          } catch {
+            if (opts?.allowInvalidJson) {
+              finish({ ok: true, rawBody, parsed: undefined, jsonValid: false, decompressed });
+            } else {
+              finish({ ok: false, reason: "invalid_json", error: "invalid JSON response failed owner verification" });
+            }
+          }
+        } catch (err) {
+          finish({
+            ok: false,
+            reason: "invalid_json",
+            error: err instanceof Error ? err.message : String(err),
+          });
         }
       })();
     });
