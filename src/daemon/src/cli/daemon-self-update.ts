@@ -27,7 +27,7 @@ import {
   type NpmLaunchFileProbe,
 } from "./npm-launch.js";
 
-export { envWithNodeDirOnPath, resolveNpmLaunchCommand, type NpmLaunchCommand, type NpmLaunchFileProbe };
+export { envWithNodeDirOnPath, resolveNpmLaunchCommand, type NpmLaunchFileProbe };
 
 const UPDATE_INTENT_SCHEMA_VERSION = 1;
 const UPDATE_LOG_MAX_BYTES = 512 * 1024;

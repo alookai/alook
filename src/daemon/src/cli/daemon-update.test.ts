@@ -667,18 +667,35 @@ describe("daemon self-update lifecycle", () => {
     })).toEqual({ file: "C:\\node\\node.exe", prefixArgs: [realCli] });
   });
 
-  it("ignores non-npm npm_execpath JS scripts (pnpm/yarn) and deduplicates duplicate-case Windows PATH keys", () => {
+  it("ignores non-npm npm_execpath binaries/shims/scripts and deduplicates Windows PATH keys", () => {
     const pnpmCjs = "C:\\tools\\pnpm.cjs";
+    const pnpmExe = "C:\\Users\\dev\\AppData\\Local\\pnpm\\pnpm.exe";
+    const pnpmCmd = "C:\\Users\\dev\\AppData\\Local\\pnpm\\pnpm.cmd";
     const fallbackCli = "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js";
+    for (const badExec of [pnpmCjs, pnpmExe, pnpmCmd]) {
+      expect(resolveNpmLaunchCommand({
+        env: { npm_execpath: badExec, ProgramFiles: "C:\\Program Files" },
+        platform: "win32",
+        nodePath: "C:\\isolated\\node.exe",
+        probe: {
+          isFile: (f) => f === badExec || f === fallbackCli,
+          isExecutable: () => false,
+          readFileText: (f) => (f === pnpmCmd ? `"${fallbackCli}"` : null),
+        },
+      })).toEqual({ file: "C:\\isolated\\node.exe", prefixArgs: [fallbackCli] });
+    }
+
+    const posixPnpm = "/opt/homebrew/bin/pnpm";
+    const posixNpm = "/opt/homebrew/bin/npm";
     expect(resolveNpmLaunchCommand({
-      env: { npm_execpath: pnpmCjs, ProgramFiles: "C:\\Program Files" },
-      platform: "win32",
-      nodePath: "C:\\isolated\\node.exe",
+      env: { npm_execpath: posixPnpm, PATH: "/opt/homebrew/bin" },
+      platform: "darwin",
+      nodePath: "/isolated/node",
       probe: {
-        isFile: (f) => f === pnpmCjs || f === fallbackCli,
-        isExecutable: () => false,
+        isFile: (f) => f === posixPnpm || f === posixNpm,
+        isExecutable: (f) => f === posixPnpm || f === posixNpm,
       },
-    })).toEqual({ file: "C:\\isolated\\node.exe", prefixArgs: [fallbackCli] });
+    })).toEqual({ file: posixNpm, prefixArgs: [] });
 
     const merged = envWithNodeDirOnPath(
       { PATH: "", Path: "C:\\Windows\\System32" },

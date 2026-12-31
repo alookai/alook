@@ -294,7 +294,7 @@ export function isEarlyBridgePassThroughInstallSource(installSource: string | nu
 export const LOCAL_BUSY_RECHECK_MAX_ATTEMPTS = 2
 export const LOCAL_BUSY_RECHECK_DELAY_MS = 1_500
 export const LOCAL_BRIDGE_VERIFY_RETRY_DELAYS_MS = [500, 1_000, 1_500, 2_000, 2_500] as const
-export const MAX_BRIDGE_VERIFY_ELAPSED_MS = 10_000
+const MAX_BRIDGE_VERIFY_ELAPSED_MS = 10_000
 
 export function makeInitialLocalBootStage(desktop: boolean): LocalBootStage {
   return desktop

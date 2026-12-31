@@ -21,7 +21,13 @@ fn classify_http_status(code: u16) -> &'static str {
 fn extract_http_status_from_network_message(msg: &str) -> Option<u16> {
     let lower = msg.to_ascii_lowercase();
     for (idx, _) in lower.match_indices("status") {
+        if lower[..idx].ends_with(|c: char| c.is_ascii_alphanumeric()) {
+            continue;
+        }
         let rest = &lower[idx + "status".len()..];
+        if !rest.starts_with(|c: char| c.is_ascii_whitespace() || c == ':') {
+            continue;
+        }
         let trimmed = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ':');
         let digit_len = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
         if digit_len != 3 {
@@ -51,13 +57,7 @@ fn classify_error_source_chain(mut cur: Option<&(dyn StdError + 'static)>) -> Op
             return Some("tls");
         }
         let lower = node.to_string().to_ascii_lowercase();
-        if lower.contains("dns")
-            || lower.contains("failed to lookup address")
-            || lower.contains("name or service not known")
-            || lower.contains("nodename nor servname")
-            || lower.contains("no such host")
-            || lower.contains("temporary failure in name resolution")
-        {
+        if lower.contains("dns") {
             return Some("dns");
         }
         if lower.contains("tls")
@@ -82,6 +82,9 @@ fn classify_reqwest_error(err: &reqwest::Error) -> &'static str {
     if err.is_decode() {
         return "invalid_json";
     }
+    if err.is_dns() {
+        return "dns";
+    }
     if let Some(kind) = classify_error_source_chain(err.source()) {
         return kind;
     }
@@ -91,13 +94,29 @@ fn classify_reqwest_error(err: &reqwest::Error) -> &'static str {
     "network"
 }
 
+fn is_os_disk_full(err: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        matches!(err.raw_os_error(), Some(28))
+    }
+    #[cfg(windows)]
+    {
+        matches!(err.raw_os_error(), Some(39 | 112))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = err;
+        false
+    }
+}
+
 fn classify_io_error(err: &std::io::Error) -> &'static str {
     match err.kind() {
         ErrorKind::PermissionDenied => "io_perm",
         ErrorKind::NotFound => "io_not_found",
         ErrorKind::StorageFull => "disk_full",
         ErrorKind::TimedOut => "timeout",
-        _ if matches!(err.raw_os_error(), Some(28) | Some(112)) => "disk_full",
+        _ if is_os_disk_full(err) => "disk_full",
         _ => "io",
     }
 }
@@ -264,8 +283,12 @@ mod tests {
                 "http_429",
             ),
             (
-                UpdaterError::Network("Download request failed with status: 503 Service Unavailable".into()),
-                "http_5xx",
+                UpdaterError::Network("https://status404.example.com/update.json failed".into()),
+                "network",
+            ),
+            (
+                UpdaterError::Network("https://mystatus: 503.example.com/".into()),
+                "network",
             ),
             (
                 UpdaterError::Network("Download request failed with status: 404 Not Found".into()),
@@ -302,9 +325,30 @@ mod tests {
                 UpdaterError::Io(std::io::Error::new(ErrorKind::StorageFull, pii_url)),
                 "disk_full",
             ),
+            #[cfg(unix)]
+            (
+                UpdaterError::Io(std::io::Error::from_raw_os_error(28)),
+                "disk_full",
+            ),
+            #[cfg(unix)]
+            (
+                UpdaterError::Io(std::io::Error::from_raw_os_error(112)),
+                "io",
+            ),
+            #[cfg(windows)]
             (
                 UpdaterError::Io(std::io::Error::from_raw_os_error(112)),
                 "disk_full",
+            ),
+            #[cfg(windows)]
+            (
+                UpdaterError::Io(std::io::Error::from_raw_os_error(39)),
+                "disk_full",
+            ),
+            #[cfg(windows)]
+            (
+                UpdaterError::Io(std::io::Error::from_raw_os_error(28)),
+                "io",
             ),
             (
                 UpdaterError::Io(std::io::Error::new(ErrorKind::TimedOut, pii_url)),
