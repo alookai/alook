@@ -5,6 +5,7 @@ import {
   storybookResolveAliases,
   stubStorybookZoneUtilitiesPlugin,
 } from "../preview/zone-utilities-alias.ts"
+import { createParaglideVirtualPlugin } from "../../web/scripts/paraglide-virtual-plugin.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const packagePath = (name: string) => dirname(fileURLToPath(import.meta.resolve(`${name}/package.json`)))
@@ -37,6 +38,7 @@ const config: StorybookConfig = {
     }
     config.plugins = [
       stubStorybookZoneUtilitiesPlugin(),
+      createParaglideVirtualPlugin(resolve(here, "../../web")),
       ...(config.plugins ?? []),
       {
         name: "vite-plugin-alook-storybook-env",

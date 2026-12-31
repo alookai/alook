@@ -767,6 +767,7 @@ describe("canonical execution plan", () => {
     "src/web/messages/en.json",
     "src/web/messages/zh-CN.json",
     "src/web/scripts/pseudo-locale.mjs",
+    "src/web/scripts/paraglide-virtual-plugin.mjs",
   ])("enables storybook-audit for i18n message and pseudo-locale change %s", (path) => {
     const result = plan([path])
     expect(result.full).toBe(false)

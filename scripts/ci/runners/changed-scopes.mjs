@@ -91,7 +91,8 @@ const STORYBOOK_RELEVANT_DIRECTORIES = [
   "src/web/src/stores",
 ]
 const STORYBOOK_RELEVANT_FILES = [
-  /^src\/web\/(?:src\/(?:app\/(?:globals\.css|fonts\.ts)|lib\/utils\.ts)|scripts\/pseudo-locale\.mjs)$/,
+  /^src\/web\/src\/(?:app\/(?:globals\.css|fonts\.ts)|lib\/utils\.ts)$/,
+  /^src\/web\/scripts\/(?:pseudo-locale|paraglide-virtual-plugin)\.mjs$/,
 ]
 const BLOG_MULTIZONE_DIRECTORIES = [
   "src/web/blog",
