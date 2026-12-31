@@ -1,5 +1,8 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_no_matches_dot } from "#paraglide/messages/common_no_matches_dot"
+import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
 import type { ReactNode } from "react"
 import { AlertCircle, Search, Users } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
@@ -137,7 +140,7 @@ export function PeoplePickerBody({
         </div>
         <p className="max-w-65 text-sm text-muted-foreground">{errorMessage}</p>
         <Button size="sm" variant="outline" disabled={retrying} onClick={onRetry}>
-          {retrying ? "Retrying…" : "Retry"}
+          {retrying ? common_state_retrying() : common_action_retry()}
         </Button>
       </div>
     )
@@ -148,13 +151,13 @@ export function PeoplePickerBody({
         <div role="alert" className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground">
           <span>{refreshErrorMessage}</span>
           <Button size="sm" variant="outline" disabled={retrying} onClick={onRetry}>
-            {retrying ? "Retrying…" : "Retry"}
+            {retrying ? common_state_retrying() : common_action_retry()}
           </Button>
         </div>
       )}
       {state === "ready" ? children : <EmptyState
       icon={state === "search-empty" ? Search : Users}
-      label={state === "search-empty" ? "No matches." : emptyMessage}
+      label={state === "search-empty" ? common_no_matches_dot() : emptyMessage}
       description={state === "empty" ? emptyDescription : undefined}
       action={state === "empty" ? emptyAction : undefined}
       />}

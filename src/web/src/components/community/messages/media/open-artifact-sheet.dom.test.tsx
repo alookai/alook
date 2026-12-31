@@ -1039,7 +1039,7 @@ describe("OpenArtifactSheet", () => {
     const badView = renderCommunity(
       <OpenArtifactSheet page={{ kind: "alook_page", id: "pg_dash_bad", type: "dashboard", title: "Bad" }} open onOpenChange={vi.fn()} />,
     )
-    await waitFor(() => expect(screen.getByText("Couldn’t open this dashboard")).toBeTruthy())
+    await waitFor(() => expect(screen.getByText("Couldn't open this dashboard")).toBeTruthy())
     badView.unmount()
 
     const revokedPage = { kind: "alook_page" as const, id: "pg_dash_revoked", type: "dashboard", title: "Revoked" }

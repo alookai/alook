@@ -4,10 +4,14 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { GoogleTagManager } from "@next/third-parties/google"
 import { isMobile, isTauri } from "@alook/shared/mode"
 import { usePathname } from "next/navigation"
+import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
 import { legal_analytics_ahrefs_title } from "#paraglide/messages/legal_analytics_ahrefs_title"
+import { legal_analytics_allow } from "#paraglide/messages/legal_analytics_allow"
 import { legal_analytics_eyebrow } from "#paraglide/messages/legal_analytics_eyebrow"
 import { legal_analytics_google_ads_note } from "#paraglide/messages/legal_analytics_google_ads_note"
 import { legal_analytics_heading } from "#paraglide/messages/legal_analytics_heading"
+import { legal_analytics_only_necessary } from "#paraglide/messages/legal_analytics_only_necessary"
+import { legal_analytics_reading_choice } from "#paraglide/messages/legal_analytics_reading_choice"
 import { legal_analytics_save_error } from "#paraglide/messages/legal_analytics_save_error"
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import {
@@ -269,7 +273,7 @@ function ConsentButtons({
         data-testid={publicTid.analyticsConsentNecessary}
         onClick={() => onChoose("denied")}
       >
-        {saving === "denied" ? "Saving…" : "Only necessary"}
+        {saving === "denied" ? community_settings_saving() : legal_analytics_only_necessary()}
       </Button>
       <span className="group relative block pt-7.5">
         <span
@@ -294,7 +298,7 @@ function ConsentButtons({
           data-testid={publicTid.analyticsConsentAllow}
           onClick={() => onChoose("granted")}
         >
-          {saving === "granted" ? "Saving…" : "Allow measurement"}
+          {saving === "granted" ? community_settings_saving() : legal_analytics_allow()}
         </Button>
       </span>
     </div>
@@ -385,7 +389,7 @@ export function AnalyticsPreferenceControl() {
           {legal_analytics_heading()}
         </h2>
         <p className="m-0 mt-1.5 font-sans text-sm leading-relaxed text-muted-foreground">
-          {ready ? status : "Reading this browser’s choice…"}
+          {ready ? status : legal_analytics_reading_choice()}
           {legal_analytics_google_ads_note()}
         </p>
         {error ? (

@@ -8061,6 +8061,7 @@
       "candidates": [
         "AttentionLoadError",
         "InboxEmptyCard",
+        "InboxFriendRequestsSection",
         "InboxPinnedSkeleton",
         "InboxPinnedTab",
         "InboxSingleDeckFrame"

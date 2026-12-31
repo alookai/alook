@@ -1,8 +1,13 @@
 "use client"
 
 import type { ReactNode } from "react"
+import {
+  community_machines_pair_copy_command_tooltip,
+} from "#paraglide/messages/community_machines_pair_copy_command_tooltip"
 import { common_action_done } from "#paraglide/messages/common_action_done"
 import { common_filter_all } from "#paraglide/messages/common_filter_all"
+import { community_shell_member_list_tooltip } from "#paraglide/messages/community_shell_member_list_tooltip"
+import { community_social_profile_send_message } from "#paraglide/messages/community_social_profile_send_message"
 import { home_demo_connect_machine_short } from "#paraglide/messages/home_demo_connect_machine_short"
 import { home_preview_machines_heading } from "#paraglide/messages/home_preview_machines_heading"
 import { home_preview_terminal_heading } from "#paraglide/messages/home_preview_terminal_heading"
@@ -77,7 +82,12 @@ export function PublicChannelHeader(props: { channel: string; kind?: "text" | "f
         <span className="truncate">{channel}</span>
       </div>
       <div className="flex items-center gap-3 text-muted-foreground">
-        <IconButton type="button" variant="ghost" size="icon-xs" tooltip="Member list">
+        <IconButton
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          tooltip={community_shell_member_list_tooltip()}
+        >
           <Users className="size-4" />
         </IconButton>
         <Bell className="size-4" />
@@ -150,7 +160,7 @@ export function PublicComposerPreview(props: { hasText?: boolean; placeholder?: 
         type="button"
         variant={hasText ? "default" : "ghost"}
         size="icon-xs"
-        tooltip="Send message"
+        tooltip={community_social_profile_send_message()}
         className="size-7 shrink-0 rounded-lg"
       >
         <Send className="size-3.5" />
@@ -299,7 +309,12 @@ export function PublicConnectMachineFrames(props: {
               <p className="text-xs text-muted-foreground">{home_preview_terminal_instructions()}</p>
               <div className="flex items-center gap-2 rounded-lg bg-muted p-3">
                 <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">{PAIRING_COMMAND}</code>
-                <IconButton type="button" size="icon-sm" variant="secondary" tooltip="Copy command">
+                <IconButton
+                  type="button"
+                  size="icon-sm"
+                  variant="secondary"
+                  tooltip={community_machines_pair_copy_command_tooltip()}
+                >
                   <Copy className="size-3.5" />
                 </IconButton>
               </div>

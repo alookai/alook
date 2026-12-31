@@ -1,8 +1,18 @@
 "use client"
 import { overlayLoad } from "@/lib/overlay-load"
+import { community_shell_rail_add_server } from "#paraglide/messages/community_shell_rail_add_server"
+import { community_shell_rail_download_app } from "#paraglide/messages/community_shell_rail_download_app"
 import {
   community_shell_rail_drag_instructions,
 } from "#paraglide/messages/community_shell_rail_drag_instructions"
+import {
+  community_shell_rail_quick_switcher_cmd_k,
+} from "#paraglide/messages/community_shell_rail_quick_switcher_cmd_k"
+import {
+  community_shell_rail_quick_switcher_ctrl_k,
+} from "#paraglide/messages/community_shell_rail_quick_switcher_ctrl_k"
+import { community_shell_rail_retry_servers } from "#paraglide/messages/community_shell_rail_retry_servers"
+import { community_shell_rail_retrying_servers } from "#paraglide/messages/community_shell_rail_retrying_servers"
 import { useCommunityPreviewNavigation } from "../community-preview-navigation"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
@@ -653,7 +663,7 @@ function ServerRailContent({
           label={<RefreshCw aria-hidden="true" className={retryingServers ? "size-5 animate-spin motion-reduce:animate-none" : "size-5"} />}
           round
           disabled={retryingServers}
-          tooltip={retryingServers ? "Retrying servers…" : "Couldn't load servers · Retry"}
+          tooltip={retryingServers ? community_shell_rail_retrying_servers() : community_shell_rail_retry_servers()}
           onClick={onRetryServers}
         />
       </div>
@@ -831,7 +841,7 @@ function ServerRailContent({
             label={<Plus className="size-6" />}
             round
             accent
-            tooltip="Add a Server"
+            tooltip={community_shell_rail_add_server()}
             testId={tid.serverAdd}
             onboardingTarget="add-server"
             onClick={() => {
@@ -846,8 +856,8 @@ function ServerRailContent({
               tooltip={
                 hydratedClient && typeof navigator !== "undefined"
                 && !/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
-                  ? "Quick Switcher (Ctrl+K)"
-                  : "Quick Switcher (⌘K)"
+                  ? community_shell_rail_quick_switcher_ctrl_k()
+                  : community_shell_rail_quick_switcher_cmd_k()
               }
               testId={tid.serverRailQuickSwitcher}
               onClick={openQuickSwitcher}
@@ -859,7 +869,7 @@ function ServerRailContent({
               label={<Download className="size-5" />}
               round
               accent
-              tooltip="Download App"
+              tooltip={community_shell_rail_download_app()}
               testId={tid.serverRailDownload}
               href="/download"
               target="_blank"

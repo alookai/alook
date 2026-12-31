@@ -3,6 +3,8 @@
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_image_crop_title } from "#paraglide/messages/common_image_crop_title"
 import { common_image_crop_zoom_aria } from "#paraglide/messages/common_image_crop_zoom_aria"
+import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
+import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useRef, useState } from "react"
 import Cropper, { type Area } from "react-easy-crop"
@@ -112,7 +114,7 @@ export function ImageCropDialog({
         <DialogFooter>
           <Button variant="ghost" onClick={() => setOpen(false)}>{common_action_cancel()}</Button>
           <Button onClick={save} disabled={!cropPixels || saving}>
-            {saving ? "Saving…" : "Save"}
+            {saving ? community_settings_saving() : tools_codex_save_prefix()}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
+import { tools_common_file_skill_md } from "#paraglide/messages/tools_common_file_skill_md"
+import { tools_skill_lint_placeholder } from "#paraglide/messages/tools_skill_lint_placeholder"
 import * as m from "#paraglide/messages"
 import { ArrowRight, Check, RotateCcw, Shield } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
@@ -21,7 +23,7 @@ const MODES = [
   { id: "lint", label: m.tools_skill_mode_lint() },
 ] as const
 const OUTPUT_TABS = [
-  { id: "skill-md", label: "SKILL.md" },
+  { id: "skill-md", label: tools_common_file_skill_md() },
   { id: "tree", label: m.tools_skill_tab_tree() },
   { id: "setup-cli", label: m.tools_skill_tab_install_cli() },
 ] as const
@@ -260,7 +262,7 @@ export function SkillMdWorkbench() {
             uploadLabel={m.tools_common_upload_md()}
             inputId="skill-lint-input"
             inputLabel={m.tools_skill_lint_input_label()}
-            placeholder={"---\nname: my-skill\ndescription: ...\n---"}
+            placeholder={tools_skill_lint_placeholder()}
             value={lintText}
             onChange={(next) => {
               setLintText(next)

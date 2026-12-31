@@ -4,7 +4,12 @@ import { common_action_back } from "#paraglide/messages/common_action_back"
 import { community_schedule_all_bots } from "#paraglide/messages/community_schedule_all_bots"
 import { community_schedule_filter_by_bot_aria } from "#paraglide/messages/community_schedule_filter_by_bot_aria"
 import { community_schedule_heading } from "#paraglide/messages/community_schedule_heading"
+import { community_schedule_jump_date_aria } from "#paraglide/messages/community_schedule_jump_date_aria"
 import { community_schedule_loading_range_aria } from "#paraglide/messages/community_schedule_loading_range_aria"
+import { community_schedule_nav_earlier } from "#paraglide/messages/community_schedule_nav_earlier"
+import { community_schedule_nav_later } from "#paraglide/messages/community_schedule_nav_later"
+import { community_schedule_nav_next_week } from "#paraglide/messages/community_schedule_nav_next_week"
+import { community_schedule_nav_prev_week } from "#paraglide/messages/community_schedule_nav_prev_week"
 import { home_demo_agenda } from "#paraglide/messages/home_demo_agenda"
 import { home_demo_schedule_view_aria } from "#paraglide/messages/home_demo_schedule_view_aria"
 import { home_demo_today } from "#paraglide/messages/home_demo_today"
@@ -340,7 +345,10 @@ export function ScheduleWorkspace({
                     <button
                       type="button"
                       data-open={datePopoverOpen || undefined}
-                      aria-label={`Jump to date, ${monthLabel} ${headingParts.year}`}
+                      aria-label={community_schedule_jump_date_aria({
+                        month: monthLabel,
+                        year: String(headingParts.year),
+                      })}
                       className={cn(
                         styles.monthTrigger,
                         "min-w-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
@@ -392,7 +400,7 @@ export function ScheduleWorkspace({
               <button
                 type="button"
                 className={styles.navStep}
-                aria-label={view === "week" ? "Previous week" : "Earlier dates"}
+                aria-label={view === "week" ? community_schedule_nav_prev_week() : community_schedule_nav_earlier()}
                 onClick={() => navigateDate(addLocalDays(anchorDate, -stepDays))}
               >
                 <ChevronLeft className="size-4" />
@@ -407,7 +415,7 @@ export function ScheduleWorkspace({
               <button
                 type="button"
                 className={styles.navStep}
-                aria-label={view === "week" ? "Next week" : "Later dates"}
+                aria-label={view === "week" ? community_schedule_nav_next_week() : community_schedule_nav_later()}
                 onClick={() => navigateDate(addLocalDays(anchorDate, stepDays))}
               >
                 <ChevronRight className="size-4" />

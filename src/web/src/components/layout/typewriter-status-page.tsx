@@ -1,6 +1,9 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { common_email_from_label } from "#paraglide/messages/common_email_from_label";
+import { common_email_subject_label } from "#paraglide/messages/common_email_subject_label";
+import { common_email_to_label } from "#paraglide/messages/common_email_to_label";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { isTauri } from "@alook/shared/mode";
@@ -73,13 +76,13 @@ export function TypewriterStatusPage({
 								}}
 							>
 								<div className="tw-email-line">
-									<span style={{ color: INK_COLOR }}>From:</span> {from}
+									<span style={{ color: INK_COLOR }}>{common_email_from_label()}</span> {from}
 								</div>
 								<div className="tw-email-line">
-									<span style={{ color: INK_COLOR }}>To:</span> you
+									<span style={{ color: INK_COLOR }}>{common_email_to_label()}</span> you
 								</div>
 								<div className="tw-email-line">
-									<span style={{ color: INK_COLOR }}>Subject:</span> {subject}
+									<span style={{ color: INK_COLOR }}>{common_email_subject_label()}</span> {subject}
 								</div>
 							</div>
 							<div

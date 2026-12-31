@@ -3,6 +3,11 @@
 import { useCallback, useId, useState } from "react"
 import { isDesktop, isTauri } from "@alook/shared"
 import { common_action_back } from "#paraglide/messages/common_action_back"
+import {
+  community_machines_pair_copy_command_tooltip,
+} from "#paraglide/messages/community_machines_pair_copy_command_tooltip"
+import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
 import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
 import { community_machines_install_agent_aria } from "#paraglide/messages/community_machines_install_agent_aria"
 import {
@@ -488,8 +493,16 @@ export function DesktopOnboardingDialog({
                     variant="ghost"
                     size="icon-xs"
                     data-testid={tid.desktopOnboardingInstallCopy(selectedInstallGuide.id)}
-                    aria-label={selectedInstallCopied ? "Copied" : "Copy command"}
-                    tooltip={selectedInstallCopied ? "Copied" : "Copy command"}
+                    aria-label={
+                      selectedInstallCopied
+                        ? common_state_copied()
+                        : community_machines_pair_copy_command_tooltip()
+                    }
+                    tooltip={
+                      selectedInstallCopied
+                        ? common_state_copied()
+                        : community_machines_pair_copy_command_tooltip()
+                    }
                     onClick={() => {
                       void handleCopyInstallCommand(selectedInstallGuide.id, selectedInstallCommand)
                     }}
@@ -784,7 +797,7 @@ export function DesktopOnboardingDialog({
                     state.retrying && "animate-spin motion-reduce:animate-none",
                   )}
                 />
-                {state.retrying ? "Setting up…" : "Try again"}
+                {state.retrying ? community_shell_onboarding_setting_up() : common_action_try_again()}
               </Button>
               <Button
                 type="button"

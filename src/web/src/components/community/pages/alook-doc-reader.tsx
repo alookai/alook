@@ -1,5 +1,7 @@
 "use client"
 
+import { common_action_copy } from "#paraglide/messages/common_action_copy"
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
 import { community_messages_on_this_page } from "#paraglide/messages/community_messages_on_this_page"
 import { community_pages_doc_copy_code_aria } from "#paraglide/messages/community_pages_doc_copy_code_aria"
 import { community_pages_doc_empty } from "#paraglide/messages/community_pages_doc_empty"
@@ -49,7 +51,7 @@ function CodeBlockView({ language, code }: { language: string; code: string }) {
           aria-label={community_pages_doc_copy_code_aria()}
         >
           {copied ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
-          <span>{copied ? "Copied" : "Copy"}</span>
+          <span>{copied ? common_state_copied() : common_action_copy()}</span>
         </button>
       </div>
       <pre>

@@ -5,6 +5,8 @@ import {
   useState,
 } from "react"
 import { useQueryClient } from "@tanstack/react-query"
+import { common_action_open_named } from "#paraglide/messages/common_action_open_named"
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
 import {
   community_shell_rail_active_sessions_aria,
 } from "#paraglide/messages/community_shell_rail_active_sessions_aria"
@@ -12,9 +14,21 @@ import {
   community_shell_rail_active_sessions_close_aria,
 } from "#paraglide/messages/community_shell_rail_active_sessions_close_aria"
 import {
+  community_shell_rail_active_sessions_collapse_tasks,
+} from "#paraglide/messages/community_shell_rail_active_sessions_collapse_tasks"
+import {
+  community_shell_rail_active_sessions_expand_tasks,
+} from "#paraglide/messages/community_shell_rail_active_sessions_expand_tasks"
+import {
   community_shell_rail_active_sessions_title,
 } from "#paraglide/messages/community_shell_rail_active_sessions_title"
 import { community_shell_rail_bots } from "#paraglide/messages/community_shell_rail_bots"
+import {
+  community_social_parallel_task_idle,
+} from "#paraglide/messages/community_social_parallel_task_idle"
+import {
+  community_social_parallel_task_working,
+} from "#paraglide/messages/community_social_parallel_task_working"
 import { ChevronRight, Home, X } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Avatar } from "@/components/community/community-avatar"
@@ -95,7 +109,7 @@ function ActiveSessionsLiveList({
                         <button
                           type="button"
                           data-testid={tid.serverRailActiveSessionsBotRow(group.botId)}
-                          aria-label={`Open ${group.name}`}
+                          aria-label={common_action_open_named({ name: group.name })}
                           title={group.modelLabel ?? undefined}
                           onClick={() => openBot(group.botId)}
                           className="absolute inset-0 cursor-pointer rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -131,7 +145,11 @@ function ActiveSessionsLiveList({
                                 />
                               )}
                             </span>
-                            <span className="sr-only">{group.isWorking ? "Working" : "Idle"}</span>
+                            <span className="sr-only">
+                              {group.isWorking
+                                ? community_social_parallel_task_working()
+                                : community_social_parallel_task_idle()}
+                            </span>
                             {showMetaLine && (
                               <span className="flex min-w-0 items-center gap-1">
                                 <InlineModelIcon provider={group.modelProvider} />
@@ -162,7 +180,11 @@ function ActiveSessionsLiveList({
                             size="icon-sm"
                             data-slot="dm-bot-tasks-toggle"
                             data-testid={tid.serverRailActiveSessionsBotTasksToggle(group.botId)}
-                            tooltip={isExpanded ? "Collapse tasks" : "Expand tasks"}
+                            tooltip={
+                              isExpanded
+                                ? community_shell_rail_active_sessions_collapse_tasks()
+                                : community_shell_rail_active_sessions_expand_tasks()
+                            }
                             aria-expanded={isExpanded}
                             aria-controls={isExpanded ? folderId : undefined}
                             className="relative z-10 ml-2 shrink-0 rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-foreground sm:size-6"
@@ -224,7 +246,7 @@ function ActiveSessionsPopoverBodyView({
             data-slot="active-sessions-close"
             data-testid={tid.serverRailActiveSessionsClose}
             aria-label={community_shell_rail_active_sessions_close_aria()}
-            tooltip="Close"
+            tooltip={community_bots_tasks_close_tooltip()}
             className="relative isolate size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground sm:size-6"
             onClick={onClose}
           >

@@ -5,26 +5,28 @@ import { community_shell_inbox_caught_up_desc } from "#paraglide/messages/commun
 import {
   community_shell_inbox_dismiss_question_aria,
 } from "#paraglide/messages/community_shell_inbox_dismiss_question_aria"
-import {
-  community_shell_inbox_friend_requests_count,
-} from "#paraglide/messages/community_shell_inbox_friend_requests_count"
+import { community_shell_inbox_mark_all_read } from "#paraglide/messages/community_shell_inbox_mark_all_read"
+import { community_shell_inbox_mark_read_named } from "#paraglide/messages/community_shell_inbox_mark_read_named"
 import { community_shell_inbox_no_unread_messages } from "#paraglide/messages/community_shell_inbox_no_unread_messages"
 import { community_shell_inbox_question } from "#paraglide/messages/community_shell_inbox_question"
 import { community_shell_inbox_read_status_error } from "#paraglide/messages/community_shell_inbox_read_status_error"
 import {
   community_shell_inbox_reply_directly_placeholder,
 } from "#paraglide/messages/community_shell_inbox_reply_directly_placeholder"
+import {
+  community_shell_inbox_retry_mark_read_aria,
+} from "#paraglide/messages/community_shell_inbox_retry_mark_read_aria"
 import { community_shell_inbox_tab_marked } from "#paraglide/messages/community_shell_inbox_tab_marked"
 import { community_shell_inbox_tab_unreads } from "#paraglide/messages/community_shell_inbox_tab_unreads"
+import { community_shell_inbox_unread_in_aria } from "#paraglide/messages/community_shell_inbox_unread_in_aria"
 import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
+import { tools_shell_dismiss } from "#paraglide/messages/tools_shell_dismiss"
 import { copyTextWithFeedback } from "@/lib/clipboard"
 import { CheckCheck } from "lucide-react"
 import { Check, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
 import { messagePreviewText, type CommunityChannelResource } from "@alook/shared"
 import { toast } from "sonner"
 import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/components/ui/tabs"
-import { Skeleton } from "@/components/ui/skeleton"
-import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
@@ -35,11 +37,16 @@ import { InboxMessagePreview, InboxTodoReferenceRow } from "./inbox-message-prev
 import { InboxReplyComposer } from "./inbox-reply-composer"
 import { ComposerStaticShell } from "../../messages/composer/composer-static-shell"
 import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
-import { AttentionLoadError, InboxEmptyCard, InboxPinnedTab } from "./inbox-pinned-tab"
+import {
+  AttentionLoadError,
+  InboxEmptyCard,
+  InboxFriendRequestsSection,
+  InboxPinnedTab,
+} from "./inbox-pinned-tab"
 import { InboxMarkedTab } from "./inbox-marked-tab"
 import { formatDirectThreadTitle, normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import {
-  InboxDeckCardScrollPreview, InboxDeckCountPill, InboxDmCardIdentity, InboxIconAction,
+  InboxDeckCardScrollPreview, InboxDeckCountPill, InboxDmCardIdentity,
   InboxIdentityBadge, InboxServerCardIdentity, InboxTodoIdentity,
   resolveInboxChannelLocation, resolveInboxDirectCardMeta,
   resolveIsPrivateChannel, useInboxCardDirectory, type InboxCardDirectory,
@@ -55,7 +62,6 @@ import type { ComposerHandle } from "../../messages/composer/composer"
 import { DecisionCard } from "../../messages/decision-card"
 import { MessageOverlayHostProvider } from "../../messages/message-overlay-host"
 import type { OpenProfile } from "../../social/profile-types"
-import { Avatar } from "../../community-avatar"
 import type {
   InboxChannelReplyOptions, InboxFriendRequest, InboxMessageReplyTarget, InboxPinnedDm, InboxReplyJumpTarget,
   InboxTodo, InboxUnreadMessagesInput, Marked, Mention, UnreadChannel, UnreadChild, UnreadDm, UnreadServer,
@@ -278,7 +284,7 @@ function UnreadDeckCard({
             tabIndex={isActive ? undefined : -1}
             className="relative size-8 shrink-0 rounded-full focus-visible:ring-inset"
             data-testid={tid.inboxMarkChannelRead(channelId)}
-            tooltip={isPreviewOnly ? undefined : `Mark ${name} read`}
+            tooltip={isPreviewOnly ? undefined : community_shell_inbox_mark_read_named({ name })}
             disabled={!onMarkChannelRead || throughSeq <= 0 || pending}
             onClick={() => mark(throughSeq)}
           >
@@ -297,7 +303,7 @@ function UnreadDeckCard({
             size="sm"
             tabIndex={isActive ? undefined : -1}
             className="h-7 px-2 text-xs text-destructive hover:bg-destructive/12 hover:text-destructive"
-            aria-label={`Retry marking ${name} read`}
+            aria-label={community_shell_inbox_retry_mark_read_aria({ name })}
             onClick={() => mark(read.throughSeq)}
           >
             {common_action_retry()}
@@ -312,7 +318,7 @@ function UnreadDeckCard({
         contentClassName="px-3.5 py-1.5"
       >
         {!isPreviewOnly && (
-          <section aria-label={`Unread messages in ${name}`} className="min-w-0">
+          <section aria-label={community_shell_inbox_unread_in_aria({ name })} className="min-w-0">
             <InboxUnreadMessagesSlot
               renderUnreadMessages={renderUnreadMessages}
               channelId={channelId}
@@ -793,7 +799,7 @@ function UnreadsTab({
                   tabIndex={meta.isActive ? undefined : -1}
                   data-testid={tid.inboxTodoDismiss(todo.messageId)}
                   aria-label={community_shell_inbox_dismiss_question_aria()}
-                  tooltip="Dismiss"
+                  tooltip={tools_shell_dismiss()}
                   onClick={() => {
                     latchActiveSelection()
                     onDismissTodo(todo)
@@ -864,94 +870,14 @@ function UnreadsTab({
   return (
     <div ref={unreadsHostRef} data-testid={tid.inboxTabScroll("unreads")} className="pointer-events-none relative flex min-h-0 flex-col justify-end overflow-visible">
       {friendRequests.length > 0 && (
-        <ScrollAreaRoot className="pointer-events-auto mb-1 max-h-36 shrink-0 overflow-hidden">
-          <ScrollAreaViewport className="max-h-36 overflow-x-hidden overflow-y-auto overscroll-contain">
-            <ScrollAreaContent className="flex flex-col gap-1.5 px-4 py-1 sm:px-24">
-              <div className={cn("w-fit rounded-full px-2.5 py-0.5 text-xs font-medium text-muted-foreground", styles.floatingPill)}>
-                {community_shell_inbox_friend_requests_count({ count: friendRequests.length })}
-              </div>
-              {friendRequests.map((item) => {
-                const request = item.row
-                if (request.pendingIdentity) {
-                  return (
-                    <div key={request.id} data-testid={tid.inboxFriendRequest(request.id)} className={cn("flex items-center gap-2 rounded-2xl px-3 py-2 sm:px-3.5", styles.floatingPill)}>
-                      <Skeleton className="size-8 shrink-0 rounded-full" />
-                      <div className="flex min-w-0 flex-1 flex-col gap-2">
-                        <Skeleton className="h-3.5 w-28 rounded" />
-                      </div>
-                    </div>
-                  )
-                }
-                const profile = readCommunityProfile(
-                  profilesByUserId.get(request.userId),
-                  request.userId,
-                )
-                const pending = item.status === "pending"
-            return (
-              <div
-                key={request.id}
-                data-testid={tid.inboxFriendRequest(request.id)}
-                aria-busy={pending || undefined}
-                className={cn("rounded-2xl px-3 py-1.5 transition-colors duration-150 motion-reduce:transition-none sm:px-3.5 sm:py-2", styles.floatingPill)}
-              >
-                <div className="flex items-center gap-2">
-                  <button
-                    data-testid={tid.inboxFriendRequestOpen(request.id)}
-                    onClick={onOpenFriendRequests}
-                    className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
-                  >
-                    <Avatar label={profile.avatar} seed={request.userId} size={32} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium">{profile.name}{profile.discriminator && <span className="ml-1 text-xs font-normal tracking-wide text-muted-foreground">#{profile.discriminator}</span>}</span>
-                    </span>
-                  </button>
-                  <div className="-me-1.5 flex shrink-0 gap-0.5 sm:-me-1">
-                    <InboxIconAction compact
-                      data-testid={tid.inboxFriendRequestAccept(request.id)}
-                      disabled={pending}
-                      onClick={() => onAcceptFriendRequest?.(item)}
-                      tooltip="Accept"
-                      aria-label={`Accept ${profile.name}'s friend request`}
-                      className="text-muted-foreground"
-                    >
-                      {pending && item.action === "accept"
-                        ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
-                        : <Check className={pending ? "size-4" : "size-4 text-status-online"} />}
-                    </InboxIconAction>
-                    <InboxIconAction compact
-                      data-testid={tid.inboxFriendRequestReject(request.id)}
-                      disabled={pending}
-                      onClick={() => onRejectFriendRequest?.(item)}
-                      tooltip="Reject"
-                      aria-label={`Reject ${profile.name}'s friend request`}
-                      className="text-muted-foreground"
-                    >
-                      {pending && item.action === "reject"
-                        ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
-                        : <X className="size-4 text-destructive" />}
-                    </InboxIconAction>
-                  </div>
-                </div>
-                {item.error && (
-                  <div role="status" aria-live="polite" className="mt-1 flex items-center justify-end gap-2 text-xs text-destructive">
-                    <span>{item.error}</span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="min-h-11 min-w-11 font-medium underline sm:min-h-0 sm:min-w-0"
-                      onClick={() => onRetryFriendRequest?.(item)}
-                    >
-                      {common_action_retry()}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            )
-          })}
-            </ScrollAreaContent>
-          </ScrollAreaViewport>
-          <ScrollBar orientation="vertical" className="right-0.5" />
-        </ScrollAreaRoot>
+        <InboxFriendRequestsSection
+          friendRequests={friendRequests}
+          profilesByUserId={profilesByUserId}
+          onOpenFriendRequests={onOpenFriendRequests}
+          onAcceptFriendRequest={onAcceptFriendRequest}
+          onRejectFriendRequest={onRejectFriendRequest}
+          onRetryFriendRequest={onRetryFriendRequest}
+        />
       )}
       {loading && nothingUnread && <InboxUnreadsSkeleton />}
       {error && nothingUnread && (
@@ -1221,7 +1147,7 @@ export const InboxPopover = memo(function InboxPopover({
           <IconButton
             variant="ghost"
             size="icon-sm"
-            tooltip="Mark all read"
+            tooltip={community_shell_inbox_mark_all_read()}
             onClick={onMarkAllRead}
             className="size-8 shrink-0 rounded-full text-muted-foreground hover:bg-foreground/7 hover:text-foreground dark:hover:bg-foreground/9"
           >

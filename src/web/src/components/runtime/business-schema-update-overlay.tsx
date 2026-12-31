@@ -2,9 +2,15 @@
 
 import type { RefObject } from "react"
 import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
+import {
+  community_shell_daemon_update_status_updating,
+} from "#paraglide/messages/community_shell_daemon_update_status_updating"
 import { errors_reload_now } from "#paraglide/messages/errors_reload_now"
 import { errors_update_failed } from "#paraglide/messages/errors_update_failed"
+import { errors_update_paused } from "#paraglide/messages/errors_update_paused"
 import { errors_update_progress_aria } from "#paraglide/messages/errors_update_progress_aria"
+import { errors_update_retry_background } from "#paraglide/messages/errors_update_retry_background"
+import { errors_update_retry_paused } from "#paraglide/messages/errors_update_retry_paused"
 import { errors_updating } from "#paraglide/messages/errors_updating"
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
 import { RefreshCwIcon as RefreshCw } from "@/components/icons/animateicons/refresh-cw"
@@ -149,7 +155,11 @@ export function BusinessSchemaUpdateOverlayContent({
         <AlookLoading
           size={160}
           paused={paused}
-          label={phase === "failed" ? "Update paused" : "Updating"}
+          label={
+            phase === "failed"
+              ? errors_update_paused()
+              : community_shell_daemon_update_status_updating()
+          }
           className="scale-90 sm:scale-100"
         />
       </div>
@@ -167,8 +177,8 @@ export function BusinessSchemaUpdateOverlayContent({
           <p className={TITLE_CLASS}>{errors_update_failed()}</p>
           <p className={REASSURANCE_CLASS}>
             {budgetExhausted
-              ? "Automatic retries paused to prevent a loop. Try again when ready."
-              : "We’ll keep checking in the background, or you can try again."}
+              ? errors_update_retry_paused()
+              : errors_update_retry_background()}
           </p>
           <div className="flex h-12 w-full items-center justify-center">
             <OverlayActionButton label={common_action_try_again()} onClick={onRetry} />

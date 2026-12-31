@@ -13,9 +13,20 @@ import { community_onboarding_agent_doc_label } from "#paraglide/messages/commun
 import { community_onboarding_agent_gallery_desc } from "#paraglide/messages/community_onboarding_agent_gallery_desc"
 import { community_onboarding_agent_gallery_title } from "#paraglide/messages/community_onboarding_agent_gallery_title"
 import { community_onboarding_agent_memory_alt } from "#paraglide/messages/community_onboarding_agent_memory_alt"
+import { community_onboarding_agent_memory_title } from "#paraglide/messages/community_onboarding_agent_memory_title"
+import {
+  community_onboarding_agent_parallel_title,
+} from "#paraglide/messages/community_onboarding_agent_parallel_title"
 import { community_onboarding_agent_privacy_alt } from "#paraglide/messages/community_onboarding_agent_privacy_alt"
+import {
+  community_onboarding_agent_privacy_title,
+} from "#paraglide/messages/community_onboarding_agent_privacy_title"
 import { community_onboarding_agent_rich_alt } from "#paraglide/messages/community_onboarding_agent_rich_alt"
+import { community_onboarding_agent_rich_title } from "#paraglide/messages/community_onboarding_agent_rich_title"
 import { community_onboarding_agent_schedule_alt } from "#paraglide/messages/community_onboarding_agent_schedule_alt"
+import {
+  community_onboarding_agent_schedules_title,
+} from "#paraglide/messages/community_onboarding_agent_schedules_title"
 import { community_onboarding_gallery_slides } from "#paraglide/messages/community_onboarding_gallery_slides"
 import { home_demo_chat } from "#paraglide/messages/home_demo_chat"
 import { cn } from "@/lib/utils"
@@ -298,31 +309,31 @@ export function BotPrivacyTile({ idPrefix = "ot-bot-privacy" }: { idPrefix?: str
 export const AGENT_HELP_SLIDES: readonly HelpGallerySlide[] = [
   {
     key: "memory",
-    title: "Remembers what matters",
+    title: community_onboarding_agent_memory_title(),
     tile: MemoryTile,
     body: "Your bot remembers your preferences, rules, and context across chats — even after a restart.",
   },
   {
     key: "parallel",
-    title: "Works in parallel",
+    title: community_onboarding_agent_parallel_title(),
     tile: BotParallelWorkTile,
     body: "Keep chatting while your bot handles longer work in the background and tracks active tasks.",
   },
   {
     key: "rich-output",
-    title: "Interactive cards & Docs",
+    title: community_onboarding_agent_rich_title(),
     tile: BotRichOutputTile,
     body: "Beyond plain text — bots share interactive cards, live Docs, Slides, and shareable Pages right in chat.",
   },
   {
     key: "schedules",
-    title: "Schedules & triggers",
+    title: community_onboarding_agent_schedules_title(),
     tile: BotScheduleTriggerTile,
     body: "Set recurring schedules or connect email and apps so your bot follows up on time.",
   },
   {
     key: "privacy",
-    title: "Private & in your control",
+    title: community_onboarding_agent_privacy_title(),
     tile: BotPrivacyTile,
     body: "Hide your bots as regular members in servers, block sensitive data locally, and choose where they act.",
   },

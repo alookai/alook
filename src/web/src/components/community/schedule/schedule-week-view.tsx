@@ -3,6 +3,7 @@
 import { community_schedule_attention_needed_aria } from "#paraglide/messages/community_schedule_attention_needed_aria"
 import { community_schedule_days_of_week_aria } from "#paraglide/messages/community_schedule_days_of_week_aria"
 import { community_schedule_empty_day } from "#paraglide/messages/community_schedule_empty_day"
+import { community_schedule_overflow_aria } from "#paraglide/messages/community_schedule_overflow_aria"
 import {
   community_schedule_overlapping_tasks_count,
 } from "#paraglide/messages/community_schedule_overlapping_tasks_count"
@@ -96,7 +97,10 @@ function ScheduleOverflowRail({
             type="button"
             data-open={open || undefined}
             data-schedule-overflow-trigger=""
-            aria-label={`Show ${overflow.hiddenCount} more overlapping tasks around ${slotTime}`}
+            aria-label={community_schedule_overflow_aria({
+              count: String(overflow.hiddenCount),
+              time: slotTime,
+            })}
             style={{
               top: overflow.topPx + 1,
               height: blockHeight,

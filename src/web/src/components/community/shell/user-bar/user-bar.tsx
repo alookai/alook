@@ -1,5 +1,18 @@
 "use client"
 
+import {
+  community_shell_userbar_open_profile,
+} from "#paraglide/messages/community_shell_userbar_open_profile"
+import {
+  community_shell_userbar_open_profile_running_many,
+} from "#paraglide/messages/community_shell_userbar_open_profile_running_many"
+import {
+  community_shell_userbar_open_profile_running_one,
+} from "#paraglide/messages/community_shell_userbar_open_profile_running_one"
+import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
+import {
+  legal_privacy_delete_step_1_user_settings,
+} from "#paraglide/messages/legal_privacy_delete_step_1_user_settings"
 import { IconButton } from "@/components/ui/icon-button"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import {
@@ -292,9 +305,22 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
           onRequestExtensionFocus("profile")
         }
         onOpenProfile?.(user.name, e, undefined, user.id)
-      }} className={cn(styles.target, "rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0 focus-visible:ring-offset-muted focus-visible:outline-none sm:focus-visible:ring-offset-4")} aria-label={hasRunningBots
-        ? `Open profile. ${runningBotCount} running ${runningBotCount === 1 ? "bot" : "bots"}.`
-        : "Open profile"} aria-expanded={extension ? extension.active === "profile" : undefined} aria-controls={extension?.active === "profile" ? extensionId : undefined}>
+      }}
+        className={cn(
+          styles.target,
+          "rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0",
+          "focus-visible:ring-offset-muted focus-visible:outline-none sm:focus-visible:ring-offset-4",
+        )}
+        aria-label={
+          hasRunningBots
+            ? runningBotCount === 1
+              ? community_shell_userbar_open_profile_running_one()
+              : community_shell_userbar_open_profile_running_many({ count: String(runningBotCount) })
+            : community_shell_userbar_open_profile()
+        }
+        aria-expanded={extension ? extension.active === "profile" : undefined}
+        aria-controls={extension?.active === "profile" ? extensionId : undefined}
+      >
         <span className={cn(styles.visual, "relative grid place-items-center rounded-full")}>
           {hasRunningBots && (
             <>
@@ -361,7 +387,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
                 ),
               "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             )}
-            tooltip={inboxOpen || inboxOpening ? null : "Inbox"}
+            tooltip={inboxOpen || inboxOpening ? null : home_preview_inbox()}
             aria-label={inboxAriaLabel}
             aria-busy={inboxOpening || undefined}
             aria-describedby={inboxDescriptionId}
@@ -402,7 +428,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
             "rounded-lg text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             mobile && "active:text-foreground",
           )}
-          tooltip="User settings"
+          tooltip={legal_privacy_delete_step_1_user_settings()}
           data-testid={tid.userSettingsOpen}
         >
           <Settings className="size-4.5" />

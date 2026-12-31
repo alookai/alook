@@ -1,5 +1,7 @@
 "use client";
 
+import { brand_logo_toggle_theme } from "#paraglide/messages/brand_logo_toggle_theme";
+import { common_theme_toggle } from "#paraglide/messages/common_theme_toggle";
 import Image from "next/image";
 import { useThemeRippleTrigger } from "@/hooks/use-reduced-motion";
 import { cn } from "@/lib/utils";
@@ -22,7 +24,7 @@ export function Logo({
       type="button"
       data-slot="brand-logo"
       {...rippleTrigger}
-      aria-label={`${iconOnly ? "" : "Alook — "}Toggle theme`}
+      aria-label={iconOnly ? common_theme_toggle() : brand_logo_toggle_theme()}
       className={cn(
         "alook-control-touch relative flex items-center gap-2 rounded-md cursor-pointer select-none outline-none transition-opacity hover:opacity-70 focus-visible:ring-2 focus-visible:ring-ring",
         className

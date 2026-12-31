@@ -4,6 +4,12 @@ import "@/app/community-utilities.css"
 import "@/components/brand/technostalgia-community.css"
 import { useState } from "react"
 import { usePathname } from "next/navigation"
+import {
+  community_pages_dashboard_load_error_desc,
+} from "#paraglide/messages/community_pages_dashboard_load_error_desc"
+import {
+  community_pages_dashboard_open_error_title,
+} from "#paraglide/messages/community_pages_dashboard_open_error_title"
 import * as m from "#paraglide/messages"
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
@@ -61,8 +67,8 @@ function PublicDashboardInner({ token }: { token: string }) {
   const fetchError = query.isError && (!query.data || isTerminalDashboardStatus(errStatus))
     ? {
         kind: "error" as const,
-        title: "Couldn’t open this dashboard",
-        description: "This dashboard couldn’t load right now. Check your connection and try again.",
+        title: community_pages_dashboard_open_error_title(),
+        description: community_pages_dashboard_load_error_desc(),
         retryable: true,
       }
     : null

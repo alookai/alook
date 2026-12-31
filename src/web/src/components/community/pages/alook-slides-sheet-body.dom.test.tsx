@@ -164,5 +164,15 @@ describe("AlookSlidesSheetSurface", () => {
 
     fireEvent.click(screen.getByTestId(tid.slidesGridTrigger))
     expect(screen.getByText("Slide 2")).toBeInTheDocument()
+
+    // Reorder slides in edit mode, pick an accent swatch, and close slide text panel
+    fireEvent.click(screen.getByTestId(tid.slidesEditButton))
+    fireEvent.click(screen.getByRole("button", { name: "Move up" }))
+    fireEvent.click(screen.getByRole("button", { name: "Move down" }))
+    fireEvent.click(screen.getByTestId(tid.slidesStyleTrigger))
+    const accentButtons = screen.getAllByRole("button", { name: /^Accent #/ })
+    fireEvent.click(accentButtons[0]!)
+    fireEvent.click(screen.getByRole("button", { name: "Close slide text" }))
+    expect(screen.queryByLabelText("Slide text")).not.toBeInTheDocument()
   })
 })

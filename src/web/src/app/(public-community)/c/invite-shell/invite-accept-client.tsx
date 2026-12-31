@@ -3,6 +3,11 @@
 import "@/app/community-utilities.css"
 import { createStore } from "@tanstack/react-store";
 import { useCallback, useEffect, useState } from "react"
+import { community_shell_invite_ask_sender } from "#paraglide/messages/community_shell_invite_ask_sender"
+import { community_shell_invite_expired } from "#paraglide/messages/community_shell_invite_expired"
+import { community_shell_invite_join_server } from "#paraglide/messages/community_shell_invite_join_server"
+import { community_social_invite_joining } from "#paraglide/messages/community_social_invite_joining"
+import { community_shell_invite_not_working } from "#paraglide/messages/community_shell_invite_not_working"
 import * as m from "#paraglide/messages"
 import { useQuery, useMutation } from "@tanstack/react-query"
 import { z } from "zod"
@@ -206,12 +211,14 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
           <CircleAlert aria-hidden className="size-7" />
         </div>
         <h1 data-testid={error.dead ? tid.inviteExpiredTitle : undefined} className="mt-5 text-2xl font-semibold">
-          <span>{error.dead ? "This invite has expired" : "This invite isn't working"}</span>
+          <span>
+            {error.dead ? community_shell_invite_expired() : community_shell_invite_not_working()}
+          </span>
         </h1>
         <p role="alert" className="mt-2 text-sm text-muted-foreground">
           <span>
             {error.dead
-              ? "Ask the sender for a new link."
+              ? community_shell_invite_ask_sender()
               : error.message}
           </span>
         </p>
@@ -271,7 +278,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
       )}
 
       <Button className="mt-6 h-11 w-full rounded-xl text-base" onClick={handleJoin} disabled={!canJoin || joining}>
-        {joining ? "Joining…" : "Join server"}
+        {joining ? community_social_invite_joining() : community_shell_invite_join_server()}
       </Button>
 
       {/* Members footer — avatar strip + count below the CTA as a quiet

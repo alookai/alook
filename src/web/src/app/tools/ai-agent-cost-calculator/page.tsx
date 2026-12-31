@@ -1,4 +1,28 @@
 import Link from "next/link"
+import { agents_res_claude_context_title } from "#paraglide/messages/agents_res_claude_context_title"
+import { nav_security } from "#paraglide/messages/nav_security"
+import {
+  tools_cost_guide_comparison_heading,
+} from "#paraglide/messages/tools_cost_guide_comparison_heading"
+import {
+  tools_cost_guide_editorial_heading,
+} from "#paraglide/messages/tools_cost_guide_editorial_heading"
+import { tools_cost_guide_twocol_heading } from "#paraglide/messages/tools_cost_guide_twocol_heading"
+import { tools_guide_link_alook_pricing } from "#paraglide/messages/tools_guide_link_alook_pricing"
+import { tools_guide_link_claude_code_in_alook } from "#paraglide/messages/tools_guide_link_claude_code_in_alook"
+import { tools_guide_link_codex_in_alook } from "#paraglide/messages/tools_guide_link_codex_in_alook"
+import { tools_guide_link_download_alook } from "#paraglide/messages/tools_guide_link_download_alook"
+import {
+  tools_guide_link_human_agent_collab_rooms,
+} from "#paraglide/messages/tools_guide_link_human_agent_collab_rooms"
+import {
+  tools_guide_link_human_agent_collab_title,
+} from "#paraglide/messages/tools_guide_link_human_agent_collab_title"
+import { tools_guide_link_openai_codex } from "#paraglide/messages/tools_guide_link_openai_codex"
+import {
+  tools_guide_link_plans_free_studio_house_selfhost,
+} from "#paraglide/messages/tools_guide_link_plans_free_studio_house_selfhost"
+import { tools_guide_link_security_overview } from "#paraglide/messages/tools_guide_link_security_overview"
 import * as m from "#paraglide/messages"
 import { ArrowRight, BarChart3 } from "@/components/icons/lucide"
 import { HandAccent } from "@/components/brand/hand-accent"
@@ -198,24 +222,80 @@ export default function AiAgentCostCalculatorPage() {
       embedTitle="AI Agent Cost Calculator" embedSubtitle="100% browser-local AI coding agent budget estimator" embedPoweredBy="Powered by Alook AI Agent Cost Calculator"
       workbench={<AiAgentCostCalculatorWorkbench />}
       comparison={{
-        headingId: "agent-pricing-models-heading", eyebrow: "Pricing comparison", heading: "Zero-markup local agent plans vs per-seat cloud wrappers",
+        headingId: "agent-pricing-models-heading",
+        eyebrow: "Pricing comparison",
+        heading: tools_cost_guide_comparison_heading(),
         intro: "Most engineering teams already pay for Claude Code, Codex CLI, Cursor, or direct provider APIs. The real budget divergence happens in the collaboration layer: per-seat cloud wrappers multiply cost by every human reviewer and add token markup, while Alook keeps human seats at $0 and scales only by active bots and online machines.",
         columns: ["Plan or model", "Billing unit & limits", "Best fit for engineering teams"],
         rows: COST_MODEL_COMPARISON_ROWS.map((r) => [r.model, r.billingUnit, r.bestFor] as const),
       }}
       twoColumn={{
-        headingId: "agent-cost-discipline-heading", eyebrow: "Budget discipline", heading: "Where AI coding teams overpay—and how to keep agent spend predictable",
+        headingId: "agent-cost-discipline-heading",
+        eyebrow: "Budget discipline",
+        heading: tools_cost_guide_twocol_heading(),
         intro: "Before approving another cloud agent workspace invoice, separate what you pay model providers from what you pay for team rooms, idle containers, and seat licenses.",
-        leftTitle: "Common budget traps", leftItems: COST_OVERPAY_TRAPS, rightTitle: "Cost-saving team practices", rightItems: COST_OPTIMIZATION_PRACTICES,
+        leftTitle: "Common budget traps",
+        leftItems: COST_OVERPAY_TRAPS,
+        rightTitle: "Cost-saving team practices",
+        rightItems: COST_OPTIMIZATION_PRACTICES,
       }}
       editorial={{
-        headingId: "agent-team-economics-heading", eyebrow: "Multi-agent economics", heading: "Bringing Claude Code and Codex into shared rooms without per-seat fees",
+        headingId: "agent-team-economics-heading",
+        eyebrow: "Multi-agent economics",
+        heading: tools_cost_guide_editorial_heading(),
         paragraphs: [
-          <>When an engineering team moves from solo terminal sessions to shared human-agent collaboration, the workspace bill should not grow every time a designer, founder, QA engineer, or client joins a channel to review progress. With Alook, <Link href="/agents/claude-code" className={TOOL_GUIDE_LINK_CLASS}>Claude Code</Link> and <Link href="/agents/codex" className={TOOL_GUIDE_LINK_CLASS}>OpenAI Codex</Link> stay on the developer laptops and build machines you already own, reusing your existing AI subscriptions with zero token markup.</>,
-          <>Human teammates and external clients join invite-only channels free in any browser or mobile app—and bots connected by teammates never count against your personal quota. Local files and credentials remain on your hardware, protected by built-in local PII filters before messages leave your machine; review our <Link href="/security" className={TOOL_GUIDE_LINK_CLASS}>security overview</Link> or read our engineering breakdown on <ZoneLink href="/blog/human-agent-collaboration" zone="main" className={TOOL_GUIDE_LINK_CLASS}>human-agent collaboration in shared rooms</ZoneLink>.</>,
-          <>Compare full limits across <Link href="/pricing" className={TOOL_GUIDE_LINK_CLASS}>Free ($0), Studio ($20/mo), House ($40/mo), and Apache 2.0 self-hosting</Link>, measure single-session prompt caching and MCP token tax in our <Link href="/tools/claude-context-window-calculator" className={TOOL_GUIDE_LINK_CLASS}>Claude Code context window calculator</Link>, or <Link href="/download" className={TOOL_GUIDE_LINK_CLASS}>download Alook</Link> to pair your first local machine in minutes.</>,
+          <>
+            When an engineering team moves from solo terminal sessions to shared human-agent collaboration, the
+            workspace bill should not grow every time a designer, founder, QA engineer, or client joins a channel to
+            review progress. With Alook,{" "}
+            <Link href="/agents/claude-code" className={TOOL_GUIDE_LINK_CLASS}>Claude Code</Link> and{" "}
+            <Link href="/agents/codex" className={TOOL_GUIDE_LINK_CLASS}>
+              {tools_guide_link_openai_codex()}
+            </Link>{" "}
+            stay on the developer laptops and build machines you already own, reusing your existing AI subscriptions
+            with zero token markup.
+          </>,
+          <>
+            Human teammates and external clients join invite-only channels free in any browser or mobile app—and bots
+            connected by teammates never count against your personal quota. Local files and credentials remain on your
+            hardware, protected by built-in local PII filters before messages leave your machine;
+            {" "}review our{" "}
+            <Link href="/security" className={TOOL_GUIDE_LINK_CLASS}>
+              {tools_guide_link_security_overview()}
+            </Link>{" "}
+            or read our engineering breakdown on{" "}
+            <ZoneLink href="/blog/human-agent-collaboration" zone="main" className={TOOL_GUIDE_LINK_CLASS}>
+              {tools_guide_link_human_agent_collab_rooms()}
+            </ZoneLink>
+            .
+          </>,
+          <>
+            Compare full limits across{" "}
+            <Link href="/pricing" className={TOOL_GUIDE_LINK_CLASS}>
+              {tools_guide_link_plans_free_studio_house_selfhost()}
+            </Link>
+            , measure single-session prompt caching and MCP token tax in our{" "}
+            <Link href="/tools/claude-context-window-calculator" className={TOOL_GUIDE_LINK_CLASS}>
+              {agents_res_claude_context_title()}
+            </Link>
+            , or{" "}
+            <Link href="/download" className={TOOL_GUIDE_LINK_CLASS}>
+              {tools_guide_link_download_alook()}
+            </Link>{" "}
+            to pair your first local machine in minutes.
+          </>,
         ],
-        extraLinks: [{ href: "/pricing", label: "Alook pricing" }, { href: "/blog/human-agent-collaboration", label: "Human-agent collaboration", isBlog: true }, { href: "/agents/claude-code", label: "Claude Code in Alook" }, { href: "/agents/codex", label: "Codex in Alook" }, { href: "/security", label: "Security" }],
+        extraLinks: [
+          { href: "/pricing", label: tools_guide_link_alook_pricing() },
+          {
+            href: "/blog/human-agent-collaboration",
+            label: tools_guide_link_human_agent_collab_title(),
+            isBlog: true,
+          },
+          { href: "/agents/claude-code", label: tools_guide_link_claude_code_in_alook() },
+          { href: "/agents/codex", label: tools_guide_link_codex_in_alook() },
+          { href: "/security", label: nav_security() },
+        ],
       }}
       faqHeadingId="cost-calculator-faq-heading" faqHeading={<>AI agent cost calculator <HandAccent>FAQ</HandAccent></>} faqs={COST_CALCULATOR_FAQS}
       closingCta={<UsageTrackingClosingCta />}

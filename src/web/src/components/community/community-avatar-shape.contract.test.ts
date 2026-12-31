@@ -1,3 +1,4 @@
+import { common_bot_avatar_choose_aria } from "#paraglide/messages/common_bot_avatar_choose_aria"
 import contractText0 from "../avatar/bot-avatar-picker-dialog.tsx?raw"
 import contractText1 from "./settings/user-settings.tsx?raw"
 import contractText2 from "./shell/shell-frame-overlays.tsx?raw"
@@ -35,7 +36,8 @@ describe("community avatar shape contract", () => {
     expect(picker.match(/rounded-full/g)).toHaveLength(5)
     expect(picker).toContain('maskShape="circle"')
     expect(picker).toContain("data-testid={tid.botAvatarPickerTrigger}")
-    expect(picker).toContain('aria-label="Choose bot avatar"')
+    expect(picker).toContain("aria-label={common_bot_avatar_choose_aria()}")
+    expect(common_bot_avatar_choose_aria()).toBe("Choose bot avatar")
   })
 
 })

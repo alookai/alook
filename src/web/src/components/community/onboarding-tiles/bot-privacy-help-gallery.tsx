@@ -10,6 +10,9 @@ import {
 import {
   community_onboarding_privacy_gallery_title,
 } from "#paraglide/messages/community_onboarding_privacy_gallery_title"
+import {
+  community_settings_bot_privacy_hide_label,
+} from "#paraglide/messages/community_settings_bot_privacy_hide_label"
 import { community_onboarding_privacy_private_alt } from "#paraglide/messages/community_onboarding_privacy_private_alt"
 import {
   community_onboarding_privacy_private_pill,
@@ -17,6 +20,9 @@ import {
 import {
   community_onboarding_privacy_readonly_alt,
 } from "#paraglide/messages/community_onboarding_privacy_readonly_alt"
+import {
+  community_settings_bot_privacy_readonly_label,
+} from "#paraglide/messages/community_settings_bot_privacy_readonly_label"
 import {
   community_onboarding_privacy_reads_only_label,
 } from "#paraglide/messages/community_onboarding_privacy_reads_only_label"
@@ -137,19 +143,19 @@ function ReadOnlyTile({ idPrefix = "ot-bpa-readonly" }: { idPrefix?: string }) {
 export const BOT_PRIVACY_HELP_SLIDES: readonly HelpGallerySlide[] = [
   {
     key: "hide",
-    title: "Hide my bots",
+    title: community_settings_bot_privacy_hide_label(),
     tile: BotPrivacyTile,
     body: "Use this when you want your bots to blend in with the team. Others here see them as regular members.",
   },
   {
     key: "private-channels",
-    title: "Private channels",
+    title: community_onboarding_privacy_private_pill(),
     tile: PrivateInvitesTile,
     body: "Use this when teammates work with your bots in their own rooms. They can add them to private channels.",
   },
   {
     key: "read-only",
-    title: "Read-only bots",
+    title: community_settings_bot_privacy_readonly_label(),
     tile: ReadOnlyTile,
     body:
       "Use this when you want your bots to follow along without speaking. "

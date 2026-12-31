@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_optional_note_aria } from "#paraglide/messages/common_optional_note_aria"
 import { common_optional_note_placeholder } from "#paraglide/messages/common_optional_note_placeholder"
@@ -314,7 +315,7 @@ function ShareInTargetPickerView({
                 type="button"
                 data-testid={tid.shareInSend}
                 loading={sending}
-                loadingText="Sending…"
+                loadingText={auth_state_sending()}
                 disabled={sendDisabled}
                 onClick={onSend}
                 className="gap-1.5"

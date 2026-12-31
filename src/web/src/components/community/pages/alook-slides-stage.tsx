@@ -4,6 +4,12 @@ import { community_pages_slides_content_aria } from "#paraglide/messages/communi
 import { community_pages_slides_drop_image } from "#paraglide/messages/community_pages_slides_drop_image"
 import { community_pages_slides_label_aria } from "#paraglide/messages/community_pages_slides_label_aria"
 import { community_pages_slides_label_placeholder } from "#paraglide/messages/community_pages_slides_label_placeholder"
+import {
+  community_pages_slides_placeholder_body,
+} from "#paraglide/messages/community_pages_slides_placeholder_body"
+import {
+  community_pages_slides_placeholder_quote,
+} from "#paraglide/messages/community_pages_slides_placeholder_quote"
 import { community_pages_slides_title_label } from "#paraglide/messages/community_pages_slides_title_label"
 import { Fragment, useRef, useState } from "react"
 import { parseSlideInline, partitionSlideBlocks, resolveSlideImageSrc, type SlideBlock, type SlideItem } from "@alook/shared/slide-markdown"
@@ -103,8 +109,8 @@ function SlideContent({ slide, assetBaseUrl, clickStep, editable, onChangeSlide 
           }}
           placeholder={
             isQuote
-              ? "Start each line with > (example: > Quote text)"
-              : "Write text, bullet points, or drop an image…"
+              ? community_pages_slides_placeholder_quote()
+              : community_pages_slides_placeholder_body()
           }
           aria-label={community_pages_slides_content_aria()}
           className={styles.inlineBody}

@@ -1,5 +1,6 @@
 "use client";
 
+import { common_action_try_again } from "#paraglide/messages/common_action_try_again";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useChunkErrorDiscovery } from "@/hooks/use-auto-reload-blocker";
 import { useReportClientError } from "@/hooks/use-client-error-telemetry";
@@ -49,7 +50,7 @@ export function ErrorContent({
 					size="lg"
 					className="h-11 px-5"
 				>
-					Try again
+					{common_action_try_again()}
 				</Button>
 			}
 		/>

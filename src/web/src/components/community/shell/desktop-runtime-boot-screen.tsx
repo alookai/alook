@@ -3,6 +3,7 @@
 import "./desktop-runtime-boot-screen.css"
 
 import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
+import { community_messages_media_loading_short } from "#paraglide/messages/community_messages_media_loading_short"
 import { community_shell_setup_progress_aria } from "#paraglide/messages/community_shell_setup_progress_aria"
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
 import { RefreshCw } from "@/components/icons/lucide"
@@ -85,7 +86,7 @@ export function DesktopRuntimeBootScreen({
           <AlookLoading
             size={192}
             paused={logoPaused}
-            label={title ?? "Loading"}
+            label={title ?? community_messages_media_loading_short()}
             className="scale-90 sm:scale-100"
           />
         </div>

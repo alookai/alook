@@ -1,8 +1,15 @@
 "use client"
 
+import {
+  community_bots_local_trigger_opening_chat,
+} from "#paraglide/messages/community_bots_local_trigger_opening_chat"
 import { community_bots_privacy_open_my_bots } from "#paraglide/messages/community_bots_privacy_open_my_bots"
+import { community_schedule_ask_bot } from "#paraglide/messages/community_schedule_ask_bot"
+import { community_schedule_ask_bot_schedule } from "#paraglide/messages/community_schedule_ask_bot_schedule"
 import { community_schedule_choose_bot_to_message } from "#paraglide/messages/community_schedule_choose_bot_to_message"
 import { community_schedule_notice_aria } from "#paraglide/messages/community_schedule_notice_aria"
+import { community_schedule_notice_ask_bots } from "#paraglide/messages/community_schedule_notice_ask_bots"
+import { community_schedule_notice_create_first } from "#paraglide/messages/community_schedule_notice_create_first"
 import { useState } from "react"
 import { Bot, ChevronDown, ExternalLink } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -42,8 +49,8 @@ export function ScheduleBotNotice({
       <p className="min-w-0 text-xs leading-relaxed text-muted-foreground">
         <Bot className="mr-1.5 inline-block size-3.5 align-[-0.18em] text-muted-foreground" aria-hidden />
         {zeroBotsConfirmed
-          ? "Schedules are set by your bots. Create a bot first to schedule tasks."
-          : "Schedules are set by your bots — ask a bot to add or update its tasks."}
+          ? community_schedule_notice_create_first()
+          : community_schedule_notice_ask_bots()}
       </p>
 
       {bots.length === 0 ? (
@@ -72,7 +79,11 @@ export function ScheduleBotNotice({
           className={NOTICE_ACTION_CLASS}
         >
           <ScheduleActorAvatar actor={directBot} size={16} />
-          <span>{askingBot ? "Opening chat…" : `Ask ${directBot.name} to schedule`}</span>
+          <span>
+            {askingBot
+              ? community_bots_local_trigger_opening_chat()
+              : community_schedule_ask_bot_schedule({ name: directBot.name })}
+          </span>
           <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden />
         </Button>
       ) : onAskBot ? (
@@ -90,7 +101,11 @@ export function ScheduleBotNotice({
               />
             }
           >
-            <span>{askingBot ? "Opening chat…" : "Ask a bot to schedule"}</span>
+            <span>
+              {askingBot
+                ? community_bots_local_trigger_opening_chat()
+                : community_schedule_ask_bot()}
+            </span>
             <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
           </PopoverTrigger>
           <PopoverContent align="end" className="w-56 p-1.5">

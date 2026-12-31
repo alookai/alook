@@ -1,4 +1,6 @@
 "use client"
+import { community_shell_inbox_no_unread_items } from "#paraglide/messages/community_shell_inbox_no_unread_items"
+import { community_shell_inbox_unread_sr_count } from "#paraglide/messages/community_shell_inbox_unread_sr_count"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useLayoutEffect, useMemo, type ComponentProps, type CSSProperties, type ReactNode, type Ref } from "react"
 
@@ -467,7 +469,13 @@ export function InboxUnreadIndicator({ count, fallbackCount = 0, partial = false
   const overflow = displayCount > 99
   return (
     <>
-      <span id={descriptionId} className="sr-only">{description ?? (count > 0 ? `${count}${partial ? "+" : ""} unread conversations or requests` : "No unread items")}</span>
+      <span id={descriptionId} className="sr-only">
+        {description ?? (
+          count > 0
+            ? community_shell_inbox_unread_sr_count({ count: `${count}${partial ? "+" : ""}` })
+            : community_shell_inbox_no_unread_items()
+        )}
+      </span>
       <span className={`${styles.indicator} ${styles.motion}`} data-unread={total > 0 && !open} data-count={count} data-partial={partial} aria-hidden="true" data-slot="inbox-unread-indicator">
         <span className={`${styles.circle} ${styles.countMotion} tabular-nums`} data-slot="inbox-unread-circle">
           {overflow && showOverflowCount ? <span data-slot="inbox-unread-overflow-count">99+</span> : overflow || partial ? <InboxUnreadOverflowIcon /> : <NumberTicker value={displayCount} duration={220} />}

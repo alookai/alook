@@ -1,5 +1,9 @@
 "use client"
 
+import { common_window_maximize } from "#paraglide/messages/common_window_maximize"
+import { common_window_minimize } from "#paraglide/messages/common_window_minimize"
+import { common_window_restore } from "#paraglide/messages/common_window_restore"
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
 import { useRef } from "react"
 import { Copy, MinusIcon, Square, X } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
@@ -41,7 +45,7 @@ export function DesktopWindowControls({
       <IconButton
         type="button"
         variant="ghost"
-        tooltip="Minimize"
+        tooltip={common_window_minimize()}
         tooltipSide="bottom"
         data-testid="desktop-window-minimize"
         data-desktop-window-control="minimize"
@@ -54,7 +58,7 @@ export function DesktopWindowControls({
         ref={maximizeRef}
         type="button"
         variant="ghost"
-        tooltip={isMaximized ? "Restore" : "Maximize"}
+        tooltip={isMaximized ? common_window_restore() : common_window_maximize()}
         tooltipSide="bottom"
         data-testid="desktop-window-maximize"
         data-desktop-window-control="maximize"
@@ -71,7 +75,7 @@ export function DesktopWindowControls({
       <IconButton
         type="button"
         variant="ghost"
-        tooltip="Close"
+        tooltip={community_bots_tasks_close_tooltip()}
         tooltipSide="bottom"
         data-testid="desktop-window-close"
         data-desktop-window-control="close"
