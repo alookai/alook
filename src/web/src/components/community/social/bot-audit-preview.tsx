@@ -1,7 +1,13 @@
 "use client"
 
-import { community_social_bot_audit_earlier_omitted_aria } from "#paraglide/messages/community_social_bot_audit_earlier_omitted_aria"
+import {
+  community_social_bot_audit_active_sr,
+} from "#paraglide/messages/community_social_bot_audit_active_sr"
+import {
+  community_social_bot_audit_earlier_omitted_aria,
+} from "#paraglide/messages/community_social_bot_audit_earlier_omitted_aria"
 import { community_social_bot_audit_empty } from "#paraglide/messages/community_social_bot_audit_empty"
+import { community_social_bot_audit_idle_sr } from "#paraglide/messages/community_social_bot_audit_idle_sr"
 import { community_social_bot_audit_in_progress_aria } from "#paraglide/messages/community_social_bot_audit_in_progress_aria"
 import { community_social_bot_audit_loading_aria } from "#paraglide/messages/community_social_bot_audit_loading_aria"
 import { community_social_bot_audit_only_you } from "#paraglide/messages/community_social_bot_audit_only_you"
@@ -65,9 +71,7 @@ export function BotAuditPreview({
       ].join(" ")}
     >
       <span className="sr-only">
-        {active
-          ? "Bot activity in progress. Open full bot activity log. "
-          : "Bot at rest. Open full bot activity log. "}
+        {active ? community_social_bot_audit_active_sr() : community_social_bot_audit_idle_sr()}{" "}
       </span>
       <div className="flex h-9 shrink-0 items-center gap-2 px-3">
         <Activity className="size-3.5 text-muted-foreground" aria-hidden />

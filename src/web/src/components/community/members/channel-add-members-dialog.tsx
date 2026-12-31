@@ -1,5 +1,15 @@
 "use client"
 
+import {
+  community_members_add_empty_all_in_desc,
+} from "#paraglide/messages/community_members_add_empty_all_in_desc"
+import {
+  community_members_add_empty_invite_desc,
+} from "#paraglide/messages/community_members_add_empty_invite_desc"
+import {
+  community_members_add_to_channel_title,
+} from "#paraglide/messages/community_members_add_to_channel_title"
+import { home_demo_invite_server_aria } from "#paraglide/messages/home_demo_invite_server_aria"
 import { UserPlus } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { AddMembersDialog } from "./add-members-dialog"
@@ -39,14 +49,14 @@ export function ChannelAddMembersDialog({
 
   return (
     <AddMembersDialog
-      title={`Add members to /${channelName}`}
+      title={community_members_add_to_channel_title({ channelName })}
       subtitle="Added members can access this channel."
       candidates={candidates}
       hiddenBotIds={hiddenBotIds.size > 0 ? hiddenBotIds : undefined}
       emptyDescription={
         onInviteToServer
-          ? "Invite teammates or add a bot to this server first, then bring them into this channel."
-          : "All members of this server are already in this channel."
+          ? community_members_add_empty_invite_desc()
+          : community_members_add_empty_all_in_desc()
       }
       emptyAction={
         onInviteToServer ? (
@@ -58,7 +68,7 @@ export function ChannelAddMembersDialog({
             onClick={onInviteToServer}
           >
             <UserPlus aria-hidden="true" className="size-4" />
-            Invite to server
+            {home_demo_invite_server_aria()}
           </Button>
         ) : undefined
       }

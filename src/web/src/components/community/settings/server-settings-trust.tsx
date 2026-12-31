@@ -1,6 +1,13 @@
 "use client"
 
 import { community_members_owner_badge } from "#paraglide/messages/community_members_owner_badge"
+import { community_members_this_member } from "#paraglide/messages/community_members_this_member"
+import {
+  community_settings_trust_transfer_confirm_desc,
+} from "#paraglide/messages/community_settings_trust_transfer_confirm_desc"
+import {
+  community_settings_trust_transfer_confirm_title,
+} from "#paraglide/messages/community_settings_trust_transfer_confirm_title"
 import { community_settings_server_trust_tab_defaults } from "#paraglide/messages/community_settings_server_trust_tab_defaults"
 import { community_settings_server_trust_tabs_aria } from "#paraglide/messages/community_settings_server_trust_tabs_aria"
 import { community_settings_trust_current_owner } from "#paraglide/messages/community_settings_trust_current_owner"
@@ -393,8 +400,13 @@ export function ServerSettingsTrust({
       <ConfirmDialog
         open={transferTarget !== null}
         onOpenChange={(open) => { if (!open) setTransferTarget(null) }}
-        title={`Transfer ownership to ${transferTarget?.name ?? "this member"}?`}
-        description={`"${serverName}" will belong to ${transferTarget?.name ?? "this member"}, including the ability to delete the server. You will become an Admin.`}
+        title={community_settings_trust_transfer_confirm_title({
+          name: transferTarget?.name ?? community_members_this_member(),
+        })}
+        description={community_settings_trust_transfer_confirm_desc({
+          serverName,
+          name: transferTarget?.name ?? community_members_this_member(),
+        })}
         confirmLabel={community_settings_trust_transfer_title()}
         confirmVariant="destructive"
         onConfirm={() => {

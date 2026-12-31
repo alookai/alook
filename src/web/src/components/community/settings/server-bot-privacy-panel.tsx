@@ -2,10 +2,32 @@
 
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { community_bots_privacy_loading_bots } from "#paraglide/messages/community_bots_privacy_loading_bots"
-import { community_onboarding_privacy_gallery_title } from "#paraglide/messages/community_onboarding_privacy_gallery_title"
+import {
+  community_onboarding_privacy_gallery_title,
+} from "#paraglide/messages/community_onboarding_privacy_gallery_title"
+import {
+  community_onboarding_privacy_private_pill,
+} from "#paraglide/messages/community_onboarding_privacy_private_pill"
 import { community_settings_bot_privacy_empty } from "#paraglide/messages/community_settings_bot_privacy_empty"
 import { community_settings_bot_privacy_enable_all } from "#paraglide/messages/community_settings_bot_privacy_enable_all"
+import { community_settings_bot_privacy_hide_desc } from "#paraglide/messages/community_settings_bot_privacy_hide_desc"
+import { community_settings_bot_privacy_hide_label } from "#paraglide/messages/community_settings_bot_privacy_hide_label"
 import { community_settings_bot_privacy_load_error } from "#paraglide/messages/community_settings_bot_privacy_load_error"
+import {
+  community_settings_bot_privacy_partial_many,
+} from "#paraglide/messages/community_settings_bot_privacy_partial_many"
+import {
+  community_settings_bot_privacy_partial_one,
+} from "#paraglide/messages/community_settings_bot_privacy_partial_one"
+import {
+  community_settings_bot_privacy_private_desc,
+} from "#paraglide/messages/community_settings_bot_privacy_private_desc"
+import {
+  community_settings_bot_privacy_readonly_desc,
+} from "#paraglide/messages/community_settings_bot_privacy_readonly_desc"
+import {
+  community_settings_bot_privacy_readonly_label,
+} from "#paraglide/messages/community_settings_bot_privacy_readonly_label"
 import { community_settings_bot_privacy_your_bots } from "#paraglide/messages/community_settings_bot_privacy_your_bots"
 import { useId, useMemo, useState } from "react"
 import type { AlookServerBotPreference, BotAccessMode } from "@alook/sdk"
@@ -54,8 +76,8 @@ type ServerPrivacyPatch = Omit<UpdateServerMyPreferencesInput, "serverId" | "bot
 const BOT_SERVER_PERMISSIONS = [
   {
     key: "hideMyBots",
-    label: "Hide my bots",
-    description: "Show your bots as normal members here.",
+    getLabel: () => community_settings_bot_privacy_hide_label(),
+    getDescription: () => community_settings_bot_privacy_hide_desc(),
     shortLabel: "Hide",
     mixedNoun: "hidden",
     serverTestId: tid.serverHideMyBotsSwitch,
@@ -67,8 +89,8 @@ const BOT_SERVER_PERMISSIONS = [
   },
   {
     key: "allowBotInPrivateWithoutOwner",
-    label: "Private channels",
-    description: "Let teammates add your bots to private channels you aren't in.",
+    getLabel: () => community_onboarding_privacy_private_pill(),
+    getDescription: () => community_settings_bot_privacy_private_desc(),
     shortLabel: "Private channels",
     mixedNoun: "allowed",
     serverTestId: tid.serverBotPrivacySwitch,
@@ -80,8 +102,8 @@ const BOT_SERVER_PERMISSIONS = [
   },
   {
     key: "readOnly",
-    label: "Read-only bots",
-    description: "Your bots can read messages here, but can't send anything.",
+    getLabel: () => community_settings_bot_privacy_readonly_label(),
+    getDescription: () => community_settings_bot_privacy_readonly_desc(),
     shortLabel: "Read-only",
     mixedNoun: "read-only",
     serverTestId: tid.serverReadOnlyBotsSwitch,
@@ -303,8 +325,8 @@ export function ServerBotPrivacyView({
             return (
               <PreferenceSwitchRow
                 key={perm.key}
-                label={perm.label}
-                description={perm.description}
+                label={perm.getLabel()}
+                description={perm.getDescription()}
                 mixedBadge={isMixed ? `${activeCount} of ${bots.length} ${perm.mixedNoun}` : null}
                 testId={perm.serverTestId}
                 checked={checked}
@@ -342,8 +364,8 @@ export function ServerBotPrivacyView({
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span className="tabular-nums">
               {totalBots === 1
-                ? "1 of your bots is in this server — couldn't load its details."
-                : `${totalBots} of your bots are in this server — couldn't load their details.`}
+                ? community_settings_bot_privacy_partial_one()
+                : community_settings_bot_privacy_partial_many({ count: totalBots })}
             </span>
             {botsError && onRetryBots ? (
               <Button type="button" variant="outline" size="xs" onClick={onRetryBots}>

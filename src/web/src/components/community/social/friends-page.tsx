@@ -1,35 +1,6 @@
 "use client"
 
-import { common_action_back } from "#paraglide/messages/common_action_back"
-import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
-import { common_action_more } from "#paraglide/messages/common_action_more"
-import { common_action_retry } from "#paraglide/messages/common_action_retry"
-import { common_filter_all } from "#paraglide/messages/common_filter_all"
-import { common_status_online } from "#paraglide/messages/common_status_online"
-import { community_social_friends_add_heading } from "#paraglide/messages/community_social_friends_add_heading"
-import { community_social_friends_all_loading } from "#paraglide/messages/community_social_friends_all_loading"
-import { community_social_friends_block } from "#paraglide/messages/community_social_friends_block"
-import { community_social_friends_blocked_count } from "#paraglide/messages/community_social_friends_blocked_count"
-import { community_social_friends_blocked_loading } from "#paraglide/messages/community_social_friends_blocked_loading"
-import { community_social_friends_filter_aria } from "#paraglide/messages/community_social_friends_filter_aria"
-import { community_social_friends_incoming_count } from "#paraglide/messages/community_social_friends_incoming_count"
-import { community_social_friends_outgoing_count } from "#paraglide/messages/community_social_friends_outgoing_count"
-import { community_social_friends_pending_loading } from "#paraglide/messages/community_social_friends_pending_loading"
-import { community_social_friends_previous_search_empty } from "#paraglide/messages/community_social_friends_previous_search_empty"
-import { community_social_friends_remove } from "#paraglide/messages/community_social_friends_remove"
-import { community_social_friends_remove_confirm_desc } from "#paraglide/messages/community_social_friends_remove_confirm_desc"
-import { community_social_friends_request_failed } from "#paraglide/messages/community_social_friends_request_failed"
-import { community_social_friends_request_sending } from "#paraglide/messages/community_social_friends_request_sending"
-import { community_social_friends_request_sent_to } from "#paraglide/messages/community_social_friends_request_sent_to"
-import { community_social_friends_requests_tab } from "#paraglide/messages/community_social_friends_requests_tab"
-import { community_social_friends_retry_search } from "#paraglide/messages/community_social_friends_retry_search"
-import { community_social_friends_search_error } from "#paraglide/messages/community_social_friends_search_error"
-import { community_social_friends_search_not_found } from "#paraglide/messages/community_social_friends_search_not_found"
-import { community_social_friends_search_placeholder } from "#paraglide/messages/community_social_friends_search_placeholder"
-import { community_social_friends_searching } from "#paraglide/messages/community_social_friends_searching"
-import { community_social_friends_tab } from "#paraglide/messages/community_social_friends_tab"
-import { community_social_friends_unblock } from "#paraglide/messages/community_social_friends_unblock"
-import { community_social_friends_username_placeholder } from "#paraglide/messages/community_social_friends_username_placeholder"
+import * as msg from "#paraglide/messages"
 import { searchCommunityUsers } from "@/lib/community/social/user-search"
 import { useCommunityPreviewProfiles } from "@/stores/community/profile-preview"
 
@@ -161,7 +132,7 @@ function FriendActionsDropdown({
     <Button
       variant="ghost"
       size="icon"
-      aria-label={`More actions for ${friend.name}`}
+      aria-label={msg.community_social_more_actions_for({ name: friend.name })}
       data-testid={tid.friendActionsMenu(friend.id)}
       onClick={(event) => event.stopPropagation()}
       className="size-11 shrink-0 rounded-full text-muted-foreground hover:text-foreground sm:size-8"
@@ -174,7 +145,7 @@ function FriendActionsDropdown({
       {hoverCapable ? (
         <Tooltip>
           <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />} />
-          <TooltipContent>{common_action_more()}</TooltipContent>
+          <TooltipContent>{msg.common_action_more()}</TooltipContent>
         </Tooltip>
       ) : (
         <DropdownMenuTrigger render={triggerButton} />
@@ -188,14 +159,14 @@ function FriendActionsDropdown({
           data-testid={tid.friendRemoveMenuItem(friend.id)}
           onClick={() => onRequestRemove(friend)}
         >
-          <UserMinus className="size-4" /> {community_social_friends_remove()}
+          <UserMinus className="size-4" /> {msg.community_social_friends_remove()}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
           variant="destructive"
           onClick={() => onBlock?.(friend.userId ?? friend.id)}
         >
-          <Ban className="size-4" /> {community_social_friends_block()}
+          <Ban className="size-4" /> {msg.community_social_friends_block()}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -218,7 +189,7 @@ const BlockedFriendRow = memo(function BlockedFriendRow({
         size="sm"
         onClick={() => onUnblock?.(user.userId ?? user.id)}
       >
-        {community_social_friends_unblock()}
+        {msg.community_social_friends_unblock()}
       </Button>
     </div>
   )
@@ -240,8 +211,8 @@ const OutgoingRequestRow = memo(function OutgoingRequestRow({
         size="icon-sm"
         onClick={() => onCancelRequest?.({ id: request.id })}
         className="rounded-full"
-        tooltip="Cancel request"
-        aria-label={common_action_cancel()}
+        tooltip={msg.community_social_friends_cancel_request()}
+        aria-label={msg.common_action_cancel()}
       >
         <X className="size-4" />
       </IconButton>
@@ -544,16 +515,16 @@ export function FriendsPage({
               size="icon-sm"
               onClick={onBack}
               className="shrink-0 text-muted-foreground hover:text-foreground sm:hidden"
-              aria-label={common_action_back()}
+              aria-label={msg.common_action_back()}
             >
               <ChevronLeft className="size-5" />
             </Button>
           )}
           <TabsList>
-            <TabsTrigger value="all" className="px-3.5">{community_social_friends_tab()}</TabsTrigger>
+            <TabsTrigger value="all" className="px-3.5">{msg.community_social_friends_tab()}</TabsTrigger>
             <TabsTrigger value="new" className="px-3.5">
               <span className="inline-flex items-center gap-1.5">
-                <span>{community_social_friends_requests_tab()}</span>
+                <span>{msg.community_social_friends_requests_tab()}</span>
                 {incomingCount && (
                   <TabsCount data-testid={tid.friendsNewBadge}>
                     {incomingCount}
@@ -573,7 +544,7 @@ export function FriendsPage({
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 className="h-11 pl-9"
-                placeholder={community_social_friends_search_placeholder()}
+                placeholder={msg.community_social_friends_search_placeholder()}
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
               />
@@ -586,13 +557,13 @@ export function FriendsPage({
               data-slot="friends-presence-filter"
               className="w-fit"
             >
-              <TabsList size="sm" aria-label={community_social_friends_filter_aria()}>
+              <TabsList size="sm" aria-label={msg.community_social_friends_filter_aria()}>
                 <TabsTrigger value="all" className="px-3 tabular-nums">
-                  {common_filter_all()} {friends.length}
+                  {msg.common_filter_all()} {friends.length}
                 </TabsTrigger>
                 <TabsTrigger value="online" className="gap-1.5 px-3 tabular-nums">
                   <span aria-hidden="true" className="size-1.5 rounded-full bg-status-online" />
-                  {common_status_online()} {onlineCount}
+                  {msg.common_status_online()} {onlineCount}
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -600,12 +571,16 @@ export function FriendsPage({
 
           {loading && friends.length === 0 ? (
             <div className="flex min-h-0 flex-col">
-              <div className="mb-2 text-xs font-semibold text-muted-foreground">{community_social_friends_all_loading()}</div>
+              <div className="mb-2 text-xs font-semibold text-muted-foreground">{msg.community_social_friends_all_loading()}</div>
               <FriendRowsSkeleton />
             </div>
           ) : (
             <FriendSection
-              title={presenceFilter === "online" ? `Online friends — ${filteredFriends.length}` : `All friends — ${filteredFriends.length}`}
+              title={
+                presenceFilter === "online"
+                  ? msg.community_social_friends_online_count({ count: filteredFriends.length })
+                  : msg.community_social_friends_all_count({ count: filteredFriends.length })
+              }
               count={filteredFriends.length}
               emptyLabel={debouncedFilter.trim()
                 ? "No friends match that search."
@@ -613,7 +588,7 @@ export function FriendsPage({
                   ? "No friends are online right now."
                   : "No friends yet"}
               emptyDescription={!debouncedFilter.trim() && presenceFilter === "all"
-                ? "Add people by username to message them directly or invite them to servers."
+                ? msg.community_social_friends_empty_desc()
                 : undefined}
               emptyAction={debouncedFilter.trim()
                 ? (
@@ -627,7 +602,7 @@ export function FriendsPage({
                       setFilter("")
                     }}
                   >
-                    Clear search
+                    {msg.community_messages_picker_clear_search()}
                   </Button>
                 )
                 : presenceFilter === "online"
@@ -642,7 +617,7 @@ export function FriendsPage({
                         setPresenceFilter("all")
                       }}
                     >
-                      Show all friends
+                      {msg.community_social_friends_show_all()}
                     </Button>
                   )
                   : onActiveTabChange
@@ -658,7 +633,7 @@ export function FriendsPage({
                         }}
                       >
                         <UserPlus aria-hidden="true" className="size-4" />
-                        Add a friend
+                        {msg.community_social_friends_add_heading()}
                       </Button>
                     )
                     : undefined}
@@ -704,14 +679,14 @@ export function FriendsPage({
                 {contextFriend && !isSelfBotFriendship(contextFriend.id) && (
                   <ContextMenuContent className="w-44">
                     <ContextMenuItem onClick={() => handleRequestRemove(contextFriend)}>
-                      <UserMinus className="size-4" /> {community_social_friends_remove()}
+                      <UserMinus className="size-4" /> {msg.community_social_friends_remove()}
                     </ContextMenuItem>
                     <ContextMenuSeparator />
                     <ContextMenuItem
                       onClick={() => onBlock?.(contextFriend.userId ?? contextFriend.id)}
                       className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive"
                     >
-                      <Ban className="size-4" /> {community_social_friends_block()}
+                      <Ban className="size-4" /> {msg.community_social_friends_block()}
                     </ContextMenuItem>
                   </ContextMenuContent>
                 )}
@@ -721,13 +696,15 @@ export function FriendsPage({
 
           {loading && blocked.length === 0 ? (
             <div className="mt-8 flex min-h-0 flex-col">
-              <div className="mb-2 text-xs font-semibold text-muted-foreground">{community_social_friends_blocked_loading()}</div>
+              <div className="mb-2 text-xs font-semibold text-muted-foreground">
+                {msg.community_social_friends_blocked_loading()}
+              </div>
               <FriendRowsSkeleton withActions />
             </div>
           ) : blocked.length > 0 ? (
             <div className="mt-8">
               <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">
-                {community_social_friends_blocked_count({ count: String(blocked.length) })}
+                {msg.community_social_friends_blocked_count({ count: String(blocked.length) })}
               </div>
               <div ref={blockedVirtualizer.containerRef} className="relative w-full shrink-0" style={{ height: blockedVirtualizer.getTotalSize() }}>
                 {blockedVirtualItems.map((virtualItem) => {
@@ -752,14 +729,14 @@ export function FriendsPage({
 
         <TabsContent value="new">
           <div className="mb-4">
-            <div className="text-xs font-semibold text-muted-foreground">{community_social_friends_add_heading()}</div>
+            <div className="text-xs font-semibold text-muted-foreground">{msg.community_social_friends_add_heading()}</div>
             <div className="relative mt-2">
               <div className="relative">
                 <AtSign className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   ref={setAddInputNode}
                   className="h-11 pl-9"
-                  placeholder={community_social_friends_username_placeholder()}
+                  placeholder={msg.community_social_friends_username_placeholder()}
                   value={addValue}
                   aria-invalid={notFound || searchFailed || undefined}
                   aria-describedby="friends-add-status"
@@ -786,10 +763,10 @@ export function FriendsPage({
               </div>
               <div id="friends-add-status" data-testid="friends-add-status" aria-live="polite" className="min-h-5 pt-1.5 text-xs">
                 {notFound ? (
-                  <FieldError>{community_social_friends_search_not_found({ term: typedTerm })}</FieldError>
+                  <FieldError>{msg.community_social_friends_search_not_found({ term: typedTerm })}</FieldError>
                 ) : searchFailed ? (
                   <>
-                    <FieldError>{community_social_friends_search_error()}</FieldError>
+                    <FieldError>{msg.community_social_friends_search_error()}</FieldError>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -798,32 +775,32 @@ export function FriendsPage({
                         void searchQuery.refetch()
                       }}
                     >
-                      {community_social_friends_retry_search()}
+                      {msg.community_social_friends_retry_search()}
                     </Button>
                     {searchComplete && searchResults.length === 0 && (
                       <span className="text-muted-foreground">
-                        {community_social_friends_previous_search_empty()}
+                        {msg.community_social_friends_previous_search_empty()}
                       </span>
                     )}
                   </>
                 ) : searching ? (
                   <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                     <LoaderCircle aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />
-                    {community_social_friends_searching()}
+                    {msg.community_social_friends_searching()}
                   </span>
                 ) : sendState.status === "sending" ? (
                   <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                     <LoaderCircle aria-hidden className="size-3.5 animate-spin motion-reduce:animate-none" />
-                    {community_social_friends_request_sending({ name: sendState.name ?? "" })}
+                    {msg.community_social_friends_request_sending({ name: sendState.name ?? "" })}
                   </span>
                 ) : sendState.status === "sent" ? (
                   <span className="inline-flex items-center gap-1.5 text-foreground">
                     <Check aria-hidden className="size-3.5 text-(--tn-led-ok,var(--primary))" />
-                    {community_social_friends_request_sent_to({ name: sendState.name ?? "" })}
+                    {msg.community_social_friends_request_sent_to({ name: sendState.name ?? "" })}
                   </span>
                 ) : sendState.status === "failed" ? (
                   <FieldError>
-                    {community_social_friends_request_failed({ name: sendState.name ?? "" })}
+                    {msg.community_social_friends_request_failed({ name: sendState.name ?? "" })}
                   </FieldError>
                 ) : null}
               </div>
@@ -867,7 +844,9 @@ export function FriendsPage({
 
           {loading && pending.length === 0 ? (
             <div className="flex min-h-0 flex-col">
-              <div className="mb-2 text-xs font-semibold text-muted-foreground">{community_social_friends_pending_loading()}</div>
+              <div className="mb-2 text-xs font-semibold text-muted-foreground">
+                {msg.community_social_friends_pending_loading()}
+              </div>
               <FriendRowsSkeleton withActions />
             </div>
           ) : (
@@ -875,7 +854,7 @@ export function FriendsPage({
               {incomingActions.items.length > 0 && (
                 <div>
                   <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">
-                    {community_social_friends_incoming_count({ count: String(incomingActions.items.length) })}
+                    {msg.community_social_friends_incoming_count({ count: String(incomingActions.items.length) })}
                   </div>
                   <div ref={incomingVirtualizer.containerRef} className="relative w-full shrink-0" style={{ height: incomingTotalSize }}>
                     {incomingVirtualItems.map((virtualItem) => {
@@ -904,10 +883,30 @@ export function FriendsPage({
                                 <span className="min-w-0 flex-1 truncate text-sm font-medium">{p.name}</span>
                               </button>
                               <div className="flex gap-2">
-                                <IconButton variant="secondary" size="icon" disabled={actionPending} onClick={() => { void incomingActions.act(item, "accept") }} className="size-11 rounded-full sm:size-8" tooltip="Accept" aria-label={`Accept ${p.name}'s friend request`}>
-                                  {actionPending && item.action === "accept" ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : <Check className={actionPending ? "size-4" : "size-4 text-status-online"} />}
+                                <IconButton
+                                  variant="secondary"
+                                  size="icon"
+                                  disabled={actionPending}
+                                  onClick={() => { void incomingActions.act(item, "accept") }}
+                                  className="size-11 rounded-full sm:size-8"
+                                  tooltip={msg.community_social_friends_accept()}
+                                  aria-label={msg.community_social_friends_accept_aria({ name: p.name })}
+                                >
+                                  {actionPending && item.action === "accept" ? (
+                                    <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
+                                  ) : (
+                                    <Check className={actionPending ? "size-4" : "size-4 text-status-online"} />
+                                  )}
                                 </IconButton>
-                                <IconButton variant="secondary" size="icon" disabled={actionPending} onClick={() => { void incomingActions.act(item, "reject") }} className="size-11 rounded-full text-destructive sm:size-8" tooltip="Reject" aria-label={`Reject ${p.name}'s friend request`}>
+                                <IconButton
+                                  variant="secondary"
+                                  size="icon"
+                                  disabled={actionPending}
+                                  onClick={() => { void incomingActions.act(item, "reject") }}
+                                  className="size-11 rounded-full text-destructive sm:size-8"
+                                  tooltip={msg.community_social_friends_reject()}
+                                  aria-label={msg.community_social_friends_reject_aria({ name: p.name })}
+                                >
                                   {actionPending && item.action === "reject" ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : <X className="size-4" />}
                                 </IconButton>
                               </div>
@@ -926,7 +925,7 @@ export function FriendsPage({
                                     void incomingActions.retry(item)
                                   }}
                                 >
-                                  {common_action_retry()}
+                                  {msg.common_action_retry()}
                                 </Button>
                               </div>
                             )}
@@ -941,7 +940,7 @@ export function FriendsPage({
               {outgoing.length > 0 && (
                 <div className={incomingActions.items.length > 0 ? "mt-8" : ""}>
                   <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">
-                    {community_social_friends_outgoing_count({ count: String(outgoing.length) })}
+                    {msg.community_social_friends_outgoing_count({ count: String(outgoing.length) })}
                   </div>
                   <div ref={outgoingVirtualizer.containerRef} className="relative w-full shrink-0" style={{ height: outgoingVirtualizer.getTotalSize() }}>
                     {outgoingVirtualItems.map((virtualItem) => {
@@ -973,10 +972,12 @@ export function FriendsPage({
         onOpenChange={(next) => {
           if (!next && !removingRef.current) setPendingRemove(null)
         }}
-        title={`Remove ${activeRemoveTarget?.name} from friends?`}
-        description={community_social_friends_remove_confirm_desc()}
-        confirmLabel="Remove friend"
-        loadingLabel="Removing…"
+        title={msg.community_social_friends_remove_confirm_title({
+          name: activeRemoveTarget?.name ?? "",
+        })}
+        description={msg.community_social_friends_remove_confirm_desc()}
+        confirmLabel={msg.community_social_friends_remove()}
+        loadingLabel={msg.community_members_removing()}
         loading={removing}
         confirmTestId={tid.friendRemoveConfirm}
         actionClassName="min-h-11 sm:min-h-0"

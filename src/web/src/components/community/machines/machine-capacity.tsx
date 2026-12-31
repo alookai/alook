@@ -1,5 +1,11 @@
 "use client"
 
+import { community_billing_upgrade_view_plan } from "#paraglide/messages/community_billing_upgrade_view_plan"
+import { community_machines_capacity_aria } from "#paraglide/messages/community_machines_capacity_aria"
+import {
+  community_machines_capacity_loading_aria,
+} from "#paraglide/messages/community_machines_capacity_loading_aria"
+import { home_preview_machines_heading } from "#paraglide/messages/home_preview_machines_heading"
 import { ArrowRight } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -35,24 +41,43 @@ export function MachineCapacityUsage({ summary, onViewPlan }: { summary: Machine
             disabled={!summary}
             aria-label={
               summary
-                ? `Machines: ${owned} of ${limit} used, ${online} online, ${name} plan`
-                : "Machines loading"
+                ? community_machines_capacity_aria({ owned, limit, online, planName: name ?? "" })
+                : community_machines_capacity_loading_aria()
             }
             className={CAPACITY_USAGE_TRIGGER_CLASS}
           >
-            <CapacityUsageTriggerContent kind="machine" summary={summary} inUse={online} loadingLabel="Machines" />
+            <CapacityUsageTriggerContent
+              kind="machine"
+              summary={summary}
+              inUse={online}
+              loadingLabel={home_preview_machines_heading()}
+            />
           </button>
         }
       />
       <PopoverContent className="w-64 overflow-hidden p-0" side="bottom" align="start">
         <CapacityUsagePopoverBody
-          heading="Machines"
+          heading={home_preview_machines_heading()}
           planName={name}
           inUse={owned}
           limit={limit}
           inUseAriaLabel={`${owned} of ${limit} machine slots used`}
           ownedLabel={`${online} online`}
-          footer={<PopoverClose onClick={onViewPlan} render={<Button variant="ghost" size="sm" className="-mx-2 min-h-11 justify-between sm:min-h-8" />}>View plan<ArrowRight className="size-3.5" /></PopoverClose>}
+          footer={
+            <PopoverClose
+              onClick={onViewPlan}
+              render={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="-mx-2 min-h-11 justify-between sm:min-h-8"
+                />
+              }
+            >
+              {community_billing_upgrade_view_plan()}
+              <ArrowRight className="size-3.5" />
+            </PopoverClose>
+          }
         />
       </PopoverContent>
     </Popover>

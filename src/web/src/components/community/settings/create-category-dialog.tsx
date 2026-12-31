@@ -1,5 +1,7 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { community_channels_create_category } from "#paraglide/messages/community_channels_create_category"
 import { community_settings_category_create_title } from "#paraglide/messages/community_settings_category_create_title"
 import { community_settings_category_name_aria } from "#paraglide/messages/community_settings_category_name_aria"
 import { community_settings_category_name_placeholder } from "#paraglide/messages/community_settings_category_name_placeholder"
@@ -36,8 +38,12 @@ export function CreateCategoryDialog({ onClose, onCreate, canTogglePrivate = tru
       title={community_settings_category_create_title()}
       footer={(requestClose) => (
         <>
-          <Button variant="ghost" size="sm" onClick={requestClose}>Cancel</Button>
-          <Button size="sm" onClick={submit} disabled={!name.trim()}>Create category</Button>
+          <Button variant="ghost" size="sm" onClick={requestClose}>
+            {common_action_cancel()}
+          </Button>
+          <Button size="sm" onClick={submit} disabled={!name.trim()}>
+            {community_channels_create_category()}
+          </Button>
         </>
       )}
     >

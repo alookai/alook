@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   toastApiError: vi.fn(),
   servers: [] as Array<{ id: string }>,
+  joinPending: false,
 }))
 vi.mock("@/lib/api/client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/api/client")>(),
@@ -29,7 +30,9 @@ vi.mock("@/lib/api/client", async (importOriginal) => ({
 }))
 vi.mock("@/contexts/community/module-route", () => ({ useCommunityRouter: () => ({ push: mocks.push }) }))
 vi.mock("@/hooks/community/use-servers", () => ({ useServers: () => ({ servers: mocks.servers }) }))
-vi.mock("@/hooks/community/mutations/servers", () => ({ useJoinServer: () => ({ mutateAsync: mocks.join, isPending: false }) }))
+vi.mock("@/hooks/community/mutations/servers", () => ({
+  useJoinServer: () => ({ mutateAsync: mocks.join, isPending: mocks.joinPending }),
+}))
 vi.mock("sonner", () => ({ toast: Object.assign(mocks.toast, { success: mocks.toast }) }))
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
 import { CommunityInviteCard } from "./community-invite-card"
@@ -48,6 +51,7 @@ beforeEach(() => {
   mocks.toast.mockReset()
   mocks.toastApiError.mockReset()
   mocks.servers = []
+  mocks.joinPending = false
 })
 afterEach(async () => {
   for (const persister of persisters.splice(0)) persister.stopPersisting()
@@ -239,6 +243,20 @@ describe("actual invite card read ownership", () => {
     expect(eyebrowRow.parentElement).toHaveClass("min-w-0")
     if (action) expect(screen.getByRole("button", { name: action })).toBeVisible()
     else expect(screen.queryByRole("button")).toBeNull()
+    view.unmount()
+  })
+
+  it("retries failed initial load and shows Joining… while a join request is pending", async () => {
+    const owner = await createOwner()
+    mocks.api.mockRejectedValueOnce(new ApiError("Temporary error", 503))
+    const view = render(element(owner))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeVisible())
+    mocks.api.mockResolvedValueOnce(info())
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Join" })).toBeEnabled())
+    mocks.joinPending = true
+    view.rerender(element(owner))
+    expect(screen.getByRole("button", { name: "Joining…" })).toBeDisabled()
     view.unmount()
   })
 })

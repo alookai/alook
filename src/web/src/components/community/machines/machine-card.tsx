@@ -1,8 +1,17 @@
 "use client"
 
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
+import { common_status_online } from "#paraglide/messages/common_status_online"
 import {
   community_bots_local_triggers_delete_action,
 } from "#paraglide/messages/community_bots_local_triggers_delete_action"
+import { community_machines_card_copy_fix_prompt } from "#paraglide/messages/community_machines_card_copy_fix_prompt"
+import {
+  community_settings_computer_use_checking,
+} from "#paraglide/messages/community_settings_computer_use_checking"
+import {
+  community_shell_daemon_update_status_offline,
+} from "#paraglide/messages/community_shell_daemon_update_status_offline"
 import { community_machines_action_reconnect } from "#paraglide/messages/community_machines_action_reconnect"
 import { community_machines_actions_label } from "#paraglide/messages/community_machines_actions_label"
 import { community_machines_menu_disconnect } from "#paraglide/messages/community_machines_menu_disconnect"
@@ -298,7 +307,17 @@ function MachineCardBody({
               <span className="truncate text-base font-medium leading-snug text-foreground">
                 {machineName(machine)}
               </span>
-              <PresenceStatus online={isOnline} known={machine.status !== undefined} label={machine.status === undefined ? "Checking…" : isOnline ? "Online" : "Offline"} />
+              <PresenceStatus
+                online={isOnline}
+                known={machine.status !== undefined}
+                label={
+                  machine.status === undefined
+                    ? community_settings_computer_use_checking()
+                    : isOnline
+                      ? common_status_online()
+                      : community_shell_daemon_update_status_offline()
+                }
+              />
               {badgeStatus ? <ProtectionBadge status={badgeStatus} /> : null}
             </div>
             <span className="truncate text-xs text-muted-foreground">
@@ -350,7 +369,9 @@ function MachineCardBody({
                     ) : (
                       <Copy className="size-3" aria-hidden />
                     )}
-                    <span>{copiedFixPrompt ? "Copied" : "Copy fix prompt"}</span>
+                    <span>
+                      {copiedFixPrompt ? common_state_copied() : community_machines_card_copy_fix_prompt()}
+                    </span>
                   </Button>
                 )}
               >
@@ -468,7 +489,7 @@ function MachineCardBody({
             variant="secondary"
             size="sm"
             loading={reconnecting}
-            loadingText="Reconnecting…"
+            loadingText={community_machines_state_reconnecting()}
             data-onboarding-target="reconnect-machine"
             data-onboarding-id={machine.id}
             data-reconnecting={reconnecting ? "true" : undefined}

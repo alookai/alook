@@ -1,10 +1,13 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
+import { community_members_adding } from "#paraglide/messages/community_members_adding"
+import { community_members_load_more } from "#paraglide/messages/community_members_load_more"
 import { community_members_search_placeholder } from "#paraglide/messages/community_members_search_placeholder"
 import {
   community_messages_annotate_action_add,
 } from "#paraglide/messages/community_messages_annotate_action_add"
+import { download_state_loading } from "#paraglide/messages/download_state_loading"
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -96,7 +99,7 @@ export const AddMemberRow = memo(function AddMemberRow({
       <Button
         size="sm"
         loading={adding}
-        loadingText="Adding…"
+        loadingText={community_members_adding()}
         disabled={disabled || restricted}
         onClick={() => onAdd(candidate.userId)}
       >
@@ -295,7 +298,7 @@ export function AddMembersDialog({
                   disabled={loadingMore}
                   onClick={() => { source.capture()(); onLoadMore() }}
                 >
-                  {loadingMore ? "Loading…" : "Load more"}
+                  {loadingMore ? download_state_loading() : community_members_load_more()}
                 </Button>
               </div>
             )}

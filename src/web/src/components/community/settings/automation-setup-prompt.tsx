@@ -1,6 +1,12 @@
 "use client"
 
-import { community_settings_automation_setup_prompt_desc } from "#paraglide/messages/community_settings_automation_setup_prompt_desc"
+import { common_prompt_copied } from "#paraglide/messages/common_prompt_copied"
+import {
+  community_settings_automation_prompt_copy_failed,
+} from "#paraglide/messages/community_settings_automation_prompt_copy_failed"
+import {
+  community_settings_automation_setup_prompt_desc,
+} from "#paraglide/messages/community_settings_automation_setup_prompt_desc"
 import { community_settings_automation_setup_prompt_label } from "#paraglide/messages/community_settings_automation_setup_prompt_label"
 import { community_settings_automation_setup_prompt_toggle } from "#paraglide/messages/community_settings_automation_setup_prompt_toggle"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -53,7 +59,11 @@ export function AutomationSetupPrompt() {
             role="status"
             className={copyState === "error" ? "block text-xs leading-5 text-muted-foreground" : "sr-only"}
           >
-            {copyState === "copied" ? "Prompt copied" : copyState === "error" ? "Copy failed. Select the prompt and copy it manually." : ""}
+            {copyState === "copied"
+              ? common_prompt_copied()
+              : copyState === "error"
+                ? community_settings_automation_prompt_copy_failed()
+                : ""}
           </span>
         </div>
       ) : null}

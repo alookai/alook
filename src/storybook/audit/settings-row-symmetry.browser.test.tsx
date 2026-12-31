@@ -135,9 +135,11 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
         <AutomationCodeForm pending={false} onCancel={() => {}} onSave={async () => {}} />,
         widthPx,
       )
-      const sdkSwitches = Array.from(host.querySelectorAll<HTMLLabelElement>("label"))
-        .filter((label) => label.textContent?.includes("Full app access"))
-        .map((label) => label.querySelector<HTMLElement>('[role="switch"]')!)
+      const sdkSwitches = Array.from(
+        host.querySelectorAll<HTMLElement>(
+          '[role="switch"][aria-describedby^="automation-perm-desc-sdk."]',
+        ),
+      )
       expect(sdkSwitches).toHaveLength(2)
       flushSync(() => {
         for (const sw of sdkSwitches) sw.click()

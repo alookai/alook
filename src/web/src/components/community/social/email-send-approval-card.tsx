@@ -1,5 +1,14 @@
 "use client"
 
+import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
+import { community_social_email_attachment_many } from "#paraglide/messages/community_social_email_attachment_many"
+import { community_social_email_attachment_one } from "#paraglide/messages/community_social_email_attachment_one"
+import { community_social_email_declined_not_sent } from "#paraglide/messages/community_social_email_declined_not_sent"
+import { community_social_email_expired_not_sent } from "#paraglide/messages/community_social_email_expired_not_sent"
+import { community_social_email_send_label } from "#paraglide/messages/community_social_email_send_label"
+import { community_social_email_sent_at } from "#paraglide/messages/community_social_email_sent_at"
+import { community_social_request_decline } from "#paraglide/messages/community_social_request_decline"
+import { community_social_request_declining } from "#paraglide/messages/community_social_request_declining"
 import { common_label_to } from "#paraglide/messages/common_label_to"
 import { community_social_email_approval_aria } from "#paraglide/messages/community_social_email_approval_aria"
 import { community_social_email_bcc } from "#paraglide/messages/community_social_email_bcc"
@@ -175,7 +184,9 @@ export function EmailSendApprovalCard({
             <div className="flex items-center gap-1.5 rounded-lg bg-muted/40 px-2.5 py-1 text-xs">
               <FileText aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="font-medium tabular-nums text-foreground">
-                {summary.attachmentCount === 1 ? "1 attachment" : `${summary.attachmentCount} attachments`}
+                {summary.attachmentCount === 1
+                  ? community_social_email_attachment_one()
+                  : community_social_email_attachment_many({ count: summary.attachmentCount })}
               </span>
             </div>
           </div>
@@ -184,11 +195,17 @@ export function EmailSendApprovalCard({
         {status === "approved" ? (
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <CircleCheck aria-hidden className="size-3.5 shrink-0 text-status-online" />
-            <span>{resolvedLabel ? `Sent · ${resolvedLabel}` : "Sent"}</span>
+            <span>
+              {resolvedLabel
+                ? community_social_email_sent_at({ time: resolvedLabel })
+                : community_social_email_status_sent()}
+            </span>
           </div>
         ) : status === "rejected" || status === "expired" ? (
           <div className="text-xs text-muted-foreground">
-            {status === "rejected" ? "Declined — email was not sent." : "Approval expired — email was not sent."}
+            {status === "rejected"
+              ? community_social_email_declined_not_sent()
+              : community_social_email_expired_not_sent()}
           </div>
         ) : null}
       </article>
@@ -197,11 +214,28 @@ export function EmailSendApprovalCard({
         <>
           {error ? <p role="alert" className="wrap-anywhere text-sm text-destructive">{error}</p> : null}
           <div className="flex justify-start gap-2" aria-busy={Boolean(submitting)}>
-            <Button type="button" size="lg" disabled={Boolean(submitting)} data-testid={tid.emailSendApprove} onClick={() => { void runAction("approve") }}>
-              {submitting === "approve" ? "Sending…" : "Send email"}
+            <Button
+              type="button"
+              size="lg"
+              disabled={Boolean(submitting)}
+              data-testid={tid.emailSendApprove}
+              onClick={() => { void runAction("approve") }}
+            >
+              {submitting === "approve"
+                ? auth_state_sending()
+                : community_social_email_send_label()}
             </Button>
-            <Button type="button" size="lg" variant="ghost" disabled={Boolean(submitting)} data-testid={tid.emailSendDecline} onClick={() => { void runAction("reject") }}>
-              {submitting === "reject" ? "Declining…" : "Decline"}
+            <Button
+              type="button"
+              size="lg"
+              variant="ghost"
+              disabled={Boolean(submitting)}
+              data-testid={tid.emailSendDecline}
+              onClick={() => { void runAction("reject") }}
+            >
+              {submitting === "reject"
+                ? community_social_request_declining()
+                : community_social_request_decline()}
             </Button>
           </div>
         </>

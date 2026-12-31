@@ -31,6 +31,7 @@ import { community_settings_server_theme_use_full_dark } from "#paraglide/messag
 import { community_settings_server_theme_use_prefix } from "#paraglide/messages/community_settings_server_theme_use_prefix"
 import { community_settings_theme_mode_dark } from "#paraglide/messages/community_settings_theme_mode_dark"
 import { community_settings_theme_mode_light } from "#paraglide/messages/community_settings_theme_mode_light"
+import { tools_mcp_server_trigger } from "#paraglide/messages/tools_mcp_server_trigger"
 import {
   canListPartnerThemePackInCatalog,
 } from "@alook/shared/partner-theme-pack"
@@ -199,7 +200,7 @@ function SplitPreviewPaneContent({
       <div className={styles.previewMain} aria-hidden="true">
         <div className={styles.previewMsg}>
           <span className="truncate text-xs font-semibold leading-snug text-foreground">
-            {serverName || "Server"}
+            {serverName || tools_mcp_server_trigger()}
           </span>
           <span className="text-xs leading-tight text-muted-foreground">
             {community_settings_server_theme_preview_live()}

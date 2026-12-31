@@ -1,5 +1,6 @@
 "use client"
 
+import { community_settings_close_tooltip } from "#paraglide/messages/community_settings_close_tooltip"
 import { cn } from "@/lib/utils"
 import type { LucideIcon } from "lucide-react"
 import { Fragment, type ComponentProps, type ReactNode } from "react"
@@ -81,7 +82,7 @@ export function SettingsShell<Value extends string>({
           className="size-11 sm:size-8"
           onClick={onClose}
           disabled={disabled}
-          tooltip="Close settings"
+          tooltip={community_settings_close_tooltip()}
           data-testid={tid.settingsClose}
         >
           <X className="size-4" />

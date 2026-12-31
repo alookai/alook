@@ -1,8 +1,11 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { community_channels_create_channel } from "#paraglide/messages/community_channels_create_channel"
 import { community_members_bot_permissions } from "#paraglide/messages/community_members_bot_permissions"
 import { community_members_perm_read_only } from "#paraglide/messages/community_members_perm_read_only"
 import { community_pages_doc_editor_hint_prefix } from "#paraglide/messages/community_pages_doc_editor_hint_prefix"
+import { community_pages_slides_text } from "#paraglide/messages/community_pages_slides_text"
 import { community_settings_advanced_label } from "#paraglide/messages/community_settings_advanced_label"
 import { community_settings_channel_bot_permissions_info_aria } from "#paraglide/messages/community_settings_channel_bot_permissions_info_aria"
 import { community_settings_channel_bot_permissions_tighten_note } from "#paraglide/messages/community_settings_channel_bot_permissions_tighten_note"
@@ -11,6 +14,8 @@ import { community_settings_channel_name_aria } from "#paraglide/messages/commun
 import { community_settings_channel_read_only_aria } from "#paraglide/messages/community_settings_channel_read_only_aria"
 import { community_settings_channel_read_only_desc } from "#paraglide/messages/community_settings_channel_read_only_desc"
 import { community_settings_channel_type_aria } from "#paraglide/messages/community_settings_channel_type_aria"
+import { community_settings_channel_type_forum } from "#paraglide/messages/community_settings_channel_type_forum"
+import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { useId } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
@@ -94,8 +99,12 @@ export function CreateChannelDialog({
       || (canEditDefaultNotificationLevel && defaultNotificationLevel !== initialDefaultNotif)
 
   const options: { value: ChannelType; label: string; desc: string }[] = [
-    { value: "text", label: "Text", desc: "Send messages, images, emoji, and opinions" },
-    { value: "forum", label: "Forum", desc: "Create a space for organized discussions" },
+    { value: "text", label: community_pages_slides_text(), desc: "Send messages, images, emoji, and opinions" },
+    {
+      value: "forum",
+      label: community_settings_channel_type_forum(),
+      desc: "Create a space for organized discussions",
+    },
   ]
   const selectedBotPermissionOption =
     CHANNEL_BOT_PERMISSION_OPTIONS.find((o) => o.value === botDefaultPermission) ?? CHANNEL_BOT_PERMISSION_OPTIONS[0]!
@@ -259,8 +268,17 @@ export function CreateChannelDialog({
       title={`${editing ? "Edit channel" : "New channel"}${category ? ` in ${category}` : ""}`}
       footer={(requestClose) => (
         <>
-          <Button variant="ghost" size="sm" onClick={requestClose}>Cancel</Button>
-          <Button size="sm" data-testid={tid.createChannelSubmit} onClick={submit} disabled={!namePreview.slug || (editing && !dirty)}>{editing ? "Save" : "Create Channel"}</Button>
+          <Button variant="ghost" size="sm" onClick={requestClose}>
+            {common_action_cancel()}
+          </Button>
+          <Button
+            size="sm"
+            data-testid={tid.createChannelSubmit}
+            onClick={submit}
+            disabled={!namePreview.slug || (editing && !dirty)}
+          >
+            {editing ? tools_codex_save_prefix().trim() : community_channels_create_channel()}
+          </Button>
         </>
       )}
     >

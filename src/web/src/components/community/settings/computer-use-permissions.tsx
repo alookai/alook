@@ -2,6 +2,12 @@
 
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_state_opening } from "#paraglide/messages/common_state_opening"
+import {
+  community_settings_computer_use_ax_reset_hint_prefix,
+} from "#paraglide/messages/community_settings_computer_use_ax_reset_hint_prefix"
+import {
+  community_settings_computer_use_ax_reset_hint_suffix,
+} from "#paraglide/messages/community_settings_computer_use_ax_reset_hint_suffix"
 import { community_settings_computer_use_accessibility_desc } from "#paraglide/messages/community_settings_computer_use_accessibility_desc"
 import { community_settings_computer_use_allow_accessibility } from "#paraglide/messages/community_settings_computer_use_allow_accessibility"
 import { community_settings_computer_use_allow_screen_recording } from "#paraglide/messages/community_settings_computer_use_allow_screen_recording"
@@ -203,9 +209,11 @@ export function ComputerUsePermissions({
               })()}
               hint={showAxResetHint && !axGranted ? (
                 <Alert variant="warning" compact className="mt-1.5">
-                  Already turned on in System Settings? Click{" "}
-                  <span className="font-medium text-foreground">Reset permissions</span> below to clear
-                  an old macOS entry, then turn it on again.
+                  {community_settings_computer_use_ax_reset_hint_prefix()}{" "}
+                  <span className="font-medium text-foreground">
+                    {community_settings_computer_use_reset_label()}
+                  </span>{" "}
+                  {community_settings_computer_use_ax_reset_hint_suffix()}
                 </Alert>
               ) : null}
               granted={axGranted}

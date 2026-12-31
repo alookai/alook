@@ -1,5 +1,34 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
+import { community_settings_notif_bot_all_hint } from "#paraglide/messages/community_settings_notif_bot_all_hint"
+import {
+  community_settings_notif_bot_forbidden_title,
+} from "#paraglide/messages/community_settings_notif_bot_forbidden_title"
+import {
+  community_settings_notif_bot_mentions_hint,
+} from "#paraglide/messages/community_settings_notif_bot_mentions_hint"
+import {
+  community_settings_notif_bot_mentions_label,
+} from "#paraglide/messages/community_settings_notif_bot_mentions_label"
+import { community_settings_notif_bot_off_hint } from "#paraglide/messages/community_settings_notif_bot_off_hint"
+import {
+  community_settings_notif_bot_refresh_error,
+} from "#paraglide/messages/community_settings_notif_bot_refresh_error"
+import { community_settings_notif_for_bot_aria } from "#paraglide/messages/community_settings_notif_for_bot_aria"
+import { community_bots_pii_status_off } from "#paraglide/messages/community_bots_pii_status_off"
+import {
+  community_settings_notif_use_server_default,
+} from "#paraglide/messages/community_settings_notif_use_server_default"
+import {
+  community_settings_notif_use_server_default_hint,
+} from "#paraglide/messages/community_settings_notif_use_server_default_hint"
+import {
+  community_settings_notif_your_server_aria,
+} from "#paraglide/messages/community_settings_notif_your_server_aria"
+import { community_settings_trust_notif_all } from "#paraglide/messages/community_settings_trust_notif_all"
+import { community_settings_trust_notif_mentions } from "#paraglide/messages/community_settings_trust_notif_mentions"
 import { community_settings_server_notif_actor_aria } from "#paraglide/messages/community_settings_server_notif_actor_aria"
 import { community_settings_server_notif_actor_self } from "#paraglide/messages/community_settings_server_notif_actor_self"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -71,11 +100,23 @@ export function SettingsNotifications({
       ? USE_SERVER_DEFAULT
       : resolveServerNotificationDisplayLevel(level, serverDefaultNotificationLevel)
   const botDisplayName = selectedBot?.name ?? "This bot"
-  const serverDefaultLabel = serverDefaultNotificationLevel === "mentions" ? "Only @mentions" : "All messages"
+  const serverDefaultLabel =
+    serverDefaultNotificationLevel === "mentions"
+      ? community_settings_trust_notif_mentions()
+      : community_settings_trust_notif_all()
   const botCopy = {
-    all: { label: "All messages", hint: "Every new message" },
-    mentions: { label: "Only when @mentioned (Recommended)", hint: "Only when @mentioned or replied to" },
-    nothing: { label: "Off", hint: "Never wakes up here" },
+    all: {
+      label: community_settings_trust_notif_all(),
+      hint: community_settings_notif_bot_all_hint(),
+    },
+    mentions: {
+      label: community_settings_notif_bot_mentions_label(),
+      hint: community_settings_notif_bot_mentions_hint(),
+    },
+    nothing: {
+      label: community_bots_pii_status_off(),
+      hint: community_settings_notif_bot_off_hint(),
+    },
   } as const
   const humanHint: Partial<Record<"all" | "mentions" | "nothing", string>> = {
     all: "Alert for every new message on this server",
@@ -91,8 +132,8 @@ export function SettingsNotifications({
       ? [{
           value: USE_SERVER_DEFAULT,
           raw: null,
-          label: `Use server default (${serverDefaultLabel})`,
-          hint: "Follows this server's default setting",
+          label: community_settings_notif_use_server_default({ level: serverDefaultLabel }),
+          hint: community_settings_notif_use_server_default_hint(),
         }]
       : []),
     ...NOTIF_LEVELS.map((l) => ({
@@ -127,7 +168,7 @@ export function SettingsNotifications({
             disabled={prefsQuery.isFetching}
             onClick={() => { void prefsQuery.refetch() }}
           >
-            {prefsQuery.isFetching ? "Retrying…" : "Retry"}
+            {prefsQuery.isFetching ? common_state_retrying() : common_action_retry()}
           </Button>
         </div>
       )}
@@ -156,14 +197,22 @@ export function SettingsNotifications({
           as="div"
           source="server_bot_notifications"
           error={botSetting.error}
-          title={botSetting.forbidden ? "This bot cannot access this server." : "Couldn't refresh bot notifications."}
+          title={
+            botSetting.forbidden
+              ? community_settings_notif_bot_forbidden_title()
+              : community_settings_notif_bot_refresh_error()
+          }
           retrying={botSetting.isFetching}
           onRetry={() => { void botSetting.refetch() }}
         />
       )}
       <RadioGroup
         value={selectedLevel}
-        aria-label={botId ? `Notifications for ${botDisplayName}` : "Your server notifications"}
+        aria-label={
+          botId
+            ? community_settings_notif_for_bot_aria({ name: botDisplayName })
+            : community_settings_notif_your_server_aria()
+        }
         onValueChange={(value) => {
           const choice = levels.find((item) => item.value === value)
           if (choice) update(choice.value, choice.raw)

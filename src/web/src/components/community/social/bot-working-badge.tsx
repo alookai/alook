@@ -1,5 +1,17 @@
 "use client"
 
+import {
+  community_social_bot_working_parallel_compact_many,
+} from "#paraglide/messages/community_social_bot_working_parallel_compact_many"
+import {
+  community_social_bot_working_parallel_compact_one,
+} from "#paraglide/messages/community_social_bot_working_parallel_compact_one"
+import {
+  community_social_bot_working_parallel_many,
+} from "#paraglide/messages/community_social_bot_working_parallel_many"
+import {
+  community_social_bot_working_parallel_one,
+} from "#paraglide/messages/community_social_bot_working_parallel_one"
 import { community_social_parallel_tasks_heading } from "#paraglide/messages/community_social_parallel_tasks_heading"
 import type { BotCloneSummary } from "@alook/shared"
 import { ChevronRight } from "@/components/icons/lucide"
@@ -88,10 +100,14 @@ export function BotWorkingBadgeView({
         aria-label={
           compact
             ? showActiveCount
-              ? `${label} ${activeTaskCount} parallel ${activeTaskCount === 1 ? "task" : "tasks"}`
+              ? activeTaskCount === 1
+                ? community_social_bot_working_parallel_compact_one({ label, count: activeTaskCount })
+                : community_social_bot_working_parallel_compact_many({ label, count: activeTaskCount })
               : label
             : showActiveCount
-              ? `${authorName}: ${label} ${activeTaskCount} parallel ${activeTaskCount === 1 ? "task" : "tasks"}`
+              ? activeTaskCount === 1
+                ? community_social_bot_working_parallel_one({ authorName, label, count: activeTaskCount })
+                : community_social_bot_working_parallel_many({ authorName, label, count: activeTaskCount })
               : `${authorName}: ${label}`
         }
         className={badgeClasses}
@@ -135,7 +151,11 @@ export function BotWorkingBadgeView({
             data-slot="bot-working-badge"
             data-interactive="true"
             data-testid={tid.botWorkingHeaderBadge(botId)}
-            aria-label={`${authorName}: ${label} ${activeTaskCount} parallel ${activeTaskCount === 1 ? "task" : "tasks"}`}
+            aria-label={
+              activeTaskCount === 1
+                ? community_social_bot_working_parallel_one({ authorName, label, count: activeTaskCount })
+                : community_social_bot_working_parallel_many({ authorName, label, count: activeTaskCount })
+            }
             className={badgeClasses}
             onPointerDown={(event) => { event.stopPropagation() }}
             onClick={(event) => { event.stopPropagation() }}

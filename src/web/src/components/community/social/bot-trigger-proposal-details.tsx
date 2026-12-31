@@ -1,5 +1,20 @@
 "use client"
 
+import { common_label_name } from "#paraglide/messages/common_label_name"
+import {
+  community_bots_webhook_security_key_label,
+} from "#paraglide/messages/community_bots_webhook_security_key_label"
+import { community_settings_profile_status_label } from "#paraglide/messages/community_settings_profile_status_label"
+import { community_settings_trust_tab_access } from "#paraglide/messages/community_settings_trust_tab_access"
+import { community_social_bot_trigger_emails_read } from "#paraglide/messages/community_social_bot_trigger_emails_read"
+import { community_social_bot_trigger_folder } from "#paraglide/messages/community_social_bot_trigger_folder"
+import { community_social_bot_trigger_groups } from "#paraglide/messages/community_social_bot_trigger_groups"
+import {
+  community_social_bot_trigger_login_details,
+} from "#paraglide/messages/community_social_bot_trigger_login_details"
+import { community_social_bot_trigger_pairing } from "#paraglide/messages/community_social_bot_trigger_pairing"
+import { community_social_bot_trigger_region } from "#paraglide/messages/community_social_bot_trigger_region"
+import { community_social_bot_trigger_sending } from "#paraglide/messages/community_social_bot_trigger_sending"
 import { community_social_bot_trigger_account } from "#paraglide/messages/community_social_bot_trigger_account"
 import { community_social_bot_trigger_allowed_senders } from "#paraglide/messages/community_social_bot_trigger_allowed_senders"
 import { community_social_bot_trigger_app_id } from "#paraglide/messages/community_social_bot_trigger_app_id"
@@ -138,46 +153,82 @@ export function BotTriggerProposalDetails({
 
   if (request.action === "update" && request.update) {
     const u = request.update
-    const rows: Array<{ key: string; label: string; value: string; mono?: boolean }> = [
-      u.name !== undefined && { key: "name", label: "Name", value: u.name },
+    type ProposalRow = { key: string; label: string; value: string; mono?: boolean }
+    const candidateRows: Array<ProposalRow | false | undefined> = [
+      u.name !== undefined && { key: "name", label: common_label_name(), value: u.name },
       u.enabled !== undefined && {
         key: "enabled",
-        label: "Status",
+        label: community_settings_profile_status_label(),
         value: u.enabled ? "Turn on" : "Pause",
       },
-      u.feishuRegion !== undefined && { key: "feishuRegion", label: "Region", value: u.feishuRegion === "global" ? "Lark" : "Feishu" },
-      u.feishuAppId !== undefined && { key: "feishuAppId", label: "App ID", value: u.feishuAppId, mono: true },
+      u.feishuRegion !== undefined && {
+        key: "feishuRegion",
+        label: community_social_bot_trigger_region(),
+        value: u.feishuRegion === "global" ? "Lark" : "Feishu",
+      },
+      u.feishuAppId !== undefined && {
+        key: "feishuAppId",
+        label: community_social_bot_trigger_app_id(),
+        value: u.feishuAppId,
+        mono: true,
+      },
       u.accessPolicy !== undefined && {
         key: "accessPolicy",
-        label: "Access",
+        label: community_settings_trust_tab_access(),
         value: u.accessPolicy === "anyone" ? "Anyone" : "Approved senders only",
       },
-      u.requireMentionInGroups !== undefined && { key: "requireMentionInGroups", label: "Groups", value: u.requireMentionInGroups ? "@mention only" : "All messages" },
+      u.requireMentionInGroups !== undefined && {
+        key: "requireMentionInGroups",
+        label: community_social_bot_trigger_groups(),
+        value: u.requireMentionInGroups ? "@mention only" : "All messages",
+      },
       u.requireSecret !== undefined && {
         key: "requireSecret",
-        label: "Security key",
+        label: community_bots_webhook_security_key_label(),
         value: u.requireSecret ? "Enable" : "Disable",
       },
       u.rotateCredentials && {
         key: "rotate",
-        label: "Login details",
+        label: community_social_bot_trigger_login_details(),
         value: "Generate a new link & security key",
       },
       u.updateCredentials && {
         key: "updateCreds",
-        label: "Login details",
+        label: community_social_bot_trigger_login_details(),
         value: meta.category === "email"
           ? "Update Google App Password"
           : showSecretInputs
             ? "Update key (you'll enter it below)"
             : "Update key",
       },
-      u.accountEmail !== undefined && { key: "accountEmail", label: "Account", value: u.accountEmail, mono: true },
-      u.outboundPolicy !== undefined && { key: "outboundPolicy", label: "Sending", value: formatEmailOutboundPolicyLabel(u.outboundPolicy) },
-      u.folderOrLabel !== undefined && { key: "folderOrLabel", label: "Folder", value: formatEmailFolderLabel(u.folderOrLabel) },
-      u.readScope !== undefined && { key: "readScope", label: "Emails it can read", value: formatEmailReadScopeLabel(u.readScope) },
-      u.regeneratePairingCode && { key: "pairing", label: "Pairing", value: "Generate new 6-digit code" },
-    ].filter((row): row is { key: string; label: string; value: string; mono?: boolean } => Boolean(row))
+      u.accountEmail !== undefined && {
+        key: "accountEmail",
+        label: community_social_bot_trigger_account(),
+        value: u.accountEmail,
+        mono: true,
+      },
+      u.outboundPolicy !== undefined && {
+        key: "outboundPolicy",
+        label: community_social_bot_trigger_sending(),
+        value: formatEmailOutboundPolicyLabel(u.outboundPolicy),
+      },
+      u.folderOrLabel !== undefined && {
+        key: "folderOrLabel",
+        label: community_social_bot_trigger_folder(),
+        value: formatEmailFolderLabel(u.folderOrLabel),
+      },
+      u.readScope !== undefined && {
+        key: "readScope",
+        label: community_social_bot_trigger_emails_read(),
+        value: formatEmailReadScopeLabel(u.readScope),
+      },
+      u.regeneratePairingCode && {
+        key: "pairing",
+        label: community_social_bot_trigger_pairing(),
+        value: "Generate new 6-digit code",
+      },
+    ]
+    const rows = candidateRows.filter((row): row is ProposalRow => Boolean(row))
 
     return (
       <div className="space-y-2 pt-1 text-xs">

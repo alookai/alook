@@ -1,6 +1,16 @@
 "use client"
 
-import { community_social_server_setup_invited_members_aria } from "#paraglide/messages/community_social_server_setup_invited_members_aria"
+import { community_channels_dm_mention_creating } from "#paraglide/messages/community_channels_dm_mention_creating"
+import { community_settings_create_server_submit } from "#paraglide/messages/community_settings_create_server_submit"
+import { community_social_email_status_declined } from "#paraglide/messages/community_social_email_status_declined"
+import { community_social_request_approved } from "#paraglide/messages/community_social_request_approved"
+import { community_social_request_decline } from "#paraglide/messages/community_social_request_decline"
+import { community_social_request_declining } from "#paraglide/messages/community_social_request_declining"
+import { community_social_server_setup_proposal } from "#paraglide/messages/community_social_server_setup_proposal"
+import { tools_mcp_server_trigger } from "#paraglide/messages/tools_mcp_server_trigger"
+import {
+  community_social_server_setup_invited_members_aria,
+} from "#paraglide/messages/community_social_server_setup_invited_members_aria"
 import { community_social_server_setup_open } from "#paraglide/messages/community_social_server_setup_open"
 import { community_social_server_setup_request_aria } from "#paraglide/messages/community_social_server_setup_request_aria"
 import { community_social_waiting_bot_owner_approval } from "#paraglide/messages/community_social_waiting_bot_owner_approval"
@@ -108,7 +118,9 @@ export function ServerSetupRequestCard({
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-muted-foreground">
-                {pending ? "New server proposal" : "Server"}
+                {pending
+                  ? community_social_server_setup_proposal()
+                  : tools_mcp_server_trigger()}
               </span>
               {!pending && (
                 <Badge
@@ -118,7 +130,11 @@ export function ServerSetupRequestCard({
                   {request.status === "approved"
                     ? <Check aria-hidden className="size-3" />
                     : <X aria-hidden className="size-3" />}
-                  <span>{request.status === "approved" ? "Approved" : "Declined"}</span>
+                  <span>
+                    {request.status === "approved"
+                      ? community_social_request_approved()
+                      : community_social_email_status_declined()}
+                  </span>
                 </Badge>
               )}
             </div>
@@ -204,7 +220,9 @@ export function ServerSetupRequestCard({
               data-testid={tid.serverSetupApprove}
               onClick={() => submit("approve")}
             >
-              {decide.isPending && decide.variables?.decision === "approve" ? "Creating…" : "Create server"}
+              {decide.isPending && decide.variables?.decision === "approve"
+                ? community_channels_dm_mention_creating()
+                : community_settings_create_server_submit()}
             </Button>
             <Button
               size="lg"
@@ -213,7 +231,9 @@ export function ServerSetupRequestCard({
               data-testid={tid.serverSetupDecline}
               onClick={() => submit("decline")}
             >
-              {decide.isPending && decide.variables?.decision === "decline" ? "Declining…" : "Decline"}
+              {decide.isPending && decide.variables?.decision === "decline"
+                ? community_social_request_declining()
+                : community_social_request_decline()}
             </Button>
           </div>
         </div>

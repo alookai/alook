@@ -1,5 +1,17 @@
 "use client"
 
+import { community_social_bot_marks_empty_active } from "#paraglide/messages/community_social_bot_marks_empty_active"
+import { community_social_bot_marks_empty_idle } from "#paraglide/messages/community_social_bot_marks_empty_idle"
+import {
+  community_social_bot_parallel_empty_active,
+} from "#paraglide/messages/community_social_bot_parallel_empty_active"
+import { community_social_bot_parallel_empty_idle } from "#paraglide/messages/community_social_bot_parallel_empty_idle"
+import { community_messages_media_stop } from "#paraglide/messages/community_messages_media_stop"
+import { community_social_bot_stop_aria } from "#paraglide/messages/community_social_bot_stop_aria"
+import { community_social_bot_stopping } from "#paraglide/messages/community_social_bot_stopping"
+import { community_social_bot_stopping_aria } from "#paraglide/messages/community_social_bot_stopping_aria"
+import { community_social_show_less } from "#paraglide/messages/community_social_show_less"
+import { community_channels_dm_tasks_show_more } from "#paraglide/messages/community_channels_dm_tasks_show_more"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { community_shell_inbox_no_marked_messages } from "#paraglide/messages/community_shell_inbox_no_marked_messages"
 import { community_social_bot_activity_heading } from "#paraglide/messages/community_social_bot_activity_heading"
@@ -214,7 +226,7 @@ export function BotMarkStickerView({
                               onClick={() => toggleNote(mark.id)}
                               className={styles.toggleNote}
                             >
-                              {noteExpanded ? "Show less" : "Show more"}
+                              {noteExpanded ? community_social_show_less() : community_channels_dm_tasks_show_more()}
                             </button>
                           )}
                         </>
@@ -303,7 +315,9 @@ export function BotMarkStickerView({
               data-testid={tid.botMarkStickerStop}
               onClick={onStop}
               disabled={stopPending}
-              aria-label={stopPending ? "Stopping bot" : "Stop bot"}
+              aria-label={
+                stopPending ? community_social_bot_stopping_aria() : community_social_bot_stop_aria()
+              }
               className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
               {stopPending ? (
@@ -311,7 +325,7 @@ export function BotMarkStickerView({
               ) : (
                 <CircleStop className="size-3" aria-hidden />
               )}
-              <span>{stopPending ? "Stopping…" : "Stop"}</span>
+              <span>{stopPending ? community_social_bot_stopping() : community_messages_media_stop()}</span>
             </Button>
           ) : countStampText ? (
             <span
@@ -362,8 +376,8 @@ export function BotMarkStickerView({
               emptyLabel="No parallel tasks"
               emptyDescription={
                 active
-                  ? "Working on its current task. Extra chats appear here when this bot splits work."
-                  : "Appears here when this bot splits work into extra chats at the same time."
+                  ? community_social_bot_parallel_empty_active()
+                  : community_social_bot_parallel_empty_idle()
               }
               className={styles.bodySurface}
               viewportClassName="rounded-b-xl"
@@ -405,8 +419,8 @@ function EmptyMarks({ active }: { active: boolean }) {
         label={community_shell_inbox_no_marked_messages()}
         description={
           active
-            ? "Working without a marked message. Messages this bot marks appear here."
-            : "Messages this bot marks with notes while working appear here."
+            ? community_social_bot_marks_empty_active()
+            : community_social_bot_marks_empty_idle()
         }
       />
     </div>

@@ -2,11 +2,19 @@
 
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { common_loading_channels } from "#paraglide/messages/common_loading_channels"
+import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
 import { community_settings_channels_admin_only } from "#paraglide/messages/community_settings_channels_admin_only"
 import { community_settings_channels_change_hint } from "#paraglide/messages/community_settings_channels_change_hint"
 import { community_settings_channels_created_sr } from "#paraglide/messages/community_settings_channels_created_sr"
 import { community_settings_channels_creator_sr } from "#paraglide/messages/community_settings_channels_creator_sr"
+import {
+  community_settings_channels_default_notif_aria,
+} from "#paraglide/messages/community_settings_channels_default_notif_aria"
 import { community_settings_channels_deleted_user } from "#paraglide/messages/community_settings_channels_deleted_user"
+import { community_settings_channels_group_aria } from "#paraglide/messages/community_settings_channels_group_aria"
+import {
+  community_settings_channels_server_default,
+} from "#paraglide/messages/community_settings_channels_server_default"
 import { community_shell_server_no_channels } from "#paraglide/messages/community_shell_server_no_channels"
 import { community_settings_channels_load_error } from "#paraglide/messages/community_settings_channels_load_error"
 import { community_settings_channels_server_default_prefix } from "#paraglide/messages/community_settings_channels_server_default_prefix"
@@ -130,7 +138,7 @@ export function ServerSettingsChannelsView({
             size="sm"
             className="h-11 sm:h-8"
             loading={isFetching}
-            loadingText="Retrying…"
+            loadingText={common_state_retrying()}
             onClick={onRetry}
           >
             <span>{common_action_retry()}</span>
@@ -159,11 +167,15 @@ export function ServerSettingsChannelsView({
       {groupedChannels && groupedChannels.map(([id, group]) => {
         const open = !collapsed.has(id)
         return (
-          <section key={id} aria-label={`Group: ${group.name}`} className="mb-4">
+          <section
+            key={id}
+            aria-label={community_settings_channels_group_aria({ name: group.name })}
+            className="mb-4"
+          >
             <button
               type="button"
               data-slot="channel-category-header"
-              aria-label={`Group: ${group.name}`}
+              aria-label={community_settings_channels_group_aria({ name: group.name })}
               aria-expanded={open}
               className={cn(CHANNEL_CATEGORY_HEADER_CLASS, "min-h-11 cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-0")}
               onClick={() => setCollapsed((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next })}
@@ -196,7 +208,7 @@ export function ServerSettingsChannelsView({
                       disabled={isPending || !onSetChannelDefaultNotificationLevel || noAccess}
                       data-testid={tid.settingsChannelNotifSelect(channel.id)}
                       data-notif-level={level ?? "inherit"}
-                      aria-label={`Default notifications for ${channel.name}`}
+                      aria-label={community_settings_channels_default_notif_aria({ channelName: channel.name })}
                       className={cn("size-10 shrink-0 sm:size-7", stateClass, isPending && "opacity-50")}
                     />
                   )
@@ -235,7 +247,7 @@ export function ServerSettingsChannelsView({
                             tooltip={tooltip}
                             data-testid={tid.settingsChannelNotifSelect(channel.id)}
                             data-notif-level={level ?? "inherit"}
-                            aria-label={`Default notifications for ${channel.name}`}
+                            aria-label={community_settings_channels_default_notif_aria({ channelName: channel.name })}
                             className={cn("size-10 shrink-0 sm:size-7", stateClass)}
                           >
                             <NotifBellGlyph state={bellState} />
@@ -262,7 +274,11 @@ export function ServerSettingsChannelsView({
                                 {notifOptions.map((o) => (
                                   <DropdownMenuRadioItem key={o.value} value={o.value} closeOnClick data-testid={tid.settingsChannelNotifOption(channel.id, o.value)}>
                                     <span className="flex min-w-0 flex-1 flex-col">
-                                      <span className="text-sm">{o.value === CHANNEL_DEFAULT_NOTIFICATION_INHERIT ? "Server default" : o.label}</span>
+                                      <span className="text-sm">
+                                        {o.value === CHANNEL_DEFAULT_NOTIFICATION_INHERIT
+                                          ? community_settings_channels_server_default()
+                                          : o.label}
+                                      </span>
                                       <span className="text-xs text-muted-foreground">{o.desc}</span>
                                     </span>
                                   </DropdownMenuRadioItem>

@@ -1,5 +1,6 @@
 "use client"
 
+import * as msg from "#paraglide/messages"
 import { common_action_done } from "#paraglide/messages/common_action_done"
 import { common_or } from "#paraglide/messages/common_or"
 import { common_status_online } from "#paraglide/messages/common_status_online"
@@ -384,12 +385,16 @@ export function PairMachineSheet({
         }
         onOpenChange(nextOpen)
       }}
-      title={isReconnect ? `Reconnect ${mode.hostname || "machine"}` : "Connect a machine"}
+      title={isReconnect
+        ? mode.hostname
+          ? msg.community_machines_pair_reconnect_named({ hostname: mode.hostname })
+          : msg.community_bots_privacy_reconnect_machine()
+        : msg.community_bots_connect_machine()}
       description={isReconnect
-        ? "Safely reconnect Alook on this machine."
+        ? msg.community_machines_pair_reconnect_desc()
         : isMobilePairGate && !mobileComputerOpen
-          ? "Run bots on your computer, chat here."
-          : "Link the computer where your bots run."}
+          ? msg.community_machines_run_bots_tagline()
+          : msg.community_machines_pair_link_desc()}
       bodyClassName="flex flex-col gap-6"
       footer={(requestClose) => (
         <Button variant="secondary" onClick={requestClose}>
@@ -418,12 +423,12 @@ export function PairMachineSheet({
               )}
               <span>
                 {shareFeedback === "shared"
-                  ? "Link shared"
+                  ? msg.community_machines_link_shared()
                   : shareFeedback === "copied"
-                    ? "Link copied"
+                    ? msg.tools_shell_link_copied()
                     : canShareDesktopLink
-                      ? "Share desktop link"
-                      : "Copy desktop link"}
+                      ? msg.community_machines_pair_share_desktop_link()
+                      : msg.community_machines_copy_desktop_link()}
               </span>
             </Button>
             <p className="text-center text-xs text-muted-foreground">
@@ -652,7 +657,7 @@ function GenerationErrorBanner({
           className="shrink-0"
         >
           <RefreshCw aria-hidden className="size-3.5" />
-          <span>Try again</span>
+          <span>{msg.common_action_try_again()}</span>
         </Button>
       ) : undefined}
     >
@@ -754,10 +759,10 @@ function Step1({
         <Marker n={1} done={!generating && !generationError && Boolean(command)} />
         <Heading className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
           {showDesktopAutoConnect
-            ? "Connect this computer"
+            ? msg.community_machines_pair_connect_this_computer()
             : concise
-              ? "Run one command"
-              : "Run in Terminal"}
+              ? msg.community_machines_pair_run_one_command()
+              : msg.community_machines_pair_run_in_terminal()}
         </Heading>
         <MachinePairHelpPopover
           triggerLabel={concise ? "Why do I need to run this command?" : "Why run this?"}
@@ -804,16 +809,16 @@ function Step1({
                   data-testid={tid.machinePairDesktopConnect}
                   onClick={onConnectDesktop}
                   loading={connecting}
-                  loadingText="Connecting…"
+                  loadingText={msg.community_machines_state_connecting()}
                   disabled={started && !connectTimedOut}
                   className="w-full"
                 >
                   <span>
                     {connectTimedOut
-                      ? "Retry connection"
+                      ? msg.community_machines_pair_retry_connection()
                       : started
-                        ? "Connecting…"
-                        : "Connect this computer"}
+                        ? msg.community_machines_state_connecting()
+                        : msg.community_machines_pair_connect_this_computer()}
                   </span>
                 </Button>
               )}
@@ -824,14 +829,13 @@ function Step1({
                   className="wrap-break-word text-sm text-muted-foreground"
                 >
                   {launchError
-                    ? `${launchError} The terminal command remains available below.`
+                    ? msg.community_machines_pair_launch_error_fallback({ error: launchError })
                     : connectTimedOut
-                      ? "Alook started on this computer, but hasn't connected yet. Retry or run the terminal command below."
+                      ? msg.community_machines_pair_connect_timed_out()
                       : checkingRuntime
-                        ? "Checking if Alook can connect this computer automatically…"
+                        ? msg.community_machines_pair_checking_auto()
                         : runtimeCapability?.reason
-                          ?? "Automatic setup isn't available on this computer. "
-                            + "Run the terminal command below instead."}
+                          ?? msg.community_machines_pair_auto_unavailable()}
                 </p>
               )}
             </div>
@@ -847,7 +851,7 @@ function Step1({
               data-testid={tid.machinePairCopy}
               onClick={onCopy}
               className="shrink-0 text-muted-foreground hover:text-foreground"
-              tooltip="Copy command"
+              tooltip={msg.community_machines_pair_copy_command_tooltip()}
             >
               <Copy className="size-3.5" />
             </IconButton>
@@ -951,7 +955,9 @@ function Step2({
           ].join(" ")}
         >
           <span>
-            {blocked ? "Connect your computer" : "Waiting for your computer to connect…"}
+            {blocked
+              ? msg.community_machines_pair_connect_your_computer()
+              : msg.community_machines_pair_waiting_for_computer()}
           </span>
         </Heading>
       </header>

@@ -1049,4 +1049,41 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(renders).toBe(2)
     queryClient.clear()
   })
+
+  it("formats non-interactive non-compact parallel task aria-label for singular and plural counts", () => {
+    const oneClone = [cloneFixture("c_1", "Task 1")]
+    const twoClones = [cloneFixture("c_1", "Task 1"), cloneFixture("c_2", "Task 2")]
+    const view = renderDom(
+      <BotWorkingBadgeView
+        botId="bot_evan"
+        authorName="Evan"
+        isWorking
+        statusLabel="Working"
+        tasks={oneClone}
+        ownedByViewer
+        interactive={false}
+      />,
+    )
+    expect(view.getByTestId(tid.botWorkingHeaderBadge("bot_evan"))).toHaveAttribute(
+      "aria-label",
+      "Evan: Working 1 parallel task",
+    )
+
+    view.rerender(
+      <BotWorkingBadgeView
+        botId="bot_evan"
+        authorName="Evan"
+        isWorking
+        statusLabel="Working"
+        tasks={twoClones}
+        ownedByViewer
+        interactive={false}
+      />,
+    )
+    expect(view.getByTestId(tid.botWorkingHeaderBadge("bot_evan"))).toHaveAttribute(
+      "aria-label",
+      "Evan: Working 2 parallel tasks",
+    )
+    view.unmount()
+  })
 })
