@@ -54,6 +54,7 @@ describe("Tutorials layout", () => {
         "/privacy",
         "/terms",
         "/dpa",
+        "https://status.alook.ai",
       ]);
     for (const name of ["Use Cases", "Tutorials", "Blog"]) {
       expect(navigation.getByRole("link", { name })).toHaveAttribute("data-next-link", "true");
@@ -76,8 +77,12 @@ describe("Tutorials layout", () => {
       "Privacy Policy",
       "Terms of Service",
       "Data Processing Addendum",
+      "System Status",
     ]) {
       expect(navigation.getByRole("link", { name })).not.toHaveAttribute("data-next-link");
     }
+    const statusLink = navigation.getByRole("link", { name: "System Status" });
+    expect(statusLink).toHaveAttribute("target", "_blank");
+    expect(statusLink).toHaveAttribute("rel", "noopener noreferrer");
   });
 });

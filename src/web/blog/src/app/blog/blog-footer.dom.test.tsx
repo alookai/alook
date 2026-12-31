@@ -40,7 +40,11 @@ describe("Blog footer", () => {
       "/privacy",
       "/terms",
       "/dpa",
+      "https://status.alook.ai",
     ]);
+    const statusLink = doc.querySelector('footer nav a[href="https://status.alook.ai"]');
+    expect(statusLink?.getAttribute("target")).toBe("_blank");
+    expect(statusLink?.getAttribute("rel")).toBe("noopener noreferrer");
     expect(doc.querySelector("footer")?.textContent).toContain("MEMODB PTE. LTD.");
     expect(doc.querySelector("a[aria-label=Discord]")?.getAttribute("href")).toBe("https://discord.com/invite/24PHyEHU3M");
     expect(doc.querySelectorAll('[aria-label="Alook social links"] a')).toHaveLength(3);

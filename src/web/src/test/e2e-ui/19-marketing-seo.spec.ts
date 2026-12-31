@@ -260,6 +260,7 @@ test("homepage keeps Tutorials in the footer and collapses mobile header links",
     { href: "/privacy", label: "Privacy Policy" },
     { href: "/terms", label: "Terms of Service" },
     { href: "/dpa", label: "Data Processing Addendum" },
+    { href: "https://status.alook.ai", label: "System Status" },
   ]
   const linkContract = (elements: Element[]) => elements.map((element) => ({
     href: element.getAttribute("href"),
@@ -268,6 +269,9 @@ test("homepage keeps Tutorials in the footer and collapses mobile header links",
   expect(await mobileLinks.evaluateAll(linkContract)).toEqual(expectedLinks)
   const footerLinks = page.getByTestId(tid.landingFooterNavigation).locator("a")
   expect(await footerLinks.evaluateAll(linkContract)).toEqual(expectedFooterLinks)
+  const statusLink = page.getByTestId(tid.landingFooterNavigation).getByRole("link", { name: "System Status" })
+  await expect(statusLink).toHaveAttribute("target", "_blank")
+  await expect(statusLink).toHaveAttribute("rel", "noopener noreferrer")
 
   const styleContract = (element: Element) => {
     const style = getComputedStyle(element)
