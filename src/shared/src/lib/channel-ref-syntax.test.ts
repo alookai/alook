@@ -79,6 +79,32 @@ describe("extractChannelRefsFromText", () => {
     expect(extractChannelRefsFromText(input)).toEqual(expected)
     expect(CHANNEL_REF_RE.lastIndex).toBe(0)
   })
+
+  it("strips fenced and inline code in linear time without backtracking on long unmatched backtick runs", () => {
+    const unmatched = `${"`".repeat(1_000)}${"x".repeat(8_000)} /Alook#5620/general#42`
+    expect(extractChannelRefsFromText(unmatched)).toEqual(["/Alook#5620/general#42"])
+
+    const tildeProse = "latency ~50ms and ~/home/dir check /Alook#5620/general#42"
+    expect(extractChannelRefsFromText(tildeProse)).toEqual(["/Alook#5620/general#42"])
+
+    const unclosedFence = "prefix /Alook#5620/a#1\n```\n/Alook#5620/ignored#2"
+    expect(extractChannelRefsFromText(unclosedFence)).toEqual(["/Alook#5620/a#1"])
+
+    const crlfFence = "```ts\r\nconst x = 1\r\n```\r\nCheck /Alook#5620/general#42"
+    expect(extractChannelRefsFromText(crlfFence)).toEqual(["/Alook#5620/general#42"])
+
+    const bareCrTrailing = "```ts\n``` \rtrailing\n/Alook#5620/ignored#9\n```\nCheck /Alook#5620/ok#7"
+    expect(extractChannelRefsFromText(bareCrTrailing)).toEqual(["/Alook#5620/ok#7"])
+
+    const strayBacktickBeforeFence = [
+      "It's a `typo",
+      "```",
+      "const x = `template`;",
+      "// see /Alook#5620/secret#1234",
+      "```",
+    ].join("\n")
+    expect(extractChannelRefsFromText(strayBacktickBeforeFence)).toEqual([])
+  })
 })
 
 describe("SERVER_REF_RE", () => {

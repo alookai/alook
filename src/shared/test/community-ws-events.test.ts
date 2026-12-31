@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { CommunityWsEventSchema, isCommunityEventType, WS_EVENTS } from "../src/community/ws-events";
+import {
+  CommunityWsEventSchema,
+  isCommunityEventType,
+  isValidCommunityUserTarget,
+  utf8ByteLength,
+  WS_EVENTS,
+} from "../src/community/ws-events";
 import type {
   CommunityChannelDelete,
   CommunityMachineCreated,
@@ -114,5 +120,41 @@ describe("CommunityMachineSummary.availableRuntimes", () => {
       },
     };
     expect(updated.machine.availableRuntimes).toHaveLength(1);
+  });
+});
+
+describe("utf8ByteLength and isValidCommunityUserTarget", () => {
+  it("matches TextEncoder byte lengths across ASCII, multi-byte UTF-8, surrogate pairs, and lone surrogates", () => {
+    const encoder = new TextEncoder();
+    const cases = [
+      "",
+      "usr_abc123",
+      "caf\u00e9 na\u00efve r\u00e9sum\u00e9",
+      "\u4f60\u597d\u4e16\u754c\u3053\u3093\u306b\u3061\u306f",
+      "\ud83d\ude80\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66\ud83c\udf89",
+      "\ud800",
+      "\udc00",
+      "a\ud800b\udc00c",
+      "\udc00\ud800",
+      "mix-\u00e9-\u6c49-\ud83d\ude80-\ud83d",
+    ];
+    for (const sample of cases) {
+      expect(utf8ByteLength(sample), JSON.stringify(sample)).toBe(encoder.encode(sample).byteLength);
+    }
+  });
+
+  it("enforces well-formed Unicode and 128-byte UTF-8 target bounds", () => {
+    expect(isValidCommunityUserTarget("")).toBe(false);
+    expect(isValidCommunityUserTarget("a".repeat(128))).toBe(true);
+    expect(isValidCommunityUserTarget("a".repeat(129))).toBe(false);
+    expect(isValidCommunityUserTarget("\u00e9".repeat(64))).toBe(true);
+    expect(isValidCommunityUserTarget("\u00e9".repeat(65))).toBe(false);
+    expect(isValidCommunityUserTarget("\u6c49".repeat(42))).toBe(true);
+    expect(isValidCommunityUserTarget("\u6c49".repeat(43))).toBe(false);
+    expect(isValidCommunityUserTarget("\ud83d\ude80".repeat(32))).toBe(true);
+    expect(isValidCommunityUserTarget("\ud83d\ude80".repeat(33))).toBe(false);
+    expect(isValidCommunityUserTarget("bad\ud800id")).toBe(false);
+    expect(isValidCommunityUserTarget("bad\udc00id")).toBe(false);
+    expect(isValidCommunityUserTarget("bad\ud800")).toBe(false);
   });
 });

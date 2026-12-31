@@ -135,9 +135,12 @@ function bytesToHex(bytes: Uint8Array): string {
 }
 
 async function sha256(value: Uint8Array): Promise<Uint8Array> {
-  const input = new Uint8Array(value.byteLength)
-  input.set(value)
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", input.buffer))
+  const buffer = value.byteOffset === 0
+    && value.byteLength === value.buffer.byteLength
+    && value.buffer instanceof ArrayBuffer
+    ? value.buffer
+    : value.slice().buffer
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", buffer))
 }
 
 export function isCommunityDeliveryOperationId(value: unknown): value is CommunityDeliveryOperationId {
@@ -193,11 +196,10 @@ export async function computeCommunityDeliveryDigestFromBodies(
   return computeCommunityDeliveryDigestFromBodyBytes(bodies.map((body) => textEncoder.encode(body)))
 }
 
-export function prepareCommunityDeliveryEvent(
-  value: unknown,
-  contract: CommunityContract = COMMUNITY_CONTRACT_VERSION,
+function finalizeEncodedDeliveryEvent(
+  encoded: ReturnType<typeof encodeCommunityBrowserEvent>,
+  contract: CommunityContract,
 ): CommunityDeliveryEventPrepareResult {
-  const encoded = encodeCommunityBrowserEvent(value, contract)
   if (!encoded.ok) {
     return {
       ok: false,
@@ -215,6 +217,20 @@ export function prepareCommunityDeliveryEvent(
       bodyBytes: textEncoder.encode(encoded.body),
     },
   }
+}
+
+export function prepareCommunityDeliveryEvent(
+  value: unknown,
+  contract: CommunityContract = COMMUNITY_CONTRACT_VERSION,
+): CommunityDeliveryEventPrepareResult {
+  return finalizeEncodedDeliveryEvent(encodeCommunityBrowserEvent(value, contract), contract)
+}
+
+export function prepareValidatedCommunityDeliveryEvent(
+  event: CommunityWsEvent,
+  contract: CommunityContract = COMMUNITY_CONTRACT_VERSION,
+): CommunityDeliveryEventPrepareResult {
+  return finalizeEncodedDeliveryEvent(encodeValidatedCommunityBrowserEvent(event, contract), contract)
 }
 
 export async function finalizePreparedCommunityDeliveryEvents(

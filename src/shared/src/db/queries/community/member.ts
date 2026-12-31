@@ -19,14 +19,13 @@ import {
   MAX_MEMBERS_PAGE_SIZE,
 } from "../../../constants/community";
 import { escapeLikePattern } from "../../../lib/sql-like";
-import { jsonTextSet } from "../json-set";
+import { dedupAsciiHandles, jsonHandleTargets, jsonTextSet } from "../json-set";
 import { buildCreatorHandoffStatement } from "./channel";
 import { buildDeleteBotTaskEventsForUsersInServerChannels } from "./bot-task";
 import { buildDeleteChannelPinsForUsersInChannelsStatement } from "./thread-pin";
 import { buildPruneServerRailStatement } from "./server-rail";
 import { deactivateParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { chunk, maxInParams } from "../chunk";
-import { runChunkedBatchDynamic } from "../../batch";
 import { createBotOwnerMemberJoinPlan } from "./channel-readable-sql";
 import { normalizeAccessMode, type AccessMode } from "../../../lib/community-capabilities";
 
@@ -666,16 +665,10 @@ export async function findServerMembersByHandles(
   handles: readonly { name: string; discriminator: string }[],
 ): Promise<Array<{ userId: string; userName: string; discriminator: string }>> {
   if (handles.length === 0) return [];
-  const uniqueHandles: Array<{ name: string; discriminator: string }> = [];
-  const seen = new Set<string>();
-  for (const h of handles) {
-    const key = `${h.name.replace(/[A-Z]/g, (ch) => ch.toLowerCase())}\0${h.discriminator}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    uniqueHandles.push(h);
-  }
-  const statements = uniqueHandles.map((h) =>
-    db
+  const { uniqueHandles } = dedupAsciiHandles(handles);
+  if (uniqueHandles.length === 1) {
+    const only = uniqueHandles[0]!;
+    const rows = await db
       .select({
         userId: communityServerMember.userId,
         userName: user.name,
@@ -691,17 +684,51 @@ export async function findServerMembersByHandles(
       )
       .where(
         and(
-          sql`${user.name} COLLATE NOCASE = ${h.name}`,
-          eq(user.discriminator, h.discriminator),
+          sql`${user.name} COLLATE NOCASE = ${only.name}`,
+          eq(user.discriminator, only.discriminator),
           isNull(user.deletedAt),
         ),
       )
-      .limit(1),
-  );
-  const batches = (await runChunkedBatchDynamic(db, statements)) as Array<
-    Array<{ userId: string; userName: string; discriminator: string }>
-  >;
-  return batches.flatMap((rows) => (rows[0]?.userName ? [rows[0]] : []));
+      .limit(1);
+    return rows[0]?.userName ? [rows[0]] : [];
+  }
+  const targets = jsonHandleTargets(uniqueHandles);
+  const rows = await db
+    .select({
+      handleKey: targets.handleKey,
+      userId: communityServerMember.userId,
+      userName: user.name,
+      discriminator: user.discriminator,
+    })
+    .from(targets.from)
+    .crossJoin(user)
+    .innerJoin(
+      communityServerMember,
+      and(
+        eq(communityServerMember.serverId, serverId),
+        eq(communityServerMember.userId, user.id),
+      ),
+    )
+    .where(
+      and(
+        sql`${user.name} COLLATE NOCASE = ${targets.handleName}`,
+        eq(user.discriminator, targets.handleDiscriminator),
+        isNull(user.deletedAt),
+      ),
+    );
+  const byIndex: Array<{ userId: string; userName: string; discriminator: string } | undefined> =
+    new Array(uniqueHandles.length);
+  for (const row of rows) {
+    if (!row.userName) continue;
+    if (byIndex[row.handleKey] === undefined) {
+      byIndex[row.handleKey] = {
+        userId: row.userId,
+        userName: row.userName,
+        discriminator: row.discriminator,
+      };
+    }
+  }
+  return byIndex.filter((row): row is NonNullable<typeof row> => row !== undefined);
 }
 
 export interface ServerOwnedBotPreference {

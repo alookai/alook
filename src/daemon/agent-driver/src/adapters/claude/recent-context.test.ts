@@ -178,4 +178,136 @@ describe("Claude recent-context discovery", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("skips oversized non-cwd lines, handles chunk-boundary CRLF, and bounds orphan scans", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "claude-read-bounds-"));
+    try {
+      const longFirstLine = path.join(root, "long-first.jsonl");
+      const targetCwd = projectPath("after-long-line");
+      writeFileSync(
+        longFirstLine,
+        `${JSON.stringify({ type: "file-history-snapshot", blob: "x".repeat(90_000) })}\r\n`
+        + `{"type":"user","cwd":${JSON.stringify(targetCwd)}}\r\n`,
+      );
+      await expect(readClaudeProjectPath(longFirstLine)).resolves.toBe(targetCwd);
+
+      const boundaryCrlf = path.join(root, "boundary-crlf.jsonl");
+      const boundaryCwd = projectPath("boundary-cwd");
+      // Place '\r' at exact 16 KiB chunk boundary (16383) and '\n' at 16384, plus multi-chunk line and trailing '\r'
+      const pad = "a".repeat(16 * 1024 - 11);
+      const longPad = "b".repeat(16 * 1024);
+      writeFileSync(
+        boundaryCrlf,
+        `{"p":"${pad}"}\r\n{"mid":"${"m".repeat(20_000)}"}\n`
+        + `{"cwd":invalid}\r\n{"pad":"${longPad}","cwd":${JSON.stringify(boundaryCwd)}}\r`,
+      );
+      await expect(readClaudeProjectPath(boundaryCrlf)).resolves.toBe(boundaryCwd);
+
+      const bigOrphan = path.join(root, "big-orphan.jsonl");
+      writeFileSync(
+        bigOrphan,
+        `${"{\"type\":\"snapshot\"}\n".repeat(40_000)}{"cwd":${JSON.stringify(targetCwd)}}\n`,
+      );
+      await expect(readClaudeProjectPath(bigOrphan)).resolves.toBeNull();
+
+      // Valid >64 KiB single-turn JSONL lines (including unicode-escaped keys & multibyte chunk boundaries)
+      const longLineStartCwd = path.join(root, "long-start-cwd.jsonl");
+      const startCwd = projectPath("long-start");
+      writeFileSync(
+        longLineStartCwd,
+        `{"type":"user","cwd":${JSON.stringify(startCwd)},"blob":"${"z".repeat(90_000)}"}\n`,
+      );
+      await expect(readClaudeProjectPath(longLineStartCwd)).resolves.toBe(startCwd);
+
+      const escapedKeyLine = path.join(root, "escaped-key.jsonl");
+      const escapedCwd = projectPath("escaped-key");
+      writeFileSync(
+        escapedKeyLine,
+        `{"type":"user","\\u0063wd":${JSON.stringify(escapedCwd)},"blob":"${"e".repeat(90_000)}"}\n`,
+      );
+      await expect(readClaudeProjectPath(escapedKeyLine)).resolves.toBe(escapedCwd);
+
+      // Truncated and malformed >64 KiB JSONL lines must be rejected (return null)
+      const truncatedLong = path.join(root, "long-truncated.jsonl");
+      writeFileSync(
+        truncatedLong,
+        `{"type":"user","cwd":${JSON.stringify(startCwd)},"blob":"${"t".repeat(90_000)}`,
+      );
+      await expect(readClaudeProjectPath(truncatedLong)).resolves.toBeNull();
+
+      const malformedLong = path.join(root, "long-malformed.jsonl");
+      writeFileSync(
+        malformedLong,
+        `{"a":123"bad","cwd":${JSON.stringify(startCwd)},"blob":"${"m".repeat(90_000)}"}\n`,
+      );
+      await expect(readClaudeProjectPath(malformedLong)).resolves.toBeNull();
+
+      // Nested tool_use.input.cwd in >64 KiB line must NOT shadow top-level cwd
+      const nestedBeforeTop = path.join(root, "long-nested-before-top.jsonl");
+      const realProject = projectPath("real", "project");
+      const wrongNested = projectPath("tmp", "wrong");
+      writeFileSync(
+        nestedBeforeTop,
+        `{"type":"assistant","count":1,"tool_use":{"input":{"cwd":${JSON.stringify(wrongNested)}}},`
+        + `"blob":"${"n".repeat(90_000)}","cwd":${JSON.stringify(realProject)}}\n`,
+      );
+      await expect(readClaudeProjectPath(nestedBeforeTop)).resolves.toBe(realProject);
+
+      // >64 KiB line with ONLY nested cwd must not match -> falls through to next line
+      const nestedOnlyFallback = path.join(root, "long-nested-only.jsonl");
+      const nextLineCwd = projectPath("next-line-project");
+      writeFileSync(
+        nestedOnlyFallback,
+        `{"tool_use":{"input":{"cwd":${JSON.stringify(wrongNested)}}},"blob":"${"k".repeat(90_000)}"}\n`
+        + `{"type":"user","cwd":${JSON.stringify(nextLineCwd)}}\n`,
+      );
+      await expect(readClaudeProjectPath(nestedOnlyFallback)).resolves.toBe(nextLineCwd);
+
+      // Multibyte CJK + emoji directory name straddling exact 16 KiB boundary in >64 KiB line
+      const multibyteBoundary = path.join(root, "long-multibyte-boundary.jsonl");
+      const unicodeDir = "\u4e2d\u6587-\u{1f680}-proj";
+      const unicodeCwd = projectPath(unicodeDir);
+      const prefixHead = '{"type":"user","pad":"';
+      const midField = '","cwd":"';
+      const dirStartOffset = Buffer.byteLength(`${prefixHead}${midField}${path.dirname(unicodeCwd)}${path.sep}`);
+      const padLen = 16 * 1024 - dirStartOffset - 1;
+      const multibyteLine = `${prefixHead}${"p".repeat(padLen)}${midField}`
+        + `${JSON.stringify(unicodeCwd).slice(1, -1)}","blob":"${"b".repeat(80_000)}"}\n`;
+      writeFileSync(multibyteBoundary, multibyteLine);
+      await expect(readClaudeProjectPath(multibyteBoundary)).resolves.toBe(unicodeCwd);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores speculative batch errors after topK is satisfied and rethrows reached errors", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "claude-speculative-err-"));
+    const project = path.join(root, "encoded-project");
+    mkdirSync(project);
+    const newestFile = path.join(project, "newest.jsonl");
+    const olderFailingFile = path.join(project, "older-fail.jsonl");
+    const newestCwd = projectPath("newest");
+    writeSession(newestFile, newestCwd, "2026-01-05T00:00:00Z");
+    writeSession(olderFailingFile, projectPath("older"), "2026-01-04T00:00:00Z");
+    const readProjectPath = async (filePath: string) => {
+      if (filePath === olderFailingFile) throw fsError("EACCES");
+      return readClaudeProjectPath(filePath);
+    };
+    try {
+      const topOne = await discoverClaudeRecentContext(
+        { recentSessionFilesTopK: 1, recentProjectsTopK: 1 },
+        { projectsRoot: root, readProjectPath },
+      );
+      expect(topOne.recentProjects.map((item) => item.projectPath)).toEqual([newestCwd]);
+
+      await expect(
+        discoverClaudeRecentContext(
+          { recentSessionFilesTopK: 2, recentProjectsTopK: 2 },
+          { projectsRoot: root, readProjectPath },
+        ),
+      ).rejects.toMatchObject({ code: "EACCES" });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

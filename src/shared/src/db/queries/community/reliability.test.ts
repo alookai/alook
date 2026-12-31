@@ -381,4 +381,17 @@ describe("reliability D1 queries (migration 0139)", () => {
     expect(page10x[0]!.id).toBe("bound-000200")
     expect(bound10x.size).toBe(200)
   })
+
+  it("batches multi-chunk enqueuePendingMediaCleanupKeys with dedup and conflict ignore", async () => {
+    const keys = Array.from({ length: 45 }, (_, i) => `attachments/chunk-${i}`)
+    const first = await enqueuePendingMediaCleanupKeys(db, [...keys, keys[0]!, ""], {
+      nowIso: "2026-01-01T00:00:00.000Z",
+      lastError: "r2_timeout",
+    })
+    expect(first).toBe(45)
+    const duplicate = await enqueuePendingMediaCleanupKeys(db, keys.slice(0, 10), {
+      nowIso: "2026-01-01T00:00:00.000Z",
+    })
+    expect(duplicate).toBe(0)
+  })
 })

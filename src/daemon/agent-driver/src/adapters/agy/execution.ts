@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -413,78 +413,219 @@ export async function readNativeSessionWorkspaces(
   }
 }
 
+const ACTIVITY_SELECT_SQL =
+  "SELECT status,not_fully_idle FROM conversation_summaries WHERE conversation_id = ? LIMIT 1";
+const CHILD_PROGRESS_SELECT_SQL =
+  "SELECT conversation_id,step_count,last_modified_time FROM conversation_summaries"
+  + ` WHERE parent_conversation_id = ? ORDER BY last_modified_time DESC LIMIT ${MAX_CHILD_PROGRESS_ROWS}`;
+
+function hasActivityColumns(columns: ReadonlySet<string>): boolean {
+  return columns.has("conversation_id") && columns.has("status") && columns.has("not_fully_idle");
+}
+
+function hasChildProgressColumns(columns: ReadonlySet<string>): boolean {
+  return columns.has("conversation_id")
+    && columns.has("parent_conversation_id")
+    && columns.has("step_count")
+    && columns.has("last_modified_time");
+}
+
+interface ActivityConnectionView {
+  db: SqliteStatementDb;
+  columns: Set<string>;
+  activityStmt?: { all(...params: unknown[]): unknown[] };
+  childStmt?: { all(...params: unknown[]): unknown[] };
+}
+
+interface CachedActivityConnection extends ActivityConnectionView {
+  dev: number;
+  ino: number;
+  schemaVersion: number | null;
+  schemaVersionStmt: { all(...params: unknown[]): unknown[] };
+  inUse: number;
+  retired: boolean;
+}
+
+function closeDbQuietly(db: SqliteStatementDb): void {
+  try { db.close(); } catch {}
+}
+
+function readSchemaVersion(stmt: { all(...params: unknown[]): unknown[] }): number | null {
+  const rows = stmt.all() as Array<{ schema_version?: unknown }>;
+  return typeof rows[0]?.schema_version === "number" ? rows[0].schema_version : null;
+}
+
 export class NativeSessionActivityReader {
   private readonly path: string;
+  private cached: CachedActivityConnection | undefined;
+  private opening: { dev: number; ino: number; promise: Promise<CachedActivityConnection | null> } | undefined;
+  private generation = 0;
   constructor(
     home: string,
     private readonly sessionId: string,
     private readonly version: string,
     private readonly openDatabase = openNativeExecutionDatabase,
     appDataDir = DEFAULT_AGY_APP_DATA_DIR,
+    private readonly persistent = false,
   ) {
     if (!NATIVE_SESSION_ID_PATTERN.test(sessionId)) throw new Error("Invalid native activity session identity");
     this.path = join(agyAppDataRoot(home, appDataDir), "conversation_summaries.db");
   }
+
+  private retireConnection(conn: CachedActivityConnection): void {
+    conn.retired = true;
+    if (this.cached === conn) this.cached = undefined;
+    if (conn.inUse === 0) closeDbQuietly(conn.db);
+  }
+
+  private releaseConnection(conn: CachedActivityConnection): void {
+    conn.inUse -= 1;
+    if (conn.retired && conn.inUse === 0) closeDbQuietly(conn.db);
+  }
+
+  close(): void {
+    this.generation += 1;
+    this.opening = undefined;
+    if (this.cached) this.retireConnection(this.cached);
+  }
+
+  private async openFreshConnection(st: { dev: number; ino: number }): Promise<CachedActivityConnection | null> {
+    if (this.cached) this.retireConnection(this.cached);
+    const startGen = this.generation;
+    const entry = {
+      dev: st.dev,
+      ino: st.ino,
+      promise: (async (): Promise<CachedActivityConnection | null> => {
+        const db = await this.openDatabase(this.path);
+        try {
+          if (this.generation !== startGen) throw new Error("NativeSessionActivityReader closed during open");
+          const postSt = statSync(this.path);
+          if (postSt.dev !== st.dev || postSt.ino !== st.ino) {
+            closeDbQuietly(db);
+            return null;
+          }
+          const schemaVersionStmt = db.prepare("PRAGMA schema_version");
+          const conn: CachedActivityConnection = {
+            db,
+            dev: postSt.dev,
+            ino: postSt.ino,
+            schemaVersion: readSchemaVersion(schemaVersionStmt),
+            columns: readConversationSummaryColumns(db),
+            schemaVersionStmt,
+            inUse: 0,
+            retired: false,
+          };
+          if (this.cached) this.retireConnection(this.cached);
+          this.cached = conn;
+          return conn;
+        } catch (error) {
+          closeDbQuietly(db);
+          throw error;
+        }
+      })(),
+    };
+    this.opening = entry;
+    try {
+      return await entry.promise;
+    } finally {
+      if (this.opening === entry) this.opening = undefined;
+    }
+  }
+
+  private async acquireCachedConnection(): Promise<CachedActivityConnection> {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let st: { dev: number; ino: number };
+      try { st = statSync(this.path); }
+      catch (error) {
+        this.close();
+        throw error;
+      }
+      if (this.cached && !this.cached.retired && this.cached.dev === st.dev && this.cached.ino === st.ino) {
+        const cached = this.cached;
+        try {
+          const ver = readSchemaVersion(cached.schemaVersionStmt);
+          if (ver !== cached.schemaVersion) {
+            cached.columns = readConversationSummaryColumns(cached.db);
+            cached.schemaVersion = ver;
+            cached.activityStmt = undefined;
+            cached.childStmt = undefined;
+          }
+          cached.inUse += 1;
+          return cached;
+        } catch {
+          this.retireConnection(cached);
+        }
+      }
+      const conn = this.opening && this.opening.dev === st.dev && this.opening.ino === st.ino
+        ? await this.opening.promise
+        : await this.openFreshConnection(st);
+      if (!conn || conn.retired) continue;
+      conn.inUse += 1;
+      return conn;
+    }
+    throw new Error("NativeSessionActivityReader target file changed during open");
+  }
+
+  private async withConnection<T>(fn: (conn: ActivityConnectionView) => T): Promise<T> {
+    if (this.persistent && process.platform !== "win32") {
+      const conn = await this.acquireCachedConnection();
+      try { return fn(conn); }
+      catch (error) {
+        this.retireConnection(conn);
+        throw error;
+      } finally {
+        this.releaseConnection(conn);
+      }
+    }
+    const db = await this.openDatabase(this.path);
+    try { return fn({ db, columns: readConversationSummaryColumns(db) }); }
+    finally { db.close(); }
+  }
+
   async activity(): Promise<"running" | "idle" | "unknown"> {
     if (!isAgyVersionAtLeast(this.version, [1, 5, 16], 2)) return "unknown";
-    const db = await this.openDatabase(this.path);
-    try {
-      const columns = readConversationSummaryColumns(db);
-      if (!columns.has("conversation_id") || !columns.has("status") || !columns.has("not_fully_idle")) {
-        return "unknown";
-      }
-      const rows = db.prepare("SELECT status,not_fully_idle FROM conversation_summaries WHERE conversation_id = ? LIMIT 1").all(this.sessionId);
-      const row = rows[0] as { status?: unknown; not_fully_idle?: unknown } | undefined;
+    return this.withConnection((conn) => {
+      if (!hasActivityColumns(conn.columns)) return "unknown";
+      conn.activityStmt ??= conn.db.prepare(ACTIVITY_SELECT_SQL);
+      const row = conn.activityStmt.all(this.sessionId)[0] as
+        | { status?: unknown; not_fully_idle?: unknown }
+        | undefined;
       if (!row || (row.not_fully_idle !== 0 && row.not_fully_idle !== 1)) return "unknown";
       if (row.status === "CASCADE_RUN_STATUS_RUNNING") return "running";
       return row.status === "CASCADE_RUN_STATUS_IDLE" ? row.not_fully_idle ? "running" : "idle" : "unknown";
-    } finally { db.close(); }
+    });
   }
 
   async childProgress(): Promise<readonly NativeChildConversationProgress[] | null> {
     if (!isAgyVersionAtLeast(this.version, [1, 5, 16], 2)) return null;
-    let db: SqliteStatementDb;
-    try { db = await this.openDatabase(this.path); }
-    catch { return null; }
     try {
-      const columns = readConversationSummaryColumns(db);
-      if (
-        !columns.has("conversation_id")
-        || !columns.has("parent_conversation_id")
-        || !columns.has("step_count")
-        || !columns.has("last_modified_time")
-      ) {
-        return null;
-      }
-      const rows = db.prepare(
-        `SELECT conversation_id,step_count,last_modified_time FROM conversation_summaries WHERE parent_conversation_id = ? ORDER BY last_modified_time DESC LIMIT ${MAX_CHILD_PROGRESS_ROWS}`,
-      ).all(this.sessionId) as Array<{
-        conversation_id?: unknown;
-        step_count?: unknown;
-        last_modified_time?: unknown;
-      }>;
-      const children: NativeChildConversationProgress[] = [];
-      for (const row of rows) {
-        if (typeof row?.conversation_id !== "string" || !row.conversation_id) continue;
-        const stepCount = typeof row.step_count === "number" && Number.isSafeInteger(row.step_count) && row.step_count >= 0
-          ? row.step_count
-          : 0;
-        const lastModifiedTime = typeof row.last_modified_time === "string"
-          ? row.last_modified_time
-          : typeof row.last_modified_time === "number" && Number.isFinite(row.last_modified_time)
-            ? String(row.last_modified_time)
-            : "";
-        children.push({
-          conversationId: row.conversation_id,
-          stepCount,
-          lastModifiedTime,
-        });
-      }
-      return children;
+      return await this.withConnection((conn) => {
+        if (!hasChildProgressColumns(conn.columns)) return null;
+        conn.childStmt ??= conn.db.prepare(CHILD_PROGRESS_SELECT_SQL);
+        const rows = conn.childStmt.all(this.sessionId) as Array<{
+          conversation_id?: unknown;
+          step_count?: unknown;
+          last_modified_time?: unknown;
+        }>;
+        const children: NativeChildConversationProgress[] = [];
+        for (const row of rows) {
+          if (typeof row?.conversation_id !== "string" || !row.conversation_id) continue;
+          const stepCount = typeof row.step_count === "number"
+            && Number.isSafeInteger(row.step_count)
+            && row.step_count >= 0
+            ? row.step_count
+            : 0;
+          const lastModifiedTime = typeof row.last_modified_time === "string"
+            ? row.last_modified_time
+            : typeof row.last_modified_time === "number" && Number.isFinite(row.last_modified_time)
+              ? String(row.last_modified_time)
+              : "";
+          children.push({ conversationId: row.conversation_id, stepCount, lastModifiedTime });
+        }
+        return children;
+      });
     } catch {
       return null;
-    } finally {
-      db.close();
     }
   }
 }

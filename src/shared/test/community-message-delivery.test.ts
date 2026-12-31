@@ -1,6 +1,7 @@
 import { BUSINESS_SCHEMA_VERSION } from "../src/business-schema-version";
 import { describe, expect, it } from "vitest";
 import {
+  MESSAGE_DELIVERY_BODY_MAX_BYTES,
   MESSAGE_DELIVERY_MAX_USERS,
   parseMessageDeliveryBatch,
 } from "../src/community/message-delivery";
@@ -137,5 +138,28 @@ describe("message delivery batch", () => {
     },
   ])("rejects an invalid batch", (batch) => {
     expect(parseMessageDeliveryBatch(batch).ok).toBe(false);
+  });
+
+  it("honors knownByteLength fast-path bounds without re-stringifying", () => {
+    expect(parseMessageDeliveryBatch(valid, { knownByteLength: 256 }).ok).toBe(true);
+    expect(
+      parseMessageDeliveryBatch(valid, { knownByteLength: MESSAGE_DELIVERY_BODY_MAX_BYTES + 1 }),
+    ).toEqual({ ok: false, reason: "oversized" });
+
+    // Non-finite or negative knownByteLength must fall back to measuring bytes.
+    for (const invalidHint of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+      expect(parseMessageDeliveryBatch(valid, { knownByteLength: invalidHint }).ok).toBe(true);
+      const oversized = {
+        ...valid,
+        messageEvent: {
+          ...messageEvent,
+          message: { ...messageEvent.message, content: "x".repeat(MESSAGE_DELIVERY_BODY_MAX_BYTES) },
+        },
+      };
+      expect(parseMessageDeliveryBatch(oversized, { knownByteLength: invalidHint })).toEqual({
+        ok: false,
+        reason: "oversized",
+      });
+    }
   });
 });
