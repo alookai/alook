@@ -158,6 +158,10 @@ export const blogTopics = [
         userJob: "Compare active AI team chat apps by per-seat pricing, external client access, and local agent support",
       },
       {
+        slug: "shared-workspaces-for-humans-and-ai-agents",
+        userJob: "Compare 7 shared group-chat workspaces where humans and AI agents collaborate by open-source self-hosting, local coding CLIs, and 8-person team cost",
+      },
+      {
         slug: "introducing-alook",
         userJob: "Learn what Alook is and how teams bring local coding agents into shared agent rooms",
       },

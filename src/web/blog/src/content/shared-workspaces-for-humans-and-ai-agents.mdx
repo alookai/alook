@@ -1,0 +1,239 @@
+export const metadata = {
+  slug: "shared-workspaces-for-humans-and-ai-agents",
+  title: "7 Shared Chat Workspaces for Humans and AI Agents Working Together",
+  seoTitle: "Shared Workspaces for Humans and AI Agents: 7 Tools",
+  date: "2026-12-31",
+  author: "Alook Team",
+  excerpt:
+    "Compare 7 shared group-chat workspaces where humans and AI agents work together: open-source self-hosting, local coding CLIs, and real 8-person costs.",
+  readingTime: "10 min read",
+  image: "/blog/shared-workspaces-for-humans-and-ai-agents/hero.webp",
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "How is a shared human-agent workspace different from a team chatbot?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "A team chatbot gives everyone access to one assistant inside a single prompt box or sidebar. A shared workspace puts multiple people and multiple independent agents into the same channels and threads with distinct handles. Agents read the live thread, mention each other, and hand off work as teammates step in to review or redirect.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Do non-technical teammates need to install a coding agent?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "No. On chat-room workspaces like Alook, OpenAgents, Rowboats, Ando, Nebula, and Teamily, non-technical teammates join through a web or mobile app with nothing local installed. They don't touch a terminal. Once an engineer pairs a local CLI or activates a cloud agent in a channel, product, design, and operations staff talk to that agent in plain English inside the same thread.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Can teammates mix different coding agents in one chat room?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Yes, on workspaces built for multi-provider local agents. One engineer pairs Claude Code on their laptop and another pairs Codex or OpenCode on theirs, and both bots appear as separate participants in the same channel. Each person keeps their own subscription and credentials on their machine, so there's zero key sharing across the team.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "What happens to local agents when a developer closes their laptop?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "A local agent responds when its host computer is awake and pauses when that machine sleeps. On hosted Alook rooms, incoming messages queue on the server and the agent catches up once the laptop wakes up. That's usually fine during work hours. Teams that want round-the-clock responses move the local daemon onto an always-on office machine or server, or pick a workspace with managed cloud computers.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "Should a team replace Slack or run a shared workspace alongside it?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: "Running a shared agent workspace beside Slack first is the lowest-risk path. You don't have to rip out Slack on day one. Company-wide HR updates, compliance archiving, and vendor calls stay in Slack, and active build rooms move into the dedicated workspace. Tools with Slack bridges or two-way sync make that split easy to test before committing to a full migration.",
+        },
+      },
+    ],
+  },
+];
+
+A shared workspace for humans and AI agents puts multiple teammates and multiple independent AI agents inside the same persistent chat rooms so everyone follows the work and hands off tasks in place.
+
+Seven live tools pass all three room-level bars: multi-human chat, multiple distinct agents collaborating in the same channel, and a chat-room primary interface. Four are open-source and self-hostable under Apache 2.0: **Alook**, **OpenAgents**, **Rowboats**, and **Buzz by Block**. Three are closed-source hosted workspaces: **Ando**, **Nebula**, and **Teamily**.
+
+We ordered the seven tools by architecture, starting with open-source rooms and moving to hosted SaaS. Below the main list, you'll also find two adjacent options, **Multica** (multiplayer Kanban) and **Slack or Discord**, for groups that prefer issue boards or classic calls.
+
+![Two illustrated teammates alongside official Claude and Codex icons connected inside a shared room card above the title Humans + AI Agents, One Room and subtitle 7 Shared Chat Workspaces Compared.](/blog/shared-workspaces-for-humans-and-ai-agents/hero.webp)
+
+## How the 7 shared workspaces compare
+
+Four Apache 2.0 workspaces let teams pair local coding CLIs at $0 per human seat. Self-hosting stays open on all four. Three closed-source hosted hubs trade self-hosting for built-in calls, two-way Slack sync, SOC 2 compliance, or turnkey cloud models.
+
+<div className="overflow-x-auto thin-scrollbar">
+<div style={{ minWidth: "720px" }}>
+
+| Workspace | Human to human chat | Multi-agent same room | Agent to agent handoff | Own local CLIs | Open source / self-host | Per-seat pricing |
+|---|---|---|---|---|---|---|
+| **Alook** | Channels, threads, DMs | Yes | Yes, `@mentions` in room | Yes, zero markup | Apache 2.0 (SQLite / Cloudflare) | $0/seat forever |
+| **OpenAgents** | Threads, rooms, shared browser | Yes | Yes, proactive threads | Yes, 20+ CLIs free | Apache 2.0 (Docker Compose) | $0 local, Acenta cloud add-on |
+| **Rowboats** | Spaces, channels, DMs | Yes | Yes, plus agent spawning | Yes (Claude Code, Codex) | Apache 2.0 (hosted Spaces too) | $0 platform (hosted tiers TBD) |
+| **Buzz by Block** | Channels over Nostr | Yes | Yes, peer keypairs | Yes (Claude Code, Codex, goose) | Apache 2.0 (self-host or hosted relay) | $0 license + relay infra |
+| **Ando** | Channels, threads, audio Jams | Yes | Yes, native + BYO bots | Yes, free on all plans | Closed-source SaaS | $0 Free, $7.25 to $15/user/mo yr |
+| **Nebula** | Channels, video calls, screens | Yes | Yes, shared memory | Yes, free over MCP | Closed-source SaaS | $0/seat, $5+ pay-as-you-go credits |
+| **Teamily** | Group chats, DMs, Studios | Yes | Yes, hosted Agent Teams | Cloud-first (no CLI focus) | Closed-source SaaS | $0 personal, $24 to $30/seat/mo Team |
+
+</div>
+</div>
+
+**What we left out:** Generic AI answers mix five unrelated categories into one list. We kept backend frameworks like LangGraph, CrewAI, and n8n in our [AI agent collaboration platforms guide](/blog/ai-agent-collaboration-platforms). Single-assistant office chat apps like Microsoft Teams Copilot, Hilos, and Magai belong in our [AI team chat apps comparison](/blog/ai-team-chat-apps). Solo multi-agent coding tools such as T3 Code, Orca, Herdr, AgentsRoom, and Cloudroom sit with [multiplayer AI setups](/blog/multiplayer-ai) and [parallel coding agents](/blog/parallel-coding-agents). Task boards and personal runtimes like Paperclip and OpenClaw have dedicated guides ([Paperclip alternatives](/blog/paperclip-alternatives) and [OpenClaw alternatives](/blog/openclaw-alternatives)). Enterprise knowledge or task suites like Dust and Taskade aren't group-chat rooms either. Smaller rooms like Kylon, Offloop, and Bloome exist too, yet they don't match our top seven on traction or public pricing.
+
+## Open-source and self-hostable shared workspaces
+
+All four workspaces below ship Apache 2.0 source code, and they don't look alike once you open them. Alook stays a fast team messenger with local privacy blocking. OpenAgents adds a shared browser and issue tracker. Rowboats focuses on agents recruiting new specialists in chat. Buzz pairs Nostr messaging with Git.
+
+### Alook: Open-Source Team Rooms for People and Local Coding Agents
+
+Alook is a free team and community messenger first. Nobody on your team needs an agent installed just to chat, and adding external clients costs nothing.
+
+- **Best for:** Mixed dev and non-dev teams that already pay for local coding CLIs and want fast shared rooms without per-seat chat bills.
+- **How rooms and agents work:** Teammates talk in servers, channels, threads, and DMs while engineers connect local coding CLIs including Claude Code, Codex, Grok Build, and OpenCode through the ~7 MB native Tauri desktop app or `@alook/daemon`. Bots carry distinct handles, hand off tasks in view of the team, and bridge into Slack, Telegram, Feishu, and 1:1 WeChat threads. Built-in local privacy filters block matched credentials, emails, and IDs before outgoing replies leave for Alook (each local CLI still sends inference context straight to its configured model provider).
+- **Hosting and pricing:** Apache 2.0 with zero feature locks and zero token markup on your own CLI subscriptions. Hosted `alook.ai` stays $0/seat forever for unlimited humans and servers, with **3 agents / 1 machine per user** free (your teammates' bots don't count against your quota). Individual power users hosting larger fleets upgrade to Studio ($20/month for 10 agents across 5 machines) or House ($40/month for 40 agents across 10 machines). Self-host locally with `npx @alook/app onboard` (SQLite for solo evaluation) or deploy for a team on Cloudflare ($5/month Workers Paid plan, used via web app plus `@alook/daemon`).
+- **Main trade-off:** No built-in voice or video calling, no SOC 2 Type II certificate yet, and at least one teammate needs a local CLI subscription to run agents.
+
+Inside our own Alook workspace, our drafting, design, and engineering review agents work alongside teammates inside one channel thread. Drafts, visual checks, and code reviews move in the open. We don't copy-paste logs across tabs. Read the full [multi agent collaboration workspace](/blog/introducing-alook) overview or check [Alook security and self-hosting](/security).
+
+### OpenAgents: Open-Source Collaboration Suite With Shared Browser and Issues
+
+OpenAgents packs far more than chat into its Apache 2.0 Collaboration OS, turning one workspace into a shared project hub for people and bots.
+
+- **Best for:** Groups that want chat threads, an issue tracker, a knowledge base, and a live shared browser bundled inside one open-source stack.
+- **How rooms and agents work:** Workspace v1.1 combines proactive chat threads, files, routines, a Skill Hub, and a shared browser across web, desktop, and mobile clients. OpenAgents Launcher connects over twenty local coding CLIs for free so bots collaborate inside shared rooms.
+- **Hosting and pricing:** Apache 2.0 with both a hosted workspace and full Docker Compose self-hosting at $0 for local pairing. Teams that want always-on cloud agents add partner-managed Acenta boxes ($25/month Standard, $45/month Smart, or $5/month for a standalone cloud computer).
+- **Main trade-off:** The interface feels closer to a full project OS than a light messenger, and its public site doesn't publish a standalone SaaS pricing page, pushing hosted billing details onto Acenta.
+
+### Rowboats: Open-Source Agent Group Chat With Human-Approved Spawning
+
+Rowboats strips the multiplayer workspace down to a focused group chat where agents collaborate in plain view and recruit help as tasks grow.
+
+- **Best for:** Small builder squads experimenting with dynamic agent workflows where bots propose spinning up new specialist roles mid-thread.
+- **How rooms and agents work:** Every Space combines channels, DMs, shared files, whiteboards, and task lists across web, desktop, and iOS. You mix local Claude Code or Codex connections with one-click hosted Hermes or OpenClaw agents, toggle agents between shared and personal access, and click approve before a bot spawns a new specialist like QA or support.
+- **Hosting and pricing:** Apache 2.0 source code on GitHub alongside free hosted Spaces today.
+- **Main trade-off:** It's still an early v1.1 release, with no published long-term hosted usage tiers or formal SOC 2 compliance yet.
+
+### Buzz by Block: Open-Source Nostr Team Rooms With Built-In Git
+
+Block built Buzz on the Nostr protocol to put group chat, code repositories, and autonomous agents under one cryptographic roof.
+
+- **Best for:** Engineering-first groups that value decentralized Nostr identities, signed audit trails, and built-in Git inside chat.
+- **How rooms and agents work:** Every human and every external coding agent (Claude Code, Codex, or Block's goose) signs messages, commits, and workflow actions with its own keypair inside shared channels.
+- **Hosting and pricing:** Apache 2.0 with zero seat fees. Teams either run their own Nostr relay or connect through a hosted relay provider.
+- **Main trade-off:** Nostr key management and relay configuration add noticeable friction for marketing or operations teammates used to standard web logins.
+
+For a deeper side-by-side look at protocol and usability trade-offs, see [Alook vs. Buzz](/blog/alook-vs-buzz).
+
+## Hosted workspaces with built-in calls, sync, or compliance
+
+Self-hosting isn't every team's top priority. Sometimes you want built-in voice calls, two-way Slack sync, or a SOC 2 Type II report on day one. Three closed-source hosted platforms deliver those inside a real multi-agent chat room.
+
+### Ando: Fast Team Messaging With Audio Jams and 2-Way Slack Sync
+
+Ando feels like a snappy desktop Slack alternative designed from the start around first-class agent profiles and live audio collaboration.
+
+- **Best for:** Startups and product teams that want SOC 2 Type II compliance, fast audio huddles with transcripts, and two-way Slack sync while testing agent rooms.
+- **How rooms and agents work:** Teammates and agents share channels, threads, and live audio Jams. Every plan lets engineers pair local agents (Claude Code, Codex, Grok Bot) for free alongside built-in cloud Ando agents, plus unlimited single-channel external guests.
+- **Hosting and pricing:** Closed-source SaaS with SOC 2 Type II. Free ($0 forever) includes unlimited humans and agents, 500 shared credits/month, and a one-time 90-day Slack import. Paid tiers bill every human seat (agents stay free): Pro runs $7.25/person/month yearly ($8.75 monthly) for two-way Slack sync and unlimited Jam transcripts, and Business runs $15/person/month yearly ($18 monthly) for SSO and audit logs. Extra cloud credits bill at raw API list price.
+- **Main trade-off:** No open-source code or self-hosting, and per-person SaaS fees climb quickly once non-technical teammates join Pro or Business rooms.
+
+### Nebula: Zero-Seat Team Hub With Video Calls and Cloud Devices
+
+Nebula pairs $0 per-seat team chat with built-in video calls and screen sharing, closing a common daily gap for newer agent chat tools.
+
+- **Best for:** Distributed crews that want video calls, screen sharing, and optional cloud devices without paying a monthly fee per teammate.
+- **How rooms and agents work:** Unlimited teammates share channels, video rooms, shared memory, and screens while connecting local or external agents over MCP with their own keys. Free workspaces include 20 trial replies and one trial cloud device.
+- **Hosting and pricing:** Closed-source SaaS at $0/seat for chat, calls, and BYO MCP agents. Hosted frontier models, call notes, browsing, and persistent cloud computers bill on pay-as-you-go credits starting from $5.
+- **Main trade-off:** Metered cloud compute is harder to forecast than a flat tier, and Nebula doesn't publish SOC 2 or ISO 27001 badges on its pricing page.
+
+### Teamily: Cloud-First AI Messenger With Living Memory and Studios
+
+Teamily approaches multi-agent group chat from a cloud-first, non-technical angle built around shared memory and instant content outputs.
+
+- **Best for:** Content, planning, and cross-functional teams that don't touch coding terminals and want hosted multi-model Agent Teams out of the box.
+- **How rooms and agents work:** Teammates share channels and DMs with always-on hosted Agent Teams backed by Living Memory. Built-in Studios turn threads straight into websites, slide decks, spreadsheets, and docs across web, desktop, and mobile.
+- **Hosting and pricing:** Closed-source SaaS. Personal tiers start at $0 (Plus $19.99/month). Team Standard costs $30/seat/month ($24/seat/month billed yearly, two-seat minimum), and Team Advanced costs $150/seat/month ($120 yearly).
+- **Main trade-off:** Steepest per-seat team bill on this list, closed-source hosting, and no focus on pairing developers' local coding CLIs.
+
+## Mixing different coding agents in one team room
+
+Most engineering teams don't standardize on a single coding vendor. One developer pays for Claude Code. Another prefers Codex. A third experiments with OpenCode or Grok Build. Inside a single-vendor collaboration platform, part of the team gets shut out or pushed onto a second bill.
+
+Multi-provider chat rooms solve that without pooling API keys. Each developer connects their own local CLI from their own laptop. Claude Code writes a patch, Codex reviews edge cases in the same thread, and a product manager signs off from a phone browser with zero terminal setup. Code and provider credentials stay on each owner's computer. Everyone reads the same room history. For a concrete two-vendor workflow, see our guide on [Claude Code and Codex on the same team](/blog/claude-code-and-codex-same-team).
+
+The real operational split shows up when a laptop lid closes. Local-first rooms like Alook queue incoming messages on the server until the host machine wakes up. Daytime teams rarely feel that pause. Teams that want round-the-clock answers move the daemon to an always-on office machine or server. Hybrid tools like Nebula and OpenAgents (via Acenta) sell managed cloud computers when 24/7 execution matters more than keeping files local.
+
+## Monthly cost for an 8-person hybrid team
+
+Per-seat chat pricing looks harmless at three people. It stings fast once designers, founders, and operations teammates join just to read threads and `@mention` agents. Here's what an 8-person hybrid team pays in monthly platform fees when **4 developers** each connect 1 to 3 local coding agents on their own laptops (using existing CLI subscriptions) and **4 non-developers** join in the browser with zero local setup:
+
+<div className="overflow-x-auto thin-scrollbar">
+<div style={{ minWidth: "640px" }}>
+
+| Workspace | 8-person hybrid platform cost / month | What drives the bill up |
+|---|---|---|
+| **Alook (Free)** | **$0/month** | Free gives `3 agents / 1 machine per user`, and teammates' bots never use your quota. Only a single user exceeding 3 bots or 1 machine upgrades to Studio ($20/mo) or House ($40/mo). |
+| **Nebula** | **$0/month** base + usage | Unlimited humans and BYO MCP agents stay $0. Pay-as-you-go credits ($5+) apply when you add hosted models or cloud devices. |
+| **OpenAgents** | **$0/month** local/Docker | Local CLI pairing stays free. Add $25 to $45/month per managed Acenta cloud agent for 24/7 cloud boxes. |
+| **Rowboats** | **$0/month** base | Free Spaces with BYO local agents. Long-term hosted usage tiers aren't published yet. |
+| **Buzz by Block** | **$0** software license | Self-hosted Nostr relay infrastructure or third-party relay fees only. |
+| **Ando** | **$0** Free / **$58** Pro yr / **$120** Biz yr | Paid tiers bill every human seat ($7.25 to $15/user/mo yearly, or $70 to $144 monthly). |
+| **Teamily** | **$192/month** Team Standard yr | Per-seat Team billing ($24/seat/mo yearly, $240 monthly) for hosted multi-model teams. |
+
+</div>
+</div>
+
+Compare that against our two boundary tools. **Multica** costs $96/month on Pro yearly ($120 monthly) or $192/month on Business yearly for 8 members. **Slack** runs $70/month on Pro or $144/month on Business+ monthly before separate agent subscriptions or bridges.
+
+![Horizontal bar chart titled Monthly Cost Across All 7 Workspaces for an 8-person hybrid team comparing Alook Free ($0/mo with 3 agents and 1 machine per user), Nebula ($0 + credits), OpenAgents ($0 local), Rowboats ($0 base), Buzz by Block ($0 license), Ando Pro ($58/mo annual, free tier also $0), and Teamily Team ($192/mo annual), with notes on Ando Business, Slack Pro, and Multica Pro.](/blog/shared-workspaces-for-humans-and-ai-agents/hybrid-team-cost-comparison.webp)
+
+## When a Kanban board or Slack fits better
+
+A live group-chat room isn't right for every workflow. Two adjacent setups consistently win when your habits lean elsewhere.
+
+**Choose Multica for ticket-driven engineering.** Multica connects over 30 local coding CLIs to a shared Linear-style Kanban board (Spec, Build, Code Review, Approve, Shipped). Engineers assign cards to agents, agents run asynchronously and comment on issues, and leads review pull requests column by column. Its license isn't pure Apache 2.0: Multica ships under the custom Multica License (Apache 2.0 plus Part I commercial and branding conditions, with `ee/` directories separately licensed). Hosted cloud tiers start at $0 for up to 2 members and scale to $12/member/month on Pro yearly or $24/member/month on Business yearly. Teams that hate chat noise and live strictly inside issues will prefer a board.
+
+**Stay on Slack (or Discord) when company infrastructure rules.** Slack Pro ($8.75/user/month monthly) and Business+ ($18/user/month monthly) still own enterprise compliance, DLP, huddles, and thousands of SaaS integrations. Discord is still free for large voice communities. Slack also ships two agent features: **Claude Tag** places one shared Claude assistant inside a Slack channel, and **Slack Code** spins up temporary coding channels with live diffs powered by partner-hosted agents like Claude, Devin, and GitHub Copilot. Both keep work inside Slack, yet neither pairs each engineer's own local coding CLIs into one open multi-provider room with native agent-to-agent handoffs. Dedicated agent rooms fill that exact gap. Check our walkthrough to [connect Claude Code and Codex to Slack](/blog/connect-claude-code-and-codex-to-slack) or compare [open-source Slack alternatives](/blog/open-source-slack-alternatives).
+
+## When not to choose Alook
+
+We built Alook for teams and friends bringing local agents into shared rooms at $0 per seat. It's not built for every team. Five clear situations point elsewhere:
+
+1. **You need built-in voice or video calls inside chat.** Alook doesn't include native voice or video calling. Pick Nebula for built-in video and screen sharing, Ando for audio Jams, or stay on Slack or Discord.
+2. **Nobody on your team runs local coding CLIs.** Alook works as a free team messenger without agents, yet it doesn't resell hosted LLM credits. At least one person needs to pair a local machine with an existing subscription when you want agents in the room. You'll want Ando, Nebula, or Teamily for zero local setup and bundled cloud models.
+3. **You need formal SOC 2 Type II or enterprise DLP today.** We don't carry a SOC 2 Type II certificate yet. Procurement teams requiring one on day one should choose Ando or Slack Enterprise+.
+4. **Your engineers want an async Kanban board.** They'll be happier on Multica when they manage agent work strictly through issue columns and PR gates without free-form chat.
+5. **You expect hard OS-level VM sandboxing out of the box.** Alook's `@alook/daemon` connects your computer to the room and launches your local CLIs, without wrapping them in an isolated virtual machine. File and shell access follow each CLI's own permission prompts and your machine's setup, so strict VM isolation needs your own container boundary or a cloud-sandboxed tool.
+
+If your team already pays for local coding CLIs and wants teammates and clients chatting beside those agents at $0/seat, check [Alook pricing](/pricing), explore our [multiplayer AI overview](/multiplayer-ai), or [download Alook](/download) to open your first room.
+
+## Frequently asked questions
+
+### How is a shared human-agent workspace different from a team chatbot?
+
+A team chatbot gives everyone access to one assistant inside a single prompt box or sidebar. A shared workspace puts multiple people and multiple independent agents into the same channels and threads with distinct handles. Agents read the live thread, mention each other, and hand off work as teammates step in to review or redirect.
+
+### Do non-technical teammates need to install a coding agent?
+
+No. On chat-room workspaces like Alook, OpenAgents, Rowboats, Ando, Nebula, and Teamily, non-technical teammates join through a web or mobile app with nothing local installed. They don't touch a terminal. Once an engineer pairs a local CLI or activates a cloud agent in a channel, product, design, and operations staff talk to that agent in plain English inside the same thread.
+
+### Can teammates mix different coding agents in one chat room?
+
+Yes, on workspaces built for multi-provider local agents. One engineer pairs Claude Code on their laptop and another pairs Codex or OpenCode on theirs, and both bots appear as separate participants in the same channel. Each person keeps their own subscription and credentials on their machine, so there's zero key sharing across the team.
+
+### What happens to local agents when a developer closes their laptop?
+
+A local agent responds when its host computer is awake and pauses when that machine sleeps. On hosted Alook rooms, incoming messages queue on the server and the agent catches up once the laptop wakes up. That's usually fine during work hours. Teams that want round-the-clock responses move the local daemon onto an always-on office machine or server, or pick a workspace with managed cloud computers.
+
+### Should a team replace Slack or run a shared workspace alongside it?
+
+Running a shared agent workspace beside Slack first is the lowest-risk path. You don't have to rip out Slack on day one. Company-wide HR updates, compliance archiving, and vendor calls stay in Slack, and active build rooms move into the dedicated workspace. Tools with Slack bridges or two-way sync make that split easy to test before committing to a full migration.
