@@ -933,4 +933,62 @@ describe("interactive Alook Page routes (live KV proxy, private-inbox send, visi
       expect.objectContaining({ sourceKind: "page", sourceId: "pg_int_1", sourceRefId: "msg_1", senderId: "member_1" }),
     )
   })
+  it("treats type: 'game' identically to 'page' for /kv, /viewer-token, /send, and compat /state", async () => {
+    const token = "G".repeat(43)
+    const game = basePage({
+      id: "pg_game_1", type: "game", title: "Space Duel", publicShareToken: token, archiveAttachmentId: "att_game_9",
+    })
+    q.communityPage.getReadableResource.mockResolvedValue(game)
+    q.communityPage.getOwnedPage.mockResolvedValue(game)
+    q.communityPage.getPageByPublicShareToken.mockResolvedValue(game)
+    const hdrs = contractHeaders({ Cookie: humanCookie(), "Content-Type": "application/json" })
+
+    const kvSet = await app.request("https://alook.ai/api/community/pages/pg_game_1/kv", {
+      method: "POST", headers: hdrs, body: JSON.stringify({ op: "set", key: "round", value: 2 }),
+    }, env)
+    expect(kvSet.status).toBe(200)
+    await expect(kvSet.json()).resolves.toEqual({ key: "round", value: 2 })
+
+    mockResolveBotActor.mockResolvedValueOnce({
+      kind: "bot",
+      actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true },
+    })
+    const kvGet = await app.request("https://alook.ai/api/community/pages/pg_game_1/kv?meta=1", {
+      headers: { Authorization: "Bearer crk_bot_tok" },
+    }, env)
+    expect(kvGet.status).toBe(200)
+    await expect(kvGet.json()).resolves.toMatchObject({
+      entries: { round: 2 }, title: "Space Duel", archiveAttachmentId: "att_game_9",
+    })
+
+    mockResolveBotActor.mockResolvedValueOnce({
+      kind: "bot",
+      actor: { botUserId: "bot_1", ownerUserId: "owner_1", machineId: "m1", isActive: true },
+    })
+    const compatState = await app.request("https://alook.ai/api/community/pages/pg_game_1/state", {
+      headers: { Authorization: "Bearer crk_bot_tok" },
+    }, env)
+    expect(compatState.status).toBe(200)
+    await expect(compatState.json()).resolves.toMatchObject({
+      pageId: "pg_game_1", title: "Space Duel", archiveAttachmentId: "att_game_9",
+    })
+
+    const vt = await app.request("https://alook.ai/api/community/pages/pg_game_1/viewer-token", {
+      method: "POST", headers: hdrs, body: "{}",
+    }, env)
+    expect(vt.status).toBe(200)
+    expect(await vt.json()).toMatchObject({ canSend: true, botName: "Cecilia" })
+
+    q.communityBotPrivateInbox.enqueuePrivateInboxEvent.mockResolvedValueOnce({
+      deduped: false, event: { id: "bpi_game_1" },
+    })
+    mockDispatchBotWebhookDelivery.mockResolvedValueOnce({
+      outcome: "dispatched", delivery: { id: "bpi_game_1" },
+    })
+    const sent = await app.request("https://alook.ai/api/community/pages/pg_game_1/send", {
+      method: "POST", headers: hdrs, body: JSON.stringify({ text: "GG!" }),
+    }, env)
+    expect(sent.status).toBe(200)
+    expect(await sent.json()).toMatchObject({ delivered: true, status: "dispatched", eventId: "bpi_game_1" })
+  })
 })

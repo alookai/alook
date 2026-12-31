@@ -1,7 +1,9 @@
 export const ALOOK_PAGE_SDK_JS = `(function(){
   if (window.alook && window.alook.__v === 1) return;
-  var CH = "alook-page-v1", KV = "/_alook/live/kv", seq = 0, pending = new Map(), readyP = null;
+  var CH = "alook-page-v1", KV = "/_alook/live/kv", ROOM = "/_alook/live/room/ws", SCORES = "/_alook/live/scores";
+  var seq = 0, pending = new Map(), readyP = null, vid = null;
   var kvSubs = new Set(), kvConn = null, kvSnap = null, ticket = null, refreshP = null;
+  var roomSubs = new Set(), roomConn = null, roomGen = 0, enc = encodeURIComponent;
   function makeErr(p) {
     var e = new Error((p && p.message) || "Alook request failed");
     if (p && p.code) e.code = p.code;
@@ -36,6 +38,7 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
   function ready() {
     return readyP || (readyP = call("init", {}).then(function(r) {
       if (r && typeof r.liveTicket === "string") ticket = r.liveTicket;
+      if (r && typeof r.vid === "string" && r.vid) vid = r.vid;
       return r;
     }).catch(function(e) { readyP = null; throw e; }));
   }
@@ -50,13 +53,14 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
       }).catch(function(err) { refreshP = null; throw err; }));
     });
   }
-  function liveFetch(path, payload, retried) {
+  function liveFetch(path, payload, retried, withVid) {
     return getTicket(Boolean(retried)).then(function(t) {
       var headers = { authorization: "Bearer " + t };
+      if (withVid && vid) headers["x-alook-vid"] = vid;
       var init = { method: payload ? "POST" : "GET", credentials: "omit", headers: headers };
       if (payload) { headers["content-type"] = "application/json"; init.body = JSON.stringify(payload); }
       return fetch(path, init).then(function(res) {
-        if (res.status === 401 && !retried) return liveFetch(path, payload, true);
+        if (res.status === 401 && !retried) return liveFetch(path, payload, true, withVid);
         return res.json().catch(function() { return {}; }).then(function(b) {
           if (res.ok) return b;
           throw makeErr({
@@ -68,73 +72,72 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
     });
   }
   function applyKvSnap(m) {
-    if (m.t === "all") {
-      kvSnap = m.entries && typeof m.entries === "object" ? Object.assign({}, m.entries) : {};
-      return;
+    if (m.t === "all") kvSnap = m.entries && typeof m.entries === "object" ? Object.assign({}, m.entries) : {};
+    else if (kvSnap && m.k !== "__proto__" && m.k !== "constructor" && m.k !== "prototype") {
+      if (m.op === "del") delete kvSnap[m.k]; else kvSnap[m.k] = m.v;
     }
-    if (!kvSnap || m.k === "__proto__" || m.k === "constructor" || m.k === "prototype") return;
-    if (m.op === "del") delete kvSnap[m.k];
-    else kvSnap[m.k] = m.v;
+  }
+  function openLiveWs(path, suffix, o) {
+    var ws = null, closed = false, attempt = 0, pingT = null, retryT = null, loc = window.location;
+    var base = (loc && loc.protocol === "http:" ? "ws:" : "wss:") + "//" + (loc ? loc.host : "") + path;
+    var clearT = function() { clearInterval(pingT); clearTimeout(retryT); pingT = retryT = null; };
+    function connect(tok) {
+      if (closed || (o.alive && !o.alive())) return;
+      var sock = ws = new WebSocket(base + "?ticket=" + enc(tok) + suffix);
+      sock.addEventListener("open", function() {
+        pingT = setInterval(function() { if (sock.readyState === 1) try { sock.send("ping"); } catch (_) {} }, 25000);
+      });
+      sock.addEventListener("message", function(ev) {
+        if (ev.data === "pong") return;
+        var m;
+        try { m = JSON.parse(ev.data); } catch (_) { return; }
+        if (m && typeof m.t === "string") { attempt = 0; o.onMsg(m); }
+      });
+      sock.addEventListener("close", function(ev) {
+        clearT();
+        if (ws === sock) ws = null;
+        var c = ev && typeof ev.code === "number" ? ev.code : 1006;
+        if (o.onClose && o.onClose(c, ev) === false) { closed = true; return; }
+        var stop = closed || c === 4002 || c === 4003 || c === 4004 || c === 1008 || c === 1009 || attempt >= 8;
+        if (stop || (o.alive && !o.alive())) { closed = true; o.onDrop && o.onDrop(c, ev); return; }
+        retryT = setTimeout(function() {
+          retryT = null;
+          getTicket(true).then(connect).catch(function() { closed = true; o.onDrop && o.onDrop(c, ev); });
+        }, Math.min(5000, 500 * Math.pow(2, attempt++)));
+      });
+    }
+    var conn = {
+      send: function(obj) {
+        if (!ws || ws.readyState !== 1) return false;
+        try { ws.send(JSON.stringify(obj)); return true; } catch (_) { return false; }
+      },
+      close: function(r) {
+        closed = true;
+        clearT();
+        if (ws) try { ws.close(1000, r || "close"); } catch (_) {}
+        ws = null;
+      },
+    };
+    connect(o.token);
+    return conn;
   }
   function ensureKvWs() {
     if (kvConn || kvSubs.size === 0) return;
     getTicket(false).then(function(t) {
       if (kvConn || kvSubs.size === 0) return;
-      var ws = null, closed = false, attempt = 0, pingT = null, retryT = null, loc = window.location;
-      var base = (loc && loc.protocol === "http:" ? "ws:" : "wss:") + "//" + (loc ? loc.host : "") + KV + "/ws?ticket=";
-      var clearT = function() {
-        clearInterval(pingT);
-        clearTimeout(retryT);
-        pingT = retryT = null;
-      };
-      function connect(tok) {
-        if (closed || kvSubs.size === 0) return;
-        var sock = ws = new WebSocket(base + encodeURIComponent(tok));
-        sock.addEventListener("open", function() {
-          pingT = setInterval(function() { if (sock.readyState === 1) try { sock.send("ping"); } catch (_) {} }, 25000);
-        });
-        sock.addEventListener("message", function(ev) {
-          if (ev.data === "pong") return;
-          var m;
-          try { m = JSON.parse(ev.data); } catch (_) { return; }
-          if (!m || (m.t !== "all" && m.t !== "kv")) return;
-          attempt = 0;
+      var conn = openLiveWs(KV + "/ws", "", {
+        token: t, alive: function() { return kvSubs.size > 0; },
+        onMsg: function(m) {
+          if (m.t !== "all" && m.t !== "kv") return;
           applyKvSnap(m);
-          var p = m.t === "all"
-            ? { type: "all", entries: Object.assign({}, kvSnap) }
+          var p = m.t === "all" ? { type: "all", entries: Object.assign({}, kvSnap) }
             : { type: "kv", op: m.op, key: m.k, value: m.v };
           kvSubs.forEach(function(fn) { try { fn(p); } catch (_) {} });
-        });
-        sock.addEventListener("close", function(ev) {
-          clearT();
-          kvSnap = null;
-          if (ws === sock) ws = null;
-          var c = ev && typeof ev.code === "number" ? ev.code : 1006;
-          if (closed || c === 4002 || c === 4003 || c === 4004 || kvSubs.size === 0 || attempt >= 8) {
-            closed = true;
-            if (kvConn === conn) kvConn = null;
-            return;
-          }
-          retryT = setTimeout(function() {
-            retryT = null;
-            getTicket(true).then(connect).catch(function() {
-              closed = true;
-              if (kvConn === conn) kvConn = null;
-            });
-          }, Math.min(5000, 500 * Math.pow(2, attempt++)));
-        });
-      }
-      var conn = {
-        close: function() {
-          closed = true;
-          kvSnap = null;
-          clearT();
-          if (ws) try { ws.close(1000, "unsub"); } catch (_) {}
-          ws = null;
         },
-      };
+        onClose: function() { kvSnap = null; },
+        onDrop: function() { if (kvConn === conn) kvConn = null; },
+      });
       kvConn = conn;
-      connect(t);
     }).catch(function() {});
   }
   function kvSub(cb) {
@@ -143,29 +146,78 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
     if (kvConn && kvSnap !== null) {
       var snap = Object.assign({}, kvSnap);
       Promise.resolve().then(function() {
-        if (kvSubs.has(cb)) {
-          try { cb({ type: "all", entries: snap }); } catch (_) {}
-        }
+        if (kvSubs.has(cb)) try { cb({ type: "all", entries: snap }); } catch (_) {}
       });
-    } else {
-      ensureKvWs();
-    }
+    } else ensureKvWs();
     return function() {
       kvSubs.delete(cb);
-      if (kvSubs.size === 0 && kvConn) {
-        kvConn.close();
-        kvConn = null;
-      }
+      if (kvSubs.size === 0 && kvConn) { kvSnap = null; kvConn.close("unsub"); kvConn = null; }
     };
   }
+  function emitRoom(p) { roomSubs.forEach(function(fn) { try { fn(p); } catch (_) {} }); }
+  function roomLeave() {
+    roomGen += 1;
+    if (roomConn) { var c = roomConn; roomConn = null; c.close("leave"); }
+  }
+  function qs(o, keys) {
+    return keys.filter(function(k) { return o && o[k] !== undefined; })
+      .map(function(k) { return k + "=" + enc(String(o[k])); }).join("&");
+  }
+  function connectRoom(q, gen, force, retried) {
+    return getTicket(force).then(function(t) {
+      if (gen !== roomGen) throw makeErr({ code: "ROOM_CANCELLED", message: "Room join cancelled" });
+      return new Promise(function(resolve, reject) {
+        var settled = false, conn;
+        conn = openLiveWs(ROOM, q ? "&" + q : "", {
+          token: t,
+          onMsg: function(m) {
+            var p = m.t === "msg"
+              ? { type: "msg", roomId: m.roomId, from: m.from, event: m.type, payload: m.payload }
+              : Object.assign({ type: m.t }, m);
+            if (m.t === "welcome" && !settled) {
+              settled = true;
+              resolve({ roomId: m.roomId, playerId: m.playerId, hostId: m.hostId, players: m.players, state: m.state });
+            }
+            emitRoom(p);
+          },
+          onClose: function(c, ev) {
+            if (settled) return;
+            settled = true;
+            if (roomConn === conn) roomConn = null;
+            if (c === 1006 && !retried && gen === roomGen) {
+              connectRoom(q, gen, true, true).then(resolve, reject);
+              return false;
+            }
+            var msg = (ev && ev.reason) || ("Closed " + c);
+            reject(makeErr({ code: c === 4002 ? "QUOTA_EXCEEDED" : "ROOM_CLOSED", message: msg }));
+            return false;
+          },
+          onDrop: function(c, ev) {
+            if (roomConn !== conn) return;
+            roomConn = null;
+            if (settled) emitRoom({ type: "closed", code: c, reason: (ev && ev.reason) || "" });
+          },
+        });
+        roomConn = conn;
+      });
+    });
+  }
+  function roomJoin(opts) {
+    roomLeave();
+    return connectRoom(qs(opts, ["room", "name", "maxPlayers"]), roomGen, false, false);
+  }
   var kvW = function(body) { return liveFetch(KV, body).then(function(d) { return d.value; }); };
+  function addSub(set, cb) {
+    if (typeof cb !== "function") return function() {};
+    set.add(cb);
+    return function() { set.delete(cb); };
+  }
   window.alook = Object.freeze({
-    __v: 1,
-    ready: ready,
+    __v: 1, ready: ready,
     send: function(opts) { return call("send", { text: typeof opts === "string" ? opts : (opts && opts.text) }); },
     kv: Object.freeze({
       get: function(k) {
-        return liveFetch(k === undefined ? KV : KV + "?k=" + encodeURIComponent(String(k)))
+        return liveFetch(k === undefined ? KV : KV + "?k=" + enc(String(k)))
           .then(function(d) { return k === undefined ? (d.entries || {}) : d.value; });
       },
       set: function(k, v) { return kvW({ op: "set", key: String(k), value: v }); },
@@ -173,8 +225,20 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
       delete: function(k) {
         return liveFetch(KV, { op: "del", key: String(k) }).then(function(d) { return Boolean(d.deleted); });
       },
-      subscribe: kvSub,
-      watch: kvSub,
+      subscribe: kvSub, watch: kvSub,
+    }),
+    room: Object.freeze({
+      join: roomJoin, leave: roomLeave,
+      send: function(t, p) { return roomConn ? roomConn.send({ t: "send", type: String(t), payload: p }) : false; },
+      setState: function(patch) { return roomConn ? roomConn.send({ t: "setState", patch: patch }) : false; },
+      onEvent: function(cb) { return addSub(roomSubs, cb); },
+    }),
+    scores: Object.freeze({
+      submit: function(score, o) { return liveFetch(SCORES, Object.assign({ score: score }, o), false, true); },
+      top: function(o) {
+        var q = qs(o, ["board", "limit"]);
+        return liveFetch(q ? SCORES + "?" + q : SCORES).then(function(d) { return d.entries || []; });
+      },
     }),
   });
 })();

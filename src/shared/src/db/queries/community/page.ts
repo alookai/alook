@@ -399,7 +399,7 @@ export async function updateOwnedStaticPage(db: Database, data: {
     .where(and(
       eq(communityPage.id, data.id),
       eq(communityPage.ownerUserId, data.ownerUserId),
-      eq(communityPage.type, "page"),
+      or(eq(communityPage.type, "page"), eq(communityPage.type, "game")),
       eq(communityPage.archiveAttachmentId, data.expectedArchiveAttachmentId),
       activeActor(db, data.ownerUserId),
     ))

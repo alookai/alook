@@ -11,6 +11,7 @@ import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 import { renderSlideCoverHtml } from "@alook/shared/slide-html";
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown";
 import { isAllowedPageRelativePath, preparePageDirectory } from "./page-directory.js";
+import { startLocalLivePageServer } from "./page-local-live.js";
 import { clampTimeoutMs } from "../util/security.js";
 
 export interface LocalPagePreviewResult {
@@ -27,7 +28,8 @@ export interface LocalPagePreviewOptions {
   settleMs?: number;
   width?: number;
   height?: number;
-  preparedType?: "page";
+  preparedType?: "page" | "game";
+  players?: 1 | 2;
 }
 
 export interface LocalSlidesCoverInput {
@@ -589,9 +591,9 @@ async function startLoopbackPreviewServer(
   return { server, port: boundPort };
 }
 
-export async function startStaticPageServer(absDir: string): Promise<{ server: ReturnType<typeof createServer>; port: number }> {
+function createStaticPageResolver(absDir: string) {
   const realRoot = realpathSync(resolve(absDir));
-  return startLoopbackPreviewServer(PREVIEW_STATIC_CSP, async (urlPath) => {
+  return async (urlPath: string) => {
     const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
     // Enforce the exact same allowed-file boundary as upload packaging:
     // exclude .env, .git, _agent, .DS_Store, node_modules, and hidden machine files.
@@ -620,7 +622,16 @@ export async function startStaticPageServer(absDir: string): Promise<{ server: R
       contentType: STATIC_MIME[extname(realFile).toLowerCase()] ?? "application/octet-stream",
       body: await readFile(realFile),
     };
-  });
+  };
+}
+
+export const startStaticPageServer = (absDir: string) =>
+  startLoopbackPreviewServer(PREVIEW_STATIC_CSP, createStaticPageResolver(absDir));
+
+export function startLocalLivePreview(absDir: string, players: 1 | 2 = 1) {
+  const cspBase = `default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval';`
+    + ` frame-src 'self'; ${PREVIEW_CSP_HARDENING}; connect-src 'self'`;
+  return startLocalLivePageServer(createStaticPageResolver(absDir), { players, cspBase });
 }
 
 async function captureUrlWithCdp(
@@ -745,19 +756,19 @@ async function captureStaticPageDirectory(
   height: number,
   timeoutMs: number,
   settleMs: number,
+  players: 1 | 2 = 1,
 ): Promise<Uint8Array> {
-  const { server, port } = await startStaticPageServer(absDir);
+  const { port, close } = await startLocalLivePreview(absDir, players);
   try {
-    return await captureUrlWithCdp(`http://127.0.0.1:${port}/`, {
-      browserPath,
-      width,
-      height,
-      timeoutMs,
-      settleMs,
-      label: "Local Page index.html",
+    const readyExpression = "document.readyState === 'complete' && document.querySelectorAll('iframe').length > 0 && "
+      + "Array.from(document.querySelectorAll('iframe')).every((f) => f.contentDocument?.readyState === 'complete' && "
+      + "(f.contentDocument.body?.innerText.trim().length > 0 || "
+      + "f.contentDocument.querySelector('img,canvas,svg,video,iframe') !== null))";
+    return await captureUrlWithCdp(`http://127.0.0.1:${port}/__alook_host`, {
+      browserPath, width, height, timeoutMs, settleMs, readyExpression, label: "Local Page index.html",
     });
   } finally {
-    await new Promise<void>(r => server.close(() => r()));
+    await close();
   }
 }
 
@@ -775,8 +786,9 @@ export async function captureLocalPagePreview(
   const height = options.height ?? DEFAULT_HEIGHT;
   const timeoutMs = options.timeoutMs ?? defaultPreviewTimeoutMs();
   const settleMs = options.settleMs ?? DEFAULT_SETTLE_MS;
+  const players = options.players ?? 1;
 
-  const rawPng = await captureStaticPageDirectory(absDir, browserPath, width, height, timeoutMs, settleMs);
+  const rawPng = await captureStaticPageDirectory(absDir, browserPath, width, height, timeoutMs, settleMs, players);
 
   const normalized = await normalizeCoverBytes(rawPng, width, height);
   return { ...normalized, type: pageType, width, height };

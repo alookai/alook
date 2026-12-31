@@ -45,6 +45,9 @@ it("rejects non-static .artifact.json types, invalid JSON, missing index.html, a
   await expect(preparePageDirectory(root)).rejects.toThrow("Only static HTML Pages");
   await writeFile(join(root, ".artifact.json"), JSON.stringify({ type: "page", title: "Valid" }));
   expect((await preparePageDirectory(root)).type).toBe("page");
+  await writeFile(join(root, ".artifact.json"), JSON.stringify({ type: "game", title: "Arcade" }));
+  expect((await preparePageDirectory(root)).type).toBe("game");
+  expect((await preparePageDirectory(root, "game")).type).toBe("game");
   await rm(join(root, "index.html"));
   await expect(preparePageDirectory(root)).rejects.toThrow("requires root index.html");
   await writeFile(join(root, "index.html"), "<h1>Back</h1>");

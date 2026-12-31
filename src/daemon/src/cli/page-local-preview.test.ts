@@ -596,4 +596,155 @@ describe("captureLocalSlidesPreview", () => {
     }
     expect(args).toContain("--proxy-bypass-list=<-loopback>;127.0.0.1:41234");
   }, process.platform === "win32" ? 75_000 : 40_000);
+
+  it("serves local live HTTP+WS backend and 2-player split viewport for page preview --players 2", async () => {
+    const { startLocalLivePreview } = await import("./page-local-preview.js");
+    const { default: WsClient } = await import("ws");
+    const dir = await mkdtemp(join(tmpdir(), "alook-live-preview-2p-"));
+    await writeFile(join(dir, "index.html"), "<!doctype html><script src='/_alook/sdk.js'></script><h1>Duel</h1>");
+    const live = await startLocalLivePreview(dir, 2);
+    const base = `http://127.0.0.1:${live.port}`;
+    const wsBase = `ws://127.0.0.1:${live.port}`;
+    type LiveWsHandle = { ws: InstanceType<typeof WsClient>; msgs: Record<string, unknown>[] };
+    const openWs = (path: string) => new Promise<LiveWsHandle>(
+      (resolve, reject) => {
+        const ws = new WsClient(`${wsBase}${path}`);
+        const msgs: Record<string, unknown>[] = [];
+        ws.on("message", (d) => {
+          const txt = String(d);
+          if (txt !== "pong") msgs.push(JSON.parse(txt));
+        });
+        ws.once("open", () => resolve({ ws, msgs }));
+        ws.once("error", reject);
+      },
+    );
+    try {
+      const splitRes = await fetch(`${base}/__alook_split`);
+      expect(splitRes.status).toBe(200);
+      const splitHtml = await splitRes.text();
+      expect(splitHtml).toContain('src="/?player=1"');
+      expect(splitHtml).toContain('src="/?player=2"');
+
+      const sdkRes = await fetch(`${base}/_alook/sdk.js`);
+      expect(sdkRes.status).toBe(200);
+      const sdkText = await sdkRes.text();
+      expect(sdkText).toContain("alook-page-v1");
+      expect(sdkText).toContain("/_alook/live/room/ws");
+
+      // 2-player room WS sync + state + host failover
+      const p1 = await openWs("/_alook/live/room/ws?room=match&name=P1");
+      await vi.waitFor(() => expect(p1.msgs.length).toBeGreaterThanOrEqual(1));
+      const w1 = p1.msgs[0] as { t: string; playerId: string; hostId: string };
+      expect(w1).toMatchObject({ t: "welcome", hostId: w1.playerId });
+
+      const p2 = await openWs("/_alook/live/room/ws?room=match&name=P2");
+      await vi.waitFor(() => expect(p2.msgs.length).toBeGreaterThanOrEqual(1));
+      const w2 = p2.msgs[0] as { t: string; playerId: string; hostId: string };
+      expect(w2).toMatchObject({ t: "welcome", hostId: w1.playerId });
+
+      p1.ws.send(JSON.stringify({ t: "send", type: "shot", payload: { y: 42 } }));
+      await vi.waitFor(() => expect(p2.msgs.some((m) => m.t === "msg" && m.type === "shot")).toBe(true));
+
+      p1.ws.send(JSON.stringify({ t: "setState", patch: { score: [1, 0] } }));
+      await vi.waitFor(() => expect(p2.msgs.some((m) => m.t === "state")).toBe(true));
+
+      p1.ws.close();
+      await vi.waitFor(() => expect(p2.msgs.some((m) => m.t === "players" && m.hostId === w2.playerId)).toBe(true));
+      p2.ws.close();
+
+      // Local KV + KV WS + Scores MAX(score) upsert
+      const kvClient = await openWs("/_alook/live/kv/ws");
+      await vi.waitFor(() => expect(kvClient.msgs.length).toBe(1));
+      const kvSet = await (await fetch(`${base}/_alook/live/kv`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ op: "set", key: "k1", value: 10 }),
+      })).json();
+      expect(kvSet).toEqual({ key: "k1", value: 10 });
+      await vi.waitFor(() => expect(kvClient.msgs.some((m) => m.t === "kv" && m.k === "k1")).toBe(true));
+      expect(await (await fetch(`${base}/_alook/live/kv?k=k1`)).json()).toEqual({ key: "k1", value: 10 });
+      expect(await (await fetch(`${base}/_alook/live/kv`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ op: "inc", key: "k1", delta: 5 }),
+      })).json()).toEqual({ key: "k1", value: 15 });
+      expect(await (await fetch(`${base}/_alook/live/kv`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ op: "del", key: "k1" }),
+      })).json()).toEqual({ key: "k1", deleted: true });
+      kvClient.ws.close();
+
+      expect(await (await fetch(`${base}/_alook/live/scores`, {
+        method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "local_player_1" },
+        body: JSON.stringify({ score: 50, name: "P1", meta: { w: 1 } }),
+      })).json()).toMatchObject({ score: 50, improved: true });
+      expect(await (await fetch(`${base}/_alook/live/scores`, {
+        method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "local_player_1" },
+        body: JSON.stringify({ score: 20, name: "Low" }),
+      })).json()).toMatchObject({ score: 50, name: "P1", improved: false });
+      expect(await (await fetch(`${base}/_alook/live/scores`, {
+        method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "local_player_2" },
+        body: JSON.stringify({ score: 90, name: "P2" }),
+      })).json()).toMatchObject({ score: 90, improved: true });
+      const top = await (await fetch(`${base}/_alook/live/scores?limit=5`)).json() as {
+        entries: Array<{ name: string; score: number }>;
+      };
+      expect(top.entries.map((e) => [e.name, e.score])).toEqual([["P2", 90], ["P1", 50]]);
+
+      // P1-5: WS upgrade rejects foreign Host / Origin with 403 and allows exact loopback Origin
+      const expectWsRejected = (headers: Record<string, string>) => new Promise<void>((resolve, reject) => {
+        const ws = new WsClient(`${wsBase}/_alook/live/room/ws?room=sec`, { headers });
+        ws.once("open", () => {
+          ws.close();
+          reject(new Error("expected WS rejection"));
+        });
+        ws.once("unexpected-response", (_req, res) => {
+          expect(res.statusCode).toBe(403);
+          resolve();
+        });
+        ws.once("error", () => resolve());
+      });
+      await expectWsRejected({ origin: "http://evil.example" });
+      await expectWsRejected({ host: "evil.example:9999" });
+      const goodOrigin = await new Promise<InstanceType<typeof WsClient>>((resolve, reject) => {
+        const ws = new WsClient(`${wsBase}/_alook/live/room/ws?room=sec`, { headers: { origin: base } });
+        ws.once("open", () => resolve(ws));
+        ws.once("error", reject);
+      });
+      goodOrigin.close();
+
+      // P1-4: 1-player live preview serves /__alook_host single-iframe shell with alook-page-v1 shim
+      const live1p = await startLocalLivePreview(dir, 1);
+      try {
+        const h1 = await (await fetch(`http://127.0.0.1:${live1p.port}/__alook_host`)).text();
+        expect(h1).toContain('<iframe id="p1" src="/"></iframe>');
+        expect(h1).not.toContain('id="p2"');
+        expect(h1).toContain('channel:"alook-page-v1"');
+      } finally {
+        await live1p.close();
+      }
+    } finally {
+      await live.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("renders 1-player live game using alook.ready + kv + room + scores without NO_HOST", async () => {
+    const browserPath = findLocalBrowser();
+    if (!browserPath) return;
+    const dir = await mkdtemp(join(tmpdir(), "alook-live-1p-render-"));
+    try {
+      await writeFile(
+        join(dir, "index.html"),
+        `<!doctype html><html><body><h1 id="s">boot</h1><script src="/_alook/sdk.js"></script><script>
+        alook.ready().then(function(r){ return alook.kv.set("k", 1).then(function(){
+          return alook.scores.submit(77, { name: "Solo" });
+        }).then(function(){ return alook.room.join({ room: "r1" }); }).then(function(j){
+          document.getElementById("s").textContent = r.mode + ":" + j.roomId;
+        }); });</script></body></html>`,
+      );
+      const preview = await captureLocalPagePreview(dir, { browserPath, settleMs: 250, timeoutMs: 25_000 });
+      expect(preview.data.byteLength).toBeGreaterThan(200);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

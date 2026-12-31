@@ -17,7 +17,7 @@ import {
 } from "./permissions"
 
 import { encodeDashboardCardExcerpt, parseDashboardContent } from "./dashboard"
-import { ALOOK_DOC_PAGE_KINDS, type AlookDocPageKind } from "./page"
+import { ALOOK_DOC_PAGE_KINDS, isStaticHtmlPageType, type AlookDocPageKind } from "./page"
 import { isSafeSlideAssetName } from "./slide-markdown"
 import { SLIDE_THEME_CSS_MAX_BYTES } from "./slide-theme-css"
 
@@ -742,7 +742,7 @@ export async function resolvePageCreatorBot(
 ): Promise<{ id: string; name: string } | null> {
   if (
     !access.page.botId
-    || (access.page.type !== undefined && access.page.type !== "page")
+    || (access.page.type !== undefined && !isStaticHtmlPageType(access.page.type))
     || !access.canWrite
   ) {
     return null
@@ -836,7 +836,7 @@ export async function resolvePageInteractiveAccess(
   fallbackDb?: Database,
 ) {
   const resolved = await findReadablePageForActor(db, pageId, actor, sourceMessageId, fallbackDb)
-  if (!resolved || resolved.page.type !== "page") return null
+  if (!resolved || !isStaticHtmlPageType(resolved.page.type)) return null
   return resolvePageDelegation(resolved.activeDb, resolved.page, resolved.linked, actor)
 }
 

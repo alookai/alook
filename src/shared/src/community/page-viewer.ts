@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import { queries, type Database } from "../db/exports"
 import { resolvePageCreatorBot, resolvePageDelegation } from "./doc-storage"
+import { isStaticHtmlPageType } from "./page"
 
 const PAGE_VIEWER_TTL_MS = 60_000
 
@@ -210,7 +211,7 @@ export async function issuePageViewer(
   }
   if (!found) return null
   const { page, linked } = found
-  const isInteractivePage = page.type === "page"
+  const isInteractivePage = isStaticHtmlPageType(page.type)
   const [direct, { access, creatorBot }] = await Promise.all([
     mintDirectPageOpen(options?.pageHost, origin, options?.serviceKey, {
       artifactId: page.artifactId,
@@ -259,7 +260,7 @@ export async function issuePublicPageViewer(
   const page = options?.page !== undefined
     ? options.page
     : await queries.communityPage.getPageByPublicShareToken(db, shareToken)
-  if (!page || !page.publicShareToken || page.type !== "page") return null
+  if (!page || !page.publicShareToken || !isStaticHtmlPageType(page.type)) return null
   const publicTokenHash = await queries.communityPage.publicShareTokenHash(page.publicShareToken)
   const direct = await mintDirectPageOpen(options?.pageHost, origin, options?.serviceKey, {
     artifactId: page.artifactId,

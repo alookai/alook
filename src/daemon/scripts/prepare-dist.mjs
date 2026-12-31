@@ -25,6 +25,9 @@ const caveatFontDest = resolve(distAssetsDir, "caveat-latin.woff2");
 copyFileSync(caveatFontSrc, caveatFontDest);
 console.log("copied", caveatFontSrc, "->", caveatFontDest);
 
+const { ALOOK_PAGE_SDK_JS } = await import(new URL("../../page-host/src/page-sdk.mjs", import.meta.url));
+writeFileSync(resolve(distAssetsDir, "page-sdk.js"), ALOOK_PAGE_SDK_JS, "utf8");
+
 const computerDriverAssetsSrc = resolve("computer-driver/assets");
 if (existsSync(computerDriverAssetsSrc)) {
   const computerDriverAssetsDest = resolve(distAssetsDir, "computer-driver");

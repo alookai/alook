@@ -8,7 +8,7 @@ import {
   deriveDocTitle,
   pageCoverContentType,
   readBoundedJsonRequest,
-  ALOOK_DOC_PAGE_KINDS,
+  PageTypeSchema,
   type AlookDocPageKind,
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
@@ -98,7 +98,7 @@ async function parsePageJsonBody<T>(
 
 const createPageBodySchema = z.strictObject({
   archiveAttachmentId: z.string().min(1).max(128),
-  type: z.enum(["page", ...ALOOK_DOC_PAGE_KINDS]).optional(),
+  type: PageTypeSchema.optional(),
   title: z.string().trim().min(1).max(256).optional(),
 })
 
@@ -287,7 +287,13 @@ export const pagesRoutes = new Hono<AppEnv>()
           db, c.env, agent.ownerUserId, agent.userId, body.archiveAttachmentId, body.type, body.title, pubOpts,
         )
       : await registerPageArchive(
-          db, c.env, agent.ownerUserId, agent.userId, body.archiveAttachmentId, body.title, pubOpts,
+          db,
+          c.env,
+          agent.ownerUserId,
+          agent.userId,
+          body.archiveAttachmentId,
+          body.title,
+          { ...pubOpts, ...(body.type ? { type: body.type } : {}) },
         )
     const responseHeaders: Record<string, string> = { ...PRIVATE_NO_STORE_HEADERS }
     if (result.ok && "etag" in result && result.etag) {

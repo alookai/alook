@@ -61,7 +61,7 @@ export async function readPageFileBounded(
   }
 }
 
-export async function preparePageDirectory(directory: string) {
+export async function preparePageDirectory(directory: string, typeOverride?: "page" | "game") {
   const root = resolve(directory);
   if (!(await lstat(root)).isDirectory()) throw new Error("Page source must be a directory");
   let count = 0;
@@ -107,6 +107,7 @@ export async function preparePageDirectory(directory: string) {
   );
   const expanded = PAGE_ARCHIVE_LIMITS.expanded - budget.remaining;
 
+  let manifestType: "page" | "game" | undefined;
   if (byPath.has(".artifact.json")) {
     let manifest: unknown;
     try {
@@ -119,9 +120,11 @@ export async function preparePageDirectory(directory: string) {
     if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
       throw new Error("Page .artifact.json must be a valid UTF-8 JSON object");
     }
-    if ("type" in manifest && manifest.type !== undefined && manifest.type !== "page") {
-      throw new Error("Only static HTML Pages (type: \"page\") are supported");
+    const rawType = "type" in manifest ? manifest.type : undefined;
+    if (rawType !== undefined && rawType !== "page" && rawType !== "game") {
+      throw new Error("Only static HTML Pages (type: \"page\" or \"game\") are supported");
     }
+    if (rawType === "page" || rawType === "game") manifestType = rawType;
   }
 
   if (!byPath.has("index.html")) {
@@ -130,9 +133,10 @@ export async function preparePageDirectory(directory: string) {
 
   assertNoPageSecrets(entries);
 
+  const resolvedType: "page" | "game" = typeOverride ?? manifestType ?? "page";
   const bytes = createPageZip(entries, "page");
   if (bytes.byteLength > PAGE_ARCHIVE_LIMITS.compressed) {
     throw new Error("Page archive exceeds 16 MiB compressed");
   }
-  return { bytes, type: "page" as const, files: count, expandedBytes: expanded };
+  return { bytes, type: resolvedType, files: count, expandedBytes: expanded };
 }

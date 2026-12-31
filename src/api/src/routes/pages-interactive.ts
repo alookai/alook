@@ -1,6 +1,6 @@
 import {
   AlookPageKvQuerySchema, AlookPageKvWriteSchema, AlookPageSendSchema, AlookPageSourceSchema,
-  buildAlookPageNotificationPrompt, formatHandle, readBoundedJsonRequest,
+  buildAlookPageNotificationPrompt, formatHandle, isStaticHtmlPageType, readBoundedJsonRequest,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import {
@@ -63,7 +63,7 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
       c.req.param("id")!,
       actor.ownerUserId,
     )
-    if (!page || page.type !== "page") return json({ error: "Page not found" }, 404)
+    if (!page || !isStaticHtmlPageType(page.type)) return json({ error: "Page not found" }, 404)
     return json({
       pageId: page.id, title: page.title, state: {}, version: 0, updatedAt: null, updatedBy: null,
       canWrite: false, archiveAttachmentId: page.archiveAttachmentId,
@@ -83,7 +83,7 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
         page = await queries.communityPage.getReadableResource(primaryDb, pageId, actor.userId)
       }
     }
-    if (!page || page.type !== "page") return json({ error: "Page not found" }, 404)
+    if (!page || !isStaticHtmlPageType(page.type)) return json({ error: "Page not found" }, 404)
     const res = await proxyPageLiveKv(c.env, page.artifactId, { method: "GET", key: query.data.key })
     const includeMeta = metaBot && actor.ownerUserId === page.ownerUserId
     return forwardLiveKvResponse(
@@ -105,7 +105,7 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
     if (!parsed?.success) return json({ error: "Invalid KV payload" }, 400)
     const db = getPrimaryDb(c.env.DB)
     const page = await queries.communityPage.getReadableResource(db, c.req.param("id")!, actor.userId)
-    if (!page || page.type !== "page") return json({ error: "Page not found" }, 404)
+    if (!page || !isStaticHtmlPageType(page.type)) return json({ error: "Page not found" }, 404)
     const isOwnerHousehold = actor.kind === "human"
       ? page.ownerUserId === actor.userId
       : page.ownerUserId === actor.ownerUserId

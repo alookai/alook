@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { createHmac, randomBytes } from "node:crypto";
 import { recordPageHostAnalytics } from "./analytics.mjs";
 import {
   ARTIFACT_ID_RE, isLiveAuthorizedInR2, PRIVATE_HEADERS, readBodyBytes,
@@ -7,12 +8,15 @@ import {
 
 const LIVE_EXTS = new Set([".html", ".htm", ".js", ".mjs"]);
 const LIVE_ERROR_CODES = new Set([
-  "quota_exceeded", "kv_observer_limit", "value_too_large",
-  "kv_limit", "kv_total_limit", "not_numeric", "purged", "public_revoked", "not_live",
+  "quota_exceeded", "kv_observer_limit", "value_too_large", "kv_limit", "kv_total_limit",
+  "not_numeric", "purged", "public_revoked", "not_live", "room_limit", "room_full", "score_limit", "meta_too_large",
 ]);
+const VID_RE = /^[A-Za-z0-9_-]{12,64}$/;
+const LIVE_APIS = ["kv", "room", "scores"];
 const isIdent = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
 const isSpace = (c) => c === 32 || c === 9 || c === 10 || c === 13 || c === 12;
 const liveJson = (val, status = 200) => Response.json(val, { status, headers: PRIVATE_HEADERS });
+const hmacKey = (secret, input) => createHmac("sha256", secret).update(input).digest("hex").slice(0, 24);
 
 export function detectLiveSdkUsage(files) {
   const decoder = new TextDecoder("utf-8", { fatal: false });
@@ -39,7 +43,9 @@ export function detectLiveSdkUsage(files) {
         continue;
       }
       while (++cur < len && isSpace(text.charCodeAt(cur))) {}
-      if (text.startsWith("kv", cur) && !isIdent(text.charCodeAt(cur + 2))) return true;
+      for (const api of LIVE_APIS) {
+        if (text.startsWith(api, cur) && !isIdent(text.charCodeAt(cur + api.length))) return true;
+      }
       pos = Math.max(pos, cur);
     }
   }
@@ -49,7 +55,11 @@ export function detectLiveSdkUsage(files) {
 export function signLiveTicket(secret, p) {
   if (typeof secret !== "string" || Buffer.byteLength(secret) < 32) throw new Error("Invalid live signing secret");
   const s = p.s === "pub" ? "pub" : "member";
-  return signHmacToken(secret, { a: p.a, s, ...(s === "pub" && p.h ? { h: p.h } : {}), e: p.e }, "live:");
+  return signHmacToken(secret, {
+    a: p.a, s, e: p.e,
+    ...(s === "pub" && p.h ? { h: p.h } : {}),
+    ...(s === "member" && typeof p.pk === "string" && TOKEN_HASH_RE.test(p.pk) ? { pk: p.pk } : {}),
+  }, "live:");
 }
 
 export function verifyLiveTicket(secret, ticket, expectedArtifactId, nowMs = Date.now()) {
@@ -57,18 +67,22 @@ export function verifyLiveTicket(secret, ticket, expectedArtifactId, nowMs = Dat
   const p = verifyHmacToken(secret, ticket, "live:", 1024);
   if (!p || p.a !== expectedArtifactId || (p.s !== "member" && p.s !== "pub")) return null;
   if (typeof p.e !== "number" || !Number.isFinite(p.e) || p.e <= nowMs) return null;
+  if (p.pk !== undefined && (typeof p.pk !== "string" || !TOKEN_HASH_RE.test(p.pk))) return null;
   return p.s === "pub" && (typeof p.h !== "string" || !TOKEN_HASH_RE.test(p.h)) ? null : p;
 }
 
 export function attachLiveDirectOpenFields(env, manifest, options = {}) {
   if (!manifest?.live) return { isLive: false };
-  const isPub = options.isPublic === true;
-  const e = (options.nowMs ?? Date.now()) + (isPub ? 5 * 60_000 : 15 * 60_000);
-  const p = {
-    a: manifest.artifactId, s: isPub ? "pub" : "member", e,
-    ...(isPub && options.tokenHash ? { h: options.tokenHash } : {}),
+  const isPub = options.isPublic === true, e = (options.nowMs ?? Date.now()) + (isPub ? 300_000 : 900_000);
+  const pk = !isPub && typeof options.subject === "string" && options.subject
+    ? hmacKey(env.ALOOK_PAGE_SERVICE_KEY, `pk:${manifest.artifactId}:${options.subject}`) : undefined;
+  return {
+    isLive: true,
+    liveTicket: signLiveTicket(env.ALOOK_PAGE_SERVICE_KEY, {
+      a: manifest.artifactId, s: isPub ? "pub" : "member", e,
+      ...(isPub && options.tokenHash ? { h: options.tokenHash } : {}), ...(pk ? { pk } : {}),
+    }),
   };
-  return { isLive: true, liveTicket: signLiveTicket(env.ALOOK_PAGE_SERVICE_KEY, p) };
 }
 
 function hasValidLiveOrigin(request, url, isWs) {
@@ -83,10 +97,18 @@ function hasValidLiveOrigin(request, url, isWs) {
   }
 }
 
+const ROUTES = {
+  "/_alook/live/kv": [false, "/kv", "page_host.live_kv"],
+  "/_alook/live/kv/ws": [true, "/kv/ws", "page_host.live_kv"],
+  "/_alook/live/room/ws": [true, "/room/ws", "page_host.live_room"],
+  "/_alook/live/scores": [false, "/scores", "page_host.live_scores"],
+};
+
 export async function handleLiveContentRequest(request, url, env, artifactId) {
   const startedAt = Date.now();
-  const isWs = url.pathname === "/_alook/live/kv/ws";
-  if (!isWs && url.pathname !== "/_alook/live/kv") return liveJson({ error: "Not found" }, 404);
+  const route = ROUTES[url.pathname];
+  if (!route) return liveJson({ error: "Not found" }, 404);
+  const [isWs, doPath, metric] = route;
   const isUpgrade = (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
   if (isWs && request.method !== "GET") return liveJson({ error: "Not allowed" }, 405);
   if (isWs && !isUpgrade) return liveJson({ error: "WebSocket upgrade required" }, 426);
@@ -95,7 +117,7 @@ export async function handleLiveContentRequest(request, url, env, artifactId) {
     env, { name, surface, target, outcome: outc, errorCode, durationMs },
   );
   const reject = (val, status, errorCode, surface = "pre_auth") => {
-    emit("page_host.live_kv", surface, "live", "error", errorCode, Date.now() - startedAt);
+    emit(metric, surface, "live", "error", errorCode, Date.now() - startedAt);
     return liveJson(val, status);
   };
   if (!hasValidLiveOrigin(request, url, isWs)) {
@@ -120,21 +142,29 @@ export async function handleLiveContentRequest(request, url, env, artifactId) {
     return reject({ error: "Live disabled", code }, 403, code.toLowerCase(), ticket.s);
   }
   if (!env?.PAGE_LIVE) return reject({ error: "Live unavailable" }, 503, "live_unavailable", ticket.s);
+  const rawVid = request.headers.get("x-alook-vid") ?? "";
+  const playerKey = doPath === "/scores" && request.method === "POST"
+    ? (!isPub ? (ticket.pk ? `m:${ticket.pk}` : "m:anon")
+      : VID_RE.test(rawVid)
+        ? `p:${hmacKey(env.ALOOK_PAGE_SERVICE_KEY, `vid:${artifactId}:${rawVid}`)}`
+        : `p:${randomBytes(12).toString("hex")}`)
+    : undefined;
   const headers = new Headers({
     "x-alook-artifact-id": ticket.a, "x-alook-scope": ticket.s,
     ...(isPub && ticket.h ? { "x-alook-token-hash": ticket.h } : {}),
+    ...(playerKey ? { "x-alook-player-key": playerKey } : {}),
     ...(isWs ? { upgrade: "websocket" } : body !== undefined ? { "content-type": "application/json" } : {}),
   });
   const res = await env.PAGE_LIVE.get(env.PAGE_LIVE.idFromName(artifactId)).fetch(new Request(
-    `https://internal${isWs ? "/kv/ws" : `/kv${url.search}`}`,
+    `https://internal${doPath}${doPath === "/kv/ws" ? "" : url.search}`,
     { method: isWs ? "GET" : request.method, headers, ...(body !== undefined ? { body } : {}) },
   ));
   const rawCode = res.headers.get("x-alook-live-code") ?? "";
   const liveCode = LIVE_ERROR_CODES.has(rawCode) ? rawCode : "";
-  const quotaHit = res.status === 429 || liveCode === "quota_exceeded";
+  const quotaHit = liveCode === "quota_exceeded" || (res.status === 429 && !liveCode);
   const errCode = liveCode || (quotaHit ? "quota_exceeded" : res.status >= 400 ? `http_${res.status}` : "");
-  emit("page_host.live_kv", ticket.s, "live", errCode ? "error" : "ok", errCode, Date.now() - startedAt);
-  if (quotaHit) emit("page_host.quota_hit", ticket.s, "page_host.live_kv", "ok", errCode, 0);
+  emit(metric, ticket.s, "live", errCode ? "error" : "ok", errCode, Date.now() - startedAt);
+  if (quotaHit) emit("page_host.quota_hit", ticket.s, metric, "ok", errCode, 0);
   const out = new Headers(res.headers);
   const hadLiveCode = out.has("x-alook-live-code");
   out.delete("x-alook-live-code");
