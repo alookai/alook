@@ -14,3 +14,7 @@ APNS_TOPIC=
 FCM_PROJECT_ID=
 FCM_CLIENT_EMAIL=
 FCM_PRIVATE_KEY=
+
+# Shared with API/Web for signing short-lived mobile push avatar and thumbnail URLs.
+MEDIA_SIGNING_SECRET=
+ALOOK_PUBLIC_URL=http://localhost:3000

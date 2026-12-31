@@ -909,4 +909,47 @@ final class MobilePushPluginTests: XCTestCase {
     defaults.set(Data(repeating: 0x41, count: alookHomeWidgetMaxStoredBytes + 1), forKey: alookHomeWidgetDefaultsKey)
     XCTAssertNil(store.read())
   }
+
+  func testPushTrustedMediaURLRejectsRelativeAndForeignAndIntentHandlesDmVsGroup() {
+    XCTAssertEqual(
+      alookPushTrustedMediaURL("https://alook.ai/api/community/users/u1/avatar?v=2&exp=123&sig=abc")?.absoluteString,
+      "https://alook.ai/api/community/users/u1/avatar?v=2&exp=123&sig=abc"
+    )
+    XCTAssertEqual(
+      alookPushTrustedMediaURL("https://staging.alook.ai/media/v1/c/ch1/a/att1/thumb/tok.sig")?.absoluteString,
+      "https://staging.alook.ai/media/v1/c/ch1/a/att1/thumb/tok.sig"
+    )
+    for bad in [
+      "/api/community/users/u1/avatar?v=2&exp=123&sig=abc",
+      "/media/v1/c/ch1/a/att1/thumb/tok.sig",
+      "https://alook.ai/media-edge/c/ch1/a/att1/thumb/tok.sig",
+      "https://alook.ai/api/community/bots/b1/avatar",
+      "https://lh3.googleusercontent.com/a/avatar",
+      "http://alook.ai/api/community/users/u1/avatar",
+      "https://alook.ai/api/community/users/../admin",
+      "https://alook.ai/api/community/users/u1/avatar/extra",
+      "https://alook.ai/media/v1/",
+      "https://alook.ai:8443/api/community/users/u1/avatar",
+    ] {
+      XCTAssertNil(alookPushTrustedMediaURL(bad), "Expected rejection for \(bad)")
+    }
+
+    let dmSpec = alookResolveCommunicationIntentSpec(
+      targetKind: "dm",
+      contentTitle: "Alice",
+      senderName: "Alice"
+    )
+    XCTAssertNil(dmSpec.speakableGroupName)
+    XCTAssertTrue(dmSpec.bindsSenderAvatar)
+    XCTAssertFalse(dmSpec.bindsGroupAvatar)
+
+    let serverSpec = alookResolveCommunicationIntentSpec(
+      targetKind: "server",
+      contentTitle: "Studio · #general",
+      senderName: "Alice"
+    )
+    XCTAssertEqual(serverSpec.speakableGroupName, "Studio · #general")
+    XCTAssertTrue(serverSpec.bindsSenderAvatar)
+    XCTAssertTrue(serverSpec.bindsGroupAvatar)
+  }
 }

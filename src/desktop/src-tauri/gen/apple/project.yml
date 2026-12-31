@@ -192,6 +192,7 @@ targets:
     deploymentTarget: "15.0"
     sources:
       - path: AlookNotificationServiceExtension/NotificationService.swift
+      - path: ../../plugins/mobile-push/ios/Sources/PushNotificationMediaHelper.swift
       - path: AlookNotificationServiceExtension/PrivacyInfo.xcprivacy
         buildPhase: resources
     info:

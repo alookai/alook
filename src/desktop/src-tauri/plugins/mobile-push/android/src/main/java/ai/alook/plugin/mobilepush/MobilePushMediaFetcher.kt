@@ -24,7 +24,7 @@ internal fun resolveTrustedPushMediaUrl(rawUrl: String?, apiBaseUrl: String): St
     val base = normalizeTrustedApiBaseUrl(apiBaseUrl)
     val baseHost = runCatching { URI(base).host?.lowercase() }.getOrNull() ?: return null
     val candidate = when {
-        trimmed.startsWith("/api/community/users/") || trimmed.startsWith("/media-edge/") -> "$base$trimmed"
+        trimmed.startsWith("/api/community/users/") || trimmed.startsWith("/media/v1/") -> "$base$trimmed"
         trimmed.startsWith("https://") -> trimmed
         else -> return null
     }
@@ -33,7 +33,7 @@ internal fun resolveTrustedPushMediaUrl(rawUrl: String?, apiBaseUrl: String): St
     val path = uri.rawPath ?: return null
     if (uri.scheme?.lowercase() != "https" || uri.userInfo != null || path.contains("..")) return null
     if (host != baseHost && host != "alook.ai" && !host.endsWith(".alook.ai")) return null
-    if (!path.startsWith("/api/community/users/") && !path.startsWith("/media-edge/")) return null
+    if (!path.startsWith("/api/community/users/") && !path.startsWith("/media/v1/")) return null
     return uri.toASCIIString()
 }
 

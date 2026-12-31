@@ -216,16 +216,26 @@ class DirectReplyTest {
             ),
         )
         assertEquals(
-            "https://staging.alook.ai/media-edge/c/ch1/a/att1/thumb/tok.sig",
+            "https://staging.alook.ai/media/v1/c/ch1/a/att1/thumb/tok.sig",
             resolveTrustedPushMediaUrl(
-                "/media-edge/c/ch1/a/att1/thumb/tok.sig",
+                "/media/v1/c/ch1/a/att1/thumb/tok.sig",
                 "https://staging.alook.ai",
+            ),
+        )
+        assertEquals(
+            "https://alook.ai/media/v1/c/ch1/a/att1/thumb/tok.sig",
+            resolveTrustedPushMediaUrl(
+                "https://alook.ai/media/v1/c/ch1/a/att1/thumb/tok.sig",
+                "https://alook.ai",
             ),
         )
         for (bad in listOf(
             "http://alook.ai/api/community/users/u1/avatar",
             "https://evil.example/api/community/users/u1/avatar",
+            "https://lh3.googleusercontent.com/a/avatar",
             "https://alook.ai/api/community/bots/b1/avatar",
+            "/media-edge/c/ch1/a/att1/thumb/tok.sig",
+            "https://alook.ai/media-edge/c/ch1/a/att1/thumb/tok.sig",
             "/api/community/users/../admin",
             "javascript:alert(1)",
             "/api/community/users/u1/avatar bad",
