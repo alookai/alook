@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
@@ -157,5 +159,40 @@ describe("AlookDocReader mailto routing and clipboard feedback", () => {
   it("renders empty document copy when markdown is blank", () => {
     render(<AlookDocReader title="Blank Doc" markdown="   " fullscreen={false} />)
     expect(screen.getByText("Empty document.")).toBeInTheDocument()
+  })
+
+  it("localizes tip and warning callout labels across locales", () => {
+    const parsedDoc: DocNode = {
+      type: "doc",
+      content: [
+        {
+          type: "callout",
+          attrs: { variant: "tip" },
+          content: [{ type: "paragraph", content: [{ type: "text", text: "Helpful hint" }] }],
+        },
+        {
+          type: "callout",
+          attrs: { variant: "warning" },
+          content: [{ type: "paragraph", content: [{ type: "text", text: "Be careful" }] }],
+        },
+      ],
+    }
+    try {
+      setLocale("zh-CN", { reload: false })
+      const view = render(
+        <AlookDocReader
+          title="Callouts"
+          markdown="> tip"
+          parsedDoc={parsedDoc}
+          updatedAt="2026-12-27T04:00:00.000Z"
+          fullscreen={false}
+        />,
+      )
+      expect(view.getByText(m.community_pages_doc_callout_tip())).toBeInTheDocument()
+      expect(view.getByText(m.tools_audit_warning())).toBeInTheDocument()
+      view.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

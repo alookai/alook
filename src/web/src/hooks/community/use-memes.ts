@@ -1,5 +1,6 @@
 "use client"
 
+import * as i18n from "#paraglide/messages"
 import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { QueryClientContext, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
@@ -100,9 +101,9 @@ export function isAnimatedMeme(item: { contentType?: string | null; url?: string
 
 function toastMemeMutationError(error: unknown, fallback: string): void {
   if (error instanceof ApiError && error.status === 409) {
-    toast.error(`Meme limit reached (max ${MAX_USER_MEMES}). Remove an older meme first.`)
+    toast.error(i18n.community_messages_meme_limit_reached({ max: String(MAX_USER_MEMES) }))
   } else if (error instanceof ApiError && error.status === 413) {
-    toast.error("Memes must be 2 MB or smaller.")
+    toast.error(i18n.community_messages_meme_size_limit())
   } else {
     toastApiError(error, error instanceof Error ? error.message : fallback)
   }
@@ -147,9 +148,9 @@ export function useMemesPanel(enabled: boolean) {
     },
     onSuccess: (data) => {
       if (data.meme) setMemes((list) => upsertMeme(list, data.meme))
-      toast(data.deduped ? "Already in Memes" : "Added to Memes")
+      toast(data.deduped ? i18n.community_messages_meme_already_saved() : i18n.community_messages_meme_added())
     },
-    onError: (error) => toastMemeMutationError(error, "Couldn’t upload meme"),
+    onError: (error) => toastMemeMutationError(error, i18n.community_messages_meme_upload_error()),
   })
 
   const remove = useMutation({
@@ -157,17 +158,17 @@ export function useMemesPanel(enabled: boolean) {
     onMutate: (id) => {
       const previous = queryClient.getQueryData<CommunityMemesListResponse>(memesKey)
       const previousCollected = queryClient.getQueryData<Record<string, string>>(COLLECTED_KEY)
-      if (previous) setMemes((list) => list.filter((m) => m.id !== id))
+      if (previous) setMemes((list) => list.filter((item) => item.id !== id))
       if (previousCollected) {
         queryClient.setQueryData<Record<string, string>>(COLLECTED_KEY, Object.fromEntries(Object.entries(previousCollected).filter(([, memeId]) => memeId !== id)))
       }
       return { previous, previousCollected }
     },
-    onSuccess: () => toast("Meme removed"),
+    onSuccess: () => toast(i18n.community_messages_meme_removed()),
     onError: (error, _id, ctx) => {
       if (ctx?.previous) queryClient.setQueryData(memesKey, ctx.previous)
       if (ctx?.previousCollected) queryClient.setQueryData(COLLECTED_KEY, ctx.previousCollected)
-      toastApiError(error, "Couldn’t remove meme")
+      toastApiError(error, i18n.community_messages_meme_remove_error())
     },
   })
 
@@ -208,9 +209,9 @@ export function useSaveAttachmentToMemes(attachmentId: string | undefined, attac
         } else {
           queryClient.setQueryData<Record<string, string>>(COLLECTED_KEY, (prev) => ({ ...prev, [attachmentId]: `builtin:${data.builtinSlug}` }))
         }
-        toast(data.deduped ? "Already in Memes" : "Saved to Memes")
+        toast(data.deduped ? i18n.community_messages_meme_already_saved() : i18n.community_messages_memes_saved())
       })
-      .catch((error) => toastMemeMutationError(error, "Couldn’t save to Memes"))
+      .catch((error) => toastMemeMutationError(error, i18n.community_messages_meme_save_error()))
       .finally(() => setSaving(false))
   }, [attachmentId, isBuiltin, queryClient, saved, saving])
 

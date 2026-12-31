@@ -1,5 +1,7 @@
 "use client"
 
+import { community_messages_media_save_file } from "#paraglide/messages/community_messages_media_save_file"
+import { nav_download } from "#paraglide/messages/nav_download"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
@@ -148,7 +150,9 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
   const saveMeme = useSaveAttachmentToMemes(image.attachmentId, image.originalUrl)
   const downloading = download.state.status === "downloading"
   const downloadStatus = fileDownloadStatusText(download.state)
-  const downloadActionLabel = transfer.preferSaveToFilesLabel ? "Save file" : "Download"
+  const downloadActionLabel = transfer.preferSaveToFilesLabel
+    ? community_messages_media_save_file()
+    : nav_download()
   const { frameRef, view, reset, compensateScale, zoomIn, zoomOut, handlers } = useImageLightboxZoom(canInteract, {
     disableFitTouchPan: Boolean(onNavigate),
     onInteractionReset: clearRootInteraction,

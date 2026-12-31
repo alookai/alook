@@ -377,15 +377,16 @@ function useMessageRowView({
 
   const authorProfile = useCanonicalCommunityIdentity(m.authorId)
   const replyAuthorProfile = useCanonicalCommunityIdentity(m.replyTo?.authorId)
+  const deletedUser = msg.community_settings_channels_deleted_user()
   const authorName = m.authorId
-    ? (authorProfile?.name ?? "Deleted user")
-    : (m.authorName ?? "Deleted user")
+    ? (authorProfile?.name ?? deletedUser)
+    : (m.authorName ?? deletedUser)
   const authorAvatar = m.authorId
     ? (authorProfile?.avatar ?? avatarInitial(authorName))
     : (m.authorAvatar ?? avatarInitial(authorName))
   const replyAuthorName = m.replyTo?.authorId
-    ? (replyAuthorProfile?.name ?? "Deleted user")
-    : (m.replyTo?.authorName ?? "Deleted user")
+    ? (replyAuthorProfile?.name ?? deletedUser)
+    : (m.replyTo?.authorName ?? deletedUser)
   const visibleContent = m.content ?? ""
   const htmlPreviewSource = m.approval || m.botCreation || m.serverSetup || m.botTrigger || m.emailSendApproval || m.decisionCard || m.botError
     ? ""
@@ -431,7 +432,9 @@ function useMessageRowView({
     onCreateThread: m.thread ? undefined : onCreateThread,
     onCopy: effectiveOnCopy ? () => effectiveOnCopy() : undefined,
     onShare: canShare ? (onEnterSelect ?? onShareSingle) : undefined,
-    shareLabel: onEnterSelect ? "Select messages" : "Share message",
+    shareLabel: onEnterSelect
+      ? msg.community_messages_action_select_messages()
+      : msg.community_messages_action_share_message(),
     onDelete: canDeleteMessage ? onDelete : undefined,
   }
   const showMenu = hasMessageMenu(menuHandlers)
@@ -756,7 +759,9 @@ function useMessageRowView({
                 >
                   <MessagesSquare className="size-3.5 shrink-0 text-primary" />
                   <span className="shrink-0 whitespace-nowrap font-medium text-primary">
-                    {m.thread.messageCount} {m.thread.messageCount === 1 ? "reply" : "replies"}
+                    {m.thread.messageCount === 1
+                      ? msg.community_messages_timeline_reply_one()
+                      : msg.community_messages_timeline_reply_many({ count: String(m.thread.messageCount) })}
                   </span>
                   <span className="inline-grid min-w-0 grid-cols-[minmax(0,auto)] items-center">
                     {m.thread.lastReplyAt ? (
@@ -920,7 +925,9 @@ function DeletedMessageRow({
             >
               <MessagesSquare className="size-3.5 shrink-0 text-primary" />
               <span className="shrink-0 whitespace-nowrap font-medium text-primary">
-                {m.thread.messageCount} {m.thread.messageCount === 1 ? "reply" : "replies"}
+                {m.thread.messageCount === 1
+                  ? msg.community_messages_timeline_reply_one()
+                  : msg.community_messages_timeline_reply_many({ count: String(m.thread.messageCount) })}
               </span>
               <span className="text-muted-foreground">{msg.community_messages_view_thread()}</span>
               {m.thread.pinnedAt && (

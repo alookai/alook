@@ -1,3 +1,6 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
+import { MAX_ATTACHMENT_SIZE_BYTES } from "@alook/shared"
 import { useLayoutEffect } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
@@ -670,4 +673,45 @@ describe("attachment view retirement", () => {
    expect(hook.current.pendingFiles).toEqual([])
    expect(URL.createObjectURL).not.toHaveBeenCalled()
    expect(toastErrorMock).not.toHaveBeenCalled()
+ })
+
+ it("reports localized draft memory limit and materialized oversized attachment errors", async () => {
+   const makeSizedFile = (name: string, size: number) => {
+     const file = new File(["x"], name, { type: "application/octet-stream" })
+     Object.defineProperty(file, "size", { value: size })
+     return file
+   }
+
+   try {
+     setLocale("zh-CN", { reload: false })
+     // Seed session close to the 256 MB cap so the next accepted-size draft exceeds draft memory
+     const hugeSeed = makeSizedFile("seed.bin", 250 * 1024 * 1024)
+     appendComposerAttachmentSession("mem-limit-scope", [{ draftId: "seed-1", file: hugeSeed }])
+     const hook = await renderCapture("mem-limit-scope")
+     await act(async () => {
+       await hook.current.addPendingFiles([makeSizedFile("next.bin", 20 * 1024 * 1024)])
+     })
+     expect(toastErrorMock).toHaveBeenCalledWith(
+       m.community_messages_composer_attach_draft_memory_limit(),
+     )
+
+     // Materialize a file whose reported size is small but whose bytes exceed MAX_ATTACHMENT_SIZE_BYTES
+     toastErrorMock.mockReset()
+     const oversizedFile = new File(["tiny"], "deceptive.bin", { type: "application/octet-stream" })
+     Object.defineProperty(oversizedFile, "arrayBuffer", {
+       value: async () => new ArrayBuffer(MAX_ATTACHMENT_SIZE_BYTES + 1),
+     })
+     const hook2 = await renderCapture("oversized-mat-scope")
+     await act(async () => {
+       await hook2.current.addPendingFiles([oversizedFile], { materialize: true })
+     })
+     expect(toastErrorMock).toHaveBeenCalledWith(
+       m.community_messages_composer_attach_exceeds_mb({
+         name: "deceptive.bin",
+         max: String(Math.floor(MAX_ATTACHMENT_SIZE_BYTES / 1024 / 1024)),
+       }),
+     )
+   } finally {
+     setLocale("en", { reload: false })
+   }
  })

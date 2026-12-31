@@ -1,5 +1,6 @@
 "use client"
 
+import { community_messages_composer_replying_to } from "#paraglide/messages/community_messages_composer_replying_to"
 import { community_messages_attachment_prepare_failed } from "#paraglide/messages/community_messages_attachment_prepare_failed"
 import { community_messages_attachment_preparing } from "#paraglide/messages/community_messages_attachment_preparing"
 import { community_messages_composer_add_file } from "#paraglide/messages/community_messages_composer_add_file"
@@ -71,7 +72,7 @@ const ATTACHMENT_CHIP_CLASS =
 function ReplyPreviewContent({ replyingTo }: { replyingTo: ComposerReplyTarget }) {
   return (
     <>
-      Replying to{" "}
+      {community_messages_composer_replying_to()}{" "}
       <span className="font-medium text-foreground">
         {replyingTo.authorName}
       </span>

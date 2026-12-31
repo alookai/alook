@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { renderToString } from "react-dom/server"
 import React, { createElement, type PropsWithChildren } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -448,7 +450,7 @@ describe("AttachmentPreviewSheet", () => {
     const shareBtn = renderer.container.querySelector<HTMLButtonElement>(
       '[data-testid="community-attachment-preview-share"]',
     )!
-    expect(saveBtn.textContent).toBe("Save")
+    expect(saveBtn.textContent).toBe("Save file")
     expect(shareBtn.textContent).toBe("Share")
     expect(saveBtn.parentElement?.className).toContain("flex-nowrap")
     expect(saveBtn.className).toContain("flex-1")
@@ -497,6 +499,53 @@ describe("AttachmentPreviewSheet", () => {
       expect(peekAnalyticsTimerToken("media_preview.open", "att-b")).toBe(bToken)
     } finally {
       analytics.restore()
+    }
+  })
+
+  it("renders localized category descriptions and unavailable preview copy for non-previewable categories", async () => {
+    const cases: Array<[string, string, () => string]> = [
+      ["photo.png", "image/png", () => m.community_messages_share_image_short()],
+      [
+        "memo.docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        () => m.community_messages_artifact_doc_desc(),
+      ],
+      [
+        "budget.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        () => m.community_messages_media_kind_spreadsheet(),
+      ],
+      [
+        "deck.pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        () => m.community_messages_media_kind_presentation(),
+      ],
+      ["voice.mp3", "audio/mpeg", () => m.community_messages_share_file_kind_audio()],
+      ["clip.mp4", "video/mp4", () => m.community_messages_share_file_kind_video()],
+      ["bundle.zip", "application/zip", () => m.community_messages_media_kind_archive()],
+      ["blob.bin", "application/x-custom", () => m.community_messages_share_file_kind_file()],
+    ]
+    try {
+      setLocale("zh-CN", { reload: false })
+      for (const [name, contentType, expectedCategory] of cases) {
+        const view = render(React.createElement(AttachmentPreviewSheet, {
+          attachment: file({ name, contentType, url: `/attachments/${name}` }),
+          open: true,
+          onOpenChange: vi.fn(),
+        }))
+        await flush()
+        expect(view.container.textContent).toContain(expectedCategory())
+        expect(view.container.textContent).toContain(m.community_messages_media_cannot_preview_type())
+        view.unmount()
+      }
+      const closed = render(React.createElement(AttachmentPreviewSheet, {
+        attachment: null,
+        open: false,
+        onOpenChange: vi.fn(),
+      }))
+      closed.unmount()
+    } finally {
+      setLocale("en", { reload: false })
     }
   })
 })

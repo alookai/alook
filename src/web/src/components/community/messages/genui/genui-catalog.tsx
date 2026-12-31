@@ -1,5 +1,9 @@
 "use client"
 
+import {
+  community_messages_genui_select_placeholder,
+} from "#paraglide/messages/community_messages_genui_select_placeholder"
+import { seo_md_agent_table_details } from "#paraglide/messages/seo_md_agent_table_details"
 import { community_messages_genui_input_aria } from "#paraglide/messages/community_messages_genui_input_aria"
 import { community_messages_genui_partial_error } from "#paraglide/messages/community_messages_genui_partial_error"
 import { community_messages_genui_progress_aria } from "#paraglide/messages/community_messages_genui_progress_aria"
@@ -265,7 +269,16 @@ export function renderGenUiNode(
         </div>
       )
     }
-    case "Progress": return <ProgressBar key={key} value={asNumber(props.value, 0)} max={asNumber(props.max, 100)} tone={asString(props.tone, "primary")} label={asString(props.label, "Progress")} />
+    case "Progress":
+      return (
+        <ProgressBar
+          key={key}
+          value={asNumber(props.value, 0)}
+          max={asNumber(props.max, 100)}
+          tone={asString(props.tone, "primary")}
+          label={asString(props.label, community_messages_genui_progress_aria())}
+        />
+      )
     case "Alert": {
       const tone = asString(props.tone, "info"), title = asString(props.title)
       return (
@@ -284,7 +297,7 @@ export function renderGenUiNode(
         <details key={key} open={Boolean(props.defaultOpen)} className="group/details rounded-xl border border-border bg-card px-3.5 py-2.5">
           <summary className="flex min-h-11 sm:min-h-9 cursor-pointer list-none items-center gap-2 rounded-lg text-sm font-semibold text-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
             <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 ease-out group-open/details:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
-            <span>{asString(props.title, "Details")}</span>
+            <span>{asString(props.title, seo_md_agent_table_details())}</span>
           </summary>
           <div className="mt-2.5 flex min-w-0 flex-col gap-2 text-sm">{renderKids()}</div>
         </details>
@@ -432,7 +445,10 @@ export function renderGenUiNode(
       )
     }
     case "Select": {
-      const label = asString(props.label), options = normalizeOptions(props.options), value = asString(props.value, options[0]?.value ?? ""), placeholder = asString(props.placeholder, "Select…")
+      const label = asString(props.label)
+      const options = normalizeOptions(props.options)
+      const value = asString(props.value, options[0]?.value ?? "")
+      const placeholder = asString(props.placeholder, community_messages_genui_select_placeholder())
       return (
         <FieldShell key={key} label={label}>
           <Select value={value} disabled={Boolean(props.disabled)} onValueChange={strHandler(props.onChange)}>

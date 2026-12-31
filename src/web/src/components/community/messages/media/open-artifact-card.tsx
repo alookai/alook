@@ -1,5 +1,8 @@
 "use client"
 
+import {
+  community_messages_artifact_type_dashboard,
+} from "#paraglide/messages/community_messages_artifact_type_dashboard"
 import { community_messages_action_open } from "#paraglide/messages/community_messages_action_open"
 import { community_messages_artifact_close_label } from "#paraglide/messages/community_messages_artifact_close_label"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
@@ -267,7 +270,10 @@ export function OpenArtifactCard({
               dashboardKpis.length > 0 ? (
                 <DashboardCardPreview kpis={dashboardKpis} />
               ) : (
-                <DocExcerptPreview title={page.title} excerpt={page.excerpt ?? "Dashboard"} />
+                <DocExcerptPreview
+                  title={page.title}
+                  excerpt={page.excerpt ?? community_messages_artifact_type_dashboard()}
+                />
               )
             ) : isNativeMarkdown ? (
               page.excerpt ? (

@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import {
@@ -81,7 +82,7 @@ function initialItemsForBatch(batch: ShareInBatch): readonly PreparedShareInItem
 
 function initialErrorForBatch(batch: ShareInBatch): string | null {
   if (batch.files.length > MAX_ATTACHMENTS_PER_MESSAGE) {
-    return `You can share up to ${MAX_ATTACHMENTS_PER_MESSAGE} files`
+    return m.community_messages_share_in_max_files({ max: String(MAX_ATTACHMENTS_PER_MESSAGE) })
   }
   return null
 }
@@ -188,7 +189,7 @@ export function useMobileShareInSession({
           setPrepState({
             batchId: batch.batchId,
             items: [...working],
-            error: hadError ? "Couldn’t prepare shared files" : null,
+            error: hadError ? m.community_messages_share_in_prepare_error() : null,
           })
         } catch (error) {
           if (controller.signal.aborted || isAbortError(error)) return
@@ -201,7 +202,7 @@ export function useMobileShareInSession({
           setPrepState({
             batchId: batch.batchId,
             items: [...working],
-            error: "Couldn’t prepare shared files",
+            error: m.community_messages_share_in_prepare_error(),
           })
         }
       }
@@ -220,13 +221,13 @@ export function useMobileShareInSession({
       const preparing = items.some((item) => item.preparing)
       const failedPrep = items.some((item) => item.failed || !item.file)
       if (preparing || failedPrep || preparationError) {
-        toast.error(preparationError ?? "Shared files are not ready")
+        toast.error(preparationError ?? m.community_messages_share_in_not_ready())
         return false
       }
 
       const content = composeShareInMessageContent(batch, optionalMessage)
       if (content.length > MAX_MESSAGE_CONTENT_LENGTH) {
-        toast.error(`Message exceeds ${MAX_MESSAGE_CONTENT_LENGTH} character limit`)
+        toast.error(m.community_messages_share_in_max_chars({ max: String(MAX_MESSAGE_CONTENT_LENGTH) }))
         return false
       }
       if (!content && items.length === 0) return false
@@ -294,11 +295,11 @@ export function useMobileShareInSession({
         revokeObjectUrls(urlsRef.current)
         urlsRef.current.clear()
         await onComplete(batch.batchId)
-        toast.success("Sent")
+        toast.success(m.community_social_email_status_sent())
         return true
       }
 
-      toast.error("Failed to send")
+      toast.error(m.community_messages_share_in_send_failed())
       return false
     },
     [author, batch, items, onComplete, preparationError, sendDmMessage, sendMessage, uploadFile],

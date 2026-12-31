@@ -1,5 +1,6 @@
 "use client"
 
+import * as i18n from "#paraglide/messages"
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { common_action_share } from "#paraglide/messages/common_action_share"
@@ -162,7 +163,10 @@ export function MessageShareDialog({ m, open, onClose }: {
     : preparation.data
       ? { status: "ready", ...preparation.data }
       : preparation.isError
-        ? { status: "error", message: shareCardRenderErrorMessage(preparation.error) ?? "Couldn't prepare share image" }
+        ? {
+          status: "error",
+          message: shareCardRenderErrorMessage(preparation.error) ?? i18n.community_messages_share_prepare_error(),
+        }
         : { status: "preparing" }
   const themeSignature = useShareImageThemeSignature(open && visible)
   const pngOptions = {
@@ -257,16 +261,16 @@ export function MessageShareDialog({ m, open, onClose }: {
       try { intent.original() } catch { return }
       if (result.action === "copy") {
         setCopied(true)
-        toast.success("Copied")
+        toast.success(common_state_copied())
         copiedTimerRef.current = window.setTimeout(() => {
           try { intent.original() } catch { return }
           copiedTimerRef.current = null
           setCopied(false)
         }, 1600)
       } else if (result.action === "download") {
-        if (result.destination === "photos") toast.success("Saved to Photos")
-        else if (result.destination === "pictures") toast.success("Saved to Pictures/Alook")
-        else if (result.destination === "document") toast.success("Saved")
+        if (result.destination === "photos") toast.success(i18n.community_messages_lightbox_saved_photos())
+        else if (result.destination === "pictures") toast.success(i18n.community_messages_transfer_saved_pictures())
+        else if (result.destination === "document") toast.success(i18n.community_settings_saved_label())
       }
     },
     onError: (error, intent) => {
@@ -274,7 +278,7 @@ export function MessageShareDialog({ m, open, onClose }: {
       console.error("[share-image] export failed", intent.action, error)
       if (intent.action === "share") {
         const renderMsg = shareCardRenderErrorMessage(error)
-        toast.error(renderMsg ?? "Couldn't share")
+        toast.error(renderMsg ?? i18n.community_messages_transfer_share_error())
         return
       }
       const message = shareImageErrorMessage(error, intent.action, mobileNative)

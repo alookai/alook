@@ -1,5 +1,6 @@
 "use client"
 
+import * as i18n from "#paraglide/messages"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { common_label_message } from "#paraglide/messages/common_label_message"
 import { community_messages_access_denied } from "#paraglide/messages/community_messages_access_denied"
@@ -358,7 +359,7 @@ function MessageContextSheetContent({
       emoji,
       userId: currentUser.id,
       currentMe,
-      onError: (error) => toastApiError(error, "Failed to update reaction"),
+      onError: (error) => toastApiError(error, i18n.community_messages_toast_reaction_failed()),
     })
   }, [channelId, currentUser.id, findMessage, type])
 
@@ -377,9 +378,9 @@ function MessageContextSheetContent({
       void copyTextWithFeedback(content, {
         onSuccess: () => {
           triggerMobileHaptic("success")
-          toast("Copied to clipboard")
+          toast(i18n.tools_shell_copied_sr())
         },
-        onError: () => toast.error("Couldn't copy to clipboard"),
+        onError: () => toast.error(i18n.community_shell_inbox_copy_failed()),
       })
     }
   }, [findMessage])
@@ -408,14 +409,14 @@ function MessageContextSheetContent({
     const isPinned = pinnedIds?.has(id)
     if (isPinned) {
       unpinMessageMut.mutate({ channelId, messageId: id }, {
-        onSuccess: () => toast("Message unpinned"),
-        onError: (e) => toastApiError(e, "Failed to unpin message"),
+        onSuccess: () => toast(i18n.community_messages_toast_unpinned()),
+        onError: (e) => toastApiError(e, i18n.community_messages_toast_unpin_failed()),
       })
     } else {
       const origin = slotId !== null ? threadView.tryCapture() : undefined
       pinMessageMut.mutate({ channelId, messageId: id }, {
         onSuccess: () => {
-          toast("Message pinned")
+          toast(i18n.community_messages_toast_pinned())
           if (onOpenPinned) {
             if (slotId !== null && !origin) return
             try {
@@ -428,7 +429,7 @@ function MessageContextSheetContent({
             onOpenPinned()
           }
         },
-        onError: (e) => toastApiError(e, "Failed to pin message"),
+        onError: (e) => toastApiError(e, i18n.community_messages_toast_pin_failed()),
       })
     }
   }, [type, channelId, pinnedIds, pinMessageMut, unpinMessageMut, onOpenChange, onOpenPinned, slotId, threadView])
@@ -468,7 +469,7 @@ function MessageContextSheetContent({
       assertActive?.()
       if (slotId !== null || type === "dm") onOpenThreadId(created.id)
     } catch (e) {
-      if (!isAbortError(e)) toastApiError(e, "Failed to create thread")
+      if (!isAbortError(e)) toastApiError(e, i18n.community_channels_dm_create_thread_failed())
     }
   }, [allowThreads, channelId, createThreadMut, findMessage, onOpenThreadId, serverId, slotId, threadView, type])
 

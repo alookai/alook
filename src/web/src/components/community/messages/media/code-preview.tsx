@@ -7,6 +7,7 @@ import { community_messages_copy_failed } from "#paraglide/messages/community_me
 import {
   community_messages_html_preview_copy_failed,
 } from "#paraglide/messages/community_messages_html_preview_copy_failed"
+import { community_messages_media_formatting } from "#paraglide/messages/community_messages_media_formatting"
 import { community_pages_doc_copy_code_aria } from "#paraglide/messages/community_pages_doc_copy_code_aria"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef } from "react"
@@ -56,7 +57,7 @@ export function CodePreview({
   }
 
   const label = formatCodeLanguageLabel(language)
-  const status = query.isFetching ? "Formatting…" : highlight.reason
+  const status = query.isFetching ? community_messages_media_formatting() : highlight.reason
 
   return (
     <section data-testid={tid.codePreview} className="flex min-h-0 flex-1 flex-col overflow-hidden">

@@ -1,6 +1,7 @@
 "use client"
 
 import { common_action_jump } from "#paraglide/messages/common_action_jump"
+import { community_settings_channels_deleted_user } from "#paraglide/messages/community_settings_channels_deleted_user"
 import { community_messages_author_open_profile_aria } from "#paraglide/messages/community_messages_author_open_profile_aria"
 import {
   community_messages_author_open_profile_mention_aria,
@@ -94,9 +95,10 @@ export function ThreadOpener({
       : undefined,
     onProfileClick: (event) => {
       if (msg) {
+        const fallback = community_settings_channels_deleted_user()
         const name = msg.authorId
-          ? (authorProfile?.name ?? msg.authorName ?? "Deleted user")
-          : (msg.authorName ?? "Deleted user")
+          ? (authorProfile?.name ?? msg.authorName ?? fallback)
+          : (msg.authorName ?? fallback)
         onOpenProfile?.(name, event, undefined, msg.authorId)
       }
     },
@@ -105,9 +107,10 @@ export function ThreadOpener({
   const openerMsgId = msg?.id
   const openerMsgSeq = msg?.seq
   const openerAuthorId = msg?.authorId
+  const deletedUserLabel = community_settings_channels_deleted_user()
   const openerAuthorName = msg?.authorId
-    ? (authorProfile?.name ?? msg.authorName ?? "Deleted user")
-    : (msg?.authorName ?? "Deleted user")
+    ? (authorProfile?.name ?? msg.authorName ?? deletedUserLabel)
+    : (msg?.authorName ?? deletedUserLabel)
   const handleQuoteBlock = useCallback(
     (block: BlockQuotePayload) => {
       if (openerMsgId) onQuoteBlock?.(openerMsgId, block, openerMsgSeq)
@@ -163,8 +166,8 @@ export function ThreadOpener({
   }
 
   const authorName = msg.authorId
-    ? (authorProfile?.name ?? msg.authorName ?? "Deleted user")
-    : (msg.authorName ?? "Deleted user")
+    ? (authorProfile?.name ?? msg.authorName ?? deletedUserLabel)
+    : (msg.authorName ?? deletedUserLabel)
   const avatarLabel = msg.authorId
     ? (authorProfile?.avatar ?? avatarInitial(authorName))
     : (msg.authorAvatar ?? avatarInitial(authorName))

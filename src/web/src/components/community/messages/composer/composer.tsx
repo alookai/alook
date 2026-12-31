@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { createElement, forwardRef, memo, useCallback, useImperativeHandle, useRef } from "react"
 import { isMobile } from "@alook/shared"
 import { toast } from "sonner"
@@ -63,7 +64,11 @@ const deferredComposerShell = forwardRef<
 ) => {
   const nativeMobile = useHydratedClient() && isMobile()
   const isForumThreadBody = mode === "forumThreadBody"
-  const resolvedPlaceholder = placeholder ?? (context === "channel" ? `Message /${channel}` : `Message ${channel}`)
+  const resolvedPlaceholder = placeholder ?? (
+    context === "channel"
+      ? m.agents_preview_composer_placeholder({ channel })
+      : m.community_channels_thread_composer_placeholder({ name: channel })
+  )
 
   return (
     <div
@@ -93,11 +98,15 @@ const deferredComposerShell = forwardRef<
 deferredComposerShell.displayName = "DeferredComposerShell"
 
 function fallbackCopyQuote(quote: ComposerQuoteInput): void {
-  const what = quote.kind === "html" ? "notes" : "quote"
+  const isHtml = quote.kind === "html"
   const text = quote.trailingText ? `${quote.quotedText} — ${quote.trailingText}` : quote.quotedText
   void copyTextWithFeedback(text, {
-    onSuccess: () => toast.success(`Copied ${what} to clipboard`),
-    onError: () => toast.error(`Couldn't copy ${what}`),
+    onSuccess: () => toast.success(
+      isHtml ? m.community_messages_composer_copied_notes() : m.community_messages_composer_copied_quote(),
+    ),
+    onError: () => toast.error(
+      isHtml ? m.community_messages_composer_copy_notes_error() : m.community_messages_composer_copy_quote_error(),
+    ),
   })
 }
 

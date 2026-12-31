@@ -1,5 +1,7 @@
 "use client"
 
+import { community_messages_fold_more_files_many } from "#paraglide/messages/community_messages_fold_more_files_many"
+import { community_messages_fold_more_files_one } from "#paraglide/messages/community_messages_fold_more_files_one"
 import { useMemo } from "react"
 import { AttachmentCard } from "./media/attachment-card"
 import { withImageGallery } from "./media/image-preview-gallery"
@@ -133,7 +135,9 @@ export function FoldedAttachmentsShelf({
                   "sm:before:hidden",
                 )}
               >
-                +{hiddenFileCount} more {hiddenFileCount === 1 ? "file" : "files"}
+                {hiddenFileCount === 1
+                  ? community_messages_fold_more_files_one()
+                  : community_messages_fold_more_files_many({ count: String(hiddenFileCount) })}
               </button>
             ) : null}
           </div>

@@ -1,3 +1,6 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
+import { toast } from "sonner"
 import "fake-indexeddb/auto"
 import { createElement, type PropsWithChildren } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -11,11 +14,16 @@ import { captureCommunityLiveSnapshotToken, publishCommunityResourceBundle } fro
 import { communityKeys } from "@/lib/query-keys"
 import { clearPersistedCache, createIdbPersister, PERSIST_BUSTER, PERSIST_MAX_AGE_MS, shouldDehydrateCommunityQuery } from "@/lib/query-persister"
 import { useInboxMarked } from "../use-inbox"
-import { useMarkMessage, useUnmarkMessage } from "./message-memberships"
+import { useMarkMessage, useToggleMark, useUnmarkMessage } from "./message-memberships"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 
 const apiFetchMock = vi.hoisted(() => vi.fn())
-vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetchMock(...args), toastApiError: vi.fn() }))
+const toastApiErrorMock = vi.hoisted(() => vi.fn())
+vi.mock("sonner", () => ({ toast: vi.fn() }))
+vi.mock("@/lib/api/client", () => ({
+  apiFetch: (...args: unknown[]) => apiFetchMock(...args),
+  toastApiError: (...args: unknown[]) => toastApiErrorMock(...args),
+}))
 const accounts = new Set<string>(), persisters = new Set<ReturnType<typeof createIdbPersister>>()
 afterEach(async () => {
   for (const persister of persisters) persister.stopPersisting()
@@ -181,5 +189,42 @@ describe("confirmed Unmark and persisted list membership", () => {
       await act(async () => { finish(); expect(await command).toMatchObject({ name: "AbortError" }) })
       expect(owner.client.getQueryData(communityKeys.inboxMarked())).toEqual(data)
     } finally { await replacement.cleanup() }
+  })
+
+  it("toggles mark/unmark with localized feedback toasts and passes active guard to toastApiError", async () => {
+    const owner = await setup()
+    toastApiErrorMock.mockReset()
+    vi.mocked(toast).mockReset()
+    apiFetchMock.mockResolvedValue(undefined)
+    try {
+      setLocale("zh-CN", { reload: false })
+      const view = renderHook(() => useToggleMark(), { wrapper: owner.wrapper })
+      await act(async () => {
+        view.result.current("dm", "message")
+      })
+      await waitFor(() => expect(toast).toHaveBeenCalledWith(m.community_messages_toast_marked()))
+      owner.client.setQueryData(communityKeys.messageMarked("message"), { marked: true })
+
+      await act(async () => {
+        view.result.current("dm", "message")
+      })
+      await waitFor(() => expect(toast).toHaveBeenCalledWith(m.community_messages_toast_unmarked()))
+      owner.client.setQueryData(communityKeys.messageMarked("message"), { marked: false })
+
+      apiFetchMock.mockRejectedValueOnce(new Error("boom"))
+      toastApiErrorMock.mockImplementationOnce((_err: unknown, _fallback: string, guard?: () => void) => {
+        guard?.()
+      })
+      await act(async () => {
+        view.result.current("dm", "message")
+      })
+      await waitFor(() => expect(toastApiErrorMock).toHaveBeenCalledWith(
+        expect.any(Error),
+        m.community_messages_toast_mark_failed(),
+        expect.any(Function),
+      ))
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

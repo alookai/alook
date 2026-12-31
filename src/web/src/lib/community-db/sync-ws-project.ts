@@ -1,3 +1,4 @@
+import { community_settings_channels_deleted_user } from "#paraglide/messages/community_settings_channels_deleted_user"
 import type { CommunityProfilePatch } from "@/lib/community/models/people"
 import {
   BUSINESS_SCHEMA_VERSION,
@@ -132,7 +133,7 @@ export function applySoftDeletedMessageToDb(
         "messages",
         (row) => ({
           ...row,
-          replyTo: { id: input.messageId, authorName: "Deleted user", deleted: true },
+          replyTo: { id: input.messageId, authorName: community_settings_channels_deleted_user(), deleted: true },
         }),
         (row) => dependentSet.has(row.id),
         dependentReplyIds,

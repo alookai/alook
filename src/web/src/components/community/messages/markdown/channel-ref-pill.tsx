@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
 import type React from "react"
 import { ChannelPill } from "./inline-marks"
@@ -10,11 +11,11 @@ import { useCommunityStore, useUiHandlers } from "@/stores/community"
 import { tid } from "@/lib/community/testids"
 import { useMessagePaneNavigation } from "../message-pane-navigation"
 
-const STATUS_LABELS: Record<Exclude<ChannelRefTargetState, "ready">, string> = {
-  loading: "Loading link…",
-  missing: "Link unavailable",
-  forbidden: "No access to this channel",
-  error: "Couldn’t load link. Click to retry",
+const STATUS_LABELS: Record<Exclude<ChannelRefTargetState, "ready">, () => string> = {
+  loading: () => m.community_messages_markdown_ref_loading(),
+  missing: () => m.community_messages_markdown_ref_missing(),
+  forbidden: () => m.community_messages_markdown_ref_forbidden(),
+  error: () => m.community_messages_markdown_ref_error(),
 }
 
 export function ChannelRefPill({ children }: { children?: React.ReactNode }) {
@@ -28,7 +29,11 @@ export function ChannelRefPill({ children }: { children?: React.ReactNode }) {
   const resolution = useChannelRefTarget(ref)
   const { target, state, messageSeq } = resolution
   if (!target || state !== "ready") return (
-    <ChannelPill muted showIcon={false} state={state} statusLabel={STATUS_LABELS[state === "ready" ? "loading" : state]}
+    <ChannelPill
+      muted
+      showIcon={false}
+      state={state}
+      statusLabel={STATUS_LABELS[state === "ready" ? "loading" : state]()}
       canonicalText={ref}
       onClick={!shareMode && state === "error" ? () => { void resolution.retry() } : undefined}>
       {ref}

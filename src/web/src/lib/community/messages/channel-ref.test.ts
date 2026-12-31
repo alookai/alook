@@ -182,10 +182,14 @@ describe("navigateToChannelRefTarget & ref display helpers", () => {
       showIcon: false,
     })
     expect(parseDisplayRefParts("/.group/grp_123#7")).toEqual({
-      label: "Group chat",
+      label: "Group Chat",
       seqSuffix: 7,
       showIcon: true,
       icon: "group",
+    })
+    expect(parseDisplayRefParts(null)).toEqual({
+      label: "Linked chat",
+      showIcon: true,
     })
     expect(parseDisplayRefParts("/Studio#0042/general/#5#19")).toEqual({
       serverPrefix: "Studio",

@@ -1,7 +1,12 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
-import { describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { toast } from "sonner"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
+import * as openArtifact from "@/lib/community/media/open-artifact"
+import { PageLoadingOverlay } from "./page-loading-overlay"
 
 vi.mock("@/contexts/community/desktop-pane-context", () => ({
   useDesktopPaneGuard: () => {},
@@ -223,4 +228,92 @@ describe("AlookSlidesSheetSurface", () => {
     expect(screen.getByTestId(tid.slidesCancelButton)).toHaveClass("h-8", "rounded-full")
     expect(screen.getByTestId(tid.slidesSaveButton)).toHaveClass("h-8", "rounded-full")
   })
+
+  it("localizes slide save conflict, generic save error, image upload toasts, and loading overlay fallback", async () => {
+    const toastErrorSpy = vi.spyOn(toast, "error").mockImplementation(() => "")
+    const toastSuccessSpy = vi.spyOn(toast, "success").mockImplementation(() => "")
+    const saveSpy = vi.spyOn(openArtifact, "saveDocContent")
+      .mockRejectedValueOnce(new openArtifact.AlookDocConflictError("conflict", {
+        title: "Q4 Deck",
+        markdown: "# Remote",
+        etag: "etag_2",
+        updatedAt: "2026-12-30T00:00:00.000Z",
+      }))
+      .mockRejectedValueOnce("save_non_error")
+    const uploadSpy = vi.spyOn(openArtifact, "uploadPageAsset")
+      .mockResolvedValueOnce({
+        path: "/img.png",
+        name: "img.png",
+        contentType: "image/png",
+        size: 12,
+        url: "/img.png",
+      })
+      .mockRejectedValueOnce("upload_non_error")
+
+    try {
+      vi.stubGlobal("IntersectionObserver", class {
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      })
+      setLocale("zh-CN", { reload: false })
+      const loadingView = render(<PageLoadingOverlay />)
+      expect(loadingView.container.textContent).toContain(m.community_pages_artifact_opening_default())
+      loadingView.unmount()
+
+      const view = render(
+        <AlookSlidesSheetSurface
+          openNonce={1}
+          page={{ kind: "alook_page", id: "page_slides_1", title: "Q4 Deck", type: "slides" }}
+          open
+          fullscreen={false}
+          onToggleFullscreen={vi.fn()}
+          onClose={vi.fn()}
+          titleSlot={(title) => <h1>{title}</h1>}
+          shareTrigger={() => null}
+        />,
+      )
+
+      fireEvent.click(screen.getByTestId(tid.slidesEditButton))
+      fireEvent.click(screen.getByTestId(tid.slidesMdTrigger))
+      fireEvent.change(screen.getByLabelText(m.community_pages_slides_markdown_heading()), {
+        target: { value: "# Changed Slide" },
+      })
+      await act(async () => {
+        fireEvent.click(screen.getByTestId(tid.slidesSaveButton))
+      })
+      await waitFor(() => expect(toastErrorSpy).toHaveBeenCalledWith(m.community_pages_slides_updated_elsewhere()))
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId(tid.slidesSaveButton))
+      })
+      await waitFor(() => expect(toastErrorSpy).toHaveBeenCalledWith(m.community_pages_slides_save_error()))
+
+      fireEvent.click(screen.getByTestId(tid.slidesImageTrigger))
+      const fileInput = view.container.querySelector<HTMLInputElement>('input[type="file"]')!
+      expect(fileInput).not.toBeNull()
+
+      const blankAltFile = new File(["img"], ".png", { type: "image/png" })
+      await act(async () => {
+        fireEvent.change(fileInput, { target: { files: [blankAltFile] } })
+      })
+      await waitFor(() => expect(toastSuccessSpy).toHaveBeenCalledWith(m.community_pages_slides_image_added()))
+
+      const failFile = new File(["img"], "photo.png", { type: "image/png" })
+      await act(async () => {
+        fireEvent.change(fileInput, { target: { files: [failFile] } })
+      })
+      await waitFor(() => expect(toastErrorSpy).toHaveBeenCalledWith(m.community_pages_slides_image_upload_error()))
+      expect(saveSpy).toHaveBeenCalledTimes(2)
+      expect(uploadSpy).toHaveBeenCalledTimes(2)
+      view.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+      vi.restoreAllMocks()
+    }
+  })
+})
+
+afterEach(() => {
+  setLocale("en", { reload: false })
 })

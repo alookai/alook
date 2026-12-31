@@ -1,5 +1,6 @@
 "use client"
 
+import * as i18n from "#paraglide/messages"
 import { community_messages_forwarded_many_title } from "#paraglide/messages/community_messages_forwarded_many_title"
 import {
   community_messages_forwarded_single_title,
@@ -136,8 +137,8 @@ export function ForwardedMessagesSheet({
     const text = row ? (selectedText ?? row.content ?? "") : ""
     if (text) {
       void copyTextWithFeedback(text, {
-        onSuccess: () => toast("Copied to clipboard"),
-        onError: () => toast.error("Couldn't copy to clipboard"),
+        onSuccess: () => toast(i18n.tools_shell_copied_sr()),
+        onError: () => toast.error(i18n.community_shell_inbox_copy_failed()),
       })
     }
   }, [rows])
@@ -161,7 +162,9 @@ export function ForwardedMessagesSheet({
 
   const card = activeTarget?.card
   const isBundle = (card?.items.length ?? 0) > 1
-  const countText = isBundle ? `${card?.items.length ?? 0} messages` : "1 message"
+  const countText = isBundle
+    ? i18n.community_messages_forward_count_many({ count: String(card?.items.length ?? 0) })
+    : i18n.community_messages_forward_count_one()
 
   return (
     <CommunitySheet embedded={embedded}

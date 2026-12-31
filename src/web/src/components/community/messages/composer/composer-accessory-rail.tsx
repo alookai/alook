@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { community_messages_action_forward } from "#paraglide/messages/community_messages_action_forward"
@@ -254,7 +255,7 @@ function SelectionToolbar({
       className="alook-float-up-enter pointer-events-auto flex min-h-11 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-card py-1.5 pl-3 pr-1.5 shadow-(--e2) dark:border-white/15 dark:bg-popover"
     >
       <span className="min-w-0 flex-1 truncate pr-1 text-xs text-muted-foreground sm:text-sm">
-        {selectedCount} selected
+        {m.community_messages_composer_selected_count({ count: String(selectedCount) })}
       </span>
       <Tooltip>
         <TooltipTrigger
@@ -334,8 +335,10 @@ function ScrollControl({
 }) {
   const knownCount = count !== undefined && count > 0
   const aria = mode === "jump"
-    ? knownCount ? `Jump to present, ${count} unread below` : "Jump to present"
-    : `Scroll to bottom, ${count} more below`
+    ? knownCount
+      ? m.community_messages_composer_jump_present_unread({ count: String(count) })
+      : m.community_messages_composer_jump_present()
+    : m.community_messages_composer_scroll_bottom_more({ count: String(count ?? 0) })
   return (
     <Button
       type="button"

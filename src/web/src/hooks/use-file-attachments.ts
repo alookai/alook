@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages";
 import { createStore, useCreateStore, useSelector } from "@tanstack/react-store";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import React, { useCallback, useLayoutEffect, useRef, useMemo } from "react";
@@ -195,11 +196,14 @@ export function useFileAttachments(draftSessionScope?: string) {
               if (activeScope) removeComposerAttachmentSessionFiles(activeScope, [draftId]);
               toast.error(
                 error instanceof OversizedAttachmentError
-                  ? `"${file.name}" exceeds ${Math.floor(MAX_ATTACHMENT_SIZE_BYTES / 1024 / 1024)} MB limit`
-                  : `Could not read "${file.name}" — save it locally and try again`,
+                  ? m.community_messages_composer_attach_exceeds_mb({
+                      name: file.name,
+                      max: String(Math.floor(MAX_ATTACHMENT_SIZE_BYTES / 1024 / 1024)),
+                    })
+                  : m.community_messages_composer_attach_read_error({ name: file.name }),
               );
             } else {
-              toast.error(`Could not prepare "${effectiveFile.name}" for upload`);
+              toast.error(m.community_messages_composer_attach_prepare_error({ name: effectiveFile.name }));
               prepared = { draftId, file: effectiveFile, thumbnailUrl: null, thumbnailBlob: null, preparationFailed: true };
             }
           }
@@ -269,15 +273,27 @@ export function useFileAttachments(draftSessionScope?: string) {
     const { scope } = state;
     const valid = files.filter((file) => {
       if (file.size <= MAX_ATTACHMENT_SIZE_BYTES) return true;
-      toast.error(`"${file.name}" exceeds ${Math.floor(MAX_ATTACHMENT_SIZE_BYTES / 1024 / 1024)} MB limit`); return false;
+      toast.error(
+        m.community_messages_composer_attach_exceeds_mb({
+          name: file.name,
+          max: String(Math.floor(MAX_ATTACHMENT_SIZE_BYTES / 1024 / 1024)),
+        }),
+      );
+      return false;
     });
     if (!valid.length) return;
-    if (state.files.length + valid.length > MAX_ATTACHMENTS_PER_MESSAGE) { toast.error(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files`); return; }
+    if (state.files.length + valid.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+      toast.error(m.community_messages_composer_attach_max_files({ max: String(MAX_ATTACHMENTS_PER_MESSAGE) }));
+      return;
+    }
     const drafts = valid.map((file) => ({ draftId: createDraftId(), file }));
     if (scope) {
       const result = appendComposerAttachmentSession(scope, drafts);
-      if (result.evictedScopes > 0) toast.info("Older attachment drafts were cleared to free memory");
-      if (!result.accepted) { toast.error("These files exceed the attachment draft memory limit"); return; }
+      if (result.evictedScopes > 0) toast.info(m.community_messages_composer_attach_drafts_cleared());
+      if (!result.accepted) {
+        toast.error(m.community_messages_composer_attach_draft_memory_limit());
+        return;
+      }
     }
     const preparedDrafts: PreparationDraft[] = drafts.map((draft) => ({
       ...draft,
@@ -343,7 +359,7 @@ export function useFileAttachments(draftSessionScope?: string) {
     protocol.setState((state) => ({ ...state, dragging: false, dragDepth: 0 }));
     const { files, directoryNames } = extractDroppedFiles(event.dataTransfer);
     for (const name of directoryNames) {
-      toast.error(`Cannot upload folder "${name}"`);
+      toast.error(m.community_messages_composer_attach_folder_error({ name }));
     }
     if (files.length) void addPendingFiles(files, { materialize: true }).catch(() => undefined);
   }, [addPendingFiles, protocol]);

@@ -1235,8 +1235,32 @@ describe("useMessageListController", () => {
       })
       expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't copy selected messages")
       expect(latest.selectMode).toBe(true)
+
+      await act(async () => {
+        await latest.copySelectedMessages()
+      })
+      expect(mocks.toast).toHaveBeenCalledWith("Copied to clipboard")
+      expect(latest.selectMode).toBe(false)
     } finally {
       Object.defineProperty(navigator, "clipboard", { value: originalClipboard, configurable: true })
+      view.unmount()
+    }
+  })
+
+  it("falls back to localized delete failure copy when onDelete rejects with a non-Error value", async () => {
+    const onDelete = vi.fn().mockRejectedValueOnce("delete_failed_string")
+    const view = rtlRender(React.createElement(Probe, {
+      value: props({ messages: [peer(1)], onDelete }),
+    }))
+    try {
+      act(() => latest.requestDeleteMessage("m1"))
+      await act(async () => {
+        latest.confirmDeleteMessage()
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(latest.deletingError).toBe("Failed to delete message")
+    } finally {
       view.unmount()
     }
   })

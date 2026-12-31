@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { messagePreviewText } from "@alook/shared"
 import { deriveThreadName } from "@alook/shared"
 import { toast } from "sonner"
@@ -118,8 +119,8 @@ export function createMessageActions({
     unpinningIds.add(id)
     try {
       unpinMessageMutate({ channelId, messageId: id, assertActive: original }, {
-        onSuccess: () => { if (current(original)) toast("Message unpinned") },
-        onError: (error) => toastApiError(error, "Failed to unpin message", original),
+        onSuccess: () => { if (current(original)) toast(m.community_messages_toast_unpinned()) },
+        onError: (error) => toastApiError(error, m.community_messages_toast_unpin_failed(), original),
         onSettled: () => { unpinningIds.delete(id) },
       })
     } catch (error) {
@@ -187,10 +188,10 @@ export function createMessageActions({
       pinMessageMutate({ channelId, messageId: id, assertActive: original }, {
         onSuccess: () => {
           if (!current(original)) return
-          toast("Message pinned")
+          toast(m.community_messages_toast_pinned())
           context.onOpenPinned?.()
         },
-        onError: (error) => toastApiError(error, "Failed to pin message", original),
+        onError: (error) => toastApiError(error, m.community_messages_toast_pin_failed(), original),
       })
     },
     onUnpin: unpinMessage,
@@ -207,7 +208,7 @@ export function createMessageActions({
         actionContext.get().onOpenThread?.(data.id)
       } catch (error) {
         failAnalyticsTimer("nav", error, timerToken)
-        toastApiError(error, "Failed to create thread", original)
+        toastApiError(error, m.community_channels_dm_create_thread_failed(), original)
       }
     },
     onCopy: (id, selectedText) => {
@@ -222,9 +223,9 @@ export function createMessageActions({
           await copyTextToClipboard(content)
           original()
           triggerMobileHaptic("success")
-          toast("Copied to clipboard")
+          toast(m.tools_shell_copied_sr())
         } catch (error) {
-          if (!isAbortError(error)) toastApiError(error, "Failed to copy message", original)
+          if (!isAbortError(error)) toastApiError(error, m.community_messages_toast_copy_failed(), original)
         }
       })()
     },
@@ -238,9 +239,9 @@ export function createMessageActions({
           wasPinned: context.pinnedIds.has(id),
           assertActive: original,
         })
-        if (current(original)) toast("Message deleted")
+        if (current(original)) toast(m.community_schedule_source_deleted_badge())
       } catch (error) {
-        if (!isAbortError(error)) toastApiError(error, "Failed to delete message", original)
+        if (!isAbortError(error)) toastApiError(error, m.community_channels_dm_delete_message_failed(), original)
         throw error
       }
     },

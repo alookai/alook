@@ -1,5 +1,6 @@
 "use client"
 
+import { community_channels_forum_count_unknown } from "#paraglide/messages/community_channels_forum_count_unknown"
 import { community_messages_timeline_aria } from "#paraglide/messages/community_messages_timeline_aria"
 import { community_messages_timeline_tick_aria } from "#paraglide/messages/community_messages_timeline_tick_aria"
 import {
@@ -105,7 +106,7 @@ function TimelinePreviewReplyRow({
     (reply.authorId ? profile?.name : undefined)
     ?? (reply.authorName || undefined)
     ?? (reply.authorId ? resolveUserName?.(reply.authorId) : undefined)
-    ?? "Unknown"
+    ?? community_channels_forum_count_unknown()
   const avatarLabel =
     (reply.authorId ? profile?.avatar : undefined)
     ?? reply.authorAvatar
@@ -190,7 +191,7 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
     ?? (root ? root.authorName : undefined)
     ?? (authorId ? resolveUserName?.(authorId) : undefined)
     ?? anchor.author
-    ?? "Unknown"
+    ?? community_channels_forum_count_unknown()
   const avatarLabel =
     (authorId ? profile?.avatar : undefined)
     ?? root?.authorAvatar

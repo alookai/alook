@@ -9,6 +9,7 @@ import {
   type BotErrorEmbed,
 } from "@alook/shared"
 import * as m from "#paraglide/messages"
+import { getLocale } from "#paraglide/runtime"
 import { Bot, Check, ChevronRight, CircleAlert, Copy } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { useTransientState } from "@/hooks/use-transient-state"
@@ -19,6 +20,49 @@ import { cn } from "@/lib/utils"
 
 export { formatBotErrorTitle }
 
+const BOT_ERROR_TITLE_BY_CODE: Readonly<Record<string, () => string>> = {
+  abnormal_exit: m.community_messages_bot_error_title_abnormal_exit,
+  runtime_not_available: m.community_messages_bot_error_title_runtime_not_available,
+  incompatible_configuration: m.community_messages_bot_error_title_incompatible_configuration,
+  handshake_timeout: m.community_messages_bot_error_title_handshake_timeout,
+  stall_timeout: m.community_messages_bot_error_title_stall_timeout,
+  reset_required: m.community_messages_bot_error_title_reset_required,
+  provider_overloaded: m.community_messages_bot_error_title_provider_overloaded,
+  server_overloaded: m.community_messages_bot_error_title_provider_overloaded,
+  rate_limited: m.community_messages_bot_error_title_rate_limited,
+  quota_exhausted: m.community_messages_bot_error_title_quota_exhausted,
+  model_not_found: m.community_messages_bot_error_title_model_not_found,
+  unsupported_model: m.community_messages_bot_error_title_unsupported_model,
+  usage_limit_exceeded: m.community_messages_bot_error_title_quota_exhausted,
+  unauthorized: m.community_messages_bot_error_title_unauthorized,
+  authentication_required: m.community_messages_bot_error_title_unauthorized,
+  prompt_failed: m.community_messages_bot_error_title_prompt_failed,
+  native_execution_failed: m.community_messages_bot_error_title_native_execution_failed,
+  http_connection_failed: m.community_messages_bot_error_title_http_connection_failed,
+  response_too_many_failed_attempts: m.community_messages_bot_error_title_too_many_failed_attempts,
+  missing_outcome: m.community_messages_bot_error_title_missing_outcome,
+  turn_completed_before_command_acceptance: m.community_messages_bot_error_title_reply_ended,
+  duplicate_conflict: m.community_messages_bot_error_title_duplicate_conflict,
+  enospc: m.community_messages_bot_error_title_enospc,
+  exit: m.community_messages_bot_error_title_exit,
+  failed_to_start: m.community_messages_bot_error_title_failed_to_start,
+  error: m.community_messages_bot_error_title_request_failed,
+}
+
+function localizeBotErrorTitle(code: string): string {
+  const lower = code.trim().toLowerCase()
+  if (!lower) return m.community_messages_bot_error_title_request_failed()
+  const direct = BOT_ERROR_TITLE_BY_CODE[lower]
+  if (direct) return direct()
+  const dotIdx = lower.lastIndexOf(".")
+  if (dotIdx >= 0 && dotIdx < lower.length - 1) {
+    const suffix = BOT_ERROR_TITLE_BY_CODE[lower.slice(dotIdx + 1)]
+    if (suffix) return suffix()
+  }
+  const formatted = formatBotErrorTitle(code)
+  return formatted === "Request failed" ? m.community_messages_bot_error_title_request_failed() : formatted
+}
+
 const COPY_FEEDBACK_MS = 1800
 
 function formatErrorClock(iso: string): { short: string; full: string } {
@@ -27,11 +71,11 @@ function formatErrorClock(iso: string): { short: string; full: string } {
     return { short: iso, full: iso }
   }
   const h = String(date.getHours()).padStart(2, "0")
-  const m = String(date.getMinutes()).padStart(2, "0")
+  const min = String(date.getMinutes()).padStart(2, "0")
   const s = String(date.getSeconds()).padStart(2, "0")
   return {
-    short: `${h}:${m}:${s}`,
-    full: date.toLocaleString(),
+    short: `${h}:${min}:${s}`,
+    full: date.toLocaleString(getLocale()),
   }
 }
 
@@ -57,7 +101,7 @@ export function BotErrorCard({
   const href = botErrorActivityHref(card.botId)
   const editHref = botErrorEditHref(card.botId)
   const showEdit = !readOnly && canEdit
-  const title = formatBotErrorTitle(card.code)
+  const title = localizeBotErrorTitle(card.code)
   const time = formatErrorClock(card.occurredAt)
   const showModel = Boolean(card.model)
   const copyLabel = m.community_messages_bot_error_copy_aria()
@@ -240,11 +284,21 @@ export const BotErrorFoldRow = memo(function BotErrorFoldRow({
   onToggle?: () => void
   onToggleGroup?: (groupId: string, memberIds?: readonly string[]) => void
 }) {
-  const noun = count === 1 ? "error" : "errors"
-  const qualifier = collapseAll ? "" : " earlier"
   const label = expanded
-    ? `Hide ${count}${qualifier} ${noun}`
-    : `${count}${qualifier} ${noun}`
+    ? collapseAll
+      ? (count === 1
+        ? m.community_messages_bot_error_fold_hide_one()
+        : m.community_messages_bot_error_fold_hide_many({ count: String(count) }))
+      : (count === 1
+        ? m.community_messages_bot_error_fold_hide_earlier_one()
+        : m.community_messages_bot_error_fold_hide_earlier_many({ count: String(count) }))
+    : collapseAll
+      ? (count === 1
+        ? m.community_messages_bot_error_fold_show_one()
+        : m.community_messages_bot_error_fold_show_many({ count: String(count) }))
+      : (count === 1
+        ? m.community_messages_bot_error_fold_show_earlier_one()
+        : m.community_messages_bot_error_fold_show_earlier_many({ count: String(count) }))
 
   return (
     <div

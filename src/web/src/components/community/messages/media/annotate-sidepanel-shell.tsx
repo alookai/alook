@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import { formatInlineQuote } from "@alook/shared/chat-syntax"
 import { MousePointerClick } from "lucide-react"
@@ -170,10 +171,10 @@ export function AnnotateSidepanelShell({
     setCopying(true)
     void copyTextWithFeedback(`${formatInlineQuote(target, resolvedRef) || target} ${comment}`, {
       onSuccess: () => {
-        toast.success("Copied note to clipboard")
+        toast.success(m.community_messages_media_copied_note())
         done("clipboard")
       },
-      onError: () => toast.error("Couldn't copy note"),
+      onError: () => toast.error(m.community_messages_media_copy_note_error()),
     }).finally(() => setCopying(false))
   }
   const dismissOneLevel = (): boolean => {

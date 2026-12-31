@@ -1,5 +1,6 @@
 "use client"
 
+import { community_settings_channels_deleted_user } from "#paraglide/messages/community_settings_channels_deleted_user"
 import { messagePreviewText } from "@alook/shared"
 import type { ImagePreview } from "@/lib/community/models/message"
 import { withImageGallery } from "../media/image-preview-gallery"
@@ -286,7 +287,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     const authorName =
       message.authorName
       || (message.authorId ? resolveUserName?.(message.authorId) : undefined)
-      || "Deleted user"
+      || community_settings_channels_deleted_user()
     return {
       id: message.id,
       ...(message.authorId ? { authorId: message.authorId } : {}),

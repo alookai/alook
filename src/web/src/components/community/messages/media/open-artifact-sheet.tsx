@@ -1,5 +1,6 @@
 "use client"
 
+import { community_messages_media_close_page } from "#paraglide/messages/community_messages_media_close_page"
 import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
@@ -500,7 +501,7 @@ function OpenArtifactSheetSurface({
         fullscreen={fullscreen}
         onToggleFullscreen={onToggleFullscreen}
         onClose={onClose}
-        closeTooltip="Close page"
+        closeTooltip={community_messages_media_close_page()}
         leading={page && tokenQuery.data ? (
           <PageSharePopover
             pageId={page.id}

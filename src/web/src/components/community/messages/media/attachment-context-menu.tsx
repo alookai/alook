@@ -1,6 +1,8 @@
 "use client"
 
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
+import { community_messages_lightbox_save_photo } from "#paraglide/messages/community_messages_lightbox_save_photo"
+import { nav_download } from "#paraglide/messages/nav_download"
 import { common_action_share } from "#paraglide/messages/common_action_share"
 import { community_messages_action_open } from "#paraglide/messages/community_messages_action_open"
 import {
@@ -31,12 +33,12 @@ export function AttachmentContextMenu({
   onOpen,
   onDownload,
   downloading,
-  downloadLabel = "Download",
+  downloadLabel = nav_download(),
   onCopyImage,
   copyingImage,
   onSaveToPhotos,
   savingToPhotos,
-  saveToPhotosLabel = "Save photo",
+  saveToPhotosLabel = community_messages_lightbox_save_photo(),
   onShare,
   sharing,
   onSaveToMemes,

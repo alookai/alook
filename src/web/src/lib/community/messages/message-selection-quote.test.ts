@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { describe, expect, it } from "vitest"
 import {
   buildCodeBlockQuote,
@@ -360,5 +362,15 @@ describe("HTML preview iframe selection payload and rect translation", () => {
       width: 100,
       height: 10,
     })
+  })
+
+  it("localizes fallback table quote preview when headers are empty", () => {
+    try {
+      setLocale("zh-CN", { reload: false })
+      const tableQuote = buildTableBlockQuote({ headers: [""], rows: [["val"]] })
+      expect(tableQuote?.preview).toBe(m.community_messages_table_title())
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { domToBlob, type Options as ModernScreenshotOptions } from "modern-screenshot"
 import { renderFaceSvg } from "@/lib/avatar/face"
 import { webInternalTransport } from "@/lib/alook-sdk"
@@ -5,7 +6,6 @@ import { BRAND_CJK_FONT_FAMILY, matchesUnicodeRange } from "@/lib/brand-cjk-font
 import { resolveCachedBaseFontCss, resolveCachedWoff2DataUrl } from "./share-image-font-cache"
 import { rasterizeWebKitSingleSvg } from "./share-image-webkit-raster"
 import { syncShareStickerFrame } from "./share-sticker-frame"
-
 const SHARE_IMAGE_ASSET_TIMEOUT_MS = 15_000
 const SHARE_IMAGE_RENDER_TIMEOUT_MS = 15_000
 const SHARE_IMAGE_MAX_ASSET_BYTES = 25 * 1024 * 1024
@@ -919,14 +919,14 @@ function markdownImageFallbackLabel(image: HTMLImageElement): string {
       // fall through
     }
   }
-  return "External image"
+  return m.community_messages_share_external_image()
 }
 
 function replaceMarkdownImageWithFallback(image: HTMLImageElement): void {
   const doc = image.ownerDocument
   const chip = doc.createElement("span")
   chip.dataset.shareImageFallback = "unavailable"
-  chip.textContent = `[Image: ${markdownImageFallbackLabel(image)}]`
+  chip.textContent = m.community_messages_share_image_fallback({ alt: markdownImageFallbackLabel(image) })
   chip.style.cssText = [
     "display:inline-flex",
     "align-items:center",

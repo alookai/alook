@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
 import { act, fireEvent, screen, waitFor, within, type RenderResult } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
@@ -2022,5 +2024,32 @@ describe("Message selected-text menu focus", () => {
     fireEvent.click(copyBtn)
     expect(onCopy).toHaveBeenCalledOnce()
     view.unmount()
+  })
+
+  it("localizes deleted reply author fallback and singular thread reply count", () => {
+    try {
+      setLocale("zh-CN", { reload: false })
+      const view = mount({
+        m: baseMsg({
+          replyTo: { id: "r_1", authorId: "u_missing", authorName: "Gone", text: "old" },
+          thread: { id: "th_1", name: "Thread", messageCount: 1, lastReplyAt: "2026-12-27T04:00:00.000Z" },
+        }),
+        onOpenThread: vi.fn(),
+      })
+      expect(view.container.textContent).toContain(m.community_messages_timeline_reply_one())
+      view.unmount()
+
+      const staticThreadView = mount({
+        m: baseMsg({
+          deletedAt: "2026-12-27T04:01:00.000Z",
+          thread: { id: "th_2", name: "Static Thread", messageCount: 1 },
+        }),
+        onOpenThread: vi.fn(),
+      })
+      expect(staticThreadView.container.textContent).toContain(m.community_messages_timeline_reply_one())
+      staticThreadView.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

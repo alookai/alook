@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { QueryClient } from "@tanstack/react-query"
 import { fireEvent, render, screen } from "@testing-library/react"
@@ -647,5 +649,30 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     const historical = render(<MutedSystemEventFoldRow count={5} expanded={false} />)
     expect(historical.getByRole("button").textContent).toBe("5 earlier events")
     historical.unmount()
+
+    const singleCollapsedTail = render(<MutedSystemEventFoldRow count={1} expanded={false} collapseAll />)
+    expect(singleCollapsedTail.getByRole("button").textContent).toBe("1 event")
+    singleCollapsedTail.unmount()
+
+    const singleExpandedTail = render(<MutedSystemEventFoldRow count={1} expanded collapseAll />)
+    expect(singleExpandedTail.getByRole("button").textContent).toBe("Hide 1 event")
+    singleExpandedTail.unmount()
+
+    const singleHistorical = render(<MutedSystemEventFoldRow count={1} expanded={false} />)
+    expect(singleHistorical.getByRole("button").textContent).toBe("1 earlier event")
+    singleHistorical.unmount()
+
+    const singleExpandedHistorical = render(<MutedSystemEventFoldRow count={1} expanded />)
+    expect(singleExpandedHistorical.getByRole("button").textContent).toBe("Hide 1 earlier event")
+    singleExpandedHistorical.unmount()
+
+    try {
+      setLocale("zh-CN", { reload: false })
+      const localized = render(<MutedSystemEventFoldRow count={1} expanded={false} collapseAll />)
+      expect(localized.getByRole("button").textContent).toBe(m.community_messages_fold_event_show_one())
+      localized.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

@@ -1,6 +1,7 @@
 "use client"
 
 import { common_label_message } from "#paraglide/messages/common_label_message"
+import { community_social_profile_member_unavailable } from "#paraglide/messages/community_social_profile_member_unavailable"
 import { community_messages_reacted_by } from "#paraglide/messages/community_messages_reacted_by"
 import { community_messages_reaction_aria_hover } from "#paraglide/messages/community_messages_reaction_aria_hover"
 import { community_messages_reaction_aria_touch } from "#paraglide/messages/community_messages_reaction_aria_touch"
@@ -106,7 +107,7 @@ const ReactionMemberRow = memo(function ReactionMemberRow({
   authorizedProfile: ReactionDetailsProfile | null | undefined
   style?: React.CSSProperties
 }) {
-  const name = authorizedProfile ? authorizedProfile.name : "Member unavailable"
+  const name = authorizedProfile ? authorizedProfile.name : community_social_profile_member_unavailable()
   return (
     <li
       data-testid={tid.reactionMember(userId)}

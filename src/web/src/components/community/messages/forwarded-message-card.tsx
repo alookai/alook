@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_messages_forwarded_many_title } from "#paraglide/messages/community_messages_forwarded_many_title"
 import { community_messages_forwarded_more_count } from "#paraglide/messages/community_messages_forwarded_more_count"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
@@ -38,9 +39,11 @@ function formatAttachmentFallbackText(item: ForwardedMessageItem): string {
   const attachments = item.attachments
   if (!attachments || attachments.length === 0) return ""
   if (attachments.length === 1) {
-    return attachments[0]!.contentType.toLowerCase().startsWith("image/") ? "Image" : "Attachment"
+    return attachments[0]!.contentType.toLowerCase().startsWith("image/")
+      ? m.community_messages_share_image_short()
+      : m.community_messages_attachment_fallback_title()
   }
-  return `${attachments.length} attachments`
+  return m.community_social_email_attachment_many({ count: String(attachments.length) })
 }
 
 function formatPageFallbackText(item: ForwardedMessageItem): string {
@@ -205,8 +208,8 @@ export function ForwardedMessageCard({
     : card.items
   const hiddenCount = card.items.length - visibleItems.length
   const ariaLabel = isBundle
-    ? `View ${card.items.length} forwarded messages`
-    : "View forwarded message"
+    ? m.community_messages_forward_view_many_aria({ count: String(card.items.length) })
+    : m.community_messages_forward_view_one_aria()
 
   const previewTarget: ForwardedMessagesPreviewTarget = {
     ...(messageId ? { messageId } : {}),

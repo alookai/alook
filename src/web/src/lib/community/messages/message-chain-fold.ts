@@ -1,3 +1,5 @@
+import { community_channels_forum_count_unknown } from "#paraglide/messages/community_channels_forum_count_unknown"
+import { community_messages_original_deleted } from "#paraglide/messages/community_messages_original_deleted"
 import { dateKey } from "../format-time"
 import { selectEmbeddedPreviewIds } from "../media/embedded-preview-attachments"
 import { isApprovalCardMessage, type Attachment, type Msg, type RenderMsg } from "../models/message"
@@ -181,9 +183,11 @@ function resolveReplyTarget(
     return {
       id: target.id,
       ...(target.authorId ? { authorId: target.authorId } : {}),
-      authorName: target.authorName ?? "Unknown",
+      authorName: target.authorName ?? community_channels_forum_count_unknown(),
       authorAvatar: target.authorAvatar ?? null,
-      text: target.deletedAt ? "Original message was deleted" : (target.content ?? "").replace(/\s+/g, " ").trim(),
+      text: target.deletedAt
+        ? community_messages_original_deleted()
+        : (target.content ?? "").replace(/\s+/g, " ").trim(),
       ...(target.deletedAt ? { deleted: true } : {}),
     }
   }
@@ -192,7 +196,7 @@ function resolveReplyTarget(
     id: fallback.id,
     ...(fallback.authorId ? { authorId: fallback.authorId } : {}),
     authorName: fallback.authorName,
-    text: fallback.deleted ? "Original message was deleted" : fallback.text,
+    text: fallback.deleted ? community_messages_original_deleted() : fallback.text,
     ...(fallback.deleted ? { deleted: true } : {}),
   }
 }

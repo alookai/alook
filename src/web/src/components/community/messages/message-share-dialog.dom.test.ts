@@ -876,7 +876,7 @@ describe("MessageShareDialog exports", () => {
       return btn!
     })
     await act(async () => failingShareBtn.click())
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't share"))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn’t share"))
   })
 
   it.each([

@@ -1,3 +1,4 @@
+import { community_settings_channels_deleted_user } from "#paraglide/messages/community_settings_channels_deleted_user"
 import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractBotErrorFromEmbeds, extractBotMemoryUpdateFromEmbeds, extractBotTriggerRequestEmbed, extractDecisionCardFromEmbeds, extractEmailSendApprovalEmbed, extractForwardedMessageFromEmbeds, messagePreview, stripPiiRedactionEmbeds, type CommunityMessageResource } from "@alook/shared"
 import { MessageEmbedSchema, type Msg, type CanonicalMessage } from "@/lib/community/models/message"
 import { avatarInitial } from "@/lib/community/media/avatar"
@@ -86,7 +87,7 @@ export function presentCanonicalMessage(message: CommunityMessageResource, reply
       : resolvedReply?.deletedAt
         ? {
             id: replyTo.id,
-            authorName: "Deleted user",
+            authorName: community_settings_channels_deleted_user(),
             deleted: true,
             text: "",
           }
@@ -100,7 +101,7 @@ export function presentCanonicalMessage(message: CommunityMessageResource, reply
         ? resolvedReply.deletedAt
           ? {
               id: resolvedReply.id,
-              authorName: "Deleted user",
+              authorName: community_settings_channels_deleted_user(),
               deleted: true,
               text: "",
             }

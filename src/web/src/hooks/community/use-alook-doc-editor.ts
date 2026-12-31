@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { isImeConfirming } from "@/lib/ime"
 import { useEditor, type Editor } from "@tiptap/react"
@@ -30,45 +31,53 @@ export interface SlashCommandItem {
   run: (editor: Editor) => void
 }
 
-const DOC_SLASH_COMMANDS: SlashCommandItem[] = [
+interface SlashCommandDef {
+  id: string
+  label: () => string
+  hint: string | (() => string)
+  keywords: string
+  run: (editor: Editor) => void
+}
+
+const DOC_SLASH_COMMANDS: SlashCommandDef[] = [
   {
     id: "h1",
-    label: "Heading 1",
+    label: () => m.community_pages_doc_slash_h1(),
     hint: "#",
     keywords: "heading h1 title",
     run: (editor) => editor.chain().focus().toggleHeading({ level: 1 }).run(),
   },
   {
     id: "h2",
-    label: "Heading 2",
+    label: () => m.community_pages_doc_slash_h2(),
     hint: "##",
     keywords: "heading h2 section",
     run: (editor) => editor.chain().focus().toggleHeading({ level: 2 }).run(),
   },
   {
     id: "h3",
-    label: "Heading 3",
+    label: () => m.community_pages_doc_slash_h3(),
     hint: "###",
     keywords: "heading h3 subsection",
     run: (editor) => editor.chain().focus().toggleHeading({ level: 3 }).run(),
   },
   {
     id: "bullet",
-    label: "Bullet list",
+    label: () => m.community_pages_doc_slash_bullet_list(),
     hint: "-",
     keywords: "bullet list ul",
     run: (editor) => editor.chain().focus().toggleBulletList().run(),
   },
   {
     id: "ordered",
-    label: "Numbered list",
+    label: () => m.community_pages_doc_slash_numbered_list(),
     hint: "1.",
     keywords: "ordered number list ol",
     run: (editor) => editor.chain().focus().toggleOrderedList().run(),
   },
   {
     id: "task",
-    label: "Task list",
+    label: () => m.community_pages_doc_slash_task_list(),
     hint: "[ ]",
     keywords: "task todo check checklist",
     run: (editor) => {
@@ -80,15 +89,15 @@ const DOC_SLASH_COMMANDS: SlashCommandItem[] = [
   },
   {
     id: "quote",
-    label: "Quote",
+    label: () => m.community_messages_action_quote(),
     hint: ">",
     keywords: "quote blockquote",
     run: (editor) => editor.chain().focus().toggleBlockquote().run(),
   },
   {
     id: "callout-note",
-    label: "Note box",
-    hint: "Info",
+    label: () => m.community_pages_doc_slash_note_box(),
+    hint: () => m.community_pages_doc_slash_info_hint(),
     keywords: "note callout info alert",
     run: (editor) => {
       editor.chain().focus().insertContent({
@@ -100,8 +109,8 @@ const DOC_SLASH_COMMANDS: SlashCommandItem[] = [
   },
   {
     id: "callout-warning",
-    label: "Warning box",
-    hint: "Alert",
+    label: () => m.community_pages_doc_slash_warning_box(),
+    hint: () => m.community_pages_doc_slash_alert_hint(),
     keywords: "warning alert caution callout",
     run: (editor) => {
       editor.chain().focus().insertContent({
@@ -113,27 +122,31 @@ const DOC_SLASH_COMMANDS: SlashCommandItem[] = [
   },
   {
     id: "code",
-    label: "Code block",
+    label: () => m.community_messages_block_code_title(),
     hint: "```",
     keywords: "code block pre fence",
     run: (editor) => editor.chain().focus().toggleCodeBlock().run(),
   },
   {
     id: "table",
-    label: "Table",
+    label: () => m.community_messages_table_title(),
     hint: "3×2",
     keywords: "table grid columns",
     run: (editor) => {
+      const cols = [
+        m.community_pages_doc_table_col1(),
+        m.community_pages_doc_table_col2(),
+        m.community_pages_doc_table_col3(),
+      ]
       editor.chain().focus().insertContent({
         type: "table",
         content: [
           {
             type: "tableRow",
-            content: [
-              { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Column 1" }] }] },
-              { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Column 2" }] }] },
-              { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "Column 3" }] }] },
-            ],
+            content: cols.map((text) => ({
+              type: "tableHeader",
+              content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+            })),
           },
           {
             type: "tableRow",
@@ -149,7 +162,7 @@ const DOC_SLASH_COMMANDS: SlashCommandItem[] = [
   },
   {
     id: "divider",
-    label: "Divider",
+    label: () => m.community_pages_doc_slash_divider(),
     hint: "---",
     keywords: "divider hr rule line",
     run: (editor) => editor.chain().focus().setHorizontalRule().run(),
@@ -228,8 +241,13 @@ export function useAlookDocEditor({
   const filteredSlash = useMemo(() => {
     if (!slash) return []
     const q = slash.query.trim().toLowerCase()
-    if (!q) return DOC_SLASH_COMMANDS
-    return DOC_SLASH_COMMANDS.filter(
+    const commands: SlashCommandItem[] = DOC_SLASH_COMMANDS.map((cmd) => ({
+      ...cmd,
+      label: cmd.label(),
+      hint: typeof cmd.hint === "function" ? cmd.hint() : cmd.hint,
+    }))
+    if (!q) return commands
+    return commands.filter(
       (item) => item.label.toLowerCase().includes(q) || item.keywords.includes(q),
     )
   }, [slash])
@@ -316,7 +334,7 @@ export function useAlookDocEditor({
   const editorProps = useMemo<NonNullable<Parameters<typeof useEditor>[0]["editorProps"]>>(
     () => ({
       attributes: {
-        "aria-label": "Document body",
+        "aria-label": m.community_pages_doc_body_aria(),
         spellcheck: "true",
       },
       handleDOMEvents: {

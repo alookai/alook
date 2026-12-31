@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_messages_media_play_video } from "#paraglide/messages/community_messages_media_play_video"
 import { community_messages_media_play_video_aria } from "#paraglide/messages/community_messages_media_play_video_aria"
 import { community_messages_media_retry_download } from "#paraglide/messages/community_messages_media_retry_download"
@@ -170,10 +171,10 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
         <AttachmentContextMenu attachmentName={attachment.name} trigger={card} disabled={contextMenuDisabled}
           onOpen={() => setIntent({ mode: "expand", clickedAt: analyticsNowMs() })}
           onDownload={() => { void download.start() }} downloading={download.state.status === "downloading"}
-          downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
+          downloadLabel={transfer.preferSaveToFilesLabel ? m.community_messages_media_save_file() : m.nav_download()}
           onSaveToPhotos={transfer.canSaveToPhotos ? () => { void transfer.saveToPhotos() } : undefined}
           savingToPhotos={transfer.busyAction === "photos"}
-          saveToPhotosLabel="Save video"
+          saveToPhotosLabel={m.community_messages_media_save_video()}
           onShare={transfer.canShare ? () => { void transfer.share() } : undefined}
           sharing={transfer.busyAction === "share"} />
         {download.state.status === "error" && (
@@ -314,12 +315,12 @@ function FileAttachmentCard({
           ? RefreshCw
           : Download
   const action = canPreview
-    ? "Preview"
+    ? m.community_messages_media_preview_label()
     : download.state.status === "downloading"
-      ? "Cancel download"
+      ? m.community_messages_media_cancel_download()
       : download.state.status === "error"
-        ? "Retry download"
-        : "Download"
+        ? community_messages_media_retry_download()
+        : m.nav_download()
 
   const detailText = statusText ?? attachment.size ?? ""
   const handlePrimaryAction = () => (
@@ -395,7 +396,7 @@ function FileAttachmentCard({
       onOpen={canPreview ? () => preview?.(attachment) : undefined}
       onDownload={() => { if (hasUrl) void download.start() }}
       downloading={download.state.status === "downloading"}
-      downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
+      downloadLabel={transfer.preferSaveToFilesLabel ? m.community_messages_media_save_file() : m.nav_download()}
       onShare={hasUrl && transfer.canShare ? () => { void transfer.share() } : undefined}
       sharing={transfer.busyAction === "share"}
     />

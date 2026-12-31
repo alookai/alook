@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { community_pages_doc_preparing_editor } from "#paraglide/messages/community_pages_doc_preparing_editor"
 import { community_pages_doc_state_editing } from "#paraglide/messages/community_pages_doc_state_editing"
@@ -92,7 +93,9 @@ export function AlookDocSheetSurface({
   const docQuery = useAlookDocQuery(page?.id ?? null, sourceMessageId, open)
 
   const doc = savedDoc ?? docQuery.data ?? null
-  const displayTitle = editing ? (draftTitle || doc?.title || page?.title || "Untitled doc") : (doc?.title ?? page?.title ?? "Doc")
+  const displayTitle = editing
+    ? (draftTitle || doc?.title || page?.title || m.community_pages_doc_title_placeholder())
+    : (doc?.title ?? page?.title ?? m.community_onboarding_agent_doc_label())
 
   const parsedDoc = useMemo(() => {
     if (!doc) return null
@@ -151,13 +154,13 @@ export function AlookDocSheetSurface({
       setDraftTitle(updated.title)
       setBodyDirty(false)
       setEditing(false)
-      toast.success("Doc saved")
+      toast.success(m.community_pages_doc_saved())
     } catch (error) {
       if (error instanceof AlookDocConflictError) {
         setConflict(error.current ?? null)
-        toast.error("This doc was updated elsewhere")
+        toast.error(m.community_pages_doc_updated_elsewhere())
       } else {
-        toast.error(error instanceof Error ? error.message : "Could not save doc")
+        toast.error(error instanceof Error ? error.message : m.community_pages_doc_save_error())
       }
     } finally {
       setSaving(false)
@@ -277,7 +280,7 @@ export function AlookDocSheetSurface({
               fullscreen={fullscreen}
               onToggleFullscreen={onToggleFullscreen}
               onClose={onClose}
-              closeTooltip="Close doc"
+              closeTooltip={m.community_pages_doc_close_tooltip()}
             />
           </ArtifactActionBar>
         </header>
@@ -288,7 +291,7 @@ export function AlookDocSheetSurface({
             fullscreen={fullscreen}
             onToggleFullscreen={onToggleFullscreen}
             onClose={onClose}
-            closeTooltip="Close doc"
+            closeTooltip={m.community_pages_doc_close_tooltip()}
             leading={embedded ? docActions : (!fullscreen && headings.length >= 3 ? tocTrigger(headings) : undefined)}
           />
         </>
@@ -297,7 +300,7 @@ export function AlookDocSheetSurface({
       <div className={styles.shell}>
         {conflict && editing && (
           <ArtifactConflictBanner
-            message="Someone else updated this doc while you were editing. Your changes are still here."
+            message={m.community_pages_doc_conflict_banner()}
             saving={saving}
             onReload={handleReloadConflict}
             onOverwrite={() => { void performSave(conflict.etag) }}

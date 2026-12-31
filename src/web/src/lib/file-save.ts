@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { isTauri, tauriInvoke } from "@alook/shared"
 import { hasAccountDeletionAuthTransition, redirectToSignIn } from "./api/client"
 import { ApiError, UnauthorizedError } from "./errors"
@@ -35,17 +36,21 @@ type NativeReceipt = { attemptId: string; status: string; name: string; mime: st
 
 export function fileSaveMessage(result: FileSaveResult): string | null {
   if (result.status === "saved") {
-    if (result.destination === "photos") return "Saved to Photos"
-    if (result.destination === "pictures") return "Saved to Pictures/Alook"
-    if (result.destination === "movies") return "Saved to Movies/Alook"
-    return "Saved"
+    if (result.destination === "photos") return m.community_messages_lightbox_saved_photos()
+    if (result.destination === "pictures") return m.community_messages_transfer_saved_pictures()
+    if (result.destination === "movies") return m.community_messages_transfer_saved_movies()
+    return m.community_settings_saved_label()
   }
-  if (result.status === "started") return result.destination === "share" ? "Share sheet opened" : "Download started"
+  if (result.status === "started") {
+    return result.destination === "share"
+      ? m.community_messages_transfer_share_sheet_opened()
+      : m.community_messages_transfer_download_started()
+  }
   if (result.status === "error") {
-    if (result.code === "busy") return "Another file is already saving"
-    if (result.code === "permission_denied") return "Allow Photos access in Settings"
-    if (result.code === "unsupported_media") return "Can’t save this file type to Photos"
-    return "Couldn’t save — retry"
+    if (result.code === "busy") return m.community_messages_transfer_already_saving()
+    if (result.code === "permission_denied") return m.community_messages_transfer_allow_photos()
+    if (result.code === "unsupported_media") return m.community_messages_transfer_cannot_save_photos_type()
+    return m.community_messages_transfer_save_retry()
   }
   return null
 }
@@ -63,20 +68,26 @@ function normalizedError(error: unknown): FileSaveResult {
   if (error instanceof DOMException && error.name === "AbortError") return { status: "cancelled" }
   const token = errorToken(error)
   if (token === "Save cancelled" || token === "cancelled") return { status: "cancelled" }
-  if (token === "busy") return { status: "error", code: "busy", message: "Another file is already saving" }
+  if (token === "busy") {
+    return { status: "error", code: "busy", message: m.community_messages_transfer_already_saving() }
+  }
   if (token === "permission_denied") {
-    return { status: "error", code: "permission_denied", message: "Allow Photos access in Settings" }
+    return { status: "error", code: "permission_denied", message: m.community_messages_transfer_allow_photos() }
   }
   if (token === "unsupported_media") {
-    return { status: "error", code: "unsupported_media", message: "Can’t save this file type to Photos" }
+    return {
+      status: "error",
+      code: "unsupported_media",
+      message: m.community_messages_transfer_cannot_save_photos_type(),
+    }
   }
   if (token === "unavailable") {
-    return { status: "error", code: "unavailable", message: "Couldn’t save this file" }
+    return { status: "error", code: "unavailable", message: m.community_messages_transfer_save_file_error() }
   }
   if (token === "invalid_request") {
-    return { status: "error", code: "invalid_request", message: "Couldn’t save this file" }
+    return { status: "error", code: "invalid_request", message: m.community_messages_transfer_save_file_error() }
   }
-  return { status: "error", message: "Couldn’t save this file" }
+  return { status: "error", message: m.community_messages_transfer_save_file_error() }
 }
 
 function scopedSessionAccount(account?: string): string | undefined {

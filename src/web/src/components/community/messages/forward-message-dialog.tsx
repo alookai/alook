@@ -1,5 +1,6 @@
 "use client"
 
+import * as i18n from "#paraglide/messages"
 import { community_messages_action_forward } from "#paraglide/messages/community_messages_action_forward"
 import { community_messages_forward_forwarding } from "#paraglide/messages/community_messages_forward_forwarding"
 import { Forward } from "lucide-react"
@@ -32,14 +33,16 @@ export interface ForwardMessageDialogProps {
 function summarizeSourceMessages(messages: readonly RenderMsg[]): string {
   if (messages.length === 0) return ""
   return messages.length === 1
-    ? "1 message selected"
-    : `${messages.length} messages selected`
+    ? i18n.community_messages_forward_selected_one()
+    : i18n.community_messages_forward_selected_many({ count: String(messages.length) })
 }
 
 function buildForwardShellProps(
   props: Pick<ForwardMessageDialogProps, "open" | "onOpenChange" | "messages" | "previewData">,
 ): Omit<ConversationPickerDialogShellProps, "submitting" | "onSubmit"> {
-  const titleText = props.messages.length > 1 ? "Forward messages" : "Forward message"
+  const titleText = props.messages.length > 1
+    ? i18n.community_messages_forward_title_many()
+    : i18n.community_messages_forward_title_one()
   return {
     open: props.open,
     onOpenChange: props.onOpenChange,
@@ -48,11 +51,13 @@ function buildForwardShellProps(
     slotPrefix: "forward",
     dialogAttrs: { "data-testid": tid.forwardDialog },
     searchTestId: tid.forwardSearchInput,
-    searchPlaceholder: "Search DMs, groups, or channels",
-    searchAriaLabel: "Search destinations",
-    emptySearchText: "No matching DMs or channels.",
-    emptyDmsText: "No direct messages yet.",
-    emptyChannelsText: (serverName) => `No channels available in ${serverName ?? "this server"}.`,
+    searchPlaceholder: i18n.community_messages_picker_search_placeholder(),
+    searchAriaLabel: i18n.community_messages_forward_search_aria(),
+    emptySearchText: i18n.community_messages_forward_empty_search(),
+    emptyDmsText: i18n.community_messages_forward_empty_dms(),
+    emptyChannelsText: (serverName) => serverName
+      ? i18n.community_messages_forward_empty_channels({ server: serverName })
+      : i18n.community_messages_forward_empty_channels_default(),
     noteAttrs: { "data-testid": tid.forwardNoteInput },
     submitAttrs: { "data-testid": tid.forwardSubmitButton },
     submitLabel: community_messages_action_forward(),
@@ -78,11 +83,11 @@ function LiveForwardMessageDialog(props: ForwardMessageDialogProps) {
             messageIds: props.messages.map((m) => m.id),
             comment: note.trim() || undefined,
           })
-          toast.success(`Forwarded to ${formatPickerTargetLabel(target)}`)
+          toast.success(i18n.community_messages_forward_sent_toast({ target: formatPickerTargetLabel(target) }))
           props.onForwarded?.(target)
           close()
         } catch (error) {
-          toastApiError(error, "Failed to forward message")
+          toastApiError(error, i18n.community_messages_forward_failed_toast())
         }
       }}
     />
@@ -96,7 +101,7 @@ export function ForwardMessageDialog(props: ForwardMessageDialogProps) {
         {...buildForwardShellProps(props)}
         submitting={false}
         onSubmit={(target, _note, close) => {
-          toast.success(`Forwarded to ${formatPickerTargetLabel(target)}`)
+          toast.success(i18n.community_messages_forward_sent_toast({ target: formatPickerTargetLabel(target) }))
           props.onForwarded?.(target)
           close()
         }}

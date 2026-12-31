@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { describe, expect, it, vi, beforeEach } from "vitest"
 import { renderHook } from "@/test/react-dom-harness"
 import type { ForumSidebarThread } from "@/hooks/community/use-forum-sidebar-threads"
@@ -200,6 +202,33 @@ describe("useForwardPicker", () => {
       activityAt: "2026-12-12T05:10:00.000Z",
       pinnedAt: "2026-12-12T01:00:00.000Z",
     },
+    {
+      id: "dm-nodisc",
+      userId: "u-nodisc",
+      kind: "dm",
+      name: "Bob",
+      discriminator: "",
+      avatar: "B",
+      avatarVersion: 0,
+      status: "online",
+      preview: "Yo",
+      activityAt: "2026-12-12T04:10:00.000Z",
+      pinnedAt: null,
+    },
+    {
+      id: "grp-team",
+      userId: "",
+      kind: "group_dm",
+      name: "Launch Crew",
+      discriminator: "",
+      avatar: "L",
+      avatarVersion: 0,
+      status: "online",
+      preview: "Ship it",
+      activityAt: "2026-12-12T04:20:00.000Z",
+      pinnedAt: null,
+      memberCount: 4,
+    },
   ]
 
   beforeEach(() => {
@@ -319,5 +348,20 @@ describe("useForwardPicker", () => {
     expect(quickIds).not.toContain("th-stale-cached")
     expect(quickIds).not.toContain("th-archived-tag")
     expect(quickIds).not.toContain("th-forum-active")
+  })
+
+  it("localizes Direct Message and group member count subtitles across locales", () => {
+    try {
+      setLocale("zh-CN", { reload: false })
+      const { result } = renderHook(() =>
+        useForwardPicker({ open: true, query: "", activeScope: "dms" }),
+      )
+      const dmNoDisc = result.current.dmTargets.find((t) => t.id === "dm-nodisc")
+      const groupTarget = result.current.dmTargets.find((t) => t.id === "grp-team")
+      expect(dmNoDisc?.subtitle).toBe(m.community_shell_tabs_direct_message())
+      expect(groupTarget?.subtitle).toBe(m.community_social_invite_member_count_many({ count: "4" }))
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

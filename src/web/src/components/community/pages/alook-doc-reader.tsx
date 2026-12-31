@@ -1,5 +1,8 @@
 "use client"
 
+import * as i18n from "#paraglide/messages"
+import { getLocale } from "#paraglide/runtime"
+
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { common_state_copied } from "#paraglide/messages/common_state_copied"
 import { community_messages_on_this_page } from "#paraglide/messages/community_messages_on_this_page"
@@ -151,7 +154,11 @@ function renderDocBlocks(
         return <blockquote key={key}>{renderDocBlocks(node.content, seenHeadings, key)}</blockquote>
       case "callout": {
         const variant = node.attrs?.variant === "tip" || node.attrs?.variant === "warning" ? node.attrs.variant : "note"
-        const label = variant === "tip" ? "Tip" : variant === "warning" ? "Warning" : "Note"
+        const label = variant === "tip"
+          ? i18n.community_pages_doc_callout_tip()
+          : variant === "warning"
+            ? i18n.tools_audit_warning()
+            : i18n.community_pages_dashboard_note()
         return (
           <aside key={key} className={styles.callout} data-variant={variant}>
             <div className={styles.calloutLabel}>{label}</div>
@@ -251,10 +258,11 @@ function renderDocBlocks(
 }
 
 function formatDocUpdatedMeta(updatedAt?: string): string {
-  if (!updatedAt) return "Document"
+  if (!updatedAt) return i18n.community_messages_artifact_doc_desc()
   const parsed = new Date(updatedAt)
-  if (!Number.isFinite(parsed.getTime())) return "Document"
-  return `Updated ${parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`
+  if (!Number.isFinite(parsed.getTime())) return i18n.community_messages_artifact_doc_desc()
+  const time = parsed.toLocaleDateString(getLocale(), { month: "short", day: "numeric", year: "numeric" })
+  return i18n.community_bots_quota_updated_ago({ time })
 }
 
 function collectDocCodeLanguages(node: DocNode, out: string[] = []): string[] {

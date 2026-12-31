@@ -1,5 +1,6 @@
 "use client"
 
+import * as i18n from "#paraglide/messages"
 import {
   community_messages_genui_action_error_title,
 } from "#paraglide/messages/community_messages_genui_action_error_title"
@@ -231,7 +232,7 @@ export function GenUiSurfaceRenderer({
   messageId,
   viewerUserId,
   onSubmitReply,
-  fallbackTitle = "Interactive card",
+  fallbackTitle = i18n.community_messages_genui_card_label(),
   expanded,
   onExpandedChange,
   toggleButtonRef,
@@ -279,20 +280,20 @@ export function GenUiSurfaceRenderer({
   const submitReply = useCallback((rawText: string, extractedTitle?: string) => {
     const sanitized = sanitizeGenUiReplyText(rawText)
     if (!sanitized) {
-      toast.error("Reply text cannot be empty")
+      toast.error(i18n.community_messages_genui_reply_empty())
       return
     }
     if (sanitized.length > MAX_REPLY_CHARS) {
-      toast.error(`Reply exceeds ${MAX_REPLY_CHARS.toLocaleString()} characters`)
+      toast.error(i18n.community_messages_genui_reply_max_chars({ max: MAX_REPLY_CHARS.toLocaleString() }))
       return
     }
     if (!onSubmitReply || !messageId) {
-      toast.info("Read-only preview — reply disabled")
+      toast.info(i18n.community_messages_genui_readonly_disabled())
       return
     }
     if (inFlightReplies.has(replyKey)) return
     if (sentReplies.has(replyKey) || readPersistedGenUiReply(replyKey)) {
-      toast.info("Already replied to this card")
+      toast.info(i18n.community_messages_genui_already_replied())
       return
     }
     const existing = pendingNonces.get(replyKey)
@@ -304,7 +305,7 @@ export function GenUiSurfaceRenderer({
       .then((receipt) => {
         pendingNonces.delete(replyKey)
         if (receipt.replyToId !== messageId && !receipt.queued) {
-          const msg = "Could not link your reply to this card — reload and try again."
+          const msg = i18n.community_messages_genui_link_error()
           setReplyState({ key: replyKey, status: "error", text: msg })
           toast.error(msg)
           return
@@ -314,10 +315,10 @@ export function GenUiSurfaceRenderer({
         writePersistedGenUiReply(replyKey, sanitized, savedTitle)
         setExpanded(false, "submit")
         setReplyState({ key: replyKey, status: "sent", text: sanitized, title: savedTitle })
-        toast.success("Reply sent")
+        toast.success(i18n.community_shell_inbox_reply_sent())
       })
       .catch((err) => {
-        const msg = err instanceof Error ? err.message : "Could not send reply"
+        const msg = err instanceof Error ? err.message : community_messages_genui_reply_error()
         setReplyState({ key: replyKey, status: "error", text: msg })
         toast.error(msg)
       })
@@ -327,8 +328,8 @@ export function GenUiSurfaceRenderer({
   const hostActions = useMemo<Omit<GenUiHostCapabilities, "sendReply">>(() => ({
     copy: (text: string) => {
       void copyTextWithFeedback(text, {
-        onSuccess: () => toast.success("Copied"),
-        onError: () => toast.error("Could not copy to clipboard"),
+        onSuccess: () => toast.success(i18n.common_state_copied()),
+        onError: () => toast.error(i18n.community_messages_genui_copy_error()),
       })
     },
     toast: (message: string, tone = "info") => {
@@ -375,7 +376,7 @@ export function GenUiSurfaceRenderer({
     return (
       <GenUiErrorCard
         title={community_messages_genui_render_error_title()}
-        detail="This card couldn’t load properly. Ask the sender to try again."
+        detail={i18n.community_messages_genui_load_malformed()}
       />
     )
   }
@@ -383,7 +384,7 @@ export function GenUiSurfaceRenderer({
     return (
       <GenUiErrorCard
         title={community_messages_genui_render_error_title()}
-        detail="Something went wrong while loading this card. Ask the sender to try again."
+        detail={i18n.community_messages_genui_load_failed()}
       />
     )
   }
@@ -441,7 +442,7 @@ export function GenUiSurfaceRenderer({
       {eventError && (
         <GenUiErrorCard
           title={community_messages_genui_action_error_title()}
-          detail="Something went wrong with that action. Try again."
+          detail={i18n.community_messages_genui_handler_error()}
         />
       )}
     </div>

@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import React, { createElement, type PropsWithChildren, type ReactElement } from "react"
 import { act, fireEvent, render as rtlRawRender, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as rtlRender } from "@/test/community-owner-harness"
@@ -567,6 +569,29 @@ describe("AttachmentCard", () => {
     } finally {
       renderer?.unmount()
       analytics.restore()
+    }
+  })
+
+  it("localizes retry download action label after a non-previewable file download fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValueOnce(new Error("network down")))
+    try {
+      setLocale("zh-CN", { reload: false })
+      const view = render(createElement(AttachmentCard, {
+        attachment: attachment({
+          name: "bundle.zip",
+          url: "/attachments/bundle-fail.zip",
+          contentType: "application/zip",
+        }),
+      }))
+      const btn = view.container.querySelector<HTMLButtonElement>("button")!
+      await act(async () => {
+        fireEvent.click(btn)
+        await Promise.resolve()
+      })
+      await waitFor(() => expect(btn.getAttribute("aria-label")).toContain(m.community_messages_media_retry_download()))
+      view.unmount()
+    } finally {
+      setLocale("en", { reload: false })
     }
   })
 })

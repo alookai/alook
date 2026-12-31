@@ -1,6 +1,7 @@
 "use client"
 
 import { common_label_recent } from "#paraglide/messages/common_label_recent"
+import { community_messages_forward_dest_servers_aria } from "#paraglide/messages/community_messages_forward_dest_servers_aria"
 import { common_label_to } from "#paraglide/messages/common_label_to"
 import { common_loading_channels } from "#paraglide/messages/common_loading_channels"
 import { community_messages_picker_clear_search } from "#paraglide/messages/community_messages_picker_clear_search"
@@ -237,7 +238,7 @@ export function ConversationPickerBody({
         activeKey={activeTabKey}
         onSelectServer={onActiveScopeChange}
         railHidden={picker.isSearching}
-        railLabel="Destination servers"
+        railLabel={community_messages_forward_dest_servers_aria()}
         railSlot={`${slotPrefix}-server-rail`}
         serverSlot={`${slotPrefix}-rail-server`}
         serverTestId={(id) => `${slotPrefix}-rail-server-${id}`}

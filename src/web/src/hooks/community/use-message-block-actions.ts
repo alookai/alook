@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import {
   useCallback,
   useEffect,
@@ -480,7 +481,7 @@ export function useMermaidDiagram(
           setResult((prev) => ({
             key: renderKey,
             svg: prev.svg,
-            error: "Couldn't display this diagram.",
+            error: m.community_messages_markdown_diagram_display_error(),
           }))
           return
         }
@@ -492,7 +493,7 @@ export function useMermaidDiagram(
         setResult((prev) => ({
           key: renderKey,
           svg: prev.svg,
-          error: "Couldn't display this diagram.",
+          error: m.community_messages_markdown_diagram_display_error(),
         }))
       })
 
@@ -509,7 +510,7 @@ export function useMermaidDiagram(
   const resolved = result.key === renderKey || cachedSvg !== null
   const loading = Boolean(plugin) && !resolved
   const error = !plugin
-    ? "Diagrams aren't available right now."
+    ? m.community_messages_markdown_diagrams_unavailable()
     : result.key === renderKey
       ? result.error
       : null

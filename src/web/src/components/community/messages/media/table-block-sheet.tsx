@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_messages_table_title } from "#paraglide/messages/community_messages_table_title"
 import "../markdown/streamdown-message.css"
 import {
@@ -95,8 +96,20 @@ export function measureTableDimensions(children: ReactNode): { rows: number; col
 
 export function formatTableDimensions(rows: number, cols: number): string {
   const parts: string[] = []
-  if (rows > 0) parts.push(rows === 1 ? "1 row" : `${rows} rows`)
-  if (cols > 0) parts.push(cols === 1 ? "1 col" : `${cols} cols`)
+  if (rows > 0) {
+    parts.push(
+      rows === 1
+        ? m.community_messages_media_rows_one()
+        : m.community_messages_media_rows_many({ count: String(rows) }),
+    )
+  }
+  if (cols > 0) {
+    parts.push(
+      cols === 1
+        ? m.community_messages_media_cols_one()
+        : m.community_messages_media_cols_many({ count: String(cols) }),
+    )
+  }
   return parts.join(" · ")
 }
 
@@ -178,13 +191,13 @@ export function TableBlockSheet({
       streamdownAttr="table-fullscreen"
       title={community_messages_table_title()}
       description={description}
-      toolbarLabel="Table preview actions"
+      toolbarLabel={m.community_messages_media_table_preview_actions()}
       wrapTestId={tid.tablePreviewWrap}
-      wrapEnabledLabel="Disable cell wrap"
-      wrapDisabledLabel="Wrap cells"
+      wrapEnabledLabel={m.community_messages_media_disable_cell_wrap()}
+      wrapDisabledLabel={m.community_messages_media_wrap_cells()}
       copyTestId={tid.tablePreviewCopy}
-      copyIdleLabel="Copy table"
-      closeLabel="Close table preview"
+      copyIdleLabel={m.community_messages_block_copy_table()}
+      closeLabel={m.community_messages_media_close_table_preview()}
       sourceKey={`table-sheet:${dimensions.rows}x${dimensions.cols}`}
       defaultWrap={false}
       onCopy={copyTable}

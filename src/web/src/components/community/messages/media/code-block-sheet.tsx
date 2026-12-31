@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import {
   formatCodeLanguageLabel,
   resolveCodeFenceLanguage,
@@ -28,7 +29,9 @@ function normalizeDisplayedCode(code: string): string {
 }
 
 function formatCodeSheetDescription(lineCount: number): string {
-  return lineCount === 1 ? "1 line" : `${lineCount} lines`
+  return lineCount === 1
+    ? m.community_messages_media_lines_one()
+    : m.community_messages_media_lines_many({ count: String(lineCount) })
 }
 
 export function CodeBlockSheetBody({
@@ -97,7 +100,7 @@ export function CodeBlockSheet({
   startLine?: number
 }) {
   const shikiLanguage = resolveCodeFenceLanguage(language)
-  const title = formatCodeLanguageLabel(shikiLanguage, language, "Code")
+  const title = formatCodeLanguageLabel(shikiLanguage, language, m.community_messages_block_code_title())
   const displayCode = normalizeDisplayedCode(code)
   const description = formatCodeSheetDescription(displayCode.split("\n").length)
 
@@ -110,13 +113,13 @@ export function CodeBlockSheet({
       fullscreenKind="code"
       title={title}
       description={description}
-      toolbarLabel="Code preview actions"
+      toolbarLabel={m.community_messages_media_code_preview_actions()}
       wrapTestId={tid.codePreviewWrap}
-      wrapEnabledLabel="Disable line wrap"
-      wrapDisabledLabel="Wrap lines"
+      wrapEnabledLabel={m.community_messages_media_disable_line_wrap()}
+      wrapDisabledLabel={m.community_messages_media_wrap_lines()}
       copyTestId={tid.codePreviewCopy}
-      copyIdleLabel="Copy code"
-      closeLabel="Close code preview"
+      copyIdleLabel={m.community_pages_doc_copy_code_aria()}
+      closeLabel={m.community_messages_media_close_code_preview()}
       sourceKey={`code-sheet:${language ?? "plain"}:${code}`}
       defaultWrap
       onCopy={() => copyTextToClipboard(code)}

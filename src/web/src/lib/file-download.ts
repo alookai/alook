@@ -1,5 +1,9 @@
 "use client"
 
+import { community_messages_transfer_downloading } from "#paraglide/messages/community_messages_transfer_downloading"
+import {
+  community_messages_transfer_save_file_error,
+} from "#paraglide/messages/community_messages_transfer_save_file_error"
 import { isMobile, isTauri } from "@alook/shared"
 import { canonicalMediaAttachmentUrl } from "@alook/shared/constants/community"
 import { useCallback } from "react"
@@ -22,7 +26,7 @@ export function readFileDownloadState(owner: ApplicationOwner, key: QueryKey): F
   return query?.fetchStatus === "fetching" ? { status: "downloading" } : query?.data ?? idle
 }
 export function fileDownloadStatusText(state: FileDownloadState): string | null {
-  if (state.status === "downloading") return "Downloading…"
+  if (state.status === "downloading") return community_messages_transfer_downloading()
   return state.status === "idle" ? null : fileSaveMessage(state)
 }
 function downloadOptions(owner: ApplicationOwner, target: FileDownloadTarget) {
@@ -109,7 +113,7 @@ export function useFileDownload(target: FileDownloadTarget) {
     } catch (error) {
       return isAbortError(error) || error instanceof CancelledError || error instanceof UnauthorizedError
         ? { status: "cancelled" } as FileSaveResult
-        : { status: "error", message: "Couldn’t save this file" } as FileSaveResult
+        : { status: "error", message: community_messages_transfer_save_file_error() } as FileSaveResult
     }
   }, [view, owner, target])
   const cancel = useCallback(() => { void cancelFileDownload(owner, fileDownloadKey(owner, target)).catch(() => undefined) }, [owner, target])

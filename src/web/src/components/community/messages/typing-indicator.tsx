@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { Badge } from "@/components/ui/badge"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -13,10 +14,13 @@ export function TypingIndicator({
 }) {
   if (names.length === 0) return null
   const label = names.length === 1
-      ? <><span className="font-medium text-foreground">{names[0]}</span> is typing…</>
-      : names.length <= 3
-        ? <><span className="font-medium text-foreground">{names.slice(0, -1).join(", ")} and {names[names.length - 1]}</span> are typing…</>
-        : <><span className="font-medium text-foreground">{names.length} people</span> are typing…</>
+    ? m.community_messages_typing_single({ name: names[0]! })
+    : names.length <= 3
+      ? m.community_messages_typing_list({
+        names: names.slice(0, -1).join(", "),
+        last: names[names.length - 1]!,
+      })
+      : m.community_messages_typing_many({ count: String(names.length) })
   return (
     <Badge
       variant="ghost"

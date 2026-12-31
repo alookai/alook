@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
 import { common_action_hide } from "#paraglide/messages/common_action_hide"
 import { common_action_next } from "#paraglide/messages/common_action_next"
@@ -400,7 +401,7 @@ export function DecisionCard({
         }
         setPendingNonce(null)
         if (previousExpandedOverride === true) setExpandedOverride(true)
-        setErrorMessage("Could not link your answer to this question — reload and try again.")
+        setErrorMessage(m.community_messages_decision_link_error())
         return
       }
       if (!embedded) {
@@ -435,7 +436,7 @@ export function DecisionCard({
       }
       if (previousExpandedOverride === true) setExpandedOverride(true)
       if (!isAbortError(error)) {
-        setErrorMessage(error instanceof Error ? error.message : "Could not send answer — try again.")
+        setErrorMessage(error instanceof Error ? error.message : m.community_channels_dm_send_answer_failed())
       }
     } finally {
       setSubmitting(false)
@@ -627,8 +628,10 @@ export function DecisionCard({
     )
   }
 
-  const questionFallback = card.questions.length === 1 ? "Question" : "Questions"
-  const collapsedTitle = card.summary ?? card.questions[0]?.question ?? "Question"
+  const questionFallback = card.questions.length === 1
+    ? community_shell_inbox_question()
+    : m.community_messages_decision_questions_title()
+  const collapsedTitle = card.summary ?? card.questions[0]?.question ?? community_shell_inbox_question()
   const statusBadge = viewerHasResponded ? (
     <Badge variant="secondary" className="shrink-0 gap-1 text-2xs font-medium">
       <Check isAnimated={false} className="size-3 text-primary" aria-hidden />
@@ -648,7 +651,7 @@ export function DecisionCard({
       <Badge variant="secondary" className="shrink-0 text-2xs font-medium tabular-nums text-muted-foreground">
         {card.questions.length === 1
           ? community_shell_inbox_question()
-          : `${card.questions.length} questions`}
+          : m.community_shell_inbox_dock_question_many({ count: String(card.questions.length) })}
       </Badge>
     )
   ) : null
@@ -667,7 +670,10 @@ export function DecisionCard({
         />
       ))}
       <span className="tabular-nums">
-        {respondedAssigneeCount}/{card.assignees.length} responded
+        {m.community_messages_decision_responded_ratio({
+          responded: String(respondedAssigneeCount),
+          total: String(card.assignees.length),
+        })}
       </span>
     </div>
   ) : (
@@ -855,7 +861,10 @@ export function DecisionCard({
               </Button>
             ) : isMultiQuestion ? (
               <span className="text-xs text-muted-foreground">
-                {answeredCount}/{card.questions.length} answered
+                {m.community_messages_decision_answered_progress({
+                  answered: String(answeredCount),
+                  total: String(card.questions.length),
+                })}
               </span>
             ) : null}
 

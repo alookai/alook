@@ -18,7 +18,14 @@ import { ingestMessages } from "@/lib/community-db/sync"
 const apiFetchMock = vi.fn(), toastMock = vi.fn(), clearNativeNotificationsMock = vi.fn()
 vi.mock("@/lib/api/client", () => ({
   apiFetch: (...args: unknown[]) => apiFetchMock(...args),
-  toastApiError: (error: unknown, fallback: string) => toastMock(error instanceof Error && error.message ? error.message : fallback),
+  toastApiError: (error: unknown, fallback: string, assertActive?: () => void) => {
+    try {
+      assertActive?.()
+    } catch {
+      return
+    }
+    toastMock(error instanceof Error && error.message ? error.message : fallback)
+  },
 }))
 vi.mock("@/hooks/community/use-native-system-notifications", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/hooks/community/use-native-system-notifications")>(),

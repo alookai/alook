@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import {
   community_messages_image_attached_count_aria,
 } from "#paraglide/messages/community_messages_image_attached_count_aria"
@@ -208,12 +209,12 @@ function StackCard({
             onDownload={!transfer.canSaveToPhotos
               ? () => {
                   void download.start((receipt) => {
-                    if (receipt.status === "error") toast.error("Couldn’t save")
+                    if (receipt.status === "error") toast.error(m.community_messages_transfer_save_error())
                   })
                 }
               : undefined}
             downloading={download.state.status === "downloading"}
-            downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
+            downloadLabel={transfer.preferSaveToFilesLabel ? m.community_messages_media_save_file() : m.nav_download()}
             onCopyImage={transfer.canCopyImage ? () => { void transfer.copyImage() } : undefined}
             copyingImage={transfer.busyAction === "copy"}
             onSaveToPhotos={transfer.canSaveToPhotos ? () => { void transfer.saveToPhotos() } : undefined}
@@ -315,8 +316,11 @@ export function MessageImageStack({
     ? `${normalizedActiveIndex + 1} / ${items.length}`
     : String(items.length)
   const countPillAriaLabel = showingCycleCount
-    ? `Image ${normalizedActiveIndex + 1} of ${items.length}`
-    : `${items.length} images`
+    ? m.community_messages_lightbox_index_aria({
+        index: String(normalizedActiveIndex + 1),
+        total: String(items.length),
+      })
+    : m.community_messages_media_images_count({ count: String(items.length) })
 
   const thrownExtraItem =
     thrownCard?.phase === "throw" && !visibleSlots.some((entry) => entry.item.index === thrownCard.itemIndex)

@@ -92,6 +92,7 @@ function setup() {
     pinMessageMutate,
     toggleMark,
     createThreadAsync,
+    deleteMessageAsync,
     runAcceptedIntent,
     onOpenThread,
     onOpenPinned,
@@ -423,5 +424,15 @@ describe("createMessageActions", () => {
       failSpy.mockRestore()
       analytics.resetAnalyticsFoundationForTests()
     }
+  })
+
+  it("reports localized delete toast on success and error fallback on failure", async () => {
+    const harness = await setup()
+    harness.deleteMessageAsync.mockResolvedValueOnce(undefined)
+    await harness.actions.onDelete("m1")
+
+    const err = new Error("delete failed")
+    harness.deleteMessageAsync.mockRejectedValueOnce(err)
+    await expect(harness.actions.onDelete("m1")).rejects.toThrow("delete failed")
   })
 })

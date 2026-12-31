@@ -193,6 +193,10 @@ describe("GenUI catalog, renderer & message integration", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("Ship it"))
     expect(toastMocks.success).toHaveBeenCalledWith("Copied")
 
+    writeText.mockRejectedValueOnce(new Error("Clipboard denied"))
+    fireEvent.click(view.getByText("Copy"))
+    await waitFor(() => expect(toastMocks.error).toHaveBeenCalledWith("Could not copy to clipboard"))
+
     fireEvent.click(view.getByText("Toast"))
     expect(toastMocks.warning).toHaveBeenCalledWith("Saved")
 

@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { isMobile, isTauri, tauriInvoke } from "@alook/shared"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import {
@@ -124,7 +125,7 @@ function mapFileSaveResult(result: FileSaveResult): TransferActionResult {
   }
   return {
     status: "ok",
-    message: fileSaveMessage(result) ?? "Saved",
+    message: fileSaveMessage(result) ?? m.community_settings_saved_label(),
     destination: result.destination,
   }
 }
@@ -143,7 +144,7 @@ export async function copyImage(
     options.assertActive?.()
     const caps = getTransferCapabilities()
     if (!caps.copyImage) {
-      return { status: "error", code: "unsupported", message: "Copying images isn’t supported here" }
+      return { status: "error", code: "unsupported", message: m.community_messages_transfer_copy_images_unsupported() }
     }
     const resolved = await resolveBlobFromSource(source, {
       ...options,
@@ -159,7 +160,7 @@ export async function copyImage(
     }
     options.assertActive?.()
     triggerMobileHaptic("success")
-    return { status: "ok", message: "Copied" }
+    return { status: "ok", message: m.common_state_copied() }
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return { status: "cancelled" }
     const code = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
@@ -167,12 +168,12 @@ export async function copyImage(
       : undefined
     if (code === "cancelled") return { status: "cancelled" }
     if (code === "image_too_large") {
-      return { status: "error", code, message: "Image is too large to copy" }
+      return { status: "error", code, message: m.community_messages_transfer_image_too_large_copy() }
     }
     if (code === "busy") {
-      return { status: "error", code, message: "Another transfer is already in progress" }
+      return { status: "error", code, message: m.community_messages_transfer_in_progress() }
     }
-    return { status: "error", code, message: "Couldn’t copy" }
+    return { status: "error", code, message: m.community_messages_transfer_copy_error() }
   }
 }
 
@@ -198,12 +199,12 @@ export async function saveToPhotos(
       return mapFileSaveResult(result)
     }
     if (!(isTauri() && isMobile())) {
-      return { status: "error", code: "unsupported", message: "Saving to Photos isn’t supported here" }
+      return { status: "error", code: "unsupported", message: m.community_messages_transfer_save_photos_unsupported() }
     }
     // Legacy v0.1.101/v0.1.127 fallback: PNG images <= 10 MiB via mobile_share_image_save.
     const mimeHint = (source.contentType ?? "").toLowerCase()
     if (mimeHint.startsWith("video/")) {
-      return { status: "error", code: "unsupported", message: "Update Alook App to save videos to Photos" }
+      return { status: "error", code: "unsupported", message: m.community_messages_transfer_update_app_video() }
     }
     const resolved = await resolveBlobFromSource(source, {
       ...options,
@@ -216,10 +217,10 @@ export async function saveToPhotos(
     const receipt = await saveMobileShareImage(pngBlob, legacyName, options.assertActive)
     options.assertActive?.()
     const message = receipt.destination === "photos"
-      ? "Saved to Photos"
+      ? m.community_messages_lightbox_saved_photos()
       : receipt.destination === "pictures"
-        ? "Saved to Pictures/Alook"
-        : "Saved"
+        ? m.community_messages_transfer_saved_pictures()
+        : m.community_settings_saved_label()
     return { status: "ok", message, destination: receipt.destination }
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return { status: "cancelled" }
@@ -228,12 +229,12 @@ export async function saveToPhotos(
       : undefined
     if (code === "cancelled") return { status: "cancelled" }
     if (code === "permission_denied") {
-      return { status: "error", code, message: "Allow Photos access in Settings" }
+      return { status: "error", code, message: m.community_messages_transfer_allow_photos() }
     }
     if (code === "image_too_large") {
-      return { status: "error", code, message: "Image is too large — try Save file" }
+      return { status: "error", code, message: m.community_messages_transfer_image_too_large_save() }
     }
-    return { status: "error", code, message: "Couldn’t save" }
+    return { status: "error", code, message: m.community_messages_transfer_save_error() }
   }
 }
 
@@ -271,26 +272,30 @@ export async function shareOutText(
         },
       })
       if (receipt.status === "cancelled") return { status: "cancelled" }
-      return { status: "ok", message: "Share sheet opened", destination: receipt.destination ?? "share" }
+      return {
+        status: "ok",
+        message: m.community_messages_transfer_share_sheet_opened(),
+        destination: receipt.destination ?? "share",
+      }
     } catch (error) {
       const token = typeof error === "string" ? error : error instanceof Error ? error.message : ""
       if (token === "cancelled") return { status: "cancelled" }
       if (token === "busy") {
-        return { status: "error", code: "busy", message: "Another share is already open" }
+        return { status: "error", code: "busy", message: m.community_messages_transfer_share_already_open() }
       }
-      return { status: "error", message: "Couldn’t share" }
+      return { status: "error", message: m.community_messages_transfer_share_error() }
     }
   }
   if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
     try {
       await navigator.share(payload)
-      return { status: "ok", message: "Shared", destination: "share" }
+      return { status: "ok", message: m.community_messages_transfer_shared(), destination: "share" }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return { status: "cancelled" }
-      return { status: "error", message: "Couldn’t share" }
+      return { status: "error", message: m.community_messages_transfer_share_error() }
     }
   }
-  return { status: "error", code: "unsupported", message: "Sharing isn’t supported here" }
+  return { status: "error", code: "unsupported", message: m.community_messages_transfer_share_unsupported() }
 }
 
 export async function shareOutMedia(
@@ -319,14 +324,14 @@ export async function shareOutMedia(
       options.assertActive?.()
       const file = new File([resolved.blob], resolved.name, { type: resolved.contentType })
       if (typeof navigator.canShare === "function" && !navigator.canShare({ files: [file] })) {
-        return { status: "error", code: "unsupported", message: "Sharing this file isn’t supported here" }
+        return { status: "error", code: "unsupported", message: m.community_messages_transfer_share_file_unsupported() }
       }
       await navigator.share({ files: [file], title: resolved.name })
-      return { status: "ok", message: "Shared", destination: "share" }
+      return { status: "ok", message: m.community_messages_transfer_shared(), destination: "share" }
     }
-    return { status: "error", code: "unsupported", message: "Sharing isn’t supported here" }
+    return { status: "error", code: "unsupported", message: m.community_messages_transfer_share_unsupported() }
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return { status: "cancelled" }
-    return { status: "error", message: "Couldn’t share" }
+    return { status: "error", message: m.community_messages_transfer_share_error() }
   }
 }

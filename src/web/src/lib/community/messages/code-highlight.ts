@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import type { ShikiLanguage } from "../media/attachment-presentation"
 import type { LanguageRegistration } from "@shikijs/core"
 
@@ -87,10 +88,10 @@ function lineCount(content: string): number {
 
 function codeHighlightBudgetReason(content: string): string | null {
   if (new TextEncoder().encode(content).byteLength > MAX_CODE_HIGHLIGHT_BYTES) {
-    return "Shown as plain text because this file is large."
+    return m.community_messages_markdown_code_large_plain()
   }
   if (lineCount(content) > MAX_CODE_HIGHLIGHT_LINES) {
-    return "Shown as plain text because this file is very long."
+    return m.community_messages_markdown_code_long_plain()
   }
   return null
 }

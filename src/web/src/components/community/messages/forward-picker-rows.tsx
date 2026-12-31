@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
 import { community_members_perm_read_only } from "#paraglide/messages/community_members_perm_read_only"
 import {
@@ -16,11 +17,11 @@ import { Badge } from "@/components/ui/badge"
 import type { ForwardTarget } from "@/hooks/community/use-forward-picker"
 import { cn } from "@/lib/utils"
 
-const KIND_LABELS: Record<ForwardTarget["kind"], string> = {
-  dm: "DM",
-  group_dm: "Group",
-  channel: "Channel",
-  thread: "Thread",
+const KIND_LABELS: Record<ForwardTarget["kind"], () => string> = {
+  dm: m.community_shell_quick_switcher_kind_dm,
+  group_dm: m.community_shell_quick_switcher_kind_group,
+  channel: m.community_onboarding_privacy_channel_label,
+  thread: m.home_demo_thread_title,
 }
 
 function forwardRowInteractiveClass(selected: boolean, disabled: boolean): string {
@@ -187,8 +188,10 @@ export function QuickPickRow({
   const metaLabel = isServerTarget
     ? target.subtitle ?? target.serverName
     : target.kind === "group_dm"
-      ? `Group · ${target.subtitle ?? "Group chat"}`
-      : target.subtitle ?? "Direct message"
+      ? m.community_messages_forward_group_meta({
+        count: target.subtitle ?? m.community_shell_inbox_group_chat(),
+      })
+      : target.subtitle ?? m.community_shell_quick_switcher_dm()
 
   return (
     <button
@@ -240,7 +243,7 @@ export function QuickPickRow({
         <Check className="size-4 shrink-0 text-primary" aria-hidden />
       ) : (
         <span className="shrink-0 rounded-md bg-muted/60 px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
-          {KIND_LABELS[target.kind]}
+          {KIND_LABELS[target.kind]()}
         </span>
       )}
     </button>

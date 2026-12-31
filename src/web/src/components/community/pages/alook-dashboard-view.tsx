@@ -1,5 +1,7 @@
 "use client"
 
+import * as i18n from "#paraglide/messages"
+import { getLocale } from "#paraglide/runtime"
 import { common_filter_all } from "#paraglide/messages/common_filter_all"
 import { community_pages_dashboard_as_of } from "#paraglide/messages/community_pages_dashboard_as_of"
 import { community_pages_dashboard_clear_filters } from "#paraglide/messages/community_pages_dashboard_clear_filters"
@@ -48,10 +50,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   DASHBOARD_FILTER_ALL, computeChartWidget, computeMetricWidget, computeProgressWidget, computeTableWidget,
-  defaultDashboardWidgetSpan, filterDashboardDatasets, formatDashboardUpdated, formatDashboardValue,
+  defaultDashboardWidgetSpan, filterDashboardDatasets, formatDashboardValue,
   getDashboardFilterOptions, isNumericDashboardColumn, parseDashboardContent,
-  type CellValue, type ComputedChartData, type DashboardChartWidget, type DashboardContent,
-  type DashboardDataset, type DashboardMetricWidget, type DashboardSpan, type DashboardTableWidget,
+  type CellValue, type ComputedChartData, type DashboardChartWidget,
+  type DashboardContent, type DashboardDataset, type DashboardMetricWidget, type DashboardSpan,
+  type DashboardTableWidget,
 } from "@alook/shared/dashboard"
 import { isSafeDocUrl } from "@alook/shared/doc-markdown-ast"
 import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
@@ -66,9 +69,33 @@ const SPAN_CLASS: Record<DashboardSpan, string> = {
 const TOKENS = ["var(--tn-blue)", "var(--tn-sage)", "var(--tn-orange)", "var(--tn-rose)", "var(--tn-muted)"] as const
 const colorAt = (i: number) => TOKENS[i % TOKENS.length]!
 const MAX_CLIENT_TABLE_CELLS = 10_000
-const KICKERS: Record<string, string> = {
-  bar: "Bar · Chart", area: "Area · Trend", line: "Line · Trend",
-  pie: "Donut · Share", progress: "Progress · Targets", table: "Table · Sortable", text: "Note",
+function getDashboardWidgetKicker(type: string): string {
+  switch (type) {
+    case "bar": return i18n.community_pages_dashboard_kicker_bar()
+    case "area": return i18n.community_pages_dashboard_kicker_area()
+    case "line": return i18n.community_pages_dashboard_kicker_line()
+    case "pie": return i18n.community_pages_dashboard_kicker_pie()
+    case "progress": return i18n.community_pages_dashboard_kicker_progress()
+    case "table": return i18n.community_pages_dashboard_kicker_table()
+    default: return community_pages_dashboard_note()
+  }
+}
+
+function formatLocalizedDashboardValue(
+  value: CellValue | undefined, col?: Parameters<typeof formatDashboardValue>[1], compact = false,
+): string {
+  return typeof value === "boolean"
+    ? (value ? i18n.community_pages_dashboard_bool_yes() : i18n.community_pages_dashboard_bool_no())
+    : formatDashboardValue(value, col, compact)
+}
+
+function formatLocalizedDashboardUpdated(updatedAt?: string | null): string | undefined {
+  if (!updatedAt) return undefined
+  const ms = Date.parse(updatedAt)
+  if (!Number.isFinite(ms)) return updatedAt
+  return `${new Intl.DateTimeFormat(getLocale(), {
+    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC",
+  }).format(new Date(ms))} UTC`
 }
 
 const DASHBOARD_POLL_MS = 10_000
@@ -405,7 +432,7 @@ function TableCardBody({
                   key={`${col.key}-${colIdx}`}
                   className={cn("px-3 py-2.5", isNumericDashboardColumn(col.type) && "text-right font-mono tabular-nums")}
                 >
-                  {formatDashboardValue(row[col.index], col)}
+                  {formatLocalizedDashboardValue(row[col.index], col)}
                 </TableCell>
               ))}
             </TableRow>
@@ -650,7 +677,7 @@ function DashboardBody({
                 <Card className="@container h-full gap-4 py-5 has-data-[slot=card-footer]:pb-0">
                   <CardHeader className="px-5">
                     <p className="font-mono text-xs text-muted-foreground">
-                      {KICKERS[widget.type] ?? community_pages_dashboard_note()}
+                      {getDashboardWidgetKicker(widget.type)}
                     </p>
                     {widget.title ? <CardTitle className="text-base">{widget.title}</CardTitle> : null}
                     {widget.caption ? <CardDescription className="text-xs">{widget.caption}</CardDescription> : null}
@@ -719,7 +746,7 @@ export function DashboardSurfaceState({
   const view = (
     <AlookDashboardView
       title={data.title} content={parsed.data} dashboardId={dashboardId}
-      updatedLabel={formatDashboardUpdated(data.updatedAt)}
+      updatedLabel={formatLocalizedDashboardUpdated(data.updatedAt)}
       hasCornerActions={hasCornerActions} onFilterChange={onFilterChange}
     />
   )

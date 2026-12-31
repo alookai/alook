@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { describe, expect, it } from "vitest"
 import {
   formatAttachmentSize,
@@ -214,9 +216,28 @@ describe("resolveCodeFenceLanguage and formatCodeLanguageLabel", () => {
     expect(formatCodeLanguageLabel("typescript")).toBe("TypeScript")
     expect(formatCodeLanguageLabel("bash")).toBe("Shell")
     expect(formatCodeLanguageLabel("json")).toBe("JSON")
+    expect(formatCodeLanguageLabel("diff")).toBe("Diff")
+    expect(formatCodeLanguageLabel("dotenv")).toBe("Environment")
+    expect(formatCodeLanguageLabel("html")).toBe("HTML source")
+    expect(formatCodeLanguageLabel("ini")).toBe("Config")
+    expect(formatCodeLanguageLabel("jsonl")).toBe("JSON Lines")
+    expect(formatCodeLanguageLabel("log")).toBe("Log")
+    expect(formatCodeLanguageLabel("mdx")).toBe("MDX source")
+    expect(formatCodeLanguageLabel("xml")).toBe("XML source")
     expect(formatCodeLanguageLabel(null, "  zig  ")).toBe("zig")
     expect(formatCodeLanguageLabel(null, "   ")).toBe("Plain text")
     expect(formatCodeLanguageLabel(null, undefined, "Code")).toBe("Code")
+
+    try {
+      setLocale("zh-CN", { reload: false })
+      expect(formatCodeLanguageLabel("diff")).toBe(m.community_messages_media_lang_diff())
+      expect(formatCodeLanguageLabel("dotenv")).toBe(m.community_messages_media_lang_env())
+      expect(formatCodeLanguageLabel("ini")).toBe(m.community_messages_media_lang_config())
+      expect(formatCodeLanguageLabel("log")).toBe(m.community_messages_media_lang_log())
+      expect(formatCodeLanguageLabel(null, "")).toBe(m.community_messages_media_lang_plain_text())
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })
 
