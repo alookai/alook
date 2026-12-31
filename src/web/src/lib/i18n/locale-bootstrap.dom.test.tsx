@@ -3,6 +3,7 @@ import { act } from "react"
 import { hydrateRoot } from "react-dom/client"
 import { renderToString } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { render } from "@/test/react-dom-harness"
 import {
   reportLocaleBootTelemetry,
   resetLocaleBootTelemetryForTests,
@@ -11,14 +12,19 @@ import {
   LOCALE_STORAGE_KEY,
   SSR_LOCALE_ATTR,
   applyLocalePreference,
+  buildClientShellDictBootstrapScript,
   buildLocaleBootstrapScript,
+  getDocumentSsrLocale,
   readStoredLocalePreference,
   type LocaleBootRecord,
 } from "./locale"
+import { isLocaleDictReadySync, useLocaleDictReady } from "./locale-dict-client"
 
 interface BootWindow extends Window {
   __ALOOK_LOCALE__?: string
   __ALOOK_LOCALE_BOOT__?: LocaleBootRecord
+  __ALOOK_LOCALE_DICT_LOCALE__?: string
+  __ALOOK_LOCALE_DICT_READY__?: Promise<void>
 }
 
 function SampleLocalizedBanner() {
@@ -44,6 +50,8 @@ describe("i18n pre-hydration bootstrap and cookie-blocked hydration guard", () =
     document.documentElement.lang = "en"
     delete (window as BootWindow).__ALOOK_LOCALE__
     delete (window as BootWindow).__ALOOK_LOCALE_BOOT__
+    delete (window as BootWindow).__ALOOK_LOCALE_DICT_LOCALE__
+    delete (window as BootWindow).__ALOOK_LOCALE_DICT_READY__
     resetLocaleBootTelemetryForTests()
     vi.restoreAllMocks()
   })
@@ -248,5 +256,76 @@ describe("i18n pre-hydration bootstrap and cookie-blocked hydration guard", () =
     })
     setItemSpy.mockRestore()
     await new Promise((resolveTick) => setTimeout(resolveTick, 25))
+  })
+
+  it("reports N-locale boot telemetry slugs (zh-tw, ja, ko) cleanly", () => {
+    for (const [locale, expectedSlug] of [
+      ["zh-TW", "zh-tw"],
+      ["ja", "ja"],
+      ["ko", "ko"],
+    ] as const) {
+      resetLocaleBootTelemetryForTests()
+      ;(window as BootWindow).__ALOOK_LOCALE_BOOT__ = {
+        locale,
+        desired: locale,
+        source: "navigator",
+        outcome: "ok",
+      }
+      const events: Array<Record<string, unknown>> = []
+      const res = reportLocaleBootTelemetry((event) => {
+        expect(parseAnalyticsEvent(event)).not.toBeNull()
+        events.push(event)
+      })
+      expect(res?.locale).toBe(locale)
+      expect(events).toHaveLength(1)
+      expect(events[0]?.target).toBe(expectedSlug)
+    }
+  })
+
+  it("loads client-shell dict script on SW en shell and resolves useLocaleDictReady on load or error", async () => {
+    const win = window as BootWindow
+    document.documentElement.setAttribute(SSR_LOCALE_ATTR, "zh-CN")
+    expect(getDocumentSsrLocale()).toBe("zh-CN")
+    document.documentElement.setAttribute(SSR_LOCALE_ATTR, "en")
+    expect(getDocumentSsrLocale()).toBe("en")
+
+    // 1. Synchronous ready on en or when dict already loaded.
+    win.__ALOOK_LOCALE__ = "en"
+    expect(isLocaleDictReadySync()).toBe(true)
+    win.__ALOOK_LOCALE__ = "zh-CN"
+    win.__ALOOK_LOCALE_DICT_LOCALE__ = "zh-CN"
+    expect(isLocaleDictReadySync()).toBe(true)
+
+    // 2. Client-shell dict bootstrap skips injection when dict already loaded.
+    const dictUrl = "/_next/static/i18n/zh-CN.0123456789ab.js"
+    const shellScript = buildClientShellDictBootstrapScript({ "zh-CN": dictUrl })
+    new Function(shellScript)()
+    expect(win.__ALOOK_LOCALE_DICT_READY__).toBeUndefined()
+
+    // 3. SW-cached en shell for zh-CN user: injects <script> and gates useLocaleDictReady until onload/onerror.
+    delete win.__ALOOK_LOCALE_DICT_LOCALE__
+    new Function(shellScript)()
+    expect(win.__ALOOK_LOCALE_DICT_READY__).toBeInstanceOf(Promise)
+    expect(isLocaleDictReadySync()).toBe(false)
+
+    const injected = document.head.querySelector<HTMLScriptElement>(`script[src="${dictUrl}"]`)
+    expect(injected).not.toBeNull()
+
+    function DictGateProbe() {
+      const ready = useLocaleDictReady()
+      return <span data-ready={String(ready)}>{ready ? "ready" : "pending"}</span>
+    }
+
+    const view = render(<DictGateProbe />)
+    expect(view.container.textContent).toBe("pending")
+
+    await act(async () => {
+      injected!.onerror?.(new Event("error"))
+      await win.__ALOOK_LOCALE_DICT_READY__
+    })
+    expect(view.container.textContent).toBe("ready")
+
+    view.unmount()
+    injected?.remove()
   })
 })

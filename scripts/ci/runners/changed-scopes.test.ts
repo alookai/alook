@@ -1132,7 +1132,9 @@ describe("canonical execution plan", () => {
   it("runs the dual-build update gate only for update-mechanism sources, full plans and never main smoke", () => {
     const updateGateSources = [
       "src/web/src/app/sw.ts",
+      "src/web/scripts/dual-locale-export.ts",
       "src/web/scripts/ensure-paraglide.mjs",
+      "src/web/src/lib/i18n/locale.ts",
       "src/web/src/lib/business-schema-lifecycle.ts",
       "src/web/src/test/e2e-ui/_qa/public-static/versions.qa.ts",
       "src/web/public/_headers",

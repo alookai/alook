@@ -1,9 +1,11 @@
-import { readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import { STATUS_CODES } from "node:http"
-import { resolve } from "node:path"
+import { join, resolve } from "node:path"
 
 export const DEV_ZONE_HEADER = "x-alook-dev-zone"
+const LOCALE_DICT_PATH_PREFIX = "/_next/static/i18n/"
+const LOCALE_DICT_FILENAME_RE = /^[a-zA-Z0-9_-]+\.[a-f0-9]{12}\.js$/
 
 /** @param {string | number | null | undefined} [value] */
 export function parsePortOffset(value = 0) {
@@ -119,6 +121,7 @@ export function createZoneIngress({
   phaseGate,
   wsBackend,
   qaFaultControlDir,
+  localeDictsDir,
 } = {}) {
   const upgrades = createUpgradeSocketOwner()
   let closing = false
@@ -154,6 +157,28 @@ export function createZoneIngress({
       }
     }
     if (request.destroyed || response.destroyed) return
+    if (localeDictsDir && (request.method === "GET" || request.method === "HEAD")) {
+      const reqPath = new URL(request.url ?? "/", "http://dev.alook.local").pathname
+      if (reqPath.startsWith(LOCALE_DICT_PATH_PREFIX)) {
+        const fileName = reqPath.slice(LOCALE_DICT_PATH_PREFIX.length)
+        if (LOCALE_DICT_FILENAME_RE.test(fileName)) {
+          const dictFile = join(localeDictsDir, fileName)
+          if (existsSync(dictFile)) {
+            const payload = readFileSync(dictFile)
+            response.writeHead(200, {
+              "content-type": "application/javascript; charset=utf-8",
+              "cache-control": "no-store",
+              "content-length": String(payload.length),
+            })
+            response.end(request.method === "HEAD" ? undefined : payload)
+            return
+          }
+        }
+        response.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" })
+        response.end("Not Found")
+        return
+      }
+    }
     if (qaFaultControlDir) {
       const faultsPath = resolve(qaFaultControlDir, "faults.json")
       let faults = null

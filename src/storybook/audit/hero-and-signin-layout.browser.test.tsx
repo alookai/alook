@@ -9,6 +9,7 @@ import { page } from "vitest/browser"
 import dmSansUrl from "../../web/src/app/fonts/dm-sans-latin.woff2?url"
 import caveatUrl from "../../web/src/app/fonts/caveat-latin.woff2?url"
 import { injectBrandCjkFontStylesheet } from "@/lib/brand-cjk-font"
+import { localeDicts } from "virtual:alook-locale-dicts"
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
@@ -28,13 +29,21 @@ import { LandingPageShell } from "@/components/home/landing-page"
 
 type AuditedLocale = "en" | "zh-CN"
 
-const globalLocale = globalThis as typeof globalThis & { __ALOOK_LOCALE__?: string }
+type LocaleDictMap = Record<string, { rev: string; d: ReadonlyArray<string | 0> }>
+const globalLocale = globalThis as typeof globalThis & {
+  __ALOOK_LOCALE__?: string
+  __ALOOK_LOCALE_DICTS__?: LocaleDictMap
+}
 
 let activeRoot: Root | null = null
 let activeHost: HTMLDivElement | null = null
 let fontStyleEl: HTMLStyleElement | null = null
 
 beforeAll(async () => {
+  globalLocale.__ALOOK_LOCALE_DICTS__ = {
+    ...(globalLocale.__ALOOK_LOCALE_DICTS__ ?? {}),
+    ...(localeDicts as LocaleDictMap),
+  }
   fontStyleEl = document.createElement("style")
   fontStyleEl.textContent = [
     "@font-face {",
@@ -164,7 +173,13 @@ describe("Hero and /sign-in i18n collision and overflow layout gate (real Chromi
       const artwork = hero.querySelector<HTMLElement>(".hero-artwork")!
       expect(h1).not.toBeNull()
       expect(artwork).not.toBeNull()
-      const isPseudoLocale = (h1.textContent ?? "").trim().startsWith("[")
+      const headlineText = (h1.textContent ?? "").trim()
+      const isPseudoLocale = headlineText.startsWith("[")
+      if (!isPseudoLocale && locale !== "en") {
+        expect(headlineText, `${locale} must render translated copy rather than en fallback`).toMatch(
+          /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u,
+        )
+      }
 
       // Verify default rotating badge ("Claude Code") and widest badge ("GitHub Copilot").
       for (const badgeLabel of ["Claude Code", "GitHub Copilot"]) {
@@ -222,8 +237,14 @@ describe("Hero and /sign-in i18n collision and overflow layout gate (real Chromi
           const el = host.querySelector<HTMLElement>("h1, h2")
           expect(el).not.toBeNull()
           return el!
-        })
+        }, { timeout: 10_000 })
         await waitTwoFrames()
+        const headingText = (heading.textContent ?? "").trim()
+        if (!headingText.startsWith("[") && locale !== "en") {
+          expect(headingText, `${locale} /sign-in must render translated copy rather than en fallback`).toMatch(
+            /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u,
+          )
+        }
         const headingRect = heading.getBoundingClientRect()
         expect(headingRect.left).toBeGreaterThanOrEqual(-1)
         expect(headingRect.right).toBeLessThanOrEqual(viewport.width + 1)

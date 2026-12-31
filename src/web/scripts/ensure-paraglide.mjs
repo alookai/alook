@@ -5,7 +5,6 @@ import {
   existsSync,
   mkdirSync,
   openSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -26,17 +25,82 @@ const COMPILER_ARGS = [
   "--is-development", "false",
   "--no-emit-git-ignore", "--no-emit-prettier-ignore", "--no-emit-readme",
 ]
-const MINIMAL_RUNTIME_VERSION = "alook-minimal-runtime-v7"
+const MINIMAL_RUNTIME_VERSION = "alook-minimal-runtime-v8"
+const PLACEHOLDER_RE = /\{([a-zA-Z][a-zA-Z0-9_]*)\}/g
+const HAS_PLACEHOLDER_RE = /\{[a-zA-Z][a-zA-Z0-9_]*\}/
+
+/** @param {unknown} value */
+function serializeSafeJs(value) {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029")
+}
+
+/** @param {string} template */
+function compileIdenticalTemplateExpr(template) {
+  let out = "`"
+  let lastIndex = 0
+  PLACEHOLDER_RE.lastIndex = 0
+  let match
+  while ((match = PLACEHOLDER_RE.exec(template)) !== null) {
+    out += escapeTemplateLiteralChunk(template.slice(lastIndex, match.index))
+    out += `\${i?.${match[1]} ?? ""}`
+    lastIndex = match.index + match[0].length
+  }
+  out += escapeTemplateLiteralChunk(template.slice(lastIndex))
+  out += "`"
+  return `(i) => ${out}`
+}
+
+/** @param {string} text */
+function escapeTemplateLiteralChunk(text) {
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(/`/g, "\\`")
+    .replace(/\$\{/g, "\\${")
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029")
+}
 
 /**
- * Builds a minimal, side-effect-free, zero-URL-prefix Paraglide runtime (<1 KiB)
- * replacing Paraglide's 87 KiB monolith so client bundles stay strictly within
- * / and /c budgets while supporting multi-locale custom-alookLocale resolution
- * across browser and static export SSR.
+ * Reads all configured locale message catalogs from `<webRoot>/messages/<locale>.json`.
  *
- * @param {{ baseLocale: string; locales: string[] }} config
+ * @param {string} webRoot
+ * @param {string[]} locales
+ * @returns {Record<string, Record<string, string>>}
  */
-function buildMinimalParaglideRuntime({ baseLocale, locales }) {
+function readLocaleCatalogs(webRoot, locales) {
+  /** @type {Record<string, Record<string, string>>} */
+  const catalogs = {}
+  for (const locale of locales) {
+    const filePath = join(webRoot, `messages/${locale}.json`)
+    if (!existsSync(filePath)) {
+      throw new Error(`Missing Paraglide input file: ${filePath}`)
+    }
+    const parsed = JSON.parse(readFileSync(filePath, "utf8"))
+    /** @type {Record<string, string>} */
+    const entries = {}
+    for (const [key, value] of Object.entries(parsed)) {
+      if (key === "$schema") continue
+      if (typeof value === "string") entries[key] = value
+    }
+    catalogs[locale] = entries
+  }
+  return catalogs
+}
+
+/**
+ * Builds a minimal, side-effect-free, zero-URL-prefix Paraglide runtime (<1.2 KiB)
+ * replacing Paraglide's 87 KiB monolith. Shared client JS inlines only `en`;
+ * non-base locale templates live in content-hashed per-locale dict scripts
+ * guarded by an 8-char `DICT_REV` hash and fail closed to exact `en` fallback.
+ *
+ * @param {{ baseLocale: string; locales: string[]; dictRev: string }} config
+ */
+function buildMinimalParaglideRuntime({ baseLocale, locales, dictRev }) {
   const uniqueLocales = [...new Set(locales)]
   const isSingleLocale = uniqueLocales.length <= 1
   const commonHeader = [
@@ -53,7 +117,8 @@ function buildMinimalParaglideRuntime({ baseLocale, locales }) {
       ...commonHeader,
       "export function isLocale(locale) { return locale === baseLocale; }",
       "export function toLocale(value) {",
-      "  return typeof value === \"string\" && value.toLowerCase() === baseLocale.toLowerCase() ? baseLocale : undefined;",
+      "  return typeof value === \"string\" && value.toLowerCase() === baseLocale.toLowerCase()",
+      "    ? baseLocale : undefined;",
       "}",
       "export function assertIsLocale(input) {",
       "  const loc = toLocale(input);",
@@ -68,27 +133,13 @@ function buildMinimalParaglideRuntime({ baseLocale, locales }) {
       "",
     ].join("\n")
   }
-  const altLocale = uniqueLocales.find((loc) => loc !== baseLocale)
-  const msgHelper = uniqueLocales.length === 2 && altLocale
-    ? [
-      "export function _m(a, b, o) {",
-      `  if (o?.locale != null) return o.locale === ${JSON.stringify(altLocale)} ? b : a;`,
-      "  if (",
-      "    typeof window !== \"undefined\"",
-      "    && _overrideLocale === undefined",
-      "    && !_customClientStrategies",
-      "    && !_getLocaleOverwritten",
-      "  ) {",
-      "    const g = /** @type {any} */ (globalThis).__ALOOK_LOCALE__;",
-      `    if (g === ${JSON.stringify(altLocale)}) return b;`,
-      "    if (g === baseLocale) return a;",
-      "  }",
-      `  return getLocale() === ${JSON.stringify(altLocale)} ? b : a;`,
-      "}",
-    ].join("\n")
-    : "export function _m(m, o) { return m[o?.locale ?? getLocale()] ?? m[baseLocale]; }"
   return [
     ...commonHeader,
+    `const _DICT_REV = ${JSON.stringify(dictRev)};`,
+    "const _P = /\\{([a-zA-Z][a-zA-Z0-9_]*)\\}/g;",
+    "const _hasOwn = Object.prototype.hasOwnProperty;",
+    "/** @type {Map<string, (string | 0)[] | null> | undefined} */",
+    "let _nodeDicts;",
     "/** @type {Map<string, { getLocale: () => string | undefined; setLocale?: (l: string) => void }> | undefined} */",
     "let _customClientStrategies;",
     "/** @type {string | undefined} */",
@@ -128,7 +179,75 @@ function buildMinimalParaglideRuntime({ baseLocale, locales }) {
     "  }",
     "  return baseLocale;",
     "};",
-    msgHelper,
+    "function _resolveLocale(o) {",
+    "  if (o?.locale != null) return o.locale;",
+    "  if (",
+    "    typeof window !== \"undefined\"",
+    "    && _overrideLocale === undefined",
+    "    && !_customClientStrategies",
+    "    && !_getLocaleOverwritten",
+    "  ) {",
+    "    const g = /** @type {any} */ (globalThis).__ALOOK_LOCALE__;",
+    "    if (isLocale(g)) return g;",
+    "  }",
+    "  return getLocale();",
+    "}",
+    "function _loadNodeDict(loc) {",
+    "  if (typeof process === \"undefined\" || typeof process.getBuiltinModule !== \"function\") return null;",
+    "  _nodeDicts ??= new Map();",
+    "  if (_nodeDicts.has(loc)) return _nodeDicts.get(loc) ?? null;",
+    "  try {",
+    "    const fs = process.getBuiltinModule(\"node:fs\");",
+    "    const path = process.getBuiltinModule(\"node:path\");",
+    "    const urlMod = process.getBuiltinModule(\"node:url\");",
+    "    if (!fs || !path) { _nodeDicts.set(loc, null); return null; }",
+    "    const candidates = [];",
+    "    if (urlMod && typeof import.meta?.url === \"string\" && import.meta.url.startsWith(\"file:\")) {",
+    "      candidates.push(path.join(path.dirname(urlMod.fileURLToPath(import.meta.url)), \"dicts\", `${loc}.json`));",
+    "    }",
+    "    if (typeof process.cwd === \"function\") {",
+    "      candidates.push(path.join(process.cwd(), \".cache/paraglide/dicts\", `${loc}.json`));",
+    "    }",
+    "    for (const filePath of candidates) {",
+    "      if (!fs.existsSync(filePath)) continue;",
+    "      const parsed = JSON.parse(fs.readFileSync(filePath, \"utf8\"));",
+    "      if (parsed && parsed.rev === _DICT_REV && Array.isArray(parsed.d)) {",
+    "        _nodeDicts.set(loc, parsed.d);",
+    "        return parsed.d;",
+    "      }",
+    "    }",
+    "  } catch {}",
+    "  _nodeDicts.set(loc, null);",
+    "  return null;",
+    "}",
+    "function _getDict(loc) {",
+    "  const g = /** @type {any} */ (globalThis);",
+    "  if (g.__ALOOK_LOCALE_DICT_LOCALE__ === loc) {",
+    "    if (g.__ALOOK_LOCALE_DICT_REV__ !== _DICT_REV) return null;",
+    "    if (Array.isArray(g.__ALOOK_LOCALE_DICT__)) return g.__ALOOK_LOCALE_DICT__;",
+    "  }",
+    "  const map = g.__ALOOK_LOCALE_DICTS__;",
+    "  if (map && _hasOwn.call(map, loc)) {",
+    "    const entry = map[loc];",
+    "    return entry && entry.rev === _DICT_REV && Array.isArray(entry.d) ? entry.d : null;",
+    "  }",
+    "  return _loadNodeDict(loc);",
+    "}",
+    "export function _m(id, en, o) {",
+    "  const loc = _resolveLocale(o);",
+    "  if (loc === baseLocale) return en;",
+    "  const d = _getDict(loc);",
+    "  const v = d ? d[id] : undefined;",
+    "  return typeof v === \"string\" ? v : en;",
+    "}",
+    "export function _t(id, en, i, o) {",
+    "  const tpl = _m(id, en, o);",
+    "  if (!i) return tpl;",
+    "  return tpl.replace(_P, (_, k) => {",
+    "    const v = _hasOwn.call(i, k) ? i[k] : undefined;",
+    "    return v == null ? \"\" : String(v);",
+    "  });",
+    "}",
     "export let setLocale = (newLocale) => {",
     "  _overrideLocale = assertIsLocale(newLocale);",
     "};",
@@ -138,92 +257,163 @@ function buildMinimalParaglideRuntime({ baseLocale, locales }) {
   ].join("\n")
 }
 
-const SIMPLE_DUAL_LOCALE_RE = new RegExp(
-  "export const ([A-Za-z0-9_$]+) = [\\s\\S]*?\\(\\(inputs = \\{\\}, options = \\{\\}\\) => \\{\\n"
-  + "\\tvoid inputs;\\n"
-  + "\\tconst locale = experimentalStaticLocale \\?\\? options\\.locale \\?\\? getLocale\\(\\)\\n"
-  + "\\tif \\(locale === (\"(?:[^\"\\\\]|\\\\.)*\")\\) return \\/\\*\\* @type \\{LocalizedString\\} \\*\\/ \\((\"(?:[^\"\\\\]|\\\\.)*\")\\)\\n"
-  + "\\treturn \\/\\*\\* @type \\{LocalizedString\\} \\*\\/ \\((\"(?:[^\"\\\\]|\\\\.)*\")\\)\\n"
-  + "\\}\\);",
-)
-
-const PARAM_DUAL_LOCALE_RE = new RegExp(
-  "export const ([A-Za-z0-9_$]+) = [\\s\\S]*?\\(\\(i, options = \\{\\}\\) => \\{\\n"
-  + "\\tconst locale = experimentalStaticLocale \\?\\? options\\.locale \\?\\? getLocale\\(\\)\\n"
-  + "\\tif \\(locale === (\"(?:[^\"\\\\]|\\\\.)*\")\\) return \\/\\*\\* @type \\{LocalizedString\\} \\*\\/ "
-  + "\\((`(?:[^`\\\\]|\\\\.)*`)\\)\\n"
-  + "\\treturn \\/\\*\\* @type \\{LocalizedString\\} \\*\\/ \\((`(?:[^`\\\\]|\\\\.)*`)\\)\\n"
-  + "\\}\\);",
-)
-
 /**
- * Compacts Paraglide's generated multi-locale leaf modules so Turbopack emits
- * a single shared `_m` lookup instead of repeating `experimentalStaticLocale ??
- * options.locale ?? getLocale()` in every message chunk. Type declarations
- * (`.d.ts`) and runtime `(inputs, options)` semantics remain identical.
+ * Compacts Paraglide's generated leaf modules into `en`-only stubs backed by
+ * content-hashed dense-array per-locale dictionary scripts under `dicts/`.
+ * Works identically for any number of configured locales (`0 B` shared JS growth
+ * per added locale) while preserving `.d.ts` declarations and `(inputs, options)`
+ * semantics.
  *
  * @param {string} outDir
+ * @param {string} webRoot
  * @param {{ baseLocale: string; locales: string[] }} config
+ * @returns {{ dictRev: string; files: Record<string, string>; urls: Record<string, string> }}
  */
-function compactCompiledMessages(outDir, { baseLocale, locales }) {
+function emitLocaleDictionariesAndCompactMessages(outDir, webRoot, { baseLocale, locales }) {
   const uniqueLocales = [...new Set(locales)]
-  if (uniqueLocales.length <= 1) return
-  const messagesDir = join(outDir, "messages")
-  if (!existsSync(messagesDir)) return
-  const altLocale = uniqueLocales.length === 2
-    ? uniqueLocales.find((loc) => loc !== baseLocale)
-    : undefined
-  const expectedAltLit = altLocale ? JSON.stringify(altLocale) : null
+  const nonBaseLocales = uniqueLocales.filter((loc) => loc !== baseLocale)
+  const dictsDir = join(outDir, "dicts")
+  mkdirSync(dictsDir, { recursive: true })
 
-  for (const entry of readdirSync(messagesDir)) {
-    if (!entry.endsWith(".js") || entry === "_index.js") continue
-    const filePath = join(messagesDir, entry)
-    const src = readFileSync(filePath, "utf8")
-    if (expectedAltLit) {
-      const match = src.match(SIMPLE_DUAL_LOCALE_RE)
-      if (match) {
-        const [, exportName, branchLocaleLit, altValLit, baseValLit] = match
-        if (branchLocaleLit === expectedAltLit) {
-          const next = baseValLit === altValLit
-            ? `/* eslint-disable */\nexport const ${exportName} = () => ${baseValLit};\n`
-            : `/* eslint-disable */\nimport { _m } from '../runtime.js';\nexport const ${exportName} = (_, o) => _m(${baseValLit}, ${altValLit}, o);\n`
-          writeFileSync(filePath, next, "utf8")
-          continue
-        }
-      }
-      const paramMatch = src.match(PARAM_DUAL_LOCALE_RE)
-      if (paramMatch) {
-        const [, exportName, branchLocaleLit, altTplLit, baseTplLit] = paramMatch
-        if (branchLocaleLit === expectedAltLit) {
-          const lines = baseTplLit === altTplLit
-            ? [
-                "/* eslint-disable */",
-                `export const ${exportName} = (i) => ${baseTplLit}`,
-                "",
-              ]
-            : [
-                "/* eslint-disable */",
-                "import { _m } from '../runtime.js'",
-                `export const ${exportName} = (i, o) => _m(${baseTplLit}, ${altTplLit}, o)`,
-                "",
-              ]
-          writeFileSync(filePath, lines.join("\n"), "utf8")
-          continue
-        }
+  if (nonBaseLocales.length === 0) {
+    writeDictManifestFiles(dictsDir, { baseLocale, locales: uniqueLocales, rev: "", files: {}, urls: {} })
+    return { dictRev: "", files: {}, urls: {} }
+  }
+
+  const catalogs = readLocaleCatalogs(webRoot, uniqueLocales)
+  const baseCatalog = catalogs[baseLocale] ?? {}
+  const messagesDir = join(outDir, "messages")
+  const allKeys = Object.keys(baseCatalog).sort()
+
+  /** @type {string[]} */
+  const localizableKeys = []
+  /** @type {Map<string, number>} */
+  const keyToId = new Map()
+  /** @type {Set<string>} */
+  const paramKeys = new Set()
+
+  for (const key of allKeys) {
+    const baseVal = baseCatalog[key]
+    let differs = false
+    let hasParam = HAS_PLACEHOLDER_RE.test(baseVal)
+    for (const loc of nonBaseLocales) {
+      const locVal = catalogs[loc]?.[key]
+      if (typeof locVal === "string") {
+        if (locVal !== baseVal) differs = true
+        if (!hasParam && HAS_PLACEHOLDER_RE.test(locVal)) hasParam = true
       }
     }
-    if (src.includes("experimentalStaticLocale")) {
-      const compacted = src
-        .replace(
-          "import { getLocale, experimentalStaticLocale } from '../runtime.js';",
-          "import { getLocale } from '../runtime.js';",
-        )
-        .replaceAll("experimentalStaticLocale ?? ", "")
-      writeFileSync(filePath, compacted, "utf8")
+    if (hasParam) paramKeys.add(key)
+    if (differs) {
+      keyToId.set(key, localizableKeys.length)
+      localizableKeys.push(key)
     }
   }
+
+  const dictRev = createHash("sha256").update(localizableKeys.join("\0")).digest("hex").slice(0, 8)
+  /** @type {Record<string, string>} */
+  const files = {}
+  /** @type {Record<string, string>} */
+  const urls = {}
+
+  for (const loc of nonBaseLocales) {
+    const catalog = catalogs[loc] ?? {}
+    const entries = localizableKeys.map((key) => {
+      const val = catalog[key]
+      return typeof val === "string" && val !== baseCatalog[key] ? val : 0
+    })
+    writeFileSync(join(dictsDir, `${loc}.json`), JSON.stringify({ rev: dictRev, d: entries }), "utf8")
+    const jsPayload =
+      `(function(g){var d=${serializeSafeJs(entries)},r=${JSON.stringify(dictRev)},l=${JSON.stringify(loc)};`
+      + `g.__ALOOK_LOCALE_DICT__=d;g.__ALOOK_LOCALE_DICT_LOCALE__=l;g.__ALOOK_LOCALE_DICT_REV__=r;`
+      + `(g.__ALOOK_LOCALE_DICTS__=g.__ALOOK_LOCALE_DICTS__||{})[l]={rev:r,d:d};})(globalThis);\n`
+    const hash12 = createHash("sha256").update(jsPayload).digest("hex").slice(0, 12)
+    const fileName = `${loc}.${hash12}.js`
+    writeFileSync(join(dictsDir, fileName), jsPayload, "utf8")
+    files[loc] = fileName
+    urls[loc] = `/_next/static/i18n/${fileName}`
+  }
+
+  writeDictManifestFiles(dictsDir, { baseLocale, locales: uniqueLocales, rev: dictRev, files, urls })
+
+  if (existsSync(messagesDir)) {
+    for (const key of allKeys) {
+      const filePath = join(messagesDir, `${key}.js`)
+      if (!existsSync(filePath)) continue
+      const baseVal = baseCatalog[key]
+      const id = keyToId.get(key)
+      const isParam = paramKeys.has(key)
+      let next
+      if (id === undefined) {
+        next = isParam
+          ? `/* eslint-disable */\nexport const ${key} = ${compileIdenticalTemplateExpr(baseVal)};\n`
+          : `/* eslint-disable */\nexport const ${key} = () => ${JSON.stringify(baseVal)};\n`
+      } else if (isParam) {
+        next = [
+          "/* eslint-disable */",
+          "import { _t } from '../runtime.js';",
+          `export const ${key} = (i, o) => _t(${id}, ${JSON.stringify(baseVal)}, i, o);`,
+          "",
+        ].join("\n")
+      } else {
+        next = [
+          "/* eslint-disable */",
+          "import { _m } from '../runtime.js';",
+          `export const ${key} = (_, o) => _m(${id}, ${JSON.stringify(baseVal)}, o);`,
+          "",
+        ].join("\n")
+      }
+      writeFileSync(filePath, next, "utf8")
+    }
+  }
+
+  return { dictRev, files, urls }
 }
-const REQUIRED_OUTPUTS = [".stamp", "messages.js", "messages.d.ts", "runtime.js", "runtime.d.ts"]
+
+/**
+ * @param {string} dictsDir
+ * @param {{
+ *   baseLocale: string
+ *   locales: string[]
+ *   rev: string
+ *   files: Record<string, string>
+ *   urls: Record<string, string>
+ * }} manifest
+ */
+function writeDictManifestFiles(dictsDir, manifest) {
+  writeFileSync(join(dictsDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8")
+  writeFileSync(
+    join(dictsDir, "manifest.js"),
+    [
+      "/* eslint-disable */",
+      `export const DICT_REV = ${JSON.stringify(manifest.rev)};`,
+      `export const LOCALE_DICT_FILES = /** @type {const} */ (${JSON.stringify(manifest.files)});`,
+      `export const LOCALE_DICT_URLS = /** @type {const} */ (${JSON.stringify(manifest.urls)});`,
+      "",
+    ].join("\n"),
+    "utf8",
+  )
+  writeFileSync(
+    join(dictsDir, "manifest.d.ts"),
+    [
+      "export declare const DICT_REV: string;",
+      "export declare const LOCALE_DICT_FILES: Readonly<Record<string, string>>;",
+      "export declare const LOCALE_DICT_URLS: Readonly<Record<string, string>>;",
+      "",
+    ].join("\n"),
+    "utf8",
+  )
+}
+const REQUIRED_OUTPUTS = [
+  ".stamp",
+  "messages.js",
+  "messages.d.ts",
+  "runtime.js",
+  "runtime.d.ts",
+  "dicts/manifest.json",
+  "dicts/manifest.js",
+  "dicts/manifest.d.ts",
+]
 const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4))
 
 function sleepSync(ms) {
@@ -456,8 +646,8 @@ export function ensureParaglide(
     const runtimePath = join(tmpDir, "runtime.js")
     if (existsSync(runtimePath)) {
       const configured = readConfiguredLocales(resolvedRoot)
-      writeFileSync(runtimePath, buildMinimalParaglideRuntime(configured), "utf8")
-      compactCompiledMessages(tmpDir, configured)
+      const { dictRev } = emitLocaleDictionariesAndCompactMessages(tmpDir, resolvedRoot, configured)
+      writeFileSync(runtimePath, buildMinimalParaglideRuntime({ ...configured, dictRev }), "utf8")
     }
     writeFileSync(join(tmpDir, ".stamp"), `${stamp}\n`, "utf8")
     atomicSwapDirectory(tmpDir, targetDir)
@@ -466,6 +656,26 @@ export function ensureParaglide(
     rmSync(tmpDir, { recursive: true, force: true })
     releaseLock(lockPath, token)
   }
+}
+
+/**
+ * Reads the compiled locale dictionary manifest from `.cache/paraglide/dicts/manifest.json`.
+ *
+ * @param {string} [webRoot]
+ * @returns {{
+ *   baseLocale: string
+ *   locales: string[]
+ *   rev: string
+ *   files: Record<string, string>
+ *   urls: Record<string, string>
+ * }}
+ */
+export function readLocaleDictManifest(webRoot = DEFAULT_WEB_ROOT) {
+  const manifestPath = join(resolve(webRoot), ".cache/paraglide/dicts/manifest.json")
+  if (!existsSync(manifestPath)) {
+    throw new Error(`Missing Paraglide locale dict manifest: ${manifestPath}`)
+  }
+  return JSON.parse(readFileSync(manifestPath, "utf8"))
 }
 
 const scriptPath = fileURLToPath(import.meta.url)

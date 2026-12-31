@@ -14,6 +14,8 @@ import { useCommunityBootStageSignal, useCommunityBootStallMonitor } from "@/hoo
 import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useLocaleDocumentTitle } from "@/hooks/use-locale-document-title"
+import { getDocumentSsrLocale } from "@/lib/i18n/locale"
+import { useLocaleDictReady } from "@/lib/i18n/locale-dict-client"
 import { useSession } from "@/lib/auth-session"
 import { signOut } from "@/lib/auth-client"
 import { capturePersistedAccountIdentity } from "@/lib/persisted-account-identity"
@@ -33,12 +35,20 @@ const entry = createPreloadableLazy(
 
 export function CommunityLayoutClient() {
   const hydrated = useHydratedClient()
+  const dictReady = useLocaleDictReady()
   const pathname = usePathname()
   const unknownRoute = hydrated && resolveCommunityModulePlan(pathname).route === "unknown"
   useDocumentAttribute("data-community-shell-active", "true", { notifyThemeSurface: true })
-  useLocaleDocumentTitle()
+  useLocaleDocumentTitle(dictReady)
   useCommunityBootStallMonitor(hydrated ? "session_check" : "hydration", unknownRoute)
-  if (!hydrated) return <CommunityAccountPendingFrame pathname="/c" />
+  if (!hydrated || !dictReady) {
+    return (
+      <CommunityAccountPendingFrame
+        pathname="/c"
+        labelLocale={hydrated ? undefined : getDocumentSsrLocale()}
+      />
+    )
+  }
   if (unknownRoute) notFound()
   return <CommunityApplicationNavigation value={true}><CommunityAccountEntry pathname={pathname} /></CommunityApplicationNavigation>
 }

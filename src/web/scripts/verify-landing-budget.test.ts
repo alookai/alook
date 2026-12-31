@@ -310,4 +310,54 @@ describe("verify-landing-budget", () => {
       /\[\/ _locales\/zh-CN\] SSR HTML eagerly mounts <iframe src="\/demo">[\s\S]*missing the single-image Hero LCP <picture>[\s\S]*\/fonts\/zhi-mang-xing\//,
     )
   })
+
+  it("enforces synchronous dict script ordering, asset presence, and gzip cap on localized landing HTML", () => {
+    const webRoot = mkdtempSync(join(tmpdir(), "localized-dict-budget-"))
+    tempDirs.push(webRoot)
+    const zhDir = join(webRoot, "out/_locales/zh-CN")
+    const i18nDir = join(webRoot, "out/_next/static/i18n")
+    mkdirSync(zhDir, { recursive: true })
+    mkdirSync(i18nDir, { recursive: true })
+    const dictUrl = "/_next/static/i18n/zh-CN.0123456789ab.js"
+    writeFileSync(join(i18nDir, "zh-CN.0123456789ab.js"), "globalThis.__ALOOK_LOCALE_DICT__=[];", "utf8")
+    const makeZhHtml = (headScripts: string) =>
+      `<!doctype html><html lang="zh-CN"><head>${headScripts}</head>`
+      + `<body><main>${CLEAN_LCP_PICTURE}</main></body></html>`
+    writeFileSync(
+      join(zhDir, "index.html"),
+      makeZhHtml(`<script src="${dictUrl}"></script><script src="/_next/static/chunks/app.js"></script>`),
+      "utf8",
+    )
+
+    const measured = verifyLocalizedLandingHtmlBudgets(webRoot)
+    expect(measured[0]?.dictGzipBytes).toBeGreaterThan(0)
+
+    expect(() =>
+      verifyLocalizedLandingHtmlBudgets(webRoot, {
+        ...LANDING_BUILD_BUDGET,
+        maxLocaleDictGzipBytes: 5,
+      }),
+    ).toThrow(/Locale dictionary gzip size/)
+
+    writeFileSync(
+      join(zhDir, "index.html"),
+      makeZhHtml(`<script async src="${dictUrl}"></script><script src="/_next/static/chunks/app.js"></script>`),
+      "utf8",
+    )
+    expect(() => verifyLocalizedLandingHtmlBudgets(webRoot)).toThrow(/must not be async or defer/)
+
+    writeFileSync(
+      join(zhDir, "index.html"),
+      makeZhHtml(`<script src="/_next/static/chunks/app.js"></script><script src="${dictUrl}"></script>`),
+      "utf8",
+    )
+    expect(() => verifyLocalizedLandingHtmlBudgets(webRoot)).toThrow(/must precede Next\.js hydration chunks/)
+
+    writeFileSync(
+      join(zhDir, "index.html"),
+      `<!doctype html><html lang="zh-CN"><head></head><body><main>${CLEAN_LCP_PICTURE}</main></body></html>`,
+      "utf8",
+    )
+    expect(() => verifyLocalizedLandingHtmlBudgets(webRoot)).toThrow(/missing synchronous \/_next\/static\/i18n\/zh-CN/)
+  })
 })

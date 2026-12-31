@@ -38,6 +38,7 @@ function matchingPolicies(filename: string, pathname: string): string[] {
 describe("HTTP cache configuration", () => {
   it.each([
     ["public/_headers", "/_next/static/chunks/content-hash.js"],
+    ["public/_headers", "/_next/static/i18n/zh-CN.0123456789ab.js"],
     ["public/_headers", "/_next/static/css/content-hash.css"],
     ["public/_headers", "/_next/static/media/content-hash.webp"],
     ["public/_headers", "/fonts/zhi-mang-xing/6.0.1/400.css"],
@@ -96,6 +97,7 @@ describe("HTTP cache configuration", () => {
     expect(rules).not.toBeNull()
     for (const staticAsset of [
       "/_next/static/chunks/content-hash.js",
+      "/_next/static/i18n/zh-CN.0123456789ab.js",
       "/landing/people/lin.webp",
       "/fonts/zhi-mang-xing/6.0.1/400.css",
       "/alook.svg",

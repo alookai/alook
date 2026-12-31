@@ -1,5 +1,6 @@
+import { existsSync, readFileSync } from "node:fs"
 import { availableParallelism } from "node:os"
-import { dirname, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { defineConfig } from "vitest/config"
 import { storybookTest } from "@storybook/addon-vitest/vitest-plugin"
@@ -16,6 +17,38 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url))
 const webRoot = resolve(here, "../web")
+
+function createStorybookLocaleDictsPlugin(rootDir: string) {
+  const virtualId = "virtual:alook-locale-dicts"
+  const resolvedId = `\0${virtualId}`
+  return {
+    name: "alook-storybook-locale-dicts",
+    enforce: "pre" as const,
+    resolveId(id: string) {
+      return id === virtualId ? resolvedId : null
+    },
+    load(id: string) {
+      if (id !== resolvedId) return null
+      const dictsDir = join(rootDir, ".cache/paraglide/dicts")
+      const manifestPath = join(dictsDir, "manifest.json")
+      const dicts: Record<string, unknown> = {}
+      if (existsSync(manifestPath)) {
+        const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+          locales?: string[]
+          baseLocale?: string
+        }
+        for (const loc of manifest.locales ?? []) {
+          if (loc === manifest.baseLocale) continue
+          const locPath = join(dictsDir, `${loc}.json`)
+          if (existsSync(locPath)) {
+            dicts[loc] = JSON.parse(readFileSync(locPath, "utf8"))
+          }
+        }
+      }
+      return `export const localeDicts = ${JSON.stringify(dicts)};\n`
+    },
+  }
+}
 const theme = process.env.STORYBOOK_THEME === "dark" ? "dark" : "light"
 const pseudoLocaleEnabled = process.env.STORYBOOK_LOCALE === PSEUDO_LOCALE_TAG
 const requestedWorkers = Number(process.env.STORYBOOK_MAX_WORKERS)
@@ -96,6 +129,7 @@ export default defineConfig({
       {
         plugins: [
           stubStorybookZoneUtilitiesPlugin(),
+          createStorybookLocaleDictsPlugin(webRoot),
           ...(pseudoLocaleEnabled ? [createStorybookPseudoLocalePlugin(webRoot)] : []),
         ],
         resolve: {

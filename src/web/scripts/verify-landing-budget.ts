@@ -13,6 +13,7 @@ import {
 export type LandingBuildBudget = {
   maxHtmlRawBytes: number
   maxHtmlGzipBytes: number
+  maxLocaleDictGzipBytes?: number
   maxJsChunkCount: number
   maxJsRawBytes: number
   maxJsGzipBytes: number
@@ -89,6 +90,7 @@ export const PRICING_PARAGLIDE_CANARY = "Zero per-seat fees. Zero token markup."
 export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
   maxHtmlRawBytes: 270 * 1024,
   maxHtmlGzipBytes: 45 * 1024,
+  maxLocaleDictGzipBytes: 150 * 1024,
   maxJsChunkCount: 30,
   maxJsRawBytes: 1350 * 1024,
   maxJsGzipBytes: 440 * 1024,
@@ -500,10 +502,18 @@ export function assertLandingBuildBudget(
 export function verifyLocalizedLandingHtmlBudgets(
   webRoot: string,
   budget: LandingBuildBudget = LANDING_BUILD_BUDGET,
-): Array<{ locale: string; htmlRawBytes: number; htmlGzipBytes: number }> {
+): Array<{ locale: string; htmlRawBytes: number; htmlGzipBytes: number; dictGzipBytes?: number }> {
   const localesDir = join(webRoot, "out/_locales")
   if (!existsSync(localesDir)) return []
-  const measured: Array<{ locale: string; htmlRawBytes: number; htmlGzipBytes: number }> = []
+  const i18nAssetsDir = join(webRoot, "out/_next/static/i18n")
+  const requireLocaleDict = existsSync(i18nAssetsDir)
+  const maxDictGzipBytes = budget.maxLocaleDictGzipBytes ?? 150 * 1024
+  const measured: Array<{
+    locale: string
+    htmlRawBytes: number
+    htmlGzipBytes: number
+    dictGzipBytes?: number
+  }> = []
   const violations: string[] = []
   for (const entry of readdirSync(localesDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory()) continue
@@ -513,7 +523,7 @@ export function verifyLocalizedLandingHtmlBudgets(
     const htmlBuffer = Buffer.from(html, "utf8")
     const htmlRawBytes = htmlBuffer.length
     const htmlGzipBytes = gzipSync(htmlBuffer, { level: 9 }).length
-    measured.push({ locale: entry.name, htmlRawBytes, htmlGzipBytes })
+    let dictGzipBytes: number | undefined
     const prefix = `[/ _locales/${entry.name}]`
     if (htmlRawBytes > budget.maxHtmlRawBytes) {
       violations.push(
@@ -536,6 +546,43 @@ export function verifyLocalizedLandingHtmlBudgets(
         violations.push(`${prefix} Forbidden SSR HTML marker "${marker}" leaked into public document`)
       }
     }
+    const escapedLocale = entry.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const dictTagRe = new RegExp(
+      `<script\\b[^>]*\\bsrc="(\\/_next\\/static\\/i18n\\/${escapedLocale}\\.[a-f0-9]{12}\\.js)"[^>]*>`,
+      "i",
+    )
+    const dictMatch = dictTagRe.exec(html)
+    if (dictMatch || requireLocaleDict) {
+      if (!dictMatch) {
+        violations.push(`${prefix} SSR HTML is missing synchronous /_next/static/i18n/${entry.name}.<hash>.js script.`)
+      } else {
+        if (/\b(?:async|defer)\b/i.test(dictMatch[0])) {
+          violations.push(`${prefix} Locale dictionary script "${dictMatch[1]}" must not be async or defer.`)
+        }
+        const chunkMatch = /<script\b[^>]*\bsrc="\/_next\/static\/chunks\/[^"]+"[^>]*>/i.exec(html)
+        if (chunkMatch && dictMatch.index > chunkMatch.index) {
+          violations.push(`${prefix} Locale dictionary script "${dictMatch[1]}" must precede Next.js hydration chunks.`)
+        }
+        const dictDiskPath = join(webRoot, "out", dictMatch[1].slice(1))
+        if (!existsSync(dictDiskPath)) {
+          violations.push(`${prefix} Referenced locale dictionary asset missing on disk: ${dictMatch[1]}`)
+        } else {
+          dictGzipBytes = gzipSync(readFileSync(dictDiskPath), { level: 9 }).length
+          if (dictGzipBytes > maxDictGzipBytes) {
+            violations.push(
+              `${prefix} Locale dictionary gzip size ${formatKiB(dictGzipBytes)} `
+              + `exceeds ${formatKiB(maxDictGzipBytes)}`,
+            )
+          }
+        }
+      }
+    }
+    measured.push({
+      locale: entry.name,
+      htmlRawBytes,
+      htmlGzipBytes,
+      ...(dictGzipBytes !== undefined ? { dictGzipBytes } : {}),
+    })
   }
   if (violations.length > 0) {
     throw new Error(

@@ -7,6 +7,7 @@ import {
   readStoredLocalePreference,
   resolveLocaleFromLanguages,
   subscribeLocalePreference,
+  toCompiledLocale,
   type SupportedLocale,
 } from "@/lib/i18n/locale"
 
@@ -32,15 +33,16 @@ export function syncLocaleDocumentTitle(): void {
   if (document.documentElement.lang !== activeLocale) {
     document.documentElement.lang = activeLocale
   }
-  const nextTitle = brand_title({}, { locale: activeLocale })
+  const nextTitle = brand_title({}, { locale: toCompiledLocale(activeLocale) })
   if (document.title !== nextTitle) {
     document.title = nextTitle
   }
 }
 
-export function useLocaleDocumentTitle(): void {
+export function useLocaleDocumentTitle(dictReady = true): void {
   useEffect(() => {
+    if (!dictReady) return
     syncLocaleDocumentTitle()
     return subscribeLocalePreference(syncLocaleDocumentTitle)
-  }, [])
+  }, [dictReady])
 }

@@ -61,11 +61,26 @@ export function assertNoPublicSourceMaps(rootDir: string): void {
   }
 }
 
+function readLocaleDictUrls(webRoot: string): Record<string, string> {
+  const manifestPath = resolve(webRoot, ".cache/paraglide/dicts/manifest.json")
+  if (!existsSync(manifestPath)) return {}
+  const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as { urls?: Record<string, unknown> }
+  if (!parsed?.urls || typeof parsed.urls !== "object") return {}
+  const valid: Record<string, string> = {}
+  for (const [locale, url] of Object.entries(parsed.urls)) {
+    if (typeof url === "string" && isMainAppPublicAssetPath(url)) {
+      valid[locale] = url
+    }
+  }
+  return valid
+}
+
 export async function stageServiceWorker(webRoot: string): Promise<void> {
   assertNoPublicSourceMaps(resolve(webRoot, "out"))
   const latestDaemonVersion = readDaemonPackageVersion(webRoot)
   const shellUrl = stageCommunityShell(webRoot)
   const buildId = readFileSync(resolve(webRoot, ".next/BUILD_ID"), "utf8").trim()
+  const localeDictUrls = readLocaleDictUrls(webRoot)
   const bootAssets = communityShellBootAssets(readFileSync(resolve(webRoot, ".next/server/app/c.html"), "utf8"))
   const entryAssetsResult = extractCommunityAuthenticatedEntryAssets(resolve(webRoot, ".next"), bootAssets)
   if (entryAssetsResult.scannedWave1JsFiles > 0 && entryAssetsResult.assets.length === 0) {
@@ -99,6 +114,7 @@ export async function stageServiceWorker(webRoot: string): Promise<void> {
       "process.env.NODE_ENV": JSON.stringify("production"),
       "process.env.NEXT_PUBLIC_WEB_BUILD_ID": JSON.stringify(buildId),
       "self.__ALOOK_COMMUNITY_ENTRY_ASSETS": JSON.stringify(communityEntryAssets),
+      "self.__ALOOK_LOCALE_DICT_URLS": JSON.stringify(localeDictUrls),
     } },
   })
   const response = await serviceWorker.GET(new Request("https://build.invalid/sw.js"), { params: Promise.resolve({ path: "sw.js" }) })

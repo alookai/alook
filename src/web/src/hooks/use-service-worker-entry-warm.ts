@@ -63,7 +63,14 @@ export function useServiceWorkerEntryWarm(): void {
             if (requireCurrentBuild && identity.buildId !== WEB_BUILD_ID) return
             warmedWorkers.add(worker)
             try {
-              worker.postMessage({ type: WARM_COMMUNITY_ENTRY_ASSETS, buildId: identity.buildId })
+              const activeLocale = (globalThis as { __ALOOK_LOCALE__?: unknown }).__ALOOK_LOCALE__
+              worker.postMessage({
+                type: WARM_COMMUNITY_ENTRY_ASSETS,
+                buildId: identity.buildId,
+                ...(typeof activeLocale === "string" && activeLocale !== "en"
+                  ? { locale: activeLocale }
+                  : {}),
+              })
             } catch {
               // Ignore disconnected worker postMessage errors.
             }
