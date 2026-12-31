@@ -953,15 +953,17 @@ export class DailyTokenUsageStore {
         await file.close();
       }
       await rename(temporary, this.filePath);
-      await chmod(this.filePath, 0o600);
-      try {
-        const directoryHandle = await open(directory, "r");
+      if (process.platform !== "win32") {
+        await chmod(this.filePath, 0o600);
         try {
-          await directoryHandle.sync();
-        } finally {
-          await directoryHandle.close();
-        }
-      } catch { }
+          const directoryHandle = await open(directory, "r");
+          try {
+            await directoryHandle.sync();
+          } finally {
+            await directoryHandle.close();
+          }
+        } catch { }
+      }
     } catch (error) {
       await rm(temporary, { force: true }).catch(() => {});
       throw error;

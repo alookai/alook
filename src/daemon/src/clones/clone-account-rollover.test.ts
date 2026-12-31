@@ -64,6 +64,11 @@ function makeMiniSession(opts: {
   return s;
 }
 
+const NOOP_OWNER_DM_HTTP = {
+  retryDelaysMs: [] as readonly number[],
+  fetchImpl: async () => new Response(null, { status: 400 }),
+};
+
 function makeRolloverRuntime(opts: {
   prefix: string;
   getAcct: () => string | null;
@@ -84,7 +89,7 @@ function makeRolloverRuntime(opts: {
       upstreamBaseUrl: "http://127.0.0.1:1",
       voucherDir: makeTmp(`${opts.prefix}-vch-`),
     }),
-    ownerDmHttp: { retryDelaysMs: [], fetchImpl: async () => new Response(null, { status: 400 }) },
+    ownerDmHttp: NOOP_OWNER_DM_HTTP,
     ...(opts.accountRolloverGraceMs !== undefined ? { accountRolloverGraceMs: opts.accountRolloverGraceMs } : {}),
     ...(opts.activeSessionScopeFor ? { activeSessionScopeFor: opts.activeSessionScopeFor } : {}),
     ...(opts.onRuntimeError ? { onRuntimeError: opts.onRuntimeError } : {}),
@@ -128,7 +133,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       const rt = new LocalCloneRuntime({
         stateDir,
         broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir }),
-        ownerDmHttp: { retryDelaysMs: [] },
+        ownerDmHttp: NOOP_OWNER_DM_HTTP,
         activeAccountIdFor: () => activeAccount,
         resolveMainAgent: () => ({
           handle: "Elwira#8700",
@@ -249,6 +254,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
     const rt = new LocalCloneRuntime({
       stateDir: makeTmp("clone-r2-state-"),
       broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: makeTmp("clone-r2-vch-") }),
+      ownerDmHttp: NOOP_OWNER_DM_HTTP,
       activeAccountIdFor: () => acct,
       onRuntimeError: (info) => {
         errors.push({ code: info.code, accountId: info.accountId });
@@ -344,6 +350,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
     const makeLegacyRt = () => new LocalCloneRuntime({
       stateDir: legState,
       broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: makeTmp("clone-leg-vch-") }),
+      ownerDmHttp: NOOP_OWNER_DM_HTTP,
       activeAccountIdFor: () => legAcct,
       resolveMainAgent: () => ({
         handle: "Elwira#8700",
@@ -584,6 +591,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
     const rt = new LocalCloneRuntime({
       stateDir: makeTmp("clone-429-state-"),
       broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: makeTmp("clone-429-vch-") }),
+      ownerDmHttp: NOOP_OWNER_DM_HTTP,
       activeAccountIdFor: () => acct,
       resolveMainAgent: () => ({
         handle: "Maia#6751",
@@ -744,6 +752,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
           upstreamBaseUrl: "http://127.0.0.1:1",
           voucherDir: makeTmp("clone-rl-edge-vch-"),
         }),
+      ownerDmHttp: NOOP_OWNER_DM_HTTP,
       activeAccountIdFor: () => acct,
       onRuntimeError: (info) => {
         runtimeErrors.push({ code: info.code, message: info.message });
@@ -824,6 +833,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
     const rtEdge = new LocalCloneRuntime({
       stateDir: makeTmp("clone-exp-state-"),
       broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: makeTmp("clone-exp-vch-") }),
+      ownerDmHttp: NOOP_OWNER_DM_HTTP,
       activeAccountIdFor: (_b, opts) => (opts?.hasCustomEndpoint ? null : acct),
       resolveMainAgent: (agentId) => ({
         handle: "Maia#6751",
@@ -1536,7 +1546,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       const makeRt = () => new LocalCloneRuntime({
         stateDir,
         broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir }),
-        ownerDmHttp: { retryDelaysMs: [] },
+        ownerDmHttp: NOOP_OWNER_DM_HTTP,
         activeAccountIdFor: () => null,
         activeSessionScopeFor: () => activeScope,
         resolveMainAgent: () => ({
@@ -1702,6 +1712,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         new LocalCloneRuntime({
           stateDir,
           broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir }),
+          ownerDmHttp: NOOP_OWNER_DM_HTTP,
           resolveMainAgent: () => ({
             handle: "Main#0001",
             name: "Main",

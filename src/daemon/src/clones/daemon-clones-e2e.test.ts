@@ -412,6 +412,7 @@ async function setupManualCloneDaemon(options?: CloneDaemonOptions) {
     channelFollowClock: options?.channelFollowClock,
     ...(options?.clockNow ? { clockNow: options.clockNow } : {}),
     providerQuotaReader: options?.providerQuotaReader,
+    detectSystemProxy: async () => ({}),
     capabilities: ["read", "send", "attach", "server", "friend", "profile"],
     runtimeReport: options?.runtimeReport ?? [
       { id: runtime, version: "1.0", status: "healthy" },

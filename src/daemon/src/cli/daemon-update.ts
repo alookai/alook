@@ -35,6 +35,15 @@ function verifyIntentAndOwnership(baseDir: string, machineId: string, requestId:
   }
 }
 
+function buildNpmRollbackEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const base = envWithNodeDirOnPath(env, process.execPath, process.platform);
+  for (const key of Object.keys(base)) {
+    if (/^npm_config_prefer_(?:online|offline)$/i.test(key)) delete base[key];
+  }
+  base.npm_config_prefer_offline = "true";
+  return base;
+}
+
 function terminateRollbackChild(child: ReturnType<typeof spawn>, env: NodeJS.ProcessEnv, signal: "SIGTERM" | "SIGKILL"): void {
   const fallbackKill = () => { try { child.kill("SIGKILL"); } catch { /* exited */ } };
   if (process.platform === "win32" && isValidExternalPid(child.pid)) {
@@ -204,7 +213,20 @@ export async function daemonReplace(opts: {
         }
         const [rbFile, rbArgs, rbEnv] = installSource === "managed-slot"
           ? [process.execPath, ["--use-system-ca", managedSlotEntryPath(managedRoot!, livePriorVersion), "daemon", "resume", "--id", opts.id, "--base-dir", baseDir, "--request-id", opts.requestId], { ...process.env, ALOOK_INSTALL_SOURCE: "managed-slot", ALOOK_MANAGED_ROOT: managedRoot!, ALOOK_DAEMON_SLOT_ID: livePriorVersion }]
-          : [npmLaunch!.file, [...npmLaunch!.prefixArgs, ...fixedNpmArgs({ packageSpec: packageSpec(baseDir, opts.id, livePriorVersion), command: "resume", machineId: opts.id, baseDir, requestId: opts.requestId })], envWithNodeDirOnPath(process.env, process.execPath, process.platform)];
+          : [
+            npmLaunch!.file,
+            [
+              ...npmLaunch!.prefixArgs,
+              ...fixedNpmArgs({
+                packageSpec: packageSpec(baseDir, opts.id, livePriorVersion),
+                command: "resume",
+                machineId: opts.id,
+                baseDir,
+                requestId: opts.requestId,
+              }),
+            ],
+            buildNpmRollbackEnv(process.env),
+          ];
         await spawnRollbackResume(rbFile, rbArgs, rbEnv, baseDir, opts.id, opts.rollbackTimeoutMs, nativeRebindSecret);
       } catch (rollbackError) {
         if ((rollbackError as { code?: unknown } | undefined)?.code === "rollback_child_still_alive") {

@@ -1,4 +1,5 @@
-import * as fs from "node:fs";
+import nodeFs, * as fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -296,5 +297,66 @@ describe("read-only discovery and current-machine-scoped log cleanup", () => {
     expect(JSON.parse(fs.readFileSync(lockPath, "utf8"))).toMatchObject({ pid: process.pid, ownerToken: "node_tok" });
     expect(fs.readFileSync(rustEvictPath, "utf8")).toBe("rust-sentinel");
     expect(fs.existsSync(path.join(path.dirname(lockPath), ".daemon.launch.lock.node-evict.lock"))).toBe(false);
+  });
+
+  it("reclaims stale dead-PID node-evict gate and fences 64-bit NTFS bigint inode ABA races", () => {
+    const baseDir = mkTmp("daemon-launch-bigint-aba-");
+    const machineId = "cm_launch_aba_0002";
+    const lockPath = path.join(baseDir, "daemons", machineId, "daemon.launch.lock");
+    const gatePath = path.join(path.dirname(lockPath), ".daemon.launch.lock.node-evict.lock");
+    fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+    const staleLock = JSON.stringify({
+      pid: 999_999_999,
+      machineId,
+      startedAt: "2026-01-01T00:00:00Z",
+      ownerToken: "stale_tok",
+    });
+    fs.writeFileSync(lockPath, staleLock, { mode: 0o600 });
+    fs.writeFileSync(gatePath, JSON.stringify({
+      pid: 999_999_999,
+      machineId: "evict",
+      startedAt: "2026-01-01T00:00:00Z",
+      ownerToken: "stale_gate",
+    }), { mode: 0o600 });
+    const oldTime = new Date(Date.now() - 30_000);
+    fs.utimesSync(gatePath, oldTime, oldTime);
+
+    // 1. Stale dead-PID node-evict gate is reclaimed and launch lock acquired cleanly.
+    expect(acquireLaunchLock(baseDir, machineId, "node_tok_1")).toBe(lockPath);
+    expect(fs.existsSync(gatePath)).toBe(false);
+
+    // 2. Adjacent 64-bit NTFS bigint inodes (> Number.MAX_SAFE_INTEGER) fence ABA eviction cleanly.
+    fs.writeFileSync(lockPath, staleLock, { mode: 0o600 });
+    const inoA = 75_153_818_782_543_070n;
+    const inoB = 75_153_818_782_543_071n;
+    expect(Number(inoA)).toBe(Number(inoB));
+
+    const originalLstat = nodeFs.lstatSync;
+    const mutableFs = nodeFs as unknown as { lstatSync: typeof nodeFs.lstatSync };
+    let lockStats = 0;
+    const runWithSeq = (seq: readonly bigint[]) => {
+      lockStats = 0;
+      mutableFs.lstatSync = ((...args: Parameters<typeof nodeFs.lstatSync>) => {
+        const res = originalLstat(...args);
+        if (String(args[0]) === lockPath && res && typeof res.ino === "bigint") {
+          const fakeIno = seq[Math.min(lockStats++, seq.length - 1)]!;
+          return Object.assign(Object.create(Object.getPrototypeOf(res)), res, { ino: fakeIno });
+        }
+        return res;
+      }) as typeof nodeFs.lstatSync;
+      syncBuiltinESMExports();
+      try {
+        expect(() => acquireLaunchLock(baseDir, machineId, "node_tok_2")).toThrow(/EEXIST|already exists/i);
+      } finally {
+        mutableFs.lstatSync = originalLstat;
+        syncBuiltinESMExports();
+      }
+    };
+    // Case A: inode changed between before-read and after-read in clearStaleOwnership.
+    runWithSeq([inoA, inoB]);
+    expect(fs.existsSync(lockPath)).toBe(true);
+    // Case B: inode changed between clearStaleOwnership and unlinkIfUnchanged.
+    runWithSeq([inoA, inoA, inoB]);
+    expect(fs.existsSync(lockPath)).toBe(true);
   });
 });

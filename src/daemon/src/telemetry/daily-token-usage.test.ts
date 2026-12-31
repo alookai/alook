@@ -86,6 +86,22 @@ describe("DailyTokenUsageStore", () => {
     expect(statSync(usageFilePath(root)).mode & 0o777).toBe(0o600);
   });
 
+  it("persists cleanly on win32 without POSIX chmod/dir-sync overhead", async () => {
+    const root = mkRoot("alook-token-usage-win32-");
+    const platformSpy = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      const store = new DailyTokenUsageStore(root, () => new Date("2026-08-29T01:00:00Z"), "UTC");
+      await store.record("bot", delta(4, 5, 6));
+      expect(await store.snapshots("bot")).toEqual([{
+        botId: "bot",
+        day: "2026-08-29",
+        metrics: delta(4, 5, 6),
+      }]);
+    } finally {
+      platformSpy.mockRestore();
+    }
+  });
+
   it("retains complete snapshots across restart and UTC rollover", async () => {
     const root = mkRoot("alook-token-rollover-");
     let now = new Date("2026-08-29T23:59:59Z");

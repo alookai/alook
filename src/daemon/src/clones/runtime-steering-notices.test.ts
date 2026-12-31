@@ -497,7 +497,6 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
   it("handles synchronous steer_returned before send() resolves (commitDelivery race), steer refusal, send() throw, and idle-completion timer guard", async () => {
     const { runtime, sessions, sendMain } = createTestRuntime("alook-rt-races-", {
       midTurnDelivery: "steer",
-      runtimeOpts: { stuckTurnTimeoutMs: 80 },
     });
 
     try {
@@ -564,21 +563,34 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       sessions[0]!.emit({ type: "turn_completed" });
       await vi.waitFor(() => expect(sessions[0]!.sentInputs).toHaveLength(7));
       expect(sessions[0]!.sentInputs[6]!.text).toContain("threw steer");
-      sessions[0]!.emit({ type: "turn_started" });
-
-      // 4. turn_completed finishing while steer send() resolves { delivered: true } must NOT arm a dangling stuck-turn timer
-      let finishSteer!: (res: { delivered: boolean }) => void;
-      sessions[0]!.sendImpl = async (_text, opts) => {
-        if (opts?.steer) return new Promise<{ delivered: boolean }>((resolve) => { finishSteer = resolve; });
-      };
-      sendMain(c1.handle, "racing completion steer");
-      await vi.waitFor(() => expect(finishSteer).toBeTypeOf("function"));
-      sessions[0]!.emit({ type: "turn_completed" });
-      finishSteer({ delivered: true });
-      await new Promise((r) => setTimeout(r, 120));
-      expect(sessions[0]!.closed).toBe(false);
     } finally {
       await runtime.closeAll();
+    }
+
+    // 4. turn_completed finishing while steer send() resolves { delivered: true } must NOT arm a dangling stuck-turn timer
+    const timerGuard = createTestRuntime("alook-rt-timer-guard-", {
+      midTurnDelivery: "steer",
+      runtimeOpts: { stuckTurnTimeoutMs: 80 },
+    });
+    try {
+      const cGuard = await timerGuard.runtime.createClone("bot-1", "Timer guard worker");
+      timerGuard.sendMain(cGuard.handle, "guard root");
+      await vi.waitFor(() => expect(timerGuard.sessions[0]!.sentInputs).toHaveLength(1), { interval: 5 });
+      timerGuard.sessions[0]!.emit({ type: "turn_started" });
+      await new Promise((r) => setImmediate(r));
+
+      let finishSteer!: (res: { delivered: boolean }) => void;
+      timerGuard.sessions[0]!.sendImpl = async (_text, opts) => {
+        if (opts?.steer) return new Promise<{ delivered: boolean }>((resolve) => { finishSteer = resolve; });
+      };
+      timerGuard.sendMain(cGuard.handle, "racing completion steer");
+      await vi.waitFor(() => expect(finishSteer).toBeTypeOf("function"));
+      timerGuard.sessions[0]!.emit({ type: "turn_completed" });
+      finishSteer({ delivered: true });
+      await new Promise((r) => setTimeout(r, 120));
+      expect(timerGuard.sessions[0]!.closed).toBe(false);
+    } finally {
+      await timerGuard.runtime.closeAll();
     }
   });
 

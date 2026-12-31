@@ -971,6 +971,8 @@ describe("daemon self-update lifecycle", () => {
     writeIntent(owner, requestId);
     vi.stubEnv("npm_execpath", npmPath);
     vi.stubEnv("npm_config_registry", "https://registry.npmmirror.com");
+    vi.stubEnv("NPM_CONFIG_PREFER_ONLINE", "true");
+    vi.stubEnv("npm_config_prefer_online", "true");
     vi.stubEnv("HTTP_PROXY", "http://127.0.0.1:7890");
     vi.stubEnv("HTTPS_PROXY", "http://user-explicit:8443");
     vi.stubEnv("ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS", "HTTP_PROXY");
@@ -990,6 +992,8 @@ describe("daemon self-update lifecycle", () => {
     expect(rollbackEnv?.ALOOK_SELF_UPDATE_INJECTED_PROXY_KEYS).toBe("HTTP_PROXY");
     expect(rollbackEnv?.HTTPS_PROXY).toBe("http://user-explicit:8443");
     expect(rollbackEnv?.npm_config_registry ?? rollbackEnv?.NPM_CONFIG_REGISTRY).toBe("https://registry.npmmirror.com");
+    expect(Object.keys(rollbackEnv ?? {}).some((k) => /^npm_config_prefer_online$/i.test(k))).toBe(false);
+    expect(rollbackEnv?.npm_config_prefer_offline).toBe("true");
   });
 
   it("retries transient network/lock errors on exact pinned delays inside timeout budget and emits scrubbed status codes", async () => {
