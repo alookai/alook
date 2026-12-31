@@ -165,6 +165,31 @@ async function fetchHtmlAsset(
   return new Response(body, { status, headers })
 }
 
+async function fetchLocalizedHtmlAsset(
+  request: Request,
+  assets: Fetcher,
+  basePath: string,
+  status: number,
+  extraHeaders: Record<string, string>,
+): Promise<Response | null> {
+  const { locale } = resolveRequestLocale(request.headers)
+  const headers = {
+    Vary: LOCALE_VARY_HEADER,
+    ...extraHeaders,
+  }
+  if (locale !== BASE_LOCALE) {
+    const localized = await fetchHtmlAsset(
+      request,
+      assets,
+      `/_locales/${locale}${basePath}`,
+      status,
+      headers,
+    )
+    if (localized) return localized
+  }
+  return await fetchHtmlAsset(request, assets, basePath, status, headers)
+}
+
 function isLocalizedPublicRscPath(pathname: string): boolean {
   if (!pathname.endsWith(".txt")) return false
   if (pathname === "/robots.txt" || pathname === "/llms.txt") return false
@@ -445,11 +470,17 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
       }
 
       if (INVITE_TOKEN_PATH_PATTERN.test(url.pathname) && env.ASSETS) {
-        const inviteShell = await fetchHtmlAsset(sanitized, env.ASSETS, "/c/invite-shell", 200, {
-          "Cache-Control": PRIVATE_DOCUMENT_CACHE_CONTROL,
-          "Referrer-Policy": "no-referrer",
-          "X-Robots-Tag": "noindex, nofollow",
-        })
+        const inviteShell = await fetchLocalizedHtmlAsset(
+          sanitized,
+          env.ASSETS,
+          "/c/invite-shell",
+          200,
+          {
+            "Cache-Control": PRIVATE_DOCUMENT_CACHE_CONTROL,
+            "Referrer-Policy": "no-referrer",
+            "X-Robots-Tag": "noindex, nofollow",
+          },
+        )
         if (inviteShell) return inviteShell
       }
 
@@ -481,7 +512,7 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
         isCommunityApplicationPath(normalizedPath) &&
         env.ASSETS
       ) {
-        const shell = await fetchHtmlAsset(sanitized, env.ASSETS, "/c", 200, {
+        const shell = await fetchLocalizedHtmlAsset(sanitized, env.ASSETS, "/c", 200, {
           "Cache-Control": PRIVATE_DOCUMENT_CACHE_CONTROL,
           "X-Robots-Tag": "noindex, nofollow",
         })

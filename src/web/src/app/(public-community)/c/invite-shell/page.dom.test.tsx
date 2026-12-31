@@ -29,15 +29,20 @@ vi.mock("./invite-accept-client", () => ({
 
 import InviteShellPage, { metadata } from "./page"
 import { InviteShellFrame } from "./invite-shell-frame"
+import { brand_title } from "#paraglide/messages/brand_title"
 
 beforeEach(() => {
   vi.clearAllMocks()
   sessionStorage.clear()
+  localStorage.clear()
   mocks.pathname = "/c/invite/tok-invite"
   window.history.replaceState(null, "", "/c/invite/tok-invite")
   document.cookie = "is_new_signup=; max-age=0; path=/"
   document.cookie = "is_sign_in=; max-age=0; path=/"
   document.cookie = "is_pending_onboarding=; max-age=0; path=/"
+  document.cookie = "alook_locale=; max-age=0; path=/"
+  document.title = ""
+  document.documentElement.lang = "en"
 })
 
 describe("InviteShellPage signup tracking and token parsing", () => {
@@ -154,5 +159,13 @@ describe("InviteShellPage signup tracking and token parsing", () => {
     expect(content?.className).toMatch(/safeContent/)
     expect(card).toHaveClass("my-auto")
     expect(content?.contains(card)).toBe(true)
+  })
+
+  it("syncs document.title and html lang to the active locale on /c/invite-shell", () => {
+    document.cookie = "alook_locale=zh-CN; path=/"
+    render(<InviteShellPage />)
+
+    expect(document.documentElement.lang).toBe("zh-CN")
+    expect(document.title).toBe(brand_title({}, { locale: "zh-CN" }))
   })
 })

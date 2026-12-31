@@ -45,7 +45,10 @@ describe("dual-locale static export staging", () => {
     writeFixtureFile(baseOut, "index.html", sharedHtmlEn)
     writeFixtureFile(baseOut, "pricing.html", sharedHtmlEn)
     writeFixtureFile(baseOut, "pricing.txt", "0:en-rsc")
-    writeFixtureFile(baseOut, "c.html", "<html>shell</html>")
+    writeFixtureFile(baseOut, "c.html", sharedHtmlEn)
+    writeFixtureFile(baseOut, "c/invite-shell.html", sharedHtmlEn)
+    writeFixtureFile(baseOut, "c.txt", "0:en-c-rsc")
+    writeFixtureFile(baseOut, "c/me.html", sharedHtmlEn)
     writeFixtureFile(baseOut, "robots.txt", "User-agent: *")
 
     writeFixtureFile(zhOut, "_next/static/chunks/app-abc.js", "console.log(1)")
@@ -54,7 +57,10 @@ describe("dual-locale static export staging", () => {
     writeFixtureFile(zhOut, "pricing.html", sharedHtmlZh)
     writeFixtureFile(zhOut, "pricing.txt", "0:zh-rsc")
     writeFixtureFile(zhOut, "pricing/__next.pricing.__PAGE__.txt", "1:zh-segment")
-    writeFixtureFile(zhOut, "c.html", "<html>shell</html>")
+    writeFixtureFile(zhOut, "c.html", sharedHtmlZh)
+    writeFixtureFile(zhOut, "c/invite-shell.html", sharedHtmlZh)
+    writeFixtureFile(zhOut, "c.txt", "0:zh-c-rsc")
+    writeFixtureFile(zhOut, "c/me.html", sharedHtmlZh)
     writeFixtureFile(zhOut, "404.html", "<html>404</html>")
     writeFixtureFile(zhOut, "robots.txt", "User-agent: *")
     writeFixtureFile(zhOut, "alook.svg", "<svg/>")
@@ -66,16 +72,19 @@ describe("dual-locale static export staging", () => {
     })
     expect(result).toEqual({
       locale: "zh-CN",
-      copiedHtmlCount: 2,
+      copiedHtmlCount: 4,
       copiedRscCount: 2,
-      verifiedStaticRefCount: 4,
+      verifiedStaticRefCount: 8,
     })
     expect(readFileSync(join(baseOut, "_locales/zh-CN/pricing.html"), "utf8")).toContain('lang="zh-CN"')
     expect(readFileSync(join(baseOut, "_locales/zh-CN/pricing.txt"), "utf8")).toBe("0:zh-rsc")
     expect(readFileSync(join(baseOut, "_locales/zh-CN/pricing/__next.pricing.__PAGE__.txt"), "utf8")).toBe(
       "1:zh-segment",
     )
-    expect(existsSync(join(baseOut, "_locales/zh-CN/c.html"))).toBe(false)
+    expect(readFileSync(join(baseOut, "_locales/zh-CN/c.html"), "utf8")).toContain('lang="zh-CN"')
+    expect(readFileSync(join(baseOut, "_locales/zh-CN/c/invite-shell.html"), "utf8")).toContain('lang="zh-CN"')
+    expect(existsSync(join(baseOut, "_locales/zh-CN/c.txt"))).toBe(false)
+    expect(existsSync(join(baseOut, "_locales/zh-CN/c/me.html"))).toBe(false)
     expect(existsSync(join(baseOut, "_locales/zh-CN/404.html"))).toBe(false)
     expect(existsSync(join(baseOut, "_locales/zh-CN/robots.txt"))).toBe(false)
     expect(existsSync(join(baseOut, "_locales/zh-CN/alook.svg"))).toBe(false)
@@ -110,6 +119,9 @@ describe("dual-locale static export staging", () => {
       .toEqual(["/_next/static/chunks/a.js", "/_next/static/css/b.css"])
     expect(isLocalizableExportArtifact("pricing.html")).toBe(true)
     expect(isLocalizableExportArtifact("pricing.txt")).toBe(true)
+    expect(isLocalizableExportArtifact("c.html")).toBe(true)
+    expect(isLocalizableExportArtifact("c/invite-shell.html")).toBe(true)
+    expect(isLocalizableExportArtifact("c.txt")).toBe(false)
     expect(isLocalizableExportArtifact("c/me.html")).toBe(false)
     expect(isLocalizableExportArtifact(".well-known/security.txt")).toBe(false)
     expect(isLocalizableExportArtifact("llms.txt")).toBe(false)

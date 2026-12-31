@@ -20,23 +20,56 @@ describe("Web thin edge Worker workerd runtime", () => {
     expect(trailingSlash.headers.get("Location")).toBe("/pricing")
   })
 
-  it("serves /c/* application routes with SPA fallback and private no-store headers", async () => {
+  it("serves /c/* application routes with SPA fallback, locale negotiation, and private no-store headers", async () => {
     const response = await worker.fetch(new Request("https://alook.ai/c/channels/server-1/channel-1"))
     expect(response.status).toBe(200)
     expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8")
     expect(response.headers.get("Cache-Control")).toBe("private, no-cache, no-store, max-age=0, must-revalidate")
+    expect(response.headers.get("Vary")).toBe("Accept-Language, Cookie")
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
     expect(await response.text()).toContain('data-community-shell="public"')
+
+    for (const pathname of ["/c", "/c/me", "/c/me/bots", "/c/me/machines"]) {
+      const zhResponse = await worker.fetch(new Request(`https://alook.ai${pathname}`, {
+        headers: { Cookie: "alook_locale=zh-CN", "Accept-Language": "en-US" },
+      }))
+      expect(zhResponse.status, pathname).toBe(200)
+      expect(zhResponse.headers.get("Vary"), pathname).toBe("Accept-Language, Cookie")
+      expect(zhResponse.headers.get("Cache-Control"), pathname).toBe(
+        "private, no-cache, no-store, max-age=0, must-revalidate",
+      )
+      expect(zhResponse.headers.get("X-Robots-Tag"), pathname).toBe("noindex, nofollow")
+      const zhHtml = await zhResponse.text()
+      expect(zhHtml, pathname).toContain('lang="zh-CN"')
+      expect(zhHtml, pathname).toContain('data-alook-ssr-locale="zh-CN"')
+      expect(zhHtml, pathname).toContain("Alook ZH Shell")
+      expect(zhHtml, pathname).toContain("c-zh-fixture")
+    }
+
+    const blockedDirect = await worker.fetch(new Request("https://alook.ai/_locales/zh-CN/c"))
+    expect(blockedDirect.status).toBe(404)
+    expect(blockedDirect.headers.get("Cache-Control")).toBe("no-store")
+    expect(blockedDirect.headers.get("X-Robots-Tag")).toBe("noindex")
   })
 
-  it("serves /c/invite/:token from /c/invite-shell with no-referrer and noindex headers", async () => {
+  it("serves /c/invite/:token from /c/invite-shell with locale negotiation, no-referrer, and noindex headers", async () => {
     const response = await worker.fetch(new Request("https://alook.ai/c/invite/tok-123"))
     expect(response.status).toBe(200)
     expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8")
     expect(response.headers.get("Cache-Control")).toBe("private, no-cache, no-store, max-age=0, must-revalidate")
+    expect(response.headers.get("Vary")).toBe("Accept-Language, Cookie")
     expect(response.headers.get("Referrer-Policy")).toBe("no-referrer")
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
     expect(await response.text()).toContain("invite-shell-fixture")
+
+    const zhInvite = await worker.fetch(new Request("https://alook.ai/c/invite/tok-123", {
+      headers: { Cookie: "alook_locale=zh-CN" },
+    }))
+    expect(zhInvite.status).toBe(200)
+    expect(zhInvite.headers.get("Vary")).toBe("Accept-Language, Cookie")
+    expect(zhInvite.headers.get("Referrer-Policy")).toBe("no-referrer")
+    expect(zhInvite.headers.get("X-Robots-Tag")).toBe("noindex, nofollow")
+    expect(await zhInvite.text()).toContain("invite-shell-zh-fixture")
   })
 
   it("serves /d/:token from /d with no-referrer and noindex headers", async () => {

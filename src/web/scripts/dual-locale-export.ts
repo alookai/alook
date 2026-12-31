@@ -10,12 +10,16 @@ import { dirname, join, relative, sep } from "node:path"
 
 const NEXT_STATIC_REF_RE = /\/_next\/static\/[A-Za-z0-9_./~%-]+/g
 
+const INCLUDED_LOCALIZED_SHELL_HTML = new Set([
+  "c.html",
+  "c/invite-shell.html",
+])
+
 const EXCLUDED_LOCALIZED_TOP_LEVEL = new Set([
   "_next",
   "_locales",
   "community-shell",
   "c",
-  "c.html",
   "c.txt",
   "d",
   "d.html",
@@ -59,6 +63,9 @@ export function extractNextStaticRefs(html: string): string[] {
 }
 
 export function isLocalizableExportArtifact(relPosixPath: string): boolean {
+  if (INCLUDED_LOCALIZED_SHELL_HTML.has(relPosixPath)) {
+    return true
+  }
   if (!relPosixPath.endsWith(".html") && !relPosixPath.endsWith(".txt")) {
     return false
   }
