@@ -100,6 +100,51 @@ describe("cli-daemon-commands owner security subcommands coverage", () => {
       "daemon", "pair-bots", "--ws-url", "ws://127.0.0.1:0", "--token", "tok_1", "--base-dir", emptyDir,
     ])).error).toBeDefined();
   });
+
+  it("accepts leading-hyphen 43-char base64url Ed25519 pubKeys in trust-owner while rejecting unknown flags strictly", async () => {
+    let hyphenRoot = generateEd25519KeyPair();
+    while (!hyphenRoot.pubKey.startsWith("-")) hyphenRoot = generateEd25519KeyPair();
+
+    const baseDir1 = tmp.mkDir();
+    seedMachineCredentialFile(baseDir1, MACHINE_ID, { ownerUserId: OWNER_ID });
+    const beforeFlags = await runCli([
+      "daemon", "trust-owner", hyphenRoot.pubKey, "--id", MACHINE_ID, "--base-dir", baseDir1,
+    ]);
+    expect(beforeFlags.error).toBeUndefined();
+    expect(JSON.parse(beforeFlags.stdout)).toMatchObject({
+      success: { machineId: MACHINE_ID, ownerUserId: OWNER_ID, rootKeyId: hyphenRoot.keyId },
+    });
+
+    const baseDir2 = tmp.mkDir();
+    seedMachineCredentialFile(baseDir2, MACHINE_ID, { ownerUserId: OWNER_ID });
+    const afterFlags = await runCli([
+      "daemon", "trust-owner", "--id", MACHINE_ID, "--base-dir", baseDir2, hyphenRoot.pubKey,
+    ]);
+    expect(afterFlags.error).toBeUndefined();
+    expect(JSON.parse(afterFlags.stdout)).toMatchObject({
+      success: { machineId: MACHINE_ID, ownerUserId: OWNER_ID, rootKeyId: hyphenRoot.keyId },
+    });
+
+    const baseDir3 = tmp.mkDir();
+    seedMachineCredentialFile(baseDir3, MACHINE_ID, { ownerUserId: OWNER_ID });
+    const withDoubleDash = await runCli([
+      "daemon", "trust-owner", "--id", MACHINE_ID, "--base-dir", baseDir3, "--", hyphenRoot.pubKey,
+    ]);
+    expect(withDoubleDash.error).toBeUndefined();
+    expect(JSON.parse(withDoubleDash.stdout)).toMatchObject({
+      success: { machineId: MACHINE_ID, ownerUserId: OWNER_ID, rootKeyId: hyphenRoot.keyId },
+    });
+
+    const unknownLong = await runCli([
+      "daemon", "trust-owner", hyphenRoot.pubKey, "--bogus", "--base-dir", baseDir1,
+    ]);
+    expect(unknownLong.error).toMatchObject({ code: "commander.unknownOption" });
+
+    const unknownShort = await runCli([
+      "daemon", "trust-owner", "-z", "--base-dir", baseDir1,
+    ]);
+    expect(unknownShort.error).toMatchObject({ code: "commander.unknownOption" });
+  });
 });
 
 describe("daemon-ipc-run coverage", () => {

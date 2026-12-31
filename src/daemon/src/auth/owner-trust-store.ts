@@ -250,7 +250,7 @@ export class OwnerTrustStore {
   private readonly nowFn: () => number;
   private readonly journal: CompactOwnerJournal;
   private trustCache: {
-    state: LoadedTrust; mtimeMs: number; size: number; ino: number; checkedAt: number;
+    state: LoadedTrust; mtimeNs: bigint; size: bigint; ino: bigint; checkedAt: number;
   } | null = null;
   private revSyncEpoch = 0;
   private revSyncState: "idle" | "syncing" | "synced" | "failed" = "idle";
@@ -272,16 +272,16 @@ export class OwnerTrustStore {
     if (!forceStat && this.trustCache && now - this.trustCache.checkedAt < TRUST_STAT_TTL_MS) {
       return this.trustCache.state;
     }
-    let st: fs.Stats;
-    try { st = fs.lstatSync(this.trustFilePath); } catch (err) {
+    let st: fs.BigIntStats;
+    try { st = fs.lstatSync(this.trustFilePath, { bigint: true }); } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-        this.trustCache = { state: { state: "unpinned" }, mtimeMs: 0, size: 0, ino: 0, checkedAt: now };
+        this.trustCache = { state: { state: "unpinned" }, mtimeNs: 0n, size: 0n, ino: 0n, checkedAt: now };
         return { state: "unpinned" };
       }
       return { state: "corrupt" };
     }
-    if (!st.isFile() || st.isSymbolicLink() || st.size > OWNER_TRUST_MAX_BYTES) return { state: "corrupt" };
-    if (this.trustCache?.state.state === "pinned" && this.trustCache.mtimeMs === st.mtimeMs
+    if (!st.isFile() || st.isSymbolicLink() || Number(st.size) > OWNER_TRUST_MAX_BYTES) return { state: "corrupt" };
+    if (this.trustCache?.state.state === "pinned" && this.trustCache.mtimeNs === st.mtimeNs
       && this.trustCache.size === st.size && this.trustCache.ino === st.ino) {
       this.trustCache.checkedAt = now;
       return this.trustCache.state;
@@ -297,7 +297,7 @@ export class OwnerTrustStore {
     if (!parsed.success) return { state: "corrupt" };
     if (!keyIdMatchesPubKey(parsed.data.ownerRootPubKey, parsed.data.rootKeyId)) return { state: "corrupt" };
     const state: LoadedTrust = { state: "pinned", trust: parsed.data };
-    this.trustCache = { state, mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, checkedAt: now };
+    this.trustCache = { state, mtimeNs: st.mtimeNs, size: st.size, ino: st.ino, checkedAt: now };
     return state;
   }
 

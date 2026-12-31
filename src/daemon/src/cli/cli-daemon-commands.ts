@@ -266,7 +266,21 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
     }
   };
 
-  silentCommand(daemon, "trust-owner", "pin or rebind this machine's trusted Ed25519 owner root public key")
+  const LEADING_HYPHEN_ED25519_PUBKEY_RE = /^-[A-Za-z0-9_-]{42}$/;
+  const TRUST_OWNER_VALUE_OPTS = new Set([
+    "--id",
+    "--owner-user-id",
+    "--owner-handle",
+    "--bot-cert",
+    "--seed-bot-id",
+    "--base-dir",
+  ]);
+
+  const trustOwnerCmd = silentCommand(
+    daemon,
+    "trust-owner",
+    "pin or rebind this machine's trusted Ed25519 owner root public key",
+  )
     .argument("<pubKey>", "43-char base64url Ed25519 owner root public key")
     .option("--id <machineId>", "daemon machine id (omit if only one saved machine exists)")
     .option("--owner-user-id <userId>", "owner user id (defaults to saved machine credential)")
@@ -307,6 +321,37 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
         };
       });
     });
+
+  // Base64url Ed25519 public keys start with '-' in 1/64 of keys; extract an exact 43-char
+  // leading-hyphen pubKey token into operands while keeping Commander option validation strict.
+  const baseTrustOwnerParseOptions = trustOwnerCmd.parseOptions.bind(trustOwnerCmd);
+  trustOwnerCmd.parseOptions = (operands: string[]) => {
+    const normalized: string[] = [];
+    let extractedPubKey: string | undefined;
+    let expectValue = false;
+    let afterDoubleDash = false;
+    for (const token of operands) {
+      if (afterDoubleDash || expectValue) {
+        expectValue = false;
+        normalized.push(token);
+      } else if (token === "--") {
+        afterDoubleDash = true;
+        normalized.push(token);
+      } else if (TRUST_OWNER_VALUE_OPTS.has(token)) {
+        expectValue = true;
+        normalized.push(token);
+      } else if (extractedPubKey === undefined && LEADING_HYPHEN_ED25519_PUBKEY_RE.test(token)) {
+        extractedPubKey = token;
+      } else {
+        normalized.push(token);
+      }
+    }
+    const parsed = baseTrustOwnerParseOptions(normalized);
+    if (extractedPubKey !== undefined) {
+      parsed.operands = [extractedPubKey, ...parsed.operands];
+    }
+    return parsed;
+  };
 
   silentCommand(daemon, "pair-bots", "pair this machine's bot signing key via desktop approval")
     .requiredOption("--ws-url <url>", "user WebSocket URL (e.g. wss://alook.ai/api/ws)")

@@ -562,6 +562,7 @@ setInterval(() => {}, 1000);
     const realMgr = new AccountLoginManager({
       store,
       hostHomeDir: root,
+      detectSystemProxy: async () => ({}),
       resolveCommand: (pool) => (pool === "agy" ? fakeAgy : undefined),
       onLog: (level, message, fields) => realLogs.push({ level, message, fields }),
     });

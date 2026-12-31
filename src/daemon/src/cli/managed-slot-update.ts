@@ -345,7 +345,7 @@ function probeManagedLockPidLiveness(pid: number): ProcessLiveness {
   } catch (err) { if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return "dead"; }
   return base;
 }
-interface StaleLockObs { dev: number; ino: number; mtimeMs: number; rawBytes: Buffer }
+interface StaleLockObs { dev: bigint; ino: bigint; mtimeNs: bigint; rawBytes: Buffer }
 function parseLockRecord(rawBytes: Buffer): { pid: number; ownerToken: string; acquiredAt: string } | null {
   try {
     const r = JSON.parse(rawBytes.toString("utf8")) as Record<string, unknown>;
@@ -356,20 +356,26 @@ function parseLockRecord(rawBytes: Buffer): { pid: number; ownerToken: string; a
   return null;
 }
 function inspectStaleLock(lockPath: string, nowMs: number, staleAgeMs: number, corruptAgeMs: number, probePid: (pid: number) => ProcessLiveness): StaleLockObs | null {
-  let stat: fs.Stats;
-  try { stat = fs.lstatSync(lockPath); }
+  let stat: fs.BigIntStats;
+  try { stat = fs.lstatSync(lockPath, { bigint: true }); }
   catch (err) { if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return null; throw err; }
   if (stat.isSymbolicLink()) throw new Error(`symlink_rejected: ${lockPath}`);
-  if (!stat.isFile() || stat.size > 65536) return null;
+  if (!stat.isFile() || Number(stat.size) > 65536) return null;
   let rawBytes: Buffer;
   try { rawBytes = fs.readFileSync(lockPath); } catch { return null; }
-  const age = nowMs - stat.mtimeMs;
+  const age = nowMs - Number(stat.mtimeMs);
   const rec = parseLockRecord(rawBytes);
-  if (rec) return probePid(rec.pid) === "dead" && age >= staleAgeMs ? { dev: stat.dev, ino: stat.ino, mtimeMs: stat.mtimeMs, rawBytes } : null;
-  return age >= corruptAgeMs ? { dev: stat.dev, ino: stat.ino, mtimeMs: stat.mtimeMs, rawBytes } : null;
+  const obs: StaleLockObs = {
+    dev: stat.dev,
+    ino: stat.ino,
+    mtimeNs: stat.mtimeNs,
+    rawBytes,
+  };
+  if (rec) return probePid(rec.pid) === "dead" && age >= staleAgeMs ? obs : null;
+  return age >= corruptAgeMs ? obs : null;
 }
 const sameObs = (a: StaleLockObs | null, b: StaleLockObs | null): boolean =>
-  Boolean(a && b && a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.rawBytes.equals(b.rawBytes));
+  Boolean(a && b && a.dev === b.dev && a.ino === b.ino && a.mtimeNs === b.mtimeNs && a.rawBytes.equals(b.rawBytes));
 const isTransientWinLockErr = (err: unknown): boolean => {
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
   return code === "EPERM" || code === "EACCES" || code === "EBUSY";

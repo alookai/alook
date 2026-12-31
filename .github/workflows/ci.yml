@@ -1123,6 +1123,20 @@ jobs:
         run: |
           pnpm --filter @alook/agent-driver build
           pnpm --filter @alook/computer-driver build
+      - name: Warm Windows Job Object assembly cache
+        if: matrix.shard == 'unit-1' || matrix.shard == 'unit-2'
+        run: |
+          @'
+          import { spawnAgentProcess } from "./src/daemon/agent-driver/dist/host.js";
+          await new Promise((resolve, reject) => {
+            const child = spawnAgentProcess(process.execPath, ["-e", "process.exit(0)"], {
+              cwd: process.cwd(),
+              stdin: "ignore",
+            });
+            child.once("error", reject);
+            child.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`warmup exit ${code}`))));
+          });
+          '@ | node --input-type=module
       - name: Run Windows daemon admission fixture
         if: matrix.shard == 'unit-1'
         run: pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=minimal src/daemon/create-daemon.test.ts -t "starts the builtin Codex lane from a fresh nested daemon workspace"

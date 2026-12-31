@@ -172,7 +172,7 @@ function stagedHelperMatches(
 
 interface StageDirLock {
   path: string;
-  ino: number;
+  ino: bigint;
 }
 
 function acquireStageLock(
@@ -185,7 +185,7 @@ function acquireStageLock(
   while (true) {
     try {
       mkdirSync(lockPath, { mode: 0o700 });
-      return { path: lockPath, ino: lstatSync(lockPath).ino };
+      return { path: lockPath, ino: lstatSync(lockPath, { bigint: true }).ino };
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") return null;
       let reclaimed = false;
@@ -211,7 +211,7 @@ function acquireStageLock(
 
 function releaseStageLock(lock: StageDirLock): void {
   try {
-    const st = lstatSync(lock.path);
+    const st = lstatSync(lock.path, { bigint: true });
     if (!st.isSymbolicLink() && st.isDirectory() && st.ino === lock.ino) {
       rmSync(lock.path, { recursive: true, force: true });
     }

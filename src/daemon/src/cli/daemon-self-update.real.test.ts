@@ -17,6 +17,7 @@ const packageRoot = fileURLToPath(new URL("../..", import.meta.url));
 const machineId = "cm_self_update_real_123456";
 const credential = "cmk_REAL_SELF_UPDATE_SECRET";
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-self-update-fixtures-"));
+const fixtureNpmCache = path.join(fixtureRoot, "npm-cache");
 const fixtureCleanups = new Set<Promise<void>>();
 const cleanupTracker = createRealDaemonCleanupTracker();
 let retainFixtures = false;
@@ -76,7 +77,7 @@ function runNpmPackage(
       ? [process.execPath, strippedNpmContextLauncher]
       : ["alook-daemon"];
     cleanupTracker.trackChild(execFile("npm", ["exec", "--yes", "--no-audit", `--package=${tgz}`, "--", ...packageCommand, ...args], {
-      env: { ...process.env, ...env },
+      env: { ...process.env, npm_config_cache: fixtureNpmCache, ...env },
       maxBuffer: 10 * 1024 * 1024,
       shell: commandShimShell(),
     }, (error, stdout, stderr) => {
@@ -200,7 +201,7 @@ async function startOld(
     "--server-url", control.serverUrl,
     "--ws-url", control.wsUrl,
     "--base-dir", baseDir,
-  ], { NODE_ENV: "test" }, withoutNpmExecPath);
+  ], { NODE_ENV: "test", npm_config_prefer_offline: "true" }, withoutNpmExecPath);
   expect(result.code).toBe(0);
   expect(result.output).toContain("started in background");
   return await waitFor(() => control.ready.find((entry) => entry.frame.daemonVersion === "9.9.0"));
@@ -256,6 +257,20 @@ beforeAll(() => {
   execPackageManagerSync(["run", "build"], { cwd: packageRoot, stdio: "pipe" });
   oldTgz = packFixture("9.9.0");
   newTgz = packFixture("9.9.1");
+  fs.mkdirSync(fixtureNpmCache, { recursive: true });
+  execFileSync("npm", [
+    "exec",
+    "--yes",
+    "--no-audit",
+    `--package=${oldTgz}`,
+    "--",
+    "alook-daemon",
+    "--version",
+  ], {
+    env: { ...process.env, npm_config_cache: fixtureNpmCache },
+    shell: commandShimShell(),
+    stdio: "pipe",
+  });
 }, 120_000);
 
 async function withFixture(
@@ -420,7 +435,13 @@ describe("daemon self-update real package/process handoff", () => {
 
       firstReady.socket.send(JSON.stringify({ type: "machine:update" }));
 
-      await waitFor(() => updateEvents(baseDir).includes("rollback_ready"));
+      await waitFor(() => {
+        const events = updateEvents(baseDir);
+        if (events.includes("replacement_terminal_failure") || events.includes("replacement_aborted")) {
+          throw new Error(`rollback failed early: ${JSON.stringify(events)}`);
+        }
+        return events.includes("rollback_ready");
+      });
       const rollbackReady = await waitFor(() => control.ready.filter((entry) => entry.frame.daemonVersion === "9.9.0")[1]);
       expect(rollbackReady.frame.daemonVersion).toBe("9.9.0");
       const rollbackOwner = readOwner(baseDir);
