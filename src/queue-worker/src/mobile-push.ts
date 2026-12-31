@@ -4,10 +4,16 @@ import {
   MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
   type MobilePushQueueTaskV1,
 } from "@alook/shared"
-import { recordWorkerAnalyticsEvent } from "@alook/shared/analytics"
 import { queries, type Database } from "@alook/shared/db"
 import { decrypt } from "@alook/shared/crypto"
-import { QUEUE_ANALYTICS_DEFAULTS } from "./analytics"
+import {
+  createPushMetricRecorder,
+  getApnsConfig,
+  getFcmProjectConfig,
+  getFcmTokenConfig,
+  postWsDoInternal,
+  requiredEnv,
+} from "./mobile-push-shared"
 import {
   buildPushNotificationCopy,
   buildPushNotificationPayload,
@@ -88,20 +94,14 @@ async function fetchDesktopActiveUsers(
 ): Promise<Set<string>> {
   const worker = env?.WS_DO_WORKER
   if (!worker || typeof worker.fetch !== "function" || userIds.length === 0) return new Set()
-  const token = env.ALOOK_INTERNAL_TOKEN?.trim()
-  const signal = typeof AbortSignal?.timeout === "function"
-    ? AbortSignal.timeout(DESKTOP_ACTIVE_CHECK_TIMEOUT_MS)
-    : undefined
   try {
-    const response = await worker.fetch("http://internal/presence/desktop-active", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({ ids: userIds }),
-      ...(signal ? { signal } : {}),
-    })
+    const response = await postWsDoInternal(
+      worker,
+      env.ALOOK_INTERNAL_TOKEN,
+      "/presence/desktop-active",
+      { ids: userIds },
+      DESKTOP_ACTIVE_CHECK_TIMEOUT_MS,
+    )
     if (!response.ok) {
       log.warn("mobile_push_desktop_active_check_failed", { reason: "non_ok", httpStatus: response.status, userCount: userIds.length })
       void response.body?.cancel?.().catch?.(() => {})
@@ -456,11 +456,6 @@ export function createMobilePushBatchContext(
 
 export type MobilePushBatchContext = ReturnType<typeof createMobilePushBatchContext>
 
-function required(value: string | undefined, name: string): string {
-  if (!value) throw new Error(`${name} is not configured`)
-  return value
-}
-
 export async function processMobilePush(
   db: Database,
   env: Env,
@@ -533,6 +528,7 @@ export async function processMobilePush(
         },
       )
     : await dependencies.buildPayload(target, task.userId)
+  const metrics = createPushMetricRecorder(env.ANALYTICS, "push.deliver", task.userId)
   const results = await mapWithConcurrency(devices, MOBILE_PUSH_FANOUT_CONCURRENCY, async (device) => {
     const startedAt = Date.now()
     const provider: PushProvider = device.platform === "ios" ? "apns" : "fcm"
@@ -540,7 +536,7 @@ export async function processMobilePush(
     try {
       const providerToken = dependencies.decrypt(
         device.providerTokenEncrypted,
-        required(env.ENCRYPTION_KEY, "ENCRYPTION_KEY"),
+        requiredEnv(env.ENCRYPTION_KEY, "ENCRYPTION_KEY"),
       )
       stage = "credential_fingerprint"
       const richIos = queries.communityPushDevice.hasPushDeviceCapability(
@@ -557,25 +553,17 @@ export async function processMobilePush(
             providerEnvironment: device.providerEnvironment,
             payload,
             ...(richIos ? { rich: true } : {}),
-            config: {
-              teamId: required(env.APNS_TEAM_ID, "APNS_TEAM_ID"),
-              keyId: required(env.APNS_KEY_ID, "APNS_KEY_ID"),
-              privateKey: required(env.APNS_PRIVATE_KEY, "APNS_PRIVATE_KEY"),
-              topic: required(env.APNS_TOPIC, "APNS_TOPIC"),
-            },
+            config: getApnsConfig(env),
           })
         : await (async () => {
-            const projectId = required(env.FCM_PROJECT_ID, "FCM_PROJECT_ID")
-            const accessToken = await dependencies.getFcmAccessToken({
-              clientEmail: required(env.FCM_CLIENT_EMAIL, "FCM_CLIENT_EMAIL"),
-              privateKey: required(env.FCM_PRIVATE_KEY, "FCM_PRIVATE_KEY"),
-            })
+            const config = getFcmProjectConfig(env)
+            const accessToken = await dependencies.getFcmAccessToken(getFcmTokenConfig(env))
             return dependencies.sendFcm({
               providerToken,
               accessToken,
               payload,
               ...(directReplyAndroid ? { directReply: true } : {}),
-              config: { projectId },
+              config,
             })
           })()
 
@@ -596,22 +584,7 @@ export async function processMobilePush(
         })
       }
       const durationMs = Date.now() - startedAt
-      recordWorkerAnalyticsEvent(
-        env.ANALYTICS,
-        {
-          kind: "operation",
-          name: "push.deliver",
-          actorId: task.userId,
-          surface: provider,
-          target: device.platform,
-          outcome: providerResult.outcome === "sent" ? "ok" : "error",
-          ...(providerResult.outcome !== "sent"
-            ? { errorCode: providerResult.outcome.replace(/-/g, "_") }
-            : {}),
-          durationMs,
-        },
-        QUEUE_ANALYTICS_DEFAULTS,
-      )
+      metrics.recordOutcome(provider, device.platform, providerResult.outcome, durationMs)
       log.info("mobile_push_device_complete", {
         kind: task.kind,
         messageId: task.messageId,
@@ -625,20 +598,7 @@ export async function processMobilePush(
     } catch (error) {
       const durationMs = Date.now() - startedAt
       const diagnostic = getPushProviderDiagnostic(error, provider, stage)
-      recordWorkerAnalyticsEvent(
-        env.ANALYTICS,
-        {
-          kind: "operation",
-          name: "push.deliver",
-          actorId: task.userId,
-          surface: provider,
-          target: device.platform,
-          outcome: "error",
-          errorCode: diagnostic.stage,
-          durationMs,
-        },
-        QUEUE_ANALYTICS_DEFAULTS,
-      )
+      metrics.recordError(provider, device.platform, durationMs, diagnostic.stage)
       log.warn("mobile_push_device_failed", {
         messageId: task.messageId,
         deviceId: device.id,

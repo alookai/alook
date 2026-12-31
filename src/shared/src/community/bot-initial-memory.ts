@@ -1,13 +1,7 @@
 import { z } from "zod";
+import { utf8ByteLength } from "../lib/utf8";
 
 export const BOT_INITIAL_MEMORY_MAX_BYTES = 16_384;
-
-let utf8Encoder: { encode(input?: string): Uint8Array } | undefined;
-
-function utf8ByteLength(value: string): number {
-  utf8Encoder ??= new TextEncoder();
-  return utf8Encoder.encode(value).byteLength;
-}
 
 export const BotInitialMemorySchema = z
   .string()

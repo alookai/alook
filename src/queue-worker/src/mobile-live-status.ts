@@ -11,10 +11,18 @@ import {
   type LiveStatusSnapshotV1,
   type MobileLiveStatusQueueTaskV1,
 } from "@alook/shared"
-import { recordWorkerAnalyticsEvent } from "@alook/shared/analytics"
 import { decrypt } from "@alook/shared/crypto"
 import { queries, type Database } from "@alook/shared/db"
-import { QUEUE_ANALYTICS_DEFAULTS } from "./analytics"
+import {
+  createCoalescedDeviceBatchContext,
+  createPushMetricRecorder,
+  getApnsConfig,
+  getFcmProjectConfig,
+  getFcmTokenConfig,
+  mergeExcludeInstallationId,
+  postWsDoInternal,
+  requiredEnv,
+} from "./mobile-push-shared"
 import { sendApnsLiveActivityNotification } from "./providers/apns"
 import {
   getPushProviderDiagnostic,
@@ -86,19 +94,13 @@ async function fetchOwnedBotRuntimeFromWsDo(
   if (!worker || typeof worker.fetch !== "function") {
     throw new Error("WS_DO_WORKER is not configured")
   }
-  const token = env.ALOOK_INTERNAL_TOKEN?.trim()
-  const signal = typeof AbortSignal?.timeout === "function"
-    ? AbortSignal.timeout(OWNED_BOT_RUNTIME_TIMEOUT_MS)
-    : undefined
-  const response = await worker.fetch("http://internal/presence/owned-bot-runtime", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({ ownerUserId }),
-    ...(signal ? { signal } : {}),
-  })
+  const response = await postWsDoInternal(
+    worker,
+    env.ALOOK_INTERNAL_TOKEN,
+    "/presence/owned-bot-runtime",
+    { ownerUserId },
+    OWNED_BOT_RUNTIME_TIMEOUT_MS,
+  )
   if (!response.ok) {
     void response.body?.cancel?.().catch?.(() => {})
     throw new Error(`owned-bot-runtime fetch failed (${response.status})`)
@@ -146,10 +148,10 @@ export function coalesceMobileLiveStatusTasks(
       prev.urgency === "immediate" || task.urgency === "immediate"
         ? "immediate"
         : (prev.urgency ?? task.urgency)
-    const excludeInstallationId =
-      prev.excludeInstallationId !== undefined && prev.excludeInstallationId === task.excludeInstallationId
-        ? prev.excludeInstallationId
-        : undefined
+    const excludeInstallationId = mergeExcludeInstallationId(
+      prev.excludeInstallationId,
+      task.excludeInstallationId,
+    )
     merged.set(task.viewerUserId, {
       version: 1,
       kind: "mobile-live-status",
@@ -168,43 +170,15 @@ export function createMobileLiveStatusBatchContext(
   tasks: readonly MobileLiveStatusQueueTaskV1[],
   dependencies: Pick<MobileLiveStatusDependencies, "listDevicesForUsers"> = defaultDependencies,
 ) {
-  const coalescedByViewer = coalesceMobileLiveStatusTasks(tasks)
-  const viewerIds = [...coalescedByViewer.keys()]
-  let devicesPromise: ReturnType<typeof dependencies.listDevicesForUsers> | null = null
-  const inFlightByViewer = new Map<string, Promise<MobileLiveStatusResult>>()
-
-  const loadDevices = () => {
-    if (!devicesPromise) {
-      devicesPromise = viewerIds.length === 0
-        ? Promise.resolve(new Map())
-        : dependencies.listDevicesForUsers(db, viewerIds)
-    }
-    return devicesPromise
-  }
-
-  return {
-    resolveTask: (task: MobileLiveStatusQueueTaskV1) => coalescedByViewer.get(task.viewerUserId) ?? task,
-    getActiveDevices: async (viewerUserId: string) => (await loadDevices()).get(viewerUserId) ?? [],
-    runOnce: (
-      viewerUserId: string,
-      execute: () => Promise<MobileLiveStatusResult>,
-    ): Promise<MobileLiveStatusResult> => {
-      let pending = inFlightByViewer.get(viewerUserId)
-      if (!pending) {
-        pending = execute()
-        inFlightByViewer.set(viewerUserId, pending)
-      }
-      return pending
-    },
-  }
+  return createCoalescedDeviceBatchContext<MobileLiveStatusQueueTaskV1, MobileLiveStatusResult>(
+    db,
+    coalesceMobileLiveStatusTasks(tasks),
+    (task) => task.viewerUserId,
+    dependencies.listDevicesForUsers,
+  )
 }
 
 export type MobileLiveStatusBatchContext = ReturnType<typeof createMobileLiveStatusBatchContext>
-
-function required(value: string | undefined, name: string): string {
-  if (!value) throw new Error(`${name} is not configured`)
-  return value
-}
 
 function isLiveStatusCapableDevice(
   device: queries.communityPushDevice.ActivePushDevice,
@@ -406,53 +380,45 @@ async function projectViewerLiveStatusSnapshot(
       continue
     }
     const deepLink = buildTaskDeepLink(bucket)
+    const rowSpec = bucket.hasNeedsYou
+      ? {
+          copyKind: "needs_you" as const,
+          rowKind: "needs_you" as const,
+          accent: "amber" as const,
+          note: bucket.latestNeedsYouNote?.note,
+        }
+      : bucket.hasBlocked
+        ? {
+            copyKind: "blocked" as const,
+            rowKind: "task" as const,
+            accent: "neutral" as const,
+            note: bucket.latestBlockedNote?.note,
+          }
+        : {
+            copyKind: "running" as const,
+            rowKind: "task" as const,
+            accent: "green" as const,
+            note: bucket.latestRunningNote?.note,
+          }
     if (bucket.hasNeedsYou) {
       needsYouCount += 1
-      const copy = formatLiveStatusRowCopy({
-        kind: "needs_you",
-        botNames: bucket.botNames,
-        note: bucket.latestNeedsYouNote?.note,
-      })
-      taskRows.push({
-        kind: "needs_you",
-        title: copy.title,
-        subtitle: copy.subtitle,
-        deepLink,
-        accent: "amber",
-        updatedAtMs: bucket.updatedAtMs,
-      })
-    } else if (bucket.hasBlocked) {
-      activeTasksCount += 1
-      blockedOtherCount += 1
-      const copy = formatLiveStatusRowCopy({
-        kind: "blocked",
-        botNames: bucket.botNames,
-        note: bucket.latestBlockedNote?.note,
-      })
-      taskRows.push({
-        kind: "task",
-        title: copy.title,
-        subtitle: copy.subtitle,
-        deepLink,
-        accent: "neutral",
-        updatedAtMs: bucket.updatedAtMs,
-      })
     } else {
       activeTasksCount += 1
-      const copy = formatLiveStatusRowCopy({
-        kind: "running",
-        botNames: bucket.botNames,
-        note: bucket.latestRunningNote?.note,
-      })
-      taskRows.push({
-        kind: "task",
-        title: copy.title,
-        subtitle: copy.subtitle,
-        deepLink,
-        accent: "green",
-        updatedAtMs: bucket.updatedAtMs,
-      })
+      if (bucket.hasBlocked) blockedOtherCount += 1
     }
+    const copy = formatLiveStatusRowCopy({
+      kind: rowSpec.copyKind,
+      botNames: bucket.botNames,
+      note: rowSpec.note,
+    })
+    taskRows.push({
+      kind: rowSpec.rowKind,
+      title: copy.title,
+      subtitle: copy.subtitle,
+      deepLink,
+      accent: rowSpec.accent,
+      updatedAtMs: bucket.updatedAtMs,
+    })
   }
 
   taskRows.sort((a, b) => {
@@ -522,37 +488,12 @@ export async function processMobileLiveStatusTask(
     let fcmAccessTokenPromise: Promise<string> | null = null
     const getSharedFcmAccessToken = () => {
       if (!fcmAccessTokenPromise) {
-        fcmAccessTokenPromise = dependencies.getFcmAccessToken({
-          clientEmail: required(env.FCM_CLIENT_EMAIL, "FCM_CLIENT_EMAIL"),
-          privateKey: required(env.FCM_PRIVATE_KEY, "FCM_PRIVATE_KEY"),
-        })
+        fcmAccessTokenPromise = dependencies.getFcmAccessToken(getFcmTokenConfig(env))
       }
       return fcmAccessTokenPromise
     }
 
-    const recordMetric = (
-      provider: PushProvider,
-      platform: string,
-      outcome: "ok" | "error",
-      durationMs: number,
-      errorCode?: string,
-    ) => {
-      recordWorkerAnalyticsEvent(
-        env.ANALYTICS,
-        {
-          kind: "operation",
-          name: "push.live_status",
-          actorId: task.viewerUserId,
-          surface: provider,
-          target: platform,
-          outcome,
-          ...(errorCode ? { errorCode } : {}),
-          durationMs,
-        },
-        QUEUE_ANALYTICS_DEFAULTS,
-      )
-    }
-
+    const metrics = createPushMetricRecorder(env.ANALYTICS, "push.live_status", task.viewerUserId)
     const highUrgency =
       snapshot.phase === "ended"
       || snapshot.needsYouCount > 0
@@ -586,7 +527,7 @@ export async function processMobileLiveStatusTask(
           }
           const providerToken = dependencies.decrypt(
             encryptedToken,
-            required(env.ENCRYPTION_KEY, "ENCRYPTION_KEY"),
+            requiredEnv(env.ENCRYPTION_KEY, "ENCRYPTION_KEY"),
           )
           stage = "credential_fingerprint"
           const priority = event === "start" || highUrgency ? "10" : "5"
@@ -597,12 +538,7 @@ export async function processMobileLiveStatusTask(
             priority,
             snapshot,
             nowSec,
-            config: {
-              teamId: required(env.APNS_TEAM_ID, "APNS_TEAM_ID"),
-              keyId: required(env.APNS_KEY_ID, "APNS_KEY_ID"),
-              privateKey: required(env.APNS_PRIVATE_KEY, "APNS_PRIVATE_KEY"),
-              topic: required(env.APNS_TOPIC, "APNS_TOPIC"),
-            },
+            config: getApnsConfig(env),
           })
 
           // Clear ONLY the ended/invalidated Live Activity token column; preserve alert token.
@@ -631,21 +567,13 @@ export async function processMobileLiveStatusTask(
             }
           }
 
-          recordMetric(
-            provider,
-            device.platform,
-            providerResult.outcome === "sent" ? "ok" : "error",
-            Date.now() - startedAt,
-            providerResult.outcome !== "sent"
-              ? providerResult.outcome.replace(/-/g, "_")
-              : undefined,
-          )
+          metrics.recordOutcome(provider, device.platform, providerResult.outcome, Date.now() - startedAt)
           return providerResult.outcome
         }
 
         const providerToken = dependencies.decrypt(
           device.providerTokenEncrypted,
-          required(env.ENCRYPTION_KEY, "ENCRYPTION_KEY"),
+          requiredEnv(env.ENCRYPTION_KEY, "ENCRYPTION_KEY"),
         )
         stage = "credential_fingerprint"
         const accessToken = await getSharedFcmAccessToken()
@@ -654,7 +582,7 @@ export async function processMobileLiveStatusTask(
           accessToken,
           snapshot,
           highPriority: highUrgency,
-          config: { projectId: required(env.FCM_PROJECT_ID, "FCM_PROJECT_ID") },
+          config: getFcmProjectConfig(env),
         })
 
         if (providerResult.outcome === "invalid-token") {
@@ -672,20 +600,12 @@ export async function processMobileLiveStatusTask(
             durationMs: Date.now() - startedAt,
           })
         }
-        recordMetric(
-          provider,
-          device.platform,
-          providerResult.outcome === "sent" ? "ok" : "error",
-          Date.now() - startedAt,
-          providerResult.outcome !== "sent"
-            ? providerResult.outcome.replace(/-/g, "_")
-            : undefined,
-        )
+        metrics.recordOutcome(provider, device.platform, providerResult.outcome, Date.now() - startedAt)
         return providerResult.outcome
       } catch (error) {
         const durationMs = Date.now() - startedAt
         const diagnostic = getPushProviderDiagnostic(error, provider, stage)
-        recordMetric(provider, device.platform, "error", durationMs, diagnostic.stage)
+        metrics.recordError(provider, device.platform, durationMs, diagnostic.stage)
         log.warn("mobile_live_status_device_failed", {
           viewerUserId: task.viewerUserId,
           revision: task.revision,

@@ -15,6 +15,7 @@ import {
   COMMUNITY_CONTRACT_VERSION,
   communityBrowserEventBatchType,
   isCommunityBrowserEventBatchCandidate,
+  isRecord,
   MESSAGE_DELIVERY_MAX_EVENTS_PER_USER,
   type CommunityContract,
 } from "./contract"
@@ -123,10 +124,6 @@ export type CommunityBrowserEventBatchDecodeResult =
       eventIndex?: number
       byteLength?: number
     }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 function bytesToHex(bytes: Uint8Array): string {
   let value = ""

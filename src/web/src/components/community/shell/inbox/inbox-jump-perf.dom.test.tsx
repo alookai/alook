@@ -119,6 +119,76 @@ const samplePinnedDm: InboxPinnedDm = {
   unread: false,
 }
 
+type TestOwner = Awaited<ReturnType<typeof createCommunityQueryOwner>>
+
+function wrapOwner(owner: TestOwner, child: React.ReactNode) {
+  return (
+    <QueryClientProvider client={owner.client}>
+      <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
+        <CommunityDbProvider registry={owner.registry}>{child}</CommunityDbProvider>
+      </CommunityRuntimeProvider>
+    </QueryClientProvider>
+  )
+}
+
+function buildInboxPopover(
+  owner: TestOwner,
+  overrides: Partial<React.ComponentProps<typeof InboxPopover>> = {},
+) {
+  return wrapOwner(
+    owner,
+    <InboxPopover
+      unreads={[unreadServer]}
+      unreadDms={[]}
+      mentions={[]}
+      todos={[]}
+      marked={[]}
+      pinnedDms={[samplePinnedDm]}
+      hasProjectedUnreads
+      hasProjectedMentions={false}
+      activeTab="unreads"
+      onOpenChannel={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenMarked={vi.fn()}
+      onOpenPinnedDm={vi.fn()}
+      renderUnreadMessages={() => <div />}
+      {...overrides}
+    />,
+  )
+}
+
+function installFakeRaf() {
+  const rafCallbacks: FrameRequestCallback[] = []
+  const origRaf = window.requestAnimationFrame
+  const origCancelRaf = window.cancelAnimationFrame
+  window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+    rafCallbacks.push(cb)
+    return rafCallbacks.length
+  }) as typeof window.requestAnimationFrame
+  window.cancelAnimationFrame = vi.fn()
+  const flushFrame = async () => {
+    await act(async () => {
+      const pending = rafCallbacks.splice(0)
+      for (const cb of pending) cb(performance.now())
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+  }
+  const restore = () => {
+    window.requestAnimationFrame = origRaf
+    window.cancelAnimationFrame = origCancelRaf
+  }
+  return { rafCallbacks, flushFrame, restore }
+}
+
+const c1Projection = {
+  kind: "channel-direct" as const,
+  identity: "channel-direct:s1:c1",
+  fingerprint: "fp-c1",
+  confirmationChannelId: "c1",
+  serverId: "s1",
+  channelId: "c1",
+}
+
 describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 vs #14)", () => {
   it("unmounts UserBarPopover and its blur backdrop synchronously on Commit #1 when jumping from Inbox", async () => {
     const owner = await createCommunityQueryOwner()
@@ -200,15 +270,7 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
       )
     }
 
-    render(
-      <QueryClientProvider client={owner.client}>
-        <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
-          <CommunityDbProvider registry={owner.registry}>
-            <Harness />
-          </CommunityDbProvider>
-        </CommunityRuntimeProvider>
-      </QueryClientProvider>,
-    )
+    render(wrapOwner(owner, <Harness />))
 
     fireEvent.click(screen.getByTestId("open-inbox"))
     await waitFor(() => expect(document.querySelector('[data-slot="inbox-backdrop"]')).not.toBeNull())
@@ -239,29 +301,11 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
     apiFetchMock.mockReturnValue(new Promise(() => {}))
 
     const view = render(
-      <QueryClientProvider client={owner.client}>
-        <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
-          <CommunityDbProvider registry={owner.registry}>
-            <InboxPopover
-              unreads={[unreadServer]}
-              unreadDms={[]}
-              mentions={[]}
-              todos={[sampleTodo]}
-              marked={[sampleMarked]}
-              pinnedDms={[samplePinnedDm]}
-              hasProjectedUnreads
-              hasProjectedMentions={false}
-              activeTab="unreads"
-              onOpenChannel={vi.fn()}
-              onOpenThread={vi.fn()}
-              onOpenTodo={vi.fn()}
-              onOpenMarked={vi.fn()}
-              onOpenPinnedDm={vi.fn()}
-              renderUnreadMessages={() => <div />}
-            />
-          </CommunityDbProvider>
-        </CommunityRuntimeProvider>
-      </QueryClientProvider>,
+      buildInboxPopover(owner, {
+        todos: [sampleTodo],
+        marked: [sampleMarked],
+        onOpenTodo: vi.fn(),
+      }),
     )
 
     // Todo card uses anchor link with ?seq=4
@@ -300,59 +344,13 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
     })
 
     // Marked tab uses anchor link with ?seq=3
-    view.rerender(
-      <QueryClientProvider client={owner.client}>
-        <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
-          <CommunityDbProvider registry={owner.registry}>
-            <InboxPopover
-              unreads={[unreadServer]}
-              unreadDms={[]}
-              mentions={[]}
-              todos={[]}
-              marked={[sampleMarked]}
-              pinnedDms={[samplePinnedDm]}
-              hasProjectedUnreads
-              hasProjectedMentions={false}
-              activeTab="marked"
-              onOpenChannel={vi.fn()}
-              onOpenThread={vi.fn()}
-              onOpenMarked={vi.fn()}
-              onOpenPinnedDm={vi.fn()}
-              renderUnreadMessages={() => <div />}
-            />
-          </CommunityDbProvider>
-        </CommunityRuntimeProvider>
-      </QueryClientProvider>,
-    )
+    view.rerender(buildInboxPopover(owner, { marked: [sampleMarked], activeTab: "marked" }))
     const markedCard = screen.getByTestId(tid.inboxMarkedCard("mk_1"))
     const markedLink = markedCard.querySelector("a[href='/c/channels/s1/c1?seq=3']")
     expect(markedLink).not.toBeNull()
 
     // Pinned tab uses anchor link for DM
-    view.rerender(
-      <QueryClientProvider client={owner.client}>
-        <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
-          <CommunityDbProvider registry={owner.registry}>
-            <InboxPopover
-              unreads={[unreadServer]}
-              unreadDms={[]}
-              mentions={[]}
-              todos={[]}
-              marked={[]}
-              pinnedDms={[samplePinnedDm]}
-              hasProjectedUnreads
-              hasProjectedMentions={false}
-              activeTab="pinned"
-              onOpenChannel={vi.fn()}
-              onOpenThread={vi.fn()}
-              onOpenMarked={vi.fn()}
-              onOpenPinnedDm={vi.fn()}
-              renderUnreadMessages={() => <div />}
-            />
-          </CommunityDbProvider>
-        </CommunityRuntimeProvider>
-      </QueryClientProvider>,
-    )
+    view.rerender(buildInboxPopover(owner, { activeTab: "pinned" }))
     const pinnedRow = screen.getByTestId(tid.inboxPinnedRow("dm_pinned_1"))
     expect(pinnedRow.querySelector("a[href='/c/me/dm_pinned_1']")).not.toBeNull()
   })
@@ -363,14 +361,7 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
     const pushImmediate = vi.fn()
     const pushedEvents: Array<{ href: string; backdropPresent: boolean }> = []
 
-    const rafCallbacks: FrameRequestCallback[] = []
-    const origRaf = window.requestAnimationFrame
-    const origCancelRaf = window.cancelAnimationFrame
-    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
-      rafCallbacks.push(cb)
-      return rafCallbacks.length
-    }) as typeof window.requestAnimationFrame
-    window.cancelAnimationFrame = vi.fn()
+    const { rafCallbacks, flushFrame, restore } = installFakeRaf()
 
     try {
       function SplitHarness() {
@@ -445,15 +436,7 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
         )
       }
 
-      render(
-        <QueryClientProvider client={owner.client}>
-          <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
-            <CommunityDbProvider registry={owner.registry}>
-              <SplitHarness />
-            </CommunityDbProvider>
-          </CommunityRuntimeProvider>
-        </QueryClientProvider>,
-      )
+      render(wrapOwner(owner, <SplitHarness />))
 
       // 1) Normal jump: Frame 1 unmounts Popover + backdrop synchronously BEFORE pushImmediate fires on Frame 2
       fireEvent.click(screen.getByTestId("open-inbox-split"))
@@ -466,22 +449,14 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
       expect(rafCallbacks.length).toBeGreaterThanOrEqual(1)
 
       // Advance Frame 1 rAF -> Frame 2 post-paint macrotask
-      await act(async () => {
-        const pending = rafCallbacks.splice(0)
-        for (const cb of pending) cb(performance.now())
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      })
+      await flushFrame()
 
       expect(pushImmediate).toHaveBeenCalledTimes(1)
       expect(pushedEvents).toEqual([{ href: "/c/channels/s1/c1", backdropPresent: false }])
       expect(screen.getByTestId("split-route").textContent).toBe("/c/channels/s1/c1")
       // Post-commit projection activation is scheduled after Frame 2 paint (not synchronous with pushImmediate)
       expect(rafCallbacks.length).toBeGreaterThanOrEqual(1)
-      await act(async () => {
-        const pending = rafCallbacks.splice(0)
-        for (const cb of pending) cb(performance.now())
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      })
+      await flushFrame()
 
       // 2) Reopening Inbox before Frame 2 cancels the stale scheduled jump
       fireEvent.click(screen.getByTestId("open-inbox-split"))
@@ -490,11 +465,7 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
       expect(document.querySelector('[data-slot="inbox-backdrop"]')).toBeNull()
       // User immediately re-opens Inbox before Frame 2 fires
       fireEvent.click(screen.getByTestId("open-inbox-split"))
-      await act(async () => {
-        const pending = rafCallbacks.splice(0)
-        for (const cb of pending) cb(performance.now())
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      })
+      await flushFrame()
       expect(pushImmediate).toHaveBeenCalledTimes(1)
 
       // 3) P2-2: Unrelated channelAccessScopes churn between Frame 1 and Frame 2 must NOT drop the Inbox jump
@@ -504,38 +475,17 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
       expect(document.querySelector('[data-slot="inbox-backdrop"]')).toBeNull()
       // Mutate an unrelated channel's access scope before Frame 2 runs
       owner.runtime.ws.actions.rememberChannelAccess("s_other", "ch_unrelated")
-      await act(async () => {
-        const pending = rafCallbacks.splice(0)
-        for (const cb of pending) cb(performance.now())
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      })
+      await flushFrame()
       expect(pushImmediate).toHaveBeenCalledTimes(2)
     } finally {
-      window.requestAnimationFrame = origRaf
-      window.cancelAnimationFrame = origCancelRaf
+      restore()
     }
   })
 
   it("rolls back uncommitted deferred projection on fast A -> B -> A rollback, snapshotToken invalidation, and queryClient swap between Frame 2 and Frame 3", async () => {
     const owner = await createCommunityQueryOwner()
     await seedConversationEntry(owner.client, conversationEntryFixture())
-
-    const rafCallbacks: FrameRequestCallback[] = []
-    const origRaf = window.requestAnimationFrame
-    const origCancelRaf = window.cancelAnimationFrame
-    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
-      rafCallbacks.push(cb)
-      return rafCallbacks.length
-    }) as typeof window.requestAnimationFrame
-    window.cancelAnimationFrame = vi.fn()
-
-    const flushFrame = async () => {
-      await act(async () => {
-        const pending = rafCallbacks.splice(0)
-        for (const cb of pending) cb(performance.now())
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      })
-    }
+    const { flushFrame, restore } = installFakeRaf()
 
     try {
       const afterPush = vi.fn()
@@ -551,39 +501,44 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
         const [client, setClient] = useState<QueryClient>(owner.client)
         setRouteExtern = setRoute
         setClientExtern = setClient
-        const collapse = useInboxAutoCollapse({
+        const sharedArgs = {
           queryClient: client,
           publishedHref: route,
           navigationPending: false,
           pendingHref: null,
-        })
-        const jump = useDeferredPostPaintJump({
-          queryClient: client,
-          publishedHref: route,
-          navigationPending: false,
-          pendingHref: null,
-        })
-        collapseRef = collapse
-        jumpRef = jump
+        }
+        collapseRef = useInboxAutoCollapse(sharedArgs)
+        jumpRef = useDeferredPostPaintJump(sharedArgs)
         return <div data-testid="rollback-route">{route}</div>
       }
 
-      const view = render(
-        <QueryClientProvider client={owner.client}>
-          <CommunityRuntimeProvider value={{ runtime: owner.runtime }}>
-            <CommunityDbProvider registry={owner.registry}>
-              <RollbackHarness />
-            </CommunityDbProvider>
-          </CommunityRuntimeProvider>
-        </QueryClientProvider>,
-      )
+      const view = render(wrapOwner(owner, <RollbackHarness />))
+
+      const rollbackOnCancel = (epoch: number) => (rollback: boolean) => {
+        onCancel(rollback)
+        if (rollback && collapseRef.isLatestProjection(epoch)) {
+          collapseRef.rollbackProjection(epoch, false)
+        }
+      }
+
+      const scheduleC1AfterPaint = (epoch: number, originHref = "/c/channels/s1/c0") => {
+        jumpRef.scheduleAfterPaint({
+          expectedHref: "/c/channels/s1/c1",
+          originHref,
+          onCancel: rollbackOnCancel(epoch),
+          onCommit: () => {
+            onCommit()
+            afterPush()
+          },
+        })
+      }
 
       // 1) Fast A -> B -> A rollback between Frame 2 and Frame 3:
       // Frame 1 begins projection on A -> B; Frame 2 pushes B and schedules Frame 3.
       let epoch = -1
       act(() => {
         collapseRef.onOpenChange(true)
-        epoch = collapseRef.beginProjection({ kind: "channel-direct", identity: "channel-direct:s1:c1", fingerprint: "fp-c1", confirmationChannelId: "c1", serverId: "s1", channelId: "c1" }, "/c/channels/s1/c1")
+        epoch = collapseRef.beginProjection(c1Projection, "/c/channels/s1/c1")
         jumpRef.schedule(
           { epoch },
           (_meta, rollback) => {
@@ -594,10 +549,7 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
             jumpRef.scheduleAfterPaint({
               expectedHref: "/c/channels/s1/c1",
               originHref,
-              onCancel: (rollback) => {
-                onCancel(rollback)
-                if (rollback && collapseRef.isLatestProjection(epoch)) collapseRef.rollbackProjection(epoch, false)
-              },
+              onCancel: rollbackOnCancel(epoch),
               onCommit: () => {
                 onCommit()
                 if (collapseRef.isLatestProjection(epoch) && collapseRef.markProjectionSubmitted(epoch)) {
@@ -626,19 +578,10 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
       // 2) queryClient swap between Frame 2 and Frame 3 aborts cleanly and rolls back
       onCancel.mockClear()
       onCommit.mockClear()
-      let epoch2 = -1
       act(() => {
         collapseRef.onOpenChange(true)
-        epoch2 = collapseRef.beginProjection({ kind: "channel-direct", identity: "channel-direct:s1:c1", fingerprint: "fp-c1", confirmationChannelId: "c1", serverId: "s1", channelId: "c1" }, "/c/channels/s1/c1")
-        jumpRef.scheduleAfterPaint({
-          expectedHref: "/c/channels/s1/c1",
-          originHref: "/c/channels/s1/c0",
-          onCancel: (rollback) => {
-            onCancel(rollback)
-            if (rollback && collapseRef.isLatestProjection(epoch2)) collapseRef.rollbackProjection(epoch2, false)
-          },
-          onCommit: () => { onCommit(); afterPush() },
-        })
+        const epoch2 = collapseRef.beginProjection(c1Projection, "/c/channels/s1/c1")
+        scheduleC1AfterPaint(epoch2)
       })
       const nextClient = new QueryClient()
       act(() => setClientExtern(nextClient))
@@ -651,21 +594,11 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
       onCancel.mockClear()
       onCommit.mockClear()
       act(() => setClientExtern(owner.client))
-      act(() => {
-        setRouteExtern("/c/channels/s1/c1")
-      })
+      act(() => setRouteExtern("/c/channels/s1/c1"))
       let epoch3 = -1
       act(() => {
-        epoch3 = collapseRef.beginProjection({ kind: "channel-direct", identity: "channel-direct:s1:c1", fingerprint: "fp-c1", confirmationChannelId: "c1", serverId: "s1", channelId: "c1" }, "/c/channels/s1/c1")
-        jumpRef.scheduleAfterPaint({
-          expectedHref: "/c/channels/s1/c1",
-          originHref: "/c/channels/s1/c0",
-          onCancel: (rollback) => {
-            onCancel(rollback)
-            if (rollback && collapseRef.isLatestProjection(epoch3)) collapseRef.rollbackProjection(epoch3, false)
-          },
-          onCommit: () => { onCommit(); afterPush() },
-        })
+        epoch3 = collapseRef.beginProjection(c1Projection, "/c/channels/s1/c1")
+        scheduleC1AfterPaint(epoch3)
       })
       // Invalidate live snapshot owner before Frame 3 runs
       await act(async () => { await owner.registry.cleanup() })
@@ -677,8 +610,7 @@ describe("Path 2 hard performance gates — Inbox -> Channel jump (Journey #12 v
 
       view.unmount()
     } finally {
-      window.requestAnimationFrame = origRaf
-      window.cancelAnimationFrame = origCancelRaf
+      restore()
     }
   })
 })

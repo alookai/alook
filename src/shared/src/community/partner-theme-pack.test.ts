@@ -25,6 +25,41 @@ import {
   KNOWN_SERVER_THEME_PACK_IDS,
 } from "./server-theme"
 
+const PACK_KEY = "pack/0123456789abcdef.webp"
+
+function makeSpectrum(overrides: Record<string, unknown> = {}) {
+  return {
+    type: "diagonal-spectrum" as const,
+    angleDeg: 45,
+    stopsLight: ["#000000", "#ffffff"],
+    stopsDark: ["#000000", "#ffffff"],
+    opacityLight: 0.1,
+    opacityDark: 0.1,
+    ...overrides,
+  }
+}
+
+function makeR2Image(overrides: Record<string, unknown> = {}) {
+  return {
+    type: "r2-image" as const,
+    assetKeyLight: PACK_KEY,
+    assetKeyDark: PACK_KEY,
+    anchor: "top-right" as const,
+    maxWidthPx: 220,
+    opacityLight: 0.2,
+    opacityDark: 0.2,
+    ...overrides,
+  }
+}
+
+function makeDynamicPack(
+  id: string,
+  status: "draft" | "active" | "archived",
+  eligibleServerIds: string[] | null = null,
+) {
+  return { id, status, eligibleServerIds }
+}
+
 function buildValidConfig(
   overrides: Partial<PartnerThemePackConfigV1> = {},
 ): PartnerThemePackConfigV1 {
@@ -283,15 +318,13 @@ describe("partner theme pack schema and safe decorative template contract", () =
     for (const badKey of invalidAssetKeys) {
       const badLight = buildValidConfig({
         decoration: {
-          invite: {
-            type: "r2-image",
+          invite: makeR2Image({
             assetKeyLight: badKey,
             assetKeyDark: "partner-a/0123456789abcdef.webp",
-            anchor: "top-right",
             maxWidthPx: 180,
             opacityLight: 0.1,
             opacityDark: 0.15,
-          },
+          }) as never,
         },
       })
       expect(
@@ -301,15 +334,14 @@ describe("partner theme pack schema and safe decorative template contract", () =
 
       const badDark = buildValidConfig({
         decoration: {
-          invite: {
-            type: "r2-image",
+          invite: makeR2Image({
             assetKeyLight: "partner-a/0123456789abcdef.png",
             assetKeyDark: badKey,
             anchor: "bottom-right",
             maxWidthPx: 180,
             opacityLight: 0.1,
             opacityDark: 0.15,
-          },
+          }) as never,
         },
       })
       expect(
@@ -322,152 +354,41 @@ describe("partner theme pack schema and safe decorative template contract", () =
   it("enforces bounds on diagonal-spectrum and r2-image decoration parameters", () => {
     const badDecorations: unknown[] = [
       // diagonal-spectrum angle out of range
-      {
-        type: "diagonal-spectrum",
-        angleDeg: -181,
-        stopsLight: ["#000000", "#ffffff"],
-        stopsDark: ["#000000", "#ffffff"],
-        opacityLight: 0.1,
-        opacityDark: 0.1,
-      },
-      {
-        type: "diagonal-spectrum",
-        angleDeg: 181,
-        stopsLight: ["#000000", "#ffffff"],
-        stopsDark: ["#000000", "#ffffff"],
-        opacityLight: 0.1,
-        opacityDark: 0.1,
-      },
+      makeSpectrum({ angleDeg: -181 }),
+      makeSpectrum({ angleDeg: 181 }),
       // too few / too many stops
-      {
-        type: "diagonal-spectrum",
-        angleDeg: 45,
-        stopsLight: ["#000000"],
-        stopsDark: ["#000000", "#ffffff"],
-        opacityLight: 0.1,
-        opacityDark: 0.1,
-      },
-      {
-        type: "diagonal-spectrum",
-        angleDeg: 45,
+      makeSpectrum({ stopsLight: ["#000000"] }),
+      makeSpectrum({
         stopsLight: ["#111111", "#222222"],
         stopsDark: ["#111111", "#222222", "#333333", "#444444", "#555555", "#666666", "#777777"],
-        opacityLight: 0.1,
-        opacityDark: 0.1,
-      },
+      }),
       // opacity out of bounds
-      {
-        type: "diagonal-spectrum",
-        angleDeg: 45,
-        stopsLight: ["#000000", "#ffffff"],
-        stopsDark: ["#000000", "#ffffff"],
-        opacityLight: 0.36,
-        opacityDark: 0.1,
-      },
-      {
-        type: "diagonal-spectrum",
-        angleDeg: 45,
-        stopsLight: ["#000000", "#ffffff"],
-        stopsDark: ["#000000", "#ffffff"],
-        opacityLight: -0.01,
-        opacityDark: 0.1,
-      },
+      makeSpectrum({ opacityLight: 0.36 }),
+      makeSpectrum({ opacityLight: -0.01 }),
       // bandWidthPx out of bounds
-      {
-        type: "diagonal-spectrum",
-        angleDeg: 45,
-        stopsLight: ["#000000", "#ffffff"],
-        stopsDark: ["#000000", "#ffffff"],
-        opacityLight: 0.1,
-        opacityDark: 0.1,
-        bandWidthPx: 23,
-      },
-      {
-        type: "diagonal-spectrum",
-        angleDeg: 45,
-        stopsLight: ["#000000", "#ffffff"],
-        stopsDark: ["#000000", "#ffffff"],
-        opacityLight: 0.1,
-        opacityDark: 0.1,
-        bandWidthPx: 141,
-      },
+      makeSpectrum({ bandWidthPx: 23 }),
+      makeSpectrum({ bandWidthPx: 141 }),
       // invalid anchor
-      {
-        type: "diagonal-spectrum",
-        angleDeg: 45,
-        stopsLight: ["#000000", "#ffffff"],
-        stopsDark: ["#000000", "#ffffff"],
-        opacityLight: 0.1,
-        opacityDark: 0.1,
-        anchor: "top-left",
-      },
+      makeSpectrum({ anchor: "top-left" }),
       // r2-image maxWidthPx & opacity bounds
-      {
-        type: "r2-image",
-        assetKeyLight: "pack/0123456789abcdef.webp",
-        assetKeyDark: "pack/0123456789abcdef.webp",
-        anchor: "top-right",
-        maxWidthPx: 63,
-        opacityLight: 0.1,
-        opacityDark: 0.1,
-      },
-      {
-        type: "r2-image",
-        assetKeyLight: "pack/0123456789abcdef.webp",
-        assetKeyDark: "pack/0123456789abcdef.webp",
-        anchor: "top-right",
-        maxWidthPx: 721,
-        opacityLight: 0.1,
-        opacityDark: 0.1,
-      },
-      {
-        type: "r2-image",
-        assetKeyLight: "pack/0123456789abcdef.webp",
-        assetKeyDark: "pack/0123456789abcdef.webp",
-        anchor: "top-right",
-        maxWidthPx: 120,
-        opacityLight: 0.4,
-        opacityDark: 0.1,
-      },
+      makeR2Image({ maxWidthPx: 63, opacityLight: 0.1, opacityDark: 0.1 }),
+      makeR2Image({ maxWidthPx: 721, opacityLight: 0.1, opacityDark: 0.1 }),
+      makeR2Image({ maxWidthPx: 120, opacityLight: 0.4, opacityDark: 0.1 }),
       // unpaired or invalid ambientAssetKey and ambientOpacity out of bounds
-      {
-        type: "r2-image",
-        assetKeyLight: "pack/0123456789abcdef.webp",
-        assetKeyDark: "pack/0123456789abcdef.webp",
-        ambientAssetKeyLight: "pack/0123456789abcdef.webp",
+      makeR2Image({ anchor: "bottom-right", ambientAssetKeyLight: PACK_KEY }),
+      makeR2Image({
         anchor: "bottom-right",
-        maxWidthPx: 220,
-        opacityLight: 0.2,
-        opacityDark: 0.2,
-      },
-      {
-        type: "r2-image",
-        assetKeyLight: "pack/0123456789abcdef.webp",
-        assetKeyDark: "pack/0123456789abcdef.webp",
         ambientAssetKeyLight: "pack/0123456789abcdef.svg",
-        ambientAssetKeyDark: "pack/0123456789abcdef.webp",
+        ambientAssetKeyDark: PACK_KEY,
+      }),
+      makeR2Image({
         anchor: "bottom-right",
-        maxWidthPx: 220,
-        opacityLight: 0.2,
-        opacityDark: 0.2,
-      },
-      {
-        type: "r2-image",
-        assetKeyLight: "pack/0123456789abcdef.webp",
-        assetKeyDark: "pack/0123456789abcdef.webp",
-        ambientAssetKeyLight: "pack/0123456789abcdef.webp",
-        ambientAssetKeyDark: "pack/0123456789abcdef.webp",
+        ambientAssetKeyLight: PACK_KEY,
+        ambientAssetKeyDark: PACK_KEY,
         ambientOpacityLight: 0.36,
-        anchor: "bottom-right",
-        maxWidthPx: 220,
-        opacityLight: 0.2,
-        opacityDark: 0.2,
-      },
+      }),
       // unsupported template type
-      {
-        type: "raw-svg",
-        markup: "<svg/>",
-      },
+      { type: "raw-svg", markup: "<svg/>" },
     ]
 
     for (const bad of badDecorations) {
@@ -685,14 +606,7 @@ describe("partner theme pack schema and safe decorative template contract", () =
         payload: {
           ...base,
           decoration: {
-            conversation: {
-              type: "diagonal-spectrum",
-              angleDeg: 45,
-              stopsLight: ["#000000", "not-hex"],
-              stopsDark: ["#000000", "#ffffff"],
-              opacityLight: 0.1,
-              opacityDark: 0.5,
-            },
+            conversation: makeSpectrum({ stopsLight: ["#000000", "not-hex"], opacityDark: 0.5 }),
           },
         },
         expectedPath: "decoration.conversation.stopsLight[1]",
@@ -701,19 +615,15 @@ describe("partner theme pack schema and safe decorative template contract", () =
         payload: {
           ...base,
           decoration: {
-            conversation: {
-              type: "r2-image",
-              assetKeyLight: "pack/0123456789abcdef.webp",
+            conversation: makeR2Image({
               assetKeyDark: "pack/fedcba9876543210.webp",
               ambientAssetKeyLight: "pack/1111111111111111.webp",
               ambientAssetKeyDark: "pack/2222222222222222.svg",
               ambientOpacityDark: 0.5,
               anchor: "center",
               fit: "stretch",
-              maxWidthPx: 220,
-              opacityLight: 0.2,
               opacityDark: 0.5,
-            },
+            }),
           },
         },
         expectedPath: "decoration.conversation.ambientAssetKeyDark",
@@ -781,118 +691,80 @@ describe("partner theme pack schema and safe decorative template contract", () =
     expect(classifyThemePackKind("festive-lights")).toBe("seasonal")
     expect(classifyThemePackKind("partner-tokyo")).toBe("dynamic")
 
+    const select = (
+      packId: string | null,
+      extra: Omit<Parameters<typeof canSelectServerThemePack>[0], "packId" | "serverId" | "currentServerPackId"> & {
+        serverId?: string
+        currentServerPackId?: string | null
+      } = {},
+    ) =>
+      canSelectServerThemePack({
+        packId,
+        serverId: extra.serverId ?? "srv_1",
+        currentServerPackId: extra.currentServerPackId ?? null,
+        ...("dynamicPack" in extra ? { dynamicPack: extra.dynamicPack } : {}),
+      })
+
+    expect(canListPartnerThemePackInCatalog(makeDynamicPack("p-active", "active"), {})).toBe(true)
+    expect(canListPartnerThemePackInCatalog(makeDynamicPack("p-archived", "archived"), {})).toBe(false)
     expect(
       canListPartnerThemePackInCatalog(
-        { id: "p-active", status: "active", eligibleServerIds: null },
-        {},
-      ),
-    ).toBe(true)
-    expect(
-      canListPartnerThemePackInCatalog(
-        { id: "p-archived", status: "archived", eligibleServerIds: null },
-        {},
-      ),
-    ).toBe(false)
-    expect(
-      canListPartnerThemePackInCatalog(
-        { id: "p-archived", status: "archived", eligibleServerIds: null },
+        makeDynamicPack("p-archived", "archived"),
         { serverId: "srv_1", activePackId: "p-archived" },
       ),
     ).toBe(true)
     expect(
       canListPartnerThemePackInCatalog(
-        { id: "p-scoped", status: "active", eligibleServerIds: ["srv_vip"] },
+        makeDynamicPack("p-scoped", "active", ["srv_vip"]),
         { serverId: "srv_other" },
       ),
     ).toBe(false)
     expect(
       canListPartnerThemePackInCatalog(
-        { id: "p-scoped", status: "active", eligibleServerIds: ["srv_vip"] },
+        makeDynamicPack("p-scoped", "active", ["srv_vip"]),
         { serverId: "srv_vip" },
       ),
     ).toBe(true)
 
-    expect(
-      canSelectServerThemePack({ packId: null, serverId: "srv_1", currentServerPackId: null }),
-    ).toEqual({ allowed: true, reason: "default" })
-    expect(
-      canSelectServerThemePack({ packId: "default", serverId: "srv_1", currentServerPackId: null }),
-    ).toEqual({ allowed: true, reason: "default" })
-    expect(
-      canSelectServerThemePack({ packId: "BAD SLUG!", serverId: "srv_1", currentServerPackId: null }),
-    ).toMatchObject({ allowed: false, code: "invalid_pack_id" })
-    expect(
-      canSelectServerThemePack({ packId: "forest", serverId: "srv_1", currentServerPackId: null }),
-    ).toEqual({ allowed: true, reason: "builtin" })
-    expect(
-      canSelectServerThemePack({
-        packId: "p-missing",
-        serverId: "srv_1",
-        currentServerPackId: null,
-        dynamicPack: null,
-      }),
-    ).toMatchObject({ allowed: false, code: "pack_not_found" })
-    expect(
-      canSelectServerThemePack({
-        packId: "p-active",
-        serverId: "srv_1",
-        currentServerPackId: null,
-        dynamicPack: { id: "p-active", status: "active", eligibleServerIds: null },
-      }),
-    ).toEqual({ allowed: true, reason: "active" })
-    expect(
-      canSelectServerThemePack({
-        packId: "p-draft",
-        serverId: "srv_1",
-        currentServerPackId: null,
-        dynamicPack: { id: "p-draft", status: "draft", eligibleServerIds: null },
-      }),
-    ).toMatchObject({ allowed: false, code: "pack_draft" })
-    expect(
-      canSelectServerThemePack({
-        packId: "p-arch",
-        serverId: "srv_1",
-        currentServerPackId: "p-arch",
-        dynamicPack: { id: "p-arch", status: "archived", eligibleServerIds: null },
-      }),
-    ).toEqual({ allowed: true, reason: "retained-archived" })
-    expect(
-      canSelectServerThemePack({
-        packId: "p-arch",
-        serverId: "srv_1",
-        currentServerPackId: "forest",
-        dynamicPack: { id: "p-arch", status: "archived", eligibleServerIds: null },
-      }),
-    ).toMatchObject({ allowed: false, code: "pack_archived_not_current" })
-    expect(
-      canSelectServerThemePack({
-        packId: "p-vip",
-        serverId: "srv_other",
-        currentServerPackId: null,
-        dynamicPack: { id: "p-vip", status: "active", eligibleServerIds: ["srv_vip"] },
-      }),
-    ).toMatchObject({ allowed: false, code: "server_not_eligible" })
+    expect(select(null)).toEqual({ allowed: true, reason: "default" })
+    expect(select("default")).toEqual({ allowed: true, reason: "default" })
+    expect(select("BAD SLUG!")).toMatchObject({ allowed: false, code: "invalid_pack_id" })
+    expect(select("forest")).toEqual({ allowed: true, reason: "builtin" })
+    expect(select("p-missing", { dynamicPack: null }))
+      .toMatchObject({ allowed: false, code: "pack_not_found" })
+    expect(select("p-active", { dynamicPack: makeDynamicPack("p-active", "active") }))
+      .toEqual({ allowed: true, reason: "active" })
+    expect(select("p-draft", { dynamicPack: makeDynamicPack("p-draft", "draft") }))
+      .toMatchObject({ allowed: false, code: "pack_draft" })
+    expect(select("p-arch", {
+      currentServerPackId: "p-arch",
+      dynamicPack: makeDynamicPack("p-arch", "archived"),
+    })).toEqual({ allowed: true, reason: "retained-archived" })
+    expect(select("p-arch", {
+      currentServerPackId: "forest",
+      dynamicPack: makeDynamicPack("p-arch", "archived"),
+    })).toMatchObject({ allowed: false, code: "pack_archived_not_current" })
+    expect(select("p-vip", {
+      serverId: "srv_other",
+      dynamicPack: makeDynamicPack("p-vip", "active", ["srv_vip"]),
+    })).toMatchObject({ allowed: false, code: "server_not_eligible" })
 
     expect(canRenderServerThemePack({ packId: "default" })).toBe(true)
     expect(canRenderServerThemePack({ packId: "forest" })).toBe(true)
-    expect(
-      canRenderServerThemePack({
-        packId: "p-arch",
-        dynamicPack: { id: "p-arch", status: "archived", eligibleServerIds: null },
-      }),
-    ).toBe(true)
-    expect(
-      canRenderServerThemePack({
-        packId: "p-draft",
-        dynamicPack: { id: "p-draft", status: "draft", eligibleServerIds: null },
-      }),
-    ).toBe(false)
+    expect(canRenderServerThemePack({
+      packId: "p-arch",
+      dynamicPack: makeDynamicPack("p-arch", "archived"),
+    })).toBe(true)
+    expect(canRenderServerThemePack({
+      packId: "p-draft",
+      dynamicPack: makeDynamicPack("p-draft", "draft"),
+    })).toBe(false)
 
     const filtered = filterSelectablePartnerThemePacks(
       [
-        { id: "p1", status: "active" as const, eligibleServerIds: null },
-        { id: "p2", status: "draft" as const, eligibleServerIds: null },
-        { id: "p3", status: "archived" as const, eligibleServerIds: null },
+        makeDynamicPack("p1", "active"),
+        makeDynamicPack("p2", "draft"),
+        makeDynamicPack("p3", "archived"),
       ],
       { serverId: "srv_1", activePackId: "p3" },
     )

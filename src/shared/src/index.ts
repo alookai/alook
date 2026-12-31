@@ -772,7 +772,16 @@ export {
 
 export { resolveMode, isSelfHostedEnv, cliCommand, cliPackageName, updateCommand, daemonCommand, isTauri, isDesktop, isMobile, getClientPlatform, tauriInvoke } from "./mode";
 export type { AlookMode } from "./mode";
-export { COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, COMMUNITY_RESOURCE_CONTRACT_VERSION, requestedCommunityContract, requestsCommunityContract, type CommunityContract } from "./community/contract";
+export {
+  COMMUNITY_BOT_ACTOR_HEADER,
+  COMMUNITY_CONTRACT_HEADER,
+  COMMUNITY_CONTRACT_VERSION,
+  COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  isRecord,
+  requestedCommunityContract,
+  requestsCommunityContract,
+  type CommunityContract,
+} from "./community/contract";
 export * from "./community/resources";
 export * from "./models/runtime-models-contract";
 

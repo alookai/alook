@@ -1,6 +1,7 @@
 import { nanoid } from "nanoid"
 import {
   IM_REPLY_REF_PREFIX,
+  isRecord,
   type BotImConfig,
   type BotImProvider,
 } from "@alook/shared"
@@ -67,9 +68,7 @@ export function matchesImPairingCode(rawText: string, expectedCode: string): boo
   return constantTimeStringEqual(match[1], expected)
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
+export { isRecord }
 
 export function asString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null

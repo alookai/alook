@@ -213,6 +213,40 @@ function makeEnv() {
   return { env, writeDataPoint }
 }
 
+function makeDisputedStub(
+  charge: Record<string, unknown>,
+  disputes: unknown,
+  extra: Parameters<typeof makeStripeStub>[0] = {},
+) {
+  const chargeId = (charge.id as string | undefined) ?? "ch_latest"
+  return makeStripeStub({
+    invoicePayments: asyncList([
+      makeInvoicePayment({ id: "pi_1", customer: "cus_owner", livemode: false, latest_charge: charge }),
+    ]),
+    chargesList: asyncList([charge]),
+    disputesByCharge: { [chargeId]: disputes },
+    ...extra,
+  })
+}
+
+function expectStandingMetric(
+  writeDataPoint: ReturnType<typeof vi.fn>,
+  blobs: string[],
+) {
+  expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
+    blobs: expect.arrayContaining(blobs),
+  }))
+}
+
+function expectAppliedPlan(planId: string, withSub = false) {
+  expect(mocked.billing.applyBillingPlan).toHaveBeenCalledWith(
+    db,
+    expect.anything(),
+    withSub ? expect.objectContaining({ subscriptionId: "sub_1" }) : expect.anything(),
+    planId,
+  )
+}
+
 function assertNoStripePii(writeDataPoint: ReturnType<typeof vi.fn>) {
   for (const [point] of writeDataPoint.mock.calls) {
     for (const blob of (point as { blobs: string[] }).blobs) {
@@ -265,21 +299,11 @@ describe("reconcileBilling payment standing", () => {
     "revokes paid entitlement to free on dispute status %s (%s subscription) and runs fanout",
     async (status, subStatus, expectedTarget) => {
       const disputedCharge = makeCharge({ disputed: true })
-      const { stripe, spies } = makeStripeStub({
-        subscription: makeSubscription({ status: subStatus }),
-        invoicePayments: asyncList([
-          makeInvoicePayment({
-            id: "pi_1",
-            customer: "cus_owner",
-            livemode: false,
-            latest_charge: disputedCharge,
-          }),
-        ]),
-        chargesList: asyncList([disputedCharge]),
-        disputesByCharge: {
-          ch_latest: asyncList([{ id: "dp_1", status, livemode: false }]),
-        },
-      })
+      const { stripe, spies } = makeDisputedStub(
+        disputedCharge,
+        asyncList([{ id: "dp_1", status, livemode: false }]),
+        { subscription: makeSubscription({ status: subStatus }) },
+      )
       mocked.billing.applyBillingPlan.mockResolvedValueOnce({
         applied: true,
         deactivatedBotIds: ["bot_overflow"],
@@ -290,12 +314,7 @@ describe("reconcileBilling payment standing", () => {
       const result = await reconcileBilling(db, stripe, env, "u_owner")
       expect(result).toBe("applied")
       expect(spies.disputesList).toHaveBeenCalledWith({ charge: "ch_latest", limit: 100 })
-      expect(mocked.billing.applyBillingPlan).toHaveBeenCalledWith(
-        db,
-        expect.anything(),
-        expect.objectContaining({ subscriptionId: "sub_1" }),
-        "free",
-      )
+      expectAppliedPlan("free", true)
       expect(mocked.fanOutBotDeactivation).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({ ownerId: "u_owner", bot: "bot_overflow" }),
@@ -307,16 +326,9 @@ describe("reconcileBilling payment standing", () => {
         }),
       )
       expect(writeDataPoint).toHaveBeenCalledTimes(1)
-      expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
-        blobs: expect.arrayContaining([
-          "operation",
-          "billing.entitlement_standing",
-          "u_owner",
-          "billing",
-          expectedTarget,
-          "ok",
-        ]),
-      }))
+      expectStandingMetric(writeDataPoint, [
+        "operation", "billing.entitlement_standing", "u_owner", "billing", expectedTarget, "ok",
+      ])
       assertNoStripePii(writeDataPoint)
     },
   )
@@ -329,101 +341,47 @@ describe("reconcileBilling payment standing", () => {
         isFounder: false,
       })
       const clearedCharge = makeCharge({ disputed: true, refunded: false })
-      const { stripe } = makeStripeStub({
-        invoicePayments: asyncList([
-          makeInvoicePayment({
-            id: "pi_1",
-            customer: "cus_owner",
-            livemode: false,
-            latest_charge: clearedCharge,
-          }),
-        ]),
-        chargesList: asyncList([clearedCharge]),
-        disputesByCharge: {
-          ch_latest: asyncList([{ id: "dp_clear", status, livemode: false }]),
-        },
-      })
+      const { stripe } = makeDisputedStub(
+        clearedCharge,
+        asyncList([{ id: "dp_clear", status, livemode: false }]),
+      )
       const { env, writeDataPoint } = makeEnv()
 
       expect(await reconcileBilling(db, stripe, env, "u_owner")).toBe("applied")
-      expect(mocked.billing.applyBillingPlan).toHaveBeenCalledWith(
-        db,
-        expect.anything(),
-        expect.objectContaining({ subscriptionId: "sub_1" }),
-        "studio",
-      )
-      expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
-        blobs: expect.arrayContaining([
-          "operation",
-          "billing.entitlement_standing",
-          "u_owner",
-          "billing",
-          "restored_standing_clear",
-          "ok",
-        ]),
-      }))
+      expectAppliedPlan("studio", true)
+      expectStandingMetric(writeDataPoint, [
+        "operation", "billing.entitlement_standing", "u_owner", "billing", "restored_standing_clear", "ok",
+      ])
       assertNoStripePii(writeDataPoint)
     },
   )
 
   it("keeps entitlement revoked on prevented dispute when Stripe auto-refunded the charge", async () => {
     const preventedCharge = makeCharge({ disputed: true, refunded: true, amount_refunded: 2000 })
-    const { stripe } = makeStripeStub({
-      invoicePayments: asyncList([
-        makeInvoicePayment({
-          id: "pi_1",
-          customer: "cus_owner",
-          livemode: false,
-          latest_charge: preventedCharge,
-        }),
-      ]),
-      chargesList: asyncList([preventedCharge]),
-      disputesByCharge: {
-        ch_latest: asyncList([{ id: "dp_prev", status: "prevented", livemode: false }]),
-      },
-    })
+    const { stripe } = makeDisputedStub(
+      preventedCharge,
+      asyncList([{ id: "dp_prev", status: "prevented", livemode: false }]),
+    )
     const { env, writeDataPoint } = makeEnv()
 
     expect(await reconcileBilling(db, stripe, env, "u_owner")).toBe("applied")
-    expect(mocked.billing.applyBillingPlan).toHaveBeenCalledWith(
-      db,
-      expect.anything(),
-      expect.anything(),
-      "free",
-    )
-    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
-      blobs: expect.arrayContaining(["revoked_full_refund", "ok"]),
-    }))
+    expectAppliedPlan("free")
+    expectStandingMetric(writeDataPoint, ["revoked_full_refund", "ok"])
   })
 
   it("fails closed when a charge has both a won dispute and another active or lost dispute", async () => {
     const disputedCharge = makeCharge({ disputed: true })
-    const { stripe } = makeStripeStub({
-      invoicePayments: asyncList([
-        makeInvoicePayment({
-          id: "pi_1",
-          customer: "cus_owner",
-          livemode: false,
-          latest_charge: disputedCharge,
-        }),
+    const { stripe } = makeDisputedStub(
+      disputedCharge,
+      asyncList([
+        { id: "dp_1", status: "won", livemode: false },
+        { id: "dp_2", status: "needs_response", livemode: false },
       ]),
-      chargesList: asyncList([disputedCharge]),
-      disputesByCharge: {
-        ch_latest: asyncList([
-          { id: "dp_1", status: "won", livemode: false },
-          { id: "dp_2", status: "needs_response", livemode: false },
-        ]),
-      },
-    })
+    )
     const { env } = makeEnv()
 
     expect(await reconcileBilling(db, stripe, env, "u_owner")).toBe("applied")
-    expect(mocked.billing.applyBillingPlan).toHaveBeenCalledWith(
-      db,
-      expect.anything(),
-      expect.anything(),
-      "free",
-    )
+    expectAppliedPlan("free")
   })
 
   it("catches earlier-cycle disputes on the same subscription via charges.list(created >= sub.created)", async () => {
@@ -453,12 +411,7 @@ describe("reconcileBilling payment standing", () => {
     })
     expect(spies.disputesList).toHaveBeenCalledTimes(1)
     expect(spies.disputesList).toHaveBeenCalledWith({ charge: "ch_month1", limit: 100 })
-    expect(mocked.billing.applyBillingPlan).toHaveBeenCalledWith(
-      db,
-      expect.anything(),
-      expect.anything(),
-      "free",
-    )
+    expectAppliedPlan("free")
   })
 
   it("skips disputes.list fast-path when no charges are disputed and avoids false restore on new signups", async () => {
@@ -479,31 +432,16 @@ describe("reconcileBilling payment standing", () => {
 
     expect(await reconcileBilling(db, stripe, env, "u_owner")).toBe("applied")
     expect(spies.disputesList).not.toHaveBeenCalled()
-    expect(mocked.billing.applyBillingPlan).toHaveBeenCalledWith(
-      db,
-      expect.anything(),
-      expect.objectContaining({ subscriptionId: "sub_1" }),
-      "studio",
-    )
+    expectAppliedPlan("studio", true)
     expect(writeDataPoint).not.toHaveBeenCalled()
   })
 
   it("emits billing.entitlement_standing once after CAS retry succeeds and not on already-applied replay", async () => {
     const disputedCharge = makeCharge({ disputed: true })
-    const { stripe } = makeStripeStub({
-      invoicePayments: asyncList([
-        makeInvoicePayment({
-          id: "pi_1",
-          customer: "cus_owner",
-          livemode: false,
-          latest_charge: disputedCharge,
-        }),
-      ]),
-      chargesList: asyncList([disputedCharge]),
-      disputesByCharge: {
-        ch_latest: asyncList([{ id: "dp_1", status: "needs_response", livemode: false }]),
-      },
-    })
+    const { stripe } = makeDisputedStub(
+      disputedCharge,
+      asyncList([{ id: "dp_1", status: "needs_response", livemode: false }]),
+    )
     mocked.billing.applyBillingPlan
       .mockResolvedValueOnce({ applied: false, deactivatedBotIds: [], disconnectedMachines: [] })
       .mockResolvedValueOnce({ applied: true, deactivatedBotIds: [], disconnectedMachines: [] })
@@ -569,21 +507,19 @@ describe("reconcileBilling payment standing", () => {
     const fullRefundCharge = makeCharge({ id: "ch_full", refunded: true, amount_refunded: 2000 })
     const fullStub = makeStripeStub({
       invoicePayments: asyncList([
-        { id: "inpay_str", status: "paid", livemode: false, payment: { type: "charge", charge: "ch_full" } },
+        {
+          id: "inpay_str",
+          status: "paid",
+          livemode: false,
+          payment: { type: "charge", charge: "ch_full" },
+        },
       ]),
       chargesList: asyncList([fullRefundCharge]),
       chargeRetrieve: async () => fullRefundCharge,
     })
     expect(await reconcileBilling(db, fullStub.stripe, env, "u_owner")).toBe("applied")
-    expect(mocked.billing.applyBillingPlan).toHaveBeenCalledWith(
-      db,
-      expect.anything(),
-      expect.anything(),
-      "free",
-    )
-    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
-      blobs: expect.arrayContaining(["revoked_full_refund", "ok"]),
-    }))
+    expectAppliedPlan("free")
+    expectStandingMetric(writeDataPoint, ["revoked_full_refund", "ok"])
   })
 
   it("retrieves unexpanded payment_intent and string latest_charge cleanly", async () => {
@@ -623,9 +559,7 @@ describe("reconcileBilling payment standing", () => {
     await expect(
       reconcileBilling(db, mismatchStub.stripe, env, "u_owner"),
     ).rejects.toMatchObject({ code: "BILLING_CUSTOMER_MISMATCH", status: 503 })
-    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
-      blobs: expect.arrayContaining(["standing_check", "error", "customer_mismatch"]),
-    }))
+    expectStandingMetric(writeDataPoint, ["standing_check", "error", "customer_mismatch"])
 
     const liveCharge = makeCharge({ livemode: true })
     const envStub = makeStripeStub({
@@ -635,9 +569,7 @@ describe("reconcileBilling payment standing", () => {
     await expect(
       reconcileBilling(db, envStub.stripe, env, "u_owner"),
     ).rejects.toMatchObject({ code: "BILLING_ENVIRONMENT_MISMATCH", status: 503 })
-    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
-      blobs: expect.arrayContaining(["standing_check", "error", "env_mismatch"]),
-    }))
+    expectStandingMetric(writeDataPoint, ["standing_check", "error", "env_mismatch"])
     assertNoStripePii(writeDataPoint)
   })
 
@@ -652,14 +584,7 @@ describe("reconcileBilling payment standing", () => {
     ],
     [
       "disputes_list_failed",
-      () => {
-        const c = makeCharge({ disputed: true })
-        return makeStripeStub({
-          invoicePayments: asyncList([makeInvoicePayment(c, "charge")]),
-          chargesList: asyncList([c]),
-          disputesByCharge: { ch_latest: failingAsyncList(new Error("disputes 500")) },
-        })
-      },
+      () => makeDisputedStub(makeCharge({ disputed: true }), failingAsyncList(new Error("disputes 500"))),
     ],
   ] as const)("propagates transient Stripe failure (%s) without mutating entitlements", async (code, build) => {
     const { stripe } = build()
@@ -667,17 +592,9 @@ describe("reconcileBilling payment standing", () => {
 
     await expect(reconcileBilling(db, stripe, env, "u_owner")).rejects.toThrow()
     expect(mocked.billing.applyBillingPlan).not.toHaveBeenCalled()
-    expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
-      blobs: expect.arrayContaining([
-        "operation",
-        "billing.entitlement_standing",
-        "u_owner",
-        "billing",
-        "standing_check",
-        "error",
-        code,
-      ]),
-    }))
+    expectStandingMetric(writeDataPoint, [
+      "operation", "billing.entitlement_standing", "u_owner", "billing", "standing_check", "error", code,
+    ])
     assertNoStripePii(writeDataPoint)
   })
 
@@ -703,16 +620,18 @@ describe("reconcileBilling payment standing", () => {
       isFounder: true,
     })
     const disputedCharge = makeCharge({ disputed: true })
-    const { stripe } = makeStripeStub({
-      subscription: makeSubscription({
-        metadata: { alook_user_id: "u_owner", alook_attempt_id: "att_founder" },
-      }),
-      invoicePayments: asyncList([makeInvoicePayment(disputedCharge, "charge")]),
-      chargesList: asyncList([disputedCharge]),
-      disputesByCharge: {
-        ch_latest: asyncList([{ id: "dp_f", status: "needs_response", livemode: false }]),
+    const { stripe } = makeDisputedStub(
+      disputedCharge,
+      asyncList([{ id: "dp_f", status: "needs_response", livemode: false }]),
+      {
+        subscription: makeSubscription({
+          metadata: {
+            alook_user_id: "u_owner",
+            alook_attempt_id: "att_founder",
+          },
+        }),
       },
-    })
+    )
     const { env } = makeEnv()
 
     expect(await reconcileBilling(db, stripe, env, "u_owner")).toBe("ignored")

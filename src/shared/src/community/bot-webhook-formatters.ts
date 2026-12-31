@@ -1,5 +1,6 @@
 import type { BotImAttachmentRef, BotImProvider } from "../contracts/im-contract"
 import type { BotWebhookProvider } from "./bot-webhook"
+import { isRecord } from "./contract"
 
 export const BOT_IM_TEXT_MAX_LENGTH = 4_096
 export const BOT_WEBHOOK_INSTRUCTION_MAX_LENGTH = 500
@@ -20,10 +21,6 @@ export interface BotImEventLineInput {
   mentioned?: boolean
   time: string
   instruction?: string | null
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function asString(value: unknown): string | null {

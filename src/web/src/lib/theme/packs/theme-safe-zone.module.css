@@ -5,35 +5,9 @@
  * Modules scoping stays identical across Vite and Turbopack builds.
  */
 
-.conversationHost {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  user-select: none;
-  container-type: inline-size;
-}
-
-.sidebarHost {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  user-select: none;
-  container-type: inline-size;
-  contain: strict;
-  transform: translateZ(0);
-}
-
-.inviteHost {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  user-select: none;
-  container-type: inline-size;
-}
-
+.conversationHost,
+.sidebarHost,
+.inviteHost,
 .mainHost {
   position: absolute;
   inset: 0;
@@ -43,65 +17,55 @@
   container-type: inline-size;
 }
 
+.sidebarHost {
+  contain: strict;
+  transform: translateZ(0);
+}
+
 /* Safe boxes clear fixed chrome:
  * - Conversation: top 64px clears ChannelPinnedBar (top-2.5 + min-h-11 + 10px),
  *   bottom 120px clears ConversationFooterShell + 40px accessory slot.
  * - Sidebar: top 52px clears server header, bottom 76px clears UserBar (60px/68px + 8px).
  * - Invite: 16px breathing margin around card edges.
  */
-.convSafeBox {
+.convSafeBox,
+.sidebarSafeBox,
+.inviteSafeBox,
+.fullBleedBox {
   position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.convSafeBox {
   top: 64px;
   right: 16px;
   bottom: 120px;
   left: 16px;
-  overflow: hidden;
-  pointer-events: none;
 }
 
 .sidebarSafeBox {
-  position: absolute;
   top: 52px;
   right: 0;
   bottom: 76px;
   left: 0;
-  overflow: hidden;
-  pointer-events: none;
 }
 
 .inviteSafeBox {
-  position: absolute;
   inset: 16px;
-  overflow: hidden;
-  pointer-events: none;
 }
 
 .fullBleedBox {
-  position: absolute;
   inset: 0;
-  overflow: hidden;
-  pointer-events: none;
 }
 
-.convMotif {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.sidebarMotif {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.inviteMotif {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.mainMotif {
+.convMotif,
+.sidebarMotif,
+.inviteMotif,
+.mainMotif,
+.anchorBottom,
+.anchorFill,
+.spectrumBand {
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -117,51 +81,33 @@
   pointer-events: none;
 }
 
-.anchorTopRight {
+.anchorTopRight,
+.anchorBottomRight,
+.anchorBottomLeft,
+.anchorRight {
   position: absolute;
+  pointer-events: none;
+}
+
+.anchorTopRight {
   top: 0;
   right: 0;
-  pointer-events: none;
 }
 
 .anchorBottomRight {
-  position: absolute;
   right: 0;
   bottom: 0;
-  pointer-events: none;
 }
 
 .anchorBottomLeft {
-  position: absolute;
   bottom: 0;
   left: 0;
-  pointer-events: none;
-}
-
-.anchorBottom {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
 }
 
 .anchorRight {
-  position: absolute;
   inset-block: 0;
   right: 0;
   width: 100%;
-  pointer-events: none;
-}
-
-.anchorFill {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.spectrumBand {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
 }
 
 .ambientBackdropImage {
@@ -174,43 +120,40 @@
   user-select: none;
 }
 
-.r2RasterImage {
+.r2RasterImage,
+.r2CoverImage,
+.r2ContainFillImage,
+.topStripImage {
   display: block;
+  pointer-events: none;
+  user-select: none;
+}
+
+.r2RasterImage {
   height: auto;
   max-height: 100%;
   width: auto;
   max-width: 100%;
   object-fit: contain;
-  pointer-events: none;
-  user-select: none;
 }
 
 .r2CoverImage {
-  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  pointer-events: none;
-  user-select: none;
 }
 
 .r2ContainFillImage {
-  display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
-  pointer-events: none;
-  user-select: none;
 }
 
 .topStripImage {
-  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
   object-position: center top;
-  pointer-events: none;
-  user-select: none;
 }
 
 @container (max-width: 479px) {
@@ -226,10 +169,6 @@
 @container (min-width: 480px) and (max-width: 719px) {
   .convMotif {
     opacity: 0.65;
-  }
-
-  .convMotifCapped {
-    max-width: 140px;
   }
 }
 

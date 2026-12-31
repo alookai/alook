@@ -1,4 +1,8 @@
+import { utf8ByteLength } from "../lib/utf8";
 import { parseOpenPanelDeepLink } from "./app-action";
+import { isRecord } from "./contract";
+
+export { utf8ByteLength };
 
 export const LIVE_STATUS_SCHEMA_VERSION = 1 as const;
 export const LIVE_STATUS_MAX_BYTES = 1536;
@@ -108,10 +112,6 @@ function isPositiveSafeInt(value: unknown): value is number {
 
 function isNonNegativeSafeInt(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 9999;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
@@ -305,10 +305,6 @@ function normalizeRow(row: LiveStatusRowV1, fallbackUpdatedAtMs: number): LiveSt
     accent: row.accent,
     updatedAtMs,
   };
-}
-
-export function utf8ByteLength(value: string): number {
-  return textEncoder.encode(value).byteLength;
 }
 
 export function buildLiveStatusSnapshot(input: BuildLiveStatusSnapshotInput): LiveStatusSnapshotV1 {

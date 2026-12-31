@@ -1,8 +1,15 @@
 import { createLogger, type MobilePushDismissQueueTaskV1 } from "@alook/shared"
-import { recordWorkerAnalyticsEvent } from "@alook/shared/analytics"
 import { decrypt } from "@alook/shared/crypto"
 import { queries, type Database } from "@alook/shared/db"
-import { QUEUE_ANALYTICS_DEFAULTS } from "./analytics"
+import {
+  createCoalescedDeviceBatchContext,
+  createPushMetricRecorder,
+  getApnsConfig,
+  getFcmProjectConfig,
+  getFcmTokenConfig,
+  mergeExcludeInstallationId,
+  requiredEnv,
+} from "./mobile-push-shared"
 import { deriveDismissCollapseId, type PushDismissPayload } from "./notification-payload"
 import { sendApnsDismissNotification } from "./providers/apns"
 import { getPushProviderDiagnostic, type PushProvider, type PushProviderStage } from "./providers/diagnostics"
@@ -54,10 +61,10 @@ export function coalesceMobilePushDismissTasks(
     const readThroughSeq = prev.readThroughSeq !== undefined && task.readThroughSeq !== undefined
       ? Math.max(prev.readThroughSeq, task.readThroughSeq)
       : (prev.readThroughSeq ?? task.readThroughSeq)
-    const excludeInstallationId =
-      prev.excludeInstallationId !== undefined && prev.excludeInstallationId === task.excludeInstallationId
-        ? prev.excludeInstallationId
-        : undefined
+    const excludeInstallationId = mergeExcludeInstallationId(
+      prev.excludeInstallationId,
+      task.excludeInstallationId,
+    )
     merged.set(key, {
       version: 1,
       kind: "mobile-push-dismiss",
@@ -77,38 +84,15 @@ export function createMobilePushDismissBatchContext(
   tasks: readonly MobilePushDismissQueueTaskV1[],
   dependencies: Pick<MobilePushDismissDependencies, "listDevicesForUsers"> = defaultDependencies,
 ) {
-  const coalescedByKey = coalesceMobilePushDismissTasks(tasks)
-  const viewerIds = [...new Set([...coalescedByKey.values()].map((t) => t.viewerUserId))]
-  let devicesPromise: ReturnType<typeof dependencies.listDevicesForUsers> | null = null
-  const inFlightByKey = new Map<string, Promise<MobilePushDismissResult>>()
-  const loadDevices = () => {
-    if (!devicesPromise) {
-      devicesPromise = viewerIds.length === 0
-        ? Promise.resolve(new Map())
-        : dependencies.listDevicesForUsers(db, viewerIds)
-    }
-    return devicesPromise
-  }
-  return {
-    resolveTask: (task: MobilePushDismissQueueTaskV1) => coalescedByKey.get(mobilePushDismissGroupKey(task)) ?? task,
-    getActiveDevices: async (viewerUserId: string) => (await loadDevices()).get(viewerUserId) ?? [],
-    runOnce: (key: string, execute: () => Promise<MobilePushDismissResult>): Promise<MobilePushDismissResult> => {
-      let pending = inFlightByKey.get(key)
-      if (!pending) {
-        pending = execute()
-        inFlightByKey.set(key, pending)
-      }
-      return pending
-    },
-  }
+  return createCoalescedDeviceBatchContext<MobilePushDismissQueueTaskV1, MobilePushDismissResult>(
+    db,
+    coalesceMobilePushDismissTasks(tasks),
+    mobilePushDismissGroupKey,
+    dependencies.listDevicesForUsers,
+  )
 }
 
 export type MobilePushDismissBatchContext = ReturnType<typeof createMobilePushDismissBatchContext>
-
-function required(value: string | undefined, name: string): string {
-  if (!value) throw new Error(`${name} is not configured`)
-  return value
-}
 
 export async function processMobilePushDismiss(
   db: Database,
@@ -135,28 +119,7 @@ export async function processMobilePushDismiss(
       issuedAtMs: task.issuedAtMs,
     }
     const collapseId = await dependencies.deriveCollapseId(payload)
-    const recordMetric = (
-      provider: PushProvider,
-      platform: string,
-      outcome: "ok" | "error",
-      durationMs: number,
-      errorCode?: string,
-    ) => {
-      recordWorkerAnalyticsEvent(
-        env.ANALYTICS,
-        {
-          kind: "operation",
-          name: "push.dismiss",
-          actorId: task.viewerUserId,
-          surface: provider,
-          target: platform,
-          outcome,
-          ...(errorCode ? { errorCode } : {}),
-          durationMs,
-        },
-        QUEUE_ANALYTICS_DEFAULTS,
-      )
-    }
+    const metrics = createPushMetricRecorder(env.ANALYTICS, "push.dismiss", task.viewerUserId)
 
     const results = await Promise.all(devices.map(async (device) => {
       const startedAt = Date.now()
@@ -165,7 +128,7 @@ export async function processMobilePushDismiss(
       try {
         const providerToken = dependencies.decrypt(
           device.providerTokenEncrypted,
-          required(env.ENCRYPTION_KEY, "ENCRYPTION_KEY"),
+          requiredEnv(env.ENCRYPTION_KEY, "ENCRYPTION_KEY"),
         )
         stage = "credential_fingerprint"
         const providerResult = device.platform === "ios"
@@ -174,22 +137,14 @@ export async function processMobilePushDismiss(
               providerEnvironment: device.providerEnvironment,
               collapseId,
               payload,
-              config: {
-                teamId: required(env.APNS_TEAM_ID, "APNS_TEAM_ID"),
-                keyId: required(env.APNS_KEY_ID, "APNS_KEY_ID"),
-                privateKey: required(env.APNS_PRIVATE_KEY, "APNS_PRIVATE_KEY"),
-                topic: required(env.APNS_TOPIC, "APNS_TOPIC"),
-              },
+              config: getApnsConfig(env),
             })
           : await dependencies.sendFcmDismiss({
               providerToken,
-              accessToken: await dependencies.getFcmAccessToken({
-                clientEmail: required(env.FCM_CLIENT_EMAIL, "FCM_CLIENT_EMAIL"),
-                privateKey: required(env.FCM_PRIVATE_KEY, "FCM_PRIVATE_KEY"),
-              }),
+              accessToken: await dependencies.getFcmAccessToken(getFcmTokenConfig(env)),
               collapseId,
               payload,
-              config: { projectId: required(env.FCM_PROJECT_ID, "FCM_PROJECT_ID") },
+              config: getFcmProjectConfig(env),
             })
 
         if (providerResult.outcome === "invalid-token") {
@@ -208,18 +163,12 @@ export async function processMobilePushDismiss(
             durationMs: Date.now() - startedAt,
           })
         }
-        recordMetric(
-          provider,
-          device.platform,
-          providerResult.outcome === "sent" ? "ok" : "error",
-          Date.now() - startedAt,
-          providerResult.outcome !== "sent" ? providerResult.outcome.replace(/-/g, "_") : undefined,
-        )
+        metrics.recordOutcome(provider, device.platform, providerResult.outcome, Date.now() - startedAt)
         return providerResult.outcome
       } catch (error) {
         const durationMs = Date.now() - startedAt
         const diagnostic = getPushProviderDiagnostic(error, provider, stage)
-        recordMetric(provider, device.platform, "error", durationMs, diagnostic.stage)
+        metrics.recordError(provider, device.platform, durationMs, diagnostic.stage)
         log.warn("mobile_push_dismiss_device_failed", {
           viewerUserId: task.viewerUserId,
           targetId: task.targetId ?? null,

@@ -1,6 +1,7 @@
 import type * as http from "node:http";
 import type { URL } from "node:url";
 import type { ComputerDriver, ComputerErrorCode } from "@alook/computer-driver";
+import { isRecord as isPlainObject } from "@alook/shared";
 import { openAndSealTunnel, type MachineE2eeKeyPair } from "../clones/e2ee.js";
 import { tunnelErrFrame, type PeerKeyPinStore, type TunnelReplayGuard } from "../clones/e2ee-trust.js";
 import { gateRemoteTunnelIngress, type DaemonGateway } from "../auth/daemon-gateway.js";
@@ -193,10 +194,6 @@ export function createLazyComputerDriverController(
       await Promise.allSettled(entries.map(disposePending));
     },
   };
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 export interface ComputerHttpResult {
