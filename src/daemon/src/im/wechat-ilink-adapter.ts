@@ -197,6 +197,7 @@ export class WeChatIlinkAdapter {
             this.qrAbort = null;
           }
         },
+        onOpTelemetry: this.callbacks.onOpTelemetry,
       },
       requestId,
       abort.signal,
@@ -227,6 +228,7 @@ export class WeChatIlinkAdapter {
             },
             saveState: () => this.saveState(),
             onSessionExpired: () => this.handleSessionExpired(),
+            onOpTelemetry: this.callbacks.onOpTelemetry,
           },
           abort.signal,
         ),
@@ -260,6 +262,7 @@ export class WeChatIlinkAdapter {
         cdnBaseUrl: this.cdnBaseUrl,
         logger: this.logger,
         onSessionExpired: () => this.handleSessionExpired(),
+        ...(this.callbacks.onOpTelemetry ? { onOpTelemetry: this.callbacks.onOpTelemetry } : {}),
         isStopped: () => this.stopped,
         signal: this.stopAbort.signal,
         ...(opts?.isWriteAlive ? { isWriteAlive: opts.isWriteAlive } : {}),

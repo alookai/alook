@@ -33,6 +33,12 @@ const DAEMON_UPDATE_STATUS_MESSAGES: Readonly<Record<DaemonUpdateStatusCode, str
   node_unsupported: "This machine’s Node.js version is too old for this update.",
   rollback_ready: "Update failed to start and rolled back to the previous version.",
   replacement_failed: "Alook couldn’t restart after updating. Try again or update manually on this machine.",
+  minisign_failed: "Update signature check failed. Try again or update manually on this machine.",
+  sha256_mismatch: "Update integrity check failed. Try again or update manually on this machine.",
+  size_mismatch: "Update download size check failed. Try again or update manually on this machine.",
+  downgrade_rejected: "Update was rejected because it is older than the minimum required version.",
+  slot_health_failed: "Downloaded update failed its startup health check. Try again or update manually.",
+  slot_lock_timeout: "Another update is already in progress on this machine. Wait a moment and try again.",
   helper_started: "Update started.",
   update_failed: "Update didn’t finish. Try again or update manually on this machine.",
 }
@@ -330,7 +336,7 @@ export function handleMachineUpdateStatus(
   const current = store.entries.get(event.machineId)
   const wasActive = isMachineUpdateActive(current)
   const alreadyReported = current?.phase === "failed" && current.outcomeReported === true
-  const reason = DAEMON_UPDATE_STATUS_MESSAGES[event.code]
+  const reason = DAEMON_UPDATE_STATUS_MESSAGES[event.code] ?? DAEMON_UPDATE_STATUS_MESSAGES.update_failed
   store.entries.set(event.machineId, {
     phase: "failed",
     requestId: current?.requestId ?? nextRequestId(),

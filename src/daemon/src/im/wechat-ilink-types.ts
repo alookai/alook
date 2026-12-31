@@ -1,4 +1,5 @@
 import type { Logger } from "../logger.js";
+import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import type {
   DaemonImTriggerConfig,
   ImStatusFrame,
@@ -94,6 +95,7 @@ export interface WeChatAdapterCallbacks {
   pollTimeoutMs?: number;
   inboundRetryDelayMs?: number;
   cdnBaseUrl?: string;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
   logger?: WeChatLogger;
 }
 

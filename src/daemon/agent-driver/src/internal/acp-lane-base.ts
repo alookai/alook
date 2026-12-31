@@ -199,10 +199,18 @@ export abstract class AcpLaneBase<
       }
       if (this.processStartError) throw this.processStartError;
       if (this.processTerminal || this.isClosed()) {
-        throw new Error(`${this.config.label} process exited during startup`);
+        throw Object.assign(
+          new Error(`${this.config.label} process exited during startup`),
+          { code: "acp_pre_ready_exit" },
+        );
       }
       const sessionId = this.sessionId;
-      if (!sessionId) throw new Error(`${this.config.label} handshake completed without a session id`);
+      if (!sessionId) {
+        throw Object.assign(
+          new Error(`${this.config.label} handshake completed without a session id`),
+          { code: "acp_no_session_id" },
+        );
+      }
       this.beforeReady?.(sessionId);
       this.processActivated = true;
       this.ready = true;
@@ -232,13 +240,19 @@ export abstract class AcpLaneBase<
       }
       const mapped = this.mapStartError?.(error);
       if (mapped) return mapped;
+      const errCode = error && typeof error === "object" && "code" in error
+        ? (error as { code?: unknown }).code
+        : undefined;
+      const isAcpCode = typeof errCode === "string" && errCode.startsWith("acp_");
       const details = getSpawnFailureDetails(error)
         ?? this.spawnFailureDetails
-        ?? classifySpawnErrorIfErrno(
-          error,
-          this.ctx.workingDirectory,
-          process.platform === "win32" ? "supervisor_powershell" : "target_binary",
-        );
+        ?? (isAcpCode
+          ? undefined
+          : classifySpawnErrorIfErrno(
+            error,
+            this.ctx.workingDirectory,
+            process.platform === "win32" ? "supervisor_powershell" : "target_binary",
+          ));
       if (details) {
         return {
           ok: false,
@@ -483,15 +497,23 @@ export abstract class AcpLaneBase<
         ...options.newParams,
       }));
     }
-    if (!session) throw new Error(`${this.config.label} did not return a valid session response`);
+    if (!session) {
+      throw Object.assign(
+        new Error(`${this.config.label} did not return a valid session response`),
+        { code: "acp_no_session_id" },
+      );
+    }
     const returnedSessionId = session.sessionId;
     if (requestedSessionId) {
       if (
         returnedSessionId !== undefined
         && (typeof returnedSessionId !== "string" || !returnedSessionId.trim())
       ) {
-        throw new Error(
-          options.invalidResumeSessionIdMessage ?? `${this.config.label} did not return a valid session id`,
+        throw Object.assign(
+          new Error(
+            options.invalidResumeSessionIdMessage ?? `${this.config.label} did not return a valid session id`,
+          ),
+          { code: "acp_no_session_id" },
         );
       }
       if (typeof returnedSessionId === "string" && returnedSessionId !== requestedSessionId) {
@@ -502,7 +524,10 @@ export abstract class AcpLaneBase<
       this.sessionId = requestedSessionId;
     } else {
       if (typeof returnedSessionId !== "string" || !returnedSessionId.trim()) {
-        throw new Error(`${this.config.label} did not return a valid session id`);
+        throw Object.assign(
+          new Error(`${this.config.label} did not return a valid session id`),
+          { code: "acp_no_session_id" },
+        );
       }
       this.sessionId = returnedSessionId;
     }
@@ -530,7 +555,12 @@ export abstract class AcpLaneBase<
       const pending = this.pending.get(id);
       if (!pending || pending.kind !== "call") return;
       this.pending.delete(id);
-      pending.reject(new Error(`${this.config.label} ${method} timed out`));
+      const timeoutCode = method === "initialize"
+        ? "acp_init_timeout"
+        : method === "session/new"
+          ? "acp_session_new_timeout"
+          : "acp_rpc_timeout";
+      pending.reject(Object.assign(new Error(`${this.config.label} ${method} timed out`), { code: timeoutCode }));
     }, timeoutMs);
     timer?.unref?.();
     this.pending.set(id, { kind: "call", method, resolve, reject, ...(timer ? { timer } : {}) });

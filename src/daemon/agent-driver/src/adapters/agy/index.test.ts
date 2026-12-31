@@ -1446,7 +1446,7 @@ describe("Antigravity CLI native ACP", () => {
         reason: "runtime_unavailable",
         error: {
           category: "process",
-          code: "failed_to_start",
+          code: "transient_start_failure",
           retryable: true,
           message: expect.stringContaining("Antigravity CLI model catalog is temporarily unavailable"),
         },
@@ -1457,7 +1457,7 @@ describe("Antigravity CLI native ACP", () => {
       expect(a3.child.kill).toHaveBeenCalled();
       expect(await exhausted.session.closed).toMatchObject({
         outcome: "failed_to_start",
-        error: { code: "failed_to_start", retryable: true },
+        error: { code: "transient_start_failure", retryable: true },
       });
     } finally {
       await exhausted.close();

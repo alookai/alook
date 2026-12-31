@@ -46,6 +46,36 @@ import {
   finishSession,
 } from "./logical-session-lifecycle.js";
 
+export const PRESERVED_SPAWN_ERROR_CODES: ReadonlySet<string> = new Set<string>([
+  "acp_init_timeout",
+  "acp_session_new_timeout",
+  "acp_rpc_timeout",
+  "acp_pre_ready_exit",
+  "acp_no_session_id",
+  "not_installed",
+  "enoent",
+  "eacces",
+  "claude_root_not_allowed",
+  "unsafe_windows_shell_args",
+  "transient_start_failure",
+]);
+
+function resolveSpawnFailureCode(error: unknown, spawnDetails?: { errno?: unknown }): string {
+  if (error instanceof TransientStartFailureError) return "transient_start_failure";
+  const rawCode = error && typeof error === "object" && "code" in error
+    ? (error as { code?: unknown }).code
+    : undefined;
+  if (typeof rawCode === "string") {
+    const normalized = rawCode.trim().toLowerCase();
+    if (PRESERVED_SPAWN_ERROR_CODES.has(normalized)) return normalized;
+  }
+  if (typeof spawnDetails?.errno === "string") {
+    const normalizedErrno = spawnDetails.errno.trim().toLowerCase();
+    if (PRESERVED_SPAWN_ERROR_CODES.has(normalizedErrno)) return normalizedErrno;
+  }
+  return "failed_to_start";
+}
+
 export function queueCommand<Specs, Id extends BackendId<Specs>>(
   ctx: LogicalSessionContext<Specs, Id>,
   message: AgentMessage,
@@ -313,7 +343,7 @@ async function startSessionTurn<Specs, Id extends BackendId<Specs>>(
         )
         : driverError(
           "process",
-          "failed_to_start",
+          resolveSpawnFailureCode(error, spawnDetails),
           error instanceof TransientStartFailureError || error instanceof SpawnStartFailureError
             ? error.message
             : (() => {

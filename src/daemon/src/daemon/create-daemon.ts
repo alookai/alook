@@ -36,6 +36,7 @@ import { PiiStore } from "../pii/store.js";
 import { createMemoryTurnTracker } from "../memory/turn-diff.js";
 import { MemoryReminder } from "../memory/size-reminder.js";
 import { LocalTriggerManager } from "../triggers/manager.js";
+import { buildCloneTurnTelemetryEvent } from "../telemetry/op-telemetry-buffer.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
 import { removeManagedBotDirectory } from "../cli/daemon-storage-cleanup.js";
@@ -221,6 +222,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       wakeCooldownRef?.clearPool(pool);
       void accountCoordinator.notifyLoginCompleted(pool, accountId).catch(() => {});
     },
+    onOpTelemetry: (event) => telemetryRef?.recordOpTelemetry(event),
     onLog: (level, message, fields) => {
       if (level === "warn") log.warn(message, fields);
       else log.info(message, fields);
@@ -274,6 +276,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getRouter: () => router,
     getBotSync: () => botSync,
+    onOpTelemetry: telemetry.recordOpTelemetry,
   });
 
   const allowedTimelineAgentIds = () => (botSyncRef?.isBotCacheReady() ? botSyncRef.listBotIds() : undefined);
@@ -404,6 +407,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     accountCoordinator,
     getManager: () => managerRef,
     activeAccountIdFor,
+    onOpTelemetry: telemetry.recordOpTelemetry,
     ...(opts.clockNow ? { now: opts.clockNow } : {}),
     log,
   });
@@ -524,32 +528,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onCloneProviderQuota: ({ agentId, backendId, quota, accountId }) => {
       telemetry.handleProviderQuota({ agentId, backendId, quota, accountId });
     },
-    onCloneTurnEnded: ({ agentId, backendId, endReason, durationMs }) => {
+    onCloneTurnEnded: ({ agentId, backendId, endReason, errorCode, durationMs }) => {
       if (!botSync.hasBot(agentId)) return;
       telemetry.recordTurnEndReason(agentId, endReason);
-      const outcome = endReason === "stall_timeout" || endReason === "admission_timeout"
-        ? "timeout"
-        : endReason === "interrupted" || endReason === "lifecycle_reset"
-          ? "cancelled"
-          : endReason === "errored" || endReason === "abnormal_exit"
-            ? "error"
-            : "ok";
-      telemetry.recordOpTelemetry({
-        kind: "operation",
-        name: "daemon.agent_turn",
-        surface: backendId ?? "unknown",
-        target: "clone_turn",
-        outcome,
-        ...(outcome === "error" || outcome === "timeout" ? { errorCode: endReason } : {}),
-        endReason,
-        durationMs,
-      });
+      telemetry.recordOpTelemetry(buildCloneTurnTelemetryEvent({ backendId, endReason, errorCode, durationMs }));
     },
-    onCloneMemoryTokenTelemetry: (event) => telemetry.recordOpTelemetry({
-      kind: "operation",
-      name: "daemon.memory_token_reminder",
-      ...event,
-    }),
+    onCloneMemoryTokenTelemetry: (event) =>
+      telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.memory_token_reminder", ...event }),
     onOpTelemetry: telemetry.recordOpTelemetry,
     activeAccountIdFor,
     resolveAccountEnv,
@@ -586,16 +571,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     deliver: (agentId, message) => (
       managerRef ? deliverToRegisteredAgent(managerRef, agentId, { ...message, ephemeral: true }) : false
     ),
-    onSizeTelemetry: (event) => telemetry.recordOpTelemetry({
-      kind: "operation",
-      name: "daemon.memory_size_reminder",
-      ...event,
-    }),
-    onTokenTelemetry: (event) => telemetry.recordOpTelemetry({
-      kind: "operation",
-      name: "daemon.memory_token_reminder",
-      ...event,
-    }),
+    onSizeTelemetry: (event) =>
+      telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.memory_size_reminder", ...event }),
+    onTokenTelemetry: (event) =>
+      telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.memory_token_reminder", ...event }),
     onLog: (level, msg, fields) => log[level](msg, fields),
     ...opts.memorySizeReminderClock,
   });
@@ -622,6 +601,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onActiveCountChange: (count) => {
       selfSleepScheduler?.setHasActiveLocalTriggers(count > 0);
     },
+    onOpTelemetry: telemetry.recordOpTelemetry,
     log: log.child("local-triggers"),
   });
   localTriggersRef = localTriggers;
@@ -723,6 +703,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       daemonDataDir: opts.daemonDataDir,
       installSource,
       localServices,
+      onOpTelemetry: telemetry.recordOpTelemetry,
       logger: log.child("local-bridge"),
     })
     : null;
@@ -885,7 +866,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   wsHandlersRef = registerDaemonWsHandlers({
     opts, channel, imConnectorManager, runtimeUpdater, accountsService, localPiiStore, localTriggers, inboxAckBeacons,
     selfMachineId: opts.machineId, e2eeKey, peerKeyPinStore, replayGuard: tunnelReplayGuard,
-    ...(ownerIngress ? { ownerIngress, onOpTelemetry: telemetry.recordOpTelemetry } : {}),
+    ...(ownerIngress ? { ownerIngress } : {}),
+    onOpTelemetry: telemetry.recordOpTelemetry,
+    recordPiiTelemetry: telemetry.recordPiiTelemetry,
     computerController, selfSleepScheduler, botSync, recovery, stopSignal: stopAbort.signal, log,
     isStopping: () => stopping,
     getFollowWatchdog: () => followSync.getWatchdog(),
@@ -928,6 +911,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     } : null,
     stop: () => {
       if (stopPromise) return stopPromise;
+      try { telemetry.flushOpTelemetry(); } catch {}
       stopping = true;
       stopAbort.abort();
       telemetry.stopQuotaRefreshTimer();

@@ -176,7 +176,10 @@ export async function daemonReplace(opts: {
         await withManagedCurrentLock(managedRoot!, () => {
           const cur = readManagedCurrentPointer(managedRoot!);
           if (!cur || !releaseVersionGte(currentVersion, cur.minSecurityVersion)) {
-            throw new Error(`slot ${currentVersion} below current minSecurityVersion floor before resume`);
+            throw Object.assign(
+              new Error(`slot ${currentVersion} below current minSecurityVersion floor before resume`),
+              { code: "downgrade_rejected" },
+            );
           }
         }, opts.lockTimeoutMs);
       }

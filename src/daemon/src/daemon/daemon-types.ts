@@ -101,6 +101,8 @@ export interface CreateDaemonOptions {
   machineKey: string;
   /** Server HTTP base, e.g. http://127.0.0.1:4517 (enroll + data plane upstream). */
   serverUrl: string;
+  /** Optional native analytics HTTP base; empty string disables pre-WS/fallback native HTTPS. */
+  analyticsServerUrl?: string;
   /** Server control-plane ws base, e.g. ws://127.0.0.1:4518. */
   serverWsUrl: string;
   /** Builds the real `ws` client (injected so this module has no hard ws dep). */

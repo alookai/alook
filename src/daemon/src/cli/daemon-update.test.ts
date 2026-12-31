@@ -27,6 +27,7 @@ vi.mock("./daemon-state.js", async (importOriginal) => ({
 
 import { readDaemonVersion } from "../version";
 import { daemonReplace } from "./daemon-update";
+import { classifyManagedSlotExitOutput } from "./managed-slot-update";
 import {
   DEFAULT_HELPER_TIMEOUT_MS,
   DEFAULT_RETRY_DELAYS_MS,
@@ -1439,6 +1440,19 @@ describe("daemon self-update lifecycle", () => {
         .rejects.toThrow(/rollback_child_still_alive/);
       expect(fs.existsSync(path.join(daemonDir, "daemon.replace.lock"))).toBe(true);
       expect(fs.existsSync(lastUpdateStatusPath(baseDir, machineId))).toBe(true);
+      fs.rmSync(path.join(daemonDir, "daemon.replace.lock"), { force: true });
+
+      // 3. Pre-resume minSecurityVersion floor violation emits downgrade_rejected in update.log.
+      const floorReq = "request_pre_resume_floor_fail";
+      writePid(owner.ownerToken);
+      writeCurrentPointer(managedRoot);
+      writeManagedSlotIntent(owner, floorReq, { manifestTimestamp: 1766000070, publishedAt: "2026-12-24T01:10:00Z" });
+      lifecycleMocks.stopExactDaemonPid.mockImplementationOnce(async () => {
+        writeCurrentPointer(managedRoot, { currentSlot: currentVer, minSecurityVersion: "99.99.99" });
+      });
+      await expect(daemonReplace({ id: machineId, baseDir, requestId: floorReq })).rejects.toThrow();
+      const floorLog = fs.readFileSync(path.join(daemonDir, "update.log"), "utf8");
+      expect(classifyManagedSlotExitOutput(floorLog)).toBe("downgrade_rejected");
     }, { setEnv: true });
   });
 

@@ -10,6 +10,11 @@ import {
 } from "@alook/shared";
 import type { OwnerAuthErrorCode } from "@alook/shared/owner-auth";
 import { clampTimeoutMs } from "../util/security.js";
+import {
+  classifyWsSocketError,
+  classifyWsUpgradeStatus,
+  WsTelemetryTracker,
+} from "../telemetry/native-analytics.js";
 import type {
   HostControlChannel,
   HostCommand,
@@ -43,6 +48,7 @@ import {
   type WakeDesiredListener,
   type WakeIngressSource,
   type WsControlChannelOpts,
+  type WsControlTelemetryEvent,
 } from "./ws-control-channel-types.js";
 
 export {
@@ -57,6 +63,7 @@ export {
   type WebSocketFactory,
   type WebSocketLike,
   type WsControlChannelOpts,
+  type WsControlTelemetryEvent,
 } from "./ws-control-channel-types.js";
 
 /** Heartbeat: how often we ping the server WebSocket. */
@@ -98,6 +105,7 @@ export class WsControlChannel implements HostControlChannel {
   private attempt = 0;
   private hasOpenedOnce = false;
   private disconnectedAtMs: number | null = null;
+  private readonly telemetryTracker = new WsTelemetryTracker();
   private consecutiveAuth401s = 0;
   private identityVerifyInFlight: Promise<void> | null = null;
   private identityVerifyEpoch = 0;
@@ -132,6 +140,7 @@ export class WsControlChannel implements HostControlChannel {
     this.clearAuditRetry();
     this.identityVerifyEpoch += 1;
     this.consecutiveAuth401s = 0;
+    this.telemetryTracker.resetEpisode();
     const previous = this.ws;
     this.ws = null;
     previous?.close();
@@ -144,6 +153,7 @@ export class WsControlChannel implements HostControlChannel {
     this.closedByUser = true;
     this.identityVerifyEpoch += 1;
     this.consecutiveAuth401s = 0;
+    this.telemetryTracker.resetEpisode();
     this.clearReconnect();
     this.clearHeartbeat();
     this.clearAuditRetry();
@@ -550,6 +560,7 @@ export class WsControlChannel implements HostControlChannel {
     ws.on("open", () => {
       if (!this.ownsSocket(ws)) return;
       this.consecutiveAuth401s = 0;
+      this.telemetryTracker.resetEpisode();
       this.identityVerifyEpoch += 1;
       this.statusValue = "open";
       const isInitialConnect = !this.hasOpenedOnce;
@@ -588,6 +599,10 @@ export class WsControlChannel implements HostControlChannel {
       const owned = this.ownsSocket(ws);
       const statusCode = typeof res?.statusCode === "number" ? res.statusCode : undefined;
       if (owned) {
+        this.emitTelemetry(this.telemetryTracker.recordConnectError(
+          classifyWsUpgradeStatus(statusCode),
+          this.hasOpenedOnce,
+        ));
         if (statusCode === 401) {
           sawAuth401ThisSocket = true;
           this.consecutiveAuth401s += 1;
@@ -606,7 +621,15 @@ export class WsControlChannel implements HostControlChannel {
     });
     ws.on("close", (code?: number, reason?: unknown) => this.onSocketClosed(ws, code, reason, sawAuth401ThisSocket));
 
-    ws.on("error", () => {});
+    ws.on("error", (err?: unknown) => {
+      if (!this.ownsSocket(ws)) return;
+      this.emitTelemetry(this.telemetryTracker.recordConnectError(classifyWsSocketError(err), this.hasOpenedOnce));
+    });
+  }
+
+  private emitTelemetry(event: WsControlTelemetryEvent | null): void {
+    if (!event) return;
+    try { this.opts.onTelemetry?.(event); } catch {}
   }
 
   private triggerIdentityVerification(): void {
@@ -640,6 +663,7 @@ export class WsControlChannel implements HostControlChannel {
           this.statusValue = "closed";
           try { active?.close(); } catch {}
           this.log.error("machine identity returned 401 after consecutive WS 401s — stopping reconnect");
+          this.emitTelemetry({ kind: "auth_rejected", errorCode: "auth_401_verified" });
           this.opts.onAuthRejected?.({ reason: "auth_401_verified" });
         } else if (outcome === "valid") {
           this.consecutiveAuth401s = 0;
@@ -675,6 +699,7 @@ export class WsControlChannel implements HostControlChannel {
         ? frame.deletedBotIds.filter((entry): entry is string => typeof entry === "string" && entry.length > 0)
         : undefined;
       this.log.error("AUTH_REJECTED received — machine key rejected, not reconnecting");
+      this.emitTelemetry({ kind: "auth_rejected", errorCode: reason ?? "auth_rejected" });
       this.opts.onAuthRejected?.(
         reason
           ? { reason, ...(deletedBotIds && deletedBotIds.length > 0 ? { deletedBotIds } : {}) }
@@ -844,6 +869,7 @@ export class WsControlChannel implements HostControlChannel {
       this.statusValue = "closed";
       return;
     }
+    this.emitTelemetry(this.telemetryTracker.recordClose(code, this.hasOpenedOnce));
     if (this.disconnectedAtMs === null) this.disconnectedAtMs = this.now();
     this.scheduleReconnect();
   }

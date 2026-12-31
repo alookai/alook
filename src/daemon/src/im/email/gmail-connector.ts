@@ -20,6 +20,8 @@ import {
 } from "@alook/shared";
 import type { Logger } from "../../logger.js";
 import type { DaemonImTriggerConfig } from "../../server/contract.js";
+import { classifyImError } from "../../telemetry/native-analytics.js";
+import { emitOpError, type DaemonOpEvent } from "../../telemetry/op-telemetry-buffer.js";
 import { clampTimeoutMs } from "../../util/security.js";
 import {
   GMAIL_DRAFTS_MAILBOX,
@@ -65,6 +67,7 @@ export interface GmailConnectorOpts {
   imapTestTransport?: ImapTransportOverride;
   smtpTestTransport?: SmtpTransportOverride;
   disableBackgroundLoop?: boolean;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
   logger?: Pick<Logger, "debug" | "info" | "warn" | "error">;
 }
 export interface ResolvedOutboundTarget {
@@ -283,6 +286,12 @@ export class GmailConnector {
     this.store.saveCursor({ uidValidity, lastUid: uid, updatedAt: new Date().toISOString() });
   }
 
+  private recordError(target: "connect" | "poll" | "send", err: unknown, protocol: "imap" | "smtp"): void {
+    if (this.stopped) return;
+    const { outcome, errorCode } = classifyImError(err, { protocol });
+    emitOpError(this.opts.onOpTelemetry, "daemon.im", "gmail", target, errorCode, outcome);
+  }
+
   async connectWithAppPassword(
     accountEmail: string,
     appPassword: string,
@@ -305,6 +314,7 @@ export class GmailConnector {
       await imap.login(email, appPassword);
       await imap.selectMailbox(this.folderOrLabel);
     } catch (err) {
+      this.recordError("connect", err, "imap");
       return fail(err);
     } finally {
       await imap.logout();
@@ -316,6 +326,7 @@ export class GmailConnector {
     try {
       await this.smtpClient().verifyCredentials(email, appPassword);
     } catch (err) {
+      this.recordError("connect", err, "smtp");
       return fail(err);
     }
     if (this.stopped) {
@@ -563,6 +574,7 @@ export class GmailConnector {
       });
     } catch (err) {
       this.lastError = sanitizeEmailTransportError(err);
+      this.recordError("poll", err, "imap");
       throw err;
     } finally {
       this.polling = false;
@@ -738,12 +750,17 @@ export class GmailConnector {
     if (!isWriteAlive()) throw createEmailFencedError();
     const creds = this.store.loadCredentials();
     if (!creds) throw new Error("Gmail account is not connected");
-    const res = await this.smtpClient({ isWriteAlive }).sendMessage(
-      creds.accountEmail,
-      creds.appPassword,
-      { ...input, from: creds.accountEmail, includeBccHeader: false },
-    );
-    if (!this.stopped) this.store.recordSentMessageId(res.messageId);
-    return { messageId: res.messageId, accountEmail: creds.accountEmail };
+    try {
+      const res = await this.smtpClient({ isWriteAlive }).sendMessage(
+        creds.accountEmail,
+        creds.appPassword,
+        { ...input, from: creds.accountEmail, includeBccHeader: false },
+      );
+      if (!this.stopped) this.store.recordSentMessageId(res.messageId);
+      return { messageId: res.messageId, accountEmail: creds.accountEmail };
+    } catch (err) {
+      this.recordError("send", err, "smtp");
+      throw err;
+    }
   }
 }

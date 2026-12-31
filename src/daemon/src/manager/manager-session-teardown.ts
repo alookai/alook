@@ -1,5 +1,6 @@
 import type { AgentMessage, AgentSessionResult, BuiltinBackendId } from "@alook/agent-driver";
 import type { TurnEndReason } from "@alook/shared";
+import { sanitizeExitErrorCode } from "../telemetry/native-analytics.js";
 import type { AgentMsg, ManagerEvent } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
 import { abortUnreadForAccountRollover } from "./manager-delivery-pipeline.js";
@@ -29,7 +30,7 @@ function extractSpawnDiagnostics(details: unknown): { spawnStage?: string; errno
 }
 
 function formatSpawnTelemetryErrorCode(reason: string, spawnStage?: string, errno?: string): string {
-  if (reason !== "failed_to_start" || !spawnStage) return reason;
+  if (!spawnStage || (reason !== "failed_to_start" && reason !== "enoent" && reason !== "eacces")) return reason;
   const slug = errno ? `spawn.${spawnStage}.${errno.toLowerCase()}` : `spawn.${spawnStage}`;
   return slug.length <= 48 ? slug : `spawn.${spawnStage}`;
 }
@@ -152,7 +153,7 @@ export function createSessionLifecycleHandlers(
       reason,
       auditMessage,
     );
-    if (reason === "authentication_required" || reason === "failed_to_start") {
+    if (reason !== "reset_required" && reason !== "incompatible_configuration") {
       try {
         const runtimeCfg = host.appliedRuntimeConfigs.get(agentId) ?? host.runtimeConfigs.get(agentId);
         const hasCustomEndpoint = runtimeCfg?.provider?.kind === "custom";
@@ -329,7 +330,7 @@ export function createSessionLifecycleHandlers(
             surface: driverId,
             target: "bot_turn",
             outcome,
-            ...(outcome === "error" ? { errorCode: "abnormal_exit" } : {}),
+            ...(outcome === "error" ? { errorCode: sanitizeExitErrorCode(exitSignal, exitCode) } : {}),
             endReason: teardownEndReason,
             durationMs: state.turnStartedAtMs !== null ? Math.max(0, host.now() - state.turnStartedAtMs) : 0,
           });

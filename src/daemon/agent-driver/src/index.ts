@@ -7,3 +7,4 @@ export {
   BUILTIN_BACKEND_IDS,
   capabilitiesFor as getBuiltinBackendCapabilities,
 } from "./registry.js";
+export { PRESERVED_SPAWN_ERROR_CODES } from "./controller/logical-session-admission.js";

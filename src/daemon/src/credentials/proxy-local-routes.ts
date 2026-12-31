@@ -292,6 +292,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         piiAlertCooldowns,
         piiErrorAlertCooldownMs,
         sendOwnerApprovalCard,
+        onOpTelemetry,
         log,
         assertWriteAlive,
         isWriteAlive: createLocalWriteAliveCheck(res, broker, authHeader, botWriteFence, writeFenceToken),

@@ -9,7 +9,9 @@ import type { MachineAccountsService } from "../accounts/account-service.js";
 import type { DaemonGateway } from "../auth/daemon-gateway.js";
 import { createScheduleSeedController } from "../auth/owner-schedule-ledger.js";
 import { applyImDeltaToCeiling, pickImCeilingFields, type ImPolicyDelta } from "../auth/owner-trust-store.js";
-import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
+import { classifyImError } from "../telemetry/native-analytics.js";
+import { emitOpError, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
+import { PiiError } from "../pii/evaluator.js";
 import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
 import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
 import type { PeerKeyPinStore, TunnelReplayGuard } from "../clones/e2ee-trust.js";
@@ -56,11 +58,13 @@ export interface DaemonImConnectorDeps {
   getManager: () => AgentProcessManager | null;
   getRouter: () => AgentRouter | null;
   getBotSync: () => DaemonBotSyncController;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
 }
 
 export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImConnectorManager {
   return new ImConnectorManager({
     stateRootDir: deps.stateRootDir,
+    onOpTelemetry: deps.onOpTelemetry,
     logger: deps.log.child("im"),
     onStatus: (frame) => {
       deps.getChannel()?.reportImStatus?.(frame);
@@ -162,6 +166,7 @@ export interface RegisterDaemonWsHandlersDeps {
   replayGuard?: TunnelReplayGuard;
   ownerIngress?: DaemonGateway;
   onOpTelemetry?: (event: DaemonOpEvent) => void;
+  recordPiiTelemetry?: (event: { outcome: "blocked" | "timeout" | "error"; code?: string }) => void;
   revocationSyncRetryDelaysMs?: readonly number[];
   revocationRefreshIntervalMs?: number;
   computerController?: ComputerProxyController;
@@ -305,8 +310,12 @@ export function registerDaemonWsHandlers(
     onError: (error) => {
       if (deps.isStopping()) return;
       if (error instanceof DaemonHttpError) {
+        const { outcome, errorCode } = classifyImError(null, { httpStatus: error.status });
+        emitOpError(deps.onOpTelemetry, "daemon.im", "im_sync", "sync", errorCode, outcome);
         log.warn("im trigger sync returned non-ok status", { status: error.status });
       } else {
+        const { outcome, errorCode } = classifyImError(error);
+        emitOpError(deps.onOpTelemetry, "daemon.im", "im_sync", "sync", errorCode, outcome);
         log.warn("im trigger sync failed", { error: error instanceof Error ? error.message : String(error) });
       }
     },
@@ -428,7 +437,19 @@ export function registerDaemonWsHandlers(
       ...(botSync.isAllowedPeerMachine
         ? { isAllowedPeerMachine: (id: string) => botSync.isAllowedPeerMachine!(id) }
         : {}),
-      ownerIngress: deps.ownerIngress, signal: reqSignal, logWarn: (msg, fields) => log.warn(msg, fields),
+      ownerIngress: deps.ownerIngress,
+      onOpTelemetry: deps.onOpTelemetry,
+      ...(deps.recordPiiTelemetry
+        ? {
+            onPiiError: (err: unknown) => {
+              const code = err instanceof PiiError ? err.code : undefined;
+              const outcome = code === "PII_BLOCKED" ? "blocked" : code === "PII_PLUGIN_TIMEOUT" ? "timeout" : "error";
+              deps.recordPiiTelemetry?.({ outcome, ...(code && code !== "PII_BLOCKED" ? { code } : {}) });
+            },
+          }
+        : {}),
+      signal: reqSignal,
+      logWarn: (msg, fields) => log.warn(msg, fields),
     }).then(
       (res) => channel.reportMachineTunnelRes(res),
       (err) => {

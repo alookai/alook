@@ -15,6 +15,12 @@ export const DAEMON_UPDATE_STATUS_CODES = [
   "node_unsupported",
   "rollback_ready",
   "replacement_failed",
+  "minisign_failed",
+  "sha256_mismatch",
+  "size_mismatch",
+  "downgrade_rejected",
+  "slot_health_failed",
+  "slot_lock_timeout",
   "update_failed",
 ] as const;
 export type DaemonUpdateStatusCode = (typeof DAEMON_UPDATE_STATUS_CODES)[number];

@@ -350,10 +350,11 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // member.kind lives on non-strict communityMemberJoinSchema.member (stripped by N-1 v26 browsers),
 // optional serverId lives on non-strict communityProfileUpdateSchema (stripped by N-1 v26 browsers),
 // optional email lives on non-strict MachineAccountSummarySchema (stripped by N-1 v26 browsers),
-// and optional emailSendApproval on community:message.updated had zero N-1 emitter.
+// optional emailSendApproval on community:message.updated had zero N-1 emitter,
+// and the 6 additive managed-slot DAEMON_UPDATE_STATUS_CODES deploy ws-do + web before daemon.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "c14c85dcf188a0975c5a1bbe3d43d65c315cebb16e24dbec4649b4867a7b4da1",
+  fingerprint: "8fa646dbf9559a550931ea82cbe7f223574ba34b0b2ccc2f779475670f70a971",
 } as const
 
 function assertCommunityWsContractLock(

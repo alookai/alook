@@ -10,6 +10,8 @@ import { applyCachedPathSnapshot, refreshPathSnapshotInBackground } from "./path
 import { pinOwnerPubKeyOnStart } from "../auth/owner-trust-cli.js";
 import { LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV } from "../auth/daemon-gateway.js";
 export { daemonRunFromIpc } from "./daemon-ipc-run.js";
+import { sendPrepared, waitForReceipt } from "./daemon-ipc-run.js";
+import { resolveAnalyticsServerUrl } from "../telemetry/native-analytics.js";
 /**
  * `alook daemon start|stop|list` — daemon lifecycle commands.
  *
@@ -26,19 +28,14 @@ import { resolveAlookCliPathWithFallback, detectRuntimes, type RuntimeDiscoveryM
 import { createLogger } from "../logger.js";
 import { readDaemonVersion } from "../version.js";
 import { readDeviceFingerprint } from "../util/device-fingerprint.js";
+import { consumeEnvVarCaseInsensitive, sanitizeChildEnv, scrubSensitiveProcessEnv } from "@alook/shared/child-env";
 import {
-  consumeEnvVarCaseInsensitive,
-  sanitizeChildEnv,
-  scrubSensitiveProcessEnv,
-} from "@alook/shared/child-env";
-import { runPreparedDaemon, safeDaemonError, type DaemonReadyReceipt, type PreparedDaemon } from "./daemon-runner.js";
+  reportDaemonBootFailure, runPreparedDaemon, safeDaemonError, type PreparedDaemon,
+} from "./daemon-runner.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
-  CommunityDaemonActivateErrorResponseSchema,
-  CommunityDaemonActivateResponseSchema,
-  parseReleaseVersion,
+  CommunityDaemonActivateErrorResponseSchema, CommunityDaemonActivateResponseSchema, parseReleaseVersion,
 } from "@alook/shared";
-const START_RECEIPT_TIMEOUT_MS = 15_000;
 const PAIRING_ACTIVATION_TIMEOUT_MS = 30_000;
 const RUNNER_TERM_GRACE_MS = 2_000;
 const RUNNER_KILL_GRACE_MS = 2_000;
@@ -412,6 +409,7 @@ async function activatePairingToken(
       res.status >= 400 && res.status < 500 && parsed.success
         ? parsed.data.sessionOutcome
         : "unknown",
+      res.status,
     );
   }
   const parsed = CommunityDaemonActivateResponseSchema.safeParse(json);
@@ -430,6 +428,7 @@ class PairingActivationError extends Error {
   constructor(
     message: string,
     readonly sessionOutcome: "not_committed" | "unknown",
+    readonly statusCode?: number,
   ) {
     super(message);
     this.name = "PairingActivationError";
@@ -472,6 +471,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
     || consumeEnvVarCaseInsensitive(LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV)?.trim()
     || runnerRebindSecret;
   const serverUrl = opts.serverUrl || process.env.ALOOK_SERVER_URL || DEFAULT_SERVER_URL;
+  const analyticsServerUrl = resolveAnalyticsServerUrl({ serverUrl: opts.serverUrl, wsUrl: opts.wsUrl });
   const wsUrl = opts.wsUrl || process.env.ALOOK_SERVER_WS_URL || DEFAULT_WS_URL;
   const rawKey = opts.machineKey;
   if (!rawKey.startsWith("cmt_") && !rawKey.startsWith("cmk_")) {
@@ -635,6 +635,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         ...(ownerUserId ? { ownerUserId } : {}),
         machineKey,
         serverUrl,
+        analyticsServerUrl,
         wsUrl,
         baseDir,
         daemonDir: daemonDirById(baseDir, machineId),
@@ -835,68 +836,6 @@ function testCheckpoint(name: string, childPid: number): void {
   while (!fs.existsSync(`${checkpointFile}.continue`)) Atomics.wait(view, 0, 0, 25);
 }
 
-function sendPrepared(child: ChildProcess, prepared: PreparedDaemon): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (!child.send) {
-      reject(new Error("daemon child has no IPC channel"));
-      return;
-    }
-    child.send({ type: "daemon:prepared", prepared }, (error) => error ? reject(error) : resolve());
-  });
-}
-
-function waitForReceipt(child: ChildProcess, prepared: PreparedDaemon): Promise<DaemonReadyReceipt> {
-  return new Promise((resolve, reject) => {
-    const onTimeout = (): void => {
-      settle(new Error(`daemon start timed out; inspect ${path.join(prepared.daemonDir, "daemon.log")}`));
-    };
-    const configuredTestTimeout = process.env.NODE_ENV === "test"
-      ? Number(process.env.ALOOK_DAEMON_TEST_RECEIPT_TIMEOUT_MS)
-      : NaN;
-    const testReceiptTimeoutMs = Number.isFinite(configuredTestTimeout) && configuredTestTimeout > 0
-      ? configuredTestTimeout
-      : undefined;
-    let hasAccepted = false;
-    let timeout = setTimeout(onTimeout, START_RECEIPT_TIMEOUT_MS);
-    const settle = (error?: Error, receipt?: DaemonReadyReceipt): void => {
-      clearTimeout(timeout);
-      child.removeAllListeners("message");
-      child.removeAllListeners("exit");
-      child.removeAllListeners("error");
-      if (error) reject(error);
-      else resolve(receipt!);
-    };
-    child.on("message", (message: unknown) => {
-      const accepted = message as { type?: string; pid?: number; machineId?: string };
-      if (accepted.type === "daemon:accepted") {
-        if (accepted.pid !== child.pid || accepted.machineId !== prepared.machineId) {
-          settle(new Error("daemon child returned an invalid prepared acknowledgment"));
-          return;
-        }
-        testCheckpoint("after_ipc_send", child.pid!);
-        if (!hasAccepted) {
-          hasAccepted = true;
-          if (testReceiptTimeoutMs !== undefined) {
-            clearTimeout(timeout);
-            timeout = setTimeout(onTimeout, testReceiptTimeoutMs);
-          }
-        }
-        return;
-      }
-      const receipt = message as DaemonReadyReceipt;
-      if (receipt?.pid !== child.pid || receipt.machineId !== prepared.machineId || receipt.startedAt !== prepared.startedAt) {
-        settle(new Error("daemon child returned an invalid start receipt"));
-        return;
-      }
-      settle(undefined, receipt);
-    });
-    child.once("exit", (code, signal) => {
-      settle(new Error(`daemon child exited before ready (${signal ?? code}); inspect ${path.join(prepared.daemonDir, "daemon.log")}`));
-    });
-    child.once("error", (error) => settle(error));
-  });
-}
-
 function waitForChildExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
   return new Promise((resolve) => {
@@ -922,7 +861,10 @@ async function terminateRunnerAndWait(child: ChildProcess): Promise<void> {
 
 export async function daemonStart(opts: DaemonStartOpts): Promise<void> {
   consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
-  const { prepared, launchLockPath, runnerEnv } = await prepareDaemonStart(opts);
+  const { prepared, launchLockPath, runnerEnv } = await prepareDaemonStart(opts).catch(async (error) => {
+    await reportDaemonBootFailure(opts, error);
+    throw error;
+  });
   const finalPidfile = pidfilePathById(prepared.baseDir, prepared.machineId);
   if (opts.foreground) {
     scrubSensitiveProcessEnv(process.env);
@@ -942,13 +884,15 @@ export async function daemonStart(opts: DaemonStartOpts): Promise<void> {
   const child = spawnBlockedRunner(runnerEnv);
   if (!child.pid) {
     removeOwnedFile(launchLockPath, process.pid, prepared.ownerToken);
-    throw new Error("failed to spawn daemon child");
+    const spawnErr = new Error("failed to spawn daemon child");
+    await reportDaemonBootFailure({ ...opts, analyticsServerUrl: prepared.analyticsServerUrl }, spawnErr);
+    throw spawnErr;
   }
   try {
     testCheckpoint("after_spawn_before_final", child.pid);
     commitFinalPidfile(prepared.baseDir, prepared.machineId, child.pid, prepared.startedAt, prepared.ownerToken);
     testCheckpoint("after_final_before_ipc", child.pid);
-    const receiptPromise = waitForReceipt(child, prepared);
+    const receiptPromise = waitForReceipt(child, prepared, (pid) => testCheckpoint("after_ipc_send", pid));
     await sendPrepared(child, prepared);
     const receipt = await receiptPromise;
     removeOwnedFile(launchLockPath, process.pid, prepared.ownerToken);
@@ -972,6 +916,9 @@ export async function daemonStart(opts: DaemonStartOpts): Promise<void> {
           error: { errorClass: safeErr.errorClass, error: safeErr.error },
         });
       } catch {}
+    }
+    if (!(error as { childReportedBootFailure?: boolean } | null)?.childReportedBootFailure) {
+      await reportDaemonBootFailure({ ...opts, analyticsServerUrl: prepared.analyticsServerUrl }, error);
     }
     await terminateRunnerAndWait(child);
     removeOwnedFile(finalPidfile, child.pid, prepared.ownerToken);

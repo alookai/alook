@@ -22,6 +22,33 @@ const LOCK_STALE_CORRUPT_AGE_MS = 20_000;
 const DEFAULT_LOCK_TIMEOUT_MS = 10_000;
 export const DIR_RENAME_RETRY_DELAYS_MS: readonly number[] = [50, 100, 200, 350, 500, 750, 1_000];
 
+const MANAGED_SLOT_ERROR_CODES = [
+  "minisign_failed",
+  "sha256_mismatch",
+  "size_mismatch",
+  "downgrade_rejected",
+  "slot_health_failed",
+  "slot_lock_timeout",
+] as const;
+export type ManagedSlotUpdateErrorCode = (typeof MANAGED_SLOT_ERROR_CODES)[number];
+const MANAGED_SLOT_ERROR_SET = new Set<string>(MANAGED_SLOT_ERROR_CODES);
+
+function slotErr(code: ManagedSlotUpdateErrorCode, message: string): Error {
+  return Object.assign(new Error(message), { code });
+}
+
+export function classifyManagedSlotError(error: unknown): ManagedSlotUpdateErrorCode | null {
+  const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" && MANAGED_SLOT_ERROR_SET.has(code) ? (code as ManagedSlotUpdateErrorCode) : null;
+}
+
+export function classifyManagedSlotExitOutput(output: string): ManagedSlotUpdateErrorCode | null {
+  for (const code of MANAGED_SLOT_ERROR_CODES) {
+    if (output.includes(`"errorCode":"${code}"`)) return code;
+  }
+  return null;
+}
+
 export interface ManagedCurrentPointer {
   schemaVersion: 1; nodeVersion?: string; currentSlot: string; previousSlot?: string;
   minSecurityVersion: string; highestManifestTimestamp: number; updatedAt: string;
@@ -64,21 +91,25 @@ function lstatOrNull(p: string): fs.Stats | null {
 const isRegularFile = (p: string): boolean => Boolean(lstatOrNull(p)?.isFile());
 const hasRequiredSlotFiles = (dir: string): boolean => Boolean(lstatOrNull(dir)?.isDirectory() && REQUIRED_SLOT_FILES.every((req) => isRegularFile(path.join(dir, req))));
 function parseTrustedComment(comment: string) {
-  if (!comment || /[\0\r\n]/.test(comment)) throw new Error("invalid Minisign trusted comment");
+  if (!comment || /[\0\r\n]/.test(comment)) throw slotErr("minisign_failed", "invalid Minisign trusted comment");
   const fields = new Map<string, string>();
   for (const part of comment.split("\t")) {
     if (part === "hashed") continue;
     const sep = part.indexOf(":");
-    if (sep <= 0 || sep === part.length - 1) throw new Error("malformed Minisign trusted comment field");
+    if (sep <= 0 || sep === part.length - 1) {
+      throw slotErr("minisign_failed", "malformed Minisign trusted comment field");
+    }
     const key = part.slice(0, sep);
-    if (fields.has(key)) throw new Error(`duplicate Minisign field: ${key}`);
+    if (fields.has(key)) throw slotErr("minisign_failed", `duplicate Minisign field: ${key}`);
     fields.set(key, part.slice(sep + 1));
   }
   const rawTs = fields.get("timestamp");
   const timestamp = rawTs && !rawTs.startsWith("0") && /^\d+$/.test(rawTs) ? Number(rawTs) : NaN;
   const file = fields.get("file");
   const version = fields.get("version");
-  if (!Number.isSafeInteger(timestamp) || timestamp <= 0 || !file || !version) throw new Error("Minisign trusted comment missing required fields");
+  if (!Number.isSafeInteger(timestamp) || timestamp <= 0 || !file || !version) {
+    throw slotErr("minisign_failed", "Minisign trusted comment missing required fields");
+  }
   const minSecurityVersion = fields.get("min_security_version");
   return { timestamp, file, version, ...(minSecurityVersion ? { minSecurityVersion } : {}) };
 }
@@ -86,12 +117,22 @@ export function verifyMinisignBytes(
   data: Buffer, sigText: string, publicKeys: readonly string[] = DAEMON_MINISIGN_PUBLIC_KEYS,
   expected?: { file?: string; version?: string; minSecurityVersion?: string },
 ) {
-  if (Buffer.byteLength(sigText, "utf8") > 4096) throw new Error("Minisign signature exceeds max size");
+  if (Buffer.byteLength(sigText, "utf8") > 4096) {
+    throw slotErr("minisign_failed", "Minisign signature exceeds max size");
+  }
   const lines = sigText.replace(/\r?\n$/, "").split("\n").map((l) => l.replace(/\r$/, ""));
-  if (lines.length !== 4 || !lines[0]!.startsWith("untrusted comment: ") || !lines[2]!.startsWith("trusted comment: ")) throw new Error("invalid Minisign signature format");
+  if (
+    lines.length !== 4
+    || !lines[0]!.startsWith("untrusted comment: ")
+    || !lines[2]!.startsWith("trusted comment: ")
+  ) {
+    throw slotErr("minisign_failed", "invalid Minisign signature format");
+  }
   const sigBuf = Buffer.from(lines[1]!, "base64");
   const globalSig = Buffer.from(lines[3]!, "base64");
-  if (sigBuf.length !== 74 || sigBuf[0] !== 0x45 || sigBuf[1] !== 0x44 || globalSig.length !== 64) throw new Error("invalid prehashed Ed25519 Minisign signature");
+  if (sigBuf.length !== 74 || sigBuf[0] !== 0x45 || sigBuf[1] !== 0x44 || globalSig.length !== 64) {
+    throw slotErr("minisign_failed", "invalid prehashed Ed25519 Minisign signature");
+  }
   const sigKeyId = sigBuf.subarray(2, 10);
   const sigBytes = sigBuf.subarray(10, 74);
   const trustedComment = lines[2]!.slice("trusted comment: ".length);
@@ -103,11 +144,17 @@ export function verifyMinisignBytes(
     const keyObj = crypto.createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, buf.subarray(10, 42)]), format: "der", type: "spki" });
     return crypto.verify(null, digest, keyObj, sigBytes) && crypto.verify(null, globalMsg, keyObj, globalSig);
   });
-  if (!verified) throw new Error("Minisign signature verification failed");
+  if (!verified) throw slotErr("minisign_failed", "Minisign signature verification failed");
   const trusted = parseTrustedComment(trustedComment);
-  if (expected?.file && trusted.file !== expected.file) throw new Error("Minisign trusted file mismatch");
-  if (expected?.version && trusted.version !== expected.version) throw new Error("Minisign trusted version mismatch");
-  if (expected?.minSecurityVersion && trusted.minSecurityVersion !== expected.minSecurityVersion) throw new Error("Minisign trusted min_security_version mismatch");
+  if (expected?.file && trusted.file !== expected.file) {
+    throw slotErr("minisign_failed", "Minisign trusted file mismatch");
+  }
+  if (expected?.version && trusted.version !== expected.version) {
+    throw slotErr("minisign_failed", "Minisign trusted version mismatch");
+  }
+  if (expected?.minSecurityVersion && trusted.minSecurityVersion !== expected.minSecurityVersion) {
+    throw slotErr("minisign_failed", "Minisign trusted min_security_version mismatch");
+  }
   return trusted;
 }
 function writeExclusiveFile(dest: string, data: Buffer | string, mode: number, sync = false): void {
@@ -414,7 +461,7 @@ async function acquireManagedCurrentLock(
           // Always make one acquire attempt after successful eviction even if eviction crossed deadline.
           if (evicted) continue;
         } else prevObs = obs;
-        if (now() >= deadline) throw new Error("managed runtime current.lock is busy");
+        if (now() >= deadline) throw slotErr("slot_lock_timeout", "managed runtime current.lock is busy");
         await sleep(pollMs);
       }
     }
@@ -432,10 +479,16 @@ export async function withManagedCurrentLock<T>(managedRoot: string, action: () 
 function commitManagedSlotPointerUnlocked(args: ManagedSlotCommitArgs): { pointer: ManagedCurrentPointer; pointerChanged: boolean } {
   const cur = readManagedCurrentPointer(args.managedRoot);
   if (!cur || !cur.nodeVersion) throw new Error("managed runtime current.json missing or lacks nodeVersion");
-  if (!releaseVersionGte(args.minSecurityVersion, cur.minSecurityVersion)) throw new Error("minSecurityVersion downgrade rejected");
+  if (!releaseVersionGte(args.minSecurityVersion, cur.minSecurityVersion)) {
+    throw slotErr("downgrade_rejected", "minSecurityVersion downgrade rejected");
+  }
   const minSec = args.minSecurityVersion;
-  if (!releaseVersionGte(args.nextVersion, minSec)) throw new Error(`slot ${args.nextVersion} below minSecurityVersion ${minSec}`);
-  if (args.manifestTimestamp < cur.highestManifestTimestamp) throw new Error("manifest timestamp downgrade rejected");
+  if (!releaseVersionGte(args.nextVersion, minSec)) {
+    throw slotErr("downgrade_rejected", `slot ${args.nextVersion} below minSecurityVersion ${minSec}`);
+  }
+  if (args.manifestTimestamp < cur.highestManifestTimestamp) {
+    throw slotErr("downgrade_rejected", "manifest timestamp downgrade rejected");
+  }
   if (!releaseVersionGte(args.nextVersion, cur.currentSlot)) throw new Error(`slot ${args.nextVersion} is not newer than currentSlot ${cur.currentSlot}`);
   const pointerChanged = args.nextVersion !== cur.currentSlot;
   if (!pointerChanged && !hasRequiredSlotFiles(path.join(args.managedRoot, "slots", args.nextVersion))) throw new Error(`catch-up slot ${args.nextVersion} is incomplete`);
@@ -508,9 +561,15 @@ export async function prepareManagedSlotUpdate(options: {
       || daemon.tag !== `daemon-v${daemon.version}` || !/^[0-9a-f]{64}$/.test(daemon.sha256) || !Number.isSafeInteger(daemon.sizeBytes) || daemon.sizeBytes <= 0 || daemon.sizeBytes > SLOT_MAX_BYTES
       || trusted.version !== daemon.version || trusted.minSecurityVersion !== daemon.minSecurityVersion || !releaseVersionGte(daemon.version, daemon.minSecurityVersion)
     ) throw new Error("invalid daemon release manifest");
-    if (trusted.timestamp < cur.highestManifestTimestamp) throw new Error("manifest timestamp downgrade rejected");
-    if (!releaseVersionGte(daemon.minSecurityVersion, cur.minSecurityVersion)) throw new Error("minSecurityVersion downgrade rejected");
-    if (!releaseVersionGte(daemon.version, cur.minSecurityVersion)) throw new Error("manifest violates minSecurityVersion floor");
+    if (trusted.timestamp < cur.highestManifestTimestamp) {
+      throw slotErr("downgrade_rejected", "manifest timestamp downgrade rejected");
+    }
+    if (!releaseVersionGte(daemon.minSecurityVersion, cur.minSecurityVersion)) {
+      throw slotErr("downgrade_rejected", "minSecurityVersion downgrade rejected");
+    }
+    if (!releaseVersionGte(daemon.version, cur.minSecurityVersion)) {
+      throw slotErr("downgrade_rejected", "manifest violates minSecurityVersion floor");
+    }
     if (daemon.version === runningVersion || !releaseVersionGte(daemon.version, runningVersion) || !releaseVersionGte(daemon.version, cur.currentSlot)) return { status: "not_newer", managedRoot };
     const fallbackUrl = daemon.fallbackUrl ?? daemon.url;
     const fallbackSigUrl = daemon.fallbackSigUrl ?? daemon.sigUrl;
@@ -520,9 +579,9 @@ export async function prepareManagedSlotUpdate(options: {
       const attemptBudget = () => Math.max(1, attemptDeadline - Date.now());
       const tarballSigText = (await fetchBytes(sigUrl, 4096, attemptBudget())).toString("utf8");
       const tarballBytes = await fetchBytes(tarballUrl, SLOT_MAX_BYTES, attemptBudget());
-      if (tarballBytes.length !== daemon.sizeBytes) throw new Error("tarball size mismatch");
+      if (tarballBytes.length !== daemon.sizeBytes) throw slotErr("size_mismatch", "tarball size mismatch");
       if (crypto.createHash("sha256").update(tarballBytes).digest("hex") !== daemon.sha256) {
-        throw new Error("tarball SHA-256 mismatch");
+        throw slotErr("sha256_mismatch", "tarball SHA-256 mismatch");
       }
       verifyMinisignBytes(tarballBytes, tarballSigText, publicKeys, {
         file: `alook-daemon-${daemon.version}.tar.gz`,
@@ -542,9 +601,18 @@ export async function prepareManagedSlotUpdate(options: {
     try {
       if (!skipHealthCheck) {
         await new Promise<void>((resolve, reject) => execFile(
-          nodePath ?? process.execPath, ["--use-system-ca", path.join(staged.stageDir, "dist", "cli", "index.js"), "--version"],
+          nodePath ?? process.execPath,
+          ["--use-system-ca", path.join(staged.stageDir, "dist", "cli", "index.js"), "--version"],
           { env: sanitizeChildEnv(env), timeout: 10_000, maxBuffer: 64 * 1024, windowsHide: true, signal: totalCtrl.signal },
-          (err, stdout) => err ? reject(err) : stdout.trim().replace(/^v/, "") === daemon.version ? resolve() : reject(new Error("staged slot version mismatch")),
+          (err, stdout) => {
+            if (err) {
+              const aborted = totalCtrl.signal.aborted || err.name === "AbortError" || err.code === "ABORT_ERR";
+              reject(aborted ? err : slotErr("slot_health_failed", err.message || "staged slot health check failed"));
+              return;
+            }
+            if (stdout.trim().replace(/^v/, "") === daemon.version) resolve();
+            else reject(slotErr("slot_health_failed", "staged slot version mismatch"));
+          },
         ));
       }
       const publishedDir = await publishStagedManagedSlot({ managedRoot, version: daemon.version, stageDir: staged.stageDir, stagedHashes: staged.stagedHashes, platform });

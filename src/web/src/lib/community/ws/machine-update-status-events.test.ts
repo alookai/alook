@@ -188,6 +188,37 @@ describe("machine-update-status-events Web telemetry", () => {
         state: expect.objectContaining({ updateOutcome: "failed" }),
       }),
     )
+    for (const code of [
+      "minisign_failed",
+      "sha256_mismatch",
+      "size_mismatch",
+      "downgrade_rejected",
+      "slot_health_failed",
+      "slot_lock_timeout",
+    ] as const) {
+      beginMachineUpdates(qc, [{ id: `cm_${code}`, daemonVersion: "0.1.114" }])
+      handleMachineUpdateStatus(
+        { type: "community:machine.update_status", machineId: `cm_${code}`, phase: "failed", code },
+        { queryClient: qc, accountId: "u_alice" } as never,
+      )
+      expect(getMachineUpdateSnapshot(qc).get(`cm_${code}`)?.reason).toBeTruthy()
+      expect(mocks.reportClientError).toHaveBeenLastCalledWith(
+        "Daemon update outcome",
+        expect.objectContaining({ kind: "daemon_update_outcome", code }),
+      )
+    }
+    // P1-6: unknown future status codes fall back cleanly without throwing or leaving UI stuck
+    beginMachineUpdates(qc, [{ id: "cm_future_code", daemonVersion: "0.1.114" }])
+    handleMachineUpdateStatus(
+      {
+        type: "community:machine.update_status",
+        machineId: "cm_future_code",
+        phase: "failed",
+        code: "future_unknown_code" as never,
+      },
+      { queryClient: qc, accountId: "u_alice" } as never,
+    )
+    expect(getMachineUpdateSnapshot(qc).get("cm_future_code")?.reason).toContain("Update didn’t finish")
     clearMachineUpdates(qc)
   })
 })

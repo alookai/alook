@@ -5,10 +5,8 @@ import * as path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { parseReleaseVersion } from "@alook/shared";
 import {
-  DaemonUpdateStatusCodeSchema,
-  DaemonUpdateStatusPhaseSchema,
-  type DaemonUpdateStatusCode,
-  type DaemonUpdateStatusPhase,
+  DaemonUpdateStatusCodeSchema, DaemonUpdateStatusPhaseSchema,
+  type DaemonUpdateStatusCode, type DaemonUpdateStatusPhase,
 } from "@alook/shared/community-cli-contract";
 import { LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV } from "../auth/daemon-gateway.js";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
@@ -19,18 +17,15 @@ import { ensurePrivateDir, writePrivateJsonAtomic } from "./private-json-file.js
 import { ALOOK_TOKEN_REDACTION_RE } from "../util/security.js";
 import { resolveDaemonInstallSource, type DaemonInstallSource } from "./daemon-install-source.js";
 import { readDaemonVersion } from "../version.js";
-import { prepareManagedSlotUpdate, resolveManagedRoot } from "./managed-slot-update.js";
+import {
+  classifyManagedSlotError, classifyManagedSlotExitOutput, prepareManagedSlotUpdate, resolveManagedRoot,
+} from "./managed-slot-update.js";
 
 const UPDATE_INTENT_SCHEMA_VERSION = 1;
-
 const UPDATE_LOG_MAX_BYTES = 512 * 1024;
-
 const UPDATE_LOG_KEEP_BYTES = 256 * 1024;
-
 const UPDATE_RETRY_LOG_TAIL_BYTES = 8 * 1024;
-
 export const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [5_000, 15_000, 30_000, 45_000];
-
 export const DEFAULT_HELPER_TIMEOUT_MS = 180_000;
 
 const DEFAULT_HELPER_KILL_GRACE_MS = 5_000;
@@ -235,7 +230,9 @@ export function appendUpdateLog(baseDir: string, machineId: string, event: strin
       const data = fs.readFileSync(filePath);
       fs.writeFileSync(filePath, data.subarray(Math.max(0, data.length - UPDATE_LOG_KEEP_BYTES)), { mode: 0o600 });
     }
+    const managedCode = classifyManagedSlotError(fields.error);
     const safeFields = Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, scrub(value)]));
+    if (managedCode) safeFields.errorCode = managedCode;
     fs.appendFileSync(filePath, `${JSON.stringify({ time: new Date().toISOString(), event, ...safeFields })}\n`, { mode: 0o600 });
     fs.chmodSync(filePath, 0o600);
   } catch {
@@ -518,6 +515,8 @@ function isRetryablePropagationOutput(output: string): boolean {
 }
 
 function classifySpawnOrProcessError(error: unknown, installSource?: DaemonInstallSource): DaemonUpdateStatusCode {
+  const managedCode = classifyManagedSlotError(error);
+  if (managedCode) return managedCode;
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   const name = error instanceof Error ? error.name : undefined;
   const message = error instanceof Error ? error.message : String(error);
@@ -530,6 +529,8 @@ function classifySpawnOrProcessError(error: unknown, installSource?: DaemonInsta
 }
 
 function classifyExitOutput(output: string): DaemonUpdateStatusCode {
+  const managedCode = classifyManagedSlotExitOutput(output);
+  if (managedCode) return managedCode;
   if (output.includes('"event":"replacement_not_newer"')) return "not_newer";
   if (PERMISSION_ERROR_RE.test(output)) return "permission_denied";
   if (/\bEBADENGINE\b|unsupported engine/i.test(output)) return "node_unsupported";
