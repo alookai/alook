@@ -15,8 +15,9 @@ const MIN_SECRET_LEN = 16
 const MAX_PAYLOAD_B64_LEN = 512
 const SIG_B64_LEN = 43
 const ID_SEGMENT_RE = /^[A-Za-z0-9_-]{1,64}$/
+const PUSH_AVATAR_USER_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 const CANONICAL_PUSH_AVATAR_RE =
-  /^\/api\/community\/users\/([A-Za-z0-9_-]{1,64})\/avatar(?:\?v=([1-9]\d*))?$/
+  /^\/api\/community\/users\/([A-Za-z0-9_-]{1,128})\/avatar(?:\?v=([1-9]\d*))?$/
 const MEDIA_EDGE_FILE_KEY_RE = /^attachments\/sha256\/[a-f0-9]{64}$/
 const MEDIA_EDGE_THUMB_KEY_RE = /^attachment-thumbnails\/sha256\/[a-f0-9]{64}$/
 
@@ -202,7 +203,7 @@ function pushAvatarHmacDigestB64(
   version: string,
   exp: number,
 ): string {
-  return createHmac("sha256", secret)
+  return createHmac("sha256", secret.trim())
     .update(`${PUSH_AVATAR_TOKEN_DOMAIN}${userId}:${version}:${exp}`)
     .digest("base64url")
 }
@@ -239,7 +240,7 @@ export function verifyPushAvatarSignature(
   nowSec = Math.floor(Date.now() / 1000),
 ): { ok: true; remainingSec: number } | { ok: false; reason: "invalid" | "expired" } {
   if (!secret || secret.trim().length < MIN_SECRET_LEN) return { ok: false, reason: "invalid" }
-  if (!ID_SEGMENT_RE.test(input.userId)) return { ok: false, reason: "invalid" }
+  if (!PUSH_AVATAR_USER_ID_RE.test(input.userId)) return { ok: false, reason: "invalid" }
   const version = input.version?.trim() ?? ""
   if (version && !/^[1-9]\d*$/.test(version)) return { ok: false, reason: "invalid" }
   if (!input.exp || !/^[1-9]\d*$/.test(input.exp)) return { ok: false, reason: "invalid" }

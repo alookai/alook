@@ -28,13 +28,13 @@ import {
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { ForumPostItem } from "../../channels/forum/forum-post-item"
 import { ForumPostListItem } from "../../channels/forum/forum-post-list"
 import { ForumPostSkeleton } from "../../channels/forum/forum-view-skeleton"
 import { MessageChainFoldRow } from "../../messages/message-chain-fold-row"
 import { MessageOverlayHostProvider } from "../../messages/message-overlay-host"
+import { InboxMessageRowsSkeleton } from "./inbox-deck-placeholders"
 import { InboxMessagePreview, InboxTodoReferenceRow } from "./inbox-message-preview"
 import styles from "./community-inbox-popover.module.css"
 
@@ -206,60 +206,13 @@ export function InboxUnreadMessages({
               </ForumPostListItem>
             </div>
           </div>
-        : continuation
-          ? <SkeletonGroup
-              role="status"
-              aria-label={community_shell_inbox_loading_unread_messages()}
-              className="flex flex-col gap-4 py-2"
-            >
-              <div className="flex min-w-0 flex-col gap-2">
-                <Skeleton className="h-2.5 w-14 rounded opacity-70" />
-                <Skeleton className="h-3.5 w-11/12 rounded" />
-                <Skeleton className="h-3.5 w-3/4 rounded" />
-              </div>
-              <div className="flex min-w-0 flex-col gap-2 opacity-70">
-                <Skeleton className="h-3.5 w-5/6 rounded" />
-                <Skeleton className="h-3.5 w-2/3 rounded" />
-              </div>
-              <div className="flex min-w-0 flex-col gap-2 opacity-40">
-                <Skeleton className="h-2.5 w-12 rounded opacity-70" />
-                <Skeleton className="h-3.5 w-1/2 rounded" />
-              </div>
-            </SkeletonGroup>
-          : <SkeletonGroup
-              role="status"
-              aria-label={community_shell_inbox_loading_unread_messages()}
-              className="flex flex-col gap-4 py-2"
-            >
-              <div className="flex items-start gap-2">
-                <Skeleton className="size-8 shrink-0 rounded-full" />
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <div className="flex items-center gap-2">
-                    <Skeleton className="h-3 w-24 rounded" />
-                    <Skeleton className="h-2.5 w-10 rounded opacity-70" />
-                  </div>
-                  <Skeleton className="h-3.5 w-11/12 rounded" />
-                  <Skeleton className="h-3.5 w-3/4 rounded" />
-                </div>
-              </div>
-              <div className="flex items-start gap-2 opacity-70">
-                <Skeleton className="size-8 shrink-0 rounded-full" />
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <div className="flex items-center gap-2">
-                    <Skeleton className="h-3 w-20 rounded" />
-                    <Skeleton className="h-2.5 w-9 rounded opacity-70" />
-                  </div>
-                  <Skeleton className="h-3.5 w-5/6 rounded" />
-                  <Skeleton className="h-3.5 w-2/3 rounded" />
-                </div>
-              </div>
-              <div className="flex items-start gap-2 opacity-40">
-                <div className="w-8 shrink-0" />
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <Skeleton className="h-3.5 w-1/2 rounded" />
-                </div>
-              </div>
-            </SkeletonGroup>
+        : <SkeletonGroup
+            role="status"
+            aria-label={community_shell_inbox_loading_unread_messages()}
+            className="flex flex-col gap-4 pt-1 pb-2"
+          >
+            <InboxMessageRowsSkeleton />
+          </SkeletonGroup>
     )}
     {query.failed && messages.length === 0 && (
       <div role="alert" data-slot="inbox-unread-error" className="flex items-center justify-between gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">

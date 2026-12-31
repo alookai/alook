@@ -2,6 +2,7 @@ import path from "node:path"
 import mdx from "@mdx-js/rollup"
 import { defineConfig, mergeConfig } from "vitest/config"
 import shared from "../../../vitest.shared.mts"
+import { createParaglideVirtualPlugin } from "../scripts/paraglide-virtual-plugin.mjs"
 import { blogMdxOptions } from "./mdx-options.mts"
 
 async function plugins(entries: (string | [string, ...unknown[]])[]) {
@@ -29,13 +30,16 @@ export async function blogTestConfig() {
         "#blog-og-routes": path.resolve(import.meta.dirname, "../src/test-runtime/blog-og-routes-stub.ts"),
       },
     },
-    plugins: [{
-      ...compiler,
-      transform: {
-        filter: { id: { exclude: /[?&]raw(?:[&=]|$)/ } },
-        handler: compiler.transform,
+    plugins: [
+      createParaglideVirtualPlugin(path.resolve(import.meta.dirname, "..")),
+      {
+        ...compiler,
+        transform: {
+          filter: { id: { exclude: /[?&]raw(?:[&=]|$)/ } },
+          handler: compiler.transform,
+        },
       },
-    }],
+    ],
     test: { testTimeout: 30_000, hookTimeout: 30_000 },
   }))
 }

@@ -111,6 +111,23 @@ describe("mobile rich notification API routes & signed push avatars", () => {
     expect(okRes.headers.get("Cache-Control")).toContain("private, no-store")
     expect(new Uint8Array(await okRes.arrayBuffer())).toEqual(avatarBytes)
 
+    // Stored state.image containing ?v= query and whitespace-padded signing secret both verify 200 OK.
+    q.user.getLiveUserAvatarState.mockResolvedValueOnce({
+      isBot: true,
+      image: "/api/community/bots/bot_hidden/avatar?v=2",
+      avatarVersion: 2,
+      avatarObjectKey: botKey,
+    })
+    const paddedSignedPath = signPushAvatarUrl(
+      "/api/community/users/bot_hidden/avatar?v=2",
+      ` ${MEDIA_SECRET}\n`,
+      nowSec,
+    )!
+    const versionedImgRes = await app.request(`https://alook.test${paddedSignedPath}`, {}, env)
+    expect(versionedImgRes.status).toBe(200)
+    expect(versionedImgRes.headers.get("Cache-Control")).toContain("private, no-store")
+    expect(new Uint8Array(await versionedImgRes.arrayBuffer())).toEqual(avatarBytes)
+
     // Expired or tampered signature fails closed with 401 before touching D1.
     q.user.getLiveUserAvatarState.mockClear()
     const expiredPath = signPushAvatarUrl("/api/community/users/bot_hidden/avatar?v=2", MEDIA_SECRET, nowSec - 700)!

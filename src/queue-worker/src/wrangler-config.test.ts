@@ -83,4 +83,10 @@ describe("queue-worker wrangler.toml", () => {
     expect(toml).toMatch(/\[\[analytics_engine_datasets\]\]\nbinding = "ANALYTICS"\ndataset = "alook_analytics"/)
     expect(toml).toMatch(/\[\[env\.staging\.analytics_engine_datasets\]\]\nbinding = "ANALYTICS"\ndataset = "alook_analytics_staging"/)
   })
+
+  it("configures absolute ALOOK_PUBLIC_URL for prod and staging push media URLs", () => {
+    const toml = readFileSync(resolve(import.meta.dirname, "../wrangler.toml"), "utf8")
+    expect(toml).toMatch(/^\[vars\]\nALOOK_PUBLIC_URL = "https:\/\/alook\.ai"$/m)
+    expect(toml).toMatch(/^\[env\.staging\.vars\]\nALOOK_PUBLIC_URL = "https:\/\/staging\.alook\.ai"$/m)
+  })
 })

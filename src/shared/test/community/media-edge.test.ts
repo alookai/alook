@@ -309,7 +309,20 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
       sig: parsedU.searchParams.get("sig"),
     }, SECRET, now)).toEqual({ ok: true, remainingSec: PUSH_MEDIA_TTL_SEC })
 
-    // Rejects bot-scoped paths, external URLs, traversal, and missing/short secret.
+    // Trims secret whitespace/newlines identically between signing and verification, and accepts 128-char IDs.
+    const longId = "u".repeat(128)
+    const signedTrimmed = signPushAvatarUrl(`/api/community/users/${longId}/avatar?v=5`, ` ${SECRET}\n`, now)
+    expect(signedTrimmed).toBeTruthy()
+    const parsedT = new URL(`https://alook.test${signedTrimmed!}`)
+    expect(verifyPushAvatarSignature({
+      userId: longId,
+      version: parsedT.searchParams.get("v"),
+      exp: parsedT.searchParams.get("exp"),
+      sig: parsedT.searchParams.get("sig"),
+    }, `${SECRET} `, now)).toEqual({ ok: true, remainingSec: PUSH_MEDIA_TTL_SEC })
+    expect(signPushAvatarUrl(`/api/community/users/${"u".repeat(129)}/avatar`, SECRET, now)).toBeNull()
+
+    // Rejects bot-scoped paths, external OAuth URLs, beam tokens, traversal, and missing/short secret.
     for (const badPath of [
       null,
       undefined,
@@ -317,6 +330,8 @@ describe("media-edge shared token, URL, RFC 9110, and R2 fetch", () => {
       "/api/community/bots/bot_1/avatar",
       "/api/community/bots/bot_1/avatar?v=2",
       "https://evil.example/avatar.png",
+      "https://lh3.googleusercontent.com/a/example",
+      "avatar:beam:seed-1",
       "/api/community/users/../bots/avatar",
       "/api/community/users/usr_1/avatar?v=0",
     ]) {
