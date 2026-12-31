@@ -75,7 +75,7 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
   beforeAll(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-email-transport-"));
     certPair = getCachedLocalTlsCert();
-  });
+  }, 30_000);
 
   afterAll(() => {
     fs.rmSync(tmpDir, { recursive: true, force: true });

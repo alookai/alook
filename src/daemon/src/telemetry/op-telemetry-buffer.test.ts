@@ -67,5 +67,20 @@ describe("OpTelemetryBuffer", () => {
       value: 2,
     });
     expect(buf.drain()).toEqual([]);
+
+    buf.record({
+      kind: "operation", name: "daemon.clone_lifecycle", surface: "clone_ctl",
+      target: "create", outcome: "error", errorCode: "clone_limit_reached",
+    });
+    buf.record({
+      kind: "operation", name: "daemon.clone_lifecycle", surface: "clone_ctl",
+      target: "create", outcome: "error", errorCode: "clone_limit_reached",
+    });
+    const cloneDrained = buf.drain();
+    expect(cloneDrained).toEqual([{
+      kind: "operation", name: "daemon.clone_lifecycle", surface: "clone_ctl",
+      target: "create", outcome: "error", errorCode: "clone_limit_reached", value: 2,
+    }]);
+    expect(parseAnalyticsEvent(cloneDrained[0])).not.toBeNull();
   });
 });

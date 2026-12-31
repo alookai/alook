@@ -7,7 +7,10 @@ export const ARTIFACT_ID_RE = /^art_[a-z0-9]{10,40}$/;
 export const PRIVATE_HEADERS = {
   "cache-control": "private, no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff",
 };
-export const errJson = (error, status = 400, code) => Response.json({ error, ...(code ? { code } : {}) }, { status });
+export const errJson = (error, status = 400, code) => Response.json(
+  { error, ...(code ? { code } : {}) },
+  { status, ...(code ? { headers: { "x-alook-live-code": code.toLowerCase() } } : {}) },
+);
 
 export function safeSend(ws, payload) {
   try { ws.send(typeof payload === "string" ? payload : JSON.stringify(payload)); } catch {}

@@ -92,6 +92,23 @@ async function buildProgram(stdin: CliInputStream, argv: readonly string[]): Pro
       writeErr: () => {},
     })
     .option("--agent <id>", "agent identity (or ALOOK_AGENT_ID env)");
+  const baseParse = program.parseOptions.bind(program);
+  program.parseOptions = (rawArgv: string[]) => {
+    const saved = new Map<string, string>();
+    const safe = [...rawArgv];
+    for (let i = 0; i < safe.length; i += 1) {
+      const tok = safe[i]!;
+      if (tok === "--") break;
+      if (tok === "--agent") i += 1;
+      else if (tok.length > 2 && tok.startsWith("-V")) {
+        const ph = `-\0v${i}`;
+        saved.set(ph, tok);
+        safe[i] = ph;
+      }
+    }
+    const res = baseParse(safe);
+    return { operands: res.operands.map((t) => saved.get(t) ?? t), unknown: res.unknown.map((t) => saved.get(t) ?? t) };
+  };
 
   await registerPlatformCommands(
     program,

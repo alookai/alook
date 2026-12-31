@@ -467,6 +467,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     onCloneMemoryTokenTelemetry: (event) =>
       telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.memory_token_reminder", ...event }),
+    onOpTelemetry: telemetry.recordOpTelemetry,
     resolveAccountEnv,
     ...(opts.cloneIdleTimeoutMs !== undefined ? { idleTimeoutMs: opts.cloneIdleTimeoutMs } : {}),
     ...(opts.cloneSoftDeleteTtlMs !== undefined ? { softDeleteTtlMs: opts.cloneSoftDeleteTtlMs } : {}),

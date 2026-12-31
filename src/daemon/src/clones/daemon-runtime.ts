@@ -17,6 +17,7 @@ import type { HostLaunchContext } from "../manager/host-context.js";
 import { isActivelyWorking, type AgentProcessManager, type SessionFactory } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
 import type { MemoryTokenTelemetryEvent } from "../memory/size-reminder.js";
+import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import { runtimeModelName, type RuntimeConfig } from "../runtime-config.js";
 import { assertBackendAvailable, type CloneMachineRuntimeReader } from "./clone-validation.js";
 import { LocalCloneRuntime } from "./runtime.js";
@@ -40,6 +41,7 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   getManager: () => AgentProcessManager | null;
   onClonesChanged?: (agentId: string) => void;
   onCloneMemoryTokenTelemetry?: (event: MemoryTokenTelemetryEvent) => void;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
   activeAccountIdFor?: (backendId: BuiltinBackendId, options?: { hasCustomEndpoint?: boolean }) => string | null;
   resolveAccountEnv?: ResolveAccountEnvFn;
   idleTimeoutMs?: number;
@@ -243,6 +245,7 @@ export function createDaemonLocalCloneRuntime(
     deliverToMain: (agentId, message) => deliverLocalPromptToMain(agentId, message),
     onClonesChanged: deps.onClonesChanged,
     onMemoryTokenTelemetry: deps.onCloneMemoryTokenTelemetry,
+    onOpTelemetry: deps.onOpTelemetry,
     ...(deps.activeAccountIdFor ? { activeAccountIdFor: deps.activeAccountIdFor } : {}),
     ...(deps.resolveAccountEnv
       ? {

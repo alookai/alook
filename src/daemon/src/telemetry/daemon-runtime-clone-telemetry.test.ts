@@ -5,6 +5,7 @@ import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseAnalyticsEvent } from "@alook/shared/analytics";
 import { LocalCloneRuntime } from "../clones/runtime.js";
+import { createDaemonLocalCloneRuntime } from "../clones/daemon-runtime.js";
 import { FakeCloneDaemonSession } from "../test-utils/clone-test-session.js";
 import { CredentialBroker } from "../credentials/credential-broker.js";
 import { resolveLocalBridgePath } from "../credentials/local-paths.js";
@@ -344,5 +345,100 @@ describe("daemon runtime, clone, and account-login wiring telemetry", () => {
       errorCode: "login_start_failed",
     }));
     assertAllValid0Pii(flushedEvents);
+  });
+
+  it("emits 0-PII daemon.clone_lifecycle error telemetry on create, delete, and restore rejections", async () => {
+    const stateDir = makeTmp("alook-clone-lifecycle-tel-");
+    const mainDir = makeTmp("alook-clone-lifecycle-main-");
+    const broker = new CredentialBroker({
+      upstreamBaseUrl: "http://127.0.0.1:9",
+      voucherDir: makeTmp("alook-clone-lifecycle-vch-"),
+    });
+    const events: DaemonOpEvent[] = [];
+    let failSpawn = false;
+    const runtime = new LocalCloneRuntime({
+      stateDir,
+      broker,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      storeOptions: { maxClonesPerAgent: 1 },
+      resolveMainAgent: () => ({
+        handle: "Main#1234",
+        name: "Main",
+        runnerKey: "rk_test",
+        online: true,
+        workingDirectory: mainDir,
+      }),
+      openSession: async () => {
+        if (failSpawn) throw new Error("unexpected secret path /Users/alice/private");
+        return new FakeCloneDaemonSession().asDaemonSession();
+      },
+      deliverToMain: () => {},
+      onOpTelemetry: (ev) => events.push(ev),
+    });
+
+    const mkLife = (target: string, errorCode: string) => ({
+      kind: "operation", name: "daemon.clone_lifecycle", surface: "clone_ctl", target, outcome: "error", errorCode,
+    });
+
+    try {
+      // create: purpose_required
+      await expect(runtime.createClone("bot_1", "   ")).rejects.toThrow();
+      // create: unexpected non-LocalClonesError collapses to "unknown" (0-PII)
+      failSpawn = true;
+      await expect(runtime.createClone("bot_1", "failing spawn")).rejects.toThrow();
+      failSpawn = false;
+      // create: succeed 1st, then hit clone_limit_reached on 2nd
+      const c1 = await runtime.createClone("bot_1", "first worker");
+      await expect(runtime.createClone("bot_1", "second worker")).rejects.toThrow();
+      // restore: clone_already_active & clone_not_found
+      await expect(runtime.recoverClone("bot_1", c1.handle)).rejects.toThrow();
+      await expect(runtime.recoverClone("bot_1", "Missing#9999")).rejects.toThrow();
+      // delete: invalid_handle & clone_not_found
+      await expect(runtime.deleteClone("bot_1", "   ")).rejects.toThrow();
+      await expect(runtime.deleteClone("bot_1", "Missing#9999")).rejects.toThrow();
+
+      const lifecycle = events.filter((e) => e.name === "daemon.clone_lifecycle");
+      expect(lifecycle).toEqual([
+        mkLife("create", "purpose_required"),
+        mkLife("create", "unknown"),
+        mkLife("create", "clone_limit_reached"),
+        mkLife("restore", "clone_already_active"),
+        mkLife("restore", "clone_not_found"),
+        mkLife("delete", "invalid_handle"),
+        mkLife("delete", "clone_not_found"),
+      ]);
+      assertAllValid0Pii(lifecycle);
+    } finally {
+      await runtime.closeAll();
+    }
+
+    // Verify production factory createDaemonLocalCloneRuntime wires onOpTelemetry into LocalCloneRuntime
+    const factoryEvents: DaemonOpEvent[] = [];
+    const wired = createDaemonLocalCloneRuntime({
+      stateRootDir: makeTmp("alook-clone-factory-tel-"),
+      broker,
+      capabilities: [],
+      agentCliPath: undefined,
+      workdirFor: () => mainDir,
+      daemonSessionFactory: async () => new FakeCloneDaemonSession().asDaemonSession(),
+      getBot: () => ({ name: "Main", discriminator: "1234", runtime: "codex-cli" } as never),
+      getEnrolledKey: () => "rk_test",
+      deliverLocalMessage: async () => true,
+      getManager: () => null,
+      onOpTelemetry: (ev) => factoryEvents.push(ev),
+      log: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } as never,
+    });
+    try {
+      await expect(wired.runtime.createClone("bot_1", "   ")).rejects.toThrow();
+      await expect(wired.runtime.deleteClone("bot_1", "Missing#9999")).rejects.toThrow();
+      expect(factoryEvents).toEqual([
+        mkLife("create", "purpose_required"),
+        mkLife("delete", "clone_not_found"),
+      ]);
+      assertAllValid0Pii(factoryEvents);
+    } finally {
+      await wired.runtime.closeAll();
+    }
   });
 });

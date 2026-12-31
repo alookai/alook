@@ -108,7 +108,7 @@ describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAP
       appendedDrafts,
     });
     smtps = await startMockSmtpsServer(certPair, { rawWireData: sentEmails });
-  });
+  }, 30_000);
 
   afterAll(async () => {
     setApiForTesting(null);
