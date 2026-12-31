@@ -3,6 +3,7 @@
 import { createStore, useAtom, useCreateAtom } from "@tanstack/react-store";
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { community_bots_edit_description } from "#paraglide/messages/community_bots_edit_description"
+import { community_bots_edit_title } from "#paraglide/messages/community_bots_edit_title"
 import {
   community_bots_edit_offline_runtime_hint,
 } from "#paraglide/messages/community_bots_edit_offline_runtime_hint"
@@ -15,9 +16,12 @@ import {
 import {
   community_bots_edit_switch_runtime_title,
 } from "#paraglide/messages/community_bots_edit_switch_runtime_title"
+import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
 import {
   community_bots_privacy_reconnect_machine,
 } from "#paraglide/messages/community_bots_privacy_reconnect_machine"
+import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
+import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
@@ -333,13 +337,15 @@ export function EditBotSheet({
         open={open}
         onOpenChange={handleOpenChange}
         dirty={dirty && !isSubmitting}
-        title={`Edit ${bot?.name ?? "bot"}`}
+        title={community_bots_edit_title({
+          name: bot?.name ?? community_bots_privacy_bot_label().toLowerCase(),
+        })}
         description={community_bots_edit_description()}
         bodyClassName="flex flex-col gap-6"
         footer={(requestClose) => (
           <>
             <Button variant="outline" onClick={requestClose}>
-              Cancel
+              {common_action_cancel()}
             </Button>
             <Button
               onClick={submit}
@@ -351,7 +357,7 @@ export function EditBotSheet({
                 || Boolean(liveModelFormatError)
               }
             >
-              {update.isPending ? "Saving…" : "Save"}
+              {update.isPending ? community_settings_saving() : tools_codex_save_prefix().trim()}
             </Button>
           </>
         )}

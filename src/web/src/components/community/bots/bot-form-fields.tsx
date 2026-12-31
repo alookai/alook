@@ -4,6 +4,7 @@ import { community_bots_form_allow_remote_desc } from "#paraglide/messages/commu
 import { community_bots_form_allow_remote_label } from "#paraglide/messages/community_bots_form_allow_remote_label"
 import { community_bots_form_desc_placeholder } from "#paraglide/messages/community_bots_form_desc_placeholder"
 import { community_bots_form_name_placeholder } from "#paraglide/messages/community_bots_form_name_placeholder"
+import { community_bots_form_randomize_name } from "#paraglide/messages/community_bots_form_randomize_name"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
@@ -70,7 +71,7 @@ export function BotFormFields({
           <IconButton variant="ghost" size="icon"
             type="button"
             onClick={onShuffle}
-            tooltip="Randomize name"
+            tooltip={community_bots_form_randomize_name()}
             className="absolute inset-y-0 right-0 my-auto size-8 rounded text-muted-foreground/50 transition-colors hover:bg-accent hover:text-foreground"
           >
             <Dices className="size-4" />

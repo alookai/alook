@@ -1,5 +1,7 @@
 "use client"
 
+import { common_action_copy } from "#paraglide/messages/common_action_copy"
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
 import {
   community_bots_bug_report_privacy_note,
 } from "#paraglide/messages/community_bots_bug_report_privacy_note"
@@ -85,7 +87,7 @@ function ReportIdCopy({ reportId }: { reportId: string }) {
         onClick={() => void copy()}
       >
         {copyStatus === "copied" ? <Check className="size-3" aria-hidden="true" /> : null}
-        <span>{copyStatus === "copied" ? "Copied" : "Copy"}</span>
+        <span>{copyStatus === "copied" ? common_state_copied() : common_action_copy()}</span>
       </Button>
       {copyStatus === "failed" && (
         <span className="text-xs text-muted-foreground">

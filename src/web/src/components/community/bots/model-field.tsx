@@ -5,8 +5,13 @@ import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { community_bots_model_custom_aria } from "#paraglide/messages/community_bots_model_custom_aria"
 import { community_bots_model_custom_option } from "#paraglide/messages/community_bots_model_custom_option"
 import { community_bots_model_filter_aria } from "#paraglide/messages/community_bots_model_filter_aria"
+import { community_bots_model_id_placeholder } from "#paraglide/messages/community_bots_model_id_placeholder"
 import { community_bots_model_loading } from "#paraglide/messages/community_bots_model_loading"
 import { community_bots_model_no_matches } from "#paraglide/messages/community_bots_model_no_matches"
+import {
+  community_bots_model_provider_placeholder,
+} from "#paraglide/messages/community_bots_model_provider_placeholder"
+import { community_bots_model_required_label } from "#paraglide/messages/community_bots_model_required_label"
 import { tools_codex_model_label } from "#paraglide/messages/tools_codex_model_label"
 import { useEffect, useId, useMemo } from "react"
 import { isImeConfirming } from "@/lib/ime"
@@ -134,7 +139,7 @@ export function ModelField({
   const items = [
     ...(!required ? [{ value: MODEL_SELECT_DEFAULT, label: defaultLabel }] : []),
     ...(allowCustom
-      ? [{ value: MODEL_SELECT_CUSTOM, label: "Custom…" }]
+      ? [{ value: MODEL_SELECT_CUSTOM, label: community_bots_model_custom_option() }]
       : isLegacyOutOfCatalog
         ? [{ value: MODEL_SELECT_CUSTOM, label: customName }]
         : []),
@@ -148,7 +153,9 @@ export function ModelField({
 
   return (
     <div className="flex flex-col gap-2">
-      <Label className="text-xs text-muted-foreground">{required ? "Model (required)" : "Model"}</Label>
+      <Label className="text-xs text-muted-foreground">
+        {required ? community_bots_model_required_label() : tools_codex_model_label()}
+      </Label>
       <Select
         open={menu ? menu.open && Boolean(menu.container) : undefined}
         modal={menu ? false : undefined}
@@ -299,7 +306,11 @@ export function ModelField({
           aria-invalid={Boolean(effectiveError)}
           value={customName}
           disabled={disabled}
-          placeholder={requiresProviderModel ? "e.g. anthropic/claude-sonnet-4-5" : "e.g. model-id"}
+          placeholder={
+            requiresProviderModel
+              ? community_bots_model_provider_placeholder()
+              : community_bots_model_id_placeholder()
+          }
           onChange={(e) => {
             setCustomName(e.target.value)
             const nextModel = modelNameFromSelect(MODEL_SELECT_CUSTOM, e.target.value)

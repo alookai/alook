@@ -10,11 +10,37 @@ import {
 } from "#paraglide/messages/community_bots_email_allowed_senders_label"
 import { community_bots_email_app_password_guide } from "#paraglide/messages/community_bots_email_app_password_guide"
 import {
+  community_bots_email_app_password_keep_placeholder,
+} from "#paraglide/messages/community_bots_email_app_password_keep_placeholder"
+import { community_bots_email_app_password_label } from "#paraglide/messages/community_bots_email_app_password_label"
+import {
+  community_bots_email_app_password_optional_label,
+} from "#paraglide/messages/community_bots_email_app_password_optional_label"
+import {
+  community_bots_email_app_password_placeholder,
+} from "#paraglide/messages/community_bots_email_app_password_placeholder"
+import {
   community_bots_email_app_password_spaces_hint,
 } from "#paraglide/messages/community_bots_email_app_password_spaces_hint"
 import { community_bots_email_folder_hint } from "#paraglide/messages/community_bots_email_folder_hint"
 import { community_bots_email_folder_label } from "#paraglide/messages/community_bots_email_folder_label"
+import { community_bots_email_hide_password } from "#paraglide/messages/community_bots_email_hide_password"
 import { community_bots_email_local_storage_note } from "#paraglide/messages/community_bots_email_local_storage_note"
+import { community_bots_email_outbound_ask_desc } from "#paraglide/messages/community_bots_email_outbound_ask_desc"
+import { community_bots_email_outbound_ask_label } from "#paraglide/messages/community_bots_email_outbound_ask_label"
+import { community_bots_email_outbound_auto_desc } from "#paraglide/messages/community_bots_email_outbound_auto_desc"
+import { community_bots_email_outbound_auto_label } from "#paraglide/messages/community_bots_email_outbound_auto_label"
+import {
+  community_bots_email_outbound_policy_label,
+} from "#paraglide/messages/community_bots_email_outbound_policy_label"
+import { community_bots_email_read_allowed_desc } from "#paraglide/messages/community_bots_email_read_allowed_desc"
+import { community_bots_email_read_folder_desc } from "#paraglide/messages/community_bots_email_read_folder_desc"
+import { community_bots_email_read_folder_label } from "#paraglide/messages/community_bots_email_read_folder_label"
+import { community_bots_email_read_scope_label } from "#paraglide/messages/community_bots_email_read_scope_label"
+import { community_bots_email_show_password } from "#paraglide/messages/community_bots_email_show_password"
+import {
+  community_bots_trigger_allowed_senders_only,
+} from "#paraglide/messages/community_bots_trigger_allowed_senders_only"
 import {
   community_settings_server_theme_default,
 } from "#paraglide/messages/community_settings_server_theme_default"
@@ -185,15 +211,37 @@ export async function runEmailConnectSafely(
 
 type PolicyOption<T extends string> = { value: T; label: string; isDefault?: boolean; description: string }
 
-const OUTBOUND_OPTIONS: readonly PolicyOption<EmailOutboundPolicy>[] = [
-  { value: "approval_required", label: "Ask me before sending", isDefault: true, description: "Your bot sends you a quick confirmation card in DM before any email goes out." },
-  { value: "auto_send", label: "Send automatically", description: "Your bot can send replies and emails right away. Privacy filters and send rate limits still apply." },
-]
+function getOutboundOptions(): readonly PolicyOption<EmailOutboundPolicy>[] {
+  return [
+    {
+      value: "approval_required",
+      label: community_bots_email_outbound_ask_label(),
+      isDefault: true,
+      description: community_bots_email_outbound_ask_desc(),
+    },
+    {
+      value: "auto_send",
+      label: community_bots_email_outbound_auto_label(),
+      description: community_bots_email_outbound_auto_desc(),
+    },
+  ]
+}
 
-const READ_SCOPE_OPTIONS: readonly PolicyOption<EmailReadScope>[] = [
-  { value: "allowed_senders", label: "Allowed senders only", isDefault: true, description: "Only read emails from the addresses listed above." },
-  { value: "folder", label: "Entire folder or label", description: "Read every email in this folder or label." },
-]
+function getReadScopeOptions(): readonly PolicyOption<EmailReadScope>[] {
+  return [
+    {
+      value: "allowed_senders",
+      label: community_bots_trigger_allowed_senders_only(),
+      isDefault: true,
+      description: community_bots_email_read_allowed_desc(),
+    },
+    {
+      value: "folder",
+      label: community_bots_email_read_folder_label(),
+      description: community_bots_email_read_folder_desc(),
+    },
+  ]
+}
 
 function PolicyRadioGroup<T extends string>({
   label, name, value, options, disabled, testIdFor, onChange,
@@ -286,21 +334,27 @@ export function EmailAccountCredentialInputs({
 
       <div className="space-y-1.5">
         <Label htmlFor={`${idPrefix}-app-password`} className={compact ? "text-xs font-medium text-foreground" : undefined}>
-          {needsPassword ? "Google App Password" : "Google App Password (optional)"}
+          {needsPassword
+            ? community_bots_email_app_password_label()
+            : community_bots_email_app_password_optional_label()}
         </Label>
         <div className="relative flex items-center">
           <Input
             id={`${idPrefix}-app-password`} data-testid={testIds?.appPassword ?? tid.botEmailAppPasswordInput}
             type={showPassword ? "text" : "password"} className={`${inputControl} pr-10 font-mono text-xs tracking-wider`}
             value={appPassword} maxLength={64} autoComplete="new-password" spellCheck={false}
-            placeholder={needsPassword ? "xxxx xxxx xxxx xxxx" : "Leave blank to keep current password"}
+            placeholder={
+              needsPassword
+                ? community_bots_email_app_password_placeholder()
+                : community_bots_email_app_password_keep_placeholder()
+            }
             required={needsPassword} disabled={disabled}
             onChange={(event) => onAppPasswordChange(event.target.value)}
           />
           <IconButton
             type="button" variant="ghost" size="icon-sm" disabled={disabled}
-            tooltip={showPassword ? "Hide password" : "Show password"}
-            aria-label={showPassword ? "Hide password" : "Show password"}
+            tooltip={showPassword ? community_bots_email_hide_password() : community_bots_email_show_password()}
+            aria-label={showPassword ? community_bots_email_hide_password() : community_bots_email_show_password()}
             className="absolute right-1 size-9 text-muted-foreground hover:text-foreground sm:size-7"
             onClick={() => setShowPassword((visible) => !visible)}
           >
@@ -334,8 +388,11 @@ export function BotEmailTriggerFields({
         isEdit={isEdit} alreadyConnected={alreadyConnected} disabled={disabled}
       />
       <PolicyRadioGroup
-        label={`When ${botName} sends an email`} name="email-outbound-policy"
-        value={draft.outboundPolicy} options={OUTBOUND_OPTIONS} disabled={disabled}
+        label={community_bots_email_outbound_policy_label({ botName })}
+        name="email-outbound-policy"
+        value={draft.outboundPolicy}
+        options={getOutboundOptions()}
+        disabled={disabled}
         testIdFor={tid.botEmailOutboundPolicy}
         onChange={(outboundPolicy) => onChange({ ...draft, outboundPolicy })}
       />
@@ -347,7 +404,8 @@ export function BotEmailTriggerFields({
           <Textarea
             id="bot-email-allowed-senders" data-testid={tid.botEmailAllowedSendersInput}
             rows={2} value={draft.allowedSendersText} spellCheck={false} disabled={disabled}
-            placeholder={draft.accountEmail.trim() || "you@gmail.com"} className="font-mono text-xs"
+            placeholder={draft.accountEmail.trim() || community_bots_email_address_placeholder()}
+            className="font-mono text-xs"
             onChange={(event) => onChange({ ...draft, allowedSendersText: event.target.value })}
           />
           <p className="text-xs leading-5 text-muted-foreground">
@@ -376,8 +434,11 @@ export function BotEmailTriggerFields({
         </div>
 
         <PolicyRadioGroup
-          label={`What ${botName} can read`} name="email-read-scope"
-          value={draft.readScope} options={READ_SCOPE_OPTIONS} disabled={disabled}
+          label={community_bots_email_read_scope_label({ botName })}
+          name="email-read-scope"
+          value={draft.readScope}
+          options={getReadScopeOptions()}
+          disabled={disabled}
           testIdFor={tid.botEmailReadScope}
           onChange={(readScope) => onChange({ ...draft, readScope })}
         />

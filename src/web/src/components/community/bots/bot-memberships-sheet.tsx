@@ -5,16 +5,46 @@ import { useLayoutEffect } from "react"
 import {
   community_bots_memberships_empty_channels,
 } from "#paraglide/messages/community_bots_memberships_empty_channels"
+import { community_bots_memberships_empty_label } from "#paraglide/messages/community_bots_memberships_empty_label"
 import { community_bots_memberships_group_chats } from "#paraglide/messages/community_bots_memberships_group_chats"
+import { community_bots_memberships_leave_aria } from "#paraglide/messages/community_bots_memberships_leave_aria"
+import {
+  community_bots_memberships_leave_channel,
+} from "#paraglide/messages/community_bots_memberships_leave_channel"
+import {
+  community_bots_memberships_leave_channel_desc,
+} from "#paraglide/messages/community_bots_memberships_leave_channel_desc"
+import { community_bots_memberships_leave_group } from "#paraglide/messages/community_bots_memberships_leave_group"
+import {
+  community_bots_memberships_leave_group_desc,
+} from "#paraglide/messages/community_bots_memberships_leave_group_desc"
+import {
+  community_bots_memberships_leave_public_desc,
+} from "#paraglide/messages/community_bots_memberships_leave_public_desc"
+import {
+  community_bots_memberships_leave_server_desc,
+} from "#paraglide/messages/community_bots_memberships_leave_server_desc"
+import { community_bots_memberships_leaving } from "#paraglide/messages/community_bots_memberships_leaving"
 import { community_bots_memberships_load_error } from "#paraglide/messages/community_bots_memberships_load_error"
 import { community_bots_memberships_loading_aria } from "#paraglide/messages/community_bots_memberships_loading_aria"
+import {
+  community_bots_memberships_owner_cannot_leave,
+} from "#paraglide/messages/community_bots_memberships_owner_cannot_leave"
 import {
   community_bots_memberships_private_channel_aria,
 } from "#paraglide/messages/community_bots_memberships_private_channel_aria"
 import {
   community_bots_memberships_refresh_error,
 } from "#paraglide/messages/community_bots_memberships_refresh_error"
+import {
+  community_bots_memberships_refresh_tooltip,
+} from "#paraglide/messages/community_bots_memberships_refresh_tooltip"
+import {
+  community_bots_memberships_remove_in_title,
+} from "#paraglide/messages/community_bots_memberships_remove_in_title"
+import { community_bots_memberships_remove_title } from "#paraglide/messages/community_bots_memberships_remove_title"
 import { community_bots_memberships_title } from "#paraglide/messages/community_bots_memberships_title"
+import { community_shell_rail_leave_server } from "#paraglide/messages/community_shell_rail_leave_server"
 import { LogOut, MessageSquareLock, Network, Users } from "@/components/icons/lucide";
 import { AgentAvatar } from "@/components/avatar"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -104,13 +134,33 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
             onRetry={() => { void memberships.refetch() }}
           />
         )
-        : servers.length === 0 && groupDms.length === 0 ? <EmptyState icon={Network} label={`${bot.name} hasn't joined any servers or group chats.`} />
+        : servers.length === 0 && groupDms.length === 0 ? (
+          <EmptyState icon={Network} label={community_bots_memberships_empty_label({ botName: bot.name })} />
+        )
         : <div className="space-y-6">
           {servers.map((server) => <section key={server.id} data-testid={tid.botMembershipsServer(server.id)}>
             <div className="flex min-h-11 items-center gap-2">
               <ServerIcon id={server.id} name={server.name} initial={avatarInitial(server.name)} icon={server.icon} size={16} className="shrink-0 rounded-sm" />
               <h3 className="min-w-0 flex-1 truncate text-sm font-medium" title={server.name}>{server.name}</h3>
-              <IconButton variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground hover:text-destructive" disabled={!memberships.confirmed || memberships.pending || !server.canLeave} tooltipWhenDisabled aria-label={`Leave ${server.name}`} tooltip={!memberships.confirmed ? "Refresh to confirm membership" : server.canLeave ? "Leave server" : "The server owner cannot leave"} data-testid={tid.botMembershipsLeave(server.id)} onClick={() => select({ kind: "server", id: server.id, ref: server.handle, name: server.name })}><LogOut className="size-4" aria-hidden="true" /></IconButton>
+              <IconButton
+                variant="ghost"
+                size="icon"
+                className="size-11 shrink-0 text-muted-foreground hover:text-destructive"
+                disabled={!memberships.confirmed || memberships.pending || !server.canLeave}
+                tooltipWhenDisabled
+                aria-label={community_bots_memberships_leave_aria({ name: server.name })}
+                tooltip={
+                  !memberships.confirmed
+                    ? community_bots_memberships_refresh_tooltip()
+                    : server.canLeave
+                      ? community_shell_rail_leave_server()
+                      : community_bots_memberships_owner_cannot_leave()
+                }
+                data-testid={tid.botMembershipsLeave(server.id)}
+                onClick={() => select({ kind: "server", id: server.id, ref: server.handle, name: server.name })}
+              >
+                <LogOut className="size-4" aria-hidden="true" />
+              </IconButton>
             </div>
             {server.channels.length === 0 ? (
               <p className="py-3 pl-6 text-sm text-muted-foreground">
@@ -132,7 +182,46 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
                 </span>
               <EntityIcon kind={channel.type} className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-sm" title={channel.name}>{channel.name}</span>
-              <IconButton variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground hover:text-destructive" disabled={!memberships.confirmed || memberships.pending || (channel.visibility === "private" ? !channel.canLeave : !server.canLeave)} tooltipWhenDisabled aria-label={`Leave ${channel.name}`} tooltip={!memberships.confirmed ? "Refresh to confirm membership" : !channel.canLeave && !server.canLeave ? "The server owner cannot leave" : "Leave channel"} data-testid={tid.botMembershipsLeave(channel.id)} onClick={() => select(channel.visibility === "private" ? { kind: "channel", id: channel.id, ref: channel.id, resourceId: channel.channelId, name: channel.name, serverName: server.name } : { kind: "server", id: server.id, ref: server.handle, name: server.name, publicChannelName: channel.name })}><LogOut className="size-4" aria-hidden="true" /></IconButton>
+              <IconButton
+                variant="ghost"
+                size="icon"
+                className="size-11 shrink-0 text-muted-foreground hover:text-destructive"
+                disabled={
+                  !memberships.confirmed
+                  || memberships.pending
+                  || (channel.visibility === "private" ? !channel.canLeave : !server.canLeave)
+                }
+                tooltipWhenDisabled
+                aria-label={community_bots_memberships_leave_aria({ name: channel.name })}
+                tooltip={
+                  !memberships.confirmed
+                    ? community_bots_memberships_refresh_tooltip()
+                    : !channel.canLeave && !server.canLeave
+                      ? community_bots_memberships_owner_cannot_leave()
+                      : community_bots_memberships_leave_channel()
+                }
+                data-testid={tid.botMembershipsLeave(channel.id)}
+                onClick={() => select(
+                  channel.visibility === "private"
+                    ? {
+                        kind: "channel",
+                        id: channel.id,
+                        ref: channel.id,
+                        resourceId: channel.channelId,
+                        name: channel.name,
+                        serverName: server.name,
+                      }
+                    : {
+                        kind: "server",
+                        id: server.id,
+                        ref: server.handle,
+                        name: server.name,
+                        publicChannelName: channel.name,
+                      },
+                )}
+              >
+                <LogOut className="size-4" aria-hidden="true" />
+              </IconButton>
             </div>))}
           </section>)}
           {groupDms.length > 0 && <section data-testid={tid.botMembershipsGroupDms}>
@@ -147,7 +236,29 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
               <Users className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate text-sm" title={group.name}>{group.name}</span>
               {group.memberCount != null && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{group.memberCount}</span>}
-              <IconButton variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground hover:text-destructive" disabled={!memberships.confirmed || memberships.pending || !group.canLeave} tooltipWhenDisabled aria-label={`Leave ${group.name}`} tooltip={!memberships.confirmed ? "Refresh to confirm membership" : "Leave group chat"} data-testid={tid.botMembershipsLeave(group.id)} onClick={() => select({ kind: "group_dm", id: group.id, ref: group.id, resourceId: group.channelId, name: group.name })}><LogOut className="size-4" aria-hidden="true" /></IconButton>
+              <IconButton
+                variant="ghost"
+                size="icon"
+                className="size-11 shrink-0 text-muted-foreground hover:text-destructive"
+                disabled={!memberships.confirmed || memberships.pending || !group.canLeave}
+                tooltipWhenDisabled
+                aria-label={community_bots_memberships_leave_aria({ name: group.name })}
+                tooltip={
+                  !memberships.confirmed
+                    ? community_bots_memberships_refresh_tooltip()
+                    : community_bots_memberships_leave_group()
+                }
+                data-testid={tid.botMembershipsLeave(group.id)}
+                onClick={() => select({
+                  kind: "group_dm",
+                  id: group.id,
+                  ref: group.id,
+                  resourceId: group.channelId,
+                  name: group.name,
+                })}
+              >
+                <LogOut className="size-4" aria-hidden="true" />
+              </IconButton>
             </div>)}
           </section>}
         </div>}
@@ -156,11 +267,42 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
       alert
       open={open && target !== null && target.botId === bot.id}
       onOpenChange={(next) => { if (!next && !memberships.pending) setTarget(null) }}
-      title={`Remove ${bot.name} from ${target?.publicChannelName ?? target?.name}${target?.publicChannelName ? ` in ${target.name}` : target?.kind === "channel" ? ` in ${target.serverName}` : ""}?`}
-      description={`${target?.publicChannelName ? `This is a public channel. To leave it, this bot must leave ${target.name} and all its channels and threads.` : target?.kind === "server" ? "This bot will leave the server and all its channels and threads." : target?.kind === "group_dm" ? "This bot will leave this group chat and its threads, and lose access to them." : "This bot will leave the channel and its threads, and lose access to them."} Its past messages will remain.`}
+      title={
+        target?.publicChannelName
+          ? community_bots_memberships_remove_in_title({
+              botName: bot.name,
+              channel: target.publicChannelName,
+              server: target.name,
+            })
+          : target?.kind === "channel"
+            ? community_bots_memberships_remove_in_title({
+                botName: bot.name,
+                channel: target.name,
+                server: target.serverName ?? "",
+              })
+            : community_bots_memberships_remove_title({
+                botName: bot.name,
+                target: target?.name ?? "",
+              })
+      }
+      description={
+        target?.publicChannelName
+          ? community_bots_memberships_leave_public_desc({ server: target.name })
+          : target?.kind === "server"
+            ? community_bots_memberships_leave_server_desc()
+            : target?.kind === "group_dm"
+              ? community_bots_memberships_leave_group_desc()
+              : community_bots_memberships_leave_channel_desc()
+      }
       error={error}
-      confirmLabel={target?.kind === "server" ? "Leave server" : target?.kind === "group_dm" ? "Leave group chat" : "Leave channel"}
-      loadingLabel="Leaving…"
+      confirmLabel={
+        target?.kind === "server"
+          ? community_shell_rail_leave_server()
+          : target?.kind === "group_dm"
+            ? community_bots_memberships_leave_group()
+            : community_bots_memberships_leave_channel()
+      }
+      loadingLabel={community_bots_memberships_leaving()}
       loading={memberships.pending}
       confirmDisabled={!memberships.confirmed}
       confirmTestId={tid.botMembershipsConfirm}

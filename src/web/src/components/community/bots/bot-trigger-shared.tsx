@@ -1,8 +1,20 @@
 "use client"
 
+import { common_action_copy } from "#paraglide/messages/common_action_copy"
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
+import { community_bots_trigger_app_id_optional } from "#paraglide/messages/community_bots_trigger_app_id_optional"
+import { community_bots_trigger_app_secret_label } from "#paraglide/messages/community_bots_trigger_app_secret_label"
+import { community_bots_trigger_app_secret_new } from "#paraglide/messages/community_bots_trigger_app_secret_new"
+import {
+  community_bots_trigger_app_secret_replace,
+} from "#paraglide/messages/community_bots_trigger_app_secret_replace"
+import { community_bots_trigger_bot_token_label } from "#paraglide/messages/community_bots_trigger_bot_token_label"
+import { community_bots_trigger_bot_token_new } from "#paraglide/messages/community_bots_trigger_bot_token_new"
+import {
+  community_bots_trigger_bot_token_replace,
+} from "#paraglide/messages/community_bots_trigger_bot_token_replace"
 import { community_bots_trigger_clear_event } from "#paraglide/messages/community_bots_trigger_clear_event"
 import { community_bots_trigger_clear_match_rules } from "#paraglide/messages/community_bots_trigger_clear_match_rules"
-import { community_bots_trigger_connect_in } from "#paraglide/messages/community_bots_trigger_connect_in"
 import { community_bots_trigger_connected_via } from "#paraglide/messages/community_bots_trigger_connected_via"
 import { community_bots_trigger_copy_err_enter } from "#paraglide/messages/community_bots_trigger_copy_err_enter"
 import { community_bots_trigger_copy_err_manual } from "#paraglide/messages/community_bots_trigger_copy_err_manual"
@@ -16,26 +28,71 @@ import { community_bots_trigger_feishu_ver_label } from "#paraglide/messages/com
 import { community_bots_trigger_feishu_ver_ph } from "#paraglide/messages/community_bots_trigger_feishu_ver_ph"
 import { community_bots_trigger_key_saved } from "#paraglide/messages/community_bots_trigger_key_saved"
 import { community_bots_trigger_open_handle } from "#paraglide/messages/community_bots_trigger_open_handle"
+import { community_bots_trigger_pair_expired } from "#paraglide/messages/community_bots_trigger_pair_expired"
+import {
+  community_bots_trigger_pair_generate_hint,
+} from "#paraglide/messages/community_bots_trigger_pair_generate_hint"
+import { community_bots_trigger_pair_im_hint } from "#paraglide/messages/community_bots_trigger_pair_im_hint"
+import { community_bots_trigger_pair_tg_hint } from "#paraglide/messages/community_bots_trigger_pair_tg_hint"
 import { community_bots_trigger_paste_key_from } from "#paraglide/messages/community_bots_trigger_paste_key_from"
 import { community_bots_trigger_qr_error } from "#paraglide/messages/community_bots_trigger_qr_error"
+import { community_bots_trigger_qr_expired } from "#paraglide/messages/community_bots_trigger_qr_expired"
 import { community_bots_trigger_qr_generate } from "#paraglide/messages/community_bots_trigger_qr_generate"
+import { community_bots_trigger_qr_generate_new } from "#paraglide/messages/community_bots_trigger_qr_generate_new"
 import { community_bots_trigger_qr_generating } from "#paraglide/messages/community_bots_trigger_qr_generating"
 import { community_bots_trigger_qr_refresh } from "#paraglide/messages/community_bots_trigger_qr_refresh"
 import { community_bots_trigger_qr_rescan } from "#paraglide/messages/community_bots_trigger_qr_rescan"
+import { community_bots_trigger_qr_scan_hint } from "#paraglide/messages/community_bots_trigger_qr_scan_hint"
 import { community_bots_trigger_qr_scanned } from "#paraglide/messages/community_bots_trigger_qr_scanned"
+import { community_bots_trigger_qr_scanned_hint } from "#paraglide/messages/community_bots_trigger_qr_scanned_hint"
+import { community_bots_trigger_refresh_code } from "#paraglide/messages/community_bots_trigger_refresh_code"
+import { community_bots_trigger_secret_keep_ph } from "#paraglide/messages/community_bots_trigger_secret_keep_ph"
+import {
+  community_bots_trigger_signing_secret_label,
+} from "#paraglide/messages/community_bots_trigger_signing_secret_label"
+import {
+  community_bots_trigger_signing_secret_new,
+} from "#paraglide/messages/community_bots_trigger_signing_secret_new"
+import {
+  community_bots_trigger_signing_secret_replace,
+} from "#paraglide/messages/community_bots_trigger_signing_secret_replace"
+import {
+  community_bots_trigger_slack_token_label,
+} from "#paraglide/messages/community_bots_trigger_slack_token_label"
+import { community_bots_trigger_slack_token_new } from "#paraglide/messages/community_bots_trigger_slack_token_new"
+import {
+  community_bots_trigger_slack_token_replace,
+} from "#paraglide/messages/community_bots_trigger_slack_token_replace"
+import { community_bots_trigger_tg_token_ph } from "#paraglide/messages/community_bots_trigger_tg_token_ph"
+import { community_bots_trigger_token_keep_ph } from "#paraglide/messages/community_bots_trigger_token_keep_ph"
+import {
+  community_bots_trigger_turn_off_dup_limit,
+} from "#paraglide/messages/community_bots_trigger_turn_off_dup_limit"
 import { community_bots_trigger_verify_account } from "#paraglide/messages/community_bots_trigger_verify_account"
 import { community_bots_trigger_waiting_message } from "#paraglide/messages/community_bots_trigger_waiting_message"
 import { community_bots_trigger_wechat_qr_hint } from "#paraglide/messages/community_bots_trigger_wechat_qr_hint"
 import { community_bots_trigger_wechat_qr_req } from "#paraglide/messages/community_bots_trigger_wechat_qr_req"
 import { community_bots_trigger_wechat_start } from "#paraglide/messages/community_bots_trigger_wechat_start"
 import { community_bots_webhook_limit_duplicates } from "#paraglide/messages/community_bots_webhook_limit_duplicates"
+import { community_bots_webhook_match_rules_all } from "#paraglide/messages/community_bots_webhook_match_rules_all"
+import { community_bots_webhook_match_rules_any } from "#paraglide/messages/community_bots_webhook_match_rules_any"
+import {
+  community_bots_webhook_match_rules_label,
+} from "#paraglide/messages/community_bots_webhook_match_rules_label"
+import {
+  community_onboarding_no_agents_refreshing,
+} from "#paraglide/messages/community_onboarding_no_agents_refreshing"
+import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
+import { community_social_bot_trigger_app_id } from "#paraglide/messages/community_social_bot_trigger_app_id"
+import { security_cmd_copy_aria } from "#paraglide/messages/security_cmd_copy_aria"
+import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { useState, type ReactNode } from "react"
 import {
   BOT_WEBHOOK_PROVIDER_META, BOT_WEBHOOK_SECRET_MAX_LENGTH, BOT_WEBHOOK_SECRET_MIN_LENGTH,
   BotWebhookUpdateSchema, formatCoalesceSummary, formatPayloadFilterRule, isFeishuFamilyProvider,
   type BotWebhookCoalesce, type BotWebhookPayloadFilter, type BotWebhookProvider,
 } from "@alook/shared"
-import { Check, ChevronDown, CircleCheck, Copy, RefreshCw } from "@/components/icons/lucide"
+import { Check, CircleCheck, Copy, RefreshCw } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -49,9 +106,11 @@ import { encodeQrCode } from "@/lib/community/qr-code"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
+import {
+  DisclosureToggle, MonoInputField, SetupStepsList, TRIGGER_COMPACT_CONTROL_CLASS, TRIGGER_CONTROL_CLASS,
+} from "./bot-trigger-primitives"
 
-export const TRIGGER_CONTROL_CLASS = "h-11 sm:h-8"
-const TRIGGER_COMPACT_CONTROL_CLASS = "h-10 sm:h-8"
+export { DisclosureToggle, MonoInputField, SetupStepsList, TRIGGER_CONTROL_CLASS }
 
 export function triggerUrlLabel(provider: BotWebhookProvider): string {
   if (isFeishuFamilyProvider(provider)) return "Event Callback URL"
@@ -83,117 +142,6 @@ function useCopyText(sourceKey: string) {
   }
 
   return { copyState, setCopyState, copy }
-}
-
-export function DisclosureToggle({
-  open,
-  onToggle,
-  label,
-  testId,
-  compact = false,
-}: {
-  open: boolean
-  onToggle: () => void
-  label: string
-  testId?: string
-  compact?: boolean
-}) {
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      data-testid={testId}
-      aria-expanded={open}
-      onClick={onToggle}
-      className={cn(
-        "-ml-2 h-auto w-fit max-w-full items-start justify-start gap-1.5 px-2 py-1.5 text-left text-xs leading-snug whitespace-normal text-muted-foreground hover:text-foreground",
-        compact ? "min-h-9 sm:min-h-7" : "min-h-11 sm:min-h-7",
-      )}
-    >
-      <ChevronDown
-        aria-hidden
-        className={cn(
-          "mt-0.5 size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-          open ? "rotate-0" : "-rotate-90",
-        )}
-      />
-      {label}
-    </Button>
-  )
-}
-
-export function MonoInputField({
-  id,
-  label,
-  testId,
-  value,
-  onChange,
-  placeholder,
-  disabled,
-  required,
-  maxLength,
-  type = "password",
-  autoComplete = "new-password",
-  compact = false,
-}: {
-  id: string
-  label: string
-  testId: string
-  value: string
-  onChange: (value: string) => void
-  placeholder?: string
-  disabled: boolean
-  required?: boolean
-  maxLength?: number
-  type?: "password" | "text"
-  autoComplete?: string
-  compact?: boolean
-}) {
-  const control = compact ? TRIGGER_COMPACT_CONTROL_CLASS : TRIGGER_CONTROL_CLASS
-  return (
-    <div className={compact ? "space-y-1.5" : "space-y-2"}>
-      <Label htmlFor={id} className={compact ? "text-xs font-medium text-foreground" : undefined}>
-        {label}
-      </Label>
-      <Input
-        id={id}
-        data-testid={testId}
-        type={type === "password" ? "password" : undefined}
-        className={`${control} font-mono text-xs`}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        maxLength={maxLength}
-        placeholder={placeholder}
-        autoComplete={autoComplete}
-        required={required}
-        disabled={disabled}
-      />
-    </div>
-  )
-}
-
-export function SetupStepsList({
-  label,
-  steps,
-  boxed = false,
-}: {
-  label: string
-  steps: readonly string[]
-  boxed?: boolean
-}) {
-  return (
-    <div className={boxed ? "space-y-1.5 rounded-lg bg-muted/40 p-2.5" : "space-y-2"}>
-      <p className="text-xs font-medium text-foreground">
-        {community_bots_trigger_connect_in({ provider: label })}
-      </p>
-      <ol className="list-decimal space-y-1 pl-4 text-xs leading-5 text-muted-foreground">
-        {steps.map((step) => (
-          <li key={step}>{step}</li>
-        ))}
-      </ol>
-    </div>
-  )
 }
 
 export function CopyableWellField({
@@ -236,7 +184,7 @@ export function CopyableWellField({
           variant="ghost"
           size={compact ? "sm" : undefined}
           className={cn(control, "shrink-0 gap-1.5", compact ? "px-2.5" : "px-3")}
-          aria-label={`Copy ${label}`}
+          aria-label={security_cmd_copy_aria({ command: label })}
           onClick={() => {
             void copy(value)
           }}
@@ -246,7 +194,7 @@ export function CopyableWellField({
           ) : (
             <Copy className={compact ? "size-3.5" : "size-4"} aria-hidden />
           )}
-          <span>{copyState === "copied" ? "Copied" : "Copy"}</span>
+          <span>{copyState === "copied" ? common_state_copied() : common_action_copy()}</span>
         </Button>
       </div>
       {copyState === "error" ? (
@@ -344,7 +292,7 @@ export function ExternalSecretSaveForm({
           data-testid={saveTestId}
           disabled={saving || value.trim().length === 0}
         >
-          {saving ? "Saving…" : "Save"}
+          {saving ? community_settings_saving() : tools_codex_save_prefix().trim()}
         </Button>
       </div>
       {error ? (
@@ -396,8 +344,8 @@ export function ImPairingCodeWell({
         </p>
         <p className="text-xs leading-5 text-muted-foreground">
           {tgHandle
-            ? `Send this 6-digit code to @${tgHandle} in Telegram. The bot replies once verified.`
-            : `Send this 6-digit code to your ${meta.label} bot. It replies once verified.`}
+            ? community_bots_trigger_pair_tg_hint({ handle: tgHandle })
+            : community_bots_trigger_pair_im_hint({ provider: meta.label })}
         </p>
       </div>
 
@@ -431,7 +379,7 @@ export function ImPairingCodeWell({
               ) : (
                 <Copy className={compact ? "size-3.5" : "size-4"} aria-hidden />
               )}
-              <span>{copyState === "copied" ? "Copied" : "Copy"}</span>
+              <span>{copyState === "copied" ? common_state_copied() : common_action_copy()}</span>
             </Button>
           </div>
 
@@ -465,8 +413,8 @@ export function ImPairingCodeWell({
         <div className="rounded-xl border border-border/70 bg-muted/40 p-3.5">
           <p className="text-xs leading-5 text-muted-foreground">
             {isExpired
-              ? "This pairing code expired. Generate a fresh 6-digit code to finish verifying."
-              : "Generate a one-time 6-digit code to pair your account."}
+              ? community_bots_trigger_pair_expired()
+              : community_bots_trigger_pair_generate_hint()}
           </p>
         </div>
       )}
@@ -494,7 +442,9 @@ export function ImPairingCodeWell({
           }}
         >
           <RefreshCw className="size-3.5" aria-hidden />
-          {refreshing ? "Refreshing…" : "Refresh code"}
+          <span>
+            {refreshing ? community_onboarding_no_agents_refreshing() : community_bots_trigger_refresh_code()}
+          </span>
         </Button>
       </div>
     </>
@@ -674,8 +624,8 @@ export function WeChatQrStage({
         </div>
         <p className="text-center text-xs text-muted-foreground" data-testid={statusTestId}>
           {qrStatus === "scanned"
-            ? "Scanned — confirm login on your phone."
-            : "Scan with WeChat on your phone."}
+            ? community_bots_trigger_qr_scanned_hint()
+            : community_bots_trigger_qr_scan_hint()}
         </p>
         <div className={cn("flex gap-2", compact ? "justify-center" : "w-full justify-end")}>
           {laterAction}
@@ -698,7 +648,7 @@ export function WeChatQrStage({
     <div className={compact ? "space-y-2.5" : "space-y-4"}>
       {qrStatus === "expired" ? (
         <p className={cn("text-warning", compact ? "text-xs" : "text-sm")} data-testid={statusTestId}>
-          {errorText || "QR code expired. Generate a new code to link WeChat."}
+          {errorText || community_bots_trigger_qr_expired()}
         </p>
       ) : errorText ? (
         <p
@@ -725,7 +675,9 @@ export function WeChatQrStage({
           data-testid={generateTestId}
           onClick={onGenerate}
         >
-          {qrStatus === "expired" || errorText ? "Generate new QR" : "Generate QR code"}
+          {qrStatus === "expired" || errorText
+            ? community_bots_trigger_qr_generate_new()
+            : community_bots_trigger_qr_generate()}
         </Button>
       </div>
     </div>
@@ -772,8 +724,10 @@ export function TriggerProposalFilterDetails({
         <div className="space-y-1">
           <p className="text-muted-foreground">
             {payloadFilter && payloadFilter.rules.length > 0
-              ? `Match rules · ${payloadFilter.match === "any" ? "Any" : "All"}`
-              : "Match rules"}
+              ? payloadFilter.match === "any"
+                ? community_bots_webhook_match_rules_any()
+                : community_bots_webhook_match_rules_all()
+              : community_bots_webhook_match_rules_label()}
           </p>
           {payloadFilter && payloadFilter.rules.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">
@@ -796,7 +750,7 @@ export function TriggerProposalFilterDetails({
         <div className="space-y-0.5">
           <p className="text-muted-foreground">{community_bots_webhook_limit_duplicates()}</p>
           <p className={cn("wrap-anywhere text-foreground", coalesce && "font-mono")}>
-            {coalesce ? formatCoalesceSummary(coalesce) : "Turn off duplicate limit"}
+            {coalesce ? formatCoalesceSummary(coalesce) : community_bots_trigger_turn_off_dup_limit()}
           </p>
         </div>
       ) : null}
@@ -860,11 +814,23 @@ export function ImProviderCredentialFields({
       <>
         <MonoInputField
           id={`${idPrefix}-tg-token`}
-          label={compact ? (isEdit ? "New Bot Token" : "Bot Token") : hasOutboundCredentials ? "Replace Bot Token (optional)" : "Bot Token"}
+          label={
+            compact
+              ? isEdit
+                ? community_bots_trigger_bot_token_new()
+                : community_bots_trigger_bot_token_label()
+              : hasOutboundCredentials
+                ? community_bots_trigger_bot_token_replace()
+                : community_bots_trigger_bot_token_label()
+          }
           testId={testIds.botToken}
           value={values.botToken}
           onChange={(value) => onChange("botToken", value)}
-          placeholder={!compact && hasOutboundCredentials ? "Leave blank to keep current token" : "123456789:AA..."}
+          placeholder={
+            !compact && hasOutboundCredentials
+              ? community_bots_trigger_token_keep_ph()
+              : community_bots_trigger_tg_token_ph()
+          }
           required={!isEdit}
           disabled={disabled}
           compact={compact}
@@ -879,7 +845,11 @@ export function ImProviderCredentialFields({
       <>
         <MonoInputField
           id={`${idPrefix}-feishu-appid`}
-          label={compact && isEdit ? "App ID (optional)" : "App ID"}
+          label={
+            compact && isEdit
+              ? community_bots_trigger_app_id_optional()
+              : community_social_bot_trigger_app_id()
+          }
           testId={testIds.feishuAppId}
           type="text"
           autoComplete="off"
@@ -892,11 +862,23 @@ export function ImProviderCredentialFields({
         />
         <MonoInputField
           id={`${idPrefix}-feishu-secret`}
-          label={compact ? (isEdit ? "New App Secret (optional)" : "App Secret") : hasOutboundCredentials ? "Replace App Secret (optional)" : "App Secret"}
+          label={
+            compact
+              ? isEdit
+                ? community_bots_trigger_app_secret_new()
+                : community_bots_trigger_app_secret_label()
+              : hasOutboundCredentials
+                ? community_bots_trigger_app_secret_replace()
+                : community_bots_trigger_app_secret_label()
+          }
           testId={testIds.feishuAppSecret}
           value={values.feishuAppSecret}
           onChange={(value) => onChange("feishuAppSecret", value)}
-          placeholder={!compact && hasOutboundCredentials ? "Leave blank to keep current secret" : meta.secretPlaceholder}
+          placeholder={
+            !compact && hasOutboundCredentials
+              ? community_bots_trigger_secret_keep_ph()
+              : meta.secretPlaceholder
+          }
           required={!isEdit}
           disabled={disabled}
           compact={compact}
@@ -955,12 +937,24 @@ export function ImProviderCredentialFields({
     <>
       <MonoInputField
         id={`${idPrefix}-slack-signing`}
-        label={compact ? (isEdit ? "New Signing Secret (optional)" : "Signing Secret") : hasSigningSecret ? "Replace Signing Secret (optional)" : "Signing Secret"}
+        label={
+          compact
+            ? isEdit
+              ? community_bots_trigger_signing_secret_new()
+              : community_bots_trigger_signing_secret_label()
+            : hasSigningSecret
+              ? community_bots_trigger_signing_secret_replace()
+              : community_bots_trigger_signing_secret_label()
+        }
         testId={testIds.signingSecret}
         value={values.signingSecret}
         onChange={(value) => onChange("signingSecret", value)}
         maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
-        placeholder={!compact && hasSigningSecret ? "Leave blank to keep current secret" : meta.secretPlaceholder}
+        placeholder={
+          !compact && hasSigningSecret
+            ? community_bots_trigger_secret_keep_ph()
+            : meta.secretPlaceholder
+        }
         required={!isEdit}
         disabled={disabled}
         compact={compact}
@@ -969,15 +963,21 @@ export function ImProviderCredentialFields({
         id={`${idPrefix}-slack-token`}
         label={
           compact
-            ? (isEdit ? "New Bot Token (xoxb-..., optional)" : "Bot User OAuth Token (xoxb-...)")
+            ? isEdit
+              ? community_bots_trigger_slack_token_new()
+              : community_bots_trigger_slack_token_label()
             : hasOutboundCredentials
-              ? "Replace Bot User OAuth Token (optional)"
-              : "Bot User OAuth Token (xoxb-...)"
+              ? community_bots_trigger_slack_token_replace()
+              : community_bots_trigger_slack_token_label()
         }
         testId={testIds.botToken}
         value={values.botToken}
         onChange={(value) => onChange("botToken", value)}
-        placeholder={!compact && hasOutboundCredentials ? "Leave blank to keep current token" : "xoxb-..."}
+        placeholder={
+          !compact && hasOutboundCredentials
+            ? community_bots_trigger_token_keep_ph()
+            : "xoxb-..."
+        }
         required={!isEdit}
         disabled={disabled}
         compact={compact}

@@ -8,6 +8,16 @@ import {
   community_bots_local_triggers_info_local_only,
 } from "#paraglide/messages/community_bots_local_triggers_info_local_only"
 import { community_bots_trigger_coming_soon_badge } from "#paraglide/messages/community_bots_trigger_coming_soon_badge"
+import { community_bots_trigger_connect_app } from "#paraglide/messages/community_bots_trigger_connect_app"
+import { community_bots_trigger_connect_app_desc } from "#paraglide/messages/community_bots_trigger_connect_app_desc"
+import { community_bots_trigger_connect_email_desc } from "#paraglide/messages/community_bots_trigger_connect_email_desc"
+import {
+  community_bots_trigger_connect_email_heading,
+} from "#paraglide/messages/community_bots_trigger_connect_email_heading"
+import { community_bots_trigger_connect_im_desc } from "#paraglide/messages/community_bots_trigger_connect_im_desc"
+import {
+  community_bots_trigger_connect_im_heading,
+} from "#paraglide/messages/community_bots_trigger_connect_im_heading"
 import {
   community_bots_trigger_outlook_coming_soon_title,
 } from "#paraglide/messages/community_bots_trigger_outlook_coming_soon_title"
@@ -70,17 +80,17 @@ export function BotTriggerProviderChooser({
       ) : null}
       <h3 className="text-base font-medium">
         {category === "im"
-          ? "Connect a messaging platform"
+          ? community_bots_trigger_connect_im_heading()
           : category === "email"
-            ? "Connect an email account"
-            : "Connect an app"}
+            ? community_bots_trigger_connect_email_heading()
+            : community_bots_trigger_connect_app()}
       </h3>
       <p className="text-xs leading-5 text-muted-foreground">
         {category === "im"
-          ? "Chat with your bot directly from Telegram, Feishu, Slack, or WeChat."
+          ? community_bots_trigger_connect_im_desc()
           : category === "email"
-            ? "Let your bot read chosen emails, save drafts, and ask before sending."
-            : "Let other apps notify your bot automatically when events happen."}
+            ? community_bots_trigger_connect_email_desc()
+            : community_bots_trigger_connect_app_desc()}
       </p>
       {disabled && disabledReason ? (
         <p className="text-xs leading-5 text-muted-foreground">{disabledReason}</p>

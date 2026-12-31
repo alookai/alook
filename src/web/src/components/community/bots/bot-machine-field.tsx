@@ -1,9 +1,13 @@
 "use client"
 
 import type { MachineSummary } from "@/hooks/community/use-machines"
+import { common_status_online } from "#paraglide/messages/common_status_online"
 import { community_bots_machine_all_offline_hint } from "#paraglide/messages/community_bots_machine_all_offline_hint"
 import { community_bots_machine_empty_hint } from "#paraglide/messages/community_bots_machine_empty_hint"
 import { community_bots_machine_label } from "#paraglide/messages/community_bots_machine_label"
+import {
+  community_shell_daemon_update_status_offline,
+} from "#paraglide/messages/community_shell_daemon_update_status_offline"
 import {
   community_shell_rail_offline_machines_open,
 } from "#paraglide/messages/community_shell_rail_offline_machines_open"
@@ -87,7 +91,7 @@ export function BotMachineField({ machines, machineId, onChange, onOpenMachines,
                             online ? "bg-status-online" : "bg-status-offline",
                           )}
                         />
-                        {online ? "Online" : "Offline"}
+                        {online ? common_status_online() : community_shell_daemon_update_status_offline()}
                       </span>
                     </FieldLabel>
                   )

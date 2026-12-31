@@ -2,10 +2,23 @@
 
 import { useRef, type ReactNode } from "react"
 import {
+  community_bots_local_triggers_actions_for,
+} from "#paraglide/messages/community_bots_local_triggers_actions_for"
+import {
   community_bots_local_triggers_delete_action,
 } from "#paraglide/messages/community_bots_local_triggers_delete_action"
+import {
+  community_bots_local_triggers_delete_loading,
+} from "#paraglide/messages/community_bots_local_triggers_delete_loading"
+import {
+  community_bots_local_triggers_delete_title,
+} from "#paraglide/messages/community_bots_local_triggers_delete_title"
 import { community_bots_pii_actions_tooltip } from "#paraglide/messages/community_bots_pii_actions_tooltip"
+import { community_bots_pii_delete_confirm } from "#paraglide/messages/community_bots_pii_delete_confirm"
+import { community_bots_pii_delete_desc } from "#paraglide/messages/community_bots_pii_delete_desc"
 import { community_bots_pii_execution_order_aria } from "#paraglide/messages/community_bots_pii_execution_order_aria"
+import { community_bots_pii_status_off } from "#paraglide/messages/community_bots_pii_status_off"
+import { community_bots_tasks_active } from "#paraglide/messages/community_bots_tasks_active"
 import type { PiiPlugin } from "@alook/shared"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { MoreHorizontal, Trash2 } from "@/components/icons/lucide"
@@ -104,7 +117,7 @@ export function BotPiiList({
                       <h4 className={cn("wrap-break-word text-sm font-semibold leading-snug", plugin.enabled ? "text-foreground" : "text-muted-foreground")}>{plugin.name}</h4>
                       <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                         <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", plugin.enabled ? "bg-approval-pass" : "bg-muted-foreground/40")} />
-                        {plugin.enabled ? "Active" : "Off"}
+                        <span>{plugin.enabled ? community_bots_tasks_active() : community_bots_pii_status_off()}</span>
                       </span>
                     </div>
                     <p id={`pii-description-${plugin.id}`} className="max-w-prose wrap-break-word text-sm leading-relaxed text-muted-foreground">{plugin.description}</p>
@@ -127,7 +140,14 @@ export function BotPiiList({
                   <DropdownMenu onOpenChange={(open) => { if (open && activeHighlightId) onDismissHighlight?.() }}>
                     {(() => {
                       const triggerButton = (
-                        <Button variant="ghost" size="icon" className="size-11 sm:size-9" disabled={disabled} aria-label={`Actions for ${plugin.name}`} data-testid={`pii-plugin-${plugin.id}-menu`} />
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-11 sm:size-9"
+                          disabled={disabled}
+                          aria-label={community_bots_local_triggers_actions_for({ name: plugin.name })}
+                          data-testid={`pii-plugin-${plugin.id}-menu`}
+                        />
                       )
                       if (!hoverCapable) {
                         return (
@@ -167,12 +187,12 @@ export function BotPiiList({
         alert
         open={Boolean(deleting)}
         onOpenChange={(open) => { if (!open && !pending) setDeletingId(null) }}
-        title={`Delete ${deleting?.name}?`}
-        description={`This removes the filter from ${botName}’s filters on this machine. Disable it instead if you may need it again.`}
+        title={community_bots_local_triggers_delete_title({ name: deleting?.name ?? "" })}
+        description={community_bots_pii_delete_desc({ botName })}
         error={error}
         status={unavailable}
-        confirmLabel="Delete filter"
-        loadingLabel="Deleting…"
+        confirmLabel={community_bots_pii_delete_confirm()}
+        loadingLabel={community_bots_local_triggers_delete_loading()}
         loading={pending}
         confirmDisabled={disabled}
         onConfirm={() => { void (async () => { if (deleting && await onDelete(deleting.id)) setDeletingId(null) })() }}

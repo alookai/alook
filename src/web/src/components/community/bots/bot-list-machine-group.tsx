@@ -1,5 +1,23 @@
 import { community_bots_list_actions_tooltip } from "#paraglide/messages/community_bots_list_actions_tooltip"
+import { community_bots_list_activate } from "#paraglide/messages/community_bots_list_activate"
+import {
+  community_bots_list_activation_unknown,
+} from "#paraglide/messages/community_bots_list_activation_unknown"
+import { community_bots_list_bring_online } from "#paraglide/messages/community_bots_list_bring_online"
+import { community_bots_list_deactivate } from "#paraglide/messages/community_bots_list_deactivate"
+import { community_bots_list_report_problem } from "#paraglide/messages/community_bots_list_report_problem"
 import { community_bots_list_restart_all } from "#paraglide/messages/community_bots_list_restart_all"
+import {
+  community_bots_local_triggers_delete_action,
+} from "#paraglide/messages/community_bots_local_triggers_delete_action"
+import { community_bots_memberships_title } from "#paraglide/messages/community_bots_memberships_title"
+import { community_machines_action_restart } from "#paraglide/messages/community_machines_action_restart"
+import {
+  community_messages_bot_error_view_activity,
+} from "#paraglide/messages/community_messages_bot_error_view_activity"
+import { home_demo_chat } from "#paraglide/messages/home_demo_chat"
+import { home_demo_edit } from "#paraglide/messages/home_demo_edit"
+import { home_demo_triggers } from "#paraglide/messages/home_demo_triggers"
 import { Network, Activity, ChevronDown, Link2, Monitor, MoreVertical, RotateCcw } from "@/components/icons/lucide";
 import { isPresenceOnline } from "@alook/shared"
 import { animateExpandReveal } from "@/hooks/use-surface-continuity-motion"
@@ -27,7 +45,7 @@ function BotActionsMenuTrigger() {
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label="Bot actions"
+                aria-label={community_bots_list_actions_tooltip()}
                 className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 <MoreVertical className="size-4" />
@@ -143,7 +161,7 @@ export function renderBotMachineGroup(
                     }
                   }}
                 >
-                  {bot.isActive ? "Bring online" : "Activate"}
+                  {bot.isActive ? community_bots_list_bring_online() : community_bots_list_activate()}
                 </Button>
               )}
               actions={(
@@ -155,18 +173,24 @@ export function renderBotMachineGroup(
                     onClick={(event) => event.stopPropagation()}
                   >
                     <DropdownMenuItem onClick={() => controller.chatWithBot(bot)}>
-                      <span className="size-4" aria-hidden /> Chat
+                      <span className="size-4" aria-hidden /> {home_demo_chat()}
                     </DropdownMenuItem>
-                    <DropdownMenuItem data-testid={tid.botMembershipsMenu(bot.id)} onClick={() => controller.openMemberships(bot)}>
-                      <Network className="size-4" /> Servers &amp; channels
+                    <DropdownMenuItem
+                      data-testid={tid.botMembershipsMenu(bot.id)}
+                      onClick={() => controller.openMemberships(bot)}
+                    >
+                      <Network className="size-4" /> {community_bots_memberships_title()}
                     </DropdownMenuItem>
-                    <DropdownMenuItem data-testid={tid.botWebhooksMenu(bot.id)} onClick={() => controller.openWebhooks(bot)}>
-                      <Link2 className="size-4" /> Triggers
+                    <DropdownMenuItem
+                      data-testid={tid.botWebhooksMenu(bot.id)}
+                      onClick={() => controller.openWebhooks(bot)}
+                    >
+                      <Link2 className="size-4" /> {home_demo_triggers()}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={() => controller.openActivity(bot)}
                     >
-                      <Activity className="size-4" /> View activity
+                      <Activity className="size-4" /> {community_messages_bot_error_view_activity()}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={() => {
@@ -174,13 +198,13 @@ export function renderBotMachineGroup(
                         controller.setEditOpen(true)
                       }}
                     >
-                      <span className="size-4" aria-hidden /> Edit
+                      <span className="size-4" aria-hidden /> {home_demo_edit()}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       data-testid={`bot-reset-session-item`}
                       onClick={() => controller.setConfirmReset(bot)}
                     >
-                      <RotateCcw className="size-4" /> Restart
+                      <RotateCcw className="size-4" /> {community_machines_action_restart()}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       data-testid={tid.botReportProblemItem}
@@ -189,7 +213,7 @@ export function renderBotMachineGroup(
                         controller.setBugReportOpen(true)
                       }}
                     >
-                      <span className="size-4" aria-hidden /> Report a problem
+                      <span className="size-4" aria-hidden /> {community_bots_list_report_problem()}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       data-testid={tid.botActive(bot.id)}
@@ -197,13 +221,20 @@ export function renderBotMachineGroup(
                       aria-busy={activePending || undefined}
                       onClick={() => { void controller.setBotActive(bot, !bot.isActive) }}
                     >
-                      <span className="size-4" aria-hidden /> {bot.isActive === undefined ? "Activation unknown" : bot.isActive ? "Deactivate" : "Activate"}
+                      <span className="size-4" aria-hidden />{" "}
+                      <span>
+                        {bot.isActive === undefined
+                          ? community_bots_list_activation_unknown()
+                          : bot.isActive
+                            ? community_bots_list_deactivate()
+                            : community_bots_list_activate()}
+                      </span>
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       variant="destructive"
                       onClick={() => controller.setConfirmDelete(bot)}
                     >
-                      <span className="size-4" aria-hidden /> Delete
+                      <span className="size-4" aria-hidden /> {community_bots_local_triggers_delete_action()}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>

@@ -1,6 +1,9 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
+import {
+  community_bots_quota_daily_remaining_aria,
+} from "#paraglide/messages/community_bots_quota_daily_remaining_aria"
 import { community_bots_quota_history_label } from "#paraglide/messages/community_bots_quota_history_label"
 import { community_bots_quota_no_data } from "#paraglide/messages/community_bots_quota_no_data"
 import { community_bots_quota_no_usage_day } from "#paraglide/messages/community_bots_quota_no_usage_day"
@@ -12,6 +15,7 @@ import { community_bots_quota_updated_ago } from "#paraglide/messages/community_
 import {
   community_shell_rail_active_sessions_title,
 } from "#paraglide/messages/community_shell_rail_active_sessions_title"
+import { pricing_action_unavailable } from "#paraglide/messages/pricing_action_unavailable"
 import { ChevronRight, Gauge } from "@/components/icons/lucide"
 import {
   calendarDayKeyDaysAgo,
@@ -274,7 +278,7 @@ function QuotaHistoryBarStrip({
       <TooltipProvider delay={120}>
         <div
           role="group"
-          aria-label={`Daily remaining quota for ${label}`}
+          aria-label={community_bots_quota_daily_remaining_aria({ label })}
           className="flex h-10 w-full items-end gap-0.5 border-b border-border/60 pb-1"
         >
           {points.map((point) => {
@@ -402,7 +406,7 @@ export function MachineQuotaCard({
             </span>
           </div>
           <span className="shrink-0 text-xs text-muted-foreground">
-            {isAvailable ? "Unavailable" : backendPlaceholder(entry)}
+            {isAvailable ? pricing_action_unavailable() : backendPlaceholder(entry)}
           </span>
         </div>
         {hasHistory && onSelectDay && (

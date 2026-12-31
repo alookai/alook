@@ -4,9 +4,16 @@ import { community_bots_plan_capacity_avg_legend } from "#paraglide/messages/com
 import { community_bots_plan_capacity_based_on } from "#paraglide/messages/community_bots_plan_capacity_based_on"
 import { community_bots_plan_capacity_collecting } from "#paraglide/messages/community_bots_plan_capacity_collecting"
 import {
+  community_bots_plan_capacity_collecting_badge,
+} from "#paraglide/messages/community_bots_plan_capacity_collecting_badge"
+import {
   community_bots_plan_capacity_compare_agents,
 } from "#paraglide/messages/community_bots_plan_capacity_compare_agents"
 import { community_bots_plan_capacity_comparing } from "#paraglide/messages/community_bots_plan_capacity_comparing"
+import { community_bots_plan_capacity_info_aria } from "#paraglide/messages/community_bots_plan_capacity_info_aria"
+import {
+  community_bots_plan_capacity_no_pricing_badge,
+} from "#paraglide/messages/community_bots_plan_capacity_no_pricing_badge"
 import {
   community_bots_plan_capacity_partial_price,
 } from "#paraglide/messages/community_bots_plan_capacity_partial_price"
@@ -19,6 +26,8 @@ import {
 import { community_bots_plan_capacity_subtitle } from "#paraglide/messages/community_bots_plan_capacity_subtitle"
 import { community_bots_plan_capacity_title } from "#paraglide/messages/community_bots_plan_capacity_title"
 import { community_bots_plan_capacity_tooltip } from "#paraglide/messages/community_bots_plan_capacity_tooltip"
+import { community_bots_token_usage_avg } from "#paraglide/messages/community_bots_token_usage_avg"
+import { home_demo_today } from "#paraglide/messages/home_demo_today"
 import { useId, useMemo, useState } from "react"
 import { calendarDayKeyDaysAgo, formatEstimatedUsd } from "@alook/shared"
 import { InfoIcon } from "@/components/icons/lucide"
@@ -263,7 +272,11 @@ function PlanCapacityNonReadyPanel({ estimates, tones }: { estimates: readonly P
               <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
                 <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", tone.dotBg)} />
                 <span className="font-medium text-foreground">{agentDisplayName(est)}</span>
-                <Badge variant="outline" className="font-normal text-muted-foreground">{est.status === "collecting" ? "Collecting" : "No pricing"}</Badge>
+                <Badge variant="outline" className="font-normal text-muted-foreground">
+                  {est.status === "collecting"
+                    ? community_bots_plan_capacity_collecting_badge()
+                    : community_bots_plan_capacity_no_pricing_badge()}
+                </Badge>
               </div>
             )}
             {est.status === "collecting" ? (
@@ -349,7 +362,7 @@ function PlanCapacityReadout({ readyEstimates, activeEntry }: { readyEstimates: 
               </>
             )}
           </div>
-          {singleAvgLabel && <DashedLegend label={`Avg ${singleAvgLabel}`} mono />}
+          {singleAvgLabel && <DashedLegend label={`${community_bots_token_usage_avg()} ${singleAvgLabel}`} mono />}
         </>
       )}
     </div>
@@ -493,7 +506,7 @@ function PlanCapacityComparisonPanel({
 
           <div className="flex items-center justify-between gap-2 pl-14 text-xs leading-tight text-muted-foreground">
             <span>{firstDay ? formatUsageDayLabel(firstDay) : ""}</span>
-            <span>{lastDay ? (chart.latestIsToday ? "Today" : formatUsageDayLabel(lastDay)) : ""}</span>
+            <span>{lastDay ? (chart.latestIsToday ? home_demo_today() : formatUsageDayLabel(lastDay)) : ""}</span>
           </div>
         </div>
       )}
@@ -507,9 +520,11 @@ function PlanCapacityComparisonPanel({
               <span aria-hidden="true">·</span>
               <span>
                 {est.status === "collecting"
-                  ? `Collecting data · ${formatCollectingPct(est.totalQuotaDeltaPct)} `
-                    + `of ${MIN_QUOTA_DELTA_PCT}% usage needed`
-                  : "Pricing unavailable for the recorded models in this window"}
+                  ? community_bots_plan_capacity_collecting({
+                      pct: formatCollectingPct(est.totalQuotaDeltaPct),
+                      minPct: MIN_QUOTA_DELTA_PCT,
+                    })
+                  : community_bots_plan_capacity_pricing_unavailable()}
               </span>
             </div>
           ))}
@@ -581,7 +596,20 @@ export function PlanTokenCapacityCard({
         </div>
         <TooltipProvider delay={120}>
           <Tooltip>
-            <TooltipTrigger delay={80} render={<button type="button" aria-label="How plan capacity is estimated" className="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:size-7" />}>
+            <TooltipTrigger
+              delay={80}
+              render={
+                <button
+                  type="button"
+                  aria-label={community_bots_plan_capacity_info_aria()}
+                  className={
+                    "grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground "
+                    + "transition-colors hover:bg-accent hover:text-foreground "
+                    + "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:size-7"
+                  }
+                />
+              }
+            >
               <InfoIcon aria-hidden="true" className="size-3.5" />
             </TooltipTrigger>
             <TooltipContent side="top" sideOffset={6} className="max-w-72 text-xs">
