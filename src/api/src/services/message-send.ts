@@ -1,4 +1,5 @@
 import {
+  ALOOK_PAGE_EMBED_KIND,
   COMMUNITY_CONTRACT_HEADER,
   COMMUNITY_RESOURCE_CONTRACT_VERSION,
   CommunityMessagePostedSchema,
@@ -17,6 +18,7 @@ import {
   type CommunityResourceProfile,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import { headDocMetadataFromR2, isDocBackedPageType } from "@alook/shared/doc-storage"
 import { OwnerMessageAuthInputSchema } from "@alook/shared/owner-auth"
 import { createMessageWithThread } from "./create-channels"
 import { fanOutToChannel } from "./fanout"
@@ -150,17 +152,32 @@ export async function handleHumanSend(
   const body = raw as {
     nonce?: unknown
     attachments?: unknown
+    page?: unknown
     preserveReadState?: unknown
     ownerMessageAuth?: unknown
   }
   const clientNonce = typeof body?.nonce === "string" ? body.nonce : undefined
   const preserveReadState = body?.preserveReadState === true
+  let requestedPageId: string | undefined
+  if (body?.page !== undefined) {
+    const rawId =
+      body.page && typeof body.page === "object" && !Array.isArray(body.page)
+        ? (body.page as { id?: unknown }).id
+        : undefined
+    const trimmed = typeof rawId === "string" ? rawId.trim() : ""
+    if (!trimmed || trimmed.length > 128) {
+      return Response.json({ error: "invalid page" }, { status: 400 })
+    }
+    requestedPageId = trimmed
+  }
+  let parsedOwnerMessageAuth: ReturnType<typeof OwnerMessageAuthInputSchema.parse> | undefined
   let parsedOwnerMessageAuthEmbed: string | undefined
   if (body?.ownerMessageAuth !== undefined) {
     const parsedAuth = OwnerMessageAuthInputSchema.safeParse(body.ownerMessageAuth)
     if (!parsedAuth.success) {
       return Response.json({ error: "invalid ownerMessageAuth" }, { status: 400 })
     }
+    parsedOwnerMessageAuth = parsedAuth.data
     parsedOwnerMessageAuthEmbed = appendOwnerMessageAuthEmbed(undefined, parsedAuth.data)
   }
   const isDirectChannelId = descriptor.ref === undefined
@@ -238,6 +255,11 @@ export async function handleHumanSend(
     : []
 
   if (target.kind === "forum") {
+    if (requestedPageId) {
+      const rateLimited = await ensureRateLimitAllowed()
+      if (rateLimited) return rateLimited
+      return Response.json({ error: "Pages cannot be posted directly to a forum" }, { status: 400 })
+    }
     const forumBody = raw as { content?: unknown; mentionType?: unknown; initialReply?: unknown }
     const content = typeof forumBody.content === "string" ? forumBody.content : ""
     if (!content.trim()) {
@@ -518,6 +540,35 @@ export async function handleHumanSend(
 
   const archivedForumPost = resolved.value.archivedForumPost
   const resolvedChannel = resolved.value.access.channel
+  let pageEmbeds: string | undefined
+  let pageExtraStatements: ((messageId: string) => unknown[]) | undefined
+  if (requestedPageId) {
+    const rateLimited = await ensureRateLimitAllowed()
+    if (rateLimited) return rateLimited
+    const readablePage = await queries.communityPage.getReadableResource(db, requestedPageId, userId)
+    if (!readablePage) {
+      return Response.json({ error: "Page not found" }, { status: 404 })
+    }
+    const docMeta = isDocBackedPageType(readablePage.type)
+      ? await headDocMetadataFromR2(env, readablePage.id).catch(() => null)
+      : null
+    const pageEmbed = {
+      kind: ALOOK_PAGE_EMBED_KIND,
+      id: readablePage.id,
+      type: readablePage.type,
+      title: readablePage.title,
+      ...(docMeta?.excerpt ? { excerpt: docMeta.excerpt } : {}),
+    }
+    pageEmbeds = appendOwnerMessageAuthEmbed([pageEmbed], parsedOwnerMessageAuth)
+    pageExtraStatements = (messageId: string) => [
+      queries.communityPage.pageBindingStatement(db, {
+        id: readablePage.id,
+        messageId,
+        authorId: userId,
+      }),
+    ]
+  }
+
   const effectiveResolvedChannel =
     resolvedChannel && archivedForumPost ? { ...resolvedChannel, archived: 0 } : resolvedChannel
   const resolvedChannelAccess =
@@ -554,7 +605,11 @@ export async function handleHumanSend(
     beforeWrite: async () => toRateLimitBlocked(await rateLimitPromise),
     ...(prefetchedSeq !== undefined ? { initialSeq: prefetchedSeq } : {}),
     attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
-    ...(parsedOwnerMessageAuthEmbed ? { embeds: parsedOwnerMessageAuthEmbed } : {}),
+    ...(pageEmbeds
+      ? { embeds: pageEmbeds, allowEmbedOnly: true, extraStatementsForMessage: pageExtraStatements }
+      : parsedOwnerMessageAuthEmbed
+        ? { embeds: parsedOwnerMessageAuthEmbed }
+        : {}),
     ...(preserveReadState ? { preserveReadState: true } : {}),
   })
   if (!result.ok) {

@@ -1,10 +1,7 @@
 "use client"
 
-import { auth_mobile_copy_link } from "#paraglide/messages/auth_mobile_copy_link"
 import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
-import { common_action_share } from "#paraglide/messages/common_action_share"
-import { common_state_copied } from "#paraglide/messages/common_state_copied"
 import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
 import { community_messages_artifact_blocked_desc } from "#paraglide/messages/community_messages_artifact_blocked_desc"
 import { community_messages_artifact_blocked_title } from "#paraglide/messages/community_messages_artifact_blocked_title"
@@ -17,25 +14,14 @@ import {
 import { community_messages_artifact_doc_desc } from "#paraglide/messages/community_messages_artifact_doc_desc"
 import { community_messages_artifact_loading_type } from "#paraglide/messages/community_messages_artifact_loading_type"
 import { community_messages_artifact_notify_bot } from "#paraglide/messages/community_messages_artifact_notify_bot"
-import {
-  community_messages_artifact_open_public_link,
-} from "#paraglide/messages/community_messages_artifact_open_public_link"
 import { community_messages_artifact_opening_type } from "#paraglide/messages/community_messages_artifact_opening_type"
-import { community_messages_artifact_public_link } from "#paraglide/messages/community_messages_artifact_public_link"
-import {
-  community_messages_artifact_public_link_desc,
-} from "#paraglide/messages/community_messages_artifact_public_link_desc"
 import {
   community_messages_artifact_quoted_message,
 } from "#paraglide/messages/community_messages_artifact_quoted_message"
 import { community_messages_artifact_send_update } from "#paraglide/messages/community_messages_artifact_send_update"
-import {
-  community_messages_artifact_share_loading_aria,
-} from "#paraglide/messages/community_messages_artifact_share_loading_aria"
 import { community_messages_artifact_slides_desc } from "#paraglide/messages/community_messages_artifact_slides_desc"
 import { community_messages_on_this_page } from "#paraglide/messages/community_messages_on_this_page"
 import { community_shell_feedback_send } from "#paraglide/messages/community_shell_feedback_send"
-import { download_state_loading } from "#paraglide/messages/download_state_loading"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { useQuery } from "@tanstack/react-query"
@@ -44,27 +30,16 @@ import {
   trackEmptyStateCtaClick,
   useTrackEmptyStateShown,
 } from "@/hooks/community/use-empty-state-telemetry"
-import {
-  Check,
-  Copy,
-  ExternalLink,
-  Globe,
-  ListFilter,
-  Shield,
-} from "@/components/icons/lucide"
+import { ListFilter, Shield } from "@/components/icons/lucide"
 import {
   ARTIFACT_TOOLBAR_ICON_BTN_CLASS,
-  ARTIFACT_TOOLBAR_ICON_OR_LABEL_BTN_CLASS,
   ArtifactCornerActions,
   ArtifactErrorState,
   PageLoadingOverlay,
 } from "@/components/community/pages/page-loading-overlay"
-import { openMessageExternalLink } from "@/components/community/messages/markdown/message-external-link"
 import { Button } from "@/components/ui/button"
-import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { DocHeading } from "@alook/shared/doc-markdown-ast"
 import {
@@ -75,7 +50,6 @@ import {
   SheetResizeHandle,
   useSheetResize,
 } from "@/components/community/shell/desktop-tabs/desktop-pane-sheet"
-import { Switch } from "@/components/ui/switch"
 import {
   applicationKey,
   assertApplicationOwner,
@@ -91,7 +65,6 @@ import {
 import { finishAnalyticsTimer, markAnalyticsTimerPhase } from "@/lib/analytics-foundation"
 import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { usePageFrameReveal } from "@/hooks/community/use-page-frame-reveal"
-import { usePageSharePopover } from "@/hooks/community/use-page-share-popover"
 import { useConsumePrefetchedPageViewer, useTrackPagePreview } from "@/hooks/community/use-page-viewer-prefetch"
 import { useFlipMorph } from "@/hooks/use-flip-morph"
 import {
@@ -107,6 +80,8 @@ import { LazyAlookDocSheetSurface } from "@/components/community/pages/alook-doc
 import { LazyAlookSlidesSheetSurface } from "@/components/community/pages/alook-slides-sheet-lazy"
 import { LazyAlookDashboardSheetSurface } from "@/components/community/pages/alook-dashboard-sheet-lazy"
 import { usePageInteractiveBridge } from "@/hooks/community/use-page-interactive-bridge"
+import { PageSharePopover } from "./page-share-popover"
+import { PageShareToChatDialog } from "./page-share-to-chat-dialog"
 
 const DEFAULT_ARTIFACT_SHEET_WIDTH = 760
 const MIN_ARTIFACT_SHEET_WIDTH = 420
@@ -213,117 +188,6 @@ function OpenArtifactSheetContainer({
   )
 }
 
-function PageSharePopover({ pageId }: { pageId: string }) {
-  const {
-    open,
-    share,
-    loading,
-    pending,
-    copied,
-    error,
-    publicAccess,
-    shareUrl,
-    handleOpenChange,
-    handleToggle,
-    handleCopy,
-  } = usePageSharePopover(pageId)
-
-  return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
-      <PopoverTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label={common_action_share()}
-            data-testid={tid.openArtifactShareTrigger}
-            className={ARTIFACT_TOOLBAR_ICON_OR_LABEL_BTN_CLASS}
-          />
-        }
-      >
-        <Globe className="size-3.5 shrink-0" aria-hidden="true" />
-        <span className="hidden sm:inline">{common_action_share()}</span>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-3">
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-foreground">
-                {community_messages_artifact_public_link()}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {community_messages_artifact_public_link_desc()}
-              </p>
-            </div>
-            <Switch
-              data-testid={tid.openArtifactShareSwitch}
-              aria-label={community_messages_artifact_public_link()}
-              checked={publicAccess}
-              disabled={loading || pending}
-              onCheckedChange={(checked) => void handleToggle(checked)}
-            />
-          </div>
-
-          {loading && !share && (
-            <div
-              role="status"
-              aria-label={community_messages_artifact_share_loading_aria()}
-              aria-busy="true"
-              className="flex flex-col gap-2"
-            >
-              <span className="sr-only">{download_state_loading()}</span>
-              <Skeleton aria-hidden="true" className="h-8 w-full rounded-md" />
-              <Skeleton aria-hidden="true" className="h-8 w-full rounded-md" />
-            </div>
-          )}
-
-          {error && (
-            <p role="alert" className="text-xs text-destructive">
-              {error}
-            </p>
-          )}
-
-          {publicAccess && shareUrl && (
-            <div className="flex flex-col gap-2">
-              <div
-                data-testid={tid.openArtifactShareUrl}
-                className="truncate rounded-md border border-border bg-muted/50 px-2.5 py-1.5 font-mono text-xs text-foreground select-all"
-                title={shareUrl}
-              >
-                {shareUrl}
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  data-testid={tid.openArtifactShareCopy}
-                  className="flex-1 gap-1.5"
-                  onClick={() => void handleCopy()}
-                >
-                  {copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
-                  <span>{copied ? common_state_copied() : auth_mobile_copy_link()}</span>
-                </Button>
-                <IconButton
-                  type="button"
-                  size="icon-sm"
-                  variant="outline"
-                  data-testid={tid.openArtifactShareOpen}
-                  tooltip={community_messages_artifact_open_public_link()}
-                  onClick={() => { void openMessageExternalLink({ href: shareUrl }) }}
-                >
-                  <ExternalLink className="size-3.5" aria-hidden="true" />
-                </IconButton>
-              </div>
-            </div>
-          )}
-        </div>
-      </PopoverContent>
-    </Popover>
-  )
-}
-
 export function OpenArtifactSheet({
   page,
   sourceMessageId,
@@ -417,7 +281,9 @@ export function OpenArtifactSheet({
               </>
             )}
             tocTrigger={(headings) => <DocTocPopover headings={headings} />}
-            shareTrigger={(pageId) => <PageSharePopover pageId={pageId} />}
+            shareTrigger={(pageId, canManageShare) => (
+              <PageSharePopover pageId={pageId} page={displayedPage} canManageShare={canManageShare} />
+            )}
           />
         ) : displayedPage?.type === "slides" ? (
           <LazyAlookSlidesSheetSurface
@@ -442,7 +308,9 @@ export function OpenArtifactSheet({
                 </SheetDescription>
               </>
             )}
-            shareTrigger={(pageId) => <PageSharePopover pageId={pageId} />}
+            shareTrigger={(pageId, canManageShare) => (
+              <PageSharePopover pageId={pageId} page={displayedPage} canManageShare={canManageShare} />
+            )}
           />
         ) : displayedPage?.type === "dashboard" ? (
           <LazyAlookDashboardSheetSurface
@@ -461,7 +329,9 @@ export function OpenArtifactSheet({
                 </SheetDescription>
               </>
             )}
-            shareTrigger={(pageId) => <PageSharePopover pageId={pageId} />}
+            shareTrigger={(pageId, canManageShare) => (
+              <PageSharePopover pageId={pageId} page={displayedPage} canManageShare={canManageShare} />
+            )}
           />
         ) : (
           <OpenArtifactSheetSurface
@@ -499,6 +369,7 @@ function OpenArtifactSheetSurface({
   const owner = useApplicationOwner()
   const { mode: scopedMode } = useThemeScope()
   const [retryNonce, setRetryNonce] = useState(0)
+  const [roomInviteOpen, setRoomInviteOpen] = useState(false)
   const iframeRef = useRef<HTMLIFrameElement>(null)
 
   const themeScheme: OpenArtifactThemeScheme = scopedMode === "dark" ? "dark" : "light"
@@ -606,9 +477,23 @@ function OpenArtifactSheetSurface({
   const botName = tokenQuery.data?.botName ?? null
   const artifactBlocked = Boolean(verifiedEmbed && !verifiedEmbed.ok)
   useTrackEmptyStateShown("pages", "artifact_blocked", artifactBlocked)
+  const handleRoomInvite = useCallback(() => {
+    setRoomInviteOpen(true)
+  }, [])
   const { pendingSend, sending, confirmSend, cancelSend } = usePageInteractiveBridge({
-    iframeRef, allowedOrigin: verifiedEmbed?.ok ? verifiedEmbed.origin : null, pageId: page?.id ?? null, sourceMessageId,
-    canWrite: tokenQuery.data?.canWrite ?? false, canSend: tokenQuery.data?.canSend ?? false, botName, enabled: open && Boolean(themedFrameUrl && page),
+    iframeRef,
+    allowedOrigin: verifiedEmbed?.ok ? verifiedEmbed.origin : null,
+    pageId: page?.id ?? null,
+    sourceMessageId,
+    canWrite: tokenQuery.data?.canWrite ?? false,
+    canSend: tokenQuery.data?.canSend ?? false,
+    botName,
+    enabled: open && Boolean(themedFrameUrl && page),
+    isLive: tokenQuery.data?.isLive,
+    liveTicket: tokenQuery.data?.liveTicket,
+    defaultRoomCode: tokenQuery.data?.defaultRoomCode,
+    viewer: tokenQuery.data?.viewer,
+    onRoomInvite: page ? handleRoomInvite : undefined,
   })
 
   return (
@@ -623,8 +508,22 @@ function OpenArtifactSheetSurface({
         onToggleFullscreen={onToggleFullscreen}
         onClose={onClose}
         closeTooltip="Close page"
-        leading={page && tokenQuery.data?.canManageShare ? <PageSharePopover pageId={page.id} /> : undefined}
+        leading={page && tokenQuery.data ? (
+          <PageSharePopover
+            pageId={page.id}
+            page={page}
+            canManageShare={Boolean(tokenQuery.data.canManageShare)}
+          />
+        ) : undefined}
       />
+
+      {page && roomInviteOpen && (
+        <PageShareToChatDialog
+          open={roomInviteOpen}
+          onOpenChange={setRoomInviteOpen}
+          page={page}
+        />
+      )}
 
       <div className="relative flex min-h-0 flex-1 flex-col bg-background">
         {(tokenQuery.isPending || tokenQuery.isFetching) && (

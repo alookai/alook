@@ -86,6 +86,7 @@ const q = vi.hoisted(() => ({
   },
   communityPage: {
     listByMessageIds: vi.fn(),
+    getReadableResource: vi.fn(),
     getBotPublishableHouseholdResource: vi.fn(),
     pageBindingStatement: vi.fn(),
   },
@@ -115,6 +116,7 @@ vi.mock("@alook/shared/db", async () => {
 import { preparePagePublication } from "@alook/shared/page-publish"
 import { app } from "../../app"
 import { createCommunityMessage } from "../../services/message-create"
+import { stripViewerHiddenEmbeds } from "../../services/message-payload"
 import { handleBotSend } from "../../services/message-send-bot"
 
 const SECRET = "messages-core-test-secret"
@@ -769,5 +771,283 @@ describe("community/messages core, channel messages, batch, and forward routes",
       code: "PAGE_FORWARD_FORBIDDEN",
       error: "DM pages cannot be published to external channels",
     })
+  })
+
+  it("lets humans share a readable Page card in chat (including embed-only), stamps doc excerpt, rejects unreadable/invalid/forum targets", async () => {
+    const { handleHumanSend: realHandleHumanSend } = await vi.importActual<
+      typeof import("../../services/message-send")
+    >("../../services/message-send")
+    const head = vi.fn(async () => ({ customMetadata: { excerpt: "Live checklist summary" } }))
+    const env = makeEnv()
+    ;(env as unknown as { COMMUNITY_MEDIA: { head: typeof head } }).COMMUNITY_MEDIA = { head }
+    const deps = { db: {} as never, env, executionCtx: makeExecutionCtx().ctx }
+
+    const baseChannel = makeChannelSurfaceContext().channel
+    q.communityChannel.getMessageSurfaceAccessContext.mockReset()
+    q.communityChannel.isChannelPrivate.mockResolvedValue(false)
+    q.communityServer.getServer.mockResolvedValue({ id: "srv_1", name: "studio", discriminator: "0042" })
+    q.communityMessage.getMessageByAuthorAndNonce.mockResolvedValue(null)
+
+    // Invalid page payload -> 400
+    const badRes = await realHandleHumanSend(
+      deps,
+      "human_1",
+      { id: "ch_1" },
+      { content: "", page: { id: "  " } },
+      BUSINESS_SCHEMA_VERSION,
+    )
+    expect(badRes.status).toBe(400)
+
+    // Forum target -> 400
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
+      makeChannelSurfaceContext({ channel: { ...baseChannel, id: "ch_forum", type: "forum" } }),
+    )
+    const forumRes = await realHandleHumanSend(
+      deps,
+      "human_1",
+      { id: "ch_forum" },
+      { content: "hi", page: { id: "pg_1" } },
+      BUSINESS_SCHEMA_VERSION,
+    )
+    expect(forumRes.status).toBe(400)
+
+    // Unreadable / missing page -> 404
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
+      makeChannelSurfaceContext({ channel: { ...baseChannel, id: "ch_1", type: "text" } }),
+    )
+    q.communityPage.getReadableResource.mockResolvedValueOnce(null)
+    const missingRes = await realHandleHumanSend(
+      deps,
+      "human_1",
+      { id: "ch_1" },
+      { content: "", page: { id: "pg_missing" } },
+      BUSINESS_SCHEMA_VERSION,
+    )
+    expect(missingRes.status).toBe(404)
+
+    // Readable doc page with empty content -> 201 embed-only message + pageBindingStatement
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
+      makeChannelSurfaceContext({ channel: { ...baseChannel, id: "ch_1", type: "text" } }),
+    )
+    q.communityPage.getReadableResource.mockResolvedValueOnce({
+      id: "pg_doc_1",
+      type: "docs",
+      title: "Launch Notes",
+    })
+    q.communityPage.pageBindingStatement.mockReturnValueOnce({ kind: "page-binding" })
+    const expectedPageEmbed = {
+      kind: "alook_page",
+      id: "pg_doc_1",
+      type: "docs",
+      title: "Launch Notes",
+      excerpt: "Live checklist summary",
+    }
+    q.communityMessage.createMessage.mockResolvedValueOnce({
+      id: "msg_page_1",
+      channelId: "ch_1",
+      authorId: "human_1",
+      seq: 7,
+      content: "",
+      type: "chat",
+      embeds: JSON.stringify([expectedPageEmbed]),
+      replyToId: null,
+      mentionType: null,
+      clientNonce: "nonce_page_share_1",
+      createdAt: "2026-12-31T10:00:00Z",
+      editedAt: null,
+      deletedAt: null,
+      authorProfile: {
+        name: "Gus",
+        image: null,
+        avatarVersion: 0,
+        isBot: false,
+        resourceProfile: {
+          id: "human_1",
+          name: "Gus",
+          discriminator: "1813",
+          avatar: "G",
+          image: null,
+          avatarVersion: 0,
+          isBot: false,
+          ownerUserId: null,
+        },
+      },
+    })
+
+    const okRes = await realHandleHumanSend(
+      deps,
+      "human_1",
+      { id: "ch_1" },
+      { content: "", page: { id: "pg_doc_1" }, nonce: "nonce_page_share_1" },
+      BUSINESS_SCHEMA_VERSION,
+    )
+    expect(okRes.status).toBe(201)
+    expect(head).toHaveBeenCalledWith("docs/pg_doc_1/content.md")
+    expect(q.communityPage.pageBindingStatement).toHaveBeenCalledWith(expect.anything(), {
+      id: "pg_doc_1",
+      messageId: expect.any(String),
+      authorId: "human_1",
+    })
+    const createCall = q.communityMessage.createMessage.mock.calls.at(-1)?.[1] as { embeds?: string }
+    expect(JSON.parse(createCall.embeds ?? "[]")).toEqual([
+      { kind: "alook_page", id: "pg_doc_1", type: "docs", title: "Launch Notes", excerpt: "Live checklist summary" },
+    ])
+  })
+
+  it("validates page bounds, rate-limits before D1/R2, fails open on R2 errors, and pairs with ownerMessageAuth", async () => {
+    const { handleHumanSend: realHandleHumanSend } = await vi.importActual<
+      typeof import("../../services/message-send")
+    >("../../services/message-send")
+    const baseChannel = makeChannelSurfaceContext().channel
+    q.communityChannel.getMessageSurfaceAccessContext.mockReset()
+    q.communityChannel.isChannelPrivate.mockResolvedValue(false)
+    q.communityServer.getServer.mockResolvedValue({ id: "srv_1", name: "studio", discriminator: "0042" })
+    q.communityMessage.getMessageByAuthorAndNonce.mockResolvedValue(null)
+
+    const head = vi.fn(async () => ({ customMetadata: { excerpt: "unused" } }))
+    const normalEnv = makeEnv()
+    ;(normalEnv as unknown as { COMMUNITY_MEDIA: { head: typeof head } }).COMMUNITY_MEDIA = { head }
+    const deps = { db: {} as never, env: normalEnv, executionCtx: makeExecutionCtx().ctx }
+
+    // Non-object, array, and >128-char page IDs all return 400
+    for (const invalidPage of ["pg_str", ["pg_arr"], { id: "a".repeat(129) }]) {
+      const res = await realHandleHumanSend(
+        deps,
+        "human_1",
+        { id: "ch_1" },
+        { content: "", page: invalidPage },
+        BUSINESS_SCHEMA_VERSION,
+      )
+      expect(res.status).toBe(400)
+    }
+
+    // 429 rate-limit must short-circuit before D1 getReadableResource and R2 head
+    const limitedEnv = makeEnv({
+      wsFetch: vi.fn(async () => Response.json({ allowed: false, retryAfterSec: 30 })),
+    })
+    ;(limitedEnv as unknown as { COMMUNITY_MEDIA: { head: typeof head } }).COMMUNITY_MEDIA = { head }
+    const limitedDeps = { db: {} as never, env: limitedEnv, executionCtx: makeExecutionCtx().ctx }
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
+      makeChannelSurfaceContext({ channel: { ...baseChannel, id: "ch_1", type: "text" } }),
+    )
+    const limitedRes = await realHandleHumanSend(
+      limitedDeps,
+      "human_1",
+      { id: "ch_1" },
+      { content: "", page: { id: "pg_rate_1" } },
+      BUSINESS_SCHEMA_VERSION,
+    )
+    expect(limitedRes.status).toBe(429)
+    expect(q.communityPage.getReadableResource).not.toHaveBeenCalled()
+    expect(head).not.toHaveBeenCalled()
+
+    const makeCreatedRow = (id: string, embeds: unknown[]) => ({
+      id,
+      channelId: "ch_1",
+      authorId: "human_1",
+      seq: 8,
+      content: "",
+      type: "chat",
+      embeds: JSON.stringify(embeds),
+      replyToId: null,
+      mentionType: null,
+      clientNonce: null,
+      createdAt: "2026-12-31T10:00:00Z",
+      editedAt: null,
+      deletedAt: null,
+      authorProfile: {
+        name: "Gus",
+        image: null,
+        avatarVersion: 0,
+        isBot: false,
+        resourceProfile: {
+          id: "human_1",
+          name: "Gus",
+          discriminator: "1813",
+          avatar: "G",
+          image: null,
+          avatarVersion: 0,
+          isBot: false,
+          ownerUserId: null,
+        },
+      },
+    })
+
+    // HTML page skips R2 HEAD and pairs cleanly with ownerMessageAuth
+    const validAuth = {
+      envelope: {
+        v: 1 as const,
+        alg: "ed25519" as const,
+        keyId: "C".repeat(22),
+        pubKey: "A".repeat(43),
+        ownerUserId: "human_1",
+        scope: "bot:message" as const,
+        nonce: "D".repeat(24),
+        iat: 1_700_000_000_000,
+        payloadHash: "a".repeat(64),
+        sig: "B".repeat(86),
+      },
+      clientMsgId: "cm_page_auth_1",
+    }
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
+      makeChannelSurfaceContext({ channel: { ...baseChannel, id: "ch_1", type: "text" } }),
+    )
+    q.communityPage.getReadableResource.mockResolvedValueOnce({
+      id: "pg_html_1",
+      type: "page",
+      title: "Interactive Poll",
+    })
+    q.communityPage.pageBindingStatement.mockReturnValueOnce({ kind: "page-binding" })
+    q.communityMessage.createMessage.mockResolvedValueOnce(
+      makeCreatedRow("msg_html_auth", [
+        { kind: "alook_page", id: "pg_html_1", type: "page", title: "Interactive Poll" },
+        { kind: "owner_message_auth", v: 1, ...validAuth },
+      ]),
+    )
+    const htmlRes = await realHandleHumanSend(
+      deps,
+      "human_1",
+      { id: "ch_1" },
+      { content: "", page: { id: "pg_html_1" }, ownerMessageAuth: validAuth },
+      BUSINESS_SCHEMA_VERSION,
+    )
+    expect(htmlRes.status).toBe(201)
+    expect(head).not.toHaveBeenCalled()
+    const htmlCreateCall = q.communityMessage.createMessage.mock.calls.at(-1)?.[1] as { embeds?: string }
+    const persistedHtmlEmbeds = JSON.parse(htmlCreateCall.embeds ?? "[]") as unknown[]
+    expect(persistedHtmlEmbeds).toHaveLength(2)
+    expect(stripViewerHiddenEmbeds(persistedHtmlEmbeds, true)).toEqual([
+      { kind: "alook_page", id: "pg_html_1", type: "page", title: "Interactive Poll" },
+    ])
+
+    // Doc-backed page fails open when R2 HEAD throws
+    head.mockRejectedValueOnce(new Error("R2 transient outage"))
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
+      makeChannelSurfaceContext({ channel: { ...baseChannel, id: "ch_1", type: "text" } }),
+    )
+    q.communityPage.getReadableResource.mockResolvedValueOnce({
+      id: "pg_doc_r2_err",
+      type: "docs",
+      title: "Resilient Doc",
+    })
+    q.communityPage.pageBindingStatement.mockReturnValueOnce({ kind: "page-binding" })
+    q.communityMessage.createMessage.mockResolvedValueOnce(
+      makeCreatedRow("msg_doc_r2_err", [
+        { kind: "alook_page", id: "pg_doc_r2_err", type: "docs", title: "Resilient Doc" },
+      ]),
+    )
+    const r2ErrRes = await realHandleHumanSend(
+      deps,
+      "human_1",
+      { id: "ch_1" },
+      { content: "", page: { id: "pg_doc_r2_err" } },
+      BUSINESS_SCHEMA_VERSION,
+    )
+    expect(r2ErrRes.status).toBe(201)
+    expect(head).toHaveBeenCalledWith("docs/pg_doc_r2_err/content.md")
+    const r2CreateCall = q.communityMessage.createMessage.mock.calls.at(-1)?.[1] as { embeds?: string }
+    expect(JSON.parse(r2CreateCall.embeds ?? "[]")).toEqual([
+      { kind: "alook_page", id: "pg_doc_r2_err", type: "docs", title: "Resilient Doc" },
+    ])
   })
 })

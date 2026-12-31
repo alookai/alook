@@ -48,6 +48,12 @@
     "overlay:src/web/src/components/community/messages/media/open-artifact-sheet.tsx": [
       "docs_sheet"
     ],
+    "overlay:src/web/src/components/community/messages/media/page-share-popover.tsx": [
+      "docs_sheet"
+    ],
+    "overlay:src/web/src/components/community/messages/media/page-share-to-chat-dialog.tsx": [
+      "docs_sheet"
+    ],
     "overlay:src/web/src/components/community/onboarding-tiles/help-gallery-dialog.tsx": [
       "home_module_routes"
     ],
@@ -186,6 +192,12 @@
     ],
     "overlay:src/web/src/components/community/messages/media/open-artifact-sheet.tsx": [
       "[data-testid=\"community-open-artifact-sheet\"]"
+    ],
+    "overlay:src/web/src/components/community/messages/media/page-share-popover.tsx": [
+      "[data-page-share-send-trigger]"
+    ],
+    "overlay:src/web/src/components/community/messages/media/page-share-to-chat-dialog.tsx": [
+      "[data-page-share-dialog]"
     ],
     "overlay:src/web/src/components/community/onboarding-tiles/help-gallery-dialog.tsx": [
       "[data-testid=\"machine-help-gallery\"]"

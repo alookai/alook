@@ -3,8 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
-import { subscribePageStateUpdated } from "@/lib/community/media/open-artifact"
-import { ApiError } from "@/lib/errors"
+import {
+  fetchPageViewerToken,
+  subscribePageStateUpdated,
+  type PageViewerIdentity,
+  type PageViewerTokenResponse,
+} from "@/lib/community/media/open-artifact"
+import { ApiError, isAbortError } from "@/lib/errors"
 
 const CH = "alook-page-v1"
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
@@ -14,15 +19,49 @@ export interface PendingPageSend { reqId: string; text: string; pageId: string }
 const snap = (s: Snap): Snap => ({ state: s.state, version: s.version, updatedAt: s.updatedAt })
 
 export function usePageInteractiveBridge(opts: {
-  iframeRef: React.RefObject<HTMLIFrameElement | null>; allowedOrigin: string | null; pageId: string | null
-  sourceMessageId?: string; canWrite: boolean; canSend: boolean; botName: string | null; enabled: boolean
+  iframeRef: React.RefObject<HTMLIFrameElement | null>
+  allowedOrigin: string | null
+  pageId: string | null
+  sourceMessageId?: string
+  canWrite: boolean
+  canSend: boolean
+  botName: string | null
+  enabled: boolean
+  isLive?: boolean
+  liveTicket?: string | null
+  defaultRoomCode?: string | null
+  viewer?: PageViewerIdentity | null
+  onRoomInvite?: () => void
 }) {
-  const { iframeRef, allowedOrigin, pageId, sourceMessageId, canWrite, canSend, botName, enabled } = opts
+  const {
+    iframeRef,
+    allowedOrigin,
+    pageId,
+    sourceMessageId,
+    canWrite,
+    canSend,
+    botName,
+    enabled,
+    isLive,
+    liveTicket,
+    defaultRoomCode,
+    viewer,
+    onRoomInvite,
+  } = opts
   const [pendingState, setPendingState] = useState<PendingPageSend | null>(null)
   const [sending, setSending] = useState(false)
   const lastVerRef = useRef(-1)
   const pendingRef = useRef<PendingPageSend | null>(null)
   const sendingRef = useRef(false)
+  const onRoomInviteRef = useRef(onRoomInvite)
+  const initMetaRef = useRef({ isLive, liveTicket, defaultRoomCode, viewer })
+  const inFlightTicketRef = useRef<Promise<PageViewerTokenResponse> | null>(null)
+  useEffect(() => {
+    onRoomInviteRef.current = onRoomInvite
+  }, [onRoomInvite])
+  useEffect(() => {
+    initMetaRef.current = { isLive, liveTicket, defaultRoomCode, viewer }
+  }, [defaultRoomCode, isLive, liveTicket, viewer])
   const pendingSend = enabled && pageId && allowedOrigin && pendingState?.pageId === pageId ? pendingState : null
 
   const setPending = useCallback((next: PendingPageSend | null) => {
@@ -39,16 +78,20 @@ export function usePageInteractiveBridge(opts: {
     const cancelStale = () => {
       if (!pendingRef.current) return
       post({ id: pendingRef.current.reqId, ok: true, result: { sent: false, cancelled: true } })
-      pendingRef.current = null
+      setPending(null)
     }
     if (!enabled || !pageId || !allowedOrigin) {
       cancelStale()
       lastVerRef.current = -1
       return
     }
-    const ok = (id: string, result: unknown) => post({ id, ok: true, result })
-    const err = (id: string, code: string, message: string, extra?: Record<string, unknown>) =>
-      post({ id, ok: false, error: { code, message, ...extra } })
+    const ticketController = new AbortController()
+    const ok = (id: string, result: unknown) => {
+      if (!ticketController.signal.aborted) post({ id, ok: true, result })
+    }
+    const err = (id: string, code: string, message: string, extra?: Record<string, unknown>) => {
+      if (!ticketController.signal.aborted) post({ id, ok: false, error: { code, message, ...extra } })
+    }
     const getState = () => webSdk.pages.getState<Snap>(pageId, sourceMessageId)
     const accept = (id: string, s: Snap) => {
       lastVerRef.current = Math.max(lastVerRef.current, s.version)
@@ -71,7 +114,56 @@ export function usePageInteractiveBridge(opts: {
       const id = msg.id
       const params = isRec(msg.params) ? msg.params : {}
 
-      if (msg.method === "init") return ok(id, { mode: canWrite ? "collaborate" : "view", pageId, canWrite, canSend, botName })
+      if (msg.method === "init") {
+        const meta = initMetaRef.current
+        return ok(id, {
+          mode: canWrite ? "collaborate" : "view",
+          pageId,
+          canWrite,
+          canSend,
+          botName,
+          ...(meta.isLive !== undefined ? { isLive: meta.isLive } : {}),
+          ...(meta.liveTicket ? { liveTicket: meta.liveTicket } : {}),
+          ...(meta.defaultRoomCode ? { defaultRoomCode: meta.defaultRoomCode } : {}),
+          ...(meta.viewer ? { viewer: meta.viewer } : {}),
+        })
+      }
+      if (msg.method === "live.ticket") {
+        const req =
+          inFlightTicketRef.current ??
+          fetchPageViewerToken(pageId, {
+            signal: ticketController.signal,
+            sourceMessageId,
+          }).finally(() => {
+            if (inFlightTicketRef.current === req) {
+              inFlightTicketRef.current = null
+            }
+          })
+        inFlightTicketRef.current = req
+        void req.then(
+          (res) => {
+            if (ticketController.signal.aborted) return
+            if (!res.liveTicket) return err(id, "UNAVAILABLE", "Live session unavailable")
+            ok(id, {
+              liveTicket: res.liveTicket,
+              expiresAt: res.expiresAt,
+              ...(res.isLive !== undefined ? { isLive: res.isLive } : {}),
+              ...(res.defaultRoomCode ? { defaultRoomCode: res.defaultRoomCode } : {}),
+              ...(res.viewer ? { viewer: res.viewer } : {}),
+            })
+          },
+          (e: unknown) => {
+            if (ticketController.signal.aborted || isAbortError(e)) return
+            err(id, "TICKET_FAILED", e instanceof Error ? e.message : "Could not refresh live ticket")
+          },
+        )
+        return
+      }
+      if (msg.method === "room.invite") {
+        if (!onRoomInviteRef.current) return err(id, "UNAVAILABLE", "Share dialog unavailable")
+        onRoomInviteRef.current()
+        return ok(id, { opened: true })
+      }
       if (msg.method === "state.get") {
         void getState().then((s) => accept(id, s), () => err(id, "LOAD_FAILED", "Could not load page data"))
         return
@@ -116,12 +208,25 @@ export function usePageInteractiveBridge(opts: {
     window.addEventListener("message", onMessage)
     document.addEventListener("visibilitychange", onVisibility)
     return () => {
+      ticketController.abort()
+      inFlightTicketRef.current = null
       unsub()
       window.removeEventListener("message", onMessage)
       document.removeEventListener("visibilitychange", onVisibility)
       cancelStale()
     }
-  }, [allowedOrigin, botName, canSend, canWrite, enabled, iframeRef, pageId, post, setPending, sourceMessageId])
+  }, [
+    allowedOrigin,
+    botName,
+    canSend,
+    canWrite,
+    enabled,
+    iframeRef,
+    pageId,
+    post,
+    setPending,
+    sourceMessageId,
+  ])
 
   const cancelSend = useCallback(() => {
     const cur = pendingRef.current

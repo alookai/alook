@@ -48,6 +48,7 @@ export type MessagesListQuery = {
 export type MessageSendInput = {
   content: string
   attachments?: string[]
+  page?: { id: string }
   replyToId?: string
   mentionType?: MentionType
   nonce?: string

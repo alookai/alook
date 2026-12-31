@@ -24,7 +24,7 @@ export function AlookDashboardSheetSurface({
   onToggleFullscreen: () => void
   onClose: () => void
   titleSlot: (title: string) => React.ReactNode
-  shareTrigger: (pageId: string) => React.ReactNode
+  shareTrigger: (pageId: string, canManageShare?: boolean) => React.ReactNode
 }) {
   const docQuery = useAlookDocQuery(page?.id ?? null, sourceMessageId, open, {
     refetchInterval: (q) => dashboardPollInterval(q.state.error),
@@ -43,7 +43,7 @@ export function AlookDashboardSheetSurface({
       <div className="sr-only">{titleSlot(doc?.title ?? page?.title ?? "Dashboard")}</div>
       <ArtifactCornerActions
         fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} onClose={onClose} closeTooltip="Close dashboard"
-        leading={page && doc?.canManageShare ? shareTrigger(page.id) : undefined}
+        leading={page && doc ? shareTrigger(page.id, Boolean(doc.canManageShare)) : undefined}
       />
       <div className="relative flex min-h-0 flex-1 flex-col alook-rounded-inherit bg-background">
         <DashboardSurfaceState

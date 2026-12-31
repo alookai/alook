@@ -7690,6 +7690,34 @@
     ],
     "reason": "The authored story mounts the original OpenArtifactSheet component in active and revoked states; cross-origin OA Shell handshakes require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/media/page-share-popover.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-page-share-in-chat--share-popover-owner",
+        "region": "Owner PageSharePopover with Public link toggle and Send to chat entry"
+      },
+      {
+        "story": "web-business-page-share-in-chat--share-popover-viewer-only",
+        "region": "Non-owner viewer PageSharePopover showing Send to chat only"
+      }
+    ],
+    "reason": "The authored stories mount PageSharePopover directly in owner and viewer-only preview states."
+  },
+  "src/web/src/components/community/messages/media/page-share-to-chat-dialog.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-page-share-in-chat--share-to-chat-dialog-light",
+        "region": "Light die-cut Dialog with Page preview strip and ConversationPickerBody"
+      },
+      {
+        "story": "web-business-page-share-in-chat--share-to-chat-dialog-dark",
+        "region": "Dark die-cut Dialog with Page preview strip and ConversationPickerBody"
+      }
+    ],
+    "reason": "The authored stories mount PageShareToChatDialog directly in preview mode across light and dark themes."
+  },
   "src/web/src/components/community/pages/alook-doc-editor.tsx": {
     "kind": "direct",
     "examples": [
