@@ -240,7 +240,16 @@ export function AlookSlidesSheetSurface({
   }, [currentSlide.body, page, sourceMessageId, updateCurrentSlide, uploadingImg])
 
   const handleAddSlide = () => {
-    commitDeck((p) => { const n = [...p.slides]; n.splice(safeIdx + 1, 0, { layout: "default", tone: "surface", clicks: false, body: "## New slide\n\nAdd key points here." }); return { ...p, slides: n } })
+    commitDeck((prev) => {
+      const next = [...prev.slides]
+      next.splice(safeIdx + 1, 0, {
+        layout: "default",
+        tone: "surface",
+        clicks: false,
+        body: m.community_pages_slides_new_slide_template(),
+      })
+      return { ...prev, slides: next }
+    })
     setSlideIdx(safeIdx + 1)
   }
   const handleMoveSlide = (dir: -1 | 1) => {

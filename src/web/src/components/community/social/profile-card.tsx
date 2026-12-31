@@ -803,7 +803,9 @@ function ProfileCardContent({
           showCloseButton={false}
           className="data-[side=bottom]:border-t-0 bg-transparent p-3 shadow-none"
         >
-          <SheetTitle className="sr-only">{name} profile</SheetTitle>
+          <SheetTitle className="sr-only">
+            {m.community_social_profile_aria_named({ name })}
+          </SheetTitle>
           <SheetClose className="sr-only">{community_social_profile_close()}</SheetClose>
           <div className="flex flex-col gap-2">
             {secondaryCards}

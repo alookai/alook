@@ -30,38 +30,30 @@ interface FairyBulb {
   readonly tilt: number
   readonly colorVar: string
   readonly colorKey: BulbKey
-  readonly label: string
 }
 
 const FAIRY_BULBS: readonly FairyBulb[] = [
-  { cx: 24, cy: 522, tilt: 12, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber", label: "Amber bulb 1" },
-  { cx: 64, cy: 536, tilt: 7, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal", label: "Teal bulb 2" },
-  { cx: 106, cy: 545, tilt: 2, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red bulb 3" },
-  { cx: 148, cy: 548, tilt: 0, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm", label: "Warm bulb 4" },
-  { cx: 190, cy: 544, tilt: -3, colorVar: "var(--festive-lights-bulb-pine)", colorKey: "pine", label: "Pine bulb 5" },
-  { cx: 230, cy: 534, tilt: -8, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red bulb 6" },
-  {
-    cx: 264,
-    cy: 520,
-    tilt: -14,
-    colorVar: "var(--festive-lights-bulb-amber)",
-    colorKey: "amber",
-    label: "Amber bulb 7",
-  },
+  { cx: 24, cy: 522, tilt: 12, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber" },
+  { cx: 64, cy: 536, tilt: 7, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal" },
+  { cx: 106, cy: 545, tilt: 2, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red" },
+  { cx: 148, cy: 548, tilt: 0, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm" },
+  { cx: 190, cy: 544, tilt: -3, colorVar: "var(--festive-lights-bulb-pine)", colorKey: "pine" },
+  { cx: 230, cy: 534, tilt: -8, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red" },
+  { cx: 264, cy: 520, tilt: -14, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber" },
 ]
 
 const MAIN_FAIRY_BULBS: readonly FairyBulb[] = [
-  { cx: 56, cy: 3, tilt: 7, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber", label: "Amber" },
-  { cx: 144, cy: 5, tilt: 5, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red" },
-  { cx: 236, cy: 7, tilt: 3, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal", label: "Teal" },
-  { cx: 332, cy: 8.5, tilt: 2, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm", label: "Warm" },
-  { cx: 430, cy: 9.5, tilt: 1, colorVar: "var(--festive-lights-bulb-pine)", colorKey: "pine", label: "Pine" },
-  { cx: 528, cy: 10, tilt: 0, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red" },
-  { cx: 626, cy: 9.5, tilt: -1, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber", label: "Amber" },
-  { cx: 724, cy: 8.5, tilt: -2, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal", label: "Teal" },
-  { cx: 820, cy: 7, tilt: -3, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm", label: "Warm" },
-  { cx: 912, cy: 5, tilt: -5, colorVar: "var(--festive-lights-bulb-pine)", colorKey: "pine", label: "Pine" },
-  { cx: 1004, cy: 3, tilt: -7, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red" },
+  { cx: 56, cy: 3, tilt: 7, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber" },
+  { cx: 144, cy: 5, tilt: 5, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red" },
+  { cx: 236, cy: 7, tilt: 3, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal" },
+  { cx: 332, cy: 8.5, tilt: 2, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm" },
+  { cx: 430, cy: 9.5, tilt: 1, colorVar: "var(--festive-lights-bulb-pine)", colorKey: "pine" },
+  { cx: 528, cy: 10, tilt: 0, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red" },
+  { cx: 626, cy: 9.5, tilt: -1, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber" },
+  { cx: 724, cy: 8.5, tilt: -2, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal" },
+  { cx: 820, cy: 7, tilt: -3, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm" },
+  { cx: 912, cy: 5, tilt: -5, colorVar: "var(--festive-lights-bulb-pine)", colorKey: "pine" },
+  { cx: 1004, cy: 3, tilt: -7, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red" },
 ]
 
 const SNOW_SPECKS: readonly (readonly [number, number, number, number])[] = [
@@ -546,15 +538,15 @@ export const FestiveLightsMainBackdrop = memo(function FestiveLightsMainBackdrop
 })
 
 const INVITE_FAIRY_BULBS: readonly FairyBulb[] = [
-  { cx: 120, cy: 26, tilt: 12, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber", label: "Amber" },
-  { cx: 260, cy: 52, tilt: 8, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal", label: "Teal" },
-  { cx: 410, cy: 70, tilt: 4, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red" },
-  { cx: 565, cy: 80, tilt: 1, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm", label: "Warm" },
-  { cx: 720, cy: 84, tilt: 0, colorVar: "var(--festive-lights-bulb-pine)", colorKey: "pine", label: "Pine" },
-  { cx: 875, cy: 80, tilt: -1, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red", label: "Red" },
-  { cx: 1030, cy: 70, tilt: -4, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber", label: "Amber" },
-  { cx: 1180, cy: 52, tilt: -8, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal", label: "Teal" },
-  { cx: 1320, cy: 26, tilt: -12, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm", label: "Warm" },
+  { cx: 120, cy: 26, tilt: 12, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber" },
+  { cx: 260, cy: 52, tilt: 8, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal" },
+  { cx: 410, cy: 70, tilt: 4, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red" },
+  { cx: 565, cy: 80, tilt: 1, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm" },
+  { cx: 720, cy: 84, tilt: 0, colorVar: "var(--festive-lights-bulb-pine)", colorKey: "pine" },
+  { cx: 875, cy: 80, tilt: -1, colorVar: "var(--festive-lights-bulb-red)", colorKey: "red" },
+  { cx: 1030, cy: 70, tilt: -4, colorVar: "var(--festive-lights-bulb-amber)", colorKey: "amber" },
+  { cx: 1180, cy: 52, tilt: -8, colorVar: "var(--festive-lights-bulb-teal)", colorKey: "teal" },
+  { cx: 1320, cy: 26, tilt: -12, colorVar: "var(--festive-lights-bulb-warm)", colorKey: "warm" },
 ]
 
 /**

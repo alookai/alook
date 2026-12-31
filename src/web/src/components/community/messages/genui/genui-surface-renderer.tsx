@@ -9,6 +9,7 @@ import {
 } from "#paraglide/messages/community_messages_genui_render_error_title"
 import { community_messages_genui_reply_error } from "#paraglide/messages/community_messages_genui_reply_error"
 import { community_messages_genui_reply_sending } from "#paraglide/messages/community_messages_genui_reply_sending"
+import { getLocale } from "#paraglide/runtime"
 import { useCallback, useId, useMemo, useRef, useState, type Ref } from "react"
 import { LoaderCircle, OctagonAlert } from "lucide-react"
 import { toast } from "sonner"
@@ -284,7 +285,11 @@ export function GenUiSurfaceRenderer({
       return
     }
     if (sanitized.length > MAX_REPLY_CHARS) {
-      toast.error(i18n.community_messages_genui_reply_max_chars({ max: MAX_REPLY_CHARS.toLocaleString() }))
+      toast.error(
+        i18n.community_messages_genui_reply_max_chars({
+          max: MAX_REPLY_CHARS.toLocaleString(getLocale()),
+        }),
+      )
       return
     }
     if (!onSubmitReply || !messageId) {

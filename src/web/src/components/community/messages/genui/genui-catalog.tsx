@@ -8,6 +8,7 @@ import { community_messages_genui_input_aria } from "#paraglide/messages/communi
 import { community_messages_genui_partial_error } from "#paraglide/messages/community_messages_genui_partial_error"
 import { community_messages_genui_progress_aria } from "#paraglide/messages/community_messages_genui_progress_aria"
 import { community_messages_genui_slider_aria } from "#paraglide/messages/community_messages_genui_slider_aria"
+import { getLocale } from "#paraglide/runtime"
 import { createElement, Fragment, type ReactNode } from "react"
 import { AlertTriangle, CheckCircle2, ChevronRight, Info, OctagonAlert } from "lucide-react"
 import { isSafeSvgAttrValue, SAFE_SVG_ATTRS, SAFE_SVG_TAGS } from "@alook/shared/genui-parser"
@@ -345,7 +346,9 @@ export function renderGenUiNode(
                 <div key={idx} className="flex min-w-0 flex-col gap-1">
                   <div className="flex items-baseline justify-between gap-2 text-xs">
                     <span className="truncate font-medium text-foreground">{asString(row?.[xKey], `#${idx + 1}`)}</span>
-                    <span className="shrink-0 font-mono font-semibold tabular-nums text-foreground">{prefix}{val.toLocaleString()}{suffix}</span>
+                    <span className="shrink-0 font-mono font-semibold tabular-nums text-foreground">
+                      {prefix}{val.toLocaleString(getLocale())}{suffix}
+                    </span>
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
                     <div className={cn("h-full rounded-full", BAR_TONE_CLS[tone] ?? BAR_TONE_CLS.primary)} style={{ width: `${Math.max(2, Math.min(100, (val / maxVal) * 100))}%` }} />
@@ -386,7 +389,14 @@ export function renderGenUiNode(
       const onChange = typeof props.onChange === "function" ? (props.onChange as (v: number) => void) : undefined
       return (
         <div key={key} className="flex min-w-0 flex-col gap-1.5">
-          {label && <div className="flex items-baseline justify-between gap-2 text-sm"><span className="font-medium text-foreground">{label}</span><span className="font-mono text-xs font-semibold tabular-nums text-foreground">{value.toLocaleString()}{unit}</span></div>}
+          {label && (
+            <div className="flex items-baseline justify-between gap-2 text-sm">
+              <span className="font-medium text-foreground">{label}</span>
+              <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
+                {value.toLocaleString(getLocale())}{unit}
+              </span>
+            </div>
+          )}
           <Slider
             value={value}
             min={min}

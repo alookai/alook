@@ -1,5 +1,7 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import React from "react"
+import { setLocale } from "#paraglide/runtime"
+import { community_bots_runtime_unavailable } from "#paraglide/messages/community_bots_runtime_unavailable"
 import { fireEvent, render, screen, act, waitFor } from "@/test/react-dom-harness"
 
 vi.mock("@/components/brand/provider-logo", () => ({
@@ -131,6 +133,16 @@ describe("BotRuntimeFields", () => {
     expect(screen.getByTestId("reasoning-effort-field"))
       .toHaveAttribute("data-daemon-version", "0.1.24")
   })
+
+  it("localizes the unhealthy runtime badge for active locale", () => {
+    setLocale("zh-CN", { reload: false })
+    const { renderer } = renderFields()
+    expect(renderer.getAllByText(community_bots_runtime_unavailable())).toHaveLength(2)
+  })
+})
+
+afterEach(() => {
+  setLocale("en", { reload: false })
 })
 
 it("selects Codex App and CLI as separate backends and clears incompatible model settings", () => {

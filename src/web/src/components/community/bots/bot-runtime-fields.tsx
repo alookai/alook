@@ -4,6 +4,7 @@ import type { BotRuntimeOption } from "@/lib/community/bots/machines"
 import type { ComponentProps } from "react"
 import { agents_hub_dir_heading_accent } from "#paraglide/messages/agents_hub_dir_heading_accent"
 import { community_bots_runtime_empty_hint } from "#paraglide/messages/community_bots_runtime_empty_hint"
+import { community_bots_runtime_unavailable } from "#paraglide/messages/community_bots_runtime_unavailable"
 import {
   community_shell_rail_offline_machines_open,
 } from "#paraglide/messages/community_shell_rail_offline_machines_open"
@@ -133,7 +134,9 @@ export function BotRuntimeFields({
                   <ProviderLogo provider={option.id} className="size-4 shrink-0" />
                   <span className="text-sm">{runtimeLabel(option.id)}</span>
                   {option.unhealthy && (
-                    <span className="ml-auto text-xs text-muted-foreground">unavailable</span>
+                    <span className="ml-auto text-xs text-muted-foreground">
+                      {community_bots_runtime_unavailable()}
+                    </span>
                   )}
                 </FieldLabel>
               )

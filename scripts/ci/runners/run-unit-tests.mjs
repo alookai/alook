@@ -45,6 +45,7 @@ export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
   "scripts/ci/contracts/eslint-deprecation.test.ts",
   "scripts/ci/contracts/ime-keydown-contract.test.ts",
   "scripts/ci/contracts/web-copy-hygiene-contract.test.ts",
+  "scripts/ci/contracts/web-i18n-ast-contract.test.ts",
   "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
   "scripts/ci/contracts/file-line-limit-contract.test.ts",
   "scripts/ci/contracts/filename-convention-contract.test.ts",

@@ -1,4 +1,5 @@
 "use client";
+import { community_messages_media_loading_short } from "#paraglide/messages/community_messages_media_loading_short";
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef } from "react";
 import { LoadingFrame } from "./loading-frame";
@@ -12,7 +13,7 @@ export type AlookLoadingProps = {
 export const AlookLoading = ({
   size = 96,
   paused = false,
-  label = "Loading",
+  label = community_messages_media_loading_short(),
   className,
 }: AlookLoadingProps) => {
   const element = useRef<HTMLSpanElement>(null);
