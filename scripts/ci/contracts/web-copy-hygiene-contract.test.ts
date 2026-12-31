@@ -3,6 +3,7 @@ import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   countHardcodedCopyInSource,
+  findChineseGlossaryViolations,
   scanHardcodedCopyInSource,
   scanParaglideUsageAndIsolationInSource,
   validateHardcodedCopyRatchet,
@@ -348,5 +349,94 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
       common_retry: "\u4fdd\u5b58",
     })
     expect(validateLocaleParityCatalog("zh-CN", goodZh, baseRecord).violations).toEqual([])
+  })
+
+  it("blocks Machine/Server/Thread/DM in zh-CN & zh-TW while keeping tech phrases and placeholders", () => {
+    const baseRecord = {
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      common_alook_machine: "Alook Machine",
+      common_alook_server: "Alook Server",
+      common_cjk_dm: "Open DM",
+      common_cjk_machine: "Add machine",
+      common_cli_prose_machine: "CLI daemon machine status",
+      common_cli_prose_server: "CLI server status",
+      common_digit_dms: "2DMs",
+      common_dup_server: "Server and server",
+      common_lower_dm: "Send dm",
+      common_lower_machine: "Pair machine",
+      common_machines: "Machines",
+      common_mcp_and_bare: "MCP Server in Server",
+      common_mixed_placeholder: "Machine: {machine}",
+      common_servers: "Servers",
+      common_subthread: "Sub-thread",
+      common_threads: "Threads",
+    }
+
+    const badZhPayload = JSON.stringify({
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      common_alook_machine: "Alook Machine \u89c6\u56fe",
+      common_alook_server: "Alook Server \u5217\u8868",
+      common_cjk_dm: "\u6253\u5f00DM",
+      common_cjk_machine: "\u6dfb\u52a0Machine",
+      common_cli_prose_machine: "alook daemon: Machine",
+      common_cli_prose_server: "alook status (Server)",
+      common_digit_dms: "\u6536\u5230 2DMs",
+      common_dup_server: "Server \u4e0e server",
+      common_lower_dm: "\u53d1\u9001 dm",
+      common_lower_machine: "\u914d\u5bf9 machine",
+      common_machines: "\u66f4\u65b0 Machines",
+      common_mcp_and_bare: "MCP Server \u4e0e Server",
+      common_mixed_placeholder: "Machine\uff1a{machine}",
+      common_servers: "\u6240\u6709 Servers",
+      common_subthread: "\u6253\u5f00 Sub-thread",
+      common_threads: "\u67e5\u770b Threads",
+    })
+
+    for (const locale of ["zh-CN", "zh-TW"] as const) {
+      const result = validateLocaleParityCatalog(locale, badZhPayload, baseRecord)
+      expect(result.violations).toHaveLength(16)
+      for (const key of Object.keys(baseRecord).filter((k) => k !== "$schema")) {
+        expect(result.violations.some((v) => v.includes(`"${key}"`)), `${locale}:${key}`).toBe(true)
+      }
+    }
+
+    const allowedRecord = {
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      common_backtick_cli: "Run `alook server list`",
+      common_cli_flags: "Use --server and --machine",
+      common_english_terms: "Bot Agent Alook Page Alook Discord CLI API MCP SSH OAuth Markdown Token",
+      common_localized: "Localized copy",
+      common_lower_cli: "Run alook server list --machine dev-1 or npx @alook/app onboard",
+      common_mcp_plural: "MCP Servers",
+      common_mcp_singular: "MCP Server",
+      common_mcp_tw: "MCP server",
+      common_non_matching: "Admin cmd README",
+      common_path_ref: "Open path ref",
+      common_placeholders: "Sync {machine} {machineName} {server} {serverName}",
+      common_url: "See https://example.com/server/thread",
+    }
+
+    const goodZhCn = JSON.stringify({
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      common_backtick_cli: "\u8fd0\u884c `alook server list` \u67e5\u770b",
+      common_cli_flags: "\u4f7f\u7528 --server \u548c --machine \u53c2\u6570",
+      common_english_terms: "Bot Agent Alook Page Alook Discord CLI API MCP SSH OAuth Markdown Token",
+      common_localized: "\u8bbe\u5907\u3001\u670d\u52a1\u5668\u3001\u8bdd\u9898\u4e0e\u79c1\u4fe1",
+      common_lower_cli: "\u8fd0\u884c alook server list --machine dev-1 \u6216 npx @alook/app onboard",
+      common_mcp_plural: "\u70ed\u95e8 MCP Servers",
+      common_mcp_singular: "\u914d\u7f6e MCP Server",
+      common_mcp_tw: "\u914d\u7f6e MCP \u4f3a\u670d\u5668",
+      common_non_matching: "Admin cmd README",
+      common_path_ref: `\u67e5\u770b /${".dm"}/alice \u8def\u5f84`,
+      common_placeholders: "\u540c\u6b65 {machine} {machineName} {server} {serverName}",
+      common_url: "\u8bbf\u95ee https://example.com/server/thread \u67e5\u770b",
+    })
+    expect(validateLocaleParityCatalog("zh-CN", goodZhCn, allowedRecord).violations).toEqual([])
+    expect(validateLocaleParityCatalog("zh-TW", goodZhCn, allowedRecord).violations).toEqual([])
+
+    // Non-Chinese locales (ja, ko) are unaffected by the Chinese glossary guard.
+    for (const otherLocale of ["ja", "ko"] as const) {
+      expect(findChineseGlossaryViolations(otherLocale, "common_test", "Machine Server Thread DM")).toEqual([])
+    }
   })
 })
