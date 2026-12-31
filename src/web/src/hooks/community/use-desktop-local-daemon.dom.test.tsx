@@ -3307,9 +3307,9 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
   })
 
   it(
-    "bridge_verify: recovers transient bridge_verify failure via bounded [500, 1000]ms recheck with zero errors",
+    "bridge_verify: recovers transient bridge_verify failure via bounded [500, 1000, 1500, 2000, 2500]ms recheck with zero errors",
     async () => {
-    expect(LOCAL_BRIDGE_VERIFY_RETRY_DELAYS_MS).toEqual([500, 1_000])
+    expect(LOCAL_BRIDGE_VERIFY_RETRY_DELAYS_MS).toEqual([500, 1_000, 1_500, 2_000, 2_500])
     expect(makeInitialLocalBootStage(false)).toEqual({
       kind: "no_local_needed",
       reason: "signed_out_or_non_desktop",
@@ -3335,9 +3335,11 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       expect(screen.getByTestId("blocking").textContent).toBe("false")
       expect(mocks.reportClientError).not.toHaveBeenCalled()
 
-      // 2) Recovers on retry 2 (+1000ms after 500ms)
+      // 2) Recovers on retry 4 (~5s delayed Windows named-pipe bind) with zero discovery_unknown / ui_retry
       resetBootCase({ resetTauri: true, clearReports: true, bridgeUnavailable: true })
       mocks.refreshLocalBridgeStatus
+        .mockResolvedValueOnce({ ...UNAVAILABLE_BRIDGE })
+        .mockResolvedValueOnce({ ...UNAVAILABLE_BRIDGE })
         .mockResolvedValueOnce({ ...UNAVAILABLE_BRIDGE })
         .mockResolvedValueOnce({ ...UNAVAILABLE_BRIDGE })
         .mockResolvedValueOnce({ ...UNAVAILABLE_BRIDGE })
@@ -3348,11 +3350,48 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
 
       renderBootHarness()
       await flushMicrotasks()
-      await advanceTimers(500)
-      expect(screen.getByTestId("connection-outcome").textContent).toBe("pending")
-      await advanceTimers(1_000)
+      for (const delay of [500, 1_000, 1_500]) {
+        await advanceTimers(delay)
+        expect(screen.getByTestId("connection-outcome").textContent).toBe("pending")
+      }
+      await advanceTimers(2_000)
       expect(screen.getByTestId("connection-outcome").textContent).toBe("connected")
+      expect(screen.getByTestId("blocking").textContent).toBe("false")
       expect(mocks.reportClientError).not.toHaveBeenCalled()
+
+      // 3) Slow 1,500ms-timeout probes fail closed within MAX_BRIDGE_VERIFY_ELAPSED_MS (<= 10s)
+      resetBootCase({ resetTauri: true, clearReports: true, bridgeUnavailable: true })
+      let initialProbeDone = false
+      mocks.refreshLocalBridgeStatus.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            if (!initialProbeDone) {
+              initialProbeDone = true
+              resolve({ ...UNAVAILABLE_BRIDGE, unavailableReason: "ipc_error" })
+              return
+            }
+            setTimeout(() => {
+              resolve({ ...UNAVAILABLE_BRIDGE, unavailableReason: "ipc_error" })
+            }, 1_500)
+          }),
+      )
+      mockTauri({
+        daemon_local_machines: [makeLocalRecord({ running: true })],
+      })
+
+      renderBootHarness()
+      await flushMicrotasks()
+      await advanceTimers(10_000)
+      expect(screen.getByTestId("connection-outcome").textContent).toBe("discovery_unknown")
+      expectDiscoveryUnknownReport("bridge_ipc_error", "bridge_verify", 3)
+      expect(mocks.reportClientError).toHaveBeenCalledWith(
+        "Desktop local discovery unknown (bridge_ipc_error)",
+        expect.objectContaining({
+          state: expect.objectContaining({
+            elapsedMs: 9_000,
+          }),
+        }),
+      )
     })
   })
 
@@ -3435,7 +3474,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
     "bridge_verify: distinguishes bridge_refresh_error, bridge_unavailable, and outdated -> incompatible_shell",
     async () => {
     await withFakeTimers(async () => {
-      // 1) Rejected refreshLocalBridgeStatus -> 2 retries ([500, 1000]ms), emits bridge_refresh_error
+      // 1) Rejected refreshLocalBridgeStatus -> 5 retries ([500, 1000, 1500, 2000, 2500]ms), emits bridge_refresh_error
       mockBridgeUnavailable()
       mocks.refreshLocalBridgeStatus
         .mockResolvedValueOnce({ ...UNAVAILABLE_BRIDGE })
@@ -3446,13 +3485,15 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       await flushMicrotasks()
       expect(screen.getByTestId("connection-outcome").textContent).toBe("pending")
 
-      await advanceTimers(500)
-      expect(screen.getByTestId("connection-outcome").textContent).toBe("pending")
+      for (const delay of [500, 1_000, 1_500, 2_000]) {
+        await advanceTimers(delay)
+        expect(screen.getByTestId("connection-outcome").textContent).toBe("pending")
+      }
 
-      await advanceTimers(1_000)
+      await advanceTimers(2_500)
       expect(screen.getByTestId("connection-outcome").textContent).toBe("discovery_unknown")
-      expect(mocks.refreshLocalBridgeStatus).toHaveBeenCalledTimes(4)
-      expectDiscoveryUnknownReport("bridge_refresh_error", "bridge_verify", 2)
+      expect(mocks.refreshLocalBridgeStatus).toHaveBeenCalledTimes(7)
+      expectDiscoveryUnknownReport("bridge_refresh_error", "bridge_verify", 5)
 
       // 2) Swallowed IPC error surfaced via getLastLocalBridgeRefreshError() -> bridge_refresh_error
       resetBootCase({ resetTauri: true, clearReports: true, bridgeUnavailable: true })
@@ -3464,9 +3505,9 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
 
       renderBootHarness()
       await flushMicrotasks()
-      await advanceTimers(1_500)
+      await advanceTimers(7_500)
       expect(screen.getByTestId("connection-outcome").textContent).toBe("discovery_unknown")
-      expectDiscoveryUnknownReport("bridge_refresh_error", "bridge_verify", 2)
+      expectDiscoveryUnknownReport("bridge_refresh_error", "bridge_verify", 5)
 
       // 3) Outdated native bridge (flag or thrown outdated error) -> incompatible_shell with 0 retries
       resetBootCase({ resetTauri: true, clearReports: true, bridgeUnavailable: true })
@@ -3563,7 +3604,7 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       await advanceTimers(500)
       expect(screen.getByTestId("connection-outcome").textContent).toBe("incompatible_shell")
 
-      // 3) Oscillating running <-> busy terminates strictly within bridgeVerify<=2 + busy<=2 (never loops)
+      // 3) Oscillating running <-> busy terminates strictly within bridgeVerify<=5 + busy<=2 (never loops)
       resetBootCase({ resetTauri: true, clearReports: true, bridgeUnavailable: true })
       let oscCalls = 0
       mockTauri({
@@ -3576,9 +3617,9 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       })
       renderBootHarness({ busyRecheckDelayMs: 500 })
       await flushMicrotasks()
-      await advanceTimers(10_000)
-      expect(screen.getByTestId("connection-outcome").textContent).toBe("discovery_unknown")
-      expect(oscCalls).toBeLessThanOrEqual(5)
+      await advanceTimers(15_000)
+      expect(screen.getByTestId("connection-outcome").textContent).toBe("error")
+      expect(oscCalls).toBeLessThanOrEqual(6)
     })
   })
 

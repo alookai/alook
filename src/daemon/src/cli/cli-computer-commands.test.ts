@@ -403,9 +403,9 @@ describe("alook computer CLI commands (Code-Act schema + run + pull/push)", () =
       expect(readFileSync(stampPath, "utf8").trim()).toBe(GOLDEN_STAMP);
 
       // Fast-path cache hit skips copy and preserves staged binary inode.
-      const inoBefore = statSync(stagedBin).ino;
+      const inoBefore = statSync(stagedBin, { bigint: true }).ino;
       expect(resolveDaemonMacosHelperPath({}, opts)).toBe(stagedBin);
-      expect(statSync(stagedBin).ino).toBe(inoBefore);
+      expect(statSync(stagedBin, { bigint: true }).ino).toBe(inoBefore);
 
       // Tampering staged binary or stray dir at stampPath triggers clean re-sync.
       writeFileSync(stagedBin, "#!/bin/sh\necho tampered\n", "utf8");
@@ -451,7 +451,7 @@ describe("alook computer CLI commands (Code-Act schema + run + pull/push)", () =
       // Inode-verified unlock must NOT unlink a replacement .stage.lock created by another holder.
       const inoRoot = join(root, "InoStage", "Alook");
       const inoLockPath = join(inoRoot, ".stage.lock");
-      let replacementIno = -1;
+      let replacementIno = -1n;
       expect(
         resolveDaemonMacosHelperPath(
           {},
@@ -463,13 +463,13 @@ describe("alook computer CLI commands (Code-Act schema + run + pull/push)", () =
               // Keep the original inode allocated so ext4 does not recycle it on mkdirSync.
               renameSync(inoLockPath, join(inoRoot, ".kept-old-lock"));
               mkdirSync(inoLockPath, { mode: 0o700 });
-              replacementIno = lstatSync(inoLockPath).ino;
+              replacementIno = lstatSync(inoLockPath, { bigint: true }).ino;
             },
           },
         ),
       ).toBe(join(inoRoot, "Alook Computer Use.app", "Contents", "MacOS", "Alook Computer Use"));
       expect(existsSync(inoLockPath)).toBe(true);
-      expect(lstatSync(inoLockPath).ino).toBe(replacementIno);
+      expect(lstatSync(inoLockPath, { bigint: true }).ino).toBe(replacementIno);
 
       // Fresh lock respects bounded stageLockWaitMs and falls back cleanly without spinning.
       rmSync(join(inoRoot, "Alook Computer Use.app.stamp"), { force: true });

@@ -451,22 +451,113 @@ describe("createThreadForUser 3-wave D1 collapse, permission parity, and m.threa
     expect(budgeted.counters.d1Waves).toBe(2)
   })
 
-  it("cuts simulated 20ms-RTT createThreadForUser latency to 2 service waves (~40ms) vs legacy 6 waves (~120ms)", async () => {
-    const RTT_MS = 20
-    const tracked = createWaveCountingD1(budgeted.d1, RTT_MS)
-    const db = createDb(tracked.d1)
-    const start = performance.now()
-    const result = await createThreadForUser(
-      { db, env, executionCtx: execCtx },
+  it("proves 2 deterministic serial D1 batch waves (<= 6 concurrent ops, 0 serial prepare waves) with non-blocking waitUntil fanout", async () => {
+    const createDeferred = () => {
+      let resolve!: () => void
+      const promise = new Promise<void>((res) => {
+        resolve = res
+      })
+      return { promise, resolve }
+    }
+
+    type WaveGate = { kind: "batch" | "single"; gate: ReturnType<typeof createDeferred> }
+    const waves: WaveGate[] = []
+    let inFlight = 0
+    let maxConcurrent = 0
+    let completedWaves = 0
+    let batchCalls = 0
+    let singlePrepareCalls = 0
+
+    const enterWave = async <T,>(kind: "batch" | "single", exec: () => Promise<T>): Promise<T> => {
+      const gate = createDeferred()
+      waves.push({ kind, gate })
+      inFlight += 1
+      if (inFlight > maxConcurrent) maxConcurrent = inFlight
+      try {
+        const res = await exec()
+        await gate.promise
+        completedWaves += 1
+        if (kind === "batch") batchCalls += 1
+        else singlePrepareCalls += 1
+        return res
+      } finally {
+        inFlight -= 1
+      }
+    }
+
+    const wrapBarrierStmt = (
+      stmt: ReturnType<D1Database["prepare"]>,
+    ): ReturnType<D1Database["prepare"]> => {
+      const wrapped = {
+        bind: (...args: unknown[]) => wrapBarrierStmt(stmt.bind(...args)),
+        all: () => enterWave("single", () => stmt.all()),
+        first: () => enterWave("single", () => stmt.first()),
+        run: () => enterWave("single", () => stmt.run()),
+        raw: () => enterWave("single", () => stmt.raw()),
+        _execBatchSync: (stmt as unknown as { _execBatchSync: () => unknown })._execBatchSync,
+      }
+      return wrapped as unknown as ReturnType<D1Database["prepare"]>
+    }
+
+    const barrierD1 = {
+      ...budgeted.d1,
+      withSession: () => barrierD1,
+      prepare: (sqlText: string) => wrapBarrierStmt(budgeted.d1.prepare(sqlText)),
+      batch: (stmts: Parameters<D1Database["batch"]>[0]) =>
+        enterWave("batch", () => budgeted.d1.batch(stmts)),
+    } as unknown as D1Database
+
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve()
+    }
+
+    const db = createDb(barrierD1)
+    let settled = false
+    const pending = createThreadForUser(
+      { db, env: { ...env, DB: barrierD1 } as ApiEnv, executionCtx: execCtx },
       { messageId: "msg_priv_1", actorUserId: "u_owner" },
-    )
-    const elapsedMs = performance.now() - start
-    const snap = tracked.snapshot()
+    ).then((res) => {
+      settled = true
+      return res
+    })
+
+    // Wave 1 (preflight batch) blocks before Wave 2 starts
+    await flushMicrotasks()
+    expect(settled).toBe(false)
+    expect(waves).toHaveLength(1)
+    expect(waves[0]?.kind).toBe("batch")
+    expect(maxConcurrent).toBeLessThanOrEqual(6)
+
+    // Release Wave 1 -> Wave 2 (createChannel batch) starts and holds foreground
+    waves[0]!.gate.resolve()
+    await flushMicrotasks()
+    expect(settled).toBe(false)
+    expect(waves).toHaveLength(2)
+    expect(waves[1]?.kind).toBe("batch")
+    expect(maxConcurrent).toBeLessThanOrEqual(6)
+
+    // Release Wave 2 -> foreground resolves immediately with exactly 2 batch waves & 0 single prepare calls
+    waves[1]!.gate.resolve()
+    const result = await pending
+    expect(settled).toBe(true)
     expect(result.ok).toBe(true)
-    expect(snap.completedWaves).toBe(2)
-    expect(elapsedMs).toBeGreaterThanOrEqual(RTT_MS * 2 - 5)
-    expect(elapsedMs).toBeLessThan(RTT_MS * 4)
-    await flushWaitUntil()
+    expect(completedWaves).toBe(2)
+    expect(batchCalls).toBe(2)
+    expect(singlePrepareCalls).toBe(0)
+    expect(maxConcurrent).toBeLessThanOrEqual(6)
+
+    // Release any background waitUntil D1 reads (e.g. fanout / following-bots) and confirm clean completion
+    let releaseIdx = 2
+    const drainBackground = flushWaitUntil()
+    for (let spin = 0; spin < 20; spin += 1) {
+      await flushMicrotasks()
+      while (releaseIdx < waves.length) {
+        waves[releaseIdx]!.gate.resolve()
+        releaseIdx += 1
+      }
+    }
+    await drainBackground
+    expect(maxConcurrent).toBeLessThanOrEqual(6)
   })
 
   it("allows thread names up to 500 chars while rejecting >500 and capping channels at 100", async () => {

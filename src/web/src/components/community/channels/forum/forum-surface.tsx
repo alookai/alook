@@ -116,7 +116,7 @@ function ForumSurfaceContent({
     scrollRootEl: scrollRootAtom,
     snapshotStatus: isConversationAccessError(readState.error)
       ? "error"
-      : !readState.snapshot || readState.isFetching || readState.entryBoundaryPending
+      : !readState.snapshot || !readState.resource || readState.isFetching || readState.entryBoundaryPending
       ? "pending"
       : "ready",
     feedStatus: feed.isPending

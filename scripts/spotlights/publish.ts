@@ -42,6 +42,7 @@ export interface SpotlightWranglerCommand { readonly args: string[]; readonly en
 export interface SpotlightPublishCliOptions {
   readonly specPath: string; readonly assetPaths: string[]; readonly dryRun: boolean
   readonly remote: boolean; readonly envName?: string; readonly d1Database: string; readonly r2Bucket: string
+  readonly allowFuturePublishedAt?: boolean
 }
 
 export function hashSpotlightAsset(
@@ -65,7 +66,10 @@ export function hashSpotlightAsset(
   return { assetKey, r2Key: `spotlights/${assetKey}`, contentType: ASSET_EXT_MIME[ext], sizeBytes: bytes.byteLength }
 }
 
-export function validateSpotlightPublishBundle(spec: unknown): ValidatedSpotlightPublishBundle {
+export function validateSpotlightPublishBundle(
+  spec: unknown,
+  options?: { readonly allowFuturePublishedAt?: boolean },
+): ValidatedSpotlightPublishBundle {
   if (typeof spec !== "object" || spec === null || Array.isArray(spec)) {
     throw new Error("Publish spec must be a JSON object")
   }
@@ -90,14 +94,24 @@ export function validateSpotlightPublishBundle(spec: unknown): ValidatedSpotligh
   if (Date.parse(raw.expiresAt) <= Date.parse(raw.publishedAt) || raw.expiresAt <= raw.publishedAt) {
     throw new Error("expiresAt must be strictly after publishedAt")
   }
+  const now = raw.now === undefined ? new Date().toISOString() : raw.now
+  if (!isIsoTimestampString(now)) throw new Error("now must be a valid ISO timestamp")
+  if (
+    rawStatus === "active"
+    && !options?.allowFuturePublishedAt
+    && Date.parse(raw.publishedAt) > Date.parse(now)
+  ) {
+    throw new Error(
+      `Active spotlight publishedAt (${raw.publishedAt}) is in the future relative to UTC now (${now}); `
+      + "pass --allow-future-published-at to schedule intentionally",
+    )
+  }
   const parsedPayload = validateFeatureSpotlightPayload(raw.payload, raw.id)
   if (!parsedPayload.success) throw new Error(`Invalid feature spotlight payload: ${parsedPayload.error}`)
   const payloadJson = JSON.stringify(parsedPayload.data)
   if (Buffer.byteLength(payloadJson, "utf8") > MAX_FEATURE_SPOTLIGHT_PAYLOAD_BYTES) {
     throw new Error(`Serialized payload_json exceeds ${MAX_FEATURE_SPOTLIGHT_PAYLOAD_BYTES} UTF-8 bytes`)
   }
-  const now = raw.now === undefined ? new Date().toISOString() : raw.now
-  if (!isIsoTimestampString(now)) throw new Error("now must be a valid ISO timestamp")
   return {
     id: raw.id, releaseVersion: raw.releaseVersion, status: rawStatus, priority,
     publishedAt: raw.publishedAt, expiresAt: raw.expiresAt, payload: parsedPayload.data, payloadJson, now,
@@ -152,6 +166,7 @@ export function parseSpotlightPublishArgs(argv: readonly string[]): SpotlightPub
   const assetPaths: string[] = []
   let apply = false
   let remote = false
+  let allowFuturePublishedAt = false
   let envName: string | undefined
   let d1Database: string | undefined
   let r2Bucket: string | undefined
@@ -165,6 +180,7 @@ export function parseSpotlightPublishArgs(argv: readonly string[]): SpotlightPub
     } else if (arg === "--apply") apply = true
     else if (arg === "--dry-run") apply = false
     else if (arg === "--remote") remote = true
+    else if (arg === "--allow-future-published-at") allowFuturePublishedAt = true
     else if (arg === "--env") {
       const nextEnv = argv[++i] ?? ""
       if (!WRANGLER_ENV_RE.test(nextEnv)) throw new Error(`Invalid value for --env: "${nextEnv}"`)
@@ -181,6 +197,7 @@ export function parseSpotlightPublishArgs(argv: readonly string[]): SpotlightPub
   return {
     specPath, assetPaths, dryRun: !apply, remote,
     ...(envName ? { envName } : {}), d1Database: resolvedD1, r2Bucket: resolvedR2,
+    ...(allowFuturePublishedAt ? { allowFuturePublishedAt: true } : {}),
   }
 }
 
@@ -198,7 +215,10 @@ export function runSpotlightPublishCli(
   assets: PreparedSpotlightAsset[]; sql: string; commands: SpotlightWranglerCommand[]
 } {
   const opts = parseSpotlightPublishArgs(argv)
-  const bundle = validateSpotlightPublishBundle(JSON.parse(readFileSync(resolve(opts.specPath), "utf8")) as unknown)
+  const bundle = validateSpotlightPublishBundle(
+    JSON.parse(readFileSync(resolve(opts.specPath), "utf8")) as unknown,
+    { allowFuturePublishedAt: opts.allowFuturePublishedAt },
+  )
   let totalSceneBytes = 0
   const assets: PreparedSpotlightAsset[] = opts.assetPaths.map((assetPath) => {
     const absPath = resolve(assetPath)

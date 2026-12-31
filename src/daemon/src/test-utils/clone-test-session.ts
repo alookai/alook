@@ -266,7 +266,11 @@ export function createSimpleCloneRuntime(
     stateDir: path.join(rootDir, "clones"),
     broker: new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:1", voucherDir: path.join(rootDir, "vch") }),
     idleTimeoutMs: 0, inactivityDeleteMs: 0, maxLifetimeMs: 0, stuckTurnTimeoutMs: 0,
-    ownerDmHttp: { retryDelaysMs: [] }, deliverToMain: () => {},
+    ownerDmHttp: {
+      retryDelaysMs: [],
+      fetchImpl: async () => new Response(null, { status: 400 }),
+    },
+    deliverToMain: () => {},
     resolveMainAgent: () => ({
       handle: "Main#0001", name: "Main", runnerKey: "rk",
       workingDirectory: rootDir, online: true, backendId: backend, ...main,

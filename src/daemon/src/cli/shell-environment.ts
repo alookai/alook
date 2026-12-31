@@ -57,7 +57,7 @@ export function parseShellEnvironment(stdout: Buffer, platform: NodeJS.Platform)
   return result;
 }
 
-function isSafeAbsoluteWindowsPath(unquoted: string): boolean {
+export function isSafeAbsoluteWindowsPath(unquoted: string): boolean {
   if (!unquoted || unquoted.includes("\0") || /[\r\n]/.test(unquoted)) return false;
   if (unquoted.startsWith("\\\\") || unquoted.startsWith("//")) return false;
   return /^[A-Za-z]:[\\/]/.test(unquoted);
@@ -313,7 +313,10 @@ function appendWindowsToolDirsToPathValue(
   return combined.slice(0, WINDOWS_REG_MAX_ENTRIES).join(path.win32.delimiter);
 }
 
-function readEnvCaseInsensitive(env: Readonly<NodeJS.ProcessEnv>, name: string): string | undefined {
+export function readEnvCaseInsensitive(
+  env: Readonly<NodeJS.ProcessEnv>,
+  name: string,
+): string | undefined {
   const upper = name.toUpperCase();
   for (const [key, value] of Object.entries(env)) {
     if (key.toUpperCase() === upper && value !== undefined && value.length > 0) return value;

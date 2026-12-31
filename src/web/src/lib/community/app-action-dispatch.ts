@@ -104,13 +104,14 @@ export function dispatchAppAction(
       trackDispatch(deps.source, "navigate_internal", "error", deps.startedAtMs, "invalid_action")
       return { ok: false, handled: false, errorCode: "invalid_action" }
     }
+    const target = action.path === "/download" ? "navigate_download" : "navigate_internal"
     if (action.path === "/download") {
       if (deps.openExternal) deps.openExternal("/download")
       else defaultOpenExternal()
     } else {
       deps.navigate(action.path)
     }
-    trackDispatch(deps.source, "navigate_internal", "ok", deps.startedAtMs)
+    trackDispatch(deps.source, target, "ok", deps.startedAtMs)
     return { ok: true, handled: true }
   }
 

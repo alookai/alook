@@ -171,10 +171,15 @@ function secureExistingFile(filePath: string): void {
   }
 }
 
-function unlinkIfUnchanged(filePath: string, expected: fs.Stats, expectedRawBytes: Buffer): void {
+function unlinkIfUnchanged(filePath: string, expected: fs.BigIntStats, expectedRawBytes: Buffer): void {
   try {
-    const cur = fs.lstatSync(filePath);
-    if (!cur.isFile() || cur.dev !== expected.dev || cur.ino !== expected.ino || cur.mtimeMs !== expected.mtimeMs) return;
+    const cur = fs.lstatSync(filePath, { bigint: true });
+    if (
+      !cur.isFile()
+      || cur.dev !== expected.dev
+      || cur.ino !== expected.ino
+      || cur.mtimeNs !== expected.mtimeNs
+    ) return;
     if (fs.readFileSync(filePath).equals(expectedRawBytes)) fs.unlinkSync(filePath);
   } catch { /* raced or already removed */ }
 }
@@ -195,10 +200,10 @@ function withNodeEvictGate(filePath: string, action: () => void): void {
   let acquired = tryWriteGate();
   if (!acquired) {
     try {
-      const st = fs.lstatSync(gatePath);
+      const st = fs.lstatSync(gatePath, { bigint: true });
       const raw = st.isFile() ? fs.readFileSync(gatePath) : null;
       const parsed = raw ? parsePidFileContent(raw.toString("utf8")) : null;
-      const age = Date.now() - st.mtimeMs;
+      const age = Date.now() - Number(st.mtimeMs);
       if (raw && ((parsed && probeRawPidLiveness(parsed.pid) === "dead" && age >= 15_000) || (!parsed && age >= 20_000))) {
         unlinkIfUnchanged(gatePath, st, raw);
         acquired = tryWriteGate();
@@ -235,14 +240,19 @@ function malformedPidHint(raw: string): number | null {
 }
 
 function clearStaleOwnership(filePath: string, liveError: (pid: number) => Error, useEvictGate = false): void {
-  let before: fs.Stats;
+  let before: fs.BigIntStats;
   let rawBytes: Buffer;
   try {
-    before = fs.lstatSync(filePath);
+    before = fs.lstatSync(filePath, { bigint: true });
     if (!before.isFile()) throw new Error("unsafe daemon ownership file type");
     rawBytes = fs.readFileSync(filePath);
-    const afterRead = fs.lstatSync(filePath);
-    if (afterRead.dev !== before.dev || afterRead.ino !== before.ino || afterRead.size !== before.size || afterRead.mtimeMs !== before.mtimeMs) return;
+    const afterRead = fs.lstatSync(filePath, { bigint: true });
+    if (
+      afterRead.dev !== before.dev
+      || afterRead.ino !== before.ino
+      || afterRead.size !== before.size
+      || afterRead.mtimeNs !== before.mtimeNs
+    ) return;
   } catch (error) {
     if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return;
     if (error instanceof Error && error.message.includes("unsafe daemon ownership")) throw error;
@@ -251,7 +261,7 @@ function clearStaleOwnership(filePath: string, liveError: (pid: number) => Error
   const raw = rawBytes.toString("utf8");
   const valid = parsePidFileContent(raw);
   const pid = valid ? valid.pid : malformedPidHint(raw);
-  if (!valid && Date.now() - before.mtimeMs < YOUNG_LOCK_GRACE_MS) {
+  if (!valid && Date.now() - Number(before.mtimeMs) < YOUNG_LOCK_GRACE_MS) {
     throw new Error("daemon ownership lock was freshly created; refusing eviction");
   }
   if (pid) {
@@ -315,20 +325,20 @@ function checkReplacementLock(
   if (!fs.existsSync(lockPath)) return;
   const lock = readReplacementLock(lockPath);
   if (!lock) {
-    let before: fs.Stats;
+    let before: fs.BigIntStats;
     let raw: string;
     try {
-      before = fs.statSync(lockPath);
-      if (Date.now() - before.mtimeMs < YOUNG_LOCK_GRACE_MS) {
+      before = fs.statSync(lockPath, { bigint: true });
+      if (Date.now() - Number(before.mtimeMs) < YOUNG_LOCK_GRACE_MS) {
         throw new Error(`daemon '${machineId}' replacement lock was freshly created; refusing eviction`);
       }
       raw = fs.readFileSync(lockPath, "utf8");
-      const afterRead = fs.statSync(lockPath);
+      const afterRead = fs.statSync(lockPath, { bigint: true });
       if (
         afterRead.dev !== before.dev
         || afterRead.ino !== before.ino
         || afterRead.size !== before.size
-        || afterRead.mtimeMs !== before.mtimeMs
+        || afterRead.mtimeNs !== before.mtimeNs
       ) throw new Error(`daemon '${machineId}' replacement lock changed during recovery`);
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return;
@@ -341,12 +351,12 @@ function checkReplacementLock(
       if (liveness === "unknown") throw new Error(`daemon '${machineId}' replacement lock pid ${pid} liveness could not be verified`);
     }
     try {
-      const current = fs.statSync(lockPath);
+      const current = fs.statSync(lockPath, { bigint: true });
       if (
         current.dev === before.dev
         && current.ino === before.ino
         && current.size === before.size
-        && current.mtimeMs === before.mtimeMs
+        && current.mtimeNs === before.mtimeNs
       ) fs.unlinkSync(lockPath);
     } catch {  }
     return;

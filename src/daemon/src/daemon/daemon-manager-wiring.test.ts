@@ -1797,4 +1797,57 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       await manager.stopAll();
     }
   });
+
+  it("syncs daily usage on onTurnCompleted when endReason is omitted without calling recordTurnEndReason", () => {
+    const syncDailyUsage = vi.fn();
+    const recordTurnEndReason = vi.fn();
+    const checkpointWorker = vi.fn();
+    const opts = createDaemonManagerOptions({
+      opts: { capabilities: [], runtimeReport: [] } as never,
+      broker: {} as never,
+      proxyUrl: "http://127.0.0.1:1",
+      resolvedCliPath: undefined,
+      timeline: {} as never,
+      workdirFor: () => "/tmp",
+      channel: { clearWaitingForPull: vi.fn(), recordAgentActivity: vi.fn() } as never,
+      inboxAckBeacons: { clearActiveTurn: vi.fn() } as never,
+      telemetry: {
+        activeRuntimeTracker: { observeActivity: vi.fn(), checkpointWorker },
+        observeSuccessfulTurn: vi.fn(),
+        recordTurnEndReason,
+        syncDailyUsage,
+        reportAgentActivity: vi.fn(),
+        refreshMachineQuota: vi.fn(),
+        startActivityReassert: vi.fn(),
+        stopActivityReassert: vi.fn(),
+      } as never,
+      botSync: { hasBot: () => true } as never,
+      localClones: undefined,
+      selfSleepScheduler: null,
+      diagnosticTrace: { source: null },
+      emitBotAuditEvent: vi.fn(),
+      invalidateAgentUnreadBoundary: vi.fn(),
+      sessionFactory: (() => {
+        throw new Error("unused");
+      }) as never,
+      prepareUnreadDelivery: (async () => ({ kind: "skip" as const })) as never,
+      log: { child: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) } as never,
+      isStopping: () => false,
+      getManager: () => null,
+      getRouter: () => null,
+      getFollowWatchdog: () => null,
+    });
+
+    opts.onTurnCompleted?.({
+      agentId: "bot-1",
+      ok: true,
+      interrupted: false,
+      sessionClosing: false,
+      sessionId: "s1",
+      launchId: "l1",
+    });
+    expect(checkpointWorker).toHaveBeenCalledExactlyOnceWith("bot-1");
+    expect(recordTurnEndReason).not.toHaveBeenCalled();
+    expect(syncDailyUsage).toHaveBeenCalledExactlyOnceWith("bot-1");
+  });
 });

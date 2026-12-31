@@ -942,6 +942,98 @@ describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () =
     }
   })
 
+  it("coalesces superseded dispatchRipple calls while theme-ripple chunk is loading and falls back to apply() on load failure", async () => {
+    type RippleChunkModule = {
+      default: (dark: boolean, apply: () => void, origin?: unknown) => void
+    }
+    let resolveChunk!: (mod: RippleChunkModule) => void
+    const chunkPromise = new Promise<RippleChunkModule>((resolve) => {
+      resolveChunk = resolve
+    })
+    const runnerSpy = vi.fn((_dark: boolean, apply: () => void) => {
+      apply()
+    })
+
+    // 1. Coalescing: rapid dark -> light while chunk import is pending executes only the latest intent once
+    vi.resetModules()
+    vi.doMock("@/lib/theme/theme-ripple", () => chunkPromise)
+    try {
+      const { toggleThemeRipple } = await import("@/hooks/use-reduced-motion")
+      const setTheme = vi.fn()
+      const fakeEvent = { clientX: 12, clientY: 24, currentTarget: null } as unknown as MouseEvent<HTMLButtonElement>
+
+      toggleThemeRipple("light", setTheme, fakeEvent) // intent 1: dark (superseded)
+      toggleThemeRipple("dark", setTheme, fakeEvent) // intent 2: light (winner)
+      expect(runnerSpy).not.toHaveBeenCalled()
+      expect(setTheme).not.toHaveBeenCalled()
+
+      resolveChunk({ default: runnerSpy })
+      await vi.waitFor(() => {
+        expect(runnerSpy).toHaveBeenCalledTimes(1)
+      })
+      expect(runnerSpy).toHaveBeenCalledWith(false, expect.any(Function), { x: 12, y: 24 })
+      expect(setTheme).toHaveBeenCalledTimes(1)
+      expect(setTheme).toHaveBeenCalledWith("light")
+    } finally {
+      vi.doUnmock("@/lib/theme/theme-ripple")
+      vi.resetModules()
+    }
+
+    // 2. Synchronous fast-path call landing right after preload settles cancels stale queued intent
+    let resolveRaceChunk!: (mod: RippleChunkModule) => void
+    const raceChunkPromise = new Promise<RippleChunkModule>((resolve) => {
+      resolveRaceChunk = resolve
+    })
+    const raceRunnerSpy = vi.fn((_dark: boolean, apply: () => void) => {
+      apply()
+    })
+    vi.doMock("@/lib/theme/theme-ripple", () => raceChunkPromise)
+    try {
+      const { preloadThemeRipple: freshPreload, toggleThemeRipple } = await import("@/hooks/use-reduced-motion")
+      const setTheme = vi.fn()
+      const staleEvent = { clientX: 1, clientY: 2, currentTarget: null } as unknown as MouseEvent<HTMLButtonElement>
+      const freshEvent = { clientX: 30, clientY: 40, currentTarget: null } as unknown as MouseEvent<HTMLButtonElement>
+
+      const preload = freshPreload()
+      const fastPathDone = preload.then(() => {
+        toggleThemeRipple("dark", setTheme, freshEvent)
+      })
+      toggleThemeRipple("light", setTheme, staleEvent) // queued behind preload
+
+      resolveRaceChunk({ default: raceRunnerSpy })
+      await fastPathDone
+      await Promise.resolve()
+      await Promise.resolve()
+
+      expect(raceRunnerSpy).toHaveBeenCalledTimes(1)
+      expect(raceRunnerSpy).toHaveBeenCalledWith(false, expect.any(Function), { x: 30, y: 40 })
+      expect(setTheme).toHaveBeenCalledTimes(1)
+      expect(setTheme).toHaveBeenCalledWith("light")
+    } finally {
+      vi.doUnmock("@/lib/theme/theme-ripple")
+      vi.resetModules()
+    }
+
+    // 3. Load failure: preserves error-fallback apply() for latest coalesced intent
+    vi.doMock("@/lib/theme/theme-ripple", () => Promise.reject(new Error("chunk load failed")))
+    try {
+      const { toggleThemeRipple } = await import("@/hooks/use-reduced-motion")
+      const setTheme = vi.fn()
+      const fakeEvent = { clientX: 10, clientY: 20, currentTarget: null } as unknown as MouseEvent<HTMLButtonElement>
+
+      toggleThemeRipple("light", setTheme, fakeEvent) // superseded
+      toggleThemeRipple("dark", setTheme, fakeEvent) // winner
+
+      await vi.waitFor(() => {
+        expect(setTheme).toHaveBeenCalledTimes(1)
+      })
+      expect(setTheme).toHaveBeenCalledWith("light")
+    } finally {
+      vi.doUnmock("@/lib/theme/theme-ripple")
+      vi.resetModules()
+    }
+  })
+
   it("preloads theme-ripple on BrandLogo pointer enter and focus", async () => {
     const colorMql = createControllableMql(THEME_SYSTEM_MEDIA_QUERY, false)
     window.matchMedia = vi.fn(() => colorMql) as unknown as typeof window.matchMedia

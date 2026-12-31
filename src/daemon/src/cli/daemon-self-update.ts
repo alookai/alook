@@ -20,6 +20,14 @@ import { readDaemonVersion } from "../version.js";
 import {
   classifyManagedSlotError, classifyManagedSlotExitOutput, prepareManagedSlotUpdate, resolveManagedRoot,
 } from "./managed-slot-update.js";
+import {
+  envWithNodeDirOnPath,
+  resolveNpmLaunchCommand,
+  type NpmLaunchCommand,
+  type NpmLaunchFileProbe,
+} from "./npm-launch.js";
+
+export { envWithNodeDirOnPath, resolveNpmLaunchCommand, type NpmLaunchFileProbe };
 
 const UPDATE_INTENT_SCHEMA_VERSION = 1;
 const UPDATE_LOG_MAX_BYTES = 512 * 1024;
@@ -125,16 +133,6 @@ export interface SelfUpdateDeps {
   onStatus?: (status: DaemonUpdateStatusEvent) => void;
   stopSignal?: AbortSignal;
   logger?: Pick<Logger, "info" | "warn">;
-}
-
-export interface NpmLaunchCommand {
-  file: string;
-  prefixArgs: string[];
-}
-
-export interface NpmLaunchFileProbe {
-  isFile(filePath: string): boolean;
-  isExecutable(filePath: string): boolean;
 }
 
 function intentPath(baseDir: string, machineId: string): string {
@@ -263,161 +261,6 @@ export function removeIntentIfMatches(baseDir: string, machineId: string, reques
     const current = readIntent(baseDir, machineId);
     if (current.requestId === requestId) fs.unlinkSync(intentPath(baseDir, machineId));
   } catch {  }
-}
-
-const defaultNpmLaunchFileProbe: NpmLaunchFileProbe = {
-  isFile(filePath) {
-    try {
-      return fs.statSync(filePath).isFile();
-    } catch {
-      return false;
-    }
-  },
-  isExecutable(filePath) {
-    try {
-      fs.accessSync(filePath, fs.constants.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  },
-};
-
-function pathEnvironmentKey(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
-  if (platform !== "win32") return "PATH";
-  return Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
-}
-
-function pathEnvironment(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
-  return env[pathEnvironmentKey(env, platform)];
-}
-
-function normalizePathEntry(value: string, platform: NodeJS.Platform): string {
-  const pathApi = platform === "win32" ? path.win32 : path.posix;
-  const normalized = pathApi.normalize(value);
-  const root = pathApi.parse(normalized).root;
-  const trimmed = normalized === root ? normalized : normalized.replace(/[\\/]+$/, "");
-  return platform === "win32" ? trimmed.toLowerCase() : trimmed;
-}
-
-export function envWithNodeDirOnPath(
-  env: NodeJS.ProcessEnv = process.env,
-  nodePath: string = process.execPath,
-  platform: NodeJS.Platform = process.platform,
-): NodeJS.ProcessEnv {
-  const pathApi = platform === "win32" ? path.win32 : path.posix;
-  if (!pathApi.isAbsolute(nodePath)) return { ...env };
-  const nodeDir = pathApi.dirname(nodePath);
-  if (!nodeDir) return { ...env };
-
-  const key = pathEnvironmentKey(env, platform);
-  const existing = env[key];
-  const entries = existing ? existing.split(pathApi.delimiter).filter((entry) => entry.length > 0) : [];
-  const target = normalizePathEntry(nodeDir, platform);
-  if (entries[0] && normalizePathEntry(entries[0], platform) === target) {
-    return { ...env };
-  }
-  const nextEntries = [nodeDir, ...entries.filter((entry) => normalizePathEntry(entry, platform) !== target)];
-  return {
-    ...env,
-    [key]: nextEntries.join(pathApi.delimiter),
-  };
-}
-
-function siblingNpmCandidates(nodePath: string, platform: NodeJS.Platform): string[] {
-  const pathApi = platform === "win32" ? path.win32 : path.posix;
-  if (!pathApi.isAbsolute(nodePath)) return [];
-  const nodeDir = pathApi.dirname(nodePath);
-  if (!nodeDir) return [];
-  if (platform === "win32") {
-    return [
-      pathApi.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"),
-      pathApi.join(nodeDir, "npm.exe"),
-      pathApi.join(nodeDir, "npm.cmd"),
-      pathApi.join(nodeDir, "npm.bat"),
-      pathApi.join(nodeDir, "npm"),
-    ];
-  }
-  return [
-    pathApi.resolve(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
-    pathApi.join(nodeDir, "npm"),
-  ];
-}
-
-function launchFromNpmPath(args: {
-  npmPath: string;
-  platform: NodeJS.Platform;
-  nodePath: string;
-  probe: NpmLaunchFileProbe;
-  requireExecutable: boolean;
-}): NpmLaunchCommand | null {
-  const pathApi = args.platform === "win32" ? path.win32 : path.posix;
-  if (!pathApi.isAbsolute(args.npmPath) || !args.probe.isFile(args.npmPath)) return null;
-  const extension = pathApi.extname(args.npmPath).toLowerCase();
-  if ([".js", ".cjs", ".mjs"].includes(extension)) {
-    return { file: args.nodePath, prefixArgs: [args.npmPath] };
-  }
-  if (args.platform === "win32" && [".cmd", ".bat"].includes(extension)) {
-    const cliPath = pathApi.join(pathApi.dirname(args.npmPath), "node_modules", "npm", "bin", "npm-cli.js");
-    return args.probe.isFile(cliPath)
-      ? { file: args.nodePath, prefixArgs: [cliPath] }
-      : null;
-  }
-  if (args.requireExecutable && !args.probe.isExecutable(args.npmPath)) return null;
-  return { file: args.npmPath, prefixArgs: [] };
-}
-
-export function resolveNpmLaunchCommand(options: {
-  npmExecPath?: string;
-  env?: NodeJS.ProcessEnv;
-  platform?: NodeJS.Platform;
-  nodePath?: string;
-  probe?: NpmLaunchFileProbe;
-} = {}): NpmLaunchCommand {
-  const env = options.env ?? process.env;
-  const platform = options.platform ?? process.platform;
-  const nodePath = options.nodePath ?? process.execPath;
-  const probe = options.probe ?? defaultNpmLaunchFileProbe;
-  const inherited = options.npmExecPath ?? env.npm_execpath;
-  if (inherited) {
-    const launch = launchFromNpmPath({
-      npmPath: inherited,
-      platform,
-      nodePath,
-      probe,
-      requireExecutable: platform !== "win32",
-    });
-    if (launch) return launch;
-  }
-
-  for (const candidate of siblingNpmCandidates(nodePath, platform)) {
-    const launch = launchFromNpmPath({
-      npmPath: candidate,
-      platform,
-      nodePath,
-      probe,
-      requireExecutable: platform !== "win32",
-    });
-    if (launch) return launch;
-  }
-
-  const pathApi = platform === "win32" ? path.win32 : path.posix;
-  const names = platform === "win32" ? ["npm.exe", "npm.cmd", "npm.bat", "npm"] : ["npm"];
-  const pathValue = pathEnvironment(env, platform);
-  for (const directory of pathValue?.split(pathApi.delimiter) ?? []) {
-    if (!directory || !pathApi.isAbsolute(directory)) continue;
-    for (const name of names) {
-      const launch = launchFromNpmPath({
-        npmPath: pathApi.join(directory, name),
-        platform,
-        nodePath,
-        probe,
-        requireExecutable: platform !== "win32",
-      });
-      if (launch) return launch;
-    }
-  }
-  throw new Error("npm launch context unavailable and no safe npm executable was found on PATH or beside Node; daemon remains online");
 }
 
 function readTestPackageMap(baseDir: string, machineId: string): Record<string, string> | null {

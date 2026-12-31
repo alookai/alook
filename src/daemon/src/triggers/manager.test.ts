@@ -12,7 +12,7 @@ import {
 } from "./runner.js";
 import { LocalTriggerStore } from "./store.js";
 import {
-  LOCAL_TRIGGER_LIMITS as L, LocalTriggerError, parseDurationSeconds, type LocalTriggerDetail,
+  EMPTY_TRIGGER_STATS, LOCAL_TRIGGER_LIMITS as L, LocalTriggerError, parseDurationSeconds, type LocalTriggerDetail,
 } from "./types.js";
 
 const isWin = process.platform === "win32";
@@ -192,7 +192,7 @@ describe("LocalTrigger validation & runner helpers", () => {
 
 describe("LocalTriggerManager black-box lifecycle & execution", () => {
   it("enforces >= 60s interval, timeout bounds, name/description limits, and 32 triggers per bot", () => {
-    const { manager } = createSandbox();
+    const { manager, stateRootDir } = createSandbox();
     const badAdds: Array<[Parameters<LocalTriggerManager["add"]>[1], RegExp]> = [
       [{ name: "", intervalSec: 60, source: NOOP_SRC }, /non-empty/],
       [{ name: "bad\ninject", intervalSec: 60, source: NOOP_SRC }, /control characters/],
@@ -206,9 +206,23 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
     ];
     for (const [input, re] of badAdds) expect(() => manager.add("bot_1", input)).toThrow(re);
 
-    for (let i = 0; i < L.maxPerBot; i += 1) {
-      manager.add("bot_cap", { name: `t-${i}`, intervalSec: 60, source: NOOP_SRC });
-    }
+    const seededTs = new Date().toISOString();
+    new LocalTriggerStore(stateRootDir).saveRegistry(
+      "bot_cap",
+      Array.from({ length: L.maxPerBot - 1 }, (_, i) => ({
+        ...EMPTY_TRIGGER_STATS,
+        id: `lt_${i.toString(16).padStart(12, "0")}`,
+        name: `t-${i}`,
+        intervalSec: 60,
+        timeoutSec: 30,
+        sourceSha256: "0".repeat(64),
+        sourceBytes: NOOP_SRC.length,
+        createdAt: seededTs,
+        updatedAt: seededTs,
+      })),
+    );
+    manager.add("bot_cap", { name: `t-${L.maxPerBot - 1}`, intervalSec: 60, source: NOOP_SRC });
+    expect((manager.status("bot_cap") as { triggers: unknown[] }).triggers).toHaveLength(L.maxPerBot);
     expect(() => manager.add("bot_cap", { name: "overflow", intervalSec: 60, source: NOOP_SRC }))
       .toThrow(/Maximum of 32/);
   });

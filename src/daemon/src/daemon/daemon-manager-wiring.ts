@@ -192,7 +192,8 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       }
       if (!hasBot) return;
       if (kind === "clone" && state === "idle") {
-        telemetry.syncDailyUsage?.(ownerAgentId);
+        const willReportIdle = !effectiveSuppressed && stateChanged && effectiveState === "idle";
+        if (!willReportIdle) telemetry.syncDailyUsage?.(ownerAgentId);
         if (backendId && (effectiveState !== "idle" || effectiveSuppressed || !stateChanged)) {
           telemetry.refreshMachineQuota(backendId);
         }
@@ -252,11 +253,12 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         deps.wakeCooldown?.observeTurnSuccess(agentId);
         telemetry.observeSuccessfulTurn(deps.getManager()?.agentBackendId(agentId) ?? undefined);
       }
+      void telemetry.activeRuntimeTracker.checkpointWorker(agentId);
       if (endReason) {
         telemetry.recordTurnEndReason(agentId, endReason);
+      } else {
+        telemetry.syncDailyUsage(agentId);
       }
-      void telemetry.activeRuntimeTracker.checkpointWorker(agentId);
-      telemetry.syncDailyUsage(agentId);
       deps.getFollowWatchdog()?.observeTurnOutcome(agentId, ok);
     },
     onTurnEnded: ({ agentId, endReason }) => {

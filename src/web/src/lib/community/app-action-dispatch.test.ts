@@ -1,3 +1,4 @@
+import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AppAction } from "@alook/shared/app-action"
 
@@ -105,6 +106,14 @@ describe("dispatchAppAction", () => {
       handled: true,
     })
     expect(spaDeps.navigate).toHaveBeenCalledWith("/c/me/bots")
+    expect(trackAnalyticsEvent).toHaveBeenLastCalledWith(expect.objectContaining({
+      kind: "operation",
+      name: "app_action.dispatch",
+      surface: "url",
+      target: "navigate_internal",
+      outcome: "ok",
+    }))
+    expect(parseAnalyticsEvent(trackAnalyticsEvent.mock.calls.at(-1)![0])).not.toBeNull()
 
     const customExternal = vi.fn()
     const dlCustomDeps = makeDeps({ source: "spotlight", openExternal: customExternal })
@@ -115,6 +124,14 @@ describe("dispatchAppAction", () => {
     expect(customExternal).toHaveBeenCalledWith("/download")
     expect(dlCustomDeps.navigate).not.toHaveBeenCalled()
     expect(openExternalLink).not.toHaveBeenCalled()
+    expect(trackAnalyticsEvent).toHaveBeenLastCalledWith(expect.objectContaining({
+      kind: "operation",
+      name: "app_action.dispatch",
+      surface: "spotlight",
+      target: "navigate_download",
+      outcome: "ok",
+    }))
+    expect(parseAnalyticsEvent(trackAnalyticsEvent.mock.calls.at(-1)![0])).not.toBeNull()
 
     const winOpen = vi.fn()
     Object.defineProperty(globalThis, "window", {

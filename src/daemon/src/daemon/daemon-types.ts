@@ -214,6 +214,8 @@ export interface CreateDaemonOptions {
   /** Override follow-hydration retry backoff delays (ms) when startup/reconnect hydration fails transiently; tests only. */
   followHydrationRetryDelaysMs?: readonly number[];
   providerQuotaReader?: (backend: BuiltinBackendId, options?: QuotaReadOptions) => Promise<ProviderQuotaObservation | null>;
+  /** Injectable OS proxy detector for background quota probes; tests only, defaults to system detector. */
+  detectSystemProxy?: () => Promise<Record<string, string>>;
   /** Called after one continuous 7-day window with no new message and no working agent. */
   onSelfSleep?: () => void;
   /** Injectable self-sleep clock; tests only, defaults to Node timers. */

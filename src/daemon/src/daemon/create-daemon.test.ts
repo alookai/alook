@@ -507,6 +507,7 @@ function makeTestDaemon(
     webSocketFactory: factory(sockets) as never,
     runtimeReport: [{ id: "codex" }],
     driverFor: () => fullFakeDriver("codex"),
+    detectSystemProxy: async () => ({}),
     capabilities: [],
     ...overrides,
   });
@@ -5160,6 +5161,7 @@ describe("createDaemon — follow hydration", () => {
           machineKey,
           workingDirectoryBase: root,
           daemonDir,
+          tickIntervalMs: 60_000,
           runtimeReport: [{ id: "claude", status: "healthy" }],
           ...extra,
         });

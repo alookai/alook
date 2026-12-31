@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
-import * as fs from "node:fs";
+import nodeFs, * as fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildScheduleEventPrompt, type HostCommand } from "@alook/shared";
@@ -549,9 +550,9 @@ describe("OwnerTrustStore V2", () => {
     expect(OWNER_REPLAY_MAX_ENTRIES).toBe(1024);
   });
 
-  it("enforces #0 seq, UTF-8 journal caps, watermark eviction, future CRL, and bulletproof schedule ledger", async () => {
+  it("enforces #0 seq, UTF-8 journal caps, watermark eviction, and future CRL", () => {
     const dir = tmp.mkDir();
-    let now = NOW;
+    const now = NOW;
     const store = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => now });
     const root = generateEd25519KeyPair();
     store.bootstrap({ ownerUserId: OWNER_ID, ownerRootPubKey: root.pubKey, seedBotIds: ["bot_1", "bot_2"] });
@@ -605,6 +606,14 @@ describe("OwnerTrustStore V2", () => {
       root, ownerUserId: OWNER_ID, rev: 1, revokedKeyIds: [], issuedAt: now + OWNER_AUTH_CLOCK_SKEW_MS + 60_000,
     });
     expect(store.applyRevocationList(futureCrl)).toMatchObject({ ok: false, code: "OWNER_CLOCK_SKEW" });
+  });
+
+  it("enforces bulletproof schedule ledger grammar, handle/ref injection guards, and 5-digit discriminators", async () => {
+    const dir = tmp.mkDir();
+    const now = NOW;
+    const store = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => now });
+    const root = generateEd25519KeyPair();
+    store.bootstrap({ ownerUserId: OWNER_ID, ownerRootPubKey: root.pubKey, seedBotIds: ["bot_1", "bot_2"] });
 
     // V11 Schedule Ledger: strict grammar, no [SERVER] on verified, middle/trailing/redirect attacks rejected
     const gw = new DaemonGateway(store);
@@ -777,6 +786,11 @@ describe("OwnerTrustStore V2", () => {
       new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => now })
         .getAuthorizedBotProfile("bot_5d")?.discriminator,
     ).toBe("12345");
+  });
+
+  it("enforces OWNER_TRUST_MAX_BYTES on bootstrap/rebind and tight-budget schedule eviction", () => {
+    const now = NOW;
+    const root = generateEd25519KeyPair();
 
     // V12/V13 P2-3: BOTH bootstrap() and rebind() enforce OWNER_TRUST_MAX_BYTES (return 500, never throw!)
     const bigDir = tmp.mkDir();
@@ -809,6 +823,32 @@ describe("OwnerTrustStore V2", () => {
     }
     expect(fs.statSync(tightStore.trustFilePath).size).toBeLessThanOrEqual(256 * 1024);
     expect(tightStore.getStatus()).toMatchObject({ pinned: true });
+  });
+
+  it("enforces ?creatorId isolation, one-shot schedulesSeeded across rebind, and 256 digest-only pins < 75 KiB", async () => {
+    const dir = tmp.mkDir();
+    const now = NOW;
+    const store = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => now });
+    const root = generateEd25519KeyPair();
+    store.bootstrap({ ownerUserId: OWNER_ID, ownerRootPubKey: root.pubKey, seedBotIds: ["bot_1", "bot_2"] });
+    const gw = new DaemonGateway(store);
+    const makeSchedCmd = (
+      eventId: string,
+      title: string,
+      description: string,
+      opts?: { seq?: number },
+    ) => ({
+      type: "agent:event" as const,
+      agentId: "bot_1",
+      launchId: `schrun_${eventId}`,
+      config: { runtime: "codex-cli" } as never,
+      prompt: buildScheduleEventPrompt({
+        eventId, title, description, scheduledAtMs: now,
+        channelRef: "/.dm/gus#1813",
+        seq: opts?.seq ?? 1,
+        channelType: "dm",
+      }),
+    });
 
     // V11 P0/P1: ?creatorId isolation, one-shot schedulesSeeded (no re-seed on rebind), and 256 pins < 70 KiB!
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -863,6 +903,47 @@ describe("OwnerTrustStore V2", () => {
     const reloaded = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => now });
     expect(reloaded.getStatus()).toMatchObject({ pinned: true });
     expect(Object.keys(reloaded.getStatus().trust!.authorizedSchedules).length).toBe(256);
+  });
+
+  it("distinguishes adjacent 64-bit NTFS bigint inodes > Number.MAX_SAFE_INTEGER when validating trustCache", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(NOW);
+      const dir = tmp.mkDir();
+      const store = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => Date.now() });
+      const root1 = generateEd25519KeyPair();
+      const root2 = generateEd25519KeyPair();
+      expect(store.bootstrap({ ownerUserId: OWNER_ID, ownerRootPubKey: root1.pubKey }).ok).toBe(true);
+
+      const realStat = fs.lstatSync(store.trustFilePath, { bigint: true });
+      const ino1 = 75_153_818_782_543_070n;
+      const ino2 = 75_153_818_782_543_071n;
+      expect(Number(ino1)).toBe(Number(ino2));
+
+      let fakeIno = ino1;
+      const originalLstat = nodeFs.lstatSync;
+      const mutableFs = nodeFs as unknown as { lstatSync: typeof nodeFs.lstatSync };
+      mutableFs.lstatSync = ((...args: Parameters<typeof nodeFs.lstatSync>) => {
+        if (String(args[0]) === store.trustFilePath && (args[1] as fs.StatSyncOptions | undefined)?.bigint) {
+          return Object.assign(Object.create(Object.getPrototypeOf(realStat)), realStat, { ino: fakeIno });
+        }
+        return originalLstat(...args);
+      }) as typeof nodeFs.lstatSync;
+      syncBuiltinESMExports();
+      try {
+        expect(store.getStatus().trust?.ownerRootPubKey).toBe(root1.pubKey);
+        const updated = { ...store.getStatus().trust!, ownerRootPubKey: root2.pubKey, rootKeyId: root2.keyId };
+        fs.writeFileSync(store.trustFilePath, `${JSON.stringify(updated)}\n`, "utf8");
+        fakeIno = ino2;
+        vi.advanceTimersByTime(10_000);
+        expect(store.getStatus().trust?.ownerRootPubKey).toBe(root2.pubKey);
+      } finally {
+        mutableFs.lstatSync = originalLstat;
+        syncBuiltinESMExports();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("TM2 F3: refuses partial schedule seed commit, pins isRecurring, and consumes one-time schedules", async () => {

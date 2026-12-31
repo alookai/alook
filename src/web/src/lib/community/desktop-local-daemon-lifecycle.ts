@@ -293,7 +293,8 @@ export function isEarlyBridgePassThroughInstallSource(installSource: string | nu
 
 export const LOCAL_BUSY_RECHECK_MAX_ATTEMPTS = 2
 export const LOCAL_BUSY_RECHECK_DELAY_MS = 1_500
-export const LOCAL_BRIDGE_VERIFY_RETRY_DELAYS_MS = [500, 1_000] as const
+export const LOCAL_BRIDGE_VERIFY_RETRY_DELAYS_MS = [500, 1_000, 1_500, 2_000, 2_500] as const
+const MAX_BRIDGE_VERIFY_ELAPSED_MS = 10_000
 
 export function makeInitialLocalBootStage(desktop: boolean): LocalBootStage {
   return desktop
@@ -406,6 +407,7 @@ export async function runBridgeVerifyRecheck(params: {
   expectedMachineId: string
   stallStage: DesktopBootStallStage
   retryDelaysMs: readonly number[]
+  maxTotalElapsedMs?: number
   initialAttempts?: number
   rediscoverOnRetry: boolean
   signal: AbortSignal
@@ -420,6 +422,7 @@ export async function runBridgeVerifyRecheck(params: {
   ) => void
 }): Promise<BridgeVerifyRecheckResult> {
   const startedAt = Date.now()
+  const maxTotalElapsedMs = params.maxTotalElapsedMs ?? MAX_BRIDGE_VERIFY_ELAPSED_MS
   let attempts = params.initialAttempts ?? 0
   const elapsedMs = () => Math.min(86_400_000, Math.max(0, Math.round(Date.now() - startedAt)))
   let probe = await probeLocalBridgeOnce(params.accountId, params.expectedMachineId)
@@ -434,17 +437,23 @@ export async function runBridgeVerifyRecheck(params: {
       params.commitStage({ kind: "incompatible_shell" })
       return "done"
     }
-    if (!probe.retryable || attempts >= params.retryDelaysMs.length) {
+    const elapsed = elapsedMs()
+    const nextDelayMs = params.retryDelaysMs[attempts]
+    if (
+      !probe.retryable
+      || nextDelayMs === undefined
+      || elapsed >= maxTotalElapsedMs
+      || elapsed + nextDelayMs > maxTotalElapsedMs
+    ) {
       params.commitDiscoveryUnknown(probe.reason, params.stallStage, {
         recoveryAttempt: attempts,
-        elapsedMs: elapsedMs(),
+        elapsedMs: elapsed,
       })
       return "done"
     }
 
-    const delayMs = params.retryDelaysMs[attempts]!
     attempts += 1
-    const waited = await waitForAbortableDelay(delayMs, params.signal)
+    const waited = await waitForAbortableDelay(nextDelayMs, params.signal)
     if (!waited || params.isCancelled()) return "done"
 
     if (params.rediscoverOnRetry) {

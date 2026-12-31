@@ -38,7 +38,10 @@ import {
 import type { CreateDaemonOptions } from "./daemon-types.js";
 
 export interface DaemonTelemetryDeps {
-  opts: Pick<CreateDaemonOptions, "providerQuotaReader" | "sessionFactory" | "runtimeReport" | "activityReassertMs">
+  opts: Pick<
+    CreateDaemonOptions,
+    "providerQuotaReader" | "detectSystemProxy" | "sessionFactory" | "runtimeReport" | "activityReassertMs"
+  >
     & Partial<Pick<CreateDaemonOptions, "serverUrl" | "analyticsServerUrl" | "daemonVersion">>;
   workingDirectoryBase: string;
   telemetryDir?: string;
@@ -296,7 +299,10 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     const readOptions = target?.kind === "active" ? target.readOptions : undefined;
     const observedAccountId = target?.kind === "active" ? target.accountId : undefined;
     const env = readOptions?.env ?? sanitizeChildEnv(process.env);
-    const injected = await injectSystemProxyEnv(env, process.platform, { mirrorSocksToHttp: backend === "agy" });
+    const injected = await injectSystemProxyEnv(env, process.platform, {
+      detect: opts.detectSystemProxy,
+      mirrorSocksToHttp: backend === "agy",
+    });
     const finalOpts = readOptions?.env || injected.length > 0 ? { ...readOptions, env } : readOptions;
     const observed = finalOpts ? await providerQuotaReader(backend, finalOpts) : await providerQuotaReader(backend);
     if (deps.isStopping() || !observed) return;
@@ -821,7 +827,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         .catch(() => {
           log.warn("daily turn end reason persistence failed", { agentId });
         }));
-      syncDailyUsage(agentId);
+      if ((pendingIdleReports.get(agentId) ?? 0) === 0) syncDailyUsage(agentId);
     },
     recordOpTelemetry: (event) => { if (!deps.isStopping()) opTelemetry.record(event); },
     incrementOpCounter: (key, base, delta) => { if (!deps.isStopping()) opTelemetry.increment(key, base, delta); },

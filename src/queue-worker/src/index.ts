@@ -390,6 +390,7 @@ export default {
     let runtimeEnv = baseRuntimeEnv
     const mobileSecretSpecs = queueSecretSpecsForTasks(otherEntries.map((e) => e.task))
     if (mobileSecretSpecs.length > 0) {
+      const secretStartedAt = Date.now()
       try {
         runtimeEnv = await resolveWorkerSecrets(baseRuntimeEnv, mobileSecretSpecs)
       } catch (err) {
@@ -398,6 +399,8 @@ export default {
           binding: err.binding,
           reason: err.reason,
         })
+        const target = sanitizeAnalyticsSlug(err.binding, "unknown_secret")
+        const durationMs = Math.max(0, Date.now() - secretStartedAt)
         for (const { msg, task } of otherEntries) {
           const { surface, actorId } = taskSurfaceAndActor(task)
           recordWorkerAnalyticsEvent(
@@ -407,8 +410,10 @@ export default {
               name: "queue.consume",
               ...(actorId ? { actorId } : {}),
               surface,
+              target,
               outcome: "error",
-              errorCode: "secret_unavailable",
+              errorCode: `secret_${err.reason}`,
+              durationMs,
             },
             QUEUE_ANALYTICS_DEFAULTS,
           )
@@ -560,7 +565,36 @@ export default {
     const devSecretSpecs = queueSecretSpecsForTasks(uniqueTasks)
     let runtimeEnv = withAuthEnv(env)
     if (devSecretSpecs.length > 0) {
-      runtimeEnv = await resolveWorkerSecrets(runtimeEnv, devSecretSpecs)
+      const secretStartedAt = Date.now()
+      try {
+        runtimeEnv = await resolveWorkerSecrets(runtimeEnv, devSecretSpecs)
+      } catch (err) {
+        if (!(err instanceof SecretResolutionError)) throw err
+        log.error("queue_secret_resolution_failed", {
+          binding: err.binding,
+          reason: err.reason,
+        })
+        recordWorkerAnalyticsEvent(
+          env.ANALYTICS,
+          {
+            kind: "operation",
+            name: "worker.secret_resolve",
+            surface: "queue_dev_http",
+            target: sanitizeAnalyticsSlug(err.binding, "unknown_secret"),
+            outcome: "error",
+            errorCode: err.reason,
+            durationMs: Math.max(0, Date.now() - secretStartedAt),
+          },
+          QUEUE_ANALYTICS_DEFAULTS,
+        )
+        return Response.json(
+          { error: "service temporarily unavailable" },
+          {
+            status: 503,
+            headers: { "Cache-Control": "no-store" },
+          },
+        )
+      }
     }
     const waitUntil = ctx ? (promise: Promise<unknown>) => ctx.waitUntil(promise) : undefined
     const results = await mapWithConcurrency(

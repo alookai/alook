@@ -507,10 +507,20 @@ export const alookConfig = defineUiPerfCheckConfig({
         .map(trace => trace?.coldChannelSwitchFloor)
         .find(Boolean)
       if (coldSwitchFloor) {
+        const s = coldSwitchFloor.stages
+        const stageSummary = s && (
+          s.clickToFetchStartMs != null
+          || s.messagesApiMs != null
+          || s.fetchEndToPaintMs != null
+        )
+          ? ` (click->fetch=${s.clickToFetchStartMs ?? 'n/a'}ms, `
+            + `api=${s.messagesApiMs ?? 'n/a'}ms, `
+            + `fetch->paint=${s.fetchEndToPaintMs ?? 'n/a'}ms)`
+          : ''
         sections.push(
           '### Cold Channel Switch Timing',
           `- \`${coldSwitchFloor.scenario}\`: click-to-paint=**${coldSwitchFloor.clickToPaintMs}ms**` +
-            ` (budget: <= ${coldSwitchFloor.budget.maxClickToPaintMs}ms)`,
+            ` (budget: <= ${coldSwitchFloor.budget.maxClickToPaintMs}ms)${stageSummary}`,
           '',
         )
       }

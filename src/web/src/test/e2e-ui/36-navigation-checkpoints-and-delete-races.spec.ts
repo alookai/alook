@@ -273,6 +273,9 @@ test.describe("server switch pending checkpoint", () => {
     await clickServer(page, serverB)
     await expect(page.getByTestId(tid.channelRow(channelB))).toBeVisible({ timeout: 30_000 })
     await clickServer(page, serverA)
+    await expect(page.locator("#sidebar").getByRole("button", { name: serverAName, exact: true }))
+      .toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId(tid.channelRow(channelA))).toBeVisible({ timeout: 30_000 })
     await expect(page.getByRole("heading", { name: channelAName })).toBeVisible({ timeout: 30_000 })
 
     await clearSidebarFrames(page)
@@ -341,6 +344,9 @@ test.describe("server switch pending checkpoint", () => {
     // must come from the structural target tree, then reconcile in the same owner.
     await page.waitForTimeout(1_000)
     await page.reload()
+    await expect(page.locator("#sidebar").getByRole("button", { name: serverAName, exact: true }))
+      .toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId(tid.channelRow(channelA))).toBeVisible({ timeout: 30_000 })
     await expect(page.getByRole("heading", { name: channelAName })).toBeVisible({ timeout: 30_000 })
     const structuralC = await holdServerTransition(page, serverC, caseResources)
     await clearSidebarFrames(page)
