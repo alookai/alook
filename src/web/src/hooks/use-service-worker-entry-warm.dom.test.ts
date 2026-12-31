@@ -236,4 +236,44 @@ describe("useServiceWorkerEntryWarm", () => {
       viewMatching.unmount()
     }
   })
+
+  it("includes the active non-en locale in WARM_COMMUNITY_ENTRY_ASSETS messages", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    const idleCallbacks: Array<() => void> = []
+    vi.stubGlobal("requestIdleCallback", (cb: () => void) => {
+      idleCallbacks.push(cb)
+      return idleCallbacks.length
+    })
+    vi.stubGlobal("cancelIdleCallback", vi.fn())
+
+    const globalLocale = globalThis as { __ALOOK_LOCALE__?: string }
+    globalLocale.__ALOOK_LOCALE__ = "zh-CN"
+
+    const waiting = createFakeWorker("build-zh-next", "installed")
+    const registration = Object.assign(new EventTarget(), {
+      waiting: waiting.worker,
+      active: null,
+      installing: null,
+    })
+    vi.stubGlobal("navigator", {
+      connection: { saveData: false },
+      serviceWorker: { getRegistration: vi.fn(async () => registration) },
+    })
+
+    const view = render(createElement(Harness))
+    try {
+      await waitFor(() => expect(idleCallbacks).toHaveLength(1))
+      idleCallbacks[0]!()
+      await waitFor(() =>
+        expect(waiting.messages).toContainEqual({
+          type: WARM_COMMUNITY_ENTRY_ASSETS,
+          buildId: "build-zh-next",
+          locale: "zh-CN",
+        }),
+      )
+    } finally {
+      delete globalLocale.__ALOOK_LOCALE__
+      view.unmount()
+    }
+  })
 })

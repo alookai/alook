@@ -155,6 +155,7 @@ describe("i18n locale resolver", () => {
     expect(buildLocaleCookieHeader("zh-CN", true)).toContain("Secure")
     expect(buildLocaleCookieHeader(null, false)).toContain("Max-Age=0")
     expect(buildLocaleCookieHeader(null, false)).not.toContain("Secure")
+    expect(buildLocaleBootstrapScript("en")).toContain("data-alook-ssr-locale")
     expect(buildLocaleBootstrapScript("en", ["en"])).toContain("data-alook-ssr-locale")
     expect(buildLocaleBootstrapScript("en", ["en"]).length).toBeLessThan(260)
   })
