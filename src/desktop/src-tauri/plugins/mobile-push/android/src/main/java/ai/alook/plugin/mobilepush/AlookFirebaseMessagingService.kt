@@ -7,8 +7,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -16,6 +18,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import java.util.UUID
 
 internal fun notifyIfPermitted(
     context: Context,
@@ -62,6 +65,290 @@ internal fun buildMobilePushLaunchIntent(
     }
 }
 
+internal fun extractCachedSenderIcons(notification: Notification): Map<String, IconCompat> {
+    val style = runCatching {
+        NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+    }.getOrNull() ?: return emptyMap()
+    val icons = mutableMapOf<String, IconCompat>()
+    for (msg in style.messages) {
+        val person = msg.person ?: continue
+        val icon = person.icon ?: continue
+        person.key?.takeIf { it.isNotEmpty() }?.let { icons[it] = icon }
+        person.name?.toString()?.takeIf { it.isNotEmpty() }?.let { icons[it] = icon }
+    }
+    return icons
+}
+
+internal fun extractExistingStackedMessages(
+    active: StatusBarNotification?,
+    fallbackRoute: MobilePushRoute?,
+    selfName: String,
+): List<StackedPushMessage> {
+    if (active == null) return emptyList()
+    val fromExtras = decodeStackedPushMessages(
+        active.notification.extras?.getString(EXTRA_NOTIFICATION_STACKED_MESSAGES),
+    )
+    if (fromExtras.isNotEmpty()) return fromExtras
+    val style = runCatching {
+        NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(active.notification)
+    }.getOrNull() ?: return emptyList()
+    val seedPrefix = fallbackRoute?.targetId ?: active.tag ?: "conv"
+    return style.messages.mapIndexedNotNull { idx, msg ->
+        val text = msg.text?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) return@mapIndexedNotNull null
+        val ts = msg.timestamp.takeIf { it > 0L } ?: active.postTime.coerceAtLeast(1L)
+        val person = msg.person
+        val name = person?.name?.toString()?.trim().orEmpty().ifEmpty { selfName }
+        val isSelf = person == null || name == selfName
+        val nid = UUID.nameUUIDFromBytes("extracted:$seedPrefix:$idx:$ts".toByteArray()).toString()
+        StackedPushMessage(
+            notificationId = nid,
+            messageId = "ext_${idx}_$ts",
+            seq = null,
+            senderId = person?.key?.takeIf(::validMobilePushTargetId),
+            senderName = name,
+            text = text,
+            timestampMs = ts,
+            isSelf = isSelf,
+        )
+    }.takeLast(MAX_CONVERSATION_MESSAGES)
+}
+
+internal fun buildPublicMessageNotification(
+    context: Context,
+    messageCount: Int,
+): Notification {
+    val count = messageCount.coerceAtLeast(1)
+    val body = context.resources.getQuantityString(R.plurals.alook_push_new_messages, count, count)
+    return NotificationCompat.Builder(context, AlookFirebaseMessagingService.CHANNEL_ID)
+        .setSmallIcon(R.drawable.ic_alook_notification)
+        .setContentTitle(context.getString(R.string.alook_widget_brand_name))
+        .setContentText(body)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .build()
+}
+
+internal fun buildConversationNotification(
+    context: Context,
+    route: MobilePushRoute,
+    conversationTitle: String,
+    entries: List<StackedPushMessage>,
+    intentSecret: String,
+    canDirectReply: Boolean,
+    senderIcons: Map<String, IconCompat> = emptyMap(),
+    latestAvatar: Bitmap? = null,
+    mediaThumb: Bitmap? = null,
+    silent: Boolean = false,
+    transientNotice: String? = null,
+    transientNoticeTimeMs: Long = 0L,
+): Notification? {
+    if (entries.isEmpty()) return null
+    val convTag = mobilePushConversationNotificationTag(route.viewerUserId, route.targetId)
+    val convId = mobilePushConversationNotificationId(route.viewerUserId, route.targetId)
+    val launchIntent = buildMobilePushLaunchIntent(context, route, intentSecret) ?: return null
+    val pendingIntent = PendingIntent.getActivity(
+        context,
+        convId,
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    val maxSeq = entries.mapNotNull { it.seq?.takeIf { s -> s > 0L } }.maxOrNull() ?: route.seq
+    val latest = entries.last()
+    val latestDisplay = formatStackedMessageText(entries, entries.lastIndex)
+    val selfName = context.getString(R.string.alook_push_self_name)
+    val selfPerson = Person.Builder().setName(selfName).build()
+
+    val extras = Bundle().apply {
+        route.viewerUserId?.let { putString(EXTRA_NOTIFICATION_VIEWER_USER_ID, it) }
+        putString(EXTRA_NOTIFICATION_TARGET_ID, route.targetId)
+        route.targetKind?.let { putString(EXTRA_NOTIFICATION_TARGET_KIND, it) }
+        route.serverId?.let { putString(EXTRA_NOTIFICATION_SERVER_ID, it) }
+        maxSeq?.takeIf { it > 0L }?.let { putLong(EXTRA_NOTIFICATION_SEQ, it) }
+        putString(EXTRA_NOTIFICATION_STACKED_MESSAGES, encodeStackedPushMessages(entries))
+        putString(EXTRA_NOTIFICATION_CONVERSATION_TITLE, conversationTitle)
+        putBoolean(EXTRA_NOTIFICATION_CAN_DIRECT_REPLY, canDirectReply)
+    }
+
+    val builder = NotificationCompat.Builder(context, AlookFirebaseMessagingService.CHANNEL_ID)
+        .setSmallIcon(R.drawable.ic_alook_notification)
+        .setContentTitle(conversationTitle)
+        .setContentText(transientNotice ?: latestDisplay)
+        .setNumber(entries.size)
+        .setAutoCancel(MOBILE_PUSH_NOTIFICATION_AUTO_CANCEL)
+        .setContentIntent(pendingIntent)
+        .setGroup(mobilePushAccountGroupKey(route.viewerUserId))
+        .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        .setPublicVersion(buildPublicMessageNotification(context, entries.size))
+        .addExtras(extras)
+    if (silent) {
+        builder.setOnlyAlertOnce(true).setSilent(true)
+    }
+
+    if (shouldUseBigPictureForConversation(mediaThumb != null, entries.size) && transientNotice == null) {
+        builder.setLargeIcon(mediaThumb)
+        builder.setStyle(
+            NotificationCompat.BigPictureStyle()
+                .bigPicture(mediaThumb)
+                .bigLargeIcon(latestAvatar)
+                .setBigContentTitle(conversationTitle)
+                .setSummaryText(latestDisplay),
+        )
+    } else {
+        val styleTitle = conversationTitle.takeIf {
+            it != latest.senderName || route.targetKind == "server"
+        }
+        val messagingStyle = NotificationCompat.MessagingStyle(selfPerson)
+            .setConversationTitle(styleTitle)
+            .setGroupConversation(route.targetKind == "server")
+        entries.forEachIndexed { idx, entry ->
+            val display = formatStackedMessageText(entries, idx)
+            if (entry.isSelf) {
+                messagingStyle.addMessage(display, entry.timestampMs, selfPerson)
+            } else {
+                val pb = Person.Builder().setName(entry.senderName)
+                entry.senderId?.let { pb.setKey(it) }
+                val icon = entry.senderId?.let { senderIcons[it] } ?: senderIcons[entry.senderName]
+                icon?.let { pb.setIcon(it) }
+                messagingStyle.addMessage(display, entry.timestampMs, pb.build())
+            }
+        }
+        if (!transientNotice.isNullOrEmpty()) {
+            val noticeSender = entries.lastOrNull { !it.isSelf }?.senderName ?: conversationTitle
+            val noticePerson = Person.Builder().setName(noticeSender).build()
+            val noticeTs = transientNoticeTimeMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+            messagingStyle.addMessage(transientNotice, noticeTs, noticePerson)
+        }
+        builder.setStyle(messagingStyle)
+        (mediaThumb ?: latestAvatar)?.let { builder.setLargeIcon(it) }
+    }
+
+    if (canDirectReply) {
+        val replySender = entries.lastOrNull { !it.isSelf }?.senderName ?: conversationTitle
+        val meta = DirectReplyMeta(route, replySender, latestDisplay, conversationTitle, convTag, convId)
+        builder.addAction(buildDirectReplyAction(context, meta, intentSecret))
+    }
+    return builder.build()
+}
+
+internal fun repostPrunedConversationNotification(
+    context: Context,
+    active: StatusBarNotification,
+    remaining: List<StackedPushMessage>,
+    intentSecret: String,
+): Boolean {
+    val parsed = parseAnyMobilePushNotificationTag(active.tag)
+    val (viewer, targetId) = when (parsed) {
+        is ParsedMobilePushTag.Conversation ->
+            parsed.viewerUserId.takeIf { it != MOBILE_PUSH_ANON_VIEWER } to parsed.targetId
+        else -> return false
+    }
+    val extras = active.notification.extras
+    val serverId = extras?.getString(EXTRA_NOTIFICATION_SERVER_ID)
+    val targetKind = extras?.getString(EXTRA_NOTIFICATION_TARGET_KIND)
+    val newestRoute = rebuildRouteFromStackedMessages(remaining, targetId, viewer, serverId, targetKind)
+        ?: return false
+    val title = extras?.getString(EXTRA_NOTIFICATION_CONVERSATION_TITLE)
+        ?.takeIf { it.isNotBlank() }
+        ?: extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.takeIf { it.isNotBlank() }
+        ?: remaining.last().senderName
+    val wantsReply = extras?.getBoolean(EXTRA_NOTIFICATION_CAN_DIRECT_REPLY, false) == true
+    val canReply = wantsReply && runCatching {
+        DirectReplyTokenStore(context).readForViewer(newestRoute.viewerUserId) != null
+    }.getOrDefault(false)
+    val icons = extractCachedSenderIcons(active.notification)
+    val rebuilt = buildConversationNotification(
+        context = context,
+        route = newestRoute,
+        conversationTitle = title,
+        entries = remaining,
+        intentSecret = intentSecret,
+        canDirectReply = canReply,
+        senderIcons = icons,
+        silent = true,
+    ) ?: return false
+    return notifyIfPermitted(context, active.tag, active.id, rebuilt)
+}
+
+internal fun reconcileAccountNotificationSummary(
+    context: Context,
+    viewerUserId: String?,
+) {
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return
+    val canonicalViewer = mobilePushCanonicalViewer(viewerUserId)
+    val summaryTag = mobilePushAccountSummaryTag(viewerUserId)
+    val summaryId = mobilePushAccountSummaryId(viewerUserId)
+
+    val activeConvs = manager.activeNotifications.mapNotNull { active ->
+        val parsed = parseAnyMobilePushNotificationTag(active.tag) ?: return@mapNotNull null
+        val (viewer, targetId) = when (parsed) {
+            is ParsedMobilePushTag.Conversation -> parsed.viewerUserId to parsed.targetId
+            is ParsedMobilePushTag.MessageV2 -> parsed.viewerUserId to parsed.targetId
+            is ParsedMobilePushTag.Summary -> return@mapNotNull null
+        }
+        if (viewer != canonicalViewer) return@mapNotNull null
+        val extras = active.notification.extras
+        val stacked = decodeStackedPushMessages(extras?.getString(EXTRA_NOTIFICATION_STACKED_MESSAGES))
+        val title = extras?.getString(EXTRA_NOTIFICATION_CONVERSATION_TITLE)
+            ?.takeIf { it.isNotBlank() }
+            ?: extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.takeIf { it.isNotBlank() }
+            ?: context.getString(R.string.alook_widget_brand_name)
+        val latestText = stacked.lastOrNull()?.text
+            ?: extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val count = stacked.size.coerceAtLeast(1)
+        val latestTs = stacked.lastOrNull()?.timestampMs ?: active.postTime
+        ActiveConversationSummaryLine(viewer, targetId, title, latestText, count, latestTs)
+    }
+
+    val decision = decideAccountSummary(activeConvs)
+    if (!decision.shouldShow) {
+        manager.cancel(summaryTag, summaryId)
+        return
+    }
+    val brand = context.getString(R.string.alook_widget_brand_name)
+    val convText = context.resources.getQuantityString(
+        R.plurals.alook_push_group_conversations,
+        decision.conversationCount,
+        decision.conversationCount,
+    )
+    val msgText = context.resources.getQuantityString(
+        R.plurals.alook_push_new_messages,
+        decision.totalMessageCount,
+        decision.totalMessageCount,
+    )
+    val summaryText = context.getString(R.string.alook_push_group_summary, convText, msgText)
+    val inbox = NotificationCompat.InboxStyle()
+        .setBigContentTitle(brand)
+        .setSummaryText(summaryText)
+    decision.lines.forEach(inbox::addLine)
+
+    val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+    val contentIntent = launchIntent?.let {
+        PendingIntent.getActivity(
+            context,
+            summaryId,
+            it,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+    val summaryBuilder = NotificationCompat.Builder(context, AlookFirebaseMessagingService.CHANNEL_ID)
+        .setSmallIcon(R.drawable.ic_alook_notification)
+        .setContentTitle(brand)
+        .setContentText(summaryText)
+        .setNumber(decision.totalMessageCount)
+        .setStyle(inbox)
+        .setGroup(mobilePushAccountGroupKey(viewerUserId))
+        .setGroupSummary(true)
+        .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+        .setOnlyAlertOnce(true)
+        .setSilent(true)
+        .setAutoCancel(true)
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        .setPublicVersion(buildPublicMessageNotification(context, decision.totalMessageCount))
+    contentIntent?.let(summaryBuilder::setContentIntent)
+    notifyIfPermitted(context, summaryTag, summaryId, summaryBuilder.build())
+}
+
 class AlookFirebaseMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         super.onNewToken(token)
@@ -95,97 +382,86 @@ class AlookFirebaseMessagingService : FirebaseMessagingService() {
 
         val intentSecret = runCatching { store.intentSecret() }.getOrNull() ?: return
         MobilePushPlugin.createNotificationChannel(applicationContext)
-        val launchIntent = buildMobilePushLaunchIntent(this, route, intentSecret) ?: return
-        val requestCode = mobilePushNotificationRequestCode(route.notificationId)
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            requestCode,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notificationExtras = Bundle().apply {
-            route.viewerUserId?.let { putString(EXTRA_NOTIFICATION_VIEWER_USER_ID, it) }
-            putString(EXTRA_NOTIFICATION_TARGET_ID, route.targetId)
-            route.targetKind?.let { putString(EXTRA_NOTIFICATION_TARGET_KIND, it) }
-            route.serverId?.let { putString(EXTRA_NOTIFICATION_SERVER_ID, it) }
-            route.seq?.let { putLong(EXTRA_NOTIFICATION_SEQ, it) }
-        }
-        val notificationTag = route.viewerUserId?.let {
-            mobilePushNotificationTag(it, route.targetId, route.notificationId)
-        } ?: route.notificationId
+        val convTag = mobilePushConversationNotificationTag(route.viewerUserId, route.targetId)
+        val convId = mobilePushConversationNotificationId(route.viewerUserId, route.targetId)
+        val manager = getSystemService(NotificationManager::class.java)
+        val active = manager?.activeNotifications?.firstOrNull { it.tag == convTag && it.id == convId }
 
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_alook_notification)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setAutoCancel(MOBILE_PUSH_NOTIFICATION_AUTO_CANCEL)
-            .setContentIntent(pendingIntent)
-            .setGroup(route.targetId)
-            .addExtras(notificationExtras)
-
-        if (message.data["kind"] == "message_alert") {
-            applyRichMessageAlert(
-                builder = builder,
-                data = message.data,
-                route = route,
-                title = title,
-                body = body,
-                intentSecret = intentSecret,
-                notificationTag = notificationTag,
-                requestCode = requestCode,
-            )
-        }
-
-        notifyIfPermitted(this, notificationTag, requestCode, builder.build())
-        MobilePushPlugin.signalCurrent()
-    }
-
-    private fun applyRichMessageAlert(
-        builder: NotificationCompat.Builder,
-        data: Map<String, String>,
-        route: MobilePushRoute,
-        title: String,
-        body: String,
-        intentSecret: String,
-        notificationTag: String,
-        requestCode: Int,
-    ) {
+        val data = message.data
+        val isRich = data["kind"] == "message_alert"
         val tokenStore = DirectReplyTokenStore(applicationContext)
-        val directReplyRecord = runCatching { tokenStore.readForViewer(route.viewerUserId) }.getOrNull()
+        val directReplyRecord = if (isRich) {
+            runCatching { tokenStore.readForViewer(route.viewerUserId) }.getOrNull()
+        } else {
+            null
+        }
         val apiBaseUrl = directReplyRecord?.apiBaseUrl ?: DEFAULT_ALOOK_API_BASE_URL
         val senderName = data["senderName"]?.takeIf { it.isNotBlank() } ?: title
         val conversationTitle = data["conversationTitle"]?.takeIf { it.isNotBlank() } ?: title
-        val avatarBitmap = MobilePushMediaFetcher.fetchAvatar(data["senderAvatarUrl"], apiBaseUrl)
-        val mediaThumb = MobilePushMediaFetcher.fetchThumbnail(data["mediaThumbUrl"], apiBaseUrl)
-
-        val senderBuilder = Person.Builder().setName(senderName)
-        data["senderId"]?.takeIf(::validMobilePushTargetId)?.let { senderBuilder.setKey(it) }
-        avatarBitmap?.let { senderBuilder.setIcon(IconCompat.createWithBitmap(it)) }
-        val senderPerson = senderBuilder.build()
-        val selfPerson = Person.Builder().setName("You").build()
-
-        if (mediaThumb != null) {
-            builder.setLargeIcon(mediaThumb)
-            builder.setStyle(
-                NotificationCompat.BigPictureStyle()
-                    .bigPicture(mediaThumb)
-                    .bigLargeIcon(avatarBitmap)
-                    .setBigContentTitle(conversationTitle)
-                    .setSummaryText(body),
-            )
+        val senderId = data["senderId"]?.takeIf(::validMobilePushTargetId)
+        val avatarBitmap = if (isRich) {
+            MobilePushMediaFetcher.fetchAvatar(data["senderAvatarUrl"], apiBaseUrl)
         } else {
-            val messagingStyle = NotificationCompat.MessagingStyle(selfPerson)
-                .setConversationTitle(conversationTitle.takeIf { it != senderName })
-                .setGroupConversation(route.targetKind == "server")
-                .addMessage(body, System.currentTimeMillis(), senderPerson)
-            builder.setStyle(messagingStyle)
-            avatarBitmap?.let { builder.setLargeIcon(it) }
+            null
+        }
+        val mediaThumb = if (isRich) {
+            MobilePushMediaFetcher.fetchThumbnail(data["mediaThumbUrl"], apiBaseUrl)
+        } else {
+            null
         }
 
-        if (data["canDirectReply"] == "true" && directReplyRecord != null) {
-            val meta = DirectReplyMeta(route, senderName, body, conversationTitle, notificationTag, requestCode)
-            builder.addAction(buildDirectReplyAction(this, meta, intentSecret))
+        val selfName = getString(R.string.alook_push_self_name)
+        val existingEntries = extractExistingStackedMessages(active, route, selfName)
+        val cleanBody = stripDuplicateSenderPrefix(body, senderName)
+            .ifEmpty { getString(R.string.alook_push_fallback_body) }
+        val nowMs = System.currentTimeMillis()
+        val incoming = StackedPushMessage(
+            notificationId = route.notificationId,
+            messageId = route.messageId,
+            seq = route.seq,
+            senderId = senderId,
+            senderName = senderName,
+            text = cleanBody,
+            timestampMs = nowMs,
+            isSelf = false,
+            deepLinkPath = route.deepLinkPath,
+        )
+        val merged = mergeStackedPushMessage(existingEntries, incoming)
+        if (merged === existingEntries) return
+
+        val senderIcons = active?.let { extractCachedSenderIcons(it.notification) }
+            ?.toMutableMap()
+            ?: mutableMapOf()
+        if (avatarBitmap != null) {
+            val icon = IconCompat.createWithBitmap(avatarBitmap)
+            senderId?.let { senderIcons[it] = icon }
+            senderIcons[senderName] = icon
         }
+
+        val canDirectReply = isRich && data["canDirectReply"] == "true" && directReplyRecord != null
+        val newestRoute = rebuildRouteFromStackedMessages(
+            merged,
+            route.targetId,
+            route.viewerUserId,
+            route.serverId,
+            route.targetKind,
+        ) ?: route
+        val notification = buildConversationNotification(
+            context = this,
+            route = newestRoute,
+            conversationTitle = conversationTitle,
+            entries = merged,
+            intentSecret = intentSecret,
+            canDirectReply = canDirectReply,
+            senderIcons = senderIcons,
+            latestAvatar = avatarBitmap,
+            mediaThumb = mediaThumb,
+            silent = false,
+        ) ?: return
+
+        notifyIfPermitted(this, convTag, convId, notification)
+        reconcileAccountNotificationSummary(this, route.viewerUserId)
+        MobilePushPlugin.signalCurrent()
     }
 
     private fun handleLiveStatusMessage(data: Map<String, String>) {
@@ -203,24 +479,42 @@ class AlookFirebaseMessagingService : FirebaseMessagingService() {
 
     private fun handleSilentDismissal(data: Map<String, String>) {
         val dismissal = MobilePushDismissal.fromMap(data, System.currentTimeMillis()) ?: return
-        runCatching { MobilePushStore(applicationContext).recordDismissal(dismissal) }
+        val store = MobilePushStore(applicationContext)
+        runCatching { store.recordDismissal(dismissal) }
         val manager = getSystemService(NotificationManager::class.java) ?: return
-        manager.activeNotifications
-            .filter { active ->
-                val extras = active.notification.extras
-                val seq = extras?.getLong(EXTRA_NOTIFICATION_SEQ, -1L)?.takeIf { it > 0L }
-                val targetKind = extras?.getString(EXTRA_NOTIFICATION_TARGET_KIND)
-                val serverId = extras?.getString(EXTRA_NOTIFICATION_SERVER_ID)
-                mobilePushNotificationShouldCancelForDismissal(
+        val intentSecret = runCatching { store.intentSecret() }.getOrNull()
+        for (active in manager.activeNotifications) {
+            val extras = active.notification.extras
+            val seq = extras?.getLong(EXTRA_NOTIFICATION_SEQ, -1L)?.takeIf { it > 0L }
+            val targetKind = extras?.getString(EXTRA_NOTIFICATION_TARGET_KIND)
+            val serverId = extras?.getString(EXTRA_NOTIFICATION_SERVER_ID)
+            val stacked = decodeStackedPushMessages(
+                extras?.getString(EXTRA_NOTIFICATION_STACKED_MESSAGES),
+            )
+            when (
+                decideConversationDismissAction(
                     tag = active.tag,
+                    stackedEntries = stacked,
                     extrasSeq = seq,
                     extrasTargetKind = targetKind,
                     extrasServerId = serverId,
                     postTimeMs = active.postTime,
                     dismissal = dismissal,
                 )
+            ) {
+                ConversationDismissAction.CANCEL -> manager.cancel(active.tag, active.id)
+                ConversationDismissAction.REPOST_PRUNED -> {
+                    val remaining = pruneStackedMessagesForDismissal(stacked, dismissal)
+                    if (remaining.isEmpty() || intentSecret == null
+                        || !repostPrunedConversationNotification(this, active, remaining, intentSecret)
+                    ) {
+                        manager.cancel(active.tag, active.id)
+                    }
+                }
+                ConversationDismissAction.IGNORE -> Unit
             }
-            .forEach { manager.cancel(it.tag, it.id) }
+        }
+        reconcileAccountNotificationSummary(this, dismissal.viewerUserId)
     }
 
     companion object {

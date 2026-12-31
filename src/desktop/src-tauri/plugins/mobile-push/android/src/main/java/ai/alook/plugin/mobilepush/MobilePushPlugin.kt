@@ -125,10 +125,11 @@ internal fun mobilePushNotificationMatchesMessageBadgeClear(
     channelId: String?,
     targetChannelId: String,
     hasAlookTargetExtra: Boolean,
+    tag: String? = null,
 ): Boolean = if (sdkInt >= Build.VERSION_CODES.O) {
-    channelId == targetChannelId
+    channelId == targetChannelId || mobilePushNotificationTagIsSummary(tag)
 } else {
-    hasAlookTargetExtra
+    hasAlookTargetExtra || mobilePushNotificationTagIsSummary(tag)
 }
 
 internal fun mobilePushPermissionState(
@@ -312,9 +313,37 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("Notification dismissal is invalid", "invalid_request")
             return
         }
-        dismissMatchingNotifications(invoke) { tag ->
-            mobilePushNotificationTagMatchesNotification(tag, args.notificationId)
+        val manager = activity.getSystemService(NotificationManager::class.java)
+        if (manager == null) {
+            invoke.reject("Notification manager is unavailable", "notification_unavailable")
+            return
         }
+        val intentSecret = runCatching { store.intentSecret() }.getOrNull()
+        val affectedViewers = mutableSetOf<String?>()
+        for (active in manager.activeNotifications) {
+            if (mobilePushNotificationTagMatchesNotification(active.tag, args.notificationId)) {
+                manager.cancel(active.tag, active.id)
+                (parseAnyMobilePushNotificationTag(active.tag) as? ParsedMobilePushTag.MessageV2)
+                    ?.let { affectedViewers += it.viewerUserId }
+                continue
+            }
+            val parsed = parseAnyMobilePushNotificationTag(active.tag)
+            if (parsed !is ParsedMobilePushTag.Conversation) continue
+            val stacked = decodeStackedPushMessages(
+                active.notification.extras?.getString(EXTRA_NOTIFICATION_STACKED_MESSAGES),
+            )
+            val remaining = pruneStackedMessagesByNotificationId(stacked, args.notificationId)
+            if (remaining.size == stacked.size) continue
+            val viewer = parsed.viewerUserId.takeIf { it != MOBILE_PUSH_ANON_VIEWER }
+            affectedViewers += viewer
+            if (remaining.isEmpty() || intentSecret == null
+                || !repostPrunedConversationNotification(activity.applicationContext, active, remaining, intentSecret)
+            ) {
+                manager.cancel(active.tag, active.id)
+            }
+        }
+        affectedViewers.forEach { reconcileAccountNotificationSummary(activity.applicationContext, it) }
+        invoke.resolve()
     }
 
     @Command
@@ -331,7 +360,7 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("Conversation dismissal is invalid", "invalid_request")
             return
         }
-        dismissMatchingNotifications(invoke) { tag ->
+        dismissMatchingNotifications(invoke, reconcileViewer = args.viewerUserId) { tag ->
             mobilePushNotificationTagMatchesConversation(tag, args.viewerUserId, args.targetId)
         }
     }
@@ -358,6 +387,7 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun dismissMatchingNotifications(
         invoke: Invoke,
+        reconcileViewer: String? = null,
         matches: (String?) -> Boolean,
     ) {
         val manager = activity.getSystemService(NotificationManager::class.java)
@@ -367,6 +397,7 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
         }
         manager.activeNotifications.filter { matches(it.tag) }
             .forEach { manager.cancel(it.tag, it.id) }
+        reconcileViewer?.let { reconcileAccountNotificationSummary(activity.applicationContext, it) }
         invoke.resolve()
     }
 
@@ -432,6 +463,7 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
                             channelId = channelId,
                             targetChannelId = AlookFirebaseMessagingService.CHANNEL_ID,
                             hasAlookTargetExtra = hasAlookTargetExtra,
+                            tag = it.tag,
                         )
                     }
                     .forEach { manager.cancel(it.tag, it.id) }
@@ -677,7 +709,7 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             manager.createNotificationChannel(
                 NotificationChannel(
                     AlookFirebaseMessagingService.CHANNEL_ID,
-                    "Messages",
+                    context.getString(R.string.alook_channel_messages),
                     NotificationManager.IMPORTANCE_DEFAULT,
                 ).apply {
                     setShowBadge(true)
