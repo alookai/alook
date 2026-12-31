@@ -381,4 +381,140 @@ describe("useInboxWarmup", () => {
       owner.client.clear()
     }
   })
+
+  it("cleans up post-switch watchers after the 4s fallback completes so later channel switches never double-warm", async () => {
+    const owner = await createCommunityQueryOwner("u_me")
+    owner.registry.runtime.ws.actions.activateProfileAccount("u_me")
+    owner.registry.runtime.ws.actions.grantServerAccess("srv-1")
+    ingestReadStateSnapshot(owner.registry, { revision: 5, readStates: [] })
+
+    const unreadMsg = messageResourceFixture({ id: "m-51", channelId: "ch-unread-4s", seq: 51, content: "4s unread" })
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/community/channels/ch-unread-4s/messages")) {
+        return { messages: [unreadMsg], profiles: messageProfilesFixture([unreadMsg]), hasMore: false }
+      }
+      throw new Error(`Unexpected fetch ${path}`)
+    })
+
+    const preloadChunk = vi.fn()
+    const Wrapper = ({ children }: PropsWithChildren) =>
+      createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
+    const hook = renderHook(
+      () => useInboxWarmup(
+        owner.client,
+        [{ channelId: "ch-unread-4s", throughSeq: 51, serverId: "srv-1" }],
+        preloadChunk,
+      ),
+      { wrapper: Wrapper },
+    )
+    try {
+      await act(async () => {
+        owner.registry.runtime.ui.actions.setCurrentChannelId("ch-boot-stay")
+        await vi.advanceTimersByTimeAsync(6_000)
+      })
+      expect(preloadChunk).toHaveBeenCalledTimes(1)
+      expect(apiFetchMock).toHaveBeenCalledTimes(1)
+
+      // Later channel switch after 4s fallback must not double-preload or keep QueryCache watcher firing
+      seedCommunityMessageWindow(owner.client, communityKeys.channelMessages("ch-later"), {
+        pages: [{
+          messages: [messageResourceFixture({ id: "m-later", channelId: "ch-later", seq: 1 })],
+          hasMore: false,
+        }],
+        pageParams: [{ mode: "newest" }],
+      })
+      await act(async () => {
+        owner.registry.runtime.ui.actions.setCurrentChannelId("ch-later")
+        await vi.advanceTimersByTimeAsync(1_000)
+      })
+      expect(preloadChunk).toHaveBeenCalledTimes(1)
+      expect(apiFetchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      hook.unmount()
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+    }
+  })
+
+  it("keeps unread prefetch armed when an early switch settles before attention targets load", async () => {
+    const owner = await createCommunityQueryOwner("u_me")
+    owner.registry.runtime.ws.actions.activateProfileAccount("u_me")
+    owner.registry.runtime.ws.actions.grantServerAccess("srv-1")
+    ingestReadStateSnapshot(owner.registry, { revision: 6, readStates: [] })
+
+    const unreadMsg = messageResourceFixture({
+      id: "m-62",
+      channelId: "ch-unread-late",
+      seq: 62,
+      content: "late attention unread",
+    })
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/community/channels/ch-unread-late/messages")) {
+        return { messages: [unreadMsg], profiles: messageProfilesFixture([unreadMsg]), hasMore: false }
+      }
+      throw new Error(`Unexpected fetch ${path}`)
+    })
+
+    const preloadChunk = vi.fn()
+    const Wrapper = ({ children }: PropsWithChildren) =>
+      createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
+    const hook = renderHook(
+      ({ targets }: { targets: Array<{ channelId: string; throughSeq: number; serverId?: string }> }) =>
+        useInboxWarmup(owner.client, targets, preloadChunk),
+      { initialProps: { targets: [] }, wrapper: Wrapper },
+    )
+    try {
+      await act(async () => {
+        owner.registry.runtime.ui.actions.setCurrentChannelId("ch-boot-early")
+        await vi.advanceTimersByTimeAsync(50)
+      })
+      // Destination channel is already settled in cache, while attention targets are still empty
+      seedCommunityMessageWindow(owner.client, communityKeys.channelMessages("ch-dest-early"), {
+        pages: [{
+          messages: [messageResourceFixture({ id: "m-dest-early", channelId: "ch-dest-early", seq: 1 })],
+          hasMore: false,
+        }],
+        pageParams: [{ mode: "newest" }],
+      })
+      await act(async () => {
+        owner.registry.runtime.ui.actions.setCurrentChannelId("ch-dest-early")
+        await vi.advanceTimersByTimeAsync(300)
+      })
+      // Chunk warms immediately on idle, while unread prefetch waits for targets instead of being dropped
+      expect(preloadChunk).toHaveBeenCalledTimes(1)
+      expect(apiFetchMock).not.toHaveBeenCalled()
+
+      // Attention targets arrive before the 4s fallback and QueryCache notifies -> unread prefetch fires
+      hook.rerender({ targets: [{ channelId: "ch-unread-late", throughSeq: 62, serverId: "srv-1" }] })
+      await act(async () => {
+        owner.client.setQueryData(["community", "attention"], { unread: 1 })
+        await Promise.resolve()
+        await vi.advanceTimersByTimeAsync(300)
+      })
+      expect(preloadChunk).toHaveBeenCalledTimes(1)
+      expect(apiFetchMock).toHaveBeenCalledTimes(1)
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(/^\/api\/community\/channels\/ch-unread-late\/messages/),
+        expect.anything(),
+      )
+
+      // Advancing past 4s fallback must not double-prefetch
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(apiFetchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      hook.unmount()
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+    }
+  })
 })

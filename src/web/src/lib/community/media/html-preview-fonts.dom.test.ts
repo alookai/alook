@@ -17,6 +17,7 @@ describe("HTML preview host fonts", () => {
     })
     try {
       const first = collectHtmlPreviewFonts(document, '"Host Sans", serif')
+      expect(Object.isFrozen(first)).toBe(true)
       expect(first).toEqual([
         {
           family: "Host Sans",
@@ -32,16 +33,51 @@ describe("HTML preview host fonts", () => {
       expect(cssRulesGetter).not.toHaveBeenCalled()
 
       // Appending a new stylesheet invalidates the per-document cache
-      const extra = document.createElement("style")
-      extra.textContent = "body { color: inherit; }"
-      document.head.appendChild(extra)
+      const tail = document.createElement("style")
+      tail.textContent = "body { color: inherit; }"
+      document.head.appendChild(tail)
       try {
-        const afterSheetChange = collectHtmlPreviewFonts(document, '"Host Sans", serif')
-        expect(afterSheetChange).not.toBe(first)
+        const afterAppend = collectHtmlPreviewFonts(document, '"Host Sans", serif')
+        expect(afterAppend).not.toBe(first)
         expect(cssRulesGetter).toHaveBeenCalled()
+
+        // Replacing a mid-list stylesheet (same sheet count & same lastSheet) still invalidates
+        const midBefore = document.createElement("style")
+        midBefore.textContent = ".a { opacity: 1; }"
+        document.head.insertBefore(midBefore, tail)
+        const cachedWithMid = collectHtmlPreviewFonts(document, '"Host Sans", serif')
+        const midAfter = document.createElement("style")
+        midAfter.textContent = ".b { opacity: 1; }"
+        document.head.replaceChild(midAfter, midBefore)
+        try {
+          const afterMidReplace = collectHtmlPreviewFonts(document, '"Host Sans", serif')
+          expect(afterMidReplace).not.toBe(cachedWithMid)
+        } finally {
+          midAfter.remove()
+        }
       } finally {
-        extra.remove()
+        tail.remove()
       }
+    } finally { view.unmount() }
+  })
+  it("does not poison cache when an initial scan finds no matching font rules", () => {
+    const empty = collectHtmlPreviewFonts(document, '"Late Sans"')
+    expect(empty).toEqual([])
+    expect(Object.isFrozen(empty)).toBe(true)
+
+    const view = render(
+      createElement("style", null, '@font-face{font-family:"Late Sans";src:url("/_next/static/media/late.woff2")}'),
+    )
+    const style = view.container.querySelector("style")!
+    const decl = (style.sheet!.cssRules[0] as CSSFontFaceRule).style
+    const original = decl.getPropertyValue.bind(decl)
+    vi.spyOn(decl, "getPropertyValue").mockImplementation((name) =>
+      name === "src" ? 'url("/_next/static/media/late.woff2")' : original(name),
+    )
+    try {
+      const loaded = collectHtmlPreviewFonts(document, '"Late Sans"')
+      expect(loaded).toHaveLength(1)
+      expect(loaded[0]?.family).toBe("Late Sans")
     } finally { view.unmount() }
   })
   it("embeds bounded public font bytes without credentials, bypassing opaque-origin font CORS", async () => {

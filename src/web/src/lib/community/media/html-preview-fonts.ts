@@ -1,19 +1,28 @@
 export type HtmlPreviewFont = { family: string; weight: string; style: string; url: string }
 
 type CachedDocumentFonts = {
-  sheetCount: number
-  lastSheet: CSSStyleSheet | null
-  byFamilies: Map<string, HtmlPreviewFont[]>
+  sheets: CSSStyleSheet[]
+  byFamilies: Map<string, readonly HtmlPreviewFont[]>
 }
 
 const collectedFontsCache = new WeakMap<Document, CachedDocumentFonts>()
 
-export function collectHtmlPreviewFonts(document: Document, families: string): HtmlPreviewFont[] {
-  const sheetCount = document.styleSheets.length
-  const lastSheet = sheetCount > 0 ? document.styleSheets[sheetCount - 1] ?? null : null
+function hasSameStyleSheets(prev: readonly CSSStyleSheet[], next: StyleSheetList): boolean {
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    if (prev[i] !== next[i]) return false
+  }
+  return true
+}
+
+export function collectHtmlPreviewFonts(
+  document: Document,
+  families: string,
+): readonly HtmlPreviewFont[] {
+  const sheetList = document.styleSheets
   let docCache = collectedFontsCache.get(document)
-  if (!docCache || docCache.sheetCount !== sheetCount || docCache.lastSheet !== lastSheet) {
-    docCache = { sheetCount, lastSheet, byFamilies: new Map() }
+  if (!docCache || !hasSameStyleSheets(docCache.sheets, sheetList)) {
+    docCache = { sheets: Array.from(sheetList), byFamilies: new Map() }
     collectedFontsCache.set(document, docCache)
   }
   const cached = docCache.byFamilies.get(families)
@@ -34,11 +43,13 @@ export function collectHtmlPreviewFonts(document: Document, families: string): H
       } else if ("cssRules" in rule) visit((rule as CSSGroupingRule).cssRules, base)
     }
   }
-  for (const sheet of Array.from(document.styleSheets)) {
+  for (const sheet of docCache.sheets) {
     try { visit(sheet.cssRules, sheet.href || document.location.href) } catch {}
   }
-  const result = [...fonts.values()].slice(0, 4)
-  docCache.byFamilies.set(families, result)
+  const result = Object.freeze([...fonts.values()].slice(0, 4))
+  if (result.length > 0) {
+    docCache.byFamilies.set(families, result)
+  }
   return result
 }
 

@@ -5,6 +5,7 @@ import { useDrag, useDragLayer, useDragDropManager, useDrop } from "react-dnd"
 import { getEmptyImage } from "react-dnd-html5-backend"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useDndCancellation } from "../../community-dnd"
+import { useOnDemandDropBinders } from "@/hooks/community/use-dnd-cancellation"
 import { railTopLevel, railOperationAvailability, railInstructionIsAvailable, type RailContainer, type RailEntity, type RailInstruction, type RailState } from "@/lib/community/navigation/server-rail-model"
 
 const RAIL_ITEM = "community/server-rail"
@@ -76,13 +77,7 @@ export function useServerRailDnd(options: Options) {
   const railHandlesRef = useRef(new Set<HTMLElement>())
   const detachGuardRef = useRef<(() => void) | null>(null)
   const hoverHandlers = useRef(new Map<string | symbol, () => void>())
-  const dropBindersRef = useRef(new Set<(connected: boolean) => void>())
-  const dropsConnectedRef = useRef(false)
-  const setDropsConnected = useCallback((connected: boolean) => {
-    if (dropsConnectedRef.current === connected) return
-    dropsConnectedRef.current = connected
-    for (const bind of dropBindersRef.current) bind(connected)
-  }, [])
+  const dropBinders = useOnDemandDropBinders(RAIL_ITEM)
   const detachClickGuard = useCallback(() => {
     detachGuardRef.current?.()
     detachGuardRef.current = null
@@ -125,7 +120,7 @@ export function useServerRailDnd(options: Options) {
   const finish = useCallback((result?: RailDrop | null, animate = true) => {
     if (!active.current) return
     active.current = false
-    setDropsConnected(manager.getMonitor().isDragging())
+    dropBinders.setActive(false)
     suppressNextClick.current = true
     attachClickGuard()
     updatePreview(null)
@@ -140,7 +135,7 @@ export function useServerRailDnd(options: Options) {
       latest.current.onCancel()
     }
     source.current = null
-  }, [attachClickGuard, manager, returning, setDropsConnected, updatePreview])
+  }, [attachClickGuard, dropBinders, manager, returning, updatePreview])
   const cancel = useCallback(() => finish(), [finish])
   useDndCancellation(cancel, options.resetKey)
   const [{ background }, cancelDrop] = useDrop<RailDrag, RailDrop, { background: boolean }>(() => ({
@@ -150,23 +145,12 @@ export function useServerRailDnd(options: Options) {
     collect: (monitor) => ({ background: monitor.isOver({ shallow: true }) }),
   }), [owner])
   useLayoutEffect(() => { if (background) updatePreview(null) }, [background, updatePreview])
-  useLayoutEffect(() => {
-    const bind = (connected: boolean) => {
-      cancelDrop(connected ? document.body : null)
-    }
-    const binders = dropBindersRef.current
-    binders.add(bind)
-    if (active.current || manager.getMonitor().isDragging()) bind(true)
-    return () => {
-      binders.delete(bind)
-      cancelDrop(null)
-    }
-  }, [cancelDrop, manager])
+  useLayoutEffect(() => dropBinders.registerDropBinder((connected) => {
+    cancelDrop(connected ? document.body : null)
+  }), [cancelDrop, dropBinders])
   useLayoutEffect(() => manager.getMonitor().subscribeToStateChange(() => {
-    const dragging = manager.getMonitor().isDragging()
-    setDropsConnected(dragging || active.current)
     if (active.current && manager.getMonitor().getTargetIds().length === 0) updatePreview(null)
-  }), [manager, setDropsConnected, updatePreview])
+  }), [manager, updatePreview])
   useLayoutEffect(() => manager.getMonitor().subscribeToOffsetChange(() => {
     const monitor = manager.getMonitor()
     const offset = monitor.getSourceClientOffset()
@@ -181,20 +165,12 @@ export function useServerRailDnd(options: Options) {
   }, [detachClickGuard, finish, returning])
   return useMemo(() => ({
     owner, latest, updatePreview, finish, returning,
-    isDragging: () => active.current || manager.getMonitor().isDragging(),
     registerHandle: (node: HTMLElement | null) => {
       if (!node) return () => {}
       railHandlesRef.current.add(node)
       return () => { railHandlesRef.current.delete(node) }
     },
-    registerDropBinder: (bind: (connected: boolean) => void) => {
-      dropBindersRef.current.add(bind)
-      if (active.current || manager.getMonitor().isDragging()) bind(true)
-      return () => {
-        dropBindersRef.current.delete(bind)
-        bind(false)
-      }
-    },
+    registerDropBinder: dropBinders.registerDropBinder,
     getPreview: () => preview.current,
     registerHoverHandler: (handlerId: string | symbol, onOffsetChange: () => void) => {
       hoverHandlers.current.set(handlerId, onOffsetChange)
@@ -210,7 +186,7 @@ export function useServerRailDnd(options: Options) {
       source.current = { entity, element }
       active.current = true
       attachClickGuard()
-      setDropsConnected(true)
+      dropBinders.setActive(true)
       latest.current.onDragStart(entity)
       return { entity, owner }
     },
@@ -227,7 +203,7 @@ export function useServerRailDnd(options: Options) {
       finish(null, false)
       if (manager.getMonitor().isDragging()) manager.getActions().endDrag()
     },
-  }), [attachClickGuard, detachClickGuard, owner, updatePreview, finish, manager, returning, setDropsConnected])
+  }), [attachClickGuard, detachClickGuard, dropBinders, owner, updatePreview, finish, manager, returning])
 }
 export type RailDndController = ReturnType<typeof useServerRailDnd>
 

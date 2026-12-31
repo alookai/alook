@@ -16,6 +16,7 @@ import { useDrag, useDragDropManager, useDragLayer, useDrop, type DropTargetMoni
 import { getEmptyImage } from "react-dnd-html5-backend"
 import { createStore, useAtom, useCreateAtom, useSelector, type Store } from "@tanstack/react-store"
 import { useDndCancellation } from "../../community-dnd"
+import { useOnDemandDropBinders } from "@/hooks/community/use-dnd-cancellation"
 import { ChannelDragPreview, type ChannelPreviewItem } from "./channel-drag-preview"
 import { projectChannelTreeDrop, resolveChannelTreeDrop, type ChannelTree, type ChannelTreeDrop, type ChannelTreeEntity } from "./use-channel-tree"
 
@@ -112,23 +113,17 @@ export function ChannelDndScope({ tree, onDrop, enabled = true, children }: {
   const owner = useMemo(() => ({}), [])
   const targets = useMemo(() => new Map<NonNullable<TargetId>, Target>(), [])
   const rowElements = useMemo(() => new Map<string, HTMLElement>(), [])
-  const dropBindersRef = useRef(new Set<(active: boolean) => void>())
+  const dropBinders = useOnDemandDropBinders(CHANNEL_ITEM)
   const store = useMemo(() => createStore<ChannelDndSnapshot>({ dragActive: null, feedback: null }), [])
   const current = useRef<Item | null>(null)
   const lastOffset = useRef<{ x: number; y: number } | null>(null)
   const returning = useCreateAtom<ReturnPreview | null>(null)
   const suppressed = useRef(false)
-  const dropsConnectedRef = useRef(false)
-  const setDropsConnected = useCallback((connected: boolean) => {
-    if (dropsConnectedRef.current === connected) return
-    dropsConnectedRef.current = connected
-    for (const bind of dropBindersRef.current) bind(connected)
-  }, [])
   const finish = useCallback((item?: Item, result?: ChannelTreeDrop | null, animate = true) => {
     const origin = current.current
     if (!origin) return
     current.current = null
-    setDropsConnected(manager.getMonitor().isDragging())
+    dropBinders.setActive(false)
     suppressed.current = true
     if (item?.owner === owner && result && latest.current.enabled && projectChannelTreeDrop(latest.current.tree, result)) {
       latest.current.onDrop(result)
@@ -140,7 +135,7 @@ export function ChannelDndScope({ tree, onDrop, enabled = true, children }: {
         returning.set(() => ({ item: origin, element, offset }))
       }
     }
-  }, [manager, owner, returning, setDropsConnected])
+  }, [dropBinders, manager, owner, returning])
   useDndCancellation(useCallback(() => finish(), [finish]))
   useLayoutEffect(() => {
     const monitor = manager.getMonitor()
@@ -152,7 +147,6 @@ export function ChannelDndScope({ tree, onDrop, enabled = true, children }: {
   useLayoutEffect(() => {
     const monitor = manager.getMonitor()
     const syncSnapshot = () => {
-      setDropsConnected(monitor.isDragging() || current.current !== null)
       const item = monitor.getItem() as Item | null
       const active = monitor.isDragging() && monitor.getItemType() === CHANNEL_ITEM && item?.owner === owner
       const dragActive = active ? item : null
@@ -189,25 +183,17 @@ export function ChannelDndScope({ tree, onDrop, enabled = true, children }: {
       unsubState()
       unsubOffset()
     }
-  }, [manager, owner, setDropsConnected, store, targets])
+  }, [manager, owner, store, targets])
   useLayoutEffect(() => () => {
     current.current = null
-    setDropsConnected(false)
     returning.set(() => null)
     store.setState(() => ({ dragActive: null, feedback: null }))
     if ((manager.getMonitor().getItem() as Item | null)?.owner === owner && manager.getMonitor().isDragging()) manager.getActions().endDrag()
-  }, [manager, owner, returning, setDropsConnected, store])
+  }, [manager, owner, returning, store])
   const controller = useMemo<Controller>(() => ({
     owner, targets, rowElements, store, finish,
-    isDragging: () => current.current !== null || manager.getMonitor().isDragging(),
-    registerDropBinder: (bind) => {
-      dropBindersRef.current.add(bind)
-      if (current.current !== null || manager.getMonitor().isDragging()) bind(true)
-      return () => {
-        dropBindersRef.current.delete(bind)
-        bind(false)
-      }
-    },
+    isDragging: dropBinders.isActive,
+    registerDropBinder: dropBinders.registerDropBinder,
     begin: (entity, element) => {
       const rect = element?.getBoundingClientRect()
       const item = { ...entity, owner, element, width: rect?.width ?? 0, height: rect?.height ?? 0 }
@@ -215,13 +201,13 @@ export function ChannelDndScope({ tree, onDrop, enabled = true, children }: {
       lastOffset.current = null
       current.current = item
       suppressed.current = false
-      setDropsConnected(true)
+      dropBinders.setActive(true)
       return item
     },
     resolve: (item, result) => item.owner === owner && latest.current.enabled ? resolveChannelTreeDrop(latest.current.tree, result) : null,
     suppressClick: () => !!current.current || suppressed.current,
     resumeClick: () => { if (!current.current) suppressed.current = false },
-  }), [manager, owner, targets, rowElements, store, finish, returning, setDropsConnected])
+  }), [dropBinders, owner, targets, rowElements, store, finish, returning])
   return (
     <ChannelDndContext.Provider value={controller}>
       {children}

@@ -72,8 +72,13 @@ function buildMinimalParaglideRuntime({ baseLocale, locales }) {
   const msgHelper = uniqueLocales.length === 2 && altLocale
     ? [
       "export function _m(a, b, o) {",
-      `  if (o?.locale !== undefined) return o.locale === ${JSON.stringify(altLocale)} ? b : a;`,
-      "  if (_overrideLocale === undefined && !_customClientStrategies && !_getLocaleOverwritten) {",
+      `  if (o?.locale != null) return o.locale === ${JSON.stringify(altLocale)} ? b : a;`,
+      "  if (",
+      "    typeof window !== \"undefined\"",
+      "    && _overrideLocale === undefined",
+      "    && !_customClientStrategies",
+      "    && !_getLocaleOverwritten",
+      "  ) {",
       "    const g = /** @type {any} */ (globalThis).__ALOOK_LOCALE__;",
       `    if (g === ${JSON.stringify(altLocale)}) return b;`,
       "    if (g === baseLocale) return a;",

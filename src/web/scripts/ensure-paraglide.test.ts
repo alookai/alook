@@ -206,21 +206,39 @@ console.log(JSON.stringify(res));`
     // cjk-fixture
     expect(greetMod.common_greet({ name: "Ada" }, { locale: "zh-CN" })).toBe("你好 Ada")
 
-    // Fast-path reads globalThis.__ALOOK_LOCALE__ directly when no override/custom strategy/overwritten getLocale is active
-    const prevGlobalLocale = (globalThis as { __ALOOK_LOCALE__?: unknown }).__ALOOK_LOCALE__
+    // Fast-path parity: Node/SSR ignores __ALOOK_LOCALE__ in favor of ALOOK_BUILD_LOCALE,
+    // { locale: null } falls back to getLocale(), and browser fast-path reads __ALOOK_LOCALE__.
+    const g = globalThis as { __ALOOK_LOCALE__?: unknown; window?: unknown }
+    const prevGlobalLocale = g.__ALOOK_LOCALE__
+    const prevWindow = g.window
+    const prevBuildLocale = process.env.ALOOK_BUILD_LOCALE
     try {
-      ;(globalThis as { __ALOOK_LOCALE__?: unknown }).__ALOOK_LOCALE__ = "zh-CN"
-      expect(saveMod.common_save()).toBe("Save ZH")
-      ;(globalThis as { __ALOOK_LOCALE__?: unknown }).__ALOOK_LOCALE__ = "en"
+      delete g.window
+      g.__ALOOK_LOCALE__ = "zh-CN"
+      process.env.ALOOK_BUILD_LOCALE = "en"
       expect(saveMod.common_save()).toBe("Save")
+      process.env.ALOOK_BUILD_LOCALE = "zh-CN"
+      expect(saveMod.common_save()).toBe("Save ZH")
+      expect(saveMod.common_save({}, { locale: null })).toBe("Save ZH")
+
+      g.window = {}
+      g.__ALOOK_LOCALE__ = "en"
+      expect(saveMod.common_save()).toBe("Save")
+      g.__ALOOK_LOCALE__ = "zh-CN"
+      expect(saveMod.common_save()).toBe("Save ZH")
+      expect(saveMod.common_save({}, { locale: null })).toBe("Save ZH")
       // setLocale override takes precedence over __ALOOK_LOCALE__
-      runtimeMod.setLocale("zh-CN")
-      expect(saveMod.common_save()).toBe("Save ZH")
-      // overwriteGetLocale disables the __ALOOK_LOCALE__ fast-path
-      runtimeMod.overwriteGetLocale(() => "en")
+      runtimeMod.setLocale("en")
       expect(saveMod.common_save()).toBe("Save")
+      // overwriteGetLocale disables the __ALOOK_LOCALE__ fast-path
+      runtimeMod.overwriteGetLocale(() => "zh-CN")
+      expect(saveMod.common_save()).toBe("Save ZH")
     } finally {
-      ;(globalThis as { __ALOOK_LOCALE__?: unknown }).__ALOOK_LOCALE__ = prevGlobalLocale
+      g.__ALOOK_LOCALE__ = prevGlobalLocale
+      if (prevWindow === undefined) delete g.window
+      else g.window = prevWindow
+      if (prevBuildLocale === undefined) delete process.env.ALOOK_BUILD_LOCALE
+      else process.env.ALOOK_BUILD_LOCALE = prevBuildLocale
     }
 
     writeFileSync(

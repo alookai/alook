@@ -84,7 +84,7 @@ import { selectUnreadPresentation } from "@/lib/community/navigation/unread-pres
 import { compactRequestCount } from "@/lib/community/social/friend-requests"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
-  measureCommunityVirtualizerElementFromResizeObserver,
+  measureCommunityVirtualizerElement,
   observeCommunityVirtualizerRectFromResizeObserver,
   useVirtualizerOrderMeasure,
 } from "@/hooks/community/virtualizer-react-options"
@@ -526,7 +526,7 @@ export const DmSidebar = memo(function DmSidebar({
     estimateSize: () => DM_ROW_ESTIMATE,
     overscan: 10,
     initialRect: { width: 240, height: 600 },
-    measureElement: measureCommunityVirtualizerElementFromResizeObserver,
+    measureElement: measureCommunityVirtualizerElement,
     observeElementRect: observeCommunityVirtualizerRectFromResizeObserver,
   })
   useVirtualizerOrderMeasure(virtualizer, dmOrderKey)

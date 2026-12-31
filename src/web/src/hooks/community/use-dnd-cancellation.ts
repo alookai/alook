@@ -1,9 +1,61 @@
 "use client"
 
-import { useEffect, useLayoutEffect } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { useDragDropManager } from "react-dnd"
 import { isImeConfirming } from "@/lib/ime"
 import { subscribeCommunityApplicationLocation } from "@/lib/community/navigation/application-location"
+
+export function useOnDemandDropBinders(itemType: string) {
+  const manager = useDragDropManager()
+  const bindersRef = useRef(new Set<(connected: boolean) => void>())
+  const connectedRef = useRef(false)
+  const localActiveRef = useRef(false)
+
+  const syncConnected = useCallback((connected: boolean) => {
+    if (connectedRef.current === connected) return
+    connectedRef.current = connected
+    for (const bind of bindersRef.current) bind(connected)
+  }, [])
+
+  const isActive = useCallback(() => {
+    const monitor = manager.getMonitor()
+    return localActiveRef.current || (monitor.isDragging() && monitor.getItemType() === itemType)
+  }, [itemType, manager])
+
+  const setActive = useCallback((active: boolean) => {
+    localActiveRef.current = active
+    const monitor = manager.getMonitor()
+    syncConnected(active || (monitor.isDragging() && monitor.getItemType() === itemType))
+  }, [itemType, manager, syncConnected])
+
+  const registerDropBinder = useCallback((bind: (connected: boolean) => void) => {
+    bindersRef.current.add(bind)
+    if (isActive()) bind(true)
+    return () => {
+      bindersRef.current.delete(bind)
+      bind(false)
+    }
+  }, [isActive])
+
+  useLayoutEffect(() => {
+    const monitor = manager.getMonitor()
+    const sync = () => {
+      syncConnected(localActiveRef.current || (monitor.isDragging() && monitor.getItemType() === itemType))
+    }
+    sync()
+    const unsubscribe = monitor.subscribeToStateChange(sync)
+    return () => {
+      unsubscribe()
+      localActiveRef.current = false
+      syncConnected(false)
+    }
+  }, [itemType, manager, syncConnected])
+
+  return useMemo(
+    () => ({ isActive, setActive, registerDropBinder }),
+    [isActive, registerDropBinder, setActive],
+  )
+}
 
 export function useDndCancellation(onCancel: () => void, resetKey?: string) {
   const manager = useDragDropManager()
