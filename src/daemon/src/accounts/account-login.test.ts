@@ -558,18 +558,28 @@ setInterval(() => {}, 1000);
     } else {
       writeFileSync(fakeAgy, `#!${process.execPath}\n${fakeBody}`, { mode: 0o755 });
     }
+    const realLogs: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
     const realMgr = new AccountLoginManager({
       store,
       hostHomeDir: root,
       resolveCommand: (pool) => (pool === "agy" ? fakeAgy : undefined),
+      onLog: (level, message, fields) => realLogs.push({ level, message, fields }),
     });
-    const started = await realMgr.startLogin("agy");
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-    await vi.waitFor(() => {
-      expect(realMgr.getLoginFlow("agy")?.verificationUrl).toBe("https://accounts.google.com/o/oauth2/auth");
-    }, { timeout: 15_000 });
-    expect(await realMgr.cancelLogin("agy", started.flow.flowId)).toEqual({ ok: true });
+    try {
+      const started = await realMgr.startLogin("agy");
+      expect(started.ok).toBe(true);
+      if (!started.ok) return;
+      await vi.waitFor(() => {
+        const flow = realMgr.getLoginFlow("agy");
+        expect(
+          flow?.verificationUrl,
+          `agy login flow diagnostics: ${JSON.stringify({ flow, logs: realLogs })}`,
+        ).toBe("https://accounts.google.com/o/oauth2/auth");
+      }, { timeout: 15_000 });
+      expect(await realMgr.cancelLogin("agy", started.flow.flowId)).toEqual({ ok: true });
+    } finally {
+      await realMgr.cancelAll();
+    }
 
     // Exercise default resolvePoolSpawn (no resolveCommand override) for claude/codex/agy with isolated PATH
     const isolatedPath = process.platform === "win32"
@@ -584,14 +594,71 @@ setInterval(() => {}, 1000);
       spawn: () => fakeChild(),
       terminateProcess: vi.fn(),
     });
-    expect(await defaultResolveMgr.startLogin("claude")).toMatchObject({ ok: false, code: "LOGIN_START_FAILED" });
-    expect(await defaultResolveMgr.startLogin("codex")).toMatchObject({ ok: false, code: "LOGIN_START_FAILED" });
-    expect(await defaultResolveMgr.startLogin("devin")).toMatchObject({ ok: false, code: "LOGIN_START_FAILED" });
-    expect(await defaultResolveMgr.startLogin("opencode")).toMatchObject({ ok: false, code: "LOGIN_START_FAILED" });
-    const agyRes = await defaultResolveMgr.startLogin("agy");
-    expect(agyRes.ok).toBe(true);
-    await defaultResolveMgr.cancelAll();
+    try {
+      expect(await defaultResolveMgr.startLogin("claude")).toMatchObject({ ok: false, code: "LOGIN_START_FAILED" });
+      expect(await defaultResolveMgr.startLogin("codex")).toMatchObject({ ok: false, code: "LOGIN_START_FAILED" });
+      expect(await defaultResolveMgr.startLogin("devin")).toMatchObject({ ok: false, code: "LOGIN_START_FAILED" });
+      expect(await defaultResolveMgr.startLogin("opencode")).toMatchObject({ ok: false, code: "LOGIN_START_FAILED" });
+      const agyRes = await defaultResolveMgr.startLogin("agy");
+      expect(agyRes.ok).toBe(true);
+    } finally {
+      await defaultResolveMgr.cancelAll();
+    }
   }, 25_000);
+
+  it("quotes Windows .cmd shims during probeAgyVersion and logs spawn error diagnostics", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    const execSpy = vi.fn(async () => ({ stdout: "1.6.2\n", stderr: "" }));
+    const shimPath = "C:\\Program Files\\Alook\\agy.cmd";
+    const probeMgr = new AccountLoginManager({
+      store,
+      hostHomeDir: root,
+      platform: "win32",
+      resolveCommand: (pool) => (pool === "agy" ? shimPath : undefined),
+      execStatusCommand: execSpy,
+    });
+    expect(await probeMgr.probeAgyVersion()).toBe("1.6.2");
+    expect(execSpy).toHaveBeenCalledTimes(1);
+    const [calledCmd, calledArgs, calledOpts] = execSpy.mock.calls[0] as unknown as [
+      string,
+      string[],
+      { shell: boolean },
+    ];
+    expect(calledCmd).toBe(`"${shimPath}"`);
+    expect(calledArgs).toEqual(["--version"]);
+    expect(calledOpts.shell).toBe(true);
+
+    const logs: Array<{ level: string; message: string; fields?: Record<string, unknown> }> = [];
+    const updates: Array<{ status: string; error?: string }> = [];
+    const child = fakeChild();
+    const errMgr = new AccountLoginManager({
+      store,
+      hostHomeDir: root,
+      resolveCommand: (pool) => (pool === "agy" ? "/usr/local/bin/agy" : undefined),
+      probeAgyVersion: async () => "1.6.2",
+      spawn: () => child,
+      terminateProcess: vi.fn(),
+      onUpdate: (_pool, flow) => updates.push({ status: flow.status, error: flow.error }),
+      onLog: (level, message, fields) => logs.push({ level, message, fields }),
+    });
+    try {
+      const res = await errMgr.startLogin("agy");
+      expect(res.ok).toBe(true);
+      const spawnErr = Object.assign(new Error("spawn agy.cmd ENOENT"), { code: "ENOENT" });
+      child.emit("error", spawnErr);
+      await vi.waitFor(() => {
+        expect(updates.at(-1)).toMatchObject({ status: "failed", error: "LOGIN_START_FAILED" });
+      });
+      expect(logs).toContainEqual({
+        level: "warn",
+        message: "account login process error",
+        fields: { pool: "agy", errorCode: "ENOENT", detail: "spawn agy.cmd ENOENT" },
+      });
+    } finally {
+      await errMgr.cancelAll();
+    }
+  });
 
   it("runs Devin manual-token login, rejects parent/file symlinks, enforces 0600, and promotes staging dir", async () => {
     const root = makeTmp();

@@ -8,6 +8,7 @@ import {
   type FeatureSpotlightDismissAction,
 } from "@alook/shared/feature-spotlight"
 import { webInternalTransport } from "@/lib/alook-sdk"
+import { isAbortError } from "@/lib/errors"
 
 export const PUBLIC_FEATURE_SPOTLIGHTS_ENDPOINT = "/api/public/spotlights"
 export const FEATURE_SPOTLIGHT_CATALOG_QUERY_KEY = ["community", "spotlights", "catalog"] as const
@@ -107,14 +108,20 @@ export function parseFeatureSpotlightUserState(raw: unknown): FeatureSpotlightUs
 export async function fetchFeatureSpotlightCatalog(
   signal?: AbortSignal,
 ): Promise<FeatureSpotlightCatalogResponse> {
-  const response = await fetch(PUBLIC_FEATURE_SPOTLIGHTS_ENDPOINT, {
-    method: "GET",
-    headers: { Accept: "application/json" },
-    ...(signal ? { signal } : {}),
-  })
-  if (!response.ok) return EMPTY_CATALOG
-  const body = (await response.json()) as unknown
-  return parseFeatureSpotlightCatalogResponse(body)
+  if (signal?.aborted) return EMPTY_CATALOG
+  try {
+    const response = await fetch(PUBLIC_FEATURE_SPOTLIGHTS_ENDPOINT, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      ...(signal ? { signal } : {}),
+    })
+    if (!response.ok) return EMPTY_CATALOG
+    const body = (await response.json()) as unknown
+    return parseFeatureSpotlightCatalogResponse(body)
+  } catch (error) {
+    if (signal?.aborted || isAbortError(error)) return EMPTY_CATALOG
+    throw error
+  }
 }
 
 export async function fetchFeatureSpotlightUserState(

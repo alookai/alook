@@ -303,7 +303,12 @@ type IngressFaultReceipt = {
 
 function trackPageErrors(page: Page): string[] {
   const errors: string[] = []
-  const webkitUnloadCancel = /localhost:\d+\/(?:sw\.js|version\.json|api\/auth\/get-session|api\/community\/|api\/privacy\/analytics-consent).* due to access control checks\.$/i
+  const webkitUnloadCancel = new RegExp(
+    "localhost:\\d+\\/(?:sw\\.js|version\\.json|api\\/auth\\/get-session|"
+    + "api\\/community\\/|api\\/privacy\\/analytics-consent|api\\/public\\/spotlights)"
+    + ".* due to access control checks\\.$",
+    "i",
+  )
   page.on("pageerror", error => {
     const message = error instanceof Error ? error.message : String(error)
     if (!webkitUnloadCancel.test(message)) errors.push(message)

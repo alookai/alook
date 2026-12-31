@@ -142,7 +142,21 @@ export class AccountLoginManager {
         const spec = this.resolvePoolSpawn("agy", ["--version"]);
         if (spec) {
           try {
-            version = (await execFileAsync(spec.command, spec.args, { encoding: "utf8", timeout: 5_000, shell: spec.shell, windowsHide: true, env: scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true", CI: "1" }) })).stdout.trim() || null;
+            const prepared = this.prepareShellExec(spec);
+            if (prepared) {
+              const res = await (this.opts.execStatusCommand ?? execFileAsync)(
+                prepared.command,
+                prepared.args,
+                {
+                  encoding: "utf8",
+                  timeout: 5_000,
+                  shell: spec.shell,
+                  windowsHide: true,
+                  env: scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true", CI: "1" }),
+                },
+              );
+              version = res.stdout.trim() || null;
+            }
           } catch {}
         }
       }
@@ -164,6 +178,20 @@ export class AccountLoginManager {
 
   probeAgyVersion(): Promise<string | null> { return this.probeAgy(); }
 
+  private prepareShellExec(
+    spec: { command: string; args: string[]; shell: boolean },
+  ): { command: string; args: string[] } | null {
+    if (!spec.shell) return { command: spec.command, args: spec.args };
+    assertSafeWindowsShellArgs(spec.command, spec.args);
+    if (spec.args.some((arg) => arg.includes('"'))) return null;
+    return {
+      command: quoteWindowsShimCommand(spec.command, this.platform),
+      args: spec.args.map((arg) =>
+        arg.length === 0 || /[\s(),;=]/.test(arg) ? `"${arg.replace(/(\\+)$/, "$1$1")}"` : arg,
+      ),
+    };
+  }
+
   private async runAgyLoginStatus(args: string[], env: NodeJS.ProcessEnv): Promise<string | undefined> {
     const safeEnv = sanitizeChildEnv(env);
     const pathVal = readPathEnv(safeEnv);
@@ -171,17 +199,9 @@ export class AccountLoginManager {
     const spec = this.resolvePoolSpawn("agy", args, resolveEnv);
     if (!spec) return undefined;
     try {
-      let command = spec.command;
-      let execArgs = spec.args;
-      if (spec.shell) {
-        assertSafeWindowsShellArgs(spec.command, spec.args);
-        if (spec.args.some((arg) => arg.includes('"'))) return undefined;
-        command = quoteWindowsShimCommand(spec.command, this.platform);
-        execArgs = spec.args.map((arg) =>
-          arg.length === 0 || /[\s(),;=]/.test(arg) ? `"${arg.replace(/(\\+)$/, "$1$1")}"` : arg,
-        );
-      }
-      const res = await (this.opts.execStatusCommand ?? execFileAsync)(command, execArgs, {
+      const prepared = this.prepareShellExec(spec);
+      if (!prepared) return undefined;
+      const res = await (this.opts.execStatusCommand ?? execFileAsync)(prepared.command, prepared.args, {
         encoding: "utf8",
         timeout: 3_000,
         shell: spec.shell,
@@ -429,12 +449,20 @@ export class AccountLoginManager {
         active.closeStarted = true;
         void this.handleClose(active, code);
       };
-      child.once("error", () => {
+      child.once("error", (err: unknown) => {
         if (active.exitDrainTimer) {
           clearTimeout(active.exitDrainTimer);
           active.exitDrainTimer = undefined;
         }
-        this.opts.onLog?.("warn", "account login process error", { pool });
+        const errCode = err instanceof Error && "code" in err && typeof err.code === "string"
+          ? err.code
+          : undefined;
+        const detail = sanitizeLoginDiagnostic(err instanceof Error ? err.message : String(err ?? ""));
+        this.opts.onLog?.("warn", "account login process error", {
+          pool,
+          ...(errCode ? { errorCode: errCode } : {}),
+          ...(detail ? { detail } : {}),
+        });
         void this.abortAndSettle(active, "failed", "LOGIN_START_FAILED", false);
       });
       child.once("exit", (code: number | null) => {

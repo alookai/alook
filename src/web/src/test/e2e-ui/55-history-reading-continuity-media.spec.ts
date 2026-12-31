@@ -284,6 +284,10 @@ test("warm late New preserves a fixed DM tail through media growth, takeover and
   await page.getByTestId(tid.dmRow(dmId)).click()
   await historyEntry.matched
   await expect(page.getByTestId(tid.message(secondPeer))).toBeAttached()
+  await expect(page.getByTestId(tid.htmlPreview(html.attachmentId))).toHaveAttribute(
+    "data-html-preview-status",
+    "ready",
+  )
   await root.hover()
   await page.mouse.wheel(0, -120)
   const lateHistory = await waitForCommittedGeometry(root)

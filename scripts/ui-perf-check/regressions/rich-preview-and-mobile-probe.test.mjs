@@ -16,6 +16,7 @@ import { alookConfig, RICH_PREVIEW_REVISIT_FLOOR_BUDGET } from '../config.mjs'
 import {
   INBOX_SKELETON_SELECTOR,
   RICH_PREVIEW_FRAME_SELECTOR,
+  RICH_PREVIEW_SKELETON_SELECTOR,
   settleChannelWarmVisit,
   startIframeRemountObserver,
   stopIframeRemountObserver,
@@ -290,6 +291,17 @@ test('runWarmSwitchWithFloor wires preview skeleton, preview-token requests, ifr
     strictAnalysis.hazards.map(h => h.ruleId),
     ['runtime-rich-preview-revisit-skeleton-flash'],
   )
+})
+
+test('RICH_PREVIEW_SKELETON_SELECTOR deduplicates a loading host and its nested skeleton into 1 preview', () => {
+  const parts = RICH_PREVIEW_SKELETON_SELECTOR.split(',').map(part => part.trim())
+  assert.equal(parts.length, 2)
+  assert.ok(
+    parts.every(part => part.startsWith('[data-html-preview]') && !part.includes(' ')),
+    `expected host-level selectors to prevent double-counting nested skeletons: ${RICH_PREVIEW_SKELETON_SELECTOR}`,
+  )
+  assert.ok(parts.includes('[data-html-preview][data-html-preview-status="loading"]'))
+  assert.ok(parts.includes('[data-html-preview]:has([data-slot="skeleton"])'))
 })
 
 test('runWarmSwitchWithFloor aligns floor results with the selected median attempt across withCdpTrace retries', async () => {

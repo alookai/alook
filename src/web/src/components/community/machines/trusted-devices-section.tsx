@@ -107,6 +107,7 @@ export function TrustedDevicesSection({
       <Card data-shell="jewel-case" className="@container flex flex-col gap-3 p-4">
         {loading ? (
           <div
+            key="loading"
             role="status"
             aria-label={m.community_machines_trusted_loading_aria()}
             className="flex flex-col gap-2"
@@ -115,7 +116,7 @@ export function TrustedDevicesSection({
             <Skeleton className="h-14 w-full rounded-xl" />
           </div>
         ) : error ? (
-          <div role="alert" className="flex flex-col items-center gap-3 py-6 text-center">
+          <div key="error" role="alert" className="flex flex-col items-center gap-3 py-6 text-center">
             <p className="text-sm text-muted-foreground">{error}</p>
             {onRetry ? (
               <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={onRetry}>
@@ -125,7 +126,7 @@ export function TrustedDevicesSection({
             ) : null}
           </div>
         ) : !protectionEnabled ? (
-          <div className="flex flex-col gap-4 px-1 py-1">
+          <div key="protection-off" className="flex flex-col gap-4 px-1 py-1">
             <DeviceRow
               wrap
               iconTone={ICON_TONES.secondary}

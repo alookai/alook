@@ -234,6 +234,17 @@ export function useFeatureSpotlight({
   }, [])
   useRegisterFeatureSpotlightOpener(requestManualOpen)
 
+  useEffect(() => {
+    if (!accountId || typeof window === "undefined") return
+    const handlePageHide = () => {
+      void queryClient.cancelQueries({ queryKey: FEATURE_SPOTLIGHT_CATALOG_QUERY_KEY })
+    }
+    window.addEventListener("pagehide", handlePageHide)
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide)
+    }
+  }, [accountId, queryClient])
+
   const catalogQuery = useQuery({
     queryKey: FEATURE_SPOTLIGHT_CATALOG_QUERY_KEY,
     queryFn: ({ signal }) => fetchFeatureSpotlightCatalog(signal),
