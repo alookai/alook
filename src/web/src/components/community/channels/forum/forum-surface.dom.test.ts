@@ -9,7 +9,15 @@ import { ForumSurface } from "./forum-surface"
 
 const mocks = vi.hoisted(() => ({
   observe: vi.fn(),
-  read: { snapshot: { lastReadMessageId: "opener-old", lastReadAt: "t", lastReadSeq: 2 }, isFetching: false, error: null as Error | null, retrying: false, retry: vi.fn(() => Promise.resolve()) },
+  read: {
+    snapshot: { lastReadMessageId: "opener-old", lastReadAt: "t", lastReadSeq: 2 },
+    resource: { readStateAtEntry: { lastReadSeq: 2 } },
+    entryBoundaryPending: false,
+    isFetching: false,
+    error: null as Error | null,
+    retrying: false,
+    retry: vi.fn(() => Promise.resolve()),
+  },
   feed: {
     posts: [
       {
