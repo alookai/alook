@@ -202,10 +202,17 @@ describe("FeatureSpotlightDialog (Option C)", () => {
     const { rerender } = renderSpotlight({ locale: "zh-CN", reducedMotion: true })
     expect(screen.getByText("服务器主题上线了")).toBeTruthy() // cjk-fixture
     expect(screen.getByTestId("community-feature-spotlight-cta").textContent).toBe("试试主题") // cjk-fixture
+    expect(screen.getByTestId("community-feature-spotlight-close").getAttribute("aria-label")).toBe("关闭") // cjk-fixture
+    expect(screen.getByTestId("community-feature-spotlight-dot-0").getAttribute("aria-label")).toBe("第 1 / 3 页") // cjk-fixture
+    expect(document.querySelector('[data-slot="spotlight-carousel-controls"]')?.getAttribute("aria-label")).toBe("版本亮点") // cjk-fixture
     expect(document.querySelector('[data-scene-id="partner-themes"]')?.getAttribute("data-reduced-motion")).toBe("true")
 
+    // Slide 2 uses Paraglide zh-CN fallback when cta.type === "none"
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-dot-2"))
+    expect(screen.getByTestId("community-feature-spotlight-cta").textContent).toBe("知道了") // cjk-fixture
+
     // Slide 1 lacks zh-CN translation -> falls back cleanly to English
-    fireEvent.click(screen.getByTestId("community-feature-spotlight-next"))
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-prev"))
     expect(screen.getByText("Ready in your menu bar")).toBeTruthy()
 
     // Single-slide R2 media spotlight hides pagination and uses buildSpotlightAssetPublicUrl by default

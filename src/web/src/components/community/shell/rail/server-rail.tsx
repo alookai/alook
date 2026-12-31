@@ -22,6 +22,7 @@ import {
 import { evaluateServerCapability, isTauri, type ServerRailEntry } from "@alook/shared"
 import { Download, Plus, RefreshCw, Search } from "@/components/icons/lucide";
 import { openQuickSwitcher } from "@/hooks/community/use-quick-switcher-shortcut"
+import { useRegisterCreateServerDialog } from "@/hooks/community/use-community-dialog-triggers"
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
 import { RailIcon } from "./rail-icon"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -268,6 +269,8 @@ function ServerRailContent({
   const [pendingFocusEntity, setPendingFocusEntity] = useAtom(useCreateAtom<RailEntity | null>(null))
   const fallbackReturningAtom = useCreateAtom<RailReturn | null>(null)
   const [createOpen, setCreateOpen] = useAtom(useCreateAtom(false))
+  const openCreateServer = useCallback(() => setCreateOpen(true), [setCreateOpen])
+  useRegisterCreateServerDialog(openCreateServer)
   const navRef = useRef<HTMLElement>(null)
   const viewportRootRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)

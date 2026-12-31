@@ -125,6 +125,7 @@ export function FeatureSpotlightDialog({
   const prefersReducedMotion = useReducedMotion()
   const effectiveReducedMotion = reducedMotion ?? prefersReducedMotion
   const effectiveLocale = locale ?? getLocale()
+  const localeOpts = { locale: effectiveLocale } as const
   const slides = spotlight.payload.slides
   const clampedInitial = clampSlideIndex(initialSlideIndex, slides.length)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
@@ -158,7 +159,7 @@ export function FeatureSpotlightDialog({
   const actionCta = activeSlide.cta.type === "none" ? null : activeSlide.cta
   const primaryCtaLabel = actionCta
     ? resolveLocalizedCopy(actionCta.label, effectiveLocale)
-    : community_billing_upgrade_got_it()
+    : community_billing_upgrade_got_it({}, localeOpts)
   const slideMotionClass = effectiveReducedMotion || slideState.direction === "none"
     ? undefined
     : slideState.direction === "forward"
@@ -248,8 +249,8 @@ export function FeatureSpotlightDialog({
           >
             <IconButton
               type="button" variant="ghost" size="icon-sm"
-              tooltip={community_bots_tasks_close_tooltip()}
-              aria-label={community_bots_tasks_close_tooltip()}
+              tooltip={community_bots_tasks_close_tooltip({}, localeOpts)}
+              aria-label={community_bots_tasks_close_tooltip({}, localeOpts)}
               data-testid="community-feature-spotlight-close"
               className={styles.closePill}
               onClick={() => closeWithAction("dismissed")}
@@ -277,14 +278,14 @@ export function FeatureSpotlightDialog({
           <div data-slot="spotlight-split-footer" className={styles.splitFooter}>
             {hasMultipleSlides ? (
               <nav
-                aria-label={community_shell_spotlight_slide_nav_aria()}
+                aria-label={community_shell_spotlight_slide_nav_aria({}, localeOpts)}
                 data-slot="spotlight-carousel-controls"
                 className={styles.paginationCluster}
               >
                 <IconButton
                   type="button" variant="ghost" size="icon-xs"
-                  tooltip={community_onboarding_gallery_previous()}
-                  aria-label={community_onboarding_gallery_previous()}
+                  tooltip={community_onboarding_gallery_previous({}, localeOpts)}
+                  aria-label={community_onboarding_gallery_previous({}, localeOpts)}
                   data-testid="community-feature-spotlight-prev"
                   className={styles.paginationArrow}
                   disabled={slideIndex === 0}
@@ -304,7 +305,7 @@ export function FeatureSpotlightDialog({
                         aria-label={community_shell_spotlight_slide_indicator_aria({
                           current: String(index + 1),
                           total: String(slides.length),
-                        })}
+                        }, localeOpts)}
                         aria-current={active ? "step" : undefined}
                         className={styles.carouselDotButton}
                         onClick={() => selectSlide(index)}
@@ -316,8 +317,8 @@ export function FeatureSpotlightDialog({
                 </div>
                 <IconButton
                   type="button" variant="ghost" size="icon-xs"
-                  tooltip={common_action_next()}
-                  aria-label={common_action_next()}
+                  tooltip={common_action_next({}, localeOpts)}
+                  aria-label={common_action_next({}, localeOpts)}
                   data-testid="community-feature-spotlight-next"
                   className={styles.paginationArrow}
                   disabled={slideIndex === slides.length - 1}

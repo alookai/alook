@@ -17,6 +17,7 @@ import { SettingsDialogSkeleton } from "../settings/settings-dialog-skeleton"
 import { useCommunityPreviewNavigation } from "./community-preview-navigation"
 import { QuickSwitcherDialog } from "./quick-switcher-dialog"
 import { WebDesktopDownloadPrompt } from "./web-desktop-download-dialog"
+import { FeatureSpotlightGate } from "../feature-spotlight/feature-spotlight-gate"
 import { LazyOpenArtifactSheet as OpenArtifactSheet } from "../messages/media/open-artifact-lazy"
 import { LazyProfileCard as ProfileCard } from "../social/profile-card-lazy"
 import type { useShellProfileController } from "./user-bar/use-shell-profile-controller"
@@ -236,6 +237,11 @@ export const ShellFrameOverlays = memo(function ShellFrameOverlays({
       />
       <LazyDesktopOnboardingGate
         accountId={currentUser.id}
+        hasActiveShellOverlay={hasActiveShellOverlay}
+      />
+      <FeatureSpotlightGate
+        accountId={currentUser.id}
+        breakpoint={breakpoint}
         hasActiveShellOverlay={hasActiveShellOverlay}
       />
     </>

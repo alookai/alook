@@ -47,13 +47,17 @@ import {
   community_shell_quick_switcher_results_aria,
 } from "#paraglide/messages/community_shell_quick_switcher_results_aria"
 import { community_shell_quick_switcher_title } from "#paraglide/messages/community_shell_quick_switcher_title"
+import { community_shell_spotlight_whats_new } from "#paraglide/messages/community_shell_spotlight_whats_new"
+import {
+  community_shell_spotlight_whats_new_keywords,
+} from "#paraglide/messages/community_shell_spotlight_whats_new_keywords"
 import { tools_mcp_server_trigger } from "#paraglide/messages/tools_mcp_server_trigger"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { isImeConfirming } from "@/lib/ime"
-import { Bot, CalendarDays, Monitor, Search, Shield, Users, X } from "@/components/icons/lucide"
+import { Bot, CalendarDays, Monitor, Search, Shield, Tag, Users, X } from "@/components/icons/lucide"
 import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
 import { Avatar } from "@/components/community/community-avatar"
 import { EntityIcon } from "@/components/community/entity-icon"
@@ -64,6 +68,8 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaRoot, ScrollAreaViewport, ScrollAreaContent, ScrollBar } from "@/components/ui/scroll-area"
 import { useDms } from "@/hooks/community/use-dms"
+import { openFeatureSpotlightModal } from "@/hooks/community/use-community-dialog-triggers"
+import { useLatestFeatureSpotlight } from "@/hooks/community/use-feature-spotlight"
 import { useAnalyticsOpenTimer, useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useDeferredOptionScroll, useProgressiveRenderLimit } from "@/hooks/use-deferred-mount"
 import { useSlidingListIndicator } from "@/hooks/use-sliding-list-indicator"
@@ -79,8 +85,9 @@ import {
 import { readNavigationMemory, subscribeNavigationMemory } from "@/lib/community/navigation/navigation-memory"
 import { cn } from "@/lib/utils"
 import {
-  filterQuickSwitcherItems, footprintPathnameForItem, fuzzyMatchField, HOME_ITEMS, KIND_LABELS,
-  parseQuickSwitcherQuery, type QuickSwitcherItem,
+  computeHighlightSegments, createWhatsNewQuickSwitcherItem, filterQuickSwitcherItems,
+  footprintPathnameForItem, HOME_ITEMS, KIND_LABELS, parseQuickSwitcherQuery,
+  WHATS_NEW_QUICK_SWITCHER_ID, type QuickSwitcherItem,
 } from "./quick-switcher-model"
 import styles from "./quick-switcher-dialog.module.css"
 
@@ -143,6 +150,8 @@ function QuickSwitcherLeading({ item, active }: { item: QuickSwitcherItem; activ
     glyph = <CalendarDays className={iconClass} aria-hidden="true" />
   } else if (item.id === "home:privacy") {
     glyph = <Shield className={iconClass} aria-hidden="true" />
+  } else if (item.id === WHATS_NEW_QUICK_SWITCHER_ID) {
+    glyph = <Tag className={iconClass} aria-hidden="true" />
   }
 
   return (
@@ -204,26 +213,8 @@ const HighlightMatch = memo(function HighlightMatch({
   text: string
   tokens: readonly string[]
 }) {
-  if (tokens.length === 0) return <>{text}</>
-
-  const matched = new Set<number>()
-  for (const token of tokens) {
-    const res = fuzzyMatchField(text, token)
-    if (!res) continue
-    for (const idx of res.indices) matched.add(idx)
-  }
-  if (matched.size === 0) return <>{text}</>
-
-  const segments: Array<{ value: string; hit: boolean }> = []
-  let i = 0
-  while (i < text.length) {
-    const hit = matched.has(i)
-    let j = i + 1
-    while (j < text.length && matched.has(j) === hit) j += 1
-    segments.push({ value: text.slice(i, j), hit })
-    i = j
-  }
-
+  const segments = computeHighlightSegments(text, tokens)
+  if (!segments) return <>{text}</>
   return (
     <>
       {segments.map((seg, idx) =>
@@ -735,6 +726,7 @@ function ConnectedQuickSwitcherBody({
   const servers = useCanonicalServersById()
   const registry = useOptionalCommunityDbRegistry()
   const dmsQuery = useDms(true)
+  const latestSpotlight = useLatestFeatureSpotlight(true)
   const dms = useDmProjection({ includePresence: false })
   const channelRefDirectory = useChannelRefDirectory(true)
   const { directory, refetch: refetchDirectory } = channelRefDirectory
@@ -869,6 +861,13 @@ function ConnectedQuickSwitcherBody({
     }
 
     out.push(...HOME_ITEMS)
+    if (latestSpotlight) {
+      out.push(createWhatsNewQuickSwitcherItem(
+        latestSpotlight.releaseVersion,
+        community_shell_spotlight_whats_new(),
+        community_shell_spotlight_whats_new_keywords(),
+      ))
+    }
 
     const recentRoutes = accountId && recentSnapshot ? getRecentCommunityRoutes(accountId) : []
     if (recentRoutes.length > 0) {
@@ -883,9 +882,14 @@ function ConnectedQuickSwitcherBody({
       })
     }
     return out
-  }, [accountId, directory, dms, recentSnapshot, registry, servers])
+  }, [accountId, directory, dms, latestSpotlight, recentSnapshot, registry, servers])
 
   const handleSelect = useCallback((item: QuickSwitcherItem) => {
+    if (item.id === WHATS_NEW_QUICK_SWITCHER_ID) {
+      onClose()
+      openFeatureSpotlightModal()
+      return
+    }
     const currentAccountId = registry?.accountId
     if (currentAccountId) {
       const key = footprintPathnameForItem(item)
@@ -896,7 +900,7 @@ function ConnectedQuickSwitcherBody({
       return
     }
     router.push(item.href)
-  }, [desktopTabs, openInNewTab, registry, router])
+  }, [desktopTabs, onClose, openInNewTab, registry, router])
 
   return (
     <QuickSwitcherPaletteBody

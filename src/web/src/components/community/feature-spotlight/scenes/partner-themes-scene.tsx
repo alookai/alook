@@ -145,38 +145,40 @@ export const PartnerThemesScene = memo(function PartnerThemesScene({
         <div className={cn(styles.auraLayer, styles.auraLayerOne)} />
         <div className={cn(styles.auraLayer, styles.auraLayerTwo)} />
         <div className={cn(styles.auraLayer, styles.auraLayerThree)} />
-        <m.div
-          className={styles.partnerStack}
-          initial={reducedMotion ? false : { opacity: 0, y: 12, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 290, damping: 26 }}
-        >
-          <div className={styles.workspaceShell}>
-            <MiniWorkspaceSvg variant="nerdconf" className={styles.workspaceLayerOne} />
-            <MiniWorkspaceSvg variant="berlin" className={styles.workspaceLayerTwo} />
-            <MiniWorkspaceSvg variant="festive" className={styles.workspaceLayerThree} />
-          </div>
-          <div className={styles.swatchDock}>
-            <div className={styles.swatchSlot}>
-              <span className={cn(styles.swatchHalo, styles.swatchHaloOne)} />
-              <div className={cn(styles.swatchOrb, styles.swatchOrbOne)}>
-                <SwatchOrbSvg primary="var(--sp-p1-canvas)" secondary="var(--sp-p1-accent)" />
+        <div className={styles.partnerScale}>
+          <m.div
+            className={styles.partnerStack}
+            initial={reducedMotion ? false : { opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 290, damping: 26 }}
+          >
+            <div className={styles.workspaceShell}>
+              <MiniWorkspaceSvg variant="nerdconf" className={styles.workspaceLayerOne} />
+              <MiniWorkspaceSvg variant="berlin" className={styles.workspaceLayerTwo} />
+              <MiniWorkspaceSvg variant="festive" className={styles.workspaceLayerThree} />
+            </div>
+            <div className={styles.swatchDock}>
+              <div className={styles.swatchSlot}>
+                <span className={cn(styles.swatchHalo, styles.swatchHaloOne)} />
+                <div className={cn(styles.swatchOrb, styles.swatchOrbOne)}>
+                  <SwatchOrbSvg primary="var(--sp-p1-canvas)" secondary="var(--sp-p1-accent)" />
+                </div>
+              </div>
+              <div className={styles.swatchSlot}>
+                <span className={cn(styles.swatchHalo, styles.swatchHaloTwo)} />
+                <div className={cn(styles.swatchOrb, styles.swatchOrbTwo)}>
+                  <SwatchOrbSvg primary="var(--sp-p2-canvas)" secondary="var(--sp-p2-accent)" />
+                </div>
+              </div>
+              <div className={styles.swatchSlot}>
+                <span className={cn(styles.swatchHalo, styles.swatchHaloThree)} />
+                <div className={cn(styles.swatchOrb, styles.swatchOrbThree)}>
+                  <SwatchOrbSvg primary="var(--sp-p3-canvas)" secondary="var(--sp-p3-accent)" />
+                </div>
               </div>
             </div>
-            <div className={styles.swatchSlot}>
-              <span className={cn(styles.swatchHalo, styles.swatchHaloTwo)} />
-              <div className={cn(styles.swatchOrb, styles.swatchOrbTwo)}>
-                <SwatchOrbSvg primary="var(--sp-p2-canvas)" secondary="var(--sp-p2-accent)" />
-              </div>
-            </div>
-            <div className={styles.swatchSlot}>
-              <span className={cn(styles.swatchHalo, styles.swatchHaloThree)} />
-              <div className={cn(styles.swatchOrb, styles.swatchOrbThree)}>
-                <SwatchOrbSvg primary="var(--sp-p3-canvas)" secondary="var(--sp-p3-accent)" />
-              </div>
-            </div>
-          </div>
-        </m.div>
+          </m.div>
+        </div>
       </div>
     </LazyMotion>
   )

@@ -4320,6 +4320,23 @@
       "reason": "The authored stories mount FeatureSpotlightDialog directly across Desktop and Mobile fullBleed dialogs, Light and Dark modes, en and zh-CN locales, and scene plus raster media slides."
     },
     {
+      "source": "src/web/src/components/community/feature-spotlight/feature-spotlight-gate.tsx",
+      "application": "Web",
+      "candidates": [
+        "FeatureSpotlightGate",
+        "FeatureSpotlightGateLive",
+        "LazyFeatureSpotlightDialog"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-feature-spotlight--desktop-partner-themes-light",
+          "region": "Lazy Option C host gating FeatureSpotlightDialog behind dwell and eligibility"
+        }
+      ],
+      "reason": "Runtime shell host that lazily mounts FeatureSpotlightDialog after visibility dwell or manual What's New trigger; the visual modal is covered directly by the feature-spotlight stories."
+    },
+    {
       "source": "src/web/src/components/community/feature-spotlight/scenes/desktop-silent-launch-scene.tsx",
       "application": "Web",
       "candidates": [

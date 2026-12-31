@@ -385,7 +385,7 @@ describe("community route", () => {
   it("cleans desktop modal markers after reaching a channel route", () => {
     expect(
       serverModalMarkerCleanupHref(
-        "/c/channels/server_1/channel_1?settings=1&invite=1&notifications=1",
+        "/c/channels/server_1/channel_1?settings=1&section=appearance&invite=1&notifications=1",
         {
           breakpoint: "desktop",
           hasChannel: true,

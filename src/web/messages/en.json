@@ -2489,6 +2489,8 @@
   "community_shell_skip_to_main": "Skip to main content",
   "community_shell_spotlight_slide_indicator_aria": "Slide {current} of {total}",
   "community_shell_spotlight_slide_nav_aria": "Release highlights",
+  "community_shell_spotlight_whats_new": "What's New",
+  "community_shell_spotlight_whats_new_keywords": "whats new release updates spotlight",
   "community_shell_tabs_close": "Close tab",
   "community_shell_tabs_close_others": "Close other tabs",
   "community_shell_tabs_close_right": "Close tabs right",
