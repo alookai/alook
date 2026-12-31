@@ -39,6 +39,10 @@
     "overlay:src/web/src/components/community/messages/composer/memes-popover-content.tsx": [
       "composer_typing"
     ],
+    "overlay:src/web/src/components/community/messages/conversation-picker-dialog-shell.tsx": [
+      "docs_sheet",
+      "mobile_viewport"
+    ],
     "overlay:src/web/src/components/community/messages/forward-message-dialog.tsx": [
       "message_click"
     ],
@@ -189,6 +193,10 @@
     ],
     "overlay:src/web/src/components/community/machines/trusted-devices-dialogs.tsx": [
       "[data-testid=\"device-protection-help-dialog\"]"
+    ],
+    "overlay:src/web/src/components/community/messages/conversation-picker-dialog-shell.tsx": [
+      "[data-page-share-dialog]",
+      "[data-testid=\"community-share-in-dialog\"]"
     ],
     "overlay:src/web/src/components/community/messages/media/open-artifact-sheet.tsx": [
       "[data-testid=\"community-open-artifact-sheet\"]"

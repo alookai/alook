@@ -5186,6 +5186,31 @@
       "reason": "Extracted shared target picker body rendered directly by ForwardMessageDialog and ShareInTargetPickerDialog stories."
     },
     {
+      "source": "src/web/src/components/community/messages/conversation-picker-dialog-shell.tsx",
+      "application": "Web",
+      "candidates": [
+        "ConversationPickerDialogShell",
+        "LivePickerBody",
+        "PreviewPickerBody"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-forward-message--forward-picker-dialog",
+          "region": "Shared conversation picker dialog shell rendered by ForwardMessageDialog"
+        },
+        {
+          "story": "web-business-share-in-target-picker--mobile-multi-photo",
+          "region": "Shared conversation picker dialog shell rendered by ShareInTargetPickerDialog"
+        },
+        {
+          "story": "web-business-page-share-in-chat--share-to-chat-dialog-light",
+          "region": "Shared conversation picker dialog shell with Page preview card rendered by PageShareToChatDialog"
+        }
+      ],
+      "reason": "Shared dialog chrome, picker wiring, note input, and action footer rendered directly by ForwardMessageDialog, ShareInTargetPickerDialog, and PageShareToChatDialog stories."
+    },
+    {
       "source": "src/web/src/components/community/messages/decision-card.tsx",
       "application": "Web",
       "candidates": [
@@ -5242,9 +5267,7 @@
       "application": "Web",
       "candidates": [
         "ForwardMessageDialog",
-        "ForwardMessageDialogView",
-        "LiveForwardMessageDialog",
-        "PreviewForwardMessageDialog"
+        "LiveForwardMessageDialog"
       ],
       "kind": "direct",
       "examples": [
@@ -6154,10 +6177,9 @@
       "application": "Web",
       "candidates": [
         "LivePageShareToChatDialog",
+        "PageSharePreviewCard",
         "PageShareToChatDialog",
-        "PageShareToChatDialogFrame",
-        "PageTypeIcon",
-        "PreviewPageShareToChatDialog"
+        "PageTypeIcon"
       ],
       "kind": "direct",
       "examples": [
@@ -8735,9 +8757,9 @@
         "LiveShareInTargetPickerDialog",
         "PreviewShareInTargetPickerDialog",
         "ShareInCategoryIcon",
+        "ShareInDialogShell",
         "ShareInPreviewStrip",
-        "ShareInTargetPickerDialog",
-        "ShareInTargetPickerView"
+        "ShareInTargetPickerDialog"
       ],
       "kind": "direct",
       "examples": [

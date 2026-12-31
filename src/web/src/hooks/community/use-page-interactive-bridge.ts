@@ -29,9 +29,7 @@ export function usePageInteractiveBridge(opts: {
   enabled: boolean
   isLive?: boolean
   liveTicket?: string | null
-  defaultRoomCode?: string | null
   viewer?: PageViewerIdentity | null
-  onRoomInvite?: () => void
 }) {
   const {
     iframeRef,
@@ -44,24 +42,18 @@ export function usePageInteractiveBridge(opts: {
     enabled,
     isLive,
     liveTicket,
-    defaultRoomCode,
     viewer,
-    onRoomInvite,
   } = opts
   const [pendingState, setPendingState] = useState<PendingPageSend | null>(null)
   const [sending, setSending] = useState(false)
   const lastVerRef = useRef(-1)
   const pendingRef = useRef<PendingPageSend | null>(null)
   const sendingRef = useRef(false)
-  const onRoomInviteRef = useRef(onRoomInvite)
-  const initMetaRef = useRef({ isLive, liveTicket, defaultRoomCode, viewer })
+  const initMetaRef = useRef({ isLive, liveTicket, viewer })
   const inFlightTicketRef = useRef<Promise<PageViewerTokenResponse> | null>(null)
   useEffect(() => {
-    onRoomInviteRef.current = onRoomInvite
-  }, [onRoomInvite])
-  useEffect(() => {
-    initMetaRef.current = { isLive, liveTicket, defaultRoomCode, viewer }
-  }, [defaultRoomCode, isLive, liveTicket, viewer])
+    initMetaRef.current = { isLive, liveTicket, viewer }
+  }, [isLive, liveTicket, viewer])
   const pendingSend = enabled && pageId && allowedOrigin && pendingState?.pageId === pageId ? pendingState : null
 
   const setPending = useCallback((next: PendingPageSend | null) => {
@@ -124,7 +116,6 @@ export function usePageInteractiveBridge(opts: {
           botName,
           ...(meta.isLive !== undefined ? { isLive: meta.isLive } : {}),
           ...(meta.liveTicket ? { liveTicket: meta.liveTicket } : {}),
-          ...(meta.defaultRoomCode ? { defaultRoomCode: meta.defaultRoomCode } : {}),
           ...(meta.viewer ? { viewer: meta.viewer } : {}),
         })
       }
@@ -148,7 +139,6 @@ export function usePageInteractiveBridge(opts: {
               liveTicket: res.liveTicket,
               expiresAt: res.expiresAt,
               ...(res.isLive !== undefined ? { isLive: res.isLive } : {}),
-              ...(res.defaultRoomCode ? { defaultRoomCode: res.defaultRoomCode } : {}),
               ...(res.viewer ? { viewer: res.viewer } : {}),
             })
           },
@@ -158,11 +148,6 @@ export function usePageInteractiveBridge(opts: {
           },
         )
         return
-      }
-      if (msg.method === "room.invite") {
-        if (!onRoomInviteRef.current) return err(id, "UNAVAILABLE", "Share dialog unavailable")
-        onRoomInviteRef.current()
-        return ok(id, { opened: true })
       }
       if (msg.method === "state.get") {
         void getState().then((s) => accept(id, s), () => err(id, "LOAD_FAILED", "Could not load page data"))

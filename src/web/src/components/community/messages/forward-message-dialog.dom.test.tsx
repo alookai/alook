@@ -7,11 +7,15 @@ import { tid } from "@/lib/community/testids"
 import { ForwardMessageDialog } from "./forward-message-dialog"
 
 const mockMutateAsync = vi.fn()
+const liveMockState = {
+  isPending: false,
+  dmTargets: [] as ForwardTarget[],
+}
 
 vi.mock("@/hooks/community/mutations/forward", () => ({
   useForwardMessages: () => ({
     mutateAsync: mockMutateAsync,
-    isPending: false,
+    isPending: liveMockState.isPending,
   }),
 }))
 
@@ -22,7 +26,7 @@ vi.mock("@/hooks/community/use-forward-picker", async (importOriginal) => {
     useForwardPicker: () => ({
       loading: false,
       quickPickTargets: [],
-      dmTargets: [],
+      dmTargets: liveMockState.dmTargets,
       servers: [],
       activeServer: undefined,
       activeChannels: [],
@@ -171,6 +175,8 @@ function makeDialogElement(overrides: DialogOverrides = {}) {
 describe("ForwardMessageDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    liveMockState.isPending = false
+    liveMockState.dmTargets = []
     mockMutateAsync.mockResolvedValue({})
   })
 
@@ -422,5 +428,72 @@ describe("ForwardMessageDialog", () => {
     fireEvent.click(view.getByTestId("forward-rail-server-srv-acme"))
     expect(view.getByTestId("forward-target-th-ro-1")).toHaveTextContent("Read-only")
     expect(view.getByTestId("forward-target-th-ro-1")).toBeDisabled()
+  })
+
+  it("submits in live mode, stays open on error, blocks close while submitting, and guards empty messages", async () => {
+    liveMockState.dmTargets = [DMS[0]!]
+    const onOpenChange = vi.fn()
+    const onForwarded = vi.fn()
+    const view = render(
+      <ForwardMessageDialog
+        open
+        onOpenChange={onOpenChange}
+        sourceChannelId="ch-source"
+        messages={MESSAGES}
+        onForwarded={onForwarded}
+      />,
+    )
+
+    expect(document.body.style.overflow).not.toBe("hidden")
+    fireEvent.click(view.getByTestId("forward-target-dm-claire"))
+    fireEvent.change(view.getByTestId(tid.forwardNoteInput), { target: { value: "  Heads up  " } })
+    fireEvent.click(view.getByTestId(tid.forwardSubmitButton))
+
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledWith({
+        sourceChannelId: "ch-source",
+        targetChannelId: "dm-claire",
+        messageIds: ["m-1"],
+        comment: "Heads up",
+      })
+    })
+    expect(onForwarded).toHaveBeenCalledWith(DMS[0])
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+
+    // Failure keeps the dialog open
+    onOpenChange.mockClear()
+    mockMutateAsync.mockRejectedValueOnce(new Error("Forward failed"))
+    fireEvent.click(view.getByTestId("forward-target-dm-claire"))
+    fireEvent.click(view.getByTestId(tid.forwardSubmitButton))
+    await waitFor(() => expect(mockMutateAsync).toHaveBeenCalledTimes(2))
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+
+    // Pending submission blocks closing via Escape / Cancel
+    liveMockState.isPending = true
+    view.rerender(
+      <ForwardMessageDialog
+        open
+        onOpenChange={onOpenChange}
+        sourceChannelId="ch-source"
+        messages={MESSAGES}
+        onForwarded={onForwarded}
+      />,
+    )
+    fireEvent.keyDown(view.getByTestId(tid.forwardDialog), { key: "Escape" })
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+
+    // Empty messages keeps submit disabled
+    liveMockState.isPending = false
+    view.rerender(
+      <ForwardMessageDialog
+        open
+        onOpenChange={onOpenChange}
+        sourceChannelId="ch-source"
+        messages={[]}
+        onForwarded={onForwarded}
+      />,
+    )
+    fireEvent.click(view.getByTestId("forward-target-dm-claire"))
+    expect(view.getByTestId(tid.forwardSubmitButton)).toBeDisabled()
   })
 })

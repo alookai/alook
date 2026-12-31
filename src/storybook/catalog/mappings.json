@@ -3585,6 +3585,24 @@
     ],
     "reason": "Extracted shared target picker body rendered directly by ForwardMessageDialog and ShareInTargetPickerDialog stories."
   },
+  "src/web/src/components/community/messages/conversation-picker-dialog-shell.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-forward-message--forward-picker-dialog",
+        "region": "Shared conversation picker dialog shell rendered by ForwardMessageDialog"
+      },
+      {
+        "story": "web-business-share-in-target-picker--mobile-multi-photo",
+        "region": "Shared conversation picker dialog shell rendered by ShareInTargetPickerDialog"
+      },
+      {
+        "story": "web-business-page-share-in-chat--share-to-chat-dialog-light",
+        "region": "Shared conversation picker dialog shell with Page preview card rendered by PageShareToChatDialog"
+      }
+    ],
+    "reason": "Shared dialog chrome, picker wiring, note input, and action footer rendered directly by ForwardMessageDialog, ShareInTargetPickerDialog, and PageShareToChatDialog stories."
+  },
   "src/web/src/components/community/messages/forward-message-dialog.tsx": {
     "kind": "direct",
     "examples": [
