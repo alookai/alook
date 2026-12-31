@@ -41,6 +41,13 @@ function makeTestApp() {
       return c.json({ ok: true, userId: auth.userId }, 200)
     })
     .get("/community/test-cookie", requireCookieHumanAuth(), (c) => c.json({ ok: true }, 200))
+    .put("/community/test-cookie-put", requireCookieHumanAuth({ methods: ["PUT"] }), (c) => {
+      const auth = c.get("humanAuth")!
+      return c.json({ ok: true, userId: auth.userId }, 200)
+    })
+    .post("/community/test-cookie-put", requireCookieHumanAuth({ methods: ["PUT"] }), (c) =>
+      c.json({ ok: true }, 200),
+    )
 }
 
 describe("cookie-human-auth middleware", () => {
@@ -206,5 +213,33 @@ describe("cookie-human-auth middleware", () => {
     )
     expect(okRes.status).toBe(200)
     await expect(okRes.json()).resolves.toEqual({ ok: true, userId: "u-1" })
+  })
+
+  it("supports custom allowed HTTP methods without breaking default POST enforcement", async () => {
+    const testApp = makeTestApp()
+    const env = { DB: {} as D1Database, BETTER_AUTH_SECRET: SECRET } as AppEnv["Bindings"]
+    const headers = {
+      Origin: "https://alook.ai",
+      Cookie: makeCookie(),
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+    }
+
+    const putOk = await testApp.request(
+      "https://alook.ai/api/community/test-cookie-put",
+      { method: "PUT", headers },
+      env,
+    )
+    expect(putOk.status).toBe(200)
+    await expect(putOk.json()).resolves.toEqual({ ok: true, userId: "u-1" })
+
+    const postDenied = await testApp.request(
+      "https://alook.ai/api/community/test-cookie-put",
+      { method: "POST", headers },
+      env,
+    )
+    expect(postDenied.status).toBe(403)
+    await expect(postDenied.json()).resolves.toMatchObject({
+      error: { message: "FORBIDDEN" },
+    })
   })
 })

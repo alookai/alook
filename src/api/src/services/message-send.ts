@@ -549,6 +549,20 @@ export async function handleHumanSend(
     if (!readablePage) {
       return Response.json({ error: "Page not found" }, { status: 404 })
     }
+    if (readablePage.ownerUserId !== userId && !readablePage.publicShareToken) {
+      const canShare = await queries.communityPage.canHumanSharePageToChannel(
+        db,
+        readablePage.id,
+        userId,
+        target.channelId,
+      )
+      if (!canShare) {
+        return Response.json(
+          { error: "Only the Page owner can share a private 1:1 DM Page to another chat" },
+          { status: 403 },
+        )
+      }
+    }
     const docMeta = isDocBackedPageType(readablePage.type)
       ? await headDocMetadataFromR2(env, readablePage.id).catch(() => null)
       : null
@@ -565,6 +579,7 @@ export async function handleHumanSend(
         id: readablePage.id,
         messageId,
         authorId: userId,
+        targetChannelId: target.channelId,
       }),
     ]
   }

@@ -2,7 +2,7 @@ import { mapWithConcurrency } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { OwnerSecurityInventoryPutSchema } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
-import { requireHumanAuth } from "../../middleware/auth"
+import { requireCookieHumanAuth, requireHumanAuth } from "../../middleware/auth"
 import { pushOwnerRevocationListToMachine } from "../../services/bot-push"
 import { getPrimaryDb } from "../../services/db"
 import { checkRateLimit } from "../../services/rate-limit"
@@ -45,7 +45,7 @@ export const ownerSecurityRoutes = new Hono<AppEnv>()
       revocationList: fetched.data.revocationList ?? null,
     })
   })
-  .put("/inventory", requireHumanAuth(), async (c) => {
+  .put("/inventory", requireCookieHumanAuth({ methods: ["PUT"] }), async (c) => {
     const authUser = c.get("humanAuth")!
     const rate = await checkRateLimit(c.env, "community:ownerSecurityWrite", authUser.userId)
     if (!rate.allowed) {

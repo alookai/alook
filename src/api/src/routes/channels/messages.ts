@@ -201,6 +201,15 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     if (!pathId || pathId === REF_PLACEHOLDER_ID) {
       return c.json({ error: "missing channel id" }, 400)
     }
+    if (
+      actor.isSdk === true
+      && raw !== null
+      && typeof raw === "object"
+      && !Array.isArray(raw)
+      && (raw as { page?: unknown }).page !== undefined
+    ) {
+      return c.json({ error: "forbidden: page sharing requires sign-in session" }, 403)
+    }
     return handleHumanSend(
       sendDeps,
       actor.userId,

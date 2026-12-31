@@ -415,7 +415,12 @@ export function requireCommunityActor(
   }
 }
 
-export function requireCookieHumanAuth(): MiddlewareHandler<AppEnv> {
+export function requireCookieHumanAuth(
+  options: { methods?: readonly string[] } = {},
+): MiddlewareHandler<AppEnv> {
+  const allowedMethods = new Set(
+    (options.methods ?? ["POST"]).map((method) => method.toUpperCase()),
+  )
   return async (c, next) => {
     const endAuthTiming = beginAuthTiming()
     try {
@@ -427,7 +432,7 @@ export function requireCookieHumanAuth(): MiddlewareHandler<AppEnv> {
         )
       }
 
-      if (request.method !== "POST" || !isCookieHumanSameOrigin(request)) {
+      if (!allowedMethods.has(request.method.toUpperCase()) || !isCookieHumanSameOrigin(request)) {
         return cookieHumanAuthError("FORBIDDEN", 403)
       }
       if (request.headers.has("Authorization")) {

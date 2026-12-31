@@ -442,6 +442,63 @@ describe("bot_access_mode SSOT storage, inheritance, kernel & household Page enf
         error: "This bot is set to read-only in this server",
       });
 
+      // Outsider human/bot binding or forwarding a Page into a read-only server must NOT
+      // write-lock the Page owner's bot; owner or household bot binding still locks.
+      const fwdEmbed = JSON.stringify([
+        {
+          kind: "forwarded_message",
+          sourceKind: "channel",
+          items: [{ authorName: "Owner", content: "hi", createdAt: STAMP }],
+        },
+      ]);
+      sqlite.exec(`
+        INSERT INTO community_attachment (
+          id, uploader_id, r2_key, filename, content_type, size, upload_scope, created_at
+        ) VALUES
+          ('att_out', 'owner', 'attachments/sha256/out', 'out.md', 'text/markdown', 12, 'bot', '${STAMP}');
+        INSERT INTO community_page (
+          id, artifact_id, archive_attachment_id, owner_user_id, bot_id, type, title, created_at
+        ) VALUES
+          ('pg_out', 'art_out', 'att_out', 'owner', 'bot_ro', 'docs', 'Owner Private Doc', '${STAMP}');
+        INSERT INTO community_message (id, channel_id, author_id, content, seq, embeds, created_at) VALUES
+          ('msg_out_h', 'ch_open', 'human', 'bound by outsider human', 2, NULL, '${STAMP}'),
+          ('msg_out_b', 'ch_open', 'bot_hidden_ro', 'bound by outsider bot', 3, NULL, '${STAMP}'),
+          ('msg_out_fwd', 'ch_open', 'human', '', 4, '${fwdEmbed}', '${STAMP}');
+        INSERT INTO community_message_page (message_id, page_id) VALUES
+          ('msg_out_h', 'pg_out'),
+          ('msg_out_b', 'pg_out'),
+          ('msg_out_fwd', 'pg_out');
+      `);
+      expect(await isPageBoundToReadOnlyServerForBot(db, "pg_out", "bot_ro")).toBe(false);
+      expect(await authorizeHouseholdBotPageMutation(db, "pg_out", "bot_ro")).toEqual({
+        ok: true,
+      });
+
+      // Household bot binding into the same read-only server still locks the Page owner's bot.
+      sqlite.exec(`
+        INSERT INTO community_message (id, channel_id, author_id, content, seq, embeds, created_at) VALUES
+          ('msg_hh_b', 'ch_open', 'bot_rw', 'bound by household bot', 5, NULL, '${STAMP}');
+        INSERT INTO community_message_page (message_id, page_id) VALUES
+          ('msg_hh_b', 'pg_out');
+      `);
+      expect(await isPageBoundToReadOnlyServerForBot(db, "pg_out", "bot_ro")).toBe(true);
+      expect(await authorizeHouseholdBotPageMutation(db, "pg_out", "bot_ro")).toEqual({
+        ok: false,
+        status: 403,
+        error: "This bot is set to read-only in this server",
+      });
+
+      // Soft-deleting the binding household bot keeps the read-only write-lock fail-closed
+      // while the binding message remains live.
+      sqlite.exec(`UPDATE user SET deletedAt = '${STAMP}' WHERE id = 'bot_rw';`);
+      expect(await isPageBoundToReadOnlyServerForBot(db, "pg_out", "bot_ro")).toBe(true);
+      expect(await authorizeHouseholdBotPageMutation(db, "pg_out", "bot_ro")).toEqual({
+        ok: false,
+        status: 403,
+        error: "This bot is set to read-only in this server",
+      });
+      sqlite.exec(`UPDATE user SET deletedAt = NULL WHERE id = 'bot_rw';`);
+
       // Schedule mutation batched query fetches sourceAuthRow with serverMemberBotAccessMode
       sqlite.exec(`
         INSERT INTO community_schedule_event (

@@ -91,6 +91,8 @@ async function collectAndValidateForwardAssets(
   params: {
     actorKind: "human" | "bot"
     actorUserId: string
+    actorIsSdk?: boolean
+    isOutwardDmForward?: boolean
     orderedMessages: readonly SourceMessageRow[]
     targetChannelId: string | null
   },
@@ -159,6 +161,35 @@ async function collectAndValidateForwardAssets(
         ...(excerpt ? { excerpt } : {}),
       })
       pagesByMessageId.set(page.messageId, list)
+    }
+  }
+
+  if (actorKind === "human" && boundPageIds.length > 0) {
+    if (params.actorIsSdk === true) {
+      return {
+        ok: false,
+        response: Response.json(
+          { error: "forbidden: page sharing requires sign-in session" },
+          { status: 403 },
+        ),
+      }
+    }
+    if (params.isOutwardDmForward === true) {
+      for (const page of pageRows) {
+        if (
+          seenBoundPageIds.has(page.id)
+          && page.ownerUserId !== actorUserId
+          && !page.publicShareToken
+        ) {
+          return {
+            ok: false,
+            response: Response.json(
+              { error: "Only the Page owner can share a private Page to chat" },
+              { status: 403 },
+            ),
+          }
+        }
+      }
     }
   }
 
@@ -334,6 +365,7 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
     let nonce: string | undefined
     let ownerMessageAuth: OwnerMessageAuthInput | undefined
     let humanForwardSourceIds: string[] | undefined
+    let isHumanOutwardDmForward = false
     let botDeliveryMeta:
       | {
           targetRef: string
@@ -546,9 +578,19 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       const invalidCardRes = validateForwardableMessages(orderedMessages)
       if (invalidCardRes) return invalidCardRes
 
+      const sourceAccess = sourceResolved.value.access
+      const isSourceOneToOneDm =
+        sourceAccess.surface === "dm"
+        || (sourceAccess.surface === "channel" && sourceAccess.parentChannel?.type === "dm")
+      isHumanOutwardDmForward =
+        isSourceOneToOneDm
+        && targetResolved.value.target.channelId !== sourceResolved.value.target.channelId
+
       const assetCheck = await collectAndValidateForwardAssets(db, {
         actorKind: "human",
         actorUserId: actor.userId,
+        actorIsSdk: actor.isSdk === true,
+        isOutwardDmForward: isHumanOutwardDmForward,
         orderedMessages,
         targetChannelId: targetResolved.value.target.channelId,
       })
@@ -572,7 +614,9 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
                 id,
                 messageId,
                 authorId: actor.userId,
-                ...(actor.kind === "bot" ? { botPublishTargetChannelId: targetChannelId } : {}),
+                ...(actor.kind === "bot"
+                  ? { botPublishTargetChannelId: targetChannelId }
+                  : { targetChannelId }),
               }),
             )
         : undefined

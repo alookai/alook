@@ -87,6 +87,7 @@ const q = vi.hoisted(() => ({
   communityPage: {
     listByMessageIds: vi.fn(),
     getReadableResource: vi.fn(),
+    canHumanSharePageToChannel: vi.fn(),
     getBotPublishableHouseholdResource: vi.fn(),
     pageBindingStatement: vi.fn(),
   },
@@ -521,8 +522,22 @@ describe("community/messages core, channel messages, batch, and forward routes",
       { id: "att_1", messageId: "m_doc", filename: "report.pdf", contentType: "application/pdf", size: 2048, piiFilters: null },
     ])
     q.communityPage.listByMessageIds.mockResolvedValue([
-      { id: "pg_doc", messageId: "m_doc", type: "docs", title: "Spec" },
-      { id: "pg_slides", messageId: "m_refwd", type: "slides", title: "Q4 Deck" },
+      {
+        id: "pg_doc",
+        messageId: "m_doc",
+        ownerUserId: "human_1",
+        publicShareToken: null,
+        type: "docs",
+        title: "Spec",
+      },
+      {
+        id: "pg_slides",
+        messageId: "m_refwd",
+        ownerUserId: "author_b",
+        publicShareToken: "pub_tok_slides",
+        type: "slides",
+        title: "Q4 Deck",
+      },
     ])
     q.communityPage.pageBindingStatement.mockImplementation((_db: unknown, data: { id: string; messageId: string; authorId: string }) => ({
       bound: data,
@@ -578,6 +593,7 @@ describe("community/messages core, channel messages, batch, and forward routes",
         id,
         messageId: expect.any(String),
         authorId: "human_1",
+        targetChannelId: "ch_2",
       })
     }
 
@@ -825,12 +841,43 @@ describe("community/messages core, channel messages, batch, and forward routes",
     )
     expect(missingRes.status).toBe(404)
 
+    // Readable private 1:1 DM page owned by another user -> 403 (before R2 HEAD)
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
+      makeChannelSurfaceContext({ channel: { ...baseChannel, id: "ch_1", type: "text" } }),
+    )
+    q.communityPage.getReadableResource.mockResolvedValueOnce({
+      id: "pg_other_priv",
+      ownerUserId: "human_other",
+      publicShareToken: null,
+      type: "docs",
+      title: "Private Spec",
+    })
+    q.communityPage.canHumanSharePageToChannel.mockResolvedValueOnce(false)
+    const forbiddenRes = await realHandleHumanSend(
+      deps,
+      "human_1",
+      { id: "ch_1" },
+      { content: "", page: { id: "pg_other_priv" } },
+      BUSINESS_SCHEMA_VERSION,
+    )
+    expect(forbiddenRes.status).toBe(403)
+    expect(q.communityPage.canHumanSharePageToChannel).toHaveBeenCalledWith(
+      expect.anything(),
+      "pg_other_priv",
+      "human_1",
+      "ch_1",
+    )
+    expect(head).not.toHaveBeenCalled()
+    q.communityPage.canHumanSharePageToChannel.mockClear()
+
     // Readable doc page with empty content -> 201 embed-only message + pageBindingStatement
     q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
       makeChannelSurfaceContext({ channel: { ...baseChannel, id: "ch_1", type: "text" } }),
     )
     q.communityPage.getReadableResource.mockResolvedValueOnce({
       id: "pg_doc_1",
+      ownerUserId: "human_1",
+      publicShareToken: null,
       type: "docs",
       title: "Launch Notes",
     })
@@ -882,11 +929,13 @@ describe("community/messages core, channel messages, batch, and forward routes",
       BUSINESS_SCHEMA_VERSION,
     )
     expect(okRes.status).toBe(201)
+    expect(q.communityPage.canHumanSharePageToChannel).not.toHaveBeenCalled()
     expect(head).toHaveBeenCalledWith("docs/pg_doc_1/content.md")
     expect(q.communityPage.pageBindingStatement).toHaveBeenCalledWith(expect.anything(), {
       id: "pg_doc_1",
       messageId: expect.any(String),
       authorId: "human_1",
+      targetChannelId: "ch_1",
     })
     const createCall = q.communityMessage.createMessage.mock.calls.at(-1)?.[1] as { embeds?: string }
     expect(JSON.parse(createCall.embeds ?? "[]")).toEqual([
@@ -994,6 +1043,8 @@ describe("community/messages core, channel messages, batch, and forward routes",
     )
     q.communityPage.getReadableResource.mockResolvedValueOnce({
       id: "pg_html_1",
+      ownerUserId: "human_1",
+      publicShareToken: null,
       type: "page",
       title: "Interactive Poll",
     })
@@ -1027,6 +1078,8 @@ describe("community/messages core, channel messages, batch, and forward routes",
     )
     q.communityPage.getReadableResource.mockResolvedValueOnce({
       id: "pg_doc_r2_err",
+      ownerUserId: "human_other",
+      publicShareToken: "pub_tok_1",
       type: "docs",
       title: "Resilient Doc",
     })
