@@ -4,7 +4,7 @@ import {
   findMatchingBacktickClose,
   getCodeFenceOpenerAt,
   skipLeadingIndent,
-} from "./chat-markdown-scan"
+} from "./markdown-code-scan"
 
 export const REF_TERM = "\\p{Ps}\\p{Pe}\\p{Pi}\\p{Pf}\\p{Po}\\u2013\\u2014\\u2015"
 // `/` and `#` belong to `\p{Po}` but are ref grammar delimiters, so they must not terminate a match.
