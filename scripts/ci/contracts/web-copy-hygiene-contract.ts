@@ -55,6 +55,18 @@ const MAX_ACTION_LABEL_CHARS = 28
 const CJK_RE = /[\u3400-\u9FFF\uF900-\uFAFF]/
 const PLACEHOLDER_RE = /\{([^}]*)\}/g
 const VALID_PLACEHOLDER_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_]*$/
+const CHINESE_GLOSSARY_LOCALES = new Set(["zh-CN", "zh-TW"])
+const INLINE_CODE_SPAN_RE = /`[^`]*`/g
+const URL_SPAN_RE =
+  /https?:\/\/[^\s)\]}\u300D\u300B\uFF09\u3011\uFF0C\u3002\uFF1B\uFF1A\u3001]+/gi
+const PATH_REF_RE =
+  /(?:^|[\s(\uFF08\u3010\u300C])\/(?:\.[a-z0-9_-]+|[a-z0-9._-]+)\/[a-z0-9._#/-]*/gi
+const CLI_FLAG_RE = /(?:^|[\s(\uFF08\u3010\u300C])--?[a-z0-9][a-z0-9-]*/g
+const LOWERCASE_CLI_CMD_RE =
+  /\b(?:npx|alook)\s+[@a-z][a-z0-9_./@-]*(?:\s+(?:--?[a-z0-9-]+|[@a-z0-9_./-]+))*/g
+const CHINESE_GLOSSARY_TECH_PHRASE_RE = /\bMCP\s+Servers?\b/gi
+const CHINESE_GLOSSARY_FORBIDDEN_RE =
+  /(?<![A-Za-z_])(?:machines?|servers?|(?:sub-?)?threads?|dms?)(?![A-Za-z_])/gi
 
 const BANNED_MESSAGE_JARGON: ReadonlyArray<{ label: string; pattern: RegExp; allowInTools?: boolean }> = [
   { label: "user-facing Ref: trace tag", pattern: /\bRef:\s*/ },
@@ -327,6 +339,35 @@ function validatePlaceholders(
   }
 }
 
+export function findChineseGlossaryViolations(
+  locale: string,
+  key: string,
+  text: string,
+): string[] {
+  if (!CHINESE_GLOSSARY_LOCALES.has(locale)) return []
+  const sanitized = text
+    .replace(PLACEHOLDER_RE, " ")
+    .replace(INLINE_CODE_SPAN_RE, " ")
+    .replace(URL_SPAN_RE, " ")
+    .replace(PATH_REF_RE, " ")
+    .replace(CLI_FLAG_RE, " ")
+    .replace(LOWERCASE_CLI_CMD_RE, " ")
+    .replace(CHINESE_GLOSSARY_TECH_PHRASE_RE, " ")
+  const seen = new Set<string>()
+  const violations: string[] = []
+  for (const match of sanitized.matchAll(CHINESE_GLOSSARY_FORBIDDEN_RE)) {
+    const term = match[0]
+    const dedupeKey = term.toLowerCase()
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    violations.push(
+      `messages/${locale}.json key "${key}" uses unlocalized English product term "${term}"; `
+      + `localize per ${locale} glossary (keep "MCP Server", CLI commands, and {param} intact).`,
+    )
+  }
+  return violations
+}
+
 export function validateLocaleParityCatalog(
   locale: string,
   rawLocaleJson: string,
@@ -388,6 +429,7 @@ export function validateLocaleParityCatalog(
           )
         }
       }
+      violations.push(...findChineseGlossaryViolations(locale, key, text))
     }
     const expectedParams = new Set<string>()
     for (const text of baseTexts) {
