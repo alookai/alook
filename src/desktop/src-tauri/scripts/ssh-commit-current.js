@@ -1,62 +1,41 @@
 "use strict";
-
-const crypto = require("node:crypto");
-const fs = require("node:fs");
-const path = require("node:path");
-
+const crypto = require("node:crypto"), fs = require("node:fs"), path = require("node:path");
 const [root, nodeVersion, slot, minSec, tsRaw, updatedAt] = process.argv.slice(2);
+const ts = Number(tsRaw), envTo = Number(process.env.ALOOK_SSH_LOCK_TIMEOUT_MS);
 const EXCL = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW || 0);
-const rawTimeout = Number(process.env.ALOOK_SSH_LOCK_TIMEOUT_MS);
-const LOCK_TIMEOUT_MS = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 30000;
-const DEAD_AGE_MS = 15000;
-const CORRUPT_AGE_MS = 20000;
-const MAX_BYTES = 65536;
+const LOCK_TIMEOUT_MS = Number.isFinite(envTo) && envTo > 0 ? envTo : 30000;
+const DEAD_AGE_MS = 15000, CORRUPT_AGE_MS = 20000, MAX_BYTES = 65536;
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?$/;
-
-function onCode(fn, code, fallback) {
+const okOr = (code, fn) => {
   try {
-    return fn();
-  } catch (err) {
-    if (err && err.code === code) return fallback;
-    throw err;
+    fn();
+    return true;
+  } catch (e) {
+    if (e?.code === code) return false;
+    throw e;
   }
-}
-
-function parseVersion(raw) {
+};
+const parseVer = (raw) => {
   const m = typeof raw === "string" && SEMVER_RE.exec(raw.trim());
   if (!m) return null;
-  const core = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const pre = m[4] ? m[4].split(".") : [];
-  if (!core.every((n) => Number.isSafeInteger(n) && n >= 0) || pre.some((s) => !s || /^0\d+$/.test(s))) return null;
-  return { core, pre };
-}
-
-function compareVersion(leftRaw, rightRaw) {
-  const l = parseVersion(leftRaw);
-  const r = parseVersion(rightRaw);
-  if (!l || !r) return null;
-  for (let i = 0; i < 3; i += 1) {
-    if (l.core[i] !== r.core[i]) return Math.sign(l.core[i] - r.core[i]);
-  }
-  if (!l.pre.length || !r.pre.length) return l.pre.length === r.pre.length ? 0 : (l.pre.length ? -1 : 1);
-  for (let i = 0; i < Math.max(l.pre.length, r.pre.length); i += 1) {
-    const a = l.pre[i];
-    const b = r.pre[i];
-    if (a === b) continue;
-    if (a === undefined || b === undefined) return a === undefined ? -1 : 1;
-    const an = /^\d+$/.test(a);
-    const bn = /^\d+$/.test(b);
-    if (an && bn) {
-      const diff = Math.sign(Number(a) - Number(b));
-      if (diff !== 0) return diff;
-    } else {
-      return an !== bn ? (an ? -1 : 1) : (a < b ? -1 : 1);
-    }
+  const c = [Number(m[1]), Number(m[2]), Number(m[3])], p = m[4] ? m[4].split(".") : [];
+  return c.every(Number.isSafeInteger) && !p.some((s) => !s || /^0\d+$/.test(s)) ? { c, p } : null;
+};
+const cmpVer = (aRaw, bRaw) => {
+  const a = parseVer(aRaw), b = parseVer(bRaw);
+  if (!a || !b) return null;
+  for (let i = 0; i < 3; i += 1) if (a.c[i] !== b.c[i]) return Math.sign(a.c[i] - b.c[i]);
+  if (!a.p.length || !b.p.length) return Math.sign(b.p.length - a.p.length);
+  for (let i = 0; i < Math.max(a.p.length, b.p.length); i += 1) {
+    const x = a.p[i], y = b.p[i];
+    if (x === y) continue;
+    if (x === undefined || y === undefined) return x === undefined ? -1 : 1;
+    const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
+    return xn && yn ? Math.sign(Number(x) - Number(y)) : (xn !== yn ? (xn ? -1 : 1) : (x < y ? -1 : 1));
   }
   return 0;
-}
-
-function writeExclusive(dest, data) {
+};
+const writeExcl = (dest, data) => {
   const fd = fs.openSync(dest, EXCL, 0o600);
   try {
     fs.writeFileSync(fd, data);
@@ -64,191 +43,116 @@ function writeExclusive(dest, data) {
   } finally {
     fs.closeSync(fd);
   }
-}
-
-function parseLock(rawBytes) {
-  try {
-    const r = JSON.parse(rawBytes.toString("utf8"));
-    return r && Number.isInteger(r.pid) && r.pid > 1 && typeof r.ownerToken === "string"
-      && r.ownerToken && typeof r.acquiredAt === "string" && r.acquiredAt ? r : null;
-  } catch {
-    return null;
-  }
-}
-
-function isPidAlive(pid) {
+};
+const isPidAlive = (pid) => {
   if (!Number.isInteger(pid) || pid <= 1) return false;
   try {
     process.kill(pid, 0);
-  } catch (err) {
-    if (err && err.code === "ESRCH") return false;
-    if (err && err.code === "EPERM") return true;
+  } catch (e) {
+    if (e?.code === "ESRCH") return false;
+    if (e?.code === "EPERM") return true;
   }
   if (process.platform === "linux") {
     try {
-      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
-      const rp = stat.lastIndexOf(")");
-      if (rp !== -1 && stat.slice(rp + 1).trimStart().startsWith("Z")) return false;
-    } catch (err) {
-      if (err && err.code === "ENOENT") return false;
+      const s = fs.readFileSync(`/proc/${pid}/stat`, "utf8"), rp = s.lastIndexOf(")");
+      if (rp !== -1 && s.slice(rp + 1).trimStart().startsWith("Z")) return false;
+    } catch (e) {
+      if (e?.code === "ENOENT") return false;
     }
   }
   return true;
-}
-
-function inspectStale(lockPath, nowMs) {
-  const st = onCode(() => fs.lstatSync(lockPath), "ENOENT", null);
-  if (!st) return null;
-  if (st.isSymbolicLink()) throw new Error(`symlink_rejected: ${lockPath}`);
-  if (!st.isFile() || st.size > MAX_BYTES) return null;
-  const rawBytes = onCode(() => fs.readFileSync(lockPath), "ENOENT", null);
-  if (!rawBytes) return null;
-  const rec = parseLock(rawBytes);
-  const age = nowMs - st.mtimeMs;
-  const stale = rec ? (!isPidAlive(rec.pid) && age >= DEAD_AGE_MS) : age >= CORRUPT_AGE_MS;
-  return stale ? { dev: st.dev, ino: st.ino, mtimeMs: st.mtimeMs, rawBytes } : null;
-}
-
-function sameObs(a, b) {
-  return Boolean(
-    a && b && a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.rawBytes.equals(b.rawBytes),
-  );
-}
-
-function unlinkVerified(filePath, expected) {
-  if (!sameObs(inspectStale(filePath, Date.now()), expected)) return false;
-  return onCode(() => {
-    fs.unlinkSync(filePath);
-    return true;
-  }, "ENOENT", true);
-}
-
-function releaseOwned(lockPath, ownerToken) {
+};
+const inspectLock = (p, nowMs) => {
+  let st = null, raw = null;
+  okOr("ENOENT", () => {
+    st = fs.lstatSync(p);
+    if (st.isSymbolicLink()) throw new Error(`symlink_rejected: ${p}`);
+    if (st.isFile() && st.size <= MAX_BYTES) raw = fs.readFileSync(p);
+  });
+  if (!raw) return null;
+  let rec = null;
   try {
-    const st = onCode(() => fs.lstatSync(lockPath), "ENOENT", null);
-    if (!st || st.isSymbolicLink() || !st.isFile() || st.size > MAX_BYTES) return;
-    const rec = parseLock(fs.readFileSync(lockPath));
-    if (rec && rec.ownerToken === ownerToken) fs.unlinkSync(lockPath);
-  } catch {
-    // Best-effort lock cleanup.
-  }
-}
-
-function tryEvict(managedRoot, lockPath, expected, nowMs) {
-  const evictPath = path.join(managedRoot, ".current.node-evict.lock");
-  const owner = crypto.randomBytes(16).toString("hex");
-  const payload = JSON.stringify({ pid: process.pid, ownerToken: owner, acquiredAt: new Date(nowMs).toISOString() });
-  const openGate = () => onCode(() => {
-    writeExclusive(evictPath, payload);
-    return true;
-  }, "EEXIST", false);
-  let ok = openGate();
-  if (!ok) {
-    const stale = inspectStale(evictPath, nowMs);
-    ok = Boolean(stale && unlinkVerified(evictPath, stale) && openGate());
-  }
-  if (!ok) return false;
+    const r = JSON.parse(raw.toString("utf8"));
+    if (r && Number.isInteger(r.pid) && r.pid > 1 && r.ownerToken && r.acquiredAt) rec = r;
+  } catch {}
+  const stale = nowMs !== undefined
+    && (rec ? (!isPidAlive(rec.pid) && nowMs - st.mtimeMs >= DEAD_AGE_MS) : nowMs - st.mtimeMs >= CORRUPT_AGE_MS);
+  return { dev: st.dev, ino: st.ino, ms: st.mtimeMs, raw, rec, stale };
+};
+const sameObs = (a, b) => Boolean(a && b && a.dev === b.dev && a.ino === b.ino && a.ms === b.ms && a.raw.equals(b.raw));
+const lockJson = (tok, ms) => JSON.stringify({ pid: process.pid, ownerToken: tok, acquiredAt: new Date(ms) });
+const releaseOwned = (p, tok) => {
   try {
-    return unlinkVerified(lockPath, expected);
+    if (inspectLock(p)?.rec?.ownerToken === tok) fs.unlinkSync(p);
+  } catch {}
+};
+const evictStale = (lockPath, exp, nowMs) => {
+  const gate = path.join(root, ".current.node-evict.lock"), owner = crypto.randomBytes(16).toString("hex");
+  const grab = () => okOr("EEXIST", () => writeExcl(gate, lockJson(owner, nowMs)));
+  const rmSame = (p, e) => {
+    const c = inspectLock(p, Date.now());
+    return Boolean(c?.stale && sameObs(c, e)) && (okOr("ENOENT", () => fs.unlinkSync(p)) || true);
+  };
+  let g;
+  if (!grab() && !((g = inspectLock(gate, nowMs))?.stale && rmSame(gate, g) && grab())) return false;
+  try {
+    return rmSame(lockPath, exp);
   } finally {
-    releaseOwned(evictPath, owner);
+    releaseOwned(gate, owner);
   }
-}
-
-const ts = Number(tsRaw);
-if (
-  !root || !parseVersion(nodeVersion) || !parseVersion(slot) || !parseVersion(minSec)
-  || !Number.isSafeInteger(ts) || ts < 0 || typeof updatedAt !== "string" || !updatedAt.trim()
-) {
+};
+if (!root || !parseVer(nodeVersion) || !parseVer(slot) || !parseVer(minSec)
+  || !Number.isSafeInteger(ts) || ts < 0 || typeof updatedAt !== "string" || !updatedAt.trim()) {
   throw new Error("invalid_commit_args");
 }
-
-const lockPath = path.join(root, "current.lock");
-const target = path.join(root, "current.json");
-const token = crypto.randomBytes(16).toString("hex");
-const lockTmp = path.join(root, `.current.lock.tmp.${process.pid}.${token.slice(0, 8)}`);
-writeExclusive(
-  lockTmp,
-  JSON.stringify({ pid: process.pid, ownerToken: token, acquiredAt: new Date().toISOString() }),
-);
-const deadline = Date.now() + LOCK_TIMEOUT_MS;
-const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
-let locked = false;
-let prevObs = null;
-
+const lockPath = path.join(root, "current.lock"), target = path.join(root, "current.json");
+const token = crypto.randomBytes(16).toString("hex"), tag = `${process.pid}.${token.slice(0, 8)}`;
+const lockTmp = path.join(root, `.current.lock.tmp.${tag}`), tmp = path.join(root, `.current.json.tmp.${tag}`);
+const sleepBuf = new Int32Array(new SharedArrayBuffer(4)), deadline = Date.now() + LOCK_TIMEOUT_MS;
+writeExcl(lockTmp, lockJson(token, Date.now()));
+let locked = false, prevObs = null, wroteTmp = false;
 try {
-  while (true) {
-    locked = onCode(() => {
-      fs.linkSync(lockTmp, lockPath);
-      return true;
-    }, "EEXIST", false);
-    if (locked) break;
-    const nowMs = Date.now();
-    const obs = inspectStale(lockPath, nowMs);
+  while (!locked) {
+    if ((locked = okOr("EEXIST", () => fs.linkSync(lockTmp, lockPath)))) break;
+    const nowMs = Date.now(), cur = inspectLock(lockPath, nowMs), obs = cur?.stale ? cur : null;
     if (obs && sameObs(obs, prevObs) && nowMs < deadline) {
       prevObs = null;
-      if (tryEvict(root, lockPath, obs, nowMs)) continue;
-    } else {
-      prevObs = obs;
-    }
+      if (evictStale(lockPath, obs, nowMs)) continue;
+    } else prevObs = obs;
     if (Date.now() >= deadline) throw new Error("lock_timeout");
     Atomics.wait(sleepBuf, 0, 0, 50);
   }
-} finally {
-  try {
-    fs.rmSync(lockTmp, { force: true });
-  } catch {
-    // Best-effort temp cleanup.
-  }
-}
-
-try {
-  const st = onCode(() => fs.lstatSync(target), "ENOENT", null);
   let prev = null;
-  if (st) {
+  const hasPrev = okOr("ENOENT", () => {
+    const st = fs.lstatSync(target);
     if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_BYTES) throw new Error("unsafe_current_json");
     prev = JSON.parse(fs.readFileSync(target, "utf8"));
-    const optVer = (v) => v === undefined || (typeof v === "string" && parseVersion(v) !== null);
-    if (
-      !prev || typeof prev !== "object" || Array.isArray(prev) || prev.schemaVersion !== 1
-      || !parseVersion(prev.currentSlot) || !parseVersion(prev.minSecurityVersion)
-      || !optVer(prev.previousSlot) || !optVer(prev.nodeVersion)
-      || !Number.isSafeInteger(prev.highestManifestTimestamp) || prev.highestManifestTimestamp < 0
-      || typeof prev.updatedAt !== "string" || !prev.updatedAt.trim()
-    ) {
+  });
+  if (hasPrev) {
+    const okOpt = (v) => v === undefined || parseVer(v) !== null;
+    if (!prev || typeof prev !== "object" || Array.isArray(prev) || prev.schemaVersion !== 1
+      || !parseVer(prev.currentSlot) || !parseVer(prev.minSecurityVersion) || !okOpt(prev.previousSlot)
+      || !okOpt(prev.nodeVersion) || !Number.isSafeInteger(prev.highestManifestTimestamp)
+      || prev.highestManifestTimestamp < 0 || typeof prev.updatedAt !== "string" || !prev.updatedAt.trim()) {
       throw new Error("corrupt_current_json");
     }
-    if (
-      ts < prev.highestManifestTimestamp || compareVersion(minSec, prev.minSecurityVersion) < 0
-      || compareVersion(slot, prev.currentSlot) < 0
-    ) {
-      throw new Error("downgrade_rejected");
-    }
+    if (ts < prev.highestManifestTimestamp || cmpVer(minSec, prev.minSecurityVersion) < 0
+      || cmpVer(slot, prev.currentSlot) < 0) throw new Error("downgrade_rejected");
   }
-  if (compareVersion(slot, minSec) < 0) throw new Error("slot_below_security_floor");
+  if (cmpVer(slot, minSec) < 0) throw new Error("slot_below_security_floor");
   const cand = prev && (prev.currentSlot !== slot ? prev.currentSlot : prev.previousSlot);
-  const previousSlot = cand && parseVersion(cand) && compareVersion(cand, minSec) >= 0 && cand !== slot ? cand : null;
+  const previousSlot = cand && parseVer(cand) && cmpVer(cand, minSec) >= 0 && cand !== slot ? cand : null;
   const next = {
-    schemaVersion: 1,
-    nodeVersion,
-    currentSlot: slot,
-    ...(previousSlot ? { previousSlot } : {}),
-    minSecurityVersion: minSec,
-    highestManifestTimestamp: prev ? Math.max(ts, prev.highestManifestTimestamp) : ts,
+    schemaVersion: 1, nodeVersion, currentSlot: slot, ...(previousSlot ? { previousSlot } : {}),
+    minSecurityVersion: minSec, highestManifestTimestamp: prev ? Math.max(ts, prev.highestManifestTimestamp) : ts,
     updatedAt,
   };
-  const tmp = path.join(root, `.current.json.tmp.${process.pid}.${token.slice(0, 8)}`);
-  writeExclusive(tmp, `${JSON.stringify(next, null, 2)}\n`);
-  try {
-    fs.renameSync(tmp, target);
-  } catch (err) {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      // Best-effort temp cleanup.
-    }
-    throw err;
-  }
+  writeExcl(tmp, `${JSON.stringify(next, null, 2)}\n`);
+  wroteTmp = true;
+  fs.renameSync(tmp, target);
+  wroteTmp = false;
 } finally {
+  fs.rmSync(lockTmp, { force: true });
+  if (wroteTmp) fs.rmSync(tmp, { force: true });
   if (locked) releaseOwned(lockPath, token);
 }

@@ -68,7 +68,9 @@ export const MACHINE_SSH_ENROLL_ERROR_CODES = [
   "token_failed",
   "unknown",
 ] as const
-export type MachineSshEnrollSurface = (typeof MACHINE_SSH_ENROLL_SURFACES)[number]
+export const NATIVE_SSH_ENROLL_EVENT = "native.ssh_enroll" as const
+const NATIVE_SSH_ENROLL_SURFACES = ["ssh_remote_pair"] as const
+const NATIVE_SSH_ENROLL_TARGETS = ["prepare", "activate"] as const
 export type MachineSshEnrollTarget = (typeof MACHINE_SSH_ENROLL_TARGETS)[number]
 export type MachineSshEnrollErrorCode = (typeof MACHINE_SSH_ENROLL_ERROR_CODES)[number]
 
@@ -302,6 +304,16 @@ export function parseAnalyticsEvent(
       r.kind !== "operation"
       || !(MACHINE_SSH_ENROLL_SURFACES as readonly string[]).includes(surface)
       || !(MACHINE_SSH_ENROLL_TARGETS as readonly string[]).includes(target)
+      || outcome === ""
+      || !(MACHINE_SSH_ENROLL_ERROR_CODES as readonly string[]).includes(errorCode)
+    ) {
+      return null
+    }
+  } else if (r.name === NATIVE_SSH_ENROLL_EVENT) {
+    if (
+      r.kind !== "operation"
+      || !(NATIVE_SSH_ENROLL_SURFACES as readonly string[]).includes(surface)
+      || !(NATIVE_SSH_ENROLL_TARGETS as readonly string[]).includes(target)
       || outcome === ""
       || !(MACHINE_SSH_ENROLL_ERROR_CODES as readonly string[]).includes(errorCode)
     ) {

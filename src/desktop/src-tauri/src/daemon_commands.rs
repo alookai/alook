@@ -303,13 +303,7 @@ pub(crate) fn run_process_with_stdin_timeout(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         group.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = match group.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            drop(stdin_payload);
-            return Err(error.to_string());
-        }
-    };
+    let mut child = group.spawn().map_err(|error| error.to_string())?;
     let stdout = child
         .inner()
         .stdout
@@ -327,8 +321,6 @@ pub(crate) fn run_process_with_stdin_timeout(
             std::thread::spawn(move || {
                 let _ = stdin.write_all(secret.as_bytes());
                 let _ = stdin.flush();
-                drop(stdin);
-                drop(secret);
             })
         })
     });
@@ -3514,22 +3506,18 @@ mod tests {
         struct Chunked(std::collections::VecDeque<&'static [u8]>);
         impl Read for Chunked {
             fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                let Some(front) = self.0.pop_front() else {
-                    return Ok(0);
-                };
-                let n = front.len().min(buf.len());
-                buf[..n].copy_from_slice(&front[..n]);
-                if n < front.len() {
-                    self.0.push_front(&front[n..]);
-                }
+                let Some(f) = self.0.pop_front() else { return Ok(0) };
+                let n = f.len().min(buf.len());
+                buf[..n].copy_from_slice(&f[..n]);
+                if n < f.len() { self.0.push_front(&f[n..]); }
                 Ok(n)
             }
         }
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let seen_c = std::sync::Arc::clone(&seen);
+        let sc = std::sync::Arc::clone(&seen);
         let pipe = read_process_pipe_with_lines(
-            Chunked(std::collections::VecDeque::from([&b"hel"[..], b"lo\r\nwo", b"rld\nfinal-no-nl"])),
-            Some(Box::new(move |l: &str| seen_c.lock().unwrap().push(l.into()))),
+            Chunked([&b"hel"[..], b"lo\r\nwo", b"rld\nfinal-no-nl"].into()),
+            Some(Box::new(move |l: &str| sc.lock().unwrap().push(l.into()))),
         );
         pipe.handle.join().unwrap();
         assert_eq!(*seen.lock().unwrap(), vec!["hello", "world", "final-no-nl"]);
@@ -3544,17 +3532,14 @@ mod tests {
         let out = run_process_with_stdin_timeout(
             early, Some(zeroize::Zeroizing::new("x".repeat(256 * 1024))),
             Duration::from_secs(5), "early timed out".into(), None,
-        )
-        .unwrap();
+        ).unwrap();
         assert!(!out.success && out.exit_code == Some(255) && out.stderr.contains("Permission denied"));
-
         let mut slow = Command::new("/bin/sh");
         slow.args(["-c", "sleep 30"]);
         let err = run_process_with_stdin_timeout(
             slow, Some(zeroize::Zeroizing::new("y".repeat(256 * 1024))),
             Duration::from_millis(250), "custom_timeout".into(), None,
-        )
-        .unwrap_err();
+        ).unwrap_err();
         assert_eq!(err, "custom_timeout");
     }
 }
