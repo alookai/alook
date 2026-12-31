@@ -2,6 +2,12 @@
 
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
+import {
+  community_channels_header_load_conversation_failed,
+} from "#paraglide/messages/community_channels_header_load_conversation_failed"
+import {
+  community_channels_header_something_went_wrong,
+} from "#paraglide/messages/community_channels_header_something_went_wrong"
 import { AlertCircle } from "@/components/icons/lucide"
 import { getErrorMessage } from "@/lib/errors"
 import { tid } from "@/lib/community/testids"
@@ -15,7 +21,7 @@ export function ConversationResolutionErrorFrame({
   retrying,
   onRetry,
   as: Element = "main",
-  title = "Couldn't load this conversation",
+  title = community_channels_header_load_conversation_failed(),
   error,
   source,
   endpoint,
@@ -43,7 +49,7 @@ export function ConversationResolutionErrorFrame({
     })
     onRetry()
   }
-  const subtitle = getErrorMessage(error, "Something went wrong.")
+  const subtitle = getErrorMessage(error, community_channels_header_something_went_wrong())
   return (
     <Element data-testid={tid.conversationLoadError} data-slot="conversation-load-error" className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-4 p-4 text-center">
       <div role="alert" className="flex w-full max-w-sm flex-col items-center gap-2">

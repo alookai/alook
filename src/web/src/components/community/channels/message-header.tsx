@@ -1,3 +1,4 @@
+import { common_action_back } from "#paraglide/messages/common_action_back"
 import { community_channels_title_loading_aria } from "#paraglide/messages/community_channels_title_loading_aria"
 import {
   community_channels_title_unavailable_aria,
@@ -66,7 +67,7 @@ export type MessageHeaderMobileBackDisplay = "viewport" | "always" | "mobile-pre
 
 export function MessageHeaderMobileBack({
   onNavigate,
-  label = "Back",
+  label = common_action_back(),
   display = "viewport",
 }: {
   onNavigate: () => void

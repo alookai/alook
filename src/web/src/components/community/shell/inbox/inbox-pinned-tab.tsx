@@ -1,6 +1,8 @@
 "use client"
 
 import type { ReactNode } from "react"
+import * as m from "#paraglide/messages"
+import { getLocale } from "#paraglide/runtime"
 import { community_social_friends_accept } from "#paraglide/messages/community_social_friends_accept"
 import { community_social_friends_reject } from "#paraglide/messages/community_social_friends_reject"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
@@ -60,7 +62,7 @@ function formatPinnedRelativeTime(iso: string | undefined): string {
   if (hours < 24) return `${hours}h`
   const days = Math.floor(hours / 24)
   if (days < 7) return `${days}d`
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+  return date.toLocaleDateString(getLocale(), { month: "short", day: "numeric" })
 }
 
 function InboxSingleDeckFrame({
@@ -126,7 +128,7 @@ export function InboxEmptyCard({
 }
 
 export function AttentionLoadError({
-  title = "Couldn't load Inbox",
+  title = m.community_shell_inbox_load_error_title(),
   onRetry,
   retrying = false,
 }: {
@@ -167,7 +169,7 @@ export function AttentionLoadError({
 
 function InboxPinnedSkeleton() {
   return (
-    <InboxSingleDeckFrame role="status" ariaLabel="Loading pinned chats">
+    <InboxSingleDeckFrame role="status" ariaLabel={m.community_shell_inbox_loading_pinned_chats()}>
       <div
         data-slot="inbox-pinned-skeleton"
         className={cn(
@@ -271,7 +273,9 @@ export function InboxPinnedTab({
                 </span>
               </div>
               <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
-                {pinnedDms.length} {pinnedDms.length === 1 ? "chat" : "chats"}
+                {pinnedDms.length === 1
+                  ? m.community_shell_inbox_pinned_chat_one()
+                  : m.community_shell_inbox_pinned_chat_many({ count: pinnedDms.length })}
               </span>
             </div>
             <ScrollAreaRoot className="min-h-0 flex-1">
@@ -282,9 +286,9 @@ export function InboxPinnedTab({
                     const previewText = item.preview?.trim()
                       || (item.kind === "group_dm"
                         ? item.memberCount
-                          ? `Group · ${item.memberCount} members`
-                          : "Group chat"
-                        : "Direct message")
+                          ? m.community_shell_quick_switcher_group_members({ count: item.memberCount })
+                          : m.community_shell_inbox_group_chat()
+                        : m.community_shell_quick_switcher_dm())
                     return (
                       <div
                         key={item.channelId}

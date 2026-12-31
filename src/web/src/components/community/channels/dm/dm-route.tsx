@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { home_demo_thread_title } from "#paraglide/messages/home_demo_thread_title"
 import {
   useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode,
@@ -166,7 +167,7 @@ function GroupDmThreadPane({
   const notifLevel = (notifications.channel[threadId] ?? USE_SERVER_DEFAULT) as ChannelNotifLevel
   const handleSetNotifLevel = useCallback((level: ChannelNotifLevel) => {
     setNotification.mutate({ channelId: threadId, level }, {
-      onError: (error) => toastApiError(error, "Failed to update notification level"),
+      onError: (error) => toastApiError(error, m.community_shell_sidebar_notif_update_failed()),
     })
   }, [setNotification, threadId])
 
@@ -282,8 +283,8 @@ export function DmRoute({
     const wasThis = wasGroupScopedRef.current?.id === dmId ? wasGroupScopedRef.current : null
     if (wasThis && !consumeVoluntaryGroupDmExit(dmId)) {
       toast(wasThis.dmSidechat
-        ? "You no longer have access to this conversation."
-        : "You no longer have access to this group chat.")
+        ? m.community_channels_dm_no_access()
+        : m.community_channels_group_no_access())
     }
     if (focusedDesktop) {
       closeDesktopSlotTab(desktopSlot, tabActions)
@@ -350,7 +351,9 @@ export function DmRoute({
   const dmReady = blocked || verification.identityKnown || knownDm || verification.status === "readable"
 
   if (dmReady && isGroupDmThread && parentGroupDmId) {
-    const threadName = routeChannel?.name ?? verification.data?.name ?? (isDmSidechat ? "" : "Thread")
+    const threadName = routeChannel?.name
+      ?? verification.data?.name
+      ?? (isDmSidechat ? "" : home_demo_thread_title())
     const parentMessageId = routeChannel?.parentMessageId ?? verification.data?.parentMessageId ?? null
     const creatorId = routeChannel?.creatorId ?? verification.data?.creatorId ?? null
     const threadPane = (

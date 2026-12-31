@@ -1,4 +1,5 @@
 "use client"
+import * as msg from "#paraglide/messages"
 import { community_channels_conversation_aria } from "#paraglide/messages/community_channels_conversation_aria"
 import { home_demo_thread_title } from "#paraglide/messages/home_demo_thread_title"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -335,7 +336,7 @@ function ChannelTargetPane({
     childChannelName: isForumPostChild ? null : currentChannelMeta?.name,
     forumListName: null,
     threadListName: null,
-    fallback: isForumPostChild ? "Post" : "channel",
+    fallback: isForumPostChild ? msg.community_shell_inbox_post_fallback() : "channel",
   }), [channelInServer, currentChannelMeta, resolvedForumOpenerContent, isForumPostChild])
   const memberViewModel = useChannelMemberViewModel({
     serverId,
@@ -381,7 +382,7 @@ function ChannelTargetPane({
     if (isChildChannel) return
     void renameChannel
       .mutateAsync({ serverId, channelId, botDefaultPermission: permission })
-      .catch((error) => toastApiError(error, "Failed to update bot permissions"))
+      .catch((error) => toastApiError(error, msg.community_channels_header_bot_perm_update_failed()))
   }, [channelId, isChildChannel, renameChannel, serverId])
   const {
     isReadOnlyChannel,
@@ -455,7 +456,7 @@ function ChannelTargetPane({
   ])
   const setNotificationLevel = useCallback((level: ChannelNotifLevel) => {
     setChannelNotif({ channelId, level }, {
-      onError: (error) => toastApiError(error, "Failed to update notification level"),
+      onError: (error) => toastApiError(error, msg.community_shell_sidebar_notif_update_failed()),
     })
   }, [channelId, setChannelNotif])
   const openProfile = useCallback<OpenProfile>((name, e, discriminator, userId) => {

@@ -1,3 +1,14 @@
+import {
+  community_channels_dm_delete_chat_desc,
+} from "#paraglide/messages/community_channels_dm_delete_chat_desc"
+import {
+  community_channels_dm_delete_chat_label,
+} from "#paraglide/messages/community_channels_dm_delete_chat_label"
+import {
+  community_channels_dm_delete_chat_title,
+} from "#paraglide/messages/community_channels_dm_delete_chat_title"
+import { community_channels_dm_new_chat } from "#paraglide/messages/community_channels_dm_new_chat"
+import { home_demo_thread_title } from "#paraglide/messages/home_demo_thread_title"
 import type { QueryClient } from "@tanstack/react-query"
 import type { DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -11,10 +22,10 @@ import type { UnreadDm } from "../models/inbox"
 import type { DM } from "../models/people"
 
 export const DELETE_BOT_CHAT_DIALOG_COPY = {
-  label: "Delete chat",
-  title: "Delete chat?",
-  description: "This permanently deletes this chat and its messages. This action cannot be undone.",
-} as const
+  get label() { return community_channels_dm_delete_chat_label() },
+  get title() { return community_channels_dm_delete_chat_title() },
+  get description() { return community_channels_dm_delete_chat_desc() },
+}
 
 function parseDesktopSlotTabId(slotId: string | null): string | null {
   if (!slotId) return null
@@ -115,11 +126,11 @@ export function resolveBotClonePurpose(
   if (isSyntheticCloneId(task.id)) return task.purpose
   const normalizedChannel = normalizeSidechatTopic(channelName)
   if (normalizedChannel) return resolveSidechatDisplayTitle(normalizedChannel, task.purpose)
-  return normalizeSidechatTopic(task.purpose) || "New chat"
+  return normalizeSidechatTopic(task.purpose) || community_channels_dm_new_chat()
 }
 
 export function formatDirectThreadTitle(parentName: string, topic: string | null | undefined, isDmThread: boolean): string {
-  if (!isDmThread) return `${parentName} · ${topic?.trim() || "Thread"}`
+  if (!isDmThread) return `${parentName} · ${topic?.trim() || home_demo_thread_title()}`
   const clean = normalizeSidechatTopic(topic)
   return clean ? `${parentName} · ${clean}` : parentName
 }

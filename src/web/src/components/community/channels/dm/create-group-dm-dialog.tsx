@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
 import { community_channels_add_members } from "#paraglide/messages/community_channels_add_members"
@@ -182,7 +183,7 @@ export function CreateGroupDmDialog({
       onCreated?.(conversation)
       resetAndClose()
     } catch (err) {
-      toastApiError(err, "Failed to create group chat")
+      toastApiError(err, m.community_channels_group_create_failed())
     }
   }
 
@@ -216,7 +217,7 @@ export function CreateGroupDmDialog({
       >
         <PeoplePickerHeader
           title={community_channels_group_dm_new_title()}
-          subtitle="Pick friends or your bots. Members can also invite theirs."
+          subtitle={m.community_channels_group_pick_subtitle()}
           trailing={(
             <Badge
               variant="secondary"
@@ -283,8 +284,8 @@ export function CreateGroupDmDialog({
           <PeoplePickerBody
             state={pickerState}
             loading={<PeoplePickerRowsSkeleton secondaryLine actionClassName="size-4 rounded-xs" />}
-            errorMessage="Couldn't load friends."
-            emptyMessage="Add friends or bots first to create a group."
+            errorMessage={m.community_channels_group_load_friends_failed()}
+            emptyMessage={m.community_channels_group_add_first()}
             retrying={retrying}
             refreshFailed={resolved && error}
             onRetry={retry}
@@ -382,7 +383,10 @@ export function GroupDmInviteDialog({
       title={groupName
         ? community_channels_group_dm_add_members_named({ name: groupName })
         : community_channels_add_members()}
-      subtitle={`Friends and your bots (${currentMemberCount} / ${MAX_GROUP_DM_MEMBERS}).`}
+      subtitle={m.community_channels_group_selected_count({
+        selected: currentMemberCount,
+        max: MAX_GROUP_DM_MEMBERS,
+      })}
       candidates={candidates.map((candidate) => ({
         userId: candidate.userId,
         name: candidate.name,
@@ -402,7 +406,7 @@ export function GroupDmInviteDialog({
         } catch (err) {
           const status = typeof err === "object" && err !== null && "status" in err ? (err as { status?: number }).status : undefined
           if (status === 409) {
-            toast.error(`Group reached the ${MAX_GROUP_DM_MEMBERS}-member limit.`)
+            toast.error(m.community_channels_group_member_limit({ max: MAX_GROUP_DM_MEMBERS }))
             return
           }
           throw err

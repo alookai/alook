@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, type MouseEvent } from "react"
+import * as m from "#paraglide/messages"
 import { community_members_hidden_badge } from "#paraglide/messages/community_members_hidden_badge"
 import { EyeOff } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
@@ -10,9 +11,10 @@ import { cn } from "@/lib/utils"
 
 export type HiddenBotScope = "server" | "group"
 
-const HIDDEN_BOT_TOOLTIP_COPY: Record<HiddenBotScope, string> = {
-  server: "Shown as a normal member here. Only you can see it's a bot.",
-  group: "Shown as a normal member to people who aren't your friends. Only you can see it's a bot.",
+function getHiddenBotTooltipCopy(scope: HiddenBotScope): string {
+  return scope === "group"
+    ? m.community_members_badge_hidden_group()
+    : m.community_members_badge_hidden_server()
 }
 
 type BadgeOpenMode = "closed" | "hover" | "tap"
@@ -69,7 +71,7 @@ export function HiddenBotBadge({
           <span>{community_members_hidden_badge()}</span>
         </TooltipTrigger>
         <TooltipContent data-touch-allowed="true" side="top" sideOffset={6} className="text-xs">
-          {HIDDEN_BOT_TOOLTIP_COPY[scope]}
+          {getHiddenBotTooltipCopy(scope)}
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

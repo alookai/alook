@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useLayoutEffect } from "react"
+import * as m from "#paraglide/messages"
 import { useCreateAtom } from "@tanstack/react-store"
 import type { QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
@@ -65,7 +66,7 @@ export function useServerLeaveAction({
       {
         onSuccess: () => {
           const { mounted, navigation: currentNavigation } = stateAtom.get()
-          if (mounted && isUiCurrent()) toast("Left server")
+          if (mounted && isUiCurrent()) toast(m.community_shell_rail_left_server())
           if (!mounted) return
           const activeHref = currentNavigation.navigationPending
             ? currentNavigation.pendingHref ?? ""
@@ -78,7 +79,7 @@ export function useServerLeaveAction({
         },
         onError: (error) => {
           consumeVoluntaryLeave(queryClient, serverId)
-          toastApiError(error, "Failed to leave server", assertUi)
+          toastApiError(error, m.community_shell_rail_leave_server_failed(), assertUi)
         },
       },
     )

@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { searchCommunityUsers } from "@/lib/community/social/user-search"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
@@ -508,7 +509,7 @@ export function useShellProfileController({
       await updateProfileAsync({ statusEmoji, statusText, assertActive: assert })
       assert()
     } catch (error) {
-      toastApiError(error, "Failed to update status", assert)
+      toastApiError(error, m.community_shell_profile_status_update_failed(), assert)
     }
   }, [source, updateProfileAsync])
 
@@ -517,7 +518,7 @@ export function useShellProfileController({
     assert()
     if (lookupHandle && userId === profileUserId && !isCurrentLookup()) return
     if (!userId) {
-      toast("Could not find user")
+      toast(m.community_shell_profile_user_not_found())
       return
     }
     const requestId = ++profileDmSeqRef.current
@@ -536,7 +537,7 @@ export function useShellProfileController({
         assertUi()
         dmId = data.conversation.id
       } catch (error) {
-        toastApiError(error, "Failed to open DM", assertUi)
+        toastApiError(error, m.community_shell_profile_dm_open_failed(), assertUi)
         return
       }
     }
@@ -553,7 +554,7 @@ export function useShellProfileController({
         },
       })
       if (!receipt.accepted) {
-        toast("Failed to send message")
+        toast(m.community_shell_profile_message_send_failed())
         return
       }
       void receipt.committed
@@ -583,9 +584,9 @@ export function useShellProfileController({
       {
         onSuccess: () => {
           if (!assertActive.isOwnerCurrent()) return
-          toast("Avatar updated")
+          toast(m.community_shell_profile_avatar_updated())
         },
-        onError: (error) => toastApiError(error, "Failed to upload avatar", assertActive),
+        onError: (error) => toastApiError(error, m.community_shell_profile_avatar_upload_failed(), assertActive),
       },
     )
   }, [uploadUserAvatarMutate])
@@ -617,7 +618,7 @@ export function useShellProfileController({
       .catch((error) => {
         toastApiError(
           error,
-          "Failed to log out",
+          m.community_shell_profile_logout_failed(),
           () => assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined),
         )
       })
@@ -681,8 +682,8 @@ export function useShellProfileController({
     sendFriendRequestMutate(
       { userId },
       {
-        onSuccess: () => toast("Friend request sent"),
-        onError: (error) => toastApiError(error, "Failed to send friend request"),
+        onSuccess: () => toast(m.community_shell_profile_friend_sent()),
+        onError: (error) => toastApiError(error, m.community_shell_profile_friend_send_failed()),
         onSettled: () => setSendingFriendUserId((current) => (current === userId ? null : current)),
       },
     )
@@ -693,8 +694,8 @@ export function useShellProfileController({
     acceptFriendRequestMutate(
       { friendshipId },
       {
-        onSuccess: () => toast("Friend request accepted"),
-        onError: (error) => toastApiError(error, "Failed to accept request"),
+        onSuccess: () => toast(m.community_shell_profile_friend_accepted()),
+        onError: (error) => toastApiError(error, m.community_shell_profile_accept_failed()),
         onSettled: () => setAcceptingFriendshipId((current) => (current === friendshipId ? null : current)),
       },
     )

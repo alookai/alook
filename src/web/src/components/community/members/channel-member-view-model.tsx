@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import {
   community_members_add_empty_all_in_desc,
 } from "#paraglide/messages/community_members_add_empty_all_in_desc"
@@ -489,7 +490,7 @@ export function useChannelMemberViewModel({
         await removeMember.mutateAsync({ userId: currentUser.id, assertActive: assert })
         assert()
       } catch (error) {
-        if (!isAbortError(error)) toastApiError(error, "Failed to leave", assert)
+        if (!isAbortError(error)) toastApiError(error, m.community_members_list_leave_failed(), assert)
         throw error
       }
     }
@@ -532,8 +533,15 @@ export function useChannelMemberViewModel({
     assert()
     if (!isMembersCurrentRead()) return
     setMemberRoleMut.mutate({ serverId, memberId, role, assertActive: assert }, {
-      onSuccess: () => { try { assert() } catch { return }; toast("Role updated") },
-      onError: (error) => toastApiError(error, "Failed to update role", assert),
+      onSuccess: () => {
+        try {
+          assert()
+        } catch {
+          return
+        }
+        toast(m.community_shell_sidebar_role_updated())
+      },
+      onError: (error) => toastApiError(error, m.community_shell_sidebar_role_update_failed(), assert),
     })
   }, [isMembersCurrentRead, serverId, setMemberRoleMut, source])
   const onKickMember = useCallback((memberId: string, caller?: ActiveViewGuard) => {
@@ -543,7 +551,7 @@ export function useChannelMemberViewModel({
     if (!isMembersCurrentRead()) throw new DOMException("Member roster changed", "AbortError")
     return kickMemberMut.mutateAsync({ serverId, memberId, assertActive: assert }).then(() => {
       assert()
-      toast("Member removed")
+      toast(m.community_shell_sidebar_member_removed())
     })
   }, [isMembersCurrentRead, kickMemberMut, originalView, serverId])
 
@@ -636,7 +644,7 @@ export function useChannelMemberViewModel({
           title={community_members_add_people_title({
             channelName: currentChannelMeta?.name ?? channelName,
           })}
-          subtitle="Added people are notified of new replies. Anyone with access can already read it."
+          subtitle={m.community_members_dialog_notify_subtitle()}
           candidates={candidates}
           hiddenBotIds={hiddenBotIds}
           hiddenBotScope={hiddenBotScope}
@@ -667,7 +675,7 @@ export function useChannelMemberViewModel({
       avatar: member.avatar,
       disabledReason:
         member.addRestrictedReason === "owner_not_in_channel"
-          ? "Add this bot's owner first"
+          ? m.community_members_dialog_add_bot_owner_first()
           : undefined,
     }))
     return (
@@ -675,7 +683,7 @@ export function useChannelMemberViewModel({
         <AddMembersDialog
           scopeId={`${serverId}:${channelId}:access`}
           title={community_members_add_to_channel_title({ channelName })}
-          subtitle="Added members can access this channel."
+          subtitle={m.community_members_dialog_access_subtitle()}
           candidates={candidates}
           hiddenBotIds={hiddenBotIds}
           hiddenBotScope={hiddenBotScope}

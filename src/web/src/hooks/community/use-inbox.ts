@@ -1,5 +1,6 @@
 "use client"
 import { useMemo } from "react"
+import * as m from "#paraglide/messages"
 import {
 useQuery,
 useMutationState,
@@ -99,7 +100,7 @@ export function useInboxAttention() {
             channelId: channel.id,
             kind: isGroupParent ? "group_dm_thread" : "dm_thread",
             parentChannelId: parentDm.id,
-            threadName: channel.name ?? (isGroupParent ? "Thread" : ""),
+            threadName: channel.name ?? (isGroupParent ? m.home_demo_thread_title() : ""),
             otherUserId: parentDm.userId,
             otherUserName: parentDm.name,
             otherUserDiscriminator: parentDm.discriminator,
@@ -238,7 +239,7 @@ export function useInboxAttention() {
       return [{
         id: item.sourceId,
         userId: item.actorUserId,
-        name: profile.name ?? "Deleted user",
+        name: profile.name ?? m.community_settings_channels_deleted_user(),
         avatar: profile.avatar ?? "",
         avatarVersion: profile.avatarVersion ?? null,
         createdAt: item.createdAt,

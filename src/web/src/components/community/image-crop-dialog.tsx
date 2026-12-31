@@ -3,6 +3,9 @@
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_image_crop_title } from "#paraglide/messages/common_image_crop_title"
 import { common_image_crop_zoom_aria } from "#paraglide/messages/common_image_crop_zoom_aria"
+import {
+  community_shell_image_crop_failed,
+} from "#paraglide/messages/community_shell_image_crop_failed"
 import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
 import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
@@ -58,13 +61,13 @@ export function ImageCropDialog({
     try {
       const blob = await getCroppedIconBlob(imageSrc, cropPixels, ICON_CROP_OUTPUT_SIZE)
       if (!blob) {
-        toast.error("Failed to process image — please try again")
+        toast.error(community_shell_image_crop_failed())
         return
       }
       cropped.current = buildCroppedIconFile(blob, originalFileName)
       setOpen(false)
     } catch (e) {
-      toast.error(getErrorMessage(e, "Failed to process image — please try again"))
+      toast.error(getErrorMessage(e, community_shell_image_crop_failed()))
     } finally {
       setSaving(false)
     }
@@ -114,7 +117,7 @@ export function ImageCropDialog({
         <DialogFooter>
           <Button variant="ghost" onClick={() => setOpen(false)}>{common_action_cancel()}</Button>
           <Button onClick={save} disabled={!cropPixels || saving}>
-            {saving ? community_settings_saving() : tools_codex_save_prefix()}
+            {saving ? community_settings_saving() : tools_codex_save_prefix().trim()}
           </Button>
         </DialogFooter>
       </DialogContent>

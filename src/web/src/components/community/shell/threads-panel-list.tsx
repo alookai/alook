@@ -1,6 +1,7 @@
 "use client"
 
 import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
+import { community_shell_threads_count } from "#paraglide/messages/community_shell_threads_count"
 import { community_shell_threads_empty } from "#paraglide/messages/community_shell_threads_empty"
 import {
   community_shell_threads_message_count_time,
@@ -32,7 +33,9 @@ export function ThreadsPanelList({
       {threadsKnown
         ? threads.length === 0
           ? <EmptyState icon={MessagesSquare} label={community_shell_threads_empty()} />
-          : <div className="mb-2 text-xs text-muted-foreground">{threads.length} threads</div>
+          : <div className="mb-2 text-xs text-muted-foreground">
+              {community_shell_threads_count({ count: threads.length })}
+            </div>
         : null}
       <div className="space-y-1">
         {threads.map((thread) => {

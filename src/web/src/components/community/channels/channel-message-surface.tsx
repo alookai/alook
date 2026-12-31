@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react"
+import * as msg from "#paraglide/messages"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
@@ -263,7 +264,11 @@ export function ChannelMessageSurfaceShell({
               embedded={embedded}
               {...(isThread ? {} : { secondary })}
               loadingPending={activeFeed.isLoading}
-              loadingPendingLabel={isThread ? "Loading thread" : "Loading conversation"}
+              loadingPendingLabel={
+                isThread
+                  ? msg.community_channels_loading_thread()
+                  : msg.community_channels_loading_conversation()
+              }
               navSeqKey={anchorSeq}
               header={header}
               topOverlay={serverId !== null && (pinned.length > 0 || rightPanel === "pinned") ? (

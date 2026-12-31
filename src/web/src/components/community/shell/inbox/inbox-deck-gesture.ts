@@ -1,4 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from "react"
+import * as m from "#paraglide/messages"
 import {
   hasHorizontalScrollableAncestor,
   isSystemSwipeStart,
@@ -243,6 +244,24 @@ export function reconcileMountedKeys(
   return { nextMountedKeys, changed }
 }
 
+export function localizeDeckItemLabel(itemLabel: string): string {
+  if (itemLabel === "unread channel") return m.community_shell_inbox_deck_unread_channel()
+  if (itemLabel === "marked message") return m.community_shell_inbox_deck_marked_message()
+  return itemLabel
+}
+
+export function formatDeckCardPosition(label: string, index: number, total: number): string {
+  const formattedLabel = label ? `${label[0]!.toUpperCase()}${label.slice(1)}` : label
+  return m.community_shell_inbox_deck_card_position({ label: formattedLabel, index, total })
+}
+
+export function formatDeckDotsAriaLabel(itemLabel: string, index: number, total: number): string {
+  const label = itemLabel === "unread channel"
+    ? m.community_shell_inbox_deck_unread_card()
+    : m.community_shell_inbox_deck_marked_card()
+  return formatDeckCardPosition(label, index, total)
+}
+
 export function resolveDeckPeekMeta({
   slot,
   index,
@@ -276,11 +295,12 @@ export function resolveDeckPeekMeta({
         : slot === -2
           ? "prev-2"
           : null
+  const localizedLabel = localizeDeckItemLabel(itemLabel)
   const peekAriaLabel = slot === 1
-    ? `Next ${itemLabel}`
+    ? m.community_shell_inbox_deck_next_item({ label: localizedLabel })
     : slot === -1
-      ? `Previous ${itemLabel}`
-      : `${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1} of ${countedTotal}`
+      ? m.community_shell_inbox_deck_prev_item({ label: localizedLabel })
+      : formatDeckCardPosition(localizedLabel, index + 1, countedTotal)
   return { isRearRim, isInteractivePeek, tailCount, hoverKey, peekAriaLabel }
 }
 

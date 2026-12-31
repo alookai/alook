@@ -16,6 +16,9 @@ import { community_shell_tabs_collapse_panel } from "#paraglide/messages/communi
 import { community_shell_tabs_expand_side_panel } from "#paraglide/messages/community_shell_tabs_expand_side_panel"
 import { community_shell_tabs_panel_aria } from "#paraglide/messages/community_shell_tabs_panel_aria"
 import { community_shell_tabs_resize_panel_aria } from "#paraglide/messages/community_shell_tabs_resize_panel_aria"
+import {
+  community_shell_tabs_save_or_close_panel,
+} from "#paraglide/messages/community_shell_tabs_save_or_close_panel"
 import { community_shell_tabs_side_panel_aria } from "#paraglide/messages/community_shell_tabs_side_panel_aria"
 import { isImeConfirming } from "@/lib/ime"
 import { PanelRight, PanelRightClose } from "lucide-react"
@@ -277,7 +280,10 @@ export const DesktopChatPane = memo(function DesktopChatPane({
       let nextItems = items
       if (nextItems.length >= MAX_PANE_ITEMS) {
         const evictIdx = nextItems.findIndex(row => row.key !== current.current?.active && !blockers.current.has(row.key))
-        if (evictIdx < 0) { toast("Save or close an open panel first"); return }
+        if (evictIdx < 0) {
+          toast(community_shell_tabs_save_or_close_panel())
+          return
+        }
         nextItems = nextItems.filter((_, idx) => idx !== evictIdx)
       }
       setPanel({ active: item.key, items: [...nextItems, created] })

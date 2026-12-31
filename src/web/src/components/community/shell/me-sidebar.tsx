@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useContext, useMemo, useState } from "react"
+import * as m from "#paraglide/messages"
 import { QueryClientContext } from "@tanstack/react-query"
 import { startChannelSwitchTimer } from "@/lib/community/navigation/channel-switch-telemetry"
 import { useCommunityRuntime } from "@/stores/community/runtime"
@@ -122,7 +123,15 @@ function MeDmSidebar({
     const nextPinned = !dm.pinnedAt
     pinDm.mutate(
       { channelId: dm.id, pinned: nextPinned },
-      { onError: (error) => toastApiError(error, nextPinned ? "Failed to pin conversation" : "Failed to unpin conversation") },
+      {
+        onError: (error) =>
+          toastApiError(
+            error,
+            nextPinned
+              ? m.community_shell_sidebar_pin_conversation_failed()
+              : m.community_shell_sidebar_unpin_conversation_failed(),
+          ),
+      },
     )
   }, [pinDm])
   const retryDms = useCallback(() => { void refetch({ cancelRefetch: false }) }, [refetch])

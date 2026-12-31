@@ -2,6 +2,7 @@
 
 import { common_action_reload } from "#paraglide/messages/common_action_reload"
 import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
+import { community_shell_profile_timeout } from "#paraglide/messages/community_shell_profile_timeout"
 import { errors_profile_load_failed } from "#paraglide/messages/errors_profile_load_failed"
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared"
@@ -177,7 +178,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       else signal.addEventListener("abort", onSignalAbort, { once: true })
       const timer = setTimeout(() => {
         timedOut = true
-        timeoutController.abort(new DOMException("Timed out loading your profile", "TimeoutError"))
+        timeoutController.abort(new DOMException(community_shell_profile_timeout(), "TimeoutError"))
       }, SELF_PROFILE_FETCH_TIMEOUT_MS)
       const isInitialBoot = bootMeasuredViewerRef.current !== viewerId
       const trackColdBootFetch = !hasCanonicalSelf
@@ -241,7 +242,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         return { id: profile.id }
       } catch (error) {
         const effectiveError = timedOut
-          ? new DOMException("Timed out loading your profile", "TimeoutError")
+          ? new DOMException(community_shell_profile_timeout(), "TimeoutError")
           : error
         if (
           trackColdBootFetch

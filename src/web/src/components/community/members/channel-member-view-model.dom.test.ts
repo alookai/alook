@@ -7,6 +7,10 @@ import { canonicalChannelMembershipRow, channelMembershipKey } from "@/lib/commu
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { communityKeys } from "@/lib/query-keys"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
+import { toast } from "sonner"
+import { toastApiError } from "@/lib/api/client"
 import { AddMembersDialog } from "./add-members-dialog"
 import { useChannelMemberViewModel } from "./channel-member-view-model"
 import { useAddableMembers, useChannelMembers } from "@/hooks/community/use-channel-members"
@@ -1058,5 +1062,57 @@ describe("useChannelMemberViewModel", () => {
     await waitFor(() => expect(latestModel().memberPanelProps.hiddenBotIds).toEqual(new Set(["bot_srv_own"])))
     expect(latestModel().memberPanelProps.hiddenBotScope).toBe("server")
     view.unmount()
+  })
+
+  it("emits localized role update toasts, guards retired views, and localizes restricted bot reason", () => {
+    setLocale("zh-CN", { reload: false })
+    try {
+      mocks.viewerRole = "owner"
+      mocks.serverMembers = [member("viewer_1", "Viewer"), member("u2", "Bob")]
+      mocks.channelMembers.set("channel_1", [member("viewer_1", "Viewer")])
+      mocks.addableMembers = [{
+        userId: "bot_restricted",
+        name: "Restricted Bot",
+        avatar: "R",
+        addRestrictedReason: "owner_not_in_channel",
+      }]
+
+      const view = rtlRender(renderHarness(props({
+        serverId: "server_1",
+        channelId: "channel_1",
+        currentServer: privateServer(["channel_1"]),
+      })))
+      act(() => { latestModel().memberPanelProps.onAddMember?.() })
+
+      const dialogCall = mockedAddMembersDialog.mock.calls.at(-1)?.[0] as {
+        candidates: Array<{ userId: string; disabledReason?: string }>
+      }
+      expect(dialogCall.candidates[0]?.disabledReason).toBe(
+        m.community_members_dialog_add_bot_owner_first(),
+      )
+
+      const boom = new Error("boom")
+      latestModel().memberPanelProps.onSetRole?.("mem_u2", "admin")
+      const opts = mocks.setMemberRole.mock.calls.at(-1)?.[1] as {
+        onSuccess?: () => void
+        onError?: (e: unknown) => void
+      }
+      opts?.onSuccess?.()
+      expect(vi.mocked(toast)).toHaveBeenCalledWith(m.community_shell_sidebar_role_updated())
+      opts?.onError?.(boom)
+      expect(vi.mocked(toastApiError)).toHaveBeenCalledWith(
+        boom,
+        m.community_shell_sidebar_role_update_failed(),
+        expect.any(Function),
+      )
+
+      // Retired view suppresses success toast silently
+      vi.mocked(toast).mockClear()
+      view.unmount()
+      opts?.onSuccess?.()
+      expect(vi.mocked(toast)).not.toHaveBeenCalled()
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

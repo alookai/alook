@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { useCallback, useEffect, type CSSProperties, type ReactNode } from "react"
@@ -22,7 +23,7 @@ import type { ComposerProps } from "@/components/community/messages/composer/com
 import { ForumSurface } from "@/components/community/channels/forum/forum-surface"
 import {
   ChannelReadOnlyWriterNotice,
-  PRIVATE_CHANNEL_LEAVE_DESCRIPTION,
+  getPrivateChannelLeaveDescription,
 } from "../channel-read-only"
 import type { Member } from "@/lib/community/models/people"
 import type { MessageHeaderTitleState } from "../message-header"
@@ -162,7 +163,7 @@ export function ForumChannelSurface({
           tools={{ threads: false, pinned: false }}
           isPrivate={isPrivate}
           isReadOnly={isReadOnly}
-          leaveDescription={isPrivate ? PRIVATE_CHANNEL_LEAVE_DESCRIPTION : undefined}
+          leaveDescription={isPrivate ? getPrivateChannelLeaveDescription() : undefined}
           showLeave={canShowLeaveChannel}
           onLeave={onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent?.() } : undefined}
         />
@@ -214,7 +215,10 @@ export function ForumChannelSurface({
                   previousTags: post.tags ?? [],
                   tags,
                 },
-                { onError: (error) => toastApiError(error, "Failed to update tags", assertActive) },
+                {
+                  onError: (error) =>
+                    toastApiError(error, m.community_channels_forum_update_tags_failed(), assertActive),
+                },
               )
             }}
             canDeletePost={(post) => post.authorId === viewer.id ? true : viewerRole === undefined ? undefined : canManage}
@@ -229,7 +233,10 @@ export function ForumChannelSurface({
                   threadId: post.id,
                   openerMessageId: post.openerMessageId,
                 },
-                { onError: (error) => toastApiError(error, "Failed to delete post", assertActive) },
+                {
+                  onError: (error) =>
+                    toastApiError(error, m.community_channels_forum_delete_post_failed(), assertActive),
+                },
               )
             }}
             onTogglePinPost={(post) => {
@@ -247,7 +254,9 @@ export function ForumChannelSurface({
                 {
                   onError: (error) => toastApiError(
                     error,
-                    nextPinned ? "Failed to pin post" : "Failed to unpin post",
+                    nextPinned
+                      ? m.community_channels_forum_pin_post_failed()
+                      : m.community_channels_forum_unpin_post_failed(),
                     assertActive,
                   ),
                 },

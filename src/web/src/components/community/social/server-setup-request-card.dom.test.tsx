@@ -140,4 +140,20 @@ describe("ServerSetupRequestCard", () => {
     expect(screen.getByText("Declined")).toBeInTheDocument()
     declineView.unmount()
   })
+
+  it("renders singular localized member count for a single-member server setup request", async () => {
+    const m = await import("#paraglide/messages")
+    const { setLocale } = await import("#paraglide/runtime")
+    setLocale("zh-CN", { reload: false })
+    try {
+      const single = fixture({ members: [fixture().members[0]!] })
+      const view = render(
+        <ServerSetupRequestCard request={single} messageId="msg-one" viewerUserId="owner-1" />,
+      )
+      expect(view.getByText(m.community_social_invite_member_count_one())).toBeInTheDocument()
+      view.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
+  })
 })

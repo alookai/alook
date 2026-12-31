@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react"
+import * as m from "#paraglide/messages"
 import { hashKey, useMutation, useQuery, useQueryClient, type QueryState } from "@tanstack/react-query"
 import {
   canManageServer,
@@ -338,8 +339,8 @@ export function useReadOnlyChannelPosters({
       toastApiError(
         error,
         input.permission === null
-          ? "Failed to reset channel permission"
-          : "Failed to update channel permission",
+          ? m.community_channels_header_perm_reset_failed()
+          : m.community_channels_header_perm_update_failed(),
       )
     },
     onSettled: (input) => {

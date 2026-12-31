@@ -1,6 +1,7 @@
 "use client"
 import { overlayLoad } from "@/lib/overlay-load"
 import { community_shell_rail_add_server } from "#paraglide/messages/community_shell_rail_add_server"
+import * as msg from "#paraglide/messages"
 import { community_shell_rail_download_app } from "#paraglide/messages/community_shell_rail_download_app"
 import {
   community_shell_rail_drag_instructions,
@@ -316,7 +317,7 @@ function ServerRailContent({
   const serverIds = useMemo(() => new Set(servers.map((server) => server.id)), [servers])
   const claimMutation = useCallback(() => {
     if (railMutation.isCommandPending()) {
-      announce("A server rail move is already being saved")
+      announce(msg.community_shell_rail_move_saving())
       return false
     }
     return true
@@ -467,7 +468,7 @@ function ServerRailContent({
             for (const [id, open] of expansionOverrides.get()) { if (open) restored.add(id); else restored.delete(id) }
             return [...restored].filter((id) => !created.has(id))
           })
-          announce(`${label} failed and was rolled back`)
+          announce(msg.community_shell_rail_move_rolled_back({ label }))
         },
         onSettled: () => {
           try { assertUI() } catch { return }
@@ -579,8 +580,12 @@ function ServerRailContent({
 
   const homeBadgeCount = Math.max(0, Math.floor(homeUnreadCount))
   const homeDisplayCount = homeBadgeCount > 99 ? "99+" : String(homeBadgeCount)
-  const homeAriaLabel = homeBadgeCount > 0 ? `Home, ${homeDisplayCount} unread` : "Home"
-  const homeTooltipLabel = homeBadgeCount > 0 ? `Home · ${homeDisplayCount} unread` : "Home"
+  const homeAriaLabel = homeBadgeCount > 0
+    ? msg.community_shell_rail_home_aria_unread({ count: homeDisplayCount })
+    : msg.seo_home_breadcrumb()
+  const homeTooltipLabel = homeBadgeCount > 0
+    ? msg.community_shell_rail_home_tooltip_unread({ count: homeDisplayCount })
+    : msg.seo_home_breadcrumb()
 
   const home = (
     <Tooltip>
@@ -823,7 +828,7 @@ function ServerRailContent({
 
   return (
     <ServerRailFrame
-      ariaLabel="Server navigation"
+      ariaLabel={msg.community_shell_rail_server_navigation()}
       home={home}
       items={items}
       footer={serverListPending ? undefined : footer}

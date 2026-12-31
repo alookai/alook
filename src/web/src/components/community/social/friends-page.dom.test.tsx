@@ -673,4 +673,72 @@ describe("FriendsPage explicit friend removal with confirmation", () => {
     fireEvent.click(retryBtn)
     await waitFor(() => expect(onAccept).toHaveBeenCalledTimes(2))
   })
+
+  it("displays localized friend, pending, and blocked relationship labels in search results", async () => {
+    const m = await import("#paraglide/messages")
+    const { setLocale } = await import("#paraglide/runtime")
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared")
+    setLocale("zh-CN", { reload: false })
+    const { client, registry } = await createCommunityQueryOwner()
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      users: [
+        { id: "u-friend", name: "Alpha", discriminator: "0001", image: null, avatarVersion: 1 },
+        { id: "u-pending", name: "Beta", discriminator: "0002", image: null, avatarVersion: 1 },
+        { id: "u-blocked", name: "Gamma", discriminator: "0003", image: null, avatarVersion: 1 },
+      ],
+    }), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION),
+      },
+    }))
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      const view = render(
+        <QueryClientProvider client={client} registry={registry} retainOwner>
+          <FriendsPage
+            friends={[{
+              id: "f-1",
+              userId: "u-friend",
+              name: "Alpha",
+              discriminator: "0001",
+              avatar: "A",
+              avatarVersion: 1,
+              status: "online",
+              sub: "",
+            }]}
+            pending={[{
+              id: "p-1",
+              userId: "u-pending",
+              name: "Beta",
+              avatar: "B",
+              avatarVersion: 1,
+              kind: "outgoing",
+            }]}
+            blocked={[{
+              id: "b-1",
+              userId: "u-blocked",
+              name: "Gamma",
+              avatar: "G",
+              avatarVersion: 1,
+            }]}
+            activeTab="new"
+          />
+        </QueryClientProvider>,
+      )
+      const input = view.getByPlaceholderText(m.community_social_friends_username_placeholder())
+      fireEvent.change(input, { target: { value: "alp" } })
+      await waitFor(
+        () => expect(view.getByText(m.community_social_friends_rel_blocked())).toBeInTheDocument(),
+        { timeout: 3000 },
+      )
+      expect(view.getAllByText(m.community_social_friends_tab()).length).toBeGreaterThanOrEqual(1)
+      expect(view.getByText(m.community_social_friends_rel_pending())).toBeInTheDocument()
+      view.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+      setLocale("en", { reload: false })
+    }
+  })
 })

@@ -1,5 +1,6 @@
 "use client"
 
+import { community_social_audit_running } from "#paraglide/messages/community_social_audit_running"
 import {
   community_social_bot_audit_active_sr,
 } from "#paraglide/messages/community_social_bot_audit_active_sr"
@@ -212,7 +213,11 @@ export function BotAuditActiveRow({
         role={!showTime ? "status" : undefined}
         aria-label={community_social_bot_audit_in_progress_aria()}
       >
-        {showTime && <span className={tone === "note" ? "mr-1 text-xs text-black" : "mr-1 text-xs text-primary/70"}>running</span>}
+        {showTime && (
+          <span className={tone === "note" ? "mr-1 text-xs text-black" : "mr-1 text-xs text-primary/70"}>
+            {community_social_audit_running()}
+          </span>
+        )}
         {!showTime ? <ThreeBodyIndicator /> : [0, 1, 2].map((index) => (
           <span
             key={index}

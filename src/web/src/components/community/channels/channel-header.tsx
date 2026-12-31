@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { common_action_back } from "#paraglide/messages/common_action_back"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_label_name } from "#paraglide/messages/common_label_name"
@@ -71,6 +72,7 @@ import type { RightPanel } from "@/components/community/shell/panel-types"
 import type { EntityKind } from "@/lib/community/models/navigation"
 import { tid } from "@/lib/community/testids"
 import { DELETE_BOT_CHAT_DIALOG_COPY } from "@/lib/community/channels/dm-cache"
+import { getNotifLevelCopy } from "@/lib/community/channels/notif-level-copy"
 import {
   MessageHeader,
   MessageHeaderMobileBack,
@@ -190,11 +192,11 @@ export function ChannelHeader({
   const canRename = Boolean(onRename && titleState === "ready")
   const showMobileRenameInMenu = Boolean(canRename && mobileBack)
   const statusTooltip = isPrivate && isReadOnly
-    ? "Private · Read-only channel"
+    ? m.community_channels_header_private_readonly()
     : isPrivate
-      ? "Private channel"
+      ? m.community_bots_memberships_private_channel_aria()
       : isReadOnly
-        ? "Read-only channel"
+        ? m.community_settings_channel_read_only_aria()
         : undefined
   const leading = (
     <span data-channel-header-full className="contents">
@@ -260,7 +262,9 @@ export function ChannelHeader({
           <TopicTag
             {...(topicInteractive ? {
               type: "button" as const,
-              "aria-label": topicLabel ? `Edit topic: ${topicLabel}` : "Edit topic",
+              "aria-label": topicLabel
+                ? m.community_channels_header_edit_topic_named({ topic: topicLabel })
+                : m.community_channels_header_edit_topic(),
               onClick: () => setRenameOpen(true),
             } : {})}
             data-slot="channel-header-topic"
@@ -323,7 +327,7 @@ export function ChannelHeader({
     conversationKind ?? (kind === "thread" ? "thread" : "channel")
   const actions = (
     <span data-channel-header-full className="contents">
-      {tools?.members !== false && tool("members", Users, "Member list")}
+      {tools?.members !== false && tool("members", Users, m.community_shell_member_list_tooltip())}
       <ChannelNotifDropdown
         conversationKind={resolvedConversationKind}
         level={notifLevel ?? (noServerDefaultNotif ? "All Messages" : USE_SERVER_DEFAULT)}
@@ -342,7 +346,7 @@ export function ChannelHeader({
         showThreads={tools?.threads !== false}
         showPinned={tools?.pinned !== false}
         onMobileRename={showMobileRenameInMenu ? () => setRenameOpen(true) : undefined}
-        mobileRenameLabel={renameTitle ?? "Rename"}
+        mobileRenameLabel={renameTitle ?? community_machines_accounts_rename()}
         onLeave={onLeave}
         showLeave={showLeave}
         onDissolve={onDissolve}
@@ -423,7 +427,9 @@ function ChannelOverflowMenu({
     }
   }
 
-  const moreOptionsLabel = conversationKind === "channel" ? "More channel options" : "More options"
+  const moreOptionsLabel = conversationKind === "channel"
+    ? m.community_channels_header_more_channel_options()
+    : m.community_channels_header_more_options()
   const triggerButton = (
     <Button
       variant="ghost"
@@ -522,7 +528,7 @@ function ChannelOverflowMenu({
               title: community_bots_local_triggers_delete_title({ name: channel }),
               description: community_channels_delete_group_desc(),
               confirmLabel: community_channels_delete_group(),
-              loadingLabel: "Deleting…",
+              loadingLabel: m.community_bots_local_triggers_delete_loading(),
               disabled: !onDissolve,
             }
           : confirmMode === "delete"
@@ -530,7 +536,7 @@ function ChannelOverflowMenu({
                 title: deleteTitle ?? community_bots_local_triggers_delete_title({ name: channel }),
                 description: deleteDescription ?? DELETE_BOT_CHAT_DIALOG_COPY.description,
                 confirmLabel: deleteLabel ?? community_bots_local_triggers_delete_action(),
-                loadingLabel: "Deleting…",
+                loadingLabel: m.community_bots_local_triggers_delete_loading(),
                 disabled: !onDelete,
               }
             : {
@@ -544,7 +550,7 @@ function ChannelOverflowMenu({
                   ? community_channels_leave_thread_desc()
                   : community_channels_leave_group_desc()),
                 confirmLabel: community_members_leave(),
-                loadingLabel: "Leaving…",
+                loadingLabel: m.community_bots_memberships_leaving(),
                 disabled: !onLeave,
               }
         return (
@@ -609,7 +615,7 @@ function ChannelNotifDropdown({
   onSetLevel,
   includeServerDefault = true,
   inheritedLevel,
-  defaultLabel = "Use default",
+  defaultLabel = m.community_channels_notif_use_default(),
   defaultHint,
 }: {
   conversationKind: ChannelHeaderConversationKind
@@ -628,41 +634,41 @@ function ChannelNotifDropdown({
   const isMentionsOnly = effectiveLevel === MENTIONS_LEVEL
   const notifState = isMuted ? "muted" : isMentionsOnly ? "mentions" : "all"
   const inheritedOption = inheritedLevel ? NOTIF_LEVELS.find((l) => l.display === inheritedLevel) : undefined
+  const inheritedCopy = inheritedOption ? getNotifLevelCopy(inheritedOption.value) : undefined
   const options: { value: ChannelNotifLevel; label: string; hint?: string }[] = [
     ...(includeServerDefault
       ? [{
           value: USE_SERVER_DEFAULT,
           label: defaultLabel,
           hint: defaultHint ?? (
-            inheritedOption
-              ? community_channels_notif_currently({ label: inheritedOption.label })
+            inheritedCopy
+              ? community_channels_notif_currently({ label: inheritedCopy.label })
               : undefined
           ),
         }]
       : []),
-    ...NOTIF_LEVELS.map((l) => ({ value: l.display, label: l.label, hint: l.hint })),
+    ...NOTIF_LEVELS.map((l) => ({ value: l.display, ...getNotifLevelCopy(l.value) })),
   ]
   const unmuteTarget: ChannelNotifLevel = includeServerDefault && inheritedLevel !== MUTED_LEVEL
     ? USE_SERVER_DEFAULT
     : "All Messages"
-  const scopePrefix =
-    conversationKind === "group"
-      ? "Group"
-      : conversationKind === "thread"
-        ? "Thread"
-        : "Channel"
   const muteToggleLabel =
     conversationKind === "group"
       ? (isMuted ? community_channels_unmute_group() : community_channels_mute_group())
       : conversationKind === "thread"
         ? (isMuted ? community_channels_unmute_thread() : community_channels_mute_thread())
         : (isMuted ? community_channels_unmute_channel() : community_channels_mute_channel())
-  const notifLabel = `${scopePrefix} notifications`
+  const notifLabel =
+    conversationKind === "group"
+      ? m.community_channels_notif_group()
+      : conversationKind === "thread"
+        ? m.community_channels_notif_thread()
+        : m.community_channels_notif_channel()
   const tooltipLabel = isMuted
-    ? `${notifLabel} · Muted`
+    ? m.community_channels_notif_tooltip_muted({ notifLabel })
     : isMentionsOnly
-      ? `${notifLabel} · Mentions & replies`
-      : `${notifLabel} · Every message`
+      ? m.community_channels_notif_tooltip_mentions({ notifLabel })
+      : m.community_channels_notif_tooltip_all({ notifLabel })
   const triggerButton = (
     <Button
       variant="ghost"

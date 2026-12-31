@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import {
   community_members_add_empty_all_in_desc,
 } from "#paraglide/messages/community_members_add_empty_all_in_desc"
@@ -37,20 +38,20 @@ export function ChannelAddMembersDialog({
   const { members: addable } = addableQuery
   const addMember = useAddChannelMember(channelId)
 
-  const candidates = addable.map((m) => ({
-    userId: m.userId,
-    name: m.name ?? null,
-    avatar: m.avatar,
+  const candidates = addable.map((member) => ({
+    userId: member.userId,
+    name: member.name ?? null,
+    avatar: member.avatar,
     disabledReason:
-      m.addRestrictedReason === "owner_not_in_channel"
-        ? "Add this bot's owner first"
+      member.addRestrictedReason === "owner_not_in_channel"
+        ? m.community_members_dialog_add_bot_owner_first()
         : undefined,
   }))
 
   return (
     <AddMembersDialog
       title={community_members_add_to_channel_title({ channelName })}
-      subtitle="Added members can access this channel."
+      subtitle={m.community_members_dialog_access_subtitle()}
       candidates={candidates}
       hiddenBotIds={hiddenBotIds.size > 0 ? hiddenBotIds : undefined}
       emptyDescription={

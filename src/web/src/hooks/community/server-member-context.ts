@@ -1,7 +1,7 @@
 "use client"
 
 import { createContext, createElement, useMemo, type ReactNode } from "react"
-import { displayName, UNAVAILABLE_MEMBER } from "@/lib/community/social/display-name"
+import { displayName, getUnavailableMemberLabel } from "@/lib/community/social/display-name"
 import { useServerMemberBase, type UseServerMembersBase } from "./use-server-members"
 
 type SharedServerMemberState = {
@@ -33,7 +33,7 @@ export function useMemoizedMemberNameResolver(members: ReadonlyArray<{ userId?: 
         if (key && !namesById.has(key)) namesById.set(key, displayName({ name }))
       }
     }
-    return (userId: string) => namesById.get(userId) ?? UNAVAILABLE_MEMBER
+    return (userId: string) => namesById.get(userId) ?? getUnavailableMemberLabel()
   }, [memberNameKey])
 }
 

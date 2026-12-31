@@ -621,4 +621,95 @@ describe("MemberList deferred scroll-element attachment", () => {
     expect(emptyTabsView.getByText("Everyone here has access.")).toBeVisible()
     emptyTabsView.unmount()
   })
+
+  it("emits localized error toasts when kick, leave, or remove member mutations fail", async () => {
+    const m = await import("#paraglide/messages")
+    const { setLocale } = await import("#paraglide/runtime")
+    const apiClient = await import("@/lib/api/client")
+    const toastErrSpy = vi.spyOn(apiClient, "toastApiError").mockImplementation(() => {})
+    setLocale("zh-CN", { reload: false })
+    try {
+      const { client, registry } = await createCommunityQueryOwner("u-1")
+      const boom = new Error("boom")
+      const roster: Member[] = [
+        makeMember({ id: "m-1", userId: "u-1", name: "Viewer", role: "owner" }),
+        makeMember({ id: "m-2", userId: "u-2", name: "Bob", role: "member" }),
+      ]
+      // 1. Kick error (server menu without channelAccess)
+      const kickView = render(
+        <CommunityTestProvider client={client} registry={registry} userId="u-1" retainOwner>
+          <CurrentUserProvider initialUser={{ ...VIEWER_USER, id: "u-1" }}>
+            <MemberList
+              scopeId="member-list-kick-error"
+              members={roster}
+              myRole="owner"
+              currentUserId="u-1"
+              onKick={vi.fn().mockRejectedValue(boom)}
+            />
+          </CurrentUserProvider>
+        </CommunityTestProvider>,
+      )
+      const removeBobLabel = m.community_members_remove_member({ name: "Bob" })
+      fireEvent.contextMenu(kickView.getByTestId(tid.memberRow("u-2")))
+      fireEvent.click(await waitFor(() => screen.getByRole("menuitem", { name: removeBobLabel })))
+      fireEvent.click(await waitFor(() => screen.getByRole("button", { name: m.common_action_remove() })))
+      await waitFor(() => {
+        expect(toastErrSpy).toHaveBeenCalledWith(
+          boom,
+          m.community_members_list_remove_member_failed(),
+          expect.any(Function),
+        )
+      })
+      kickView.unmount()
+
+      // 2 & 3. Remove from channel + leave channel errors
+      const view = render(
+        <CommunityTestProvider client={client} registry={registry} userId="u-1" retainOwner>
+          <CurrentUserProvider initialUser={{ ...VIEWER_USER, id: "u-1" }}>
+            <MemberList
+              scopeId="member-list-channel-errors"
+              members={roster}
+              myRole="owner"
+              currentUserId="u-1"
+              manageContext={{
+                viewerUserId: "u-1",
+                viewerIsCreator: true,
+                unitLabel: "Launch",
+                unitKind: "channel",
+                onLeave: vi.fn().mockRejectedValue(boom),
+                onRemove: vi.fn().mockRejectedValue(boom),
+              }}
+            />
+          </CurrentUserProvider>
+        </CommunityTestProvider>,
+      )
+
+      fireEvent.contextMenu(view.getByTestId(tid.memberRow("u-2")))
+      fireEvent.click(await waitFor(() => screen.getByRole("menuitem", { name: removeBobLabel })))
+      fireEvent.click(await waitFor(() => screen.getByRole("button", { name: m.common_action_remove() })))
+      await waitFor(() => {
+        expect(toastErrSpy).toHaveBeenCalledWith(
+          boom,
+          m.community_members_list_remove_failed(),
+          expect.any(Function),
+        )
+      })
+
+      fireEvent.contextMenu(view.getByTestId(tid.memberRow("u-1")))
+      fireEvent.click(await waitFor(() => screen.getByRole("menuitem", { name: m.community_members_leave() })))
+      fireEvent.click(await waitFor(() => screen.getByRole("button", { name: m.community_members_leave() })))
+      await waitFor(() => {
+        expect(toastErrSpy).toHaveBeenCalledWith(
+          boom,
+          m.community_members_list_leave_failed(),
+          expect.any(Function),
+        )
+      })
+
+      view.unmount()
+    } finally {
+      toastErrSpy.mockRestore()
+      setLocale("en", { reload: false })
+    }
+  })
 })

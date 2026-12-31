@@ -1,6 +1,9 @@
 "use client"
 
 import { useCallback, useMemo, useRef, useState, type RefObject } from "react"
+import {
+  community_channels_group_create_retry,
+} from "#paraglide/messages/community_channels_group_create_retry"
 import type { MentionType } from "@alook/shared"
 import type { ComposerHandle, ComposerSendMeta } from "@/components/community/messages/composer/composer-types"
 import type { AcceptDmMessageArgs, DmSendReceipt } from "@/hooks/community/use-dm-message-sender"
@@ -182,7 +185,9 @@ export function useDmMentionGroup({
         if (isAbortError(err)) {
           setPromptState((cur) => (cur?.id === promptId ? null : cur))
         } else {
-          const message = err instanceof Error && err.message ? err.message : "Couldn’t create group chat. Try again."
+          const message = err instanceof Error && err.message
+            ? err.message
+            : community_channels_group_create_retry()
           setPromptState((cur) => (cur?.id === promptId ? { ...cur, creating: false, error: message } : cur))
         }
       } finally {

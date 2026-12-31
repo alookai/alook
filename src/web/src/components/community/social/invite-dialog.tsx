@@ -82,7 +82,6 @@ const INVITE_ORIGIN =
   typeof window !== "undefined" ? window.location.origin : ""
 const INVITE_FRIEND_ROW_ESTIMATE = 60
 const MAX_EXPIRY_CLOCK_SKEW_BUFFER_MS = 2 * 60 * 1000
-const CREATE_INVITE_ERROR_FALLBACK = "Couldn't create invite link."
 
 const INVITE_EXPIRY_PRESETS = [
   { value: "30m", getLabel: () => msg.community_social_invite_expiry_minutes({ count: 30 }), ms: 30 * 60 * 1000 },
@@ -133,12 +132,16 @@ export function formatInviteLinkSummary(
   const expiryText = invite.expiresAt
     ? (() => {
         const formatted = formatExpiryTime(invite.expiresAt, nowMs)
-        return formatted === "expired" ? "Expired" : `Expires ${formatted}`
+        return formatted === "expired"
+          ? msg.community_social_email_status_expired()
+          : msg.community_social_invite_expires_at({ time: formatted })
       })()
-    : "Never expires"
+    : msg.community_social_invite_never_expires()
   const usesText = invite.maxUses != null
-    ? `${invite.uses ?? 0} / ${invite.maxUses} ${invite.maxUses === 1 ? "use" : "uses"}`
-    : "Unlimited uses"
+    ? (invite.maxUses === 1
+      ? msg.community_social_invite_uses_count_one({ used: invite.uses ?? 0, max: invite.maxUses })
+      : msg.community_social_invite_uses_count_many({ used: invite.uses ?? 0, max: invite.maxUses }))
+    : msg.community_social_invite_unlimited_uses()
   return `${expiryText} · ${usesText}`
 }
 
@@ -221,7 +224,7 @@ export async function awaitCommittedInvite(
   receipt: DmSendReceipt,
   onCommitted: () => void = () => { void captureProductAnalytics({ event: "human_invitation_sent" }) },
 ) {
-  if (!receipt.accepted) throw new Error("Couldn't send invite")
+  if (!receipt.accepted) throw new Error(msg.community_social_invite_send_failed())
   const committed = await receipt.committed
   if (!committed.ok) throw committed.error
   onCommitted()
@@ -335,11 +338,11 @@ export function InviteDialog({
   )
   const resolveFailure =
     currentResolution && resolver.error && !isAbortError(resolver.error)
-      ? formatApiError(resolver.error, CREATE_INVITE_ERROR_FALLBACK)
+      ? formatApiError(resolver.error, msg.community_social_invite_create_link_failed())
       : null
   const inviteListFailure =
     !activeInvite && invitesQuery.isError && !isAbortError(invitesQuery.error)
-      ? formatApiError(invitesQuery.error, "Couldn't load invite link.")
+      ? formatApiError(invitesQuery.error, msg.community_social_invite_load_link_failed())
       : null
   const initialLinkFailure = !token ? (resolveFailure ?? inviteListFailure) : null
   const resolveInvite = resolver.mutate
@@ -397,7 +400,7 @@ export function InviteDialog({
         if (intent === "permanent") {
           notifyPermanentSwitch()
         } else {
-          toast.success("New invite link created")
+          toast.success(msg.community_social_invite_link_created())
         }
       },
       onError: (error) => {
@@ -406,8 +409,9 @@ export function InviteDialog({
           ui.setState((state) => ({ ...state, createIntent: null }))
           return
         }
-        toastApiError(error, CREATE_INVITE_ERROR_FALLBACK, assert)
-        const message = formatApiError(error, CREATE_INVITE_ERROR_FALLBACK).message
+        const fallback = msg.community_social_invite_create_link_failed()
+        toastApiError(error, fallback, assert)
+        const message = formatApiError(error, fallback).message
         ui.setState((state) => ({ ...state, createIntent: null, createFailure: { intent, message } }))
       },
     })
@@ -462,7 +466,9 @@ export function InviteDialog({
     },
     onError: (error, intent) => {
       try { intent.assert() } catch { return }
-      const fallback = intent.kind === "bot-add" ? "Couldn't add bot" : "Couldn't send invite"
+      const fallback = intent.kind === "bot-add"
+        ? msg.community_social_invite_add_bot_failed()
+        : msg.community_social_invite_send_failed()
       toastApiError(error, fallback, intent.assert)
     },
   })
@@ -513,7 +519,7 @@ export function InviteDialog({
     onError: (_error, intent) => {
       try {
         intent.assert()
-        toast.error("Couldn't copy — copy manually")
+        toast.error(msg.community_social_invite_copy_manual())
       } catch {}
     },
   })
@@ -583,7 +589,7 @@ export function InviteDialog({
       >
         <PeoplePickerHeader
           title={msg.home_demo_invite_friends_heading({ serverName })}
-          subtitle="Send a direct invite or share a link below."
+          subtitle={msg.community_social_invite_direct_subtitle()}
         />
 
         <div className="px-5 pt-3 pb-2">
@@ -614,8 +620,13 @@ export function InviteDialog({
                 <PeoplePickerRowsSkeleton secondaryLine actionClassName="w-16" />
               </div>
             )}
-            errorMessage={getErrorMessage(friendsQuery.error, "Couldn't load friends.")}
-            emptyMessage={friendsQuery.totalFriends === 0 ? "You don't have any friends to invite yet." : "No friends to invite — everyone you know is already here."}
+            errorMessage={getErrorMessage(
+              friendsQuery.error,
+              msg.community_channels_group_load_friends_failed(),
+            )}
+            emptyMessage={friendsQuery.totalFriends === 0
+              ? msg.community_social_invite_no_friends_yet()
+              : msg.community_social_invite_no_friends_left()}
             retrying={friendsQuery.isFetching}
             refreshFailed={friendsQuery.data !== undefined && friendsQuery.isError}
             onRetry={() => { void friendsQuery.refetch() }}

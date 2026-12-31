@@ -1,6 +1,9 @@
 "use client"
 
 import { community_channels_add_members } from "#paraglide/messages/community_channels_add_members"
+import {
+  community_channels_readonly_private_empty_hint,
+} from "#paraglide/messages/community_channels_readonly_private_empty_hint"
 import { useMemo } from "react"
 import { useBreakpoint, type Breakpoint } from "@/hooks/use-mobile"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
@@ -8,16 +11,13 @@ import { UserPlus } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { EntityIcon } from "@/components/community/entity-icon"
 import { trackEmptyStateCtaClick } from "@/hooks/community/use-empty-state-telemetry"
-import { PRIVATE_CHANNEL_LEAVE_DESCRIPTION } from "./channel-read-only"
+import { getPrivateChannelLeaveDescription } from "./channel-read-only"
 import {
   ChannelMessageSurfaceShell,
   useChannelRightPanel,
   useChannelSurfaceFeed,
   type SharedChannelSurfaceProps,
 } from "./channel-message-surface"
-
-const PRIVATE_CHANNEL_SOLO_MESSAGE =
-  "Only you are in this private channel — add members or bots to start chatting."
 
 function isSoloPrivateChannelViewer({
   isPrivateChannel,
@@ -122,7 +122,9 @@ export function TextChannelSurface(props: SharedChannelSurfaceProps & {
         <EntityIcon kind="text" className="text-xl text-muted-foreground" />
       </div>
       <h2 className="text-2xl font-semibold leading-tight">{channelName}</h2>
-      <p className="mt-1 text-sm text-muted-foreground">{PRIVATE_CHANNEL_SOLO_MESSAGE}</p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {community_channels_readonly_private_empty_hint()}
+      </p>
       {canAddSoloPrivateMembers && memberPanelProps.onAddMember ? (
         <div className="mt-4">
           <Button
@@ -159,7 +161,7 @@ export function TextChannelSurface(props: SharedChannelSurfaceProps & {
       mobileBack={onNavigateParent}
       isPrivate={isPrivate}
       isReadOnly={isReadOnly}
-      leaveDescription={isPrivate ? PRIVATE_CHANNEL_LEAVE_DESCRIPTION : undefined}
+      leaveDescription={isPrivate ? getPrivateChannelLeaveDescription() : undefined}
       showLeave={canShowLeaveChannel}
       onLeave={handleLeaveChannel}
     />

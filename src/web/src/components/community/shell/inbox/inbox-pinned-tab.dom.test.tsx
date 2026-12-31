@@ -146,4 +146,37 @@ describe("InboxPinnedTab", () => {
     expect(view.getByTestId(tid.inboxFriendRequestReject("fr-rejecting"))).toBeDisabled()
     view.unmount()
   })
+
+  it("renders localized multi-chat header and group DM fallback previews", async () => {
+    const m = await import("#paraglide/messages")
+    const { setLocale } = await import("#paraglide/runtime")
+    setLocale("zh-CN", { reload: false })
+    try {
+      const groupWithCount: InboxPinnedDm = {
+        ...pinnedDmFixture,
+        channelId: "g-1",
+        kind: "group_dm",
+        name: "Design",
+        preview: "",
+        memberCount: 4,
+      }
+      const groupWithoutCount: InboxPinnedDm = {
+        ...pinnedDmFixture,
+        channelId: "g-2",
+        kind: "group_dm",
+        name: "Ops",
+        preview: "",
+        memberCount: undefined,
+      }
+      const view = render(createElement(InboxPinnedTab, {
+        pinnedDms: [groupWithCount, groupWithoutCount],
+      }))
+      expect(view.getByText(m.community_shell_inbox_pinned_chat_many({ count: 2 }))).toBeInTheDocument()
+      expect(view.getByText(m.community_shell_quick_switcher_group_members({ count: 4 }))).toBeInTheDocument()
+      expect(view.getByText(m.community_shell_inbox_group_chat())).toBeInTheDocument()
+      view.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
+  })
 })

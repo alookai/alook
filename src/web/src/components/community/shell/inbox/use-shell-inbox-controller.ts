@@ -1,4 +1,5 @@
 "use client"
+import { community_shell_inbox_reply_sent } from "#paraglide/messages/community_shell_inbox_reply_sent"
 import { compareAsciiSqliteBinary, type CommunityMessageRead } from "@alook/shared"
 import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { webSdk } from "@/lib/alook-sdk"
@@ -598,7 +599,7 @@ export function useShellInboxController({
       messageId: todo.messageId,
       content,
       nonce,
-      toastMessage: "Reply sent",
+      toastMessage: community_shell_inbox_reply_sent(),
     })
   ), [submitInboxDecisionCard])
 

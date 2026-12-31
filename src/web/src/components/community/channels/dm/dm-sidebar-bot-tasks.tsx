@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import {
   community_bots_local_triggers_delete_loading,
 } from "#paraglide/messages/community_bots_local_triggers_delete_loading"
@@ -227,7 +228,12 @@ export function DmSidebarBotTasksFolder({
               } : {})}
               data-slot="dm-bot-tasks-row" data-task-status={task.status} data-active={isActive ? "true" : undefined}
               data-testid={testIds ? testIds.row(task.id) : tid.dmBotTasksRow(task.id)}
-              title={`${working ? "Working" : "Idle"} — ${task.purpose}`}
+              title={m.community_channels_dm_bot_status_title({
+                status: working
+                  ? m.community_social_parallel_task_working()
+                  : m.community_social_parallel_task_idle(),
+                purpose: task.purpose,
+              })}
               className={cn(
                 styles.row, "w-full min-w-0 border-0 bg-transparent text-left text-inherit",
                 interactive && cn(

@@ -1,5 +1,7 @@
 import { createStore } from "@tanstack/store"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { guardDesktopPane, useRegisterDesktopPaneClose } from "@/contexts/community/desktop-pane-context"
 import { desktopSlotId, useDesktopHistoryTabId } from "@/contexts/community/desktop-tabs"
@@ -583,6 +585,62 @@ describe("useDesktopTabs", () => {
     } finally {
       startSpy.mockRestore()
       analytics.resetAnalyticsFoundationForTests()
+    }
+  })
+
+  it("emits localized cap toasts for guarded and unguarded open/reopen attempts", () => {
+    setLocale("zh-CN", { reload: false })
+    let seed = createInitialDesktopTabsState("cap-i18n", "/c/channels/s1/c0", 10)
+    for (let i = 1; i <= 9; i += 1) {
+      seed = reduceDesktopTabsState(seed, {
+        type: "open-tab",
+        pathname: `/c/channels/s1/c${i}`,
+        activate: false,
+        now: 10 + i,
+      }).state
+    }
+    // Open a 10th tab so tab c1 is legitimately evicted into closedStack
+    seed = reduceDesktopTabsState(seed, {
+      type: "open-tab",
+      pathname: "/c/channels/s1/c10",
+      activate: false,
+      now: 30,
+    }).state
+    // Pin the first 8 tabs, leaving the 9th unpinned and guarded
+    const tabIds = seed.tabs.map((tab) => tab.id)
+    for (const id of tabIds.slice(0, 8)) {
+      seed = reduceDesktopTabsState(seed, { type: "toggle-pin", tabId: id }).state
+    }
+    const guardedTabId = tabIds[8]!
+    persistDesktopTabsState(seed)
+
+    const releaseGuard = guardDesktopPane(desktopSlotId("cap-i18n", guardedTabId))
+    try {
+      const { result } = renderHook(() => useDesktopTabs({
+        accountId: "cap-i18n",
+        frameHref: "/c/channels/s1/c0",
+        enabled: true,
+        adapter: TEST_ADAPTER,
+        onNavigate: vi.fn(),
+      }))
+
+      // Guarded open & reopen
+      act(() => { result.current.bridge.openInTab("/c/channels/s1/extra") })
+      expect(projections.toast).toHaveBeenLastCalledWith(m.community_shell_tabs_cap_guarded_open())
+
+      act(() => { result.current.reopenClosedTab() })
+      expect(projections.toast).toHaveBeenLastCalledWith(m.community_shell_tabs_cap_guarded_reopen())
+
+      // Pin the 9th tab too -> unguarded open & reopen
+      releaseGuard()
+      act(() => { result.current.togglePin(guardedTabId) })
+      act(() => { result.current.bridge.openInTab("/c/channels/s1/extra-2") })
+      expect(projections.toast).toHaveBeenLastCalledWith(m.community_shell_tabs_cap_open())
+      act(() => { result.current.reopenClosedTab() })
+      expect(projections.toast).toHaveBeenLastCalledWith(m.community_shell_tabs_cap_reopen())
+    } finally {
+      releaseGuard()
+      setLocale("en", { reload: false })
     }
   })
 })

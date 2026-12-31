@@ -1,3 +1,6 @@
+import {
+  community_settings_channels_deleted_user,
+} from "#paraglide/messages/community_settings_channels_deleted_user"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
 import type { CommunityProfile } from "@/lib/community/models/people"
@@ -6,7 +9,7 @@ export function readCommunityProfile(
   profile: CommunityProfile | undefined,
   userId: string,
 ) {
-  const name = profile?.name ?? "Deleted user"
+  const name = profile?.name ?? community_settings_channels_deleted_user()
   const presence = profile?.presence ?? "offline" as const
   const botRuntime = profile?.kind === "bot"
     ? deriveBotRuntimeState(profile, presence)

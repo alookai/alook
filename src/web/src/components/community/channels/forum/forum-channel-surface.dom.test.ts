@@ -2,6 +2,9 @@ import React from "react"
 import { act } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
+import { toastApiError } from "@/lib/api/client"
 import { ChannelHeader } from "../channel-header"
 import { CommunityPanel } from "../../shell/community-panel"
 import { ForumChannelSurface } from "./forum-channel-surface"
@@ -439,5 +442,61 @@ describe("ForumChannelSurface ownership", () => {
     expect(backdrop).not.toBeNull()
     expect(backdrop?.style.getPropertyValue("--alook-main-backdrop-top")).toBe("0px")
     expect(backdrop?.querySelector('[data-theme-decoration="festive-lights-main"]')).not.toBeNull()
+  })
+
+  it("emits localized error toasts on tag update, delete, pin, and unpin failures", async () => {
+    setLocale("zh-CN", { reload: false })
+    try {
+      act(() => {
+        render(React.createElement(ForumChannelSurface, surfaceProps({ viewerRole: "admin" })))
+      })
+      const forumProps = mockedForumSurface.mock.calls.at(-1)![0]
+      const boom = new Error("boom")
+      const post = {
+        id: "post_1",
+        authorId: "viewer_1",
+        openerMessageId: "opener_1",
+        tags: [],
+        pinnedAt: null,
+      }
+
+      await forumProps.onEditPostTags?.(post as never, ["bugs"])
+      const tagOpts = mocks.updatePostTags.mock.calls.at(-1)?.[1] as { onError?: (e: unknown) => void }
+      tagOpts?.onError?.(boom)
+      expect(vi.mocked(toastApiError)).toHaveBeenCalledWith(
+        boom,
+        m.community_channels_forum_update_tags_failed(),
+        expect.any(Function),
+      )
+
+      forumProps.onDeletePost?.(post as never)
+      const delOpts = mocks.deleteForumThread.mock.calls.at(-1)?.[1] as { onError?: (e: unknown) => void }
+      delOpts?.onError?.(boom)
+      expect(vi.mocked(toastApiError)).toHaveBeenCalledWith(
+        boom,
+        m.community_channels_forum_delete_post_failed(),
+        expect.any(Function),
+      )
+
+      forumProps.onTogglePinPost?.(post as never)
+      const pinOpts = mocks.pinThread.mock.calls.at(-1)?.[1] as { onError?: (e: unknown) => void }
+      pinOpts?.onError?.(boom)
+      expect(vi.mocked(toastApiError)).toHaveBeenCalledWith(
+        boom,
+        m.community_channels_forum_pin_post_failed(),
+        expect.any(Function),
+      )
+
+      forumProps.onTogglePinPost?.({ ...post, pinnedAt: "2026-01-01T00:00:00Z" } as never)
+      const unpinOpts = mocks.pinThread.mock.calls.at(-1)?.[1] as { onError?: (e: unknown) => void }
+      unpinOpts?.onError?.(boom)
+      expect(vi.mocked(toastApiError)).toHaveBeenCalledWith(
+        boom,
+        m.community_channels_forum_unpin_post_failed(),
+        expect.any(Function),
+      )
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

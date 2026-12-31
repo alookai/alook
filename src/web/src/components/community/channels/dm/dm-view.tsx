@@ -206,7 +206,13 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     if (isGroupDm || !peerId) return null
     const known = dms.find(candidate => candidate.id === dmId && candidate.userId === peerId)
     if (known) return known
-    const profile = readCommunityProfile(peerProfile ? { ...peerProfile, name: peerProfile.name ?? "Direct message" } : { id: peerId, name: "Direct message" }, peerId)
+    const fallbackDmName = i18n.community_shell_quick_switcher_dm()
+    const profile = readCommunityProfile(
+      peerProfile
+        ? { ...peerProfile, name: peerProfile.name ?? fallbackDmName }
+        : { id: peerId, name: fallbackDmName },
+      peerId,
+    )
     const peerIsBlocked = blocked.some((b) => (b.userId ?? b.id) === peerId)
     const peerIsFriend = !peerIsBlocked && friends.some((f) => (f.userId ?? f.id) === peerId)
     const peerKind: "bot" | "human" =
@@ -234,7 +240,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
 
   const displayName = isGroupDm
     ? group.displayName
-    : (dm?.name ?? "Direct message")
+    : (dm?.name ?? i18n.community_shell_quick_switcher_dm())
   const titleState = isGroupDm
     ? "ready"
     : directoryDm?.userId === peerId || peerProfile?.name != null ? "ready"
@@ -519,8 +525,8 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         const assertActive = sendView.capture()
         void copyTextWithFeedback(content, {
           assertActive,
-          onSuccess: () => toast("Copied to clipboard"),
-          onError: () => toast.error("Couldn't copy to clipboard"),
+          onSuccess: () => toast(i18n.tools_shell_copied_sr()),
+          onError: () => toast.error(i18n.community_shell_inbox_copy_failed()),
         })
       }
     },
@@ -531,9 +537,11 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       assertActive()
       try {
         await deleteMessageAsync({ channelId: dmId, messageId: id, assertActive })
-        toast("Message deleted")
+        toast(i18n.community_schedule_source_deleted_badge())
       } catch (error) {
-        if (!isAbortError(error)) toastApiError(error, "Failed to delete message", assertActive)
+        if (!isAbortError(error)) {
+          toastApiError(error, i18n.community_channels_dm_delete_message_failed(), assertActive)
+        }
         throw error
       }
     },
@@ -565,7 +573,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     content: string,
     nonce: string,
   ): Promise<{ replyToId: string | null; queued?: boolean }> => {
-    if (!sendAllowed) throw new Error("You cannot send messages in this conversation")
+    if (!sendAllowed) throw new Error(i18n.community_channels_dm_cannot_send())
     const assertActive = sendView.capture()
     const target = messages.find((m) => m.id === messageId)
     const receipt = acceptDmMessage({
@@ -587,7 +595,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       },
     })
     if (!receipt.accepted) {
-      throw new Error("Could not send answer — try again.")
+      throw new Error(i18n.community_channels_dm_send_answer_failed())
     }
     if (hasMoreNewerMessages) jumpToPresent()
     setLocalSubmitVersion((version) => version + 1)
@@ -738,7 +746,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         handleOpenGroupDmThread(created.id)
       } catch (error) {
         failAnalyticsTimer("nav", error, timerToken)
-        toastApiError(error, "Failed to create thread", original)
+        toastApiError(error, i18n.community_channels_dm_create_thread_failed(), original)
       }
     })()
   }, [createThreadAsync, displayName, dmId, handleOpenGroupDmThread, isGroupDm, messagesRef, sendView])
@@ -796,14 +804,14 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       subtype="dm"
       embedded={embedded}
       loadingPending={dmLoadingPending}
-      loadingPendingLabel="Loading direct message"
+      loadingPendingLabel={i18n.community_channels_dm_loading_aria()}
       navSeqKey={anchorSeq}
       header={isGroupDm ? (
         <GroupDmHeader
           group={group}
           notifLevel={(notifications.channel[dmId] ?? notifLevelDisplay("all")) as NotifLevel}
           onSetNotifLevel={(level) => setNotification.mutate({ channelId: dmId, level }, {
-            onError: (error) => toastApiError(error, "Failed to update notification level"),
+            onError: (error) => toastApiError(error, i18n.community_shell_sidebar_notif_update_failed()),
           })}
           onBack={goBack}
         />
@@ -815,7 +823,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         retryingIdentity={dmsQuery.isFetching}
         notifLevel={(notifications.channel[dmId] ?? notifLevelDisplay("all")) as NotifLevel}
         onSetNotifLevel={(level) => setNotification.mutate({ channelId: dmId, level }, {
-          onError: (error) => toastApiError(error, "Failed to update notification level"),
+          onError: (error) => toastApiError(error, i18n.community_shell_sidebar_notif_update_failed()),
         })}
       /> : <DmHeaderSkeleton titleState={titleState === "unavailable" ? "unavailable" : "pending"} onBack={goBack} onRetryIdentity={() => { void dmsQuery.refetch({ cancelRefetch: false }) }} retryingIdentity={dmsQuery.isFetching} />}
       bodyOverride={bodyOverride}
@@ -896,7 +904,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
               disabled={unblockUser.isPending}
               onClick={() => unblockUser.mutate(
                 { userId: peerId },
-                { onError: (error) => toastApiError(error, "Couldn't unblock this user") },
+                { onError: (error) => toastApiError(error, i18n.community_channels_dm_unblock_failed()) },
               )}
             >
               {unblockUser.isPending

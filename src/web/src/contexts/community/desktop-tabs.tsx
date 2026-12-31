@@ -1,6 +1,9 @@
 "use client"
 
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useSyncExternalStore } from "react"
+import {
+  community_shell_tabs_open_in_new_tab,
+} from "#paraglide/messages/community_shell_tabs_open_in_new_tab"
 import { ArrowUpRight } from "@/components/icons/lucide"
 import { ContextMenuItem } from "@/components/ui/context-menu"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
@@ -68,7 +71,7 @@ export function OpenInNewTabMenuItem({ href }: { href?: string }) {
   return (
     <ContextMenuItem onClick={() => openInTab(href, { activate: true })}>
       <ArrowUpRight className="size-4" />
-      <span>Open in new tab</span>
+      <span>{community_shell_tabs_open_in_new_tab()}</span>
     </ContextMenuItem>
   )
 }

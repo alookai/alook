@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_social_friends_load_failed } from "#paraglide/messages/community_social_friends_load_failed"
 import { useContext, useRef } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
@@ -73,9 +74,9 @@ export default function MeFriendsPage() {
       onAccept={async (id) => {
         try {
           await acceptFriendRequest.mutateAsync({ friendshipId: id })
-          toast("Friend request accepted")
+          toast(m.community_shell_profile_friend_accepted())
         } catch (error) {
-          toastApiError(error, "Failed to accept request")
+          toastApiError(error, m.community_shell_profile_accept_failed())
           throw error
         }
       }}
@@ -83,7 +84,7 @@ export default function MeFriendsPage() {
         try {
           await rejectFriendRequest.mutateAsync({ friendshipId: id })
         } catch (error) {
-          toastApiError(error, "Failed to reject request")
+          toastApiError(error, m.community_social_friends_reject_failed())
           throw error
         }
       }}
@@ -92,34 +93,34 @@ export default function MeFriendsPage() {
         // bots') are real community_friendship rows cancelled via DELETE.
         cancelBotFriendRequest.mutate(
           { requestId: id },
-          { onError: (e) => toastApiError(e, "Failed to cancel request") },
+          { onError: (e) => toastApiError(e, m.community_social_friends_cancel_failed()) },
         )
       }
       onUnblock={(id) =>
         unblockUser.mutate(
           { userId: id },
           {
-            onSuccess: () => toast("User unblocked"),
-            onError: (e) => toastApiError(e, "Failed to unblock user"),
+            onSuccess: () => toast(m.community_social_friends_user_unblocked()),
+            onError: (e) => toastApiError(e, m.community_social_friends_unblock_failed()),
           },
         )
       }
       onSendRequest={async ({ userId, username }) => {
         try {
           await sendFriendRequest.mutateAsync({ userId, username })
-          toast("Friend request sent")
+          toast(m.community_shell_profile_friend_sent())
           return true
         } catch (e) {
-          toastApiError(e, "Failed to send friend request")
+          toastApiError(e, m.community_shell_profile_friend_send_failed())
           return false
         }
       }}
       onRemoveFriend={async (id) => {
         try {
           await removeFriend.mutateAsync({ friendshipId: id })
-          toast("Friend removed")
+          toast(m.community_social_friends_removed())
         } catch (e) {
-          toastApiError(e, "Failed to remove friend")
+          toastApiError(e, m.community_social_friends_remove_failed())
           throw e
         }
       }}
@@ -127,8 +128,8 @@ export default function MeFriendsPage() {
         blockUser.mutate(
           { userId: id },
           {
-            onSuccess: () => toast("User blocked"),
-            onError: (e) => toastApiError(e, "Failed to block user"),
+            onSuccess: () => toast(m.community_social_friends_user_blocked()),
+            onError: (e) => toastApiError(e, m.community_social_friends_block_failed()),
           },
         )
       }
@@ -148,7 +149,7 @@ export default function MeFriendsPage() {
           if (data.conversation.id) uiHandlers.navigatePath?.(`/c/me/${data.conversation.id}`)
         } catch (e) {
           if (!isCurrent()) return
-          toastApiError(e, "Failed to open DM")
+          toastApiError(e, m.community_shell_profile_dm_open_failed())
         }
       }}
     />

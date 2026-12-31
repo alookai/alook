@@ -1,6 +1,7 @@
 "use client"
 
 import { createContext, useContext, useMemo, type ReactNode } from "react"
+import * as m from "#paraglide/messages"
 import {
   useDmFollowingBots,
   useServerFollowingBots,
@@ -125,10 +126,15 @@ export function ChannelRowFollowingBots({
   const visibleBots = runningBots.slice(0, MAX_CHANNEL_ROW_BOTS)
   const overflowCount = runningBots.length - visibleBots.length
   const label = runningBots.length === 1
-    ? `${visibleBots[0]!.name} is running`
+    ? m.community_channels_following_one({ name: visibleBots[0]!.name })
     : overflowCount > 0
-      ? `${visibleBots.map((bot) => bot.name).join(", ")} and ${overflowCount} more are running`
-      : `${visibleBots.map((bot) => bot.name).join(", ")} are running`
+      ? m.community_channels_following_overflow({
+          names: visibleBots.map((bot) => bot.name).join(", "),
+          count: overflowCount,
+        })
+      : m.community_channels_following_many({
+          names: visibleBots.map((bot) => bot.name).join(", "),
+        })
 
   return (
     <span

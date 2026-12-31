@@ -1,7 +1,6 @@
 "use client"
 
-import { community_shell_share_load_failed } from "#paraglide/messages/community_shell_share_load_failed"
-import { community_shell_share_title } from "#paraglide/messages/community_shell_share_title"
+import * as m from "#paraglide/messages"
 import { useMemo } from "react"
 import {
   FileIcon,
@@ -66,7 +65,7 @@ function formatShareInUrlMeta(rawUrl: string): { host: string; path: string } {
     const path = `${parsed.pathname}${parsed.search}`.replace(/\/$/, "")
     return { host, path: path && path !== "/" ? path : rawUrl }
   } catch {
-    return { host: "Link", path: rawUrl }
+    return { host: m.community_social_invite_link_tab(), path: rawUrl }
   }
 }
 
@@ -113,7 +112,7 @@ function ShareInPreviewStrip({
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium text-foreground">{item.meta.name}</span>
                 <span className="mt-0.5 block truncate text-2xs text-destructive">
-                  {community_shell_share_load_failed()}
+                  {m.community_shell_share_load_failed()}
                 </span>
               </span>
             </div>
@@ -199,16 +198,16 @@ function ShareInDialogShell(opts: {
       onOpenChange={(nextOpen) => {
         if (!nextOpen) opts.onCancel()
       }}
-      title={community_shell_share_title()}
+      title={m.community_shell_share_title()}
       slotPrefix="share-in"
       dialogAttrs={{ "data-testid": tid.shareInDialog }}
       searchTestId={tid.shareInSearchInput}
-      searchPlaceholder="Search"
-      searchAriaLabel="Search"
+      searchPlaceholder={m.community_shell_sharein_search()}
+      searchAriaLabel={m.community_shell_sharein_search()}
       targetTestId={tid.shareInTarget}
-      emptySearchText="No matching chats"
-      emptyDmsText="No direct messages"
-      emptyChannelsText="No channels"
+      emptySearchText={m.community_messages_picker_empty_search()}
+      emptyDmsText={m.community_shell_sharein_no_dms()}
+      emptyChannelsText={m.community_channels_no_channels()}
       footerTop={(
         <>
           <ShareInPreviewStrip batch={opts.batch} items={opts.items} />

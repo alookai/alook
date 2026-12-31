@@ -1,6 +1,7 @@
 "use client"
 
 import { memo, useCallback, useId, useState, type CSSProperties } from "react"
+import * as msg from "#paraglide/messages"
 import { community_bots_tasks_scroll_aria } from "#paraglide/messages/community_bots_tasks_scroll_aria"
 import { TASK_RAIL_GLYPH_CLASS } from "@/components/community/tasks/task-status-indicator"
 import taskStyles from "@/components/community/tasks/message-task-pill.module.css"
@@ -362,14 +363,22 @@ export function TasksRailTriggerView({
   const state = resolveTasksRailGlyphState(tasks, resolvedViewerId)
 
   const triggerAriaLabel = openTasksCount <= 0
-    ? "0 open tasks"
+    ? msg.community_shell_rail_tasks_open_zero()
     : state === "blocked-by-you"
-      ? `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}, waiting on you`
+      ? (openTasksCount === 1
+        ? msg.community_shell_rail_tasks_waiting_one()
+        : msg.community_shell_rail_tasks_waiting_many({ count: openTasksCount }))
       : state === "blocked"
-        ? `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}, blocked`
+        ? (openTasksCount === 1
+          ? msg.community_shell_rail_tasks_blocked_one()
+          : msg.community_shell_rail_tasks_blocked_many({ count: openTasksCount }))
         : state === "hold"
-          ? `${openTasksCount} ${openTasksCount === 1 ? "task" : "tasks"} on hold`
-          : `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}`
+          ? (openTasksCount === 1
+            ? msg.community_shell_rail_tasks_hold_one()
+            : msg.community_shell_rail_tasks_hold_many({ count: openTasksCount }))
+          : (openTasksCount === 1
+            ? msg.community_shell_rail_tasks_open_one()
+            : msg.community_shell_rail_tasks_open_many({ count: openTasksCount }))
 
   return (
     <RailMeterPopover

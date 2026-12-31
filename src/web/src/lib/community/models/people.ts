@@ -1,3 +1,4 @@
+import { community_shell_inbox_group_chat } from "#paraglide/messages/community_shell_inbox_group_chat"
 import type { CommunityResourceProfile, CommunityMemberRelation, CommunityChannelIdentity } from "@alook/shared"
 
 export type Presence = "online" | "offline"
@@ -63,7 +64,7 @@ export function formatGroupDmDisplayName(
     .filter(Boolean)
     .slice(0, 3)
     .join(", ")
-  return fallback || "Group Chat"
+  return fallback || community_shell_inbox_group_chat()
 }
 
 // DM summary shown in the DM sidebar. Actual conversation history is loaded

@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_social_bot_marks_empty_active } from "#paraglide/messages/community_social_bot_marks_empty_active"
 import { community_social_bot_marks_empty_idle } from "#paraglide/messages/community_social_bot_marks_empty_idle"
 import {
@@ -182,7 +183,7 @@ export function BotMarkStickerView({
           ) : (
             <div className={styles.list}>
               {marks.map((mark) => {
-                const locationPrefix = mark.serverId ? mark.server : "DM"
+                const locationPrefix = mark.serverId ? mark.server : m.community_shell_quick_switcher_kind_dm()
                 const normalizedLocationChannel = mark.channel.trim()
                 const rawLocationChannel = !mark.serverId
                   && normalizedLocationChannel.toLowerCase() === "unknown"
@@ -196,7 +197,7 @@ export function BotMarkStickerView({
                   : locationPrefix
                 const rawContent = mark.m.content
                 const hasContent = typeof rawContent === "string" && rawContent.trim().length > 0
-                const content = hasContent ? rawContent : "Empty message"
+                const content = hasContent ? rawContent : m.community_schedule_detail_empty_message()
                 const noteText = mark.note?.trim() ?? ""
                 const hasLongNote = noteText ? isLongNote(noteText) : false
                 const noteExpanded = expandedNotes.has(mark.id)
@@ -253,7 +254,7 @@ export function BotMarkStickerView({
                         <div className={styles.sourceMeta}>
                           <MessageAuthorLine
                             variant="note"
-                            authorName={mark.m.authorName || "Deleted user"}
+                            authorName={mark.m.authorName || m.community_settings_channels_deleted_user()}
                           />
                         </div>
                         <div

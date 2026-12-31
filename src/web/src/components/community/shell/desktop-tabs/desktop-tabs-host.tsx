@@ -1,6 +1,7 @@
 "use client"
 
 import { memo, useMemo } from "react"
+import * as m from "#paraglide/messages"
 import { desktopSlotId, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
 import { useDesktopPaneToggle } from "@/contexts/community/desktop-pane-context"
 import type { DesktopHistorySlot } from "@/lib/community/navigation/application-location"
@@ -25,13 +26,17 @@ export type DesktopTabsHostProps = {
   onBridgeChange: (bridge: DesktopTabNavigationBridge | null) => void
 }
 
-const HOME_TITLES: Record<"root" | "friends" | "machines" | "bots" | "privacy" | "schedule", string> = {
-  root: "Home",
-  friends: "Friends",
-  machines: "Machines",
-  bots: "Bots",
-  privacy: "Privacy",
-  schedule: "Schedule",
+function getHomeTabTitle(
+  section: "root" | "friends" | "machines" | "bots" | "privacy" | "schedule",
+): string {
+  switch (section) {
+    case "root": return m.seo_home_breadcrumb()
+    case "friends": return m.community_social_friends_tab()
+    case "machines": return m.home_preview_machines_heading()
+    case "bots": return m.community_shell_rail_bots()
+    case "privacy": return m.community_bots_privacy_heading()
+    case "schedule": return m.community_schedule_heading()
+  }
 }
 
 export const DesktopTabsHost = memo(function DesktopTabsHost({
@@ -195,7 +200,7 @@ export const DesktopTabsHost = memo(function DesktopTabsHost({
           title = isDmSidechat
             ? (meta?.name
               ? formatDirectThreadTitle(meta.name, channel?.name, true)
-              : (normalizeSidechatTopic(channel?.name) || "Direct Message"))
+              : (normalizeSidechatTopic(channel?.name) || m.community_shell_tabs_direct_message()))
             : baseName
           dmKind = isDmSidechat ? "dm" : (meta?.dmKind ?? (channel?.type === "group_dm" ? "group_dm" : "dm"))
           if (dmKind === "dm") {
@@ -212,7 +217,7 @@ export const DesktopTabsHost = memo(function DesktopTabsHost({
       } else if (parsed?.entity.type === "home") {
         kind = "home"
         homeSection = parsed.entity.section
-        title = HOME_TITLES[parsed.entity.section]
+        title = getHomeTabTitle(parsed.entity.section)
       }
 
       return {

@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
 import {
   community_social_profile_accept_friend_request,
@@ -266,8 +267,8 @@ function ProfileCardContent({
     return () => globalThis.clearTimeout(timer)
   }, [interruptPending, mainIdle, setInterruptPending])
   const name = data.userId
-    ? (globalProfile?.name ?? data.name ?? "Deleted user")
-    : (data.name ?? "Deleted user")
+    ? (globalProfile?.name ?? data.name ?? m.community_settings_channels_deleted_user())
+    : (data.name ?? m.community_settings_channels_deleted_user())
   const avatar = data.userId
     ? (globalProfile?.avatar ?? avatarInitial(name))
     : (data.avatar ?? avatarInitial(name))
@@ -580,7 +581,7 @@ function ProfileCardContent({
                     ) : (
                       <>
                         <Bot className="size-3 shrink-0" aria-hidden />
-                        Bot
+                        {m.community_bots_privacy_bot_label()}
                       </>
                     )}
                   </Badge>
@@ -833,7 +834,7 @@ function ProfileCardContent({
         positionMethod="fixed"
         disableAnchorTracking
         data-alook-profile-card-popover=""
-        aria-label={`${name} profile`}
+        aria-label={m.community_social_profile_aria_named({ name })}
         side="right"
         align="start"
         sideOffset={8}

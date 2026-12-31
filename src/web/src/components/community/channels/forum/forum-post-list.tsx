@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_channels_forum_reset_filter } from "#paraglide/messages/community_channels_forum_reset_filter"
 import { community_channels_loading_forum } from "#paraglide/messages/community_channels_loading_forum"
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
@@ -216,15 +217,15 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
   const forumEmptyVariant = hasSearchQuery ? "search_empty" : hasActiveTag ? "tag_empty" : "empty"
   useTrackEmptyStateShown("forum", forumEmptyVariant, !loading && posts.length === 0)
   const emptyLabel = hasSearchQuery
-    ? "No matching posts"
+    ? m.community_channels_forum_empty_matching()
     : hasActiveTag
-      ? "No posts with this tag"
-      : "No posts yet"
+      ? m.community_channels_forum_empty_tag()
+      : m.community_channels_forum_empty_yet()
   const emptyDescription = hasActiveFilter
-    ? "Try a different filter or reset to see all posts."
+    ? m.community_channels_forum_empty_filter_desc()
     : readOnly
-      ? "Posts shared here will appear in this list."
-      : "Start a topic to kick off the conversation."
+      ? m.community_channels_forum_empty_readonly_desc()
+      : m.community_channels_forum_empty_start_desc()
   const emptyAction = hasActiveFilter && onResetFilter ? (
     <Button
       type="button"

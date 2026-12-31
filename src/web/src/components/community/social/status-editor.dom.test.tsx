@@ -1,7 +1,13 @@
 import React from "react"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { fireEvent, render } from "@/test/react-dom-harness"
 import { StatusEditor } from "./status-editor"
+
+afterEach(() => {
+  setLocale("en", { reload: false })
+})
 
 vi.mock("@/components/ui/popover", () => ({
   Popover: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
@@ -47,5 +53,22 @@ describe("StatusEditor", () => {
 
     fireEvent.click(view.getByRole("button", { name: /Clear status/i }))
     expect(onChange).toHaveBeenCalledWith(null, null)
+  })
+
+  it("displays localized preset labels while persisting canonical English preset wire values", () => {
+    setLocale("zh-CN", { reload: false })
+    const onChange = vi.fn()
+    const view = render(
+      <StatusEditor emoji={null} text={null} onChange={onChange}>
+        <button type="button">Edit</button>
+      </StatusEditor>,
+    )
+
+    const presetButton = view.getByRole("button", {
+      name: new RegExp(m.community_social_status_preset_vibing()),
+    })
+    fireEvent.click(presetButton)
+    expect(onChange).toHaveBeenCalledWith("🎧", "Vibing")
+    expect(view.getByPlaceholderText(m.community_social_status_placeholder())).toBeTruthy()
   })
 })

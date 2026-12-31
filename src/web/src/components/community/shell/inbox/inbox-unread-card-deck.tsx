@@ -4,8 +4,7 @@ import {
   useCallback, useContext, useRef, useState, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode,
 } from "react"
-import { community_shell_inbox_mark_read } from "#paraglide/messages/community_shell_inbox_mark_read"
-import { community_shell_inbox_release_mark_read } from "#paraglide/messages/community_shell_inbox_release_mark_read"
+import * as m from "#paraglide/messages"
 import { flushSync } from "react-dom"
 import { InboxDeckStaggerContext, useAnimationFrameStage } from "@/hooks/use-deferred-mount"
 import { prefersReducedMotion } from "@/hooks/community/use-inbox-card-exit"
@@ -24,12 +23,15 @@ import {
   evaluateDeckGestureStart,
   eventTimeMs,
   FALLBACK_DECK_WIDTH_PX,
+  formatDeckCardPosition,
+  formatDeckDotsAriaLabel,
   hasActiveSelection,
   isHorizontalSwipeCommitted,
   isInteractiveSwipeExclusion,
   isSwipeUpBlockedByContext,
   isSwipeUpCommitted,
   isTouchLikePointer,
+  localizeDeckItemLabel,
   reconcileMountedKeys,
   resolveDeckPeekMeta,
   resolveDeckSwipeAxis,
@@ -862,7 +864,7 @@ export function InboxUnreadCardDeck<T>({
                           styles.deckTailScript,
                         )}
                       >
-                        and {tailCount} more
+                        {m.community_shell_inbox_deck_and_more({ count: tailCount })}
                       </span>
                     </span>
                   </div>
@@ -908,7 +910,7 @@ export function InboxUnreadCardDeck<T>({
                 )}
               >
                 <ArrowUp className="size-3.5 shrink-0" />
-                <span>{community_shell_inbox_mark_read()}</span>
+                <span>{m.community_shell_inbox_mark_read()}</span>
               </div>
               <div
                 className={cn(
@@ -919,7 +921,7 @@ export function InboxUnreadCardDeck<T>({
                 )}
               >
                 <Check className="size-3.5 shrink-0" />
-                <span>{community_shell_inbox_release_mark_read()}</span>
+                <span>{m.community_shell_inbox_release_mark_read()}</span>
               </div>
             </div>
           )}
@@ -930,7 +932,7 @@ export function InboxUnreadCardDeck<T>({
             <div
               data-testid={tid.inboxDeckDots}
               data-slot="inbox-deck-dots"
-              aria-label={`${itemLabel === "unread channel" ? "Unread card" : "Marked card"} ${countedIndex} of ${countedTotal}`}
+              aria-label={formatDeckDotsAriaLabel(itemLabel, countedIndex, countedTotal)}
               className="pointer-events-auto flex shrink-0 items-center"
             >
               <div
@@ -958,7 +960,7 @@ export function InboxUnreadCardDeck<T>({
                     <button
                       key={getKey(item)}
                       type="button"
-                      aria-label={`${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1} of ${countedTotal}`}
+                      aria-label={formatDeckCardPosition(localizeDeckItemLabel(itemLabel), index + 1, countedTotal)}
                       aria-current={active ? "true" : undefined}
                       onClick={() => {
                         const currentIndex = flushPendingSettle()

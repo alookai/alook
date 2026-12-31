@@ -1,9 +1,15 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import {
   createTabKindRegistry,
   normalizeTabRouteKey,
   resolveTabKind,
 } from "./tab-route-key"
+
+afterEach(() => {
+  setLocale("en", { reload: false })
+})
 
 describe("tab-route-key", () => {
   it("normalizes all live /c routes and strips transient params while preserving per-route allowlisted view params", () => {
@@ -112,5 +118,28 @@ describe("tab-route-key", () => {
 
     unregister()
     expect(normalizeTabRouteKey("/c/docs/spec-1", "", undefined, registry)).toBeNull()
+  })
+
+  it("evaluates built-in descriptor defaultTitle dynamically across locales", () => {
+    const registry = createTabKindRegistry()
+    const kinds = ["channel", "forum", "post", "thread", "dm", "home"] as const
+    expect(kinds.map((kind) => registry.getDescriptor(kind)?.defaultTitle)).toEqual([
+      "Channel",
+      "Forum",
+      "Post",
+      "Thread",
+      "Direct Message",
+      "Home",
+    ])
+
+    setLocale("zh-CN", { reload: false })
+    expect(kinds.map((kind) => registry.getDescriptor(kind)?.defaultTitle)).toEqual([
+      m.community_onboarding_privacy_channel_label(),
+      m.community_settings_channel_type_forum(),
+      m.community_shell_inbox_post_fallback(),
+      m.home_demo_thread_title(),
+      m.community_shell_tabs_direct_message(),
+      m.seo_home_breadcrumb(),
+    ])
   })
 })

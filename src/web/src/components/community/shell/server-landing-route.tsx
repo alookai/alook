@@ -7,6 +7,9 @@ import {
 import {
   community_channels_empty_member_desc,
 } from "#paraglide/messages/community_channels_empty_member_desc"
+import {
+  community_shell_sidebar_channel_create_failed,
+} from "#paraglide/messages/community_shell_sidebar_channel_create_failed"
 import { community_shell_server_no_channels } from "#paraglide/messages/community_shell_server_no_channels"
 import { overlayLoad } from "@/lib/overlay-load"
 import { createElement, useCallback, useEffect, useRef, useState } from "react"
@@ -125,7 +128,7 @@ export default function ServerDefaultPage() {
                 router.replace(channelHref(serverId, res.channel.id))
               })
               .catch((error) => {
-                toastApiError(error, "Failed to create channel")
+                toastApiError(error, community_shell_sidebar_channel_create_failed())
               })
           },
         })}

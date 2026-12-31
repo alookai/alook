@@ -5,6 +5,12 @@ import {
   community_channels_forum_edit_tags_for_aria,
 } from "#paraglide/messages/community_channels_forum_edit_tags_for_aria"
 import { community_channels_forum_tag_add_aria } from "#paraglide/messages/community_channels_forum_tag_add_aria"
+import {
+  community_channels_forum_tag_add_named_aria,
+} from "#paraglide/messages/community_channels_forum_tag_add_named_aria"
+import {
+  community_channels_forum_tag_remove_named_aria,
+} from "#paraglide/messages/community_channels_forum_tag_remove_named_aria"
 import { community_channels_forum_tags_empty } from "#paraglide/messages/community_channels_forum_tags_empty"
 import { community_channels_forum_tags_heading } from "#paraglide/messages/community_channels_forum_tags_heading"
 import { community_channels_forum_tags_hint } from "#paraglide/messages/community_channels_forum_tags_hint"
@@ -92,7 +98,11 @@ function PostTagEditorBody({
                 type="button"
                 data-testid={tid.forumTagDialogChip(tag)}
                 disabled={busy || additionBlocked}
-                aria-label={`${active ? "Remove" : "Add"} tag ${tag}`}
+                aria-label={
+                  active
+                    ? community_channels_forum_tag_remove_named_aria({ tag })
+                    : community_channels_forum_tag_add_named_aria({ tag })
+                }
                 title={`#${tag}`}
                 style={tagColorStyle(tag)}
                 className={cn(

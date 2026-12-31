@@ -946,4 +946,35 @@ describe("RailStatusDock & RailLowerMenu", () => {
     expect(hiddenView.queryByTestId(RAIL_DOCK_TID.tasks)).toBeNull()
     hiddenView.unmount()
   })
+
+  it("localizes single open task and multiple held tasks aria-labels", async () => {
+    const m = await import("#paraglide/messages")
+    const { setLocale } = await import("#paraglide/runtime")
+    setLocale("zh-CN", { reload: false })
+    try {
+      setRailDockPreference({ showCombo: false, showTasks: true }, "viewer-1")
+      mockBotTasks.tasks = [RUNNING_TASK]
+      const oneOpen = wrapWithProviders(<RailStatusDock railVisible />, "viewer-1")
+      const oneView = render(oneOpen.element)
+      expect(oneView.getByTestId(RAIL_DOCK_TID.tasks)).toHaveAttribute(
+        "aria-label",
+        m.community_shell_rail_tasks_open_one(),
+      )
+      oneView.unmount()
+
+      mockBotTasks.tasks = [
+        { ...RUNNING_TASK, id: "t-hold-1", status: "on_hold" as never },
+        { ...RUNNING_TASK, id: "t-hold-2", status: "on_hold" as never },
+      ]
+      const heldMany = wrapWithProviders(<RailStatusDock railVisible />, "viewer-1")
+      const holdView = render(heldMany.element)
+      expect(holdView.getByTestId(RAIL_DOCK_TID.tasks)).toHaveAttribute(
+        "aria-label",
+        m.community_shell_rail_tasks_hold_many({ count: 2 }),
+      )
+      holdView.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
+  })
 })

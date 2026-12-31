@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_channels_group_dm_member_count } from "#paraglide/messages/community_channels_group_dm_member_count"
 import { MAX_GROUP_DM_MEMBERS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { Badge } from "@/components/ui/badge"
@@ -57,14 +58,14 @@ export function GroupDmHeader({
       }}
       allowFreeformRename={Boolean(group.onRename)}
       renameValue={group.rawName ?? ""}
-      renameTitle="Rename Group"
+      renameTitle={m.community_channels_group_rename_title()}
       onRename={group.onRename}
       onLeave={group.onLeave}
       leaveDescription={group.isCreator
-        ? "Another person in the group will become the owner. You'll lose access until invited back."
-        : "You'll lose access until invited back."}
+        ? m.community_channels_group_leave_owner()
+        : m.community_channels_group_leave_member()}
       leaveDisabledReason={group.isLastHumanCreator
-        ? "You're the last person here — delete the group instead."
+        ? m.community_channels_group_leave_last_member()
         : undefined}
       onDissolve={group.onDissolve}
     />

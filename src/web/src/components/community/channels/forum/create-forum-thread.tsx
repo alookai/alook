@@ -4,6 +4,9 @@ import { community_channels_dm_mention_creating } from "#paraglide/messages/comm
 import { community_channels_forum_add_attachment } from "#paraglide/messages/community_channels_forum_add_attachment"
 import { community_channels_forum_body_placeholder } from "#paraglide/messages/community_channels_forum_body_placeholder"
 import { community_channels_forum_cancel_post } from "#paraglide/messages/community_channels_forum_cancel_post"
+import {
+  community_channels_forum_create_post_failed,
+} from "#paraglide/messages/community_channels_forum_create_post_failed"
 import { community_channels_forum_create_post_aria } from "#paraglide/messages/community_channels_forum_create_post_aria"
 import { community_channels_forum_new_post_placeholder } from "#paraglide/messages/community_channels_forum_new_post_placeholder"
 import { community_channels_forum_upload_file } from "#paraglide/messages/community_channels_forum_upload_file"
@@ -183,7 +186,8 @@ export function CreateForumThread({
       try { input.original() } catch { return }
       resetAfterSubmit()
     },
-    onError: (error, input) => toastApiError(error, "Failed to create post", input.original),
+    onError: (error, input) =>
+      toastApiError(error, community_channels_forum_create_post_failed(), input.original),
   })
   const isSubmitting = command.isPending
   const dirty = title.trim().length > 0 || bodyHasContent

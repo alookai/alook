@@ -3,6 +3,9 @@
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { common_no_matches_dot } from "#paraglide/messages/common_no_matches_dot"
 import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
+import {
+  community_members_dialog_refresh_people_failed,
+} from "#paraglide/messages/community_members_dialog_refresh_people_failed"
 import type { ReactNode } from "react"
 import { AlertCircle, Search, Users } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
@@ -104,7 +107,7 @@ export function PeoplePickerBody({
   state,
   loading,
   errorMessage,
-  refreshErrorMessage = "Couldn't refresh people.",
+  refreshErrorMessage = community_members_dialog_refresh_people_failed(),
   emptyMessage,
   emptyDescription,
   emptyAction,
