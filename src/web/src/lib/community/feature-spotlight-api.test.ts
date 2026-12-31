@@ -149,6 +149,23 @@ describe("feature-spotlight-api", () => {
     expect(fallback).toEqual({ schemaVersion: 1, activeSpotlights: [], latestSpotlight: null })
   })
 
+  it("returns an empty catalog cleanly on aborted fetches while rethrowing non-abort errors", async () => {
+    const aborted = new AbortController()
+    aborted.abort()
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+    const preAborted = await fetchFeatureSpotlightCatalog(aborted.signal)
+    expect(preAborted).toEqual({ schemaVersion: 1, activeSpotlights: [], latestSpotlight: null })
+    expect(fetchSpy).not.toHaveBeenCalled()
+
+    const abortErr = new DOMException("The operation was aborted.", "AbortError")
+    fetchSpy.mockRejectedValueOnce(abortErr)
+    const inflightAbort = await fetchFeatureSpotlightCatalog(new AbortController().signal)
+    expect(inflightAbort).toEqual({ schemaVersion: 1, activeSpotlights: [], latestSpotlight: null })
+
+    fetchSpy.mockRejectedValueOnce(new TypeError("network down"))
+    await expect(fetchFeatureSpotlightCatalog()).rejects.toThrow("network down")
+  })
+
   it("delegates authenticated user state and dismiss calls to webInternalTransport", async () => {
     const controller = new AbortController()
     transportMock.getFeatureSpotlightState.mockResolvedValueOnce({

@@ -235,6 +235,49 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     view.unmount()
   })
 
+  it(
+    "mounts a fresh DOM element when TrustedDevicesSection transitions across loading, error, and protection-off",
+    () => {
+    const view = render(
+      <TrustedDevicesSection
+        loading
+        protectionEnabled={false}
+        primaryDevice={{ deviceLabel: "Your main computer", current: false }}
+        trustedDevices={[]}
+        viewerRole="mobile_or_web"
+      />,
+    )
+    const loadingStatus = view.getByRole("status", { name: "Loading trusted devices" })
+
+    view.rerender(
+      <TrustedDevicesSection
+        loading={false}
+        error="Temporary failure"
+        protectionEnabled={false}
+        primaryDevice={{ deviceLabel: "Your main computer", current: false }}
+        trustedDevices={[]}
+        viewerRole="mobile_or_web"
+      />,
+    )
+    expect(loadingStatus.isConnected).toBe(false)
+    const errorAlert = view.getByRole("alert")
+    expect(errorAlert.textContent).toContain("Temporary failure")
+
+    view.rerender(
+      <TrustedDevicesSection
+        loading={false}
+        protectionEnabled={false}
+        primaryDevice={{ deviceLabel: "Your main computer", current: false }}
+        trustedDevices={[]}
+        viewerRole="mobile_or_web"
+      />,
+    )
+    expect(errorAlert.isConnected).toBe(false)
+    expect(view.queryByRole("status", { name: "Loading trusted devices" })).toBeNull()
+    expect(view.getByText("Device protection is off")).toBeDefined()
+    view.unmount()
+  })
+
   it("renders non-dismissible blocking DeviceApprovalRequestDialog across phases with zero close button and footer escape hatches", () => {
     const onAsk = vi.fn()
     const onRetry = vi.fn()
