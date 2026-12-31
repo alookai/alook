@@ -143,6 +143,38 @@ describe("mobile live status projection contract", () => {
       }),
     ).toEqual({ title: "Alook", subtitle: "Check build log now and verify…" });
 
+    // Linear-time markdown link stripping: http, mailto, malformed links, and 20k-char ReDoS probes.
+    expect(
+      formatLiveStatusRowCopy({
+        kind: "running",
+        botNames: ["Alli"],
+        note: "Ping [ops](mailto:ops@example.com) or [docs](http://example.com/a)",
+      }),
+    ).toEqual({ title: "Alli", subtitle: "Ping ops or docs" });
+    expect(
+      formatLiveStatusRowCopy({
+        kind: "running",
+        botNames: ["Alli"],
+        note: "[broken](https://a.co b) [empty](https://) [unclosed](https://a.co",
+      }),
+    ).toEqual({ title: "Alli", subtitle: "[broken]( b) [empty]( [unclosed](" });
+    expect(
+      formatLiveStatusRowCopy({
+        kind: "running",
+        botNames: ["Alli"],
+        note: "a\n[ok](https://example.com/x) [rel](/c/me)",
+      }),
+    ).toEqual({ title: "Alli", subtitle: "a ok [rel](/c/me)" });
+    const startMs = Date.now();
+    const redosOut = formatLiveStatusRowCopy({
+      kind: "running",
+      botNames: ["Alli"],
+      note: `${"[a".repeat(10_000)}](https://example.com/x) ${"[b".repeat(10_000)}`,
+    });
+    expect(Date.now() - startMs).toBeLessThan(200);
+    expect(redosOut.title).toBe("Alli");
+    expect(redosOut.subtitle.length).toBeLessThanOrEqual(LIVE_STATUS_MAX_SUBTITLE_CHARS);
+
     expect(
       formatLiveStatusRowCopy({
         kind: "running",

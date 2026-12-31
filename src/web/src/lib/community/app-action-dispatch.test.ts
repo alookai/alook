@@ -2,9 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AppAction } from "@alook/shared/app-action"
 
 const trackAnalyticsEvent = vi.hoisted(() => vi.fn())
+const openExternalLink = vi.hoisted(() => vi.fn(() => Promise.resolve()))
 
 vi.mock("@/lib/analytics-foundation", () => ({
   trackAnalyticsEvent,
+}))
+
+vi.mock("@/lib/external-link", () => ({
+  openExternalLink,
 }))
 
 import {
@@ -31,6 +36,7 @@ describe("dispatchAppAction", () => {
 
   beforeEach(() => {
     trackAnalyticsEvent.mockReset()
+    openExternalLink.mockReset()
   })
 
   afterEach(() => {
@@ -92,7 +98,7 @@ describe("dispatchAppAction", () => {
     expect(mobileListDeps.openTasksPanel).toHaveBeenCalledTimes(1)
   })
 
-  it("routes navigate_internal via SPA navigate and /download via openExternal / window.open", () => {
+  it("routes navigate_internal via SPA navigate and /download via openExternal / openExternalLink", () => {
     const spaDeps = makeDeps({ source: "url" })
     expect(dispatchAppAction({ type: "navigate_internal", path: "/c/me/bots" }, spaDeps)).toEqual({
       ok: true,
@@ -108,19 +114,53 @@ describe("dispatchAppAction", () => {
     })
     expect(customExternal).toHaveBeenCalledWith("/download")
     expect(dlCustomDeps.navigate).not.toHaveBeenCalled()
+    expect(openExternalLink).not.toHaveBeenCalled()
 
     const winOpen = vi.fn()
     Object.defineProperty(globalThis, "window", {
       configurable: true,
       writable: true,
-      value: { open: winOpen },
+      value: {
+        open: winOpen,
+        location: { protocol: "https:", origin: "https://staging.alook.ai" },
+      },
     })
-    const dlDefaultDeps = makeDeps({ source: "spotlight" })
-    expect(dispatchAppAction({ type: "navigate_internal", path: "/download" }, dlDefaultDeps)).toEqual({
+    const dlHttpsDeps = makeDeps({ source: "spotlight" })
+    expect(dispatchAppAction({ type: "navigate_internal", path: "/download" }, dlHttpsDeps)).toEqual({
       ok: true,
       handled: true,
     })
-    expect(winOpen).toHaveBeenCalledWith("/download", "_blank", "noopener,noreferrer")
+    expect(openExternalLink).toHaveBeenLastCalledWith("https://staging.alook.ai/download")
+    expect(winOpen).not.toHaveBeenCalled()
+
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      writable: true,
+      value: {
+        open: winOpen,
+        location: { protocol: "http:", origin: "http://localhost:3000" },
+      },
+    })
+    expect(dispatchAppAction({ type: "navigate_internal", path: "/download" }, dlHttpsDeps)).toEqual({
+      ok: true,
+      handled: true,
+    })
+    expect(openExternalLink).toHaveBeenLastCalledWith("http://localhost:3000/download")
+
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      writable: true,
+      value: {
+        open: winOpen,
+        location: { protocol: "tauri:", origin: "tauri://localhost" },
+      },
+    })
+    expect(dispatchAppAction({ type: "navigate_internal", path: "/download" }, dlHttpsDeps)).toEqual({
+      ok: true,
+      handled: true,
+    })
+    expect(openExternalLink).toHaveBeenLastCalledWith("https://alook.ai/download")
+    expect(winOpen).not.toHaveBeenCalled()
   })
 
   it("supports open_settings, open_server_settings with fallback, and open_dialog", () => {

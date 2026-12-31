@@ -8,6 +8,9 @@ import {
   type AppActionUserSettingsTab,
 } from "@alook/shared/app-action"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { openExternalLink } from "@/lib/external-link"
+
+const FALLBACK_DOWNLOAD_URL = "https://alook.ai/download"
 
 export type AppActionDispatchSurface = "live_status" | "home_widget" | "url" | "spotlight"
 
@@ -42,9 +45,18 @@ function computeDurationMs(startedAtMs: number | undefined): number | undefined 
   return Math.max(0, Math.min(86_400_000, Math.round(elapsed)))
 }
 
-function defaultOpenExternal(url: string): void {
-  if (typeof window === "undefined") return
-  window.open(url, "_blank", "noopener,noreferrer")
+function resolveDownloadExternalUrl(): string {
+  if (typeof window !== "undefined") {
+    const protocol = window.location?.protocol
+    if (protocol === "http:" || protocol === "https:") {
+      return new URL("/download", window.location.origin).toString()
+    }
+  }
+  return FALLBACK_DOWNLOAD_URL
+}
+
+function defaultOpenExternal(): void {
+  void openExternalLink(resolveDownloadExternalUrl())
 }
 
 function trackDispatch(
@@ -94,7 +106,7 @@ export function dispatchAppAction(
     }
     if (action.path === "/download") {
       if (deps.openExternal) deps.openExternal("/download")
-      else defaultOpenExternal("/download")
+      else defaultOpenExternal()
     } else {
       deps.navigate(action.path)
     }
