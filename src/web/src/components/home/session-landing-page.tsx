@@ -1,6 +1,6 @@
 "use client"
 
-import { useSession } from "@/lib/auth-client"
+import { useSession } from "@/lib/auth-session"
 import type { LandingReleasePreview } from "@/lib/changelog-summary"
 import { LandingPage } from "./landing-page"
 

@@ -7,7 +7,7 @@ import { isTauri } from "@alook/shared/mode"
 import { useCreateStore, useSelector } from "@tanstack/react-store"
 import { readTauriOpenUrl } from "@/lib/external-link"
 import { isAbortError } from "@/lib/errors"
-import { webSdk } from "@/lib/alook-sdk"
+import { webBillingSdk } from "@/lib/alook-billing-sdk"
 import { getErrorMessage, type ApiRequestOptions } from "@/lib/api/client"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { toAnalyticsPlanId, trackBeginCheckout, type BillingEntryPoint } from "@/lib/analytics"
@@ -117,7 +117,7 @@ export function useBillingCore(
     subscribed: enabled,
     queryFn: async ({ signal }) => {
       const original = capture()
-      const summary = parseBillingSummary(await original.run((o) => webSdk.billing.getSummary(o), { signal }))
+      const summary = parseBillingSummary(await original.run((o) => webBillingSdk.getSummary(o), { signal }))
       original.assert()
       return { ...summary, ...({ observed: true } satisfies DisplayReadProof) }
     },
@@ -216,7 +216,7 @@ export function useBillingCore(
         ...(action.kind === "checkout" && action.founderAcknowledged ? { founderAcknowledged: true } : {}),
       } : undefined
       const requestRedirect = () => original.run(
-        (o) => webSdk.billing.createSession(action.kind, body, o), { assertActive: original.assertView },
+        (o) => webBillingSdk.createSession(action.kind, body, o), { assertActive: original.assertView },
       )
       const raw = action.kind === "portal"
         ? await measureAnalyticsOperation("billing.portal", requestRedirect, { surface: action.priceId ? "change_plan" : "manage" })
@@ -284,7 +284,7 @@ export function useBillingCore(
       const resource = qc.getQueryCache().find({ queryKey: key, exact: true })
       const before = resource?.state.data
       const summary = parseBillingSummary(
-        await original.run((o) => webSdk.billing.cancelChange(o), { assertActive: original.assertView }),
+        await original.run((o) => webBillingSdk.cancelChange(o), { assertActive: original.assertView }),
       )
       original.assert()
       if (resource && qc.getQueryCache().find({ queryKey: key, exact: true }) === resource) {
