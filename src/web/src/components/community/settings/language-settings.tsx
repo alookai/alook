@@ -10,8 +10,17 @@ import {
   community_settings_language_name_en,
 } from "#paraglide/messages/community_settings_language_name_en"
 import {
+  community_settings_language_name_ja,
+} from "#paraglide/messages/community_settings_language_name_ja"
+import {
+  community_settings_language_name_ko,
+} from "#paraglide/messages/community_settings_language_name_ko"
+import {
   community_settings_language_name_zh_cn,
 } from "#paraglide/messages/community_settings_language_name_zh_cn"
+import {
+  community_settings_language_name_zh_tw,
+} from "#paraglide/messages/community_settings_language_name_zh_tw"
 import { tools_common_auto } from "#paraglide/messages/tools_common_auto"
 import { getLocale } from "#paraglide/runtime"
 import { useSyncExternalStore } from "react"
@@ -27,20 +36,23 @@ import {
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { tid } from "@/lib/community/testids"
 import {
+  ACTIVE_LOCALES,
   LOCALE_ENDONYMS,
-  SUPPORTED_LOCALES,
   applyLocalePreference,
   readStoredLocalePreference,
   subscribeLocalePreference,
   type LocalePreference,
 } from "@/lib/i18n/locale"
 
-const LOCALE_OPTIONS: readonly LocalePreference[] = ["auto", ...SUPPORTED_LOCALES]
+const LOCALE_OPTIONS: readonly LocalePreference[] = ["auto", ...ACTIVE_LOCALES]
 
 const LOCALE_SECONDARY_LABELS: Readonly<Record<LocalePreference, () => string>> = {
   auto: community_settings_language_auto_secondary,
   en: community_settings_language_name_en,
   "zh-CN": community_settings_language_name_zh_cn,
+  "zh-TW": community_settings_language_name_zh_tw,
+  ja: community_settings_language_name_ja,
+  ko: community_settings_language_name_ko,
 }
 
 const SETTINGS_ROW_CLASS =

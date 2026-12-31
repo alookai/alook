@@ -59,6 +59,7 @@ type TestZoneIngressOptions = {
   port?: number
   backends?: ZoneBackendsInput
   qaFaultControlDir?: string
+  localeDictsDir?: string
 }
 
 const createTestZoneIngress = createZoneIngress as (
@@ -527,5 +528,38 @@ describe("QA upgrade delay fault injection", () => {
       expect(res.status).toBe(200)
       await expect(res.json()).resolves.toEqual({ url: "/c" })
     })
+  })
+
+  it("serves hashed locale dict scripts from localeDictsDir and rejects invalid or missing paths", async () => {
+    const dictsDir = mkdtempSync(join(tmpdir(), "alook-dev-dicts-"))
+    const dictName = "zh-CN.0123456789ab.js"
+    writeFileSync(join(dictsDir, dictName), "globalThis.__ALOOK_LOCALE_DICT__=[];", "utf8")
+    const backend = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain" })
+      res.end("backend")
+    })
+    const backendPort = await listen(backend)
+    const ingressPort = await startIngress(
+      { main: { hostname: "127.0.0.1", port: backendPort }, blog: { hostname: "127.0.0.1", port: backendPort } },
+      { localeDictsDir: dictsDir },
+    )
+    try {
+      const okRes = await fetch(`http://127.0.0.1:${ingressPort}/_next/static/i18n/${dictName}`)
+      expect(okRes.status).toBe(200)
+      expect(okRes.headers.get("content-type")).toContain("application/javascript")
+      expect(await okRes.text()).toContain("__ALOOK_LOCALE_DICT__")
+
+      const headRes = await fetch(`http://127.0.0.1:${ingressPort}/_next/static/i18n/${dictName}`, { method: "HEAD" })
+      expect(headRes.status).toBe(200)
+      expect(await headRes.text()).toBe("")
+
+      const missingRes = await fetch(`http://127.0.0.1:${ingressPort}/_next/static/i18n/ja.0123456789ab.js`)
+      expect(missingRes.status).toBe(404)
+
+      const invalidRes = await fetch(`http://127.0.0.1:${ingressPort}/_next/static/i18n/..%2Fsecret.js`)
+      expect(invalidRes.status).toBe(404)
+    } finally {
+      rmSync(dictsDir, { recursive: true, force: true })
+    }
   })
 })

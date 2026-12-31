@@ -25,9 +25,14 @@ export function isNextBuildManifestPath(pathname: string): boolean {
   return /^\/_next\/static\/[a-zA-Z0-9_-]+\/_(?:buildManifest|clientMiddlewareManifest|ssgManifest)\.js$/.test(pathname)
 }
 
+function isLocaleDictAssetPath(pathname: string): boolean {
+  return /^\/_next\/static\/i18n\/[a-zA-Z0-9_-]+\.[a-f0-9]{12}\.js$/.test(pathname)
+}
+
 export function isMainAppPublicAssetPath(pathname: string): boolean {
   return publicAssets.has(pathname)
     || /^\/_next\/static\/chunks\/[a-zA-Z0-9_./-]+\.(?:js|css)$/.test(pathname)
+    || isLocaleDictAssetPath(pathname)
     || isNextBuildManifestPath(pathname)
     || /^\/_next\/static\/media\/pdf\.worker\.min\.[a-zA-Z0-9_-]+\.mjs$/.test(pathname)
     || /^\/_next\/static\/media\/[a-zA-Z0-9_./-]+\.(?:woff2?|ttf|png|jpe?g|webp|svg|ico)$/.test(pathname)

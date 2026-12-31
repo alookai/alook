@@ -13,7 +13,12 @@ const { build } = createRequire(import.meta.resolve("@serwist/turbopack"))("esbu
 const shell = `/community-shell/${"a".repeat(64)}`
 const options = {
   absWorkingDir: webRoot, bundle: true, write: false, metafile: true, platform: "browser", format: "iife", minify: true, sourcemap: false, logLevel: "silent",
-  define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env.NEXT_PUBLIC_WEB_BUILD_ID": JSON.stringify("fixture-build"), "self.__SW_MANIFEST": JSON.stringify([{ url: shell, revision: "unit-shell" }]) },
+  define: {
+    "process.env.NODE_ENV": JSON.stringify("production"),
+    "process.env.NEXT_PUBLIC_WEB_BUILD_ID": JSON.stringify("fixture-build"),
+    "self.__SW_MANIFEST": JSON.stringify([{ url: shell, revision: "unit-shell" }]),
+    "self.__ALOOK_LOCALE_DICT_URLS": JSON.stringify({ "zh-CN": "/_next/static/i18n/zh-CN.0123456789ab.js" }),
+  },
 }
 function workerGlobal() {
   const listeners: string[] = []
@@ -43,6 +48,15 @@ describe("actual SW entry isolated browser dependency bundle", () => {
     let identity: unknown
     for (const handler of fixture.handlers.get("message") ?? []) handler({ data: { type: "alook:worker-version" }, ports: [reply] })
     expect(identity).toMatchObject({ buildId: "fixture-build" })
+    const waitPromises: Promise<unknown>[] = []
+    for (const handler of fixture.handlers.get("message") ?? []) {
+      handler({
+        data: { type: "alook:warm-community-entry-assets", buildId: "fixture-build", locale: "zh-CN" },
+        waitUntil: (p: Promise<unknown>) => { waitPromises.push(p) },
+      })
+    }
+    expect(waitPromises).toHaveLength(1)
+    await Promise.allSettled(waitPromises)
     console.info(JSON.stringify({ case: "isolated-actual-sw-entry-browser-global", bytes: output.outputFiles[0]!.text.length, listeners: fixture.listeners, sharedInputs: inputs.filter(path => path.includes("shared/src/")) }))
   })
   it("detects the old broad version dependency rather than supplying a process shim", async () => {

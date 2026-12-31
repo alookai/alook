@@ -1,7 +1,14 @@
+import {
+  isLocale as isCompiledLocale,
+  locales as configuredLocales,
+  type Locale as CompiledLocale,
+} from "#paraglide/runtime"
+
 export const BASE_LOCALE = "en" as const
-export const SUPPORTED_LOCALES = ["en", "zh-CN"] as const
+const SUPPORTED_LOCALES = ["en", "zh-CN", "zh-TW", "ja", "ko"] as const
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number]
 export type LocalePreference = "auto" | SupportedLocale
+export type AnalyticsLocaleSlug = "auto" | "en" | "zh-cn" | "zh-tw" | "ja" | "ko"
 
 export const LOCALE_COOKIE_NAME = "alook_locale"
 export const LOCALE_STORAGE_KEY = "alook-locale"
@@ -14,6 +21,9 @@ export const LOCALE_ENDONYMS: Readonly<Record<LocalePreference, string>> = {
   auto: "Auto",
   en: "English",
   "zh-CN": "简体中文",
+  "zh-TW": "繁體中文",
+  ja: "日本語",
+  ko: "한국어",
 }
 
 type LocaleResolutionSource =
@@ -46,8 +56,17 @@ export interface RequestLocaleResolution {
 const CLIENT_SHELL_PREFIXES = ["/c", "/d"] as const
 
 export function isSupportedLocale(value: unknown): value is SupportedLocale {
-  return value === "en" || value === "zh-CN"
+  return (
+    value === "en"
+    || value === "zh-CN"
+    || value === "zh-TW"
+    || value === "ja"
+    || value === "ko"
+  )
 }
+
+export const ACTIVE_LOCALES: readonly SupportedLocale[] =
+  configuredLocales.filter(isSupportedLocale)
 
 export function isLocalePreference(value: unknown): value is LocalePreference {
   return value === "auto" || isSupportedLocale(value)
@@ -56,8 +75,10 @@ export function isLocalePreference(value: unknown): value is LocalePreference {
 /**
  * Normalizes a BCP-47 language tag into a supported Alook locale.
  * Simplified Chinese tags (zh, zh-CN, zh-SG, zh-Hans, zh-Hans-*) map to "zh-CN".
- * Explicit Traditional Chinese tags (zh-TW, zh-HK, zh-MO, zh-Hant*) return null so
- * negotiation falls through to the next preferred language and ultimately "en".
+ * Traditional Chinese tags (zh-TW, zh-HK, zh-MO, zh-Hant*) map to "zh-TW".
+ * Japanese ("ja", "ja-*") and Korean ("ko", "ko-*") map to "ja" and "ko".
+ * Callers clamp normalized results against `activeLocales` so inactive locales
+ * fall through to the next preferred language and ultimately "en".
  */
 export function normalizeLocaleTag(rawTag: unknown): SupportedLocale | null {
   if (typeof rawTag !== "string") return null
@@ -68,10 +89,11 @@ export function normalizeLocaleTag(rawTag: unknown): SupportedLocale | null {
     normalized === "zh-tw"
     || normalized === "zh-hk"
     || normalized === "zh-mo"
+    || normalized === "zh-cht"
     || normalized === "zh-hant"
     || normalized.startsWith("zh-hant-")
   ) {
-    return null
+    return "zh-TW"
   }
   if (
     normalized === "zh"
@@ -83,6 +105,8 @@ export function normalizeLocaleTag(rawTag: unknown): SupportedLocale | null {
   ) {
     return "zh-CN"
   }
+  if (normalized === "ja" || normalized.startsWith("ja-")) return "ja"
+  if (normalized === "ko" || normalized.startsWith("ko-")) return "ko"
   return null
 }
 
@@ -108,7 +132,7 @@ export function parseLocaleCookie(cookieHeader: string | null | undefined): Supp
 
 export function resolveLocaleFromAcceptLanguage(
   header: string | null | undefined,
-  activeLocales: readonly SupportedLocale[] = SUPPORTED_LOCALES,
+  activeLocales: readonly SupportedLocale[] = ACTIVE_LOCALES,
 ): SupportedLocale | null {
   if (!header) return null
   const activeSet = new Set<SupportedLocale>(activeLocales)
@@ -137,7 +161,7 @@ export function resolveLocaleFromAcceptLanguage(
 
 export function resolveLocaleFromLanguages(
   languages: readonly string[] | null | undefined,
-  activeLocales: readonly SupportedLocale[] = SUPPORTED_LOCALES,
+  activeLocales: readonly SupportedLocale[] = ACTIVE_LOCALES,
 ): SupportedLocale | null {
   if (!languages || languages.length === 0) return null
   const activeSet = new Set<SupportedLocale>(activeLocales)
@@ -150,7 +174,7 @@ export function resolveLocaleFromLanguages(
 
 export function resolveRequestLocale(
   headers: Headers,
-  activeLocales: readonly SupportedLocale[] = SUPPORTED_LOCALES,
+  activeLocales: readonly SupportedLocale[] = ACTIVE_LOCALES,
 ): RequestLocaleResolution {
   const activeSet = new Set<SupportedLocale>(activeLocales)
   const cookieLocale = parseLocaleCookie(headers.get("cookie"))
@@ -192,8 +216,9 @@ export function isClientShellPath(pathname: string): boolean {
   return false
 }
 
-export function toAnalyticsLocaleSlug(value: LocalePreference): "auto" | "en" | "zh-cn" {
+export function toAnalyticsLocaleSlug(value: LocalePreference): AnalyticsLocaleSlug {
   if (value === "zh-CN") return "zh-cn"
+  if (value === "zh-TW") return "zh-tw"
   return value
 }
 
@@ -369,7 +394,7 @@ export function evaluateClientLocaleBootstrap(
 
 export function buildLocaleBootstrapScript(
   ssrLocale: SupportedLocale,
-  activeLocales: readonly SupportedLocale[] = SUPPORTED_LOCALES,
+  activeLocales: readonly SupportedLocale[] = ACTIVE_LOCALES,
 ): string {
   const ssr = JSON.stringify(ssrLocale)
   const ssrAttr = JSON.stringify(SSR_LOCALE_ATTR)
@@ -395,7 +420,11 @@ export function buildLocaleBootstrapScript(
     + `if(c)de=c,sr="cookie";else{try{let r=localStorage.getItem(${ls});if(ok(r))l=r}catch{}`
     + `if(l)de=l,sr="local_storage";else for(let x of navigator.languages||[]){`
     + `t=String(x||"").trim().toLowerCase().replace(/_/g,"-");`
-    + `n=/^en(?:-|$)/.test(t)?"en":/^zh(?:-(?:cn|sg|chs|hans(?:-|$)))?$/.test(t)?"zh-CN":0;`
+    + `n=/^en(?:-|$)/.test(t)?"en"`
+    + `:/^zh-(?:(?:tw|hk|mo|cht)(?:$|-)|hant(?:$|-))/.test(t)?"zh-TW"`
+    + `:/^zh(?:$|-(?:cn|sg|chs)(?:$|-)|-hans(?:$|-))/.test(t)?"zh-CN"`
+    + `:/^ja(?:-|$)/.test(t)?"ja"`
+    + `:/^ko(?:-|$)/.test(t)?"ko":0;`
     + `if(n&&ok(n)){de=n;sr="navigator";break}}}`
     + `let sh=/^\\/[cd](?:\\/|$)/.test(L.pathname),fn=sh?de:s,ou="ok",er;`
     + `if(!sh&&de!==s){let bl=0;if(sr==="local_storage"){`
@@ -411,6 +440,38 @@ export function buildLocaleBootstrapScript(
   )
 }
 
+/**
+ * Emits a compact inline script for client-shell routes (`/c`, `/d`) that loads
+ * the content-hashed locale dictionary when the Service Worker serves the single
+ * precached `en` shell to a non-`en` user. Never emitted on public SSR routes.
+ */
+export function buildClientShellDictBootstrapScript(
+  dictUrls: Readonly<Record<string, string>>,
+): string {
+  const entries = Object.entries(dictUrls).filter(
+    ([loc, url]) => loc !== BASE_LOCALE && typeof url === "string" && url.startsWith("/_next/static/i18n/"),
+  )
+  if (entries.length === 0) return ""
+  const mapJson = JSON.stringify(Object.fromEntries(entries))
+  return (
+    `(()=>{try{let W=window,l=W.__ALOOK_LOCALE__,m=${mapJson},u=l&&l!=="en"?m[l]:0;`
+    + `if(!u||W.__ALOOK_LOCALE_DICT_LOCALE__===l)return;`
+    + `W.__ALOOK_LOCALE_DICT_READY__=new Promise(r=>{let s=document.createElement("script");`
+    + `s.src=u;s.onload=s.onerror=()=>{delete W.__ALOOK_LOCALE_DICT_READY__;r()};`
+    + `document.head.appendChild(s)})}catch{}})();`
+  )
+}
+
+export function getDocumentSsrLocale(): SupportedLocale {
+  if (typeof document === "undefined") return BASE_LOCALE
+  const attr = document.documentElement.getAttribute(SSR_LOCALE_ATTR)
+  return isSupportedLocale(attr) ? attr : BASE_LOCALE
+}
+
+export function toCompiledLocale(locale: SupportedLocale | undefined): CompiledLocale {
+  return locale && isCompiledLocale(locale) ? locale : BASE_LOCALE
+}
+
 export interface ApplyLocalePreferenceOptions {
   reload?: boolean
   surface?: string
@@ -420,7 +481,7 @@ export interface ApplyLocalePreferenceOptions {
     kind: "interaction"
     name: "i18n.locale_switch"
     surface: string
-    target: "auto" | "en" | "zh-cn"
+    target: AnalyticsLocaleSlug
     outcome: "ok" | "error"
     errorCode?: string
     durationMs: number

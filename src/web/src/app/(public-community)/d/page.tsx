@@ -1,5 +1,7 @@
 import { Suspense } from "react"
 import type { Metadata } from "next"
+import { LOCALE_DICT_URLS } from "#paraglide/dict-manifest"
+import { buildClientShellDictBootstrapScript } from "@/lib/i18n/locale"
 import { DashboardShellClient } from "./dashboard-shell-client"
 
 export const dynamic = "force-static"
@@ -10,9 +12,15 @@ export const metadata: Metadata = {
 }
 
 export default function PublicDashboardPage() {
+  const clientShellDictScript = buildClientShellDictBootstrapScript(LOCALE_DICT_URLS)
   return (
-    <Suspense fallback={null}>
-      <DashboardShellClient />
-    </Suspense>
+    <>
+      {clientShellDictScript
+        ? <script dangerouslySetInnerHTML={{ __html: clientShellDictScript }} />
+        : null}
+      <Suspense fallback={null}>
+        <DashboardShellClient />
+      </Suspense>
+    </>
   )
 }

@@ -66,6 +66,10 @@
   }
 }
 
+:lang(zh-TW){--fc:"PingFang TC","Microsoft JhengHei","Noto Sans TC";}
+:lang(ja){--fc:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo","Noto Sans JP";}
+:lang(ko){--fc:"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR";}
+
 [data-theme-mode="light"],
 :root {
   --inbox-unread: #ff9915;
@@ -206,11 +210,6 @@
   --control-destructive-bg: color-mix(in oklab, var(--destructive) 20%, transparent);
   --control-destructive-hover: color-mix(in oklab, var(--destructive) 30%, transparent);
   --ring: oklch(0.55 0.01 60);
-  --chart-1: oklch(0.85 0.01 80);
-  --chart-2: oklch(0.55 0.01 60);
-  --chart-3: oklch(0.44 0.01 60);
-  --chart-4: oklch(0.37 0.01 60);
-  --chart-5: oklch(0.27 0.01 60);
   --status-online: oklch(0.75 0.18 145);
   --status-offline: #6b6b6b;
   --forum-tag-text-l: 0.8;

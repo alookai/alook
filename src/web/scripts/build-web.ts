@@ -5,7 +5,7 @@ import { createRequire } from "node:module"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { buildTypecheckEnv } from "../../../scripts/ci/runners/run-web-typecheck.mjs"
-import { stageLocalizedExportArtifacts } from "./dual-locale-export"
+import { stageLocaleDictScripts, stageLocalizedExportArtifacts } from "./dual-locale-export"
 import { ensureParaglide, readConfiguredLocales } from "./ensure-paraglide.mjs"
 
 const webRoot = fileURLToPath(new URL("../", import.meta.url))
@@ -46,6 +46,10 @@ if (baseStatus !== 0) {
     renameSync(outDir, baseOutBackup)
     if (existsSync(nextDir)) cpSync(nextDir, baseNextBackup, { recursive: true })
     try {
+      const localeDictUrls = stageLocaleDictScripts({
+        webRoot,
+        baseOutDir: baseOutBackup,
+      })
       for (const locale of nonBaseLocales) {
         const status = runNextBuild({
           ALOOK_WEB_BUILD_ID: buildId,
@@ -60,6 +64,7 @@ if (baseStatus !== 0) {
           baseOutDir: baseOutBackup,
           localeOutDir: outDir,
           locale,
+          localeDictUrl: localeDictUrls[locale],
         })
         rmSync(outDir, { recursive: true, force: true })
       }
