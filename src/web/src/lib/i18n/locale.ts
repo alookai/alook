@@ -6,6 +6,7 @@ export type LocalePreference = "auto" | SupportedLocale
 export const LOCALE_COOKIE_NAME = "alook_locale"
 export const LOCALE_STORAGE_KEY = "alook-locale"
 export const SSR_LOCALE_ATTR = "data-alook-ssr-locale"
+const LOCALE_CHANGE_EVENT = "alook:locale-change"
 const LOCALE_RELOAD_GUARD_KEY = "alook:i18n:reload-guard"
 const LOCALE_COOKIE_MAX_AGE_SECONDS = 31_536_000
 
@@ -225,6 +226,21 @@ export function readStoredLocalePreference(): LocalePreference {
     }
   }
   return "auto"
+}
+
+export function subscribeLocalePreference(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {}
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === LOCALE_STORAGE_KEY) {
+      onStoreChange()
+    }
+  }
+  window.addEventListener(LOCALE_CHANGE_EVENT, onStoreChange)
+  window.addEventListener("storage", onStorage)
+  return () => {
+    window.removeEventListener(LOCALE_CHANGE_EVENT, onStoreChange)
+    window.removeEventListener("storage", onStorage)
+  }
 }
 
 export interface ClientBootstrapEnvironment {
@@ -492,6 +508,7 @@ export function applyLocalePreference(
     } catch {
       // Ignore sessionStorage restrictions.
     }
+    window.dispatchEvent(new Event(LOCALE_CHANGE_EVENT))
   }
 
   const errorCode = cookieError
