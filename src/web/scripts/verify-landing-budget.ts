@@ -73,7 +73,7 @@ export const FORBIDDEN_PUBLIC_CSS_SUBSTRINGS: readonly string[] = [
 ]
 
 export const FORBIDDEN_PUBLIC_HTML_SUBSTRINGS: readonly string[] = [
-  "/fonts/ma-shan-zheng/",
+  "/fonts/zhi-mang-xing/",
 ]
 
 // Paraglide tree-shaking canary: copy from `pricing_included_subline` in `messages/en.json`

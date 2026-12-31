@@ -57,6 +57,7 @@ const STRICT_CLAMPED_TIMER_FILES = new Set([
   "src/daemon/src/daemon/daemon-self-sleep.ts",
   "src/daemon/src/daemon/running-liveness-reminder.ts",
   "src/daemon/src/daemon/channel-follow-watchdog.ts",
+  "src/daemon/src/daemon/state-reconciler.ts",
   "src/daemon/src/im/email/gmail-connector.ts",
   "src/daemon/src/server/ws-control-channel.ts",
 ])

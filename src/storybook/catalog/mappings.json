@@ -1690,6 +1690,20 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/machines/machine-delete-dialog.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-mobile-sign-in-handoff--machines-entry",
+        "region": "Delete Machine blocked-by-bots dialog with Figure-Ground tonal entity rows"
+      },
+      {
+        "story": "web-business-machines-cli-updates--machines-desktop-light",
+        "region": "Delete Machine confirmation dialog from machine actions menu"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/machines/machine-refresh-dialog.tsx": {
     "kind": "composition",
     "examples": [

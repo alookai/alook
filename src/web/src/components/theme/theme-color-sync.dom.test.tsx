@@ -22,6 +22,8 @@ const publicationListeners: EventListener[] = [];
 
 afterEach(() => {
   document.head.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.remove());
+  document.getElementById("alook-brand-cjk-font")?.remove();
+  document.documentElement.lang = "";
   document.documentElement.style.backgroundColor = "";
   document.body.style.backgroundColor = "";
   document.body.style.removeProperty("--app-edge-fade-color");
@@ -370,4 +372,22 @@ it("caches community frame paint during active ViewTransition and invalidates on
     document.documentElement.removeAttribute(THEME_MODE_ATTR);
     view.unmount();
   }
+});
+
+it("loads the self-hosted CJK brand font stylesheet asynchronously only when document lang is zh-CN", async () => {
+  document.documentElement.lang = "en";
+  const enView = render(<ThemeColorSync />);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(document.getElementById("alook-brand-cjk-font")).toBeNull();
+  enView.unmount();
+
+  document.documentElement.lang = "zh-CN";
+  const zhView = render(<ThemeColorSync />);
+  await waitFor(() => {
+    const link = document.getElementById("alook-brand-cjk-font") as HTMLLinkElement | null;
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute("href")).toBe("/fonts/zhi-mang-xing/6.0.1/400.css");
+    expect(link?.media).toBe("print");
+  });
+  zhView.unmount();
 });

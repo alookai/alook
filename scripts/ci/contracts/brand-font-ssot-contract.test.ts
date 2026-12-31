@@ -93,8 +93,8 @@ describe("Brand font (--font-brand) SSOT contract", () => {
 
     for (const cssRel of ["src/web/src/app/globals.css", "src/web/src/app/tailwind-theme.css"]) {
       const css = readFileSync(resolve(REPO_ROOT, cssRel), "utf8")
-      expect(css, `${cssRel} must define --font-brand with var(--font-caveat) and Ma Shan Zheng`).toMatch(
-        /--font-brand:\s*var\(--font-caveat\),\s*"Ma Shan Zheng",\s*cursive;/,
+      expect(css, `${cssRel} must define --font-brand with var(--font-caveat) and Zhi Mang Xing`).toMatch(
+        /--font-brand:\s*var\(--font-caveat\),\s*"Zhi Mang Xing",\s*cursive;/,
       )
     }
 

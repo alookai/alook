@@ -74,14 +74,14 @@ describe("verify-landing-budget", () => {
     )
   })
 
-  it("rejects missing Hero LCP <picture>, eager SSR /demo iframe, and public /fonts/ma-shan-zheng/ leak", () => {
+  it("rejects missing Hero LCP <picture>, eager SSR /demo iframe, and public /fonts/zhi-mang-xing/ leak", () => {
     const nextDir = createMockNextDir({
-      html: `<!doctype html><html><head><link rel="stylesheet" href="/fonts/ma-shan-zheng/5.3.2/400.css"/></head><body><iframe src="/demo"></iframe></body></html>`,
+      html: `<!doctype html><html><head><link rel="stylesheet" href="/fonts/zhi-mang-xing/6.0.1/400.css"/></head><body><iframe src="/demo"></iframe></body></html>`,
     })
 
     const metrics = measureLandingBuildOutput(nextDir)
     expect(() => assertLandingBuildBudget(metrics)).toThrow(
-      /SSR HTML eagerly mounts <iframe src="\/demo">[\s\S]*missing the single-image Hero LCP <picture>[\s\S]*\/fonts\/ma-shan-zheng\//,
+      /SSR HTML eagerly mounts <iframe src="\/demo">[\s\S]*missing the single-image Hero LCP <picture>[\s\S]*\/fonts\/zhi-mang-xing\//,
     )
   })
 
@@ -168,10 +168,10 @@ describe("verify-landing-budget", () => {
 
     writeFileSync(
       join(nextDir, "server/app/download.html"),
-      `<!doctype html><html><head><link rel="stylesheet" href="/fonts/ma-shan-zheng/5.3.2/400.css"/><link rel="stylesheet" href="/_next/static/chunks/app.css"/></head><body><script src="/_next/static/chunks/download.js"></script></body></html>`,
+      `<!doctype html><html><head><link rel="stylesheet" href="/fonts/zhi-mang-xing/6.0.1/400.css"/><link rel="stylesheet" href="/_next/static/chunks/app.css"/></head><body><script src="/_next/static/chunks/download.js"></script></body></html>`,
       "utf8",
     )
-    expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/download\] Forbidden SSR HTML marker "\/fonts\/ma-shan-zheng\/"/)
+    expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/download\] Forbidden SSR HTML marker "\/fonts\/zhi-mang-xing\/"/)
     writeFileSync(join(nextDir, "server/app/download.html"), downloadHtml, "utf8")
 
     writeFileSync(join(nextDir, "static/chunks/sign-in.js"), "console.log('drizzle-orm')", "utf8")
@@ -303,11 +303,11 @@ describe("verify-landing-budget", () => {
 
     writeFileSync(
       join(zhDir, "index.html"),
-      `<!doctype html><html lang="zh-CN"><head><link href="/fonts/ma-shan-zheng/5.3.2/400.css"/></head><body><iframe src="/demo"></iframe></body></html>`,
+      `<!doctype html><html lang="zh-CN"><head><link href="/fonts/zhi-mang-xing/6.0.1/400.css"/></head><body><iframe src="/demo"></iframe></body></html>`,
       "utf8",
     )
     expect(() => verifyLocalizedLandingHtmlBudgets(webRoot)).toThrow(
-      /\[\/ _locales\/zh-CN\] SSR HTML eagerly mounts <iframe src="\/demo">[\s\S]*missing the single-image Hero LCP <picture>[\s\S]*\/fonts\/ma-shan-zheng\//,
+      /\[\/ _locales\/zh-CN\] SSR HTML eagerly mounts <iframe src="\/demo">[\s\S]*missing the single-image Hero LCP <picture>[\s\S]*\/fonts\/zhi-mang-xing\//,
     )
   })
 })

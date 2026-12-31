@@ -106,7 +106,7 @@ body {
 }
 .doc-title,
 .doc-meta,
-.doc-prose > :where(p, ul, ol, blockquote, aside, hr, h1, h2, h3, h4) {
+.doc-prose > :where(p, ul, ol, blockquote, aside, hr, h1, h2, h3, h4, h5, h6) {
   max-width: 65ch;
   max-width: min(65ch, 40ic);
 }
@@ -327,7 +327,6 @@ body {
     position: sticky;
     top: 40px;
     align-self: start;
-    border-left: 1px solid var(--line);
     padding-left: 16px;
   }
 }

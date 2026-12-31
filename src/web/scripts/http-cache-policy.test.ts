@@ -40,8 +40,8 @@ describe("HTTP cache configuration", () => {
     ["public/_headers", "/_next/static/chunks/content-hash.js"],
     ["public/_headers", "/_next/static/css/content-hash.css"],
     ["public/_headers", "/_next/static/media/content-hash.webp"],
-    ["public/_headers", "/fonts/ma-shan-zheng/5.3.2/400.css"],
-    ["public/_headers", "/fonts/ma-shan-zheng/5.3.2/files/ma-shan-zheng-116-400-normal.woff2"],
+    ["public/_headers", "/fonts/zhi-mang-xing/6.0.1/400.css"],
+    ["public/_headers", "/fonts/zhi-mang-xing/6.0.1/files/zhi-mang-xing-chinese-simplified-400-normal-4.woff2"],
     ["blog/public/_headers", "/_next/static/chunks/content-hash.js"],
     ["blog/public/_headers", "/blog-static/_next/static/chunks/content-hash.js"],
   ])("has a single immutable policy for %s %s", (filename, pathname) => {
@@ -97,7 +97,7 @@ describe("HTTP cache configuration", () => {
     for (const staticAsset of [
       "/_next/static/chunks/content-hash.js",
       "/landing/people/lin.webp",
-      "/fonts/ma-shan-zheng/5.3.2/400.css",
+      "/fonts/zhi-mang-xing/6.0.1/400.css",
       "/alook.svg",
       "/manifest.json",
       "/sw.js",

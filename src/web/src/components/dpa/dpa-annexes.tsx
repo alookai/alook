@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react"
 import { common_email } from "#paraglide/messages/common_email"
+import { common_label_name } from "#paraglide/messages/common_label_name"
 import { community_members_role_menu } from "#paraglide/messages/community_members_role_menu"
 import { legal_dpa_a1_a_heading } from "#paraglide/messages/legal_dpa_a1_a_heading"
 import { legal_dpa_a1_b_data } from "#paraglide/messages/legal_dpa_a1_b_data"
@@ -84,7 +85,6 @@ import { legal_dpa_footer_label } from "#paraglide/messages/legal_dpa_footer_lab
 import { legal_dpa_meta_address_label } from "#paraglide/messages/legal_dpa_meta_address_label"
 import { legal_dpa_meta_importer_dba_prefix } from "#paraglide/messages/legal_dpa_meta_importer_dba_prefix"
 import { legal_dpa_meta_importer_dba_suffix } from "#paraglide/messages/legal_dpa_meta_importer_dba_suffix"
-import { legal_privacy_personal_item_name } from "#paraglide/messages/legal_privacy_personal_item_name"
 import { legal_privacy_title } from "#paraglide/messages/legal_privacy_title"
 import { legal_terms_title } from "#paraglide/messages/legal_terms_title"
 import {
@@ -115,6 +115,9 @@ const INLINE_HREFS: Readonly<Record<string, InlineHrefSpec>> = {
   "Annex I": { href: "#annex-i", strong: true },
   "Annex II": { href: "#annex-ii", strong: true },
   "Annex III": { href: "#annex-iii", strong: true },
+  "附件一": { href: "#annex-i", strong: true }, // cjk-fixture
+  "附件二": { href: "#annex-ii", strong: true }, // cjk-fixture
+  "附件三": { href: "#annex-iii", strong: true }, // cjk-fixture
 }
 
 const TOKEN_RE = new RegExp(
@@ -123,6 +126,7 @@ const TOKEN_RE = new RegExp(
     "https://eur-lex\\.europa\\.eu/eli/dec_impl/2021/914/oj",
     "security@alook\\.ai",
     "\\bAnnex (?:III|II|I)(?!\\.)\\b",
+    "附件(?:三|二|一)", // cjk-fixture
   ].join("|")})`,
   "g",
 )
@@ -132,13 +136,18 @@ export function DpaRichText({ text, lead = "none" }: {
   lead?: "none" | "colon" | "def"
 }) {
   if (lead === "colon") {
-    const idx = text.indexOf(": ")
-    if (idx > 0) {
-      return <><strong>{text.slice(0, idx + 1)}</strong> <DpaRichText text={text.slice(idx + 2)} /></>
+    const enIdx = text.indexOf(": ")
+    const zhIdx = text.indexOf("\uFF1A")
+    if (enIdx > 0 && (zhIdx < 0 || enIdx < zhIdx)) {
+      return <><strong>{text.slice(0, enIdx + 1)}</strong> <DpaRichText text={text.slice(enIdx + 2)} /></>
+    }
+    if (zhIdx > 0) {
+      return <><strong>{text.slice(0, zhIdx + 1)}</strong><DpaRichText text={text.slice(zhIdx + 1)} /></>
     }
   } else if (lead === "def") {
-    const match = /\s+(?:means|have)\s+/.exec(text)
-    if (match) {
+    // cjk-fixture: matches English ("means"/"have") and Chinese definition verbs
+    const match = /\s+(?:means|have)\s+|(?:均具有|指)/.exec(text) // cjk-fixture
+    if (match && match.index > 0) {
       return <><strong>{text.slice(0, match.index)}</strong><DpaRichText text={text.slice(match.index)} /></>
     }
   }
@@ -185,7 +194,9 @@ export function DpaFieldList({ rows, className = "space-y-2 text-sm text-foregro
     <dl className={className}>
       {rows.map(([label, value, mode]) => (
         <div key={label}>
-          <dt className="inline font-medium text-foreground">{label} </dt>
+          <dt className="inline font-medium text-foreground">
+            {label.endsWith("\uFF1A") ? label : `${label} `}
+          </dt>
           <dd
             className={mode === "block" ? "mt-1.5 block" : mode === "mono" ? "inline font-mono text-xs" : "inline"}
             translate={mode === "no" ? "no" : undefined}
@@ -238,13 +249,14 @@ export function DpaAnnexes() {
     [legal_dpa_a2_8_lead(), [legal_dpa_a2_8_a()]],
   ] as const
   const dpa = DATA_PROCESSING_ADDENDUM
+  const colon = legal_dpa_a1_field_address().endsWith("\uff1a") ? "\uff1a" : ":"
   const partyLabels = [
-    `${legal_privacy_personal_item_name()}:`, legal_dpa_a1_field_address(), legal_dpa_a1_field_contact(),
-    legal_dpa_a1_field_activities(), `${community_members_role_menu()}:`,
+    `${common_label_name()}${colon}`, legal_dpa_a1_field_address(), legal_dpa_a1_field_contact(),
+    legal_dpa_a1_field_activities(), `${community_members_role_menu()}${colon}`,
   ]
   const execLabels = [
     legal_dpa_exec_field_entity(), legal_dpa_meta_address_label(), legal_dpa_exec_field_signatory(),
-    legal_dpa_exec_field_title(), `${common_email()}:`,
+    legal_dpa_exec_field_title(), `${common_email()}${colon}`,
     legal_dpa_exec_field_signature(), legal_dpa_exec_field_date(),
   ]
   return (
@@ -300,7 +312,7 @@ export function DpaAnnexes() {
       <section id="annex-iii" className="scroll-mt-24">
         <h2 className="mt-12 mb-4 text-xl font-semibold">{legal_dpa_a3_heading()}</h2>
         <p className="text-foreground/80">{legal_dpa_a3_intro()}</p>
-        <div className="mt-4 space-y-3">
+        <div className="mt-4 space-y-4">
           {AUTHORIZED_SUB_PROCESSORS.map((item) => (
             <article key={item.name} className={CARD}>
               <dl className="grid gap-3 text-sm sm:grid-cols-2">

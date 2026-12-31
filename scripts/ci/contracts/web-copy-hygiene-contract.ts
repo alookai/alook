@@ -26,6 +26,17 @@ export interface WebCopyHygieneReport {
 
 const PARAGLIDE_MESSAGES_SPECIFIER = "#paraglide/messages"
 const PARAGLIDE_MESSAGE_MODULE_PREFIX = "#paraglide/messages/"
+const ENGLISH_HOMOGRAPH_ALLOWLIST: ReadonlySet<string> = new Set([
+  // Genuine English homographs whose zh-CN translations must remain distinct:
+  "common_action_share", // verb "Share" vs tools_cost_usage_col_share (percentage share)
+  "tools_cost_usage_col_share",
+  "common_label_name", // entity "Name" vs legal_privacy_personal_item_name (person full name)
+  "legal_privacy_personal_item_name",
+  "community_bots_activity_scheduled", // scheduled jobs vs pricing_action_scheduled (plan change)
+  "pricing_action_scheduled",
+  "community_machines_accounts_agents_aria", // aria label vs pricing_limit_agents_suffix (unit)
+  "pricing_limit_agents_suffix",
+])
 const EXPECTED_SCHEMA_URL = "https://inlang.com/schema/inlang-message-format"
 const MESSAGE_KEY_RE =
   /^(?:brand|common|nav|errors|seo|auth|home|pricing|download|security|contact|legal|agents|campaign|changelog|tools|community_(?:shell|messages|channels|bots|settings|machines|social|pages|schedule|billing|onboarding|members))_[a-z0-9]+(?:_[a-z0-9]+)*$/
@@ -543,7 +554,9 @@ export function validateWebCopyHygiene(
   const violations: string[] = []
   const messagesPath = resolve(rootDir, "src/web/messages/en.json")
   const rawMessages = options?.messagesJsonOverride ?? readFileSync(messagesPath, "utf8")
-  const catalog = validateMessagesCatalog(rawMessages)
+  const catalog = validateMessagesCatalog(rawMessages, {
+    duplicateAllowlist: ENGLISH_HOMOGRAPH_ALLOWLIST,
+  })
   violations.push(...catalog.violations)
 
   let baseRecord: Record<string, unknown> | null = null

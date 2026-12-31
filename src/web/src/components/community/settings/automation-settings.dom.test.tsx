@@ -342,7 +342,7 @@ describe("Automation settings", () => {
     const user = setupUser()
     render(<AutomationSettings userId="owner" />)
     await user.click(screen.getByRole("button", { name: "Delete Build script" }))
-    expect(screen.getByRole("heading", { name: "Delete “Build script”?" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: 'Delete "Build script"?' })).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Cancel" }))
     expect(state.execute).not.toHaveBeenCalled()
     await user.click(screen.getByRole("button", { name: "Delete Build script" }))

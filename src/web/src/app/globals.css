@@ -24,7 +24,7 @@
   --font-sans: var(--fs);
   --font-mono: var(--fm);
   --font-heading: var(--fs);
-  --font-brand: var(--font-caveat), "Ma Shan Zheng", cursive;
+  --font-brand: var(--font-caveat), "Zhi Mang Xing", cursive;
   --measure-prose: 65ch;
   --radius-xs: 0.125rem;
   --radius-sm: calc(var(--radius) * 0.6);

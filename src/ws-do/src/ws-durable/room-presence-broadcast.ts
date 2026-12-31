@@ -1,6 +1,7 @@
 import {
   assertNever,
   BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_BULK_BODY_MAX_BYTES,
   encodeCommunityBrowserEvent,
   isValidCommunityUserTarget,
   validateCommunityWsEvent,
@@ -26,6 +27,7 @@ export const MAX_PRESENCE_BATCH_USER_IDS = 200
 interface EncodedBatchEntry {
   event: CommunityWsEvent
   body: string
+  byteLength: number
   selfExcludeUserId: string | null
 }
 
@@ -151,8 +153,23 @@ export function postRelayBroadcast(
   return sendRelayBroadcastRequest(context, shardHop, JSON.stringify({ recipients, payload, hop }))
 }
 
-function toSerializedChunks(bodies: readonly string[]): SerializedBatchChunk[] {
-  return chunkEncodedCommunityBodies(bodies, INTERNAL_USER_BATCH_MAX_FRAMES).map((chunk) => ({
+function toSerializedChunksPreMeasured(
+  entries: readonly EncodedBatchEntry[],
+  excludeUserId?: string,
+): SerializedBatchChunk[] {
+  const bodies: string[] = []
+  const costs: number[] = []
+  for (const entry of entries) {
+    if (excludeUserId !== undefined && entry.selfExcludeUserId === excludeUserId) continue
+    bodies.push(entry.body)
+    costs.push(entry.byteLength + 1)
+  }
+  return chunkEncodedCommunityBodies(
+    bodies,
+    INTERNAL_USER_BATCH_MAX_FRAMES,
+    COMMUNITY_BULK_BODY_MAX_BYTES,
+    costs,
+  ).map((chunk) => ({
     count: chunk.length,
     serialized: chunk.length === 1 ? chunk[0]! : `{"events":[${chunk.join(",")}]}`,
   }))
@@ -180,7 +197,7 @@ async function dispatchEncodedEventBatchDetailed(
 ): Promise<{ delivered: number; allOk: boolean }> {
   if (viewers.length === 0 || entries.length === 0) return { delivered: 0, allOk: true }
 
-  const sharedChunks = toSerializedChunks(entries.map((entry) => entry.body))
+  const sharedChunks = toSerializedChunksPreMeasured(entries)
   const selfExcludeIds = new Set<string>()
   for (const entry of entries) {
     if (entry.selfExcludeUserId) selfExcludeIds.add(entry.selfExcludeUserId)
@@ -207,11 +224,7 @@ async function dispatchEncodedEventBatchDetailed(
       for (const chunk of sharedChunks) tasks.push({ kind: "direct", viewerId, chunk })
       continue
     }
-    const filteredBodies: string[] = []
-    for (const entry of entries) {
-      if (entry.selfExcludeUserId !== viewerId) filteredBodies.push(entry.body)
-    }
-    for (const chunk of toSerializedChunks(filteredBodies)) {
+    for (const chunk of toSerializedChunksPreMeasured(entries, viewerId)) {
       tasks.push({ kind: "direct", viewerId, chunk })
     }
   }
@@ -276,7 +289,7 @@ export async function broadcastRoomPresenceUpdates(
     const event = { type: WS_EVENTS.PRESENCE_UPDATE, userId: uid, online } as const
     const encoded = encodeCommunityBrowserEvent(event, BUSINESS_SCHEMA_VERSION)
     if (!encoded.ok) continue
-    entries.push({ event, body: encoded.body, selfExcludeUserId: uid })
+    entries.push({ event, body: encoded.body, byteLength: encoded.byteLength, selfExcludeUserId: uid })
   }
   if (entries.length === 0) return 0
   if (entries.length === 1) {
@@ -304,6 +317,7 @@ export function encodeBatchEntries(rawPayloads: readonly unknown[]): EncodedBatc
     entries.push({
       event: normalized.event,
       body: encoded.body,
+      byteLength: encoded.byteLength,
       selfExcludeUserId: resolveSelfExcludeUserId(normalized.event),
     })
   }
@@ -363,7 +377,7 @@ function buildPreparedFanoutSlice(
   recipients: readonly string[],
   entries: readonly EncodedBatchEntry[],
 ): PreparedFanoutSlice {
-  const chunks = toSerializedChunks(entries.map((entry) => entry.body))
+  const chunks = toSerializedChunksPreMeasured(entries)
   const directCost = recipients.length * chunks.length
   const relayMaxRecipients = Math.max(1, Math.floor(ROOM_HOP_MAX_RECIPIENTS / chunks.length))
   const minRelayCost = Math.ceil(recipients.length / relayMaxRecipients)
@@ -389,7 +403,12 @@ export async function fanOutEventsByRecipientDetailed(
     const encoded = encodeCommunityBrowserEvent(delivery.event, BUSINESS_SCHEMA_VERSION)
     if (!encoded.ok) continue
     const selfExcludeUserId = resolveSelfExcludeUserId(delivery.event)
-    const entry: EncodedBatchEntry = { event: delivery.event, body: encoded.body, selfExcludeUserId }
+    const entry: EncodedBatchEntry = {
+      event: delivery.event,
+      body: encoded.body,
+      byteLength: encoded.byteLength,
+      selfExcludeUserId,
+    }
     const filteredRecipients: string[] = []
     const seen = new Set<string>()
     for (const recipientId of delivery.recipients) {

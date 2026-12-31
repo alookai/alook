@@ -613,10 +613,11 @@ describe("DecisionCard", () => {
     expect(triggerStackBlock).toMatch(/position:\s*relative/)
     expect(triggerStackBlock).toMatch(/z-index:\s*1/)
 
-    const darkActiveTriggerBlock = technostalgiaCss.match(
-      /\.alook-tn\[data-tn-mode="dark"\] \[data-slot="tabs-trigger"\]\[data-active\],\s*\[data-tn-mode="dark"\] \.alook-tn(?::not\(\[data-tn-mode="light"\]\))? \[data-slot="tabs-trigger"\]\[data-active\]\s*\{([^}]*color:[^}]*)\}/,
+    const activeTriggerBlock = technostalgiaCss.match(
+      /\.alook-tn \[data-slot="tabs-trigger"\]\[data-active\]\s*\{([^}]*color:[^}]*)\}/,
     )?.[1] ?? ""
-    expect(darkActiveTriggerBlock).toMatch(/color:\s*var\(--tn-text\)/)
+    expect(activeTriggerBlock).toMatch(/color:\s*var\(--tn-tabs-active-color\)/)
+    expect(activeTriggerBlock).toMatch(/text-shadow:\s*var\(--tn-tabs-active-text-shadow\)/)
 
     view.unmount()
   })

@@ -70,6 +70,19 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
       tools_storage_note: "Stores local SQLite or JSON-RPC fixtures in browser.",
     })
     expect(validateMessagesCatalog(goodJson).violations).toEqual([])
+
+    const homographJson = JSON.stringify({
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      common_action_share: "Share",
+      common_dup_c: "Duplicate",
+      common_dup_d: "Duplicate",
+      tools_cost_usage_col_share: "Share",
+    })
+    const homographResult = validateMessagesCatalog(homographJson, {
+      duplicateAllowlist: new Set(["common_action_share", "tools_cost_usage_col_share"]),
+    })
+    expect(homographResult.violations).toHaveLength(1)
+    expect(homographResult.violations[0]).toContain("common_dup_d")
   })
 
   it("bans `import { m }` and dynamic `m[expr]` while allowing `import * as m` and named imports", () => {

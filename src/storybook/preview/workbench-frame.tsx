@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react"
 import { useTheme } from "next-themes"
 import { ThemeProvider } from "../../web/src/components/theme/theme-provider"
+import { injectBrandCjkFontStylesheet } from "../../web/src/lib/brand-cjk-font"
 import { TooltipProvider } from "../../web/src/components/ui/tooltip"
 import { DEFAULT_THEME_PACK_ID, THEME_MODE_ATTR, THEME_PACK_ATTR } from "../../web/src/lib/theme/registry"
 import theme from "../../web/src/components/brand/technostalgia-community"
@@ -49,6 +50,9 @@ function ToolbarThemeSync({ mode }: { mode: string }) {
   const { theme, setTheme } = useTheme()
   useEffect(() => {
     if (theme !== mode) setTheme(mode)
+    const locale = document.documentElement.lang
+      || (globalThis as { __ALOOK_LOCALE__?: string }).__ALOOK_LOCALE__
+    if (locale === "zh-CN") injectBrandCjkFontStylesheet()
   }, [mode, setTheme, theme])
   return null
 }

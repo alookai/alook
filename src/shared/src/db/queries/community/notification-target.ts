@@ -1,4 +1,4 @@
-import { aliasedTable, asc, eq, sql } from "drizzle-orm";
+import { aliasedTable, asc, eq, inArray, sql } from "drizzle-orm";
 import {
   communityAttachment,
   communityMessageAttachment,
@@ -21,7 +21,8 @@ import { isSystemMessageType } from "../../../community/message-types";
 import { ATTACHMENT_DISPLAY_MODE_STICKER, type MediaEdgeKind } from "../../../constants/community";
 import type { CommunityNotificationConversationKind } from "../../../lib/community-notification-copy";
 import type { MessagePreviewInput } from "../../../lib/message-preview";
-import { dedupNonEmptyIds, runBatch, runChunkedBatchDynamic } from "../../batch";
+import { dedupNonEmptyIds, runBatch } from "../../batch";
+import { jsonTextSet } from "../json-set";
 import type { Database } from "../..";
 
 const MEDIA_EDGE_FILE_KEY_RE = /^attachments\/sha256\/[a-f0-9]{64}$/;
@@ -52,12 +53,11 @@ export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attac
   parentChannelName: string | null;
 }
 
-function buildPushNotificationTargetQueries(db: Database, messageId: string) {
-  const parentChannel = aliasedTable(
-    communityChannel,
-    "push_notification_parent_channel",
-  );
-  const messageQuery = db
+function buildPushNotificationTargetMessageSelect(
+  db: Database,
+  parentChannel: ReturnType<typeof aliasedTable<typeof communityChannel>>,
+) {
+  return db
     .select({
       messageId: sql<string>`${communityMessage.id}`.as("message_id"),
       channelId: communityMessage.channelId,
@@ -71,13 +71,21 @@ function buildPushNotificationTargetQueries(db: Database, messageId: string) {
       requestId: sql<string | null>`${communityBotCreationRequest.id}`.as("bot_creation_request_id"),
       serverSetupRequestId: sql<string | null>`${communityServerSetupRequest.id}`.as("server_setup_request_id"),
       serverSetupSpec: sql`${communityServerSetupRequest.spec}`
-        .mapWith((value): typeof communityServerSetupRequest.$inferSelect.spec | null =>
-          value == null ? null : communityServerSetupRequest.spec.mapFromDriverValue(String(value)) as typeof communityServerSetupRequest.$inferSelect.spec)
+        .mapWith((value): typeof communityServerSetupRequest.$inferSelect.spec | null => {
+          if (value == null) return null;
+          return communityServerSetupRequest.spec.mapFromDriverValue(
+            String(value),
+          ) as typeof communityServerSetupRequest.$inferSelect.spec;
+        })
         .as("server_setup_spec"),
       botTriggerRequestId: sql<string | null>`${communityBotTriggerRequest.id}`.as("bot_trigger_request_id"),
       botTriggerSpec: sql`${communityBotTriggerRequest.spec}`
-        .mapWith((value): typeof communityBotTriggerRequest.$inferSelect.spec | null =>
-          value == null ? null : communityBotTriggerRequest.spec.mapFromDriverValue(String(value)) as typeof communityBotTriggerRequest.$inferSelect.spec)
+        .mapWith((value): typeof communityBotTriggerRequest.$inferSelect.spec | null => {
+          if (value == null) return null;
+          return communityBotTriggerRequest.spec.mapFromDriverValue(
+            String(value),
+          ) as typeof communityBotTriggerRequest.$inferSelect.spec;
+        })
         .as("bot_trigger_spec"),
       friendshipId: communityMessage.friendshipId,
       embeds: communityMessage.embeds,
@@ -105,7 +113,15 @@ function buildPushNotificationTargetQueries(db: Database, messageId: string) {
     )
     .leftJoin(communityBotCreationRequest, eq(communityBotCreationRequest.messageId, communityMessage.id))
     .leftJoin(communityServerSetupRequest, eq(communityServerSetupRequest.messageId, communityMessage.id))
-    .leftJoin(communityBotTriggerRequest, eq(communityBotTriggerRequest.messageId, communityMessage.id))
+    .leftJoin(communityBotTriggerRequest, eq(communityBotTriggerRequest.messageId, communityMessage.id));
+}
+
+function buildPushNotificationTargetQueries(db: Database, messageId: string) {
+  const parentChannel = aliasedTable(
+    communityChannel,
+    "push_notification_parent_channel",
+  );
+  const messageQuery = buildPushNotificationTargetMessageSelect(db, parentChannel)
     .where(eq(communityMessage.id, messageId))
     .limit(1);
 
@@ -235,9 +251,6 @@ export async function getPushNotificationTarget(
   return mapPushNotificationTarget(rows[0], attachments);
 }
 
-type TargetQueries = ReturnType<typeof buildPushNotificationTargetQueries>;
-type TargetBatchQuery = TargetQueries["messageQuery"] | TargetQueries["attachmentsQuery"];
-
 export async function getPushNotificationTargetsByIds(
   db: Database,
   messageIds: readonly string[],
@@ -250,16 +263,58 @@ export async function getPushNotificationTargetsByIds(
     out.set(only, await getPushNotificationTarget(db, only));
     return out;
   }
-  const statements: TargetBatchQuery[] = [];
-  for (const id of uniqueIds) {
-    const { messageQuery, attachmentsQuery } = buildPushNotificationTargetQueries(db, id);
-    statements.push(messageQuery, attachmentsQuery);
+  const parentChannel = aliasedTable(
+    communityChannel,
+    "push_notification_parent_channel",
+  );
+  const messagesQuery = buildPushNotificationTargetMessageSelect(db, parentChannel)
+    .where(inArray(communityMessage.id, jsonTextSet(db, uniqueIds)));
+  const attachmentsQuery = db
+    .select({
+      messageId: sql<string>`${communityMessageAttachment.messageId}`.as("attachment_message_id"),
+      position: communityMessageAttachment.position,
+      createdAt: sql<string>`${communityAttachment.createdAt}`.as("attachment_created_at"),
+      id: communityAttachment.id,
+      name: communityAttachment.filename,
+      contentType: communityAttachment.contentType,
+      sizeBytes: communityAttachment.size,
+      displayMode: communityAttachment.displayMode,
+      r2Key: communityAttachment.r2Key,
+      thumbnailR2Key: communityAttachment.thumbnailR2Key,
+    })
+    .from(communityMessageAttachment)
+    .innerJoin(
+      communityAttachment,
+      eq(communityAttachment.id, communityMessageAttachment.attachmentId),
+    )
+    .where(inArray(communityMessageAttachment.messageId, jsonTextSet(db, uniqueIds)));
+  const [messageRows, attachmentRows] = await runBatch(db, [messagesQuery, attachmentsQuery]);
+
+  const messageById = new Map<string, TargetMessageRow>();
+  for (const row of messageRows) {
+    if (!messageById.has(row.messageId)) messageById.set(row.messageId, row);
   }
-  const results = await runChunkedBatchDynamic(db, statements);
-  for (let i = 0; i < uniqueIds.length; i += 1) {
-    const rows = (results[i * 2] ?? []) as TargetMessageRow[];
-    const attachments = (results[i * 2 + 1] ?? []) as TargetAttachmentRow[];
-    out.set(uniqueIds[i]!, mapPushNotificationTarget(rows[0], attachments));
+  const attachmentsByMessageId = new Map<string, Array<(typeof attachmentRows)[number]>>();
+  for (const row of attachmentRows) {
+    let list = attachmentsByMessageId.get(row.messageId);
+    if (!list) {
+      list = [];
+      attachmentsByMessageId.set(row.messageId, list);
+    }
+    list.push(row);
+  }
+  for (const list of attachmentsByMessageId.values()) {
+    if (list.length > 1) {
+      list.sort((a, b) =>
+        a.position - b.position || (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+    }
+  }
+  for (const id of uniqueIds) {
+    const rawAttachments = attachmentsByMessageId.get(id);
+    const attachments: TargetAttachmentRow[] = rawAttachments
+      ? rawAttachments.map(({ messageId: _m, position: _p, createdAt: _c, ...rest }) => rest)
+      : [];
+    out.set(id, mapPushNotificationTarget(messageById.get(id), attachments));
   }
   return out;
 }

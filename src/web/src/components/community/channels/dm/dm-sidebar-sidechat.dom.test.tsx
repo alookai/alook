@@ -588,4 +588,50 @@ describe("DM sidebar pure-reuse sidechats", () => {
     expect(screen.getByTestId(tid.dmBotTasksToggle("bot-alli"))).toHaveAttribute("aria-expanded", "false")
     expect(screen.queryByTestId(tid.dmBotTasksFolder("bot-alli"))).toBeNull()
   })
+
+  it("preserves tall expanded DM row measured height across dmOrderKey reorder without collapsing to 48px", () => {
+    const dmTall = makeDm({ id: "dm-tall", userId: "bot-tall", name: "Alli", hasSidechats: true })
+    const dmSecond = makeDm({
+      id: "dm-second",
+      userId: "user-2",
+      name: "Bob",
+      peerKind: "human",
+      hasSidechats: false,
+    })
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.hasAttribute("data-index")) {
+          return this.querySelector(`[data-testid="${tid.dmRow("dm-tall")}"]`) !== null ? 120 : 48
+        }
+        return origOffsetHeight?.get ? origOffsetHeight.get.call(this) : 0
+      },
+    })
+    try {
+      const view = renderCommunity(
+        <DmSidebar dms={[dmTall, dmSecond]} activeDm="dm-tall" onPickDm={vi.fn()} onShowFriends={vi.fn()} />,
+      )
+      const secondWrapperBefore = screen
+        .getByTestId(tid.dmRow("dm-second"))
+        .closest<HTMLElement>("[data-index]")!
+      expect(secondWrapperBefore.style.transform).toMatch(/^translate(?:Y\(|3d\(0,\s*)120px/)
+
+      // Trigger dmOrderKey change (pinning dm-tall) while preserving stable item keys
+      view.rerender(
+        <DmSidebar
+          dms={[{ ...dmTall, pinnedAt: "2026-12-31T00:00:00Z" }, dmSecond]}
+          activeDm="dm-tall"
+          onPickDm={vi.fn()}
+          onShowFriends={vi.fn()}
+        />,
+      )
+      const secondWrapperAfter = screen
+        .getByTestId(tid.dmRow("dm-second"))
+        .closest<HTMLElement>("[data-index]")!
+      expect(secondWrapperAfter.style.transform).toMatch(/^translate(?:Y\(|3d\(0,\s*)120px/)
+    } finally {
+      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetHeight)
+    }
+  })
 })

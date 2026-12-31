@@ -8,6 +8,7 @@ const mockGetBillingSummary = vi.fn()
 const mockCreateCheckout = vi.fn()
 const mockCreatePortal = vi.fn()
 const mockCancelScheduledChange = vi.fn()
+const mockHandleBillingWebhook = vi.fn()
 
 vi.mock("../services/db", () => makeMockDbServices())
 
@@ -17,6 +18,17 @@ vi.mock("../services/billing/service", () => ({
   createPortal: (...args: unknown[]) => mockCreatePortal(...args),
   cancelScheduledChange: (...args: unknown[]) => mockCancelScheduledChange(...args),
 }))
+
+vi.mock("../services/billing/webhook", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../services/billing/webhook")>()
+  return {
+    ...actual,
+    handleBillingWebhook: (...args: Parameters<typeof actual.handleBillingWebhook>) =>
+      mockHandleBillingWebhook.getMockImplementation()
+        ? mockHandleBillingWebhook(...args)
+        : actual.handleBillingWebhook(...args),
+  }
+})
 
 const q = vi.hoisted(() => ({
   session: {
@@ -291,6 +303,74 @@ describe("billing and stripe/webhook routes", () => {
     )
     expect(goodSigRes.status).toBe(200)
     await expect(goodSigRes.json()).resolves.toEqual({ received: true })
+  })
+
+  it("returns 200 on signed partial charge.refunded and 503 when dispute handling fails transiently", async () => {
+    const partialRefundBody = JSON.stringify({
+      id: "evt_partial_refund",
+      object: "event",
+      api_version: "2026-08-26.dahlia",
+      created: Math.floor(Date.now() / 1000),
+      livemode: false,
+      type: "charge.refunded",
+      data: {
+        object: {
+          id: "ch_partial",
+          object: "charge",
+          customer: "cus_owner",
+          refunded: false,
+          amount: 2000,
+          amount_refunded: 500,
+          livemode: false,
+        },
+      },
+    })
+    const okRes = await app.request(
+      "https://alook.ai/api/stripe/webhook",
+      {
+        method: "POST",
+        headers: {
+          "stripe-signature": makeStripeSignature(partialRefundBody, STRIPE_WEBHOOK_SECRET),
+        },
+        body: partialRefundBody,
+      },
+      env,
+    )
+    expect(okRes.status).toBe(200)
+    await expect(okRes.json()).resolves.toEqual({ received: true })
+
+    const disputeBody = JSON.stringify({
+      id: "evt_dispute_retry",
+      object: "event",
+      api_version: "2026-08-26.dahlia",
+      created: Math.floor(Date.now() / 1000),
+      livemode: false,
+      type: "charge.dispute.created",
+      data: {
+        object: {
+          id: "dp_retry",
+          object: "dispute",
+          charge: "ch_retry",
+          payment_intent: null,
+          status: "needs_response",
+          livemode: false,
+        },
+      },
+    })
+    mockHandleBillingWebhook.mockRejectedValueOnce(new Error("stripe transient 500"))
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    const retryRes = await app.request(
+      "https://alook.ai/api/stripe/webhook",
+      {
+        method: "POST",
+        headers: { "stripe-signature": makeStripeSignature(disputeBody, STRIPE_WEBHOOK_SECRET) },
+        body: disputeBody,
+      },
+      env,
+    )
+    errSpy.mockRestore()
+    expect(retryRes.status).toBe(503)
+    await expect(retryRes.json()).resolves.toEqual({ error: "BILLING_UNAVAILABLE" })
   })
 
   it(

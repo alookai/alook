@@ -3,6 +3,22 @@ import {
   MAX_INLINE_QUOTE_REF_CHARS,
   unescapeInlineQuoteText,
 } from "./inline-quote-syntax"
+import {
+  createBacktickScanState,
+  findMatchingBacktickClose,
+} from "./markdown-code-scan"
+
+export {
+  type BacktickScanState,
+  collectTopLevelFencedCodeBlock,
+  createBacktickScanState,
+  findCodeFenceEnd,
+  findMatchingBacktickClose,
+  getCodeFenceOpener,
+  getCodeFenceOpenerAt,
+  isHorizontalSpace,
+  skipLeadingIndent,
+} from "./markdown-code-scan"
 
 export const AUTOLINK_START_RE = /^(?:https?:\/\/|www\.)/i
 export const POTENTIAL_ANGLE_AUTOLINK_RE = /<[^><\s]+[:@]/
@@ -81,6 +97,7 @@ export function replaceInlineQuotesForPreview(text: string): string {
   const n = text.length
   const lastClosePos = text.lastIndexOf('"]]')
   if (lastClosePos === -1) return text
+  const backticks = createBacktickScanState()
   let out = ""
   let plainStart = 0
   let i = 0
@@ -93,7 +110,7 @@ export function replaceInlineQuotesForPreview(text: string): string {
     if (c === 96) {
       let run = 0
       while (i + run < n && text.charCodeAt(i + run) === 96) run += 1
-      const closeEnd = findMatchingBacktickClose(text, i + run, run)
+      const closeEnd = findMatchingBacktickClose(text, i + run, run, backticks)
       i = closeEnd !== -1 ? closeEnd : i + run
       continue
     }
@@ -112,63 +129,6 @@ export function replaceInlineQuotesForPreview(text: string): string {
   if (plainStart === 0) return text
   if (plainStart < n) out += text.slice(plainStart)
   return out
-}
-
-export function isHorizontalSpace(code: number): boolean {
-  return code === 32 || code === 9
-}
-
-export function skipLeadingIndent(content: string, start: number, limit = content.length): number {
-  let p = start
-  while (p < limit && isHorizontalSpace(content.charCodeAt(p))) p += 1
-  return p
-}
-
-export function getCodeFenceOpener(line: string, indent: number): { charCode: number; len: number } | null {
-  if (indent >= line.length) return null
-  const ch = line.charCodeAt(indent)
-  if (ch !== 96 && ch !== 126) return null
-  let len = 0
-  while (indent + len < line.length && line.charCodeAt(indent + len) === ch) len += 1
-  if (len < 3 || (ch === 96 && line.indexOf("`", indent + len) !== -1)) return null
-  return { charCode: ch, len }
-}
-
-export function collectTopLevelFencedCodeBlock(
-  lines: readonly string[],
-  startIdx: number,
-  fenceChar: number,
-  fenceLen: number,
-  bodyLines?: string[],
-): number {
-  let idx = startIdx
-  while (idx < lines.length) {
-    const cur = lines[idx]!
-    const p = skipLeadingIndent(cur, 0, cur.length)
-    let run = 0
-    while (p + run < cur.length && cur.charCodeAt(p + run) === fenceChar) run += 1
-    if (run >= fenceLen && skipLeadingIndent(cur, p + run, cur.length) === cur.length) {
-      return idx + 1
-    }
-    bodyLines?.push(cur)
-    idx += 1
-  }
-  return idx
-}
-
-export function findMatchingBacktickClose(line: string, searchStart: number, targetRun: number): number {
-  let j = searchStart
-  while (j < line.length) {
-    if (line.charCodeAt(j) === 96) {
-      let run = 0
-      while (j + run < line.length && line.charCodeAt(j + run) === 96) run += 1
-      if (run === targetRun) return j + run
-      j += run
-      continue
-    }
-    j += 1
-  }
-  return -1
 }
 
 const SIMPLE_LINK_RE = /\[([^[\]`\\<@$*~_|&]+)\]\(([^\s\x00-\x1f\x7f()<>\\"']+)\)/y

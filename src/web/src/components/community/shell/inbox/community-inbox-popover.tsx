@@ -19,11 +19,9 @@ import { community_shell_inbox_tab_unreads } from "#paraglide/messages/community
 import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
 import { copyTextWithFeedback } from "@/lib/clipboard"
 import { CheckCheck } from "lucide-react"
-import { ArrowUpRight, Check, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
+import { Check, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
 import { messagePreviewText, type CommunityChannelResource } from "@alook/shared"
 import { toast } from "sonner"
-import { EntityIcon } from "../../entity-icon"
-import { ServerIcon } from "../../server-icon"
 import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/components/ui/tabs"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
@@ -41,8 +39,9 @@ import { AttentionLoadError, InboxEmptyCard, InboxPinnedTab } from "./inbox-pinn
 import { InboxMarkedTab } from "./inbox-marked-tab"
 import { formatDirectThreadTitle, normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import {
-  entityIconClassName, InboxDeckCardScrollPreview, InboxDeckCountPill, InboxDmCardIdentity, InboxIconAction,
-  InboxIdentityBadge, InboxServerCardIdentity, resolveInboxChannelLocation, resolveInboxDirectCardMeta,
+  InboxDeckCardScrollPreview, InboxDeckCountPill, InboxDmCardIdentity, InboxIconAction,
+  InboxIdentityBadge, InboxServerCardIdentity, InboxTodoIdentity,
+  resolveInboxChannelLocation, resolveInboxDirectCardMeta,
   resolveIsPrivateChannel, useInboxCardDirectory, type InboxCardDirectory,
 } from "./inbox-unread-indicator"
 import { InboxUnreadsSkeleton } from "./inbox-deck-placeholders"
@@ -57,7 +56,6 @@ import { DecisionCard } from "../../messages/decision-card"
 import { MessageOverlayHostProvider } from "../../messages/message-overlay-host"
 import type { OpenProfile } from "../../social/profile-types"
 import { Avatar } from "../../community-avatar"
-import { GroupDmAvatar } from "../../group-dm-avatar"
 import type {
   InboxChannelReplyOptions, InboxFriendRequest, InboxMessageReplyTarget, InboxPinnedDm, InboxReplyJumpTarget,
   InboxTodo, InboxUnreadMessagesInput, Marked, Mention, UnreadChannel, UnreadChild, UnreadDm, UnreadServer,
@@ -74,7 +72,6 @@ import type { CommunityProfile } from "@/lib/community/models/people"
 import { useCanonicalIdentitiesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { cn } from "@/lib/utils"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
-import { avatarInitial } from "@/lib/community/media/avatar"
 import { flattenMessageItems } from "@/lib/community/messages/message-list-items"
 import { useInboxCardExit } from "@/hooks/community/use-inbox-card-exit"
 import { useInboxCardScrollMemory } from "@/hooks/community/use-inbox-card-scroll-memory"
@@ -757,73 +754,32 @@ function UnreadsTab({
           data-slot="inbox-deck-card"
           data-preview-only={meta.isPreviewOnly ? "true" : undefined}
           className={cn(
-            "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl",
+            "@container/inbox-card flex h-full min-h-0 flex-col overflow-hidden rounded-3xl",
             meta.isPreviewOnly ? styles.deckCardRear : styles.deckCard,
           )}
         >
-          <header className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-2.5 pb-1.5">
+          <header className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-2.5 pb-1.5 @max-[15rem]/inbox-card:gap-1.5 @max-[15rem]/inbox-card:px-2.5">
             <div className="min-w-0 flex-1">
-              <InboxIdentityBadge
+              <InboxTodoIdentity
                 href={todoHref}
                 onOpen={open}
                 onIntent={warmTodo}
                 testId={tid.inboxTodoOpen(todo.messageId)}
                 isActive={meta.isActive}
-                className={open
-                  ? "group/todo-source inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
-                  : "group/todo-source inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink items-center justify-start gap-2 overflow-visible px-0 py-1 text-left text-sm whitespace-normal sm:min-h-8"}
-              >
-                {todo.serverId ? (
-                  <ServerIcon
-                    id={todo.serverId}
-                    name={serverName}
-                    initial={avatarInitial(serverName)}
-                    icon={server?.icon}
-                    size={32}
-                    className="shrink-0 rounded-lg"
-                  />
-                ) : isGroupDm ? (
-                  <GroupDmAvatar members={peer?.memberPreviews ?? []} size={32} />
-                ) : (
-                  <Avatar
-                    label={peer?.avatar ?? avatarInitial(channelName)}
-                    seed={peer?.userId ?? todo.channelId}
-                    size={32}
-                  />
-                )}
-                <span className="min-w-0 flex-1">
-                  <span className="flex min-w-0 items-center gap-1 text-sm font-semibold leading-snug text-foreground">
-                    {todo.serverId && (
-                      <EntityIcon
-                        kind={channelKind}
-                        className={cn(entityIconClassName(channelKind), "text-muted-foreground")}
-                      />
-                    )}
-                    <span className="truncate" title={channelName}>{channelName}</span>
-                    {(todo.serverId || isGroupDm) && authorName && (
-                      <>
-                        <span aria-hidden="true" className="shrink-0 text-xs font-normal text-muted-foreground">·</span>
-                        <span className="truncate text-xs font-normal text-muted-foreground" title={authorName}>{authorName}</span>
-                      </>
-                    )}
-                    {open && (
-                      <ArrowUpRight
-                        aria-hidden="true"
-                        className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/todo-source:translate-x-0.5 group-hover/todo-source:-translate-y-0.5 group-hover/todo-source:text-foreground motion-reduce:transition-none"
-                      />
-                    )}
-                  </span>
-                  <span className="flex min-w-0 items-center gap-1 text-xs font-normal leading-snug text-muted-foreground">
-                    <span className="truncate" title={context}>{context}</span>
-                    {timestamp && (
-                      <>
-                        <span aria-hidden="true" className="shrink-0">·</span>
-                        <span className="shrink-0" suppressHydrationWarning>{timestamp}</span>
-                      </>
-                    )}
-                  </span>
-                </span>
-              </InboxIdentityBadge>
+                serverId={todo.serverId}
+                serverName={serverName}
+                serverIcon={server?.icon}
+                isGroupDm={isGroupDm}
+                channelId={todo.channelId}
+                channelKind={channelKind}
+                channelName={channelName}
+                authorName={authorName}
+                context={context}
+                timestamp={timestamp}
+                peerAvatar={peer?.avatar}
+                peerUserId={peer?.userId}
+                memberPreviews={peer?.memberPreviews}
+              />
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-foreground/6 px-2 text-xs font-medium text-muted-foreground dark:bg-white/10">

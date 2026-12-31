@@ -588,7 +588,7 @@ test("homepage initial scrollY=0 load stays within deterministic network and tra
         entry.url.includes("/landing/values/") || entry.url.includes("/landing/posters/"),
       )
       const useCaseImageRequests = all.filter((entry) => entry.url.includes("/usecases/"))
-      const maShanZhengRequests = all.filter((entry) => entry.url.includes("/fonts/ma-shan-zheng/"))
+      const brandCjkFontRequests = all.filter((entry) => entry.url.includes("/fonts/zhi-mang-xing/"))
       const googleAdsRequests = all.filter((entry) => entry.url.includes("AW-"))
       const selfRscPrefetchRequests = sameOrigin.filter((entry) => {
         const parsed = new URL(entry.url)
@@ -616,8 +616,8 @@ test("homepage initial scrollY=0 load stays within deterministic network and tra
         `Unexpected eager /usecases/ image fetched at scrollY=0 (${viewport.width}px)`,
       ).toEqual([])
       expect(
-        maShanZhengRequests,
-        `Unexpected eager ma-shan-zheng font fetched at scrollY=0 (${viewport.width}px)`,
+        brandCjkFontRequests,
+        `Unexpected eager zhi-mang-xing font fetched at scrollY=0 (${viewport.width}px)`,
       ).toEqual([])
       expect(
         googleAdsRequests,

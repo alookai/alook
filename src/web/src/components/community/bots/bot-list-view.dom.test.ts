@@ -412,7 +412,7 @@ it("renders a retryable machine check error instead of Connect a machine first w
     retryMachines,
   })
   const view = render(renderBotListView({}, state))
-  expect(view.getByText("Couldn’t check machines")).toBeVisible()
+  expect(view.getByText("Couldn't check machines")).toBeVisible()
   expect(view.queryByText("Connect a machine first")).toBeNull()
   fireEvent.click(view.getByRole("button", { name: "Retry" }))
   expect(retryMachines).toHaveBeenCalledTimes(1)
@@ -485,7 +485,7 @@ it("renders the v4 needsAgent empty state with 4 clickable agent cards and no re
   })
   const view = render(renderBotListView({}, state))
   const empty = view.getByTestId(tid.botsNeedsAgentState)
-  expect(empty).toHaveTextContent("Install an agent first")
+  expect(empty).toHaveTextContent("Install an AI agent first")
   expect(view.queryByRole("button", { name: "Install an agent" })).toBeNull()
   expect(view.queryByText("Connect a machine first")).toBeNull()
   expect(view.queryByText("No bots yet")).toBeNull()

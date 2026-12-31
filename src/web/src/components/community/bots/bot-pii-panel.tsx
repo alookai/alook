@@ -231,7 +231,7 @@ export function BotPrivacyPanelShell({
             <div className="aspect-200/130 w-full"><CreateTile /></div>
           </div>
           <div className="flex flex-col gap-1">
-            <h2 className="text-lg font-medium text-foreground">
+            <h2 className="text-lg leading-snug font-medium text-foreground">
               {community_bots_privacy_create_bot_title()}
             </h2>
             <p className="max-w-md text-sm text-muted-foreground">{emptyDescription}</p>

@@ -76,30 +76,41 @@ describe("Tabs nested orientation isolation", () => {
       "utf8",
     )
 
-    const lightList = css.match(
+    const lightTokens = css.match(
+      /\.alook-tn,\s*\.alook-tn\[data-tn-mode="light"\],\s*\.alook-tn \[data-tn-mode="light"\]\s*\{([^}]*)\}/,
+    )?.[1] ?? ""
+    const darkTokensRe = new RegExp(
+      '\\.alook-tn\\[data-tn-mode="dark"\\],\\s*'
+      + '\\[data-tn-mode="dark"\\] \\.alook-tn:not\\(\\[data-tn-mode="light"\\]\\),\\s*'
+      + '\\.alook-tn \\[data-tn-mode="dark"\\]\\s*\\{([^}]*)\\}',
+    )
+    const darkTokens = css.match(darkTokensRe)?.[1] ?? ""
+
+    const listRule = css.match(
       /\.alook-tn \[data-slot="tabs-list"\]:not\(\[data-orientation="vertical"\]\)\s*\{([^}]*)\}/,
     )?.[1] ?? ""
-    expect(lightList).toMatch(/border-radius:\s*999px/)
-    expect(lightList).toMatch(/inset 0 0 0 1px/)
+    expect(listRule).toMatch(/border-radius:\s*999px/)
+    expect(listRule).toMatch(/var\(--tn-tabs-list-bg\)/)
+    expect(listRule).toMatch(/var\(--tn-tabs-list-shadow\)/)
+    expect(lightTokens).toMatch(/--tn-tabs-list-shadow:[\s\S]*inset 0 0 0 1px/)
+    expect(darkTokens).toMatch(/--tn-tabs-list-shadow:[\s\S]*inset 0 0 0 1px/)
+    expect(darkTokens).not.toMatch(/--tn-recessed-shadow/)
+    expect(lightTokens).toContain("--tn-tabs-trigger-color:")
+    expect(lightTokens).toContain("--tn-tabs-active-color:")
+    expect(darkTokens).toContain("--tn-tabs-trigger-color:")
+    expect(darkTokens).toContain("--tn-tabs-active-color:")
+    for (const scopeTokens of [lightTokens, darkTokens]) {
+      expect(scopeTokens).not.toMatch(/var\(--(?:muted|tn-body|tn-text|tn-muted|tn-neon)\)/)
+    }
 
-    const darkList = css.match(
-      /:is\(\.alook-tn\[data-tn-mode="dark"\][^\n{]+\[data-slot="tabs-list"\]:not\(\[data-orientation="vertical"\]\)\s*\{([^}]*)\}/,
-    )?.[1] ?? ""
-    expect(darkList).toMatch(/inset 0 0 0 1px/)
-    expect(darkList).not.toMatch(/--tn-recessed-shadow/)
-
-    const lightIndicator = css.match(/\.alook-tn \[data-slot="tabs-indicator"\]\s*\{([^}]*)\}/)?.[1] ?? ""
-    expect(lightIndicator).toMatch(/border-radius:\s*999px/)
-    expect(lightIndicator).toMatch(/inset 0 0 0 1px/)
-    expect(lightIndicator).toMatch(/inset 0 -1px 0/)
-    expect(lightIndicator).not.toMatch(/0 1\.5px 0/)
-
-    const darkIndicator = css.match(
-      /:is\(\.alook-tn\[data-tn-mode="dark"\][^\n{]+\[data-slot="tabs-indicator"\]\s*\{([^}]*)\}/,
-    )?.[1] ?? ""
-    expect(darkIndicator).toMatch(/inset 0 0 0 1px/)
-    expect(darkIndicator).toMatch(/inset 0 -1px 0/)
-    expect(darkIndicator).not.toMatch(/0 1\.5px 0/)
+    const indicatorRule = css.match(/\.alook-tn \[data-slot="tabs-indicator"\]\s*\{([^}]*)\}/)?.[1] ?? ""
+    expect(indicatorRule).toMatch(/border-radius:\s*999px/)
+    expect(indicatorRule).toMatch(/var\(--tn-tabs-indicator-bg\)/)
+    expect(indicatorRule).toMatch(/var\(--tn-tabs-indicator-shadow\)/)
+    expect(lightTokens).toMatch(/--tn-tabs-indicator-shadow:[\s\S]*inset 0 0 0 1px[\s\S]*inset 0 -1px 0/)
+    expect(lightTokens).not.toMatch(/0 1\.5px 0/)
+    expect(darkTokens).toMatch(/--tn-tabs-indicator-shadow:[\s\S]*inset 0 0 0 1px[\s\S]*inset 0 -1px 0/)
+    expect(darkTokens).not.toMatch(/0 1\.5px 0/)
 
     const hoverBlock = css.match(
       /@media \(hover: hover\) and \(pointer: fine\)\s*\{([\s\S]*?)\n\}/,
@@ -177,6 +188,49 @@ describe("Tabs nested orientation isolation", () => {
     expect(verticalList).toHaveAttribute("data-orientation", "vertical")
     expect(verticalList.parentElement).not.toHaveAttribute("data-slot", "tabs-list-scroll")
     expect(verticalList).not.toHaveClass("w-max")
+  })
+
+  it("reveals clipped active horizontal tabs on both right and left edges via ResizeObserver", () => {
+    const callbacks: Array<() => void> = []
+    const OriginalRO = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class {
+      constructor(cb: ResizeObserverCallback) {
+        callbacks.push(() => cb([], this as unknown as ResizeObserver))
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+    try {
+      const view = render(
+        <Tabs defaultValue="startup">
+          <TabsList scrollable aria-label="Overflow tabs">
+            <TabsTrigger value="storage">Storage</TabsTrigger>
+            <TabsTrigger value="startup">Startup</TabsTrigger>
+          </TabsList>
+        </Tabs>,
+      )
+      const scroller = view.container.querySelector<HTMLDivElement>('[data-slot="tabs-list-scroll"]')!
+      const active = scroller.querySelector<HTMLElement>('[data-slot="tabs-trigger"][data-active]')!
+      Object.defineProperty(scroller, "scrollWidth", { configurable: true, value: 400 })
+      Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 200 })
+      scroller.scrollLeft = 0
+      scroller.getBoundingClientRect = () =>
+        ({ left: 0, right: 200, top: 0, bottom: 32, width: 200, height: 32 } as DOMRect)
+      active.getBoundingClientRect = () =>
+        ({ left: 260, right: 340, top: 0, bottom: 32, width: 80, height: 32 } as DOMRect)
+      for (const cb of callbacks) cb()
+      expect(scroller.scrollLeft).toBe(164)
+
+      scroller.scrollLeft = 180
+      active.getBoundingClientRect = () =>
+        ({ left: -20, right: 60, top: 0, bottom: 32, width: 80, height: 32 } as DOMRect)
+      for (const cb of callbacks) cb()
+      expect(scroller.scrollLeft).toBe(136)
+      view.unmount()
+    } finally {
+      globalThis.ResizeObserver = OriginalRO
+    }
   })
 })
 

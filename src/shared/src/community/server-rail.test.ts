@@ -116,3 +116,35 @@ it("rejects obsolete independent order commands and flattens only canonical root
   const state = { ...snapshot(), topOrder: [{ kind: "folder" as const, id: "two" }, { kind: "server" as const, id: "b" }, { kind: "folder" as const, id: "one" }, { kind: "server" as const, id: "a" }] };
   expect(serverRailServerIds(state)).toEqual(["e", "b", "c", "d", "a"]);
 });
+
+it("rejects same-length duplicate reorder entries through projectServerRailCommit", () => {
+  const state: ServerRailState = { serverIds: ["a", "b"], folderIds: [], folders: {} };
+  const duplicateEntry = projectServerRailCommit(
+    state,
+    {
+      commands: [{
+        kind: "reorder-top-level",
+        entries: [{ kind: "server", id: "a" }, { kind: "server", id: "a" }],
+      }],
+    },
+    () => "unused",
+  );
+  expect(duplicateEntry).toMatchObject({
+    ok: false,
+    error: "top-level entries must match current servers and folders",
+  });
+  const foreignEntry = projectServerRailCommit(
+    state,
+    {
+      commands: [{
+        kind: "reorder-top-level",
+        entries: [{ kind: "server", id: "a" }, { kind: "server", id: "c" }],
+      }],
+    },
+    () => "unused",
+  );
+  expect(foreignEntry).toMatchObject({
+    ok: false,
+    error: "top-level entries must match current servers and folders",
+  });
+});

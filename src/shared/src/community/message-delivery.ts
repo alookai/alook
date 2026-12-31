@@ -63,7 +63,10 @@ export type MessageDeliveryBatchParseResult =
   | { ok: true; batch: MessageDeliveryBatch }
   | { ok: false; reason: "invalid-contract" | "invalid-payload" | "too-many-targets" | "oversized" };
 
-export function parseMessageDeliveryBatch(value: unknown): MessageDeliveryBatchParseResult {
+export function parseMessageDeliveryBatch(
+  value: unknown,
+  options?: { knownByteLength?: number },
+): MessageDeliveryBatchParseResult {
   const contract = typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as { communityContract?: unknown }).communityContract
     : undefined;
@@ -136,8 +139,11 @@ export function parseMessageDeliveryBatch(value: unknown): MessageDeliveryBatchP
   if (allTargets.size > MESSAGE_DELIVERY_MAX_USERS) {
     return { ok: false, reason: "too-many-targets" };
   }
-  const encoded = JSON.stringify(value);
-  if (utf8ByteLength(encoded) > MESSAGE_DELIVERY_BODY_MAX_BYTES) {
+  const known = options?.knownByteLength;
+  const byteLength = typeof known === "number" && Number.isFinite(known) && known >= 0
+    ? known
+    : utf8ByteLength(JSON.stringify(value));
+  if (byteLength > MESSAGE_DELIVERY_BODY_MAX_BYTES) {
     return { ok: false, reason: "oversized" };
   }
 

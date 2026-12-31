@@ -55,7 +55,8 @@ interface AgyPromptRequest extends AcpBasePromptRequest {
 
 type AgySpawnedProcess = SpawnedProcess & { stateHome?: string; appDataDir?: string };
 type AgyAcpProcessFactory = AcpProcessFactory<AgySpawnedProcess>;
-type AgyActivityReader = Pick<NativeSessionActivityReader, "activity"> & Partial<Pick<NativeSessionActivityReader, "childProgress">>;
+type AgyActivityReader = Pick<NativeSessionActivityReader, "activity">
+  & Partial<Pick<NativeSessionActivityReader, "childProgress" | "close">>;
 
 interface AgyAcpLaneOptions extends AcpLaneBaseOptions {
   readonly executionReader?: Pick<NativeExecutionReader, "checkpoint" | "terminal">;
@@ -175,6 +176,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
   }
 
   protected override async admitInitialPrompt(input: LaneStartInput, sessionId: string): Promise<LaneAdmission> {
+    this.activityReader?.close?.();
     this.activityReader = this.options.activityReader
       ?? new NativeSessionActivityReader(
         this.stateHome,
@@ -182,6 +184,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
         this.nativeVersion,
         undefined,
         this.appDataDir,
+        true,
       );
     await this.refreshActivity();
     this.scheduleActivity();
@@ -218,6 +221,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
 
   protected override onStopReset(): void {
     this.clearActivityTimer();
+    this.closeActivityReaderWhenIdle();
     this.childProgressBaseline = null;
     this.postTurnSettleUntil = null;
     this.lastSessionProgressAt = null;
@@ -231,10 +235,23 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
 
   protected override onProcessTerminalCleanup(error: Error): void {
     this.clearActivityTimer();
+    this.closeActivityReaderWhenIdle();
     this.postTurnSettleUntil = null;
     this.lastSessionProgressAt = null;
     this.rejectConfigWaiter(error);
     this.toolCalls.clear();
+  }
+
+  private closeActivityReaderWhenIdle(): void {
+    const reader = this.activityReader;
+    if (!reader?.close) return;
+    if (this.activityRead) {
+      void this.activityRead.finally(() => {
+        if (this.requestedStopReason || this.processTerminal) reader.close?.();
+      });
+      return;
+    }
+    reader.close();
   }
 
   protected override onBackgroundPermissionAllowed(): void {
@@ -257,6 +274,8 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
     await this.killSpawnedProcess(proc, closeAcknowledged ? 0 : Math.max(0, deadline - Date.now()), input.signal);
     await this.executionRead?.catch(() => undefined);
     await this.activityRead;
+    this.activityReader?.close?.();
+    this.activityReader = undefined;
   }
 
   protected override async handshake(ctx: AdapterLaunchContext): Promise<void> {

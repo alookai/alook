@@ -196,7 +196,7 @@ function CommunitySheetContent({
           <SheetTitle>{title}</SheetTitle>
         </div>
       ) : hosted ? (
-        <div className="flex shrink-0 items-center gap-2 border-b border-border/40 bg-background px-4 py-2 text-xs text-muted-foreground">
+        <div className="flex shrink-0 items-center gap-2 bg-background px-4 py-2 text-xs text-muted-foreground">
           <div className="sr-only"><SheetTitle>{title}</SheetTitle></div>
           {headerLeading != null && <div data-slot="sheet-header-leading" className="shrink-0">{headerLeading}</div>}
           {description != null && <SheetDescription className="truncate text-xs">{description}</SheetDescription>}

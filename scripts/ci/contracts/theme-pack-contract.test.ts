@@ -561,9 +561,11 @@ describe("theme pack architecture contract", () => {
         rule.selector.includes('[data-slot="tabs-list"]')
         && (rule.properties.has("background") || rule.properties.has("background-color")),
     )
-    expect(trayBgRules.length).toBeGreaterThanOrEqual(2)
+    expect(trayBgRules.length).toBeGreaterThanOrEqual(1)
     for (const rule of trayBgRules) {
       expect(rule.selector).toContain(':not([data-orientation="vertical"])')
     }
+    const tabTokenRules = baseRules.filter((rule) => rule.properties.has("--tn-tabs-list-bg"))
+    expect(tabTokenRules.length).toBeGreaterThanOrEqual(2)
   })
 })

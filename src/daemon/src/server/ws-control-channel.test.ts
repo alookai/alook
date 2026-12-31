@@ -632,7 +632,7 @@ describe("WsControlChannel — reconnect timer keeps the event loop alive", () =
     const timers: ReturnType<typeof setTimeout>[] = [];
     const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((...args: Parameters<typeof setTimeout>) => {
       const timer = originalSetTimeout(...args);
-      if (args[1] === 50) timers.push(timer);
+      if (typeof args[1] === "number" && args[1] >= 40 && args[1] <= 60) timers.push(timer);
       return timer;
     }) as typeof setTimeout);
     const { ch, sockets } = makeChannel({ reconnect: { baseMs: 50, maxMs: 50 } });
@@ -980,8 +980,36 @@ describe("WsControlChannel — logging", () => {
     ws.emit("close");
 
     expect(
-      logger.calls.info.some(([m, d]) => m === "reconnecting" && (d[0] as any).attempt === 1 && (d[0] as any).delayMs === 10),
+      logger.calls.info.some(
+        ([m, d]) => m === "reconnecting" && (d[0] as any).attempt === 1
+          && (d[0] as any).delayMs >= 8 && (d[0] as any).delayMs <= 12,
+      ),
     ).toBe(true);
+  });
+
+  it("applies ±20% jitter bounded by maxMs on scheduleReconnect", () => {
+    const randSpy = vi.spyOn(Math, "random");
+    try {
+      randSpy.mockReturnValueOnce(0).mockReturnValueOnce(1);
+      const logger = stubLogger();
+      const { ch, sockets } = makeChannel({ logger, reconnect: { baseMs: 100, maxMs: 500 } });
+      ch.connect();
+      sockets[0]!.emit("close");
+      const first = logger.calls.info.find(([m]) => m === "reconnecting")?.[1]?.[0] as { delayMs: number };
+      expect(first.delayMs).toBe(80);
+      sockets[0]!.emit("open");
+      ch.close();
+
+      const logger2 = stubLogger();
+      const { ch: ch2, sockets: s2 } = makeChannel({ logger: logger2, reconnect: { baseMs: 100, maxMs: 500 } });
+      ch2.connect();
+      s2[0]!.emit("close");
+      const second = logger2.calls.info.find(([m]) => m === "reconnecting")?.[1]?.[0] as { delayMs: number };
+      expect(second.delayMs).toBe(120);
+      ch2.close();
+    } finally {
+      randSpy.mockRestore();
+    }
   });
 
   it("logs error on AUTH_REJECTED", async () => {

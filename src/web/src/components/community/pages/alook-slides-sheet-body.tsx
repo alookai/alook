@@ -343,7 +343,7 @@ export function AlookSlidesSheetSurface({
                       {community_pages_slides_font()}
                     </p>
                     <Tabs value={deck.font} onValueChange={(v) => { if (SLIDE_FONTS.includes(v as (typeof SLIDE_FONTS)[number])) commitDeck((p) => ({ ...p, font: v as (typeof SLIDE_FONTS)[number] })) }}>
-                      <TabsList size="sm" aria-labelledby={`${scopeId}-font-label`} className="grid w-full grid-cols-3">
+                      <TabsList scrollable size="sm" aria-labelledby={`${scopeId}-font-label`}>
                         {SLIDE_FONTS.map((f) => <TabsTrigger key={f} value={f} className="capitalize">{f}</TabsTrigger>)}
                       </TabsList>
                     </Tabs>
@@ -388,7 +388,7 @@ export function AlookSlidesSheetSurface({
                         }
                       }}
                     >
-                      <TabsList size="sm" aria-labelledby={`${scopeId}-tone-label`} className="grid w-full grid-cols-3">
+                      <TabsList scrollable size="sm" aria-labelledby={`${scopeId}-tone-label`}>
                         {SLIDE_TONES.map((tone) => (
                           <TabsTrigger key={tone} value={tone}>
                             {SLIDE_TONE_LABELS[tone]}

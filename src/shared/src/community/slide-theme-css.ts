@@ -1,4 +1,5 @@
 import { buildSlideAssetUrl, parseSlideAssetPath } from "./slide-markdown"
+import { utf8ByteLength } from "../lib/utf8"
 
 export const SLIDE_THEME_CSS_MAX_BYTES = 64 * 1024
 
@@ -14,7 +15,7 @@ export const SLIDE_BUILTIN_THEME_CSS = [
   `:where(.alook-slide-card){border-radius:14px;border:1px solid var(--slide-border);box-shadow:0 16px 40px rgb(0 0 0/12%)}:where(.alook-slide-canvas){padding:52px 60px;background-color:var(--slide-bg);color:var(--slide-ink);font-family:var(--slide-body-font);overflow:hidden}:where(.alook-slide-canvas[data-tone="tinted"]){background-color:color-mix(in oklab,var(--slide-accent,#3D67A8) 10%,var(--slide-bg))}:where(.alook-slide-canvas[data-tone="inverted"]){background-color:var(--slide-ink);color:var(--slide-bg);--slide-muted:color-mix(in oklab,var(--slide-bg) 72%,transparent);--slide-border:color-mix(in oklab,var(--slide-bg) 18%,transparent)}:where(.alook-slide-stage[data-theme="noir"]) :where(.alook-slide-canvas[data-tone="inverted"]){background-color:#f5f3ee;color:#141414;--slide-muted:#525252;--slide-border:rgb(20 20 20/14%)}`,
   `:where(.alook-slide-kicker){font-size:13px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:var(--slide-accent,#3D67A8);margin-bottom:14px}:where(.alook-slide-canvas[data-tone="inverted"]) :where(.alook-slide-kicker){color:color-mix(in oklab,var(--slide-accent,#3D67A8) 72%,white)}:where(.alook-slide-canvas h1,.alook-slide-canvas h2,.alook-slide-canvas h3,.alook-slide-canvas .alook-slide-title){font-family:var(--slide-display-font);font-weight:var(--slide-h-weight,400);letter-spacing:var(--slide-h-tracking,-0.015em);line-height:1.08;margin:0 0 18px}:where(.alook-slide-canvas h1){font-size:56px}:where(.alook-slide-canvas h2){font-size:42px}:where(.alook-slide-canvas h3){font-size:26px;margin-bottom:12px}:where(.alook-slide-canvas p){font-size:21px;line-height:1.55;margin:0 0 14px;color:var(--slide-muted)}:where(.alook-slide-canvas ul,.alook-slide-canvas ol){margin:8px 0 0;padding-left:24px;font-size:21px;line-height:1.6}:where(.alook-slide-canvas ul){list-style:disc}:where(.alook-slide-canvas ol){list-style:decimal}:where(.alook-slide-canvas li){margin-block:8px;transition:opacity 150ms ease}.alook-slide-canvas li[data-hidden="true"]{opacity:0.14}:where(.alook-slide-canvas code){font-family:var(--font-dm-mono,"DM Mono",ui-monospace,Menlo,monospace);font-size:0.86em;padding:2px 6px;border-radius:6px;background:color-mix(in oklab,var(--slide-ink) 8%,transparent)}:where(.alook-slide-canvas pre){margin:12px 0 0;padding:16px 20px;border-radius:12px;border:1px solid var(--slide-border);background:var(--slide-card-bg);font-family:var(--font-dm-mono,"DM Mono",ui-monospace,Menlo,monospace);font-size:15px;line-height:1.55;overflow:hidden}:where(.alook-slide-canvas pre code){background:none;padding:0;border:0;box-shadow:none}:where(.alook-slide-canvas a){color:var(--slide-accent,#3D67A8);text-decoration:underline;text-underline-offset:3px}`,
   `:where(.alook-slide-canvas[data-layout="cover"] .alook-slide-body){max-width:780px}:where(.alook-slide-canvas[data-layout="cover"] h1,.alook-slide-canvas[data-layout="cover"] .alook-slide-title){font-size:68px;line-height:1.04}:where(.alook-slide-canvas[data-layout="cover"] p){font-size:24px}:where(.alook-slide-canvas[data-layout="quote"] .alook-slide-body){max-width:760px;margin:0 auto;text-align:center}:where(.alook-slide-canvas[data-layout="quote"] blockquote){margin:0}:where(.alook-slide-canvas[data-layout="quote"] blockquote p){font-family:var(--slide-display-font);font-weight:var(--slide-h-weight,400);font-size:42px;line-height:1.22;color:inherit}:where(.alook-slide-canvas[data-layout="quote"] cite){display:block;margin-top:20px;font-style:normal;font-size:17px;color:var(--slide-muted)}:where(.alook-slide-split){display:grid;grid-template-columns:1.05fr 0.95fr;gap:38px;align-items:center;height:100%}:where(.alook-slide-media){margin:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center}:where(.alook-slide-media img){max-width:100%;max-height:410px;object-fit:contain;border-radius:12px;border:1px solid var(--slide-border)}:where(.alook-slide-cols){display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:12px}`,
-  `:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h1,.alook-slide-canvas h2,.alook-slide-canvas h3,.alook-slide-canvas .alook-slide-title){line-height:1.0}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-layout="cover"] h1,.alook-slide-canvas[data-layout="cover"] .alook-slide-title){font-size:68px;line-height:0.98;letter-spacing:-0.045em}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h2){font-size:44px;letter-spacing:-0.035em}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h3){font-size:24px;font-weight:750;letter-spacing:-0.02em}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h1 em,.alook-slide-canvas h2 em,.alook-slide-canvas h3 em,.alook-slide-canvas blockquote em){font-style:normal;font-family:var(--font-brand,"Caveat","Ma Shan Zheng",cursive);font-weight:700;font-size:1.18em;letter-spacing:0;color:var(--slide-accent)}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-layout="quote"] blockquote p){font-weight:800;letter-spacing:-0.03em;font-size:40px;line-height:1.16}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-kicker){display:inline-flex;align-items:center;gap:7px;width:fit-content;padding:5px 13px;border:0;border-radius:10px 14px 11px 13px/12px 10px 13px 11px;rotate:-1.5deg;transform-origin:left center;font-family:var(--font-dm-sans,"DM Sans",system-ui,sans-serif);font-size:13px;font-weight:700;text-transform:none;letter-spacing:-0.01em;margin-bottom:18px}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(div.alook-slide-kicker)::before{content:"";width:6px;height:6px;border-radius:999px;flex-shrink:0}`,
+  `:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h1,.alook-slide-canvas h2,.alook-slide-canvas h3,.alook-slide-canvas .alook-slide-title){line-height:1.0}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-layout="cover"] h1,.alook-slide-canvas[data-layout="cover"] .alook-slide-title){font-size:68px;line-height:0.98;letter-spacing:-0.045em}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h2){font-size:44px;letter-spacing:-0.035em}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h3){font-size:24px;font-weight:750;letter-spacing:-0.02em}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h1 em,.alook-slide-canvas h2 em,.alook-slide-canvas h3 em,.alook-slide-canvas blockquote em){font-style:normal;font-family:var(--font-brand,"Caveat","Zhi Mang Xing",cursive);font-weight:700;font-size:1.18em;letter-spacing:0;color:var(--slide-accent)}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-layout="quote"] blockquote p){font-weight:800;letter-spacing:-0.03em;font-size:40px;line-height:1.16}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-kicker){display:inline-flex;align-items:center;gap:7px;width:fit-content;padding:5px 13px;border:0;border-radius:10px 14px 11px 13px/12px 10px 13px 11px;rotate:-1.5deg;transform-origin:left center;font-family:var(--font-dm-sans,"DM Sans",system-ui,sans-serif);font-size:13px;font-weight:700;text-transform:none;letter-spacing:-0.01em;margin-bottom:18px}:where(.alook-slide-stage[data-theme="alook-light"],.alook-slide-stage[data-theme="alook-dark"]) :where(div.alook-slide-kicker)::before{content:"";width:6px;height:6px;border-radius:999px;flex-shrink:0}`,
   `:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-card){border:1.5px solid #c9bba1;border-radius:18px;box-shadow:inset 0 2px 0 rgb(255 253 248/88%),0 5px 0 #b9a67e,0 22px 46px -12px rgb(60 45 20/26%)}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas){background-color:#faf6ee;background-image:linear-gradient(rgb(188 214 230/62%) 1px,transparent 1px),linear-gradient(90deg,rgb(188 214 230/62%) 1px,transparent 1px);background-size:32px 32px}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-kicker){background:#dbe6f6;color:#2f5591;box-shadow:inset 0 1px 0 rgb(255 255 255/60%),0 1px 0 rgb(60 45 20/8%),0 4px 8px -3px rgb(60 45 20/32%)}:where(.alook-slide-stage[data-theme="alook-light"]) :where(div.alook-slide-kicker)::before{background:#3d67a8}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-cols>.alook-slide-col){background:#fffdf8;border:1px solid #d9cdb7;border-radius:16px;padding:24px 26px;box-shadow:inset 0 1px 0 rgb(255 255 255/90%),0 4px 0 #d9cdb7,0 14px 26px -14px rgb(60 45 20/26%)}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas :not(pre)>code){background:#e3d8c4;color:#1f1a15;border:1.5px solid #c9bba1;border-radius:7px;padding:2px 8px;box-shadow:0 2px 0 #b9a67e;font-family:var(--font-dm-mono,"DM Mono",ui-monospace,monospace);font-size:0.8em;font-weight:500}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas pre){background:linear-gradient(180deg,#e4dac9,#f3ecdf);border:0;border-radius:12px;padding:15px 18px;box-shadow:inset 0 2.5px 5px -1px rgb(70 50 25/32%),inset 0 -1px 0 rgb(255 255 255/88%),inset 0 0 0 1px rgb(60 45 20/8%);color:#1f1a15}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas li)::marker{color:var(--slide-accent,#3d67a8)}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas[data-tone="tinted"]){background-color:#e4eef0}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas[data-tone="inverted"]){background-color:#1f1c18;color:#f1e3c2;--slide-muted:#c8bba0;--slide-accent:#78a0dc;--slide-border:#2a2620;background-image:linear-gradient(rgb(241 227 194/7%) 1px,transparent 1px),linear-gradient(90deg,rgb(241 227 194/7%) 1px,transparent 1px)}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(.alook-slide-kicker){background:#2d2922;color:#f1e3c2;box-shadow:inset 0 1px 0 rgb(255 255 255/12%),0 4px 10px -2px rgb(0 0 0/50%)}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(div.alook-slide-kicker)::before{background:#78a0dc}:where(.alook-slide-stage[data-theme="alook-light"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(.alook-slide-cols>.alook-slide-col){background:#26221c;border-color:#363028;box-shadow:inset 0 1px 0 rgb(255 255 255/8%),0 4px 0 #14110e}`,
   `:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-card){border:1px solid rgb(91 124 255/34%);border-radius:18px;box-shadow:inset 0 0 28px rgb(91 124 255/10%),0 4px 0 rgb(91 124 255/36%),0 14px 36px rgb(91 124 255/18%),0 24px 60px rgb(0 0 0/88%)}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas){background-color:#000000;background-image:radial-gradient(58% 55% at 88% 10%,rgb(91 124 255/16%),transparent 70%),linear-gradient(rgb(255 255 255/4.5%) 1px,transparent 1px),linear-gradient(90deg,rgb(255 255 255/4.5%) 1px,transparent 1px);background-size:100% 100%,32px 32px,32px 32px}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas h1 em,.alook-slide-canvas h2 em,.alook-slide-canvas h3 em,.alook-slide-canvas blockquote em){color:#7d98ff;text-shadow:0 0 18px rgb(91 124 255/42%)}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-kicker){background:#1b2552;color:#d3dcff;box-shadow:inset 0 1px 0 rgb(255 255 255/14%),0 0 14px rgb(91 124 255/44%)}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(div.alook-slide-kicker)::before{background:#7d98ff;box-shadow:0 0 8px #5b7cff}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-cols>.alook-slide-col){background:radial-gradient(120% 130% at 50% 0%,rgb(91 124 255/13%),transparent 55%),linear-gradient(#15161c,#0b0c0f);border:1px solid rgb(255 255 255/10%);border-radius:16px;padding:24px 26px;box-shadow:inset 0 1px 0 rgb(255 255 255/10%),0 4px 0 rgb(91 124 255/28%),0 14px 28px -12px rgb(91 124 255/26%)}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas :not(pre)>code){background:linear-gradient(#1a1b22,#0f1014);color:#d3dcff;border:1px solid rgb(91 124 255/40%);border-radius:7px;padding:2px 8px;box-shadow:inset 0 0 8px rgb(91 124 255/22%),0 2px 0 rgb(91 124 255/48%);font-family:var(--font-dm-mono,"DM Mono",ui-monospace,monospace);font-size:0.8em}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas pre){background:linear-gradient(180deg,#040405,#15171c);border:0;border-radius:12px;padding:15px 18px;box-shadow:inset 0 4px 6px -2px #000,inset 0 -1px 0 rgb(210 220 240/28%),inset 0 0 0 1px rgb(255 255 255/6%);color:#d3dcff}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas li)::marker{color:#7d98ff}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-tone="tinted"]){background-color:#0b1022}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-tone="inverted"]){background-color:#faf6ee;color:#1f1a15;--slide-muted:#5a5041;--slide-accent:#3d67a8;--slide-border:#d9cdb7;background-image:linear-gradient(rgb(188 214 230/62%) 1px,transparent 1px),linear-gradient(90deg,rgb(188 214 230/62%) 1px,transparent 1px);background-size:32px 32px}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(h1 em,h2 em,h3 em,blockquote em){color:#3d67a8;text-shadow:none}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(.alook-slide-kicker){background:#dbe6f6;color:#2f5591;box-shadow:inset 0 1px 0 rgb(255 255 255/60%),0 4px 8px -3px rgb(60 45 20/32%)}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(div.alook-slide-kicker)::before{background:#3d67a8;box-shadow:none}:where(.alook-slide-stage[data-theme="alook-dark"]) :where(.alook-slide-canvas[data-tone="inverted"]) :where(.alook-slide-cols>.alook-slide-col){background:#fffdf8;border-color:#d9cdb7;box-shadow:inset 0 1px 0 rgb(255 255 255/90%),0 4px 0 #d9cdb7,0 14px 26px -14px rgb(60 45 20/26%)}`,
 ].join("\n")
@@ -114,23 +115,6 @@ function rewriteAnimationRefs(val: string, keyframePrefix: string, declaredKeyfr
   return val.replace(/[A-Za-z_-][A-Za-z0-9_-]*/g, (ident) => (declaredKeyframes.has(ident) ? `${keyframePrefix}${ident}` : ident))
 }
 
-function hasUnquotedBraces(src: string): boolean {
-  for (let i = 0; i < src.length; i++) {
-    const ch = src[i]!
-    if (ch === "\\" && i + 1 < src.length) { i++; continue }
-    if (ch === '"' || ch === "'") {
-      const end = scanQuotedEnd(src, i)
-      if (end >= 0) { i = end; continue }
-      const nl = src.indexOf("\n", i + 1)
-      if (nl < 0) break
-      i = nl
-      continue
-    }
-    if (ch === "{" || ch === "}") return true
-  }
-  return false
-}
-
 const BLOCKED_GLOBAL_PROPS = new Set(["all", "contain", "isolation", "content-visibility"])
 const BLOCKED_ROOT_PROPS = new Set([
   "overflow",
@@ -172,17 +156,35 @@ function sanitizeDeclarations(
     }
     if (DANGEROUS_DECL_RE.test(unescapeCssForCheck(`${prop}:${val}`))) continue
     let blocked = false
-    const safeTokens: string[] = []
-    let rewrittenVal = val.replace(/url\(([^)]*)\)/gi, (_, inner: string) => {
-      const name = parseSlideAssetPath(inner.trim().replace(/^["']|["']$/g, "").trim())
-      if (!name) { blocked = true; return "none" }
-      const safe = `url("${buildSlideAssetUrl(name, assetBaseUrl)}")`
-      safeTokens.push(safe)
-      return safe
-    })
+    let rewrittenVal = val
+    let remainder = val
+    if (/url\(/i.test(val)) {
+      const rewrittenParts: string[] = []
+      const remainderParts: string[] = []
+      const urlRe = /url\(([^)]*)\)/gi
+      let lastIdx = 0
+      let match: RegExpExecArray | null
+      while ((match = urlRe.exec(val)) !== null) {
+        const plain = val.slice(lastIdx, match.index)
+        rewrittenParts.push(plain)
+        remainderParts.push(plain)
+        const name = parseSlideAssetPath(match[1]!.trim().replace(/^["']|["']$/g, "").trim())
+        if (!name) {
+          blocked = true
+          break
+        }
+        rewrittenParts.push(`url("${buildSlideAssetUrl(name, assetBaseUrl)}")`)
+        lastIdx = urlRe.lastIndex
+      }
+      if (!blocked) {
+        const tail = val.slice(lastIdx)
+        rewrittenParts.push(tail)
+        remainderParts.push(tail)
+        rewrittenVal = rewrittenParts.join("")
+        remainder = remainderParts.join("")
+      }
+    }
     if (blocked || /[<>]/.test(rewrittenVal)) continue
-    let remainder = rewrittenVal
-    for (const tok of safeTokens) remainder = remainder.replace(tok, "")
     if (DANGEROUS_VAL_RE.test(unescapeCssForCheck(remainder))) continue
     if (lowerProp === "animation" || lowerProp === "animation-name" || lowerProp === "-webkit-animation" || lowerProp === "-webkit-animation-name") {
       rewrittenVal = rewriteAnimationRefs(rewrittenVal, keyframePrefix, declaredKeyframes)
@@ -303,9 +305,13 @@ function processCssBlocks(
   assetBaseUrl: string,
   keyframePrefix: string,
   declaredKeyframes: ReadonlySet<string>,
-  insideKeyframes = false,
 ): string {
-  const out: string[] = []
+  interface CssFrame {
+    kind: "root" | "keyframes" | "conditional" | "skip"
+    prefix: string
+    out: string[]
+  }
+  const stack: CssFrame[] = [{ kind: "root", prefix: "", out: [] }]
   for (let i = 0, len = css.length; i < len; ) {
     while (i < len && /\s/.test(css[i]!)) i++
     if (i >= len) break
@@ -323,9 +329,43 @@ function processCssBlocks(
     }
     if (i >= len) break
     const prelude = css.slice(start, i).trim()
-    if (css[i] === ";" || css[i] === "}") { i++; continue }
+    if (css[i] === ";") {
+      i++
+      continue
+    }
+    if (css[i] === "}") {
+      i++
+      if (stack.length > 1) {
+        const done = stack.pop()!
+        if (done.kind !== "skip" && done.out.length > 0) {
+          stack[stack.length - 1]!.out.push(`${done.prefix}{${done.out.join("\n")}}`)
+        }
+      }
+      continue
+    }
     const bodyStart = ++i
+    const current = stack[stack.length - 1]!
+    if (current.kind === "skip" || !prelude || BLOCKED_AT_RULE_RE.test(prelude)) {
+      stack.push({ kind: "skip", prefix: "", out: [] })
+      continue
+    }
+    if (prelude.startsWith("@")) {
+      const kfMatch = KEYFRAMES_PRELUDE_RE.exec(prelude)
+      if (kfMatch) {
+        stack.push({
+          kind: "keyframes",
+          prefix: `@${kfMatch[1] ?? ""}keyframes ${keyframePrefix}${kfMatch[2]!}`,
+          out: [],
+        })
+      } else if (isSafeConditionalPrelude(prelude)) {
+        stack.push({ kind: "conditional", prefix: prelude, out: [] })
+      } else {
+        stack.push({ kind: "skip", prefix: "", out: [] })
+      }
+      continue
+    }
     let depth = 1
+    let sawNestedBrace = false
     for (; i < len && depth > 0; i++) {
       if (css[i] === "\\" && i + 1 < len) { i++; continue }
       if (css[i] === '"' || css[i] === "'") {
@@ -335,44 +375,39 @@ function processCssBlocks(
         i = nl < 0 ? len - 1 : nl
         continue
       }
-      if (css[i] === "{") depth++
-      else if (css[i] === "}") depth--
+      if (css[i] === "{") {
+        depth++
+        sawNestedBrace = true
+      } else if (css[i] === "}") {
+        depth--
+      }
     }
     if (depth !== 0) break
+    if (sawNestedBrace) continue
     const blockBody = css.slice(bodyStart, Math.max(bodyStart, i - 1))
-    if (!prelude || BLOCKED_AT_RULE_RE.test(prelude)) continue
-    if (prelude.startsWith("@")) {
-      const kfMatch = KEYFRAMES_PRELUDE_RE.exec(prelude)
-      if (kfMatch) {
-        const inner = processCssBlocks(blockBody, scopeSelector, assetBaseUrl, keyframePrefix, declaredKeyframes, true)
-        if (inner) out.push(`@${kfMatch[1] ?? ""}keyframes ${keyframePrefix}${kfMatch[2]!}{${inner}}`)
-      } else if (isSafeConditionalPrelude(prelude)) {
-        const inner = processCssBlocks(blockBody, scopeSelector, assetBaseUrl, keyframePrefix, declaredKeyframes, false)
-        if (inner) out.push(`${prelude}{${inner}}`)
-      }
-      continue
-    }
-    if (hasUnquotedBraces(blockBody)) continue
+    const insideKeyframes = current.kind === "keyframes"
     const isRootScope = insideKeyframes || targetsRootScope(prelude)
     const decls = sanitizeDeclarations(blockBody, assetBaseUrl, keyframePrefix, declaredKeyframes, isRootScope)
     if (!decls) continue
     if (insideKeyframes) {
-      if (/^(?:from|to|\d+(?:\.\d+)?%)(?:\s*,\s*(?:from|to|\d+(?:\.\d+)?%))*$/i.test(prelude)) out.push(`${prelude}{${decls}}`)
+      if (/^(?:from|to|\d+(?:\.\d+)?%)(?:\s*,\s*(?:from|to|\d+(?:\.\d+)?%))*$/i.test(prelude)) {
+        current.out.push(`${prelude}{${decls}}`)
+      }
     } else {
       const scoped = scopeSelectorList(prelude, scopeSelector)
-      if (scoped) out.push(`${scoped}{${decls}}`)
+      if (scoped) current.out.push(`${scoped}{${decls}}`)
     }
   }
-  return out.join("\n")
+  return stack[0]!.out.join("\n")
 }
 
 export function scopeSlideThemeCss(rawCss: string, scopeSelector: string, assetBaseUrl: string): string {
   const scope = scopeSelector.trim()
   if (!rawCss || !scope) return ""
-  if (new TextEncoder().encode(rawCss).byteLength > SLIDE_THEME_CSS_MAX_BYTES) return ""
+  if (utf8ByteLength(rawCss) > SLIDE_THEME_CSS_MAX_BYTES) return ""
   const normalized = rawCss.replace(/\r\n?/g, "\n").replace(/\f/g, "\n")
   const stripped = stripCommentsAndTagBreaks(normalized)
   const scopeToken = /"([A-Za-z0-9_-]{1,32})"/.exec(scope)?.[1] ?? "s"
   const keyframePrefix = `akf-${scopeToken}-`
-  return processCssBlocks(stripped, scope, assetBaseUrl, keyframePrefix, collectDeclaredKeyframes(stripped), false)
+  return processCssBlocks(stripped, scope, assetBaseUrl, keyframePrefix, collectDeclaredKeyframes(stripped))
 }

@@ -84,6 +84,7 @@ type TaskWaitingOnProps = {
   blockers: readonly BotTaskBlocker[] | undefined
   dataSlot: string
   prefix?: string
+  suffix?: string
   avatarSize?: number
   className?: string
   nameClassName?: string
@@ -93,6 +94,7 @@ export function TaskWaitingOn({
   blockers,
   dataSlot,
   prefix = "Waiting on",
+  suffix,
   avatarSize = 14,
   className,
   nameClassName,
@@ -100,16 +102,19 @@ export function TaskWaitingOn({
   const namedBlockers = blockers?.filter((b) => b.name.trim().length > 0)
   if (!namedBlockers?.length) return null
   const label = formatTaskBlockerLabel(namedBlockers)
-  const tooltip = formatTaskBlockerTooltip(namedBlockers, prefix)
+  const tooltip = suffix
+    ? `${prefix ? `${prefix} ` : ""}${formatTaskBlockerLabel(namedBlockers)} ${suffix}`.trim()
+    : formatTaskBlockerTooltip(namedBlockers, prefix)
   return (
     <span
       data-slot={dataSlot}
       title={tooltip}
       className={cn("inline-flex min-w-0 items-center gap-1.5", className)}
     >
-      <span className="shrink-0">{prefix}</span>
+      {prefix ? <span className="shrink-0">{prefix}</span> : null}
       <BlockerAvatarStack blockers={namedBlockers} size={avatarSize} max={2} />
       <span className={cn("min-w-0 truncate font-medium", nameClassName)}>{label}</span>
+      {suffix ? <span className="shrink-0">{suffix}</span> : null}
     </span>
   )
 }

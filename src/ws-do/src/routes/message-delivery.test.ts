@@ -6,7 +6,11 @@ import {
   MESSAGE_DELIVERY_MAX_EVENTS_PER_USER,
   WS_EVENTS,
   deriveCommunityDeliveryOperationId,
+  finalizePreparedCommunityDeliveryEvents,
+  parseMessageDeliveryBatch,
+  prepareCommunityDeliveryEvent,
   prepareCommunityDeliveryEvents,
+  prepareValidatedCommunityDeliveryEvent,
   type CommunityWsEvent,
   type MessageDeliveryBatch,
 } from "@alook/shared"
@@ -886,6 +890,78 @@ describe("message delivery route", () => {
     expect(res3.status).toBe(200)
     expect((delivered.get("author")?.events[0] as unknown as MsgEvt).relatedMessages?.[0]?.clientNonce).toBeNull()
     expect((delivered.get("peer-1")?.events[0] as unknown as MsgEvt).relatedMessages?.[0]?.clientNonce).toBeNull()
+  })
+
+  it("locks byte-for-byte digest and body parity across all 5 delivery event types", async () => {
+    const parsedBatch = parseMessageDeliveryBatch(batch)
+    expect(parsedBatch.ok).toBe(true)
+    if (!parsedBatch.ok) throw new Error("expected batch parse to succeed")
+    const canonicalMessage = parsedBatch.batch.messageEvent
+    const redactedMessage: CommunityWsEvent = {
+      ...canonicalMessage,
+      message: { ...canonicalMessage.message, clientNonce: null },
+    }
+    const events: CommunityWsEvent[] = [
+      canonicalMessage,
+      {
+        type: WS_EVENTS.UNREAD_BUMP,
+        userId: "overlap",
+        channelId: "thread-1",
+        serverId: "server-1",
+        railChannelId: "forum-1",
+        isMention: true,
+        passive: true,
+      },
+      {
+        type: WS_EVENTS.MENTION_CREATE,
+        userId: "overlap",
+        messageId: "message-1",
+        channelId: "thread-1",
+        authorName: "Alice",
+      },
+      {
+        type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+        channelId: "thread-1",
+        serverId: "server-1",
+        userId: "overlap",
+        relation: "notify",
+        present: true,
+      },
+      parsedBatch.batch.parentProjection!,
+    ]
+    const assertParity = async (batchEvents: readonly CommunityWsEvent[]) => {
+      const validatedItems = batchEvents.map((event) => {
+        const prepared = prepareValidatedCommunityDeliveryEvent(event, BUSINESS_SCHEMA_VERSION)
+        expect(prepared.ok).toBe(true)
+        if (!prepared.ok) throw new Error("expected validated prepare to succeed")
+        return prepared.prepared
+      })
+      const parsedItems = batchEvents.map((event) => {
+        const prepared = prepareCommunityDeliveryEvent(event, BUSINESS_SCHEMA_VERSION)
+        expect(prepared.ok).toBe(true)
+        if (!prepared.ok) throw new Error("expected parsed prepare to succeed")
+        return prepared.prepared
+      })
+      for (let i = 0; i < batchEvents.length; i += 1) {
+        expect(validatedItems[i]!.body).toBe(parsedItems[i]!.body)
+      }
+      const validatedFinal = await finalizePreparedCommunityDeliveryEvents(
+        validatedItems,
+        BUSINESS_SCHEMA_VERSION,
+      )
+      const parsedFinal = await finalizePreparedCommunityDeliveryEvents(
+        parsedItems,
+        BUSINESS_SCHEMA_VERSION,
+      )
+      expect(validatedFinal.ok).toBe(true)
+      expect(parsedFinal.ok).toBe(true)
+      if (validatedFinal.ok && parsedFinal.ok) {
+        expect(validatedFinal.prepared.digest).toBe(parsedFinal.prepared.digest)
+        expect(validatedFinal.prepared.bodies).toEqual(parsedFinal.prepared.bodies)
+      }
+    }
+    await assertParity(events)
+    await assertParity([redactedMessage])
   })
 
 })

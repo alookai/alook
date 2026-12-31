@@ -84,6 +84,7 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
         const tabsList = row.querySelector<HTMLElement>('[data-slot="tabs-list"]')
         const selectTrigger = row.querySelector<HTMLElement>('[data-slot="select-trigger"]')
         const control = tabsList ?? selectTrigger!
+        const controlBox = tabsList?.closest<HTMLElement>('[data-slot="tabs-list-scroll"]') ?? control
         const triggers = Array.from(row.querySelectorAll<HTMLElement>('[data-slot="tabs-trigger"]'))
         const rowStyle = getComputedStyle(row)
         expect(rowStyle.borderTopWidth).toBe("0px")
@@ -95,7 +96,7 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
         }
         const tStyle = triggers[0] ? getComputedStyle(triggers[0]) : null
         const labelRect = label.getBoundingClientRect()
-        const controlRect = control.getBoundingClientRect()
+        const controlRect = controlBox.getBoundingClientRect()
         return {
           direction: rowStyle.flexDirection,
           stacked: controlRect.top >= labelRect.bottom - 1,

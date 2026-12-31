@@ -2,11 +2,11 @@ import { eq, inArray, sql, and, ne, isNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { account, user } from "../schema";
 import type { Database } from "..";
-import { runChunkedBatchDynamic } from "../batch";
 import { escapeLikePattern } from "../../lib/sql-like";
 import { computeDiscriminator } from "../../lib/discriminator";
 import { isUniqueConstraintError } from "../../lib/db-errors";
 import { maxInParams, queryInChunks } from "./chunk";
+import { dedupAsciiHandles, jsonHandleTargets } from "./json-set";
 
 const MAX_DISCRIMINATOR_ATTEMPTS = 5;
 
@@ -368,8 +368,10 @@ export async function getUsersByHandlesInternal(
   handles: ReadonlyArray<{ name: string; discriminator: string }>,
 ): Promise<Array<HandleLookupUser | null>> {
   if (handles.length === 0) return [];
-  const queries = handles.map((h) =>
-    db
+  const { uniqueHandles, indexToUniqueIdx } = dedupAsciiHandles(handles);
+  if (uniqueHandles.length === 1) {
+    const only = uniqueHandles[0]!;
+    const rows = await db
       .select({
         id: user.id,
         name: user.name,
@@ -379,18 +381,45 @@ export async function getUsersByHandlesInternal(
       .from(user)
       .where(
         and(
-          sql`${user.name} COLLATE NOCASE = ${h.name}`,
-          eq(user.discriminator, h.discriminator),
+          sql`${user.name} COLLATE NOCASE = ${only.name}`,
+          eq(user.discriminator, only.discriminator),
           isNull(user.deletedAt),
         ),
       )
-      .limit(1),
-  );
-  const results = await runChunkedBatchDynamic(db, queries);
-  return results.map((rows) => {
-    const row = (rows as HandleLookupUser[])[0];
-    return row ?? null;
-  });
+      .limit(1);
+    const match = rows[0] ?? null;
+    return handles.map(() => match);
+  }
+  const targets = jsonHandleTargets(uniqueHandles);
+  const rows = await db
+    .select({
+      handleKey: targets.handleKey,
+      id: user.id,
+      name: user.name,
+      discriminator: user.discriminator,
+      ownerUserId: user.ownerUserId,
+    })
+    .from(targets.from)
+    .crossJoin(user)
+    .where(
+      and(
+        sql`${user.name} COLLATE NOCASE = ${targets.handleName}`,
+        eq(user.discriminator, targets.handleDiscriminator),
+        isNull(user.deletedAt),
+      ),
+    );
+  const byUniqueIdx: Array<HandleLookupUser | null> = new Array(uniqueHandles.length).fill(null);
+  for (const row of rows) {
+    if (byUniqueIdx[row.handleKey] === null) {
+      byUniqueIdx[row.handleKey] = {
+        id: row.id,
+        name: row.name,
+        discriminator: row.discriminator,
+        ownerUserId: row.ownerUserId,
+      };
+    }
+  }
+  return indexToUniqueIdx.map((idx) => byUniqueIdx[idx] ?? null);
 }
 
 /**

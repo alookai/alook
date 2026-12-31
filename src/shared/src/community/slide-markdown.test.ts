@@ -415,4 +415,20 @@ describe("slide-theme-css", () => {
     expect(scoped).toContain(`from, to{opacity:1}`);
     expect(scoped).toContain(`${scope} .alook-slide-card{overflow:hidden;background-color:#fffdf8;color:#1f1a15}`);
   });
+
+  it("handles nested conditional at-rules iteratively, drops unclosed blocks, and rewrites multiple urls", () => {
+    const body = `.box{color:red;background-image:url("assets/a.png"),url("assets/b.png")}`;
+    const nested = `${"@layer{".repeat(500)}${body}${"}".repeat(500)}`;
+    const scoped = scopeSlideThemeCss(nested, scope, base);
+    expect(scoped).toContain(
+      `${scope} .box{color:red;background-image:url("${base}/a.png"),url("${base}/b.png")}`,
+    );
+
+    const unclosed = "@media (min-width: 10px) { .kept { color: blue; } @layer { .dropped { color: red; }";
+    const unclosedScoped = scopeSlideThemeCss(unclosed, scope, base);
+    expect(unclosedScoped).toBe("");
+
+    const trailingPrelude = "@media (min-width: 10px) { .kept { color: blue; } stray-token }";
+    expect(scopeSlideThemeCss(trailingPrelude, scope, base)).toContain(`${scope} .kept{color:blue}`);
+  });
 });

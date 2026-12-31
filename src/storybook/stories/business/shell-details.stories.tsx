@@ -1,6 +1,6 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { expect, fn } from "storybook/test"
+import { expect, fn, waitFor } from "storybook/test"
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "@alook/shared"
 import { BusinessFixtures } from "../../preview/business-fixtures"
 import { UserBarExtensionSlot } from "@/components/community/shell/user-bar/user-bar-extension-slot"
@@ -471,7 +471,38 @@ type Story = StoryObj<typeof meta>
 export const UserBarInboxExtension: Story = { render: () => <div className="max-w-sm"><UserBarExtensionSlot active="inbox" inbox={<EmptyInbox />} onDismiss={fn()} animate={false} /></div> }
 export const UserBarUnread: Story = { render: () => <div className="max-w-72 p-4"><UserBar breakpoint="desktop" hasUnread user={{ id: "viewer-1", name: "Gus", avatar: "G", presence: "online" }} inbox={<EmptyInbox />} unreadCount={3} inboxOpen={false} onInboxOpenChange={fn()} onEditProfile={fn()} /></div> }
 export const InboxTodoDesktop: Story = { render: () => <div className="p-4"><InteractiveTodoInbox surface="desktop" includeUnreads={false} /></div> }
-export const InboxTodoMobile: Story = { render: () => <div className="p-3"><InteractiveTodoInbox surface="mobile" includeUnreads={false} /></div> }
+async function assertInboxTodoHeaderGeometry(canvasElement: HTMLElement) {
+  const prevFontSize = document.documentElement.style.fontSize
+  document.documentElement.style.fontSize = "20px"
+  try {
+    await waitFor(async () => {
+      const card = canvasElement.querySelector<HTMLElement>('[data-slot="inbox-deck-card"]:not([data-preview-only="true"])')
+      if (!card) throw new Error("Waiting for active Inbox todo card")
+      const header = card.querySelector<HTMLElement>("header")!
+      const identity = header.querySelector<HTMLElement>('[data-slot="badge"]')!
+      const dismiss = card.querySelector<HTMLElement>('[data-testid^="community-inbox-todo-dismiss-"]')
+      const avatar = identity.querySelector<HTMLElement>(
+        '[data-slot="server-icon"], [data-slot="avatar"], [data-slot="group-dm-avatar"]',
+      )
+      await expect(dismiss).not.toBeNull()
+      await expect(avatar).not.toBeNull()
+      await expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1)
+      await expect(identity.getBoundingClientRect().right).toBeLessThanOrEqual(
+        dismiss!.getBoundingClientRect().left + 1,
+      )
+      const avRect = avatar!.getBoundingClientRect()
+      await expect(avRect.width).toBeGreaterThanOrEqual(31)
+      await expect(Math.abs(avRect.width - avRect.height)).toBeLessThanOrEqual(1)
+    })
+  } finally {
+    document.documentElement.style.fontSize = prevFontSize
+  }
+}
+
+export const InboxTodoMobile: Story = {
+  render: () => <div className="p-3"><InteractiveTodoInbox surface="mobile" includeUnreads={false} /></div>,
+  play: async ({ canvasElement }) => assertInboxTodoHeaderGeometry(canvasElement),
+}
 export const InboxUnreadsDesktop: Story = { render: () => <div className="p-4"><InteractiveTodoInbox surface="desktop" /></div> }
 export const InboxUnreadsMobile: Story = { render: () => <div className="p-3"><InteractiveTodoInbox surface="mobile" /></div> }
 export const InboxBotDmMemoryUpdateLight: Story = {

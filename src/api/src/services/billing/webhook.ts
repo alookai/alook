@@ -1,22 +1,121 @@
 import { queries, type Database } from "@alook/shared/db"
 import Stripe from "stripe"
 import type { ApiEnv } from "../../types"
+import { recordAnalyticsEvent } from "../analytics"
 import { ApiBillingError, assertStripeMode, stripeId } from "./client"
 import { deliverInvoicePurchase } from "./purchase-analytics"
 import { reconcileBilling } from "./reconcile"
 
+type WebhookEnv = Pick<
+  ApiEnv,
+  "STRIPE_SECRET_KEY" | "STRIPE_WEBHOOK_SECRET" | "GA4_API_SECRET" | "WS_DO_WORKER" | "DEV_WS_DO_URL"
+> & Partial<Pick<ApiEnv, "ANALYTICS">>
+
+type WebhookTarget =
+  | "dispute_created"
+  | "dispute_updated"
+  | "dispute_closed"
+  | "dispute_funds"
+  | "charge_refunded"
+  | "subscription"
+  | "invoice"
+  | "checkout"
+  | "schedule"
+
+function webhookTargetFor(type: string): WebhookTarget | null {
+  if (type === "charge.dispute.created") return "dispute_created"
+  if (type === "charge.dispute.updated") return "dispute_updated"
+  if (type === "charge.dispute.closed") return "dispute_closed"
+  if (type === "charge.dispute.funds_withdrawn" || type === "charge.dispute.funds_reinstated") {
+    return "dispute_funds"
+  }
+  if (type === "charge.refunded") return "charge_refunded"
+  if (type.startsWith("customer.subscription.")) return "subscription"
+  if (type.startsWith("invoice.")) return "invoice"
+  if (type.startsWith("checkout.session.")) return "checkout"
+  if (type.startsWith("subscription_schedule.")) return "schedule"
+  return null
+}
+
+function recordWebhookMetric(
+  env: Partial<Pick<ApiEnv, "ANALYTICS">>,
+  input: {
+    target?: WebhookTarget
+    actorId?: string
+    outcome: "ok" | "error"
+    errorCode?: string
+    startedAt: number
+  },
+) {
+  recordAnalyticsEvent(env, {
+    kind: "operation",
+    name: "billing.webhook",
+    surface: "billing",
+    ...(input.target ? { target: input.target } : {}),
+    ...(input.actorId ? { actorId: input.actorId } : {}),
+    outcome: input.outcome,
+    ...(input.errorCode ? { errorCode: input.errorCode } : {}),
+    durationMs: Date.now() - input.startedAt,
+  })
+}
+
+function webhookErrorCode(error: unknown, fallback: string): string {
+  if (error instanceof ApiBillingError) {
+    if (error.code === "BILLING_ENVIRONMENT_MISMATCH") return "env_mismatch"
+    if (error.code === "BILLING_RETRY_REQUIRED") return "retry_required"
+    if (error.code === "BILLING_UNAVAILABLE") return "billing_unavailable"
+  }
+  return fallback
+}
+
+async function customerFromRef<
+  T extends { livemode?: boolean; customer: string | { id: string } | null },
+>(
+  env: Pick<ApiEnv, "STRIPE_SECRET_KEY">,
+  value: string | T | null | undefined,
+  retrieve: (id: string) => Promise<T>,
+): Promise<string | null> {
+  if (!value) return null
+  const loaded = typeof value === "object" ? value : await retrieve(value)
+  assertStripeMode(env, loaded)
+  return stripeId(loaded.customer)
+}
+
+async function resolveWebhookCustomerId(
+  stripe: Stripe,
+  env: Pick<ApiEnv, "STRIPE_SECRET_KEY">,
+  event: Stripe.Event,
+): Promise<string | null> {
+  if (event.type.startsWith("charge.dispute.")) {
+    const dispute = event.data.object as Stripe.Dispute
+    const fromCharge = await customerFromRef(env, dispute.charge, (id) =>
+      stripe.charges.retrieve(id),
+    )
+    if (fromCharge) return fromCharge
+    return customerFromRef(env, dispute.payment_intent, (id) =>
+      stripe.paymentIntents.retrieve(id),
+    )
+  }
+  const object = event.data.object as unknown as { customer?: string | { id: string } | null }
+  return stripeId(object.customer)
+}
+
 export async function handleBillingWebhook(
   db: Database,
   stripe: Stripe,
-  env: Pick<
-    ApiEnv,
-    "STRIPE_SECRET_KEY" | "STRIPE_WEBHOOK_SECRET" | "GA4_API_SECRET" | "WS_DO_WORKER" | "DEV_WS_DO_URL"
-  > & Partial<Pick<ApiEnv, "ANALYTICS">>,
+  env: WebhookEnv,
   raw: string,
   signature: string | null,
 ) {
-  if (!env.STRIPE_WEBHOOK_SECRET) throw new ApiBillingError("BILLING_UNAVAILABLE", 503)
-  if (!signature) throw new ApiBillingError("BILLING_SIGNATURE_INVALID", 400)
+  const startedAt = Date.now()
+  if (!env.STRIPE_WEBHOOK_SECRET) {
+    recordWebhookMetric(env, { outcome: "error", errorCode: "billing_unavailable", startedAt })
+    throw new ApiBillingError("BILLING_UNAVAILABLE", 503)
+  }
+  if (!signature) {
+    recordWebhookMetric(env, { outcome: "error", errorCode: "signature_invalid", startedAt })
+    throw new ApiBillingError("BILLING_SIGNATURE_INVALID", 400)
+  }
   let event: Stripe.Event
   try {
     event = await stripe.webhooks.constructEventAsync(
@@ -27,25 +126,68 @@ export async function handleBillingWebhook(
       Stripe.createSubtleCryptoProvider(),
     )
   } catch {
+    recordWebhookMetric(env, { outcome: "error", errorCode: "signature_invalid", startedAt })
     throw new ApiBillingError("BILLING_SIGNATURE_INVALID", 400)
   }
-  assertStripeMode(env, event)
-  if (
-    !event.type.startsWith("customer.subscription.")
-    && !event.type.startsWith("invoice.")
-    && !event.type.startsWith("checkout.session.")
-    && !event.type.startsWith("subscription_schedule.")
-  ) {
+  const target = webhookTargetFor(event.type)
+  try {
+    assertStripeMode(env, event)
+  } catch (error) {
+    recordWebhookMetric(env, {
+      ...(target ? { target } : {}),
+      outcome: "error",
+      errorCode: "env_mismatch",
+      startedAt,
+    })
+    throw error
+  }
+  if (!target) return
+  if (event.type === "charge.refunded") {
+    const charge = event.data.object as Stripe.Charge
+    if (!charge.refunded) {
+      recordWebhookMetric(env, { target, outcome: "ok", startedAt })
+      return
+    }
+  }
+  let customerId: string | null
+  try {
+    customerId = await resolveWebhookCustomerId(stripe, env, event)
+  } catch (error) {
+    recordWebhookMetric(env, {
+      target,
+      outcome: "error",
+      errorCode: webhookErrorCode(error, "customer_retrieve_failed"),
+      startedAt,
+    })
+    throw error
+  }
+  if (!customerId) {
+    if (event.type.startsWith("charge.dispute.") || event.type === "charge.refunded") {
+      recordWebhookMetric(env, {
+        target,
+        outcome: "error",
+        errorCode: "customer_unresolved",
+        startedAt,
+      })
+    }
     return
   }
-  const object = event.data.object as unknown as { customer?: string | { id: string } | null }
-  const customerId = stripeId(object.customer)
-  if (!customerId) return
   let row = await queries.billing.getBillingByCustomer(db, customerId)
   if (!row) {
-    const customer = await stripe.customers.retrieve(customerId)
+    let customer: Stripe.Customer | Stripe.DeletedCustomer
+    try {
+      customer = await stripe.customers.retrieve(customerId)
+      if (!customer.deleted) assertStripeMode(env, customer)
+    } catch (error) {
+      recordWebhookMetric(env, {
+        target,
+        outcome: "error",
+        errorCode: webhookErrorCode(error, "customer_retrieve_failed"),
+        startedAt,
+      })
+      throw error
+    }
     if (customer.deleted) return
-    assertStripeMode(env, customer)
     const userId = customer.metadata.alook_user_id
     if (!userId) return
     const candidate = await queries.billing.getBilling(db, userId)
@@ -57,13 +199,38 @@ export async function handleBillingWebhook(
     ) {
       return
     }
-    if ((await queries.billing.getEffectivePlan(db, userId)).isFounder && !candidate.checkoutAttempt.founderAcknowledged) {
+    if (
+      (await queries.billing.getEffectivePlan(db, userId)).isFounder
+      && !candidate.checkoutAttempt.founderAcknowledged
+    ) {
       return
     }
     row = await queries.billing.updateBilling(db, candidate, { customerId })
-    if (!row) throw new ApiBillingError("BILLING_RETRY_REQUIRED", 503)
+    if (!row) {
+      recordWebhookMetric(env, {
+        target,
+        actorId: userId,
+        outcome: "error",
+        errorCode: "retry_required",
+        startedAt,
+      })
+      throw new ApiBillingError("BILLING_RETRY_REQUIRED", 503)
+    }
   }
-  const reconciliation = await reconcileBilling(db, stripe, env, row.userId)
+  let reconciliation: Awaited<ReturnType<typeof reconcileBilling>>
+  try {
+    reconciliation = await reconcileBilling(db, stripe, env, row.userId)
+  } catch (error) {
+    recordWebhookMetric(env, {
+      target,
+      actorId: row.userId,
+      outcome: "error",
+      errorCode: webhookErrorCode(error, "reconcile_failed"),
+      startedAt,
+    })
+    throw error
+  }
+  recordWebhookMetric(env, { target, actorId: row.userId, outcome: "ok", startedAt })
   if (
     event.type === "invoice.paid"
     && (reconciliation === "applied" || reconciliation === "verified_already_applied")

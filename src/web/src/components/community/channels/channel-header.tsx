@@ -4,7 +4,7 @@ import { community_members_leave } from "#paraglide/messages/community_members_l
 import { community_channels_delete_group } from "#paraglide/messages/community_channels_delete_group"
 import { community_channels_pinned_menu_item } from "#paraglide/messages/community_channels_pinned_menu_item"
 import { community_channels_threads } from "#paraglide/messages/community_channels_threads"
-import { legal_privacy_personal_item_name } from "#paraglide/messages/legal_privacy_personal_item_name"
+import { common_label_name } from "#paraglide/messages/common_label_name"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
@@ -715,7 +715,7 @@ function HeaderRenameDialog({
       <div className="px-5 pb-4 pt-2">
         <label className="block">
           <div className="mb-2 text-xs font-semibold text-muted-foreground">
-            {legal_privacy_personal_item_name()}
+            {common_label_name()}
           </div>
           <Input
             data-testid={freeform ? tid.groupDmRenameInput : undefined}

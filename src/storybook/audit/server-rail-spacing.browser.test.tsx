@@ -163,7 +163,7 @@ function mountRailSurface({
 function measureRailGeometry(host: HTMLElement) {
   const nav = host.querySelector<HTMLElement>('[data-alook="server-rail"]')!
   const home = nav.querySelector<HTMLElement>(`[data-testid="${tid.homeButton}"]`)!
-  const divider = nav.querySelector<HTMLElement>('[data-slot="separator"]')!
+  const divider = nav.querySelector<HTMLElement>('[data-slot="community-server-rail-spacer"]')!
   const scrollViewport = nav.querySelector<HTMLElement>(`[data-testid="${tid.serverRailScroll}"]`)!
   const serverBoxes = Array.from(
     nav.querySelectorAll<HTMLElement>('[data-slot="community-server-rail-items"] [data-rail-active-tab-box]'),

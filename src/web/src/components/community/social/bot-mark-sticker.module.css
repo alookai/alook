@@ -110,9 +110,7 @@
 }
 
 .entry + .entry {
-  border-top: 1px solid color-mix(in oklab, var(--log-rule) 45%, transparent);
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
+  margin-top: 4px;
 }
 
 .entryMeta {
@@ -308,6 +306,5 @@
 }
 
 .statusBar {
-  border-bottom: 1px solid color-mix(in oklab, var(--log-rule) 65%, transparent);
   color: var(--log-muted);
 }

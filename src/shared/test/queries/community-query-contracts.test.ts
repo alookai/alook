@@ -18,6 +18,7 @@ import {
   findServerMembersByHandles,
   setServerBotPreferences,
 } from "../../src/db/queries/community/member"
+import { getUsersByHandlesInternal } from "../../src/db/queries/user"
 import { markManyChannelMentionsReadBuilder } from "../../src/db/queries/community/mention"
 import {
   createMessage,
@@ -167,6 +168,7 @@ describe("community query contracts", () => {
       expect(plan).toContain("idx_user_name_discriminator (name=? AND discriminator=?)")
       expect(plan).toContain("uq_server_member_server_user (server_id=? AND user_id=?)")
 
+      captured.length = 0
       const found = await findServerMembersByHandles(db, "srv-1", [
         { name: "alice", discriminator: "1234" },
         { name: "ALICE", discriminator: "1234" },
@@ -175,11 +177,73 @@ describe("community query contracts", () => {
         { name: "ghost", discriminator: "1234" },
         { name: "bob", discriminator: "5678" },
       ])
+      expect(captured).toHaveLength(1)
+      const multiPlan = (
+        sqlite.prepare(`EXPLAIN QUERY PLAN ${captured[0]!.sql}`).all(...captured[0]!.params) as Array<{
+          detail: string
+        }>
+      )
+        .map((r) => r.detail)
+        .join(" | ")
+      expect(multiPlan).toContain("idx_user_name_discriminator")
+      expect(multiPlan).toContain("uq_server_member_server_user")
+      expect(multiPlan).not.toContain("SCAN user")
+      expect(multiPlan).not.toContain("TEMP B-TREE")
       expect(found).toEqual([
         { userId: "u-alice", userName: "Alice", discriminator: "1234" },
         { userId: "u-eva-upper", userName: "Éva", discriminator: "2345" },
         { userId: "u-eva-lower", userName: "éva", discriminator: "2345" },
       ])
+
+      expect(await getUsersByHandlesInternal(db, [])).toEqual([])
+      const singleHandle = await getUsersByHandlesInternal(db, [
+        { name: "ALICE", discriminator: "1234" },
+        { name: "alice", discriminator: "1234" },
+      ])
+      expect(singleHandle).toEqual([
+        { id: "u-alice", name: "Alice", discriminator: "1234", ownerUserId: null },
+        { id: "u-alice", name: "Alice", discriminator: "1234", ownerUserId: null },
+      ])
+      captured.length = 0
+      const multiHandle = await getUsersByHandlesInternal(db, [
+        { name: "alice", discriminator: "1234" },
+        { name: "missing", discriminator: "9999" },
+        { name: "ALICE", discriminator: "1234" },
+        { name: "éva", discriminator: "2345" },
+      ])
+      expect(captured).toHaveLength(1)
+      expect(multiHandle).toEqual([
+        { id: "u-alice", name: "Alice", discriminator: "1234", ownerUserId: null },
+        null,
+        { id: "u-alice", name: "Alice", discriminator: "1234", ownerUserId: null },
+        { id: "u-eva-lower", name: "éva", discriminator: "2345", ownerUserId: null },
+      ])
+
+      // >100 handles in a single json_each query stays strictly under the D1 100-parameter limit
+      const bulkUsers = Array.from({ length: 120 }, (_, idx) => ({
+        id: `u-bulk-${idx}`,
+        name: `User${idx}`,
+        discriminator: String(3000 + idx),
+      }))
+      await seedUsers(db, bulkUsers)
+      await seedServerMembers(
+        db,
+        bulkUsers.map((u, idx) => ({ id: `sm-bulk-${idx}`, serverId: "srv-1", userId: u.id })),
+      )
+      const bulkHandles = bulkUsers.map((u) => ({ name: u.name.toUpperCase(), discriminator: u.discriminator }))
+      captured.length = 0
+      const bulkMembers = await findServerMembersByHandles(db, "srv-1", bulkHandles)
+      expect(captured).toHaveLength(1)
+      expect(captured[0]!.params.length).toBeLessThanOrEqual(2)
+      expect(bulkMembers).toHaveLength(120)
+
+      captured.length = 0
+      const bulkResolved = await getUsersByHandlesInternal(db, bulkHandles)
+      expect(captured).toHaveLength(1)
+      expect(captured[0]!.params.length).toBeLessThanOrEqual(1)
+      expect(bulkResolved).toHaveLength(120)
+      expect(bulkResolved[0]?.id).toBe("u-bulk-0")
+      expect(bulkResolved[119]?.id).toBe("u-bulk-119")
     } finally {
       sqlite.close()
     }

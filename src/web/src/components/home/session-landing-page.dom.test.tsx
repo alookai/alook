@@ -1,7 +1,7 @@
 import { render } from "@/test/react-dom-harness"
 import { afterEach, describe, expect, it, vi } from "vitest"
 const state = vi.hoisted(() => ({ session: { data: null as { user: { id: string } } | null } }))
-vi.mock("@/lib/auth-client", () => ({ useSession: () => state.session }))
+vi.mock("@/lib/auth-session", () => ({ useSession: () => state.session }))
 vi.mock("./landing-page", () => ({
   LandingPage: ({
     isLoggedIn,

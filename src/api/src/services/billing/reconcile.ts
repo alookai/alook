@@ -2,14 +2,24 @@ import { queries, type Database } from "@alook/shared/db"
 import type { BillingSubscription, ResolvedProductPlan } from "@alook/shared"
 import type Stripe from "stripe"
 import type { ApiEnv } from "../../types"
+import { recordAnalyticsEvent } from "../analytics"
 import { fanOutBotDeactivation, fanOutMachineDisconnect } from "../bot-fanout"
 import { getCatalog } from "./catalog"
 import { ApiBillingError, assertStripeMode, stripeId } from "./client"
 
 type Catalog = Awaited<ReturnType<typeof getCatalog>>
 export type ApiBillingReconcileResult = "applied" | "verified_already_applied" | "ignored"
+type StandingEnv = Pick<ApiEnv, "STRIPE_SECRET_KEY"> & Partial<Pick<ApiEnv, "ANALYTICS">>
+type RevocationReason = "revoked_dispute_active" | "revoked_dispute_lost" | "revoked_full_refund"
+type PaymentStanding = {
+  revoked: boolean
+  reason: RevocationReason | null
+  hadClearedDispute: boolean
+  durationMs: number
+}
 
 const terminal = new Set(["canceled", "unpaid", "incomplete_expired"])
+const CLEARED_DISPUTE_STATUSES = new Set(["won", "warning_closed", "prevented"])
 
 export async function currentSubscription(
   stripe: Stripe,
@@ -91,7 +101,8 @@ function projectSubscription(
   paidInvoice: Stripe.Invoice | null,
   catalog: Catalog,
   free: ResolvedProductPlan,
-  previousPaidPrice: Stripe.Price | null = null,
+  previousPaidPrice: Stripe.Price | null,
+  paymentRevoked: boolean,
 ): { plan: ResolvedProductPlan; subscription: BillingSubscription | null } {
   if (!subscription || ["canceled", "incomplete_expired"].includes(subscription.status)) {
     return { plan: free, subscription: null }
@@ -107,7 +118,12 @@ function projectSubscription(
   const paidLine = paidLineFor(subscription, paidInvoice, catalog)
   const paid = catalog.find((entry) => entry.priceId === stripeId(paidLine?.pricing?.price_details?.price))
   let plan = free
-  if (!terminal.has(subscription.status) && ["active", "past_due"].includes(subscription.status) && paid) {
+  if (
+    !paymentRevoked
+    && !terminal.has(subscription.status)
+    && ["active", "past_due"].includes(subscription.status)
+    && paid
+  ) {
     plan = asPlan(paid)
     const cycleDowngrade =
       latest?.billing_reason === "subscription_cycle"
@@ -159,6 +175,220 @@ async function paidInvoiceFor(stripe: Stripe, subscription: Stripe.Subscription)
   return invoices.data[0] ?? null
 }
 
+function recordStandingError(
+  env: Partial<Pick<ApiEnv, "ANALYTICS">>,
+  userId: string,
+  errorCode: string,
+  startedAt: number,
+) {
+  recordAnalyticsEvent(env, {
+    kind: "operation",
+    name: "billing.entitlement_standing",
+    actorId: userId,
+    surface: "billing",
+    target: "standing_check",
+    outcome: "error",
+    errorCode,
+    durationMs: Date.now() - startedAt,
+  })
+}
+
+function assertStandingStripeMode(
+  env: StandingEnv,
+  userId: string,
+  startedAt: number,
+  object: { livemode?: boolean },
+) {
+  try {
+    assertStripeMode(env, object)
+  } catch (error) {
+    recordStandingError(env, userId, "env_mismatch", startedAt)
+    throw error
+  }
+}
+
+async function runStandingStep<T>(
+  env: StandingEnv,
+  userId: string,
+  errorCode: string,
+  startedAt: number,
+  fn: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await fn()
+  } catch (error) {
+    if (!(error instanceof ApiBillingError)) {
+      recordStandingError(env, userId, errorCode, startedAt)
+    }
+    throw error
+  }
+}
+
+async function collectStandingList<T extends { livemode?: boolean }>(
+  env: StandingEnv,
+  userId: string,
+  errorCode: string,
+  startedAt: number,
+  iterable: AsyncIterable<T>,
+): Promise<T[]> {
+  return runStandingStep(env, userId, errorCode, startedAt, async () => {
+    const items: T[] = []
+    for await (const item of iterable) {
+      assertStandingStripeMode(env, userId, startedAt, item)
+      items.push(item)
+    }
+    return items
+  })
+}
+
+async function resolveExpandedObject<T extends { livemode?: boolean }>(
+  env: StandingEnv,
+  userId: string,
+  errorCode: string,
+  startedAt: number,
+  value: string | T | null | undefined,
+  retrieve: (id: string) => Promise<T>,
+): Promise<T | null> {
+  if (!value) return null
+  if (typeof value === "object") {
+    assertStandingStripeMode(env, userId, startedAt, value)
+    return value
+  }
+  return runStandingStep(env, userId, errorCode, startedAt, async () => {
+    const loaded = await retrieve(value)
+    assertStandingStripeMode(env, userId, startedAt, loaded)
+    return loaded
+  })
+}
+
+async function resolveChargeForInvoicePayment(
+  stripe: Stripe,
+  env: StandingEnv,
+  userId: string,
+  invoicePayment: Stripe.InvoicePayment,
+  startedAt: number,
+): Promise<Stripe.Charge | null> {
+  const { payment } = invoicePayment
+  if (payment.type === "charge") {
+    return resolveExpandedObject(env, userId, "charge_retrieve_failed", startedAt, payment.charge, (id) =>
+      stripe.charges.retrieve(id),
+    )
+  }
+  if (payment.type === "payment_intent") {
+    const paymentIntent = await resolveExpandedObject(
+      env,
+      userId,
+      "payment_intent_retrieve_failed",
+      startedAt,
+      payment.payment_intent,
+      (id) => stripe.paymentIntents.retrieve(id, { expand: ["latest_charge"] }),
+    )
+    return resolveExpandedObject(
+      env,
+      userId,
+      "charge_retrieve_failed",
+      startedAt,
+      paymentIntent?.latest_charge,
+      (id) => stripe.charges.retrieve(id),
+    )
+  }
+  return null
+}
+
+async function resolvePaymentStanding(
+  stripe: Stripe,
+  env: StandingEnv,
+  userId: string,
+  customerId: string,
+  subscription: Stripe.Subscription,
+  paidInvoice: Stripe.Invoice,
+): Promise<PaymentStanding> {
+  const startedAt = Date.now()
+  const [paidInvoicePayments, subscriptionCharges] = await Promise.all([
+    paidInvoice.amount_paid > 0
+      ? collectStandingList(
+          env,
+          userId,
+          "invoice_payments_failed",
+          startedAt,
+          stripe.invoicePayments.list({
+            invoice: paidInvoice.id,
+            status: "paid",
+            limit: 100,
+            expand: ["data.payment.payment_intent.latest_charge", "data.payment.charge"],
+          }),
+        )
+      : Promise.resolve<Stripe.InvoicePayment[]>([]),
+    collectStandingList(
+      env,
+      userId,
+      "charges_list_failed",
+      startedAt,
+      stripe.charges.list({
+        customer: customerId,
+        created: { gte: subscription.created },
+        limit: 100,
+      }),
+    ),
+  ])
+
+  const invoiceCharges = new Map<string, Stripe.Charge>()
+  for (const invoicePayment of paidInvoicePayments) {
+    const charge = await resolveChargeForInvoicePayment(
+      stripe,
+      env,
+      userId,
+      invoicePayment,
+      startedAt,
+    )
+    if (!charge) continue
+    if (charge.customer && stripeId(charge.customer) !== customerId) {
+      recordStandingError(env, userId, "customer_mismatch", startedAt)
+      throw new ApiBillingError("BILLING_CUSTOMER_MISMATCH", 503)
+    }
+    invoiceCharges.set(charge.id, charge)
+  }
+
+  const latestCharges = [...invoiceCharges.values()]
+  const fullyRefunded =
+    paidInvoice.amount_paid > 0
+    && latestCharges.length > 0
+    && latestCharges.every((charge) => charge.refunded === true)
+
+  const disputedChargeIds = new Set<string>()
+  for (const charge of [...latestCharges, ...subscriptionCharges]) {
+    if (charge.disputed) disputedChargeIds.add(charge.id)
+  }
+
+  let hasActive = false
+  let hasLost = false
+  let hadClearedDispute = false
+  for (const chargeId of disputedChargeIds) {
+    const disputes = await collectStandingList(
+      env,
+      userId,
+      "disputes_list_failed",
+      startedAt,
+      stripe.disputes.list({ charge: chargeId, limit: 100 }),
+    )
+    for (const dispute of disputes) {
+      if (CLEARED_DISPUTE_STATUSES.has(dispute.status)) hadClearedDispute = true
+      else if (dispute.status === "lost") hasLost = true
+      else hasActive = true
+    }
+  }
+
+  const durationMs = Date.now() - startedAt
+  const reason: RevocationReason | null = hasActive
+    ? "revoked_dispute_active"
+    : hasLost
+      ? "revoked_dispute_lost"
+      : fullyRefunded
+        ? "revoked_full_refund"
+        : null
+  return { revoked: reason !== null, reason, hadClearedDispute, durationMs }
+}
+
 async function acknowledgedFounderSession(
   stripe: Stripe,
   env: Pick<ApiEnv, "STRIPE_SECRET_KEY">,
@@ -207,7 +437,8 @@ function sameSubscription(left: BillingSubscription | null, right: BillingSubscr
 export async function reconcileBilling(
   db: Database,
   stripe: Stripe,
-  env: Pick<ApiEnv, "STRIPE_SECRET_KEY" | "WS_DO_WORKER" | "DEV_WS_DO_URL">,
+  env: Pick<ApiEnv, "STRIPE_SECRET_KEY" | "WS_DO_WORKER" | "DEV_WS_DO_URL">
+    & Partial<Pick<ApiEnv, "ANALYTICS">>,
   userId: string,
 ): Promise<ApiBillingReconcileResult> {
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -236,14 +467,32 @@ export async function reconcileBilling(
       ? stripeId(paidLineFor(subscription, paidInvoice, catalog)?.pricing?.price_details?.price)
       : null
     const latest = typeof subscription?.latest_invoice === "object" ? subscription.latest_invoice : null
-    const previousPaidPrice =
+    const shouldCheckStanding = Boolean(
+      subscription
+      && row.customerId
+      && !terminal.has(subscription.status)
+      && ["active", "past_due"].includes(subscription.status)
+      && paidInvoice?.status === "paid",
+    )
+    const [previousPaidPrice, paymentStanding] = await Promise.all([
       previousPriceId
       && previousPriceId !== subscription?.items.data[0]?.price.id
       && latest?.billing_reason === "subscription_cycle"
-        ? await stripe.prices.retrieve(previousPriceId)
-        : null
+        ? stripe.prices.retrieve(previousPriceId)
+        : Promise.resolve(null),
+      shouldCheckStanding
+        ? resolvePaymentStanding(stripe, env, userId, row.customerId!, subscription!, paidInvoice!)
+        : Promise.resolve(null),
+    ])
     if (previousPaidPrice) assertStripeMode(env, previousPaidPrice)
-    const projection = projectSubscription(subscription, paidInvoice, catalog, free, previousPaidPrice)
+    const projection = projectSubscription(
+      subscription,
+      paidInvoice,
+      catalog,
+      free,
+      previousPaidPrice,
+      paymentStanding?.revoked ?? false,
+    )
     if (
       effective.isFounder
       && (paidInvoice?.status !== "paid"
@@ -275,6 +524,35 @@ export async function reconcileBilling(
       ? await queries.billing.applyBillingPlan(db, row, patch, projection.plan.id, row.checkoutAttempt!.id)
       : await queries.billing.applyBillingPlan(db, row, patch, projection.plan.id)
     if (result.applied) {
+      if (paymentStanding?.revoked && paymentStanding.reason && effective.plan?.id !== free.id) {
+        recordAnalyticsEvent(env, {
+          kind: "operation",
+          name: "billing.entitlement_standing",
+          actorId: userId,
+          surface: "billing",
+          target: paymentStanding.reason,
+          outcome: "ok",
+          durationMs: paymentStanding.durationMs,
+        })
+      } else if (
+        paymentStanding
+        && !paymentStanding.revoked
+        && subscription
+        && row.subscriptionId === subscription.id
+        && paymentStanding.hadClearedDispute
+        && effective.plan?.id === free.id
+        && projection.plan.id !== free.id
+      ) {
+        recordAnalyticsEvent(env, {
+          kind: "operation",
+          name: "billing.entitlement_standing",
+          actorId: userId,
+          surface: "billing",
+          target: "restored_standing_clear",
+          outcome: "ok",
+          durationMs: paymentStanding.durationMs,
+        })
+      }
       const fanoutDeps = { env, db }
       for (const botId of result.deactivatedBotIds) {
         await fanOutBotDeactivation(fanoutDeps, { ownerId: userId, bot: botId, route: "billing-reconcile" })

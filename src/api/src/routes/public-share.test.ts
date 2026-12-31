@@ -210,7 +210,7 @@ describe("GET /p/:token public share route", () => {
     expect(html).toContain("overflow-wrap: break-word; word-break: normal;")
     expect(html).toContain(".doc-prose td code { overflow-wrap: anywhere; }")
     expect(html).toContain("max-width: min(820px, 100%);")
-    expect(html).toContain(".doc-prose > :where(p, ul, ol, blockquote, aside, hr, h1, h2, h3, h4)")
+    expect(html).toContain(".doc-prose > :where(p, ul, ol, blockquote, aside, hr, h1, h2, h3, h4, h5, h6)")
     expect(html).toContain("grid-template-columns: minmax(0, 820px) 210px;")
     expect(html).toContain("min-height: 2.75rem;")
 
@@ -449,7 +449,7 @@ describe("GET /p/:token public share route", () => {
     },
   )
 
-  it("conditionally injects Ma Shan Zheng stylesheet and style-src only for public slides with CJK brand accents", async () => {
+  it("conditionally injects Zhi Mang Xing stylesheet and style-src only for public slides with CJK brand accents", async () => {
     const renderSlides = async (markdown: string, themeCss?: string) => {
       const mdRecord = {
         etag: "slides_cjk_etag",
@@ -494,21 +494,21 @@ describe("GET /p/:token public share route", () => {
 
     const cjkAccent = await renderSlides("<!-- theme: alook-light -->\n\n# 2026 *\u8def\u7ebf\u56fe*")
     expect(cjkAccent.html).toContain(
-      '<link rel="stylesheet" href="https://alook.ai/fonts/ma-shan-zheng/5.3.2/400.css">',
+      '<link rel="stylesheet" href="https://alook.ai/fonts/zhi-mang-xing/6.0.1/400.css">',
     )
     expect(cjkAccent.csp).toMatch(/style-src 'sha256-[^']+' https:\/\/alook\.ai;/)
     expect(cjkAccent.csp).toContain("font-src 'self' https://alook.ai")
 
     const latinAccent = await renderSlides("<!-- theme: alook-light -->\n\n# Ship *Fast*")
-    expect(latinAccent.html).not.toContain("/fonts/ma-shan-zheng/")
+    expect(latinAccent.html).not.toContain("/fonts/zhi-mang-xing/")
     expect(latinAccent.csp).toMatch(/style-src 'sha256-[^']+';/)
 
     const plainCjkHeading = await renderSlides("<!-- theme: alook-light -->\n\n# \u8def\u7ebf\u56fe")
-    expect(plainCjkHeading.html).not.toContain("/fonts/ma-shan-zheng/")
+    expect(plainCjkHeading.html).not.toContain("/fonts/zhi-mang-xing/")
     expect(plainCjkHeading.csp).toMatch(/style-src 'sha256-[^']+';/)
 
     const swissCjk = await renderSlides("<!-- theme: swiss -->\n\n# 2026 *\u8def\u7ebf\u56fe*")
-    expect(swissCjk.html).not.toContain("/fonts/ma-shan-zheng/")
+    expect(swissCjk.html).not.toContain("/fonts/zhi-mang-xing/")
     expect(swissCjk.csp).toMatch(/style-src 'sha256-[^']+';/)
 
     const customThemeCjk = await renderSlides(
@@ -516,9 +516,42 @@ describe("GET /p/:token public share route", () => {
       ".alook-slide-title { font-family: var(--font-brand); }",
     )
     expect(customThemeCjk.html).toContain(
-      '<link rel="stylesheet" href="https://alook.ai/fonts/ma-shan-zheng/5.3.2/400.css">',
+      '<link rel="stylesheet" href="https://alook.ai/fonts/zhi-mang-xing/6.0.1/400.css">',
     )
     expect(customThemeCjk.csp).toMatch(/style-src 'sha256-[^']+' https:\/\/alook\.ai;/)
+    expect(customThemeCjk.html).toContain('font-family:"DM Sans";font-style:normal;font-weight:600;')
+    expect(customThemeCjk.html).not.toContain('font-family:"DM Sans";font-style:normal;font-weight:400 700;')
+  })
+
+  it("renders public doc HTML with borderless TOC, h5/h6 prose measure, and no unshipped DM Sans font", async () => {
+    const mdRecord = {
+      etag: "doc_readability_etag",
+      httpEtag: '"doc_readability_etag"',
+      customMetadata: {},
+      text: async () => "# Readability\n\n## Section\n\n##### Minor heading\n\nBody paragraph.",
+    }
+    const env = makeEnv({
+      ALOOK_PAGE_HOST: undefined,
+      COMMUNITY_MEDIA: {
+        head: vi.fn(async () => mdRecord),
+        get: vi.fn(async () => mdRecord),
+      } as unknown as R2Bucket,
+    })
+    mocks.byToken.mockResolvedValueOnce({
+      id: "page_doc_readability",
+      artifactId: "art_doc_readability",
+      ownerUserId: "owner",
+      publicShareToken: validToken,
+      type: "docs",
+      title: "Readability Doc",
+      createdAt: "2026-12-31T01:00:00.000Z",
+    })
+    const res = await app.request(`https://alook.page/p/${validToken}`, {}, env)
+    expect(res.status).toBe(200)
+    const html = await res.text()
+    expect(html).not.toMatch(/\.doc-toc\s*\{[^}]*border-left:/)
+    expect(html).toContain("font-family: ui-sans-serif, system-ui, -apple-system")
+    expect(html).toContain(".doc-prose > :where(p, ul, ol, blockquote, aside, hr, h1, h2, h3, h4, h5, h6)")
   })
 
   it("includes font-src CSP, favicon, and shared badge on unavailable and rate-limited page shells", async () => {

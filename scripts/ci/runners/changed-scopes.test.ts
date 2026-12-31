@@ -1130,12 +1130,29 @@ describe("canonical execution plan", () => {
   })
 
   it("runs the dual-build update gate only for update-mechanism sources, full plans and never main smoke", () => {
-    for (const path of ["src/web/src/app/sw.ts", "src/web/src/lib/business-schema-lifecycle.ts", "src/web/src/test/e2e-ui/_qa/public-static/versions.qa.ts", "src/web/public/_headers", "src/web/src/app/global-error.tsx", "src/web/src/components/community/shell/shell-frame-view.tsx"]) {
+    const updateGateSources = [
+      "src/web/src/app/sw.ts",
+      "src/web/scripts/ensure-paraglide.mjs",
+      "src/web/src/lib/business-schema-lifecycle.ts",
+      "src/web/src/test/e2e-ui/_qa/public-static/versions.qa.ts",
+      "src/web/public/_headers",
+      "src/web/src/app/global-error.tsx",
+      "src/web/src/components/community/shell/shell-frame-view.tsx",
+    ]
+    for (const path of updateGateSources) {
       expect(plan([path]).jobs.update_gate, path).toBe(true)
       expect(plan([path], { mainSmoke: true }).jobs.update_gate, path).toBe(false)
     }
     expect(projectPlan(plan(["src/web/src/app/sw.ts"])).run_update_gate).toBe("true")
-    for (const path of ["src/web/src/lib/business-schema-lifecycle.test.ts", "src/web/src/components/community/shell/shell-frame.dom.test.ts", "src/web/src/components/community/shell/user-bar/user-bar.tsx", "src/api/src/app.ts"]) {
+    expect(projectPlan(plan(["src/web/scripts/ensure-paraglide.mjs"])).run_update_gate).toBe("true")
+    const nonUpdateGateSources = [
+      "src/web/scripts/ensure-paraglide.test.ts",
+      "src/web/src/lib/business-schema-lifecycle.test.ts",
+      "src/web/src/components/community/shell/shell-frame.dom.test.ts",
+      "src/web/src/components/community/shell/user-bar/user-bar.tsx",
+      "src/api/src/app.ts",
+    ]
+    for (const path of nonUpdateGateSources) {
       expect(plan([path]).jobs.update_gate, path).toBe(false)
     }
     expect(plan([".github/workflows/ci.yml"]).jobs.update_gate).toBe(true)

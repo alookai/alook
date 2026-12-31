@@ -2,7 +2,7 @@
 
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { community_messages_action_open } from "#paraglide/messages/community_messages_action_open"
-import { tools_cost_usage_col_share } from "#paraglide/messages/tools_cost_usage_col_share"
+import { common_action_share } from "#paraglide/messages/common_action_share"
 import { useState, type ReactElement } from "react"
 import { flushSync } from "react-dom"
 import { FolderOpen } from "lucide-react"
@@ -128,7 +128,7 @@ export function AttachmentContextMenu({
         {onShare && (
           <ContextMenuItem disabled={sharing} onClick={onShare}>
             <Share2 aria-hidden className="size-4" />
-            {tools_cost_usage_col_share()}
+            {common_action_share()}
           </ContextMenuItem>
         )}
         {onSaveToMemes && (

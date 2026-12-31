@@ -58,7 +58,7 @@ import {
 import {
   community_shell_daemon_update_status_ready,
 } from "#paraglide/messages/community_shell_daemon_update_status_ready"
-import { pricing_limit_agents_suffix } from "#paraglide/messages/pricing_limit_agents_suffix"
+import { community_machines_accounts_agents_aria } from "#paraglide/messages/community_machines_accounts_agents_aria"
 import { useId, useRef, useState } from "react"
 import { isImeConfirming } from "@/lib/ime"
 import { isReactiveOnlyAccountPool, resolveMachineAccountPoolId, type MachineAccountLoginFlow, type MachineAccountPoolId, type MachineAccountPoolState, type MachineAccountSummary } from "@alook/shared"
@@ -754,7 +754,7 @@ function MachineAccountsDialogBody({
               className="max-w-full overflow-x-auto overscroll-x-contain snap-x snap-proximity scroll-fade-x scroll-fade-4 scroll-px-3 scrollbar-none py-2 -my-2"
             >
               <TabsList
-                aria-label={pricing_limit_agents_suffix()}
+                aria-label={community_machines_accounts_agents_aria()}
                 onKeyDown={onProviderRailKeyDown}
                 className="w-max max-w-none flex-nowrap"
               >

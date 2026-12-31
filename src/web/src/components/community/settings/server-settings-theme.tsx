@@ -10,9 +10,14 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react"
+import { community_settings_server_theme_active_note } from "#paraglide/messages/community_settings_server_theme_active_note"
 import { community_settings_server_theme_custom_desc_suffix } from "#paraglide/messages/community_settings_server_theme_custom_desc_suffix"
+import { community_settings_server_theme_dark_opted_in_desc } from "#paraglide/messages/community_settings_server_theme_dark_opted_in_desc"
+import { community_settings_server_theme_dark_opted_out_desc } from "#paraglide/messages/community_settings_server_theme_dark_opted_out_desc"
 import { community_settings_server_theme_default } from "#paraglide/messages/community_settings_server_theme_default"
+import { community_settings_server_theme_default_note } from "#paraglide/messages/community_settings_server_theme_default_note"
 import { community_settings_server_theme_group_label } from "#paraglide/messages/community_settings_server_theme_group_label"
+import { community_settings_server_theme_hidden_note } from "#paraglide/messages/community_settings_server_theme_hidden_note"
 import { community_settings_server_theme_partner } from "#paraglide/messages/community_settings_server_theme_partner"
 import { community_settings_server_theme_preview_design } from "#paraglide/messages/community_settings_server_theme_preview_design"
 import { community_settings_server_theme_preview_general } from "#paraglide/messages/community_settings_server_theme_preview_general"
@@ -406,7 +411,7 @@ function CollapsibleThemePackSection({
         aria-expanded={expanded}
         aria-controls={panelId}
         onClick={() => setOpenOverride(!expanded)}
-        className="-ml-2 gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+        className="gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
       >
         <ChevronDown
           aria-hidden="true"
@@ -682,18 +687,14 @@ export function ServerSettingsPersonalAppearance({
               {community_settings_server_theme_use_full_dark({ themeName: serverPackLabel })}
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {darkOptedIn ? (
-                <>
-                  Viewing <span className="font-medium text-foreground">{serverName}</span> in{" "}
-                  <span className="font-medium text-foreground">{serverPackLabel}</span>&apos;s full dark theme
-                  while keeping your light sidebar and account bar.
-                </>
-              ) : (
-                <>
-                  Using your light background with{" "}
-                  <span className="font-medium text-foreground">{serverPackLabel}</span>&apos;s accent colors.
-                </>
-              )}
+              {darkOptedIn
+                ? community_settings_server_theme_dark_opted_in_desc({
+                    serverName,
+                    themeName: serverPackLabel,
+                  })
+                : community_settings_server_theme_dark_opted_out_desc({
+                    themeName: serverPackLabel,
+                  })}
             </p>
           </div>
           <Switch
@@ -711,24 +712,28 @@ export function ServerSettingsPersonalAppearance({
       <div className={`flex items-start gap-2.5 ${SURFACE_TONAL_CLASS} px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground`}>
         <Eye className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          {hasCustomServerTheme ? (
-            optedOut ? (
-              <>
-                Custom theme hidden — viewing{" "}
-                <span className="font-medium text-foreground">{serverName}</span> in your personal theme.
-              </>
-            ) : (
-              <>
-                <span className="font-medium text-foreground">{serverName}</span> uses the{" "}
-                <span className="font-medium text-foreground">{serverPackLabel}</span> theme.
-              </>
-            )
-          ) : (
-            <>
-              <span className="font-medium text-foreground">{serverName}</span> currently uses the default
-              Alook theme. If an admin sets a custom theme later, this switch controls whether you see it.
-            </>
-          )}
+          {hasCustomServerTheme
+            ? optedOut
+              ? community_settings_server_theme_hidden_note({ serverName })
+              : community_settings_server_theme_active_note({
+                  serverName: "\0S\0",
+                  themeName: "\0T\0",
+                })
+                  .split(/(\0[ST]\0)/)
+                  .map((part, idx) =>
+                    part === "\0S\0" ? (
+                      <span key={idx} className="font-medium text-foreground">
+                        {serverName}
+                      </span>
+                    ) : part === "\0T\0" ? (
+                      <span key={idx} className="font-medium text-foreground">
+                        {serverPackLabel}
+                      </span>
+                    ) : (
+                      part
+                    ),
+                  )
+            : community_settings_server_theme_default_note({ serverName })}
         </span>
       </div>
     </div>

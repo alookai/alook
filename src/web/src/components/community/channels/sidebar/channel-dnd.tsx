@@ -16,6 +16,7 @@ import { useDrag, useDragDropManager, useDragLayer, useDrop, type DropTargetMoni
 import { getEmptyImage } from "react-dnd-html5-backend"
 import { createStore, useAtom, useCreateAtom, useSelector, type Store } from "@tanstack/react-store"
 import { useDndCancellation } from "../../community-dnd"
+import { useOnDemandDropBinders } from "@/hooks/community/use-dnd-cancellation"
 import { ChannelDragPreview, type ChannelPreviewItem } from "./channel-drag-preview"
 import { projectChannelTreeDrop, resolveChannelTreeDrop, type ChannelTree, type ChannelTreeDrop, type ChannelTreeEntity } from "./use-channel-tree"
 
@@ -46,6 +47,8 @@ type Controller = {
   targets: Map<NonNullable<TargetId>, Target>
   rowElements: Map<string, HTMLElement>
   store: Store<ChannelDndSnapshot>
+  isDragging: () => boolean
+  registerDropBinder: (bind: (active: boolean) => void) => () => void
   begin: (entity: ChannelTreeEntity, element: HTMLElement | null) => Item
   finish: (item?: Item, result?: ChannelTreeDrop | null, animate?: boolean) => void
   resolve: (item: Item, result: ChannelTreeDrop) => ChannelTreeDrop | null
@@ -110,6 +113,7 @@ export function ChannelDndScope({ tree, onDrop, enabled = true, children }: {
   const owner = useMemo(() => ({}), [])
   const targets = useMemo(() => new Map<NonNullable<TargetId>, Target>(), [])
   const rowElements = useMemo(() => new Map<string, HTMLElement>(), [])
+  const dropBinders = useOnDemandDropBinders(CHANNEL_ITEM)
   const store = useMemo(() => createStore<ChannelDndSnapshot>({ dragActive: null, feedback: null }), [])
   const current = useRef<Item | null>(null)
   const lastOffset = useRef<{ x: number; y: number } | null>(null)
@@ -119,6 +123,7 @@ export function ChannelDndScope({ tree, onDrop, enabled = true, children }: {
     const origin = current.current
     if (!origin) return
     current.current = null
+    dropBinders.setActive(false)
     suppressed.current = true
     if (item?.owner === owner && result && latest.current.enabled && projectChannelTreeDrop(latest.current.tree, result)) {
       latest.current.onDrop(result)
@@ -130,7 +135,7 @@ export function ChannelDndScope({ tree, onDrop, enabled = true, children }: {
         returning.set(() => ({ item: origin, element, offset }))
       }
     }
-  }, [manager, owner, returning])
+  }, [dropBinders, manager, owner, returning])
   useDndCancellation(useCallback(() => finish(), [finish]))
   useLayoutEffect(() => {
     const monitor = manager.getMonitor()
@@ -187,6 +192,8 @@ export function ChannelDndScope({ tree, onDrop, enabled = true, children }: {
   }, [manager, owner, returning, store])
   const controller = useMemo<Controller>(() => ({
     owner, targets, rowElements, store, finish,
+    isDragging: dropBinders.isActive,
+    registerDropBinder: dropBinders.registerDropBinder,
     begin: (entity, element) => {
       const rect = element?.getBoundingClientRect()
       const item = { ...entity, owner, element, width: rect?.width ?? 0, height: rect?.height ?? 0 }
@@ -194,12 +201,13 @@ export function ChannelDndScope({ tree, onDrop, enabled = true, children }: {
       lastOffset.current = null
       current.current = item
       suppressed.current = false
+      dropBinders.setActive(true)
       return item
     },
     resolve: (item, result) => item.owner === owner && latest.current.enabled ? resolveChannelTreeDrop(latest.current.tree, result) : null,
     suppressClick: () => !!current.current || suppressed.current,
     resumeClick: () => { if (!current.current) suppressed.current = false },
-  }), [owner, targets, rowElements, store, finish, returning])
+  }), [dropBinders, owner, targets, rowElements, store, finish, returning])
   return (
     <ChannelDndContext.Provider value={controller}>
       {children}
@@ -289,22 +297,28 @@ function useChannelDndBindingEffects({
     collect: (monitor) => ({ headerTargetId: monitor.getHandlerId() }),
   }), [instruction, kind])
   useLayoutEffect(() => {
+    const syncDrops = (connected: boolean) => {
+      drop(connected ? elementRef.current : null)
+      headerDrop(connected ? headerRef.current : null)
+    }
     const onNode = (node: HTMLElement | null) => {
-      drop(node)
+      drop(controller?.isDragging() ? node : null)
       if (kind === "channel") drag(canReorder ? node : null)
     }
     const onHeader = (node: HTMLElement | null) => {
-      headerDrop(node)
+      headerDrop(controller?.isDragging() ? node : null)
       if (kind === "category") drag(canReorder ? node : null)
     }
     bindingRef.current = { onNode, onHeader }
     if (elementRef.current) onNode(elementRef.current)
     if (headerRef.current) onHeader(headerRef.current)
+    const unregisterDropBinder = controller?.registerDropBinder(syncDrops)
     if (controller) {
       if (rowTargetId !== null) controller.targets.set(rowTargetId, { kind: "row", ownerId: id, ownerKind: kind, instruction })
       if (headerTargetId !== null) controller.targets.set(headerTargetId, { kind: "header", ownerId: id, ownerKind: kind, instruction: (item, point) => instruction(item, point, true) })
     }
     return () => {
+      unregisterDropBinder?.()
       if (bindingRef.current?.onNode === onNode) bindingRef.current = null
       drop(null)
       headerDrop(null)
@@ -438,12 +452,24 @@ export function ChannelDropContainer({ id, before = false, lastRowId }: { id: st
     drop: (item, monitor) => monitor.didDrop() ? undefined : instruction(item, monitor.getClientOffset()) ?? undefined,
     collect: monitor => ({ targetId: monitor.getHandlerId() }),
   }), [instruction])
-  const setDropRef = useCallback((node: HTMLDivElement | null) => { drop(node) }, [drop])
+  const dropElRef = useRef<HTMLDivElement | null>(null)
+  const setDropRef = useCallback((node: HTMLDivElement | null) => {
+    dropElRef.current = node
+    drop(controller?.isDragging() ? node : null)
+  }, [controller, drop])
   useLayoutEffect(() => {
-    if (!controller || targetId === null) return
-    controller.targets.set(targetId, { kind: "end", ownerId: id, ownerKind: "category", instruction })
-    return () => { controller.targets.delete(targetId) }
-  }, [controller, id, targetId, instruction])
+    if (!controller) return
+    const unregister = controller.registerDropBinder((connected) => {
+      drop(connected ? dropElRef.current : null)
+    })
+    if (targetId !== null) {
+      controller.targets.set(targetId, { kind: "end", ownerId: id, ownerKind: "category", instruction })
+    }
+    return () => {
+      unregister()
+      if (targetId !== null) controller.targets.delete(targetId)
+    }
+  }, [controller, drop, id, targetId, instruction])
   const visible = useSelector(store, (state) => {
     const fb = state.feedback
     return Boolean(fb?.hovered && fb.kind !== "header" && fb.drop.placement === "append" && fb.drop.over.id === id)
