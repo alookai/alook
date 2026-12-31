@@ -1,6 +1,15 @@
 "use client"
 
+import { auth_action_sign_in } from "#paraglide/messages/auth_action_sign_in"
+import { auth_qr_confirm_heading } from "#paraglide/messages/auth_qr_confirm_heading"
+import { auth_qr_sign_in_first_desc } from "#paraglide/messages/auth_qr_sign_in_first_desc"
+import { auth_qr_sign_in_first_heading } from "#paraglide/messages/auth_qr_sign_in_first_heading"
+import { auth_qr_trampoline_desc } from "#paraglide/messages/auth_qr_trampoline_desc"
 import * as m from "#paraglide/messages"
+import {
+  classifyCrossDeviceQrToken,
+  QR_SIGNIN_TOKEN_PREFIX,
+} from "@alook/shared/cross-device-qr-auth-values"
 import { isMobile } from "@alook/shared/mode"
 import type { ReactNode } from "react"
 import { CircleAlert, ExternalLink, LoaderCircle, ShieldCheck, Smartphone } from "lucide-react"
@@ -12,10 +21,12 @@ import { Card, CardContent } from "@/components/ui/card"
 import {
   type MobileClaimState, useMobileCodeSignIn, useMobileHandoffFragmentToken,
 } from "@/hooks/use-mobile-sign-in-handoff"
+import type { QrSignInApprovalState } from "@/hooks/use-qr-sign-in"
 import { useSession } from "@/lib/auth-client"
 import { buildMobileAppTrampolineUrl, MOBILE_STORE_URLS } from "@/lib/mobile-handoff-client"
 import { NATIVE_APP_HOME_PATH } from "@/lib/native-app-routes"
 import { publicTid } from "@/lib/public-testids"
+import { QrSignInApproval } from "./qr-sign-in-approval"
 
 const NOTICE = "flex w-full flex-col items-center gap-2 rounded-xl bg-muted/40 p-5"
 const BADGE = "inline-flex size-10 items-center justify-center rounded-full border border-border/70 bg-background"
@@ -49,30 +60,61 @@ function StoreLink({ href, label }: { href: string; label: string }) {
   )
 }
 
-export default function MobileSignInClient({ previewMode, previewToken, previewClaimState }: {
-  previewMode?: "already-signed-in" | "trampoline" | "invalid-link"
+export default function MobileSignInClient({
+  previewMode,
+  previewToken,
+  previewClaimState,
+  previewApprovalState,
+}: {
+  previewMode?:
+    | "already-signed-in"
+    | "trampoline"
+    | "invalid-link"
+    | "reverse-approval"
+    | "reverse-trampoline"
+    | "reverse-native-unauth"
   previewToken?: string | null
   previewClaimState?: MobileClaimState
+  previewApprovalState?: QrSignInApprovalState
 } = {}) {
   const session = useSession()
-  const resolvedPreview = previewMode === "trampoline"
-    ? (previewToken ?? "preview_qr_token_0123456789abcdef0123456789")
-    : previewMode === "invalid-link" ? null : previewToken
+  const resolvedPreview =
+    previewMode === "trampoline"
+      ? (previewToken ?? "preview_qr_token_0123456789abcdef0123456789")
+      : previewMode === "reverse-approval"
+        || previewMode === "reverse-trampoline"
+        || previewMode === "reverse-native-unauth"
+        ? (previewToken ?? "d_preview_token_0123456789abcdef0123456789ABC")
+        : previewMode === "invalid-link"
+          ? null
+          : previewToken
   const { checked, token } = useMobileHandoffFragmentToken(resolvedPreview)
-  const nativeMobile = previewMode === undefined && isMobile()
-  const alreadySignedIn = previewMode === "already-signed-in"
+  const classified = token ? classifyCrossDeviceQrToken(token) : null
+  const isReverseToken = classified?.direction === "mobile_to_desktop"
+  const isInvalidReverseToken = Boolean(token && token.startsWith(QR_SIGNIN_TOKEN_PREFIX) && !isReverseToken)
+  const forwardToken = token && !isReverseToken && !isInvalidReverseToken ? token : null
+  const nativeMobile =
+    previewMode === "reverse-native-unauth" || (previewMode === undefined && isMobile())
+  const alreadySignedIn =
+    previewMode === "already-signed-in"
+    || previewMode === "reverse-approval"
     || (previewMode === undefined && isActiveHumanSession(session))
-  const autoClaimQrToken = nativeMobile && !session.isPending && !alreadySignedIn ? token : null
+  const autoClaimQrToken =
+    nativeMobile && !session.isPending && !alreadySignedIn ? forwardToken : null
   const { state, submitQrToken } = useMobileCodeSignIn({
     onAuthenticated: (path) => { globalThis.location.assign(path) },
     previewState: previewClaimState,
     autoClaimQrToken,
   })
   const waiting = previewMode === undefined && (session.isPending || !checked)
+  const showReverseApproval =
+    previewMode === "reverse-approval" || (alreadySignedIn && isReverseToken)
+  const showReverseUnauth = !alreadySignedIn && isReverseToken
   const showWaitingNotice =
-    state.phase === "waiting"
-    || state.phase === "authenticated"
-    || (autoClaimQrToken !== null && state.phase !== "terminal")
+    !isReverseToken
+    && (state.phase === "waiting"
+      || state.phase === "authenticated"
+      || (autoClaimQrToken !== null && state.phase !== "terminal"))
 
   return (
     <div data-slot="auth-page" className={`${PAGE} ${previewMode ? "w-full" : "min-h-svh"}`}>
@@ -81,7 +123,12 @@ export default function MobileSignInClient({ previewMode, previewToken, previewC
         <Card className="w-full max-w-sm rounded-xl bg-card p-0 shadow-xs ring-1 ring-foreground/10">
           <CardContent className="flex flex-col items-center gap-5 p-6 text-center">
             <Logo size="lg" iconOnly className="size-11 justify-center rounded-lg" />
-            {alreadySignedIn ? (
+            {showReverseApproval ? (
+              <QrSignInApproval
+                token={classified?.token ?? null}
+                previewState={previewApprovalState}
+              />
+            ) : alreadySignedIn ? (
               <div data-testid={publicTid.signInMobileAlreadySignedIn} className="flex w-full flex-col gap-4">
                 <NoticeBox
                   icon={<ShieldCheck className="size-7 text-muted-foreground" aria-hidden />}
@@ -92,6 +139,56 @@ export default function MobileSignInClient({ previewMode, previewToken, previewC
                   {m.auth_mobile_go_home()}
                 </Button>
               </div>
+            ) : showReverseUnauth ? (
+              nativeMobile ? (
+                <div className="flex w-full flex-col gap-4">
+                  <NoticeBox
+                    icon={<Smartphone className="size-7 text-muted-foreground" aria-hidden />}
+                    heading={auth_qr_sign_in_first_heading()}
+                    desc={auth_qr_sign_in_first_desc()}
+                  />
+                  <Button nativeButton={false} className="h-11 w-full" render={<a href="/sign-in" />}>
+                    {auth_action_sign_in()}
+                  </Button>
+                </div>
+              ) : (
+                <div
+                  data-testid={publicTid.signInMobileQrReverseTrampoline}
+                  className="flex w-full flex-col gap-4"
+                >
+                  <div className="flex flex-col gap-1.5">
+                    <h1 className="text-xl font-semibold tracking-tight text-foreground">
+                      {auth_qr_confirm_heading()}
+                    </h1>
+                    <p className="text-sm text-muted-foreground">{auth_qr_trampoline_desc()}</p>
+                  </div>
+                  <div className="flex w-full flex-col gap-2.5">
+                    <Button
+                      nativeButton={false}
+                      className="h-11 w-full"
+                      render={<a href={buildMobileAppTrampolineUrl(classified.token)} />}
+                    >
+                      {m.common_open_alook()}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      nativeButton={false}
+                      className="h-11 w-full"
+                      render={<a href="/sign-in" />}
+                    >
+                      {auth_action_sign_in()}
+                    </Button>
+                  </div>
+                  <div className="flex w-full flex-col items-center gap-2 pt-3">
+                    <p className="text-xs text-muted-foreground">{m.auth_mobile_get_app()}</p>
+                    <div className="flex items-center justify-center gap-3 text-xs">
+                      <StoreLink href={MOBILE_STORE_URLS.ios} label={m.download_store_app_store()} />
+                      <span className="text-muted-foreground/50" aria-hidden>·</span>
+                      <StoreLink href={MOBILE_STORE_URLS.android} label={m.download_store_google_play()} />
+                    </div>
+                  </div>
+                </div>
+              )
             ) : showWaitingNotice ? (
               <NoticeBox
                 icon={
@@ -104,7 +201,7 @@ export default function MobileSignInClient({ previewMode, previewToken, previewC
                 heading={m.auth_mobile_waiting_heading()}
                 desc={m.auth_mobile_waiting_desc()}
               />
-            ) : !token || state.phase === "terminal" ? (
+            ) : !forwardToken || state.phase === "terminal" ? (
               <div className="flex w-full flex-col gap-4">
                 <NoticeBox
                   icon={<CircleAlert className="size-7 text-muted-foreground" aria-hidden />}
@@ -128,14 +225,14 @@ export default function MobileSignInClient({ previewMode, previewToken, previewC
                 <div className="flex w-full flex-col gap-2.5">
                   <Button
                     nativeButton={false} className="h-11 w-full"
-                    render={<a href={buildMobileAppTrampolineUrl(token)} />}
+                    render={<a href={buildMobileAppTrampolineUrl(forwardToken)} />}
                   >
                     {m.common_open_alook()}
                   </Button>
                   <Button
                     type="button" variant="outline" className="h-11 w-full"
                     disabled={state.phase === "submitting"}
-                    onClick={() => submitQrToken(token)}
+                    onClick={() => submitQrToken(forwardToken)}
                   >
                     {m.auth_mobile_continue_browser()}
                   </Button>

@@ -11,10 +11,16 @@ import {
   MobileSignInDialogBody,
 } from "../../../web/src/components/community/machines/mobile-sign-in-dialog"
 import { SignInMobileCode } from "../../../web/src/app/(auth)/sign-in/sign-in-mobile-code"
+import { SignInPhoneQr } from "../../../web/src/app/(auth)/sign-in/sign-in-phone-qr"
+import SignInPageClient from "../../../web/src/app/(auth)/sign-in/sign-in-client"
 import MobileSignInClient from "../../../web/src/app/(auth)/sign-in/mobile/mobile-sign-in-client"
 import { AppSurface } from "../../../web/src/components/ui/app-surface"
 import { Card, CardContent } from "../../../web/src/components/ui/card"
 import type { DesktopHandoffState } from "../../../web/src/hooks/use-mobile-sign-in-handoff"
+import type {
+  QrSignInApprovalState,
+  QrSignInRequesterState,
+} from "../../../web/src/hooks/use-qr-sign-in"
 import { communityKeys } from "../../../web/src/lib/query-keys"
 import type { MachineSummary } from "../../../web/src/lib/community/bots/machines"
 
@@ -51,7 +57,69 @@ const SAMPLE_MACHINE: MachineSummary = {
   ],
 }
 
-const SAMPLE_QR_URL = `https://alook.ai/sign-in/mobile#t=${"A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v"}`
+const SAMPLE_QR_URL =
+  `https://alook.ai/sign-in/mobile#t=${"A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v"}`
+const SAMPLE_REVERSE_QR_URL =
+  `https://alook.ai/sign-in/mobile#t=d_${"A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v"}`
+
+const QR_WAITING_STATE: QrSignInRequesterState = {
+  phase: "waiting",
+  sessionId: "sess_qr_preview_012345",
+  qrUrl: SAMPLE_REVERSE_QR_URL,
+  expiresAt: Date.now() + 84_000,
+  remainingSec: 84,
+}
+
+const QR_SCANNED_ONE_TAP_STATE: QrSignInRequesterState = {
+  phase: "scanned",
+  sessionId: "sess_qr_preview_012345",
+  expiresAt: Date.now() + 26_000,
+  remainingSec: 26,
+  requireNumberMatch: false,
+}
+
+const QR_SCANNED_CHALLENGE_STATE: QrSignInRequesterState = {
+  phase: "scanned",
+  sessionId: "sess_qr_preview_012345",
+  expiresAt: Date.now() + 24_000,
+  remainingSec: 24,
+  requireNumberMatch: true,
+  challengeCode: "47",
+}
+
+const QR_EXPIRED_STATE: QrSignInRequesterState = {
+  phase: "terminal",
+  reason: "expired",
+}
+
+const APPROVAL_ONE_TAP_STATE: QrSignInApprovalState = {
+  phase: "confirm",
+  sessionId: "sess_qr_preview_012345",
+  clientType: "desktop",
+  deviceHint: "Alook Desktop (macOS)",
+  locationHint: "San Francisco, US",
+  expiresAt: Date.now() + 26_000,
+  remainingSec: 26,
+  requireNumberMatch: false,
+  submitting: false,
+}
+
+const APPROVAL_NUMBER_MATCH_STATE: QrSignInApprovalState = {
+  phase: "confirm",
+  sessionId: "sess_qr_preview_012345",
+  clientType: "web",
+  deviceHint: "Chrome (macOS)",
+  locationHint: "Tokyo, JP",
+  expiresAt: Date.now() + 24_000,
+  remainingSec: 24,
+  requireNumberMatch: true,
+  numberChoices: ["19", "47", "82"],
+  submitting: false,
+}
+
+const APPROVAL_APPROVED_STATE: QrSignInApprovalState = { phase: "approved" }
+const APPROVAL_KILLED_STATE: QrSignInApprovalState = { phase: "killed" }
+const APPROVAL_EXPIRED_STATE: QrSignInApprovalState = { phase: "expired" }
 
 const WAITING_STATE: DesktopHandoffState = {
   phase: "waiting",
@@ -236,6 +304,99 @@ export const SignInSixDigitAndNotice: Story = {
       <div className="overflow-hidden rounded-xl ring-1 ring-foreground/10">
         <MobileSignInClient previewMode="trampoline" />
       </div>
+    </div>
+  ),
+}
+
+function PhoneQrFrame({ label, state }: { label: string; state: QrSignInRequesterState }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      <Card className="overflow-hidden rounded-xl bg-card p-0 shadow-xs ring-1 ring-foreground/10">
+        <CardContent className="p-0">
+          <SignInPhoneQr onBack={fn()} previewState={state} />
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+function ReverseApprovalFrame({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      <div className="overflow-hidden rounded-xl ring-1 ring-foreground/10">{children}</div>
+    </div>
+  )
+}
+
+export const DesktopVsMobileSignIn: Story = {
+  render: () => (
+    <div className="flex min-h-screen flex-col gap-8 bg-muted/30 p-8">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="flex flex-col gap-2">
+          <p className="text-xs font-medium text-muted-foreground">
+            Desktop / Web /sign-in (&quot;Sign in with phone&quot;)
+          </p>
+          <div className="overflow-hidden rounded-xl ring-1 ring-foreground/10">
+            <SignInPageClient isProd={false} appleEnabled previewPlatform="desktop" />
+          </div>
+        </div>
+        <div className="flex flex-col gap-2">
+          <p className="text-xs font-medium text-muted-foreground">
+            Mobile /sign-in (&quot;Sign in with a 6-digit code&quot;)
+          </p>
+          <div className="overflow-hidden rounded-xl ring-1 ring-foreground/10">
+            <SignInPageClient isProd={false} appleEnabled previewPlatform="mobile" />
+          </div>
+        </div>
+      </div>
+      <div className="grid grid-cols-1 items-start gap-6 sm:grid-cols-2 xl:grid-cols-4">
+        <PhoneQrFrame label="1. Waiting QR + countdown" state={QR_WAITING_STATE} />
+        <PhoneQrFrame label="2. Scanned (same location)" state={QR_SCANNED_ONE_TAP_STATE} />
+        <PhoneQrFrame label="3. Scanned (2-digit step-up 47)" state={QR_SCANNED_CHALLENGE_STATE} />
+        <PhoneQrFrame label="4. Expired (manual Refresh)" state={QR_EXPIRED_STATE} />
+      </div>
+    </div>
+  ),
+}
+
+export const MobileReverseApprovalSheet: Story = {
+  render: () => (
+    <div className="grid min-h-screen grid-cols-1 items-start gap-6 bg-muted/30 p-8 sm:grid-cols-2 xl:grid-cols-3">
+      <ReverseApprovalFrame label="1. Same city/network (1-tap confirm)">
+        <MobileSignInClient
+          previewMode="reverse-approval"
+          previewApprovalState={APPROVAL_ONE_TAP_STATE}
+        />
+      </ReverseApprovalFrame>
+      <ReverseApprovalFrame label="2. Different location (2-digit 3-choice)">
+        <MobileSignInClient
+          previewMode="reverse-approval"
+          previewApprovalState={APPROVAL_NUMBER_MATCH_STATE}
+        />
+      </ReverseApprovalFrame>
+      <ReverseApprovalFrame label="3. Approved (Signed in)">
+        <MobileSignInClient
+          previewMode="reverse-approval"
+          previewApprovalState={APPROVAL_APPROVED_STATE}
+        />
+      </ReverseApprovalFrame>
+      <ReverseApprovalFrame label="4. Blocked (wrong number)">
+        <MobileSignInClient
+          previewMode="reverse-approval"
+          previewApprovalState={APPROVAL_KILLED_STATE}
+        />
+      </ReverseApprovalFrame>
+      <ReverseApprovalFrame label="5. Expired">
+        <MobileSignInClient
+          previewMode="reverse-approval"
+          previewApprovalState={APPROVAL_EXPIRED_STATE}
+        />
+      </ReverseApprovalFrame>
+      <ReverseApprovalFrame label="6. Unauth Mobile Web trampoline + stores">
+        <MobileSignInClient previewMode="reverse-trampoline" />
+      </ReverseApprovalFrame>
     </div>
   ),
 }

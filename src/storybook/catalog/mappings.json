@@ -452,6 +452,20 @@
     "examples": [],
     "reason": "Dismissal ownership, context and native-back hooks have no independent painted UI. The actual wrappers are exercised by Dialog/Sheet compositions; OS back acceptance is outside this local catalog."
   },
+  "src/web/src/components/auth/qr-code-svg.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-mobile-sign-in-handoff--modal-four-states",
+        "region": "Shared SVG QR code rendered in desktop-to-mobile dialog"
+      },
+      {
+        "story": "web-business-mobile-sign-in-handoff--desktop-vs-mobile-sign-in",
+        "region": "Shared SVG QR code rendered in SignInPhoneQr waiting state"
+      }
+    ],
+    "reason": "The authored stories mount QrCodeSvg through both MobileSignInDialogBody and SignInPhoneQr."
+  },
   "src/web/src/components/avatar/agent-avatar.tsx": {
     "kind": "composition",
     "examples": [
@@ -5363,6 +5377,16 @@
     ],
     "reason": "Next.js Suspense route wrapper rendering MobileSignInClient."
   },
+  "src/web/src/app/(auth)/sign-in/mobile/qr-sign-in-approval.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-mobile-sign-in-handoff--mobile-reverse-approval-sheet",
+        "region": "Signed-in mobile 1-tap, 2-digit 3-choice, approved, blocked, and expired approval states"
+      }
+    ],
+    "reason": "The authored story mounts QrSignInApproval through MobileSignInClient across all reverse approval states."
+  },
   "src/web/src/app/(auth)/sign-in/page.tsx": {
     "kind": "environment",
     "examples": [
@@ -5432,6 +5456,16 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/app/(auth)/sign-in/sign-in-phone-qr.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-mobile-sign-in-handoff--desktop-vs-mobile-sign-in",
+        "region": "Lazy /sign-in phone QR pane in waiting, scanned 1-tap, scanned 2-digit step-up, and expired states"
+      }
+    ],
+    "reason": "The authored story mounts SignInPhoneQr directly inside a sign-in card frame across all states."
   },
   "src/web/src/app/(auth)/sign-in/sign-in-terms.tsx": {
     "kind": "composition",

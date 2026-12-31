@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   rememberLastLoginMethod: vi.fn(),
   verifyInput: undefined as undefined | ((value: string) => Promise<void>),
   tauri: false,
+  mobile: false,
+  clientPlatform: "desktop" as "mobile" | "desktop" | "unknown",
   nativeOauthConnect: vi.fn(),
   nativeOauthStart: vi.fn(),
   nativeOauthCancel: vi.fn(),
@@ -30,6 +32,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@alook/shared/mode", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@alook/shared/mode")>()),
   isTauri: () => mocks.tauri,
+  isMobile: () => mocks.mobile,
+  getClientPlatform: () => mocks.clientPlatform,
 }))
 vi.mock("@/lib/native-oauth-client", () => ({
   nativeOauthBrowserDeps: {},
@@ -1517,18 +1521,70 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     expectOtpError("That code didn't work. Check the 6-digit code or request a new one.")
   })
 
-  it("opens lazy 6-digit mobile code pane and returns cleanly on Back", async () => {
-    const user = setupUser()
-    renderSignIn()
+  it("opens lazy 6-digit mobile code pane on mobile platforms and returns cleanly on Back", async () => {
+    mocks.mobile = false
+    mocks.clientPlatform = "mobile"
+    try {
+      const user = setupUser()
+      renderSignIn()
 
-    const trigger = screen.getByTestId("sign-in-mobile-code-open")
-    fireEvent.pointerEnter(trigger)
-    fireEvent.focus(trigger)
-    await user.click(trigger)
-    expect(await screen.findByTestId("sign-in-mobile-code-pane")).toBeVisible()
-    expect(screen.getByText("Enter 6-digit code")).toBeVisible()
+      const trigger = screen.getByTestId("sign-in-mobile-code-open")
+      expect(screen.queryByTestId("sign-in-phone-qr-open")).toBeNull()
+      fireEvent.pointerEnter(trigger)
+      fireEvent.focus(trigger)
+      await user.click(trigger)
+      expect(await screen.findByTestId("sign-in-mobile-code-pane")).toBeVisible()
+      expect(screen.getByText("Enter 6-digit code")).toBeVisible()
 
-    await user.click(getButton("Back"))
-    expect(screen.getByTestId("sign-in-mobile-code-open")).toBeVisible()
+      await user.click(getButton("Back"))
+      expect(screen.getByTestId("sign-in-mobile-code-open")).toBeVisible()
+    } finally {
+      mocks.clientPlatform = "desktop"
+      mocks.mobile = false
+    }
+  })
+
+  it("renders Sign in with phone on desktop and narrow web viewports and opens lazy QR pane", async () => {
+    mocks.mobile = false
+    mocks.clientPlatform = "desktop"
+    mockMatchMedia(false)
+    const start = Date.now()
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            sessionId: "q".repeat(22),
+            qrUrl: `https://alook.ai/sign-in/mobile#t=d_${"a".repeat(43)}`,
+            expiresAt: start + 90_000,
+            ttlMs: 90_000,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status: "cancelled" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      const user = setupUser()
+      renderSignIn()
+
+      const trigger = screen.getByTestId("sign-in-phone-qr-open")
+      expect(trigger).toHaveTextContent("Sign in with phone")
+      expect(screen.queryByTestId("sign-in-mobile-code-open")).toBeNull()
+      fireEvent.pointerEnter(trigger)
+      fireEvent.focus(trigger)
+      await user.click(trigger)
+      expect(await screen.findByTestId("sign-in-phone-qr-pane")).toBeVisible()
+      expect(await screen.findByTestId("sign-in-phone-qr-svg")).toBeVisible()
+
+      await user.click(getButton("Back"))
+      expect(screen.getByTestId("sign-in-phone-qr-open")).toBeVisible()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
