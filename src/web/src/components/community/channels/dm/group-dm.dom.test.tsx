@@ -73,7 +73,15 @@ describe("Group DM UI primitives", () => {
     const { container, rerender } = render(<GroupDmAvatar members={previews} size={32} />)
     const collage32 = container.querySelector('[data-slot="group-dm-avatar"]')
     expect(collage32).not.toBeNull()
-    expect(collage32).toHaveClass("rounded-md")
+    expect(collage32).toHaveClass(
+      "rounded-md",
+      "bg-foreground/8",
+      "ring-1",
+      "ring-inset",
+      "ring-foreground/10",
+    )
+    expect(collage32).not.toHaveClass("bg-muted/75")
+    expect(collage32).not.toHaveClass("ring-border/60")
     expect(collage32?.querySelectorAll('[data-slot="avatar"]').length).toBe(3)
 
     rerender(<GroupDmAvatar members={previews} size={24} />)
@@ -83,7 +91,15 @@ describe("Group DM UI primitives", () => {
     expect(container.querySelector('[data-slot="group-dm-avatar"]')).toHaveClass("rounded-lg")
 
     rerender(<GroupDmAvatar members={[]} size={32} />)
-    expect(container.querySelector('[data-slot="group-dm-avatar"] svg')).not.toBeNull()
+    const emptyAvatar = container.querySelector('[data-slot="group-dm-avatar"]')
+    expect(emptyAvatar).toHaveClass(
+      "bg-foreground/8",
+      "ring-1",
+      "ring-inset",
+      "ring-foreground/10",
+    )
+    expect(emptyAvatar).not.toHaveClass("ring-border/60")
+    expect(emptyAvatar?.querySelector("svg")).not.toBeNull()
   })
 
   it("renders group rows with collage avatar, member count badge, and create button in DmSidebar", () => {
