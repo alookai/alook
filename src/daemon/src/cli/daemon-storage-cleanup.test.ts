@@ -359,4 +359,68 @@ describe("read-only discovery and current-machine-scoped log cleanup", () => {
     runWithSeq([inoA, inoA, inoB]);
     expect(fs.existsSync(lockPath)).toBe(true);
   });
+
+  it("handles young/aged malformed daemon.replace.lock and fences 64-bit NTFS bigint inode ABA races", () => {
+    const baseDir = mkTmp("daemon-replace-lock-aba-");
+    const machineId = "cm_replace_aba_0001";
+    const daemonDir = path.join(baseDir, "daemons", machineId);
+    const replaceLockPath = path.join(daemonDir, "daemon.replace.lock");
+    const launchLockPath = path.join(daemonDir, "daemon.launch.lock");
+    fs.mkdirSync(daemonDir, { recursive: true });
+
+    // 1. Young malformed replacement lock (< 2s mtime) refuses eviction.
+    fs.writeFileSync(replaceLockPath, "{corrupt-replace-lock", { mode: 0o600 });
+    expect(() => acquireLaunchLock(baseDir, machineId, "tok_young"))
+      .toThrow(/replacement lock was freshly created/i);
+    expect(fs.existsSync(replaceLockPath)).toBe(true);
+
+    // 2. Aged malformed replacement lock (>= 2s mtime) is evicted cleanly.
+    const aged = new Date(Date.now() - 10_000);
+    fs.utimesSync(replaceLockPath, aged, aged);
+    expect(acquireLaunchLock(baseDir, machineId, "tok_evict")).toBe(launchLockPath);
+    expect(fs.existsSync(replaceLockPath)).toBe(false);
+    fs.unlinkSync(launchLockPath);
+
+    // 3. Adjacent 64-bit NTFS bigint inodes (> Number.MAX_SAFE_INTEGER) fence ABA recovery/unlink.
+    const inoA = 75_153_818_782_543_070n;
+    const inoB = 75_153_818_782_543_071n;
+    expect(Number(inoA)).toBe(Number(inoB));
+
+    const originalStat = nodeFs.statSync;
+    const mutableFs = nodeFs as unknown as { statSync: typeof nodeFs.statSync };
+    const withStatSeq = (seq: readonly bigint[], run: () => void) => {
+      let idx = 0;
+      mutableFs.statSync = ((...args: Parameters<typeof nodeFs.statSync>) => {
+        const res = originalStat(...args);
+        if (String(args[0]) === replaceLockPath && res && typeof res.ino === "bigint") {
+          const fakeIno = seq[Math.min(idx++, seq.length - 1)]!;
+          return Object.assign(Object.create(Object.getPrototypeOf(res)), res, { ino: fakeIno });
+        }
+        return res;
+      }) as typeof nodeFs.statSync;
+      syncBuiltinESMExports();
+      try {
+        run();
+      } finally {
+        mutableFs.statSync = originalStat;
+        syncBuiltinESMExports();
+      }
+    };
+
+    fs.writeFileSync(replaceLockPath, "{corrupt-replace-lock", { mode: 0o600 });
+    fs.utimesSync(replaceLockPath, aged, aged);
+    // Case A: inode changed between before-read and after-read -> throws recovery race error.
+    withStatSeq([inoA, inoB], () => {
+      expect(() => acquireLaunchLock(baseDir, machineId, "tok_aba_read"))
+        .toThrow(/replacement lock changed during recovery/i);
+    });
+    expect(fs.existsSync(replaceLockPath)).toBe(true);
+
+    // Case B: inode changed right before unlink -> unlink is skipped and replacement lock stays intact.
+    withStatSeq([inoA, inoA, inoB], () => {
+      expect(acquireLaunchLock(baseDir, machineId, "tok_aba_unlink")).toBe(launchLockPath);
+    });
+    expect(fs.existsSync(replaceLockPath)).toBe(true);
+    fs.unlinkSync(launchLockPath);
+  });
 });
