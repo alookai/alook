@@ -176,7 +176,7 @@ function syncOwnedBotRuntimeSideEffects(
     const online = isOwnedBotRuntimeOnline(entry)
     if (!online) {
       finishBotSteerAck(entry.botId, { outcome: "error", errorCode: "bot_offline" })
-    } else if (deriveBotRuntimeState(null, true, entry, true, scopes) !== "working") {
+    } else if (!deriveBotRuntimeState(null, true, entry, true, scopes).isWorking) {
       finishBotSteerAck(entry.botId)
     }
     const becameIdle = Boolean(prev)
