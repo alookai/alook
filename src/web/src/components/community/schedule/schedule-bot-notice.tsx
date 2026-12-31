@@ -37,7 +37,7 @@ export function ScheduleBotNotice({
     <div
       role="note"
       aria-label={community_schedule_notice_aria()}
-      className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/50 bg-muted/35 px-4 py-2 dark:bg-white/3 sm:px-6"
+      className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 bg-muted/35 px-4 py-2 dark:bg-white/3 sm:px-6"
     >
       <p className="min-w-0 text-xs leading-relaxed text-muted-foreground">
         <Bot className="mr-1.5 inline-block size-3.5 align-[-0.18em] text-muted-foreground" aria-hidden />

@@ -290,7 +290,7 @@ export function CommunityMentionList({
             <SuggestionStatus
               testId={tid.mentionStatus}
               status={presentation.status}
-              errorText="Couldn’t load members"
+              errorText="Couldn't load members"
               emptyText="No matching members"
               loadingLabel={presentation.status === "loading-more" && items.length > 0 ? "Loading more…" : "Loading members…"}
               widths={presentation.status === "loading-more" && items.length > 0 ? ["w-24"] : ["w-28", "w-24", "w-20"]}
@@ -356,7 +356,7 @@ export function ChannelRefList({
             <SuggestionStatus
               testId={tid.channelRefStatus}
               status={presentation.status}
-              errorText="Couldn’t load channels"
+              errorText="Couldn't load channels"
               emptyText="No matching channels"
               loadingLabel="Loading channels…"
               widths={["w-28", "w-24", "w-20"]}
@@ -422,7 +422,7 @@ export const MentionRow = memo(function MentionRow({
   return (
     <>
       {showMembersHeader && (
-        <div className="-mx-1 mt-1 border-t border-border/60 px-2 pt-2 pb-1 text-xs font-semibold text-muted-foreground">
+        <div className="mt-2 px-2 pt-1.5 pb-1 text-xs font-semibold text-muted-foreground">
           {home_demo_members_title()}
         </div>
       )}

@@ -74,7 +74,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { IconButton } from "@/components/ui/icon-button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { Separator } from "@/components/ui/separator"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { DmRowsSkeleton } from "./dm-sidebar-skeleton"
 import styles from "./dm-sidebar.module.css"
@@ -572,11 +571,10 @@ export const DmSidebar = memo(function DmSidebar({
             </CommunityNavigationLink>
           ))}
         </div>
-        <Separator className="my-2" />
         {(onCreateGroupDm || onNewFriend || onNewBot) && (
           <div
             data-slot="dm-sidebar-contacts-header"
-            className="flex items-center justify-between gap-2 px-2 pt-1 pb-1.5 text-xs font-semibold text-muted-foreground/80 select-none"
+            className="mt-4 flex items-center justify-between gap-2 px-2 pt-1 pb-1.5 text-xs font-semibold text-muted-foreground/80 select-none"
           >
             <span className="min-w-0 truncate">{community_channels_dm_contacts()}</span>
             <DropdownMenu>

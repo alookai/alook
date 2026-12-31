@@ -19,8 +19,11 @@ export function FriendsPageSkeleton({
       aria-label={community_social_friends_loading()}
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 alook-rounded-inherit"
     >
-      <div className="shrink-0 px-4 max-sm:border-b max-sm:border-border/40">
-        <header data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex h-12 items-center gap-2 sm:h-auto sm:min-h-12 sm:border-b sm:border-border/40 sm:pt-4 sm:pb-2.5`}>
+      <div className="shrink-0 px-4">
+        <header
+          data-slot="home-tab-column"
+          className={`${HOME_TAB_COLUMN_CLASS} flex h-12 items-center gap-2 sm:h-auto sm:min-h-12 sm:pt-4 sm:pb-2.5`}
+        >
           {reserveBackSlot && (
             <Skeleton data-slot="loading-back-placeholder" aria-hidden className="size-7 shrink-0 rounded-md sm:hidden" />
           )}

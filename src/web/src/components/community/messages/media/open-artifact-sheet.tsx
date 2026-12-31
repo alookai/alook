@@ -12,7 +12,7 @@ import { community_messages_artifact_public_link_desc } from "#paraglide/message
 import { community_messages_artifact_quoted_message } from "#paraglide/messages/community_messages_artifact_quoted_message"
 import { community_messages_artifact_share_loading_aria } from "#paraglide/messages/community_messages_artifact_share_loading_aria"
 import { download_state_loading } from "#paraglide/messages/download_state_loading"
-import { tools_cost_usage_col_share } from "#paraglide/messages/tools_cost_usage_col_share"
+import { common_action_share } from "#paraglide/messages/common_action_share"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { useQuery } from "@tanstack/react-query"
@@ -217,7 +217,7 @@ function PageSharePopover({ pageId }: { pageId: string }) {
         }
       >
         <Globe className="size-3.5 shrink-0" aria-hidden="true" />
-        <span className="hidden sm:inline">{tools_cost_usage_col_share()}</span>
+        <span className="hidden sm:inline">{common_action_share()}</span>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 p-3">
         <div className="flex flex-col gap-3">

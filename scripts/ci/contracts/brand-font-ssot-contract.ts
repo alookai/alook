@@ -162,7 +162,7 @@ export function findRawFontCaveatViolations(
 export function formatBrandFontViolationReport(violations: readonly BrandFontViolation[]): string {
   return [
     "Found raw --font-caveat usage outside canonical brand-font definitions.",
-    "Use var(--font-brand) or Tailwind font-brand so CJK falls back to Ma Shan Zheng:",
+    "Use var(--font-brand) or Tailwind font-brand so CJK falls back to Zhi Mang Xing:",
     ...violations.map((v) => `  - ${v.file}:${v.line}: ${v.snippet}`),
   ].join("\n")
 }

@@ -181,7 +181,7 @@ export function ForumChannelSurface({
             </div>
           )}
           {isReadOnly && canPost && (
-            <div className="border-b border-border/60 bg-muted/20">
+            <div className="bg-muted/20">
               <ChannelReadOnlyWriterNotice
                 canManagePosters={canManagePosters}
                 onManagePosters={canManagePosters ? () => setPanelState({ channelId, panel: "members" }) : undefined}

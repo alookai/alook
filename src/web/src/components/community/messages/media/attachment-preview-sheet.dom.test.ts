@@ -100,13 +100,13 @@ afterEach(() => {
 describe("readAttachmentText", () => {
   it("rejects denied and oversized responses with plain-language errors", async () => {
     await expect(readAttachmentText(new Response("no", { status: 403 }))).rejects.toThrow(
-      "You don’t have access to this file.",
+      "You don't have access to this file.",
     )
     await expect(readAttachmentText(new Response("no", { status: 404 }))).rejects.toThrow(
       "This file is no longer available.",
     )
     await expect(readAttachmentText(new Response("err", { status: 500 }))).rejects.toThrow(
-      "Couldn’t open this file. Try again or download it instead.",
+      "Couldn't open this file. Try again or download it instead.",
     )
     await expect(readAttachmentText(new Response("large", {
       headers: { "content-length": String(1024 * 1024 + 1) },
@@ -330,7 +330,7 @@ describe("AttachmentPreviewSheet", () => {
     await flush()
 
     await waitFor(() => expect([...renderer.container.querySelectorAll("p")]
-      .some((node) => node.textContent?.includes("You don’t have access to this file."))).toBe(true))
+      .some((node) => node.textContent?.includes("You don't have access to this file."))).toBe(true))
     expect(renderer.container.querySelector(
       '[data-testid="community-attachment-preview-download"]',
     )).not.toBeNull()

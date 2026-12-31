@@ -7,7 +7,7 @@ import { community_messages_video_back_to_more_aria } from "#paraglide/messages/
 import { community_messages_video_controls_aria } from "#paraglide/messages/community_messages_video_controls_aria"
 import { community_messages_video_speed } from "#paraglide/messages/community_messages_video_speed"
 import { community_messages_video_speed_aria } from "#paraglide/messages/community_messages_video_speed_aria"
-import { home_release_legend_more } from "#paraglide/messages/home_release_legend_more"
+import { common_action_more } from "#paraglide/messages/common_action_more"
 import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared/constants/community"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -124,7 +124,7 @@ function VideoControls({ attachment, download, transfer, expanded, onExpand }: {
         </Controls.Group>
         <Controls.Group className="video-controls-end">
           <Menu.Root side="top" align="end">
-            <Menu.Trigger className="media-button" aria-label={home_release_legend_more()}>
+            <Menu.Trigger className="media-button" aria-label={common_action_more()}>
               <MoreHorizontal className="media-button-icon" />
             </Menu.Trigger>
             <Menu.Popup
@@ -134,7 +134,7 @@ function VideoControls({ attachment, download, transfer, expanded, onExpand }: {
             >
               <Menu.Content
                 className="media-menu-content scrollbar-none"
-                aria-label={home_release_legend_more()}
+                aria-label={common_action_more()}
               >
                 {transfer.canSaveToPhotos && (
                   <Menu.Item
@@ -475,7 +475,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
           runPlay(++playGenRef.current)
           return
         }
-        setError(blocked ? "Playback was blocked — try again" : "Couldn’t play this file")
+        setError(blocked ? "Playback was blocked — try again" : "Couldn't play this file")
         if (!blocked && !aborted) reportPlayError(playing)
       })
     }
@@ -575,7 +575,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
             return
           }
           const m = metrics.current
-          setError("Couldn’t play this file")
+          setError("Couldn't play this file")
           if (m.seekStart !== null) {
             trackVideoOp("video.seek", "player", "scrub", "error", { startedAtMs: m.seekStart })
             m.seekStart = null

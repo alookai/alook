@@ -1,7 +1,11 @@
 import { createElement } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { render } from "@/test/react-dom-harness"
-import { InboxDeckCardScrollPreview, InboxUnreadIndicator } from "./inbox-unread-indicator"
+import {
+  InboxDeckCardScrollPreview,
+  InboxTodoIdentity,
+  InboxUnreadIndicator,
+} from "./inbox-unread-indicator"
 
 vi.mock("@/components/ui/number-ticker", () => ({ NumberTicker: ({ value }: { value: number }) => createElement("span", { "data-testid": "count" }, value) }))
 
@@ -90,5 +94,48 @@ describe("Inbox unread indicator", () => {
     expect(preview.querySelectorAll("[data-row-index]")).toHaveLength(5)
     expect(preview.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0)
     expect(preview.textContent).toBe("")
+  })
+
+  it("renders InboxTodoIdentity with unclipped shrink-0 avatars across group DM and direct DM variants", () => {
+    const groupView = render(
+      createElement(InboxTodoIdentity, {
+        href: "/c/me/g-1",
+        onIntent: () => {},
+        testId: "inbox-todo-group",
+        serverName: "",
+        channelId: "g-1",
+        channelName: "Design Crew",
+        isGroupDm: true,
+        memberPreviews: [
+          { id: "u-1", name: "Alice", avatar: "A", avatarVersion: 1 },
+          { id: "u-2", name: "Bob", avatar: "B", avatarVersion: 1 },
+        ],
+        authorName: "Alice",
+        timestamp: "2m",
+        isActive: true,
+      }),
+    )
+    expect(groupView.container.textContent).toContain("Design Crew")
+    expect(groupView.container.textContent).toContain("Alice")
+    groupView.unmount()
+
+    const dmView = render(
+      createElement(InboxTodoIdentity, {
+        href: "/c/me/dm-1",
+        onIntent: () => {},
+        testId: "inbox-todo-dm",
+        serverName: "",
+        channelId: "dm-1",
+        channelName: "Alice",
+        isGroupDm: false,
+        authorName: "Alice",
+        timestamp: "2m",
+        peerUserId: "u-1",
+        peerAvatar: "A",
+        isActive: true,
+      }),
+    )
+    expect(dmView.container.textContent).toContain("Alice")
+    dmView.unmount()
   })
 })

@@ -1215,29 +1215,46 @@ describe("machine daemon update UI", () => {
     }
   })
 
-  it("explains hosted bots before allowing machine deletion for singular and plural counts", () => {
-    mocks.machines.current = [machine({ id: "machine-1", hostname: "Studio Mac" })]
-    mocks.bots.current = [{ id: "bot-1", name: "Alli", machineId: "machine-1" }]
-    const singleView = render(React.createElement(MachineList))
-    fireEvent.click(singleView.getByRole("button", { name: "Delete machine" }))
-    expect(
-      singleView.getByText(
-        'This machine still hosts a bot ("Alli"). Delete it in My Bots first, then you can delete the machine.',
-      ),
-    ).toBeInTheDocument()
-    singleView.unmount()
+  it("explains hosted bots before allowing machine deletion for singular and plural counts", async () => {
+    const owner = await createCommunityQueryOwner("user-1")
+    const navigatePath = vi.fn()
+    owner.registry.runtime.ui.setState((current) => ({
+      ...current,
+      uiHandlers: { ...current.uiHandlers, navigatePath },
+    }))
+    try {
+      mocks.machines.current = [machine({ id: "machine-1", hostname: "Studio Mac" })]
+      mocks.bots.current = [{ id: "bot-1", name: "Alli", machineId: "machine-1" }]
+      const singleView = renderNative(createOwnedElement(owner))
+      fireEvent.click(singleView.getByRole("button", { name: "Delete machine" }))
+      expect(
+        singleView.getByText(
+          "Delete these bots in My Bots first before removing this machine:",
+        ),
+      ).toBeInTheDocument()
+      expect(singleView.getByText("Alli")).toBeInTheDocument()
+      fireEvent.click(singleView.getByRole("button", { name: "Manage bots" }))
+      expect(navigatePath).toHaveBeenCalledWith("/c/me/bots?machineId=machine-1")
+      singleView.unmount()
 
-    mocks.bots.current = [
-      { id: "bot-1", name: "Alli", machineId: "machine-1" },
-      { id: "bot-2", name: "Evan", machineId: "machine-1" },
-    ]
-    const multiView = render(React.createElement(MachineList))
-    fireEvent.click(multiView.getByRole("button", { name: "Delete machine" }))
-    expect(
-      multiView.getByText(
-        "This machine still hosts 2 bots (Alli, Evan). Delete them in My Bots first, then you can delete the machine.",
-      ),
-    ).toBeInTheDocument()
+      mocks.bots.current = [
+        { id: "bot-1", name: "Alli", machineId: "machine-1" },
+        { id: "bot-2", name: "Evan", machineId: "machine-1" },
+      ]
+      const multiView = renderNative(createOwnedElement(owner))
+      fireEvent.click(multiView.getByRole("button", { name: "Delete machine" }))
+      expect(
+        multiView.getByText(
+          "Delete these bots in My Bots first before removing this machine:",
+        ),
+      ).toBeInTheDocument()
+      expect(multiView.getByText("Alli")).toBeInTheDocument()
+      expect(multiView.getByText("Evan")).toBeInTheDocument()
+      fireEvent.click(multiView.getByRole("button", { name: "Close" }))
+      multiView.unmount()
+    } finally {
+      owner.client.clear()
+    }
   })
 
   it("shows the ready-for-bots strip when an online machine has 0 confirmed bots, navigates to /c/me/bots, and fires WAE telemetry", async () => {
@@ -1355,7 +1372,7 @@ describe("machine daemon update UI", () => {
       ]
       const view = render(React.createElement(MachineList))
       const strip = view.getByTestId(tid.machinesNeedsAgentStrip)
-      expect(strip).toHaveTextContent("Install an agent to create bots.")
+      expect(strip).toHaveTextContent("Install an AI agent to create bots.")
       expect(within(strip).queryByRole("button", { name: "Install an agent" })).toBeNull()
       expect(view.queryByTestId(tid.machinesReadyForBotsStrip)).toBeNull()
       expect(view.getByTestId("machine-row-machine-1")).toHaveAttribute(

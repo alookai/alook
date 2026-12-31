@@ -142,6 +142,54 @@ describe("DaemonUpdatePanel", () => {
     expect(screen.getByTestId(tid.daemonUpdateAction)).toBeEnabled()
   })
 
+  it("uses plural ready and failed machine counts when multiple targets are ready or failed", () => {
+    const m2 = makeMachine("machine-2", { hostname: "box-2.local", displayName: "Box 2" })
+    const m3 = makeMachine("machine-3", { hostname: "box-3.local", displayName: "Box 3" })
+    const readyView = render(
+      <DaemonUpdatePanel
+        update={makeUpdate({
+          phase: "updating",
+          targetMachineIds: ["machine-1", "machine-2", "machine-3"],
+          pendingMachineIds: ["machine-1"],
+        })}
+        eligibleMachines={[machines[0]!, m2, m3]}
+        onRequestUpdate={vi.fn()}
+      />,
+    )
+    expect(readyView.getByText("1 machine is updating. 2 machines are ready to update.")).toBeInTheDocument()
+    readyView.unmount()
+
+    const multiUpdatingView = render(
+      <DaemonUpdatePanel
+        update={makeUpdate({
+          phase: "updating",
+          targetMachineIds: ["machine-1", "machine-2", "machine-3"],
+          pendingMachineIds: ["machine-1", "machine-2"],
+        })}
+        eligibleMachines={[machines[0]!, m2, m3]}
+        onRequestUpdate={vi.fn()}
+      />,
+    )
+    expect(
+      multiUpdatingView.getByText("2 machines are updating. 1 machine is ready to update."),
+    ).toBeInTheDocument()
+    multiUpdatingView.unmount()
+
+    const failedView = render(
+      <DaemonUpdatePanel
+        update={makeUpdate({
+          phase: "retry",
+          targetMachineIds: ["machine-1", "machine-2"],
+          failedMachineIds: ["machine-1", "machine-2"],
+        })}
+        eligibleMachines={[machines[0]!, m2]}
+        onRequestUpdate={vi.fn()}
+      />,
+    )
+    expect(failedView.getByText("2 updates didn't start.")).toBeInTheDocument()
+    failedView.unmount()
+  })
+
   it("attaches per-machine failureReasons to the failed row and falls back to header copy if unshown", async () => {
     const onRequestUpdate = vi.fn()
     const user = setupUser()
@@ -165,7 +213,7 @@ describe("DaemonUpdatePanel", () => {
       />,
     )
 
-    expect(screen.getByText("1 machine is updating. 1 update didn’t start.")).toBeInTheDocument()
+    expect(screen.getByText("1 machine is updating. 1 update didn't start.")).toBeInTheDocument()
     const rows = screen.getByTestId(tid.daemonUpdateNotice).querySelectorAll("[data-slot='daemon-update-machine-row']")
     expect(rows[0]).toHaveTextContent("Studio Mac")
     expect(rows[0]).toHaveTextContent("Updating")

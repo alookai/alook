@@ -882,7 +882,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       footer={dmBlocked ? (
         <div
           data-testid={tid.dmBlockedNotice}
-          className="flex min-h-15 flex-wrap items-center justify-center gap-3 border-t border-border/40 px-4 text-sm text-muted-foreground"
+          className="flex min-h-15 flex-wrap items-center justify-center gap-3 bg-muted/35 px-4 text-sm text-muted-foreground"
         >
           <span>{titleState === "ready" ? `You blocked ${displayName}.` : "You blocked this user."}</span>
           {peerId ? (

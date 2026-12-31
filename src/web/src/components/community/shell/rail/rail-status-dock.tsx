@@ -15,7 +15,6 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
 import { IconButton } from "@/components/ui/icon-button"
-import { Separator } from "@/components/ui/separator"
 import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
 import { useDesktopSlotId } from "@/contexts/community/desktop-tabs"
 import {
@@ -222,13 +221,8 @@ export function RailStatusDockView({
     <div
       data-slot="community-rail-status-dock"
       data-testid={RAIL_DOCK_TID.statusDock}
-      className="flex w-full flex-col items-center [&:first-child>[data-slot=community-rail-status-dock-divider]]:hidden"
+      className="flex w-full flex-col items-center pt-2 first:pt-0"
     >
-      <Separator
-        aria-hidden="true"
-        data-slot="community-rail-status-dock-divider"
-        className="mb-1.5 bg-border/55 dark:bg-border/45 data-horizontal:w-5"
-      />
       <div
         data-slot="community-rail-status-dock-items"
         className="flex w-full flex-col items-center gap-1"

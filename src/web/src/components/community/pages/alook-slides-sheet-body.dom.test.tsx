@@ -98,7 +98,7 @@ describe("AlookSlidesSheetSurface", () => {
     expect(screen.getByTestId("mock-slide-stage")).toHaveAttribute("data-tone", "inverted")
   })
 
-  it("loads Ma Shan Zheng only when slides render CJK brand accents without any ServerIcon", () => {
+  it("loads Zhi Mang Xing only when slides render CJK brand accents without any ServerIcon", () => {
     document.getElementById("alook-brand-cjk-font")?.remove()
     mockDocData.markdown = "<!-- theme: alook-light -->\n\n# Ship *Fast*"
     mockDocData.themeCss = null

@@ -210,7 +210,10 @@ describe("FriendsPage add-friend feedback (QA #8)", () => {
   it("says inline that nobody has the handle, with no browser tooltip", async () => {
     const { view, field } = await searchFor([])
     try {
-      await waitFor(() => expect(view.getByTestId("friends-add-status")).toHaveTextContent("No one goes by “nobody-here”"), { timeout: 3000 })
+      await waitFor(
+        () => expect(view.getByTestId("friends-add-status")).toHaveTextContent('No one goes by "nobody-here"'),
+        { timeout: 3000 },
+      )
       expect(field).toHaveAttribute("aria-invalid", "true")
     } finally { view.unmount(); vi.unstubAllGlobals() }
   })

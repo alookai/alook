@@ -2,7 +2,6 @@
 
 import { community_channels_dm_sidebar_loading_aria } from "#paraglide/messages/community_channels_dm_sidebar_loading_aria"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useSkeletonGroupRef } from "@/hooks/use-skeleton-group"
 import { tid } from "@/lib/community/testids"
@@ -34,7 +33,7 @@ export function DmSidebarSkeleton() {
       aria-busy={true}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      <div className="shrink-0 px-2 pt-4">
+      <div className="shrink-0 px-2 pt-4 pb-3">
         <div className="flex flex-col gap-1">
           <Skeleton className="h-9 w-full rounded-md" />
           <Skeleton className="h-9 w-full rounded-md" />
@@ -42,7 +41,6 @@ export function DmSidebarSkeleton() {
           <Skeleton className="h-9 w-full rounded-md" />
           <Skeleton className="h-9 w-full rounded-md" />
         </div>
-        <Separator className="my-2" />
       </div>
       <ScrollArea className="flex min-h-0 flex-1 flex-col" viewportClassName="min-h-0 flex-1 scroll-fade-y scroll-fade-4 px-2 pb-4">
         <DmRowsSkeleton />

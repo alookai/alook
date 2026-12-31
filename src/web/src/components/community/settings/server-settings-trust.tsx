@@ -4,16 +4,30 @@ import { community_members_owner_badge } from "#paraglide/messages/community_mem
 import { community_settings_server_trust_tab_defaults } from "#paraglide/messages/community_settings_server_trust_tab_defaults"
 import { community_settings_server_trust_tabs_aria } from "#paraglide/messages/community_settings_server_trust_tabs_aria"
 import { community_settings_trust_current_owner } from "#paraglide/messages/community_settings_trust_current_owner"
+import { community_settings_trust_default_notif_desc } from "#paraglide/messages/community_settings_trust_default_notif_desc"
 import { community_settings_trust_default_notif_note } from "#paraglide/messages/community_settings_trust_default_notif_note"
 import { community_settings_trust_default_notif_title } from "#paraglide/messages/community_settings_trust_default_notif_title"
+import { community_settings_trust_invite_admins_hint } from "#paraglide/messages/community_settings_trust_invite_admins_hint"
+import { community_settings_trust_invite_desc } from "#paraglide/messages/community_settings_trust_invite_desc"
+import { community_settings_trust_invite_everyone_hint } from "#paraglide/messages/community_settings_trust_invite_everyone_hint"
+import { community_settings_trust_invite_member_first } from "#paraglide/messages/community_settings_trust_invite_member_first"
 import { community_settings_trust_invite_title } from "#paraglide/messages/community_settings_trust_invite_title"
+import { community_settings_trust_no_matching_members } from "#paraglide/messages/community_settings_trust_no_matching_members"
+import { community_settings_trust_notif_all } from "#paraglide/messages/community_settings_trust_notif_all"
+import { community_settings_trust_notif_all_hint } from "#paraglide/messages/community_settings_trust_notif_all_hint"
+import { community_settings_trust_notif_mentions } from "#paraglide/messages/community_settings_trust_notif_mentions"
+import { community_settings_trust_notif_mentions_hint } from "#paraglide/messages/community_settings_trust_notif_mentions_hint"
 import { community_settings_trust_owner_control_hint } from "#paraglide/messages/community_settings_trust_owner_control_hint"
 import { community_settings_trust_owner_fallback } from "#paraglide/messages/community_settings_trust_owner_fallback"
 import { community_settings_trust_owner_only_note } from "#paraglide/messages/community_settings_trust_owner_only_note"
+import { community_settings_trust_private_admins_hint } from "#paraglide/messages/community_settings_trust_private_admins_hint"
 import { community_settings_trust_private_channel_desc } from "#paraglide/messages/community_settings_trust_private_channel_desc"
 import { community_settings_trust_private_channel_title } from "#paraglide/messages/community_settings_trust_private_channel_title"
+import { community_settings_trust_private_everyone_hint } from "#paraglide/messages/community_settings_trust_private_everyone_hint"
 import { community_settings_trust_private_stay_desc } from "#paraglide/messages/community_settings_trust_private_stay_desc"
 import { community_settings_trust_private_stay_title } from "#paraglide/messages/community_settings_trust_private_stay_title"
+import { community_settings_trust_scope_admins } from "#paraglide/messages/community_settings_trust_scope_admins"
+import { community_settings_trust_scope_everyone } from "#paraglide/messages/community_settings_trust_scope_everyone"
 import { community_settings_trust_tab_access } from "#paraglide/messages/community_settings_trust_tab_access"
 import { community_settings_trust_transfer_button } from "#paraglide/messages/community_settings_trust_transfer_button"
 import { community_settings_trust_transfer_desc } from "#paraglide/messages/community_settings_trust_transfer_desc"
@@ -41,42 +55,46 @@ import { HiddenBotBadge } from "../members/hidden-bot-badge"
 
 type TrustTab = "access" | "notifications" | "ownership"
 
-const POLICY_OPTIONS: ReadonlyArray<{
+function getPolicyOptions(): ReadonlyArray<{
   value: ServerPolicyScope
   label: string
   inviteHint: string
   privateChannelHint: string
-}> = [
-  {
-    value: "everyone",
-    label: "Anyone in this server",
-    inviteHint: "Members, admins, and the owner can create invite links.",
-    privateChannelHint: "Any member can start a private channel and invite others into it.",
-  },
-  {
-    value: "admins_only",
-    label: "Only admins & owner",
-    inviteHint: "Only admins and the server owner can create new invite links.",
-    privateChannelHint: "Only admins and the server owner can start new private channels.",
-  },
-]
+}> {
+  return [
+    {
+      value: "everyone",
+      label: community_settings_trust_scope_everyone(),
+      inviteHint: community_settings_trust_invite_everyone_hint(),
+      privateChannelHint: community_settings_trust_private_everyone_hint(),
+    },
+    {
+      value: "admins_only",
+      label: community_settings_trust_scope_admins(),
+      inviteHint: community_settings_trust_invite_admins_hint(),
+      privateChannelHint: community_settings_trust_private_admins_hint(),
+    },
+  ]
+}
 
-const DEFAULT_NOTIFICATION_OPTIONS: ReadonlyArray<{
+function getDefaultNotificationOptions(): ReadonlyArray<{
   value: ServerDefaultNotificationLevel
   label: string
   hint: string
-}> = [
-  {
-    value: "all",
-    label: "All messages",
-    hint: "Notify members and wake bots for every new message.",
-  },
-  {
-    value: "mentions",
-    label: "Only @mentions",
-    hint: "Only notify members and wake bots when someone @mentions them or replies.",
-  },
-]
+}> {
+  return [
+    {
+      value: "all",
+      label: community_settings_trust_notif_all(),
+      hint: community_settings_trust_notif_all_hint(),
+    },
+    {
+      value: "mentions",
+      label: community_settings_trust_notif_mentions(),
+      hint: community_settings_trust_notif_mentions_hint(),
+    },
+  ]
+}
 
 function PolicyRadioSection<T extends string>({
   title,
@@ -208,10 +226,10 @@ export function ServerSettingsTrust({
         <TabsContent value="access" className="space-y-8 outline-none">
           <PolicyRadioSection
             title={community_settings_trust_invite_title()}
-            description={`Choose who is allowed to create invite links for ${serverName || "this server"}.`}
+            description={community_settings_trust_invite_desc({ serverName: serverName || "this server" })}
             value={invitePolicy}
             disabled={!onUpdatePolicies || savingPolicy}
-            options={POLICY_OPTIONS.map((o) => ({ value: o.value, label: o.label, hint: o.inviteHint }))}
+            options={getPolicyOptions().map((o) => ({ value: o.value, label: o.label, hint: o.inviteHint }))}
             onValueChange={(value) => {
               if (value === "everyone" || value === "admins_only") onUpdatePolicies?.({ invitePolicy: value })
             }}
@@ -222,7 +240,7 @@ export function ServerSettingsTrust({
             description={community_settings_trust_private_channel_desc()}
             value={privateChannelCreatePolicy}
             disabled={!onUpdatePolicies || savingPolicy}
-            options={POLICY_OPTIONS.map((o) => ({ value: o.value, label: o.label, hint: o.privateChannelHint }))}
+            options={getPolicyOptions().map((o) => ({ value: o.value, label: o.label, hint: o.privateChannelHint }))}
             onValueChange={(value) => {
               if (value === "everyone" || value === "admins_only") onUpdatePolicies?.({ privateChannelCreatePolicy: value })
             }}
@@ -244,12 +262,10 @@ export function ServerSettingsTrust({
         <TabsContent value="notifications" className="space-y-6 outline-none">
           <PolicyRadioSection
             title={community_settings_trust_default_notif_title()}
-            description={
-              `Choose the default notification level for members and bots in ${serverName || "this server"}.`
-            }
+            description={community_settings_trust_default_notif_desc({ serverName: serverName || "this server" })}
             value={defaultNotificationLevel}
             disabled={!onUpdatePolicies || savingPolicy}
-            options={DEFAULT_NOTIFICATION_OPTIONS}
+            options={getDefaultNotificationOptions()}
             onValueChange={(value) => {
               if (value === "all" || value === "mentions") onUpdatePolicies?.({ defaultNotificationLevel: value })
             }}
@@ -319,13 +335,13 @@ export function ServerSettingsTrust({
                   className="h-11 pl-8 sm:h-9"
                 />
               </div>
-              <ScrollArea className="max-h-60 rounded-lg border border-border/60">
+              <ScrollArea className="max-h-60 rounded-xl bg-muted/35">
                 <div className="space-y-1 p-1.5">
                   {transferCandidates.length === 0 ? (
                     <div className="px-3 py-6 text-center text-xs text-muted-foreground">
                       {searchQuery.trim()
-                        ? "No matching human members found."
-                        : "Invite another human member to transfer ownership."}
+                        ? community_settings_trust_no_matching_members()
+                        : community_settings_trust_invite_member_first()}
                     </div>
                   ) : (
                     transferCandidates.map((member) => (
@@ -379,7 +395,7 @@ export function ServerSettingsTrust({
         onOpenChange={(open) => { if (!open) setTransferTarget(null) }}
         title={`Transfer ownership to ${transferTarget?.name ?? "this member"}?`}
         description={`"${serverName}" will belong to ${transferTarget?.name ?? "this member"}, including the ability to delete the server. You will become an Admin.`}
-        confirmLabel="Transfer ownership"
+        confirmLabel={community_settings_trust_transfer_title()}
         confirmVariant="destructive"
         onConfirm={() => {
           if (transferTarget) {

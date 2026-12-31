@@ -29,7 +29,7 @@ import {
   community_bots_webhooks_rotate_external_desc,
 } from "#paraglide/messages/community_bots_webhooks_rotate_external_desc"
 import { home_demo_triggers } from "#paraglide/messages/home_demo_triggers"
-import { legal_privacy_personal_item_name } from "#paraglide/messages/legal_privacy_personal_item_name"
+import { common_label_name } from "#paraglide/messages/common_label_name"
 import { useMemo, type ComponentProps } from "react"
 import type { z } from "zod"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -626,7 +626,7 @@ function TriggerForm({
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="bot-webhook-name">{legal_privacy_personal_item_name()}</Label>
+        <Label htmlFor="bot-webhook-name">{common_label_name()}</Label>
         <Input
           id="bot-webhook-name"
           data-testid={tid.botWebhookNameInput}
@@ -1318,8 +1318,8 @@ function BotWebhooksSheetContent({
         }}
         title={
           confirmAction.kind === "rotate"
-            ? `Reset link for “${confirmAction.webhook?.name ?? "trigger"}”?`
-            : `Delete “${confirmAction.webhook?.name ?? "trigger"}”?`
+            ? `Reset link for "${confirmAction.webhook?.name ?? "trigger"}"?`
+            : `Delete "${confirmAction.webhook?.name ?? "trigger"}"?`
         }
         description={describeWebhookConfirmAction(confirmAction.kind, confirmAction.webhook, bot.name)}
         confirmLabel={confirmAction.kind === "rotate" ? "Reset link" : "Delete trigger"}

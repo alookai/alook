@@ -46,6 +46,7 @@ import { LazyTaskDetailSheet } from "./lazy-task-detail-sheet"
 import { MessageTaskPill } from "./message-task-pill"
 import { TaskDetailSheet } from "./task-detail-sheet"
 import { TaskDetailView } from "./task-detail-view"
+import { TaskWaitingOn } from "./task-status-indicator"
 import taskStyles from "./message-task-pill.module.css"
 
 const apiFetchMock = vi.hoisted(() => vi.fn())
@@ -2124,6 +2125,19 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(truncatedLabel).not.toBeNull()
     expect(truncatedLabel.textContent).toBe("Blocked · Alexandria Montgomery-Smythe +2")
     pill.unmount()
+
+    const suffixed = render(
+      <TaskWaitingOn
+        dataSlot="task-waiting-suffix"
+        blockers={[{ id: "u_1", name: "Alice" }]}
+        prefix="Waiting on"
+        suffix="to reply"
+      />,
+    )
+    const waitingNode = suffixed.container.querySelector('[data-slot="task-waiting-suffix"]')!
+    expect(waitingNode).toHaveAttribute("title", "Waiting on Alice to reply")
+    expect(waitingNode.textContent).toContain("to reply")
+    suffixed.unmount()
 
     const detail = render(
       <TaskDetailView

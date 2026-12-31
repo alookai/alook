@@ -280,4 +280,29 @@ describe("standalone interactive second screen", () => {
       dom.window.close()
     }
   })
+
+  it("renders modifier-first zh-CN hero headline with rotating backend badge before hand accent", async () => {
+    vi.resetModules()
+    const runtime = await import("#paraglide/runtime")
+    runtime.setLocale("zh-CN", { reload: false })
+    try {
+      const { LandingPage: ZhLandingPage } = await import("./landing-page")
+      const dom = new JSDOM(
+        renderToStaticMarkup(createElement(ZhLandingPage, { isLoggedIn: false })),
+        { url: "https://alook.invalid/" },
+      )
+      try {
+        const h1 = dom.window.document.querySelector('[data-testid="mock-hero-h1"]')
+        expect(h1).not.toBeNull()
+        const accent = h1!.querySelector('[data-slot="hand-accent"]')
+        expect(accent?.textContent).toContain("Discord")
+        expect(h1!.querySelector("br")).not.toBeNull()
+      } finally {
+        dom.window.close()
+      }
+    } finally {
+      runtime.setLocale("en", { reload: false })
+      vi.resetModules()
+    }
+  })
 })

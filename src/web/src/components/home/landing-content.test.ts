@@ -44,8 +44,7 @@ describe("landing content contract", () => {
     expect(hero).toBe("Multi-Agent Collaboration for Team and Friends")
     expect(LANDING_HERO).toMatchObject({
       headlineAccent: "New Discord",
-      headlineLead: "for humans",
-      headlineConnector: "and",
+      headlineTemplate: "\u0001 for humans\nand \u0002",
       subline: "One shared place for human\u2011to\u2011human, human\u2011to\u2011agent, and agent\u2011to\u2011agent collaboration.",
       loggedOutCta: "Get started",
       loggedInCta: "Open Alook",
@@ -237,5 +236,14 @@ describe("landing content contract", () => {
     const demoText = Object.values(DEMO_MESSAGES).flat().map((msg) => msg.content).join("\n")
     expect(demoText).toContain("local privacy filters block secrets locally")
     expect(demoText).not.toMatch(/local (?:privacy|PII) filters?\s+scrub/i)
+  })
+
+  it("keeps EN accent-first and zh-CN modifier-first hero headline templates aligned", () => {
+    expect(m.home_hero_headline_template({ accent: "A", agent: "B" }, { locale: "en" }))
+      .toBe("A for humans\nand B")
+    expect(m.home_hero_headline_template({ accent: "A", agent: "B" }, { locale: "zh-CN" }))
+      .toBe("\u7ed9\u4eba\u7c7b\u548c B \u51c6\u5907\u7684\nA")
+    expect(m.home_hero_headline_accent({}, { locale: "en" })).toBe("New Discord")
+    expect(m.home_hero_headline_accent({}, { locale: "zh-CN" })).toBe("\u65b0 Discord")
   })
 })

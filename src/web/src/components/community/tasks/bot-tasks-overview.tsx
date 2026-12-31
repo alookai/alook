@@ -142,12 +142,21 @@ function FlatTaskRow({
       ? (isBlockedByYou ? task.blockedBy?.filter((b) => b.id !== viewerUserId) : task.blockedBy)
       : undefined
   const waitingLabel = formatTaskBlockerLabel(waitingBlockers)
-  const waitingPrefix = isHold
-    ? m.community_bots_tasks_held_by()
+  const waitingTemplate = isHold
+    ? m.community_bots_tasks_held_by_target({ target: "\u0000" })
     : isBlockedByYou
-      ? m.community_bots_tasks_also_waiting_on()
-      : m.community_bots_tasks_waiting_on()
-  const waitingPart = waitingLabel ? `${waitingPrefix} ${waitingLabel}` : ""
+      ? m.community_bots_tasks_also_waiting_on_target({ target: "\u0000" })
+      : m.community_bots_tasks_waiting_on_target({ target: "\u0000" })
+  const [waitingPrefixRaw = "", waitingSuffixRaw = ""] = waitingTemplate.split("\u0000")
+  const waitingPrefix = waitingPrefixRaw.trim()
+  const waitingSuffix = waitingSuffixRaw.trim()
+  const waitingPart = waitingLabel
+    ? (isHold
+      ? m.community_bots_tasks_held_by_target({ target: waitingLabel })
+      : isBlockedByYou
+        ? m.community_bots_tasks_also_waiting_on_target({ target: waitingLabel })
+        : m.community_bots_tasks_waiting_on_target({ target: waitingLabel }))
+    : ""
   const notePart = cleanNote ? `${meta.label()}, ${plainNote}` : meta.fallback()
   const statusSummary = waitingPart
     ? (cleanNote ? `${plainNote}, ${waitingPart}` : waitingPart)
@@ -252,6 +261,7 @@ function FlatTaskRow({
             <TaskWaitingOn
               blockers={waitingBlockers}
               prefix={waitingPrefix}
+              suffix={waitingSuffix || undefined}
               dataSlot={isHold ? "overview-task-held-by" : "overview-task-waiting-on"}
               avatarSize={13}
               className={styles.overviewRowWaiting}

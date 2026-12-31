@@ -234,7 +234,7 @@ describe("DesktopStartupSettings", () => {
       />,
     )
     expect(screen.getByTestId(tid.settingsDesktopStartupStatus)).toHaveTextContent(
-      "Launch at login is unavailable in this build.",
+      "Launch at login isn't available in this version of Alook.",
     )
   })
 
@@ -245,12 +245,15 @@ describe("DesktopStartupSettings", () => {
       requiresApproval: true,
       canOpenOsSettings: true,
     })
+    let rejectOpen!: (err: Error) => void
     const controller: DesktopAutostartController = {
       getStatus: vi.fn(async () => status),
       setEnabled: vi.fn(async () => status),
-      openSystemSettings: vi.fn(async () => {
-        throw new Error("autostart_settings_unavailable")
-      }),
+      openSystemSettings: vi.fn(
+        () => new Promise<void>((_resolve, reject) => {
+          rejectOpen = reject
+        }),
+      ),
     }
 
     renderWithQuery(
@@ -258,6 +261,10 @@ describe("DesktopStartupSettings", () => {
     )
 
     await user.click(screen.getByTestId(tid.settingsDesktopStartupOpenSettings))
+    expect(screen.getByTestId(tid.settingsDesktopStartupOpenSettings)).toHaveTextContent(
+      "Opening…",
+    )
+    rejectOpen(new Error("autostart_settings_unavailable"))
 
     await waitFor(() => {
       expect(mocks.reportClientError).toHaveBeenCalledWith(

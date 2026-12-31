@@ -3,7 +3,7 @@
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { community_messages_share_preparing } from "#paraglide/messages/community_messages_share_preparing"
 import { community_messages_share_reset_highlight } from "#paraglide/messages/community_messages_share_reset_highlight"
-import { tools_cost_usage_col_share } from "#paraglide/messages/tools_cost_usage_col_share"
+import { common_action_share } from "#paraglide/messages/common_action_share"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -268,7 +268,7 @@ export function MessageShareDialog({ m, open, onClose }: {
       console.error("[share-image] export failed", intent.action, error)
       if (intent.action === "share") {
         const renderMsg = shareCardRenderErrorMessage(error)
-        toast.error(renderMsg ?? "Couldn’t share")
+        toast.error(renderMsg ?? "Couldn't share")
         return
       }
       const message = shareImageErrorMessage(error, intent.action, mobileNative)
@@ -470,7 +470,7 @@ export function MessageShareDialog({ m, open, onClose }: {
                 disabled={busy !== null || session.status !== "ready"}
               >
                 {busy === "share" ? <Spinner /> : <Share2 />}
-                <span>{tools_cost_usage_col_share()}</span>
+                <span>{common_action_share()}</span>
               </Button>
             )}
             {transferCaps.copyImage && (

@@ -66,10 +66,15 @@ export function DesktopStartupSettings({
   return (
     <div
       data-testid={tid.settingsDesktopStartupPanel}
-      className="flex min-h-full w-full flex-col"
+      className="@container flex min-h-full w-full flex-col"
     >
-      <div className="flex items-center justify-between gap-4">
-        <div className="min-w-0 space-y-1">
+      <div
+        className={
+          "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-3 "
+          + "@sm:flex @sm:items-center @sm:gap-4"
+        }
+      >
+        <div className="col-start-1 row-start-1 min-w-0 flex-1 space-y-1">
           <div id={labelId} className="text-sm font-medium text-foreground">
             <span>{m.community_settings_startup_launch_label()}</span>
           </div>
@@ -82,35 +87,34 @@ export function DesktopStartupSettings({
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2.5">
-          {showOpenSettings ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-testid={tid.settingsDesktopStartupOpenSettings}
-              className="shrink-0 gap-1.5"
-              disabled={openingSettings || pending}
-              onClick={openSystemSettings}
-            >
-              <span>
-                {openingSettings
-                  ? m.common_state_opening()
-                  : m.community_settings_startup_open_settings()}
-              </span>
-              <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden="true" />
-            </Button>
-          ) : null}
-          <Switch
-            checked={Boolean(status?.enabled)}
-            disabled={switchDisabled}
-            aria-labelledby={labelId}
-            aria-describedby={descriptionId}
-            data-testid={tid.settingsDesktopStartupSwitch}
-            className="shrink-0"
-            onCheckedChange={setEnabled}
-          />
-        </div>
+        {showOpenSettings ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid={tid.settingsDesktopStartupOpenSettings}
+            className="col-start-1 row-start-2 w-fit shrink-0 gap-1.5"
+            disabled={openingSettings || pending}
+            onClick={openSystemSettings}
+          >
+            <span>
+              {openingSettings
+                ? m.common_state_opening()
+                : m.community_settings_startup_open_settings()}
+            </span>
+            <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          </Button>
+        ) : null}
+
+        <Switch
+          checked={Boolean(status?.enabled)}
+          disabled={switchDisabled}
+          aria-labelledby={labelId}
+          aria-describedby={descriptionId}
+          data-testid={tid.settingsDesktopStartupSwitch}
+          className="col-start-2 row-start-1 mt-0.5 shrink-0 @sm:mt-0"
+          onCheckedChange={setEnabled}
+        />
       </div>
     </div>
   )

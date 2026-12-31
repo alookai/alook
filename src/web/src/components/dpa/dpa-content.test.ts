@@ -1,3 +1,4 @@
+import { setLocale } from "#paraglide/runtime"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
@@ -5,6 +6,7 @@ import DpaLayout from "@/app/dpa/layout"
 import DpaPage, { metadata } from "@/app/dpa/page"
 import { DATA_PROCESSING_ADDENDUM } from "@/lib/dpa"
 import { DpaContent } from "./dpa-content"
+import { DpaRichText } from "./dpa-annexes"
 
 describe("Alook Data Processing Addendum (DPA)", () => {
   it("renders mandatory legal clauses, entity metadata, SCCs, annexes, and sub-processors", () => {
@@ -102,5 +104,44 @@ describe("Alook Data Processing Addendum (DPA)", () => {
         text: "EU SCCs Decision 2021/914",
       },
     ]))
+  })
+
+  it("supports zh-CN full-width colons, Chinese definition leads, annex links, and max-w-prose meta alignment", () => {
+    const body = renderToStaticMarkup(createElement(DpaContent))
+    expect(body).toContain("max-w-prose rounded-xl bg-muted/40")
+
+    const defHtml = renderToStaticMarkup(
+      createElement(DpaRichText, {
+        lead: "def",
+        text: "\u300c\u5ba2\u6237\u4e2a\u4eba\u6570\u636e\u300d\u6307 Alook \u5904\u7406\u7684\u6570\u636e\uff0c\u8be6\u89c1\u9644\u4ef6\u4e00\u3002",
+      }),
+    )
+    expect(defHtml).toContain("<strong>\u300c\u5ba2\u6237\u4e2a\u4eba\u6570\u636e\u300d</strong>")
+    expect(defHtml).toContain('href="#annex-i"')
+    expect(defHtml).toContain("<strong>\u9644\u4ef6\u4e00</strong>")
+
+    setLocale("zh-CN", { reload: false })
+    try {
+      const zhBody = renderToStaticMarkup(createElement(DpaContent))
+      expect(zhBody).toContain("\u540d\u79f0\uff1a")
+      expect(zhBody).toContain("\u89d2\u8272\uff1a")
+      expect(zhBody).toContain("\u90ae\u7bb1\uff1a")
+      expect(zhBody).not.toContain("\u59d3\u540d:")
+      expect(zhBody).not.toContain("\u540d\u79f0:")
+      expect(zhBody).not.toContain("\u89d2\u8272:")
+      expect(zhBody).not.toContain("\u90ae\u7bb1:")
+    } finally {
+      setLocale("en", { reload: false })
+    }
+
+    const colonHtml = renderToStaticMarkup(
+      createElement(DpaRichText, {
+        lead: "colon",
+        text: "\u8d26\u6237\u4fe1\u606f\uff1a\u8be6\u89c1\u9644\u4ef6\u4e8c\u4e0e\u9644\u4ef6\u4e09\u3002",
+      }),
+    )
+    expect(colonHtml).toContain("<strong>\u8d26\u6237\u4fe1\u606f\uff1a</strong>")
+    expect(colonHtml).toContain('href="#annex-ii"')
+    expect(colonHtml).toContain('href="#annex-iii"')
   })
 })

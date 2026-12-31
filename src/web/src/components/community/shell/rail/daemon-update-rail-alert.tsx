@@ -20,7 +20,7 @@ function updateDisplay(update: UserBarUpdateState) {
   return { retry, updating, Icon: retry ? CircleAlert : updating ? LoaderCircle : Download }
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+const isOffline = (machine: MachineSummary) => !isPresenceOnline(machine.status)
 
 type MachineUpdateRowStatus = "updating" | "failed" | "offline" | "ready"
 
@@ -91,8 +91,9 @@ export function DaemonUpdatePanel({
   let availableCount = 0
   let hasOnlineAvailable = false
   for (const id of update.targetMachineIds) {
-    if (update.acceptedMachineIds.includes(id) || update.pendingMachineIds.includes(id)) updatingCount++
-    else if (!update.failedMachineIds.includes(id)) {
+    if (update.acceptedMachineIds.includes(id) || update.pendingMachineIds.includes(id)) {
+      updatingCount++
+    } else if (!update.failedMachineIds.includes(id)) {
       availableCount++
       if (!hasOnlineAvailable) {
         const machine = eligibleMachines.find((item) => item.id === id)
@@ -105,7 +106,7 @@ export function DaemonUpdatePanel({
   const { retry, updating } = updateDisplay(update)
   const allFailedOffline = retry && retryCount > 0 && update.failedMachineIds.every((id) => {
     const machine = eligibleMachines.find((item) => item.id === id)
-    return Boolean(machine && !isPresenceOnline(machine.status))
+    return Boolean(machine && isOffline(machine))
   })
   const eligibleIds = new Set(eligibleMachines.map((machine) => machine.id))
   const unshownRetryReason = retry
@@ -114,22 +115,35 @@ export function DaemonUpdatePanel({
       .map((id) => update.failureReasons?.[id])
       .find((value): value is string => Boolean(value))
     : undefined
+  const updatingCopy = (count: number) =>
+    count === 1
+      ? m.community_shell_daemon_update_count_updating_one({ count })
+      : m.community_shell_daemon_update_count_updating_other({ count })
+  const readyCopy = (count: number) =>
+    count === 1
+      ? m.community_shell_daemon_update_count_ready_one({ count })
+      : m.community_shell_daemon_update_count_ready_other({ count })
   const retryCopy = unshownRetryReason ?? (
     allFailedOffline
-      ? plural(retryCount, "machine is offline.", "machines are offline.")
-      : `${plural(retryCount, "update", "updates")} didn’t start.`
+      ? retryCount === 1
+        ? m.community_shell_daemon_update_count_offline_one({ count: retryCount })
+        : m.community_shell_daemon_update_count_offline_other({ count: retryCount })
+      : retryCount === 1
+        ? m.community_shell_daemon_update_count_failed_one({ count: retryCount })
+        : m.community_shell_daemon_update_count_failed_other({ count: retryCount })
   )
   const description = retry
     ? updatingCount > 0
-      ? `${plural(updatingCount, "machine is", "machines are")} updating. ${retryCopy}`
+      ? `${updatingCopy(updatingCount)} ${retryCopy}`
       : retryCopy
     : updating
       ? availableCount > 0
-        ? `${plural(updatingCount, "machine is", "machines are")} updating. `
-          + `${plural(availableCount, "machine is", "machines are")} ready to update.`
-        : `${plural(updatingCount || initialCount, "machine is", "machines are")} updating. `
-          + "This notice will disappear once finished."
-      : `Update Alook on your ${initialCount === 1 ? "machine" : "machines"} to get the latest improvements.`
+        ? `${updatingCopy(updatingCount)} ${readyCopy(availableCount)}`
+        : `${updatingCopy(updatingCount || initialCount)} `
+          + m.community_shell_daemon_update_disappear_note()
+      : initialCount === 1
+        ? m.community_shell_daemon_update_desc_available_one()
+        : m.community_shell_daemon_update_desc_available_other()
 
   const machineRows = (
     <ul className="flex flex-col gap-1.5">
@@ -178,7 +192,11 @@ export function DaemonUpdatePanel({
     <div data-testid={tid.daemonUpdateNotice} className="flex flex-col gap-3 p-4">
       <div data-slot="daemon-update-header" className="min-w-0">
         <h2 className="text-sm font-semibold leading-snug text-foreground">
-          {retry ? "Machine update needs attention" : updating ? "Updating machines" : "Machine update available"}
+          {retry
+            ? m.community_shell_daemon_update_title_attention()
+            : updating
+              ? m.community_shell_daemon_update_title_updating()
+              : m.community_shell_daemon_update_title_available()}
         </h2>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
       </div>
@@ -200,7 +218,9 @@ export function DaemonUpdatePanel({
           disabled={allFailedOffline && !hasOnlineAvailable}
           onClick={onRequestUpdate}
         >
-          {retry && !(allFailedOffline && hasOnlineAvailable) ? "Retry" : "Update"}
+          {retry && !(allFailedOffline && hasOnlineAvailable)
+            ? m.common_action_retry()
+            : m.community_shell_daemon_update_action()}
         </Button>
       )}
     </div>

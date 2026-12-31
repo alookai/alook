@@ -21,7 +21,7 @@ export interface ApiPublicSlidesHtmlInput {
 }
 
 const SLIDES_CSS = `${CAVEAT_FONT_FACE_CSS}
-@font-face{font-family:"DM Sans";font-style:normal;font-weight:400 800;font-display:swap;src:url("https://alook.ai/fonts/dm-sans-600.ttf") format("truetype")}
+@font-face{font-family:"DM Sans";font-style:normal;font-weight:600;font-display:swap;src:url("https://alook.ai/fonts/dm-sans-600.ttf") format("truetype")}
 :root{color-scheme:light dark;--badge-border:rgb(31 26 21/12%);--surface:#ffffff;--pill-bg:#F3EFE9;--ink:#1f1a15;--muted:#5e5446;--nav-ink:#1f1a15;--nav-muted:#5e5446;--primary:#2D5BFF;--danger:#d9383a;--shadow:0 2px 10px rgb(31 26 21/9%);--shadow-hover:0 6px 18px rgb(31 26 21/12%)}
 @media (prefers-color-scheme:dark){:root{--badge-border:rgb(255 255 255/12%);--surface:#222220;--pill-bg:#2C2C29;--ink:#eceef4;--muted:#9aa0ad;--nav-ink:#eceef4;--nav-muted:#9aa0ad;--primary:#6D92FF;--danger:#f16b6d;--shadow:0 6px 20px rgb(0 0 0/55%);--shadow-hover:0 10px 26px rgb(0 0 0/68%)}}
 ${SLIDE_BUILTIN_THEME_CSS}
@@ -55,7 +55,7 @@ ${PUBLIC_BADGE_CSS}
 const SLIDES_SCRIPT = `(function(){var st=document.getElementById('s-stage'),wr=document.getElementById('s-wrap'),sl=[].slice.call(document.querySelectorAll('.slide')),dt=[].slice.call(document.querySelectorAll('.dot')),pr=document.getElementById('s-prev'),nx=document.getElementById('s-next'),ct=document.getElementById('s-count'),idx=0,step=0,tx=null;function fit(){if(!st||!wr)return;st.style.transform='scale('+Math.max(0.2,Math.min(wr.clientWidth/960,wr.clientHeight/540))+')';}function sync(){sl.forEach(function(el,i){el.dataset.active=i===idx?'true':'false';if(i===idx)el.querySelectorAll('[data-click]').forEach(function(li){li.dataset.hidden=Number(li.dataset.click)>step?'true':'false';});});dt.forEach(function(d,i){d.dataset.active=i===idx?'true':'false';});if(ct)ct.textContent=String(idx+1).padStart(2,'0')+' / '+String(sl.length).padStart(2,'0');if(pr)pr.disabled=idx===0&&step===0;if(nx)nx.disabled=idx===sl.length-1&&step>=Number(sl[idx]&&sl[idx].dataset.clicks||0);}function next(){var mc=Number(sl[idx]&&sl[idx].dataset.clicks||0);if(step<mc){step++;sync();return;}if(idx<sl.length-1){idx++;step=0;sync();}}function prev(){if(step>0){step--;sync();return;}if(idx>0){idx--;step=Number(sl[idx]&&sl[idx].dataset.clicks||0);sync();}}if(pr)pr.addEventListener('click',prev);if(nx)nx.addEventListener('click',next);dt.forEach(function(d,i){d.addEventListener('click',function(){idx=i;step=0;sync();});});document.addEventListener('keydown',function(e){if(e.key==='ArrowRight'||e.key===' '){e.preventDefault();next();}else if(e.key==='ArrowLeft'){e.preventDefault();prev();}else if(e.key==='Home'){idx=0;step=0;sync();}else if(e.key==='End'){idx=sl.length-1;step=0;sync();}});if(wr){wr.addEventListener('touchstart',function(e){if(e.touches[0])tx=e.touches[0].clientX;},{passive:true});wr.addEventListener('touchend',function(e){if(tx===null||!e.changedTouches[0])return;var dx=e.changedTouches[0].clientX-tx;tx=null;if(dx<-40)next();else if(dx>40)prev();},{passive:true});}window.addEventListener('resize',fit);fit();sync();})();${PUBLIC_BADGE_SCRIPT}`
 
 const SLIDES_SCRIPT_HASH = cspSha256(SLIDES_SCRIPT)
-const BRAND_CJK_STYLESHEET_URL = "https://alook.ai/fonts/ma-shan-zheng/5.3.2/400.css"
+const BRAND_CJK_STYLESHEET_URL = "https://alook.ai/fonts/zhi-mang-xing/6.0.1/400.css"
 const BRAND_CJK_CHAR_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\u3000-\u303F\uFF00-\uFFEF]/u
 

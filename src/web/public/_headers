@@ -131,7 +131,7 @@
 /fonts/caveat-latin.woff2
   Cache-Control: public, max-age=31536000, immutable
 
-/fonts/ma-shan-zheng/*
+/fonts/zhi-mang-xing/*
   Cache-Control: public, max-age=31536000, immutable
 
 /social/readme-card-5bd18df22853.png

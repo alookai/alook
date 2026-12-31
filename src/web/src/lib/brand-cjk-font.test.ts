@@ -13,20 +13,20 @@ import {
 
 const webRoot = path.resolve(import.meta.dirname, "../..")
 
-describe("self-hosted Ma Shan Zheng brand CJK fallback", () => {
-  it("serves exactly 92 unicode-range woff2 slices and woff2-only CSS with OFL license", () => {
+describe("self-hosted Zhi Mang Xing brand CJK fallback", () => {
+  it("serves exactly 93 unicode-range woff2 slices and woff2-only CSS with OFL license", () => {
     const cssPath = path.join(webRoot, "public", BRAND_CJK_FONT_STYLESHEET_HREF.replace(/^\//, ""))
     const filesDir = path.join(path.dirname(cssPath), "files")
-    const licensePath = path.join(webRoot, "src/app/fonts/licenses/ma-shan-zheng-OFL.txt")
+    const licensePath = path.join(webRoot, "src/app/fonts/licenses/zhi-mang-xing-OFL.txt")
 
     expect(existsSync(cssPath)).toBe(true)
     expect(existsSync(licensePath)).toBe(true)
     expect(readFileSync(licensePath, "utf8")).toContain("SIL OPEN FONT LICENSE Version 1.1")
 
     const diskFiles = readdirSync(filesDir).sort()
-    expect(diskFiles).toHaveLength(92)
+    expect(diskFiles).toHaveLength(93)
     expect(diskFiles.every((file) => file.endsWith(".woff2"))).toBe(true)
-    expect(diskFiles.some((file) => file.includes("chinese-simplified"))).toBe(false)
+    expect(diskFiles).not.toContain("zhi-mang-xing-chinese-simplified-400-normal.woff2")
 
     const css = readFileSync(cssPath, "utf8")
     expect(css).not.toMatch(/https?:\/\//i)
@@ -34,7 +34,7 @@ describe("self-hosted Ma Shan Zheng brand CJK fallback", () => {
     expect(css).not.toMatch(/format\(['"]?woff['"]?\)/i)
 
     const blocks = css.split("@font-face").slice(1)
-    expect(blocks).toHaveLength(92)
+    expect(blocks).toHaveLength(93)
 
     const referencedFiles = new Set<string>()
     for (const block of blocks) {

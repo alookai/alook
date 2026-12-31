@@ -456,7 +456,8 @@ describe("RailStatusDock & RailLowerMenu", () => {
     expect(both.getByTestId(RAIL_DOCK_TID.statusDock)).toBeTruthy()
     expect(both.getByTestId(tid.serverRailActiveSessions)).toBeTruthy()
     expect(both.getByTestId(RAIL_DOCK_TID.tasks)).toBeTruthy()
-    expect(both.container.querySelector('[data-slot="community-rail-status-dock-divider"]')).not.toBeNull()
+    expect(both.container.querySelector('[data-slot="separator"]')).toBeNull()
+    expect(both.getByTestId(RAIL_DOCK_TID.statusDock)).toHaveClass("pt-2", "first:pt-0")
     expect(both.container.querySelector('[data-slot="community-rail-status-dock-pod"]')).toBeNull()
 
     // Tasks only

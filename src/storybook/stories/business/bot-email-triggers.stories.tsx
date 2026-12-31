@@ -1,5 +1,6 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { expect, waitFor } from "storybook/test"
 import { http } from "msw"
 import type { BotTriggerCategory, BotTriggerRequestPayload, BotWebhookDelivery, BotWebhookSummary, EmailSendApprovalEmbed } from "@alook/shared"
 import { ChevronLeft } from "@/components/icons/lucide"
@@ -279,8 +280,26 @@ const meta: Meta<typeof TriggersAndChooserShowcase> = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const TriggersAndChooserLight: Story = { render: () => <TriggersAndChooserShowcase /> }
-export const TriggersAndChooserDark: Story = { globals: { theme: "dark" }, render: () => <TriggersAndChooserShowcase /> }
+async function assertIntrinsicTriggersTabs(canvasElement: HTMLElement, expectedTheme: "light" | "dark") {
+  await expect(document.documentElement.getAttribute("data-tn-mode")).toBe(expectedTheme)
+  await waitFor(async () => {
+    const tabsList = canvasElement.querySelector<HTMLElement>('[data-slot="tabs-list"]')
+    if (!tabsList) throw new Error("Waiting for BotTriggersListPanel TabsList")
+    await expect(tabsList.className).not.toMatch(/\b(?:w-full|min-w-full)\b/)
+    const parent = tabsList.parentElement!
+    await expect(tabsList.getBoundingClientRect().width).toBeLessThan(parent.getBoundingClientRect().width - 8)
+  })
+}
+
+export const TriggersAndChooserLight: Story = {
+  render: () => <TriggersAndChooserShowcase />,
+  play: async ({ canvasElement }) => assertIntrinsicTriggersTabs(canvasElement, "light"),
+}
+export const TriggersAndChooserDark: Story = {
+  globals: { theme: "dark" },
+  render: () => <TriggersAndChooserShowcase />,
+  play: async ({ canvasElement }) => assertIntrinsicTriggersTabs(canvasElement, "dark"),
+}
 export const ConnectGmailLight: Story = { render: () => <ConnectGmailFormShowcase /> }
 export const ConnectGmailDark: Story = { globals: { theme: "dark" }, render: () => <ConnectGmailFormShowcase /> }
 export const BotEmailRequestCardsLight: Story = { render: () => <BotEmailRequestCardsShowcase /> }
