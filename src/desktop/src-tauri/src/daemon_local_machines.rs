@@ -18,7 +18,10 @@ pub enum LocalDaemonBusyReason {
     CoarseLock,
     LaunchLock,
     ReplaceLock,
-    PidUnknown,
+    PidAccessDenied,
+    PidFileCorrupt,
+    PidFileUnreadable,
+    PidProbeError,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -47,7 +50,33 @@ pub(crate) enum LocalDaemonDiscoveryOutcome { Known(LocalDaemonDiscovery), Unkno
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum LocalDaemonDiscoveryResponse { Known { machines: Vec<LocalDaemonMachine> }, Unknown { reason: String } }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProcessLiveness { Alive, Dead, Unknown }
+pub(crate) enum PidUnknownReason {
+    AccessDenied,
+    FileCorrupt,
+    FileUnreadable,
+    ProbeError,
+}
+
+impl PidUnknownReason {
+    pub(crate) fn as_busy_reason(self) -> LocalDaemonBusyReason {
+        match self {
+            Self::AccessDenied => LocalDaemonBusyReason::PidAccessDenied,
+            Self::FileCorrupt => LocalDaemonBusyReason::PidFileCorrupt,
+            Self::FileUnreadable => LocalDaemonBusyReason::PidFileUnreadable,
+            Self::ProbeError => LocalDaemonBusyReason::PidProbeError,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PidFileLiveness {
+    Alive,
+    Dead,
+    Unknown(PidUnknownReason),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProcessLiveness { Alive, Dead, AccessDenied, Unknown }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DeletedLocalMachineCleanupOutcome { Cleaned, PartialFail, Rotated, UnknownLiveness, SkippedRunning }
 impl DeletedLocalMachineCleanupOutcome {
@@ -138,12 +167,16 @@ pub(crate) fn process_liveness(pid: u32) -> ProcessLiveness {
     if raw_pid <= 1 { return ProcessLiveness::Dead; }
     extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
     if unsafe { kill(raw_pid, 0) == 0 } { return ProcessLiveness::Alive; }
-    if std::io::Error::last_os_error().raw_os_error() == Some(3) { ProcessLiveness::Dead } else { ProcessLiveness::Unknown }
+    match std::io::Error::last_os_error().raw_os_error() {
+        Some(3) => ProcessLiveness::Dead,
+        Some(1) => ProcessLiveness::AccessDenied,
+        _ => ProcessLiveness::Unknown,
+    }
 }
 
 #[cfg(windows)]
 pub(crate) fn process_liveness(pid: u32) -> ProcessLiveness {
-    use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, E_ACCESSDENIED};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER};
     use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     if pid <= 1 { return ProcessLiveness::Dead; }
     match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
@@ -153,7 +186,7 @@ pub(crate) fn process_liveness(pid: u32) -> ProcessLiveness {
             let _ = unsafe { CloseHandle(h) };
             if !ok { ProcessLiveness::Unknown } else if code == 259 { ProcessLiveness::Alive } else { ProcessLiveness::Dead }
         }
-        Err(e) if e.code() == E_ACCESSDENIED => ProcessLiveness::Unknown,
+        Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => ProcessLiveness::AccessDenied,
         Err(e) if e.code() == ERROR_INVALID_PARAMETER.to_hresult() => ProcessLiveness::Dead,
         Err(_) => ProcessLiveness::Unknown,
     }
@@ -171,15 +204,50 @@ fn read_bounded_regular_file(path: &Path) -> Option<String> {
     ((raw.len() as u64) <= MAX_METADATA_FILE_BYTES).then_some(raw)
 }
 
-fn pidfile_liveness_with<F: FnMut(u32) -> ProcessLiveness>(path: &Path, probe: &mut F) -> ProcessLiveness {
-    match std::fs::symlink_metadata(path) {
-        Ok(m) if m.file_type().is_file() && m.len() <= MAX_METADATA_FILE_BYTES => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ProcessLiveness::Dead,
-        _ => return ProcessLiveness::Unknown,
+const STALE_CORRUPT_PIDFILE_AGE: std::time::Duration = std::time::Duration::from_secs(15);
+
+fn pidfile_liveness_with<F: FnMut(u32) -> ProcessLiveness>(
+    path: &Path,
+    corrupt_grace: Option<std::time::Duration>,
+    probe: &mut F,
+) -> PidFileLiveness {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_file() && m.len() <= MAX_METADATA_FILE_BYTES => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return PidFileLiveness::Dead,
+        _ => return PidFileLiveness::Unknown(PidUnknownReason::FileUnreadable),
+    };
+    let Some(raw) = read_bounded_regular_file(path) else {
+        return PidFileLiveness::Unknown(PidUnknownReason::FileUnreadable);
+    };
+    if let Ok(parsed) = serde_json::from_str::<PidFileRecord>(&raw) {
+        if let Some(pid) = parsed.pid.and_then(|v| u32::try_from(v).ok()) {
+            return if pid > 1 && i32::try_from(pid).is_ok() {
+                match probe(pid) {
+                    ProcessLiveness::Alive => PidFileLiveness::Alive,
+                    ProcessLiveness::Dead => PidFileLiveness::Dead,
+                    ProcessLiveness::AccessDenied => PidFileLiveness::Unknown(PidUnknownReason::AccessDenied),
+                    ProcessLiveness::Unknown => PidFileLiveness::Unknown(PidUnknownReason::ProbeError),
+                }
+            } else {
+                PidFileLiveness::Dead
+            };
+        }
     }
-    let Some(raw) = read_bounded_regular_file(path) else { return ProcessLiveness::Unknown };
-    let Ok(parsed) = serde_json::from_str::<PidFileRecord>(&raw) else { return ProcessLiveness::Unknown };
-    parsed.pid.and_then(|v| u32::try_from(v).ok()).map_or(ProcessLiveness::Unknown, |pid| if pid > 1 && i32::try_from(pid).is_ok() { probe(pid) } else { ProcessLiveness::Dead })
+    let Some(grace) = corrupt_grace else {
+        return PidFileLiveness::Unknown(PidUnknownReason::FileCorrupt);
+    };
+    if let Some(pid) = malformed_pid_hint(&raw) {
+        match probe(pid) {
+            ProcessLiveness::Dead => {}
+            ProcessLiveness::Alive => return PidFileLiveness::Unknown(PidUnknownReason::FileCorrupt),
+            ProcessLiveness::AccessDenied => return PidFileLiveness::Unknown(PidUnknownReason::AccessDenied),
+            ProcessLiveness::Unknown => return PidFileLiveness::Unknown(PidUnknownReason::ProbeError),
+        }
+    }
+    match meta.modified().ok().and_then(|t| t.elapsed().ok()) {
+        Some(age) if age >= grace => PidFileLiveness::Dead,
+        _ => PidFileLiveness::Unknown(PidUnknownReason::FileCorrupt),
+    }
 }
 
 /// Parity with `malformedPidHint` (`/"pid"\s*:\s*(\d+)/`) in `src/daemon/src/cli/daemon-state.ts`.
@@ -310,13 +378,17 @@ pub(crate) fn discover_local_daemons_with<F: FnMut(u32) -> ProcessLiveness>(
                         Err(reason) => return LocalDaemonDiscoveryOutcome::Unknown { reason: reason.into() },
                     };
                     let machine_dir = daemons_dir.join(machine_id);
-                    let pid_l = pidfile_liveness_with(&machine_dir.join("daemon.pid"), &mut probe);
+                    let pid_l = pidfile_liveness_with(
+                        &machine_dir.join("daemon.pid"),
+                        Some(STALE_CORRUPT_PIDFILE_AGE),
+                        &mut probe,
+                    );
                     let busy_reason = if pair_in_flight {
                         Some(LocalDaemonBusyReason::PairInFlight)
                     } else if coarse_busy {
                         Some(LocalDaemonBusyReason::CoarseLock)
-                    } else if pid_l == ProcessLiveness::Unknown {
-                        Some(LocalDaemonBusyReason::PidUnknown)
+                    } else if let PidFileLiveness::Unknown(reason) = pid_l {
+                        Some(reason.as_busy_reason())
                     } else if lockfile_liveness_with(&machine_dir.join("daemon.launch.lock"), STALE_CLEANUP_LOCK_AGE, &mut probe) != ProcessLiveness::Dead {
                         Some(LocalDaemonBusyReason::LaunchLock)
                     } else if lockfile_liveness_with(&machine_dir.join("daemon.replace.lock"), STALE_CLEANUP_LOCK_AGE, &mut probe) != ProcessLiveness::Dead {
@@ -327,7 +399,7 @@ pub(crate) fn discover_local_daemons_with<F: FnMut(u32) -> ProcessLiveness>(
                     machines.push(LocalDaemonMachine {
                         machine_id: machine_id.to_string(),
                         owner_user_id,
-                        running: pid_l == ProcessLiveness::Alive,
+                        running: pid_l == PidFileLiveness::Alive,
                         busy: busy_reason.is_some(),
                         busy_reason,
                         has_launch_record,
@@ -533,7 +605,7 @@ fn is_stale_launch_lock_file<F: FnMut(u32) -> ProcessLiveness>(
     };
     if meta.file_type().is_symlink() { return Err(format!("symlink_rejected: {}", lock_path.display())); }
     let aged = meta.is_file() && meta.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= min_stale_age);
-    Ok(Some(aged && pidfile_liveness_with(lock_path, probe) == ProcessLiveness::Dead))
+    Ok(Some(aged && pidfile_liveness_with(lock_path, None, probe) == PidFileLiveness::Dead))
 }
 
 fn try_evict_stale_launch_lock_with<F: FnMut(u32) -> ProcessLiveness>(
@@ -641,9 +713,16 @@ fn cleanup_deleted_local_machine_impl<F: FnMut(u32) -> ProcessLiveness, R: FnMut
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((DeletedLocalMachineCleanupOutcome::Rotated, None)),
         Err(_) => return Err("Unable to inspect local machine credential.".into()),
     };
-    let (pid_l, rep_l) = (pidfile_liveness_with(&machine_dir.join("daemon.pid"), &mut probe), pidfile_liveness_with(&machine_dir.join("daemon.replace.lock"), &mut probe));
-    if pid_l == ProcessLiveness::Unknown || rep_l == ProcessLiveness::Unknown { return Ok((DeletedLocalMachineCleanupOutcome::UnknownLiveness, install_source)); }
-    if pid_l == ProcessLiveness::Alive || rep_l == ProcessLiveness::Alive { return Ok((DeletedLocalMachineCleanupOutcome::SkippedRunning, install_source)); }
+    let (pid_l, rep_l) = (
+        pidfile_liveness_with(&machine_dir.join("daemon.pid"), None, &mut probe),
+        pidfile_liveness_with(&machine_dir.join("daemon.replace.lock"), None, &mut probe),
+    );
+    if matches!(pid_l, PidFileLiveness::Unknown(_)) || matches!(rep_l, PidFileLiveness::Unknown(_)) {
+        return Ok((DeletedLocalMachineCleanupOutcome::UnknownLiveness, install_source));
+    }
+    if pid_l == PidFileLiveness::Alive || rep_l == PidFileLiveness::Alive {
+        return Ok((DeletedLocalMachineCleanupOutcome::SkippedRunning, install_source));
+    }
     if let Err(err) = remove_cred(&cred_path) {
         return Ok((if err == "not_found" { DeletedLocalMachineCleanupOutcome::Rotated } else { DeletedLocalMachineCleanupOutcome::PartialFail }, install_source));
     }
@@ -1460,17 +1539,25 @@ mod tests {
         assert!(launch.busy && launch.busy_reason == Some(LocalDaemonBusyReason::LaunchLock));
         assert_eq!(serde_json::to_value(&launch).unwrap()["busyReason"], "launch_lock");
 
-        // PidUnknown outranks LaunchLock and ReplaceLock.
+        // PidProbeError / PidAccessDenied / PidFileCorrupt / PidFileUnreadable outrank LaunchLock and ReplaceLock.
         std::fs::write(machine_dir.join("daemon.pid"), r#"{"pid":1003}"#).unwrap();
         let pid_u = discover(false, |pid| match pid {
             1003 => ProcessLiveness::Unknown,
             1001 | 1002 => ProcessLiveness::Alive,
             _ => ProcessLiveness::Dead,
         });
-        assert!(pid_u.busy && !pid_u.running && pid_u.busy_reason == Some(LocalDaemonBusyReason::PidUnknown));
-        assert_eq!(serde_json::to_value(&pid_u).unwrap()["busyReason"], "pid_unknown");
+        assert!(pid_u.busy && !pid_u.running && pid_u.busy_reason == Some(LocalDaemonBusyReason::PidProbeError));
+        assert_eq!(serde_json::to_value(&pid_u).unwrap()["busyReason"], "pid_probe_error");
 
-        // CoarseLock outranks PidUnknown, LaunchLock, and ReplaceLock.
+        let pid_denied = discover(false, |pid| match pid {
+            1003 => ProcessLiveness::AccessDenied,
+            1001 | 1002 => ProcessLiveness::Alive,
+            _ => ProcessLiveness::Dead,
+        });
+        assert!(pid_denied.busy && !pid_denied.running && pid_denied.busy_reason == Some(LocalDaemonBusyReason::PidAccessDenied));
+        assert_eq!(serde_json::to_value(&pid_denied).unwrap()["busyReason"], "pid_access_denied");
+
+        // CoarseLock outranks Pid* unknown sub-reasons, LaunchLock, and ReplaceLock.
         std::fs::write(root.join("daemons/.start.lock"), r#"{"pid":1004}"#).unwrap();
         let coarse = discover(false, |pid| match pid {
             1003 => ProcessLiveness::Unknown,
@@ -1606,22 +1693,44 @@ mod tests {
             std::fs::remove_dir(lock_path).unwrap();
         }
 
-        // 2) daemon.pid MUST remain strictly fail-closed even when aged corrupt/0-byte/Unknown.
+        // 2) daemon.pid: young (< 15s) corrupt/0-byte/missing-pid stay fail-closed (PidFileCorrupt);
+        //    aged (>= 15s) corrupt/0-byte/missing-pid with no live hint recover in discovery;
+        //    aged live/unknown/access-denied hint & unreadable/oversized/symlink stay fail-closed.
         let pid_path = machine_dir.join("daemon.pid");
+        let aged_pid_past = std::time::SystemTime::now() - std::time::Duration::from_secs(20);
         for payload in ["", "{corrupt", r#"{"machineId":"cm_corrupt01"}"#] {
             std::fs::write(&pid_path, payload).unwrap();
             set_file_mtime(&pid_path, past);
-            let m = discover_one(|_| ProcessLiveness::Dead);
-            assert!(!m.running && m.busy && m.busy_reason == Some(LocalDaemonBusyReason::PidUnknown));
-            assert_eq!(plan_local_daemon_start(&[m], id, &root, Some("u_alice")).unwrap(), LocalStartPlan::Busy);
+            let young_m = discover_one(|_| ProcessLiveness::Dead);
+            assert!(!young_m.running && young_m.busy && young_m.busy_reason == Some(LocalDaemonBusyReason::PidFileCorrupt));
+            assert_eq!(plan_local_daemon_start(&[young_m], id, &root, Some("u_alice")).unwrap(), LocalStartPlan::Busy);
+
+            set_file_mtime(&pid_path, aged_pid_past);
+            let aged_m = discover_one(|_| ProcessLiveness::Dead);
+            assert!(!aged_m.running && !aged_m.busy && aged_m.busy_reason.is_none());
+            assert!(matches!(plan_local_daemon_start(&[aged_m], id, &root, Some("u_alice")).unwrap(), LocalStartPlan::Ready(_)));
         }
+        std::fs::write(&pid_path, r#"{"pid": 77777, "truncated"#).unwrap();
+        set_file_mtime(&pid_path, aged_pid_past);
+        assert_eq!(discover_one(|_| ProcessLiveness::Alive).busy_reason, Some(LocalDaemonBusyReason::PidFileCorrupt));
+        assert_eq!(discover_one(|_| ProcessLiveness::AccessDenied).busy_reason, Some(LocalDaemonBusyReason::PidAccessDenied));
+        assert_eq!(discover_one(|_| ProcessLiveness::Unknown).busy_reason, Some(LocalDaemonBusyReason::PidProbeError));
+        assert_eq!(discover_one(|_| ProcessLiveness::Dead).busy_reason, None);
+
+        std::fs::write(&pid_path, [0xffu8, 0xfe, 0xfd]).unwrap();
+        set_file_mtime(&pid_path, aged_pid_past);
+        assert_eq!(discover_one(|_| ProcessLiveness::Dead).busy_reason, Some(LocalDaemonBusyReason::PidFileUnreadable));
+
         std::fs::write(&pid_path, r#"{"pid": 88888}"#).unwrap();
-        set_file_mtime(&pid_path, past);
-        let pid_unknown = discover_one(|_| ProcessLiveness::Unknown);
-        assert!(!pid_unknown.running && pid_unknown.busy && pid_unknown.busy_reason == Some(LocalDaemonBusyReason::PidUnknown));
+        set_file_mtime(&pid_path, aged_pid_past);
+        let pid_denied = discover_one(|_| ProcessLiveness::AccessDenied);
+        assert!(!pid_denied.running && pid_denied.busy && pid_denied.busy_reason == Some(LocalDaemonBusyReason::PidAccessDenied));
+        let pid_err = discover_one(|_| ProcessLiveness::Unknown);
+        assert!(!pid_err.running && pid_err.busy && pid_err.busy_reason == Some(LocalDaemonBusyReason::PidProbeError));
         std::fs::remove_file(&pid_path).unwrap();
 
-        // 3) cleanup_deleted_local_machine MUST stay strictly fail-closed on aged corrupt locks & daemon.pid.
+        // 3) cleanup_deleted_local_machine MUST stay strictly fail-closed on EVERY PidUnknown sub-reason
+        //    (FileCorrupt even when aged >= 20s, AccessDenied, ProbeError, FileUnreadable) & aged corrupt locks.
         std::fs::write(machine_dir.join("state.json"), b"keep").unwrap();
         for payload in ["", "{corrupt"] {
             std::fs::write(machine_dir.join("daemon.launch.lock"), payload).unwrap();
@@ -1635,7 +1744,7 @@ mod tests {
             std::fs::remove_file(machine_dir.join("daemon.launch.lock")).unwrap();
 
             std::fs::write(machine_dir.join("daemon.replace.lock"), payload).unwrap();
-            set_file_mtime(&machine_dir.join("daemon.replace.lock"), past);
+            set_file_mtime(&machine_dir.join("daemon.replace.lock"), aged_pid_past);
             assert_eq!(
                 cleanup_deleted_local_machine_with(&root, id, "u_alice", PROD_SERVER, PROD_WS, |_| ProcessLiveness::Dead).unwrap(),
                 DeletedLocalMachineCleanupOutcome::UnknownLiveness
@@ -1644,7 +1753,7 @@ mod tests {
             std::fs::remove_file(machine_dir.join("daemon.replace.lock")).unwrap();
 
             std::fs::write(&pid_path, payload).unwrap();
-            set_file_mtime(&pid_path, past);
+            set_file_mtime(&pid_path, aged_pid_past);
             assert_eq!(
                 cleanup_deleted_local_machine_with(&root, id, "u_alice", PROD_SERVER, PROD_WS, |_| ProcessLiveness::Dead).unwrap(),
                 DeletedLocalMachineCleanupOutcome::UnknownLiveness
@@ -1652,6 +1761,23 @@ mod tests {
             assert!(root.join(format!("daemons/{id}.credential.json")).exists());
             std::fs::remove_file(&pid_path).unwrap();
         }
+        // Explicit fail-closed guard on AccessDenied, ProbeError, and FileUnreadable (non-UTF-8 / oversized).
+        std::fs::write(&pid_path, r#"{"pid": 88888}"#).unwrap();
+        for probe_outcome in [ProcessLiveness::AccessDenied, ProcessLiveness::Unknown] {
+            assert_eq!(
+                cleanup_deleted_local_machine_with(&root, id, "u_alice", PROD_SERVER, PROD_WS, |_| probe_outcome).unwrap(),
+                DeletedLocalMachineCleanupOutcome::UnknownLiveness
+            );
+            assert!(root.join(format!("daemons/{id}.credential.json")).exists());
+        }
+        std::fs::write(&pid_path, [0xffu8, 0xfe, 0xfd]).unwrap();
+        set_file_mtime(&pid_path, aged_pid_past);
+        assert_eq!(
+            cleanup_deleted_local_machine_with(&root, id, "u_alice", PROD_SERVER, PROD_WS, |_| ProcessLiveness::Dead).unwrap(),
+            DeletedLocalMachineCleanupOutcome::UnknownLiveness
+        );
+        assert!(root.join(format!("daemons/{id}.credential.json")).exists());
+        std::fs::remove_file(&pid_path).unwrap();
 
         let _ = std::fs::remove_dir_all(&root);
     }

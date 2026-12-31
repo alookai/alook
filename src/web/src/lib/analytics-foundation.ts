@@ -59,7 +59,7 @@ export type AnalyticsTimerMeta = {
   /** Optional pre-mount elapsed ms anchored at navigationStart (emitted as ui.span.pre_mount on ok). */
   preMountMs?: number
 }
-export type AnalyticsTimerPhase = "chunk_ready" | "fetch_start" | "fetch_ready"
+export type AnalyticsTimerPhase = "chunk_ready" | "fetch_start" | "fetch_ready" | "runtime_boot_ready"
 type PendingTimer = {
   token: number
   name: string
@@ -75,6 +75,7 @@ type PendingTimer = {
   chunkReadyAt?: number
   fetchStartAt?: number
   fetchReadyAt?: number
+  runtimeBootReadyAt?: number
   coldChunk?: boolean
   coldFetch?: boolean
 }
@@ -465,6 +466,10 @@ export function markAnalyticsTimerPhase(
     if (!entry.target || entry.target === "warm") entry.target = "cold"
     return
   }
+  if (phase === "runtime_boot_ready") {
+    entry.runtimeBootReadyAt ??= now
+    return
+  }
   if (entry.coldFetch) entry.fetchReadyAt ??= now
 }
 
@@ -670,7 +675,13 @@ function emitTimerPhaseSpans(
     && Number.isFinite(entry.preMountMs)
     && entry.preMountMs >= 0
     && entry.preMountMs <= PENDING_TIMER_TTL_MS
-  if (!hasPreMount && !entry.coldChunk && !entry.coldFetch && paintStartAt === undefined) return
+  if (
+    !hasPreMount
+    && !entry.coldChunk
+    && !entry.coldFetch
+    && entry.runtimeBootReadyAt === undefined
+    && paintStartAt === undefined
+  ) return
   if (hasPreMount) {
     trackAnalyticsEvent({
       kind: "operation",
@@ -709,12 +720,27 @@ function emitTimerPhaseSpans(
       value: 1,
     })
   }
+  if (entry.runtimeBootReadyAt !== undefined) {
+    trackAnalyticsEvent({
+      kind: "operation",
+      name: "ui.span.runtime_boot",
+      outcome: "ok",
+      surface: entry.name,
+      target: "runtime_boot",
+      entrySource: entry.entrySource,
+      durationMs: Math.max(0, entry.runtimeBootReadyAt - entry.startedAt),
+      value: 1,
+    })
+  }
   if (paintStartAt !== undefined) {
-    const uiStartAt = entry.coldFetch
+    const baseUiStartAt = entry.coldFetch
       ? (entry.fetchReadyAt ?? entry.chunkReadyAt ?? entry.startedAt)
       : entry.coldChunk
         ? (entry.chunkReadyAt ?? entry.startedAt)
         : entry.startedAt
+    const uiStartAt = entry.runtimeBootReadyAt !== undefined
+      ? Math.max(baseUiStartAt, entry.runtimeBootReadyAt)
+      : baseUiStartAt
     trackAnalyticsEvent({
       kind: "operation",
       name: "ui.span.render",

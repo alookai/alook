@@ -30,7 +30,7 @@ import { Button } from "@/components/ui/button"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
 import { useBootGateTimeout } from "@/hooks/use-boot-gate-timeout"
 import {
@@ -307,6 +307,12 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   )
 
   const wasRuntimeBootBlockingRef = useRef(runtimeBootBlocking)
+  const handleDesktopBootBlockingChange = useCallback((blocking: boolean) => {
+    if (desktopHostEnabled && wasRuntimeBootBlockingRef.current && !blocking) {
+      markAnalyticsTimerPhase("app.boot", "runtime_boot_ready", viewerId)
+    }
+    setDesktopBootBlocking(blocking)
+  }, [desktopHostEnabled, viewerId])
   useEffect(() => {
     if (onlineAccount && bootMeasuredViewerRef.current !== viewerId) {
       bootMeasuredViewerRef.current = viewerId
@@ -321,6 +327,11 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       accountSwitchClaimedViewerRef.current = viewerId
       claimAccountSwitchTimer(viewerId)
     }
+    const wasBlocking = wasRuntimeBootBlockingRef.current
+    wasRuntimeBootBlockingRef.current = runtimeBootBlocking
+    if (wasBlocking && !runtimeBootBlocking) {
+      markAnalyticsTimerPhase("app.boot", "runtime_boot_ready", viewerId)
+    }
     if (!runtimeBootBlocking && selfReady && peekAnalyticsTimerToken("app.boot", viewerId)) {
       finishAnalyticsTimer("app.boot", {
         target: selfFetchedViewerRef.current === viewerId ? "cold" : "warm",
@@ -329,8 +340,6 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         paintStartAt: analyticsNowMs(),
       })
     }
-    const wasBlocking = wasRuntimeBootBlockingRef.current
-    wasRuntimeBootBlockingRef.current = runtimeBootBlocking
     if (
       wasBlocking
       && !runtimeBootBlocking
@@ -366,7 +375,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       accountId={viewerId}
       onlineAccount={onlineAccount}
       pathname={pathname}
-      onBlockingChange={setDesktopBootBlocking}
+      onBlockingChange={handleDesktopBootBlockingChange}
       loadControl={{
         active: true,
         fallback: <CommunitySessionPendingFrame pathname={pathname} />,
