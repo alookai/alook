@@ -4,6 +4,7 @@
   "locales": [
     "en",
     "zh-CN",
+    "ja",
     "ko"
   ],
   "modules": [
