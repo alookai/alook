@@ -3,17 +3,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, createMatchMediaMock, fireEvent, render } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import type { CommunityFolder, NavigationServer } from "@/lib/community/models/navigation"
+import type { RailInstruction } from "@/lib/community/navigation/server-rail-model"
 import type { ServerRailEntry } from "@alook/shared"
 
-const dndCallbacks: { onDragStart?: (source: { kind: "server" | "folder"; id: string }) => void } = {}
+const dndCallbacks: {
+  onDragStart?: (source: { kind: "server" | "folder"; id: string }) => void
+  onPreview?: (instruction: RailInstruction | null) => void
+} = {}
 
 vi.mock("./use-server-rail-dnd", () => ({
   RailDndBinding: () => null,
   RailEndDropTarget: () => null,
   RailFolderGapDropTarget: () => null,
   useServerRailDrag: () => ({ entity: null, offset: null, returning: null }),
-  useServerRailDnd: (options: { onDragStart?: (source: { kind: "server" | "folder"; id: string }) => void }) => {
+  useServerRailDnd: (options: {
+    onDragStart?: (source: { kind: "server" | "folder"; id: string }) => void
+    onPreview?: (instruction: RailInstruction | null) => void
+  }) => {
     dndCallbacks.onDragStart = options.onDragStart
+    dndCallbacks.onPreview = options.onPreview
     return {
       latest: { current: { canStart: () => false } },
       suppressClick: () => false,
@@ -420,5 +428,67 @@ describe("ServerRail folder expand and collapse displacement motion", () => {
     } finally {
       HTMLElement.prototype.animate = originalAnimate
     }
+  })
+
+  it("applies inset boundary classes on collapsed and expanded folder backdrops and keeps combine ring outward", () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
+
+    const { container, getByTestId, rerender } = render(
+      createElement(ServerRail, {
+        servers: SERVERS,
+        folders: FOLDERS,
+        topOrder: TOP_ORDER,
+        activeServerId: "srv-1",
+        view: "server",
+        onHome: vi.fn(),
+      }),
+    )
+
+    const backdrop = () =>
+      container.querySelector<HTMLElement>('[data-slot="community-rail-folder-backdrop"]')!
+
+    expect(backdrop()).toHaveClass(
+      "bg-foreground/8",
+      "ring-1",
+      "ring-inset",
+      "ring-foreground/10",
+      "rounded-[18px]",
+    )
+    expect(backdrop()).not.toHaveClass("bg-accent/50")
+    expect(backdrop()).not.toHaveClass("dark:bg-accent")
+
+    rerender(
+      createElement(ServerRail, {
+        servers: SERVERS,
+        folders: FOLDERS,
+        topOrder: TOP_ORDER,
+        activeServerId: "srv-2",
+        view: "server",
+        onHome: vi.fn(),
+      }),
+    )
+    expect(backdrop()).toHaveClass("rounded-xl", "ring-1", "ring-inset", "ring-foreground/10")
+
+    fireEvent.click(getByTestId(tid.serverRailFolder("folder-projects")))
+    expect(backdrop()).toHaveClass(
+      "inset-x-1",
+      "inset-y-0",
+      "rounded-[12px]",
+      "bg-foreground/8",
+      "ring-1",
+      "ring-inset",
+      "ring-foreground/10",
+    )
+
+    act(() => {
+      dndCallbacks.onPreview?.({
+        operation: "combine",
+        source: { kind: "server", id: "srv-4" },
+        target: { kind: "folder", id: "folder-projects" },
+      })
+    })
+    expect(backdrop()).toHaveClass("ring-2", "ring-primary")
+    expect(backdrop()).not.toHaveClass("ring-inset")
+    expect(backdrop()).not.toHaveClass("ring-foreground/10")
   })
 })

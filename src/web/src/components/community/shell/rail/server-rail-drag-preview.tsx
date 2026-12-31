@@ -8,6 +8,9 @@ import { useServerRailDrag, type RailDndController } from "./use-server-rail-dnd
 import type { RailState } from "@/lib/community/navigation/server-rail-model"
 import { tid } from "@/lib/community/testids"
 
+const DRAG_FOLDER_BASE_CLASS =
+  "grid size-10 shrink-0 place-items-center bg-foreground/8 text-muted-foreground ring-1 ring-inset ring-foreground/10"
+
 export function ServerRailDragPreview({ dnd, servers, folderNames, state, activeServerId }: {
   dnd: RailDndController
   servers: ReadonlyMap<string, NavigationServer>
@@ -29,7 +32,14 @@ export function ServerRailDragPreview({ dnd, servers, folderNames, state, active
       data-testid={tid.serverRailDragPreview} data-rail-floating-preview={entity.kind} data-rail-preview-phase={returning ? "returning" : "dragging"}>
         <span data-slot="community-server-rail-drag-glyph" className="relative grid size-11 place-items-center opacity-50">
           {server ? <RailServerIcon server={server} active={activeServerId === server.id} /> : (
-            <span data-slot="community-server-rail-drag-folder" className={`grid size-10 shrink-0 place-items-center bg-accent/50 text-muted-foreground dark:bg-accent ${children.some((child) => child.id === activeServerId) ? "rounded-xl" : "rounded-[18px]"}`}>
+            <span
+              data-slot="community-server-rail-drag-folder"
+              className={`${DRAG_FOLDER_BASE_CLASS} ${
+                children.some((child) => child.id === activeServerId)
+                  ? "rounded-xl"
+                  : "rounded-[18px]"
+              }`}
+            >
               <RailFolderIcon open={false} folderServers={children} />
             </span>
           )}

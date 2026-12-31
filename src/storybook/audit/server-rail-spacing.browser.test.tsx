@@ -24,6 +24,7 @@ vi.mock("@/hooks/community/mutations/forward", () => ({
 
 import festiveLights from "@/components/brand/festive-lights.module.css"
 import technostalgia from "@/components/brand/technostalgia-community"
+import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
 import { ForwardMessageDialog } from "@/components/community/messages/forward-message-dialog"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
@@ -31,6 +32,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import type { ForwardServerOption, ForwardTarget } from "@/hooks/community/use-forward-picker"
 import type { RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
+import { compilePersonalPresetInlineStyle } from "@/lib/theme/personal-appearance-compiler"
 
 let activeRoot: Root | null = null
 let activeHost: HTMLDivElement | null = null
@@ -661,6 +663,102 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
       const homeToFirstServer = Math.round((firstRect.top - homeRect.bottom) * 100) / 100
 
       expect(homeToFirstServer).toBe(8)
+    })
+  }
+
+  for (const themeCase of [
+    { label: "Default Light", dark: false, preset: null as "matcha" | null },
+    { label: "Default Dark", dark: true, preset: null as "matcha" | null },
+    { label: "Matcha Light", dark: false, preset: "matcha" as const },
+  ]) {
+    it(`preserves inset boundary contrast and 0px folder geometry in ${themeCase.label}`, async () => {
+      sessionStorage.clear()
+      const folderId = "folder-contrast"
+      const host = mountRailSurface({
+        shellClassName: technostalgia.theme,
+        dark: themeCase.dark,
+        children: (
+          <ServerRail
+            servers={DEMO_SERVERS}
+            folders={[{ id: folderId, name: "Projects", servers: DEMO_SERVERS.slice(0, 2) }]}
+            activeServerId={DEMO_SERVERS[0]!.id}
+            view="server"
+            bottomInset={0}
+            onHome={vi.fn()}
+            onServer={vi.fn()}
+            onServerNavigate={vi.fn()}
+          />
+        ),
+      })
+      if (themeCase.preset) {
+        const vars = compilePersonalPresetInlineStyle(
+          themeCase.preset,
+          themeCase.dark ? "dark" : "light",
+          "technostalgia",
+        )
+        if (vars) {
+          for (const [k, v] of Object.entries(vars)) {
+            host.style.setProperty(k, v)
+          }
+        }
+      }
+
+      await settleFrames()
+      const backdrop = host.querySelector<HTMLElement>('[data-slot="community-rail-folder-backdrop"]')!
+      const collapsedRect = backdrop.getBoundingClientRect()
+      const collapsedStyle = getComputedStyle(backdrop)
+      expect(Math.round(collapsedRect.width)).toBe(40)
+      expect(Math.round(collapsedRect.height)).toBe(40)
+      expect(collapsedStyle.boxShadow).toContain("inset")
+      expect(collapsedStyle.boxShadow).toContain("1px")
+      expect(collapsedStyle.backgroundColor).not.toBe("rgba(0, 0, 0, 0)")
+
+      const folderToggle = host.querySelector<HTMLButtonElement>(
+        `[data-testid="${tid.serverRailFolder(folderId)}"]`,
+      )!
+      folderToggle.click()
+      await new Promise((resolve) => setTimeout(resolve, 260))
+      await settleFrames()
+
+      const expandedRect = backdrop.getBoundingClientRect()
+      const expandedStyle = getComputedStyle(backdrop)
+      expect(Math.round(expandedRect.width)).toBe(48)
+      expect(Math.round(expandedRect.height)).toBe(148)
+      expect(expandedStyle.boxShadow).toContain("inset")
+      expect(expandedStyle.boxShadow).toContain("1px")
+
+      // Verify both empty and multi-tile GroupDmAvatar branches render inset boundary rings
+      const avatarMount = document.createElement("div")
+      avatarMount.style.backgroundColor = "var(--sidebar)"
+      host.appendChild(avatarMount)
+      const avatarRoot = createRoot(avatarMount)
+      flushSync(() => {
+        avatarRoot.render(
+          <div>
+            <GroupDmAvatar members={[]} size={32} />
+            <GroupDmAvatar
+              members={[
+                { id: "u1", name: "Alice", avatar: "A", avatarVersion: 0, kind: "human" },
+                { id: "u2", name: "Bob", avatar: "B", avatarVersion: 0, kind: "human" },
+              ]}
+              size={32}
+            />
+          </div>,
+        )
+      })
+      await settleFrames()
+      const avatars = Array.from(avatarMount.querySelectorAll<HTMLElement>('[data-slot="group-dm-avatar"]'))
+      expect(avatars).toHaveLength(2)
+      for (const avatar of avatars) {
+        const style = getComputedStyle(avatar)
+        const rect = avatar.getBoundingClientRect()
+        expect(Math.round(rect.width)).toBe(32)
+        expect(Math.round(rect.height)).toBe(32)
+        expect(style.boxShadow).toContain("inset")
+        expect(style.boxShadow).toContain("1px")
+        expect(style.backgroundColor).not.toBe("rgba(0, 0, 0, 0)")
+      }
+      avatarRoot.unmount()
     })
   }
 })
