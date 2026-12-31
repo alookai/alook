@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alook_channel_live_status">Live Status</string>
+    <string name="alook_live_chip_live">%1$d live</string>
+    <string name="alook_live_chip_live_overflow">99+live</string>
+    <string name="alook_live_chip_need">%1$d need</string>
+    <string name="alook_live_chip_need_overflow">99+need</string>
+    <string name="alook_live_chip_task">%1$d task</string>
+    <string name="alook_live_chip_task_overflow">99+task</string>
+    <string name="alook_live_count_live">%1$d live</string>
+    <string name="alook_live_count_needs_you">%1$d needs you</string>
+    <plurals name="alook_live_count_tasks">
+        <item quantity="one">%1$d task</item>
+        <item quantity="other">%1$d tasks</item>
+    </plurals>
+    <string name="alook_live_action_review">Review</string>
+    <string name="alook_live_action_open_tasks">Open Tasks</string>
+    <string name="alook_live_status_review_ready">Review ready</string>
+    <string name="alook_live_status_blocked">Blocked</string>
+    <string name="alook_live_status_working">Working</string>
+    <string name="alook_live_status_live">Live</string>
+    <string name="alook_live_status_active_sessions">%1$d active</string>
+</resources>

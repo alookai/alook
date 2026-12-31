@@ -355,6 +355,7 @@ describe("mobile-live-status coalescing, projection, and delivery", () => {
     expect(JSON.stringify(snap)).not.toContain("Approve deploy")
 
     const fcmCall = sendFcmLiveStatus.mock.calls[0]?.[0]
+    expect(fcmCall?.viewerUserId).toBe("u1")
     expect(fcmCall?.highPriority).toBe(true)
     expect(fcmCall?.snapshot).toEqual(snap)
   })
@@ -422,7 +423,10 @@ describe("mobile-live-status coalescing, projection, and delivery", () => {
         ],
       }),
     }))
-    expect(liveOnlySendFcm).toHaveBeenCalledWith(expect.objectContaining({ highPriority: false }))
+    expect(liveOnlySendFcm).toHaveBeenCalledWith(expect.objectContaining({
+      viewerUserId: "u1",
+      highPriority: false,
+    }))
   })
 
   it("auto-dismisses at 0·0 (hold excluded), clears only Live Activity tokens on end/410, and disables Android on UNREGISTERED", async () => {
@@ -473,6 +477,10 @@ describe("mobile-live-status coalescing, projection, and delivery", () => {
     expect(clearLiveActivityPushToken).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
       userId: "u1",
       installationId: "inst-active",
+    }))
+    expect(sendFcmLiveStatus).toHaveBeenCalledWith(expect.objectContaining({
+      viewerUserId: "u1",
+      highPriority: true,
     }))
     expect(disableDevice).toHaveBeenCalledTimes(1)
     expect(disableDevice).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
