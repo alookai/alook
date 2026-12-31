@@ -40,6 +40,8 @@ const ENGLISH_HOMOGRAPH_ALLOWLIST: ReadonlySet<string> = new Set([
   "tools_cost_usage_col_share",
   "common_label_name", // entity "Name" vs legal_privacy_personal_item_name (person full name)
   "legal_privacy_personal_item_name",
+  "common_label_new", // NewDivider unread-message marker vs community_social_friends_new_tab (new friends tab)
+  "community_social_friends_new_tab",
   "community_bots_activity_scheduled", // scheduled jobs vs pricing_action_scheduled (plan change)
   "pricing_action_scheduled",
   "community_machines_accounts_agents_aria", // aria label vs pricing_limit_agents_suffix (unit)

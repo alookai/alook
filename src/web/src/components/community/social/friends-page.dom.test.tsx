@@ -1,9 +1,10 @@
 import React from "react"
 import { renderToString } from "react-dom/server"
+import { setLocale } from "#paraglide/runtime"
 import { QueryClient, useMutation } from "@tanstack/react-query"
 import { CommunityTestProvider as QueryClientProvider } from "@/test/community-owner-fixture"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
-import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, waitFor, within } from "@/test/react-dom-harness"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { FriendsPage } from "./friends-page"
 import { tid } from "@/lib/community/testids"
@@ -107,6 +108,27 @@ describe("FriendsPage actionable requests", () => {
     expect(onActiveTabChange).toHaveBeenCalledWith("all")
     expect(renderer.getByTestId(tid.friendsNewBadge)).toHaveTextContent("1")
     expect(renderer.getByText("Incoming — 1")).toBeInTheDocument()
+  })
+
+  it("renders All and New header tab labels in en and zh-CN", () => {
+    const enView = renderPage(<FriendsPage friends={[]} pending={[]} blocked={[]} activeTab="all" />)
+    const enHeader = within(enView.container.querySelector("header")!)
+    expect(enHeader.getByRole("tab", { name: "All" })).toBeInTheDocument()
+    expect(enHeader.getByRole("tab", { name: "New" })).toBeInTheDocument()
+    expect(enHeader.queryByRole("tab", { name: "Friends" })).toBeNull()
+    expect(enHeader.queryByRole("tab", { name: "Requests" })).toBeNull()
+    enView.unmount()
+
+    setLocale("zh-CN", { reload: false })
+    try {
+      const zhView = renderPage(<FriendsPage friends={[]} pending={[]} blocked={[]} activeTab="all" />)
+      const zhHeader = within(zhView.container.querySelector("header")!)
+      expect(zhHeader.getByRole("tab", { name: "\u5168\u90e8" })).toBeInTheDocument()
+      expect(zhHeader.getByRole("tab", { name: "\u65b0\u670b\u53cb" })).toBeInTheDocument()
+      zhView.unmount()
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 
   it("keeps navigation and actions as siblings, and an action never navigates", async () => {

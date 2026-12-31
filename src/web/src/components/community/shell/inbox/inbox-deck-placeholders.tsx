@@ -31,27 +31,31 @@ function InboxCardHeaderSkeleton({
   )
 }
 
-const MESSAGE_ROW_SKELETONS = [
-  { key: "r1", opacity: "", avatar: true, name: "w-24", time: "w-10", lines: ["w-11/12", "w-3/4"] },
-  { key: "r2", opacity: "opacity-70", avatar: true, name: "w-20", time: "w-9", lines: ["w-5/6", "w-2/3"] },
-  { key: "r3", opacity: "opacity-40", avatar: false, name: "", time: "", lines: ["w-1/2"] },
+export const INBOX_MESSAGE_SKELETON_ROWS = [
+  { key: "r1", opacity: 0.94, toneVar: "var(--r-w)", nameWidth: "34%", lines: ["94%", "78%"] },
+  { key: "r2", opacity: 0.76, toneVar: "var(--r-c)", nameWidth: "28%", lines: ["88%", "68%"] },
+  { key: "r3", opacity: 0.56, toneVar: "var(--r-s)", nameWidth: "36%", lines: ["74%"] },
+  { key: "r4", opacity: 0.36, toneVar: "var(--r-w)", nameWidth: "30%", lines: ["86%", "62%"] },
+  { key: "r5", opacity: 0.2, toneVar: "var(--r-c)", nameWidth: "34%", lines: ["70%"] },
 ] as const
 
-function InboxCardMessageRowsSkeleton() {
+const INBOX_ACTIVE_SKELETON_ROW_COUNT = 3
+
+export function InboxMessageRowsSkeleton() {
   return (
     <>
-      {MESSAGE_ROW_SKELETONS.map((row) => (
-        <div key={row.key} className={cn("flex items-start gap-2", row.opacity)}>
-          {row.avatar ? <Skeleton className="size-8 shrink-0 rounded-full" /> : <div className="w-8 shrink-0" />}
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            {row.avatar && (
-              <div className="flex items-center gap-2">
-                <Skeleton className={cn("h-3 rounded", row.name)} />
-                <Skeleton className={cn("h-2.5 rounded opacity-70", row.time)} />
-              </div>
-            )}
+      {INBOX_MESSAGE_SKELETON_ROWS.slice(0, INBOX_ACTIVE_SKELETON_ROW_COUNT).map((row, index) => (
+        <div
+          key={row.key}
+          data-row-index={index}
+          className="flex items-start gap-2"
+          style={{ opacity: row.opacity }}
+        >
+          <Skeleton className="size-8 shrink-0 rounded-full" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <Skeleton className="h-3 rounded-full" style={{ width: row.nameWidth }} />
             {row.lines.map((width) => (
-              <Skeleton key={width} className={cn("h-3.5 rounded", width)} />
+              <Skeleton key={width} className="h-3 rounded-full" style={{ width }} />
             ))}
           </div>
         </div>
@@ -106,7 +110,7 @@ export function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: b
               trailing={DEFAULT_HEADER_TRAILING}
             />
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-3.5 py-2.5">
-              <InboxCardMessageRowsSkeleton />
+              <InboxMessageRowsSkeleton />
             </div>
             {showComposer && (
               <div className="shrink-0 px-3 pt-1 pb-3">
