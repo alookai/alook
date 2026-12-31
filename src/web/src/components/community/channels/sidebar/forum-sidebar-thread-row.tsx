@@ -1,7 +1,12 @@
 "use client"
 
-import { community_members_leave } from "#paraglide/messages/community_members_leave"
 import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
+import {
+  community_bots_memberships_leave_aria,
+} from "#paraglide/messages/community_bots_memberships_leave_aria"
+import { community_channels_dm_pin_to_top } from "#paraglide/messages/community_channels_dm_pin_to_top"
+import { community_channels_dm_unpin_from_top } from "#paraglide/messages/community_channels_dm_unpin_from_top"
+import { community_members_leave } from "#paraglide/messages/community_members_leave"
 import { memo, useCallback, useState, type MouseEvent, type ReactNode } from "react"
 import { PinOff } from "lucide-react"
 import { LogOut, Pin, X } from "@/components/icons/lucide"
@@ -184,8 +189,8 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
             type="button"
             variant="ghost"
             size="icon-xs"
-            tooltip="Leave"
-            aria-label={`Leave ${thread.title}`}
+            tooltip={community_members_leave()}
+            aria-label={community_bots_memberships_leave_aria({ name: thread.title })}
             data-slot="forum-sidebar-thread-leave"
             data-testid={tid.forumSidebarThreadLeave(thread.id)}
             onClick={handleLeaveClick}
@@ -222,7 +227,7 @@ export const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
           {onTogglePinThread && (
             <ContextMenuItem onClick={handleTogglePin}>
               {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-              <span>{isPinned ? "Unpin from top" : "Pin to top"}</span>
+              <span>{isPinned ? community_channels_dm_unpin_from_top() : community_channels_dm_pin_to_top()}</span>
             </ContextMenuItem>
           )}
           {(canOpenInTab || onTogglePinThread) && onLeaveThread && <ContextMenuSeparator />}

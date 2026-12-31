@@ -2,11 +2,13 @@
 
 import { common_action_jump } from "#paraglide/messages/common_action_jump"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
 import { community_channels_pinned_empty } from "#paraglide/messages/community_channels_pinned_empty"
 import { community_channels_pinned_menu_item } from "#paraglide/messages/community_channels_pinned_menu_item"
 import { community_channels_pinned_load_error } from "#paraglide/messages/community_channels_pinned_load_error"
 import { community_channels_pinned_refresh_error } from "#paraglide/messages/community_channels_pinned_refresh_error"
 import { community_channels_pinned_retry_aria } from "#paraglide/messages/community_channels_pinned_retry_aria"
+import { community_channels_unpin_message } from "#paraglide/messages/community_channels_unpin_message"
 import { useMemo, useRef, useState } from "react"
 import { PinOff } from "lucide-react"
 import { messagePreviewText } from "@alook/shared"
@@ -147,7 +149,7 @@ function PinnedMessagesBody(
                     )}
                     {canManagePins && onUnpinMessage && (
                       <IconButton
-                        type="button" variant="ghost" size="icon-sm" tooltip="Unpin message"
+                        type="button" variant="ghost" size="icon-sm" tooltip={community_channels_unpin_message()}
                         disabled={pendingUnpinIds.has(message.id)}
                         onClick={() => onUnpinMessage(message.id)}
                         className={cn("text-muted-foreground hover:text-foreground", mobile ? "size-11" : "size-7")}
@@ -259,7 +261,7 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
         )}
       </div>
       <IconButton
-        type="button" variant="ghost" size="icon-sm" tooltip="Close"
+        type="button" variant="ghost" size="icon-sm" tooltip={community_bots_tasks_close_tooltip()}
         onClick={() => {
           onOpenChange(false)
           if (!isMobile) triggerRef.current?.focus()

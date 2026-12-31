@@ -1,6 +1,7 @@
 "use client"
 
 import { community_channels_forum_reset_filter } from "#paraglide/messages/community_channels_forum_reset_filter"
+import { community_channels_loading_forum } from "#paraglide/messages/community_channels_loading_forum"
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual"
 import { ListChevronsUpDown } from "@/components/icons/lucide"
@@ -240,7 +241,10 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
   ) : undefined
   return <ScrollAreaRoot className="relative flex min-h-0 flex-1 flex-col">
     <ScrollAreaViewport ref={bindScrollRoot} role="main" data-testid={suppressSkeleton ? undefined : tid.forumPostList} data-community-conversation-subtype="forum"
-      aria-busy={presentation.showSkeleton && !suppressSkeleton || undefined} aria-label={presentation.showSkeleton && !suppressSkeleton ? "Loading forum" : undefined}
+      aria-busy={presentation.showSkeleton && !suppressSkeleton || undefined}
+      aria-label={
+        presentation.showSkeleton && !suppressSkeleton ? community_channels_loading_forum() : undefined
+      }
       className={`min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 [overflow-anchor:none] ${FORUM_LIST_SPACING_CLASS}`}>
       <ScrollAreaContent
         ref={listContentRef}

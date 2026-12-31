@@ -3,6 +3,7 @@
 import { community_channels_bot_no_access } from "#paraglide/messages/community_channels_bot_no_access"
 import { community_channels_delete_channel } from "#paraglide/messages/community_channels_delete_channel"
 import { community_channels_delete_channel_desc } from "#paraglide/messages/community_channels_delete_channel_desc"
+import { community_channels_delete_channel_title } from "#paraglide/messages/community_channels_delete_channel_title"
 import { community_channels_edit_channel } from "#paraglide/messages/community_channels_edit_channel"
 import { community_channels_manage_members } from "#paraglide/messages/community_channels_manage_members"
 import { memo, useCallback, useState } from "react"
@@ -170,7 +171,7 @@ export const SortableChannel = memo(function SortableChannel({
             render={
               <span
                 data-testid={tid.channelRowBotNone(ch.id)}
-                aria-label="Bot permissions: No access"
+                aria-label={community_channels_bot_no_access()}
                 className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground/75"
               />
             }
@@ -247,9 +248,9 @@ export const SortableChannel = memo(function SortableChannel({
         <ConfirmDialog
           open={confirmingDelete}
           onOpenChange={setConfirmingDelete}
-          title={`Delete /${ch.name}?`}
+          title={community_channels_delete_channel_title({ name: ch.name })}
           description={community_channels_delete_channel_desc()}
-          confirmLabel="Delete channel"
+          confirmLabel={community_channels_delete_channel()}
           onConfirm={() => { setConfirmingDelete(false); onDelete(ch.id) }}
         />
       )}

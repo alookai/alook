@@ -997,4 +997,10 @@ describe("GenUI catalog, renderer & message integration", () => {
     const alert = view.getByRole("alert")
     expect(alert.textContent).toBe("Part of this interactive card couldn't be shown.")
   })
+
+  it("uses localized default aria-label for unlabeled Progress elements", () => {
+    const view = render(<GenUiSurfaceRenderer surfaceKey="progress-default" source="<Progress value={40} />" />)
+    expect(view.getByRole("progressbar", { name: "Progress" })).toHaveAttribute("aria-valuenow", "40")
+    view.unmount()
+  })
 })

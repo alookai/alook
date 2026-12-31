@@ -1,7 +1,16 @@
 "use client"
 
+import {
+  community_bots_local_triggers_delete_loading,
+} from "#paraglide/messages/community_bots_local_triggers_delete_loading"
 import { community_channels_dm_chats_aria } from "#paraglide/messages/community_channels_dm_chats_aria"
 import { community_channels_dm_loading_chats } from "#paraglide/messages/community_channels_dm_loading_chats"
+import { community_channels_dm_tasks_idle_prefix } from "#paraglide/messages/community_channels_dm_tasks_idle_prefix"
+import { community_channels_dm_tasks_show_fewer } from "#paraglide/messages/community_channels_dm_tasks_show_fewer"
+import { community_channels_dm_tasks_show_more } from "#paraglide/messages/community_channels_dm_tasks_show_more"
+import {
+  community_channels_dm_tasks_working_prefix,
+} from "#paraglide/messages/community_channels_dm_tasks_working_prefix"
 import { community_shell_unread } from "#paraglide/messages/community_shell_unread"
 import { useCallback, useRef, useState, type ReactElement } from "react"
 import type { BotCloneSummary } from "@alook/shared"
@@ -146,7 +155,7 @@ export function DmSidebarBotTasksFolder({
       title={DELETE_BOT_CHAT_DIALOG_COPY.title}
       description={DELETE_BOT_CHAT_DIALOG_COPY.description}
       confirmLabel={DELETE_BOT_CHAT_DIALOG_COPY.label}
-      loadingLabel="Deleting…"
+      loadingLabel={community_bots_local_triggers_delete_loading()}
       loading={deleting}
       confirmDisabled={!onDeleteSidechat}
       confirmVariant="destructive"
@@ -232,7 +241,11 @@ export function DmSidebarBotTasksFolder({
               <span aria-hidden="true" className={styles.indicator}>
                 {working ? <BotTaskSpinner /> : <span data-slot="dm-bot-task-idle-dot" className={styles.idleDot} />}
               </span>
-              <span className="sr-only">{working ? "Working:" : "Idle:"}</span>
+              <span className="sr-only">
+                {working
+                  ? community_channels_dm_tasks_working_prefix()
+                  : community_channels_dm_tasks_idle_prefix()}
+              </span>
               <span className={styles.body}>
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span
@@ -297,7 +310,7 @@ export function DmSidebarBotTasksFolder({
             "transition-colors duration-150 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center motion-reduce:transition-none",
           )}
         >
-          {showAll ? "Show fewer" : "Show more"}
+          {showAll ? community_channels_dm_tasks_show_fewer() : community_channels_dm_tasks_show_more()}
         </button>
       )}
         </div>

@@ -4,6 +4,7 @@ import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_optional_note_aria } from "#paraglide/messages/common_optional_note_aria"
 import { common_optional_note_placeholder } from "#paraglide/messages/common_optional_note_placeholder"
 import { community_messages_action_forward } from "#paraglide/messages/community_messages_action_forward"
+import { community_messages_forward_forwarding } from "#paraglide/messages/community_messages_forward_forwarding"
 import { useMemo, useState } from "react"
 import { Forward } from "lucide-react"
 import { isImeConfirming } from "@/lib/ime"
@@ -261,7 +262,7 @@ function ForwardMessageDialogView({
                 type="button"
                 data-testid={tid.forwardSubmitButton}
                 loading={submitting}
-                loadingText="Forwarding…"
+                loadingText={community_messages_forward_forwarding()}
                 disabled={!selectedTarget || !selectedTarget.canWrite}
                 onClick={() => { void handleSubmit() }}
                 className="gap-1.5"

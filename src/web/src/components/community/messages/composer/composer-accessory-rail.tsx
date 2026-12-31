@@ -7,6 +7,18 @@ import { community_messages_cancel_selection } from "#paraglide/messages/communi
 import { community_messages_jump_my_last } from "#paraglide/messages/community_messages_jump_my_last"
 import { community_messages_jump_my_last_tooltip } from "#paraglide/messages/community_messages_jump_my_last_tooltip"
 import { community_messages_scroll_load_error } from "#paraglide/messages/community_messages_scroll_load_error"
+import {
+  community_messages_scroll_load_error_aria,
+} from "#paraglide/messages/community_messages_scroll_load_error_aria"
+import { community_messages_selection_cancel_aria } from "#paraglide/messages/community_messages_selection_cancel_aria"
+import { community_messages_selection_copy_aria } from "#paraglide/messages/community_messages_selection_copy_aria"
+import {
+  community_messages_selection_forward_aria,
+} from "#paraglide/messages/community_messages_selection_forward_aria"
+import {
+  community_messages_selection_forward_limit_aria,
+} from "#paraglide/messages/community_messages_selection_forward_limit_aria"
+import { community_messages_selection_share_aria } from "#paraglide/messages/community_messages_selection_share_aria"
 import { community_messages_share_image } from "#paraglide/messages/community_messages_share_image"
 import { community_messages_share_image_short } from "#paraglide/messages/community_messages_share_image_short"
 import { memo, useMemo, type ReactNode } from "react"
@@ -172,7 +184,7 @@ function ComposerAccessoryRailView({
                       size="sm"
                       data-testid={tid.scrollToMyLastMessage}
                       data-direction={myLastMessageDirection}
-                      aria-label="Jump to my last message"
+                      aria-label={community_messages_jump_my_last_tooltip()}
                       onClick={onJumpToMyLastMessage}
                       className="alook-fade-in pointer-events-auto h-full min-w-11 max-w-full gap-1.5 rounded-full bg-popover px-2.5 text-xs font-medium text-foreground shadow-(--e2) hover:bg-muted"
                     />
@@ -251,7 +263,7 @@ function SelectionToolbar({
               size="sm"
               variant="ghost"
               onClick={onCancel}
-              aria-label="Cancel message selection"
+              aria-label={community_messages_selection_cancel_aria()}
               className="h-8 w-11 shrink-0 rounded-full px-0 text-foreground sm:w-auto sm:px-2.5"
             />
           }
@@ -269,7 +281,7 @@ function SelectionToolbar({
           variant="secondary"
           disabled={selectedCount === 0}
           onClick={onCopy}
-          aria-label={`Copy ${selectedCount} selected messages`}
+          aria-label={community_messages_selection_copy_aria({ count: selectedCount })}
           className="h-8 shrink-0 rounded-full px-3"
         >
           <Copy />
@@ -285,8 +297,8 @@ function SelectionToolbar({
           onClick={onForward}
           aria-label={
             selectedCount > MAX_FORWARDED_MESSAGES
-              ? `Forward up to ${MAX_FORWARDED_MESSAGES} messages at a time`
-              : `Forward ${selectedCount} selected messages`
+              ? community_messages_selection_forward_limit_aria({ count: MAX_FORWARDED_MESSAGES })
+              : community_messages_selection_forward_aria({ count: selectedCount })
           }
           className="h-8 shrink-0 rounded-full px-3"
         >
@@ -298,7 +310,7 @@ function SelectionToolbar({
         size="sm"
         disabled={selectedCount === 0}
         onClick={onShare}
-        aria-label={`Share ${selectedCount} selected messages as image`}
+        aria-label={community_messages_selection_share_aria({ count: selectedCount })}
         className="h-8 shrink-0 rounded-full px-3"
       >
         <ImageIcon />
@@ -331,7 +343,7 @@ function ScrollControl({
       size="sm"
       data-testid={tid.scrollToPresent}
       onClick={onClick}
-      aria-label={error ? "Could not load recent messages. Retry" : aria}
+      aria-label={error ? community_messages_scroll_load_error_aria() : aria}
       className={cn(
         "pointer-events-auto h-full min-w-11 gap-1.5 justify-self-center rounded-full bg-popover text-xs font-medium shadow-(--e2) hover:bg-muted",
         mode === "jump" && !error ? "px-2" : "pl-2 pr-3",

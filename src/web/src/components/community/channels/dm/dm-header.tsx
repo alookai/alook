@@ -1,5 +1,6 @@
 import { community_channels_dm_legacy_mentions_note } from "#paraglide/messages/community_channels_dm_legacy_mentions_note"
 import { community_channels_dm_notifications_aria } from "#paraglide/messages/community_channels_dm_notifications_aria"
+import { community_channels_dm_retry_recipient } from "#paraglide/messages/community_channels_dm_retry_recipient"
 import { RotateCcw } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
@@ -63,8 +64,18 @@ export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "read
 }
 
 function RetryRecipient({ onRetry, retrying }: { onRetry: () => void; retrying?: boolean }) {
-  return <IconButton variant="ghost" size="icon-sm" className="size-11 sm:size-7" tooltip="Retry recipient" disabled={retrying}
-    onClick={onRetry}><RotateCcw className="size-4" /></IconButton>
+  return (
+    <IconButton
+      variant="ghost"
+      size="icon-sm"
+      className="size-11 sm:size-7"
+      tooltip={community_channels_dm_retry_recipient()}
+      disabled={retrying}
+      onClick={onRetry}
+    >
+      <RotateCcw className="size-4" />
+    </IconButton>
+  )
 }
 
 const DM_NOTIF_OPTIONS = NOTIF_LEVELS.filter((option) => option.value !== "mentions")

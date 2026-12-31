@@ -1,3 +1,7 @@
+import { community_channels_title_loading_aria } from "#paraglide/messages/community_channels_title_loading_aria"
+import {
+  community_channels_title_unavailable_aria,
+} from "#paraglide/messages/community_channels_title_unavailable_aria"
 import type { ReactNode } from "react"
 import { ChevronLeft } from "@/components/icons/lucide";
 import { IconButton } from "@/components/ui/icon-button"
@@ -13,7 +17,11 @@ export function MessageHeaderTitlePlaceholder({ state }: { state: Exclude<Messag
     data-testid={tid.messageHeaderTitleLoading}
     data-title-state={state}
     role="img"
-    aria-label={state === "pending" ? "Loading title" : "Title unavailable"}
+    aria-label={
+      state === "pending"
+        ? community_channels_title_loading_aria()
+        : community_channels_title_unavailable_aria()
+    }
     className={`h-4 w-32 rounded ${state === "unavailable" ? "animate-none" : ""}`}
   />
 }

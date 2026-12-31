@@ -1,5 +1,14 @@
 "use client"
 
+import {
+  community_messages_image_attached_count_aria,
+} from "#paraglide/messages/community_messages_image_attached_count_aria"
+import {
+  community_messages_image_more_count_aria,
+} from "#paraglide/messages/community_messages_image_more_count_aria"
+import {
+  community_messages_image_unavailable_aria,
+} from "#paraglide/messages/community_messages_image_unavailable_aria"
 import { Images } from "lucide-react"
 import { useRef, useState } from "react"
 import type React from "react"
@@ -187,7 +196,9 @@ function StackCard({
             : "border-border shadow-sm hover:border-primary/40",
         )}
         imageClassName="block rounded-lg object-cover select-none"
-        errorLabel={<ImageOff role="img" aria-label="Image unavailable" className="size-7" />}
+        errorLabel={
+          <ImageOff role="img" aria-label={community_messages_image_unavailable_aria()} className="size-7" />
+        }
         onReady={onReady}
         renderFrame={(frame) => (
           <AttachmentContextMenu
@@ -219,7 +230,7 @@ function StackCard({
       {overflowCount > 0 && (
         <span
           data-stack-overflow-badge
-          aria-label={`${overflowCount} more images`}
+          aria-label={community_messages_image_more_count_aria({ count: overflowCount })}
           className={cn(
             "pointer-events-none absolute inset-0 z-2 flex items-center justify-center rounded-lg bg-black/55 text-base font-semibold tracking-tight text-white tabular-nums transition-opacity duration-150 motion-reduce:transition-none",
             expanded ? "opacity-100" : "opacity-0",
@@ -608,7 +619,7 @@ export function MessageImageStack({
     >
       <div
         role="group"
-        aria-label={`${items.length} attached images`}
+        aria-label={community_messages_image_attached_count_aria({ count: items.length })}
         data-base-ui-swipe-ignore={selectMode ? undefined : ""}
         data-testid={tid.messageImageStack(message.id, firstItem.index)}
         data-stack-state={expanded ? "expanded" : "stacked"}

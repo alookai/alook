@@ -2,6 +2,12 @@
 
 import { community_messages_original_deleted } from "#paraglide/messages/community_messages_original_deleted"
 import { community_messages_reply_loading_aria } from "#paraglide/messages/community_messages_reply_loading_aria"
+import {
+  community_messages_reply_show_original_aria,
+} from "#paraglide/messages/community_messages_reply_show_original_aria"
+import {
+  community_messages_reply_show_original_named_aria,
+} from "#paraglide/messages/community_messages_reply_show_original_named_aria"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { Msg } from "@/lib/community/models/message"
@@ -52,8 +58,8 @@ export function MessageReplyPreview({ reply, authorName, onJump, avatarSize = 40
         variant="link"
         size="sm"
         aria-label={loading
-          ? "Show original message"
-          : `Show original message: @${authorName} ${reply.text}`}
+          ? community_messages_reply_show_original_aria()
+          : community_messages_reply_show_original_named_aria({ author: authorName, text: reply.text })}
         aria-busy={loading || undefined}
         onClick={onJump}
         className={`${baseClass} hover:text-foreground hover:no-underline`}

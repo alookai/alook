@@ -1,6 +1,7 @@
 "use client"
 
 import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
+import { community_members_perm_read_only } from "#paraglide/messages/community_members_perm_read_only"
 import {
   Check,
   MessageSquareLock,
@@ -233,7 +234,7 @@ export function QuickPickRow({
 
       {readOnly ? (
         <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-xs font-normal text-muted-foreground">
-          {target.readOnlyReason ?? "Read-only"}
+          {target.readOnlyReason ?? community_members_perm_read_only()}
         </Badge>
       ) : selected ? (
         <Check className="size-4 shrink-0 text-primary" aria-hidden />
@@ -342,7 +343,7 @@ export function ChannelPickerRow({
       </span>
       {readOnly ? (
         <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-xs font-normal text-muted-foreground">
-          {target.readOnlyReason ?? "Read-only"}
+          {target.readOnlyReason ?? community_members_perm_read_only()}
         </Badge>
       ) : selected ? (
         <Check className="size-4 shrink-0 text-primary" aria-hidden />
@@ -414,7 +415,7 @@ export function ThreadPickerRow({
         )}
         {readOnly ? (
           <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 text-xs font-normal text-muted-foreground">
-            {target.readOnlyReason ?? "Read-only"}
+            {target.readOnlyReason ?? community_members_perm_read_only()}
           </Badge>
         ) : selected ? (
           <Check className="size-3.5 shrink-0 text-primary" aria-hidden />

@@ -1,6 +1,6 @@
 "use client"
 
-import { community_messages_access_denied } from "#paraglide/messages/community_messages_access_denied"
+import * as i18n from "#paraglide/messages"
 import { Lock } from "@/components/icons/lucide";
 import { EmptyState } from "../../empty-state"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
@@ -780,7 +780,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     : readDenied
       ? (
         <div role="alert" className="flex min-h-0 flex-1 flex-col p-4">
-          <EmptyState icon={Lock} label={community_messages_access_denied()} />
+          <EmptyState icon={Lock} label={i18n.community_messages_access_denied()} />
         </div>
       )
       : metadata.status === "retryable-error"
@@ -884,7 +884,11 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
           data-testid={tid.dmBlockedNotice}
           className="flex min-h-15 flex-wrap items-center justify-center gap-3 bg-muted/35 px-4 text-sm text-muted-foreground"
         >
-          <span>{titleState === "ready" ? `You blocked ${displayName}.` : "You blocked this user."}</span>
+          <span>
+            {titleState === "ready"
+              ? i18n.community_channels_dm_blocked_named({ name: displayName })
+              : i18n.community_channels_dm_blocked_unnamed()}
+          </span>
           {peerId ? (
             <Button
               type="button"
@@ -895,7 +899,9 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
                 { onError: (error) => toastApiError(error, "Couldn't unblock this user") },
               )}
             >
-              {unblockUser.isPending ? "Unblocking…" : "Unblock"}
+              {unblockUser.isPending
+                ? i18n.community_channels_dm_unblocking()
+                : i18n.community_social_friends_unblock()}
             </Button>
           ) : null}
         </div>

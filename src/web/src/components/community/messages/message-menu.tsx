@@ -1,3 +1,17 @@
+import { community_messages_action_reply } from "#paraglide/messages/community_messages_action_reply"
+import {
+  community_messages_action_select_messages,
+} from "#paraglide/messages/community_messages_action_select_messages"
+import { community_messages_menu_add_reaction } from "#paraglide/messages/community_messages_menu_add_reaction"
+import { community_messages_menu_copy_link } from "#paraglide/messages/community_messages_menu_copy_link"
+import { community_messages_menu_copy_text } from "#paraglide/messages/community_messages_menu_copy_text"
+import { community_messages_menu_create_thread } from "#paraglide/messages/community_messages_menu_create_thread"
+import { community_messages_menu_delete_message } from "#paraglide/messages/community_messages_menu_delete_message"
+import { community_messages_menu_mark } from "#paraglide/messages/community_messages_menu_mark"
+import { community_messages_menu_open_link } from "#paraglide/messages/community_messages_menu_open_link"
+import { community_messages_menu_pin_message } from "#paraglide/messages/community_messages_menu_pin_message"
+import { community_messages_menu_unmark } from "#paraglide/messages/community_messages_menu_unmark"
+import { community_messages_menu_unpin_message } from "#paraglide/messages/community_messages_menu_unpin_message"
 import { ExternalLink, Reply, Pin, Share, Trash2 } from "@/components/icons/lucide";
 import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
@@ -34,23 +48,44 @@ export function messageMenuItems(handlers: {
 }): Item[] {
   const items: Item[] = []
 
-  if (handlers.onAddReaction) items.push({ label: "Add Reaction", onClick: handlers.onAddReaction })
-  if (handlers.onReply) items.push({ label: "Reply", icon: Reply, onClick: handlers.onReply })
-  if (handlers.onCreateThread) items.push({ label: "Create Thread", onClick: handlers.onCreateThread })
-  if (handlers.onPin) items.push(handlers.pinned
-    ? { label: "Unpin Message", onClick: handlers.onPin }
-    : { label: "Pin Message", onClick: handlers.onPin })
+  if (handlers.onAddReaction) {
+    items.push({ label: community_messages_menu_add_reaction(), onClick: handlers.onAddReaction })
+  }
+  if (handlers.onReply) {
+    items.push({ label: community_messages_action_reply(), icon: Reply, onClick: handlers.onReply })
+  }
+  if (handlers.onCreateThread) {
+    items.push({ label: community_messages_menu_create_thread(), onClick: handlers.onCreateThread })
+  }
+  if (handlers.onPin) {
+    items.push(handlers.pinned
+      ? { label: community_messages_menu_unpin_message(), onClick: handlers.onPin }
+      : { label: community_messages_menu_pin_message(), onClick: handlers.onPin })
+  }
   // Text-only like Pin. `marked` may still be resolving when the menu opens
   // (lazy single-row read) — it defaults to false, so the label reads "Mark"
   // and silently flips to "Unmark" once the read lands (no spinner, per Alli).
-  if (handlers.onMark) items.push(handlers.marked
-    ? { label: "Unmark", onClick: handlers.onMark }
-    : { label: "Mark", onClick: handlers.onMark })
-  if (handlers.onCopy) items.push({ label: "Copy Text", onClick: handlers.onCopy })
-  if (handlers.onShare) {
-    items.push({ label: handlers.shareLabel ?? "Select messages", icon: Share, onClick: handlers.onShare })
+  if (handlers.onMark) {
+    items.push(handlers.marked
+      ? { label: community_messages_menu_unmark(), onClick: handlers.onMark }
+      : { label: community_messages_menu_mark(), onClick: handlers.onMark })
   }
-  if (handlers.onDelete) items.push({ label: "Delete Message", icon: Trash2, onClick: handlers.onDelete, destructive: true })
+  if (handlers.onCopy) items.push({ label: community_messages_menu_copy_text(), onClick: handlers.onCopy })
+  if (handlers.onShare) {
+    items.push({
+      label: handlers.shareLabel ?? community_messages_action_select_messages(),
+      icon: Share,
+      onClick: handlers.onShare,
+    })
+  }
+  if (handlers.onDelete) {
+    items.push({
+      label: community_messages_menu_delete_message(),
+      icon: Trash2,
+      onClick: handlers.onDelete,
+      destructive: true,
+    })
+  }
   return items
 }
 
@@ -73,8 +108,8 @@ export function messageLinkMenuItems({
 }: MessageLinkMenuHandlers): Item[] {
   if (!linkTarget || !onCopyLink || !onOpenLink) return []
   return [
-    { label: "Copy Link", onClick: () => onCopyLink(linkTarget) },
-    { label: "Open Link", icon: ExternalLink, onClick: () => onOpenLink(linkTarget) },
+    { label: community_messages_menu_copy_link(), onClick: () => onCopyLink(linkTarget) },
+    { label: community_messages_menu_open_link(), icon: ExternalLink, onClick: () => onOpenLink(linkTarget) },
   ]
 }
 

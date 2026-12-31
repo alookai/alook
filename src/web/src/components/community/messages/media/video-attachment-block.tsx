@@ -1,13 +1,25 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_action_more } from "#paraglide/messages/common_action_more"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_action_share } from "#paraglide/messages/common_action_share"
 import { community_messages_media_loading } from "#paraglide/messages/community_messages_media_loading"
 import { community_messages_media_play_video } from "#paraglide/messages/community_messages_media_play_video"
+import { community_messages_media_play_video_aria } from "#paraglide/messages/community_messages_media_play_video_aria"
 import { community_messages_media_retry_download } from "#paraglide/messages/community_messages_media_retry_download"
-import { community_messages_video_back_to_more_aria } from "#paraglide/messages/community_messages_video_back_to_more_aria"
+import { community_messages_media_save_file } from "#paraglide/messages/community_messages_media_save_file"
+import { community_messages_media_save_video } from "#paraglide/messages/community_messages_media_save_video"
+import { community_messages_media_try_playing } from "#paraglide/messages/community_messages_media_try_playing"
+import { community_messages_sharing } from "#paraglide/messages/community_messages_sharing"
+import {
+  community_messages_video_back_to_more_aria,
+} from "#paraglide/messages/community_messages_video_back_to_more_aria"
 import { community_messages_video_controls_aria } from "#paraglide/messages/community_messages_video_controls_aria"
 import { community_messages_video_speed } from "#paraglide/messages/community_messages_video_speed"
 import { community_messages_video_speed_aria } from "#paraglide/messages/community_messages_video_speed_aria"
-import { common_action_more } from "#paraglide/messages/common_action_more"
+import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
+import { nav_download } from "#paraglide/messages/nav_download"
 import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared/constants/community"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -143,7 +155,11 @@ function VideoControls({ attachment, download, transfer, expanded, onExpand }: {
                     onSelect={() => { void transfer.saveToPhotos() }}
                   >
                     <ImageDown className="media-menu-trigger-item-icon" />
-                    <span>{transfer.busyAction === "photos" ? "Saving…" : "Save video"}</span>
+                    <span>
+                      {transfer.busyAction === "photos"
+                        ? community_settings_saving()
+                        : community_messages_media_save_video()}
+                    </span>
                   </Menu.Item>
                 )}
                 <Menu.Item className="media-menu-trigger-item" data-testid={tid.mediaDownload(attachment.name)} onSelect={() => {
@@ -153,12 +169,12 @@ function VideoControls({ attachment, download, transfer, expanded, onExpand }: {
                   <Download className="media-menu-trigger-item-icon" />
                   <span>
                     {download.state.status === "downloading"
-                      ? "Cancel"
+                      ? common_action_cancel()
                       : download.state.status === "error"
-                        ? "Retry download"
+                        ? community_messages_media_retry_download()
                         : transfer.preferSaveToFilesLabel
-                          ? "Save file"
-                          : "Download"}
+                          ? community_messages_media_save_file()
+                          : nav_download()}
                   </span>
                 </Menu.Item>
                 {transfer.canShare && (
@@ -168,7 +184,11 @@ function VideoControls({ attachment, download, transfer, expanded, onExpand }: {
                     onSelect={() => { void transfer.share() }}
                   >
                     <Share2 className="media-menu-trigger-item-icon" />
-                    <span>{transfer.busyAction === "share" ? "Sharing…" : "Share"}</span>
+                    <span>
+                      {transfer.busyAction === "share"
+                        ? community_messages_sharing()
+                        : common_action_share()}
+                    </span>
                   </Menu.Item>
                 )}
                 <Menu.Root>
@@ -590,7 +610,12 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       />
       {!activated && !error && (() => {
         const startButton = (
-          <button type="button" className="alook-video-start" aria-label={`Play video ${attachment.name}`} onClick={play}>
+          <button
+            type="button"
+            className="alook-video-start"
+            aria-label={community_messages_media_play_video_aria({ name: attachment.name })}
+            onClick={play}
+          >
             <span className="alook-video-start-badge"><Play /></span>
           </button>
         )
@@ -607,7 +632,23 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
           {community_messages_media_loading()}
         </span>
       )}
-      {error && <div className="alook-video-error"><p role="alert">{error}</p><button type="button" onClick={error.startsWith("Playback was blocked") ? play : retry} data-testid={tid.mediaRetry(attachment.name)}>{error.startsWith("Playback was blocked") ? "Try playing" : "Retry"} {attachment.name}</button></div>}
+      {error && (
+        <div className="alook-video-error">
+          <p role="alert">{error}</p>
+          <button
+            type="button"
+            onClick={error.startsWith("Playback was blocked") ? play : retry}
+            data-testid={tid.mediaRetry(attachment.name)}
+          >
+            <span>
+              {error.startsWith("Playback was blocked")
+                ? community_messages_media_try_playing()
+                : common_action_retry()}
+            </span>{" "}
+            <span>{attachment.name}</span>
+          </button>
+        </div>
+      )}
       </div>
       {(activated || expanded) && (
         <VideoControls

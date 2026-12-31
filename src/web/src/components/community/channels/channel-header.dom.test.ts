@@ -377,7 +377,25 @@ describe("ChannelHeader — ordinary thread rename dialog", () => {
 
     fireEvent.change(input, { target: { value: "Original title" } })
     expect(save).toBeDisabled()
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    expect(screen.queryByRole("textbox", { name: "Thread name" })).toBeNull()
     renderer.unmount()
+  })
+
+  it("wires the desktop back button tooltip and callback", () => {
+    const onBack = vi.fn()
+    const view = render(React.createElement(ChannelHeader, {
+      channel: "general",
+      kind: "text",
+      rightPanel: null,
+      onToggle: vi.fn(),
+      onBack,
+    }))
+    const back = view.getByRole("button", { name: "Back" })
+    fireEvent.click(back)
+    expect(onBack).toHaveBeenCalledOnce()
+    view.unmount()
   })
 
   it("prevents duplicate saves and keeps a failed thread-name draft open", async () => {

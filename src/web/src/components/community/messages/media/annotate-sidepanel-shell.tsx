@@ -4,7 +4,15 @@ import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } fr
 import { formatInlineQuote } from "@alook/shared/chat-syntax"
 import { MousePointerClick } from "lucide-react"
 import { toast } from "sonner"
-import * as m from "#paraglide/messages"
+import { common_action_done } from "#paraglide/messages/common_action_done"
+import { community_messages_annotate_action_add } from "#paraglide/messages/community_messages_annotate_action_add"
+import { community_messages_annotate_action_copy } from "#paraglide/messages/community_messages_annotate_action_copy"
+import { community_messages_annotate_hint_pick } from "#paraglide/messages/community_messages_annotate_hint_pick"
+import { community_messages_annotate_note_aria } from "#paraglide/messages/community_messages_annotate_note_aria"
+import {
+  community_messages_annotate_note_placeholder,
+} from "#paraglide/messages/community_messages_annotate_note_placeholder"
+import { community_messages_annotate_toggle } from "#paraglide/messages/community_messages_annotate_toggle"
 import { Button } from "@/components/ui/button"
 import { useDesktopSlotId } from "@/contexts/community/desktop-tabs"
 import {
@@ -210,12 +218,12 @@ export function AnnotateSidepanelShell({
             )}
           >
             <MousePointerClick className="size-3.5" aria-hidden="true" />
-            {annotating ? "Done" : "Annotate"}
+            <span>{annotating ? common_action_done() : community_messages_annotate_toggle()}</span>
           </Button>
           {annotating ? (
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary" />
-              <span className="truncate">{m.community_messages_annotate_hint_pick()}</span>
+              <span className="truncate">{community_messages_annotate_hint_pick()}</span>
             </span>
           ) : toolbarLeading}
         </div>
@@ -244,7 +252,7 @@ export function AnnotateSidepanelShell({
                 submitNote()
               }}
               data-slot="html-annotate-popover" data-placement={popoverPos.placement}
-              role="dialog" aria-label={m.community_messages_annotate_note_aria()}
+              role="dialog" aria-label={community_messages_annotate_note_aria()}
               style={{ top: popoverPos.top, left: popoverPos.left, width: popoverPos.width }}
               className={POPOVER_FORM_CLS}
             >
@@ -259,16 +267,16 @@ export function AnnotateSidepanelShell({
                       e.stopPropagation()
                       if (!isImeConfirming(e)) submitNote()
                     }}
-                    placeholder={m.community_messages_annotate_note_placeholder()}
-                    aria-label={m.community_messages_annotate_note_aria()}
+                    placeholder={community_messages_annotate_note_placeholder()}
+                    aria-label={community_messages_annotate_note_aria()}
                     className={POPOVER_INPUT_CLS}
                   />
                 </div>
                 <ComposerSendButton
                   type="submit" size="sm" disabled={!draft.trim() || copying}
                   ariaLabel={canInsert
-                    ? m.community_messages_annotate_action_add()
-                    : m.community_messages_annotate_action_copy()}
+                    ? community_messages_annotate_action_add()
+                    : community_messages_annotate_action_copy()}
                 />
               </div>
             </form>

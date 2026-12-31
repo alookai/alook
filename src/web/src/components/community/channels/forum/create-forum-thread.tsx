@@ -1,7 +1,9 @@
 "use client"
 
+import { community_channels_dm_mention_creating } from "#paraglide/messages/community_channels_dm_mention_creating"
 import { community_channels_forum_add_attachment } from "#paraglide/messages/community_channels_forum_add_attachment"
 import { community_channels_forum_body_placeholder } from "#paraglide/messages/community_channels_forum_body_placeholder"
+import { community_channels_forum_cancel_post } from "#paraglide/messages/community_channels_forum_cancel_post"
 import { community_channels_forum_create_post_aria } from "#paraglide/messages/community_channels_forum_create_post_aria"
 import { community_channels_forum_new_post_placeholder } from "#paraglide/messages/community_channels_forum_new_post_placeholder"
 import { community_channels_forum_upload_file } from "#paraglide/messages/community_channels_forum_upload_file"
@@ -252,7 +254,7 @@ export function CreateForumThread({
             type="button"
             onClick={onCancelGuarded}
             className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-            tooltip="Cancel post"
+            tooltip={community_channels_forum_cancel_post()}
           >
             <X className="size-5" />
           </IconButton>
@@ -285,7 +287,9 @@ export function CreateForumThread({
             onClick={() => bodyComposerRef.current?.submitNow()}
             disabled={!canSubmit || isSubmitting}
           >
-            {isSubmitting ? "Creating…" : "Create post"}
+            {isSubmitting
+              ? community_channels_dm_mention_creating()
+              : community_channels_forum_create_post_aria()}
           </Button>
         </div>
       </div>

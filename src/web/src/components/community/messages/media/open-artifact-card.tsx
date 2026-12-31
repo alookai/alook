@@ -1,6 +1,7 @@
 "use client"
 
 import { community_messages_action_open } from "#paraglide/messages/community_messages_action_open"
+import { community_messages_artifact_close_label } from "#paraglide/messages/community_messages_artifact_close_label"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useRef, useState } from "react"
 import { preconnect } from "react-dom"
@@ -250,7 +251,7 @@ export function OpenArtifactCard({
         if (openPane && onOpen) {
           openPane({
             key: `page:${page.id}`,
-            title: page.title || "Page",
+            title: page.title || community_messages_artifact_close_label(),
             icon: isSlides ? "slides" : isDoc ? "doc" : isDashboard ? "diagram" : "page",
             body: close => <LazyOpenArtifactSheet page={target} open loadControl={{ active: true, dismiss: close }}
               onOpenChange={next => { if (!next) close() }} />,

@@ -1,6 +1,10 @@
 "use client"
 
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
+import { community_messages_route_open_error } from "#paraglide/messages/community_messages_route_open_error"
 import { community_messages_route_open_inbox } from "#paraglide/messages/community_messages_route_open_inbox"
+import { community_messages_route_unavailable } from "#paraglide/messages/community_messages_route_unavailable"
 import { AlertCircle } from "@/components/icons/lucide";
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -133,9 +137,15 @@ export function MessageRoute({ messageId }: { messageId: string }) {
   const unavailable = query.error instanceof ApiError && [403, 404].includes(query.error.status)
   return <main className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
     <div data-slot="empty-state-icon" className="grid size-14 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"><AlertCircle className="size-7" aria-hidden /></div>
-    <p role="alert" data-testid={tid.messageRouteAlert(messageId)} className="text-sm text-muted-foreground">{unavailable ? "This conversation is unavailable." : "Could not open this conversation."}</p>
+    <p role="alert" data-testid={tid.messageRouteAlert(messageId)} className="text-sm text-muted-foreground">
+      {unavailable ? community_messages_route_unavailable() : community_messages_route_open_error()}
+    </p>
     <div className="flex gap-2">
-      {!unavailable && <Button variant="outline" size="lg" disabled={query.isFetching} onClick={() => void query.refetch()}>{query.isFetching ? "Retrying…" : "Retry"}</Button>}
+      {!unavailable && (
+        <Button variant="outline" size="lg" disabled={query.isFetching} onClick={() => void query.refetch()}>
+          {query.isFetching ? common_state_retrying() : common_action_retry()}
+        </Button>
+      )}
       <Button size="lg" onClick={openInbox}>{community_messages_route_open_inbox()}</Button>
     </div>
   </main>

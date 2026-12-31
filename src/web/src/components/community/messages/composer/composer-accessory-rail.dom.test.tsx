@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import type { ScrollIndicatorState } from "@/hooks/community/use-conversation-scroll"
-import { ComposerAccessoryRail } from "./composer-accessory-rail"
+import { MAX_FORWARDED_MESSAGES } from "@alook/shared"
+import { ComposerAccessoryRail, MessageSelectionFooter } from "./composer-accessory-rail"
 import { ConversationFooterShell, ConversationFooterSlotProvider, useConversationFooterSlot } from "./conversation-footer-shell"
 
 vi.mock("@/components/ui/number-ticker", () => ({
@@ -160,5 +161,24 @@ describe("ComposerAccessoryRail geometry", () => {
     })
     expect(parentRenders).toBe(1)
     expect(renderer.queryByTestId(tid.scrollToMyLastMessage)).toBeNull()
+  })
+
+  it("disables forward with localized limit aria-label when selection exceeds MAX_FORWARDED_MESSAGES", () => {
+    const view = render(
+      <MessageSelectionFooter
+        selectedCount={MAX_FORWARDED_MESSAGES + 1}
+        onCancel={vi.fn()}
+        onCopy={vi.fn()}
+        onForward={vi.fn()}
+        onShare={vi.fn()}
+      />,
+    )
+    const forward = view.getByTestId(tid.messageSelectionForward)
+    expect(forward).toBeDisabled()
+    expect(forward).toHaveAttribute(
+      "aria-label",
+      `Forward up to ${MAX_FORWARDED_MESSAGES} messages at a time`,
+    )
+    view.unmount()
   })
 })

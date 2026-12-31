@@ -1,5 +1,10 @@
 "use client"
 
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
+import { community_messages_copy_failed } from "#paraglide/messages/community_messages_copy_failed"
+import {
+  community_messages_html_preview_copy_failed,
+} from "#paraglide/messages/community_messages_html_preview_copy_failed"
 import { useState, type CSSProperties, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Check, Copy, WrapText, XIcon } from "@/components/icons/lucide"
@@ -273,8 +278,20 @@ function MessageBlockSheetContent({
             variant="ghost"
             size="icon-sm"
             data-testid={copyTestId}
-            tooltip={copyState === "copied" ? "Copied" : copyState === "failed" ? "Retry copy" : copyIdleLabel}
-            aria-label={copyState === "failed" ? "Copy failed" : copyState === "copied" ? "Copied" : copyIdleLabel}
+            tooltip={
+              copyState === "copied"
+                ? common_state_copied()
+                : copyState === "failed"
+                  ? community_messages_html_preview_copy_failed()
+                  : copyIdleLabel
+            }
+            aria-label={
+              copyState === "failed"
+                ? community_messages_copy_failed()
+                : copyState === "copied"
+                  ? common_state_copied()
+                  : copyIdleLabel
+            }
             onClick={() => void runCopy(onCopy)}
             className={cn(
               "size-10 rounded-lg sm:size-8",

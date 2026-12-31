@@ -1,4 +1,6 @@
 "use client"
+import { community_channels_conversation_aria } from "#paraglide/messages/community_channels_conversation_aria"
+import { home_demo_thread_title } from "#paraglide/messages/home_demo_thread_title"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
@@ -227,7 +229,7 @@ function ChannelRouteFrame(target: RouteTarget) {
           <section
             data-alook={isThread ? "thread-panel" : undefined}
             data-testid={isThread ? tid.threadSplitPanel : undefined}
-            aria-label={isThread ? "Thread" : "Conversation"}
+            aria-label={isThread ? home_demo_thread_title() : community_channels_conversation_aria()}
             className="flex min-h-0 min-w-0 flex-1 flex-col"
           >
             <ConversationActivityContext value={targetActivityActive}>

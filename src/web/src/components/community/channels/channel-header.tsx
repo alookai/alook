@@ -1,10 +1,36 @@
 "use client"
 
-import { community_members_leave } from "#paraglide/messages/community_members_leave"
-import { community_channels_delete_group } from "#paraglide/messages/community_channels_delete_group"
-import { community_channels_pinned_menu_item } from "#paraglide/messages/community_channels_pinned_menu_item"
-import { community_channels_threads } from "#paraglide/messages/community_channels_threads"
+import { common_action_back } from "#paraglide/messages/common_action_back"
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_label_name } from "#paraglide/messages/common_label_name"
+import { community_bots_local_triggers_delete_action } from "#paraglide/messages/community_bots_local_triggers_delete_action"
+import { community_bots_local_triggers_delete_title } from "#paraglide/messages/community_bots_local_triggers_delete_title"
+import { community_channels_delete_group } from "#paraglide/messages/community_channels_delete_group"
+import { community_channels_delete_group_desc } from "#paraglide/messages/community_channels_delete_group_desc"
+import { community_channels_group_dm_name_aria } from "#paraglide/messages/community_channels_group_dm_name_aria"
+import { community_channels_group_dm_name_placeholder } from "#paraglide/messages/community_channels_group_dm_name_placeholder"
+import { community_channels_leave_channel_title } from "#paraglide/messages/community_channels_leave_channel_title"
+import { community_channels_leave_group_desc } from "#paraglide/messages/community_channels_leave_group_desc"
+import { community_channels_leave_target_title } from "#paraglide/messages/community_channels_leave_target_title"
+import { community_channels_leave_thread_desc } from "#paraglide/messages/community_channels_leave_thread_desc"
+import { community_channels_leave_thread_title } from "#paraglide/messages/community_channels_leave_thread_title"
+import { community_channels_mute_channel } from "#paraglide/messages/community_channels_mute_channel"
+import { community_channels_mute_group } from "#paraglide/messages/community_channels_mute_group"
+import { community_channels_mute_thread } from "#paraglide/messages/community_channels_mute_thread"
+import { community_channels_notif_currently } from "#paraglide/messages/community_channels_notif_currently"
+import { community_channels_pinned_menu_item } from "#paraglide/messages/community_channels_pinned_menu_item"
+import { community_channels_rename_chat_topic_aria } from "#paraglide/messages/community_channels_rename_chat_topic_aria"
+import { community_channels_rename_thread_aria } from "#paraglide/messages/community_channels_rename_thread_aria"
+import { community_channels_rename_thread_title } from "#paraglide/messages/community_channels_rename_thread_title"
+import { community_channels_rename_topic_placeholder } from "#paraglide/messages/community_channels_rename_topic_placeholder"
+import { community_channels_retry_title } from "#paraglide/messages/community_channels_retry_title"
+import { community_channels_threads } from "#paraglide/messages/community_channels_threads"
+import { community_channels_unmute_channel } from "#paraglide/messages/community_channels_unmute_channel"
+import { community_channels_unmute_group } from "#paraglide/messages/community_channels_unmute_group"
+import { community_channels_unmute_thread } from "#paraglide/messages/community_channels_unmute_thread"
+import { community_machines_accounts_rename } from "#paraglide/messages/community_machines_accounts_rename"
+import { community_members_leave } from "#paraglide/messages/community_members_leave"
+import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
@@ -163,7 +189,15 @@ export function ChannelHeader({
   const leading = (
     <span data-channel-header-full className="contents">
       {onBack && (
-        <IconButton variant="ghost" size="icon-sm" onClick={onBack} className="text-muted-foreground hover:text-foreground" tooltip="Back"><ChevronLeft className="size-5" /></IconButton>
+        <IconButton
+          variant="ghost"
+          size="icon-sm"
+          onClick={onBack}
+          className="text-muted-foreground hover:text-foreground"
+          tooltip={common_action_back()}
+        >
+          <ChevronLeft className="size-5" />
+        </IconButton>
       )}
       {mobileBack && <MessageHeaderMobileBack onNavigate={mobileBack} display={mobileBackDisplay} />}
     </span>
@@ -238,10 +272,18 @@ export function ChannelHeader({
         </span>
       )}
       {badge}
-      {titleState === "unavailable" && onRetryTitle && <IconButton variant="ghost" size="icon-sm"
-        className="size-11 sm:size-7" tooltip="Retry title" disabled={retryingTitle} onClick={onRetryTitle}>
-        <RotateCcw className="size-4" />
-      </IconButton>}
+      {titleState === "unavailable" && onRetryTitle && (
+        <IconButton
+          variant="ghost"
+          size="icon-sm"
+          className="size-11 sm:size-7"
+          tooltip={community_channels_retry_title()}
+          disabled={retryingTitle}
+          onClick={onRetryTitle}
+        >
+          <RotateCcw className="size-4" />
+        </IconButton>
+      )}
       {canRename && onRename && (
         <span data-channel-header-full className="contents">
           <IconButton
@@ -250,7 +292,7 @@ export function ChannelHeader({
             data-testid={allowFreeformRename && !secondaryTopic ? tid.groupDmHeaderRename : undefined}
             onClick={() => setRenameOpen(true)}
             className={`text-muted-foreground hover:text-foreground ${mobileBack ? "hidden sm:inline-flex" : ""}`}
-            tooltip="Rename"
+            tooltip={community_machines_accounts_rename()}
           >
             <Pencil className="size-3.5" />
           </IconButton>
@@ -420,7 +462,7 @@ function ChannelOverflowMenu({
           {onMobileRename && (
             <DropdownMenuItem className="sm:hidden" onClick={onMobileRename}>
               <Pencil className="size-4" />
-              <span className="flex-1">{mobileRenameLabel ?? "Rename"}</span>
+              <span className="flex-1">{mobileRenameLabel ?? community_machines_accounts_rename()}</span>
             </DropdownMenuItem>
           )}
           {(hasLeaveAction || hasDissolveAction || hasDeleteAction || leaveDisabledReason)
@@ -457,7 +499,9 @@ function ChannelOverflowMenu({
               onClick={() => setConfirmTarget({ channel, mode: "delete" })}
             >
               <Trash2 className="size-4" />
-              <span className="flex-1">{deleteLabel ?? "Delete"}</span>
+              <span className="flex-1">
+                {deleteLabel ?? community_bots_local_triggers_delete_action()}
+              </span>
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>
@@ -465,32 +509,31 @@ function ChannelOverflowMenu({
       {confirmOpen && (() => {
         const copy = confirmMode === "dissolve"
           ? {
-              title: `Delete ${channel}?`,
-              description: "This permanently deletes the group chat, all messages, and attachments"
-                + " for every member. This action cannot be undone.",
-              confirmLabel: "Delete group",
+              title: community_bots_local_triggers_delete_title({ name: channel }),
+              description: community_channels_delete_group_desc(),
+              confirmLabel: community_channels_delete_group(),
               loadingLabel: "Deleting…",
               disabled: !onDissolve,
             }
           : confirmMode === "delete"
             ? {
-                title: deleteTitle ?? `Delete ${channel}?`,
+                title: deleteTitle ?? community_bots_local_triggers_delete_title({ name: channel }),
                 description: deleteDescription ?? DELETE_BOT_CHAT_DIALOG_COPY.description,
-                confirmLabel: deleteLabel ?? "Delete",
+                confirmLabel: deleteLabel ?? community_bots_local_triggers_delete_action(),
                 loadingLabel: "Deleting…",
                 disabled: !onDelete,
               }
             : {
                 title:
                   conversationKind === "channel"
-                    ? `Leave /${channel}?`
+                    ? community_channels_leave_channel_title({ name: channel })
                     : conversationKind === "thread"
-                      ? `Leave "${channel}"?`
-                      : `Leave ${channel}?`,
+                      ? community_channels_leave_thread_title({ name: channel })
+                      : community_channels_leave_target_title({ name: channel }),
                 description: leaveDescription ?? (kind === "thread"
-                  ? "You'll stop receiving notifications for new replies."
-                  : "You'll lose access until you're added back."),
-                confirmLabel: "Leave",
+                  ? community_channels_leave_thread_desc()
+                  : community_channels_leave_group_desc()),
+                confirmLabel: community_members_leave(),
                 loadingLabel: "Leaving…",
                 disabled: !onLeave,
               }
@@ -580,7 +623,11 @@ function ChannelNotifDropdown({
       ? [{
           value: USE_SERVER_DEFAULT,
           label: defaultLabel,
-          hint: defaultHint ?? (inheritedOption ? `Currently: ${inheritedOption.label}` : undefined),
+          hint: defaultHint ?? (
+            inheritedOption
+              ? community_channels_notif_currently({ label: inheritedOption.label })
+              : undefined
+          ),
         }]
       : []),
     ...NOTIF_LEVELS.map((l) => ({ value: l.display, label: l.label, hint: l.hint })),
@@ -594,7 +641,12 @@ function ChannelNotifDropdown({
       : conversationKind === "thread"
         ? "Thread"
         : "Channel"
-  const scopeNoun = scopePrefix.toLowerCase()
+  const muteToggleLabel =
+    conversationKind === "group"
+      ? (isMuted ? community_channels_unmute_group() : community_channels_mute_group())
+      : conversationKind === "thread"
+        ? (isMuted ? community_channels_unmute_thread() : community_channels_mute_thread())
+        : (isMuted ? community_channels_unmute_channel() : community_channels_mute_channel())
   const notifLabel = `${scopePrefix} notifications`
   const tooltipLabel = isMuted
     ? `${notifLabel} · Muted`
@@ -628,7 +680,7 @@ function ChannelNotifDropdown({
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuItem onClick={() => onSetLevel?.(isMuted ? unmuteTarget : MUTED_LEVEL)}>
           {isMuted ? <Bell className="size-4" /> : <BellOff className="size-4" />}
-          <span>{isMuted ? `Unmute ${scopeNoun}` : `Mute ${scopeNoun}`}</span>
+          <span>{muteToggleLabel}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup
@@ -703,12 +755,21 @@ function HeaderRenameDialog({
     <CreateDialogShell
       open
       onClose={() => { if (!saving) onOpenChange(false) }}
-      title={dialogTitle ?? "Rename Thread"}
+      title={dialogTitle ?? community_channels_rename_thread_title()}
       mutedTitle={false}
       footer={(
         <>
-          <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
-          <Button size="sm" data-testid={freeform ? tid.groupDmRenameSubmit : undefined} onClick={() => void save()} disabled={!validDraft || !dirty || saving}>Save</Button>
+          <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={saving}>
+            {common_action_cancel()}
+          </Button>
+          <Button
+            size="sm"
+            data-testid={freeform ? tid.groupDmRenameSubmit : undefined}
+            onClick={() => void save()}
+            disabled={!validDraft || !dirty || saving}
+          >
+            {tools_codex_save_prefix().trim()}
+          </Button>
         </>
       )}
     >
@@ -723,8 +784,20 @@ function HeaderRenameDialog({
             maxLength={freeform ? maxFreeformLength : undefined}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(event) => onEnterSubmit(() => { void save() })(event)}
-            placeholder={isTopic ? "Topic name" : freeform ? "Group name (optional)" : "thread-name"}
-            aria-label={isTopic ? "Chat topic" : freeform ? "Group name" : "Thread name"}
+            placeholder={
+              isTopic
+                ? community_channels_rename_topic_placeholder()
+                : freeform
+                  ? community_channels_group_dm_name_placeholder()
+                  : "thread-name"
+            }
+            aria-label={
+              isTopic
+                ? community_channels_rename_chat_topic_aria()
+                : freeform
+                  ? community_channels_group_dm_name_aria()
+                  : community_channels_rename_thread_aria()
+            }
             className="h-10"
             autoFocus
           />

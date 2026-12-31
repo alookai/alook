@@ -1,10 +1,6 @@
 "use client"
 
-import { common_action_more } from "#paraglide/messages/common_action_more"
-import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
-import { community_messages_action_add_reaction } from "#paraglide/messages/community_messages_action_add_reaction"
-import { community_messages_deleted } from "#paraglide/messages/community_messages_deleted"
-import { community_messages_view_thread } from "#paraglide/messages/community_messages_view_thread"
+import * as msg from "#paraglide/messages"
 import { memo, useRef, useState } from "react"
 import { SmilePlus, MessagesSquare, Pin, Reply, MoreHorizontal, X, Share, ChevronRight, Copy } from "@/components/icons/lucide"
 import { MutedSystemEventRow } from "./muted-system-event"
@@ -125,7 +121,7 @@ function InlineReactionAddControl({
       size="icon-xs"
       data-message-reaction-add=""
       className="h-6 w-7 rounded-md text-muted-foreground hover:text-foreground"
-      aria-label={community_messages_action_add_reaction()}
+      aria-label={msg.community_messages_action_add_reaction()}
       onClick={!mounted && !preview ? () => handleOpenChange(true) : undefined}
       onBlur={!open && pickerMounted ? () => setPickerMounted(false) : undefined}
     >
@@ -155,7 +151,7 @@ function InlineReactionAddControl({
   return (
     <Tooltip>
       {reactionAddPicker}
-      <TooltipContent>{community_messages_action_add_reaction()}</TooltipContent>
+      <TooltipContent>{msg.community_messages_action_add_reaction()}</TooltipContent>
     </Tooltip>
   )
 }
@@ -201,7 +197,7 @@ function MessageHoverToolbar({
       size="icon-sm"
       data-testid={tid.reactionAdd(messageId)}
       className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-expanded:text-foreground"
-      aria-label={community_messages_action_add_reaction()}
+      aria-label={msg.community_messages_action_add_reaction()}
     >
       <SmilePlus className="size-4" />
     </Button>
@@ -210,14 +206,17 @@ function MessageHoverToolbar({
     <Button
       variant="ghost"
       size="icon-sm"
-      aria-label={common_action_more()}
+      aria-label={msg.common_action_more()}
       className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-expanded:text-foreground"
     />
   )
   return (
     <div data-message-controls="" className={`absolute right-2 z-20 flex items-center gap-1 rounded-lg border border-border/60 bg-card px-2 py-1 shadow-(--e1) transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${insetToolbar ? "top-1" : grouped ? "bottom-full" : hasReplyTo ? "top-5" : "-top-2"} ${toolbarOpen ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-0.5 opacity-0 delay-100 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 group-hover:delay-0 focus-within:pointer-events-auto focus-within:translate-y-0 focus-within:opacity-100 focus-within:delay-0"}`}>
       {seq != null && seq > 0 && (
-        <span className="mr-0.5 select-none font-mono text-xs text-muted-foreground" aria-label={`Message ${seq}`}>
+        <span
+          className="mr-0.5 select-none font-mono text-xs text-muted-foreground"
+          aria-label={msg.community_messages_seq_aria({ seq })}
+        >
           <span className="opacity-60">#</span>{seq}
         </span>
       )}
@@ -227,7 +226,7 @@ function MessageHoverToolbar({
             <EmojiPickerPopover side="bottom" align="end" onPick={(e) => onReact(e)} onOpenChange={setToolbarOpen}>
               <TooltipTrigger render={reactButton} />
             </EmojiPickerPopover>
-            <TooltipContent>{community_messages_action_add_reaction()}</TooltipContent>
+            <TooltipContent>{msg.community_messages_action_add_reaction()}</TooltipContent>
           </Tooltip>
         ) : (
           <EmojiPickerPopover side="bottom" align="end" onPick={(e) => onReact(e)} onOpenChange={setToolbarOpen}>
@@ -236,12 +235,24 @@ function MessageHoverToolbar({
         )
       )}
       {onReply && (
-        <IconButton variant="ghost" size="icon-sm" onClick={onReply} className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" tooltip="Reply">
+        <IconButton
+          variant="ghost"
+          size="icon-sm"
+          onClick={onReply}
+          className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          tooltip={msg.community_messages_action_reply()}
+        >
           <Reply className="size-4" />
         </IconButton>
       )}
       {showQuickCopy && onCopy && (
-        <IconButton variant="ghost" size="icon-sm" onClick={() => onCopy()} className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" tooltip="Copy text">
+        <IconButton
+          variant="ghost"
+          size="icon-sm"
+          onClick={() => onCopy()}
+          className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          tooltip={msg.community_messages_action_copy_text()}
+        >
           <Copy className="size-4" />
         </IconButton>
       )}
@@ -256,7 +267,11 @@ function MessageHoverToolbar({
             + "hover:bg-accent hover:text-foreground focus-visible:ring-2 "
             + "focus-visible:ring-ring focus-visible:outline-none"
           }
-          tooltip={onEnterSelect ? "Select messages" : "Share message"}
+          tooltip={
+            onEnterSelect
+              ? msg.community_messages_action_select_messages()
+              : msg.community_messages_action_share_message()
+          }
         >
           <Share className="size-4" />
         </IconButton>
@@ -267,7 +282,7 @@ function MessageHoverToolbar({
             <DropdownMenuTrigger render={<TooltipTrigger render={moreButton} />}>
               <MoreHorizontal className="size-4" />
             </DropdownMenuTrigger>
-            <TooltipContent>{common_action_more()}</TooltipContent>
+            <TooltipContent>{msg.common_action_more()}</TooltipContent>
           </Tooltip>
         ) : (
           <DropdownMenuTrigger render={moreButton}>
@@ -567,8 +582,8 @@ function useMessageRowView({
                   "focus-visible:-outline-offset-2 focus-visible:outline-ring",
                 ].join(" ")}
                 aria-label={onMentionAuthor
-                  ? `Open ${authorName} profile; long press to mention`
-                  : `Open ${authorName} profile`}
+                  ? msg.community_messages_author_open_profile_mention_aria({ author: authorName })
+                  : msg.community_messages_author_open_profile_aria({ author: authorName })}
               >
                 <Avatar label={authorAvatar} seed={m.authorId ?? m.avatarSeed} size={avatarSize} />
               </button>
@@ -751,14 +766,16 @@ function useMessageRowView({
                           className="col-start-1 row-start-1 min-w-0 truncate text-muted-foreground transition-opacity duration-100 motion-reduce:transition-none group-hover/thread:opacity-0"
                           suppressHydrationWarning
                         >
-                          · Last reply {formatMessageTime(m.thread.lastReplyAt)}
+                          {msg.community_messages_thread_last_reply({
+                            time: formatMessageTime(m.thread.lastReplyAt),
+                          })}
                         </span>
                         <span
                           aria-hidden="true"
                           data-thread-pill-cta=""
                           className="col-start-1 row-start-1 min-w-0 truncate whitespace-nowrap text-muted-foreground opacity-0 transition-opacity duration-100 motion-reduce:transition-none group-hover/thread:opacity-100"
                         >
-                          · View thread
+                          {`· ${msg.community_messages_view_thread()}`}
                         </span>
                       </>
                     ) : (
@@ -766,14 +783,14 @@ function useMessageRowView({
                         data-thread-pill-cta=""
                         className="col-start-1 row-start-1 min-w-0 truncate whitespace-nowrap text-muted-foreground"
                       >
-                        · View thread
+                        {`· ${msg.community_messages_view_thread()}`}
                       </span>
                     )}
                   </span>
                   {m.thread.pinnedAt && (
                     <Pin
                       data-testid={tid.messageThreadPinnedBadge(m.thread.id)}
-                      aria-label="Pinned"
+                      aria-label={msg.common_label_pinned()}
                       className="size-3 shrink-0 text-primary"
                     />
                   )}
@@ -788,11 +805,11 @@ function useMessageRowView({
             {m.failed && (
               <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
                 <Button variant="ghost" size="sm" onClick={onRetry} className="h-auto min-h-11 items-center gap-2 p-2 text-xs whitespace-normal sm:min-h-0">
-                  <X className="size-3.5" /> Message failed to send. Click to retry.
+                  <X className="size-3.5" /> <span>{msg.community_messages_failed_retry_prompt()}</span>
                 </Button>
                 {onDismiss && (
                   <Button variant="ghost" size="sm" onClick={onDismiss} className="h-auto min-h-11 p-2 text-xs text-muted-foreground sm:min-h-0">
-                    Dismiss
+                    {msg.tools_shell_dismiss()}
                   </Button>
                 )}
               </div>
@@ -887,7 +904,7 @@ function DeletedMessageRow({
         />
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <p className="text-sm italic text-muted-foreground">{community_messages_deleted()}</p>
+        <p className="text-sm italic text-muted-foreground">{msg.community_messages_deleted()}</p>
         {m.thread && !compact && onOpenThread && (
           <div className="flex w-full min-w-0 items-start gap-1">
             <span
@@ -905,11 +922,11 @@ function DeletedMessageRow({
               <span className="shrink-0 whitespace-nowrap font-medium text-primary">
                 {m.thread.messageCount} {m.thread.messageCount === 1 ? "reply" : "replies"}
               </span>
-              <span className="text-muted-foreground">{community_messages_view_thread()}</span>
+              <span className="text-muted-foreground">{msg.community_messages_view_thread()}</span>
               {m.thread.pinnedAt && (
                 <Pin
                   data-testid={tid.messageThreadPinnedBadge(m.thread.id)}
-                  aria-label={common_label_pinned()}
+                  aria-label={msg.common_label_pinned()}
                   className="size-3 shrink-0 text-primary"
                 />
               )}

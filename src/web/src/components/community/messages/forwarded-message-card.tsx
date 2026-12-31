@@ -1,5 +1,6 @@
 "use client"
 
+import { community_messages_forwarded_many_title } from "#paraglide/messages/community_messages_forwarded_many_title"
 import { community_messages_forwarded_more_count } from "#paraglide/messages/community_messages_forwarded_more_count"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import type { ReactNode } from "react"
@@ -24,7 +25,7 @@ function useForwardedPane() {
     if (!open || !target.messageId) return fallback(target)
     open({
       key: `message:forwarded:${target.messageId}`,
-      title: "Forwarded messages",
+      title: community_messages_forwarded_many_title(),
       icon: "forwarded",
       forwarded: target,
     })

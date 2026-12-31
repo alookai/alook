@@ -1,20 +1,35 @@
 "use client"
 
+import {
+  community_bots_local_triggers_delete_title,
+} from "#paraglide/messages/community_bots_local_triggers_delete_title"
 import { community_channels_add_channel } from "#paraglide/messages/community_channels_add_channel"
 import { community_channels_bot_privacy } from "#paraglide/messages/community_channels_bot_privacy"
 import { community_channels_create_category } from "#paraglide/messages/community_channels_create_category"
 import { community_channels_create_channel } from "#paraglide/messages/community_channels_create_channel"
+import { community_channels_delete_category } from "#paraglide/messages/community_channels_delete_category"
 import { community_channels_delete_category_desc } from "#paraglide/messages/community_channels_delete_category_desc"
+import { community_channels_delete_channel } from "#paraglide/messages/community_channels_delete_channel"
 import { community_channels_delete_channel_desc } from "#paraglide/messages/community_channels_delete_channel_desc"
+import { community_channels_delete_channel_title } from "#paraglide/messages/community_channels_delete_channel_title"
+import { community_channels_empty_admin_desc } from "#paraglide/messages/community_channels_empty_admin_desc"
+import { community_channels_empty_member_desc } from "#paraglide/messages/community_channels_empty_member_desc"
 import { community_channels_invites } from "#paraglide/messages/community_channels_invites"
+import { community_channels_leave_target_title } from "#paraglide/messages/community_channels_leave_target_title"
+import {
+  community_channels_loading_server_channels,
+} from "#paraglide/messages/community_channels_loading_server_channels"
 import { community_channels_no_channels } from "#paraglide/messages/community_channels_no_channels"
 import { community_channels_overview } from "#paraglide/messages/community_channels_overview"
-import { community_shell_rail_server_settings } from "#paraglide/messages/community_shell_rail_server_settings"
 import { community_channels_trust } from "#paraglide/messages/community_channels_trust"
 import { community_shell_rail_leave_server } from "#paraglide/messages/community_shell_rail_leave_server"
 import { community_shell_rail_leave_server_desc } from "#paraglide/messages/community_shell_rail_leave_server_desc"
-import { community_shell_rail_notification_settings } from "#paraglide/messages/community_shell_rail_notification_settings"
+import {
+  community_shell_rail_notification_settings,
+} from "#paraglide/messages/community_shell_rail_notification_settings"
+import { community_shell_rail_server_settings } from "#paraglide/messages/community_shell_rail_server_settings"
 import { community_shell_server_no_channels } from "#paraglide/messages/community_shell_server_no_channels"
+import { home_demo_invite_server_aria } from "#paraglide/messages/home_demo_invite_server_aria"
 import { home_demo_members_title } from "#paraglide/messages/home_demo_members_title"
 import { overlayLoad } from "@/lib/overlay-load"
 import type { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu"
@@ -413,8 +428,8 @@ function ChannelSidebarContent({
             label={community_shell_server_no_channels()}
             description={
               isAdmin && onCreateChannel
-                ? "Create a channel to get started."
-                : "Channels will appear here once an admin adds them."
+                ? community_channels_empty_admin_desc()
+                : community_channels_empty_member_desc()
             }
             actionClassName="sm:hidden"
             action={
@@ -430,7 +445,7 @@ function ChannelSidebarContent({
                   }}
                 >
                   <Plus aria-hidden="true" className="size-4" />
-                  Create channel
+                  <span>{community_channels_create_channel()}</span>
                 </Button>
               ) : undefined
             }
@@ -712,7 +727,7 @@ function ChannelSidebarContent({
                 onClick={() => onInvitePopoverOpenChange?.(true)}
                 disabled={!onInvitePopoverOpenChange}
                 className="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground sm:size-7 enabled:hover:bg-accent enabled:hover:text-foreground disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                tooltip="Invite to server"
+                tooltip={home_demo_invite_server_aria()}
               >
                 <UserPlus className="size-4" />
               </IconButton>
@@ -814,9 +829,9 @@ function ChannelSidebarContent({
         <ConfirmDialog
           open
           onOpenChange={(open) => { if (!open) setDialog(null) }}
-          title={`Delete /${dialog.channelName}?`}
+          title={community_channels_delete_channel_title({ name: dialog.channelName })}
           description={community_channels_delete_channel_desc()}
-          confirmLabel="Delete channel"
+          confirmLabel={community_channels_delete_channel()}
           onConfirm={() => {
             const targetId = dialog.channelId
             setDialog(null)
@@ -828,9 +843,9 @@ function ChannelSidebarContent({
         <ConfirmDialog
           open
           onOpenChange={(open) => { if (!open) setDialog(null) }}
-          title={`Delete ${dialog.categoryName}?`}
+          title={community_bots_local_triggers_delete_title({ name: dialog.categoryName })}
           description={community_channels_delete_category_desc()}
-          confirmLabel="Delete category"
+          confirmLabel={community_channels_delete_category()}
           onConfirm={() => {
             const targetId = dialog.categoryId
             setDialog(null)
@@ -842,9 +857,9 @@ function ChannelSidebarContent({
         <ConfirmDialog
           open
           onOpenChange={(open) => { if (!open) setDialog(null) }}
-          title={`Leave ${serverName}?`}
+          title={community_channels_leave_target_title({ name: serverName })}
           description={community_shell_rail_leave_server_desc()}
-          confirmLabel="Leave server"
+          confirmLabel={community_shell_rail_leave_server()}
           confirmVariant="destructive"
           onConfirm={() => {
             setDialog(null)
@@ -876,7 +891,7 @@ export function ChannelSidebarSkeleton({
       data-skeleton-group=""
       data-testid={targetServerId ? tid.channelSidebarPending(targetServerId) : undefined}
       data-pending-server-id={targetServerId}
-      aria-label={targetServerId ? "Loading server channels" : undefined}
+      aria-label={targetServerId ? community_channels_loading_server_channels() : undefined}
       aria-busy={targetServerId ? true : undefined}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >

@@ -1,6 +1,9 @@
 "use client"
 
 import { community_messages_original_deleted } from "#paraglide/messages/community_messages_original_deleted"
+import {
+  community_messages_reply_show_original_named_aria,
+} from "#paraglide/messages/community_messages_reply_show_original_named_aria"
 import { memo } from "react"
 import { ChevronDown } from "@/components/icons/lucide"
 import { Avatar } from "../community-avatar"
@@ -74,7 +77,10 @@ function ChainRootReplyHeader({
         <button
           type="button"
           data-slot="message-chain-reply-quote"
-          aria-label={`Show original message: @${authorName} ${replyTo.text}`}
+          aria-label={community_messages_reply_show_original_named_aria({
+            author: authorName,
+            text: replyTo.text,
+          })}
           onClick={() => onJumpTo?.(replyTo.id)}
           className={cn(
             rowClass,

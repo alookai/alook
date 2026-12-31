@@ -1,6 +1,7 @@
 "use client"
 
 import { community_messages_media_play_video } from "#paraglide/messages/community_messages_media_play_video"
+import { community_messages_media_play_video_aria } from "#paraglide/messages/community_messages_media_play_video_aria"
 import { community_messages_media_retry_download } from "#paraglide/messages/community_messages_media_retry_download"
 import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared/constants/community"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
@@ -128,8 +129,14 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
       )
     }
     const startButton = (
-      <button type="button" className="alook-video-start" aria-label={`Play video ${attachment.name}`}
-        onFocus={preload} onTouchStart={preload} onClick={() => setIntent({ mode: "play", clickedAt: analyticsNowMs() })}>
+      <button
+        type="button"
+        className="alook-video-start"
+        aria-label={community_messages_media_play_video_aria({ name: attachment.name })}
+        onFocus={preload}
+        onTouchStart={preload}
+        onClick={() => setIntent({ mode: "play", clickedAt: analyticsNowMs() })}
+      >
         <span className="alook-video-start-badge"><Play /></span>
       </button>
     )

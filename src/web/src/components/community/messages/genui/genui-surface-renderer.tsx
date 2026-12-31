@@ -1,7 +1,13 @@
 "use client"
 
-import { community_messages_genui_action_error_title } from "#paraglide/messages/community_messages_genui_action_error_title"
-import { community_messages_genui_render_error_title } from "#paraglide/messages/community_messages_genui_render_error_title"
+import {
+  community_messages_genui_action_error_title,
+} from "#paraglide/messages/community_messages_genui_action_error_title"
+import {
+  community_messages_genui_render_error_title,
+} from "#paraglide/messages/community_messages_genui_render_error_title"
+import { community_messages_genui_reply_error } from "#paraglide/messages/community_messages_genui_reply_error"
+import { community_messages_genui_reply_sending } from "#paraglide/messages/community_messages_genui_reply_sending"
 import { useCallback, useId, useMemo, useRef, useState, type Ref } from "react"
 import { LoaderCircle, OctagonAlert } from "lucide-react"
 import { toast } from "sonner"
@@ -427,8 +433,8 @@ export function GenUiSurfaceRenderer({
           )}
           <span className="min-w-0 truncate">
             {effectiveReplyState.status === "sending"
-              ? "Sending reply…"
-              : effectiveReplyState.text || "Could not send reply"}
+              ? community_messages_genui_reply_sending()
+              : effectiveReplyState.text || community_messages_genui_reply_error()}
           </span>
         </div>
       )}

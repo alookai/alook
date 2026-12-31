@@ -110,7 +110,7 @@ export function BotErrorCard({
         <button
           type="button"
           data-testid={tid.botErrorCardOpen}
-          aria-label={`${title} — open Bot Activity`}
+          aria-label={m.community_messages_bot_error_open_activity_aria({ title })}
           onClick={handleOpen}
           className="absolute inset-0 z-0 cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         />

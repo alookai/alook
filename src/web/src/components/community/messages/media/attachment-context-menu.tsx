@@ -1,8 +1,13 @@
 "use client"
 
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
-import { community_messages_action_open } from "#paraglide/messages/community_messages_action_open"
 import { common_action_share } from "#paraglide/messages/common_action_share"
+import { community_messages_action_open } from "#paraglide/messages/community_messages_action_open"
+import {
+  community_messages_attachment_actions_aria,
+} from "#paraglide/messages/community_messages_attachment_actions_aria"
+import { community_messages_memes_save } from "#paraglide/messages/community_messages_memes_save"
+import { community_messages_memes_saved } from "#paraglide/messages/community_messages_memes_saved"
 import { useState, type ReactElement } from "react"
 import { flushSync } from "react-dom"
 import { FolderOpen } from "lucide-react"
@@ -100,7 +105,8 @@ export function AttachmentContextMenu({
           if (touchInput) flushSync(() => setTouchInput(false))
         }}
       />
-      {!menuDisabled && <ContextMenuContent aria-label={`Attachment actions for ${attachmentName}`}>
+      {!menuDisabled && (
+        <ContextMenuContent aria-label={community_messages_attachment_actions_aria({ name: attachmentName })}>
         {!allowTouchMenu && hasPrimaryActions && (
           <ContextMenuItem disabled={!onOpen} onClick={onOpen}>
             <FolderOpen aria-hidden className="size-4" />
@@ -134,10 +140,11 @@ export function AttachmentContextMenu({
         {onSaveToMemes && (
           <ContextMenuItem disabled={savingToMemes || savedToMemes} onClick={onSaveToMemes}>
             {savedToMemes ? <Check aria-hidden className="size-4" /> : <Heart aria-hidden className="size-4" />}
-            <span>{savedToMemes ? "Saved to Memes" : "Save to Memes"}</span>
+            <span>{savedToMemes ? community_messages_memes_saved() : community_messages_memes_save()}</span>
           </ContextMenuItem>
         )}
-      </ContextMenuContent>}
+      </ContextMenuContent>
+      )}
     </ContextMenu>
   )
 }

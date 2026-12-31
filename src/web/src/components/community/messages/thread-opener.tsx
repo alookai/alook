@@ -1,6 +1,10 @@
 "use client"
 
 import { common_action_jump } from "#paraglide/messages/common_action_jump"
+import { community_messages_author_open_profile_aria } from "#paraglide/messages/community_messages_author_open_profile_aria"
+import {
+  community_messages_author_open_profile_mention_aria,
+} from "#paraglide/messages/community_messages_author_open_profile_mention_aria"
 import { community_messages_jump_to_message } from "#paraglide/messages/community_messages_jump_to_message"
 import { community_messages_original_deleted } from "#paraglide/messages/community_messages_original_deleted"
 import { community_messages_thread_original_unavailable } from "#paraglide/messages/community_messages_thread_original_unavailable"
@@ -196,8 +200,8 @@ export function ThreadOpener({
           {...avatarMention}
           className="shrink-0 self-start rounded-full outline-none select-none [-webkit-touch-callout:none] [-webkit-user-drag:none] focus-visible:ring-2 focus-visible:ring-ring"
           aria-label={mentionText && onInsertMentionText
-            ? `Open ${authorName} profile; long press to mention`
-            : `Open ${authorName} profile`}
+            ? community_messages_author_open_profile_mention_aria({ author: authorName })
+            : community_messages_author_open_profile_aria({ author: authorName })}
         >
           <Avatar label={avatarLabel} seed={msg.authorId} size={40} />
         </button>

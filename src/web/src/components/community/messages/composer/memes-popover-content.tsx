@@ -8,6 +8,7 @@ import { community_messages_memes_label } from "#paraglide/messages/community_me
 import { community_messages_memes_load_error } from "#paraglide/messages/community_messages_memes_load_error"
 import { community_messages_memes_remove } from "#paraglide/messages/community_messages_memes_remove"
 import { community_messages_memes_send_aria } from "#paraglide/messages/community_messages_memes_send_aria"
+import { community_messages_memes_send_named_aria } from "#paraglide/messages/community_messages_memes_send_named_aria"
 import { community_messages_memes_upload } from "#paraglide/messages/community_messages_memes_upload"
 import { useRef, useState } from "react"
 import { BUILTIN_MEMES, type BuiltinMemeResource, type CommunityMemeResource } from "@alook/shared"
@@ -177,7 +178,7 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
               return (
                 <button
                   key={meme.slug} type="button" data-testid={tid.memeTile(meme.slug)}
-                  aria-label={`Send ${meme.label} meme`} title={meme.label}
+                  aria-label={community_messages_memes_send_named_aria({ label: meme.label })} title={meme.label}
                   onClick={() => pickMeme(meme)}
                   className="flex aspect-square cursor-pointer items-center justify-center overflow-hidden rounded-lg p-0.5 transition-colors hover:bg-accent/70 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
                 >

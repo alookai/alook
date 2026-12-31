@@ -1,10 +1,14 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_action_share } from "#paraglide/messages/common_action_share"
+import {
+  community_messages_attachment_fallback_title,
+} from "#paraglide/messages/community_messages_attachment_fallback_title"
 import { community_messages_code_preview_loading } from "#paraglide/messages/community_messages_code_preview_loading"
 import { community_messages_pdf_loading } from "#paraglide/messages/community_messages_pdf_loading"
 import { community_messages_preview_loading } from "#paraglide/messages/community_messages_preview_loading"
 import { community_messages_preview_unavailable } from "#paraglide/messages/community_messages_preview_unavailable"
-import { common_action_share } from "#paraglide/messages/common_action_share"
 import { useCallback, useMemo, useState } from "react"
 import { EmptyState } from "../../empty-state"
 import { useQuery } from "@tanstack/react-query"
@@ -139,7 +143,7 @@ function AttachmentPreviewDownload({ attachment }: { attachment: FileAttachment 
             download.state.status === "downloading" && "animate-spin motion-reduce:animate-none",
           )}
         />
-        <span>{download.state.status === "downloading" ? "Cancel" : statusText ?? defaultLabel}</span>
+        <span>{download.state.status === "downloading" ? common_action_cancel() : statusText ?? defaultLabel}</span>
       </Button>
       {transfer.canShare && (
         <Button
@@ -369,7 +373,7 @@ export function AttachmentPreviewSheet({
           setRetainedData(null)
         }
       }}
-      title={selected?.name ?? "Attachment"}
+      title={selected?.name ?? community_messages_attachment_fallback_title()}
       description={[
         presentation?.category ? ATTACHMENT_CATEGORY_LABELS[presentation.category] ?? "File" : undefined,
         size,

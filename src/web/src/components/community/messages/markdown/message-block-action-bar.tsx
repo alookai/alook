@@ -1,6 +1,11 @@
 "use client"
 
+import { community_messages_zoom_in } from "#paraglide/messages/community_messages_zoom_in"
+import { community_messages_zoom_out } from "#paraglide/messages/community_messages_zoom_out"
+import { community_messages_zoom_reset } from "#paraglide/messages/community_messages_zoom_reset"
 import { createContext, useContext, useRef, useState, type MouseEventHandler, type ReactNode } from "react"
+import { MinusIcon, PlusIcon, RotateCcwIcon } from "@/components/icons/lucide"
+import { IconButton } from "@/components/ui/icon-button"
 import { Tooltip, TooltipContent } from "@/components/ui/tooltip"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
@@ -298,6 +303,62 @@ export function MessageBlockActionButton({
     <>
       {button}
       {tooltipPortal}
+    </>
+  )
+}
+
+export interface MermaidZoomControls {
+  canZoomOut: boolean
+  isDefault: boolean
+  canZoomIn: boolean
+  zoomOut: () => void
+  reset: () => void
+  zoomIn: () => void
+}
+
+export function renderMermaidZoomButtons({
+  zoom,
+  size,
+  className,
+  iconClassName,
+}: {
+  zoom: MermaidZoomControls
+  size: "icon" | "icon-sm"
+  className: string
+  iconClassName?: string
+}) {
+  return (
+    <>
+      <IconButton
+        variant="ghost"
+        size={size}
+        className={className}
+        tooltip={community_messages_zoom_out()}
+        disabled={!zoom.canZoomOut}
+        onClick={zoom.zoomOut}
+      >
+        <MinusIcon className={iconClassName} />
+      </IconButton>
+      <IconButton
+        variant="ghost"
+        size={size}
+        className={className}
+        tooltip={community_messages_zoom_reset()}
+        disabled={zoom.isDefault}
+        onClick={zoom.reset}
+      >
+        <RotateCcwIcon className={iconClassName} />
+      </IconButton>
+      <IconButton
+        variant="ghost"
+        size={size}
+        className={className}
+        tooltip={community_messages_zoom_in()}
+        disabled={!zoom.canZoomIn}
+        onClick={zoom.zoomIn}
+      >
+        <PlusIcon className={iconClassName} />
+      </IconButton>
     </>
   )
 }

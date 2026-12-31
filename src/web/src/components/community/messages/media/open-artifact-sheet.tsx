@@ -1,18 +1,41 @@
 "use client"
 
+import { auth_mobile_copy_link } from "#paraglide/messages/auth_mobile_copy_link"
+import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
-import { community_messages_on_this_page } from "#paraglide/messages/community_messages_on_this_page"
+import { common_action_share } from "#paraglide/messages/common_action_share"
+import { common_state_copied } from "#paraglide/messages/common_state_copied"
 import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
 import { community_messages_artifact_blocked_desc } from "#paraglide/messages/community_messages_artifact_blocked_desc"
 import { community_messages_artifact_blocked_title } from "#paraglide/messages/community_messages_artifact_blocked_title"
+import { community_messages_artifact_close_label } from "#paraglide/messages/community_messages_artifact_close_label"
 import { community_messages_artifact_confirm_aria } from "#paraglide/messages/community_messages_artifact_confirm_aria"
 import { community_messages_artifact_contents } from "#paraglide/messages/community_messages_artifact_contents"
+import {
+  community_messages_artifact_dashboard_desc,
+} from "#paraglide/messages/community_messages_artifact_dashboard_desc"
+import { community_messages_artifact_doc_desc } from "#paraglide/messages/community_messages_artifact_doc_desc"
+import { community_messages_artifact_loading_type } from "#paraglide/messages/community_messages_artifact_loading_type"
+import { community_messages_artifact_notify_bot } from "#paraglide/messages/community_messages_artifact_notify_bot"
+import {
+  community_messages_artifact_open_public_link,
+} from "#paraglide/messages/community_messages_artifact_open_public_link"
+import { community_messages_artifact_opening_type } from "#paraglide/messages/community_messages_artifact_opening_type"
 import { community_messages_artifact_public_link } from "#paraglide/messages/community_messages_artifact_public_link"
-import { community_messages_artifact_public_link_desc } from "#paraglide/messages/community_messages_artifact_public_link_desc"
-import { community_messages_artifact_quoted_message } from "#paraglide/messages/community_messages_artifact_quoted_message"
-import { community_messages_artifact_share_loading_aria } from "#paraglide/messages/community_messages_artifact_share_loading_aria"
+import {
+  community_messages_artifact_public_link_desc,
+} from "#paraglide/messages/community_messages_artifact_public_link_desc"
+import {
+  community_messages_artifact_quoted_message,
+} from "#paraglide/messages/community_messages_artifact_quoted_message"
+import { community_messages_artifact_send_update } from "#paraglide/messages/community_messages_artifact_send_update"
+import {
+  community_messages_artifact_share_loading_aria,
+} from "#paraglide/messages/community_messages_artifact_share_loading_aria"
+import { community_messages_artifact_slides_desc } from "#paraglide/messages/community_messages_artifact_slides_desc"
+import { community_messages_on_this_page } from "#paraglide/messages/community_messages_on_this_page"
+import { community_shell_feedback_send } from "#paraglide/messages/community_shell_feedback_send"
 import { download_state_loading } from "#paraglide/messages/download_state_loading"
-import { common_action_share } from "#paraglide/messages/common_action_share"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { useQuery } from "@tanstack/react-query"
@@ -101,7 +124,7 @@ function DocTocPopover({ headings }: { headings: DocHeading[] }) {
                   variant="ghost"
                   size="icon-sm"
                   ref={trigger}
-                  aria-label="Contents"
+                  aria-label={community_messages_artifact_contents()}
                   data-testid={tid.docTocTrigger}
                   className="size-11 sm:size-8"
                 />
@@ -277,14 +300,14 @@ function PageSharePopover({ pageId }: { pageId: string }) {
                   onClick={() => void handleCopy()}
                 >
                   {copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
-                  <span>{copied ? "Copied" : "Copy link"}</span>
+                  <span>{copied ? common_state_copied() : auth_mobile_copy_link()}</span>
                 </Button>
                 <IconButton
                   type="button"
                   size="icon-sm"
                   variant="outline"
                   data-testid={tid.openArtifactShareOpen}
-                  tooltip="Open public link"
+                  tooltip={community_messages_artifact_open_public_link()}
                   onClick={() => { void openMessageExternalLink({ href: shareUrl }) }}
                 >
                   <ExternalLink className="size-3.5" aria-hidden="true" />
@@ -385,7 +408,9 @@ export function OpenArtifactSheet({
                     {title}
                   </span>
                 )}
-                <SheetDescription className="sr-only">Document</SheetDescription>
+                <SheetDescription className="sr-only">
+                  {community_messages_artifact_doc_desc()}
+                </SheetDescription>
               </>
             )}
             tocTrigger={(headings) => <DocTocPopover headings={headings} />}
@@ -409,7 +434,9 @@ export function OpenArtifactSheet({
                     {title}
                   </span>
                 )}
-                <SheetDescription className="sr-only">Slide deck</SheetDescription>
+                <SheetDescription className="sr-only">
+                  {community_messages_artifact_slides_desc()}
+                </SheetDescription>
               </>
             )}
             shareTrigger={(pageId) => <PageSharePopover pageId={pageId} />}
@@ -426,7 +453,9 @@ export function OpenArtifactSheet({
             titleSlot={(title) => (
               <>
                 <SheetTitle className="sr-only">{title}</SheetTitle>
-                <SheetDescription className="sr-only">Live dashboard</SheetDescription>
+                <SheetDescription className="sr-only">
+                  {community_messages_artifact_dashboard_desc()}
+                </SheetDescription>
               </>
             )}
             shareTrigger={(pageId) => <PageSharePopover pageId={pageId} />}
@@ -581,7 +610,9 @@ function OpenArtifactSheetSurface({
 
   return (
     <>
-      <SheetTitle className="sr-only">{page?.title ?? "Page"}</SheetTitle>
+      <SheetTitle className="sr-only">
+        {page?.title ?? community_messages_artifact_close_label()}
+      </SheetTitle>
       <SheetDescription className="sr-only">{typeInfo.label}</SheetDescription>
 
       <ArtifactCornerActions
@@ -596,7 +627,7 @@ function OpenArtifactSheetSurface({
         {(tokenQuery.isPending || tokenQuery.isFetching) && (
           <PageLoadingOverlay
             compact
-            label={`Opening ${typeInfo.label}…`}
+            label={community_messages_artifact_opening_type({ label: typeInfo.label })}
             testId={tid.openArtifactStatus}
           />
         )}
@@ -640,7 +671,7 @@ function OpenArtifactSheetSurface({
             {!contentVisible && (
               <PageLoadingOverlay
                 compact
-                label={`Loading ${typeInfo.label}…`}
+                label={community_messages_artifact_loading_type({ label: typeInfo.label })}
                 testId={tid.publicPageLoading}
                 className="pointer-events-none absolute inset-0 z-10"
               />
@@ -669,7 +700,11 @@ function OpenArtifactSheetSurface({
                 className="flex flex-col gap-2.5 border-t border-border bg-card/95 px-4 py-3 backdrop-blur-xs"
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-foreground">{botName ? `Notify ${botName} from this page` : "Send update from this page"}</p>
+                  <p className="text-xs font-medium text-foreground">
+                    {botName
+                      ? community_messages_artifact_notify_bot({ bot: botName })
+                      : community_messages_artifact_send_update()}
+                  </p>
                   <ScrollArea className="mt-0.5 max-h-32">
                     <p className="whitespace-pre-wrap wrap-break-word text-xs text-muted-foreground">
                       {community_messages_artifact_quoted_message({ text: pendingSend.text })}
@@ -687,8 +722,14 @@ function OpenArtifactSheetSurface({
                   >
                     {common_action_cancel()}
                   </Button>
-                  <Button type="button" size="sm" data-testid={tid.openArtifactSendConfirm} disabled={sending} onClick={() => void confirmSend(pendingSend.reqId)}>
-                    {sending ? "Sending…" : "Send"}
+                  <Button
+                    type="button"
+                    size="sm"
+                    data-testid={tid.openArtifactSendConfirm}
+                    disabled={sending}
+                    onClick={() => void confirmSend(pendingSend.reqId)}
+                  >
+                    {sending ? auth_state_sending() : community_shell_feedback_send()}
                   </Button>
                 </div>
               </div>

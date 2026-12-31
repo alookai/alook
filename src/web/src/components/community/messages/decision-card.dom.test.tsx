@@ -720,4 +720,72 @@ describe("DecisionCard", () => {
     expect(view.getByTestId("dc-custom-footer")).toHaveTextContent("Custom footer")
     view.unmount()
   })
+
+  it("renders open-card responder counts and multi-question badge for non-assigned viewers", () => {
+    const oneResponder = render(
+      <DecisionCard
+        card={sampleCard({ assignees: [], respondedUserIds: ["u_alice"] })}
+        messageId="m_open_1"
+        authorId="bot_evan"
+        viewerUserId="u_bob"
+      />,
+    )
+    expect(oneResponder.getByTestId(tid.decisionCardResponders)).toHaveTextContent("1 person responded")
+    oneResponder.unmount()
+
+    const multiResponder = render(
+      <DecisionCard
+        card={sampleCard({
+          assignees: [],
+          respondedUserIds: ["u_alice", "u_carol"],
+        })}
+        messageId="m_open_2"
+        authorId="bot_evan"
+        viewerUserId="u_bob"
+      />,
+    )
+    expect(multiResponder.getByTestId(tid.decisionCardResponders)).toHaveTextContent("2 people responded")
+    multiResponder.unmount()
+
+    const singleQuestion = render(
+      <DecisionCard
+        card={sampleCard({
+          assignees: [{ userId: "u_gus", handle: "gus" }],
+          questions: [sampleCard().questions[0]!],
+        })}
+        messageId="m_single_q"
+        authorId="bot_evan"
+        viewerUserId="u_bob"
+      />,
+    )
+    expect(singleQuestion.getByTestId(tid.decisionCardToggle)).toHaveTextContent("Question")
+    singleQuestion.unmount()
+
+    const multiQuestion = render(
+      <DecisionCard
+        card={sampleCard({
+          assignees: [{ userId: "u_gus", handle: "gus" }],
+          questions: [
+            sampleCard().questions[0]!,
+            {
+              id: "scope",
+              header: "Scope",
+              question: "Which scope?",
+              multiSelect: false,
+              allowOther: false,
+              options: [
+                { id: "a", label: "A" },
+                { id: "b", label: "B" },
+              ],
+            },
+          ],
+        })}
+        messageId="m_multi_q"
+        authorId="bot_evan"
+        viewerUserId="u_bob"
+      />,
+    )
+    expect(multiQuestion.getByTestId(tid.decisionCardToggle)).toHaveTextContent("2 questions")
+    multiQuestion.unmount()
+  })
 })

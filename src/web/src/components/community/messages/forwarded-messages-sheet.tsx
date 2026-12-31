@@ -1,5 +1,9 @@
 "use client"
 
+import { community_messages_forwarded_many_title } from "#paraglide/messages/community_messages_forwarded_many_title"
+import {
+  community_messages_forwarded_single_title,
+} from "#paraglide/messages/community_messages_forwarded_single_title"
 import { useCallback, useMemo, useState } from "react"
 import { Forward } from "lucide-react"
 import { toast } from "sonner"
@@ -169,7 +173,7 @@ export function ForwardedMessagesSheet({
         <span className="flex w-full min-w-0 items-center gap-2">
           <Forward className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           <span className="min-w-0 truncate">
-            {isBundle ? "Forwarded messages" : "Forwarded message"}
+            {isBundle ? community_messages_forwarded_many_title() : community_messages_forwarded_single_title()}
           </span>
         </span>
       }

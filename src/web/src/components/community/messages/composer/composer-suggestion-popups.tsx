@@ -1,5 +1,15 @@
-import { community_messages_mention_notify_everyone } from "#paraglide/messages/community_messages_mention_notify_everyone"
-import { community_shell_daemon_update_status_offline } from "#paraglide/messages/community_shell_daemon_update_status_offline"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_loading_channels } from "#paraglide/messages/common_loading_channels"
+import {
+  community_messages_composer_loading_members,
+} from "#paraglide/messages/community_messages_composer_loading_members"
+import { community_messages_composer_loading_more } from "#paraglide/messages/community_messages_composer_loading_more"
+import {
+  community_messages_mention_notify_everyone,
+} from "#paraglide/messages/community_messages_mention_notify_everyone"
+import {
+  community_shell_daemon_update_status_offline,
+} from "#paraglide/messages/community_shell_daemon_update_status_offline"
 import { home_demo_members_title } from "#paraglide/messages/home_demo_members_title"
 import { observeVisibilitySentinel } from "@/lib/observe-visibility-sentinel"
 import { Button } from "@/components/ui/button"
@@ -283,7 +293,7 @@ export function CommunityMentionList({
               onMouseDown={(event) => event.preventDefault()}
               onClick={pagination.retry}
             >
-              Retry
+              {common_action_retry()}
             </Button>
           )}
           {presentation.status !== "ready" && (
@@ -292,7 +302,11 @@ export function CommunityMentionList({
               status={presentation.status}
               errorText="Couldn't load members"
               emptyText="No matching members"
-              loadingLabel={presentation.status === "loading-more" && items.length > 0 ? "Loading more…" : "Loading members…"}
+              loadingLabel={
+                presentation.status === "loading-more" && items.length > 0
+                  ? community_messages_composer_loading_more()
+                  : community_messages_composer_loading_members()
+              }
               widths={presentation.status === "loading-more" && items.length > 0 ? ["w-24"] : ["w-28", "w-24", "w-20"]}
               iconSkeletonClass="size-6 shrink-0 rounded-full"
             />
@@ -349,7 +363,7 @@ export function ChannelRefList({
               onMouseDown={(event) => event.preventDefault()}
               onClick={onRetry}
             >
-              Retry
+              {common_action_retry()}
             </Button>
           )}
           {presentation && presentation.status !== "ready" && (
@@ -358,7 +372,7 @@ export function ChannelRefList({
               status={presentation.status}
               errorText="Couldn't load channels"
               emptyText="No matching channels"
-              loadingLabel="Loading channels…"
+              loadingLabel={common_loading_channels()}
               widths={["w-28", "w-24", "w-20"]}
               iconSkeletonClass="size-4 shrink-0 rounded"
             />

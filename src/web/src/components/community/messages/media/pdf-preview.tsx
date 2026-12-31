@@ -1,7 +1,11 @@
 "use client"
 
+import { community_messages_pdf_error_page } from "#paraglide/messages/community_messages_pdf_error_page"
 import { community_messages_pdf_loading } from "#paraglide/messages/community_messages_pdf_loading"
 import { community_messages_pdf_loading_page } from "#paraglide/messages/community_messages_pdf_loading_page"
+import { community_messages_pdf_loading_page_aria } from "#paraglide/messages/community_messages_pdf_loading_page_aria"
+import { community_messages_pdf_page_aria } from "#paraglide/messages/community_messages_pdf_page_aria"
+import { community_messages_pdf_rendered_page_aria } from "#paraglide/messages/community_messages_pdf_rendered_page_aria"
 import { EmptyState } from "../../empty-state"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef } from "react"
@@ -176,14 +180,14 @@ function PdfPage({
     <section
       ref={containerRef}
       data-testid={tid.pdfPreviewPage(pageNumber)}
-      aria-label={`Page ${pageNumber}`}
+      aria-label={community_messages_pdf_page_aria({ page: pageNumber })}
       className="relative w-full overflow-hidden rounded-lg bg-background shadow-(--e1)"
       style={{ aspectRatio }}
     >
       {status === "loading" && (
         <div
           role="status"
-          aria-label={`Loading page ${pageNumber}`}
+          aria-label={community_messages_pdf_loading_page_aria({ page: pageNumber })}
           aria-busy="true"
           className="absolute inset-0 flex flex-col gap-3 p-6"
         >
@@ -199,12 +203,12 @@ function PdfPage({
       )}
       {status === "error" && (
         <div role="alert" className="absolute inset-0 flex flex-col px-4">
-          <EmptyState icon={FileWarning} label={`Couldn’t show page ${pageNumber}`} />
+          <EmptyState icon={FileWarning} label={community_messages_pdf_error_page({ page: pageNumber })} />
         </div>
       )}
       <canvas
         ref={canvasRef}
-        aria-label={`Rendered page ${pageNumber}`}
+        aria-label={community_messages_pdf_rendered_page_aria({ page: pageNumber })}
         className={status === "ready" ? "block h-auto w-full" : "invisible block h-auto w-full"}
       />
     </section>

@@ -1,8 +1,17 @@
 "use client"
 
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
+import {
+  community_channels_forum_edit_tags_for_aria,
+} from "#paraglide/messages/community_channels_forum_edit_tags_for_aria"
 import { community_channels_forum_tag_add_aria } from "#paraglide/messages/community_channels_forum_tag_add_aria"
 import { community_channels_forum_tags_empty } from "#paraglide/messages/community_channels_forum_tags_empty"
 import { community_channels_forum_tags_heading } from "#paraglide/messages/community_channels_forum_tags_heading"
+import { community_channels_forum_tags_hint } from "#paraglide/messages/community_channels_forum_tags_hint"
+import { community_channels_forum_tags_max } from "#paraglide/messages/community_channels_forum_tags_max"
+import { community_messages_annotate_action_add } from "#paraglide/messages/community_messages_annotate_action_add"
+import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
+import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import {
@@ -115,7 +124,11 @@ function PostTagEditorBody({
                 disabled={busy || atTagLimit}
               />
               <span className="pointer-events-none absolute inset-y-0 right-1 flex items-center text-2xs text-muted-foreground">
-                {busy ? "Saving…" : atTagLimit ? `${MAX_FORUM_TAGS_PER_POST} tags max` : "Add"}
+                {busy
+                  ? community_settings_saving()
+                  : atTagLimit
+                    ? community_channels_forum_tags_max({ count: MAX_FORUM_TAGS_PER_POST })
+                    : community_messages_annotate_action_add()}
               </span>
             </div>
           )}
@@ -138,7 +151,7 @@ function PostTagEditorBody({
           />
 
           <p className="text-right text-2xs text-muted-foreground">
-            {busy ? "Saving…" : "↵ to add · saves on close"}
+            {busy ? community_settings_saving() : community_channels_forum_tags_hint()}
           </p>
         </>
       )}
@@ -361,7 +374,7 @@ export function PostTagDialog({
           tabIndex={-1}
           showCloseButton={false}
           data-testid={tid.forumTagDialog}
-          aria-label={`Edit tags for ${postName}`}
+          aria-label={community_channels_forum_edit_tags_for_aria({ name: postName })}
           className="flex max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-sm flex-col gap-0 rounded-2xl p-0"
           onClick={(event) => event.stopPropagation()}
         >
@@ -371,7 +384,7 @@ export function PostTagDialog({
               variant="ghost"
               size="icon"
               className="-my-2 size-11 transition-colors"
-              tooltip="Close"
+              tooltip={community_bots_tasks_close_tooltip()}
               data-testid={tid.forumTagDialogCancel}
               disabled={busy}
               onClick={discard}
@@ -389,7 +402,7 @@ export function PostTagDialog({
               disabled={busy}
               onClick={() => void saveMobile()}
             >
-              {busy ? "Saving…" : "Save"}
+              {busy ? community_settings_saving() : tools_codex_save_prefix().trim()}
             </Button>
           </div>
 
@@ -411,7 +424,7 @@ export function PostTagDialog({
             align="end"
             className="w-64 space-y-3 p-3"
             data-testid={tid.forumTagDialog}
-            aria-label={`Edit tags for ${postName}`}
+            aria-label={community_channels_forum_edit_tags_for_aria({ name: postName })}
             onClick={(event) => event.stopPropagation()}
           >
             {body(false)}
@@ -425,7 +438,7 @@ export function PostTagDialog({
               tabIndex={-1}
               className="w-64 space-y-3 rounded-lg border bg-popover p-3 text-popover-foreground shadow-md outline-none"
               data-testid={tid.forumTagDialog}
-              aria-label={`Edit tags for ${postName}`}
+              aria-label={community_channels_forum_edit_tags_for_aria({ name: postName })}
               onClick={(event) => event.stopPropagation()}
             >
               {body(false)}

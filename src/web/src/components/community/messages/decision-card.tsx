@@ -1,16 +1,38 @@
 "use client"
 
+import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
 import { common_action_hide } from "#paraglide/messages/common_action_hide"
 import { common_action_next } from "#paraglide/messages/common_action_next"
 import { common_action_show } from "#paraglide/messages/common_action_show"
 import { common_label_other } from "#paraglide/messages/common_label_other"
 import { community_messages_decision_answer_sent } from "#paraglide/messages/community_messages_decision_answer_sent"
 import { community_messages_decision_answered } from "#paraglide/messages/community_messages_decision_answered"
+import { community_messages_decision_collapse_aria } from "#paraglide/messages/community_messages_decision_collapse_aria"
 import { community_messages_decision_dismissed } from "#paraglide/messages/community_messages_decision_dismissed"
-import { community_messages_decision_other_placeholder } from "#paraglide/messages/community_messages_decision_other_placeholder"
+import { community_messages_decision_other_aria } from "#paraglide/messages/community_messages_decision_other_aria"
+import {
+  community_messages_decision_other_placeholder,
+} from "#paraglide/messages/community_messages_decision_other_placeholder"
 import { community_messages_decision_recommended } from "#paraglide/messages/community_messages_decision_recommended"
-import { community_messages_decision_responded_aria } from "#paraglide/messages/community_messages_decision_responded_aria"
+import {
+  community_messages_decision_responded_aria,
+} from "#paraglide/messages/community_messages_decision_responded_aria"
+import {
+  community_messages_decision_responded_many,
+} from "#paraglide/messages/community_messages_decision_responded_many"
+import {
+  community_messages_decision_responded_one,
+} from "#paraglide/messages/community_messages_decision_responded_one"
 import { community_messages_decision_select_all } from "#paraglide/messages/community_messages_decision_select_all"
+import { community_messages_decision_send_answer } from "#paraglide/messages/community_messages_decision_send_answer"
+import { community_messages_decision_send_answers } from "#paraglide/messages/community_messages_decision_send_answers"
+import {
+  community_messages_decision_waiting_prefix,
+} from "#paraglide/messages/community_messages_decision_waiting_prefix"
+import {
+  community_messages_decision_waiting_suffix,
+} from "#paraglide/messages/community_messages_decision_waiting_suffix"
+import { community_shell_inbox_question } from "#paraglide/messages/community_shell_inbox_question"
 import { useMemo, useState, type ReactNode } from "react"
 import { isImeConfirming } from "@/lib/ime"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
@@ -488,7 +510,7 @@ export function DecisionCard({
           disabled={disabled}
           maxLength={DECISION_CARD_OTHER_TEXT_MAX_LENGTH}
           placeholder={community_messages_decision_other_placeholder()}
-          aria-label={`Other answer for ${question.header ?? question.question}`}
+          aria-label={community_messages_decision_other_aria({ question: question.header ?? question.question })}
           data-slot="decision-answer"
           data-testid={tid.decisionCardOtherInput(question.id)}
           enterKeyHint={isMultiQuestion && nextUnansweredId ? "next" : "send"}
@@ -624,7 +646,9 @@ export function DecisionCard({
       </Badge>
     ) : (
       <Badge variant="secondary" className="shrink-0 text-2xs font-medium tabular-nums text-muted-foreground">
-        {card.questions.length === 1 ? "Question" : `${card.questions.length} questions`}
+        {card.questions.length === 1
+          ? community_shell_inbox_question()
+          : `${card.questions.length} questions`}
       </Badge>
     )
   ) : null
@@ -650,8 +674,8 @@ export function DecisionCard({
     respondedUserIds.size > 0 && (
       <p data-testid={tid.decisionCardResponders} className="text-xs tabular-nums text-muted-foreground">
         {respondedUserIds.size === 1
-          ? "1 person responded"
-          : `${respondedUserIds.size} people responded`}
+          ? community_messages_decision_responded_one()
+          : community_messages_decision_responded_many({ count: respondedUserIds.size })}
       </p>
     )
   )
@@ -749,7 +773,7 @@ export function DecisionCard({
                   type="button"
                   data-testid={tid.decisionCardToggle}
                   aria-expanded={true}
-                  aria-label={`Collapse ${collapsedTitle}`}
+                  aria-label={community_messages_decision_collapse_aria({ title: collapsedTitle })}
                   onClick={() => setExpandedOverride(false)}
                   className="-mr-1.5 inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
                 >
@@ -813,10 +837,10 @@ export function DecisionCard({
                 onClick={handleSubmit}
               >
                 {submitting
-                  ? "Sending…"
+                  ? auth_state_sending()
                   : isMultiQuestion
-                    ? "Send answers"
-                    : "Send answer"}
+                    ? community_messages_decision_send_answers()
+                    : community_messages_decision_send_answer()}
               </Button>
             ) : isMultiQuestion && currentAnswered && nextUnansweredId ? (
               <Button
@@ -846,14 +870,16 @@ export function DecisionCard({
       ) : (
         hasAssignees && !viewerIsAssignee && (
           <p data-testid={tid.decisionCardReadonlyNotice} className="text-xs text-muted-foreground">
-            {"Waiting for "}
+            <span>{community_messages_decision_waiting_prefix()}</span>
+            {" "}
             {card.assignees.map((assignee, idx) => (
               <span key={assignee.userId}>
                 {idx > 0 ? <span>{", "}</span> : null}
                 <AssigneeMention assignee={assignee} onOpenProfile={onOpenProfile} />
               </span>
             ))}
-            {" to answer"}
+            {" "}
+            <span>{community_messages_decision_waiting_suffix()}</span>
           </p>
         )
       )}
