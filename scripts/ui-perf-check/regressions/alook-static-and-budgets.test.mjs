@@ -746,6 +746,7 @@ test('Alook report configuration preserves Community (/c), Alook Docs 50KB, User
           coldChannelSwitchFloor: {
             scenario: 'cold_channel_switch',
             clickToPaintMs: 184.5,
+            stages: { clickToFetchStartMs: 22.5, messagesApiMs: 41.2, fetchEndToPaintMs: 120.8 },
             budget: { maxClickToPaintMs: COLD_CHANNEL_SWITCH_BUDGET.maxClickToPaintMs },
             hazards: [],
           },
@@ -788,6 +789,7 @@ test('Alook report configuration preserves Community (/c), Alook Docs 50KB, User
   assert.match(md, /Alook Docs 50KB Sheet Open & Read Isolation/)
   assert.match(md, /Cold Channel Switch Timing/)
   assert.match(md, /click-to-paint=\*\*184\.5ms\*\*/)
+  assert.match(md, /\(click->fetch=22\.5ms, api=41\.2ms, fetch->paint=120\.8ms\)/)
   assert.match(md, /Theme Switch Parity/)
   assert.match(md, /transitions=\*\*2\/2\*\*/)
   assert.match(md, /`CommunityModuleRoute` entries/)

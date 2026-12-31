@@ -43,9 +43,15 @@ export function useReducedMotion() {
 }
 
 type ThemeRippleRunner = (typeof import("@/lib/theme/theme-ripple"))["default"]
+type PendingRippleIntent = {
+  dark: boolean
+  apply: () => void
+  origin?: ThemeRippleOrigin
+}
 
 let loadedRipple: ThemeRippleRunner | null = null
 let pendingRipple: Promise<ThemeRippleRunner | null> | null = null
+let queuedRipple: PendingRippleIntent | null = null
 
 export function preloadThemeRipple(): Promise<ThemeRippleRunner | null> {
   return (pendingRipple ??= import("@/lib/theme/theme-ripple").then(
@@ -55,8 +61,21 @@ export function preloadThemeRipple(): Promise<ThemeRippleRunner | null> {
 }
 
 function dispatchRipple(dark: boolean, apply: () => void, origin?: ThemeRippleOrigin): void {
-  if (loadedRipple) loadedRipple(dark, apply, origin)
-  else void preloadThemeRipple().then((run) => (run ? run(dark, apply, origin) : apply()))
+  if (loadedRipple) {
+    queuedRipple = null
+    loadedRipple(dark, apply, origin)
+    return
+  }
+  const shouldSchedule = queuedRipple === null
+  queuedRipple = { dark, apply, origin }
+  if (!shouldSchedule) return
+  void preloadThemeRipple().then((run) => {
+    const intent = queuedRipple
+    queuedRipple = null
+    if (!intent) return
+    if (run) run(intent.dark, intent.apply, intent.origin)
+    else intent.apply()
+  })
 }
 
 export function toggleThemeRipple(

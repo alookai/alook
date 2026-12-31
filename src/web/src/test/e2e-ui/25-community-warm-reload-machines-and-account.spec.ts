@@ -64,8 +64,12 @@ test("mobile Web welcome modal stays within dialog bounds and dismisses cleanly 
   expect(chatBox!.y + chatBox!.height).toBeLessThan(844)
 
   await page.emulateMedia({ colorScheme: "dark" })
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/)
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme-switching", "true")
   await assertNoDialogOverflow(page, "mobile-welcome-dark")
   await page.emulateMedia({ colorScheme: "light" })
+  await expect(page.locator("html")).not.toHaveClass(/\bdark\b/)
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme-switching", "true")
 
   await chatChoice.click()
   await expect(dialog).toHaveCount(0)

@@ -1062,8 +1062,13 @@ test('runMemberForumAndDmProbes warms dm1 and dm2 with settleChannelWarmVisit an
   assert.equal(scenarioTraces.find(t => t.scenario === 'warm_dm_switch')?.hazards.length, 0)
 })
 
-test('runBootAndScalingProbes traces cold_channel_switch with click-to-paint timing and waterfall checks', async () => {
-  const runBootCase = async ({ elapsedMs, withCdp = true }) => {
+test('runBootAndScalingProbes traces cold_channel_switch with click-to-paint timing, stage breakdown, and waterfall checks', async () => {
+  const runBootCase = async ({
+    elapsedMs,
+    withCdp = true,
+    stageOffsets = null,
+    emitMalformedRequestUrl = false,
+  }) => {
     const events = []
     let now = 100
     const emitter = new EventEmitter()
@@ -1072,7 +1077,22 @@ test('runBootAndScalingProbes traces cold_channel_switch with click-to-paint tim
       first() { return this },
       async click() {
         events.push(`click:${selector}`)
-        now += elapsedMs
+        if (emitMalformedRequestUrl) {
+          emitter.emit('request', { method: () => 'GET', url: () => '://not-a-valid-url' })
+        }
+        if (stageOffsets) {
+          const msgReq = {
+            method: () => 'GET',
+            url: () => 'http://localhost:3000/api/community/channels/ch-large/messages?entry=1',
+          }
+          now += stageOffsets.clickToFetchStartMs
+          emitter.emit('request', msgReq)
+          now += stageOffsets.messagesApiMs
+          emitter.emit('requestfinished', msgReq)
+          now += stageOffsets.fetchEndToPaintMs
+        } else {
+          now += elapsedMs
+        }
       },
     })
     emitter.evaluate = async (fn, arg) => {
@@ -1114,19 +1134,45 @@ test('runBootAndScalingProbes traces cold_channel_switch with click-to-paint tim
     return { res, coveredSurfaces, scalingProbes, scenarioTraces, events }
   }
 
-  const fast = await runBootCase({ elapsedMs: 185 })
+  const fast = await runBootCase({
+    stageOffsets: { clickToFetchStartMs: 25, messagesApiMs: 40, fetchEndToPaintMs: 120 },
+    emitMalformedRequestUrl: true,
+  })
   assert.equal(fast.coveredSurfaces.has('cold_channel_switch'), true)
   assert.equal(fast.coveredSurfaces.has('channel_message_list'), true)
   assert.equal(fast.coveredSurfaces.has('community_shell_cssom'), true)
   assert.equal(fast.scenarioTraces.length, 1)
   assert.equal(fast.scenarioTraces[0].scenario, 'cold_channel_switch')
   assert.equal(fast.scenarioTraces[0].coldChannelSwitchFloor.clickToPaintMs, 185)
+  assert.deepEqual(fast.scenarioTraces[0].coldChannelSwitchFloor.stages, {
+    clickToFetchStartMs: 25,
+    messagesApiMs: 40,
+    fetchEndToPaintMs: 120,
+  })
   assert.equal(fast.scenarioTraces[0].hazards.length, 0)
 
-  const slow = await runBootCase({ elapsedMs: 1500 })
+  const slow = await runBootCase({
+    stageOffsets: { clickToFetchStartMs: 30, messagesApiMs: 1120, fetchEndToPaintMs: 350 },
+  })
   assert.deepEqual(
     slow.scenarioTraces[0].hazards.map(h => h.ruleId),
     ['runtime-cold-channel-switch-budget'],
+  )
+  assert.equal(slow.scenarioTraces[0].hazards[0].maxClickToPaintMs, 900)
+  assert.match(
+    slow.scenarioTraces[0].hazards[0].reason,
+    /click->fetch=30ms, api=1120ms, fetch->paint=350ms/,
+  )
+
+  const noReqSlow = await runBootCase({ elapsedMs: 1200 })
+  assert.deepEqual(noReqSlow.scenarioTraces[0].coldChannelSwitchFloor.stages, {
+    clickToFetchStartMs: null,
+    messagesApiMs: null,
+    fetchEndToPaintMs: null,
+  })
+  assert.equal(
+    noReqSlow.scenarioTraces[0].hazards[0].reason,
+    'Cold channel switch "cold_channel_switch" took 1200ms click-to-paint (budget: <= 900ms).',
   )
 
   const noCdp = await runBootCase({ elapsedMs: 120, withCdp: false })

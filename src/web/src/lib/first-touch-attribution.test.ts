@@ -35,6 +35,8 @@ describe("first-touch-attribution", () => {
   let activeCookie: string
 
   beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-31T14:34:05.686Z"))
     storage = createMemoryStorage()
     cookieWrites = []
     activeCookie = ""
@@ -53,6 +55,7 @@ describe("first-touch-attribution", () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
