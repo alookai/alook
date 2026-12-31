@@ -15,7 +15,9 @@ export const LEGACY_ALOOK_PAGE_GUIDE_FILENAME = "alook-page.md";
 export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "# Alook Rich Format Guide",
   "",
-  "Use this guide whenever you embed interactive UI cards (`[alook-ui]`), inline HTML previews (`[alook-html-preview]`), send decision cards (`--ask`), or create, read, edit, share, or delete an Alook Page (Doc, Slides, Dashboard, or static HTML).",
+  "Use this guide whenever you embed interactive UI cards (`[alook-ui]`), inline HTML previews "
+    + "(`[alook-html-preview]`), send decision cards (`--ask`), or create, read, edit, share, or delete "
+    + "an Alook Page (Doc, Slides, Dashboard, or HTML (static or live-KV)).",
   "",
   "## Choosing the right surface",
   "",
@@ -28,7 +30,9 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "| **Alook Page — Doc** (`--file <doc.md>`) | Collaborative Markdown Docs that humans edit online (living specs, RFCs, meeting notes) | Collaborative Markdown, reusable across channels, optional public link |",
   "| **Alook Page — Slides** (`--slides <slides.md>` or `<dir>`) | Interactive 16:9 presentation decks authored in Markdown (`---`-separated slides) with optional `theme.css` & `./assets/*` images | Interactive 16:9 deck, reusable across channels, optional public link |",
   "| **Alook Page — Dashboard** (`--dashboard <dashboard.json>`) | Structured data dashboards with KPIs, charts, progress bars, sortable tables, and filters updated over time | Structured data dashboard, reusable across channels, optional public link |",
-  "| **Alook Page — Static HTML** (`--dir <dir>`) | Custom living boards updated in place (`page write --id <id> --dir <dir>`), or full-screen / multi-file HTML/CSS/JS artifacts needing a standalone shareable URL | Hosted static site, reusable across channels, optional public link |",
+  "| **Alook Page — HTML** (`--dir <dir>`) | Custom static or live-KV boards/apps updated in place "
+    + "(`page write --id <id> --dir <dir>`), or standalone shareable HTML/CSS/JS pages | "
+    + "Hosted HTML site (optional live KV), reusable across channels, optional public link |",
   "",
   "Write full channel/message refs (`msg_ref`) and `@mentions` as plain text (never inside backticks, never bare "
     + "`#N`) so Alook renders clickable pills.",
@@ -73,13 +77,21 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "- **Alook Dashboard (JSON)**:",
   "  - **Publish**: `$ALOOK_CLI page upload --dashboard <dashboard.json> [--title \"...\"]` → `$ALOOK_CLI message send --target <ref> --page <page_id> --stdin` (no preview/cover needed; run `$ALOOK_CLI page upload -h` for the exact JSON schema).",
   "  - **Read & Update**: `$ALOOK_CLI page read --id <page_id>` (returns `content`, `title`, `etag`) → `$ALOOK_CLI page write --id <page_id> --if-match <etag> (--file <dashboard.json> | --stdin) [--title \"...\"]`.",
-  "- **Static HTML Alook Page**:",
-  "  - **Build & verify locally**: author a self-contained static HTML/CSS/JS directory with root `index.html`. Run `$ALOOK_CLI page preview --dir <dir> --out preview.png` and inspect the 16:10 screenshot before uploading.",
+  "- **HTML Alook Page (static or dynamic)**:",
+  "  - **Build & verify locally**: self-contained HTML/CSS/JS dir with root `index.html`. "
+    + "Never bundle secrets (`page upload/write --dir` rejects API keys/tokens/private keys). "
+    + "Run `$ALOOK_CLI page preview --dir <dir> --out preview.png` and inspect the 16:10 screenshot first.",
   "  - **Publish & Update**: `$ALOOK_CLI page upload --dir <dir> [--title \"...\"] [--cover preview.png]` → `$ALOOK_CLI message send --target <ref> --page <page_id> --stdin`.",
   "    - Reuse the returned `page_id` across channels without re-uploading; update in place with `$ALOOK_CLI page write --id <page_id> --dir <dir> [--title \"...\"] [--cover <image>]`.",
-  "  - **Interactive shared state & send-to-bot (optional)**:",
-  "    - Add `<script src=\"/_alook/sdk.js\"></script>` in `index.html` to use `window.alook`: `ready()` (`{ mode, pageId, canWrite, canSend, botName }`), `state.get()`, `state.set(patchOrState, { baseVersion, replace? })` (rejects with `{ code: \"CONFLICT\", current }` on stale version), `state.onChange(cb)`, and `send({ text })` (resolves `{ sent, cancelled }` and delivers a private `[Alook Page Notification]` to the creator bot; public links are read-only).",
-  "    - Read/update the same `<= 64 KiB` JSON state from CLI via `$ALOOK_CLI page state get --id <page_id>` and `$ALOOK_CLI page state set --id <page_id> --base-version <n> (--patch '<json>' | --file <path> | --stdin) [--replace]` (on `409 STATE_VERSION_CONFLICT`, merge `current` and retry with `current.version`).",
+  "  - **Live KV & host bridge (optional)**: `<script src=\"/_alook/sdk.js\"></script>` + literal "
+    + "`window.alook.kv` / `alook.kv` / `alook?.kv` (no destructuring) auto-enables live storage: "
+    + "async `kv.get(key?)` (entries map or val/`null`), `kv.set(key, val)`, `kv.inc(key, delta=1)` "
+    + "(new number), `kv.delete(key)`, `kv.subscribe(cb)` (alias `kv.watch`, returns `unsub`; `cb` "
+    + "receives `{type:\"all\",entries}` then `{type:\"kv\",op:\"set\"|\"inc\"|\"del\",key,value?}`; "
+    + "`<=500` keys, `<=4 KiB`/val, `<=256 KiB` total, daily caps HTTP `429`/WS `4002`; live KV works "
+    + "on public links while public sharing is on, disabling disconnects). `alook.ready()` resolves host "
+    + "info (`{isLive}`; rejects outside Alook); `alook.send({ text })` notifies the creator bot "
+    + "(in-app only; rejects on public links).",
   "- **Manage**: `$ALOOK_CLI page list` / `$ALOOK_CLI page delete --id <page_id>`.",
   "  - `page delete` permanently destroys the hosted files and unlinks all cards; deleting a message removes only that link.",
   "",

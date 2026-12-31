@@ -1194,4 +1194,56 @@ describe("GET /p/:token public share route", () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it("wires live.ticket and <16 KiB static gating on self-hosted /p/:token", async () => {
+    const { runInNewContext } = await import("node:vm")
+    const runShell = async (isLive: boolean, msgs: Array<[string, string]>) => {
+      mocks.byToken.mockResolvedValueOnce({
+        id: "page_live_self", artifactId: "art_liveself1234", ownerUserId: "owner",
+        publicShareToken: validToken, type: "page", title: "Self Hosted", createdAt: "2026-12-31T00:00:00.000Z",
+      })
+      const env = makeEnv({
+        ALOOK_PUBLIC_SHARE_ORIGIN: undefined,
+        ALOOK_PAGE_HOST: {
+          fetch: vi.fn(async () => Response.json({
+            directUrl: "https://art-liveself1234.alook.page/_pub/v1/sig/index.html",
+            contentOrigin: "https://art-liveself1234.alook.page",
+            isLive, ...(isLive ? { liveTicket: "live.init.sig" } : {}),
+          })),
+        } as unknown as Fetcher,
+      })
+      const res = await app.request(`https://alook.local/p/${validToken}`, {}, env)
+      expect(res.status).toBe(200)
+      const html = await res.text()
+      const script = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)![1]!
+      const posted: Array<Record<string, unknown>> = [], listeners: Array<(e: unknown) => void> = [], noop = () => {}
+      const frameWin = { postMessage: (msg: Record<string, unknown>) => posted.push(msg) }
+      const els: Record<string, unknown> = {
+        "alook-public-frame": { contentWindow: frameWin, dataset: {}, addEventListener: noop, removeAttribute: noop },
+        "alook-public-loading": { classList: { add: noop, remove: noop } },
+        "alook-public-error": { hidden: true }, "alook-public-retry": { addEventListener: noop },
+      }
+      runInNewContext(script, {
+        Error, encodeURIComponent, setTimeout: () => 1, clearTimeout: noop,
+        document: { getElementById: (id: string) => els[id] ?? null },
+        window: { addEventListener: (_t: string, fn: (e: unknown) => void) => listeners.push(fn) },
+        fetch: async () => ({
+          ok: true, status: 200, json: async () => ({ isLive: true, liveTicket: "live.refreshed" }),
+        }),
+      })
+      for (const [id, method] of msgs) {
+        const data = { channel: "alook-page-v1", id, method }
+        listeners.forEach((fn) => fn({ source: frameWin, origin: "https://art-liveself1234.alook.page", data }))
+      }
+      await new Promise((r) => setTimeout(r, 0))
+      return { html, byId: (id: string) => posted.find((m) => m.id === id) }
+    }
+    const live = await runShell(true, [["i1", "init"], ["i2", "live.ticket"]])
+    expect(live.byId("i1")?.result).toMatchObject({ mode: "public", isLive: true, liveTicket: "live.init.sig" })
+    expect(live.byId("i2")?.result).toEqual({ liveTicket: "live.refreshed", isLive: true })
+    const stat = await runShell(false, [["s1", "init"], ["s2", "live.ticket"]])
+    expect(Buffer.byteLength(stat.html, "utf8")).toBeLessThan(16_384)
+    expect(stat.byId("s1")?.result).toMatchObject({ isLive: false, liveTicket: null })
+    expect(stat.byId("s2")).toMatchObject({ ok: false, error: { code: "NOT_LIVE" } })
+  })
 })

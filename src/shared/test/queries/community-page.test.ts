@@ -14,7 +14,11 @@ import {
 import { isMessagePageConflict } from "../../src/db/queries/community/message";
 import { softDeleteMessage } from "../../src/db/queries/community/message-delete";
 import { resolveDocAccess, resolvePageCreatorBot, resolvePageInteractiveAccess } from "../../src/community/doc-storage";
-import { issuePageViewer } from "../../src/community/page-viewer";
+import {
+  issuePageViewer,
+  issuePublicPageViewer,
+  syncPageHostPublicShare,
+} from "../../src/community/page-viewer";
 import { dispatchBotPrivateInboxEvent } from "../../src/community/bot-private-inbox-dispatch";
 import { enqueuePrivateInboxEvent } from "../../src/db/queries/community/bot-private-inbox";
 import {
@@ -1469,5 +1473,47 @@ describe("Page ownership, bindings, and public share", () => {
       VALUES ('ns-wg-ch', 'bot', NULL, 'public', 'mentions');
     `);
     expect(await resolvePageCreatorBot(store.db, pubAcc!, "reader")).toMatchObject({ id: "bot" });
+  });
+
+  it("propagates isLive/liveTicket in viewer APIs and fails closed on public-share sync", async () => {
+    const secret = "page-viewer-live-secret-32-bytes-ok";
+    const archive = await createAttachment(store.db, {
+      uploaderId: "bot", r2Key: "attachments/live.zip", filename: "live.zip", contentType: "application/zip", size: 64,
+    });
+    const pubTok = "P".repeat(43);
+    const livePage = await createPage(store.db, {
+      id: "live-html-1", artifactId: "art_livehtml1234", archiveAttachmentId: archive.id,
+      ownerUserId: "owner", botId: "bot", type: "page", title: "Live App", createdAt: "now",
+    });
+    await setPagePublicShareToken(store.db, livePage!.id, "owner", pubTok);
+    await pageBindingStatement(store.db, {
+      id: livePage!.id, messageId: "public-message", authorId: "bot", botPublishTargetChannelId: "public",
+    });
+    const liveHost = {
+      fetch: async () => Response.json({
+        directUrl: "https://art-livehtml1234.alook.page/_p/v1/sig/index.html",
+        contentOrigin: "https://art-livehtml1234.alook.page", isLive: true, liveTicket: "live.ticket.value",
+      }),
+    };
+    expect(await issuePageViewer(
+      store.db, livePage!.id, "reader", "https://page.alook.ai", 1_780_000_000_000, "public-message",
+      { serviceKey: secret, pageHost: liveHost },
+    )).toMatchObject({ isLive: true, liveTicket: "live.ticket.value" });
+    expect(await issuePublicPageViewer(
+      store.db, pubTok, "https://page.alook.ai", 1_780_000_000_000, { serviceKey: secret, pageHost: liveHost },
+    )).toMatchObject({ isLive: true, liveTicket: "live.ticket.value" });
+
+    const okHost = { fetch: async () => new Response(JSON.stringify({ synced: true }), { status: 200 }) };
+    const badHost = { fetch: async () => new Response("down", { status: 503 }) };
+    const throwHost = { fetch: async () => { throw new Error("net"); } };
+    const baseEnv = { ALOOK_PAGE_ORIGIN: "https://page.alook.ai", ALOOK_PAGE_SERVICE_KEY: secret };
+    expect(await syncPageHostPublicShare({}, "art_1234567890", "a".repeat(24))).toBe(true);
+    expect(await syncPageHostPublicShare({ ...baseEnv, ALOOK_PAGE_HOST: okHost }, "art_1234567890", "a".repeat(24)))
+      .toBe(true);
+    expect(await syncPageHostPublicShare({ ...baseEnv, ALOOK_PAGE_HOST: badHost }, "art_1234567890", "a".repeat(24)))
+      .toBe(false);
+    expect(await syncPageHostPublicShare({ ...baseEnv, ALOOK_PAGE_HOST: throwHost }, "art_1234567890", "a".repeat(24)))
+      .toBe(false);
+    for (const q of reads) assertNoBusinessTableScans(store.sqlite, q);
   });
 });

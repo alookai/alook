@@ -12,9 +12,15 @@
   "analytics_engine_datasets": [
     { "binding": "ANALYTICS", "dataset": "alook_analytics" }
   ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "PAGE_LIVE", "class_name": "PageLiveObject" }
+    ]
+  },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["ArtifactObject", "SiteHubObject"] },
-    { "tag": "v2", "deleted_classes": ["ArtifactObject", "SiteHubObject"] }
+    { "tag": "v2", "deleted_classes": ["ArtifactObject", "SiteHubObject"] },
+    { "tag": "v3", "new_sqlite_classes": ["PageLiveObject"] }
   ],
   "services": [{ "binding": "ALOOK_WEB", "service": "alook-api" }],
   "routes": [

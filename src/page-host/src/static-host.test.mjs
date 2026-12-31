@@ -6,116 +6,8 @@ import { describe, expect, it, beforeEach, vi } from "vitest";
 import pageHostPkg from "../package.json" with { type: "json" };
 import { renderPublicSharePageResponse, renderPublicShareUnavailableResponse } from "./public-shell.mjs";
 import { handleStaticPageHostRequest, resetStaticHostMemoForTests } from "./static-host.mjs";
+import { crc32, createMemoryR2, makeZip, SERVICE_KEY } from "./test-utils/live.harness.mjs";
 import { StaticZipError, unpackStaticPageZip } from "./zip.mjs";
-
-const SERVICE_KEY = "test-page-host-service-key-32bytes-minimum-ok";
-
-function crc32(bytes) {
-  let c = 0xffffffff;
-  for (let i = 0; i < bytes.length; i += 1) {
-    c ^= bytes[i];
-    for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-  }
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function makeZip(entries, options = {}) {
-  const locals = [];
-  const centrals = [];
-  let offset = 0;
-  for (const entry of entries) {
-    const nameBuf = Buffer.from(entry.name, "utf8");
-    const raw = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data, "utf8");
-    const deflate = entry.deflate ?? options.deflate ?? false;
-    const packed = deflate ? deflateRawSync(raw) : raw;
-    const method = deflate ? 8 : 0;
-    const crc = crc32(raw);
-    const flags = 1 << 11;
-    const madeBy = entry.symlink ? (3 << 8) : 0;
-    const extAttr = entry.symlink ? ((0o120777 << 16) >>> 0) : 0;
-
-    const local = Buffer.alloc(30 + nameBuf.length);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(flags, 6);
-    local.writeUInt16LE(method, 8);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(packed.length, 18);
-    local.writeUInt32LE(raw.length, 22);
-    local.writeUInt16LE(nameBuf.length, 26);
-    nameBuf.copy(local, 30);
-    locals.push(local, packed);
-
-    const central = Buffer.alloc(46 + nameBuf.length);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(madeBy, 4);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt16LE(flags, 8);
-    central.writeUInt16LE(method, 10);
-    central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(packed.length, 20);
-    central.writeUInt32LE(raw.length, 24);
-    central.writeUInt16LE(nameBuf.length, 28);
-    central.writeUInt32LE(extAttr, 38);
-    central.writeUInt32LE(offset, 42);
-    nameBuf.copy(central, 46);
-    centrals.push(central);
-
-    offset += local.length + packed.length;
-  }
-
-  const centralBuf = Buffer.concat(centrals);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(centralBuf.length, 12);
-  eocd.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, centralBuf, eocd]);
-}
-
-function createMemoryR2() {
-  const store = new Map();
-  return {
-    store,
-    async put(key, value, opts = {}) {
-      const bytes = value instanceof Uint8Array
-        ? new Uint8Array(value)
-        : Buffer.from(typeof value === "string" ? value : await new Response(value).arrayBuffer());
-      store.set(key, { bytes, httpMetadata: opts.httpMetadata ?? {} });
-    },
-    async head(key) {
-      const entry = store.get(key);
-      if (!entry) return null;
-      return {
-        httpMetadata: entry.httpMetadata,
-        size: entry.bytes.byteLength,
-      };
-    },
-    async get(key) {
-      const entry = store.get(key);
-      if (!entry) return null;
-      return {
-        httpMetadata: entry.httpMetadata,
-        size: entry.bytes.byteLength,
-        body: new Uint8Array(entry.bytes),
-        async arrayBuffer() {
-          return entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength);
-        },
-        async json() {
-          return JSON.parse(Buffer.from(entry.bytes).toString("utf8"));
-        },
-      };
-    },
-    async delete(keys) {
-      for (const key of Array.isArray(keys) ? keys : [keys]) store.delete(key);
-    },
-    async list({ prefix = "", limit = 500 } = {}) {
-      const matched = [...store.keys()].filter((k) => k.startsWith(prefix)).sort().slice(0, limit);
-      return { objects: matched.map((key) => ({ key })), truncated: false };
-    },
-  };
-}
 
 function makeEnv(bucket, overrides = {}) {
   return {
@@ -1232,7 +1124,22 @@ describe("static HTML page host", () => {
     await new Promise((r) => setTimeout(r, 0));
 
     expect(postedToFrame).toEqual([
-      { origin: "https://art-vmcheck12345.alook.page", msg: { channel: "alook-page-v1", id: "r1", ok: true, result: { mode: "public", canWrite: false, canSend: false, botName: null } } },
+      {
+        origin: "https://art-vmcheck12345.alook.page",
+        msg: {
+          channel: "alook-page-v1",
+          id: "r1",
+          ok: true,
+          result: {
+            mode: "public",
+            canWrite: false,
+            canSend: false,
+            botName: null,
+            isLive: false,
+            liveTicket: null,
+          },
+        },
+      },
       { origin: "https://art-vmcheck12345.alook.page", msg: { channel: "alook-page-v1", id: "r3", ok: false, error: { code: "READ_ONLY", message: "This shared link is view only" } } },
       { origin: "https://art-vmcheck12345.alook.page", msg: { channel: "alook-page-v1", id: "r4", ok: false, error: { code: "READ_ONLY", message: "This shared link is view only" } } },
       { origin: "https://art-vmcheck12345.alook.page", msg: { channel: "alook-page-v1", id: "r2", ok: true, result: { state: { done: 2 }, version: 3, updatedAt: "2026-12-23T00:00:00Z" } } },
