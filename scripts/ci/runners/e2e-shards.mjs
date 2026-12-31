@@ -1,8 +1,9 @@
-import { appendFileSync, readFileSync, statSync } from "node:fs"
+import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { createRequire } from "node:module"
 import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { ensureParaglide } from "../../../src/web/scripts/ensure-paraglide.mjs"
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url))
 export const E2E_SPEC_ROOT = "src/web/src/test/e2e-ui"
@@ -125,8 +126,16 @@ export function collectPlaywrightCases(report) {
   return cases.sort((left, right) => left.key.localeCompare(right.key))
 }
 
-export function listPlaywrightTests({ root = ROOT, specs = ["all"], execute = execFileSync } = {}) {
+export function listPlaywrightTests({
+  root = ROOT,
+  specs = ["all"],
+  execute = execFileSync,
+  prepareMessages = ensureParaglide,
+} = {}) {
   const web = resolve(root, "src/web")
+  if (prepareMessages && existsSync(resolve(web, "project.inlang/settings.json"))) {
+    prepareMessages(web)
+  }
   const require = createRequire(resolve(web, "package.json"))
   const cli = require.resolve("@playwright/test/cli")
   const args = [cli, "test", "--config", resolve(web, "playwright.config.ts"), "--list", "--reporter=json"]
