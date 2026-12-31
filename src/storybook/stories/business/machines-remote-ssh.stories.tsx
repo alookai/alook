@@ -4,8 +4,6 @@ import { http } from "msw"
 import { expect, waitFor } from "storybook/test"
 import { communityJson } from "../../preview/community-response"
 import { previewNetworkHandlers } from "../../preview/network"
-import { overwriteGetLocale } from "../../../web/.cache/paraglide/runtime"
-import zhCnDict from "../../../web/.cache/paraglide/dicts/zh-CN.json"
 import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
 import { CurrentUserProvider } from "../../../web/src/contexts/community/current-user"
 import { PairMachineSheet } from "../../../web/src/components/community/machines/pair-machine-sheet"
@@ -40,6 +38,16 @@ class StoryChannel<T = unknown> {
 }
 type Scenario = "hosts" | "progress" | "error-host-key"
 
+function setStoryLocale(locale: "en" | "zh-CN") {
+  const target = globalThis as { __ALOOK_LOCALE__?: string }
+  const previous = target.__ALOOK_LOCALE__
+  target.__ALOOK_LOCALE__ = locale
+  return () => {
+    if (previous === undefined) delete target.__ALOOK_LOCALE__
+    else target.__ALOOK_LOCALE__ = previous
+  }
+}
+
 function RemoteSshPreview({ scenario, locale = "en", textScale = 100, expandManual = false }: {
   scenario: Scenario
   locale?: "en" | "zh-CN"
@@ -47,10 +55,9 @@ function RemoteSshPreview({ scenario, locale = "en", textScale = 100, expandManu
   expandManual?: boolean
 }) {
   const [ready, setReady] = useState(false)
-  overwriteGetLocale(() => locale)
 
   useEffect(() => {
-    overwriteGetLocale(() => locale)
+    const restoreLocale = setStoryLocale(locale)
     document.documentElement.lang = locale
     const prevFont = document.documentElement.style.fontSize
     document.documentElement.style.fontSize = textScale === 125 ? "20px" : ""
@@ -98,6 +105,7 @@ function RemoteSshPreview({ scenario, locale = "en", textScale = 100, expandManu
     return () => {
       disposed = true
       clearInterval(timer)
+      restoreLocale()
       document.documentElement.style.fontSize = prevFont
       for (const [k, v] of Object.entries(saved)) {
         if (v === undefined) Reflect.deleteProperty(win, k)
@@ -170,19 +178,9 @@ export const ErrorStates: Story = {
     await expect(Math.abs(diff)).toBeLessThanOrEqual(1)
   },
 }
-type LocaleDictMap = Record<string, { readonly rev: string; readonly d: ReadonlyArray<string | number> }>
-const globalLocale = globalThis as typeof globalThis & { __ALOOK_LOCALE_DICTS__?: LocaleDictMap }
-
 export const ZhCn125: Story = {
   args: { scenario: "hosts", locale: "zh-CN", textScale: 125, expandManual: true },
-  beforeEach: () => {
-    const prev = globalLocale.__ALOOK_LOCALE_DICTS__
-    globalLocale.__ALOOK_LOCALE_DICTS__ = { ...prev, "zh-CN": zhCnDict }
-    return () => {
-      if (prev === undefined) delete globalLocale.__ALOOK_LOCALE_DICTS__
-      else globalLocale.__ALOOK_LOCALE_DICTS__ = prev
-    }
-  },
+  beforeEach: () => setStoryLocale("zh-CN"),
   play: async () => {
     await assertSheetReady('[data-ssh-view="hosts"] form')
     const activeTab = document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
