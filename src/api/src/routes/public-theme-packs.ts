@@ -6,7 +6,6 @@ import {
   parsePartnerThemeEligibleServerIds,
   parsePartnerThemePackConfig,
   SERVER_THEME_PACK_ID_RE,
-  verifyRasterAssetMagicBytes,
   type PartnerThemeCatalogEntry,
   type PartnerThemeRasterExtension,
 } from "@alook/shared"
@@ -16,7 +15,10 @@ import { Hono } from "hono"
 import { handleRouteInternalError } from "../middleware/error-handler"
 import { getDb } from "../services/db"
 import { resolveCanonicalEdgeCacheOriginDetailed } from "../services/edge-cache-origin"
-import { getConditionalMediaResponse } from "../services/r2-conditional-media"
+import {
+  getConditionalMediaResponse,
+  peekAndVerifyRasterStream,
+} from "../services/r2-conditional-media"
 import type { AppEnv } from "../types"
 import { tryGetExecutionCtx } from "./route-helpers"
 
@@ -31,59 +33,6 @@ const ASSET_CONTENT_TYPES: Readonly<Record<PartnerThemeRasterExtension, string>>
   webp: "image/webp",
   png: "image/png",
   avif: "image/avif",
-}
-const MAGIC_PEEK_MIN_BYTES = 16
-
-async function peekAndVerifyRasterStream(
-  res: Response,
-  ext: PartnerThemeRasterExtension,
-): Promise<{ readonly ok: true; readonly body: ReadableStream<Uint8Array> } | { readonly ok: false }> {
-  if (!res.body) return { ok: false }
-  const reader = res.body.getReader()
-  const buffered: Uint8Array[] = []
-  let collected = 0
-  try {
-    while (collected < MAGIC_PEEK_MIN_BYTES) {
-      const step = await reader.read()
-      if (step.done) break
-      if (step.value && step.value.byteLength > 0) {
-        buffered.push(step.value)
-        collected += step.value.byteLength
-      }
-    }
-  } catch (err) {
-    void reader.cancel().catch(() => undefined)
-    throw err
-  }
-  const head = new Uint8Array(collected)
-  let offset = 0
-  for (const chunk of buffered) {
-    head.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  if (!verifyRasterAssetMagicBytes(ext, head)) {
-    void reader.cancel().catch(() => undefined)
-    return { ok: false }
-  }
-  let idx = 0
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      if (idx < buffered.length) {
-        controller.enqueue(buffered[idx++]!)
-        return
-      }
-      const next = await reader.read()
-      if (next.done) {
-        controller.close()
-      } else if (next.value) {
-        controller.enqueue(next.value)
-      }
-    },
-    cancel(reason) {
-      return reader.cancel(reason)
-    },
-  })
-  return { ok: true, body }
 }
 
 function getEdgeDefaultCache(): Cache | null {

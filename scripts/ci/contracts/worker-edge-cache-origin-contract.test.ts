@@ -27,6 +27,7 @@ describe("Worker caches.default origin-isolation AST contract", () => {
     const result = scanWorkerEdgeCacheOrigins(REPO_ROOT)
     expect(result.scannedCount).toBeGreaterThan(200)
     expect(result.matchedFiles).toEqual([
+      "src/api/src/routes/public-spotlights.ts",
       "src/api/src/routes/public-theme-packs.ts",
       "src/page-host/src/static-host.mjs",
       "src/release-host/src/index.ts",

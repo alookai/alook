@@ -58,6 +58,8 @@
     "./safe-redirect": "./src/lib/safe-redirect.ts",
     "./server-theme": "./src/community/server-theme.ts",
     "./partner-theme-pack": "./src/community/partner-theme-pack.ts",
+    "./app-action": "./src/community/app-action.ts",
+    "./feature-spotlight": "./src/community/feature-spotlight.ts",
     "./email-templates": "./src/lib/email-templates.ts",
     "./email-trigger-contract": "./src/contracts/email-trigger-contract.ts",
     "./r2-retry": "./src/lib/r2-retry.ts",

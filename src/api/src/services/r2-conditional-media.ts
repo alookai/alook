@@ -1,5 +1,65 @@
 import { fetchR2MediaObject } from "@alook/shared/media-edge"
+import {
+  verifyRasterAssetMagicBytes,
+  type PartnerThemeRasterExtension,
+} from "@alook/shared/partner-theme-pack"
 import { withR2Retry } from "./r2-retry"
+
+const MAGIC_PEEK_MIN_BYTES = 16
+
+export async function peekAndVerifyRasterStream(
+  res: Response,
+  ext: PartnerThemeRasterExtension,
+): Promise<
+  { readonly ok: true; readonly body: ReadableStream<Uint8Array> } | { readonly ok: false }
+> {
+  if (!res.body) return { ok: false }
+  const reader = res.body.getReader()
+  const buffered: Uint8Array[] = []
+  let collected = 0
+  try {
+    while (collected < MAGIC_PEEK_MIN_BYTES) {
+      const step = await reader.read()
+      if (step.done) break
+      if (step.value && step.value.byteLength > 0) {
+        buffered.push(step.value)
+        collected += step.value.byteLength
+      }
+    }
+  } catch (err) {
+    void reader.cancel().catch(() => undefined)
+    throw err
+  }
+  const head = new Uint8Array(collected)
+  let offset = 0
+  for (const chunk of buffered) {
+    head.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  if (!verifyRasterAssetMagicBytes(ext, head)) {
+    void reader.cancel().catch(() => undefined)
+    return { ok: false }
+  }
+  let idx = 0
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (idx < buffered.length) {
+        controller.enqueue(buffered[idx++]!)
+        return
+      }
+      const next = await reader.read()
+      if (next.done) {
+        controller.close()
+      } else if (next.value) {
+        controller.enqueue(next.value)
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason)
+    },
+  })
+  return { ok: true, body }
+}
 
 export async function getConditionalMediaResponse(
   bucket: Pick<R2Bucket, "get">,
@@ -9,6 +69,7 @@ export async function getConditionalMediaResponse(
     cacheControl: string
     defaultContentType?: string
     includeContentTypeOn304?: boolean
+    maxBytes?: number
   },
 ): Promise<Response | null> {
   const isHead = req.method === "HEAD"
@@ -30,6 +91,11 @@ export async function getConditionalMediaResponse(
     }
     if (result.etag) headers.set("ETag", result.etag)
     return new Response(null, { status: 304, headers })
+  }
+
+  if (options.maxBytes !== undefined && result.obj.size > options.maxBytes) {
+    if ("body" in result.obj) void result.obj.body.cancel().catch(() => undefined)
+    return new Response(null, { status: 413, headers: { "Cache-Control": "no-store" } })
   }
 
   const headers = {

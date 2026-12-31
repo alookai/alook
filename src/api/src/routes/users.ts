@@ -8,6 +8,7 @@ import { usersDmsRoutes } from "./users/dms"
 import { usersInboxRoutes } from "./users/inbox"
 import { usersNotificationsRoutes } from "./users/notifications"
 import { usersProfileAndPeersRoutes } from "./users/profile-and-peers"
+import { usersSpotlightsRoutes } from "./users/spotlights"
 
 export const usersRoutes = new Hono<AppEnv>()
   .get("/me/read-state", requireHumanAuth(), async (c) => {
@@ -22,3 +23,4 @@ export const usersRoutes = new Hono<AppEnv>()
   .route("/", usersInboxRoutes)
   .route("/", usersNotificationsRoutes)
   .route("/", usersProfileAndPeersRoutes)
+  .route("/", usersSpotlightsRoutes)
