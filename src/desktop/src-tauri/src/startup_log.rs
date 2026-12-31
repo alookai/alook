@@ -64,6 +64,7 @@ enum NavigationOutcome {
     AwaitingStart,
     Loading,
     FinishedCallback,
+    RedirectedCallback,
     InterruptedOrRedirected,
     MismatchedCompletion,
     Recovery,
@@ -79,6 +80,15 @@ struct Recorder {
     native_handoff_failed: bool,
     #[cfg(any(mobile, test))]
     suspended: bool,
+    #[cfg(any(mobile, test))]
+    backgrounded_before_terminal: bool,
+}
+
+fn same_origin(left: &str, right: &str) -> bool {
+    let (Ok(a), Ok(b)) = (url::Url::parse(left), url::Url::parse(right)) else {
+        return false;
+    };
+    a.origin().is_tuple() && a.origin() == b.origin()
 }
 
 #[derive(Serialize)]
@@ -126,6 +136,8 @@ impl Recorder {
             native_handoff_failed: false,
             #[cfg(any(mobile, test))]
             suspended: false,
+            #[cfg(any(mobile, test))]
+            backgrounded_before_terminal: false,
         }
     }
 
@@ -157,10 +169,10 @@ impl Recorder {
                 | Phase::ProcessExit
         ) {
             #[cfg(any(mobile, test))]
-            if phase == Phase::RetainedProcessResumed {
-                if !self.events.iter().any(|event| event.phase == phase) {
-                    self.events.push(Event { phase, elapsed_us });
-                }
+            if phase == Phase::RetainedProcessResumed
+                && !self.events.iter().any(|event| event.phase == phase)
+            {
+                self.events.push(Event { phase, elapsed_us });
             }
             return;
         }
@@ -212,6 +224,13 @@ impl Recorder {
                 self.navigation = if self.pending_document.as_deref() == Some(document) {
                     self.mark(Phase::BusinessFinishedCallback, elapsed_us);
                     NavigationOutcome::FinishedCallback
+                } else if self
+                    .pending_document
+                    .as_deref()
+                    .is_some_and(|pending| same_origin(pending, document))
+                {
+                    self.mark(Phase::BusinessFinishedCallback, elapsed_us);
+                    NavigationOutcome::RedirectedCallback
                 } else {
                     self.mark(Phase::BusinessFinishedUnpaired, elapsed_us);
                     NavigationOutcome::MismatchedCompletion
@@ -241,15 +260,35 @@ impl Recorder {
 
     #[cfg(any(mobile, test))]
     fn lifecycle(&mut self, resumed: bool, elapsed_us: u64) -> bool {
+        let pre_terminal = matches!(
+            self.navigation,
+            NavigationOutcome::NotRequested
+                | NavigationOutcome::AwaitingStart
+                | NavigationOutcome::Loading
+        );
         if !resumed {
             self.suspended = true;
+            if pre_terminal {
+                self.backgrounded_before_terminal = true;
+            }
             return false;
         }
         let suspended = std::mem::replace(&mut self.suspended, false);
         if suspended {
+            if pre_terminal {
+                self.backgrounded_before_terminal = true;
+            }
             self.mark(Phase::RetainedProcessResumed, elapsed_us);
         }
         suspended
+    }
+
+    fn startup_target(&self) -> &'static str {
+        #[cfg(any(mobile, test))]
+        if self.backgrounded_before_terminal {
+            return "backgrounded";
+        }
+        "cold"
     }
 
     fn origin(&self) -> &'static str {
@@ -413,9 +452,19 @@ static RECORDER: OnceLock<Mutex<Recorder>> = OnceLock::new();
 static WAE_STARTUP_EMITTED: AtomicBool = AtomicBool::new(false);
 static WAE_HANDOFF_FAILED_EMITTED: AtomicBool = AtomicBool::new(false);
 
-fn terminal_startup_telemetry(r: &Recorder) -> Option<(&'static str, &'static str, Option<&'static str>, Option<u64>)> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct StartupTelemetryEvent {
+    surface: &'static str,
+    target: &'static str,
+    outcome: &'static str,
+    code: Option<&'static str>,
+    duration_ms: Option<u64>,
+}
+
+fn terminal_startup_telemetry(r: &Recorder) -> Option<StartupTelemetryEvent> {
     let (surface, outcome) = match r.navigation {
         NavigationOutcome::FinishedCallback => ("finished", "ok"),
+        NavigationOutcome::RedirectedCallback => ("redirected", "ok"),
         NavigationOutcome::Recovery => ("recovery", "error"),
         NavigationOutcome::InitializationFailed => ("init_failed", "error"),
         NavigationOutcome::InterruptedOrRedirected => ("interrupted", "cancelled"),
@@ -423,8 +472,16 @@ fn terminal_startup_telemetry(r: &Recorder) -> Option<(&'static str, &'static st
         _ => return None,
     };
     let code = (outcome == "error").then_some(surface);
-    let dur_us = r.interval(Phase::BusinessRequest, Phase::BusinessFinishedCallback).or_else(|| r.events.last().map(|e| e.elapsed_us));
-    Some((surface, outcome, code, dur_us.map(|us| us / 1_000)))
+    let dur_us = r
+        .interval(Phase::BusinessRequest, Phase::BusinessFinishedCallback)
+        .or_else(|| r.events.last().map(|e| e.elapsed_us));
+    Some(StartupTelemetryEvent {
+        surface,
+        target: r.startup_target(),
+        outcome,
+        code,
+        duration_ms: dur_us.map(|us| us / 1_000),
+    })
 }
 
 fn handoff_failure_telemetry(r: &Recorder) -> Option<(&'static str, &'static str, Option<&'static str>, Option<u64>)> {
@@ -564,9 +621,17 @@ pub(crate) fn publish() {
         }
         (terminal_startup_telemetry(recorder), handoff_failure_telemetry(recorder))
     });
-    if let Some((surface, outcome, code, duration_ms)) = analytics {
+    if let Some(ev) = analytics {
         if !WAE_STARTUP_EMITTED.swap(true, Ordering::SeqCst) {
-            crate::native_telemetry::report_analytics_event("lifecycle", "native.startup", surface, "cold", outcome, code, duration_ms);
+            crate::native_telemetry::report_analytics_event(
+                "lifecycle",
+                "native.startup",
+                ev.surface,
+                ev.target,
+                ev.outcome,
+                ev.code,
+                ev.duration_ms,
+            );
         }
     }
     if let Some((surface, outcome, code, duration_ms)) = handoff_failure {
@@ -781,6 +846,16 @@ mod tests {
         assert!(!value["launch_id"].as_str().unwrap().is_empty());
     }
 
+    fn startup_ev(
+        surface: &'static str,
+        target: &'static str,
+        outcome: &'static str,
+        code: Option<&'static str>,
+        duration_ms: Option<u64>,
+    ) -> StartupTelemetryEvent {
+        StartupTelemetryEvent { surface, target, outcome, code, duration_ms }
+    }
+
     #[test]
     fn maps_terminal_startup_navigation_states_and_skips_non_terminal() {
         let mut r = Recorder::new();
@@ -790,12 +865,17 @@ mod tests {
         r.document(true, "https://alook.ai/c", 2000);
         assert_eq!(terminal_startup_telemetry(&r), None);
         r.document(false, "https://alook.ai/c", 6500);
-        assert_eq!(terminal_startup_telemetry(&r), Some(("finished", "ok", None, Some(5))));
+        assert_eq!(terminal_startup_telemetry(&r), Some(startup_ev("finished", "cold", "ok", None, Some(5))));
         assert_eq!(handoff_failure_telemetry(&r), None);
+
+        // Backgrounding after terminal completion must not rewrite the target.
+        assert!(!r.lifecycle(false, 7000));
+        assert!(r.lifecycle(true, 9000));
+        assert_eq!(terminal_startup_telemetry(&r), Some(startup_ev("finished", "cold", "ok", None, Some(5))));
 
         r.mark(Phase::NativeHandoffDispatch, 7000);
         r.native_handoff(false, 8500);
-        assert_eq!(terminal_startup_telemetry(&r), Some(("finished", "ok", None, Some(5))));
+        assert_eq!(terminal_startup_telemetry(&r), Some(startup_ev("finished", "cold", "ok", None, Some(5))));
         assert_eq!(
             handoff_failure_telemetry(&r),
             Some(("handoff", "error", Some("native_handoff_failed"), Some(7)))
@@ -803,22 +883,89 @@ mod tests {
 
         let mut rec = Recorder::new();
         rec.abandon(Phase::RecoveryEntered, 4000);
-        assert_eq!(terminal_startup_telemetry(&rec), Some(("recovery", "error", Some("recovery"), Some(4))));
+        assert_eq!(
+            terminal_startup_telemetry(&rec),
+            Some(startup_ev("recovery", "cold", "error", Some("recovery"), Some(4)))
+        );
 
         let mut init_fail = Recorder::new();
         init_fail.abandon(Phase::InitializationFailed, 3000);
-        assert_eq!(terminal_startup_telemetry(&init_fail), Some(("init_failed", "error", Some("init_failed"), Some(3))));
+        assert_eq!(
+            terminal_startup_telemetry(&init_fail),
+            Some(startup_ev("init_failed", "cold", "error", Some("init_failed"), Some(3)))
+        );
 
         let mut interrupted = Recorder::new();
         interrupted.request(1000);
         interrupted.document(true, "a", 2000);
         interrupted.document(true, "b", 3000);
-        assert_eq!(terminal_startup_telemetry(&interrupted), Some(("interrupted", "cancelled", None, Some(2))));
+        assert_eq!(
+            terminal_startup_telemetry(&interrupted),
+            Some(startup_ev("interrupted", "cold", "cancelled", None, Some(2)))
+        );
 
         let mut mismatched = Recorder::new();
         mismatched.request(1000);
         mismatched.document(true, "a", 2000);
         mismatched.document(false, "b", 5000);
-        assert_eq!(terminal_startup_telemetry(&mismatched), Some(("mismatched", "error", Some("mismatched"), Some(5))));
+        assert_eq!(
+            terminal_startup_telemetry(&mismatched),
+            Some(startup_ev("mismatched", "cold", "error", Some("mismatched"), Some(5)))
+        );
+    }
+
+    #[test]
+    fn same_origin_redirect_completes_ok_while_cross_origin_stays_mismatched() {
+        let mut redirected = Recorder::new();
+        redirected.request(1000);
+        redirected.document(true, "https://alook.ai/c", 2000);
+        redirected.document(false, "https://alook.ai/c/me?seq=42", 6500);
+        assert_eq!(redirected.summary().navigation_outcome, NavigationOutcome::RedirectedCallback);
+        assert_eq!(redirected.summary().business_request_to_finished_callback_us, Some(5500));
+        assert_eq!(
+            terminal_startup_telemetry(&redirected),
+            Some(startup_ev("redirected", "cold", "ok", None, Some(5)))
+        );
+
+        for (start_url, end_url) in [
+            ("https://alook.ai/c", "https://evil.example/c"),
+            ("https://alook.ai/c", "http://alook.ai/c"),
+            ("https://alook.ai/c", "https://alook.ai:8443/c"),
+            ("https://alook.ai/c", "about:blank"),
+        ] {
+            let mut cross = Recorder::new();
+            cross.request(1000);
+            cross.document(true, start_url, 2000);
+            cross.document(false, end_url, 5000);
+            assert_eq!(cross.summary().navigation_outcome, NavigationOutcome::MismatchedCompletion);
+            assert_eq!(
+                terminal_startup_telemetry(&cross),
+                Some(startup_ev("mismatched", "cold", "error", Some("mismatched"), Some(5)))
+            );
+        }
+    }
+
+    #[test]
+    fn backgrounded_before_terminal_tags_startup_target_as_backgrounded() {
+        let mut bg = Recorder::new();
+        bg.request(1000);
+        bg.document(true, "https://alook.ai/c", 2000);
+        assert!(!bg.lifecycle(false, 3000));
+        assert!(bg.lifecycle(true, 250_000_000));
+        bg.document(false, "https://alook.ai/c/me", 258_094_000);
+        assert_eq!(
+            terminal_startup_telemetry(&bg),
+            Some(startup_ev("redirected", "backgrounded", "ok", None, Some(258_093)))
+        );
+
+        let mut still_suspended = Recorder::new();
+        still_suspended.request(1000);
+        still_suspended.document(true, "https://alook.ai/c", 2000);
+        assert!(!still_suspended.lifecycle(false, 3000));
+        still_suspended.document(false, "https://alook.ai/c", 9000);
+        assert_eq!(
+            terminal_startup_telemetry(&still_suspended),
+            Some(startup_ev("finished", "backgrounded", "ok", None, Some(8)))
+        );
     }
 }

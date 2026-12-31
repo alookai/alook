@@ -674,7 +674,10 @@ enum MobilePushDelegateHooks {
   }
 
   static func install() {
-    dispatchPrecondition(condition: .onQueue(.main))
+    if !Thread.isMainThread {
+      DispatchQueue.main.async { install() }
+      return
+    }
     guard let delegate = UIApplication.shared.delegate,
           let delegateClass = object_getClass(delegate)
     else { return }
