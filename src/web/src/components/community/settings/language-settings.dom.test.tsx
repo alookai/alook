@@ -6,6 +6,7 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { tid } from "@/lib/community/testids"
 import {
+  ACTIVE_LOCALES,
   LOCALE_COOKIE_NAME,
   LOCALE_ENDONYMS,
   LOCALE_STORAGE_KEY,
@@ -78,19 +79,26 @@ describe("LanguageSettings", () => {
     fireEvent.click(trigger)
     await act(async () => {})
     const options = screen.getAllByRole("option")
-    expect(options).toHaveLength(3)
+    expect(options).toHaveLength(1 + ACTIVE_LOCALES.length)
+    const enIdx = ACTIVE_LOCALES.indexOf("en") + 1
+    const zhCnIdx = ACTIVE_LOCALES.indexOf("zh-CN") + 1
+    const jaIdx = ACTIVE_LOCALES.indexOf("ja") + 1
 
     // Auto -> "Auto" + "Follow browser"
     expect(options[0]).toHaveTextContent("Auto")
     expect(options[0]).toHaveTextContent("Follow browser")
 
     // English -> "English" with NO duplicate secondary label when active locale is en
-    expect(options[1]).toHaveTextContent("English")
-    expect(options[1]!.querySelectorAll("span > span")).toHaveLength(1)
+    expect(options[enIdx]).toHaveTextContent("English")
+    expect(options[enIdx]!.querySelectorAll("span > span")).toHaveLength(1)
 
     // Simplified Chinese -> endonym + English secondary label
-    expect(options[2]).toHaveTextContent(LOCALE_ENDONYMS["zh-CN"])
-    expect(options[2]).toHaveTextContent("Simplified Chinese")
+    expect(options[zhCnIdx]).toHaveTextContent(LOCALE_ENDONYMS["zh-CN"])
+    expect(options[zhCnIdx]).toHaveTextContent("Simplified Chinese")
+
+    // Japanese -> endonym + English secondary label
+    expect(options[jaIdx]).toHaveTextContent(LOCALE_ENDONYMS.ja)
+    expect(options[jaIdx]).toHaveTextContent("Japanese")
 
     // Re-selecting the active Auto option is a no-op
     await clickOption(options[0]!)
@@ -99,7 +107,7 @@ describe("LanguageSettings", () => {
     // Selecting Simplified Chinese persists cookie + localStorage and emits telemetry
     fireEvent.click(trigger)
     await act(async () => {})
-    await clickOption(screen.getAllByRole("option")[2]!)
+    await clickOption(screen.getAllByRole("option")[zhCnIdx]!)
     expect(state.applyLocaleCalls).toEqual([{ pref: "zh-CN", surface: "language_settings" }])
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("zh-CN")
     expect(document.cookie).toContain(`${LOCALE_COOKIE_NAME}=zh-CN`)
@@ -134,19 +142,58 @@ describe("LanguageSettings", () => {
     fireEvent.click(trigger)
     await act(async () => {})
     const options = screen.getAllByRole("option")
-    expect(options).toHaveLength(3)
+    expect(options).toHaveLength(1 + ACTIVE_LOCALES.length)
+    const enIdx = ACTIVE_LOCALES.indexOf("en") + 1
+    const zhCnIdx = ACTIVE_LOCALES.indexOf("zh-CN") + 1
 
     // Auto -> localized primary + localized secondary
     expect(options[0]).toHaveTextContent("\u81ea\u52a8")
     expect(options[0]).toHaveTextContent("\u8ddf\u968f\u6d4f\u89c8\u5668")
 
     // English -> Endonym "English" + zh-CN secondary
-    expect(options[1]).toHaveTextContent("English")
-    expect(options[1]).toHaveTextContent("\u82f1\u8bed")
+    expect(options[enIdx]).toHaveTextContent("English")
+    expect(options[enIdx]).toHaveTextContent("\u82f1\u8bed")
 
     // Simplified Chinese -> Endonym only, no duplicate secondary when active locale is zh-CN
-    expect(options[2]).toHaveTextContent(LOCALE_ENDONYMS["zh-CN"])
-    expect(options[2]!.querySelectorAll("span > span")).toHaveLength(1)
+    expect(options[zhCnIdx]).toHaveTextContent(LOCALE_ENDONYMS["zh-CN"])
+    expect(options[zhCnIdx]!.querySelectorAll("span > span")).toHaveLength(1)
+
+    view.unmount()
+  })
+
+  it("renders dual-column labels in ja and omits duplicate Japanese secondary", async () => {
+    setLocale("ja", { reload: false })
+    const view = render(<LanguageSettings />)
+    const trigger = screen.getByTestId(tid.settingsLanguageSelect)
+    expect(trigger).toHaveAccessibleName("\u8868\u793a\u8a00\u8a9e")
+    expect(trigger).toHaveTextContent("\u81ea\u52d5")
+
+    fireEvent.click(trigger)
+    await act(async () => {})
+    const options = screen.getAllByRole("option")
+    expect(options).toHaveLength(1 + ACTIVE_LOCALES.length)
+    const enIdx = ACTIVE_LOCALES.indexOf("en") + 1
+    const jaIdx = ACTIVE_LOCALES.indexOf("ja") + 1
+
+    expect(options[0]).toHaveTextContent("\u81ea\u52d5")
+    expect(options[0]).toHaveTextContent("\u30d6\u30e9\u30a6\u30b6\u8a2d\u5b9a\u306b\u5f93\u3046")
+
+    expect(options[enIdx]).toHaveTextContent("English")
+    expect(options[enIdx]).toHaveTextContent("\u82f1\u8a9e")
+
+    expect(options[jaIdx]).toHaveTextContent(LOCALE_ENDONYMS.ja)
+    expect(options[jaIdx]!.querySelectorAll("span > span")).toHaveLength(1)
+
+    await clickOption(options[jaIdx]!)
+    expect(state.applyLocaleCalls).toEqual([{ pref: "ja", surface: "language_settings" }])
+    expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe("ja")
+    expect(document.cookie).toContain(`${LOCALE_COOKIE_NAME}=ja`)
+    expect(state.localeTrackEvent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "i18n.locale_switch",
+      surface: "language_settings",
+      target: "ja",
+      outcome: "ok",
+    }))
 
     view.unmount()
   })
