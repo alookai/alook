@@ -3,6 +3,7 @@ import type { AgentMsg } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
 import { MEMORY_MAINTENANCE_PROMPT } from "./memory-maintenance-prompt.js";
 import { clearAccountRolloverTimer } from "./manager-runtime-config.js";
+import { notifyMainSessionBoundary } from "./manager-trace-recorder.js";
 import type { ActiveSpawnState, DaemonAgentSession } from "./manager-trace-types.js";
 import type { RuntimeConfig } from "../runtime-config.js";
 import type { SystemEntryType } from "../timeline/types.js";
@@ -34,7 +35,13 @@ export function forgetAgentSessionState(
   agentId: string,
   options: ForgetSessionStateOptions,
 ): boolean {
-  if (options.timelineMode.kind === "barrier") {
+  const workload = host.workloads.get(agentId);
+  const isClone = workload?.kind === "clone";
+  if (isClone) {
+    workload.clearResumeSession?.();
+    host.resumeSessions.delete(agentId);
+    host.liveSessions.delete(agentId);
+  } else if (options.timelineMode.kind === "barrier") {
     const { barrierType, forgottenSessionId, pendingIdleResetEvent } = options.timelineMode;
     const persisted = pendingIdleResetEvent
       ? host.forgetSessionSources(agentId, barrierType, forgottenSessionId, pendingIdleResetEvent)
@@ -52,9 +59,11 @@ export function forgetAgentSessionState(
     );
   }
   if (options.notifyBoundary !== false) {
-    host.opts.onSessionBoundaryReset?.(agentId, {
-      preservePending: options.notifyBoundary?.preservePending ?? true,
-      sessionForgotten: true,
+    void notifyMainSessionBoundary(host, agentId, {
+      boundary: {
+        preservePending: options.notifyBoundary?.preservePending ?? true,
+        sessionForgotten: true,
+      },
     });
   }
   return true;
@@ -196,8 +205,13 @@ export async function executeSessionReset(
     const owner = host.activeSpawnState.get(agentId);
     if (owner) owner.discardEvents = true;
     forgetAgentSessionState(host, agentId, FENCE_ROLLOVER_OPTS);
-    await Promise.resolve(host.opts.onAgentTeardown?.(agentId, "runtime_config")).catch(() => {});
-    await host.stop(agentId, { expectedSession: session, skipTeardown: true });
+    const workload = host.workloads.get(agentId);
+    const isClone = workload?.kind === "clone";
+    await notifyMainSessionBoundary(host, agentId, { teardown: "runtime_config" });
+    await host.stop(agentId, { expectedSession: session, skipTeardown: true, terminationSemantics: "idle_stop" });
+    if (isClone && !host.shuttingDown && host.state.agents[agentId]?.status === "idle") {
+      workload.callbacks?.onIdleSettled?.();
+    }
     return;
   }
 

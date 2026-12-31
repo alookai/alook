@@ -1,15 +1,15 @@
 "use client"
 
-import { useRef, useState, type KeyboardEvent, type TouchEvent } from "react"
+import { useMemo, useRef, useState, type KeyboardEvent, type TouchEvent } from "react"
 import { assertNever } from "@alook/shared"
 import {
+  buildSpotlightSceneSrcDoc,
   buildSpotlightAssetPublicUrl,
+  resolveSpotlightLocalizedText,
   type FeatureSpotlightCatalogEntry,
   type FeatureSpotlightDismissAction,
   type FeatureSpotlightSlide,
   type SpotlightCta,
-  type SpotlightLocalizedText,
-  type SpotlightSceneId,
   type SpotlightVisual,
 } from "@alook/shared/feature-spotlight"
 import { common_action_next } from "#paraglide/messages/common_action_next"
@@ -27,12 +27,12 @@ import { ChevronLeft, ChevronRight, X } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
+import { useSpotlightSceneBundle } from "@/hooks/community/use-feature-spotlight"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
+import { BASE_LOCALE, normalizeLocaleTag } from "@/lib/i18n/locale"
+import { useThemeScope } from "@/lib/theme/theme-scope"
 import { cn } from "@/lib/utils"
-import { DesktopSilentLaunchScene } from "./scenes/desktop-silent-launch-scene"
-import styles from "./scenes/feature-spotlight-scenes.module.css"
-import { MobileWidgetsScene } from "./scenes/mobile-widgets-scene"
-import { PartnerThemesScene } from "./scenes/partner-themes-scene"
+import styles from "./feature-spotlight-dialog.module.css"
 
 type SlideDirection = "forward" | "backward" | "none"
 type SpotlightActionCta = Exclude<SpotlightCta, { readonly type: "none" }>
@@ -55,45 +55,66 @@ export interface FeatureSpotlightDialogProps {
   readonly onSlideChange?: (index: number) => void
   readonly sceneReplayKey?: number
   readonly reducedMotion?: boolean
-  readonly locale?: "en" | "zh-CN"
+  readonly locale?: string
+  readonly themeMode?: "light" | "dark"
   readonly resolveAssetUrl?: (assetKey: string) => string
+  readonly resolveSceneBundle?: (assetKey: string) => string | Promise<string | null> | null
   readonly modal?: boolean
   readonly disablePointerDismissal?: boolean
   readonly className?: string
 }
-
-const resolveLocalizedCopy = (text: SpotlightLocalizedText, locale: string) =>
-  locale === "zh-CN" && text["zh-CN"] ? text["zh-CN"] : text.en
 
 function clampSlideIndex(index: number, count: number): number {
   if (count <= 1 || !Number.isFinite(index)) return 0
   return Math.max(0, Math.min(Math.trunc(index), count - 1))
 }
 
-function renderSpotlightScene(sceneId: SpotlightSceneId, reducedMotion: boolean) {
-  switch (sceneId) {
-    case "partner-themes":
-      return <PartnerThemesScene reducedMotion={reducedMotion} />
-    case "desktop-silent-launch":
-      return <DesktopSilentLaunchScene reducedMotion={reducedMotion} />
-    case "mobile-widgets":
-      return <MobileWidgetsScene reducedMotion={reducedMotion} />
-    default:
-      return assertNever(sceneId)
-  }
-}
-
 function SpotlightSlideVisual({
-  visual, locale, reducedMotion, resolveAssetUrl,
+  visual, locale, themeMode, reducedMotion, sceneHtml, resolveAssetUrl,
 }: {
   readonly visual: SpotlightVisual
   readonly locale: string
+  readonly themeMode: "light" | "dark"
   readonly reducedMotion: boolean
+  readonly sceneHtml: string | null
   readonly resolveAssetUrl: (assetKey: string) => string
 }) {
-  if (visual.kind === "scene") return renderSpotlightScene(visual.sceneId, reducedMotion)
+  const srcDoc = useMemo(
+    () => (visual.kind === "scene_bundle" && sceneHtml
+      ? buildSpotlightSceneSrcDoc(sceneHtml, { theme: themeMode, reducedMotion, locale })
+      : null),
+    [locale, reducedMotion, sceneHtml, themeMode, visual.kind],
+  )
+  if (visual.kind === "scene_bundle") {
+    const altText = resolveSpotlightLocalizedText(visual.alt, locale)
+    return (
+      <div
+        role="img"
+        aria-label={altText}
+        data-slot="spotlight-scene-bundle"
+        data-scene-key={visual.assetKey}
+        data-theme-mode={themeMode}
+        data-reduced-motion={reducedMotion ? "true" : "false"}
+        className="relative flex aspect-16/10 w-full items-center justify-center overflow-hidden bg-muted"
+      >
+        {srcDoc ? (
+          <iframe
+            sandbox=""
+            title={altText}
+            tabIndex={-1}
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            loading="eager"
+            srcDoc={srcDoc}
+            style={{ colorScheme: themeMode }}
+            className="pointer-events-none block h-full w-full border-0 bg-transparent"
+          />
+        ) : null}
+      </div>
+    )
+  }
   if (visual.kind !== "media") return assertNever(visual)
-  const altText = resolveLocalizedCopy(visual.alt, locale)
+  const altText = resolveSpotlightLocalizedText(visual.alt, locale)
   const lightSrc = resolveAssetUrl(visual.assetKeyLight)
   const darkSrc = visual.assetKeyDark ? resolveAssetUrl(visual.assetKeyDark) : undefined
   return (
@@ -119,13 +140,17 @@ function SpotlightSlideVisual({
 
 export function FeatureSpotlightDialog({
   open, onOpenChange, spotlight, onCtaAction, onDismiss,
-  initialSlideIndex = 0, onSlideChange, sceneReplayKey, reducedMotion, locale,
-  resolveAssetUrl = buildSpotlightAssetPublicUrl, modal = true, disablePointerDismissal = false, className,
+  initialSlideIndex = 0, onSlideChange, sceneReplayKey, reducedMotion, locale, themeMode,
+  resolveAssetUrl = buildSpotlightAssetPublicUrl, resolveSceneBundle,
+  modal = true, disablePointerDismissal = false, className,
 }: FeatureSpotlightDialogProps) {
   const prefersReducedMotion = useReducedMotion()
+  const { mode: scopedThemeMode } = useThemeScope()
   const effectiveReducedMotion = reducedMotion ?? prefersReducedMotion
+  const effectiveThemeMode = themeMode ?? scopedThemeMode
   const effectiveLocale = locale ?? getLocale()
-  const localeOpts = { locale: effectiveLocale } as const
+  const paraglideLocale = normalizeLocaleTag(effectiveLocale) ?? BASE_LOCALE
+  const localeOpts = { locale: paraglideLocale } as const
   const slides = spotlight.payload.slides
   const clampedInitial = clampSlideIndex(initialSlideIndex, slides.length)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
@@ -153,12 +178,16 @@ export function FeatureSpotlightDialog({
 
   const slideIndex = clampSlideIndex(slideState.index, slides.length)
   const activeSlide = slides[slideIndex] ?? slides[0]!
+  const activeSceneKey = activeSlide.visual.kind === "scene_bundle" ? activeSlide.visual.assetKey : null
+  const activeSceneHtml = useSpotlightSceneBundle({
+    open, slides, activeAssetKey: activeSceneKey, resolveAssetUrl, resolveSceneBundle,
+  })
   const hasMultipleSlides = slides.length > 1
-  const headlineText = resolveLocalizedCopy(activeSlide.headline, effectiveLocale)
-  const summaryText = resolveLocalizedCopy(activeSlide.summary, effectiveLocale)
+  const headlineText = resolveSpotlightLocalizedText(activeSlide.headline, effectiveLocale)
+  const summaryText = resolveSpotlightLocalizedText(activeSlide.summary, effectiveLocale)
   const actionCta = activeSlide.cta.type === "none" ? null : activeSlide.cta
   const primaryCtaLabel = actionCta
-    ? resolveLocalizedCopy(actionCta.label, effectiveLocale)
+    ? resolveSpotlightLocalizedText(actionCta.label, effectiveLocale)
     : community_billing_upgrade_got_it({}, localeOpts)
   const slideMotionClass = effectiveReducedMotion || slideState.direction === "none"
     ? undefined
@@ -265,7 +294,8 @@ export function FeatureSpotlightDialog({
             >
               <SpotlightSlideVisual
                 visual={activeSlide.visual} locale={effectiveLocale}
-                reducedMotion={effectiveReducedMotion} resolveAssetUrl={resolveAssetUrl}
+                themeMode={effectiveThemeMode} reducedMotion={effectiveReducedMotion}
+                sceneHtml={activeSceneHtml} resolveAssetUrl={resolveAssetUrl}
               />
             </div>
           </div>

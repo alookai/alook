@@ -1,0 +1,167 @@
+{
+  "id": "alook-2027-01-highlights",
+  "releaseVersion": "27.01",
+  "status": "active",
+  "priority": 100,
+  "publishedAt": "2027-01-01T00:00:00.000Z",
+  "expiresAt": "2027-03-31T23:59:59.000Z",
+  "payload": {
+    "schemaVersion": 1,
+    "platforms": [
+      "web",
+      "desktop",
+      "mobile",
+      "ios",
+      "android"
+    ],
+    "minAccountAgeHours": 24,
+    "allowIfSentMessage": true,
+    "slides": [
+      {
+        "headline": {
+          "en": "Alook, in your language",
+          "zh-CN": "原生多语言界面",
+          "zh-TW": "原生多語言介面",
+          "ja": "あなたの言語で Alook を",
+          "ko": "내 언어로 쓰는 Alook"
+        },
+        "summary": {
+          "en": "Switch between English, 简体中文, 繁體中文, 日本語, and 한국어 anytime — matched to your system.",
+          "zh-CN": "支持简体中文、繁體中文、日本語、한국어 与 English，自动跟随系统，随时在设置中一键切换。",
+          "zh-TW": "支援繁體中文、简体中文、日本語、한국어 與 English，自動跟隨系統，隨時在設定中一鍵切換。",
+          "ja": "日本語・English・简体中文・繁體中文・한국어 に対応。システム言語に追従し、設定からいつでも切り替えられます。",
+          "ko": "한국어·English·简体中文·繁體中文·日本語를 지원합니다. 시스템 언어를 따르며 설정에서 언제든 바꿀 수 있어요."
+        },
+        "visual": {
+          "kind": "scene_bundle",
+          "assetKey": "alook-2027-01-highlights/dafd446609d708d1.html",
+          "alt": {
+            "en": "Language switcher preview showing five interface languages",
+            "zh-CN": "多语言切换预览，展示五种原生界面语言",
+            "zh-TW": "多語言切換預覽，展示五種原生介面語言",
+            "ja": "5言語の切り替えプレビュー",
+            "ko": "5개 언어 전환 미리보기"
+          }
+        },
+        "cta": {
+          "type": "open_settings",
+          "tab": "language",
+          "label": {
+            "en": "Choose language",
+            "zh-CN": "去切换语言",
+            "zh-TW": "切換語言",
+            "ja": "言語を選ぶ",
+            "ko": "언어 선택"
+          }
+        }
+      },
+      {
+        "headline": {
+          "en": "Every screen, in sync",
+          "zh-CN": "多端无缝衔接",
+          "zh-TW": "多端無縫銜接",
+          "ja": "すべての端末でシームレスに",
+          "ko": "모든 기기에서 끊김 없이"
+        },
+        "summary": {
+          "en": "Sign in with a phone QR scan, stay ready with silent desktop launch, and track live tasks on mobile widgets.",
+          "zh-CN": "手机扫码即登桌面与网页端，配合桌面开机静默运行与移动端小组件、实时任务进度，消息随时在线。",
+          "zh-TW": "手機掃碼即登桌面與網頁端，搭配桌面開機靜默執行與行動端小工具、即時任務進度，訊息隨時在線。",
+          "ja": "スマホのQRスキャンで即サインイン。デスクトップのサイレント起動とモバイルウィジェットでいつでも最新に。",
+          "ko": "모바일 QR 스캔으로 바로 로그인하고, 데스크톱 자동 실행과 모바일 위젯으로 실시간 작업을 확인하세요."
+        },
+        "visual": {
+          "kind": "scene_bundle",
+          "assetKey": "alook-2027-01-highlights/3aa0334f70f01ae0.html",
+          "alt": {
+            "en": "Desktop tray, mobile home screen widget, and QR sign-in sync preview",
+            "zh-CN": "桌面端托盘、移动端小组件与扫码登录同步预览",
+            "zh-TW": "桌面端工作列、行動端小工具與掃碼登入同步預覽",
+            "ja": "デスクトップ常駐、モバイルウィジェット、QRサインインのプレビュー",
+            "ko": "데스크톱 트레이, 모바일 위젯, QR 로그인 동기화 미리보기"
+          }
+        },
+        "cta": {
+          "type": "navigate_internal",
+          "path": "/download",
+          "label": {
+            "en": "Download apps",
+            "zh-CN": "下载各端应用",
+            "zh-TW": "下載各端應用",
+            "ja": "アプリを入手",
+            "ko": "앱 다운로드"
+          }
+        }
+      },
+      {
+        "headline": {
+          "en": "Share live Alook Pages",
+          "zh-CN": "Alook Page 交互页面",
+          "zh-TW": "Alook Page 互動頁面",
+          "ja": "Alook Page でライブ共有",
+          "ko": "실시간 Alook Page 공유"
+        },
+        "summary": {
+          "en": "Turn dashboards, docs, and slides into interactive pages and share them directly into any channel or DM.",
+          "zh-CN": "把看板、文档与幻灯片做成交互式页面，一键分享到频道或私信，打开即看即用。",
+          "zh-TW": "把儀表板、文件與簡報做成互動式頁面，一鍵分享到頻道或私訊，開啟即看即用。",
+          "ja": "ダッシュボード・ドキュメント・スライドを対話型ページにして、チャンネルやDMへそのまま共有できます。",
+          "ko": "대시보드·문서·슬라이드를 인터랙티브 페이지로 만들어 채널이나 DM에 바로 공유하세요."
+        },
+        "visual": {
+          "kind": "scene_bundle",
+          "assetKey": "alook-2027-01-highlights/ddd72743177d4e7a.html",
+          "alt": {
+            "en": "Interactive Alook Page dashboard shared into a channel preview",
+            "zh-CN": "Alook Page 交互式看板分享到频道的预览",
+            "zh-TW": "Alook Page 互動式儀表板分享到頻道的預覽",
+            "ja": "チャンネルに共有された Alook Page のプレビュー",
+            "ko": "채널에 공유된 Alook Page 대시보드 미리보기"
+          }
+        },
+        "cta": {
+          "type": "none"
+        }
+      },
+      {
+        "headline": {
+          "en": "Server & partner themes",
+          "zh-CN": "服务器主题与合作主题包",
+          "zh-TW": "伺服器主題與合作主題包",
+          "ja": "サーバー＆パートナーテーマ",
+          "ko": "서버 및 파트너 테마"
+        },
+        "summary": {
+          "en": "Native light and dark brand and seasonal packs shared across your whole server.",
+          "zh-CN": "原生浅色与深色品牌及节日主题包，为整个服务器打造专属视觉氛围。",
+          "zh-TW": "原生淺色與深色品牌及節日主題包，為整個伺服器打造專屬視覺氛圍。",
+          "ja": "ライト・ダーク両対応のブランド＆季節テーマパックで、サーバー全体の雰囲気を彩れます。",
+          "ko": "라이트·다크 모드를 지원하는 브랜드 및 시즌 테마 팩으로 서버 전체 분위기를 꾸며보세요."
+        },
+        "visual": {
+          "kind": "scene_bundle",
+          "assetKey": "alook-2027-01-highlights/473b3364e849ab85.html",
+          "alt": {
+            "en": "Server and partner theme packs switching across light and dark palettes",
+            "zh-CN": "服务器与合作主题包浅色与深色配色切换预览",
+            "zh-TW": "伺服器與合作主題包淺色與深色配色切換預覽",
+            "ja": "ライトとダークで切り替わるサーバーテーマのプレビュー",
+            "ko": "라이트 및 다크 서버 테마 팩 전환 미리보기"
+          }
+        },
+        "cta": {
+          "type": "open_server_settings",
+          "tab": "appearance",
+          "fallbackTab": "appearance",
+          "label": {
+            "en": "Browse themes",
+            "zh-CN": "去挑主题",
+            "zh-TW": "瀏覽主題",
+            "ja": "テーマを見る",
+            "ko": "테마 둘러보기"
+          }
+        }
+      }
+    ]
+  }
+}

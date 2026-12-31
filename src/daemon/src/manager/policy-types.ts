@@ -113,6 +113,8 @@ export interface AgentState {
   stoppingSince: number | null;
   resetting: boolean;
   resettingSince: number | null;
+  idleTimeoutMs?: number;
+  dailyMemoryReset?: boolean;
 }
 
 export interface ManagerState {
@@ -127,7 +129,12 @@ export interface ManagerState {
 
 export type ManagerEvent =
   | { type: "session_activity"; agentId: string; sessionInstanceId: string; observation: SessionActivityObservation; nowMs: number }
-  | { type: "register"; agentId: string }
+  | {
+      type: "register";
+      agentId: string;
+      idleTimeoutMs?: number;
+      dailyMemoryReset?: boolean;
+    }
   | { type: "wake"; agentId: string; message: AgentMsg; nowMs: number }
   | { type: "spawned"; agentId: string; nowMs: number }
   | { type: "queue_delivery"; agentId: string; messages: readonly AgentMsg[] }
@@ -155,6 +162,7 @@ export type ManagerEvent =
       sessionInstanceId: string;
       commandId: string;
       outcome: "accepted" | "failed" | "rejected" | "skipped";
+      allowIdlePublish?: boolean;
       nowMs?: number;
     }
   | {

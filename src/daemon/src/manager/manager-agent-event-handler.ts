@@ -6,17 +6,27 @@ import {
   emitBotSteer,
   emitBotTtft,
 } from "../telemetry/op-telemetry-buffer.js";
-import type { ManagerEvent } from "./manager-policy.js";
+import { sanitizeCloneErrorCode } from "../telemetry/native-analytics.js";
+import { interruptedTurnMessage, type ManagerEvent } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
-import { hasCustomEndpointProvider } from "../accounts/account-env.js";
-import { enqueueAccountSwitchRecoveryIfIdle } from "./manager-runtime-config.js";
+import {
+  clearAccountRolloverTimer,
+  enqueueAccountSwitchRecoveryIfIdle,
+  hasPendingBoundaryUpdate,
+  isCloneBackOnActiveAccount,
+} from "./manager-runtime-config.js";
+import {
+  deriveActivity,
+  emitMainBotAuditEvent,
+  emitWorkloadRuntimeError,
+  emitWorkloadTurnEnded,
+} from "./manager-trace-recorder.js";
 import {
   SESSION_STOP_GRACE_MS,
   type ActiveSpawnState,
   type ManagedEvent,
 } from "./manager-trace-types.js";
 import { extractToolAudit, scrubAuditSecrets, truncateAuditText } from "./tool-audit-extractor.js";
-import type { TimelineTurnOwner } from "../timeline/recorder.js";
 
 export function handleAgentEvent(
   host: ManagerRuntimeHost,
@@ -34,14 +44,44 @@ export function handleAgentEvent(
     });
     return;
   }
+  const workload = host.workloads.get(agentId);
+  const isClone = workload?.kind === "clone";
   if (
     owner.superseded
     && host.state.agents[agentId]?.execution.sessionInstanceId !== owner.sessionInstanceId
+    && !(isClone && event.type === "token_usage")
   ) {
     host.log.warn("ignored event from superseded session owner", { agentId, event: event.type });
     return;
   }
+  const ownerAgentId = workload?.ownerAgentId ?? agentId;
+  const turnTarget = isClone ? "clone_turn" : "bot_turn";
+  const wakeSurface = isClone ? "local_clone" : "bot_wake";
   const sessionSuperseded = owner.superseded;
+  const observeModel = (model: string) => {
+    if (model === owner.observedModel) return;
+    owner.observedModel = model;
+    workload?.callbacks?.onModelObserved?.(model);
+    if (isClone) {
+      const liveAgent = host.state.agents[agentId];
+      if (liveAgent && deriveActivity(liveAgent) === "running") {
+        host.emitEffectiveActivity(ownerAgentId, "clone", undefined, {
+          workloadId: agentId,
+          state: "running",
+          backendId: runtimeId,
+          model,
+        });
+      }
+    }
+  };
+  if (
+    event.type === "model_observed"
+    && event.observation?.model
+    && event.observation.source !== "aggregate"
+    && (!event.attribution || event.attribution.scope === "root")
+  ) {
+    observeModel(event.observation.model);
+  }
   if (event.type === "session_activity" && !sessionSuperseded) {
     host.dispatch({ type: "session_activity", agentId, sessionInstanceId: event.sessionInstanceId, observation: event.observation, nowMs: host.now() }, owner);
     if (
@@ -59,22 +99,18 @@ export function handleAgentEvent(
       : undefined;
   if (runtimeError !== undefined && !sessionSuperseded) {
     host.emitErrorAudit(agentId, "runtime", runtimeError.code, runtimeError.message);
-    try {
-      const resetsAt = typeof runtimeError.details?.resetsAt === "string"
-        ? runtimeError.details.resetsAt
-        : undefined;
-      const runtimeCfg = host.appliedRuntimeConfigs.get(agentId) ?? host.runtimeConfigs.get(agentId);
-      const hasCustomEndpoint = hasCustomEndpointProvider(runtimeCfg);
-      host.opts.onRuntimeError?.({
-        agentId,
+    if (!(event.type === "session_failed" && !owner.hasEstablished)) {
+      const resetsAt = typeof runtimeError.details?.resetsAt === "string" ? runtimeError.details.resetsAt : undefined;
+      emitWorkloadRuntimeError(host, agentId, owner, {
         backendId: runtimeId,
         code: runtimeError.code,
         message: runtimeError.message,
-        accountId: owner.accountId,
-        ...(resetsAt ? { resetsAt } : {}),
-        ...(hasCustomEndpoint ? { hasCustomEndpoint } : {}),
+        resetsAt,
+        ...(event.type === "turn_completed" || event.type === "session_failed"
+          ? { notifyTurnFailed: { beforeStart: event.type === "session_failed" || owner.turnStartedAtMs === null } }
+          : {}),
       });
-    } catch {}
+    }
     if (host.nonCleanEndMarker.get(agentId)?.cause !== "killed_stalled") {
       host.nonCleanEndMarker.set(agentId, { cause: "runtime_error", detail: runtimeError.message });
     }
@@ -91,20 +127,16 @@ export function handleAgentEvent(
       });
     }
   }
-  if (host.opts.onBotAuditEvent) {
-    if ((event.type === "assistant_message_completed" || event.type === "activity" && event.kind === "assistant_message_completed") && event.text && event.text.length > 0) {
+  if (host.opts.onBotAuditEvent && !isClone) {
+    const isAssistantCompleted =
+      event.type === "assistant_message_completed"
+      || (event.type === "activity" && event.kind === "assistant_message_completed");
+    if (isAssistantCompleted && event.text && event.text.length > 0) {
       const { text, truncated, chars } = truncateAuditText(scrubAuditSecrets(event.text));
-      try {
-        host.opts.onBotAuditEvent(agentId, {
-          kind: "text",
-          payload: { text, truncated: truncated || event.truncated === true, chars },
-        }, {
-          sessionId: host.liveSessions.get(agentId) ?? null,
-          launchId: host.launchIds.get(agentId) ?? null,
-        });
-      } catch (err) {
-        host.log.debug("audit emit failed (text)", { agentId, err: String(err) });
-      }
+      emitMainBotAuditEvent(host, agentId, {
+        kind: "text",
+        payload: { text, truncated: truncated || event.truncated === true, chars },
+      }, "text");
     }
     if (event.type === "tool_started") {
       const audit = extractToolAudit(event.name, event.input);
@@ -112,14 +144,7 @@ export function handleAgentEvent(
         const payload = audit.target !== undefined
           ? { name: audit.name, target: audit.target }
           : { name: audit.name };
-        try {
-          host.opts.onBotAuditEvent(agentId, { kind: "tool_call", payload }, {
-            sessionId: host.liveSessions.get(agentId) ?? null,
-            launchId: host.launchIds.get(agentId) ?? null,
-          });
-        } catch (err) {
-          host.log.debug("audit emit failed (tool_call)", { agentId, err: String(err) });
-        }
+        emitMainBotAuditEvent(host, agentId, { kind: "tool_call", payload }, "tool_call");
       }
     }
   }
@@ -132,7 +157,15 @@ export function handleAgentEvent(
       nowMs: host.now(),
     }, owner);
     host.liveSessions.set(agentId, event.backendSessionId);
-    host.opts.onAgentSession?.({
+    if (isClone) {
+      workload.callbacks?.onSessionStarted?.({
+        sessionId: event.backendSessionId,
+        backendId: runtimeId,
+        accountId: owner.accountId,
+        ...(owner.sessionScope !== undefined ? { sessionScope: owner.sessionScope } : {}),
+      });
+    }
+    if (!isClone) host.opts.onAgentSession?.({
       agentId,
       sessionId: event.backendSessionId,
       launchId: host.launchIds.get(agentId) ?? "",
@@ -145,21 +178,33 @@ export function handleAgentEvent(
   }
   if (event.type === "token_usage_status") {
     owner.turnUsageUnavailable = event.status === "unavailable";
-    host.opts.onTokenUsageStatus?.({ agentId, backendId: runtimeId, status: event.status });
+    if (!isClone) host.opts.onTokenUsageStatus?.({ agentId, backendId: runtimeId, status: event.status });
   }
   if (event.type === "token_usage") {
     owner.turnHasTokenUsage = true;
     owner.turnUsageUnavailable = false;
+    if (event.model && !sessionSuperseded && !owner.discardEvents) observeModel(event.model);
+    const resolvedModel = isClone
+      ? (event.model ?? owner.observedModel ?? owner.session?.snapshot().observedModel?.model
+        ?? owner.configuredModel ?? null)
+      : event.model;
+    const identity = event.identity && workload?.formatUsageIdentity
+      ? workload.formatUsageIdentity(event.identity)
+      : event.identity;
     host.opts.onTokenUsage?.({
-      agentId,
+      agentId: ownerAgentId,
+      ...(workload?.cloneHandle ? { cloneHandle: workload.cloneHandle } : {}),
       backendId: runtimeId,
       usage: event.usage,
-      ...(event.model !== undefined ? { model: event.model } : {}),
+      ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
       ...(event.byModel && event.byModel.length > 0 ? { byModel: event.byModel } : {}),
-      ...(event.identity ? { identity: event.identity } : {}),
+      ...(identity ? { identity } : {}),
     });
+    if (!sessionSuperseded && !owner.discardEvents) {
+      workload?.callbacks?.onTokenMilestone?.(event.usage, identity);
+    }
   }
-  if (event.type === "context_usage" && !sessionSuperseded) {
+  if (event.type === "context_usage" && !sessionSuperseded && !isClone) {
     host.opts.onContextUsage?.({
       agentId,
       backendId: runtimeId,
@@ -168,13 +213,19 @@ export function handleAgentEvent(
     });
   }
   if (event.type === "rate_limits") {
-    host.opts.onProviderQuota?.({ agentId, backendId: runtimeId, quota: event.quota, accountId: owner.accountId });
+    host.opts.onProviderQuota?.({
+      agentId: ownerAgentId,
+      ...(workload?.cloneHandle ? { cloneHandle: workload.cloneHandle } : {}),
+      backendId: runtimeId,
+      quota: event.quota,
+      accountId: owner.accountId,
+    });
   }
   if (event.type === "turn_started") {
     const startedAtMs = host.now();
     owner.turnStartedAtMs = startedAtMs;
     owner.turnTtftRecorded = false;
-    owner.turnIsCold = owner.completedTurnsInSpawn === 0;
+    owner.turnIsCold = !owner.wasPreopened && owner.completedTurnsInSpawn === 0;
     let warmStartMs: number | null = null;
     for (const commandId of event.commandIds) {
       const ts = owner.pendingDeliverySpans.get(commandId)?.submittedAtMs
@@ -187,24 +238,24 @@ export function handleAgentEvent(
     owner.turnUsageUnavailable = false;
     owner.turnEndRecorded = false;
     owner.admissionExpired = false;
-    try {
-      host.opts.onTurnStarted?.({ agentId });
-    } catch {
-      // Pre-turn hook must never disrupt runtime event processing.
+    if (!isClone) {
+      try { host.opts.onTurnStarted?.({ agentId }); } catch {}
+      owner.timelineTurnOwner = {
+        sessionInstanceId: event.sessionInstanceId,
+        rootTurnId: event.turnId,
+        barrierGeneration: host.opts.timeline?.barrierGeneration(agentId) ?? 0,
+      };
+      host.opts.timeline?.beginTurn(agentId, owner.timelineTurnOwner);
     }
-    const timelineTurnOwner: TimelineTurnOwner = {
-      sessionInstanceId: event.sessionInstanceId,
-      rootTurnId: event.turnId,
-      barrierGeneration: host.opts.timeline?.barrierGeneration(agentId) ?? 0,
-    };
-    owner.timelineTurnOwner = timelineTurnOwner;
-    host.opts.timeline?.beginTurn(agentId, timelineTurnOwner);
     for (const commandId of event.commandIds) {
+      host.settlePendingDelivery(owner, commandId, "accepted");
       host.notifyCommandAccepted(agentId, owner, commandId);
       const pendingMsgs = owner.pendingTimelineInboxPulls.get(commandId);
       if (pendingMsgs) {
         owner.pendingTimelineInboxPulls.delete(commandId);
-        host.opts.timeline?.recordInboxPull?.(agentId, timelineTurnOwner, pendingMsgs);
+        if (owner.timelineTurnOwner) {
+          host.opts.timeline?.recordInboxPull?.(agentId, owner.timelineTurnOwner, pendingMsgs);
+        }
       }
     }
   }
@@ -231,14 +282,14 @@ export function handleAgentEvent(
         kind: "operation",
         name: "daemon.agent_ttft",
         surface: runtimeId,
-        target: "bot_turn",
+        target: turnTarget,
         outcome: "ok",
         durationMs: turnTtftMs,
       });
     } catch {}
     emitBotTtft(
       host.opts.onOpTelemetry,
-      "bot_wake",
+      wakeSurface,
       owner.turnIsCold ? "cold" : "warm",
       clampBotOpDurationMs(botTtftStartMs, nowMs),
     );
@@ -262,13 +313,17 @@ export function handleAgentEvent(
     const cmdId = event.input.commandId;
     const original = owner.inputDeliveries.get(cmdId);
     const input = original?.preparedInput;
-    if (!original || !input || (input.attemptId ?? input.id) !== event.input.attemptId) return;
+    if (
+      !original
+      || !input
+      || (event.input.attemptId !== undefined && (input.attemptId ?? input.id) !== event.input.attemptId)
+    ) return;
     const returnedPending = owner.pendingDeliverySpans.get(cmdId);
     if (returnedPending?.mode === "busy" && !returnedPending.steerTelemetryEmitted) {
       returnedPending.steerTelemetryEmitted = true;
       emitBotSteer(
         host.opts.onOpTelemetry,
-        "bot_wake",
+        wakeSurface,
         "cancelled",
         clampBotOpDurationMs(returnedPending.submittedAtMs, host.now()),
         "steer_returned",
@@ -278,7 +333,7 @@ export function handleAgentEvent(
       owner.acceptedBusySteers.delete(cmdId);
       emitBotSteer(
         host.opts.onOpTelemetry,
-        "bot_wake",
+        wakeSurface,
         "cancelled",
         clampBotOpDurationMs(acceptedAtMs, host.now()),
         "steer_returned",
@@ -287,6 +342,15 @@ export function handleAgentEvent(
     const unreadHook = owner.unreadHooks.get(cmdId);
     owner.inputDeliveries.delete(cmdId);
     host.clearCommandHooks(owner, cmdId);
+    host.settlePendingDelivery(owner, cmdId, "skipped");
+    if (
+      returnedPending?.mode === "idle"
+      && owner.turnStartedAtMs === null
+      && returnedPending.span
+      && returnedPending.span === owner.activeSpan
+    ) {
+      host.closeTurn(owner, returnedPending.span, { event: "turn_abort", abortCause: "start_rejected" });
+    }
     const retryable = event.evidence !== "unknown" && event.retryable;
     if (unreadHook) {
       // Hard Rule: manager-runtime never re-queues ephemeral unread deliveries.
@@ -307,10 +371,30 @@ export function handleAgentEvent(
   }
   if (event.type === "command_queued") host.acknowledgePendingDelivery(owner, event.commandId);
   if (event.type === "command_accepted") {
-    host.settlePendingDelivery(owner, event.commandId, "accepted");
-    host.notifyCommandAccepted(agentId, owner, event.commandId);
+    const staleAfterTurnForBoundary =
+      host.state.agents[agentId]?.execution.lease.state === "none"
+      && hasPendingBoundaryUpdate(host, agentId)
+      && owner.unreadHooks.has(event.commandId);
+    if (staleAfterTurnForBoundary) {
+      const unreadHook = owner.unreadHooks.get(event.commandId);
+      owner.inputDeliveries.delete(event.commandId);
+      host.clearCommandHooks(owner, event.commandId);
+      host.settlePendingDelivery(owner, event.commandId, "skipped");
+      try {
+        unreadHook?.onReturned?.(true);
+      } catch {}
+    } else {
+      host.settlePendingDelivery(owner, event.commandId, "accepted", true);
+      host.notifyCommandAccepted(agentId, owner, event.commandId);
+    }
   }
   if (event.type === "command_failed") {
+    if (event.error && !sessionSuperseded) {
+      const resetsAt = typeof event.error.details?.resetsAt === "string" ? event.error.details.resetsAt : undefined;
+      emitWorkloadRuntimeError(host, agentId, owner, {
+        backendId: runtimeId, code: event.error.code, message: event.error.message, resetsAt,
+      });
+    }
     const inputFailure = event.scope === "input" || (event.scope !== "turn" && owner.pendingDeliverySpans.get(event.commandId)?.mode === "busy");
     host.handleFailedCommand({
       agentId,
@@ -321,7 +405,10 @@ export function handleAgentEvent(
       code: event.error?.code ?? "command_failed",
       detail: event.error?.message ?? "Command failed",
       shouldAbortRoot: (pending) => Boolean(pending && !sessionSuperseded && host.state.agents[agentId]?.status === "running"),
-      stopSession: () => { void owner.session?.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS }); },
+      stopSession: () => {
+        owner.driverCommandFailed = true;
+        void owner.session?.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
+      },
     });
   }
   const rootWork = (() => {
@@ -435,23 +522,26 @@ export function handleAgentEvent(
     const turnDurationMs = owner.turnStartedAtMs !== null ? Math.max(0, host.now() - owner.turnStartedAtMs) : 0;
     owner.turnStartedAtMs = null;
     owner.turnTtftRecorded = false;
-    try {
-      host.opts.onOpTelemetry?.({
-        kind: "operation",
-        name: "daemon.agent_turn",
-        surface: runtimeId,
-        target: "bot_turn",
-        outcome: turnOutcome,
-        ...(turnOutcome === "error" ? { errorCode: runtimeError?.code ?? marker?.cause ?? "turn_failed" } : {}),
-        endReason,
-        durationMs: turnDurationMs,
-      });
-    } catch {}
+    const turnErrorCode = turnOutcome === "error"
+      ? (marker?.cause === "killed_stalled"
+        ? (isClone ? "stuck_turn" : "killed_stalled")
+        : isClone
+          ? sanitizeCloneErrorCode(runtimeError?.code ?? marker?.cause, "errored")
+          : (runtimeError?.code ?? marker?.cause ?? "turn_failed"))
+      : undefined;
+    emitWorkloadTurnEnded(host, agentId, {
+      backendId: runtimeId,
+      endReason,
+      ...(turnErrorCode ? { errorCode: turnErrorCode } : {}),
+      durationMs: turnDurationMs,
+      emitTurnEnded: isClone,
+      op: { outcome: turnOutcome },
+    });
     const sessionState = owner.session?.snapshot().state;
     const sessionClosing = sessionState === "stopping" || sessionState === "closed"
       || owner.superseded || owner.discardEvents || host.state.agents[agentId]?.resetting === true;
     try {
-      host.opts.onTurnCompleted?.({
+      if (!isClone) host.opts.onTurnCompleted?.({
         agentId,
         ok,
         interrupted,
@@ -498,15 +588,28 @@ export function handleAgentEvent(
       && !owner.torndown
       && owner.session !== null
       && host.sessions.get(agentId) === owner.session;
-    const canRunTurnEndConvergence = isCurrentOwner() && !host.state.agents[agentId]?.resetting;
+    const hasInFlightSteer = (host.state.agents[agentId]?.pendingAdmissions ?? []).some(
+      (entry) => entry.mode === "busy" && !event.commandIds.includes(entry.commandId),
+    );
+    const canRunTurnEndConvergence =
+      isCurrentOwner()
+      && !host.state.agents[agentId]?.resetting
+      && host.state.agents[agentId]?.sessionActivity?.status !== "running"
+      && !hasInFlightSteer;
     const finishTurn = (forceRestart: boolean) => {
       if (!isCurrentOwner()) return;
-      const needsRollover = host.pendingAccountRollover.delete(agentId);
+      const hadRollover = host.pendingAccountRollover.delete(agentId);
+      const needsRollover = hadRollover && !isCloneBackOnActiveAccount(host, agentId, owner);
+      if (hadRollover && !needsRollover) clearAccountRolloverTimer(host, agentId);
       const shouldRestart = forceRestart || needsRollover;
       if (shouldRestart) host.markResetting(agentId);
       host.dispatch(completionEvent, owner);
-      if (needsRollover && interrupted) {
-        enqueueAccountSwitchRecoveryIfIdle(host, agentId);
+      if (hadRollover && interrupted) {
+        if (needsRollover) {
+          enqueueAccountSwitchRecoveryIfIdle(host, agentId);
+        } else if (!host.workloads.get(agentId)?.hasPendingUnread?.()) {
+          host.deliver(agentId, interruptedTurnMessage(agentId, "account_switch", host.now()));
+        }
       }
       if (shouldRestart && owner.session) {
         void host.restartForRuntimeConfig(agentId, owner.session, needsRollover ? { forgetSession: true } : undefined);
@@ -522,8 +625,11 @@ export function handleAgentEvent(
       return;
     }
     if (host.pendingAccountRollover.has(agentId) && canRunTurnEndConvergence) {
-      finishTurn(true);
+      finishTurn(false);
       return;
+    }
+    if (host.pendingAccountRollover.has(agentId) && interrupted && !canRunTurnEndConvergence) {
+      owner.pendingInterruptedSwitch = true;
     }
     host.dispatch(completionEvent, owner);
   }

@@ -8,61 +8,34 @@ import {
   FeatureSpotlightDialog,
   type FeatureSpotlightDialogProps,
 } from "@/components/community/feature-spotlight/feature-spotlight-dialog"
+import launchSpec from "../../../../scripts/spotlights/locales/alook-2027-01-highlights/spec.json"
+import multilingualSceneHtml
+  from "../../../../scripts/spotlights/locales/alook-2027-01-highlights/scenes/multilingual.html?raw"
+import multiDeviceSceneHtml
+  from "../../../../scripts/spotlights/locales/alook-2027-01-highlights/scenes/multi-device.html?raw"
+import alookPageSceneHtml
+  from "../../../../scripts/spotlights/locales/alook-2027-01-highlights/scenes/alook-page.html?raw"
+import partnerThemesSceneHtml
+  from "../../../../scripts/spotlights/locales/alook-2027-01-highlights/scenes/partner-themes.html?raw"
 
 const RELEASE_SPOTLIGHT_FIXTURE: FeatureSpotlightCatalogEntry = {
-  id: "rel-2612",
-  releaseVersion: "26.12",
+  id: launchSpec.id,
+  releaseVersion: launchSpec.releaseVersion,
   status: "active",
-  priority: 100,
+  priority: launchSpec.priority,
   schemaVersion: 1,
-  publishedAt: "2026-12-30T00:00:00.000Z",
-  expiresAt: "2027-01-30T00:00:00.000Z",
+  publishedAt: launchSpec.publishedAt,
+  expiresAt: launchSpec.expiresAt,
   version: 1,
-  updatedAt: "2026-12-30T00:00:00.000Z",
-  payload: {
-    schemaVersion: 1,
-    platforms: ["web", "desktop", "mobile", "ios", "android"],
-    minAccountAgeHours: 24,
-    allowIfSentMessage: true,
-    slides: [
-      {
-        headline: { en: "Server themes are here", "zh-CN": "服务器主题上线了" }, // cjk-fixture
-        summary: {
-          en: "Give each server its own light and dark visual atmosphere.",
-          "zh-CN": "给每个服务器换上专属的明暗配色与氛围。", // cjk-fixture
-        },
-        visual: { kind: "scene", sceneId: "partner-themes" },
-        cta: {
-          type: "open_server_settings",
-          tab: "appearance",
-          fallbackTab: "appearance",
-          label: { en: "Try themes", "zh-CN": "试试主题" }, // cjk-fixture
-        },
-      },
-      {
-        headline: { en: "Ready in your menu bar", "zh-CN": "常驻菜单栏，随叫随到" }, // cjk-fixture
-        summary: {
-          en: "Launch quietly at login and wake on new messages.",
-          "zh-CN": "开机静默启动，有新消息时第一时间唤醒。", // cjk-fixture
-        },
-        visual: { kind: "scene", sceneId: "desktop-silent-launch" },
-        cta: {
-          type: "open_settings",
-          tab: "startup",
-          label: { en: "Enable at login", "zh-CN": "开启自启" }, // cjk-fixture
-        },
-      },
-      {
-        headline: { en: "Glance from your home screen", "zh-CN": "桌面小组件一目了然" }, // cjk-fixture
-        summary: {
-          en: "Track live bot runs and unread mentions at a glance.",
-          "zh-CN": "不用打开应用，实时看清任务进度和未读消息。", // cjk-fixture
-        },
-        visual: { kind: "scene", sceneId: "mobile-widgets" },
-        cta: { type: "none" },
-      },
-    ],
-  },
+  updatedAt: launchSpec.publishedAt,
+  payload: launchSpec.payload as FeatureSpotlightCatalogEntry["payload"],
+}
+
+const SCENE_BUNDLE_MAP: Readonly<Record<string, string>> = {
+  [launchSpec.payload.slides[0]!.visual.assetKey]: multilingualSceneHtml,
+  [launchSpec.payload.slides[1]!.visual.assetKey]: multiDeviceSceneHtml,
+  [launchSpec.payload.slides[2]!.visual.assetKey]: alookPageSceneHtml,
+  [launchSpec.payload.slides[3]!.visual.assetKey]: partnerThemesSceneHtml,
 }
 
 const LIGHT_MEDIA_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(
@@ -121,6 +94,8 @@ const MEDIA_SPOTLIGHT_FIXTURE: FeatureSpotlightCatalogEntry = {
   },
 }
 
+const STORY_LOCALES = ["en", "zh-CN", "zh-TW", "ja", "ko"] as const
+
 function SpotlightModalPreview({
   spotlight = RELEASE_SPOTLIGHT_FIXTURE,
   initialSlideIndex = 0,
@@ -132,7 +107,7 @@ function SpotlightModalPreview({
 }: {
   readonly spotlight?: FeatureSpotlightCatalogEntry
   readonly initialSlideIndex?: number
-  readonly locale?: "en" | "zh-CN"
+  readonly locale?: string
   readonly reducedMotion?: boolean
   readonly interactiveToolbar?: boolean
   readonly onCtaAction?: FeatureSpotlightDialogProps["onCtaAction"]
@@ -140,7 +115,7 @@ function SpotlightModalPreview({
 }) {
   const [open, setOpen] = useState(true)
   const [replayKey, setReplayKey] = useState(0)
-  const [activeLocale, setActiveLocale] = useState<"en" | "zh-CN">(locale)
+  const [activeLocale, setActiveLocale] = useState<string>(locale)
   return (
     <div className="relative flex min-h-screen w-full items-center justify-center bg-background p-4 text-foreground">
       {!open ? (
@@ -149,23 +124,23 @@ function SpotlightModalPreview({
         </Button>
       ) : null}
       {interactiveToolbar ? (
-        <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-popover px-3 py-1.5 shadow-md">
-          <Button
-            type="button"
-            variant={activeLocale === "en" ? "default" : "ghost"}
-            size="sm"
-            onClick={() => setActiveLocale("en")}
-          >
-            EN
-          </Button>
-          <Button
-            type="button"
-            variant={activeLocale === "zh-CN" ? "default" : "ghost"}
-            size="sm"
-            onClick={() => setActiveLocale("zh-CN")}
-          >
-            中文{/* cjk-fixture */}
-          </Button>
+        <div
+          className={[
+            "fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5",
+            "rounded-full border border-border bg-popover px-3 py-1.5 shadow-md",
+          ].join(" ")}
+        >
+          {STORY_LOCALES.map((loc) => (
+            <Button
+              key={loc}
+              type="button"
+              variant={activeLocale === loc ? "default" : "ghost"}
+              size="sm"
+              onClick={() => setActiveLocale(loc)}
+            >
+              {loc}
+            </Button>
+          ))}
           <Button
             type="button"
             variant="ghost"
@@ -189,6 +164,7 @@ function SpotlightModalPreview({
         locale={activeLocale}
         reducedMotion={reducedMotion}
         resolveAssetUrl={(key) => MEDIA_ASSET_MAP[key] ?? ""}
+        resolveSceneBundle={(key) => SCENE_BUNDLE_MAP[key] ?? null}
         onCtaAction={onCtaAction}
         onDismiss={onDismiss}
       />
@@ -214,64 +190,74 @@ export const InteractivePlayground: Story = {
   args: { interactiveToolbar: true },
 }
 
+export const DesktopMultilingualLight: Story = {
+  globals: { theme: "light" },
+  args: { initialSlideIndex: 0, locale: "en", reducedMotion: true },
+}
+
+export const DesktopMultilingualDark: Story = {
+  globals: { theme: "dark" },
+  args: { initialSlideIndex: 0, locale: "en", reducedMotion: true },
+}
+
+export const DesktopMultiDeviceLight: Story = {
+  globals: { theme: "light" },
+  args: { initialSlideIndex: 1, locale: "en", reducedMotion: true },
+}
+
+export const DesktopMultiDeviceDark: Story = {
+  globals: { theme: "dark" },
+  args: { initialSlideIndex: 1, locale: "en", reducedMotion: true },
+}
+
+export const DesktopAlookPageLight: Story = {
+  globals: { theme: "light" },
+  args: { initialSlideIndex: 2, locale: "en", reducedMotion: true },
+}
+
+export const DesktopAlookPageDark: Story = {
+  globals: { theme: "dark" },
+  args: { initialSlideIndex: 2, locale: "en", reducedMotion: true },
+}
+
 export const DesktopPartnerThemesLight: Story = {
   globals: { theme: "light" },
-  args: { initialSlideIndex: 0, locale: "en" },
+  args: { initialSlideIndex: 3, locale: "en", reducedMotion: true },
 }
 
 export const DesktopPartnerThemesDark: Story = {
   globals: { theme: "dark" },
-  args: { initialSlideIndex: 0, locale: "en" },
-}
-
-export const DesktopSilentLaunchLight: Story = {
-  globals: { theme: "light" },
-  args: { initialSlideIndex: 1, locale: "en" },
-}
-
-export const DesktopSilentLaunchDark: Story = {
-  globals: { theme: "dark" },
-  args: { initialSlideIndex: 1, locale: "en" },
-}
-
-export const DesktopMobileWidgetsLight: Story = {
-  globals: { theme: "light" },
-  args: { initialSlideIndex: 2, locale: "en" },
-}
-
-export const DesktopMobileWidgetsDark: Story = {
-  globals: { theme: "dark" },
-  args: { initialSlideIndex: 2, locale: "en" },
+  args: { initialSlideIndex: 3, locale: "en", reducedMotion: true },
 }
 
 export const MobileCompactLight: Story = {
   globals: { theme: "light", viewport: { value: "mobile2" } },
-  args: { initialSlideIndex: 0, locale: "en" },
+  args: { initialSlideIndex: 0, locale: "en", reducedMotion: true },
 }
 
 export const MobileCompactDark: Story = {
   globals: { theme: "dark", viewport: { value: "mobile2" } },
-  args: { initialSlideIndex: 0, locale: "en" },
+  args: { initialSlideIndex: 0, locale: "en", reducedMotion: true },
 }
 
 export const DesktopZhCnLight: Story = {
   globals: { theme: "light" },
-  args: { initialSlideIndex: 0, locale: "zh-CN" },
+  args: { initialSlideIndex: 0, locale: "zh-CN", reducedMotion: true },
 }
 
 export const DesktopZhCnDark: Story = {
   globals: { theme: "dark" },
-  args: { initialSlideIndex: 0, locale: "zh-CN" },
+  args: { initialSlideIndex: 0, locale: "zh-CN", reducedMotion: true },
 }
 
 export const MobileZhCnLight: Story = {
   globals: { theme: "light", viewport: { value: "mobile2" } },
-  args: { initialSlideIndex: 0, locale: "zh-CN" },
+  args: { initialSlideIndex: 0, locale: "zh-CN", reducedMotion: true },
 }
 
 export const MobileZhCnDark: Story = {
   globals: { theme: "dark", viewport: { value: "mobile2" } },
-  args: { initialSlideIndex: 0, locale: "zh-CN" },
+  args: { initialSlideIndex: 0, locale: "zh-CN", reducedMotion: true },
 }
 
 export const MediaSlideLight: Story = {

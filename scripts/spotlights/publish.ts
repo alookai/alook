@@ -5,22 +5,28 @@ import { tmpdir } from "node:os"
 import { extname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import {
-  collectSpotlightMediaAssetKeys, FEATURE_SPOTLIGHT_ID_RE, FEATURE_SPOTLIGHT_VERSION_RE,
+  collectSpotlightAssetKeys, FEATURE_SPOTLIGHT_ID_RE, FEATURE_SPOTLIGHT_VERSION_RE,
   isFeatureSpotlightStatus, isIsoTimestampString, MAX_FEATURE_SPOTLIGHT_ASSET_BYTES,
   MAX_FEATURE_SPOTLIGHT_PAYLOAD_BYTES, MAX_FEATURE_SPOTLIGHT_PRIORITY,
-  validateFeatureSpotlightPayload, verifyRasterAssetMagicBytes,
-  type FeatureSpotlightPayloadV1, type FeatureSpotlightStatus, type SpotlightRasterFormat,
+  MAX_SPOTLIGHT_PACK_SCENE_BYTES, MAX_SPOTLIGHT_SCENE_BYTES,
+  SPOTLIGHT_SCENE_ASSET_CONTENT_TYPE, validateFeatureSpotlightPayload,
+  validateSpotlightSceneBundle, verifyRasterAssetMagicBytes,
+  type FeatureSpotlightPayloadV1, type FeatureSpotlightStatus,
+  type SpotlightAssetExtension, type SpotlightRasterFormat,
 } from "../../src/shared/src/community/feature-spotlight"
 
-export { MAX_FEATURE_SPOTLIGHT_ASSET_BYTES }
+export { MAX_FEATURE_SPOTLIGHT_ASSET_BYTES, MAX_SPOTLIGHT_PACK_SCENE_BYTES, MAX_SPOTLIGHT_SCENE_BYTES }
 
 const DEFAULT_D1_DATABASE = "alook-app"
 const DEFAULT_R2_BUCKET = "alook-community-media"
+const STAGING_D1_DATABASE = "alook-app-staging"
+const STAGING_R2_BUCKET = "alook-community-media-staging"
+const WRANGLER_ENV_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
 const ALLOWED_SPEC_KEYS = new Set([
   "id", "releaseVersion", "status", "priority", "publishedAt", "expiresAt", "payload", "now",
 ])
-const ASSET_EXT_MIME: Readonly<Record<SpotlightRasterFormat, string>> = {
-  webp: "image/webp", png: "image/png", avif: "image/avif",
+const ASSET_EXT_MIME: Readonly<Record<SpotlightAssetExtension, string>> = {
+  webp: "image/webp", png: "image/png", avif: "image/avif", html: SPOTLIGHT_SCENE_ASSET_CONTENT_TYPE,
 }
 
 export interface ValidatedSpotlightPublishBundle {
@@ -35,19 +41,24 @@ export interface PreparedSpotlightAsset extends HashedSpotlightAsset { readonly 
 export interface SpotlightWranglerCommand { readonly args: string[]; readonly env: Readonly<Record<string, string>> }
 export interface SpotlightPublishCliOptions {
   readonly specPath: string; readonly assetPaths: string[]; readonly dryRun: boolean
-  readonly remote: boolean; readonly d1Database: string; readonly r2Bucket: string
+  readonly remote: boolean; readonly envName?: string; readonly d1Database: string; readonly r2Bucket: string
 }
 
 export function hashSpotlightAsset(
-  spotlightId: string, ext: SpotlightRasterFormat, bytes: Uint8Array,
+  spotlightId: string, ext: SpotlightAssetExtension, bytes: Uint8Array,
 ): HashedSpotlightAsset {
   if (!FEATURE_SPOTLIGHT_ID_RE.test(spotlightId)) throw new Error(`Invalid spotlight id: ${spotlightId}`)
   if (bytes.byteLength === 0) throw new Error("Spotlight asset cannot be empty")
-  if (bytes.byteLength > MAX_FEATURE_SPOTLIGHT_ASSET_BYTES) {
-    throw new Error(`Spotlight asset exceeds 256 KiB (${bytes.byteLength} > ${MAX_FEATURE_SPOTLIGHT_ASSET_BYTES})`)
-  }
-  if (!verifyRasterAssetMagicBytes(ext, bytes)) {
-    throw new Error(`Asset bytes do not match ${ext} raster magic bytes`)
+  if (ext === "html") {
+    const checked = validateSpotlightSceneBundle(bytes)
+    if (!checked.ok) throw new Error(`Invalid spotlight scene bundle: ${checked.reason}`)
+  } else {
+    if (bytes.byteLength > MAX_FEATURE_SPOTLIGHT_ASSET_BYTES) {
+      throw new Error(`Spotlight asset exceeds 256 KiB (${bytes.byteLength} > ${MAX_FEATURE_SPOTLIGHT_ASSET_BYTES})`)
+    }
+    if (!verifyRasterAssetMagicBytes(ext as SpotlightRasterFormat, bytes)) {
+      throw new Error(`Asset bytes do not match ${ext} raster magic bytes`)
+    }
   }
   const hash16 = createHash("sha256").update(bytes).digest("hex").slice(0, 16)
   const assetKey = `${spotlightId}/${hash16}.${ext}`
@@ -115,7 +126,7 @@ export function buildSpotlightUpsertSql(bundle: ValidatedSpotlightPublishBundle)
 
 export function buildSpotlightWranglerCommands(params: {
   d1Database: string; r2Bucket: string; sqlFilePath: string
-  assets: readonly PreparedSpotlightAsset[]; remote: boolean
+  assets: readonly PreparedSpotlightAsset[]; remote: boolean; envName?: string
 }): SpotlightWranglerCommand[] {
   const scopeFlag = params.remote ? "--remote" : "--local"
   const env = { CI: "true", BROWSER: "false" } as const
@@ -126,13 +137,13 @@ export function buildSpotlightWranglerCommands(params: {
     ],
     env,
   }))
-  commands.push({
-    args: [
-      "wrangler", "d1", "execute", params.d1Database,
-      "--config", "src/api/wrangler.toml", "--file", params.sqlFilePath, scopeFlag,
-    ],
-    env,
-  })
+  const d1Args = [
+    "wrangler", "d1", "execute", params.d1Database,
+    "--config", "src/api/wrangler.toml",
+    ...(params.envName ? ["--env", params.envName] : []),
+    "--file", params.sqlFilePath, scopeFlag,
+  ]
+  commands.push({ args: d1Args, env })
   return commands
 }
 
@@ -141,8 +152,9 @@ export function parseSpotlightPublishArgs(argv: readonly string[]): SpotlightPub
   const assetPaths: string[] = []
   let apply = false
   let remote = false
-  let d1Database = DEFAULT_D1_DATABASE
-  let r2Bucket = DEFAULT_R2_BUCKET
+  let envName: string | undefined
+  let d1Database: string | undefined
+  let r2Bucket: string | undefined
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === "--spec") specPath = argv[++i] ?? ""
@@ -153,20 +165,29 @@ export function parseSpotlightPublishArgs(argv: readonly string[]): SpotlightPub
     } else if (arg === "--apply") apply = true
     else if (arg === "--dry-run") apply = false
     else if (arg === "--remote") remote = true
-    else if (arg === "--d1") d1Database = argv[++i] ?? ""
+    else if (arg === "--env") {
+      const nextEnv = argv[++i] ?? ""
+      if (!WRANGLER_ENV_RE.test(nextEnv)) throw new Error(`Invalid value for --env: "${nextEnv}"`)
+      envName = nextEnv
+    } else if (arg === "--d1") d1Database = argv[++i] ?? ""
     else if (arg === "--r2") r2Bucket = argv[++i] ?? ""
     else throw new Error(`Unknown CLI argument: ${arg}`)
   }
   if (!specPath) throw new Error("Missing required --spec <path>")
-  if (!d1Database) throw new Error("Missing value for --d1")
-  if (!r2Bucket) throw new Error("Missing value for --r2")
-  return { specPath, assetPaths, dryRun: !apply, remote, d1Database, r2Bucket }
+  const resolvedD1 = d1Database ?? (envName === "staging" ? STAGING_D1_DATABASE : DEFAULT_D1_DATABASE)
+  const resolvedR2 = r2Bucket ?? (envName === "staging" ? STAGING_R2_BUCKET : DEFAULT_R2_BUCKET)
+  if (!resolvedD1) throw new Error("Missing value for --d1")
+  if (!resolvedR2) throw new Error("Missing value for --r2")
+  return {
+    specPath, assetPaths, dryRun: !apply, remote,
+    ...(envName ? { envName } : {}), d1Database: resolvedD1, r2Bucket: resolvedR2,
+  }
 }
 
-function resolveRasterExtension(filePath: string): SpotlightRasterFormat {
+function resolveAssetExtension(filePath: string): SpotlightAssetExtension {
   const ext = extname(filePath).toLowerCase().slice(1)
-  if (ext === "webp" || ext === "png" || ext === "avif") return ext
-  throw new Error(`Unsupported spotlight asset extension "${ext}" (expected webp, png, or avif)`)
+  if (ext === "webp" || ext === "png" || ext === "avif" || ext === "html") return ext
+  throw new Error(`Unsupported spotlight asset extension "${ext}" (expected webp, png, avif, or html)`)
 }
 
 export function runSpotlightPublishCli(
@@ -178,16 +199,22 @@ export function runSpotlightPublishCli(
 } {
   const opts = parseSpotlightPublishArgs(argv)
   const bundle = validateSpotlightPublishBundle(JSON.parse(readFileSync(resolve(opts.specPath), "utf8")) as unknown)
+  let totalSceneBytes = 0
   const assets: PreparedSpotlightAsset[] = opts.assetPaths.map((assetPath) => {
     const absPath = resolve(assetPath)
-    return {
-      filePath: absPath,
-      ...hashSpotlightAsset(bundle.id, resolveRasterExtension(absPath), new Uint8Array(readFileSync(absPath))),
-    }
+    const ext = resolveAssetExtension(absPath)
+    const hashed = hashSpotlightAsset(bundle.id, ext, new Uint8Array(readFileSync(absPath)))
+    if (ext === "html") totalSceneBytes += hashed.sizeBytes
+    return { filePath: absPath, ...hashed }
   })
+  if (totalSceneBytes > MAX_SPOTLIGHT_PACK_SCENE_BYTES) {
+    throw new Error(
+      `Total spotlight scene bytes exceed 256 KiB (${totalSceneBytes} > ${MAX_SPOTLIGHT_PACK_SCENE_BYTES})`,
+    )
+  }
   const suppliedKeys = new Set(assets.map((asset) => asset.assetKey))
-  for (const requiredKey of collectSpotlightMediaAssetKeys(bundle.payload)) {
-    if (!suppliedKeys.has(requiredKey)) throw new Error(`Missing --asset matching payload media key: ${requiredKey}`)
+  for (const requiredKey of collectSpotlightAssetKeys(bundle.payload)) {
+    if (!suppliedKeys.has(requiredKey)) throw new Error(`Missing --asset matching payload asset key: ${requiredKey}`)
   }
   const sql = buildSpotlightUpsertSql(bundle)
   const tempDir = mkdtempSync(join(tmpdir(), "alook-spotlight-"))
@@ -195,7 +222,8 @@ export function runSpotlightPublishCli(
   try {
     writeFileSync(sqlFilePath, `${sql}\n`, "utf8")
     const commands = buildSpotlightWranglerCommands({
-      d1Database: opts.d1Database, r2Bucket: opts.r2Bucket, sqlFilePath, assets, remote: opts.remote,
+      d1Database: opts.d1Database, r2Bucket: opts.r2Bucket, sqlFilePath, assets,
+      remote: opts.remote, ...(opts.envName ? { envName: opts.envName } : {}),
     })
     if (!opts.dryRun) {
       const runner = deps?.runCommand ?? ((args: string[], env: Readonly<Record<string, string>>) => {

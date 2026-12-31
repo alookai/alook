@@ -1,41 +1,26 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import type { BuiltinBackendId } from "@alook/agent-driver";
+import { makeRuntimeConfig, resolveModelConfig } from "@alook/shared";
 import { MAX_CHANNEL_NAME_LENGTH, MAX_THREAD_NAME_LENGTH, truncateChannelTitle }
   from "@alook/shared/constants/community";
+import { usesManagedAccountPool } from "../accounts/account-env.js";
+import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
+import type { TokenMilestoneCounter } from "../memory/size-reminder.js";
+import type { AgentProcessManager } from "../manager/manager-runtime.js";
+import type { LocalCloneRuntimeOptions } from "./runtime.js";
+import type { RuntimeConfig } from "../runtime-config.js";
 import { clearTimerMapByPrefix, computeCloneExpiryAt } from "./clone-snapshots.js";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
-import { buildCloneSystemPrompt } from "./prompt.js";
-import {
-  armEntryIdleTimer,
-  clearAgentCloneEventMaps,
-  clearCloneTokenCounter,
-  clearEntryTimers,
-  emitCloneTurnEnd,
-  handleCloneSessionEvent,
-  isCloneEntryWorking,
-  type ActiveCloneEntry,
-  type CloneEventHost,
-} from "./runtime-events.js";
-import {
-  isSessionAccountMismatch,
-  tryActiveAccountId,
-  tryActiveSessionScope,
-  type ActiveSessionScopeForFn,
-} from "../accounts/account-env.js";
-import { LocalClonesError, type LocalCloneRecord, type LocalClonesStore } from "./store.js";
+import type { DeliveryBatchPreparer } from "../manager/manager-trace-types.js";
+import type { HostLaunchContext } from "../manager/host-context.js";
+import { LocalClonesError, normalizeHandle, type LocalCloneRecord, type LocalClonesStore } from "./store.js";
 import {
   cleanupCloneWorkspace,
   cloneAgentWorkspaceDir,
   cloneWorkspaceDir,
-  isResetRequiredError,
-  prepareCloneWorkspace,
-  type CloneActivityChangeEvent,
-  type CloneManagedSession,
 } from "./workspace.js";
-import type { HostLaunchContext } from "../manager/host-context.js";
 import { clampTimeoutMs, MAX_TIMEOUT_MS } from "../util/security.js";
-import { sanitizeCloneErrorCode } from "../telemetry/native-analytics.js";
 
 export interface OpenCloneSessionInput {
   agentId: string;
@@ -44,7 +29,10 @@ export interface OpenCloneSessionInput {
   parentHandle: string;
   workingDirectory: string;
   standingPrompt: string;
+  runtimeConfig?: RuntimeConfig;
   resumeSessionId?: string;
+  resolveAccountEnv?: ResolveAccountEnvFn;
+  prepareDeliveryBatch?: DeliveryBatchPreparer;
 }
 
 export interface MainAgentCloneContext {
@@ -59,6 +47,8 @@ export interface MainAgentCloneContext {
   backendId?: string;
   hasCustomEndpoint?: boolean;
   envVars?: Readonly<Record<string, string>>;
+  runtimeConfig?: RuntimeConfig;
+  runtimeHydrationPending?: boolean;
   model?: string | null;
   hostConfig?: HostLaunchContext["config"];
 }
@@ -88,46 +78,140 @@ const parseRetryAfterMs = (header: string | null): number | null => {
 const sleepMs = (ms: number) =>
   (ms > 0 ? new Promise<void>((r) => setTimeout(r, clampTimeoutMs(ms))) : Promise.resolve());
 
-export interface InFlightCloneStart {
-  readonly pinned: boolean;
-  cancelled: boolean;
-  preservedBySoftDelete?: boolean;
-  pendingWake: boolean;
-  rewakeAfterCancel: boolean;
-  done: Promise<void>;
+export const cloneEntryKey = (agentId: string, handle: string) =>
+  `${agentId}::${normalizeHandle(handle).toLowerCase()}`;
+export const cloneWorkloadId = (agentId: string, handle: string) =>
+  `clone:${agentId}:${normalizeHandle(handle).toLowerCase()}`;
+
+export function clearCloneStateMapsInHost(host: CloneLifecycleHost, agentId: string, handle?: string): void {
+  const keyMaps = [host.tokenCounters, host.retryTokenReminders, host.rateLimitRecovery];
+  const widSets = [host.deferredPreHandshakeSteers, host.inFlightSteerBatches, host.pendingCoalescedSteers];
+  if (handle !== undefined) {
+    const key = cloneEntryKey(agentId, handle);
+    const wid = cloneWorkloadId(agentId, handle);
+    for (const c of keyMaps) c.delete(key);
+    for (const s of widSets) s.delete(wid);
+    return;
+  }
+  for (const c of keyMaps) {
+    for (const k of [...c.keys()]) if (k.startsWith(`${agentId}::`)) c.delete(k);
+  }
+  for (const s of widSets) {
+    for (const w of [...s]) if (w.startsWith(`clone:${agentId}:`)) s.delete(w);
+  }
+}
+
+export function clearGcTimerInHost(host: CloneLifecycleHost, key: string): void {
+  const timer = host.gcTimers.get(key);
+  if (!timer) return;
+  clearTimeout(timer);
+  host.gcTimers.delete(key);
+}
+
+export interface WorkloadConfigMeta {
+  agentId: string;
+  handle: string;
+  pinned: boolean;
+  revision: number;
+  configKey: string;
+}
+
+function hasCloneWorkloadInFlight(host: CloneLifecycleHost, wid: string, mode: "active" | "busy"): boolean {
+  const snap = host.supervisor().workloadSnapshot(wid);
+  return Boolean(
+    host.inFlightPreopens.has(wid)
+    || (mode === "active" ? snap?.live : (snap?.working || host.pendingHydrationWakes.has(wid)))
+    || snap?.hasPendingLifecycle
+    || snap?.status === "starting"
+    || snap?.status === "stopping",
+  );
+}
+
+export const isCloneWorkloadActiveInHost = (host: CloneLifecycleHost, wid: string): boolean =>
+  hasCloneWorkloadInFlight(host, wid, "active");
+
+export const isCloneBusyOrTransitioningInHost = (
+  host: CloneLifecycleHost,
+  agentId: string,
+  handle: string,
+): boolean => hasCloneWorkloadInFlight(host, cloneWorkloadId(agentId, handle), "busy");
+
+export function ensureMainRuntimeInHost(
+  host: CloneLifecycleHost,
+  agentId: string,
+  hasOverride = false,
+): Promise<void> | null {
+  if (!host.opts.ensureMainRuntime || hasOverride) return null;
+  const main = host.resolveMainAgent(agentId);
+  if (!main || (main.runtimeConfig && !main.runtimeHydrationPending)) return null;
+  const existing = host.inFlightRuntimeHydrations.get(agentId);
+  if (existing) return existing;
+  const run = Promise.resolve()
+    .then(() => host.opts.ensureMainRuntime!(agentId))
+    .finally(() => {
+      if (host.inFlightRuntimeHydrations.get(agentId) === run) {
+        host.inFlightRuntimeHydrations.delete(agentId);
+      }
+    });
+  host.inFlightRuntimeHydrations.set(agentId, run);
+  return run;
+}
+
+function hasLiveCloneEntriesInHost(host: CloneLifecycleHost, agentId: string): boolean {
+  for (const [wid, meta] of host.workloadConfigs) {
+    const snap = host.supervisor().workloadSnapshot(wid);
+    if (meta.agentId === agentId && (snap?.live || snap?.hasPendingLifecycle)) return true;
+  }
+  return false;
+}
+
+export interface CloneRateLimitRecoveryState {
+  agentId: string;
+  handle: string;
+  backendId: BuiltinBackendId;
+  hasCustomEndpoint?: boolean;
+  reason: "rate_limit";
+  phase: "pending_switch" | "pending_prompt" | "attempted";
 }
 
 export interface CloneLifecycleHost {
+  readonly opts: LocalCloneRuntimeOptions;
   readonly store: LocalClonesStore;
   readonly broker: CredentialBroker;
   readonly workspaceRootDir: string;
-  readonly entries: Map<string, ActiveCloneEntry>;
-  readonly inFlightStarts: Map<string, InFlightCloneStart>;
-  readonly inFlightHibernations: Map<string, Promise<void>>;
-  readonly inFlightStops: Map<string, Set<Promise<void>>>;
   readonly gcTimers: Map<string, ReturnType<typeof setTimeout>>;
   readonly clearEpochs: Map<string, number>;
+  readonly workloadConfigs: Map<string, WorkloadConfigMeta>;
+  readonly cloneDeleteEpochs: Map<string, number>;
+  readonly inFlightPreopens: Map<string, Promise<void>>;
+  readonly inFlightRuntimeHydrations: Map<string, Promise<void>>;
+  readonly pendingHydrationWakes: Map<string, { deleteEpoch: number; clearEpoch: number }>;
+  readonly hibernatingWorkloads: Map<string, { rewake: boolean }>;
+  readonly rateLimitRecovery: Map<string, CloneRateLimitRecoveryState>;
+  readonly tokenCounters: Map<string, TokenMilestoneCounter>;
+  readonly retryTokenReminders: Set<string>;
+  readonly deferredPreHandshakeSteers: Set<string>;
+  readonly inFlightSteerBatches: Set<string>;
+  readonly pendingCoalescedSteers: Set<string>;
+  readonly idleTimeoutMs: number;
   readonly inactivityDeleteMs: number;
   readonly maxLifetimeMs: number;
-  readonly accountRolloverGraceMs?: number;
-  readonly eventHost: CloneEventHost;
   isClosing: () => boolean;
-  entryKey: (agentId: string, handle: string) => string;
   resolveMainAgent: (agentId: string) => MainAgentCloneContext | null;
-  openSession: (input: OpenCloneSessionInput) => Promise<CloneManagedSession>;
-  activeAccountIdFor?: (backendId: BuiltinBackendId, options?: { hasCustomEndpoint?: boolean }) => string | null;
-  activeSessionScopeFor?: ActiveSessionScopeForFn;
-  onCloneActivityChange?: (clone: CloneActivityChangeEvent, working: boolean) => void;
+  supervisor: () => AgentProcessManager;
+  syncOwnedTickTimer: () => void;
   onClonesChanged?: (agentId: string) => void;
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
-  clearGcTimer: (key: string) => void;
-  wakeMainBot: (agentId: string, mainHandle: string) => void;
   postCloneNoticeAndWake: (agentId: string, handle: string, mainHandle: string, reasonText: string) => Promise<void>;
   wakeClone: (agentId: string, cloneHandle: string) => void;
+  preopenAndWakeClone: (agentId: string, record: LocalCloneRecord) => Promise<void>;
+  stopAgentCloneWorkloads: (agentId: string, mode: "hibernate" | "hard_delete") => Promise<void>;
   recoverClone: (agentId: string, handle: string) => Promise<{ handle: string }>;
   deleteClone: (agentId: string, handleRaw: string, options?: { preserveOwnerDm?: boolean }) => Promise<unknown>;
-  hardDeleteClone: (agentId: string, handleRaw: string) => Promise<{ deleted: true; handle: string }>;
+  hardDeleteClone: (agentId: string, handleRaw: string) => Promise<unknown>;
   drainPendingOwnerDmDeletes?: (agentId: string) => Promise<void>;
+  expireCloneIfDue: (agentId: string, clone: LocalCloneRecord) => boolean;
+  terminateCloneWithNotice: (agentId: string, handle: string, reasonText: string) => Promise<void>;
   ownerDmHttp?: OwnerDmHttpOptions;
 }
 
@@ -354,8 +438,15 @@ export async function wakeOrCreateSidechatCloneInHost(
   host: CloneLifecycleHost,
   p: { agentId: string; channelId: string; channelRef: string; latestSeq: number; title?: string },
 ): Promise<boolean> {
-  const main = !host.isClosing() && p.channelId ? host.resolveMainAgent(p.agentId) : null;
+  let main = !host.isClosing() && p.channelId ? host.resolveMainAgent(p.agentId) : null;
   if (!main) return false;
+  const preFound = host.store.findByOwnerDmChannelId(p.agentId, p.channelId);
+  const hydration = ensureMainRuntimeInHost(host, p.agentId, Boolean(preFound?.record.override));
+  if (hydration) {
+    await hydration;
+    main = !host.isClosing() ? host.resolveMainAgent(p.agentId) : null;
+    if (!main) return false;
+  }
   expireInactiveAgentClones(host, p.agentId);
   host.store.removePendingOwnerDmDelete(p.agentId, p.channelId);
   void host.drainPendingOwnerDmDeletes?.(p.agentId);
@@ -391,7 +482,7 @@ export async function wakeOrCreateSidechatCloneInHost(
     { channelId: p.channelId, ref: nextRef },
   );
   host.store.recordCloudUnread(p.agentId, record.handle, notice);
-  await launchCloneSession(host, { agentId: p.agentId, record, isCreate: true, initialPendingWake: true });
+  await host.preopenAndWakeClone(p.agentId, record);
   host.onClonesChanged?.(p.agentId);
   void host.postCloneNoticeAndWake(
     p.agentId,
@@ -402,447 +493,58 @@ export async function wakeOrCreateSidechatCloneInHost(
   return true;
 }
 
-export function resolveCloneEffectiveBackend(
+function resolveCloneEffectiveBackend(
   clone: LocalCloneRecord,
   main: MainAgentCloneContext,
-): { backendId: string | undefined; hasCustomEndpoint: boolean; userEnv?: Readonly<Record<string, string>> } {
-  const sameAsMain = !clone.override || clone.override.backendId === main.backendId;
+): {
+  backendId: string | undefined;
+  hasCustomEndpoint: boolean;
+  userEnv?: Readonly<Record<string, string>>;
+} {
+  const mainBackend = main.runtimeConfig?.runtime ?? main.backendId;
+  const sameAsMain = !clone.override || clone.override.backendId === mainBackend;
+  const mainEnv = main.runtimeConfig?.envVars ?? main.envVars;
   return {
-    backendId: clone.override?.backendId ?? main.backendId,
+    backendId: clone.override?.backendId ?? mainBackend,
     hasCustomEndpoint: Boolean(main.hasCustomEndpoint && sameAsMain),
-    ...(sameAsMain && main.envVars ? { userEnv: main.envVars } : {}),
+    ...(sameAsMain && mainEnv ? { userEnv: mainEnv } : {}),
   };
 }
 
-export async function launchCloneSession(
-  host: CloneLifecycleHost,
-  params: {
-    agentId: string;
-    record: LocalCloneRecord;
-    isCreate: boolean;
-    initialPendingWake: boolean;
-  },
-): Promise<void> {
-  const { agentId, isCreate, initialPendingWake } = params;
-  let record = params.record;
-  const key = host.entryKey(agentId, record.handle);
-  host.clearGcTimer(key);
-  const startEpoch = host.clearEpochs.get(agentId) ?? 0;
-  let voucher: VoucherRegistration | null = null;
-  let ephemeralWorkDir: string | null = null;
-
-  let resolveDone!: () => void;
-  const inFlight: InFlightCloneStart = {
-    pinned: Boolean(record.override),
-    cancelled: false,
-    pendingWake: initialPendingWake,
-    rewakeAfterCancel: false,
-    done: new Promise<void>((r) => { resolveDone = r; }),
-  };
-  host.inFlightStarts.set(key, inFlight);
-  const isPreservedSoftDelete = (): boolean =>
-    Boolean(inFlight.preservedBySoftDelete && host.store.hasAnyPersistedClone(agentId, record.handle));
-
-  try {
-    if (!isCreate) {
-      while (host.inFlightHibernations.has(key)) {
-        await host.inFlightHibernations.get(key)!.catch(() => {});
-      }
-      if (inFlight.cancelled || host.isClosing() || (host.clearEpochs.get(agentId) ?? 0) !== startEpoch) return;
-      const latestRecord = host.store.getClone(agentId, record.handle);
-      if (!latestRecord) return;
-      record = latestRecord;
+export function computeCloneRuntimeConfig(record: LocalCloneRecord, main: MainAgentCloneContext): RuntimeConfig {
+  const parentCfg = main.runtimeConfig;
+  if (parentCfg) {
+    if (!record.override) {
+      return makeRuntimeConfig({ ...parentCfg });
     }
-
-    const main = host.resolveMainAgent(agentId);
-    if (!main) {
-      if (isCreate) throw new LocalClonesError(503, "agent_unavailable", `main bot ${agentId} is not ready`);
-      return;
-    }
-
-    const standingPrompt = buildCloneSystemPrompt({
-      cloneHandle: record.handle,
-      parentHandle: main.handle,
-      purpose: record.purpose,
-      ...(record.ownerDmRef ? { ownerDmRef: record.ownerDmRef } : {}),
-      hostConfig: {
-        ...main.hostConfig,
-        agentHandle: `@${record.handle}`,
-      },
+    const sameBackend = record.override.backendId === parentCfg.runtime;
+    return makeRuntimeConfig({
+      runtime: record.override.backendId,
+      model: resolveModelConfig(record.override.model ?? null),
+      ...(sameBackend
+        ? {
+            mode: parentCfg.mode,
+            ...(parentCfg.provider ? { provider: parentCfg.provider } : {}),
+            ...(parentCfg.envVars ? { envVars: { ...parentCfg.envVars } } : {}),
+          }
+        : {}),
     });
-
-    const {
-      backendId: effectiveBackendId,
-      hasCustomEndpoint: effectiveHasCustomEndpoint,
-      userEnv: effectiveUserEnv,
-    } = resolveCloneEffectiveBackend(record, main);
-    const preLaunchAccountId = effectiveBackendId
-      ? tryActiveAccountId(
-          host.activeAccountIdFor,
-          effectiveBackendId as BuiltinBackendId,
-          effectiveHasCustomEndpoint,
-        )
-      : undefined;
-    const preLaunchScopeRes = effectiveBackendId
-      ? tryActiveSessionScope(host.activeSessionScopeFor, effectiveBackendId as BuiltinBackendId, {
-          hasCustomEndpoint: effectiveHasCustomEndpoint,
-          ...(effectiveUserEnv ? { userEnv: effectiveUserEnv } : {}),
-        })
-      : { ok: false as const };
-    let resumeSessionId = !isCreate ? record.externalSessionId : undefined;
-    const accountMismatch = Boolean(
-      resumeSessionId
-      && preLaunchAccountId !== undefined
-      && isSessionAccountMismatch(
-        record,
-        resumeSessionId,
-        preLaunchAccountId,
-        preLaunchScopeRes.ok ? preLaunchScopeRes.scope : record.sessionScope,
-      ),
-    );
-    const scopeOnlyMismatch = Boolean(
-      resumeSessionId
-      && preLaunchAccountId === undefined
-      && preLaunchScopeRes.ok
-      && record.sessionScope !== preLaunchScopeRes.scope,
-    );
-    if (
-      resumeSessionId
-      && effectiveBackendId
-      && (record.backendId !== effectiveBackendId || accountMismatch || scopeOnlyMismatch)
-    ) {
-      host.store.setCloneExternalSessionId(agentId, record.handle, null);
-      record = host.store.getClone(agentId, record.handle)!;
-      resumeSessionId = undefined;
-    }
-    if (!resumeSessionId) clearCloneTokenCounter(host.eventHost, agentId, record.handle);
-
-    const launchStartedAtMs = performance.now();
-    let session!: CloneManagedSession;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      voucher = host.broker.mintClone(
-        agentId,
-        record.handle,
-        main.runnerKey ?? "",
-        main.capabilities,
-        record.ownerDmChannelId ? { channelId: record.ownerDmChannelId, ref: record.ownerDmRef } : undefined,
-      );
-      ephemeralWorkDir = prepareCloneWorkspace(
-        host.workspaceRootDir,
-        agentId,
-        record.handle,
-        main.workingDirectory,
-      );
-      try {
-        session = await host.openSession({
-          agentId,
-          clone: record,
-          voucher,
-          parentHandle: main.handle,
-          workingDirectory: ephemeralWorkDir,
-          standingPrompt,
-          ...(resumeSessionId ? { resumeSessionId } : {}),
-        });
-        break;
-      } catch (openErr) {
-        if (voucher) { host.broker.revoke(voucher.voucher); voucher = null; }
-        if (isCreate && !isPreservedSoftDelete()) {
-          cleanupCloneWorkspace(ephemeralWorkDir);
-        }
-        ephemeralWorkDir = null;
-        if (
-          !isCreate
-          && attempt === 0
-          && resumeSessionId
-          && !inFlight.cancelled
-          && !host.isClosing()
-          && (host.clearEpochs.get(agentId) ?? 0) === startEpoch
-          && isResetRequiredError(openErr)
-        ) {
-          host.store.setCloneExternalSessionId(agentId, record.handle, null);
-          clearCloneTokenCounter(host.eventHost, agentId, record.handle);
-          record = host.store.getClone(agentId, record.handle)
-            ?? { ...record, externalSessionId: undefined, backendId: undefined };
-          resumeSessionId = undefined;
-          continue;
-        }
-        if (!inFlight.cancelled && !host.isClosing()) {
-          const rawCode = openErr && typeof openErr === "object" && "code" in openErr
-            ? (openErr as { code?: unknown }).code
-            : undefined;
-          const errorCode = sanitizeCloneErrorCode(rawCode, "clone_spawn_failed");
-          try {
-            host.eventHost.onOpTelemetry?.({
-              kind: "operation",
-              name: "daemon.agent_turn",
-              surface: effectiveBackendId ?? "unknown",
-              target: "clone_spawn",
-              outcome: "error",
-              errorCode,
-              durationMs: Math.max(0, Math.round(performance.now() - launchStartedAtMs)),
-            });
-          } catch {}
-        }
-        throw openErr;
-      }
-    }
-
-    if (
-      inFlight.cancelled
-      || host.isClosing()
-      || (host.clearEpochs.get(agentId) ?? 0) !== startEpoch
-      || !host.store.getClone(agentId, record.handle)
-    ) {
-      await session.close().catch(() => {});
-      if (isCreate) {
-        throw new LocalClonesError(409, "clone_cancelled", `local clone ${record.handle} was cancelled`);
-      }
-      if (voucher) { host.broker.revoke(voucher.voucher); voucher = null; }
-      if (!host.isClosing() && !host.store.hasAnyPersistedClone(agentId, record.handle)) {
-        cleanupCloneWorkspace(ephemeralWorkDir);
-      }
-      ephemeralWorkDir = null;
-      return;
-    }
-
-    const resolvedBackendId = session.backendId ?? null;
-    const entryHasCustomEndpoint = session.hasCustomEndpoint ?? effectiveHasCustomEndpoint;
-    const postOpenAccountId = resolvedBackendId
-      ? tryActiveAccountId(host.activeAccountIdFor, resolvedBackendId, entryHasCustomEndpoint)
-      : undefined;
-    const entryAccountId = session.accountId !== undefined
-      ? session.accountId
-      : effectiveBackendId
-        ? (preLaunchAccountId ?? null)
-        : (postOpenAccountId ?? null);
-    const entrySessionScope = session.sessionScope !== undefined
-      ? session.sessionScope
-      : preLaunchScopeRes.ok
-        ? preLaunchScopeRes.scope
-        : undefined;
-    const postOpenScopeRes = resolvedBackendId
-      ? tryActiveSessionScope(host.activeSessionScopeFor, resolvedBackendId, {
-          hasCustomEndpoint: entryHasCustomEndpoint,
-          ...(effectiveUserEnv ? { userEnv: effectiveUserEnv } : {}),
-        })
-      : { ok: false as const };
-    const switchedDuringOpen = Boolean(
-      resolvedBackendId
-      && (
-        (postOpenAccountId !== undefined && postOpenAccountId !== entryAccountId)
-        || (
-          postOpenScopeRes.ok
-          && (session.sessionScope !== undefined || preLaunchScopeRes.ok)
-          && postOpenScopeRes.scope !== entrySessionScope
-        )
-      ),
-    );
-    const entry: ActiveCloneEntry = {
-      agentId,
-      handle: record.handle,
-      pinned: Boolean(record.override),
-      voucher: voucher!.voucher,
-      session,
-      backendId: resolvedBackendId,
-      accountId: entryAccountId,
-      ...(entrySessionScope !== undefined ? { sessionScope: entrySessionScope } : {}),
-      ...(effectiveUserEnv ? { userEnv: effectiveUserEnv } : {}),
-      ...(entryHasCustomEndpoint ? { hasCustomEndpoint: true } : {}),
-      ...(switchedDuringOpen ? { pendingAccountRollover: true } : {}),
-      configuredModel: session.configuredModel ?? null,
-      observedModel: null,
-      ephemeralWorkDir: ephemeralWorkDir!,
-      resumedFromSessionId: resumeSessionId ?? null,
-      sessionEstablished: false,
-      unsubscribe: () => {},
-      busy: false,
-      sessionActivity: null,
-      steeringInFlight: false,
-      steerReturnedWhileInFlight: false,
-      inFlightReturnedSteerIds: new Set(),
-      committedSteerReverts: [],
-      workingReported: false,
-      workingSince: null,
-      ...(inFlight.pendingWake ? { spawnStartedAtMs: launchStartedAtMs } : {}),
-      completedTurnsInSession: 0,
-      turnStartedForCurrentSend: false,
-      dirty: false,
-      stopping: false,
-      flushGen: 0,
-      consecutiveSendFailures: 0,
-      retryTimer: null,
-      idleTimer: null,
-      stuckTurnTimer: null,
-      pendingCommit: null,
-    };
-    host.entries.set(key, entry);
-    if (host.inFlightStarts.get(key) === inFlight) host.inFlightStarts.delete(key);
-    entry.unsubscribe = session.onEvent((event) => handleCloneSessionEvent(host.eventHost, entry, event));
-    armEntryIdleTimer(host.eventHost, entry);
-
-    if (switchedDuringOpen) {
-      if (inFlight.pendingWake) entry.dirty = true;
-      host.eventHost.onCloneIdle(entry);
-    } else if (inFlight.pendingWake) {
-      host.wakeClone(agentId, record.handle);
-    } else {
-      armCloneGcTimer(host, agentId, record.handle);
-    }
-  } catch (err) {
-    if (voucher && host.entries.get(key)?.voucher === voucher.voucher) host.entries.delete(key);
-    if (voucher) host.broker.revoke(voucher.voucher);
-    if (isCreate) {
-      if (!isPreservedSoftDelete()) {
-        host.store.deleteClone(agentId, record.handle);
-        cleanupCloneWorkspace(ephemeralWorkDir);
-        if (!host.isClosing() && host.resolveMainAgent(agentId)) {
-          host.onClonesChanged?.(agentId);
-        }
-      }
-      throw err;
-    }
-    if (!host.isClosing() && !host.store.hasAnyPersistedClone(agentId, record.handle)) {
-      cleanupCloneWorkspace(ephemeralWorkDir);
-    }
-    host.onError?.(agentId, record.handle, err);
-    if (
-      !inFlight.cancelled
-      && !host.isClosing()
-      && (host.clearEpochs.get(agentId) ?? 0) === startEpoch
-      && host.store.getClone(agentId, record.handle)
-    ) {
-      const main = host.resolveMainAgent(agentId);
-      if (main) {
-        const msg = err instanceof Error ? err.message : String(err);
-        await host.postCloneNoticeAndWake(
-          agentId,
-          record.handle,
-          main.handle,
-          `Local clone @${record.handle} failed to resume (${msg}).`,
-        );
-      }
-    }
-  } finally {
-    if (host.inFlightStarts.get(key) === inFlight) host.inFlightStarts.delete(key);
-    resolveDone();
-    const shouldRewake = inFlight.rewakeAfterCancel
-      && !host.isClosing()
-      && !host.entries.has(key)
-      && !host.inFlightStarts.has(key)
-      && Boolean(host.store.getClone(agentId, record.handle));
-    if (shouldRewake) {
-      host.wakeClone(agentId, record.handle);
-    } else if (
-      !host.isClosing()
-      && !host.entries.has(key)
-      && !host.inFlightStarts.has(key)
-      && !host.inFlightHibernations.has(key)
-      && host.store.getClone(agentId, record.handle)
-    ) {
-      armCloneGcTimer(host, agentId, record.handle);
-    }
   }
-}
-
-export function teardownCloneEntry(
-  host: CloneLifecycleHost,
-  entry: ActiveCloneEntry,
-  opts: { mode: "hibernate" | "soft_delete" | "hard_delete" },
-): Promise<void> {
-  const key = host.entryKey(entry.agentId, entry.handle);
-  const wasBusy = entry.busy;
-  const wasReportedWorking = entry.workingReported;
-  const isHardDelete = opts.mode === "hard_delete";
-  const isHibernate = opts.mode === "hibernate";
-  if (wasBusy && !entry.turnEndRecorded) {
-    emitCloneTurnEnd(host.eventHost, entry, "lifecycle_reset");
-  }
-  entry.stopping = true;
-  entry.busy = false;
-  entry.sessionActivity = null;
-  entry.steeringInFlight = false;
-  entry.steerReturnedWhileInFlight = false;
-  entry.inFlightReturnedSteerIds.clear();
-  entry.committedSteerReverts.length = 0;
-  entry.workingReported = false;
-  entry.workingSince = null;
-  entry.flushGen += 1;
-  entry.pendingCommit = null;
-  clearEntryTimers(entry);
-  if (host.entries.get(key) === entry) host.entries.delete(key);
-  if (isHardDelete) {
-    entry.discardTokenReminder = true;
-    host.store.deleteClone(entry.agentId, entry.handle);
-    host.broker.revokeClone(entry.agentId, entry.handle);
-    clearCloneTokenCounter(host.eventHost, entry.agentId, entry.handle);
-  } else if (opts.mode === "soft_delete") {
-    host.broker.revokeClone(entry.agentId, entry.handle);
-  } else {
-    host.store.setCloneStatus(entry.agentId, entry.handle, "idle");
-    host.broker.revoke(entry.voucher);
-  }
-  if (wasReportedWorking) {
-    host.onCloneActivityChange?.(
-      {
-        agentId: entry.agentId,
-        cloneHandle: entry.handle,
-        cloneKey: `clone:${entry.agentId}:${entry.handle}`,
-        ...(entry.backendId ? { backendId: entry.backendId } : {}),
-      },
-      false,
-    );
-  } else if (isHibernate && !host.isClosing()) {
-    host.onClonesChanged?.(entry.agentId);
-  }
-  const stopPromise: Promise<void> = Promise.resolve().then(async () => {
-    try {
-      await entry.session.close();
-    } catch {
-      // ignore close errors
-    } finally {
-      try { entry.unsubscribe(); } catch { /* ignore */ }
-      if (isHardDelete) {
-        const live = host.entries.get(key);
-        if (
-          (!live || live === entry)
-          && !host.inFlightStarts.has(key)
-          && !host.store.hasAnyPersistedClone(entry.agentId, entry.handle)
-        ) {
-          cleanupCloneWorkspace(entry.ephemeralWorkDir);
-        }
-      } else if (host.inFlightHibernations.get(key) === stopPromise) {
-        host.inFlightHibernations.delete(key);
-        if (!host.isClosing()) armCloneGcTimer(host, entry.agentId, entry.handle);
-      }
-      const set = host.inFlightStops.get(entry.agentId);
-      if (set) {
-        set.delete(stopPromise);
-        if (set.size === 0) host.inFlightStops.delete(entry.agentId);
-      }
-    }
+  const { backendId, hasCustomEndpoint, userEnv } = resolveCloneEffectiveBackend(record, main);
+  const modelName = record.override?.model ?? (!record.override ? (main.model ?? null) : null);
+  return makeRuntimeConfig({
+    runtime: (backendId ?? "codex-cli") as BuiltinBackendId,
+    model: resolveModelConfig(modelName),
+    ...(hasCustomEndpoint ? { provider: { kind: "custom" } as never } : {}),
+    ...(userEnv ? { envVars: { ...userEnv } } : {}),
   });
-  if (!isHardDelete) {
-    host.inFlightHibernations.set(key, stopPromise);
-  }
-  let agentStops = host.inFlightStops.get(entry.agentId);
-  if (!agentStops) {
-    agentStops = new Set();
-    host.inFlightStops.set(entry.agentId, agentStops);
-  }
-  agentStops.add(stopPromise);
-  return stopPromise;
 }
 
 export function armCloneGcTimer(host: CloneLifecycleHost, agentId: string, handle: string): void {
   if (host.isClosing()) return;
-  const key = host.entryKey(agentId, handle);
-  host.clearGcTimer(key);
-  const entry = host.entries.get(key);
-  if (
-    (entry && isCloneEntryWorking(entry))
-    || host.inFlightStarts.has(key)
-    || host.inFlightHibernations.has(key)
-  ) return;
+  const key = cloneEntryKey(agentId, handle);
+  clearGcTimerInHost(host, key);
+  if (isCloneBusyOrTransitioningInHost(host, agentId, handle)) return;
   const current = host.store.getClone(agentId, handle);
   if (!current) return;
   const expiryAt = computeCloneExpiryAt(current, host.inactivityDeleteMs, host.maxLifetimeMs);
@@ -851,15 +553,7 @@ export function armCloneGcTimer(host: CloneLifecycleHost, agentId: string, handl
   const safeDelayMs = Math.min(delayMs, MAX_TIMEOUT_MS);
   const timer = setTimeout(() => {
     host.gcTimers.delete(key);
-    const live = host.entries.get(key);
-    if (
-      host.isClosing()
-      || (live && isCloneEntryWorking(live))
-      || host.inFlightStarts.has(key)
-      || host.inFlightHibernations.has(key)
-    ) {
-      return;
-    }
+    if (host.isClosing() || isCloneBusyOrTransitioningInHost(host, agentId, handle)) return;
     const latest = host.store.getClone(agentId, handle);
     if (!latest) return;
     const latestExpiry = computeCloneExpiryAt(latest, host.inactivityDeleteMs, host.maxLifetimeMs);
@@ -884,25 +578,15 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
   const now = Date.now();
   let expiredAny = false;
   for (const clone of clones) {
-    const key = host.entryKey(agentId, clone.handle);
-    const entry = host.entries.get(key);
-    if (
-      (entry && isCloneEntryWorking(entry))
-      || host.inFlightStarts.has(key)
-      || host.inFlightHibernations.has(key)
-    ) continue;
+    const key = cloneEntryKey(agentId, clone.handle);
+    if (isCloneBusyOrTransitioningInHost(host, agentId, clone.handle)) continue;
     const expiryAt = computeCloneExpiryAt(clone, host.inactivityDeleteMs, host.maxLifetimeMs);
     if (expiryAt === null || now < expiryAt) continue;
-    host.clearGcTimer(key);
+    clearGcTimerInHost(host, key);
     if (clone.ownerDmChannelId) {
       void host.deleteClone(agentId, clone.handle, { preserveOwnerDm: true }).catch(() => {});
-    } else if (entry) {
-      void host.hardDeleteClone(agentId, clone.handle).catch(() => {});
     } else {
-      host.store.deleteClone(agentId, clone.handle);
-      host.broker.revokeClone(agentId, clone.handle);
-      clearCloneTokenCounter(host.eventHost, agentId, clone.handle);
-      cleanupCloneWorkspace(cloneWorkspaceDir(host.workspaceRootDir, agentId, clone.handle));
+      void host.hardDeleteClone(agentId, clone.handle).catch(() => {});
     }
     expiredAny = true;
   }
@@ -924,49 +608,30 @@ export async function wipeAgentInHost(
   host.clearEpochs.set(agentId, wipeEpoch);
   mainWakeDirty.delete(agentId);
   const keyPrefix = `${agentId}::`;
-  const pendingStarts: Promise<void>[] = [];
-  for (const [key, inFlight] of host.inFlightStarts) {
-    if (key.startsWith(keyPrefix)) {
-      inFlight.cancelled = true;
-      inFlight.rewakeAfterCancel = false;
-      pendingStarts.push(inFlight.done.catch(() => {}));
-    }
-  }
-  const active = [...host.entries.values()].filter((e) => e.agentId === agentId);
-  const existingStops = [...(host.inFlightStops.get(agentId) ?? [])];
   const preservedHandles = host.store.listPreservedCloneHandles(agentId);
-  const hadClones = host.store.listClones(agentId).length > 0 || active.length > 0;
-  const stopPromises = active.map((entry) =>
-    teardownCloneEntry(host, entry, { mode: "hard_delete" }),
-  );
+  const hadClones = host.store.listClones(agentId).length > 0 || hasLiveCloneEntriesInHost(host, agentId);
+  const stopWork = host.stopAgentCloneWorkloads(agentId, "hard_delete");
   host.broker.revokeAllClones(agentId);
   host.store.wipeAgent(agentId);
   clearTimerMapByPrefix(host.gcTimers, keyPrefix);
-  clearAgentCloneEventMaps(host.eventHost, keyPrefix);
-  await Promise.allSettled([...pendingStarts, ...stopPromises, ...existingStops]);
+  clearCloneStateMapsInHost(host, agentId);
+  await stopWork.catch(() => {});
   const reboundDuringWipe = !hadMainAtStart && Boolean(host.resolveMainAgent(agentId));
-  const hasNewEntries = [...host.entries.keys()].some((k) => k.startsWith(keyPrefix));
-  const hasNewStarts = [...host.inFlightStarts.keys()].some((k) => k.startsWith(keyPrefix));
+  const hasNewEntries = hasLiveCloneEntriesInHost(host, agentId);
   const hasNewPersistedClones = host.store.listPreservedCloneHandles(agentId).length > 0;
   const superseded =
     host.clearEpochs.get(agentId) !== wipeEpoch
     || reboundDuringWipe
     || hasNewEntries
-    || hasNewStarts
     || hasNewPersistedClones;
   if (!superseded) {
     clearTimerMapByPrefix(host.gcTimers, keyPrefix);
     host.store.wipeAgent(agentId);
-    clearAgentCloneEventMaps(host.eventHost, keyPrefix);
+    clearCloneStateMapsInHost(host, agentId);
     cleanupCloneWorkspace(cloneAgentWorkspaceDir(host.workspaceRootDir, agentId));
   } else {
     for (const handle of preservedHandles) {
-      const key = host.entryKey(agentId, handle);
-      if (
-        !host.entries.has(key)
-        && !host.inFlightStarts.has(key)
-        && !host.store.hasAnyPersistedClone(agentId, handle)
-      ) {
+      if (!host.store.hasAnyPersistedClone(agentId, handle)) {
         cleanupCloneWorkspace(cloneWorkspaceDir(host.workspaceRootDir, agentId, handle));
       }
     }
@@ -974,4 +639,34 @@ export async function wipeAgentInHost(
   if (hadClones && !host.isClosing()) {
     host.onClonesChanged?.(agentId);
   }
+}
+
+export function recoverPendingRateLimitClonesInHost(
+  host: CloneLifecycleHost, backends: readonly BuiltinBackendId[],
+): number {
+  if (host.isClosing() || backends.length === 0) return 0;
+  const targets = new Set<string>(backends);
+  const now = Date.now();
+  let recovered = 0;
+  for (const [key, rec] of [...host.rateLimitRecovery.entries()]) {
+    if (rec.phase !== "pending_switch") continue;
+    const clone = host.store.getClone(rec.agentId, rec.handle);
+    const main = clone ? host.resolveMainAgent(rec.agentId) : null;
+    const expiryAt = clone ? computeCloneExpiryAt(clone, host.inactivityDeleteMs, host.maxLifetimeMs) : null;
+    const eff = clone && main ? resolveCloneEffectiveBackend(clone, main) : null;
+    const effBackend = eff?.backendId ?? rec.backendId;
+    if (!clone || !main || (expiryAt !== null && now >= expiryAt)
+      || effBackend !== rec.backendId || eff!.hasCustomEndpoint !== Boolean(rec.hasCustomEndpoint)) {
+      host.rateLimitRecovery.delete(key);
+      continue;
+    }
+    if (!usesManagedAccountPool(effBackend, targets, null, eff!.hasCustomEndpoint)) continue;
+    rec.phase = "pending_prompt";
+    host.store.setCloneExternalSessionId(rec.agentId, rec.handle, null);
+    host.tokenCounters.delete(key);
+    host.retryTokenReminders.delete(key);
+    host.wakeClone(rec.agentId, rec.handle);
+    recovered += 1;
+  }
+  return recovered;
 }

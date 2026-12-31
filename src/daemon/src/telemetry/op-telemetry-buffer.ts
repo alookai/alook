@@ -64,32 +64,6 @@ export function emitRemoteTransferOp(
   } catch {}
 }
 
-export function buildCloneTurnTelemetryEvent(info: {
-  backendId?: string | null;
-  endReason: TurnEndReason;
-  errorCode?: string;
-  durationMs: number;
-}): DaemonOpEvent {
-  const { endReason, durationMs } = info;
-  const outcome: AnalyticsEventOutcome = endReason === "stall_timeout" || endReason === "admission_timeout"
-    ? "timeout"
-    : endReason === "interrupted" || endReason === "lifecycle_reset"
-      ? "cancelled"
-      : endReason === "errored" || endReason === "abnormal_exit"
-        ? "error"
-        : "ok";
-  return {
-    kind: "operation",
-    name: "daemon.agent_turn",
-    surface: info.backendId ?? "unknown",
-    target: "clone_turn",
-    outcome,
-    ...(outcome === "error" || outcome === "timeout" ? { errorCode: info.errorCode ?? endReason } : {}),
-    endReason,
-    durationMs,
-  };
-}
-
 const BOT_OP_MAX_DURATION_MS = 3_600_000;
 
 function normalizeBotOpDurationMs(durationMs: number): number {

@@ -7,7 +7,8 @@ import { createProxyServerApi } from "../cli/proxy-server-api.js";
 import { CredentialBroker, startCredentialProxy, type RunningProxy } from "../credentials/credential-proxy.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
-import { LocalCloneRuntime, type CloneManagedSession } from "./runtime.js";
+import { LocalCloneRuntime } from "./runtime.js";
+import { FakeCloneDaemonSession } from "../test-utils/clone-test-session.js";
 import {
   createOwnerDmThread,
   deleteOwnerDmThread,
@@ -109,12 +110,7 @@ async function startHarness(options?: {
       capturedCloneVoucherFile = voucher.voucherFile;
       capturedCloneVoucher = voucher.voucher;
       vouchersByHandle.set(clone.handle, voucher.voucher);
-      const session: CloneManagedSession = {
-        onEvent: () => () => {},
-        send: async () => {},
-        close: async () => {},
-      };
-      return session;
+      return new FakeCloneDaemonSession({ backend: "claude", autoAccept: false }).asDaemonSession();
     },
     deliverToMain: (_agentId, msg) => { mainWakes.push(msg.text); },
   });
@@ -639,13 +635,11 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       }),
       openSession: async ({ clone, voucher }) => {
         cloneVoucher = voucher.voucher;
-        return {
-          backendId: (clone.override?.backendId ?? "claude") as never,
+        return new FakeCloneDaemonSession({
+          backend: (clone.override?.backendId ?? "claude") as never,
           configuredModel: clone.override ? (clone.override.model ?? null) : "claude-opus-4-6",
-          onEvent: () => () => {},
-          send: async () => {},
-          close: async () => {},
-        };
+          autoAccept: false,
+        }).asDaemonSession();
       },
       deliverToMain: () => true,
     });
@@ -1295,13 +1289,10 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
         online: true,
         workingDirectory: recLimMain,
       }),
-      openSession: async () => ({
-        backendId: "claude",
+      openSession: async () => new FakeCloneDaemonSession({
+        backend: "claude",
         configuredModel: "claude-opus-4-6",
-        send: async () => {},
-        onEvent: () => () => {},
-        close: async () => {},
-      }),
+      }).asDaemonSession(),
       deliverToMain: () => true,
       ownerDmHttp: {
         retryDelaysMs: [],
@@ -1356,15 +1347,11 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
         fs.writeFileSync(path.join(workingDirectory, "marker.txt"), `clone-${openCount}`, "utf8");
         const shouldGateClose = gateNextClose;
         gateNextClose = false;
-        return {
-          backendId: "claude",
-          configuredModel: "claude-opus-4-6",
-          send: async () => {},
-          onEvent: () => () => {},
-          close: async () => {
-            if (shouldGateClose) await oldCloseGate;
-          },
-        } as CloneManagedSession;
+        const s = new FakeCloneDaemonSession({ backend: "claude", configuredModel: "claude-opus-4-6" });
+        s.closeImpl = async () => {
+          if (shouldGateClose) await oldCloseGate;
+        };
+        return s.asDaemonSession();
       },
       deliverToMain: () => true,
       ownerDmHttp: { fetchImpl: async () => new Response(null, { status: 404 }), retryDelaysMs: [] },
@@ -1436,13 +1423,10 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
           ? { handle: "Elwira#8700", name: "Elwira", runnerKey: "rk_race", online: true, workingDirectory: mainWorkdir }
           : null
       ),
-      openSession: async () => ({
-        backendId: "claude",
+      openSession: async () => new FakeCloneDaemonSession({
+        backend: "claude",
         configuredModel: "claude-opus-4-6",
-        send: async () => {},
-        onEvent: () => () => {},
-        close: async () => {},
-      }),
+      }).asDaemonSession(),
       deliverToMain: () => true,
       ownerDmHttp: {
         retryDelaysMs: [],
@@ -1477,13 +1461,10 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
           ? { handle: "Elwira#8700", name: "Elwira", runnerKey: "rk_rec", online: true, workingDirectory: mainWorkdir }
           : null
       ),
-      openSession: async () => ({
-        backendId: "claude",
+      openSession: async () => new FakeCloneDaemonSession({
+        backend: "claude",
         configuredModel: "claude-opus-4-6",
-        send: async () => {},
-        onEvent: () => () => {},
-        close: async () => {},
-      }),
+      }).asDaemonSession(),
       deliverToMain: () => true,
       ownerDmHttp: {
         retryDelaysMs: [],
@@ -1544,13 +1525,10 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
       openSession: async () => {
         if (openBehavior === "slow") await slowOpenGate;
         if (openBehavior === "throw") throw new Error("spawn failed");
-        return {
-          backendId: "claude",
+        return new FakeCloneDaemonSession({
+          backend: "claude",
           configuredModel: "claude-opus-4-6",
-          send: async () => {},
-          onEvent: () => () => {},
-          close: async () => {},
-        };
+        }).asDaemonSession();
       },
       deliverToMain: () => true,
       ownerDmHttp: {
@@ -1626,13 +1604,10 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
           expect(fs.existsSync(workingDirectory)).toBe(true);
         }
         fs.writeFileSync(path.join(workingDirectory, "marker.txt"), "ok\n");
-        return {
-          backendId: "claude",
+        return new FakeCloneDaemonSession({
+          backend: "claude",
           configuredModel: "claude-opus-4-6",
-          send: async () => {},
-          onEvent: () => () => {},
-          close: async () => {},
-        };
+        }).asDaemonSession();
       },
       deliverToMain: () => true,
       ownerDmHttp: { fetchImpl: async () => new Response(null, { status: 404 }), retryDelaysMs: [] },
@@ -1691,13 +1666,11 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
         const shouldGate = p22GateNextClose;
         p22GateNextClose = false;
         fs.writeFileSync(path.join(workingDirectory, "marker.txt"), "ok\n");
-        return {
-          backendId: "claude",
-          configuredModel: "claude-opus-4-6",
-          send: async () => {},
-          onEvent: () => () => {},
-          close: async () => { if (shouldGate) await p22CloseGate; },
+        const s = new FakeCloneDaemonSession({ backend: "claude", configuredModel: "claude-opus-4-6" });
+        s.closeImpl = async () => {
+          if (shouldGate) await p22CloseGate;
         };
+        return s.asDaemonSession();
       },
       deliverToMain: () => true,
       ownerDmHttp: { fetchImpl: async () => new Response(null, { status: 404 }), retryDelaysMs: [] },

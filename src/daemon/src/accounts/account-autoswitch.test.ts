@@ -13,13 +13,15 @@ import { AccountAutoSwitchCoordinator, deriveAccountSourceEpoch } from "./accoun
 import { AccountStore } from "./account-store.js";
 
 const tmpDirs: string[] = [];
+const cleanups: Array<() => Promise<void>> = [];
 function makeTmp(): string {
   const dir = mkdtempSync(join(tmpdir(), "account-autoswitch-test-"));
   tmpDirs.push(dir);
   return dir;
 }
 
-afterEach(() => {
+afterEach(async () => {
+  while (cleanups.length > 0) await cleanups.pop()!();
   for (const dir of tmpDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -453,6 +455,7 @@ describe("AccountAutoSwitchCoordinator", () => {
         code: "rate_limited",
         message: "HTTP 429 rate limit exceeded",
         accountId: null,
+        hasCustomEndpoint: false,
       });
       expect(busyStop).toHaveBeenCalledTimes(1);
       expect(otherStop).not.toHaveBeenCalled();
@@ -674,36 +677,33 @@ describe("AccountAutoSwitchCoordinator", () => {
     expect(probeQuota).not.toHaveBeenCalled();
 
     // Local clone turn_failed forwards onRuntimeError with backendId + accountId into auto-switch
-    const { handleCloneSessionEvent } = await import("../clones/runtime-events.js");
+    const { createSimpleCloneRuntime } = await import("../test-utils/clone-test-session.js");
     const cloneStore = new AccountStore({ alookHome: join(makeTmp(), ".alook"), hostHomeDir: root, now: () => fixedNow });
     cloneStore.addOrUpdateAccount("devin", { id: "acc_d2", label: "Devin Clone Alt" });
     cloneStore.setPolicy("devin", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
     const cloneCoord = new AccountAutoSwitchCoordinator({ store: cloneStore, now: () => fixedNow });
     const runtimeErrors: Array<Parameters<typeof cloneCoord.handleRuntimeError>[0]> = [];
-    handleCloneSessionEvent(
-      {
-        store: {} as never, idleTimeoutMs: 0, stuckTurnTimeoutMs: 0, sendRetryBaseMs: 10, maxConsecutiveSendFailures: 3,
-        isClosing: () => true, resolveMainHandle: () => null, setCloneWorking: vi.fn(),
-        wakeMainBot: () => false,
-        hibernateEntry: vi.fn(async () => {}), onCloneIdle: vi.fn(), fallbackFromStaleResume: vi.fn(),
-        terminateCloneWithNotice: vi.fn(async () => {}), postCloneNoticeAndWake: vi.fn(async () => {}),
-        onRuntimeError: (info) => { runtimeErrors.push(info); },
-      },
-      {
-        agentId: "bot_1", handle: "Elwira#8700#1", pinned: false, voucher: "v", session: {} as never,
-        backendId: "devin", accountId: null, configuredModel: null, observedModel: null, ephemeralWorkDir: root,
-        resumedFromSessionId: null, sessionEstablished: true, unsubscribe: vi.fn(), busy: true,
-        steeringInFlight: false, steerReturnedWhileInFlight: false, inFlightReturnedSteerIds: new Set(),
-        committedSteerReverts: [],
-        workingReported: true, workingSince: null, turnStartedForCurrentSend: true, dirty: false,
-        stopping: false, flushGen: 0, consecutiveSendFailures: 0, retryTimer: null, idleTimer: null,
-        stuckTurnTimer: null, pendingCommit: null,
-      },
-      { type: "turn_failed", code: "devin.rate_limited", reason: "Reached free model rate limit. Try again in 10 minutes." },
-    );
-    expect(runtimeErrors).toHaveLength(1);
-    await expect(cloneCoord.handleRuntimeError(runtimeErrors[0]!)).resolves.toBe(true);
-    expect(cloneStore.getState("devin").activeAccountId).toBe("acc_d2");
+    const { runtime: cloneRuntime, sessions: cloneSessions } = createSimpleCloneRuntime(makeTmp(), {
+      main: { handle: "Elwira#8700", name: "Elwira", workingDirectory: root, backendId: "devin" },
+      onRuntimeError: (info) => { runtimeErrors.push(info); },
+    });
+    try {
+      const created = await cloneRuntime.createClone("bot_1", "devin test");
+      const cloneSession = cloneSessions[0]!;
+      cloneRuntime.sendMessage("bot_1", { isMain: true }, { threadSeq: null, text: `@${created.handle} go` });
+      await vi.waitFor(() => expect(cloneSession.sent).toHaveLength(1));
+      cloneSession.emit({ type: "turn_started" });
+      cloneSession.emit({
+        type: "turn_failed",
+        code: "devin.rate_limited",
+        reason: "Reached free model rate limit. Try again in 10 minutes.",
+      });
+      await vi.waitFor(() => expect(runtimeErrors).toHaveLength(1));
+      await expect(cloneCoord.handleRuntimeError(runtimeErrors[0]!)).resolves.toBe(true);
+      expect(cloneStore.getState("devin").activeAccountId).toBe("acc_d2");
+    } finally {
+      await cloneRuntime.closeAll();
+    }
   });
 
   it("raises per-pool concurrency to 6, caps global concurrency at 8, forwards force, and reports probe samples", async () => {
@@ -1039,7 +1039,7 @@ describe("AccountAutoSwitchCoordinator", () => {
   });
 
   it("custom-endpoint clone 429 never poisons host OAuth auto-switch; OAuth clone forwards resetsAt", async () => {
-    const { handleCloneSessionEvent } = await import("../clones/runtime-events.js");
+    const { createSimpleCloneRuntime } = await import("../test-utils/clone-test-session.js");
     const root = makeTmp();
     const fixedNow = Date.parse("2026-12-31T18:00:00.000Z");
     const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root, now: () => fixedNow });
@@ -1054,66 +1054,30 @@ describe("AccountAutoSwitchCoordinator", () => {
     });
     type ObservedErr = Parameters<typeof coordinator.handleRuntimeError>[0] & { agentId: string };
     const observedErrors: ObservedErr[] = [];
-    const host = {
-      store: {} as never,
-      idleTimeoutMs: 0,
-      stuckTurnTimeoutMs: 0,
-      sendRetryBaseMs: 10,
-      maxConsecutiveSendFailures: 3,
-      isClosing: () => true,
-      resolveMainHandle: () => null,
-      setCloneWorking: vi.fn(),
-      wakeMainBot: () => false,
-      hibernateEntry: vi.fn(async () => {}),
-      onCloneIdle: vi.fn(),
-      fallbackFromStaleResume: vi.fn(),
-      terminateCloneWithNotice: vi.fn(async () => {}),
-      postCloneNoticeAndWake: vi.fn(async () => {}),
-      onRuntimeError: (info: ObservedErr) => {
-        observedErrors.push(info);
-      },
-    };
-    const makeEntry = (hasCustomEndpoint: boolean) => ({
-      agentId: "bot_1",
-      handle: hasCustomEndpoint ? "Custom#0001#1" : "OAuth#0001#2",
-      pinned: false,
-      voucher: "v",
-      session: {} as never,
-      backendId: "claude" as const,
-      accountId: null,
-      ...(hasCustomEndpoint ? { hasCustomEndpoint: true } : {}),
-      configuredModel: null,
-      observedModel: null,
-      ephemeralWorkDir: root,
-      resumedFromSessionId: null,
-      sessionEstablished: true,
-      unsubscribe: vi.fn(),
-      busy: true,
-      steeringInFlight: false,
-      steerReturnedWhileInFlight: false,
-      inFlightReturnedSteerIds: new Set<string>(),
-      committedSteerReverts: [],
-      workingReported: false,
-      workingSince: null,
-      turnStartedForCurrentSend: true,
-      dirty: false,
-      stopping: false,
-      flushGen: 0,
-      consecutiveSendFailures: 0,
-      retryTimer: null,
-      idleTimer: null,
-      stuckTurnTimer: null,
-      pendingCommit: null,
+    let parentHasCustomEndpoint = true;
+    const { runtime, sessions: openedSessions } = createSimpleCloneRuntime(makeTmp(), {
+      main: { backendId: "claude" },
+      resolveMainAgent: () => ({
+        handle: "Main#0001", name: "Main", runnerKey: "rk", workingDirectory: root, online: true,
+        backendId: "claude", ...(parentHasCustomEndpoint ? { hasCustomEndpoint: true } : {}),
+      }),
+      onRuntimeError: (info) => { observedErrors.push(info as ObservedErr); },
     });
+    cleanups.push(() => runtime.closeAll());
 
     // 1. Custom-endpoint Claude clone 429 forwards hasCustomEndpoint: true -> zero auto-switch / zero cooldown!
-    handleCloneSessionEvent(host, makeEntry(true), {
+    const customClone = await runtime.createClone("bot_1", "custom endpoint clone");
+    const customSession = openedSessions[0]!;
+    runtime.sendMessage("bot_1", { isMain: true }, { threadSeq: null, text: `@${customClone.handle} run` });
+    await vi.waitFor(() => expect(customSession.sent).toHaveLength(1));
+    customSession.emit({ type: "turn_started" });
+    customSession.emit({
       type: "turn_failed",
       code: "claude.rate_limit",
       reason: "HTTP 429 custom endpoint throttled",
       resetsAt: "2026-12-31T19:00:00.000Z",
     });
-    expect(observedErrors).toHaveLength(1);
+    await vi.waitFor(() => expect(observedErrors).toHaveLength(1));
     expect(observedErrors[0]).toMatchObject({
       backendId: "claude",
       hasCustomEndpoint: true,
@@ -1125,13 +1089,20 @@ describe("AccountAutoSwitchCoordinator", () => {
     expect(onAccountSwitched).not.toHaveBeenCalled();
 
     // 2. Managed OAuth Claude clone 429 forwards explicit hasCustomEndpoint: false + resetsAt!
-    handleCloneSessionEvent(host, makeEntry(false), {
+    parentHasCustomEndpoint = false;
+    runtime.pullInbox("bot_1", { isMain: true });
+    const oauthClone = await runtime.createClone("bot_1", "oauth clone");
+    const oauthSession = openedSessions[1]!;
+    runtime.sendMessage("bot_1", { isMain: true }, { threadSeq: null, text: `@${oauthClone.handle} run` });
+    await vi.waitFor(() => expect(oauthSession.sent).toHaveLength(1));
+    oauthSession.emit({ type: "turn_started" });
+    oauthSession.emit({
       type: "turn_failed",
       code: "claude.rate_limit",
       reason: "HTTP 429 quota exceeded",
       resetsAt: "2026-12-31T19:30:00.000Z",
     });
-    expect(observedErrors).toHaveLength(2);
+    await vi.waitFor(() => expect(observedErrors).toHaveLength(2));
     expect(observedErrors[1]!.hasCustomEndpoint).toBe(false);
     expect(observedErrors[1]!.resetsAt).toBe("2026-12-31T19:30:00.000Z");
 

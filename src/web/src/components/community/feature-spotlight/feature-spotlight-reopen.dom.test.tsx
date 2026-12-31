@@ -33,7 +33,11 @@ const LATEST_SPOTLIGHT: FeatureSpotlightCatalogEntry = {
       {
         headline: { en: "Server themes are here" },
         summary: { en: "Give each server its own look." },
-        visual: { kind: "scene", sceneId: "partner-themes" },
+        visual: {
+          kind: "scene_bundle",
+          assetKey: "rel-26-12/1111111111111111.html",
+          alt: { en: "Themes preview" },
+        },
         cta: { type: "none" },
       },
     ],

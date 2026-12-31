@@ -5,14 +5,20 @@ import {
   type ManagerEvent,
 } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
-import { clearAccountRolloverTimer } from "./manager-runtime-config.js";
+import { clearActiveSpawnMaps, releaseSpawnOwnerResources } from "./manager-runtime-config.js";
 import { executeSessionReset, forgetAgentSessionState } from "./manager-session-reset.js";
 import {
   SESSION_STOP_GRACE_MS,
   normalizeTerminationCause,
   type ActiveSpawnState,
 } from "./manager-trace-types.js";
-import { deriveActivitySnapshot } from "./manager-trace-recorder.js";
+import {
+  deriveActivitySnapshot,
+  emitWorkloadTurnEnded,
+  isCloneWorkload,
+  notifyMainSessionBoundary,
+  publishWorkloadActivity,
+} from "./manager-trace-recorder.js";
 import { clampBotOpDurationMs, emitBotSteer } from "../telemetry/op-telemetry-buffer.js";
 
 const STALL_TIMEOUT_AUDIT_MESSAGE =
@@ -57,14 +63,23 @@ export function dispatchManagerEvent(
       || state.agents[event.agentId]?.resetting === true
     );
   if (
-    (host.opts.onAgentActivity || host.opts.onAgentIdleSettled)
+    (
+      host.opts.onAgentActivity
+      || host.opts.onAgentIdleSettled
+      || host.opts.onWorkloadActivity
+      || host.workloads.size > 0
+    )
     && !sessionStoppingOrClosed
     && event.type !== "session_closed"
     && event.type !== "admission_started"
-    && !(event.type === "admission_settled" && event.outcome === "accepted")
   ) {
     const after = deriveActivitySnapshot(state);
     for (const [agentId, activity] of Object.entries(after)) {
+      if (
+        event.type === "admission_settled"
+        && event.outcome === "accepted"
+        && (!event.allowIdlePublish || activity !== "idle")
+      ) continue;
       if (!(agentId in before)) {
         host.publishedAgentActivity.set(agentId, activity);
         continue;
@@ -74,10 +89,19 @@ export function dispatchManagerEvent(
         && state.agents[agentId]?.execution.lease.state === "none"
         && state.agents[agentId]?.execution.lease.lastTerminal !== null;
       const publishable = event.type !== "spawned" || activity === "running" || postStartupTerminal;
+      const isClone = isCloneWorkload(host, agentId);
+      const spawnOwner = host.activeSpawnState.get(agentId);
       if (publishable && previouslyPublished !== activity) {
-        host.opts.onAgentActivity?.({ agentId, state: activity });
+        if (spawnOwner) {
+          spawnOwner.workingSince = activity === "running"
+            ? (spawnOwner.workingSince ?? new Date(host.now()).toISOString())
+            : null;
+        }
         host.publishedAgentActivity.set(agentId, activity);
-      } else if (event.type === "exit" && agentId === event.agentId && activity === "idle") {
+        publishWorkloadActivity(host, agentId, previouslyPublished, activity, {
+          emitIdleSettled: event.type !== "exit",
+        });
+      } else if (event.type === "exit" && agentId === event.agentId && activity === "idle" && !isClone) {
         host.opts.onAgentIdleSettled?.(agentId);
       }
     }
@@ -126,8 +150,11 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
       const session = host.sessions.get(effect.agentId);
       if (session && host.canSend(effect.agentId)) {
         const exactOwner = host.activeSpawnState.get(effect.agentId)!;
-        const isUnread = Boolean(host.opts.prepareUnreadDelivery && effect.message.includeWakeFooter);
-        const needsAsyncPrep = !host.opts.sessionSupportsBatchPreparation
+        const workload = host.workloads.get(effect.agentId);
+        const hasUnreadPrep = Boolean(workload?.prepareUnreadDelivery ?? host.opts.prepareUnreadDelivery);
+        const supportsBatch = workload?.sessionSupportsBatchPreparation ?? host.opts.sessionSupportsBatchPreparation;
+        const isUnread = Boolean(hasUnreadPrep && effect.message.includeWakeFooter);
+        const needsAsyncPrep = !supportsBatch
           && (isUnread || host.deliveryPreparationTails.has(effect.agentId));
         if (needsAsyncPrep) {
           const baseId = effect.message.preparedInput?.id ?? effect.message.id!;
@@ -143,13 +170,22 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
               || host.activeSpawnState.get(effect.agentId) !== exactOwner
               || !host.canSend(effect.agentId)
             );
-            const dropStale = () => {
+            const dropStale = (prepared?: Awaited<ReturnType<typeof host.runUnreadPreparation>> | null) => {
               if (exactOwner.pendingDeliverySpans.has(baseId)) {
                 host.settlePendingDelivery(exactOwner, baseId, isUnread ? "rejected" : "failed");
                 exactOwner.inputDeliveries.delete(baseId);
               }
               if (isUnread) {
-                const retryable = !host.shuttingDown && !exactOwner.superseded && exactOwner.terminationSemantics !== "owner_request";
+                const retryable = !host.shuttingDown
+                  && !exactOwner.superseded
+                  && exactOwner.terminationSemantics !== "owner_request";
+                if (prepared?.kind === "deliver") {
+                  try {
+                    (prepared.onRejected ?? prepared.onReturned)?.(retryable);
+                  } catch {
+                    // Unread cleanup hook must never throw out of the delivery queue.
+                  }
+                }
                 host.notifyUnreadDropped(effect.agentId, effect.message.unreadLaunchId, retryable);
               }
             };
@@ -163,7 +199,7 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
                 })
               : null;
             if (isStaleOrClosed()) {
-              dropStale();
+              dropStale(prepared);
               return;
             }
             if (prepared?.kind === "skip") {
@@ -178,8 +214,8 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
                   text: prepared.text,
                   includeWakeFooter: prepared.includeWakeFooter,
                   preparedInput: undefined,
-                })
-              : host.prepareDelivery({ ...effect.message, id: baseId });
+                }, effect.agentId)
+              : host.prepareDelivery({ ...effect.message, id: baseId }, effect.agentId);
             const finalMsg = exactOwner.retriedCommandIds.has(baseId)
               ? { ...preparedMsg, preparedInput: { ...preparedMsg.preparedInput, attemptId: randomUUID() } }
               : preparedMsg;
@@ -198,12 +234,12 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
           });
           break;
         }
-        const preparedMessage = host.prepareDelivery(effect.message);
+        const preparedMessage = host.prepareDelivery(effect.message, effect.agentId);
         const message = exactOwner.retriedCommandIds.has(preparedMessage.preparedInput.id)
           ? { ...preparedMessage, preparedInput: { ...preparedMessage.preparedInput, attemptId: randomUUID() } }
           : preparedMessage;
         const input = message.preparedInput;
-        const deferUnreadInSession = Boolean(host.opts.sessionSupportsBatchPreparation && isUnread);
+        const deferUnreadInSession = Boolean(supportsBatch && isUnread);
         if (deferUnreadInSession) exactOwner.pendingUnreadMessages.set(input.id, message);
         const hasExistingRoot = exactOwner.activeSpan != null;
         const deliveryMode = hasExistingRoot ? "busy" : "idle";
@@ -234,7 +270,9 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
       const session = host.sessions.get(effect.agentId);
       const spawnState = host.activeSpawnState.get(effect.agentId);
       const endedSessionId = host.liveSessions.get(effect.agentId) ?? "";
-      if (effect.type === "terminate_stalled" && effect.recordSessionId) {
+      const workload = host.workloads.get(effect.agentId);
+      const isClone = workload?.kind === "clone";
+      if (effect.type === "terminate_stalled" && effect.recordSessionId && !isClone) {
         const persisted = host.opts.timeline?.recordSessionStall?.(effect.agentId, effect.recordSessionId);
         if (persisted === false) {
           host.dispatch({
@@ -257,7 +295,8 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
         }
       }
       if (effect.type === "terminate_stalled" && effect.forgetSessionId) {
-        const persisted = forgetAgentSessionState(host, effect.agentId, {
+        if (isClone) workload.clearResumeSession?.();
+        const persisted = isClone || forgetAgentSessionState(host, effect.agentId, {
           timelineMode: {
             kind: "barrier",
             barrierType: "stall_recovery",
@@ -328,21 +367,18 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
         effect.type === "stop" ? "stopped" : "terminate_stalled",
         endedSessionId,
       );
-      host.opts.onSessionBoundaryReset?.(effect.agentId, {
-        preservePending: true,
-        ...(effect.type === "terminate_stalled" && effect.forgetSessionId ? { sessionForgotten: true } : {}),
+      void notifyMainSessionBoundary(host, effect.agentId, {
+        boundary: {
+          preservePending: true,
+          ...(effect.type === "terminate_stalled" && effect.forgetSessionId ? { sessionForgotten: true } : {}),
+        },
+        ...(effect.type === "terminate_stalled" ? { teardown: "stalled" } : {}),
       });
-      if (effect.type === "terminate_stalled") {
-        void Promise.resolve(host.opts.onAgentTeardown?.(effect.agentId, "stalled")).catch(() => {});
-      }
       void session?.stop({
         reason: effect.type === "stop" ? "idle_timeout" : "stalled",
         forceAfterMs: SESSION_STOP_GRACE_MS,
       });
-      host.opts.onAgentLocallyStopped?.({
-        agentId: effect.agentId,
-        reason: effect.type,
-      });
+      void notifyMainSessionBoundary(host, effect.agentId, { locallyStopped: effect.type });
       break;
     }
     case "clear_stall_recovery": {
@@ -370,32 +406,29 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
     case "expire_admission": {
       const owner = host.activeSpawnState.get(effect.agentId);
       if (!owner || owner.sessionInstanceId !== effect.sessionInstanceId) break;
+      const isClone = isCloneWorkload(host, effect.agentId);
       owner.admissionExpired = true;
       if (!owner.turnEndRecorded) {
         owner.turnEndRecorded = true;
-        try { host.opts.onTurnEnded?.({ agentId: effect.agentId, endReason: "admission_timeout" }); } catch {}
-        try {
-          host.opts.onOpTelemetry?.({
-            kind: "operation",
-            name: "daemon.agent_turn",
-            surface: host.liveBackendIds.get(effect.agentId) ?? "unknown",
-            target: "bot_turn",
-            outcome: "timeout",
-            errorCode: "expire_admission",
-            endReason: "admission_timeout",
-            durationMs: owner.turnStartedAtMs !== null ? Math.max(0, host.now() - owner.turnStartedAtMs) : 0,
-          });
-        } catch {}
+        emitWorkloadTurnEnded(host, effect.agentId, {
+          backendId: host.liveBackendIds.get(effect.agentId) ?? null,
+          endReason: "admission_timeout",
+          errorCode: "expire_admission",
+          durationMs: owner.turnStartedAtMs !== null ? Math.max(0, host.now() - owner.turnStartedAtMs) : 0,
+          op: { outcome: "timeout" },
+        });
       }
-      host.opts.onSessionBoundaryReset?.(effect.agentId, { preservePending: true });
-      void Promise.resolve(host.opts.onAgentTeardown?.(effect.agentId, "stalled")).catch(() => {});
+      void notifyMainSessionBoundary(host, effect.agentId, {
+        boundary: { preservePending: true },
+        teardown: "stalled",
+      });
       for (const commandId of effect.commandIds) {
         const expired = owner.pendingDeliverySpans.get(commandId);
         if (expired?.mode === "busy" && !expired.steerTelemetryEmitted) {
           expired.steerTelemetryEmitted = true;
           emitBotSteer(
             host.opts.onOpTelemetry,
-            "bot_wake",
+            isClone ? "local_clone" : "bot_wake",
             "timeout",
             clampBotOpDurationMs(expired.submittedAtMs, host.now()),
             "expire_admission",
@@ -408,7 +441,7 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
       owner.terminationSemantics = "killed_stalled";
       void owner.session?.stop({ reason: "stalled", forceAfterMs: SESSION_STOP_GRACE_MS });
       host.logSessionEnded(effect.agentId, "terminate_stalled");
-      host.opts.onAgentLocallyStopped?.({ agentId: effect.agentId, reason: "terminate_stalled" });
+      void notifyMainSessionBoundary(host, effect.agentId, { locallyStopped: "terminate_stalled" });
       break;
     }
     case "requeue_delivery":
@@ -431,9 +464,10 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
     case "force_exit": {
       const session = host.sessions.get(effect.agentId);
       const state = host.activeSpawnState.get(effect.agentId);
+      const workload = host.workloads.get(effect.agentId);
+      const isClone = workload?.kind === "clone";
       const hadActiveTurn = Boolean(
-        state
-        && !state.turnEndRecorded
+        state && !state.turnEndRecorded
         && (
           host.state.agents[effect.agentId]?.turnActive
           || state.hadActiveTurnAtInterrupt
@@ -442,19 +476,13 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
       );
       if (hadActiveTurn && state) {
         state.turnEndRecorded = true;
-        try { host.opts.onTurnEnded?.({ agentId: effect.agentId, endReason: "abnormal_exit" }); } catch {}
-        try {
-          host.opts.onOpTelemetry?.({
-            kind: "operation",
-            name: "daemon.agent_turn",
-            surface: host.liveBackendIds.get(effect.agentId) ?? "unknown",
-            target: "bot_turn",
-            outcome: "error",
-            errorCode: "force_exit",
-            endReason: "abnormal_exit",
-            durationMs: state.turnStartedAtMs !== null ? Math.max(0, host.now() - state.turnStartedAtMs) : 0,
-          });
-        } catch {}
+        emitWorkloadTurnEnded(host, effect.agentId, {
+          backendId: host.liveBackendIds.get(effect.agentId) ?? null,
+          endReason: "abnormal_exit",
+          errorCode: "force_exit",
+          durationMs: state.turnStartedAtMs !== null ? Math.max(0, host.now() - state.turnStartedAtMs) : 0,
+          op: { outcome: "error" },
+        });
       }
       if (state) {
         host.closeTurn(state, state.activeSpan, {
@@ -472,23 +500,38 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
           reason: effect.reason,
         });
       }
-      host.opts.onSessionBoundaryReset?.(effect.agentId, { preservePending: true });
-      void Promise.resolve(host.opts.onAgentTeardown?.(effect.agentId, "force_exit")).catch(() => {});
+      void notifyMainSessionBoundary(host, effect.agentId, {
+        boundary: { preservePending: true },
+        teardown: "force_exit",
+      });
       if (state) {
         state.torndown = true;
-        host.dropPendingUnreadForState(effect.agentId, state);
-        state.pendingUnreadMessages.clear();
-        state.unreadHooks.clear();
+        releaseSpawnOwnerResources(host, effect.agentId, state, { clearAllMaps: false });
       }
       host.logSessionEnded(effect.agentId, "terminate_stalled");
       if (host.sessions.get(effect.agentId) === session) host.sessions.delete(effect.agentId);
+      for (const [lifecycleSession, lifecycle] of host.sessionLifecycles) {
+        if (lifecycle.agentId === effect.agentId) host.sessionLifecycles.delete(lifecycleSession);
+      }
       host.liveSessions.delete(effect.agentId);
-      if (host.activeSpawnState.get(effect.agentId) === state) host.activeSpawnState.delete(effect.agentId);
-      host.nonCleanEndMarker.delete(effect.agentId);
-      host.pendingAccountRollover.delete(effect.agentId);
-      clearAccountRolloverTimer(host, effect.agentId);
-      host.opts.onAgentLocallyStopped?.({ agentId: effect.agentId, reason: "terminate_stalled" });
-      host.dispatch({ type: "exit", agentId: effect.agentId, terminationSemantics: "force_exit", stripInboxUnread: true });
+      clearActiveSpawnMaps(host, effect.agentId);
+      void notifyMainSessionBoundary(host, effect.agentId, { locallyStopped: "terminate_stalled" });
+      host.dispatch({
+        type: "exit",
+        agentId: effect.agentId,
+        terminationSemantics: "force_exit",
+        stripInboxUnread: true,
+      });
+      if (isClone && workload?.callbacks?.onSessionClosed) {
+        try {
+          workload.callbacks.onSessionClosed({
+            requested: false,
+            abnormal: true,
+            stalled: false,
+            reason: effect.reason || "force_exit",
+          });
+        } catch {}
+      }
       break;
     }
   }

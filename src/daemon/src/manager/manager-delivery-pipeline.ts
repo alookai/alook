@@ -3,6 +3,7 @@ import { clampBotOpDurationMs, emitBotSteer } from "../telemetry/op-telemetry-bu
 import type { AgentMsg } from "./manager-policy.js";
 import type { FailedCommandOpts, ManagerRuntimeHost } from "./manager-context.js";
 import { hasPendingBoundaryUpdate } from "./manager-runtime-config.js";
+import { emitWorkloadRuntimeError, isCloneWorkload, notifyMainSessionBoundary } from "./manager-trace-recorder.js";
 import {
   SESSION_STOP_GRACE_MS,
   isTurnBoundarySteeringCancellation,
@@ -21,20 +22,24 @@ export function withFooter(host: ManagerRuntimeHost, text: string, includeWakeFo
     : text;
 }
 
-function stampNow(host: ManagerRuntimeHost, text: string): string {
-  return host.opts.stampWakePromptTime ? `[${nowLocalISO()}] ${text}` : text;
+function stampNow(host: ManagerRuntimeHost, text: string, agentId?: string): string {
+  const shouldStamp = agentId !== undefined && isCloneWorkload(host, agentId)
+    ? false
+    : host.opts.stampWakePromptTime;
+  return shouldStamp ? `[${nowLocalISO()}] ${text}` : text;
 }
 
 export function prepareDelivery(
   host: ManagerRuntimeHost,
   message: AgentMsg,
+  agentId?: string,
 ): AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> } {
   return {
     ...message,
     preparedInput: message.preparedInput ?? {
       id: message.id!,
       kind: "user",
-      text: stampNow(host, withFooter(host, message.text, message.includeWakeFooter)),
+      text: stampNow(host, withFooter(host, message.text, message.includeWakeFooter), agentId),
       sequence: message.seq,
     },
   };
@@ -141,6 +146,7 @@ export function settlePendingDelivery(
   owner: ActiveSpawnState,
   commandId: string,
   outcome: "accepted" | "failed" | "rejected" | "skipped" = "failed",
+  allowIdlePublish = false,
 ): PendingDeliveryTrace | undefined {
   const pending = owner.pendingDeliverySpans.get(commandId);
   if (!pending) return undefined;
@@ -152,7 +158,8 @@ export function settlePendingDelivery(
     } else if (!pending.steerTelemetryEmitted) {
       pending.steerTelemetryEmitted = true;
       setBoundedMapEntry(owner.acceptedBusySteers, commandId, submittedAt);
-      emitBotSteer(host.opts.onOpTelemetry, "bot_wake", "ok", clampBotOpDurationMs(submittedAt, host.now()));
+      const surface = isCloneWorkload(host, owner.agentId) ? "local_clone" : "bot_wake";
+      emitBotSteer(host.opts.onOpTelemetry, surface, "ok", clampBotOpDurationMs(submittedAt, host.now()));
     }
   }
   host.dispatch({
@@ -161,6 +168,7 @@ export function settlePendingDelivery(
     sessionInstanceId: pending.sessionInstanceId,
     commandId,
     outcome,
+    ...(allowIdlePublish ? { allowIdlePublish: true } : {}),
     ...(outcome === "skipped" || outcome === "rejected" ? { nowMs: host.now() } : {}),
   }, owner);
   if (
@@ -173,6 +181,7 @@ export function settlePendingDelivery(
         || owner.torndown
         || owner.superseded
         || owner.terminationSemantics === "owner_request"
+        || owner.terminationSemantics === "lifecycle_reset"
         || !hasPendingBoundaryUpdate(host, owner.agentId)
         || host.sessions.get(owner.agentId) !== owner.session
         || !host.canConvergeRuntimeConfigNow(host.state.agents[owner.agentId])
@@ -207,12 +216,20 @@ export function dropPendingUnreadForState(
   state: ActiveSpawnState,
 ): void {
   const seen = new Set<string>();
-  for (const commandId of state.pendingDeliverySpans.keys()) {
-    const launchId = state.unreadHooks.get(commandId)?.launchId
+  for (const commandId of [...state.pendingDeliverySpans.keys()]) {
+    const hook = state.unreadHooks.get(commandId);
+    const launchId = hook?.launchId
       ?? state.pendingUnreadMessages.get(commandId)?.unreadLaunchId;
-    if (!launchId || seen.has(launchId)) continue;
-    seen.add(launchId);
-    notifyUnreadDropped(host, agentId, launchId);
+    if (launchId) {
+      if (seen.has(launchId)) continue;
+      seen.add(launchId);
+      notifyUnreadDropped(host, agentId, launchId);
+    } else if (hook?.onRejected || hook?.onReturned) {
+      state.unreadHooks.delete(commandId);
+      try {
+        (hook.onRejected ?? hook.onReturned)!(false);
+      } catch {}
+    }
   }
 }
 
@@ -239,8 +256,11 @@ export async function runUnreadPreparation(
   message: AgentMsg,
   context?: UnreadDeliveryContext,
 ): Promise<PreparedUnreadDelivery> {
+  const workloadPrep = host.workloads.get(agentId)?.prepareUnreadDelivery;
   try {
-    return await host.opts.prepareUnreadDelivery!(agentId, message, context);
+    return workloadPrep
+      ? await workloadPrep(message, context)
+      : await host.opts.prepareUnreadDelivery!(agentId, message, context);
   } catch {
     return { kind: "deliver", text: message.text, includeWakeFooter: true };
   }
@@ -282,12 +302,14 @@ export function registerPreparedUnreadHooks(
 export function handleFailedCommand(host: ManagerRuntimeHost, opts: FailedCommandOpts): void {
   const { agentId, owner, commandId, inputFailure, code, detail } = opts;
   if (opts.requirePending && !owner.pendingDeliverySpans.has(commandId)) return;
+  const hasCustomRejecter = Boolean(owner.unreadHooks.get(commandId)?.onRejected);
   const rejectUnread = takeUnreadRejecter(host, agentId, owner, commandId);
   const turnBoundarySteeringCancelled = inputFailure && isTurnBoundarySteeringCancellation(code);
   const isCloseCode = code === "session_stopping" || code === "session_stopped" || code === "session_closed" || code === "closed";
   const ownerOrCleanClose = host.shuttingDown
     || owner.superseded
     || owner.terminationSemantics === "owner_request"
+    || owner.terminationSemantics === "lifecycle_reset"
     || owner.terminationSemantics === "idle_stop";
   const nonOwnerAbortClose = isCloseCode && !ownerOrCleanClose;
   const cleanStopCancel = isCloseCode && ownerOrCleanClose;
@@ -314,9 +336,10 @@ export function handleFailedCommand(host: ManagerRuntimeHost, opts: FailedComman
       ? "cancelled"
       : "error";
     const errorCode = turnBoundarySteeringCancelled ? "turn_boundary_cancelled" : code;
+    const surface = isCloneWorkload(host, agentId) ? "local_clone" : "bot_wake";
     emitBotSteer(
       host.opts.onOpTelemetry,
-      "bot_wake",
+      surface,
       steerOutcome,
       clampBotOpDurationMs(pending.submittedAtMs, host.now()),
       errorCode,
@@ -333,7 +356,7 @@ export function handleFailedCommand(host: ManagerRuntimeHost, opts: FailedComman
     && !inputFailure
     && (!opts.shouldAbortRoot || opts.shouldAbortRoot(pending))
     && Boolean(opts.stopSession);
-  if (!nonOwnerAbortClose && !willAbortAndStop) {
+  if ((!nonOwnerAbortClose && !willAbortAndStop) || hasCustomRejecter) {
     rejectUnread?.(turnBoundarySteeringCancelled || (inputFailure && opts.retryable === true));
   }
   if (turnBoundarySteeringCancelled) {
@@ -353,9 +376,8 @@ export function handleFailedCommand(host: ManagerRuntimeHost, opts: FailedComman
     if (opts.stopSession) {
       owner.commandFailed = true;
       const dropLaunchId = !owner.hasEstablished && owner.initialUnreadLaunchId ? owner.initialUnreadLaunchId : undefined;
-      host.opts.onSessionBoundaryReset?.(agentId, {
-        preservePending: true,
-        ...(dropLaunchId ? { dropLaunchId } : {}),
+      void notifyMainSessionBoundary(host, agentId, {
+        boundary: { preservePending: true, ...(dropLaunchId ? { dropLaunchId } : {}) },
       });
       opts.stopSession();
     }
@@ -404,6 +426,17 @@ export function submitSessionSend(
   void Promise.resolve(sent).then((receipt) => {
     if (owner.torndown || host.sessions.get(agentId) !== session || host.activeSpawnState.get(agentId) !== owner) return;
     if (receipt.status === "rejected" && owner.pendingDeliverySpans.has(input.id)) {
+      if (receipt.error && !owner.superseded) {
+        const resetsAt = typeof receipt.error.details?.resetsAt === "string"
+          ? receipt.error.details.resetsAt : undefined;
+        emitWorkloadRuntimeError(host, agentId, owner, {
+          backendId: session.backend,
+          code: receipt.error.code,
+          message: receipt.error.message,
+          resetsAt,
+          notifyTurnFailed: { beforeStart: true },
+        });
+      }
       rejectDelivery(
         receipt.error?.code ?? receipt.reason,
         receipt.error?.message ?? `Delivery rejected (${receipt.reason})`,
@@ -412,7 +445,16 @@ export function submitSessionSend(
     }
   }).catch((error) => {
     if (owner.torndown || host.sessions.get(agentId) !== session || host.activeSpawnState.get(agentId) !== owner) return;
-    if (owner.pendingDeliverySpans.has(input.id)) rejectDelivery("send_failed", String(error));
+    const code = (error as { code?: string } | undefined)?.code ?? "send_failed";
+    const message = error instanceof Error ? error.message : String(error);
+    const resetsAt = typeof (error as { resetsAt?: unknown } | undefined)?.resetsAt === "string"
+      ? (error as { resetsAt: string }).resetsAt : undefined;
+    if (!owner.superseded) {
+      emitWorkloadRuntimeError(host, agentId, owner, {
+        backendId: session.backend, code, message, resetsAt, notifyTurnFailed: { beforeStart: !hasExistingRoot },
+      });
+    }
+    if (owner.pendingDeliverySpans.has(input.id)) rejectDelivery(code, message);
   });
 }
 

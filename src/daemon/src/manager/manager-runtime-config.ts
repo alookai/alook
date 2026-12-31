@@ -5,16 +5,32 @@ import type { ManagerRuntimeHost } from "./manager-context.js";
 import { executeSessionReset, stopOrDeliverFreshSession } from "./manager-session-reset.js";
 import {
   SESSION_STOP_GRACE_MS,
+  type ActiveSpawnState,
   type DaemonAgentSession,
   type ManagedSessionLifecycle,
   type RolloverBackendSessionsOptions,
   type RuntimeConfigUpdateResult,
 } from "./manager-trace-types.js";
-import { clearRolloverTimer, scheduleRolloverTimer } from "../accounts/account-env.js";
+import {
+  emitMainBotAuditEvent,
+  emitWorkloadTurnEnded,
+  isCloneWorkload,
+  notifyMainSessionBoundary,
+  publishWorkloadActivity,
+} from "./manager-trace-recorder.js";
+import {
+  clearRolloverTimer,
+  isSessionAccountMismatch,
+  scheduleRolloverTimer,
+  tryActiveAccountId,
+  tryActiveSessionScope,
+} from "../accounts/account-env.js";
 import { runtimeModelName, sanitizeRemoteRuntimeConfig, type RuntimeConfig } from "../runtime-config.js";
 
-export function canConvergeRuntimeConfigNow(agent: AgentState | undefined): boolean {
-  if (!agent || agent.status !== "running" || agent.resetting) return false;
+export function canConvergeRuntimeConfigNow(agent: AgentState | undefined, owner?: ActiveSpawnState): boolean {
+  if (!agent || agent.resetting) return false;
+  if (agent.status === "idle" && owner?.preopened && !owner.started) return true;
+  if (agent.status !== "running") return false;
   return !agent.turnActive
     && agent.sessionActivity?.status !== "running"
     && agent.execution.lease.state !== "active"
@@ -38,7 +54,7 @@ export async function updateRuntimeConfig(
     return "saved_for_start";
   }
   const agent = host.state.agents[agentId];
-  if (!canConvergeRuntimeConfigNow(agent)) return "deferred";
+  if (!canConvergeRuntimeConfigNow(agent, host.activeSpawnState.get(agentId))) return "deferred";
   return host.convergeRuntimeConfig(agentId);
 }
 
@@ -108,22 +124,44 @@ export async function convergeRuntimeConfig(
     };
     while (!host.shuttingDown && host.sessions.get(agentId) === session) {
       if (host.pendingAccountRollover.has(agentId)) {
-        await restartIfAllowed();
-        return "saved_for_start";
+        const owner = host.activeSpawnState.get(agentId);
+        if (owner && isCloneBackOnActiveAccount(host, agentId, owner)) {
+          host.pendingAccountRollover.delete(agentId);
+          clearAccountRolloverTimer(host, agentId);
+          if (!host.pendingRuntimeConfigUpdates.has(agentId)) {
+            host.dispatch({ type: "runtime_config_applied", agentId });
+            return "idempotent";
+          }
+        } else {
+          await restartIfAllowed();
+          return "saved_for_start";
+        }
       }
       const desired = host.pendingRuntimeConfigUpdates.get(agentId) ?? host.runtimeConfigs.get(agentId);
-      if (!desired) return "idempotent";
+      if (!desired) {
+        if ((host.state.agents[agentId]?.inbox.length ?? 0) > 0) {
+          host.dispatch({ type: "runtime_config_applied", agentId });
+        }
+        return "idempotent";
+      }
       const desiredRevision = desired.runtimeConfigRevision ?? 0;
       const applied = host.appliedRuntimeConfigs.get(agentId);
       const appliedRevision = applied?.runtimeConfigRevision ?? -1;
       if (applied && desiredRevision <= appliedRevision) {
         host.pendingRuntimeConfigUpdates.delete(agentId);
+        if ((host.state.agents[agentId]?.inbox.length ?? 0) > 0) {
+          host.dispatch({ type: "runtime_config_applied", agentId });
+        }
         return desiredRevision === appliedRevision ? "idempotent" : "stale";
       }
       const modelChanged = Boolean(applied) && JSON.stringify(applied!.model) !== JSON.stringify(desired.model);
       const effortChanged = Boolean(applied)
         && (applied!.reasoningEffort ?? null) !== (desired.reasoningEffort ?? null);
-      const canApplyNatively = applied
+      const isUnstartedPreopen = Boolean(
+        host.activeSpawnState.get(agentId)?.preopened && !host.activeSpawnState.get(agentId)?.started,
+      );
+      const canApplyNatively = !isUnstartedPreopen
+        && applied
         && runtimeBaseLaunchTuple(applied) === runtimeBaseLaunchTuple(desired)
         && typeof session.updateSettings === "function"
         && (!modelChanged || !effortChanged);
@@ -226,10 +264,28 @@ export function enqueueAccountSwitchRecoveryIfIdle(
   if (!agent || agent.recoveryAttempted) return;
   const hasQueued = hasQueuedAlready
     || agent.inbox.some((m) => !m.ephemeral)
-    || agent.pendingAdmissions.some((entry) => entry.requeueOnFailure);
+    || agent.pendingAdmissions.some((entry) => entry.requeueOnFailure)
+    || Boolean(host.workloads.get(agentId)?.hasPendingUnread?.());
   if (!hasQueued) {
     host.enqueueRewake(agentId, interruptedTurnMessage(agentId, "account_switch", host.now()));
   }
+}
+
+export function isCloneBackOnActiveAccount(
+  host: ManagerRuntimeHost, agentId: string, owner: ActiveSpawnState,
+): boolean {
+  const backendId = host.liveBackendIds.get(agentId);
+  if (host.workloads.get(agentId)?.kind !== "clone" || !backendId
+    || (!host.opts.activeAccountIdFor && !host.opts.activeSessionScopeFor)) return false;
+  const hasCustom = Boolean(owner.hasCustomEndpoint);
+  const currentAccountId = tryActiveAccountId(host.opts.activeAccountIdFor, backendId, hasCustom);
+  const scopeRes = tryActiveSessionScope(host.opts.activeSessionScopeFor, backendId, {
+    hasCustomEndpoint: hasCustom, ...(owner.userEnv ? { userEnv: owner.userEnv } : {}),
+  });
+  const effectiveAccount = currentAccountId !== undefined ? currentAccountId : owner.accountId;
+  const effectiveScope = scopeRes.ok ? scopeRes.scope : owner.sessionScope;
+  return (currentAccountId === undefined && !scopeRes.ok)
+    || !isSessionAccountMismatch(owner, "live", effectiveAccount, effectiveScope);
 }
 
 function forceAccountRollover(
@@ -262,6 +318,7 @@ function forceAccountRollover(
   const agent = host.state.agents[agentId];
   if (!agent || agent.resetting) return;
   host.pendingAccountRollover.delete(agentId);
+  if (isCloneBackOnActiveAccount(host, agentId, owner)) return;
   const hadActiveWork = agent.turnActive || agent.status === "starting" || agent.sessionActivity?.status === "running";
   const releasedUnread =
     releasePendingUnreadForRollover(host, agentId, session)
@@ -303,9 +360,11 @@ export async function restartForRuntimeConfig(
   if (host.sessions.get(agentId) !== session) return;
   clearAccountRolloverTimer(host, agentId);
   host.markResetting(agentId);
-  host.opts.timeline?.fenceSession(agentId);
-  host.opts.onSessionBoundaryReset?.(agentId, { preservePending: true });
-  await Promise.resolve(host.opts.onAgentTeardown?.(agentId, "runtime_config")).catch(() => {});
+  await notifyMainSessionBoundary(host, agentId, {
+    fenceTimeline: true,
+    boundary: { preservePending: true },
+    teardown: "runtime_config",
+  });
   await host.stop(agentId, { expectedSession: session, skipTeardown: true });
 }
 
@@ -380,6 +439,44 @@ export async function switchModel(
   });
 }
 
+export function releaseSpawnOwnerResources(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  owner: ActiveSpawnState,
+  opts: { clearInputDeliveries?: boolean; clearAllMaps?: boolean; dropPendingUnread?: boolean } = {},
+): void {
+  if (owner.handshakeTimer) {
+    clearTimeout(owner.handshakeTimer);
+    owner.handshakeTimer = null;
+  }
+  owner.revokeLaunchVoucher?.();
+  owner.revokeLaunchVoucher = undefined;
+  if (opts.dropPendingUnread !== false) host.dropPendingUnreadForState(agentId, owner);
+  owner.pendingUnreadMessages.clear();
+  owner.unreadHooks.clear();
+  if (opts.clearAllMaps !== false) {
+    owner.pendingDeliverySpans.clear();
+    if (opts.clearInputDeliveries) owner.inputDeliveries.clear();
+    owner.acceptedCallbacks.clear();
+    owner.pendingTimelineInboxPulls.clear();
+    owner.retriedCommandIds.clear();
+  }
+}
+
+export function clearActiveSpawnMaps(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  expectedOwner?: ActiveSpawnState,
+): void {
+  if (expectedOwner && host.activeSpawnState.get(agentId) !== expectedOwner) return;
+  host.liveBackendIds.delete(agentId);
+  host.appliedRuntimeConfigs.delete(agentId);
+  host.activeSpawnState.delete(agentId);
+  host.nonCleanEndMarker.delete(agentId);
+  host.pendingAccountRollover.delete(agentId);
+  clearAccountRolloverTimer(host, agentId);
+}
+
 export function clearAgentStateInHost(host: ManagerRuntimeHost, agentId: string): void {
   if (agentId in host.state.agents) {
     const { [agentId]: _removed, ...restAgents } = host.state.agents;
@@ -392,19 +489,15 @@ export function clearAgentStateInHost(host: ManagerRuntimeHost, agentId: string)
     };
   }
   host.runtimeConfigs.delete(agentId);
-  host.appliedRuntimeConfigs.delete(agentId);
   host.pendingRuntimeConfigUpdates.delete(agentId);
-  host.pendingAccountRollover.delete(agentId);
-  clearAccountRolloverTimer(host, agentId);
   host.resumeSessions.delete(agentId);
   host.launchIds.delete(agentId);
   host.liveSessions.delete(agentId);
-  host.liveBackendIds.delete(agentId);
   host.publishedAgentActivity.delete(agentId);
-  host.nonCleanEndMarker.delete(agentId);
+  clearActiveSpawnMaps(host, agentId);
 }
 
-function extractStrippedInboxUnread(host: ManagerRuntimeHost, agentId: string): string[] {
+export function extractStrippedInboxUnread(host: ManagerRuntimeHost, agentId: string): string[] {
   return (host.state.agents[agentId]?.inbox ?? [])
     .filter((m) => m.includeWakeFooter && m.unreadLaunchId)
     .map((m) => m.unreadLaunchId!);
@@ -457,10 +550,12 @@ export async function stopAgent(
     clearAgentConfig?: boolean;
     expectedSession?: DaemonAgentSession;
     skipTeardown?: boolean;
-    terminationSemantics?: "owner_request" | "idle_stop";
+    terminationSemantics?: "owner_request" | "idle_stop" | "lifecycle_reset";
   },
 ): Promise<void> {
   if (opts?.expectedSession && host.sessions.get(agentId) !== opts.expectedSession) return;
+  const isClone = isCloneWorkload(host, agentId);
+  const semantics = opts?.terminationSemantics ?? "owner_request";
   if (opts?.clearAgentConfig) {
     const capturedOwner = host.activeSpawnState.get(agentId);
     const capturedSession = host.sessions.get(agentId) ?? capturedOwner?.session ?? undefined;
@@ -468,10 +563,16 @@ export async function stopAgent(
     const pendingSpawns = new Set<Promise<void>>(host.pendingSpawns.get(agentId));
     if (capturedOwner?.pendingFactory) pendingSpawns.add(capturedOwner.pendingFactory);
     const prevActivity = host.publishedAgentActivity.get(agentId);
+    const backendId = host.liveBackendIds.get(agentId) ?? null;
+    const wasBusy = Boolean(
+      capturedOwner && !capturedOwner.turnEndRecorded
+      && (capturedOwner.hadActiveTurnAtInterrupt || host.state.agents[agentId]?.turnActive
+        || capturedOwner.turnStartedAtMs !== null),
+    );
     if (capturedOwner) {
       capturedOwner.superseded = true;
       capturedOwner.discardEvents = true;
-      capturedOwner.terminationSemantics = "owner_request";
+      capturedOwner.terminationSemantics = semantics;
     }
     const strippedInboxUnread = extractStrippedInboxUnread(host, agentId);
     if (capturedSession) {
@@ -486,18 +587,7 @@ export async function stopAgent(
       capturedOwner.torndown = true;
     }
     if (capturedOwner) {
-      if (capturedOwner.handshakeTimer) {
-        clearTimeout(capturedOwner.handshakeTimer);
-        capturedOwner.handshakeTimer = null;
-      }
-      host.dropPendingUnreadForState(agentId, capturedOwner);
-      capturedOwner.pendingDeliverySpans.clear();
-      capturedOwner.inputDeliveries.clear();
-      capturedOwner.pendingUnreadMessages.clear();
-      capturedOwner.unreadHooks.clear();
-      capturedOwner.acceptedCallbacks.clear();
-      capturedOwner.pendingTimelineInboxPulls.clear();
-      capturedOwner.retriedCommandIds.clear();
+      releaseSpawnOwnerResources(host, agentId, capturedOwner, { clearInputDeliveries: true });
       if (
         !capturedOwner.session
         && capturedOwner.initialUnreadLaunchId
@@ -508,16 +598,28 @@ export async function stopAgent(
       host.activeSpawnState.delete(agentId);
     }
     for (const launchId of strippedInboxUnread) host.notifyUnreadDropped(agentId, launchId, true);
+    if (wasBusy && capturedOwner) {
+      capturedOwner.turnEndRecorded = true;
+      const durationMs = capturedOwner.turnStartedAtMs !== null
+        ? Math.max(0, host.now() - capturedOwner.turnStartedAtMs) : 0;
+      const endReason = semantics === "lifecycle_reset" ? "lifecycle_reset" : "interrupted";
+      emitWorkloadTurnEnded(host, agentId, {
+        backendId,
+        endReason,
+        durationMs,
+        ...(!host.shuttingDown ? { op: { outcome: "cancelled" } } : {}),
+      });
+    }
     clearAgentStateInHost(host, agentId);
     if (prevActivity && prevActivity !== "idle") {
-      host.opts.onAgentActivity?.({ agentId, state: "idle" });
+      publishWorkloadActivity(host, agentId, prevActivity, "idle", {
+        backendId, model: capturedOwner?.observedModel ?? capturedOwner?.configuredModel ?? null,
+      });
     }
-    if (capturedSession || capturedOwner) {
-      host.opts.onAgentLocallyStopped?.({ agentId, reason: "stop" });
-    }
-    if (!opts.skipTeardown && host.opts.onAgentTeardown) {
-      await Promise.resolve(host.opts.onAgentTeardown(agentId, "stop")).catch(() => {});
-    }
+    await notifyMainSessionBoundary(host, agentId, {
+      ...(capturedSession || capturedOwner ? { locallyStopped: "stop" } : {}),
+      ...(!opts.skipTeardown ? { teardown: "stop" } : {}),
+    });
     await stopAndAwaitAgentResources(lifecyclesToStop, [...pendingSpawns], {
       awaitPendingSpawn: Boolean(opts.awaitPendingSpawn),
       throwOnStopFailure: Boolean(opts.throwOnStopFailure),
@@ -526,24 +628,41 @@ export async function stopAgent(
   }
   host.pendingAccountRollover.delete(agentId);
   clearAccountRolloverTimer(host, agentId);
-  if (!opts?.skipTeardown && host.opts.onAgentTeardown) {
-    await Promise.resolve(host.opts.onAgentTeardown(agentId, "stop")).catch(() => {});
-  }
   if (opts?.expectedSession && host.sessions.get(agentId) !== opts.expectedSession) return;
   const session = host.sessions.get(agentId);
   const owner = host.activeSpawnState.get(agentId);
-  const semantics = opts?.terminationSemantics ?? "owner_request";
   const stopReason = semantics === "idle_stop" ? "idle_timeout" : "owner_request";
+  const runTeardown = () => (
+    opts?.skipTeardown ? Promise.resolve() : notifyMainSessionBoundary(host, agentId, { teardown: "stop" })
+  );
+  const awaitMatchingLifecyclesAndSpawns = async (
+    exclude?: DaemonAgentSession,
+    extraPending?: Promise<void>,
+  ) => {
+    const lifecycles = isClone
+      ? [...host.sessionLifecycles.values()].filter((lc) => lc.agentId === agentId && lc.session !== exclude)
+      : [];
+    const pendingSet = new Set<Promise<void>>();
+    if (opts?.awaitPendingSpawn) {
+      for (const p of host.pendingSpawns.get(agentId) ?? []) pendingSet.add(p);
+      if (extraPending) pendingSet.add(extraPending);
+    }
+    if (lifecycles.length === 0 && pendingSet.size === 0) return;
+    await stopAndAwaitAgentResources(lifecycles, [...pendingSet], {
+      awaitPendingSpawn: Boolean(opts?.awaitPendingSpawn),
+      throwOnStopFailure: Boolean(opts?.throwOnStopFailure),
+    });
+  };
   if (!session) {
+    let extraPending: Promise<void> | undefined;
     if (owner && !owner.session && !owner.torndown) {
       owner.superseded = true;
       owner.torndown = true;
       owner.terminationSemantics = semantics;
+      owner.revokeLaunchVoucher?.();
+      owner.revokeLaunchVoucher = undefined;
       const strippedInboxUnread = extractStrippedInboxUnread(host, agentId);
-      host.liveBackendIds.delete(agentId);
-      host.activeSpawnState.delete(agentId);
-      host.pendingAccountRollover.delete(agentId);
-      clearAccountRolloverTimer(host, agentId);
+      clearActiveSpawnMaps(host, agentId, owner);
       try {
         host.dispatch(
           { type: "exit", agentId, terminationSemantics: semantics, stripInboxUnread: true },
@@ -555,17 +674,39 @@ export async function stopAgent(
         }
         for (const launchId of strippedInboxUnread) host.notifyUnreadDropped(agentId, launchId, true);
       }
-      if (opts?.awaitPendingSpawn && owner.pendingFactory) await owner.pendingFactory;
+      extraPending = owner.pendingFactory;
     }
+    await runTeardown();
+    await awaitMatchingLifecyclesAndSpawns(undefined, extraPending);
     return;
   }
   if (owner) owner.terminationSemantics = semantics;
   host.abortCurrentTurn(agentId, "requested_stop");
+  const lifecycle = host.sessionLifecycles.get(session);
   const receipt = await session.stop({ reason: stopReason, forceAfterMs: SESSION_STOP_GRACE_MS });
-  if (opts?.throwOnStopFailure && receipt?.status === "failed") {
-    throw new Error("Agent session stop failed", { cause: receipt.error });
+  if (!isClone) {
+    if (opts?.throwOnStopFailure && receipt?.status === "failed") {
+      throw new Error("Agent session stop failed", { cause: receipt.error });
+    }
+    if (host.sessions.get(agentId) === session) host.sessions.delete(agentId);
+    await runTeardown();
+    return;
   }
   if (host.sessions.get(agentId) === session) host.sessions.delete(agentId);
+  const failures: unknown[] = [];
+  if (opts?.throwOnStopFailure && receipt?.status === "failed") {
+    failures.push(new Error("Agent session stop failed", { cause: receipt.error }));
+  }
+  const drainWork: Promise<void>[] = [awaitMatchingLifecyclesAndSpawns(session)];
+  if (lifecycle) drainWork.push(lifecycle.done);
+  const settled = await Promise.allSettled(drainWork);
+  if (opts?.throwOnStopFailure) {
+    for (const r of settled) {
+      if (r.status === "rejected") failures.push(r.reason);
+    }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) throw new AggregateError(failures, "Agent stop failed");
+  }
 }
 
 function emitInterruptAcceptedAudit(
@@ -579,18 +720,7 @@ function emitInterruptAcceptedAudit(
     sessionInstanceId,
     turnId,
   });
-  try {
-    host.opts.onBotAuditEvent?.(
-      agentId,
-      { kind: "turn_interrupt", payload: { status: "accepted" } },
-      {
-        sessionId: host.liveSessions.get(agentId) ?? null,
-        launchId: host.launchIds.get(agentId) ?? null,
-      },
-    );
-  } catch (err) {
-    host.log.debug("audit emit failed (turn interrupt)", { agentId, err: String(err) });
-  }
+  emitMainBotAuditEvent(host, agentId, { kind: "turn_interrupt", payload: { status: "accepted" } }, "turn interrupt");
 }
 
 export async function interruptAgent(host: ManagerRuntimeHost, agentId: string): Promise<void> {

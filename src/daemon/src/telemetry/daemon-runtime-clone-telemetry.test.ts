@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseAnalyticsEvent } from "@alook/shared/analytics";
 import { LocalCloneRuntime } from "../clones/runtime.js";
-import { adaptDaemonSessionForClone, type CloneSessionEvent } from "../clones/workspace.js";
+import { FakeCloneDaemonSession } from "../test-utils/clone-test-session.js";
 import { CredentialBroker } from "../credentials/credential-broker.js";
 import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 import { createDaemon } from "../daemon/create-daemon.js";
@@ -200,7 +200,7 @@ describe("daemon runtime, clone, and account-login wiring telemetry", () => {
 
     // Local clone mid-turn session_closed, stuck_turn, and turn_failed allowlist sanitization
     const cloneTurnEnds: Array<{ endReason: string; errorCode?: string }> = [];
-    const cloneEmitRef: Array<(ev: unknown) => void> = [];
+    const cloneSessions: FakeCloneDaemonSession[] = [];
     const cloneRuntime2 = new LocalCloneRuntime({
       stateDir: path.join(dir, "clones2"),
       broker,
@@ -217,17 +217,9 @@ describe("daemon runtime, clone, and account-login wiring telemetry", () => {
         hostConfig: {},
       }),
       openSession: async () => {
-        const listeners: Array<(ev: unknown) => void> = [];
-        cloneEmitRef.push((ev) => { for (const fn of listeners) fn(ev); });
-        return {
-          backendId: "claude",
-          onEvent: (fn) => {
-            listeners.push(fn as (ev: unknown) => void);
-            return () => {};
-          },
-          send: async () => {},
-          close: async () => {},
-        };
+        const s = new FakeCloneDaemonSession({ backend: "claude" });
+        cloneSessions.push(s);
+        return s.asDaemonSession();
       },
       deliverToMain: () => true,
       onCloneTurnEnded: (ev) => cloneTurnEnds.push({ endReason: ev.endReason, errorCode: ev.errorCode }),
@@ -235,27 +227,41 @@ describe("daemon runtime, clone, and account-login wiring telemetry", () => {
     });
     const c1 = await cloneRuntime2.createClone("bot_sig", "close while busy");
     cloneRuntime2.sendMessage("bot_sig", { isMain: true }, { threadSeq: null, text: `@${c1.handle} go` });
-    await vi.waitFor(() => expect(cloneEmitRef).toHaveLength(1));
-    cloneEmitRef[0]!({ type: "session_started", externalSessionId: "ext_1" });
-    cloneEmitRef[0]!({ type: "turn_started" });
-    cloneEmitRef[0]!({ type: "session_closed", reason: "sigterm", code: "signal_sigterm" });
+    await vi.waitFor(() => expect(cloneSessions[0]?.sent).toHaveLength(1));
+    cloneSessions[0]!.emit({ type: "session_started", sessionId: "ext_1" });
+    cloneSessions[0]!.emit({ type: "turn_started" });
+    cloneSessions[0]!.finishClosed({
+      outcome: "crashed",
+      requested: false,
+      exitCode: null,
+      signal: "SIGTERM",
+      cleanup: { status: "released" },
+    });
     await vi.waitFor(() => expect(cloneTurnEnds).toContainEqual({
       endReason: "abnormal_exit", errorCode: "signal_sigterm",
     }));
 
     const c2 = await cloneRuntime2.createClone("bot_sig", "stuck turn");
-    cloneRuntime2.sendMessage("bot_sig", { isMain: true }, { threadSeq: null, text: `@${c2.handle} hang` });
-    await vi.waitFor(() => expect(cloneEmitRef).toHaveLength(2));
-    cloneEmitRef[1]!({ type: "session_started", externalSessionId: "ext_2" });
-    cloneEmitRef[1]!({ type: "turn_started" });
+    cloneRuntime2.pullInbox("bot_sig", { isMain: true });
+    cloneRuntime2.sendMessage("bot_sig", { isMain: true }, {
+      threadSeq: null,
+      text: `@${c2.handle} hang`,
+    });
+    await vi.waitFor(() => expect(cloneSessions[1]?.sent).toHaveLength(1));
+    cloneSessions[1]!.emit({ type: "session_started", sessionId: "ext_2" });
+    cloneSessions[1]!.emit({ type: "turn_started" });
     await vi.waitFor(() => expect(cloneTurnEnds).toContainEqual({
       endReason: "stall_timeout", errorCode: "stuck_turn",
     }));
 
     const c3 = await cloneRuntime2.createClone("bot_sig", "turn fail codes");
-    cloneRuntime2.sendMessage("bot_sig", { isMain: true }, { threadSeq: null, text: `@${c3.handle} fail1` });
-    await vi.waitFor(() => expect(cloneEmitRef).toHaveLength(3));
-    cloneEmitRef[2]!({ type: "session_started", externalSessionId: "ext_3" });
+    cloneRuntime2.pullInbox("bot_sig", { isMain: true });
+    cloneRuntime2.sendMessage("bot_sig", { isMain: true }, {
+      threadSeq: null,
+      text: `@${c3.handle} fail1`,
+    });
+    await vi.waitFor(() => expect(cloneSessions[2]?.sent).toHaveLength(1));
+    cloneSessions[2]!.emit({ type: "session_started", sessionId: "ext_3" });
     const turnFailCases: Array<[string, string, string]> = [
       ["ERR_UNALLOWLISTED_CUSTOM", "secret error", "errored"],
       ["429", "http 429", "errored"],
@@ -265,34 +271,19 @@ describe("daemon runtime, clone, and account-login wiring telemetry", () => {
       const [code, reason, expected] = turnFailCases[i]!;
       cloneTurnEnds.length = 0;
       if (i > 0) {
-        cloneRuntime2.sendMessage("bot_sig", { isMain: true }, { threadSeq: null, text: `@${c3.handle} fail${i}` });
-        await new Promise((r) => setTimeout(r, 15));
+        cloneRuntime2.pullInbox("bot_sig", { isMain: true });
+        cloneRuntime2.sendMessage("bot_sig", { isMain: true }, {
+          threadSeq: null,
+          text: `@${c3.handle} fail${i}`,
+        });
+        await vi.waitFor(() => expect(cloneSessions[2]!.sent.length).toBe(i + 1));
       }
-      cloneEmitRef[2]!({ type: "turn_started" });
-      cloneEmitRef[2]!({ type: "turn_failed", reason, code });
+      cloneSessions[2]!.emit({ type: "turn_started" });
+      cloneSessions[2]!.emit({ type: "turn_failed", reason, code });
       await vi.waitFor(() => expect(cloneTurnEnds).toContainEqual({
         endReason: "errored", errorCode: expected,
       }));
     }
-
-    // adaptDaemonSessionForClone translates abnormal session_closed signal into sanitized code
-    const adaptedEvents: CloneSessionEvent[] = [];
-    const adapted = adaptDaemonSessionForClone({
-      events: (async function* () {
-        yield {
-          type: "session_closed",
-          result: {
-            outcome: "crashed", requested: false, exitCode: null, signal: "SIGTERM", cleanup: { status: "released" },
-          },
-        };
-      })(),
-      send: async () => ({ status: "accepted" }),
-      stop: async () => ({ status: "stopped" }),
-    } as never, { backendId: "claude" });
-    adapted.onEvent((ev) => adaptedEvents.push(ev));
-    await vi.waitFor(() => expect(adaptedEvents).toContainEqual({
-      type: "session_closed", reason: "crashed", code: "signal_sigterm",
-    }));
 
     await cloneRuntime2.closeAll();
     await manager.stopAll();

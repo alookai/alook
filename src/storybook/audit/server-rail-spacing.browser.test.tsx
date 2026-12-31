@@ -102,6 +102,22 @@ function settleFrames(): Promise<void> {
   })
 }
 
+async function waitForFolderMotionSettled(host: HTMLElement): Promise<void> {
+  await settleFrames()
+  await vi.waitFor(
+    () => {
+      const items = host.querySelector<HTMLElement>('[data-slot="community-server-rail-items"]')
+      expect(items?.getAttribute("data-folder-motion")).not.toBe("true")
+      const running = host
+        .getAnimations({ subtree: true })
+        .filter((animation) => animation.playState === "running")
+      expect(running).toHaveLength(0)
+    },
+    { timeout: 1500, interval: 16 },
+  )
+  await settleFrames()
+}
+
 function mountRailSurface({
   shellClassName,
   railClassName,
@@ -401,8 +417,7 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
     await settleFrames()
     const folderToggle = host.querySelector<HTMLButtonElement>(`[data-testid="${tid.serverRailFolder(folderId)}"]`)!
     folderToggle.click()
-    await new Promise((resolve) => setTimeout(resolve, 220))
-    await settleFrames()
+    await waitForFolderMotionSettled(host)
 
     const drawer = host.querySelector<HTMLElement>("[data-rail-folder-drawer]")!
     const folderSurface = host.querySelector<HTMLElement>('[data-slot="community-rail-folder-surface"]')!
@@ -473,8 +488,7 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
     expect(transitionProps(drawerContent).sort()).toEqual(["opacity", "transform"])
     expect(getComputedStyle(addSlot).willChange).toContain("transform")
 
-    await new Promise((resolve) => setTimeout(resolve, 280))
-    await settleFrames()
+    await waitForFolderMotionSettled(host)
     const expandedHeight = items.getBoundingClientRect().height
     expect(expandedHeight).toBeGreaterThan(collapsedHeight)
 
@@ -484,8 +498,7 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
     expect(Math.round(items.getBoundingClientRect().height)).toBe(Math.round(expandedHeight))
     expect(getComputedStyle(addSlot).transform).not.toBe("none")
 
-    await new Promise((resolve) => setTimeout(resolve, 260))
-    await settleFrames()
+    await waitForFolderMotionSettled(host)
     expect(Math.round(items.getBoundingClientRect().height)).toBe(Math.round(collapsedHeight))
     expect(getComputedStyle(addSlot).transform).toBe("none")
   })
@@ -717,8 +730,7 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
         `[data-testid="${tid.serverRailFolder(folderId)}"]`,
       )!
       folderToggle.click()
-      await new Promise((resolve) => setTimeout(resolve, 260))
-      await settleFrames()
+      await waitForFolderMotionSettled(host)
 
       const expandedRect = backdrop.getBoundingClientRect()
       const expandedStyle = getComputedStyle(backdrop)

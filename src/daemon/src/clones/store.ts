@@ -906,9 +906,12 @@ export class LocalClonesStore {
       },
       revertDelivery: () => {
         if (!committed || (!options.isMain && !state.clones.has(mKey))) return;
-        for (const [threadSeq] of maxSeqByThread) {
+        for (const [threadSeq, seq] of maxSeqByThread) {
           const cKey = cursorKey(mKey, threadSeq);
-          if (autoAck && prevCursors.has(cKey)) setOrDeleteSeq(state.cursors, cKey, prevCursors.get(cKey)!);
+          if (autoAck && prevCursors.has(cKey) && state.cursors.get(cKey) === seq) {
+            setOrDeleteSeq(state.cursors, cKey, prevCursors.get(cKey)!);
+          }
+          if (state.deliveredSeqs.get(cKey) !== seq) continue;
           const floor = Math.max(prevDelivered.get(cKey) ?? 0, state.cursors.get(cKey) ?? 0);
           setOrDeleteSeq(state.deliveredSeqs, cKey, floor);
         }

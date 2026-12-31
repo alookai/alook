@@ -1,28 +1,27 @@
-import type { BuiltinBackendId } from "@alook/agent-driver";
 import {
   MAX_AGENT_CLONE_PURPOSE_CHARS,
   MAX_AGENT_CLONE_SNAPSHOTS,
   type HostAgentCloneSnapshot,
 } from "@alook/shared";
-import { isCloneEntryWorking, type ActiveCloneEntry } from "./runtime-events.js";
+import type { WorkloadLiveSnapshot } from "../manager/manager-trace-types.js";
 import type { LocalCloneRecord } from "./store.js";
 
 export function buildSortedCloneSnapshots(
   records: readonly LocalCloneRecord[],
-  resolveLiveEntry: (handle: string) => ActiveCloneEntry | undefined,
+  resolveLive: (handle: string) => WorkloadLiveSnapshot | null,
 ): HostAgentCloneSnapshot[] {
   if (records.length === 0) return [];
   const snapshots: HostAgentCloneSnapshot[] = records.map((record) => {
-    const entry = resolveLiveEntry(record.handle);
-    const isLive = Boolean(entry && !entry.stopping);
-    const isWorking = Boolean(isLive && isCloneEntryWorking(entry!));
+    const liveSnap = resolveLive(record.handle);
+    const isLive = Boolean(liveSnap?.live);
+    const isWorking = Boolean(liveSnap?.working);
     const backend = isLive
-      ? (entry!.backendId ?? record.override?.backendId ?? record.backendId ?? null)
+      ? (liveSnap!.backendId ?? record.override?.backendId ?? record.backendId ?? null)
       : (record.override?.backendId ?? record.backendId ?? null);
     const model = isLive
-      ? (entry!.observedModel ?? entry!.configuredModel ?? null)
+      ? (liveSnap!.observedModel ?? liveSnap!.configuredModel ?? null)
       : (record.override?.model ?? null);
-    const workingSince = isWorking ? (entry!.workingSince ?? null) : null;
+    const workingSince = isWorking ? (liveSnap!.workingSince ?? null) : null;
     return {
       handle: record.handle,
       purpose: record.purpose.slice(0, MAX_AGENT_CLONE_PURPOSE_CHARS),
@@ -77,31 +76,4 @@ export function clearTimerMapByPrefix(
     clearTimeout(timer);
     timers.delete(key);
   }
-}
-
-export function selectActiveCloneBackendId(
-  entries: Iterable<ActiveCloneEntry>,
-  agentId: string,
-): BuiltinBackendId | null {
-  let fallback: BuiltinBackendId | null = null;
-  for (const entry of entries) {
-    if (entry.agentId !== agentId || entry.stopping || !entry.backendId) continue;
-    if (isCloneEntryWorking(entry)) return entry.backendId;
-    fallback ??= entry.backendId;
-  }
-  return fallback;
-}
-
-export function selectActiveCloneModel(
-  entries: Iterable<ActiveCloneEntry>,
-  agentId: string,
-): string | null {
-  let fallback: string | null = null;
-  for (const entry of entries) {
-    const model = entry.observedModel ?? entry.configuredModel;
-    if (entry.agentId !== agentId || entry.stopping || !model) continue;
-    if (isCloneEntryWorking(entry)) return model;
-    fallback ??= model;
-  }
-  return fallback;
 }

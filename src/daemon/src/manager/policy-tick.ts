@@ -77,9 +77,12 @@ export function onTick(state: ManagerState, nowMs: number): ReduceResult {
       continue;
     }
 
+    const admissionTimeoutMs = Number.isFinite(a.turnSilence.normalBudgetMs)
+      ? Math.min(state.staleThresholdMs, Math.max(a.turnSilence.normalBudgetMs * 4, 200))
+      : state.staleThresholdMs;
     const expiredAdmission = a.status === "running"
       && a.pendingAdmissions.filter((entry) =>
-        !entry.driverAcknowledged && nowMs - entry.admittedAt >= state.staleThresholdMs);
+        !entry.driverAcknowledged && nowMs - entry.admittedAt >= admissionTimeoutMs);
     if (expiredAdmission && expiredAdmission.length > 0 && a.execution.sessionInstanceId !== null) {
       agents[id] = {
         ...a,
@@ -124,6 +127,7 @@ export function onTick(state: ManagerState, nowMs: number): ReduceResult {
     }
 
     const idleResetEligible =
+      a.dailyMemoryReset !== false &&
       !sessionBlocksIdleCleanup(a) &&
       a.memoryMaintenanceDirty &&
       !a.memoryMaintenanceInFlight &&
@@ -151,16 +155,21 @@ export function onTick(state: ManagerState, nowMs: number): ReduceResult {
       continue;
     }
 
+    const agentIdleTimeoutMs = a.idleTimeoutMs ?? state.idleTimeoutMs;
+    const idleSessionReady =
+      lease.state === "none"
+      && (
+        (a.status === "running" && lease.lastTerminal !== null)
+        || (a.status === "idle" && a.execution.sessionInstanceId !== null)
+      );
     const idleEligible =
       !sessionBlocksIdleCleanup(a) &&
-      a.status === "running" &&
-      lease.state === "none" &&
+      idleSessionReady &&
       a.pendingAdmissions.length === 0 &&
-      lease.lastTerminal !== null &&
       a.inbox.length === 0 &&
-      state.idleTimeoutMs > 0 &&
-      Number.isFinite(state.idleTimeoutMs);
-    if (idleEligible && a.idleSince !== null && nowMs - a.idleSince >= state.idleTimeoutMs) {
+      agentIdleTimeoutMs > 0 &&
+      Number.isFinite(agentIdleTimeoutMs);
+    if (idleEligible && a.idleSince !== null && nowMs - a.idleSince >= agentIdleTimeoutMs) {
       // Preserve idleSince across process hibernation: the per-agent inactivity
       // clock continues until work arrives or its resumable session is reset.
       agents[id] = { ...a, status: "stopping", stoppingSince: nowMs };
@@ -184,7 +193,8 @@ export function onTick(state: ManagerState, nowMs: number): ReduceResult {
     for (const id of Object.keys(agents)) {
       const a = agents[id];
       if (
-        !a.memoryMaintenanceDirty
+        a.dailyMemoryReset === false
+        || !a.memoryMaintenanceDirty
         || a.memoryMaintenanceInFlight
         || a.memoryMaintenanceBlocked
         || a.sessionId === null

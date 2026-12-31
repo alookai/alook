@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CredentialBroker } from "../credentials/credential-broker.js";
-import { LocalCloneRuntime, type CloneManagedSession, type CloneSessionEvent } from "../clones/runtime.js";
+import { LocalCloneRuntime } from "../clones/runtime.js";
+import { FakeCloneDaemonSession } from "../test-utils/clone-test-session.js";
 import { UnknownRuntimeError } from "../manager/agent-router.js";
 import { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import { createSidechatCoordinator, isVerifiedOwnerDmThreadRef } from "./sidechat-coordinator.js";
@@ -49,26 +50,15 @@ function makeWake(
   };
 }
 
-function makeFakeCloneSession(): CloneManagedSession & { sent: string[] } {
-  const listeners = new Set<(ev: CloneSessionEvent) => void>();
-  const sent: string[] = [];
-  return {
-    backendId: "claude",
-    sent,
-    onEvent(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    async send({ text }) {
-      sent.push(text);
-      queueMicrotask(() => {
-        for (const l of listeners) l({ type: "turn_started" });
-        for (const l of listeners) l({ type: "turn_completed" });
-      });
-      return { delivered: true };
-    },
-    async close() {},
+function makeFakeCloneSession() {
+  const session = new FakeCloneDaemonSession({ backend: "claude" });
+  session.sendImpl = async () => {
+    queueMicrotask(() => {
+      session.emit({ type: "turn_started" });
+      session.emit({ type: "turn_completed" });
+    });
   };
+  return session;
 }
 
 describe("SidechatCoordinator", () => {
@@ -94,7 +84,7 @@ describe("SidechatCoordinator", () => {
       openSession: async () => {
         const s = makeFakeCloneSession();
         sessions.push(s);
-        return s;
+        return s.asDaemonSession();
       },
       deliverToMain: () => {},
     });
