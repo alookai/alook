@@ -523,6 +523,16 @@ export async function runChannelInteractionProbes({
         await settingsBtn.click()
         await page.locator('[data-testid="community-settings-shell"]').waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
         await settleFrames(page, 2)
+        const whatsNewBtn = page.locator('[data-testid="community-settings-whats-new"]:visible').first()
+        if ((await whatsNewBtn.count()) > 0) {
+          const spotlight = page.locator('[data-testid="community-feature-spotlight-dialog"]').first()
+          await whatsNewBtn.click()
+          await spotlight.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
+          await settleFrames(page, 2)
+          if (page.keyboard) await page.keyboard.press('Escape')
+          await spotlight.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+          await settleFrames(page, 2)
+        }
         await page.locator('[data-testid="community-settings-close"]').click()
         await page.locator('[data-testid="community-settings-shell"]').waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
       })
