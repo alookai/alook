@@ -110,6 +110,21 @@ dataset = "alook_analytics"
 binding = "CLIENT_ERRORS"
 dataset = "alook_client_errors"
 
+[[secrets_store_secrets]]
+binding = "MEDIA_SIGNING_SECRET_STORE"
+store_id = "2058cd966d2745b99f5473c12b4b587b"
+secret_name = "PROD_MEDIA_SIGNING_SECRET"
+
+[[secrets_store_secrets]]
+binding = "BETTER_AUTH_SECRET_STORE"
+store_id = "2058cd966d2745b99f5473c12b4b587b"
+secret_name = "PROD_BETTER_AUTH_SECRET"
+
+[[secrets_store_secrets]]
+binding = "ENCRYPTION_KEY_STORE"
+store_id = "2058cd966d2745b99f5473c12b4b587b"
+secret_name = "PROD_ENCRYPTION_KEY"
+
 [vars]
 RUNTIME_MODEL_OPTIONS = '{"claude":["claude-opus-4-6","claude-sonnet-4-6","claude-haiku-4-5"],"codex":["gpt-5.4","gpt-5.3-codex"]}'
 MIN_CLI_VERSION = "0.1.47"
@@ -191,6 +206,21 @@ dataset = "alook_analytics_staging"
 [[env.staging.analytics_engine_datasets]]
 binding = "CLIENT_ERRORS"
 dataset = "alook_client_errors_staging"
+
+[[env.staging.secrets_store_secrets]]
+binding = "MEDIA_SIGNING_SECRET_STORE"
+store_id = "2058cd966d2745b99f5473c12b4b587b"
+secret_name = "STAGING_MEDIA_SIGNING_SECRET"
+
+[[env.staging.secrets_store_secrets]]
+binding = "BETTER_AUTH_SECRET_STORE"
+store_id = "2058cd966d2745b99f5473c12b4b587b"
+secret_name = "STAGING_BETTER_AUTH_SECRET"
+
+[[env.staging.secrets_store_secrets]]
+binding = "ENCRYPTION_KEY_STORE"
+store_id = "2058cd966d2745b99f5473c12b4b587b"
+secret_name = "STAGING_ENCRYPTION_KEY"
 
 [env.staging.vars]
 RUNTIME_MODEL_OPTIONS = '{"claude":["claude-opus-4-6","claude-sonnet-4-6","claude-haiku-4-5"],"codex":["gpt-5.4","gpt-5.3-codex"]}'

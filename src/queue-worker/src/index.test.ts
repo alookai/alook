@@ -797,4 +797,73 @@ describe("queue-worker development HTTP entrypoint", () => {
       targetId: "user-9",
     }))
   })
+
+  it("isolates bot-wake batches from Secrets Store failures and resolves mobile-* secrets fail-closed", async () => {
+    const encGet = vi.fn(async () => "store-enc-key")
+    const mediaGet = vi.fn(async () => "store-media-key")
+    const baseStoreEnv = {
+      ...env,
+      NODE_ENV: undefined,
+      ENVIRONMENT: undefined,
+      ENCRYPTION_KEY: "legacy-enc",
+      MEDIA_SIGNING_SECRET: "legacy-media",
+      ENCRYPTION_KEY_STORE: { get: encGet },
+      MEDIA_SIGNING_SECRET_STORE: { get: mediaGet },
+    } as unknown as Env
+
+    // 1. Pure bot-wake batch never touches Secrets Store
+    const wakeOnlyMsg = makeMessage(botWake)
+    await handler.queue({ queue: "alook-queue", messages: [wakeOnlyMsg] } as never, baseStoreEnv)
+    expect(wakeOnlyMsg.ack).toHaveBeenCalledTimes(1)
+    expect(encGet).not.toHaveBeenCalled()
+    expect(mediaGet).not.toHaveBeenCalled()
+
+    // 2. mobile-push resolves both stores and overrides legacy plaintext
+    const pushMsg = makeMessage(mobilePush)
+    await handler.queue({ queue: "alook-queue", messages: [pushMsg] } as never, baseStoreEnv)
+    expect(pushMsg.ack).toHaveBeenCalledTimes(1)
+    const pushExecEnv = mockExecuteQueueTask.mock.calls.at(-1)?.[1] as Env
+    expect(pushExecEnv.ENCRYPTION_KEY).toBe("store-enc-key")
+    expect(pushExecEnv.MEDIA_SIGNING_SECRET).toBe("store-media-key")
+
+    // 3. Mixed batch with failing ENCRYPTION_KEY_STORE: bot-wake still ACKs, mobile-push fails closed (retry)
+    const writeDataPoint = vi.fn()
+    const failingStoreEnv = {
+      ...baseStoreEnv,
+      ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset,
+      ENCRYPTION_KEY_STORE: {
+        get: vi.fn(async () => {
+          throw new Error("2058cd966d2745b99f5473c12b4b587b raw-secret-leak")
+        }),
+      },
+    } as unknown as Env
+    const mixedWake = makeMessage(botWake)
+    const mixedPush = makeMessage(mobilePush)
+    await handler.queue(
+      { queue: "alook-queue", messages: [mixedWake, mixedPush] } as never,
+      failingStoreEnv,
+    )
+    expect(mixedWake.ack).toHaveBeenCalledTimes(1)
+    expect(mixedPush.ack).not.toHaveBeenCalled()
+    expect(mixedPush.retry).toHaveBeenCalledWith({ delaySeconds: 5 })
+    expect(mockLogError).toHaveBeenCalledWith("queue_secret_resolution_failed", {
+      binding: "ENCRYPTION_KEY_STORE",
+      reason: "read_failed",
+    })
+    expect(writeDataPoint.mock.calls.some((call) => call[0].blobs[8] === "error")).toBe(true)
+
+    // 4. Dev-only HTTP fetch falls back to .dev.vars plaintext when NODE_ENV=development
+    const devEnv = {
+      ...failingStoreEnv,
+      NODE_ENV: "development",
+      ALOOK_INTERNAL_TOKEN: "dev-internal-token",
+    } as unknown as Env
+    const devRes = await handler.fetch(
+      request("POST", [mobilePush], { Authorization: "Bearer dev-internal-token" }),
+      devEnv,
+    )
+    expect(devRes.status).toBe(202)
+    const devExecEnv = mockExecuteQueueTask.mock.calls.at(-1)?.[1] as Env
+    expect(devExecEnv.ENCRYPTION_KEY).toBe("legacy-enc")
+  })
 })

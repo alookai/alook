@@ -222,13 +222,15 @@ export function createDevZoneRouterConfig(parentDir = tmpdir(), fallbackService 
 
 export function wranglerDevArgs(configPaths, endpoint) {
   const configs = Array.isArray(configPaths) ? configPaths : [configPaths]
-  const queueDevVars = configs.some((configPath) => configPath.includes("queue-worker"))
+  const devNodeEnvVars = configs.some(
+    (configPath) => !configPath.includes("blog/wrangler.toml") && !configPath.includes("blog\\wrangler.toml"),
+  )
     ? ["--var", "NODE_ENV:development"]
     : []
   return [
     "dev",
     ...configs.flatMap((configPath) => ["--config", configPath]),
-    ...queueDevVars,
+    ...devNodeEnvVars,
     "--local",
     "--persist-to",
     endpoint.persistTo,

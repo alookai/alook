@@ -5,6 +5,11 @@ import { describe, expect, it } from "vitest"
 import { createDb, queries } from "@alook/shared/db"
 import type { HostCommand } from "@alook/shared"
 import { communityMachine } from "../../shared/src/db/community-machine-schema"
+import {
+  clearQueueSecretStore,
+  QUEUE_RUNTIME_ENCRYPTION_KEY,
+  seedQueueSecretStore,
+} from "./setup-secrets"
 
 type RuntimeQueueMessage<T> = {
   id: string
@@ -19,7 +24,20 @@ type RuntimeQueueResult = {
   retryMessages: Array<{ msgId: string; delaySeconds?: number }>
 }
 
-const runtimeEnv = env as unknown as { DB: D1Database; WS_DO_WORKER: Fetcher }
+type LocalSecretsStoreBinding = SecretsStoreSecret & {
+  "SecretsStoreSecret::admin_api"?: () => Promise<{
+    create(value: string): Promise<string>
+    list(): Promise<Array<{ name: string; metadata?: { uuid?: string } }>>
+    delete(id: string): Promise<void>
+  }>
+}
+
+const runtimeEnv = env as unknown as {
+  DB: D1Database
+  WS_DO_WORKER: Fetcher
+  ENCRYPTION_KEY_STORE?: LocalSecretsStoreBinding
+  MEDIA_SIGNING_SECRET_STORE?: LocalSecretsStoreBinding
+}
 const worker = (exports as unknown as {
   default: {
     fetch(request: Request): Promise<Response>
@@ -240,5 +258,43 @@ describe("queue-worker workerd runtime", () => {
     expect(audits).toHaveLength(2)
     expect(audits?.every(audit => audit.kind === "wake_trigger")).toBe(true)
     expect(audits?.map(audit => JSON.parse(audit.payload).messageId)).toEqual([second.id, second.id])
+  })
+
+  it("isolates bot-wake while failing closed on mobile-push when ENCRYPTION_KEY_STORE is unseeded in workerd", async () => {
+    const wakeId = `wake-isolated-${crypto.randomUUID()}`
+    const pushId = `push-failclosed-${crypto.randomUUID()}`
+    await clearQueueSecretStore(runtimeEnv.ENCRYPTION_KEY_STORE, "PROD_ENCRYPTION_KEY")
+    try {
+      const result = await worker.queue("alook-queue", [
+        {
+          id: wakeId,
+          timestamp: new Date(),
+          attempts: 1,
+          body: {
+            version: 1,
+            kind: "bot-wake",
+            messageId: `missing-wake-${crypto.randomUUID()}`,
+            botUserId: `missing-bot-${crypto.randomUUID()}`,
+          },
+        },
+        {
+          id: pushId,
+          timestamp: new Date(),
+          attempts: 1,
+          body: {
+            version: 1,
+            kind: "mobile-push",
+            messageId: `missing-push-${crypto.randomUUID()}`,
+            userId: `missing-user-${crypto.randomUUID()}`,
+          },
+        },
+      ])
+      expect(result.outcome).toBe("ok")
+      expect(result.explicitAcks).toContain(wakeId)
+      expect(result.explicitAcks).not.toContain(pushId)
+      expect(result.retryMessages).toContainEqual({ msgId: pushId, delaySeconds: 5 })
+    } finally {
+      await seedQueueSecretStore(runtimeEnv.ENCRYPTION_KEY_STORE, QUEUE_RUNTIME_ENCRYPTION_KEY)
+    }
   })
 })

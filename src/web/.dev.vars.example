@@ -6,6 +6,9 @@
 # NEVER commit .dev.vars — it contains real secrets.
 # =============================================================================
 
+# Local development mode (enables .dev.vars fallback for Secrets Store bindings)
+NODE_ENV=development
+
 # Session signing secret (generate with: openssl rand -base64 32)
 BETTER_AUTH_SECRET=
 RESEND_API_KEY=

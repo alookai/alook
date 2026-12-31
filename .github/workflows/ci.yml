@@ -1308,8 +1308,8 @@ jobs:
         run: node scripts/ci/runners/validate-execution-plan.mjs
       - name: Create local bindings
         run: |
-          printf 'BETTER_AUTH_SECRET=ci-e2e-secret\nBETTER_AUTH_URL=http://localhost:3000\nENCRYPTION_KEY=ci-e2e-encryption-key-32chars!!\n' > src/web/.dev.vars
-          printf 'BETTER_AUTH_SECRET=ci-e2e-secret\nBETTER_AUTH_URL=http://localhost:3000\nENCRYPTION_KEY=ci-e2e-encryption-key-32chars!!\n' > src/api/.dev.vars
+          printf 'NODE_ENV=development\nBETTER_AUTH_SECRET=ci-e2e-secret\nBETTER_AUTH_URL=http://localhost:3000\nENCRYPTION_KEY=ci-e2e-encryption-key-32chars!!\n' > src/web/.dev.vars
+          printf 'NODE_ENV=development\nBETTER_AUTH_SECRET=ci-e2e-secret\nBETTER_AUTH_URL=http://localhost:3000\nENCRYPTION_KEY=ci-e2e-encryption-key-32chars!!\n' > src/api/.dev.vars
           cp src/queue-worker/.dev.vars.example src/queue-worker/.dev.vars
           sed -i 's|^ENCRYPTION_KEY=$|ENCRYPTION_KEY=ci-e2e-encryption-key-32chars!!|' src/queue-worker/.dev.vars
       - name: Restore pristine migrated D1 state cache

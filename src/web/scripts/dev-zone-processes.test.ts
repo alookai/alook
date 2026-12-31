@@ -139,6 +139,14 @@ describe("development zone Worker processes", () => {
         "--infer-origin-from-routes=false",
         "--show-interactive-dev-session=false",
       ])
+      const apiOnlyConfigs = resolveMainWorkerConfigs({
+        withWsDo: false,
+        withApi: true,
+        routerConfigPath: router.configPath,
+      })
+      expect(exactWorkerDevArgs("/wrangler/bin/wrangler.js", apiOnlyConfigs, LOCAL_WORKER_ENDPOINTS.main)).toContain(
+        "NODE_ENV:development",
+      )
     } finally {
       router.cleanup()
     }

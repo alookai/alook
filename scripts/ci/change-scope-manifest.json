@@ -1270,6 +1270,12 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/worker-secrets-store-contract.test.ts",
+      "prefixes": [
+        "src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/worker-edge-cache-origin-contract.test.ts",
       "prefixes": [
         "src/api/src/",

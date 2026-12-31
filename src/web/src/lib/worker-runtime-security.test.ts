@@ -669,4 +669,43 @@ describe("thin edge Worker runtime", () => {
       expect(blocked.headers.get("X-Robots-Tag")).toBe("noindex")
     }
   })
+
+  it("resolves MEDIA_SIGNING_SECRET_STORE only on /media/v1/* and returns sanitized 503 no-store on store failure", async () => {
+    const assets = makeAssets({ "/c": "<html>shell</html>" })
+    const storeGet = vi.fn(async () => {
+      throw new Error("2058cd966d2745b99f5473c12b4b587b raw-media-secret")
+    })
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    try {
+      const env: WebWorkerEnv = {
+        ASSETS: assets,
+        MEDIA_SIGNING_SECRET: "legacy-plain-secret",
+        MEDIA_SIGNING_SECRET_STORE: { get: storeGet },
+      }
+      const htmlRes = await runFetch("https://alook.ai/c", env)
+      expect(htmlRes.status).toBe(200)
+      expect(storeGet).not.toHaveBeenCalled()
+
+      const mediaRes = await runFetch("https://alook.ai/media/v1/invalid", env)
+      expect(mediaRes.status).toBe(503)
+      expect(mediaRes.headers.get("Cache-Control")).toBe("no-store")
+      const body = await mediaRes.text()
+      expect(body).toBe("Service Unavailable\n")
+      expect(body).not.toContain("2058cd966d2745b99f5473c12b4b587b")
+      expect(body).not.toContain("raw-media-secret")
+      expect(storeGet).toHaveBeenCalledTimes(1)
+
+      const headRes = await runFetch("https://alook.ai/media/v1/invalid", env, { method: "HEAD" })
+      expect(headRes.status).toBe(503)
+      expect(headRes.headers.get("Cache-Control")).toBe("no-store")
+      expect(await headRes.text()).toBe("")
+
+      const logged = String(errorSpy.mock.calls[0]?.[0] ?? "")
+      expect(logged).toContain("MEDIA_SIGNING_SECRET_STORE")
+      expect(logged).not.toContain("2058cd966d2745b99f5473c12b4b587b")
+      expect(logged).not.toContain("raw-media-secret")
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
 })

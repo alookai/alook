@@ -9,6 +9,11 @@ import {
   ALOOK_PUBLIC_FAVICON_ICO_BASE64,
   ALOOK_PUBLIC_LOGO_SVG,
 } from "@alook/shared/public-share-constants"
+import {
+  resolveWorkerSecrets,
+  SecretResolutionError,
+  type WorkerSecretSpec,
+} from "@alook/shared/worker-secrets"
 import { app } from "./app"
 import {
   isServerTimingEnabled,
@@ -37,6 +42,11 @@ const MAIN_SITE_ORIGIN = "https://alook.ai/"
 const WS_TOKEN_PATH = "/api/ws/token"
 const WS_USER_PATH = "/api/ws/user"
 const DAEMON_LATEST_VERSION_PATH = "/api/daemon/latest-version"
+const API_SECRET_SPECS: readonly WorkerSecretSpec<ApiEnv>[] = [
+  { key: "MEDIA_SIGNING_SECRET", storeKey: "MEDIA_SIGNING_SECRET_STORE" },
+  { key: "BETTER_AUTH_SECRET", storeKey: "BETTER_AUTH_SECRET_STORE" },
+  { key: "ENCRYPTION_KEY", storeKey: "ENCRYPTION_KEY_STORE" },
+]
 
 function normalizeHostname(hostname: string): string {
   return stripTrailingDots(hostname)
@@ -210,11 +220,45 @@ const worker: ExportedHandler<ApiEnv> = {
 
     const url = new URL(sanitized.url)
     const previewUrl = resolveHtmlPreviewRequestUrl(sanitized, url)
-    if (previewUrl) {
-      return await handleHtmlPreviewHost(sanitized, previewUrl, env)
+    const isPublicShare = isPublicShareHost(url.hostname)
+    const isPureLiveness =
+      sanitized.method === "GET"
+      && !previewUrl
+      && !isPublicShare
+      && (url.pathname === "/api/health" || url.pathname === "/api/health/")
+
+    if (isPureLiveness) {
+      return await fetchApp(sanitized, url, env, ctx)
     }
-    if (isPublicShareHost(url.hostname)) {
-      return await handlePublicShareHost(sanitized, url, env, ctx)
+
+    let resolvedEnv: ApiEnv
+    try {
+      resolvedEnv = await resolveWorkerSecrets(env, API_SECRET_SPECS)
+    } catch (err) {
+      if (err instanceof SecretResolutionError) {
+        console.error(JSON.stringify({
+          level: "error",
+          msg: "api_secret_resolution_failed",
+          service: "alook-api",
+          binding: err.binding,
+          reason: err.reason,
+        }))
+        return Response.json(
+          { error: "service temporarily unavailable" },
+          {
+            status: 503,
+            headers: { "Cache-Control": "no-store" },
+          },
+        )
+      }
+      throw err
+    }
+
+    if (previewUrl) {
+      return await handleHtmlPreviewHost(sanitized, previewUrl, resolvedEnv)
+    }
+    if (isPublicShare) {
+      return await handlePublicShareHost(sanitized, url, resolvedEnv, ctx)
     }
 
     if (isLegacyDaemonPath(url.pathname)) {
@@ -232,9 +276,9 @@ const worker: ExportedHandler<ApiEnv> = {
       if (signal?.aborted) {
         return clientClosedResponse()
       }
-      if (env.WS_DO_WORKER) {
-        const ipKey = (await resolveRateLimitIpKey(sanitized, isProductionMode(env))).slice(0, 32)
-        const limit = await checkRateLimit(env, "ws:upgradeIp", ipKey)
+      if (resolvedEnv.WS_DO_WORKER) {
+        const ipKey = (await resolveRateLimitIpKey(sanitized, isProductionMode(resolvedEnv))).slice(0, 32)
+        const limit = await checkRateLimit(resolvedEnv, "ws:upgradeIp", ipKey)
         if (!limit.allowed) {
           return new Response("Too many requests", {
             status: 429,
@@ -256,18 +300,18 @@ const worker: ExportedHandler<ApiEnv> = {
           && contractParam === String(BUSINESS_SCHEMA_VERSION)
           && sanitized.headers.get("Sec-Fetch-Site") !== "cross-site"
           && isCookieHumanSameOrigin(sanitized)
-          && env.BETTER_AUTH_SECRET
-          && env.ALOOK_INTERNAL_TOKEN
+          && resolvedEnv.BETTER_AUTH_SECRET
+          && resolvedEnv.ALOOK_INTERNAL_TOKEN
         ) {
-          const sessionToken = await resolveSignedSessionTokenFromCookie(sanitized, env.BETTER_AUTH_SECRET)
+          const sessionToken = await resolveSignedSessionTokenFromCookie(sanitized, resolvedEnv.BETTER_AUTH_SECRET)
           const upgradeAuth = sessionToken
-            ? await signWsUpgradeAuth(targetUserId, contractParam, sessionToken, env.ALOOK_INTERNAL_TOKEN)
+            ? await signWsUpgradeAuth(targetUserId, contractParam, sessionToken, resolvedEnv.ALOOK_INTERNAL_TOKEN)
             : null
           if (upgradeAuth) sanitized.headers.set(WS_UPGRADE_AUTH_HEADER, upgradeAuth)
         }
       }
       try {
-        return await env.WS_DO_WORKER.fetch(sanitized)
+        return await resolvedEnv.WS_DO_WORKER.fetch(sanitized)
       } catch (err) {
         if (isClientAbortError(err, signal)) {
           return clientClosedResponse()
@@ -288,7 +332,7 @@ const worker: ExportedHandler<ApiEnv> = {
       }
     }
 
-    return await fetchApp(sanitized, url, env, ctx)
+    return await fetchApp(sanitized, url, resolvedEnv, ctx)
   },
   async scheduled(_event, env, ctx) {
     await maintainAccounts(env, ctx)

@@ -1,4 +1,5 @@
 import type { AUTOMATION_SETUP_PERMISSIONS } from "@alook/shared"
+import type { SecretsStoreBinding } from "@alook/shared/worker-secrets"
 import type { ActorEgressGateway } from "./services/actor-egress"
 
 export interface ApiEnv {
@@ -16,9 +17,12 @@ export interface ApiEnv {
   CLIENT_ERRORS?: AnalyticsEngineDataset
   CF_VERSION_METADATA?: WorkerVersionMetadata
   BETTER_AUTH_SECRET?: string
+  BETTER_AUTH_SECRET_STORE?: SecretsStoreBinding
   MEDIA_SIGNING_SECRET?: string
+  MEDIA_SIGNING_SECRET_STORE?: SecretsStoreBinding
   BETTER_AUTH_URL?: string
   ENCRYPTION_KEY?: string
+  ENCRYPTION_KEY_STORE?: SecretsStoreBinding
   ALOOK_PAGE_SERVICE_KEY?: string
   ALOOK_PAGE_ORIGIN?: string
   RUNTIME_MODEL_OPTIONS?: string
@@ -36,6 +40,7 @@ export interface ApiEnv {
   DEV_EMAIL_WORKER_URL?: string
   ALOOK_INTERNAL_TOKEN?: string
   NODE_ENV?: string
+  ENVIRONMENT?: string
   ALOOK_SELF_HOSTED?: string
   ALOOK_PUBLIC_URL?: string
   RESEND_API_KEY?: string

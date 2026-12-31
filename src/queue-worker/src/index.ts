@@ -9,6 +9,11 @@ import {
   readBoundedJsonRequest,
 } from "@alook/shared"
 import { recordWorkerAnalyticsEvent, sanitizeAnalyticsSlug } from "@alook/shared/analytics"
+import {
+  resolveWorkerSecrets,
+  SecretResolutionError,
+  type WorkerSecretSpec,
+} from "@alook/shared/worker-secrets"
 import { fetchViaBindingOrDevFallback, withInternalTokenFetcher } from "@alook/shared/ws-do-client"
 import { createUnreadWakeBatchContext } from "@alook/shared/wake-dispatch"
 import { createDb, queries } from "@alook/shared/db"
@@ -37,6 +42,47 @@ function isDevHttpEnabled(env: Env): boolean {
   if (environment === "production" || environment === "staging") return false
   const nodeEnv = env.NODE_ENV ?? (typeof process !== "undefined" ? process.env?.NODE_ENV : undefined)
   return nodeEnv === "development"
+}
+
+function queueSecretSpecsForTasks(tasks: readonly AlookQueueTask[]): WorkerSecretSpec<Env>[] {
+  let needsEncryptionKey = false
+  let needsMediaSigningSecret = false
+  for (const task of tasks) {
+    if (
+      task.kind === "mobile-push"
+      || task.kind === "mobile-push-dismiss"
+      || task.kind === "mobile-live-status"
+    ) {
+      needsEncryptionKey = true
+    }
+    if (task.kind === "mobile-push") {
+      needsMediaSigningSecret = true
+    }
+  }
+  const specs: WorkerSecretSpec<Env>[] = []
+  if (needsEncryptionKey) {
+    specs.push({ key: "ENCRYPTION_KEY", storeKey: "ENCRYPTION_KEY_STORE" })
+  }
+  if (needsMediaSigningSecret) {
+    specs.push({ key: "MEDIA_SIGNING_SECRET", storeKey: "MEDIA_SIGNING_SECRET_STORE" })
+  }
+  return specs
+}
+
+function taskSurfaceAndActor(task: AlookQueueTask): { surface: string; actorId?: string } {
+  const surface = task.kind === "bot-wake"
+    ? "bot_wake"
+    : task.kind === "mobile-push-dismiss"
+      ? "mobile_push_dismiss"
+      : task.kind === "mobile-live-status"
+        ? "mobile_live_status"
+        : "mobile_push"
+  const actorId = task.kind === "mobile-push"
+    ? task.userId
+    : task.kind === "mobile-push-dismiss" || task.kind === "mobile-live-status"
+      ? task.viewerUserId
+      : undefined
+  return { surface, ...(actorId ? { actorId } : {}) }
 }
 
 function withDevFallbackFetcher(
@@ -339,7 +385,45 @@ export default {
     if (prioritized.length === 0) return
 
     const db = createPrimaryDb(env.DB)
-    const runtimeEnv = withAuthEnv(env)
+    const baseRuntimeEnv = withAuthEnv(env)
+    let mobileEntries = otherEntries
+    let runtimeEnv = baseRuntimeEnv
+    const mobileSecretSpecs = queueSecretSpecsForTasks(otherEntries.map((e) => e.task))
+    if (mobileSecretSpecs.length > 0) {
+      try {
+        runtimeEnv = await resolveWorkerSecrets(baseRuntimeEnv, mobileSecretSpecs)
+      } catch (err) {
+        if (!(err instanceof SecretResolutionError)) throw err
+        log.error("queue_secret_resolution_failed", {
+          binding: err.binding,
+          reason: err.reason,
+        })
+        for (const { msg, task } of otherEntries) {
+          const { surface, actorId } = taskSurfaceAndActor(task)
+          recordWorkerAnalyticsEvent(
+            env.ANALYTICS,
+            {
+              kind: "operation",
+              name: "queue.consume",
+              ...(actorId ? { actorId } : {}),
+              surface,
+              outcome: "error",
+              errorCode: "secret_unavailable",
+            },
+            QUEUE_ANALYTICS_DEFAULTS,
+          )
+          msg.retry({ delaySeconds: 5 })
+        }
+        mobileEntries = []
+      }
+    }
+
+    const runnable: Array<{ msg: Message<unknown>; task: AlookQueueTask }> = [
+      ...botWakeEntries,
+      ...mobileEntries,
+    ]
+    if (runnable.length === 0) return
+
     const botWakeTasks = botWakeEntries.map((e) => e.task)
     const botWakeBatchContext = botWakeTasks.length > 1
       ? createUnreadWakeBatchContext(db, runtimeEnv, botWakeTasks, {
@@ -347,39 +431,28 @@ export default {
           coalesceByMachine: true,
         })
       : undefined
-    const mobilePushTasks = otherEntries
+    const mobilePushTasks = mobileEntries
       .map((e) => e.task)
       .filter((t): t is MobilePushQueueTaskV1 => t.kind === "mobile-push")
     const mobilePushBatchContext = mobilePushTasks.length > 1
       ? createMobilePushBatchContext(db, mobilePushTasks, undefined, runtimeEnv)
       : undefined
-    const mobilePushDismissTasks = otherEntries
+    const mobilePushDismissTasks = mobileEntries
       .map((e) => e.task)
       .filter((t): t is MobilePushDismissQueueTaskV1 => t.kind === "mobile-push-dismiss")
     const mobilePushDismissBatchContext = mobilePushDismissTasks.length > 0
       ? createMobilePushDismissBatchContext(db, mobilePushDismissTasks)
       : undefined
-    const mobileLiveStatusTasks = otherEntries
+    const mobileLiveStatusTasks = mobileEntries
       .map((e) => e.task)
       .filter((t): t is MobileLiveStatusQueueTaskV1 => t.kind === "mobile-live-status")
     const mobileLiveStatusBatchContext = mobileLiveStatusTasks.length > 0
       ? createMobileLiveStatusBatchContext(db, mobileLiveStatusTasks)
       : undefined
 
-    await mapWithConcurrency(prioritized, QUEUE_BATCH_CONCURRENCY, async ({ msg, task }) => {
+    await mapWithConcurrency(runnable, QUEUE_BATCH_CONCURRENCY, async ({ msg, task }) => {
       const startedAt = Date.now()
-      const surface = task.kind === "bot-wake"
-        ? "bot_wake"
-        : task.kind === "mobile-push-dismiss"
-          ? "mobile_push_dismiss"
-          : task.kind === "mobile-live-status"
-            ? "mobile_live_status"
-            : "mobile_push"
-      const actorId = task.kind === "mobile-push"
-        ? task.userId
-        : task.kind === "mobile-push-dismiss" || task.kind === "mobile-live-status"
-          ? task.viewerUserId
-          : undefined
+      const { surface, actorId } = taskSurfaceAndActor(task)
       try {
         const batchCtx = task.kind === "mobile-push" ? mobilePushBatchContext : undefined
         const dismissCtx = task.kind === "mobile-push-dismiss" ? mobilePushDismissBatchContext : undefined
@@ -483,8 +556,12 @@ export default {
     if (parsed.tasks.length === 0) return new Response(null, { status: 202 })
 
     const db = createPrimaryDb(env.DB)
-    const runtimeEnv = withAuthEnv(env)
     const uniqueTasks = dedupeQueueTasks(parsed.tasks)
+    const devSecretSpecs = queueSecretSpecsForTasks(uniqueTasks)
+    let runtimeEnv = withAuthEnv(env)
+    if (devSecretSpecs.length > 0) {
+      runtimeEnv = await resolveWorkerSecrets(runtimeEnv, devSecretSpecs)
+    }
     const waitUntil = ctx ? (promise: Promise<unknown>) => ctx.waitUntil(promise) : undefined
     const results = await mapWithConcurrency(
       uniqueTasks,
