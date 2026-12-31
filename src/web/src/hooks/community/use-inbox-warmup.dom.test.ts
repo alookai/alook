@@ -308,4 +308,77 @@ describe("useInboxWarmup", () => {
       owner.client.clear()
     }
   })
+
+  it("warms Inbox chunk and top-1 unread target on idle right after the first post-boot channel switch settles, without double-warming", async () => {
+    const owner = await createCommunityQueryOwner("u_me")
+    owner.registry.runtime.ws.actions.activateProfileAccount("u_me")
+    owner.registry.runtime.ws.actions.grantServerAccess("srv-1")
+    ingestReadStateSnapshot(owner.registry, { revision: 4, readStates: [] })
+
+    const unreadMsg = messageResourceFixture({ id: "m-42", channelId: "ch-unread", seq: 42, content: "inbox unread" })
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/community/channels/ch-unread/messages")) {
+        return { messages: [unreadMsg], profiles: messageProfilesFixture([unreadMsg]), hasMore: false }
+      }
+      throw new Error(`Unexpected fetch ${path}`)
+    })
+
+    const preloadChunk = vi.fn()
+    const Wrapper = ({ children }: PropsWithChildren) =>
+      createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
+    const hook = renderHook(
+      () => useInboxWarmup(owner.client, [{ channelId: "ch-unread", throughSeq: 42, serverId: "srv-1" }], preloadChunk),
+      { wrapper: Wrapper },
+    )
+    try {
+      // Cold boot records initial channel without firing warmup
+      await act(async () => {
+        owner.registry.runtime.ui.actions.setCurrentChannelId("ch-boot")
+        await vi.advanceTimersByTimeAsync(100)
+      })
+      expect(preloadChunk).not.toHaveBeenCalled()
+      expect(apiFetchMock).not.toHaveBeenCalled()
+
+      // Switch to destination channel while its message window is still fetching: wait until settled
+      let resolveDest!: (value: unknown) => void
+      const destPromise = new Promise((resolve) => { resolveDest = resolve })
+      void owner.client.query({
+        queryKey: communityKeys.conversationEntry("ch-dest", { preferTail: true }),
+        queryFn: () => destPromise,
+      }).catch(() => undefined)
+      await act(async () => {
+        owner.registry.runtime.ui.actions.setCurrentChannelId("ch-dest")
+        await vi.advanceTimersByTimeAsync(100)
+      })
+      expect(preloadChunk).not.toHaveBeenCalled()
+      expect(apiFetchMock).not.toHaveBeenCalled()
+
+      // Once destination channel settles, idle warmup fires promptly (< 1s fallback)
+      await act(async () => {
+        resolveDest({ messages: [messageResourceFixture({ id: "m-dest", channelId: "ch-dest", seq: 1 })] })
+        await Promise.resolve()
+        await vi.advanceTimersByTimeAsync(300)
+      })
+      expect(preloadChunk).toHaveBeenCalledTimes(1)
+      expect(apiFetchMock).toHaveBeenCalledTimes(1)
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(/^\/api\/community\/channels\/ch-unread\/messages/),
+        expect.anything(),
+      )
+
+      // Advancing past original 1s / 4s fallback timers must not double-preload
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(preloadChunk).toHaveBeenCalledTimes(1)
+      expect(apiFetchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      hook.unmount()
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+    }
+  })
 })

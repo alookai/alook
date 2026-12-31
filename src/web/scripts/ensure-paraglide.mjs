@@ -26,7 +26,7 @@ const COMPILER_ARGS = [
   "--is-development", "false",
   "--no-emit-git-ignore", "--no-emit-prettier-ignore", "--no-emit-readme",
 ]
-const MINIMAL_RUNTIME_VERSION = "alook-minimal-runtime-v5"
+const MINIMAL_RUNTIME_VERSION = "alook-minimal-runtime-v6"
 
 /**
  * Builds a minimal, side-effect-free, zero-URL-prefix Paraglide runtime (<1 KiB)
@@ -70,7 +70,17 @@ function buildMinimalParaglideRuntime({ baseLocale, locales }) {
   }
   const altLocale = uniqueLocales.find((loc) => loc !== baseLocale)
   const msgHelper = uniqueLocales.length === 2 && altLocale
-    ? `export function _m(a, b, o) { return (o?.locale ?? getLocale()) === ${JSON.stringify(altLocale)} ? b : a; }`
+    ? [
+      "export function _m(a, b, o) {",
+      `  if (o?.locale !== undefined) return o.locale === ${JSON.stringify(altLocale)} ? b : a;`,
+      "  if (_overrideLocale === undefined && !_customClientStrategies && !_getLocaleOverwritten) {",
+      "    const g = /** @type {any} */ (globalThis).__ALOOK_LOCALE__;",
+      `    if (g === ${JSON.stringify(altLocale)}) return b;`,
+      "    if (g === baseLocale) return a;",
+      "  }",
+      `  return getLocale() === ${JSON.stringify(altLocale)} ? b : a;`,
+      "}",
+    ].join("\n")
     : "export function _m(m, o) { return m[o?.locale ?? getLocale()] ?? m[baseLocale]; }"
   return [
     ...commonHeader,
@@ -78,6 +88,7 @@ function buildMinimalParaglideRuntime({ baseLocale, locales }) {
     "let _customClientStrategies;",
     "/** @type {string | undefined} */",
     "let _overrideLocale;",
+    "let _getLocaleOverwritten = false;",
     "export function isLocale(locale) {",
     "  return typeof locale === \"string\" && locales.includes(/** @type {any} */ (locale));",
     "}",
@@ -116,7 +127,7 @@ function buildMinimalParaglideRuntime({ baseLocale, locales }) {
     "export let setLocale = (newLocale) => {",
     "  _overrideLocale = assertIsLocale(newLocale);",
     "};",
-    "export function overwriteGetLocale(fn) { getLocale = fn; }",
+    "export function overwriteGetLocale(fn) { _getLocaleOverwritten = true; getLocale = fn; }",
     "export function overwriteSetLocale(fn) { setLocale = fn; }",
     "",
   ].join("\n")

@@ -200,10 +200,28 @@ console.log(JSON.stringify(res));`
 
     const saveMod = await import(join(fixture, ".cache/paraglide/messages/common_save.js"))
     const greetMod = await import(join(fixture, ".cache/paraglide/messages/common_greet.js"))
+    const runtimeMod = await import(join(fixture, ".cache/paraglide/runtime.js"))
     expect(saveMod.common_save({}, { locale: "en" })).toBe("Save")
     expect(saveMod.common_save({}, { locale: "zh-CN" })).toBe("Save ZH")
     // cjk-fixture
     expect(greetMod.common_greet({ name: "Ada" }, { locale: "zh-CN" })).toBe("你好 Ada")
+
+    // Fast-path reads globalThis.__ALOOK_LOCALE__ directly when no override/custom strategy/overwritten getLocale is active
+    const prevGlobalLocale = (globalThis as { __ALOOK_LOCALE__?: unknown }).__ALOOK_LOCALE__
+    try {
+      ;(globalThis as { __ALOOK_LOCALE__?: unknown }).__ALOOK_LOCALE__ = "zh-CN"
+      expect(saveMod.common_save()).toBe("Save ZH")
+      ;(globalThis as { __ALOOK_LOCALE__?: unknown }).__ALOOK_LOCALE__ = "en"
+      expect(saveMod.common_save()).toBe("Save")
+      // setLocale override takes precedence over __ALOOK_LOCALE__
+      runtimeMod.setLocale("zh-CN")
+      expect(saveMod.common_save()).toBe("Save ZH")
+      // overwriteGetLocale disables the __ALOOK_LOCALE__ fast-path
+      runtimeMod.overwriteGetLocale(() => "en")
+      expect(saveMod.common_save()).toBe("Save")
+    } finally {
+      ;(globalThis as { __ALOOK_LOCALE__?: unknown }).__ALOOK_LOCALE__ = prevGlobalLocale
+    }
 
     writeFileSync(
       join(fixture, "messages/zh-CN.json"),

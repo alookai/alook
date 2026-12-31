@@ -16,7 +16,25 @@ describe("HTML preview host fonts", () => {
       vi.spyOn(declaration, "getPropertyValue").mockImplementation((name) => name === "src" ? sources[index]! : name === "font-weight" ? "400 900" : original(name))
     })
     try {
-      expect(collectHtmlPreviewFonts(document, '"Host Sans", serif')).toEqual([{ family: "Host Sans", weight: "400 900", style: "normal", url: new URL("/_next/static/media/sans.woff2", location.href).href }])
+      const first = collectHtmlPreviewFonts(document, '"Host Sans", serif')
+      expect(first).toEqual([{ family: "Host Sans", weight: "400 900", style: "normal", url: new URL("/_next/static/media/sans.woff2", location.href).href }])
+      // Repeated call with unchanged stylesheets returns the cached array without re-scanning cssRules
+      const cssRulesGetter = vi.spyOn(style.sheet!, "cssRules", "get")
+      const second = collectHtmlPreviewFonts(document, '"Host Sans", serif')
+      expect(second).toBe(first)
+      expect(cssRulesGetter).not.toHaveBeenCalled()
+
+      // Appending a new stylesheet invalidates the per-document cache
+      const extra = document.createElement("style")
+      extra.textContent = "body { color: inherit; }"
+      document.head.appendChild(extra)
+      try {
+        const afterSheetChange = collectHtmlPreviewFonts(document, '"Host Sans", serif')
+        expect(afterSheetChange).not.toBe(first)
+        expect(cssRulesGetter).toHaveBeenCalled()
+      } finally {
+        extra.remove()
+      }
     } finally { view.unmount() }
   })
   it("embeds bounded public font bytes without credentials, bypassing opaque-origin font CORS", async () => {

@@ -587,4 +587,50 @@ describe("React DnD community scopes", () => {
     expect(railDrop).not.toHaveBeenCalled()
     expect(treeDrop).not.toHaveBeenCalled()
   })
+  it("defers drop targets, cancellation listeners, and rail click-guard listeners until drag is active", () => {
+    const windowAdd = vi.spyOn(window, "addEventListener")
+    const windowRemove = vi.spyOn(window, "removeEventListener")
+    const docAdd = vi.spyOn(document, "addEventListener")
+    const docRemove = vi.spyOn(document, "removeEventListener")
+    const railDrop = vi.fn()
+    const treeDrop = vi.fn()
+    const ui = setup(<><RailFixture onDrop={railDrop} /><TreeFixture onDrop={treeDrop} /></>)
+
+    // At rest, neither rail nor channel DnD attaches drop targets or global drag-cancellation listeners
+    expect(ui.targets.size).toBe(0)
+    expect(windowAdd.mock.calls.some(([type]) => type === "keydown" || type === "blur" || type === "touchcancel")).toBe(false)
+    expect(docAdd.mock.calls.some(([type]) => type === "visibilitychange" || type === "click" || type === "contextmenu")).toBe(false)
+
+    // Starting a rail drag connects drop targets, cancellation listeners, and the single capture click guard
+    ui.start("rail-a")
+    expect(ui.targets.size).toBeGreaterThan(0)
+    expect(windowAdd.mock.calls.some(([type]) => type === "keydown")).toBe(true)
+    expect(docAdd.mock.calls.some(([type]) => type === "visibilitychange")).toBe(true)
+    expect(docAdd.mock.calls.some(([type]) => type === "click")).toBe(true)
+
+    // Finishing the drag disconnects drop targets and cancellation listeners, suppresses trailing click on rail handle, then detaches guard on next pointerdown
+    ui.hover("rail-b", 0.9)
+    ui.drop()
+    expect(railDrop).toHaveBeenCalledTimes(1)
+    expect(ui.targets.size).toBe(0)
+    expect(windowRemove.mock.calls.some(([type]) => type === "keydown")).toBe(true)
+    expect(docRemove.mock.calls.some(([type]) => type === "visibilitychange")).toBe(true)
+
+    const suppressedClick = new MouseEvent("click", { bubbles: true, cancelable: true })
+    ui.node("rail-a").dispatchEvent(suppressedClick)
+    expect(suppressedClick.defaultPrevented).toBe(true)
+
+    fireEvent.pointerDown(ui.node("rail-a"))
+    expect(docRemove.mock.calls.some(([type]) => type === "click")).toBe(true)
+    const resumedClick = new MouseEvent("click", { bubbles: true, cancelable: true })
+    ui.node("rail-a").dispatchEvent(resumedClick)
+    expect(resumedClick.defaultPrevented).toBe(false)
+
+    // Channel drag connects and disconnects drop targets symmetrically without leaving resting targets
+    ui.start("text")
+    expect(ui.targets.size).toBeGreaterThan(0)
+    ui.hover("empty")
+    ui.cancel()
+    expect(ui.targets.size).toBe(0)
+  })
 })

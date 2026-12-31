@@ -1,6 +1,24 @@
 export type HtmlPreviewFont = { family: string; weight: string; style: string; url: string }
 
+type CachedDocumentFonts = {
+  sheetCount: number
+  lastSheet: CSSStyleSheet | null
+  byFamilies: Map<string, HtmlPreviewFont[]>
+}
+
+const collectedFontsCache = new WeakMap<Document, CachedDocumentFonts>()
+
 export function collectHtmlPreviewFonts(document: Document, families: string): HtmlPreviewFont[] {
+  const sheetCount = document.styleSheets.length
+  const lastSheet = sheetCount > 0 ? document.styleSheets[sheetCount - 1] ?? null : null
+  let docCache = collectedFontsCache.get(document)
+  if (!docCache || docCache.sheetCount !== sheetCount || docCache.lastSheet !== lastSheet) {
+    docCache = { sheetCount, lastSheet, byFamilies: new Map() }
+    collectedFontsCache.set(document, docCache)
+  }
+  const cached = docCache.byFamilies.get(families)
+  if (cached) return cached
+
   const names = new Set(families.split(",").map((name) => name.trim().replace(/^["']|["']$/g, "")))
   const fonts = new Map<string, HtmlPreviewFont>()
   function visit(rules: CSSRuleList, base: string) {
@@ -19,7 +37,9 @@ export function collectHtmlPreviewFonts(document: Document, families: string): H
   for (const sheet of Array.from(document.styleSheets)) {
     try { visit(sheet.cssRules, sheet.href || document.location.href) } catch {}
   }
-  return [...fonts.values()].slice(0, 4)
+  const result = [...fonts.values()].slice(0, 4)
+  docCache.byFamilies.set(families, result)
+  return result
 }
 
 export async function loadHtmlPreviewFonts(fonts: readonly HtmlPreviewFont[], signal: AbortSignal): Promise<string> {

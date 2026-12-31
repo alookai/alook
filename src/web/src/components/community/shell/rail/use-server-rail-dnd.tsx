@@ -73,7 +73,48 @@ export function useServerRailDnd(options: Options) {
   const active = useRef(false)
   const preview = useRef<RailInstruction | null>(null)
   const suppressNextClick = useRef(false)
+  const railHandlesRef = useRef(new Set<HTMLElement>())
+  const detachGuardRef = useRef<(() => void) | null>(null)
   const hoverHandlers = useRef(new Map<string | symbol, () => void>())
+  const dropBindersRef = useRef(new Set<(connected: boolean) => void>())
+  const dropsConnectedRef = useRef(false)
+  const setDropsConnected = useCallback((connected: boolean) => {
+    if (dropsConnectedRef.current === connected) return
+    dropsConnectedRef.current = connected
+    for (const bind of dropBindersRef.current) bind(connected)
+  }, [])
+  const detachClickGuard = useCallback(() => {
+    detachGuardRef.current?.()
+    detachGuardRef.current = null
+  }, [])
+  const attachClickGuard = useCallback(() => {
+    if (detachGuardRef.current || typeof document === "undefined") return
+    const targetInRail = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Node)) return false
+      for (const node of railHandlesRef.current) {
+        if (node === target || node.contains(target)) return true
+      }
+      return false
+    }
+    const onPointerDown = () => {
+      if (active.current) return
+      suppressNextClick.current = false
+      detachClickGuard()
+    }
+    const onSuppress = (event: Event) => {
+      if ((!active.current && !suppressNextClick.current) || !targetInRail(event.target)) return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    document.addEventListener("pointerdown", onPointerDown, true)
+    document.addEventListener("click", onSuppress, true)
+    document.addEventListener("contextmenu", onSuppress, true)
+    detachGuardRef.current = () => {
+      document.removeEventListener("pointerdown", onPointerDown, true)
+      document.removeEventListener("click", onSuppress, true)
+      document.removeEventListener("contextmenu", onSuppress, true)
+    }
+  }, [detachClickGuard])
   const updatePreview = useCallback((next: RailInstruction | null) => {
     if (next && !active.current) return
     const previous = preview.current
@@ -84,7 +125,9 @@ export function useServerRailDnd(options: Options) {
   const finish = useCallback((result?: RailDrop | null, animate = true) => {
     if (!active.current) return
     active.current = false
+    setDropsConnected(manager.getMonitor().isDragging())
     suppressNextClick.current = true
+    attachClickGuard()
     updatePreview(null)
     if (result && "instruction" in result) latest.current.onDrop(result.instruction)
     else {
@@ -97,7 +140,7 @@ export function useServerRailDnd(options: Options) {
       latest.current.onCancel()
     }
     source.current = null
-  }, [manager, returning, updatePreview])
+  }, [attachClickGuard, manager, returning, setDropsConnected, updatePreview])
   const cancel = useCallback(() => finish(), [finish])
   useDndCancellation(cancel, options.resetKey)
   const [{ background }, cancelDrop] = useDrop<RailDrag, RailDrop, { background: boolean }>(() => ({
@@ -107,13 +150,23 @@ export function useServerRailDnd(options: Options) {
     collect: (monitor) => ({ background: monitor.isOver({ shallow: true }) }),
   }), [owner])
   useLayoutEffect(() => { if (background) updatePreview(null) }, [background, updatePreview])
-  useEffect(() => {
-    cancelDrop(document.body)
-    return () => { cancelDrop(null) }
-  }, [cancelDrop])
+  useLayoutEffect(() => {
+    const bind = (connected: boolean) => {
+      cancelDrop(connected ? document.body : null)
+    }
+    const binders = dropBindersRef.current
+    binders.add(bind)
+    if (active.current || manager.getMonitor().isDragging()) bind(true)
+    return () => {
+      binders.delete(bind)
+      cancelDrop(null)
+    }
+  }, [cancelDrop, manager])
   useLayoutEffect(() => manager.getMonitor().subscribeToStateChange(() => {
+    const dragging = manager.getMonitor().isDragging()
+    setDropsConnected(dragging || active.current)
     if (active.current && manager.getMonitor().getTargetIds().length === 0) updatePreview(null)
-  }), [manager, updatePreview])
+  }), [manager, setDropsConnected, updatePreview])
   useLayoutEffect(() => manager.getMonitor().subscribeToOffsetChange(() => {
     const monitor = manager.getMonitor()
     const offset = monitor.getSourceClientOffset()
@@ -121,9 +174,23 @@ export function useServerRailDnd(options: Options) {
     const topId = monitor.getTargetIds().at(-1)
     if (topId !== undefined) hoverHandlers.current.get(topId)?.()
   }), [manager])
-  useLayoutEffect(() => () => { finish(null, false); returning.set(() => null) }, [finish, returning])
+  useLayoutEffect(() => () => { finish(null, false); detachClickGuard(); returning.set(() => null) }, [detachClickGuard, finish, returning])
   return useMemo(() => ({
     owner, latest, updatePreview, finish, returning,
+    isDragging: () => active.current || manager.getMonitor().isDragging(),
+    registerHandle: (node: HTMLElement | null) => {
+      if (!node) return () => {}
+      railHandlesRef.current.add(node)
+      return () => { railHandlesRef.current.delete(node) }
+    },
+    registerDropBinder: (bind: (connected: boolean) => void) => {
+      dropBindersRef.current.add(bind)
+      if (active.current || manager.getMonitor().isDragging()) bind(true)
+      return () => {
+        dropBindersRef.current.delete(bind)
+        bind(false)
+      }
+    },
     getPreview: () => preview.current,
     registerHoverHandler: (handlerId: string | symbol, onOffsetChange: () => void) => {
       hoverHandlers.current.set(handlerId, onOffsetChange)
@@ -138,18 +205,25 @@ export function useServerRailDnd(options: Options) {
       lastOffset.current = null
       source.current = { entity, element }
       active.current = true
+      attachClickGuard()
+      setDropsConnected(true)
       latest.current.onDragStart(entity)
       return { entity, owner }
     },
     suppressClick: () => active.current || suppressNextClick.current,
-    resumeClick: () => { if (!active.current) suppressNextClick.current = false },
+    resumeClick: () => {
+      if (!active.current) {
+        suppressNextClick.current = false
+        detachClickGuard()
+      }
+    },
     cancel: () => {
       returning.set(() => null)
       if (!active.current) return
       finish(null, false)
       if (manager.getMonitor().isDragging()) manager.getActions().endDrag()
     },
-  }), [owner, updatePreview, finish, manager, returning])
+  }), [attachClickGuard, detachClickGuard, owner, updatePreview, finish, manager, returning, setDropsConnected])
 }
 export type RailDndController = ReturnType<typeof useServerRailDnd>
 
@@ -222,20 +296,14 @@ export function RailDndBinding({ dnd, entity, element, handle }: {
   useEffect(() => {
     drag(handle)
     preview(getEmptyImage(), { captureDraggingState: true })
-    drop(element)
-    const node = handle.current
-    const suppress = (event: Event) => {
-      if (dnd.suppressClick()) { event.preventDefault(); event.stopPropagation() }
-    }
-    const resume = () => dnd.resumeClick()
-    node?.addEventListener("pointerdown", resume, true)
-    node?.addEventListener("click", suppress, true)
-    node?.addEventListener("contextmenu", suppress, true)
+    const unregisterHandle = dnd.registerHandle(handle.current)
+    const unregisterDropBinder = dnd.registerDropBinder((connected) => {
+      drop(connected ? element : null)
+    })
     return () => {
+      unregisterHandle()
+      unregisterDropBinder()
       drag(null); preview(null); drop(null)
-      node?.removeEventListener("pointerdown", resume, true)
-      node?.removeEventListener("click", suppress, true)
-      node?.removeEventListener("contextmenu", suppress, true)
     }
   }, [drag, preview, drop, dnd, element, handle])
   return null
@@ -266,8 +334,14 @@ export function RailEndDropTarget({
     drop: (drag, monitor) => monitor.didDrop() ? undefined : { instruction: instruction(drag) },
     collect: (monitor) => ({ over: monitor.isOver({ shallow: true }) && monitor.canDrop() }),
   }), [dnd, instruction])
+  const setNodeRef = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return
+    return dnd.registerDropBinder((connected) => {
+      drop(connected ? node : null)
+    })
+  }, [dnd, drop])
   useLayoutEffect(() => { if (over && item) dnd.updatePreview(instruction(item)) }, [dnd, over, item, instruction])
-  return <div ref={(node) => { drop(node) }} data-testid={testId} aria-hidden="true"
+  return <div ref={setNodeRef} data-testid={testId} aria-hidden="true"
     style={positioned && top !== undefined ? { top: `${top}px` } : undefined}
     className={`${positioned ? "absolute left-0" : "relative -mt-2"} z-20 w-full shrink-0 ${valid && (over || active) ? "h-10" : "h-0"}`}>
     {valid && <span className={`absolute left-1/2 h-2 w-12 -translate-x-1/2 ${kind === "root" ? "-top-1" : "-top-2"}`} />}

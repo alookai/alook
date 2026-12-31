@@ -30,7 +30,7 @@ import { Button } from "@/components/ui/button"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
 import { useBootGateTimeout } from "@/hooks/use-boot-gate-timeout"
 import {
@@ -143,10 +143,18 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const readStateFailed = needsReadStateFallback && Boolean(readStateQuery?.isError)
 
   const projection = useCanonicalProfilesProjection([viewerId])
-  const projectedSelf = canonicalSelfProfileSchema.safeParse(projection.resourceProfiles.get(viewerId))
-  const selfReady = projection.isReady && !projection.isError && projectedSelf.success && projectedSelf.data.id === viewerId
-  const canonicalSelf = canonicalSelfProfileSchema.safeParse(registry?.collections.profiles.get(viewerId))
-  const hasCanonicalSelf = canonicalSelf.success && canonicalSelf.data.id === viewerId
+  const rawProjectedSelf = projection.resourceProfiles.get(viewerId)
+  const projectedSelf = useMemo(
+    () => (rawProjectedSelf ? canonicalSelfProfileSchema.safeParse(rawProjectedSelf) : null),
+    [rawProjectedSelf],
+  )
+  const selfReady = projection.isReady && !projection.isError && Boolean(projectedSelf?.success && projectedSelf.data.id === viewerId)
+  const rawCanonicalSelf = registry?.collections.profiles.get(viewerId)
+  const canonicalSelf = useMemo(
+    () => (rawCanonicalSelf ? canonicalSelfProfileSchema.safeParse(rawCanonicalSelf) : null),
+    [rawCanonicalSelf],
+  )
+  const hasCanonicalSelf = Boolean(canonicalSelf?.success && canonicalSelf.data.id === viewerId)
   const desktopHostEnabled = isDesktop()
   const [desktopBootBlocking, setDesktopBootBlocking] = useState(desktopHostEnabled)
   const ownerAuthHostGate = useOwnerAuthHostGate(viewerId, desktopHostEnabled, onlineAccount)
