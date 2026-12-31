@@ -15,6 +15,8 @@ import {
   type CredentialBroker,
   type InternalRegistration,
 } from "../credentials/credential-broker.js";
+import type { LocalRouteHandlerDef } from "../credentials/local-capability-host.js";
+import { writeJson } from "../credentials/proxy-body-helpers.js";
 import { PII_ATTACHMENT_SCAN_TIMEOUT_MS, readBoundedRequestBody, scanTextForPii } from "./attachment-filter.js";
 import type { PiiStore } from "./store.js";
 import { PiiError } from "./evaluator.js";
@@ -139,16 +141,14 @@ export function createPiiBlockedError(triggeredFilters: readonly { id: string; n
 }
 
 export function writePiiError(response: ServerResponse, error: unknown): void {
-  if (response.destroyed || response.writableEnded || response.headersSent) return;
   const safe = error instanceof PiiError ? error : new PiiError("PII_UNAVAILABLE");
-  response.writeHead(422, { "content-type": "application/json" });
-  response.end(JSON.stringify({
+  writeJson(response, 422, {
     error: safe.message,
     code: safe.code,
     ...(safe.pluginId ? { pluginId: safe.pluginId } : {}),
     ...(safe.hint ? { hint: safe.hint } : {}),
     ...(safe.triggeredFilters?.length ? { triggeredFilters: safe.triggeredFilters } : {}),
-  }));
+  });
 }
 
 export function logPiiFailure(error: unknown, ctx: Pick<PiiFailureContext, "botId" | "route" | "log">): void {
@@ -274,28 +274,26 @@ export function notifyOwnerOnBrokenPiiFilter(params: {
   });
 }
 
-export async function handleLocalPii(
-  request: IncomingMessage,
-  response: ServerResponse,
-  botId: string,
-  pii?: PiiProxy,
-  log?: PiiLogSink,
-  assertWriteAlive?: () => boolean,
-): Promise<void> {
-  try {
-    if (!pii) throw new PiiError("PII_UNAVAILABLE");
-    const input = request.method === "GET" ? { action: "list" } : await readJson(request);
-    if (request.method !== "GET" && assertWriteAlive && !assertWriteAlive()) return;
-    const parsed = PiiLocalRequestSchema.safeParse(input);
-    if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
-    const snapshot = await pii.local(botId, parsed.data);
-    if (response.destroyed || response.writableEnded || response.headersSent) return;
-    response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify(snapshot));
-  } catch (error) {
-    logPiiFailure(error, { botId, route: LOCAL_PII_PATH, log });
-    writePiiError(response, error);
-  }
+export function createPiiRoute(pii?: PiiProxy): LocalRouteHandlerDef {
+  return {
+    id: "local.pii",
+    body: { kind: "stream" },
+    handler: async (ctx) => {
+      try {
+        if (!pii) throw new PiiError("PII_UNAVAILABLE");
+        if (ctx.method === "GET") ctx.req.resume?.();
+        const input = ctx.method === "GET" ? { action: "list" } : await readJson(ctx.req);
+        if (ctx.method !== "GET" && (ctx.res.destroyed || !ctx.assertWriteAlive())) return { handled: true };
+        const parsed = PiiLocalRequestSchema.safeParse(input);
+        if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
+        return { status: 200, body: await pii.local(ctx.reg.agentId, parsed.data) };
+      } catch (error) {
+        logPiiFailure(error, { botId: ctx.reg.agentId, route: LOCAL_PII_PATH, log: ctx.log });
+        writePiiError(ctx.res, error);
+        return { handled: true };
+      }
+    },
+  };
 }
 
 export async function checkTextsForPii(

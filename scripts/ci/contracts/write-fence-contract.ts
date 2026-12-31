@@ -20,8 +20,9 @@ export const WRITE_FENCE_TARGET_FILES = {
   imConnectorManager: "src/daemon/src/im/im-connector-manager.ts",
   wechatOutbound: "src/daemon/src/im/wechat-ilink-outbound.ts",
   wechatMedia: "src/daemon/src/im/wechat-ilink-media.ts",
-  proxyLocalRoutes: "src/daemon/src/credentials/proxy-local-routes.ts",
+  localCapabilityHost: "src/daemon/src/credentials/local-capability-host.ts",
   credentialProxy: "src/daemon/src/credentials/credential-proxy.ts",
+  piiProxy: "src/daemon/src/pii/proxy.ts",
   daemonWsHandlers: "src/daemon/src/daemon/daemon-ws-handlers.ts",
   clonesRuntime: "src/daemon/src/clones/runtime.ts",
   clonesLifecycle: "src/daemon/src/clones/runtime-lifecycle.ts",
@@ -281,9 +282,10 @@ const GROUPS: readonly Group[] = [
       bf("tryClaimApproval", FF), af("verifyApprovalForDecision", FF, { u: ["enforceEmailPii"] }),
       af("enforceEmailPii", FF, { u: [SD] }), wr(SD, WI), af(SD, FF), ct(SD, FF),
     ]],
-    ["handleLocalMailRoute", [
-      af("readBoundedJsonBody", WA, { min: 2 }), wr("createDraft", WI), af("createDraft", MF), ct("createDraft", MF),
-    ]],
+    ["executeEmailDraft", [wr("createDraft", WI), af("createDraft", MF), ct("createDraft", MF)]],
+    ["buildMailOutboundDeps", [has(undefined, [WA, WI])]],
+    ["createMailRoutes", [has(["buildMailOutboundDeps"])]],
+    ["createExternalSendRoute", [has(["buildMailOutboundDeps"]), af("handleLocalMailExternalSend", WA)]],
   ]],
   [R1, "gmailConnector", [
     ["createDraft", [bf("withImapSession", WI), wr("withImapSession", WI)]],
@@ -320,25 +322,31 @@ const GROUPS: readonly Group[] = [
   [R3, "wechatMedia", [
     [WF, [has(["isStopped", WI], ["enabled"])]], ["uploadOutboundMediaToCdn", around("fetchImpl", WF, { min: 2 })],
   ]],
-  [R3, "proxyLocalRoutes", [
-    ...(["createLocalWriteAliveCheck", "assertLocalWriteAlive"] as const).map((m) =>
-      [m, [has(["check"], undefined, { min: 2, wire: "requireNotStopped" })]] as const),
-    ["handleLocalOnlyRoute", [has(["capture", WA])]],
-    ...([["memoryCommit", "handleLocalMemoryCommit", WA], ["piiLocal", "handleLocalPii", WA],
-      ["clonesManage", "handleClonesManageRoute", WA], ["clonesChat", "handleClonesChatRoute", WA],
-      ["computerLocal", "handleLocalComputerRoute", WA], ["mailLocal", "handleLocalMailRoute", [WA, WI]],
-      ["triggersLocal", "handleLocalTriggersRoute", WA]] as const)
-      .map(([c, t, p]) => [{ case: c, fn: "handleLocalOnlyRoute" }, [wr(t, p)]] as const),
-    [{ case: "localExternalSend", fn: "tryHandleLocalFirstRoute" }, [
-      wr("handleLocalMailExternalSend", [WA, WI]), wr("localExternalSend", WI),
-      af("resolveAndScanReferencedAttachments", WA, { u: ["localExternalSend"] }), af("localExternalSend", WA),
-    ]],
-    [{ case: "machineDiscoverModels", fn: "tryHandleLocalFirstRoute" }, [
-      af("readBoundedJsonBody", "assertLocalWriteAlive", { u: ["handleMachineDiscoverModels"] }),
+  [R3, "proxyLocalMail", [["createExternalSendRoute", [
+    wr("localExternalSend", WI),
+    af("resolveAndScanReferencedAttachments", WA, { u: ["localExternalSend"] }),
+    af("localExternalSend", WA),
+  ]]]],
+  [R3, "localCapabilityHost", [
+    ["checkLocalWriteAlive", [has(["check"], undefined, { min: 2, wire: "requireNotStopped" })]],
+    ["authorizeRequest", [has(["capture"])]],
+    ["handleLocalOnly", [has(["authorizeRequest", "executeRoute"])]],
+    ["tryHandleLocalFirst", [wr("buildWriteGuards", "writeFenceToken"), has(["executeRoute"])]],
+    ["executeRoute", [
+      bf(["readLocalRawBody", "readLocalJsonBody"], WA),
+      has([WA], undefined, { min: 3 }),
+      af("readLocalRawBody", WA),
+      af("readLocalJsonBody", WA),
+      wr("handler", [WA, WI]),
     ]],
   ]],
+  [R3, "piiProxy", [["createPiiRoute", [af("readJson", WA)]]]],
   [R3, "credentialProxy", [["startCredentialProxy", [
-    has(["capture"]), bf("forwardProxyRequest", "assertCloudWriteAlive"), wr("dispatchLocalInboxPull", WA),
+    has(["authorizeRequest", "handleLocalOnly"]),
+    wr("handleLocalComputerRoute", WA),
+    wr("tryHandleLocalFirst", "writeFenceToken"),
+    bf("forwardProxyRequest", "assertCloudWriteAlive"),
+    wr("dispatchLocalInboxPull", WA),
   ]]]],
   [R4, "daemonWsHandlers", [
     ["onDeliverImEvent", [

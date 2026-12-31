@@ -7,28 +7,25 @@ import {
   parseForwardMessageRefs,
   parseForwardTargetRef,
 } from "@alook/shared";
+import { createMachineRoutes } from "../daemon/local-machine-service.js";
+import { createMemoryRoute } from "../memory/proxy.js";
+import { PiiError } from "../pii/evaluator.js";
+import { createBotPiiErrorReporter, createPiiRoute, handlePiiFailure, writePiiError } from "../pii/proxy.js";
+import { isLocalRef } from "../server/contract.js";
+import { disposeComputerScriptWorkerPool } from "./computer-script-runner.js";
 import {
   CredentialBroker,
+  type BotCapability,
   type Capability,
   type CloneVoucherIdentity,
   type CredentialBrokerConfig,
+  type InternalRegistration,
   type ProxyHeaderNames,
   type VoucherCheck,
   type VoucherRegistration,
 } from "./credential-broker.js";
-import { isLocalRef } from "../server/contract.js";
-import { PiiError } from "../pii/evaluator.js";
-import { createBotPiiErrorReporter, handlePiiFailure, writePiiError } from "../pii/proxy.js";
+import { LocalCapabilityHost } from "./local-capability-host.js";
 import { prepareRequestBodyAndAckState } from "./proxy-ack-rewrite.js";
-import {
-  checkLocalRefBodyBarrier,
-  dispatchLocalInboxPull,
-  enforceCloneChannelScope,
-  hasLocalRefInQuery,
-  localAlignmentActorKey,
-  writeCloneDenied,
-} from "./proxy-local-clones.js";
-import { createRemoteTunnelClient } from "./proxy-remote-tunnel.js";
 import {
   createUpstreamFetch,
   resolveAndScanForwardedMessages,
@@ -39,7 +36,9 @@ import {
   type UpstreamFetchResponse,
 } from "./proxy-attachment-transport.js";
 import {
+  createRequestAbortSignal,
   parseAndValidateRequestPath,
+  replyAndDrain,
   writeJson,
   type InboxPullContentEncoding,
 } from "./proxy-body-helpers.js";
@@ -47,10 +46,23 @@ import type {
   InboxPullObservationFailure,
   InboxPullObservationFailureReason,
 } from "./proxy-inbox-observer.js";
-import { assertLocalWriteAlive, handleLocalOnlyRoute, tryHandleLocalFirstRoute } from "./proxy-local-routes.js";
-import { disposeComputerScriptWorkerPool } from "./computer-script-runner.js";
-import { createLazyComputerDriverController } from "./proxy-local-computer.js";
-import { EmailOutboundRateLimiter } from "./proxy-local-mail.js";
+import {
+  checkLocalRefBodyBarrier,
+  createCloneRoutes,
+  dispatchLocalInboxPull,
+  enforceCloneChannelScope,
+  hasLocalRefInQuery,
+  localAlignmentActorKey,
+  writeCloneDenied,
+} from "./proxy-local-clones.js";
+import { createLazyComputerDriverController, handleLocalComputerRoute } from "./proxy-local-computer.js";
+import {
+  createExternalSendRoute,
+  createMailRoutes,
+  EmailOutboundRateLimiter,
+} from "./proxy-local-mail.js";
+import { createTriggerRoutes } from "./proxy-local-triggers.js";
+import { createRemoteTunnelClient } from "./proxy-remote-tunnel.js";
 import {
   DEFAULT_CAPABILITY_RESOLVER,
   type CapabilityResolver,
@@ -59,12 +71,18 @@ import {
 } from "./proxy-types.js";
 import { forwardProxyRequest } from "./proxy-upstream-forward.js";
 import { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
-import { DEFAULT_UPSTREAM_TIMEOUT_MS, isMainOnlyRoute, matchProxyRoute, type MatchedProxyRoute } from "./route-policy.js";
+import {
+  DEFAULT_UPSTREAM_TIMEOUT_MS,
+  isMainOnlyRoute,
+  matchProxyRoute,
+  type MatchedProxyRoute,
+} from "./route-policy.js";
 
 export type { ChannelFollowMutation as LocalChannelFollowMutationInput } from "../daemon/channel-follow-watchdog.js";
 export {
   CredentialBroker,
   DEFAULT_CAPABILITY_RESOLVER,
+  type BotCapability,
   type Capability,
   type CapabilityResolver,
   type CloneVoucherIdentity,
@@ -86,19 +104,30 @@ const DEFAULT_UPSTREAM_KEEP_ALIVE_TIMEOUT_MS = 180_000;
 const DEFAULT_UPSTREAM_KEEP_ALIVE_MSECS = 15_000;
 const DEFAULT_UPSTREAM_MAX_SOCKETS = 32;
 const DEFAULT_UPSTREAM_MAX_FREE_SOCKETS = 8;
-const OUTBOUND_SYNC_ROUTE_IDS = new Set([
-  "channels.messages.send",
-  "messages.forward",
-  "messages.externalSend",
-  "local.mail.send",
-]);
+
+const REF_GATE_META = {
+  attachments: {
+    logEvent: "pii_referenced_attachment_fetch_failed",
+    code: "attachment_fetch_failed",
+    label: "attachment",
+  },
+  page: {
+    logEvent: "pii_referenced_page_fetch_failed",
+    code: "page_fetch_failed",
+    label: "Page",
+  },
+  forward: {
+    logEvent: "pii_forwarded_source_fetch_failed",
+    code: "forward_source_fetch_failed",
+    label: "forwarded message",
+  },
+} as const;
 
 export async function startCredentialProxy(
   broker: CredentialBroker,
   options: CredentialProxyOptions = {},
 ): Promise<RunningProxy> {
   const host = options.host ?? "127.0.0.1";
-  const resolveCap = options.capabilityResolver;
   const upstream = new URL(broker.upstreamBaseUrl);
   const upstreamClient = upstream.protocol === "https:" ? https : http;
   const upstreamAgent = new upstreamClient.Agent({
@@ -110,13 +139,8 @@ export async function startCredentialProxy(
   });
 
   const localServices = options.localServices;
-  const memoryCommit = localServices?.memory?.commit ?? options.onMemoryCommit;
-  const memoryCommitResetError = localServices?.memory?.onResetError ?? options.onMemoryCommitResetError;
   const clonesService = localServices?.clones;
-  const localTriggers = localServices?.localTriggers;
   const piiProxy = localServices?.pii ?? options.pii;
-  const applyFollowMutation = localServices?.follow?.applyMutation ?? options.onChannelFollowMutation;
-  const localExternalSend = localServices?.im?.sendExternalReply ?? options.onLocalExternalSend;
   const imConnectorManager = localServices?.imConnectorManager ?? options.imConnectorManager;
   const emailRateLimiter = new EmailOutboundRateLimiter(options.emailRateLimit);
   const machineService = localServices?.machine;
@@ -125,9 +149,7 @@ export async function startCredentialProxy(
   const fetchUpstream = createUpstreamFetch(upstream, upstreamClient, upstreamAgent);
   const ackBeacons = localServices?.ackBeacons ?? options.ackBeacons;
   const remoteTunnel = createRemoteTunnelClient({
-    fetchUpstream,
-    broker,
-    selfMachineId,
+    fetchUpstream, broker, selfMachineId,
     selfHostFingerprint: localServices?.hostFingerprint,
     e2eeKey: localServices?.e2eeKey,
     peerKeyPinStore: localServices?.peerKeyPinStore,
@@ -135,64 +157,88 @@ export async function startCredentialProxy(
     ...(options.upstreamTimeoutMs !== undefined ? { timeoutMs: options.upstreamTimeoutMs } : {}),
     ...(options.onOpTelemetry ? { onOpTelemetry: options.onOpTelemetry } : {}),
   });
-  const wakeIngress = localServices?.wakeIngress;
-  const recordLocalWakeError = localServices?.recordLocalWakeError;
-
-  const onPull = options.onInboxPullResponse;
-  const onPullSettled = options.onInboxPullSettled;
-  const onProxyRequest = options.onProxyRequest;
   const pullSendAlignmentGuard = new PullSendAlignmentGuard(options.pullSendAlignment);
-  const ownsComputerController = !options.computerController;
-  const computerController = options.computerController ?? createLazyComputerDriverController(options.computerDriverFactory);
+  const computerController = options.computerController
+    ?? createLazyComputerDriverController(options.computerDriverFactory);
   const piiAlertCooldowns = new Map<string, number>();
   const pendingPullObservations = new Map<ReturnType<typeof setImmediate>, () => void>();
+
   const reportInboxPullObservationError = (failure: InboxPullObservationFailure): void => {
     try {
       options.onInboxPullObservationError?.(failure);
-    } catch {
-      // Observational callback — never disrupt the proxy response.
-    }
+    } catch {}
   };
 
   const emitProxyRequestObservation = (
-    agentId: string,
-    method: string,
-    pathname: string,
-    matched: MatchedProxyRoute | null,
+    agentId: string, method: string, pathname: string, matched: MatchedProxyRoute | null,
   ): void => {
-    if (!onProxyRequest) return;
+    if (!options.onProxyRequest) return;
     try {
-      const metadata = matched?.propertyMetadata;
-      const operation = matched?.auditOperation ?? null;
-      onProxyRequest(agentId, method, pathname, metadata, operation);
-    } catch {
-      // Observational callback — never disrupt the proxy.
-    }
+      options.onProxyRequest(agentId, method, pathname, matched?.propertyMetadata, matched?.auditOperation ?? null);
+    } catch {}
   };
 
   const observeOutboundSendResponse = (
-    res: http.ServerResponse,
-    reg: { agentId: string; clone?: unknown },
-    matched: MatchedProxyRoute,
+    res: http.ServerResponse, reg: { agentId: string; clone?: unknown }, matched: MatchedProxyRoute,
   ): void => {
     const cloneHandle = typeof (reg.clone as { cloneHandle?: unknown } | undefined)?.cloneHandle === "string"
       ? (reg.clone as { cloneHandle: string }).cloneHandle
       : null;
     const isCloneCloudSend = Boolean(cloneHandle && matched.spec.id === "channels.messages.send");
-    if (!isCloneCloudSend && (!options.onOutboundMessageSent || reg.clone)) return;
-    if (!isCloneCloudSend && !OUTBOUND_SYNC_ROUTE_IDS.has(matched.spec.id)) return;
+    if (!isCloneCloudSend && (!options.onOutboundMessageSent || reg.clone || !matched.spec.outboundSync)) return;
     res.once("finish", () => {
       if (!res.destroyed && res.statusCode >= 200 && res.statusCode < 300) {
         try {
-          if (isCloneCloudSend) {
-            clonesService?.touchCloneLastSpokeAt?.(reg.agentId, cloneHandle!);
-          } else {
-            options.onOutboundMessageSent?.(reg.agentId);
-          }
+          if (isCloneCloudSend) clonesService?.touchCloneLastSpokeAt?.(reg.agentId, cloneHandle!);
+          else options.onOutboundMessageSent?.(reg.agentId);
         } catch {}
       }
     });
   };
+
+  const createPiiErrorReporter = (reg: InternalRegistration) =>
+    createBotPiiErrorReporter({
+      broker, reg, resolveOwnerHandle: options.resolveOwnerHandle,
+      cooldowns: piiAlertCooldowns, cooldownMs: options.piiErrorAlertCooldownMs, log: options.log,
+    });
+
+  const capabilityHost = new LocalCapabilityHost({
+    broker, capabilityResolver: options.capabilityResolver, botWriteFence: localServices?.botWriteFence,
+    selfMachineId, hasLocalMachineService: Boolean(machineService),
+    createPiiErrorReporter, onOpTelemetry: options.onOpTelemetry,
+    log: options.log, emitProxyRequestObservation, observeOutboundSendResponse,
+  }).register(
+    createMemoryRoute({
+      commit: localServices?.memory?.commit ?? options.onMemoryCommit,
+      onResetError: localServices?.memory?.onResetError ?? options.onMemoryCommitResetError,
+    }),
+    createPiiRoute(piiProxy),
+    {
+      id: "local.computer",
+      body: { kind: "stream" },
+      writeFence: true,
+      handler: async (ctx) => {
+        await handleLocalComputerRoute(ctx.req, ctx.res, ctx.reg, computerController, {
+          requestUrl: ctx.requestUrl, selfMachineId, remoteTunnel, piiProxy,
+          serverBaseUrl: ctx.broker.upstreamBaseUrl, onOpTelemetry: ctx.onOpTelemetry,
+          log: ctx.log, assertWriteAlive: ctx.assertWriteAlive, onPiiError: ctx.reportPiiError,
+        });
+        return { handled: true };
+      },
+    },
+    ...createCloneRoutes({ clonesService, pullSendAlignmentGuard }),
+    ...createMailRoutes({
+      imConnectorManager, piiProxy, selfUploads,
+      rateLimiter: emailRateLimiter, sendOwnerApprovalCard: options.sendOwnerApprovalCard,
+    }),
+    ...createTriggerRoutes(localServices?.localTriggers),
+    ...createMachineRoutes(machineService, selfMachineId),
+    createExternalSendRoute({
+      fetchUpstream, upstreamTimeoutMs: options.upstreamTimeoutMs, selfUploads, piiProxy,
+      localExternalSend: localServices?.im?.sendExternalReply ?? options.onLocalExternalSend,
+      imConnectorManager, rateLimiter: emailRateLimiter, sendOwnerApprovalCard: options.sendOwnerApprovalCard,
+    }),
+  );
 
   const server = http.createServer((req, res) => {
     void (async () => {
@@ -200,92 +246,34 @@ export async function startCredentialProxy(
       const rawUrl = req.url ?? "/";
       const parsedPath = parseAndValidateRequestPath(rawUrl);
       if (!parsedPath.ok) {
-        writeJson(res, 400, { error: "malformed request path", code: "invalid_request" });
-        req.resume();
-        return;
+        return replyAndDrain(req, res, 400, { error: "malformed request path", code: "invalid_request" });
       }
       const { requestUrl, pathname } = parsedPath;
       const matched = matchProxyRoute(method, pathname, rawUrl);
-      if (!matched) {
-        writeJson(res, 404, { error: "unknown API route", code: "not_found" });
-        req.resume();
+      if (!matched) return replyAndDrain(req, res, 404, { error: "unknown API route", code: "not_found" });
+
+      // ── 1. Local-only `/__alook/local/*` boundary (handled via LocalCapabilityHost) ──
+      if (matched.spec.locality.kind === "local_only" || matched.spec.id === "local.deniedFallback") {
+        await capabilityHost.handleLocalOnly({ req, res, method, pathname, requestUrl, matched });
         return;
       }
 
-      // ── 1. Local-only `/__alook/local/*` boundary (handled before generic auth) ──
-      if (matched && (matched.spec.locality.kind === "local_only" || matched.spec.id === "local.deniedFallback")) {
-        await handleLocalOnlyRoute({
-          req,
-          res,
-          method,
-          requestUrl,
-          matched,
-          broker,
-          memoryCommit,
-          memoryCommitResetError,
-          piiProxy,
-          clonesService,
-          localTriggers,
-          selfUploads,
-          pullSendAlignmentGuard,
-          selfMachineId,
-          remoteTunnel,
-          computerController,
-          imConnectorManager,
-          emailRateLimiter,
-          resolveOwnerHandle: options.resolveOwnerHandle,
-          piiAlertCooldowns,
-          piiErrorAlertCooldownMs: options.piiErrorAlertCooldownMs,
-          sendOwnerApprovalCard: options.sendOwnerApprovalCard,
-          onOpTelemetry: options.onOpTelemetry,
-          log: options.log,
-          botWriteFence: options.localServices?.botWriteFence,
-          emitProxyRequestObservation,
-          observeOutboundSendResponse,
-        });
-        return;
-      }
-
-      // ── 2. Voucher & capability validation ───────────────────────────────
-      const rawAuth = broker.check(req.headers["authorization"]);
-      if (!rawAuth.ok) {
-        writeJson(res, rawAuth.status, { error: rawAuth.error, code: rawAuth.code });
-        req.resume();
-        return;
-      }
-      const reg = rawAuth.reg;
-
-      // ── 2b. Diff-only clone main-only & unbound-clone gate ───────────────
-      if (reg.clone && isMainOnlyRoute(matched.spec, method)) {
-        writeCloneDenied(res, "main_only_denied", "this action is restricted to the main bot");
-        req.resume();
-        return;
-      }
-      const requiredCap = resolveCap ? resolveCap(method, pathname) : matched?.capability;
-      if (requiredCap && !reg.capabilities.has(requiredCap)) {
-        writeJson(res, 403, { error: `capability '${requiredCap}' not granted to this voucher`, code: "capability_denied" });
-        req.resume();
-        return;
-      }
-      const authHeader = req.headers["authorization"];
+      // ── 2. Unified AuthZ, clone audience, capability, & write-fence gate ─
+      const auth = capabilityHost.authorizeRequest(
+        { req, res, method, pathname, matched },
+        isMainOnlyRoute(matched.spec, method),
+      );
+      if (!auth) return;
+      const { reg, writeFenceToken, assertWriteAlive } = auth;
       const isMutatingMethod = method !== "GET" && method !== "HEAD";
-      const botWriteFence = options.localServices?.botWriteFence;
-      const writeFenceToken = isMutatingMethod ? botWriteFence?.capture(reg.agentId) : undefined;
-      const assertCloudWriteAlive = (): boolean =>
-        !isMutatingMethod
-        || assertLocalWriteAlive(res, broker, authHeader, botWriteFence, writeFenceToken);
+      const assertCloudWriteAlive = (): boolean => !isMutatingMethod || assertWriteAlive();
       if (reg.clone && matched.spec.id === "users.inbox.pull" && !reg.clone.ownerDmChannelId) {
         if (!assertCloudWriteAlive()) {
           req.resume();
           return;
         }
         await dispatchLocalInboxPull({
-          req,
-          res,
-          reg,
-          clonesService,
-          pullSendAlignmentGuard,
-          assertWriteAlive: assertCloudWriteAlive,
+          req, res, reg, clonesService, pullSendAlignmentGuard, assertWriteAlive: assertCloudWriteAlive,
         });
         return;
       }
@@ -297,19 +285,16 @@ export async function startCredentialProxy(
 
       // ── 3. Declarative denied routes (`403` / `404` / `410`) ─────────────
       if (matched.spec.locality.kind === "denied") {
-        writeJson(res, matched.spec.locality.status, {
-          error: matched.spec.locality.error,
-          code: matched.spec.locality.code,
+        return replyAndDrain(req, res, matched.spec.locality.status, {
+          error: matched.spec.locality.error, code: matched.spec.locality.code,
         });
-        req.resume();
-        return;
       }
 
       // ── 3b. Fail-closed `/.local/*` query ref barrier (never forward to cloud) ─
       if (hasLocalRefInQuery(requestUrl)) {
-        writeJson(res, 404, { error: "local refs cannot be forwarded to Alook cloud", code: "not_found" });
-        req.resume();
-        return;
+        return replyAndDrain(req, res, 404, {
+          error: "local refs cannot be forwarded to Alook cloud", code: "not_found",
+        });
       }
 
       if (!assertCloudWriteAlive()) {
@@ -328,14 +313,7 @@ export async function startCredentialProxy(
           piiPolicyRevision = undefined;
         }
       }
-      const reportPiiError = createBotPiiErrorReporter({
-        broker,
-        reg,
-        resolveOwnerHandle: options.resolveOwnerHandle,
-        cooldowns: piiAlertCooldowns,
-        cooldownMs: options.piiErrorAlertCooldownMs,
-        log: options.log,
-      });
+      const reportPiiError = createPiiErrorReporter(reg);
       const prepared = await prepareRequestBodyAndAckState({
         req,
         res,
@@ -434,9 +412,9 @@ export async function startCredentialProxy(
         if (handled) return;
       }
 
-      // ── 5. Declarative `local_first` dispatch (self-machine / `ext_wx_*`) ─
+      // ── 5. Declarative `local_first` dispatch (self-machine / `ext_wx_*` / email) ─
       if (matched.spec.locality.kind === "local_first") {
-        const handledLocally = await tryHandleLocalFirstRoute({
+        const handledLocally = await capabilityHost.tryHandleLocalFirst({
           req,
           res,
           method,
@@ -444,25 +422,8 @@ export async function startCredentialProxy(
           requestUrl,
           matched,
           reg,
-          broker,
-          fetchUpstream,
-          upstreamTimeoutMs: options.upstreamTimeoutMs,
-          selfMachineId,
-          machineService,
-          selfUploads,
-          piiProxy,
-          localExternalSend,
-          imConnectorManager,
-          emailRateLimiter,
-          resolveOwnerHandle: options.resolveOwnerHandle,
-          piiAlertCooldowns,
-          piiErrorAlertCooldownMs: options.piiErrorAlertCooldownMs,
-          sendOwnerApprovalCard: options.sendOwnerApprovalCard,
-          log: options.log,
-          botWriteFence,
           writeFenceToken,
           extFiltered,
-          emitProxyRequestObservation,
         });
         if (handledLocally) return;
       }
@@ -472,7 +433,7 @@ export async function startCredentialProxy(
         result:
           | { kind: "pii"; error: unknown }
           | { kind: "fetch"; status: number; error: string; code?: string; hint?: string },
-        suffix: "attachments" | "page" | "forward",
+        suffix: keyof typeof REF_GATE_META,
       ): void => {
         const route = `${matched.spec.id}.${suffix}`;
         if (result.kind === "pii") {
@@ -481,40 +442,20 @@ export async function startCredentialProxy(
           });
           return;
         }
-        const isPage = suffix === "page";
-        const isForward = suffix === "forward";
-        const logEvent = isPage
-          ? "pii_referenced_page_fetch_failed"
-          : isForward
-            ? "pii_forwarded_source_fetch_failed"
-            : "pii_referenced_attachment_fetch_failed";
-        options.log?.warn(logEvent, {
+        const meta = REF_GATE_META[suffix];
+        options.log?.warn(meta.logEvent, {
           botId: reg.agentId, route, status: result.status, ...(result.code ? { code: result.code } : {}),
         });
-        const isForwardPassthrough =
-          isForward
-          && (result.status === 400
-            || result.status === 403
-            || result.status === 404
-            || result.status === 429);
-        if ((isPage && (result.status === 404 || result.status === 429)) || isForwardPassthrough) {
+        const passthrough = (suffix === "page" && (result.status === 404 || result.status === 429))
+          || (suffix === "forward" && [400, 403, 404, 429].includes(result.status));
+        if (passthrough || result.status >= 500) {
           writeJson(res, result.status, {
             error: result.error,
-            ...(result.code ? { code: result.code } : {}),
+            ...(result.status >= 500 ? { code: result.code ?? meta.code } : result.code ? { code: result.code } : {}),
             ...(result.hint ? { hint: result.hint } : {}),
           });
-        } else if (result.status >= 500) {
-          const fallbackCode = isPage
-            ? "page_fetch_failed"
-            : isForward
-              ? "forward_source_fetch_failed"
-              : "attachment_fetch_failed";
-          writeJson(res, result.status, {
-            error: result.error, code: result.code ?? fallbackCode, ...(result.hint ? { hint: result.hint } : {}),
-          });
         } else {
-          const label = isPage ? "Page" : isForward ? "forwarded message" : "attachment";
-          const fallbackHint = `Unable to fetch referenced ${label} `
+          const fallbackHint = `Unable to fetch referenced ${meta.label} `
             + "for local PII verification; message was NOT sent.";
           writePiiError(res, new PiiError("PII_UNAVAILABLE", undefined, {
             message: result.error, hint: result.hint ?? fallbackHint,
@@ -526,47 +467,43 @@ export async function startCredentialProxy(
         fetchUpstream, broker, reg, selfUploads, piiProxy,
         timeoutMs: options.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
       };
+      const runRefGate = async (
+        suffix: keyof typeof REF_GATE_META,
+        fn: (signal: AbortSignal) => Promise<
+          { ok: true }
+          | { ok: false; kind: "pii"; error: unknown }
+          | { ok: false; kind: "fetch"; status: number; error: string; code?: string; hint?: string }
+        >,
+      ): Promise<boolean> => {
+        const abort = createRequestAbortSignal(res);
+        const check = await fn(abort.signal).finally(abort.dispose);
+        if (!check.ok) {
+          writeRefGateFailure(check, suffix);
+          return false;
+        }
+        return !res.destroyed;
+      };
       const cloudRefAttachmentIds = matched.spec.id === "messages.externalSend"
         ? (extFiltered?.attachments ?? [])
         : sentAttachmentIds;
       if (piiProxy && cloudRefAttachmentIds.length > 0) {
-        const attCheck = await resolveAndScanReferencedAttachments({
+        const ok = await runRefGate("attachments", () => resolveAndScanReferencedAttachments({
           ...refGateBase, attachmentIds: cloudRefAttachmentIds, needBytes: false,
           ...(matched.spec.id === "messages.externalSend" ? { purpose: "external_send" as const } : {}),
-        });
-        if (!attCheck.ok) {
-          writeRefGateFailure(attCheck, "attachments");
-          return;
-        }
-        if (res.destroyed) return;
+        }));
+        if (!ok) return;
       }
-
       if (piiProxy && isCommunitySend && sentPageId) {
-        const pageAbort = new AbortController();
-        const onClose = () => pageAbort.abort();
-        res.once("close", onClose);
-        const pageCheck = await resolveAndScanReferencedPage({
-          ...refGateBase, pageId: sentPageId, signal: pageAbort.signal,
-        }).finally(() => res.removeListener("close", onClose));
-        if (!pageCheck.ok) {
-          writeRefGateFailure(pageCheck, "page");
-          return;
-        }
-        if (res.destroyed) return;
+        const ok = await runRefGate("page", (signal) =>
+          resolveAndScanReferencedPage({ ...refGateBase, pageId: sentPageId, signal }),
+        );
+        if (!ok) return;
       }
-
       if (piiProxy && isMessageForward && forwardMessageRefs.length > 0) {
-        const fwdAbort = new AbortController();
-        const onClose = () => fwdAbort.abort();
-        res.once("close", onClose);
-        const fwdCheck = await resolveAndScanForwardedMessages({
-          ...refGateBase, messageRefs: forwardMessageRefs, signal: fwdAbort.signal,
-        }).finally(() => res.removeListener("close", onClose));
-        if (!fwdCheck.ok) {
-          writeRefGateFailure(fwdCheck, "forward");
-          return;
-        }
-        if (res.destroyed) return;
+        const ok = await runRefGate("forward", (signal) =>
+          resolveAndScanForwardedMessages({ ...refGateBase, messageRefs: forwardMessageRefs, signal }),
+        );
+        if (!ok) return;
       }
 
       // ── 6. Cloud forwarding setup (send target, observers, pre-forward) ──
@@ -586,8 +523,10 @@ export async function startCredentialProxy(
       const observer = matched.spec.responseObserver;
       const isInboxPull = observer === "inboxPull";
       const isInboxAck = observer === "inboxAck";
-      const shouldObserveInboxPull = Boolean(isInboxPull && onPull && !reg.clone);
-      const shouldTrackInboxPullStart = Boolean(isInboxPull && (onPull || onPullSettled) && !reg.clone);
+      const shouldObserveInboxPull = Boolean(isInboxPull && options.onInboxPullResponse && !reg.clone);
+      const shouldTrackInboxPullStart = Boolean(
+        isInboxPull && (options.onInboxPullResponse || options.onInboxPullSettled) && !reg.clone,
+      );
 
       if (isOutboundCommunitySend) {
         const actorKey = localAlignmentActorKey(reg);
@@ -637,7 +576,7 @@ export async function startCredentialProxy(
       if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
 
       const botSelfHandle = options.resolveBotHandle?.(reg.agentId);
-      const isBotForward = matched?.spec.id === "messages.forward";
+      const isBotForward = matched.spec.id === "messages.forward";
       if ((isCommunitySend || isBotForward) && filteredBody && botSelfHandle && localServices?.ownerIngress) {
         filteredBody = localServices.ownerIngress.signOutboundBotMessage({
           body: filteredBody,
@@ -648,43 +587,18 @@ export async function startCredentialProxy(
 
       // ── 7–8. Response transforms & upstream forwarding ───────────────────
       forwardProxyRequest({
-        req,
-        res,
-        method,
-        rawUrl,
-        requestUrl,
-        matched,
-        reg,
-        broker,
-        upstream,
-        upstreamClient,
-        upstreamAgent,
-        explicitTimeoutMs: options.upstreamTimeoutMs,
-        isCommunitySend: isOutboundCommunitySend,
-        isInboxPull,
-        isInboxAck,
-        shouldObserveInboxPull,
-        shouldTrackInboxPullStart,
-        inboxPullObservationToken,
-        filteredBody,
-        filteredContentType,
-        requestHasAckCursors,
-        requestAckPulled,
-        sentAckChannelIdByRef,
-        selfMachineId,
-        selfUploads,
-        piiPolicyRevision,
-        ackBeacons,
-        applyFollowMutation,
-        wakeIngress,
-        recordLocalWakeError,
+        req, res, method, rawUrl, requestUrl, matched, reg, broker, upstream, upstreamClient, upstreamAgent,
+        explicitTimeoutMs: options.upstreamTimeoutMs, isCommunitySend: isOutboundCommunitySend,
+        isInboxPull, isInboxAck, shouldObserveInboxPull, shouldTrackInboxPullStart, inboxPullObservationToken,
+        filteredBody, filteredContentType, requestHasAckCursors, requestAckPulled, sentAckChannelIdByRef,
+        selfMachineId, selfUploads, piiPolicyRevision, ackBeacons,
+        applyFollowMutation: localServices?.follow?.applyMutation ?? options.onChannelFollowMutation,
+        wakeIngress: localServices?.wakeIngress, recordLocalWakeError: localServices?.recordLocalWakeError,
         pullSendAlignmentGuard,
-        onPull: reg.clone ? undefined : onPull,
-        onPullSettled: reg.clone ? undefined : onPullSettled,
-        pendingPullObservations,
-        reportInboxPullObservationError,
-        ownerIngress: localServices?.ownerIngress,
-        botSelfHandle,
+        onPull: reg.clone ? undefined : options.onInboxPullResponse,
+        onPullSettled: reg.clone ? undefined : options.onInboxPullSettled,
+        pendingPullObservations, reportInboxPullObservationError,
+        ownerIngress: localServices?.ownerIngress, botSelfHandle,
         fallbackOwnerHandle: options.resolveOwnerHandle?.(reg.agentId),
         ...(clonesService
           ? {
@@ -697,14 +611,19 @@ export async function startCredentialProxy(
           ? {
               appendLocalInboxPull: (cloudCount: number) => {
                 try {
-                  const sender = reg.clone ? { isMain: false, cloneHandle: reg.clone.cloneHandle } : { isMain: true };
+                  const sender = reg.clone
+                    ? { isMain: false, cloneHandle: reg.clone.cloneHandle }
+                    : { isMain: true };
                   const remaining = pullMax !== undefined ? Math.max(0, pullMax - cloudCount) : undefined;
                   if (remaining === 0) {
                     return clonesService.hasUnreadForMember?.(reg.agentId, sender)
-                      ? { messages: [], hasMore: true, ackApplied: [] } : null;
+                      ? { messages: [], hasMore: true, ackApplied: [] }
+                      : null;
                   }
                   const p = clonesService.pullInbox(reg.agentId, sender, { max: remaining });
-                  return p.messages.length > 0 ? { messages: p.messages, hasMore: p.hasMore, ackApplied: p.ackApplied } : null;
+                  return p.messages.length > 0
+                    ? { messages: p.messages, hasMore: p.hasMore, ackApplied: p.ackApplied }
+                    : null;
                 } catch {
                   return null;
                 }
@@ -713,13 +632,10 @@ export async function startCredentialProxy(
           : {}),
       });
     })().catch((err) => {
-      if (!res.destroyed && !res.writableEnded) {
-        writeJson(res, 500, {
-          error: err instanceof Error ? err.message : "internal proxy error",
-          code: "internal_error",
-        });
-      }
-      req.resume();
+      replyAndDrain(req, res, 500, {
+        error: err instanceof Error ? err.message : "internal proxy error",
+        code: "internal_error",
+      });
     });
   });
 
@@ -740,7 +656,7 @@ export async function startCredentialProxy(
     port,
     fetchUpstream,
     close: async () => {
-      if (ownsComputerController) await computerController.dispose().catch(() => undefined);
+      if (!options.computerController) await computerController.dispose().catch(() => undefined);
       await new Promise<void>((resolve) => {
         for (const [handle, runObservation] of [...pendingPullObservations]) {
           clearImmediate(handle);

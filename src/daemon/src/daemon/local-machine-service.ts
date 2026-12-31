@@ -5,6 +5,11 @@ import {
   RuntimeModelDiscoveryRequestSchema,
 } from "@alook/shared";
 import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
+import type {
+  LocalRouteContext,
+  LocalRouteHandlerDef,
+  LocalRouteResult,
+} from "../credentials/local-capability-host.js";
 import { discoverModelsForRuntime } from "../discovery.js";
 import { type AgentBackend } from "../drivers/index.js";
 import type { HostReadyRuntime, HostRuntimeModelsFrame } from "../server/contract.js";
@@ -408,4 +413,40 @@ export class LocalMachineService {
       },
     };
   }
+}
+
+const SELF_MACHINE_SENTINEL = "self";
+const LOCAL_MACHINE_DISCOVERY_BODY_MAX_BYTES = 4 * 1024;
+const MACHINE_REQUIRED_RESULT: LocalRouteResult = {
+  status: 400,
+  body: {
+    error: "self machine ID is unavailable on this daemon; pass --id <machineId>",
+    code: "MACHINE_REQUIRED",
+  },
+};
+
+export function createMachineRoutes(
+  machineService?: LocalMachineService,
+  selfMachineId?: string,
+): LocalRouteHandlerDef[] {
+  const resolveId = (param: string | undefined) => (param === SELF_MACHINE_SENTINEL ? selfMachineId : param);
+  const route = (
+    id: string,
+    body: LocalRouteHandlerDef["body"],
+    fn: (svc: LocalMachineService, id: string, ctx: LocalRouteContext) => Promise<LocalRouteResult> | LocalRouteResult,
+  ): LocalRouteHandlerDef => ({
+    id,
+    body,
+    preCheck: (ctx) => (!machineService || !resolveId(ctx.params.id) ? MACHINE_REQUIRED_RESULT : undefined),
+    handler: (ctx) => fn(machineService!, resolveId(ctx.params.id)!, ctx),
+  });
+  return [
+    route("machines.info", { kind: "none" }, (svc, id) => svc.handleMachineInfo(id)),
+    route("machines.models", { kind: "none" }, (svc, id, ctx) => svc.handleMachineModels(id, ctx.requestUrl)),
+    route(
+      "machines.discoverModels",
+      { kind: "json", maxBytes: LOCAL_MACHINE_DISCOVERY_BODY_MAX_BYTES, allowEmpty: true, rejectEncoded: true },
+      (svc, id, ctx) => svc.handleMachineDiscoverModels(id, ctx.requestUrl, ctx.body),
+    ),
+  ];
 }

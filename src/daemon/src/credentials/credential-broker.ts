@@ -5,6 +5,9 @@ import * as path from "path";
 import { ensurePrivateDir } from "../cli/private-json-file.js";
 import { sanitizePathSegment } from "../util/security.js";
 
+/** Canonical bot capability names enforced across proxy and local capability routes. */
+export type BotCapability = "read" | "send" | "attach" | "server" | "profile" | "friend";
+
 /** A capability token gating which actions a voucher may perform. */
 export type Capability = string;
 
@@ -153,7 +156,7 @@ export class CredentialBroker {
     ensurePrivateDir(dir, VOUCHER_DIR_OPTS);
     const voucherFile = path.join(dir, "voucher.token");
     writeVoucherFileStrict(voucherFile, voucher);
-    const defaultCloneCaps: Capability[] = ["read", "send", "attach", "server"];
+    const defaultCloneCaps: BotCapability[] = ["read", "send", "attach", "server"];
     const allowedSet = allowedCapabilities ? new Set(allowedCapabilities) : null;
     const capabilities: Capability[] = allowedSet
       ? defaultCloneCaps.filter((cap) => allowedSet.has(cap))

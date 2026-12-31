@@ -676,7 +676,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     createDaemonCredentialProxyOptions({
       localServices,
       timeline,
-      inboxAckBeacons,
       memoryTurnTracker,
       log,
       getManager: () => managerRef,
