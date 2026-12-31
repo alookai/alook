@@ -1267,6 +1267,24 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/worker-edge-cache-origin-contract.test.ts",
+      "prefixes": [
+        "src/api/src/",
+        "src/web/src/",
+        "src/web/custom-worker.ts",
+        "src/web/blog/custom-worker.ts",
+        "src/web/blog/src/",
+        "src/web/auth/",
+        "src/web/discord/",
+        "src/ws-do/src/",
+        "src/queue-worker/src/",
+        "src/email-worker/src/",
+        "src/page-host/src/",
+        "src/release-host/src/",
+        "src/shared/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/worker-github-api-egress-contract.test.ts",
       "prefixes": [
         "src/api/src/",

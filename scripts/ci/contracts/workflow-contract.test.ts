@@ -950,7 +950,19 @@ describe("CI workflow graph", () => {
     expect(storybookAudit).toContain("if: needs.scope.outputs.run_storybook_audit == 'true'")
     expect(storybookAudit).toContain("runs-on: ubuntu-latest")
     expect(storybookAudit).toContain("shard: [1, 2]")
-    expect(storybookAudit).toContain('pnpm --filter @alook/storybook test --shard="${{ matrix.shard }}/${{ matrix.total }}"')
+    expect(storybookAudit).toContain("timeout-minutes: 15")
+    const mainAuditCmd =
+      'pnpm --filter @alook/storybook test --shard="${{ matrix.shard }}/${{ matrix.total }}"'
+    const pseudoLocaleCmd = "pnpm --filter @alook/storybook test:pseudo-locale"
+    expect(storybookAudit).toContain(mainAuditCmd)
+    expect(storybookAudit).toContain("if: matrix.shard == 1")
+    expect(storybookAudit).toContain(pseudoLocaleCmd)
+    expect(storybookAudit.indexOf(pseudoLocaleCmd)).toBeGreaterThan(
+      storybookAudit.indexOf(mainAuditCmd),
+    )
+    expect(storybookAudit.indexOf(pseudoLocaleCmd)).toBeLessThan(
+      storybookAudit.indexOf("Upload Storybook audit report"),
+    )
     expect(storybookAudit).toContain("storybook-audit-report-${{ github.run_id }}-${{ github.run_attempt }}-shard-${{ matrix.shard }}")
     for (const [job, output] of [
       ["test-windows-agent-driver", "run_windows_agent_driver"],

@@ -392,6 +392,7 @@ describe("native unit selection boundary", () => {
       "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
       "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
       "scripts/ci/contracts/web-sdk-transport-contract.test.ts",
+      "scripts/ci/contracts/worker-edge-cache-origin-contract.test.ts",
       "scripts/ci/contracts/worker-github-api-egress-contract.test.ts",
       "scripts/ci/contracts/workers-stream-and-r2-contract.test.ts",
     ]) {
