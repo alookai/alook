@@ -619,6 +619,7 @@
       "src/web/scripts/build-web.ts",
       "src/web/scripts/community-entry-assets.ts",
       "src/web/scripts/dev-zone",
+      "src/web/scripts/ensure-paraglide.mjs",
       "src/web/scripts/stage-service-worker.ts",
       "src/web/src/app/c/community-layout-client.tsx",
       "src/web/src/app/c/query-provider.tsx",

@@ -38,6 +38,7 @@
     "./read-response": "./src/read-response.ts",
     "./state": "./src/state.ts",
     "./stream": "./src/stream.ts",
+    "./internal/billing": "./src/internal-billing.ts",
     "./internal/web-ws": "./src/internal-web-ws.ts",
     "./transport": "./src/transport.ts"
   },
