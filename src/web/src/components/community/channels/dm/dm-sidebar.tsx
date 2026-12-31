@@ -1,15 +1,37 @@
 "use client"
 
+import { agents_preview_my_bots } from "#paraglide/messages/agents_preview_my_bots"
 import { common_label_pinned } from "#paraglide/messages/common_label_pinned"
+import { community_bots_privacy_heading } from "#paraglide/messages/community_bots_privacy_heading"
+import {
+  community_channels_dm_collapse_chats,
+} from "#paraglide/messages/community_channels_dm_collapse_chats"
 import { community_channels_dm_contacts } from "#paraglide/messages/community_channels_dm_contacts"
 import { community_channels_dm_empty_desc } from "#paraglide/messages/community_channels_dm_empty_desc"
 import { community_channels_dm_empty_label } from "#paraglide/messages/community_channels_dm_empty_label"
+import {
+  community_channels_dm_expand_chats,
+} from "#paraglide/messages/community_channels_dm_expand_chats"
+import {
+  community_channels_dm_friends_requests_aria,
+} from "#paraglide/messages/community_channels_dm_friends_requests_aria"
 import { community_channels_dm_load_error } from "#paraglide/messages/community_channels_dm_load_error"
 import { community_channels_dm_new_bot } from "#paraglide/messages/community_channels_dm_new_bot"
 import { community_channels_dm_new_chat } from "#paraglide/messages/community_channels_dm_new_chat"
 import { community_channels_dm_new_contact } from "#paraglide/messages/community_channels_dm_new_contact"
 import { community_channels_dm_new_friend } from "#paraglide/messages/community_channels_dm_new_friend"
 import { community_channels_dm_new_group } from "#paraglide/messages/community_channels_dm_new_group"
+import { community_channels_dm_pin_to_top } from "#paraglide/messages/community_channels_dm_pin_to_top"
+import { community_channels_dm_setup_bot } from "#paraglide/messages/community_channels_dm_setup_bot"
+import {
+  community_channels_dm_unpin_from_top,
+} from "#paraglide/messages/community_channels_dm_unpin_from_top"
+import { community_schedule_heading } from "#paraglide/messages/community_schedule_heading"
+import {
+  community_social_friends_add_heading,
+} from "#paraglide/messages/community_social_friends_add_heading"
+import { community_social_friends_tab } from "#paraglide/messages/community_social_friends_tab"
+import { home_preview_machines_heading } from "#paraglide/messages/home_preview_machines_heading"
 import { EmptyState } from "../../empty-state"
 import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { dmHref } from "@/lib/community/navigation/community-route"
@@ -172,7 +194,11 @@ function NewBotChatMenuItem({ dmId, botId, onOpenSidechat }: {
       disabled={createThread.isPending}
       onClick={() => {
         if (createThread.isPending) return
-        void createThread.mutateAsync({ serverId: null, channelId: dmId, name: "New chat" })
+        void createThread.mutateAsync({
+          serverId: null,
+          channelId: dmId,
+          name: community_channels_dm_new_chat(),
+        })
           .then((created) => onOpenSidechat(created.id))
           .catch((error) => { if (!isAbortError(error)) toastApiError(error, "Failed to create chat") })
       }}
@@ -196,7 +222,9 @@ function mergeDmSidechatTasks(
   const byRecent = (a: ChannelRow, b: ChannelRow) =>
     (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt) || b.id.localeCompare(a.id)
   return [...live, ...[...persisted.values()].sort(byRecent).map((t): BotSidechatRowItem => ({
-    id: t.id, purpose: normalizeSidechatTopic(t.name) || "New chat", status: "idle",
+    id: t.id,
+    purpose: normalizeSidechatTopic(t.name) || community_channels_dm_new_chat(),
+    status: "idle",
     createdAt: t.lastMessageAt ?? t.createdAt, historical: true, unread: Boolean(unreadChildIds?.has(t.id)),
   }))]
 }
@@ -340,7 +368,11 @@ const DmSidebarRow = memo(function DmSidebarRow({
           <IconButton
             type="button" variant="ghost" size="icon-sm"
             data-slot="dm-bot-tasks-toggle" data-testid={tid.dmBotTasksToggle(dm.userId)}
-            tooltip={isTasksExpanded ? "Collapse chats" : "Expand chats"}
+            tooltip={
+              isTasksExpanded
+                ? community_channels_dm_collapse_chats()
+                : community_channels_dm_expand_chats()
+            }
             aria-expanded={isTasksExpanded}
             aria-controls={isTasksExpanded ? tid.dmBotTasksFolder(dm.userId) : undefined}
             className={cn(
@@ -430,7 +462,11 @@ const DmSidebarRow = memo(function DmSidebarRow({
             {onTogglePinDm && (
               <ContextMenuItem onClick={handleTogglePin}>
                 {isPinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-                <span>{isPinned ? "Unpin from top" : "Pin to top"}</span>
+                <span>
+                  {isPinned
+                    ? community_channels_dm_unpin_from_top()
+                    : community_channels_dm_pin_to_top()}
+                </span>
               </ContextMenuItem>
             )}
           </ContextMenuContent>
@@ -498,16 +534,51 @@ export const DmSidebar = memo(function DmSidebar({
   useTrackEmptyStateShown("dm_sidebar", "empty", !loadError && !loading && dms.length === 0)
   const isFriendsActive = friendsActive ?? (activeDm === null && !machinesActive && !botsActive && !privacyActive && !scheduleActive)
   const requestCount = compactRequestCount(friendRequestCount)
+  const friendsLabel = community_social_friends_tab()
   const shortcuts: Array<{
     href: string; label: string; Icon: LucideIcon; active?: boolean; onActivate: () => void
     testId?: string; ariaLabel?: string; badge?: string | null
   }> = [
-    { href: "/c/me/friends", label: "Friends", Icon: Users, active: isFriendsActive, onActivate: onShowFriends,
-      ariaLabel: requestCount ? `Friends, ${requestCount} new requests` : "Friends", badge: requestCount },
-    ...(onShowMachines ? [{ href: "/c/me/machines", label: "Machines", Icon: Monitor, active: machinesActive, onActivate: onShowMachines }] : []),
-    ...(onShowBots ? [{ href: "/c/me/bots", label: "My Bots", Icon: Bot, active: botsActive, onActivate: onShowBots }] : []),
-    ...(onShowSchedule ? [{ href: "/c/me/schedule", label: "Schedule", Icon: CalendarDays, active: scheduleActive, onActivate: onShowSchedule, testId: tid.scheduleShortcut }] : []),
-    ...(onShowPrivacy ? [{ href: "/c/me/privacy", label: "Privacy", Icon: Shield, active: privacyActive, onActivate: onShowPrivacy }] : []),
+    {
+      href: "/c/me/friends",
+      label: friendsLabel,
+      Icon: Users,
+      active: isFriendsActive,
+      onActivate: onShowFriends,
+      ariaLabel: requestCount
+        ? community_channels_dm_friends_requests_aria({ count: requestCount })
+        : friendsLabel,
+      badge: requestCount,
+    },
+    ...(onShowMachines ? [{
+      href: "/c/me/machines",
+      label: home_preview_machines_heading(),
+      Icon: Monitor,
+      active: machinesActive,
+      onActivate: onShowMachines,
+    }] : []),
+    ...(onShowBots ? [{
+      href: "/c/me/bots",
+      label: agents_preview_my_bots(),
+      Icon: Bot,
+      active: botsActive,
+      onActivate: onShowBots,
+    }] : []),
+    ...(onShowSchedule ? [{
+      href: "/c/me/schedule",
+      label: community_schedule_heading(),
+      Icon: CalendarDays,
+      active: scheduleActive,
+      onActivate: onShowSchedule,
+      testId: tid.scheduleShortcut,
+    }] : []),
+    ...(onShowPrivacy ? [{
+      href: "/c/me/privacy",
+      label: community_bots_privacy_heading(),
+      Icon: Shield,
+      active: privacyActive,
+      onActivate: onShowPrivacy,
+    }] : []),
   ]
   const activeShortcut = shortcuts.findIndex((shortcut) => shortcut.active)
   const dmOrderKey = useMemo(
@@ -587,7 +658,7 @@ export const DmSidebar = memo(function DmSidebar({
                           type="button"
                           variant="secondary"
                           size="icon-xs"
-                          aria-label="New contact"
+                          aria-label={community_channels_dm_new_contact()}
                           data-testid={tid.groupDmCreateOpen}
                           className="size-7 shrink-0 rounded-md border-border text-secondary-foreground sm:size-6"
                         />
@@ -672,7 +743,7 @@ export const DmSidebar = memo(function DmSidebar({
                         }}
                       >
                         <Bot aria-hidden="true" className="size-3.5" />
-                        Set up a bot
+                        <span>{community_channels_dm_setup_bot()}</span>
                       </Button>
                     )}
                     {onNewFriend && (
@@ -688,7 +759,7 @@ export const DmSidebar = memo(function DmSidebar({
                         }}
                       >
                         <UserPlus aria-hidden="true" className="size-3.5" />
-                        Add a friend
+                        <span>{community_social_friends_add_heading()}</span>
                       </Button>
                     )}
                   </>

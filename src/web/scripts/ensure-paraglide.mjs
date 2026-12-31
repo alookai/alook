@@ -26,7 +26,7 @@ const COMPILER_ARGS = [
   "--is-development", "false",
   "--no-emit-git-ignore", "--no-emit-prettier-ignore", "--no-emit-readme",
 ]
-const MINIMAL_RUNTIME_VERSION = "alook-minimal-runtime-v6"
+const MINIMAL_RUNTIME_VERSION = "alook-minimal-runtime-v7"
 
 /**
  * Builds a minimal, side-effect-free, zero-URL-prefix Paraglide runtime (<1 KiB)
@@ -147,6 +147,15 @@ const SIMPLE_DUAL_LOCALE_RE = new RegExp(
   + "\\}\\);",
 )
 
+const PARAM_DUAL_LOCALE_RE = new RegExp(
+  "export const ([A-Za-z0-9_$]+) = [\\s\\S]*?\\(\\(i, options = \\{\\}\\) => \\{\\n"
+  + "\\tconst locale = experimentalStaticLocale \\?\\? options\\.locale \\?\\? getLocale\\(\\)\\n"
+  + "\\tif \\(locale === (\"(?:[^\"\\\\]|\\\\.)*\")\\) return \\/\\*\\* @type \\{LocalizedString\\} \\*\\/ "
+  + "\\((`(?:[^`\\\\]|\\\\.)*`)\\)\\n"
+  + "\\treturn \\/\\*\\* @type \\{LocalizedString\\} \\*\\/ \\((`(?:[^`\\\\]|\\\\.)*`)\\)\\n"
+  + "\\}\\);",
+)
+
 /**
  * Compacts Paraglide's generated multi-locale leaf modules so Turbopack emits
  * a single shared `_m` lookup instead of repeating `experimentalStaticLocale ??
@@ -179,6 +188,26 @@ function compactCompiledMessages(outDir, { baseLocale, locales }) {
             ? `/* eslint-disable */\nexport const ${exportName} = () => ${baseValLit};\n`
             : `/* eslint-disable */\nimport { _m } from '../runtime.js';\nexport const ${exportName} = (_, o) => _m(${baseValLit}, ${altValLit}, o);\n`
           writeFileSync(filePath, next, "utf8")
+          continue
+        }
+      }
+      const paramMatch = src.match(PARAM_DUAL_LOCALE_RE)
+      if (paramMatch) {
+        const [, exportName, branchLocaleLit, altTplLit, baseTplLit] = paramMatch
+        if (branchLocaleLit === expectedAltLit) {
+          const lines = baseTplLit === altTplLit
+            ? [
+                "/* eslint-disable */",
+                `export const ${exportName} = (i) => ${baseTplLit}`,
+                "",
+              ]
+            : [
+                "/* eslint-disable */",
+                "import { _m } from '../runtime.js'",
+                `export const ${exportName} = (i, o) => _m(${baseTplLit}, ${altTplLit}, o)`,
+                "",
+              ]
+          writeFileSync(filePath, lines.join("\n"), "utf8")
           continue
         }
       }

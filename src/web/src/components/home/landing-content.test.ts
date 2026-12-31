@@ -238,11 +238,11 @@ describe("landing content contract", () => {
     expect(demoText).not.toMatch(/local (?:privacy|PII) filters?\s+scrub/i)
   })
 
-  it("keeps EN accent-first and zh-CN modifier-first hero headline templates aligned", () => {
+  it("keeps EN and zh-CN 2-line hero headline templates aligned", () => {
     expect(m.home_hero_headline_template({ accent: "A", agent: "B" }, { locale: "en" }))
       .toBe("A for humans\nand B")
     expect(m.home_hero_headline_template({ accent: "A", agent: "B" }, { locale: "zh-CN" }))
-      .toBe("\u7ed9\u4eba\u7c7b\u548c B \u51c6\u5907\u7684\nA")
+      .toBe("A \u7ed9\u4f60\n\u548c B")
     expect(m.home_hero_headline_accent({}, { locale: "en" })).toBe("New Discord")
     expect(m.home_hero_headline_accent({}, { locale: "zh-CN" })).toBe("\u65b0 Discord")
   })

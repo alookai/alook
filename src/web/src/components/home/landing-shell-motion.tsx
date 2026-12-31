@@ -469,7 +469,7 @@ export function LandingShellMotion({
   )
 
   return (
-    <div ref={playbackRef} className={styles.root}>
+    <div ref={playbackRef} translate="no" className={styles.root}>
       <div
         ref={stageRef}
         className={styles.stage}
@@ -531,7 +531,7 @@ export function LandingMobileChatMotion({ beat }: { beat: number }) {
 
   return (
     <div
-      ref={stageRef}
+      ref={stageRef} translate="no"
       className={styles.mobileStage}
       data-testid={tid.landingMobileMotionStage}
       data-beat={snapshot.beat}
@@ -676,12 +676,11 @@ function PrototypeSceneContent({ scene, snapshot, machineIntroDescription, overv
   if (scene === "spaces") return <SpacesScene snapshot={snapshot} />
   if (scene === "identity") return <IdentityScene snapshot={snapshot} />
   if (scene === "automation" || scene === "schedules" || scene === "chat-apps") {
+    const placeholder = m.home_demo_msg_alli_placeholder()
     return (
       <LazyLandingTier1Scene
-        scene={scene}
-        snapshot={snapshot}
-        dm={DMS[0]}
-        composer={<PrototypeComposer snapshot={snapshot} target="agent-setup-composer" placeholder="Message @Alli" />}
+        scene={scene} snapshot={snapshot} dm={DMS[0]}
+        composer={<PrototypeComposer snapshot={snapshot} target="agent-setup-composer" placeholder={placeholder} />}
         renderSheet={(label, open, children) => <PrototypeSheet label={label} open={open}>{children}</PrototypeSheet>}
       />
     )
@@ -1090,31 +1089,31 @@ function OverviewTypingAccessory() {
 }
 
 function SpacesScene({ snapshot }: { snapshot: SceneSnapshot }) {
-  const room = snapshot.room
-  const channel = SPACE_CHANNELS[room][0]?.channels[0]
+  const channel = SPACE_CHANNELS[snapshot.room][0]?.channels[0]
   const channelName = channel?.name ?? "general"
+  const placeholder = m.agents_preview_composer_placeholder({ channel: channelName })
   return renderPrototypeChannelPane({
     channelName,
     channelKind: channel?.type ?? "text",
-    messages: SPACE_MESSAGES[room],
+    messages: SPACE_MESSAGES[snapshot.room],
     snapshot,
     targetFor: (message) => `space-message-${message.authorId}`,
-    footer: <PrototypeComposer snapshot={snapshot} target="spaces-composer" placeholder={`Message /${channelName}`} />,
+    footer: <PrototypeComposer snapshot={snapshot} target="spaces-composer" placeholder={placeholder} />,
     overlay: <PrototypeInviteSurface snapshot={snapshot} />,
   })
 }
 
 function IdentityScene({ snapshot }: { snapshot: SceneSnapshot }) {
-  const room = snapshot.room
-  const channel = SPACE_CHANNELS[room][0]?.channels[0]
+  const channel = SPACE_CHANNELS[snapshot.room][0]?.channels[0]
   const channelName = channel?.name ?? "general"
+  const placeholder = m.agents_preview_composer_placeholder({ channel: channelName })
   return renderPrototypeChannelPane({
     channelName,
     channelKind: channel?.type ?? "text",
-    messages: IDENTITY_MESSAGES[room],
+    messages: IDENTITY_MESSAGES[snapshot.room],
     snapshot,
     targetFor: () => "identity-message-maya",
-    footer: <PrototypeComposer snapshot={snapshot} target="identity-composer" placeholder={`Message /${channelName}`} />,
+    footer: <PrototypeComposer snapshot={snapshot} target="identity-composer" placeholder={placeholder} />,
   })
 }
 
@@ -1157,7 +1156,7 @@ function ContinuityScene({ snapshot }: { snapshot: SceneSnapshot }) {
 export function PrototypeInviteSurface({ snapshot, serverName = "Home", inviteLink = "alook.ai/c/invite/home", children }: { snapshot: SceneSnapshot; serverName?: string; inviteLink?: string; children?: ReactNode }) {
   return (
     <aside
-      aria-label={`Invite friends to ${serverName}`}
+      aria-label={m.home_demo_invite_friends_heading({ serverName })}
       data-slot="dialog-content"
       aria-hidden={!snapshot.inviteOpen}
       data-open={snapshot.inviteOpen}
@@ -1516,7 +1515,7 @@ export function BotCard({
           <Button
             variant="ghost"
             size="icon"
-            aria-label="Bot actions"
+            aria-label={m.community_bots_list_actions_tooltip()}
             data-motion-target={snapshot ? "bot-actions" : undefined}
             className={
               snapshot

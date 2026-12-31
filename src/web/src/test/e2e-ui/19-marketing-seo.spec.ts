@@ -1016,3 +1016,74 @@ test(
     expect(geom.bareUrlLinks, `${tag} descriptive link text (no bare URLs)`).toEqual([])
   })
 })
+
+test("homepage and /sign-in stay collision-free and overflow-free across en and zh-CN", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  for (const locale of ["en", "zh-CN"] as const) {
+    await context.addCookies([
+      { name: "alook_locale", value: locale, url: baseURL! },
+    ])
+    for (const viewport of [
+      { width: 1280, height: 800, desktop: true },
+      { width: 390, height: 844, desktop: false },
+    ]) {
+      await page.setViewportSize({ width: viewport.width, height: viewport.height })
+      await page.goto("/")
+      await page.evaluate(() => document.fonts.ready)
+      const homeGeom = await page.evaluate(() => {
+        const h1 = document.querySelector<HTMLElement>(".hero-section h1")
+        const artwork = document.querySelector<HTMLElement>(".hero-section .hero-artwork")
+        if (!h1 || !artwork) return null
+        const walker = document.createTreeWalker(h1, NodeFilter.SHOW_TEXT)
+        const rects: DOMRect[] = []
+        let node = walker.nextNode()
+        while (node) {
+          if ((node.textContent ?? "").trim().length > 0) {
+            const range = document.createRange()
+            range.selectNodeContents(node)
+            for (const r of Array.from(range.getClientRects())) {
+              if (r.width > 0.5 && r.height > 0.5) rects.push(r)
+            }
+          }
+          node = walker.nextNode()
+        }
+        const badge = h1.querySelector<HTMLElement>('[data-testid="landing-hero-backend"]')
+        if (badge) rects.push(badge.getBoundingClientRect())
+        return {
+          maxRight: rects.reduce((acc, r) => Math.max(acc, r.right), 0),
+          minLeft: rects.reduce((acc, r) => Math.min(acc, r.left), Number.POSITIVE_INFINITY),
+          artworkLeft: artwork.getBoundingClientRect().left,
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+        }
+      })
+      expect(homeGeom, `${locale} ${viewport.width}px hero`).not.toBeNull()
+      expect(homeGeom!.overflow, `${locale} ${viewport.width}px / overflow`).toBeLessThanOrEqual(1)
+      expect(homeGeom!.minLeft, `${locale} ${viewport.width}px h1 left`).toBeGreaterThanOrEqual(-1)
+      if (viewport.desktop) {
+        expect(
+          homeGeom!.maxRight,
+          `${locale} desktop h1 vs artwork`,
+        ).toBeLessThanOrEqual(homeGeom!.artworkLeft + 1)
+      } else {
+        expect(
+          homeGeom!.maxRight,
+          `${locale} mobile h1 right`,
+        ).toBeLessThanOrEqual(viewport.width + 1)
+      }
+
+      await page.goto("/sign-in")
+      await page.evaluate(() => document.fonts.ready)
+      const signInOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      )
+      expect(
+        signInOverflow,
+        `${locale} ${viewport.width}px /sign-in overflow`,
+      ).toBeLessThanOrEqual(1)
+    }
+  }
+})

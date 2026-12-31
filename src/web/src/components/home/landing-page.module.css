@@ -41,18 +41,19 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 }
 
 .landingHeroHeadline {
-  max-width: 900px;
+  max-width: min(100%, 900px);
   font-size: clamp(32px, 9.6vw, 48px) !important;
+  overflow-wrap: break-word;
 }
 
 .landingHeroLead {
+  max-width: 100%;
   color: var(--landing-text);
 }
 
 .landingHeroAccent {
   margin-inline-end: 0;
   font-size: 1.16em;
-  white-space: nowrap;
 }
 
 .landingHeroHumans {
@@ -61,10 +62,12 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 
 .landingHeroTail {
   display: inline-flex;
+  max-width: 100%;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 0.22em;
   color: var(--landing-text);
-  white-space: nowrap;
 }
 
 .heroBackendSlot {
@@ -166,13 +169,14 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 
 @media (min-width: 1024px) {
   /* The intro column stops at 592px, so the size stops where
-   * "New Discord for humans" and "and [GitHub Copilot]" fit cleanly on two lines. */
+   * "New Discord for humans" and "and [GitHub Copilot]" fit cleanly on two lines,
+   * while allowing longer locales or pseudo-locale to wrap inside the column without colliding. */
   .landingHeroHeadline {
     font-size: clamp(36px, 4.35vw, 58px) !important;
   }
 
-  .landingHeroLead {
-    white-space: nowrap;
+  .landingHeroTail {
+    justify-content: flex-start;
   }
 
   .landingHeroTypewriter {

@@ -1,13 +1,20 @@
 "use client"
 
 
+import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
+import { common_state_opening } from "#paraglide/messages/common_state_opening"
+import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
 import { community_billing_active_bots_suffix } from "#paraglide/messages/community_billing_active_bots_suffix"
 import { community_billing_available_plans_aria } from "#paraglide/messages/community_billing_available_plans_aria"
 import { community_billing_cancel_at_notice } from "#paraglide/messages/community_billing_cancel_at_notice"
+import { community_billing_change_plan } from "#paraglide/messages/community_billing_change_plan"
+import { community_billing_choose_plan } from "#paraglide/messages/community_billing_choose_plan"
 import { community_billing_contact_aria } from "#paraglide/messages/community_billing_contact_aria"
 import { community_billing_current_badge } from "#paraglide/messages/community_billing_current_badge"
 import { community_billing_current_period_ends } from "#paraglide/messages/community_billing_current_period_ends"
+import { community_billing_founder_name } from "#paraglide/messages/community_billing_founder_name"
 import { community_billing_keep_current_plan } from "#paraglide/messages/community_billing_keep_current_plan"
+import { community_billing_keeping_plan } from "#paraglide/messages/community_billing_keeping_plan"
 import { community_billing_loading_aria } from "#paraglide/messages/community_billing_loading_aria"
 import { community_billing_loading_plans } from "#paraglide/messages/community_billing_loading_plans"
 import { community_billing_manage } from "#paraglide/messages/community_billing_manage"
@@ -16,9 +23,27 @@ import { community_billing_past_due_notice } from "#paraglide/messages/community
 import { community_billing_permanent_access } from "#paraglide/messages/community_billing_permanent_access"
 import { community_billing_plans_unavailable } from "#paraglide/messages/community_billing_plans_unavailable"
 import { community_billing_questions_prompt } from "#paraglide/messages/community_billing_questions_prompt"
+import { community_billing_return_cancel } from "#paraglide/messages/community_billing_return_cancel"
+import { community_billing_return_default } from "#paraglide/messages/community_billing_return_default"
+import { community_billing_return_pending } from "#paraglide/messages/community_billing_return_pending"
+import { community_billing_return_polling } from "#paraglide/messages/community_billing_return_polling"
+import { community_billing_return_refreshing } from "#paraglide/messages/community_billing_return_refreshing"
 import { community_billing_scheduled_change } from "#paraglide/messages/community_billing_scheduled_change"
+import {
+  community_billing_stripe_change_note,
+} from "#paraglide/messages/community_billing_stripe_change_note"
+import { community_billing_stripe_new_note } from "#paraglide/messages/community_billing_stripe_new_note"
+import {
+  community_settings_computer_use_refresh,
+} from "#paraglide/messages/community_settings_computer_use_refresh"
+import {
+  pricing_action_choose_plan_named,
+} from "#paraglide/messages/pricing_action_choose_plan_named"
 import { pricing_action_current_plan } from "#paraglide/messages/pricing_action_current_plan"
+import { pricing_action_scheduled } from "#paraglide/messages/pricing_action_scheduled"
 import { pricing_contact_link } from "#paraglide/messages/pricing_contact_link"
+import { pricing_limit_machine_plural } from "#paraglide/messages/pricing_limit_machine_plural"
+import { pricing_limit_machine_singular } from "#paraglide/messages/pricing_limit_machine_singular"
 import { pricing_limit_prefix } from "#paraglide/messages/pricing_limit_prefix"
 import { captureAnalyticsOwner } from "@/lib/analytics-owner"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -93,13 +118,25 @@ export function BillingContent({ billing }: { billing: BillingController }) {
             <Skeleton className="h-14 w-36" aria-label={community_billing_loading_aria()} />
           )}
           {summary && <div className="flex flex-wrap items-start gap-2">
-            <h2 className={styles.currentName}>{summary.isFounder ? "Founder" : summary.plan.displayName}</h2>
+            <h2 className={styles.currentName}>
+              <span>
+                {summary.isFounder ? community_billing_founder_name() : summary.plan.displayName}
+              </span>
+            </h2>
             <Badge variant="secondary" className="mt-1 rounded-md text-muted-foreground">
               {community_billing_current_badge()}
             </Badge>
           </div>}
         </div>
-        <IconButton variant="ghost" size="icon-sm" className="size-11 shrink-0 text-muted-foreground sm:size-8" onClick={billing.refresh} disabled={billing.isFetching} tooltip="Refresh status" data-testid={tid.billingRefresh}>
+        <IconButton
+          variant="ghost"
+          size="icon-sm"
+          className="size-11 shrink-0 text-muted-foreground sm:size-8"
+          onClick={billing.refresh}
+          disabled={billing.isFetching}
+          tooltip={community_settings_computer_use_refresh()}
+          data-testid={tid.billingRefresh}
+        >
           <RefreshCw className={`size-4 ${billing.isFetching ? "animate-spin motion-reduce:animate-none" : ""}`} />
         </IconButton>
       </div>
@@ -143,7 +180,7 @@ export function BillingContent({ billing }: { billing: BillingController }) {
                 variant="outline"
                 size="sm"
                 loading={billing.isCancelingChange}
-                loadingText="Keeping current plan…"
+                loadingText={community_billing_keeping_plan()}
                 onClick={() => void billing.cancelChange()}
                 disabled={billing.isBusy || !currentRead}
                 data-testid={tid.billingCancelChange}
@@ -191,19 +228,31 @@ export function BillingContent({ billing }: { billing: BillingController }) {
             variant="outline"
             size="sm"
             loading={billing.isFetching}
-            loadingText="Retrying…"
+            loadingText={common_state_retrying()}
             onClick={billing.refresh}
           >
-            <span>Try again</span>
+            <span>{common_action_try_again()}</span>
           </Button>
         ) : undefined}
       >
         {errorMessage}
       </Alert>
     )}
-    {billing.returnFrom && <p role="status" className="text-sm text-muted-foreground">
-      {billing.returnFrom === "cancel" ? "Checkout closed. Your current plan is shown above." : checkoutPending ? billing.polling ? "Waiting for payment confirmation. Your current access stays in place." : "Payment confirmation hasn't arrived yet. Refresh status to check again." : billing.polling ? "Refreshing your plan and billing status…" : "Your current plan is shown above. Refresh status to check for further changes."}
-    </p>}
+    {billing.returnFrom && (
+      <p role="status" className="text-sm text-muted-foreground">
+        <span>
+          {billing.returnFrom === "cancel"
+            ? community_billing_return_cancel()
+            : checkoutPending
+              ? billing.polling
+                ? community_billing_return_polling()
+                : community_billing_return_pending()
+              : billing.polling
+                ? community_billing_return_refreshing()
+                : community_billing_return_default()}
+        </span>
+      </p>
+    )}
     {billing.isPending && !summary && (
       <SkeletonGroup
         role="status"
@@ -239,7 +288,9 @@ export function BillingContent({ billing }: { billing: BillingController }) {
       </SkeletonGroup>
     )}
     {summary && <section className="flex flex-col gap-4" aria-label={community_billing_available_plans_aria()}>
-      <h2 className="text-base font-medium">{subscription ? "Change plan" : "Choose a plan"}</h2>
+      <h2 className="text-base font-medium">
+        <span>{subscription ? community_billing_change_plan() : community_billing_choose_plan()}</span>
+      </h2>
       {summary.offers.length === 0 && (
         <p className="text-sm text-muted-foreground">{community_billing_plans_unavailable()}</p>
       )}
@@ -260,12 +311,34 @@ export function BillingContent({ billing }: { billing: BillingController }) {
                   {community_billing_active_bots_suffix()}
                 </p>
                 <p className={styles.limit}>
-                  {pricing_limit_prefix()}
-                  <strong>{offer.machineLimit}</strong> {offer.machineLimit === 1 ? "machine" : "machines"}
+                  <span>{pricing_limit_prefix()}</span>
+                  <strong>{offer.machineLimit}</strong>
+                  <span>
+                    {offer.machineLimit === 1
+                      ? pricing_limit_machine_singular()
+                      : pricing_limit_machine_plural()}
+                  </span>
                 </p>
               </div>
-              <Button className={styles.action} variant={isCurrent || isScheduled ? "outline" : "default"} onClick={() => chooseOffer(offer)} disabled={billing.isBusy || !currentRead || Boolean(checkoutPending) || isCurrent || isScheduled} data-testid={subscription ? tid.billingChangePlan : tid.billingCheckout} data-price-id={offer.priceId}>
-                {billing.isBusy && !billing.isCancelingChange ? "Opening…" : isScheduled ? "Scheduled" : isCurrent ? "Current plan" : `Choose ${offer.plan.displayName}`}
+              <Button
+                className={styles.action}
+                variant={isCurrent || isScheduled ? "outline" : "default"}
+                onClick={() => chooseOffer(offer)}
+                disabled={
+                  billing.isBusy || !currentRead || Boolean(checkoutPending) || isCurrent || isScheduled
+                }
+                data-testid={subscription ? tid.billingChangePlan : tid.billingCheckout}
+                data-price-id={offer.priceId}
+              >
+                <span>
+                  {billing.isBusy && !billing.isCancelingChange
+                    ? common_state_opening()
+                    : isScheduled
+                      ? pricing_action_scheduled()
+                      : isCurrent
+                        ? pricing_action_current_plan()
+                        : pricing_action_choose_plan_named({ planName: offer.plan.displayName })}
+                </span>
               </Button>
               <div className={styles.stub}>
                 <span>{community_billing_offer_stub_bots({ count: offer.botLimit })}</span>
@@ -275,7 +348,13 @@ export function BillingContent({ billing }: { billing: BillingController }) {
           </div>
         })}
       </div>
-      <p className="text-xs text-muted-foreground">{subscription ? "Review changes and any payment on Stripe." : "Continue to Stripe to review and pay."}</p>
+      <p className="text-xs text-muted-foreground">
+        <span>
+          {subscription
+            ? community_billing_stripe_change_note()
+            : community_billing_stripe_new_note()}
+        </span>
+      </p>
     </section>}
     <FounderPlanChangeDialog offer={founderOffer} busy={billing.isBusy} confirmDisabled={!currentRead} onCancel={() => setFounderOffer(null)} onConfirm={() => { if (!founderOffer || !billing.isCurrentRead()) return; const priceId = founderOffer.priceId; setFounderOffer(null); void billing.checkout(priceId, true, "billing_sheet") }} />
   </div>

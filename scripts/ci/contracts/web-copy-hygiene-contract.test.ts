@@ -3,6 +3,7 @@ import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   countHardcodedCopyInSource,
+  scanHardcodedCopyInSource,
   scanParaglideUsageAndIsolationInSource,
   validateHardcodedCopyRatchet,
   validateLocaleParityCatalog,
@@ -30,10 +31,18 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
       "src/web/src/app/pricing/page.tsx",
       "src/web/src/app/pricing/pricing-client.tsx",
       "src/web/src/app/pricing/pricing-view.tsx",
+      "src/web/src/components/community/channels/dm/dm-sidebar.tsx",
+      "src/web/src/components/community/billing/billing-sheet.tsx",
+      "src/web/src/components/community/billing/founder-plan-change-dialog.tsx",
+      "src/web/src/components/community/billing/plan-upgrade-prompts.tsx",
+      "src/web/src/components/community/bots/bot-list-view.tsx",
+      "src/web/src/components/community/settings/user-settings.tsx",
     ]) {
       expect(report.hardcodedCountsByFile[pilotFile]).toBe(0)
       expect(ratchet.maxHardcodedByFile[pilotFile]).toBeUndefined()
+      expect(ratchet.blindSpotHardcodedByFile?.[pilotFile]).toBeUndefined()
     }
+    expect(ratchet.maxHardcodedByFile).toEqual({})
   })
 
   it("validates messages/en.json schema, sorting, placeholders, CJK, jargon, duplicates, and action-label caps", () => {
@@ -217,6 +226,91 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
       'Hardcoded-copy ratchet for "src/web/src/components/shrunk.tsx" can be tightened: actual=2, allowed=5; lower its cap in web-hardcoded-copy-ratchet.json.',
       'Unratcheted file "src/web/src/components/new-hardcoded.tsx" has 1 hardcoded UI string(s). Move copy into src/web/messages/en.json instead of adding to web-hardcoded-copy-ratchet.json.',
     ])
+  })
+
+  it("catches JSX-in-props, conditional expressions, and UI config objects without false positives", () => {
+    const leaky = scanHardcodedCopyInSource(
+      "src/web/src/components/leaky.tsx",
+      `const TABS = [
+        { id: "profile", label: "My Profile", description: "Manage your account" },
+      ]
+      export function Leaky({ busy, open }: { busy: boolean; open: boolean }) {
+        return (
+          <Shell
+            actions={<button aria-label="New contact">Set up a bot</button>}
+            navFooter={<button>Log Out</button>}
+            tooltip={open ? "Collapse chats" : "Expand chats"}
+            loadingText="Saving changes…"
+          >
+            <span>{busy ? "Opening…" : "Continue to checkout"}</span>
+            <span>{open && "Expanded view"}</span>
+          </Shell>
+        )
+      }`,
+    )
+    expect(leaky.base).toBe(0)
+    expect(leaky.blindSpot).toBe(11)
+    expect(leaky.total).toBe(11)
+
+    const clean = scanHardcodedCopyInSource(
+      "src/web/src/components/clean.tsx",
+      `const Panel = createPreloadableLazy(() => import("./panel"), undefined, { label: "Panel" })
+      const PALETTES = [
+        { id: "cobalt", label: "Cobalt" },
+        { id: "terracotta", label: "Terracotta" },
+        { id: "matcha", label: "Matcha" },
+        { id: "amber", label: "Amber" },
+        { id: "slate", label: "Slate" },
+        { id: "plum", label: "Plum" },
+        { id: "tn", label: "Technostalgia" },
+        { id: "cw", label: "Clean Warm" },
+      ]
+      export function Clean() {
+        trackEvent({ label: "Hero CTA clicked" })
+        console.warn("Debug message skipped")
+        if (false) throw new Error("Internal failure skipped")
+        return (
+          <div translate="no" data-testid="demo-chat">
+            <Shell actions={<button>Simulated demo reply</button>}>
+              <span>{true ? "Simulated preview text" : "Fallback"}</span>
+            </Shell>
+            <span>Alook</span>
+            <span>Discord</span>
+            <span>Claude Code</span>
+            <span>Codex</span>
+            <span>Cursor</span>
+            <span>GitHub</span>
+            <span>Google</span>
+            <input placeholder="npx @alook/daemon start" />
+          </div>
+        )
+      }`,
+    )
+    expect(clean).toEqual({ base: 0, blindSpot: 0, total: 0 })
+
+    const blindSpotViolations = validateHardcodedCopyRatchet(
+      {
+        "src/web/src/components/a.tsx": 0,
+        "src/web/src/components/b.tsx": 0,
+      },
+      {
+        schemaVersion: 2,
+        policy: "test",
+        maxHardcodedByFile: {},
+        blindSpotHardcodedByFile: {
+          "src/web/src/components/z.tsx": 0,
+          "src/web/src/components/a.tsx": 2,
+        },
+      },
+      {
+        "src/web/src/components/a.tsx": 3,
+        "src/web/src/components/b.tsx": 1,
+      },
+    )
+    expect(blindSpotViolations.some((v) => v.includes("sorted lexicographically"))).toBe(true)
+    expect(blindSpotViolations.some((v) => v.includes("Invalid blind-spot"))).toBe(true)
+    expect(blindSpotViolations.some((v) => v.includes("grew") && v.includes("a.tsx"))).toBe(true)
+    expect(blindSpotViolations.some((v) => v.includes("Unratcheted") && v.includes("b.tsx"))).toBe(true)
   })
 
   it("enforces 100% key parity, placeholder parity, non-empty, sorting, and anti-jargon on non-en locale catalogs", () => {

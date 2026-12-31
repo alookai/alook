@@ -15,7 +15,7 @@
     "prepare:assets": "tsx scripts/prepare-assets.ts",
     "test": "pnpm prepare:assets && vitest run --config vitest.config.ts",
     "test:audit": "pnpm prepare:assets && STORYBOOK_AUDIT_REPORT=1 vitest run --config vitest.config.ts",
-    "test:pseudo-locale": "pnpm prepare:assets && STORYBOOK_LOCALE=en-XA vitest run --config vitest.config.ts audit/settings-row-symmetry.browser.test.tsx audit/touch-target-primitives.browser.test.tsx"
+    "test:pseudo-locale": "pnpm prepare:assets && STORYBOOK_LOCALE=en-XA vitest run --config vitest.config.ts audit/settings-row-symmetry.browser.test.tsx audit/touch-target-primitives.browser.test.tsx audit/hero-and-signin-layout.browser.test.tsx"
   },
   "dependencies": {
     "@alook/shared": "workspace:*",

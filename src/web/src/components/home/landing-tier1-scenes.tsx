@@ -89,40 +89,95 @@ function buildTriggerSceneFixtures() {
 const localSlotIso = (day: Date, hours: number, minutes: number) =>
   new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours, minutes, 0, 0).toISOString()
 
+function demoScheduleOccurrence(
+  today: Date,
+  id: string,
+  dayOffset: number,
+  h: number,
+  m: number,
+  actor: number,
+  eventTitle: string,
+  desc: string,
+  channel: string,
+  recurrenceLabel: string,
+  ruleText: string,
+  ackMin?: number,
+  ackResult?: string,
+): ScheduleOccurrenceItem {
+  const day = addLocalDays(today, dayOffset)
+  const startAt = localSlotIso(day, h, m)
+  const runStatus = ackResult ? ("completed" as const) : ("pending" as const)
+  return {
+    occurrenceKey: id,
+    eventId: id,
+    startAt,
+    endAt: localSlotIso(day, h, m + 45),
+    runStatus,
+    ...(ackResult ? { ackedAt: localSlotIso(day, h, m + (ackMin ?? 0)), ackResult } : {}),
+    event: {
+      id,
+      title: eventTitle,
+      description: desc,
+      creator: SCHEDULE_ACTORS[actor],
+      startAt,
+      durationMinutes: 45,
+      timeZone: "UTC",
+      recurrence: { recurring: true, label: recurrenceLabel, ruleText },
+      sourceMessage: { messageId: `${id}-src`, accessible: true, status: "active", channelLabel: channel },
+      lastExecution: { status: runStatus },
+    },
+  }
+}
+
 function buildLandingScheduleFixtures(): { anchorDate: Date; occurrences: ScheduleOccurrenceItem[] } {
   const today = startOfLocalDay(new Date())
-  const specs = [
-    { id: "sched-overnight-pr", dayOffset: 0, h: 7, m: 30, actor: 0, title: "Overnight PR & mobile QA summary", desc: "Audit merged pull requests and summarize visual regressions before standup.", channel: "#release-room", label: "Weekdays", ruleText: "Mon–Fri", ackMin: 4, ackResult: "Reviewed 4 merged PRs, checked 390px mobile layout, and posted the morning summary in #release-room." },
-    { id: "sched-customer-digest", dayOffset: 0, h: 9, m: 0, actor: 1, title: "Daily customer feedback digest", desc: "Summarize incoming support threads and highlight top user requests.", channel: "#customer-notes", label: "Daily", ruleText: "Every day", ackMin: 2, ackResult: "Grouped 12 new customer notes into 3 themes and flagged 1 onboarding question for Shelly." },
-    { id: "sched-release-check", dayOffset: 1, h: 10, m: 0, actor: 0, title: "Weekly release readiness check", desc: "Verify open blockers, changelog highlights, and desktop installer builds.", channel: "#general", label: "Weekly", ruleText: "Every week" },
-  ]
   return {
     anchorDate: today,
-    occurrences: specs.map((s) => {
-      const day = addLocalDays(today, s.dayOffset)
-      const startAt = localSlotIso(day, s.h, s.m)
-      const runStatus = s.ackResult ? ("completed" as const) : ("pending" as const)
-      return {
-        occurrenceKey: s.id,
-        eventId: s.id,
-        startAt,
-        endAt: localSlotIso(day, s.h, s.m + 45),
-        runStatus,
-        ...(s.ackResult ? { ackedAt: localSlotIso(day, s.h, s.m + (s.ackMin ?? 0)), ackResult: s.ackResult } : {}),
-        event: {
-          id: s.id,
-          title: s.title,
-          description: s.desc,
-          creator: SCHEDULE_ACTORS[s.actor],
-          startAt,
-          durationMinutes: 45,
-          timeZone: "UTC",
-          recurrence: { recurring: true, label: s.label, ruleText: s.ruleText },
-          sourceMessage: { messageId: `${s.id}-src`, accessible: true, status: "active", channelLabel: s.channel },
-          lastExecution: { status: runStatus },
-        },
-      }
-    }),
+    occurrences: [
+      demoScheduleOccurrence(
+        today,
+        "sched-overnight-pr",
+        0,
+        7,
+        30,
+        0,
+        "Overnight PR & mobile QA summary",
+        "Audit merged pull requests and summarize visual regressions before standup.",
+        "#release-room",
+        "Weekdays",
+        "Mon–Fri",
+        4,
+        "Reviewed 4 merged PRs, checked 390px mobile layout, and posted the morning summary in #release-room.",
+      ),
+      demoScheduleOccurrence(
+        today,
+        "sched-customer-digest",
+        0,
+        9,
+        0,
+        1,
+        "Daily customer feedback digest",
+        "Summarize incoming support threads and highlight top user requests.",
+        "#customer-notes",
+        "Daily",
+        "Every day",
+        2,
+        "Grouped 12 new customer notes into 3 themes and flagged 1 onboarding question for Shelly.",
+      ),
+      demoScheduleOccurrence(
+        today,
+        "sched-release-check",
+        1,
+        10,
+        0,
+        0,
+        "Weekly release readiness check",
+        "Verify open blockers, changelog highlights, and desktop installer builds.",
+        "#general",
+        "Weekly",
+        "Every week",
+      ),
+    ],
   }
 }
 
@@ -222,7 +277,7 @@ function BotTriggersScene({
 
   return (
     <>
-      <div className={`${styles.stateStack} min-h-0 flex-1`}>
+      <div translate="no" className={`${styles.stateStack} min-h-0 flex-1`}>
         <div data-visible={!verifyAct} className={`${styles.stateLayer} flex min-w-0 flex-col overflow-hidden`}>
           <AgentSetupDmView snapshot={snapshot} dm={dm} messages={dmMessages} composer={composer} />
         </div>
@@ -303,7 +358,7 @@ function SchedulesScene({ snapshot, dm, composer }: Pick<LandingTier1SceneProps,
   )
 
   return (
-    <div className={`${styles.stateStack} min-h-0 flex-1`}>
+    <div translate="no" className={`${styles.stateStack} min-h-0 flex-1`}>
       <div data-visible={!verifyAct} className={`${styles.stateLayer} flex min-w-0 flex-col overflow-hidden`}>
         <AgentSetupDmView snapshot={snapshot} dm={dm} messages={dmMessages} composer={composer} />
       </div>

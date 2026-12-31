@@ -25,7 +25,7 @@ import { MarketingNav } from "./marketing-nav"
 import { LandingInteractiveDemo } from "./landing-interactive-demo"
 import { LandingValueSections } from "./landing-value-sections"
 import { LandingFooter } from "./landing-footer"
-import { LANDING_HERO, type LandingValue } from "./landing-content"
+import { getLandingHeroHeadlineCopy, LANDING_HERO, type LandingValue } from "./landing-content"
 import { LandingHeroBackendBadge } from "./landing-hero-backend-badge"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link"
@@ -109,25 +109,19 @@ export function LandingPageShell({
   const loggedInCta = hero?.loggedInCta ?? LANDING_HERO.loggedInCta
   const ctaLabel = isLoggedIn ? loggedInCta : loggedOutCta
   const heroTrustPoints = hero ? hero.trustPoints : LANDING_HERO.trustPoints
+  const { accent: headlineAccent, template: headlineTemplate } = getLandingHeroHeadlineCopy()
   const heroHeadline = hero?.headline ?? (
     <>
-      {LANDING_HERO.headlineTemplate.split("\n").map((line, lineIdx) => {
+      {headlineTemplate.split("\n").map((line, lineIdx) => {
         const isTail = line.includes("\u0002")
-        const isFirstTail = isTail && lineIdx === 0
-        const tailExtra = isFirstTail
-          ? " flex-wrap justify-center gap-y-1.5 leading-snug lg:justify-start"
-          : ""
         return (
           <span key={lineIdx}>
             {lineIdx > 0 && <>{" "}<br /></>}
-            <span
-              className={isTail ? `${styles.landingHeroTail}${tailExtra}` : styles.landingHeroLead}
-              style={isFirstTail ? { fontSize: "0.76em" } : undefined}
-            >
+            <span className={isTail ? styles.landingHeroTail : styles.landingHeroLead}>
               {line.split(/(\u0001|\u0002)/).map((part, i) =>
                 part === "\u0001" ? (
                   <HandAccent key={i} className={styles.landingHeroAccent}>
-                    {LANDING_HERO.headlineAccent}
+                    {headlineAccent}
                   </HandAccent>
                 ) : part === "\u0002" ? (
                   <LandingHeroBackendBadge key={i} />
