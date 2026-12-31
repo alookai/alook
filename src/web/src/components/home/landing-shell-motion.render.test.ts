@@ -137,6 +137,8 @@ describe("landing community preview rendering", () => {
 
     expect(back).toBeDefined()
     expect(back).toContain("size-11")
+    expect(back).not.toContain("sm:size-7")
+    expect(back).not.toContain("sm:ml-0")
     expect(back).not.toContain("sm:hidden")
     expect(header).not.toContain("sm:ml-1")
   })

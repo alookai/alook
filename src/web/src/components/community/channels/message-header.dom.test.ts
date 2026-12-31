@@ -54,7 +54,7 @@ describe("MessageHeader", () => {
     expect(onNavigate).toHaveBeenCalledOnce()
   })
 
-  it("can keep the same 44px control visible inside an embedded mobile preview", () => {
+  it("tightens visible always-shown Back controls to 28px on desktop while preserving 44px on mobile", () => {
     render(createElement(MessageHeaderMobileBack, {
       onNavigate: () => undefined,
       display: "always",
@@ -62,6 +62,19 @@ describe("MessageHeader", () => {
 
     const button = screen.getByRole("button", { name: "Back" })
     expect(button).toHaveClass("-ml-3", "size-11", "sm:ml-0", "sm:size-7")
+    expect(button).not.toHaveClass("sm:hidden")
+  })
+
+  it("keeps true 44px mobile geometry inside an embedded desktop phone preview", () => {
+    render(createElement(MessageHeaderMobileBack, {
+      onNavigate: () => undefined,
+      display: "mobile-preview",
+    }))
+
+    const button = screen.getByRole("button", { name: "Back" })
+    expect(button).toHaveClass("-ml-3", "size-11")
+    expect(button).not.toHaveClass("sm:size-7")
+    expect(button).not.toHaveClass("sm:ml-0")
     expect(button).not.toHaveClass("sm:hidden")
   })
 })
