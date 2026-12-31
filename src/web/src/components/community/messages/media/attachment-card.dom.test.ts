@@ -59,7 +59,11 @@ describe("AttachmentCard", () => {
     const onPreview = vi.fn()
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined)
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("bytes")))
-    vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:file"), revokeObjectURL: vi.fn() })
+    const OriginalURL = globalThis.URL
+    vi.stubGlobal("URL", class extends OriginalURL {
+      static override createObjectURL = vi.fn(() => "blob:file")
+      static override revokeObjectURL = vi.fn()
+    })
     const archive = attachment({ name: "report-€.zip", contentType: "application/zip" })
     let renderer: ReturnType<typeof render>
     act(() => {
@@ -162,7 +166,11 @@ describe("AttachmentCard", () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(stream))
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined)
     vi.stubGlobal("fetch", fetchMock)
-    vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:file"), revokeObjectURL: vi.fn() })
+    const OriginalURL = globalThis.URL
+    vi.stubGlobal("URL", class extends OriginalURL {
+      static override createObjectURL = vi.fn(() => "blob:file")
+      static override revokeObjectURL = vi.fn()
+    })
     const pdf = attachment({ name: "report.pdf", contentType: "application/pdf" })
     let renderer: ReturnType<typeof render>
     act(() => {
