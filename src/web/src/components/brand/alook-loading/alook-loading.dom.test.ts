@@ -1,5 +1,7 @@
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { setLocale } from "#paraglide/runtime"
+import { community_messages_media_loading_short } from "#paraglide/messages/community_messages_media_loading_short"
 import { act, render } from "@/test/react-dom-harness"
 import { AlookLoading } from "./alook-loading"
 
@@ -39,6 +41,7 @@ describe("AlookLoading playback lifecycle", () => {
   })
 
   afterEach(() => {
+    setLocale("en", { reload: false })
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
@@ -146,5 +149,11 @@ describe("AlookLoading playback lifecycle", () => {
     expect(listeners.size).toBe(0)
     expect(media.removeEventListener).toHaveBeenCalledWith("change", expect.any(Function))
     expect(remove).toHaveBeenCalledWith("visibilitychange", expect.any(Function))
+  })
+
+  it("localizes its default aria-label dynamically for active locale", () => {
+    setLocale("zh-CN", { reload: false })
+    const view = render(React.createElement(AlookLoading))
+    expect(view.getByRole("status")).toHaveAttribute("aria-label", community_messages_media_loading_short())
   })
 })

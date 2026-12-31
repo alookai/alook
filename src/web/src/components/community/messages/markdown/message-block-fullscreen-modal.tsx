@@ -1,6 +1,7 @@
 "use client"
 
 import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
+import { community_messages_block_controls_aria } from "#paraglide/messages/community_messages_block_controls_aria"
 import "./streamdown-message.css"
 import { useState, type CSSProperties, type MouseEvent, type ReactNode } from "react"
 import { XIcon } from "@/components/icons/lucide"
@@ -91,7 +92,7 @@ export function MessageBlockFullscreenModal({
           >
             <div
               role="toolbar"
-              aria-label={toolbarLabel ?? `${title} controls`}
+              aria-label={toolbarLabel ?? community_messages_block_controls_aria({ title })}
               data-closing={closing ? "true" : undefined}
               className="alook-lightbox-chrome absolute top-3 right-3 z-30 flex items-center gap-1 rounded-lg border border-border bg-background/90 p-1 text-foreground shadow-sm backdrop-blur-xs"
             >

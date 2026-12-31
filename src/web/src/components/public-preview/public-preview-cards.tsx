@@ -6,6 +6,12 @@ import {
 } from "#paraglide/messages/community_machines_pair_copy_command_tooltip"
 import { common_action_done } from "#paraglide/messages/common_action_done"
 import { common_filter_all } from "#paraglide/messages/common_filter_all"
+import {
+  community_messages_timeline_reply_many,
+} from "#paraglide/messages/community_messages_timeline_reply_many"
+import {
+  community_messages_timeline_reply_one,
+} from "#paraglide/messages/community_messages_timeline_reply_one"
 import { community_shell_member_list_tooltip } from "#paraglide/messages/community_shell_member_list_tooltip"
 import { community_social_profile_send_message } from "#paraglide/messages/community_social_profile_send_message"
 import { home_demo_connect_machine_short } from "#paraglide/messages/home_demo_connect_machine_short"
@@ -251,7 +257,11 @@ export function PublicForumView({ posts, tags }: { posts: readonly PreviewForumP
           >
             <div className="flex items-center justify-between gap-2">
               <div className="truncate text-sm font-semibold text-foreground">{post.title}</div>
-              <span className="shrink-0 text-xs text-muted-foreground">{post.messageCount} replies</span>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {post.messageCount === 1
+                  ? community_messages_timeline_reply_one()
+                  : community_messages_timeline_reply_many({ count: String(post.messageCount) })}
+              </span>
             </div>
             <p className="line-clamp-2 text-xs text-muted-foreground">{post.preview}</p>
             <div className="mt-1 flex items-center gap-2">

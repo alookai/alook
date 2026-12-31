@@ -2,24 +2,23 @@ import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import ts from "typescript"
 import {
-  TEST_FILE_RE,
   compareCodePoint,
   lineOf,
   scriptKindFor,
-  unwrap,
   walkRepoFiles,
 } from "./ast-scan-helpers"
+import {
+  isProductionWebFile,
+  scanHardcodedCopyInSourceFile,
+  type HardcodedCopyCounts,
+} from "./web-i18n-ast-contract"
+
+export type { HardcodedCopyCounts }
 
 export interface HardcodedCopyRatchet {
   schemaVersion: number
   policy: string
   maxHardcodedByFile: Record<string, number>
-}
-
-export interface HardcodedCopyCounts {
-  base: number
-  blindSpot: number
-  total: number
 }
 
 export interface WebCopyHygieneReport {
@@ -79,24 +78,6 @@ const BANNED_MESSAGE_JARGON: ReadonlyArray<{ label: string; pattern: RegExp; all
   { label: "internal JSON-RPC jargon", pattern: /\bJSON-RPC\b/i, allowInTools: true },
 ]
 
-const SKIPPED_JSX_TAGS = new Set(["svg", "code", "pre", "script", "style", "kbd"])
-const BASE_COPY_JSX_ATTRS = new Set(["placeholder", "title", "aria-label", "alt", "label", "description"])
-const EXTENDED_COPY_JSX_ATTRS = new Set([
-  ...BASE_COPY_JSX_ATTRS,
-  "confirmLabel", "cancelLabel", "loadingLabel", "loadingText", "tooltip",
-  "emptyLabel", "emptyTitle", "emptyDescription", "heading", "subline", "ctaLabel",
-  "primaryCtaLabel", "webCtaLabel",
-])
-const UI_CONFIG_OBJ_PROPS = new Set([
-  "label", "title", "description", "placeholder", "ariaLabel", "hint",
-  "confirmLabel", "cancelLabel", "heading", "subline", "ctaLabel",
-])
-const NON_UI_CALLEE_RE =
-  /^(?:createPreloadableLazy|preloadableLazy|lazyLoad|Error|TypeError|RangeError|console\.\w+|track[A-Z]\w*|capture[A-Z]\w*|report[A-Z]\w*|log[A-Z]\w*|toastApiError)$/
-const CLI_OR_CODE_RE = /^(?:npx|npm|pnpm|yarn|bun|curl|brew|git|ssh|cd|ls|cat|alook)\s+/
-const CSS_FUNC_RE =
-  /^(?:rgba?|hsla?|oklch|oklab|color-mix|clamp|calc|var|linear-gradient|radial-gradient|cubic-bezier)\(/i
-const MIME_TYPE_RE = /^[a-z0-9_/-]+\/[a-z0-9_.+-]+$/i
 const PROPER_NOUN_ALLOWLIST = new Set([
   "Alook", "GitHub", "Discord", "X", "macOS", "Windows", "Linux", "iOS", "Android",
   "Claude Code", "Codex", "Cursor", "OpenCode", "OpenRouter", "Ollama", "Pi", "Qoder",
@@ -124,155 +105,49 @@ const ALLOWED_SEO_GUIDE_IMPORTERS = [
   "src/web/src/lib/tools/",
 ] as const
 
-const RATCHET_ROOTS = ["src/web/src/app", "src/web/src/components"] as const
+const RATCHET_ROOTS = [
+  "src/web/src/app",
+  "src/web/src/components",
+  "src/web/src/hooks",
+  "src/web/src/lib",
+  "src/web/src/stores",
+  "src/web/src/contexts",
+] as const
 const RATCHET_EXCLUDED_PREFIXES = [
   "src/web/src/app/demo/",
   "src/web/src/app/brand-visual/",
+  "src/web/src/app/api/",
+  "src/web/src/app/_og/",
+  "src/web/src/lib/seo/",
+  "src/web/src/lib/tools/",
 ] as const
+const NON_UI_COPY_DATA_FILES = new Set([
+  "src/web/src/lib/compare.ts",
+  "src/web/src/lib/compare-workspace-pages.ts",
+  "src/web/src/lib/step-guides.ts",
+  "src/web/src/lib/usecases.ts",
+  "src/web/src/lib/root-llms.ts",
+  "src/web/src/lib/community/platform-link.ts",
+  "src/web/src/lib/download-platforms.ts",
+  "src/web/src/lib/theme/registry.ts",
+  "src/web/src/components/home/landing-interactive-shell-data.ts",
+  "src/web/src/components/home/landing-shell-motion-data.ts",
+])
 
-function isProductionWebFile(relPath: string, fileName: string, exts: RegExp): boolean {
-  if (!exts.test(fileName) || fileName.endsWith(".d.ts")) return false
-  if (TEST_FILE_RE.test(fileName) || /\.stories\.tsx?$/.test(fileName)) return false
-  return !relPath.includes("/test/") && !relPath.includes("/__tests__/") && !relPath.includes("/test-runtime/")
+export function isRatchetedCopyFile(relPath: string, fileName: string): boolean {
+  if (!isProductionWebFile(relPath, fileName, /\.tsx?$/)) return false
+  if (RATCHET_EXCLUDED_PREFIXES.some((prefix) => relPath.startsWith(prefix))) return false
+  if (NON_UI_COPY_DATA_FILES.has(relPath)) return false
+  return true
 }
 
 export function isRatchetedCopyTsxFile(relPath: string, fileName: string): boolean {
-  if (!isProductionWebFile(relPath, fileName, /\.tsx$/)) return false
-  if (RATCHET_EXCLUDED_PREFIXES.some((prefix) => relPath.startsWith(prefix))) return false
-  return true
-}
-
-function isNaturalLanguageCopy(raw: string): boolean {
-  const trimmed = raw.replace(/\s+/g, " ").trim()
-  if (trimmed.length < 2) return false
-  if (!/[A-Za-z]{2,}/.test(trimmed)) return false
-  if (PROPER_NOUN_ALLOWLIST.has(trimmed)) return false
-  if (/^(?:https?:\/\/|mailto:|\/[a-z0-9/_.-]*$|#[a-z0-9_-]+$)/i.test(trimmed)) return false
-  if (/^[a-z0-9._:/#-]+$/.test(trimmed) && !trimmed.includes(" ")) return false
-  if (/^[A-Z0-9_./:-]{2,6}$/.test(trimmed) && !trimmed.includes(" ")) return false
-  if (CLI_OR_CODE_RE.test(trimmed)) return false
-  if (CSS_FUNC_RE.test(trimmed)) return false
-  if (MIME_TYPE_RE.test(trimmed)) return false
-  return true
-}
-
-function isNonUiCall(node: ts.Node, sf: ts.SourceFile): boolean {
-  if (ts.isThrowStatement(node)) return true
-  if (ts.isNewExpression(node)) {
-    return /Error$/.test(node.expression.getText(sf))
-  }
-  if (ts.isCallExpression(node)) {
-    return NON_UI_CALLEE_RE.test(node.expression.getText(sf))
-  }
-  return false
-}
-
-function countExprNaturalLanguageStrings(node: ts.Node): number {
-  const expr = unwrap(node)
-  if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
-    return isNaturalLanguageCopy(expr.text) ? 1 : 0
-  }
-  if (ts.isTemplateExpression(expr)) {
-    const joined = [expr.head.text, ...expr.templateSpans.map((span) => span.literal.text)].join(" ")
-    return isNaturalLanguageCopy(joined) ? 1 : 0
-  }
-  if (ts.isConditionalExpression(expr)) {
-    return countExprNaturalLanguageStrings(expr.whenTrue) + countExprNaturalLanguageStrings(expr.whenFalse)
-  }
-  if (ts.isBinaryExpression(expr)) {
-    const op = expr.operatorToken.kind
-    if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
-      return countExprNaturalLanguageStrings(expr.left) + countExprNaturalLanguageStrings(expr.right)
-    }
-    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
-      return countExprNaturalLanguageStrings(expr.right)
-    }
-    if (op === ts.SyntaxKind.PlusToken) {
-      return countExprNaturalLanguageStrings(expr.left) + countExprNaturalLanguageStrings(expr.right)
-    }
-  }
-  return 0
-}
-
-function hasTranslateNo(opening: ts.JsxOpeningElement | ts.JsxSelfClosingElement, sf: ts.SourceFile): boolean {
-  for (const prop of opening.attributes.properties) {
-    if (!ts.isJsxAttribute(prop) || prop.name.getText(sf) !== "translate" || !prop.initializer) continue
-    if (ts.isStringLiteral(prop.initializer)) return prop.initializer.text === "no"
-    if (ts.isJsxExpression(prop.initializer) && prop.initializer.expression) {
-      const inner = unwrap(prop.initializer.expression)
-      return ts.isStringLiteral(inner) && inner.text === "no"
-    }
-  }
-  return false
+  return fileName.endsWith(".tsx") && isRatchetedCopyFile(relPath, fileName)
 }
 
 export function scanHardcodedCopyInSource(file: string, source: string): HardcodedCopyCounts {
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-  let base = 0
-  let blindSpot = 0
-
-  function checkAttrs(attrs: ts.JsxAttributes, skipHere: boolean, inPropExpr: boolean): void {
-    for (const prop of attrs.properties) {
-      if (!ts.isJsxAttribute(prop) || !prop.initializer) continue
-      const name = prop.name.getText(sf)
-      if (ts.isStringLiteral(prop.initializer)) {
-        if (!skipHere && EXTENDED_COPY_JSX_ATTRS.has(name) && isNaturalLanguageCopy(prop.initializer.text)) {
-          if (!inPropExpr && BASE_COPY_JSX_ATTRS.has(name)) {
-            base += 1
-          } else {
-            blindSpot += 1
-          }
-        }
-      } else if (ts.isJsxExpression(prop.initializer) && prop.initializer.expression) {
-        if (!skipHere && EXTENDED_COPY_JSX_ATTRS.has(name)) {
-          blindSpot += countExprNaturalLanguageStrings(prop.initializer.expression)
-        }
-        visit(prop.initializer.expression, skipHere, true)
-      }
-    }
-  }
-
-  function visit(node: ts.Node, skip: boolean, inPropExpr: boolean): void {
-    if (isNonUiCall(node, sf)) return
-    if (ts.isJsxSelfClosingElement(node)) {
-      const tag = node.tagName.getText(sf).toLowerCase()
-      const skipHere = skip || SKIPPED_JSX_TAGS.has(tag) || hasTranslateNo(node, sf)
-      checkAttrs(node.attributes, skipHere, inPropExpr)
-      return
-    }
-    if (ts.isJsxElement(node)) {
-      const tag = node.openingElement.tagName.getText(sf).toLowerCase()
-      const skipHere = skip || SKIPPED_JSX_TAGS.has(tag) || hasTranslateNo(node.openingElement, sf)
-      checkAttrs(node.openingElement.attributes, skipHere, inPropExpr)
-      for (const child of node.children) {
-        if (ts.isJsxText(child)) {
-          if (!skipHere && isNaturalLanguageCopy(child.text)) {
-            if (inPropExpr) blindSpot += 1
-            else base += 1
-          }
-        } else if (ts.isJsxExpression(child) && child.expression) {
-          if (!skipHere) {
-            blindSpot += countExprNaturalLanguageStrings(child.expression)
-          }
-          visit(child.expression, skipHere, inPropExpr)
-        } else {
-          visit(child, skipHere, inPropExpr)
-        }
-      }
-      return
-    }
-    if (!skip && ts.isPropertyAssignment(node)) {
-      const propName =
-        ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : ""
-      if (UI_CONFIG_OBJ_PROPS.has(propName)) {
-        blindSpot += countExprNaturalLanguageStrings(node.initializer)
-      }
-    }
-    ts.forEachChild(node, (child) => visit(child, skip, inPropExpr))
-  }
-
-  visit(sf, false, false)
-  return { base, blindSpot, total: base + blindSpot }
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindFor(file))
+  return scanHardcodedCopyInSourceFile(sf, file, PROPER_NOUN_ALLOWLIST)
 }
 
 export function countHardcodedCopyInSource(file: string, source: string): number {
@@ -829,7 +704,7 @@ export function validateWebCopyHygiene(
   const ratchetFiles = options?.ratchetFilesOverride ?? walkRepoFiles(
     rootDir,
     RATCHET_ROOTS,
-    isRatchetedCopyTsxFile,
+    isRatchetedCopyFile,
   )
   const hardcodedCountsByFile: Record<string, number> = {}
   const baseHardcodedCountsByFile: Record<string, number> = {}

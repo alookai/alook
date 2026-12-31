@@ -975,6 +975,12 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/web-i18n-ast-contract.test.ts",
+      "prefixes": [
+        "src/web/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/primitive-touch-and-tabs-contract.test.ts",
       "prefixes": [
         "src/web/src/"

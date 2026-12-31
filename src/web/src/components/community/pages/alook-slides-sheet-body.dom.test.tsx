@@ -312,6 +312,29 @@ describe("AlookSlidesSheetSurface", () => {
       vi.restoreAllMocks()
     }
   })
+
+  it("inserts a localized new slide template when adding a slide", () => {
+    setLocale("zh-CN", { reload: false })
+    mockDocData.markdown = "# Slide One\n\nBody text"
+    const view = render(
+      <AlookSlidesSheetSurface
+        openNonce={9}
+        page={{ kind: "alook_page", id: "page_slides_1", title: "Q4 Deck", type: "slides" }}
+        open
+        fullscreen={false}
+        onToggleFullscreen={vi.fn()}
+        onClose={vi.fn()}
+        titleSlot={(title) => <h1>{title}</h1>}
+        shareTrigger={() => null}
+      />,
+    )
+    fireEvent.click(screen.getByTestId(tid.slidesEditButton))
+    fireEvent.click(screen.getByRole("button", { name: m.community_pages_slides_add() }))
+    fireEvent.click(screen.getByTestId(tid.slidesMdTrigger))
+    const textarea = view.container.querySelector<HTMLTextAreaElement>("textarea")
+    expect(textarea?.value).toContain(m.community_pages_slides_new_slide_template())
+    view.unmount()
+  })
 })
 
 afterEach(() => {

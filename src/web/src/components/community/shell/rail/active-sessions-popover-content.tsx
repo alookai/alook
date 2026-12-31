@@ -7,6 +7,8 @@ import {
 import { useQueryClient } from "@tanstack/react-query"
 import { common_action_open_named } from "#paraglide/messages/common_action_open_named"
 import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
+import { community_schedule_tasks_count_one } from "#paraglide/messages/community_schedule_tasks_count_one"
+import { community_schedule_tasks_count_other } from "#paraglide/messages/community_schedule_tasks_count_other"
 import {
   community_shell_rail_active_sessions_aria,
 } from "#paraglide/messages/community_shell_rail_active_sessions_aria"
@@ -169,7 +171,9 @@ function ActiveSessionsLiveList({
                                 )}
                                 {hasTasks && (
                                   <span data-slot="active-sessions-bot-task-count" className="shrink-0 tabular-nums">
-                                    {group.tasks.length} {group.tasks.length === 1 ? "task" : "tasks"}
+                                    {group.tasks.length === 1
+                                      ? community_schedule_tasks_count_one()
+                                      : community_schedule_tasks_count_other({ count: group.tasks.length })}
                                   </span>
                                 )}
                               </span>
