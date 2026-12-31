@@ -44,10 +44,13 @@ import { legal_privacy_title } from "#paraglide/messages/legal_privacy_title"
 import { legal_terms_title } from "#paraglide/messages/legal_terms_title"
 import { pricing_action_unavailable } from "#paraglide/messages/pricing_action_unavailable"
 import { community_settings_web_version } from "#paraglide/messages/community_settings_web_version"
+import { community_shell_spotlight_whats_new } from "#paraglide/messages/community_shell_spotlight_whats_new"
 import { community_social_profile_set_status } from "#paraglide/messages/community_social_profile_set_status"
 import { home_feature_automation_tab } from "#paraglide/messages/home_feature_automation_tab"
 import { legal_privacy_delete_step_delete_account } from "#paraglide/messages/legal_privacy_delete_step_delete_account"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
+import { openFeatureSpotlightModal } from "@/hooks/community/use-community-dialog-triggers"
+import { useLatestFeatureSpotlight } from "@/hooks/community/use-feature-spotlight"
 import { WEB_BUILD_ID } from "@/lib/web-build"
 import type { CommunityProfile } from "@/lib/community/models/people"
 
@@ -157,17 +160,41 @@ function formatStorageSize(state: StorageSizeState): string {
   return formatBytes(state)
 }
 
-function AdvancedVersionFooter({ webVersion = process.env.NEXT_PUBLIC_APP_VERSION }: { webVersion?: string }) {
-  if (!webVersion) return null
+function AdvancedVersionFooter({
+  webVersion = process.env.NEXT_PUBLIC_APP_VERSION,
+  onOpenWhatsNew,
+}: {
+  webVersion?: string
+  onOpenWhatsNew?: () => void
+}) {
+  const latestSpotlight = useLatestFeatureSpotlight(Boolean(onOpenWhatsNew))
+  const showWhatsNew = Boolean(onOpenWhatsNew && latestSpotlight)
+  if (!webVersion && !showWhatsNew) return null
   return (
     <footer
       data-testid={tid.settingsWebVersion}
-      className="mt-auto pt-8 font-mono text-xs tabular-nums text-muted-foreground"
+      className="mt-auto flex items-end justify-between gap-3 pt-8 font-mono text-xs tabular-nums text-muted-foreground"
     >
-      {community_settings_web_version({ version: webVersion })}
-      <span className="block break-all select-text" data-web-build-id={WEB_BUILD_ID}>
-        {community_settings_build_version({ buildId: WEB_BUILD_ID })}
-      </span>
+      {webVersion ? (
+        <div className="min-w-0">
+          {community_settings_web_version({ version: webVersion })}
+          <span className="block break-all select-text" data-web-build-id={WEB_BUILD_ID}>
+            {community_settings_build_version({ buildId: WEB_BUILD_ID })}
+          </span>
+        </div>
+      ) : <span />}
+      {showWhatsNew ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-testid={tid.settingsWhatsNew}
+          className="h-7 shrink-0 px-2 font-sans text-xs font-medium text-muted-foreground hover:text-foreground"
+          onClick={onOpenWhatsNew}
+        >
+          <span>{community_shell_spotlight_whats_new()}</span>
+        </Button>
+      ) : null}
     </footer>
   )
 }
@@ -648,9 +675,13 @@ export function UserSettings({
                   </TabsContent>
                 ) : null}
               </Tabs>
-              {webVersion ? (
-                <AdvancedVersionFooter webVersion={webVersion} />
-              ) : null}
+              <AdvancedVersionFooter
+                webVersion={webVersion}
+                onOpenWhatsNew={() => {
+                  onClose()
+                  openFeatureSpotlightModal()
+                }}
+              />
             </div>
           </SettingsShellPanel>
           <SettingsShellPanel value="privacy">

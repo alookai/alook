@@ -503,7 +503,10 @@ export function serverModalMarkerCleanupHref(
   if (breakpoint === "desktop" && !hasChannel && hasServerChannels) return null
 
   return removeCommunityParam(
-    removeCommunityParam(removeCommunityParam(href, "settings"), "invite"),
+    removeCommunityParam(
+      removeCommunityParam(removeCommunityParam(href, "settings"), "section"),
+      "invite",
+    ),
     "notifications",
   )
 }

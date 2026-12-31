@@ -312,6 +312,16 @@ export const previewNetworkHandlers = [
   ),
   http.get("*/api/public/theme-packs", () => HttpResponse.json({ packs: [] })),
   http.get("*/api/public/theme-packs/assets/:packId/:file", () => passthrough()),
+  http.get("*/api/public/spotlights", () =>
+    HttpResponse.json({ schemaVersion: 1, activeSpotlights: [], latestSpotlight: null }),
+  ),
+  http.get("*/api/public/spotlights/assets/:spotlightId/:file", () => passthrough()),
+  http.get("*/api/community/users/me/spotlights", () =>
+    communityJson({ dismissedIds: [], accountCreatedAt: null, hasSentMessage: false }),
+  ),
+  http.post("*/api/community/users/me/spotlights/:spotlightId/dismiss", () =>
+    communityJson({ ok: true }),
+  ),
   ...readHandlers,
   http.all("*", ({ request }) => {
     const path = new URL(request.url).pathname

@@ -103,4 +103,16 @@ export const webInternalTransport = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  getFeatureSpotlightState: <T = unknown>(opts?: AlookRequestOptions) =>
+    lazyApiFetch<T>("/api/community/users/me/spotlights", opts),
+  dismissFeatureSpotlight: <T = unknown>(
+    spotlightId: string,
+    payload: { action: string },
+    opts?: AlookRequestOptions,
+  ) =>
+    lazyApiFetch<T>(`/api/community/users/me/spotlights/${encodeURIComponent(spotlightId)}/dismiss`, {
+      ...opts,
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 }

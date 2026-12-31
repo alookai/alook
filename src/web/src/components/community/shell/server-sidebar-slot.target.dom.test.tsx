@@ -33,7 +33,9 @@ vi.mock("@/components/community/channels/sidebar/channel-sidebar-tree-owner", ()
   mocks.props(props)
   return <aside><h1>{props.serverName}</h1><input aria-label="Sidebar state" />{props.categories.flatMap(category => category.channels).map(channel => <span key={channel.id}>{channel.name}</span>)}</aside>
 } }))
-vi.mock("../settings/server-settings", () => ({ ServerSettings: () => <div>Server settings</div> }))
+vi.mock("../settings/server-settings", () => ({
+  ServerSettings: (props: { section?: string }) => <div data-section={props.section}>Server settings</div>,
+}))
 beforeEach(() => { vi.clearAllMocks(); mocks.pathname = "/c/channels/source/channel"; mocks.search = "settings=1"; mocks.breakpoint = "desktop"; mocks.load.mockImplementation(() => new Promise(() => {})) })
 
 it("uses the canonical target sidebar before commit, retaining its node while deferred side effects gain the real route", async () => {
@@ -542,5 +544,81 @@ it("gates forum-counts when a server has no forum channels and defers non-forum 
   mocks.pathname = "/c/channels/target/forum_1"
   view.rerender(renderSlot("/c/channels/target/forum_1"))
   await waitFor(() => expect(forumCountUrls).toHaveLength(1))
+  view.unmount()
+})
+
+it("honors ?section= with ?settings=1 and strips both params on cleanup", async () => {
+  const { client, registry } = await createCommunityQueryOwner()
+  const server = {
+    id: "target",
+    name: "Target server",
+    discriminator: "0001",
+    description: "",
+    icon: null,
+    ownerId: "viewer",
+  }
+  const proof = { kind: "structural" as const, token: captureCommunityLiveSnapshotToken(client), signal: undefined }
+  await publishCommunityLiveSnapshot(client, {
+    snapshot: {
+      kind: "servers",
+      data: serverRailResponseFixture({
+        servers: [{
+          ...server, initial: "T", active: false, unread: false, mentions: 0,
+          isOwner: true, role: "owner", memberId: "membership",
+        }],
+      }, "viewer"),
+    },
+    proof,
+  })
+  await publishCommunityLiveSnapshot(client, {
+    snapshot: {
+      kind: "server-detail",
+      data: serverDirectoryFixture({
+        ...server,
+        categories: [{
+          id: "cat_1", name: "Main", private: false,
+          channels: [{ id: "ch_1", name: "general", active: false, unread: false, muted: false, type: "text" }],
+        }],
+      }),
+    },
+    proof,
+  })
+  client.setQueryData(communityKeys.servers(), [server.id])
+  mocks.pathname = "/c/channels/target/ch_1"
+  mocks.search = "settings=1&section=appearance"
+  const token = createOwnerServerDeleteRouteToken(client)
+
+  const view = render(
+    <CommunityTestProvider client={client} registry={registry}>
+      <CurrentUserProvider initialUser={{ id: "viewer", name: "Viewer", avatar: "V", email: "viewer@example.test" }}>
+        <IsRestoringProvider value>
+          <CommunityRouteContext value={{
+            frame: { ...normalizeCommunityHref("/c/channels/target/ch_1?settings=1&section=appearance"), revision: 1 },
+            navigation: { captureIntent: () => () => true, navigationPending: false, pendingHref: null },
+            ownerDeleteRouteScope: { serverId: "target", token },
+          } as never}>
+            <ServerSidebarSlot
+              serverId="target"
+              href="/c/channels/target/ch_1?settings=1&section=appearance"
+              routeCommitted
+            />
+          </CommunityRouteContext>
+        </IsRestoringProvider>
+      </CurrentUserProvider>
+    </CommunityTestProvider>,
+  )
+
+  mocks.load.mockResolvedValueOnce(
+    serverRailResponseFixture({
+      servers: [{ ...server, role: "owner", isOwner: true, memberId: "membership" }],
+    }, "viewer"),
+  )
+  await act(async () => {
+    await client.query({ queryKey: communityKeys.servers(), queryFn: serversProjectedQueryFn(client), staleTime: 0 })
+  })
+
+  const dialog = await view.findByText("Server settings")
+  expect(dialog.getAttribute("data-section")).toBe("appearance")
+  await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/c/channels/target/ch_1"))
   view.unmount()
 })

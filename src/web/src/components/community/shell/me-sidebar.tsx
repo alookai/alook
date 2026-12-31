@@ -12,6 +12,7 @@ import { CreateGroupDmDialog } from "@/components/community/channels/dm/create-g
 import { useDms } from "@/hooks/community/use-dms"
 import { usePinDm } from "@/hooks/community/mutations/dm"
 import { useFriends, useFriendsPresence } from "@/hooks/community/use-friends"
+import { useRegisterCreateGroupDmDialog } from "@/hooks/community/use-community-dialog-triggers"
 import { useInboxUnreads } from "@/hooks/community/use-inbox"
 import { useRouteChannelProjection } from "@/lib/community-db/projections"
 import type { DM } from "@/lib/community/models/people"
@@ -126,6 +127,7 @@ function MeDmSidebar({
   }, [pinDm])
   const retryDms = useCallback(() => { void refetch({ cancelRefetch: false }) }, [refetch])
   const openCreateGroup = useCallback(() => setCreateGroupOpen(true), [])
+  useRegisterCreateGroupDmDialog(openCreateGroup)
   const openCreateBot = useCallback(() => setCreateBotOpen(true), [])
 
   return (

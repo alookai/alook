@@ -43,6 +43,10 @@ import { LazyImageCropDialog } from "../image-crop-dialog-lazy"
 import type { SettingsSection } from "@/components/community/settings/settings-types"
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
 import {
+  APP_ACTION_SERVER_SETTINGS_TABS,
+  type AppActionServerSettingsTab,
+} from "@alook/shared/app-action"
+import {
   canManageServer,
   evaluateServerCapability,
   isServerOwner,
@@ -328,7 +332,12 @@ function ServerSidebar({
     if (searchParams.get("notifications") === "1") {
       setSettingsDialog({ serverId, open: true, section: "notifications" })
     } else if (searchParams.get("settings") === "1") {
-      setSettingsDialog({ serverId, open: true, section: "overview" })
+      const requested = searchParams.get("section")
+      const validSection = requested
+        && (APP_ACTION_SERVER_SETTINGS_TABS as readonly string[]).includes(requested)
+        ? (requested as AppActionServerSettingsTab)
+        : "overview"
+      setSettingsDialog({ serverId, open: true, section: validSection })
     }
     if (searchParams.get("invite") === "1") setInviteDialogServerId(serverId)
   }, [routeCommitted, pathname, serverId, searchParams, setInviteDialogServerId, setSettingsDialog])

@@ -331,3 +331,44 @@ export function filterQuickSwitcherItems(
   }
   return topScored.map((entry) => entry.item)
 }
+
+export const WHATS_NEW_QUICK_SWITCHER_ID = "action:whats-new"
+
+export function createWhatsNewQuickSwitcherItem(
+  releaseVersion: string,
+  label: string,
+  keywords: string,
+): QuickSwitcherItem {
+  return {
+    id: WHATS_NEW_QUICK_SWITCHER_ID,
+    kind: "home",
+    label,
+    subtitle: `v${releaseVersion}`,
+    href: "#whats-new",
+    keywords,
+  }
+}
+
+export function computeHighlightSegments(
+  text: string,
+  tokens: readonly string[],
+): Array<{ value: string; hit: boolean }> | null {
+  if (tokens.length === 0) return null
+  const matched = new Set<number>()
+  for (const token of tokens) {
+    const res = fuzzyMatchField(text, token)
+    if (!res) continue
+    for (const idx of res.indices) matched.add(idx)
+  }
+  if (matched.size === 0) return null
+  const segments: Array<{ value: string; hit: boolean }> = []
+  let i = 0
+  while (i < text.length) {
+    const hit = matched.has(i)
+    let j = i + 1
+    while (j < text.length && matched.has(j) === hit) j += 1
+    segments.push({ value: text.slice(i, j), hit })
+    i = j
+  }
+  return segments
+}

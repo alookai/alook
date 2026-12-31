@@ -84,7 +84,7 @@ export const DesktopSilentLaunchScene = memo(function DesktopSilentLaunchScene({
 
           <div className={styles.desktopBody}>
             <m.div
-              className={styles.wakeCardFloat}
+              className={styles.wakeCardEntrance}
               initial={reducedMotion ? false : { opacity: 0, y: 22, scale: 0.94 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               transition={
@@ -93,37 +93,39 @@ export const DesktopSilentLaunchScene = memo(function DesktopSilentLaunchScene({
                   : { type: "spring", stiffness: 280, damping: 24, delay: 0.12 }
               }
             >
-              <div className={styles.wakeCard}>
-                <div className={styles.wakeHeader}>
-                  <div className={styles.wakeBrandGroup}>
-                    <AlookLogoMark className="size-4 shrink-0" />
-                    <span className={styles.wakeTitleBar} />
-                  </div>
-                  <div className={styles.wakeStatusPill}>
-                    <span className={styles.wakeStatusDot} />
-                    <span className={styles.wakeStatusBar} />
-                  </div>
-                </div>
-                <div className={styles.wakeRows}>
-                  <div className={styles.wakeRow}>
-                    <span className={cn(styles.wakeAvatar, styles.wakeAvatarA)} />
-                    <div className={styles.wakeLines}>
-                      <span className={cn(styles.wakeLinePrimary, "w-4/5")} />
-                      <span className={cn(styles.wakeLineSecondary, "w-3/5")} />
+              <div className={styles.wakeCardFloat}>
+                <div className={styles.wakeCard}>
+                  <div className={styles.wakeHeader}>
+                    <div className={styles.wakeBrandGroup}>
+                      <AlookLogoMark className="size-4 shrink-0" />
+                      <span className={styles.wakeTitleBar} />
                     </div>
-                    <span className={styles.wakeUnreadPip} />
-                  </div>
-                  <div className={styles.wakeRow}>
-                    <span className={cn(styles.wakeAvatar, styles.wakeAvatarB)} />
-                    <div className={styles.wakeLines}>
-                      <span className={cn(styles.wakeLinePrimary, "w-2/3")} />
-                      <span className={cn(styles.wakeLineSecondary, "w-1/2")} />
+                    <div className={styles.wakeStatusPill}>
+                      <span className={styles.wakeStatusDot} />
+                      <span className={styles.wakeStatusBar} />
                     </div>
                   </div>
-                </div>
-                <div className={styles.wakeComposer}>
-                  <span className={styles.wakeComposerLine} />
-                  <span className={styles.wakeComposerSend} />
+                  <div className={styles.wakeRows}>
+                    <div className={styles.wakeRow}>
+                      <span className={cn(styles.wakeAvatar, styles.wakeAvatarA)} />
+                      <div className={styles.wakeLines}>
+                        <span className={cn(styles.wakeLinePrimary, "w-4/5")} />
+                        <span className={cn(styles.wakeLineSecondary, "w-3/5")} />
+                      </div>
+                      <span className={styles.wakeUnreadPip} />
+                    </div>
+                    <div className={styles.wakeRow}>
+                      <span className={cn(styles.wakeAvatar, styles.wakeAvatarB)} />
+                      <div className={styles.wakeLines}>
+                        <span className={cn(styles.wakeLinePrimary, "w-2/3")} />
+                        <span className={cn(styles.wakeLineSecondary, "w-1/2")} />
+                      </div>
+                    </div>
+                  </div>
+                  <div className={styles.wakeComposer}>
+                    <span className={styles.wakeComposerLine} />
+                    <span className={styles.wakeComposerSend} />
+                  </div>
                 </div>
               </div>
             </m.div>

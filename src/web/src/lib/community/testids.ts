@@ -172,6 +172,7 @@ export const tid = {
   settingsClose: "community-settings-close",
   settingsLabel: "community-settings-label",
   settingsWebVersion: "community-settings-web-version",
+  settingsWhatsNew: "community-settings-whats-new",
   automationPanel: "community-automation-panel",
   automationCreate: "community-automation-create",
   automationName: "community-automation-name",

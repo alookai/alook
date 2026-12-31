@@ -1,0 +1,522 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import type { FeatureSpotlightCatalogEntry } from "@alook/shared/feature-spotlight"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
+import { CommunityTestProvider } from "@/test/community-owner-fixture"
+import { createCommunityQueryOwner } from "@/test/community-query-owner"
+import {
+  openCreateGroupDmDialog,
+  openCreateServerDialog,
+  openFeatureSpotlightModal,
+  resetCommunityDialogTriggersForTests,
+  useRegisterCreateGroupDmDialog,
+  useRegisterCreateServerDialog,
+} from "@/hooks/community/use-community-dialog-triggers"
+import {
+  FEATURE_SPOTLIGHT_DWELL_MS,
+  resetFeatureSpotlightSessionForTests,
+  resolveSpotlightPlatform,
+  useLatestFeatureSpotlight,
+} from "@/hooks/community/use-feature-spotlight"
+import {
+  FEATURE_SPOTLIGHT_CATALOG_QUERY_KEY,
+  featureSpotlightStateQueryKey,
+  type FeatureSpotlightCatalogResponse,
+  type FeatureSpotlightUserState,
+} from "@/lib/community/feature-spotlight-api"
+import { ApiError } from "@/lib/errors"
+import { getCommunityRuntime } from "@/stores/community/runtime"
+
+const mocks = vi.hoisted(() => ({
+  fetchCatalog: vi.fn<() => Promise<FeatureSpotlightCatalogResponse>>(),
+  fetchState: vi.fn<() => Promise<FeatureSpotlightUserState>>(),
+  postDismiss: vi.fn(),
+  openQuickSwitcher: vi.fn(),
+  openExternalLink: vi.fn(),
+  trackAnalyticsEvent: vi.fn(),
+  viewerRole: "admin" as "owner" | "admin" | "member" | undefined,
+  tauri: false,
+  desktop: false,
+  mobile: false,
+  clientPlatform: "desktop" as "desktop" | "mobile" | "unknown",
+  desktopCompleted: true,
+}))
+
+vi.mock("@alook/shared/mode", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@alook/shared/mode")>()),
+  isTauri: () => mocks.tauri,
+  isDesktop: () => mocks.desktop,
+  isMobile: () => mocks.mobile,
+  getClientPlatform: () => mocks.clientPlatform,
+}))
+vi.mock("@/lib/community/feature-spotlight-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/community/feature-spotlight-api")>()),
+  fetchFeatureSpotlightCatalog: () => mocks.fetchCatalog(),
+  fetchFeatureSpotlightUserState: () => mocks.fetchState(),
+  postFeatureSpotlightDismiss: (...args: unknown[]) => mocks.postDismiss(...args),
+}))
+vi.mock("@/hooks/community/use-quick-switcher-shortcut", () => ({
+  openQuickSwitcher: () => mocks.openQuickSwitcher(),
+}))
+vi.mock("@/hooks/community/use-servers", () => ({
+  useViewerServerRole: () => mocks.viewerRole,
+}))
+vi.mock("@/lib/community/desktop-onboarding-bridge", () => ({
+  useDesktopOnboardingCompleted: () => mocks.desktopCompleted,
+}))
+vi.mock("@/lib/external-link", () => ({
+  openExternalLink: (...args: unknown[]) => mocks.openExternalLink(...args),
+}))
+vi.mock("@/lib/analytics-foundation", () => ({
+  trackAnalyticsEvent: (...args: unknown[]) => mocks.trackAnalyticsEvent(...args),
+}))
+
+import { FeatureSpotlightGate } from "./feature-spotlight-gate"
+
+function makeSpotlight(overrides: Partial<FeatureSpotlightCatalogEntry> = {}): FeatureSpotlightCatalogEntry {
+  return {
+    id: "rel-26-12",
+    releaseVersion: "26.12",
+    status: "active",
+    priority: 100,
+    schemaVersion: 1,
+    publishedAt: "2026-12-01T00:00:00.000Z",
+    expiresAt: "2027-02-01T00:00:00.000Z",
+    version: 1,
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    payload: {
+      schemaVersion: 1,
+      platforms: ["web", "desktop", "mobile", "ios", "android"],
+      minAccountAgeHours: 24,
+      allowIfSentMessage: true,
+      slides: [
+        {
+          headline: { en: "Server themes are here" },
+          summary: { en: "Give each server its own visual atmosphere." },
+          visual: { kind: "scene", sceneId: "partner-themes" },
+          cta: {
+            type: "open_server_settings",
+            tab: "appearance",
+            fallbackTab: "appearance",
+            label: { en: "Try themes" },
+          },
+        },
+        {
+          headline: { en: "Jump to tasks" },
+          summary: { en: "Review open bot work anywhere." },
+          visual: { kind: "scene", sceneId: "mobile-widgets" },
+          cta: { type: "open_panel", panelId: "tasks", label: { en: "Open tasks" } },
+        },
+        {
+          headline: { en: "Settings shortcut" },
+          summary: { en: "Adjust your startup preferences." },
+          visual: { kind: "scene", sceneId: "desktop-silent-launch" },
+          cta: { type: "open_settings", tab: "startup", label: { en: "Open settings" } },
+        },
+        {
+          headline: { en: "Explore bots" },
+          summary: { en: "Browse your personal bots." },
+          visual: { kind: "scene", sceneId: "partner-themes" },
+          cta: { type: "navigate_internal", path: "/c/me/bots", label: { en: "My Bots" } },
+        },
+      ],
+    },
+    ...overrides,
+  }
+}
+
+function makeQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  })
+}
+
+describe("FeatureSpotlightGate & Option C host", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-31T06:00:00.000Z"))
+    resetFeatureSpotlightSessionForTests()
+    resetCommunityDialogTriggersForTests()
+    mocks.fetchCatalog.mockReset()
+    mocks.fetchState.mockReset()
+    mocks.postDismiss.mockReset()
+    mocks.openQuickSwitcher.mockReset()
+    mocks.openExternalLink.mockReset()
+    mocks.trackAnalyticsEvent.mockReset()
+    mocks.viewerRole = "admin"
+    mocks.tauri = false
+    mocks.desktop = false
+    mocks.mobile = false
+    mocks.clientPlatform = "desktop"
+    mocks.desktopCompleted = true
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it("defers catalog fetch until 1.5s visible dwell and makes 0 D1 state calls when empty", async () => {
+    mocks.fetchCatalog.mockResolvedValue({
+      schemaVersion: 1,
+      activeSpotlights: [],
+      latestSpotlight: null,
+    })
+
+    const { client, registry } = await createCommunityQueryOwner()
+    render(
+      <CommunityTestProvider client={client} registry={registry}>
+        <FeatureSpotlightGate accountId="u_1" breakpoint="desktop" hasActiveShellOverlay={false} />
+      </CommunityTestProvider>,
+    )
+
+    await act(async () => { vi.advanceTimersByTime(FEATURE_SPOTLIGHT_DWELL_MS - 100) })
+    expect(mocks.fetchCatalog).not.toHaveBeenCalled()
+
+    // Pausing when tab hides suspends the dwell timer until visible again
+    const visSpy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")
+    act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+    await act(async () => { vi.advanceTimersByTime(FEATURE_SPOTLIGHT_DWELL_MS) })
+    expect(mocks.fetchCatalog).not.toHaveBeenCalled()
+    visSpy.mockReturnValue("visible")
+    act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+
+    await act(async () => { vi.advanceTimersByTime(150) })
+    expect(mocks.fetchCatalog).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchState).not.toHaveBeenCalled()
+    expect(screen.queryByTestId("community-feature-spotlight-dialog")).toBeNull()
+  })
+
+  it("auto-opens eligible returning user, defers while typing or overlay open, and optimistically dismisses with retry", async () => {
+    const spotlight = makeSpotlight()
+    mocks.fetchCatalog.mockResolvedValue({
+      schemaVersion: 1,
+      activeSpotlights: [spotlight],
+      latestSpotlight: spotlight,
+    })
+    mocks.fetchState.mockResolvedValue({
+      dismissedIds: [],
+      accountCreatedAt: "2026-11-01T00:00:00.000Z",
+      hasSentMessage: false,
+    })
+    mocks.postDismiss
+      .mockRejectedValueOnce(new ApiError("temporary", 503))
+      .mockResolvedValueOnce({
+        spotlightId: spotlight.id,
+        action: "dismissed",
+        dismissedAt: "2026-12-31T06:00:02.000Z",
+      })
+
+    const { client: qc, registry } = await createCommunityQueryOwner()
+    const input = document.createElement("textarea")
+    document.body.appendChild(input)
+    input.focus()
+
+    const view = render(
+      <CommunityTestProvider client={qc} registry={registry}>
+        <FeatureSpotlightGate accountId="u_1" breakpoint="desktop" hasActiveShellOverlay />
+      </CommunityTestProvider>,
+    )
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(FEATURE_SPOTLIGHT_DWELL_MS + 50) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+    vi.useRealTimers()
+    await waitFor(() => {
+      expect(mocks.fetchCatalog).toHaveBeenCalledTimes(1)
+      expect(mocks.fetchState).toHaveBeenCalledTimes(1)
+    })
+    expect(screen.queryByTestId("community-feature-spotlight-dialog")).toBeNull()
+
+    // Clearing overlay still defers while composer textarea is focused
+    view.rerender(
+      <CommunityTestProvider client={qc} registry={registry}>
+        <FeatureSpotlightGate accountId="u_1" breakpoint="desktop" hasActiveShellOverlay={false} />
+      </CommunityTestProvider>,
+    )
+    expect(screen.queryByTestId("community-feature-spotlight-dialog")).toBeNull()
+
+    // Blurring composer allows modal to open
+    await act(async () => {
+      input.blur()
+      document.dispatchEvent(new Event("focusout", { bubbles: true }))
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId("community-feature-spotlight-dialog")).toBeTruthy()
+    })
+
+    // Dismissing merges immediately into TanStack Query cache & retries transient 503 once
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-close"))
+    await waitFor(() => {
+      expect(screen.queryByTestId("community-feature-spotlight-dialog")).toBeNull()
+    })
+    const cached = qc.getQueryData<FeatureSpotlightUserState>(featureSpotlightStateQueryKey("u_1"))
+    expect(cached?.dismissedIds).toContain(spotlight.id)
+    await waitFor(() => {
+      expect(mocks.postDismiss).toHaveBeenCalledTimes(2)
+    })
+    input.remove()
+  })
+
+  it("blocks brand-new users and client-side expired/future spotlights", async () => {
+    const expired = makeSpotlight({
+      id: "rel-expired",
+      expiresAt: "2026-12-30T00:00:00.000Z",
+    })
+    const future = makeSpotlight({
+      id: "rel-future",
+      publishedAt: "2027-01-05T00:00:00.000Z",
+    })
+    const active = makeSpotlight({ id: "rel-active" })
+    mocks.fetchCatalog.mockResolvedValue({
+      schemaVersion: 1,
+      activeSpotlights: [expired, future, active],
+      latestSpotlight: expired,
+    })
+    mocks.fetchState.mockResolvedValue({
+      dismissedIds: [],
+      accountCreatedAt: "2026-12-31T05:00:00.000Z", // only 1 hour old
+      hasSentMessage: false,
+    })
+
+    const { client: qc, registry } = await createCommunityQueryOwner()
+    render(
+      <CommunityTestProvider client={qc} registry={registry}>
+        <FeatureSpotlightGate accountId="u_new" breakpoint="desktop" hasActiveShellOverlay={false} />
+      </CommunityTestProvider>,
+    )
+    await act(async () => { vi.advanceTimersByTime(FEATURE_SPOTLIGHT_DWELL_MS + 50) })
+    await act(async () => { await Promise.resolve() })
+    expect(screen.queryByTestId("community-feature-spotlight-dialog")).toBeNull()
+
+    // Manual reopen still opens expired latestSpotlight via What's New
+    vi.useRealTimers()
+    act(() => { openFeatureSpotlightModal() })
+    await waitFor(() => {
+      const dialog = screen.getByTestId("community-feature-spotlight-dialog")
+      expect(dialog.getAttribute("data-spotlight-id")).toBe("rel-expired")
+    })
+  })
+
+  it("dispatches all CTA primitives via dispatchAppAction with source=spotlight and server-settings fallback", async () => {
+    const { client: qc, registry } = await createCommunityQueryOwner()
+    const runtime = getCommunityRuntime(qc)
+    const navigatePath = vi.fn()
+    const openUserSettings = vi.fn()
+    runtime.ui.actions.registerUiHandlers({ navigatePath, openUserSettings })
+
+    const spotlight = makeSpotlight()
+    mocks.fetchCatalog.mockResolvedValue({
+      schemaVersion: 1,
+      activeSpotlights: [spotlight],
+      latestSpotlight: spotlight,
+    })
+    mocks.fetchState.mockResolvedValue({
+      dismissedIds: ["rel-26-12"],
+      accountCreatedAt: "2026-01-01T00:00:00.000Z",
+      hasSentMessage: true,
+    })
+    mocks.postDismiss.mockResolvedValue({
+      spotlightId: spotlight.id,
+      action: "cta_clicked",
+      dismissedAt: "2026-12-31T06:00:00.000Z",
+    })
+
+    vi.useRealTimers()
+    render(
+      <CommunityTestProvider client={qc} registry={registry}>
+        <FeatureSpotlightGate accountId="u_1" breakpoint="desktop" hasActiveShellOverlay={false} />
+      </CommunityTestProvider>,
+    )
+
+    // 1. open_server_settings with NO active server -> falls back canonically to openUserSettings("appearance")
+    act(() => { openFeatureSpotlightModal() })
+    await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-cta")).toBeTruthy())
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-cta"))
+    expect(openUserSettings).toHaveBeenCalledWith("appearance")
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "app_action.dispatch",
+      surface: "spotlight",
+      target: "open_settings",
+      outcome: "ok",
+    }))
+
+    // 2. open_server_settings WITH active server + admin role -> navigates to /c/channels/s_1?settings=1&section=appearance
+    act(() => { runtime.ui.actions.setCurrentServerId("s_1") })
+    act(() => { openFeatureSpotlightModal() })
+    await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-cta")).toBeTruthy())
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-cta"))
+    expect(navigatePath).toHaveBeenCalledWith("/c/channels/s_1?settings=1&section=appearance")
+
+    // 3. open_panel("tasks") -> opens tasksPanelOpen in-place on desktop
+    act(() => { openFeatureSpotlightModal() })
+    await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-dot-1")).toBeTruthy())
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-dot-1"))
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-cta"))
+    expect(runtime.ui.get().tasksPanelOpen).toBe(true)
+
+    // 4. open_settings("startup")
+    act(() => { openFeatureSpotlightModal() })
+    await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-dot-2")).toBeTruthy())
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-dot-2"))
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-cta"))
+    expect(openUserSettings).toHaveBeenCalledWith("startup")
+
+    // 5. navigate_internal("/c/me/bots")
+    act(() => { openFeatureSpotlightModal() })
+    await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-dot-3")).toBeTruthy())
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-dot-3"))
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-cta"))
+    expect(navigatePath).toHaveBeenCalledWith("/c/me/bots")
+  })
+
+  it("handles open_dialog CTAs and imperative create-server / create-group-dm triggers", async () => {
+    const { client: qc, registry } = await createCommunityQueryOwner()
+    const runtime = getCommunityRuntime(qc)
+    const navigatePath = vi.fn()
+    runtime.ui.actions.registerUiHandlers({ navigatePath })
+
+    const dialogSpotlight = makeSpotlight({
+      id: "rel-dialogs",
+      payload: {
+        schemaVersion: 1,
+        platforms: ["web"],
+        minAccountAgeHours: 24,
+        allowIfSentMessage: true,
+        slides: [
+          {
+            headline: { en: "Quick Jump" },
+            summary: { en: "Find anything fast." },
+            visual: { kind: "scene", sceneId: "partner-themes" },
+            cta: { type: "open_dialog", dialogId: "quick-switcher", label: { en: "Search" } },
+          },
+          {
+            headline: { en: "Add Friend" },
+            summary: { en: "Invite teammates." },
+            visual: { kind: "scene", sceneId: "partner-themes" },
+            cta: { type: "open_dialog", dialogId: "add-friend", label: { en: "Add" } },
+          },
+          {
+            headline: { en: "Create Server" },
+            summary: { en: "Start a server." },
+            visual: { kind: "scene", sceneId: "partner-themes" },
+            cta: { type: "open_dialog", dialogId: "create-server", label: { en: "Create" } },
+          },
+          {
+            headline: { en: "Group DM" },
+            summary: { en: "Start a group." },
+            visual: { kind: "scene", sceneId: "partner-themes" },
+            cta: { type: "open_dialog", dialogId: "create-group-dm", label: { en: "New group" } },
+          },
+        ],
+      },
+    })
+    mocks.fetchCatalog.mockResolvedValue({
+      schemaVersion: 1,
+      activeSpotlights: [],
+      latestSpotlight: dialogSpotlight,
+    })
+
+    const onServerOpen = vi.fn()
+    const onGroupOpen = vi.fn()
+    function ServerHost() {
+      useRegisterCreateServerDialog(onServerOpen)
+      return null
+    }
+    function GroupHost() {
+      useRegisterCreateGroupDmDialog(onGroupOpen)
+      return null
+    }
+
+    vi.useRealTimers()
+    const view = render(
+      <CommunityTestProvider client={qc} registry={registry}>
+        <ServerHost />
+        <FeatureSpotlightGate accountId="u_1" breakpoint="desktop" hasActiveShellOverlay={false} />
+      </CommunityTestProvider>,
+    )
+
+    // quick-switcher
+    act(() => { openFeatureSpotlightModal() })
+    await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-cta")).toBeTruthy())
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-cta"))
+    expect(mocks.openQuickSwitcher).toHaveBeenCalledTimes(1)
+
+    // add-friend
+    act(() => { openFeatureSpotlightModal() })
+    await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-dot-1")).toBeTruthy())
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-dot-1"))
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-cta"))
+    expect(navigatePath).toHaveBeenCalledWith("/c/me/friends?tab=new")
+
+    // create-server
+    act(() => { openFeatureSpotlightModal() })
+    await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-dot-2")).toBeTruthy())
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-dot-2"))
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-cta"))
+    expect(onServerOpen).toHaveBeenCalledTimes(1)
+
+    // create-group-dm when MeSidebar unmounted -> navigates to /c/me and triggers once mounted
+    act(() => { openFeatureSpotlightModal() })
+    await waitFor(() => expect(screen.getByTestId("community-feature-spotlight-dot-3")).toBeTruthy())
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-dot-3"))
+    fireEvent.click(screen.getByTestId("community-feature-spotlight-cta"))
+    expect(navigatePath).toHaveBeenCalledWith("/c/me")
+    expect(onGroupOpen).not.toHaveBeenCalled()
+
+    view.rerender(
+      <CommunityTestProvider client={qc} registry={registry}>
+        <ServerHost />
+        <GroupHost />
+        <FeatureSpotlightGate accountId="u_1" breakpoint="desktop" hasActiveShellOverlay={false} />
+      </CommunityTestProvider>,
+    )
+    expect(onGroupOpen).toHaveBeenCalledTimes(1)
+
+    // Direct call when mounted
+    expect(openCreateServerDialog()).toBe(true)
+    expect(openCreateGroupDmDialog()).toBe(true)
+    expect(onGroupOpen).toHaveBeenCalledTimes(2)
+  })
+
+  it("resolves spotlight platform accurately and safely returns null from useLatestFeatureSpotlight without QueryClient", () => {
+    mocks.tauri = true
+    mocks.mobile = true
+    const uaSpy = vi.spyOn(window.navigator, "userAgent", "get")
+    uaSpy.mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)")
+    expect(resolveSpotlightPlatform("mobile")).toBe("ios")
+    uaSpy.mockReturnValue("Mozilla/5.0 (Linux; Android 15)")
+    expect(resolveSpotlightPlatform("mobile")).toBe("android")
+    uaSpy.mockReturnValue("AlookMobile")
+    expect(resolveSpotlightPlatform("mobile")).toBe("mobile")
+    uaSpy.mockRestore()
+
+    mocks.mobile = false
+    mocks.desktop = true
+    expect(resolveSpotlightPlatform("desktop")).toBe("desktop")
+    mocks.tauri = false
+    mocks.desktop = false
+    expect(resolveSpotlightPlatform("mobile")).toBe("mobile")
+    expect(resolveSpotlightPlatform("desktop")).toBe("web")
+
+    function Probe() {
+      const latest = useLatestFeatureSpotlight(true)
+      return <div data-testid="latest-probe">{latest?.id ?? "none"}</div>
+    }
+    const standalone = render(<Probe />)
+    expect(screen.getByTestId("latest-probe").textContent).toBe("none")
+    standalone.unmount()
+
+    const qc = makeQueryClient()
+    qc.setQueryData<FeatureSpotlightCatalogResponse>(FEATURE_SPOTLIGHT_CATALOG_QUERY_KEY, {
+      schemaVersion: 1,
+      activeSpotlights: [],
+      latestSpotlight: makeSpotlight({ id: "rel-cached" }),
+    })
+    render(
+      <QueryClientProvider client={qc}>
+        <Probe />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByTestId("latest-probe").textContent).toBe("rel-cached")
+  })
+})

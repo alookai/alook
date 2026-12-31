@@ -2566,6 +2566,8 @@
   "community_shell_skip_to_main": "跳至正文",
   "community_shell_spotlight_slide_indicator_aria": "第 {current} / {total} 页",
   "community_shell_spotlight_slide_nav_aria": "版本亮点",
+  "community_shell_spotlight_whats_new": "更新亮点",
+  "community_shell_spotlight_whats_new_keywords": "更新 亮点 新功能 版本",
   "community_shell_tabs_close": "关闭标签页",
   "community_shell_tabs_close_others": "关闭其他标签页",
   "community_shell_tabs_close_right": "关闭右侧标签页",

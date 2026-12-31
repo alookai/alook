@@ -1,0 +1,182 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { FeatureSpotlightCatalogEntry } from "@alook/shared/feature-spotlight"
+
+const transportMock = vi.hoisted(() => ({
+  getFeatureSpotlightState: vi.fn(),
+  dismissFeatureSpotlight: vi.fn(),
+}))
+
+vi.mock("@/lib/alook-sdk", () => ({
+  webInternalTransport: transportMock,
+}))
+
+import {
+  FEATURE_SPOTLIGHT_CATALOG_QUERY_KEY,
+  PUBLIC_FEATURE_SPOTLIGHTS_ENDPOINT,
+  featureSpotlightStateQueryKey,
+  fetchFeatureSpotlightCatalog,
+  fetchFeatureSpotlightUserState,
+  parseFeatureSpotlightCatalogResponse,
+  parseFeatureSpotlightUserState,
+  postFeatureSpotlightDismiss,
+} from "./feature-spotlight-api"
+
+const VALID_ENTRY: FeatureSpotlightCatalogEntry = {
+  id: "rel-26-12",
+  releaseVersion: "26.12",
+  status: "active",
+  priority: 100,
+  schemaVersion: 1,
+  publishedAt: "2026-12-01T00:00:00.000Z",
+  expiresAt: "2027-01-31T00:00:00.000Z",
+  version: 1,
+  updatedAt: "2026-12-01T00:00:00.000Z",
+  payload: {
+    schemaVersion: 1,
+    platforms: ["web", "desktop", "mobile"],
+    minAccountAgeHours: 24,
+    allowIfSentMessage: true,
+    slides: [
+      {
+        headline: { en: "Server themes are here" },
+        summary: { en: "Pick a custom atmosphere per server." },
+        visual: { kind: "scene", sceneId: "partner-themes" },
+        cta: {
+          type: "open_server_settings",
+          tab: "appearance",
+          fallbackTab: "appearance",
+          label: { en: "Try themes" },
+        },
+      },
+    ],
+  },
+}
+
+describe("feature-spotlight-api", () => {
+  beforeEach(() => {
+    transportMock.getFeatureSpotlightState.mockReset()
+    transportMock.dismissFeatureSpotlight.mockReset()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("builds stable query keys", () => {
+    expect(FEATURE_SPOTLIGHT_CATALOG_QUERY_KEY).toEqual(["community", "spotlights", "catalog"])
+    expect(featureSpotlightStateQueryKey("u_1")).toEqual(["community", "spotlights", "state", "u_1"])
+  })
+
+  it("parses valid catalog payloads and drops malformed or draft entries", () => {
+    const parsed = parseFeatureSpotlightCatalogResponse({
+      schemaVersion: 1,
+      activeSpotlights: [
+        VALID_ENTRY,
+        { ...VALID_ENTRY, id: "rel-draft", status: "draft" },
+        { ...VALID_ENTRY, id: "INVALID ID" },
+        { ...VALID_ENTRY, releaseVersion: "bad" },
+        { ...VALID_ENTRY, priority: 1.5 },
+        { ...VALID_ENTRY, schemaVersion: 2 },
+        { ...VALID_ENTRY, publishedAt: "not-a-date" },
+        { ...VALID_ENTRY, version: 0 },
+        { ...VALID_ENTRY, updatedAt: "bad" },
+        { ...VALID_ENTRY, payload: { bad: true } },
+        null,
+      ],
+      latestSpotlight: VALID_ENTRY,
+    })
+    expect(parsed.activeSpotlights).toEqual([VALID_ENTRY])
+    expect(parsed.latestSpotlight).toEqual(VALID_ENTRY)
+
+    expect(parseFeatureSpotlightCatalogResponse(null)).toEqual({
+      schemaVersion: 1,
+      activeSpotlights: [],
+      latestSpotlight: null,
+    })
+    expect(parseFeatureSpotlightCatalogResponse({
+      schemaVersion: 1,
+      activeSpotlights: [],
+      latestSpotlight: null,
+    }).latestSpotlight).toBeNull()
+  })
+
+  it("parses user spotlight state defensively", () => {
+    expect(parseFeatureSpotlightUserState({
+      dismissedIds: ["rel-26-12", "BAD ID", 123],
+      accountCreatedAt: "2026-10-01T00:00:00.000Z",
+      hasSentMessage: true,
+    })).toEqual({
+      dismissedIds: ["rel-26-12"],
+      accountCreatedAt: "2026-10-01T00:00:00.000Z",
+      hasSentMessage: true,
+    })
+
+    expect(parseFeatureSpotlightUserState("corrupt")).toEqual({
+      dismissedIds: [],
+      accountCreatedAt: null,
+      hasSentMessage: false,
+    })
+    expect(parseFeatureSpotlightUserState({
+      dismissedIds: "nope",
+      accountCreatedAt: "bad-date",
+      hasSentMessage: "yes",
+    })).toEqual({
+      dismissedIds: [],
+      accountCreatedAt: null,
+      hasSentMessage: false,
+    })
+  })
+
+  it("fetches public catalog via fetch and falls back cleanly on non-OK HTTP", async () => {
+    const controller = new AbortController()
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        schemaVersion: 1,
+        activeSpotlights: [VALID_ENTRY],
+        latestSpotlight: VALID_ENTRY,
+      }), { status: 200 }))
+      .mockResolvedValueOnce(new Response("boom", { status: 503 }))
+
+    const ok = await fetchFeatureSpotlightCatalog(controller.signal)
+    expect(fetchSpy).toHaveBeenCalledWith(PUBLIC_FEATURE_SPOTLIGHTS_ENDPOINT, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    })
+    expect(ok.activeSpotlights).toHaveLength(1)
+
+    const fallback = await fetchFeatureSpotlightCatalog()
+    expect(fallback).toEqual({ schemaVersion: 1, activeSpotlights: [], latestSpotlight: null })
+  })
+
+  it("delegates authenticated user state and dismiss calls to webInternalTransport", async () => {
+    const controller = new AbortController()
+    transportMock.getFeatureSpotlightState.mockResolvedValueOnce({
+      dismissedIds: ["rel-26-12"],
+      accountCreatedAt: "2026-01-01T00:00:00.000Z",
+      hasSentMessage: false,
+    })
+    const state = await fetchFeatureSpotlightUserState(controller.signal)
+    expect(transportMock.getFeatureSpotlightState).toHaveBeenCalledWith({ signal: controller.signal })
+    expect(state.dismissedIds).toEqual(["rel-26-12"])
+
+    transportMock.getFeatureSpotlightState.mockResolvedValueOnce({
+      dismissedIds: [],
+      accountCreatedAt: null,
+      hasSentMessage: true,
+    })
+    await fetchFeatureSpotlightUserState()
+    expect(transportMock.getFeatureSpotlightState).toHaveBeenLastCalledWith(undefined)
+
+    transportMock.dismissFeatureSpotlight.mockResolvedValueOnce({
+      spotlightId: "rel-26-12",
+      action: "cta_clicked",
+      dismissedAt: "2026-12-31T00:00:00.000Z",
+    })
+    const res = await postFeatureSpotlightDismiss("rel-26-12", "cta_clicked")
+    expect(transportMock.dismissFeatureSpotlight).toHaveBeenCalledWith("rel-26-12", {
+      action: "cta_clicked",
+    })
+    expect(res.action).toBe("cta_clicked")
+  })
+})
