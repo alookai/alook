@@ -30,10 +30,18 @@ function bindingNames(toml: string): string[] {
   return [...toml.matchAll(/^binding\s*=\s*"([^"]+)"$/gm)].map((match) => match[1])
 }
 
+const CLOUDFLARE_ASSET_CONTROL_FILES = new Set([
+  "_headers",
+  "_redirects",
+  ".assetsignore",
+  ".DS_Store",
+  ".gitkeep",
+])
+
 function listPublicAssetPaths(dirPath: string, prefix = ""): string[] {
   const paths: string[] = []
   for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
-    if (entry.name === ".DS_Store" || entry.name === ".gitkeep") continue
+    if (CLOUDFLARE_ASSET_CONTROL_FILES.has(entry.name)) continue
     const nextPath = `${prefix}/${entry.name}`
     const fullPath = join(dirPath, entry.name)
     if (entry.isDirectory()) {
@@ -299,49 +307,6 @@ describe("Wrangler and Workers configuration", () => {
     expect(blogToml).not.toMatch(/^\[placement\]\s*$/m)
   })
 
-  it("keeps every static file under src/web/public/** bypassing prod and staging run_worker_first", () => {
-    const publicDir = fileURLToPath(new URL("src/web/public", repositoryRoot))
-    const publicAssets = listPublicAssetPaths(publicDir)
-    expect(publicAssets.length).toBeGreaterThan(0)
-    expect(publicAssets).toEqual(expect.arrayContaining([
-      "/alook.svg",
-      "/contact/gus-photo.jpeg",
-      "/download/character-blue.svg",
-      "/download/character-purple.svg",
-      "/download/character-red.svg",
-      "/download/character-teal.svg",
-      "/download/testflight.png",
-    ]))
-
-    const webToml = readRepositoryFile("src/web/wrangler.toml")
-    const stagingStart = webToml.search(/^[ \t]*\[env\.staging\]/m)
-    expect(stagingStart).toBeGreaterThan(0)
-    const prodRules = parseRunWorkerFirstRules(webToml.slice(0, stagingStart))
-    const stagingRules = parseRunWorkerFirstRules(webToml.slice(stagingStart))
-    expect(prodRules).not.toBeNull()
-    expect(stagingRules).not.toBeNull()
-
-    expect(
-      findInterceptedPublicAssets(prodRules!, publicAssets),
-      "src/web/public/** files intercepted by prod run_worker_first",
-    ).toEqual([])
-    expect(
-      findInterceptedPublicAssets(stagingRules!, publicAssets),
-      "src/web/public/** files intercepted by staging run_worker_first",
-    ).toEqual([])
-
-    const withoutDownloadExclusions = prodRules!.filter(
-      (rule) => rule !== "!/download/*.svg" && rule !== "!/download/*.png",
-    )
-    expect(findInterceptedPublicAssets(withoutDownloadExclusions, publicAssets)).toEqual([
-      "/download/character-blue.svg",
-      "/download/character-purple.svg",
-      "/download/character-red.svg",
-      "/download/character-teal.svg",
-      "/download/testflight.png",
-    ])
-  })
-
   it("enables 5% sampled tracing across web, ws-do, and queue-worker", () => {
     for (const path of [
       "src/web/wrangler.toml",
@@ -543,6 +508,49 @@ describe("Wrangler and Workers configuration", () => {
       expect(stagingVars).toEqual([{ BLOG_DISCOVERY_REQUIRED: '"false"' }])
       expect(readTableEntries(staging, "[env.staging.triggers]")).toEqual([
         { crons: "[]" },
+      ])
+    })
+
+    it("keeps every static file under src/web/public/** bypassing prod and staging run_worker_first", () => {
+      const publicDir = fileURLToPath(new URL("src/web/public", repositoryRoot))
+      const publicAssets = listPublicAssetPaths(publicDir)
+      expect(publicAssets.length).toBeGreaterThan(0)
+      expect(publicAssets).not.toContain("/_headers")
+      expect(publicAssets).not.toContain("/_redirects")
+      expect(publicAssets).toEqual(expect.arrayContaining([
+        "/alook.svg",
+        "/contact/gus-photo.jpeg",
+        "/download/character-blue.svg",
+        "/download/character-purple.svg",
+        "/download/character-red.svg",
+        "/download/character-teal.svg",
+        "/download/testflight.png",
+      ]))
+
+      const { prod, staging } = splitStagingSection(readRepositoryFile("src/web/wrangler.toml"))
+      const prodRules = parseRunWorkerFirstRules(prod)
+      const stagingRules = parseRunWorkerFirstRules(staging)
+      expect(prodRules).not.toBeNull()
+      expect(stagingRules).not.toBeNull()
+
+      expect(
+        findInterceptedPublicAssets(prodRules!, publicAssets),
+        "src/web/public/** files intercepted by prod run_worker_first",
+      ).toEqual([])
+      expect(
+        findInterceptedPublicAssets(stagingRules!, publicAssets),
+        "src/web/public/** files intercepted by staging run_worker_first",
+      ).toEqual([])
+
+      const withoutDownloadExclusions = prodRules!.filter(
+        (rule) => rule !== "!/download/*.svg" && rule !== "!/download/*.png",
+      )
+      expect(findInterceptedPublicAssets(withoutDownloadExclusions, publicAssets)).toEqual([
+        "/download/character-blue.svg",
+        "/download/character-purple.svg",
+        "/download/character-red.svg",
+        "/download/character-teal.svg",
+        "/download/testflight.png",
       ])
     })
 

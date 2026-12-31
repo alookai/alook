@@ -78,14 +78,16 @@ describe("PublicLayout zone navigation", () => {
 
       try {
         vi.useFakeTimers({ toFake: ["Date"] })
-        vi.setSystemTime(new Date("2026-12-31T23:59:59.000Z"))
+        vi.setSystemTime(new Date("2026-12-30T12:00:00.000Z"))
+        expect(new Date().getFullYear()).toBe(2026)
         const ssrHtml = renderToString(
           <PublicLayout zone="main" footer={footerVariant}>content</PublicLayout>,
         )
         expect(ssrHtml).toContain(expectedCopyright)
         container.innerHTML = ssrHtml
 
-        vi.setSystemTime(new Date("2027-01-01T00:00:01.000Z"))
+        vi.setSystemTime(new Date("2027-01-02T12:00:00.000Z"))
+        expect(new Date().getFullYear()).toBe(2027)
         await act(async () => {
           root = hydrateRoot(
             container,
