@@ -1,6 +1,9 @@
 import React from "react"
-import { render } from "@/test/react-dom-harness"
+import { hydrateRoot } from "react-dom/client"
+import { renderToString } from "react-dom/server"
+import { act, render } from "@/test/react-dom-harness"
 import { describe, expect, it, vi } from "vitest"
+import { BRAND_COPYRIGHT_YEAR } from "@/lib/brand-copy"
 
 vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: React.ComponentProps<"a">) => (
@@ -62,4 +65,48 @@ describe("PublicLayout zone navigation", () => {
     expect(container.innerHTML).toContain('data-next-link="true" href="/privacy"')
     expect(container.innerHTML).toContain('data-next-link="true" href="/dpa"')
   })
+
+  it.each(["simple", "rich"] as const)(
+    "hydrates %s footer with deterministic copyright year across year boundaries",
+    async (footerVariant) => {
+      const expectedCopyright = `© ${BRAND_COPYRIGHT_YEAR} MEMODB PTE. LTD.`
+      const onRecoverableError = vi.fn()
+      const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+      const container = document.createElement("div")
+      document.body.appendChild(container)
+      let root: ReturnType<typeof hydrateRoot> | null = null
+
+      try {
+        vi.useFakeTimers({ toFake: ["Date"] })
+        vi.setSystemTime(new Date("2026-12-31T23:59:59.000Z"))
+        const ssrHtml = renderToString(
+          <PublicLayout zone="main" footer={footerVariant}>content</PublicLayout>,
+        )
+        expect(ssrHtml).toContain(expectedCopyright)
+        container.innerHTML = ssrHtml
+
+        vi.setSystemTime(new Date("2027-01-01T00:00:01.000Z"))
+        await act(async () => {
+          root = hydrateRoot(
+            container,
+            <PublicLayout zone="main" footer={footerVariant}>content</PublicLayout>,
+            { onRecoverableError },
+          )
+        })
+
+        expect(onRecoverableError).not.toHaveBeenCalled()
+        expect(consoleErrorSpy).not.toHaveBeenCalled()
+        expect(container.textContent).toContain(expectedCopyright)
+      } finally {
+        if (root) {
+          await act(async () => {
+            root?.unmount()
+          })
+        }
+        container.remove()
+        vi.useRealTimers()
+        consoleErrorSpy.mockRestore()
+      }
+    },
+  )
 })

@@ -110,6 +110,8 @@ describe("HTTP cache configuration", () => {
       "/agents/claude-code.md",
       "/compare/alook-vs-slack.md",
       "/contact/gus-photo.jpeg",
+      "/download/character-blue.svg",
+      "/download/testflight.png",
       "/c/me.txt",
       "/c/me/bots.txt",
       "/c/me/machines.txt",

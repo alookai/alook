@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { parsePnpmLock } from "../../../scripts/ci/runners/pnpm-lock.mjs"
@@ -27,6 +28,28 @@ function dependency(path: string, name: string): string | undefined {
 
 function bindingNames(toml: string): string[] {
   return [...toml.matchAll(/^binding\s*=\s*"([^"]+)"$/gm)].map((match) => match[1])
+}
+
+function listPublicAssetPaths(dirPath: string, prefix = ""): string[] {
+  const paths: string[] = []
+  for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
+    if (entry.name === ".DS_Store" || entry.name === ".gitkeep") continue
+    const nextPath = `${prefix}/${entry.name}`
+    const fullPath = join(dirPath, entry.name)
+    if (entry.isDirectory()) {
+      paths.push(...listPublicAssetPaths(fullPath, nextPath))
+    } else {
+      paths.push(nextPath)
+    }
+  }
+  return paths.sort()
+}
+
+function findInterceptedPublicAssets(
+  rules: readonly string[],
+  assetPaths: readonly string[],
+): string[] {
+  return assetPaths.filter((pathname) => matchesWorkerFirst(rules, pathname))
 }
 
 function expectNarrowWebRunWorkerFirst(toml: string): string[] {
@@ -80,6 +103,12 @@ function expectNarrowWebRunWorkerFirst(toml: string): string[] {
     "/contact/hero.webp",
     "/contact/card.png",
     "/contact/photo.jpeg",
+    "/download/character-blue.svg",
+    "/download/character-purple.svg",
+    "/download/character-red.svg",
+    "/download/character-teal.svg",
+    "/download/testflight.png",
+    "/download/preview.webp",
     "/tools/preview.webp",
     "/tools/icon.png",
   ]) {
@@ -268,6 +297,49 @@ describe("Wrangler and Workers configuration", () => {
 
     const blogToml = readRepositoryFile("src/web/blog/wrangler.toml")
     expect(blogToml).not.toMatch(/^\[placement\]\s*$/m)
+  })
+
+  it("keeps every static file under src/web/public/** bypassing prod and staging run_worker_first", () => {
+    const publicDir = fileURLToPath(new URL("src/web/public", repositoryRoot))
+    const publicAssets = listPublicAssetPaths(publicDir)
+    expect(publicAssets.length).toBeGreaterThan(0)
+    expect(publicAssets).toEqual(expect.arrayContaining([
+      "/alook.svg",
+      "/contact/gus-photo.jpeg",
+      "/download/character-blue.svg",
+      "/download/character-purple.svg",
+      "/download/character-red.svg",
+      "/download/character-teal.svg",
+      "/download/testflight.png",
+    ]))
+
+    const webToml = readRepositoryFile("src/web/wrangler.toml")
+    const stagingStart = webToml.search(/^[ \t]*\[env\.staging\]/m)
+    expect(stagingStart).toBeGreaterThan(0)
+    const prodRules = parseRunWorkerFirstRules(webToml.slice(0, stagingStart))
+    const stagingRules = parseRunWorkerFirstRules(webToml.slice(stagingStart))
+    expect(prodRules).not.toBeNull()
+    expect(stagingRules).not.toBeNull()
+
+    expect(
+      findInterceptedPublicAssets(prodRules!, publicAssets),
+      "src/web/public/** files intercepted by prod run_worker_first",
+    ).toEqual([])
+    expect(
+      findInterceptedPublicAssets(stagingRules!, publicAssets),
+      "src/web/public/** files intercepted by staging run_worker_first",
+    ).toEqual([])
+
+    const withoutDownloadExclusions = prodRules!.filter(
+      (rule) => rule !== "!/download/*.svg" && rule !== "!/download/*.png",
+    )
+    expect(findInterceptedPublicAssets(withoutDownloadExclusions, publicAssets)).toEqual([
+      "/download/character-blue.svg",
+      "/download/character-purple.svg",
+      "/download/character-red.svg",
+      "/download/character-teal.svg",
+      "/download/testflight.png",
+    ])
   })
 
   it("enables 5% sampled tracing across web, ws-do, and queue-worker", () => {
