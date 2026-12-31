@@ -36,9 +36,10 @@ function nativeRepository() {
     if (!existsSync(join(source, file))) continue
     const target = join(root, file)
     mkdirSync(dirname(target), { recursive: true })
-    const metadata = /(?:^|\/)package\.json$/.test(file) || /\.json$/.test(file)
+    const metadata = /(?:^|\/)package\.json$/.test(file) || file.endsWith(".json")
       || ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "turbo.json", ".gitignore", "codecov.yml"].includes(file)
       || /^scripts\/ci\/.*\.mjs$/.test(file) || file === "scripts/workspace-packages.mjs"
+      || file === "src/web/.gitignore" || file === "src/web/scripts/ensure-paraglide.mjs"
     writeFileSync(target, metadata ? readFileSync(join(source, file)) : "")
   }
   symlinkSync(join(source, "node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir")

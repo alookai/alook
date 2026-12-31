@@ -259,6 +259,50 @@ describe("single-pass native discovery and balanced LPT partitioning", { timeout
     expect(() => resolveStacksPerRunner({ ALOOK_E2E_STACKS_PER_RUNNER: "0" })).toThrow()
     expect(partitionShardStacks(live.shards[0]!, live.weights, 4).length).toBeLessThanOrEqual(4)
   })
+
+  it("ensures Paraglide messages before Playwright --list only when project.inlang/settings.json exists", () => {
+    const mockReport = JSON.stringify({
+      config: { fullyParallel: false, workers: 1, projects: [{ name: "chromium", retries: 0 }] },
+      suites: [{ file: "a.spec.ts", specs: [{ title: "case", tests: [{ projectName: "chromium" }] }] }],
+      errors: [],
+    })
+    const skippedPrepare = vi.fn()
+    const syntheticResult = listPlaywrightTests({
+      root,
+      execute: vi.fn(() => mockReport) as unknown as typeof execFileSync,
+      prepareMessages: skippedPrepare,
+    })
+    expect(skippedPrepare).not.toHaveBeenCalled()
+    expect(syntheticResult.files).toEqual(["a.spec.ts"])
+
+    const withParaglide = mkdtempSync(join(tmpdir(), "alook-paraglide-list-"))
+    try {
+      const paraglideWeb = join(withParaglide, "src/web")
+      mkdirSync(join(paraglideWeb, "project.inlang"), { recursive: true })
+      writeFileSync(join(paraglideWeb, "package.json"), '{"type":"module"}')
+      writeFileSync(join(paraglideWeb, "project.inlang/settings.json"), '{"baseLocale":"en","locales":["en"]}')
+      symlinkSync(
+        resolve("src/web/node_modules"),
+        join(paraglideWeb, "node_modules"),
+        process.platform === "win32" ? "junction" : "dir",
+      )
+      const order: string[] = []
+      const prepareMessages = vi.fn((webRoot: string) => {
+        order.push(`prepare:${webRoot}`)
+      })
+      const mockExecute = vi.fn(() => {
+        order.push("execute")
+        return mockReport
+      }) as unknown as typeof execFileSync
+      const result = listPlaywrightTests({ root: withParaglide, execute: mockExecute, prepareMessages })
+      expect(prepareMessages).toHaveBeenCalledTimes(1)
+      expect(prepareMessages).toHaveBeenCalledWith(paraglideWeb)
+      expect(order).toEqual([`prepare:${paraglideWeb}`, "execute"])
+      expect(result.files).toEqual(["a.spec.ts"])
+    } finally {
+      rmSync(withParaglide, { recursive: true, force: true })
+    }
+  })
 })
 
 describe("balanced shard CLI", { timeout: 60_000 }, () => {
