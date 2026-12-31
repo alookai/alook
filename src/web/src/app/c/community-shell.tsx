@@ -148,7 +148,10 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     () => (rawProjectedSelf ? canonicalSelfProfileSchema.safeParse(rawProjectedSelf) : null),
     [rawProjectedSelf],
   )
-  const selfReady = projection.isReady && !projection.isError && Boolean(projectedSelf?.success && projectedSelf.data.id === viewerId)
+  const selfReady =
+    projection.isReady
+    && !projection.isError
+    && Boolean(projectedSelf?.success && projectedSelf.data.id === viewerId)
   const rawCanonicalSelf = registry?.collections.profiles.get(viewerId)
   const canonicalSelf = useMemo(
     () => (rawCanonicalSelf ? canonicalSelfProfileSchema.safeParse(rawCanonicalSelf) : null),

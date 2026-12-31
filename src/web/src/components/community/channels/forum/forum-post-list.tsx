@@ -7,7 +7,7 @@ import { ListChevronsUpDown } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
-  observeCommunityVirtualizerRectFromResizeObserver,
+  observeCommunityVirtualizerRect,
   scrollCommunityVirtualizerElement,
 } from "@/hooks/community/virtualizer-react-options"
 import { useVirtualCursorPagination } from "@/hooks/community/use-virtual-cursor-pagination"
@@ -162,7 +162,7 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
     directDomUpdatesMode: "position",
     count: posts.length,
     getScrollElement: () => scrollRef.current,
-    observeElementRect: observeCommunityVirtualizerRectFromResizeObserver,
+    observeElementRect: observeCommunityVirtualizerRect,
     scrollToFn: scrollCommunityVirtualizerElement,
     estimateSize: () => 128,
     measureElement: (element, entry, instance) => {

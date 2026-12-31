@@ -174,7 +174,11 @@ export function useServerRailDnd(options: Options) {
     const topId = monitor.getTargetIds().at(-1)
     if (topId !== undefined) hoverHandlers.current.get(topId)?.()
   }), [manager])
-  useLayoutEffect(() => () => { finish(null, false); detachClickGuard(); returning.set(() => null) }, [detachClickGuard, finish, returning])
+  useLayoutEffect(() => () => {
+    finish(null, false)
+    detachClickGuard()
+    returning.set(() => null)
+  }, [detachClickGuard, finish, returning])
   return useMemo(() => ({
     owner, latest, updatePreview, finish, returning,
     isDragging: () => active.current || manager.getMonitor().isDragging(),

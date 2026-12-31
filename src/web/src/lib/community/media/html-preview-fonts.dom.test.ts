@@ -17,7 +17,14 @@ describe("HTML preview host fonts", () => {
     })
     try {
       const first = collectHtmlPreviewFonts(document, '"Host Sans", serif')
-      expect(first).toEqual([{ family: "Host Sans", weight: "400 900", style: "normal", url: new URL("/_next/static/media/sans.woff2", location.href).href }])
+      expect(first).toEqual([
+        {
+          family: "Host Sans",
+          weight: "400 900",
+          style: "normal",
+          url: new URL("/_next/static/media/sans.woff2", location.href).href,
+        },
+      ])
       // Repeated call with unchanged stylesheets returns the cached array without re-scanning cssRules
       const cssRulesGetter = vi.spyOn(style.sheet!, "cssRules", "get")
       const second = collectHtmlPreviewFonts(document, '"Host Sans", serif')
