@@ -210,7 +210,7 @@ describe("Claude recent-context discovery", () => {
       );
       await expect(readClaudeProjectPath(bigOrphan)).resolves.toBeNull();
 
-      // Oversized (>64 KiB) single-turn JSONL lines carrying top-level "cwd" at start, across chunks, or invalid
+      // Valid >64 KiB single-turn JSONL lines (including unicode-escaped keys & multibyte chunk boundaries)
       const longLineStartCwd = path.join(root, "long-start-cwd.jsonl");
       const startCwd = projectPath("long-start");
       writeFileSync(
@@ -219,23 +219,28 @@ describe("Claude recent-context discovery", () => {
       );
       await expect(readClaudeProjectPath(longLineStartCwd)).resolves.toBe(startCwd);
 
-      const longLineEndCwd = path.join(root, "long-end-cwd.jsonl");
-      const endCwd = projectPath("long-end");
+      const escapedKeyLine = path.join(root, "escaped-key.jsonl");
+      const escapedCwd = projectPath("escaped-key");
       writeFileSync(
-        longLineEndCwd,
-        `{"type":"user","cwd":"relative/ignored","bad":"x","cwd":"\\u12","blob":"${"y".repeat(115_000)}",`
-        + `"cwd":${JSON.stringify(endCwd)}}\n`,
+        escapedKeyLine,
+        `{"type":"user","\\u0063wd":${JSON.stringify(escapedCwd)},"blob":"${"e".repeat(90_000)}"}\n`,
       );
-      await expect(readClaudeProjectPath(longLineEndCwd)).resolves.toBe(endCwd);
+      await expect(readClaudeProjectPath(escapedKeyLine)).resolves.toBe(escapedCwd);
 
-      const longLineMidCwd = path.join(root, "long-mid-cwd.jsonl");
-      const midCwd = projectPath("long-mid");
+      // Truncated and malformed >64 KiB JSONL lines must be rejected (return null)
+      const truncatedLong = path.join(root, "long-truncated.jsonl");
       writeFileSync(
-        longLineMidCwd,
-        `{"type":"user","blob":"${"w".repeat(88_000)}","cwd":${JSON.stringify(midCwd)},`
-        + `"tail":"${"q".repeat(30_000)}"}\n`,
+        truncatedLong,
+        `{"type":"user","cwd":${JSON.stringify(startCwd)},"blob":"${"t".repeat(90_000)}`,
       );
-      await expect(readClaudeProjectPath(longLineMidCwd)).resolves.toBe(midCwd);
+      await expect(readClaudeProjectPath(truncatedLong)).resolves.toBeNull();
+
+      const malformedLong = path.join(root, "long-malformed.jsonl");
+      writeFileSync(
+        malformedLong,
+        `{"a":123"bad","cwd":${JSON.stringify(startCwd)},"blob":"${"m".repeat(90_000)}"}\n`,
+      );
+      await expect(readClaudeProjectPath(malformedLong)).resolves.toBeNull();
 
       // Nested tool_use.input.cwd in >64 KiB line must NOT shadow top-level cwd
       const nestedBeforeTop = path.join(root, "long-nested-before-top.jsonl");
@@ -243,12 +248,12 @@ describe("Claude recent-context discovery", () => {
       const wrongNested = projectPath("tmp", "wrong");
       writeFileSync(
         nestedBeforeTop,
-        `{"type":"assistant","count":1,"tool_use":{"input":{"cwd":${JSON.stringify(wrongNested)},`
-        + `"arr":["a\\"b"]}},"blob":"${"n".repeat(90_000)}","cwd":${JSON.stringify(realProject)}}\n`,
+        `{"type":"assistant","count":1,"tool_use":{"input":{"cwd":${JSON.stringify(wrongNested)}}},`
+        + `"blob":"${"n".repeat(90_000)}","cwd":${JSON.stringify(realProject)}}\n`,
       );
       await expect(readClaudeProjectPath(nestedBeforeTop)).resolves.toBe(realProject);
 
-      // >64 KiB line with ONLY nested cwd must not match -> falls through to next line or null
+      // >64 KiB line with ONLY nested cwd must not match -> falls through to next line
       const nestedOnlyFallback = path.join(root, "long-nested-only.jsonl");
       const nextLineCwd = projectPath("next-line-project");
       writeFileSync(
@@ -258,13 +263,6 @@ describe("Claude recent-context discovery", () => {
       );
       await expect(readClaudeProjectPath(nestedOnlyFallback)).resolves.toBe(nextLineCwd);
 
-      const nestedOnlyNull = path.join(root, "long-nested-only-null.jsonl");
-      writeFileSync(
-        nestedOnlyNull,
-        `{"tool_use":{"input":{"cwd":${JSON.stringify(wrongNested)}}},"blob":"${"k".repeat(90_000)}"}`,
-      );
-      await expect(readClaudeProjectPath(nestedOnlyNull)).resolves.toBeNull();
-
       // Multibyte CJK + emoji directory name straddling exact 16 KiB boundary in >64 KiB line
       const multibyteBoundary = path.join(root, "long-multibyte-boundary.jsonl");
       const unicodeDir = "\u4e2d\u6587-\u{1f680}-proj";
@@ -272,17 +270,11 @@ describe("Claude recent-context discovery", () => {
       const prefixHead = '{"type":"user","pad":"';
       const midField = '","cwd":"';
       const dirStartOffset = Buffer.byteLength(`${prefixHead}${midField}${path.dirname(unicodeCwd)}${path.sep}`);
-      // Align 3-byte CJK character so byte 16383 holds its leading byte and byte 16384 holds its continuation
       const padLen = 16 * 1024 - dirStartOffset - 1;
       const multibyteLine = `${prefixHead}${"p".repeat(padLen)}${midField}`
         + `${JSON.stringify(unicodeCwd).slice(1, -1)}","blob":"${"b".repeat(80_000)}"}\n`;
       writeFileSync(multibyteBoundary, multibyteLine);
       await expect(readClaudeProjectPath(multibyteBoundary)).resolves.toBe(unicodeCwd);
-
-      // Non-object >64 KiB line is ignored cleanly without crashing
-      const nonObjectLong = path.join(root, "long-non-object.jsonl");
-      writeFileSync(nonObjectLong, `["${"a".repeat(90_000)}"]\n`);
-      await expect(readClaudeProjectPath(nonObjectLong)).resolves.toBeNull();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

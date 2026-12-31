@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   projectServerRailCommit,
-  sameSet,
   serverRailTopOrder,
   serverRailServerIds,
   serverRailCommitRequestSchema,
@@ -118,9 +117,34 @@ it("rejects obsolete independent order commands and flattens only canonical root
   expect(serverRailServerIds(state)).toEqual(["e", "b", "c", "d", "a"]);
 });
 
-it("sameSet rejects duplicates in either left or right arrays", () => {
-  expect(sameSet(["a", "b"], ["b", "a"])).toBe(true);
-  expect(sameSet(["a", "b"], ["a", "a"])).toBe(false);
-  expect(sameSet(["a", "a"], ["a", "b"])).toBe(false);
-  expect(sameSet(["a"], ["a", "b"])).toBe(false);
+it("rejects same-length duplicate reorder entries through projectServerRailCommit", () => {
+  const state: ServerRailState = { serverIds: ["a", "b"], folderIds: [], folders: {} };
+  const duplicateEntry = projectServerRailCommit(
+    state,
+    {
+      commands: [{
+        kind: "reorder-top-level",
+        entries: [{ kind: "server", id: "a" }, { kind: "server", id: "a" }],
+      }],
+    },
+    () => "unused",
+  );
+  expect(duplicateEntry).toMatchObject({
+    ok: false,
+    error: "top-level entries must match current servers and folders",
+  });
+  const foreignEntry = projectServerRailCommit(
+    state,
+    {
+      commands: [{
+        kind: "reorder-top-level",
+        entries: [{ kind: "server", id: "a" }, { kind: "server", id: "c" }],
+      }],
+    },
+    () => "unused",
+  );
+  expect(foreignEntry).toMatchObject({
+    ok: false,
+    error: "top-level entries must match current servers and folders",
+  });
 });

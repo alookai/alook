@@ -218,6 +218,32 @@ describe("community query contracts", () => {
         { id: "u-alice", name: "Alice", discriminator: "1234", ownerUserId: null },
         { id: "u-eva-lower", name: "éva", discriminator: "2345", ownerUserId: null },
       ])
+
+      // >100 handles in a single json_each query stays strictly under the D1 100-parameter limit
+      const bulkUsers = Array.from({ length: 120 }, (_, idx) => ({
+        id: `u-bulk-${idx}`,
+        name: `User${idx}`,
+        discriminator: String(3000 + idx),
+      }))
+      await seedUsers(db, bulkUsers)
+      await seedServerMembers(
+        db,
+        bulkUsers.map((u, idx) => ({ id: `sm-bulk-${idx}`, serverId: "srv-1", userId: u.id })),
+      )
+      const bulkHandles = bulkUsers.map((u) => ({ name: u.name.toUpperCase(), discriminator: u.discriminator }))
+      captured.length = 0
+      const bulkMembers = await findServerMembersByHandles(db, "srv-1", bulkHandles)
+      expect(captured).toHaveLength(1)
+      expect(captured[0]!.params.length).toBeLessThanOrEqual(2)
+      expect(bulkMembers).toHaveLength(120)
+
+      captured.length = 0
+      const bulkResolved = await getUsersByHandlesInternal(db, bulkHandles)
+      expect(captured).toHaveLength(1)
+      expect(captured[0]!.params.length).toBeLessThanOrEqual(1)
+      expect(bulkResolved).toHaveLength(120)
+      expect(bulkResolved[0]?.id).toBe("u-bulk-0")
+      expect(bulkResolved[119]?.id).toBe("u-bulk-119")
     } finally {
       sqlite.close()
     }

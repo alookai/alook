@@ -95,6 +95,15 @@ describe("extractChannelRefsFromText", () => {
 
     const bareCrTrailing = "```ts\n``` \rtrailing\n/Alook#5620/ignored#9\n```\nCheck /Alook#5620/ok#7"
     expect(extractChannelRefsFromText(bareCrTrailing)).toEqual(["/Alook#5620/ok#7"])
+
+    const strayBacktickBeforeFence = [
+      "It's a `typo",
+      "```",
+      "const x = `template`;",
+      "// see /Alook#5620/secret#1234",
+      "```",
+    ].join("\n")
+    expect(extractChannelRefsFromText(strayBacktickBeforeFence)).toEqual([])
   })
 })
 

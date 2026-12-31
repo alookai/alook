@@ -389,4 +389,23 @@ describe("community notification target query", () => {
     });
     expect(batch.get("missing")).toBeNull();
   });
+
+  it("batch-hydrates >100 message IDs cleanly under the D1 100-parameter bound ceiling", async () => {
+    const ids = Array.from({ length: 120 }, (_, idx) => `msg-bulk-${idx}`);
+    await seedMessages(
+      db,
+      ids.map((id, idx) => ({
+        id,
+        authorId: "author-1",
+        content: `Bulk #${idx}`,
+        channelId: "channel-1",
+        seq: 100 + idx,
+      })),
+    );
+    const result = await getPushNotificationTargetsByIds(db, [...ids, "msg-bulk-missing"]);
+    expect(result.size).toBe(121);
+    expect(result.get("msg-bulk-0")?.content).toBe("Bulk #0");
+    expect(result.get("msg-bulk-119")?.content).toBe("Bulk #119");
+    expect(result.get("msg-bulk-missing")).toBeNull();
+  });
 });

@@ -621,6 +621,137 @@ describe("agy native session activity", () => {
       } finally {
         flakyReader.close();
       }
+
+      // Case 4: concurrent activity() throw + childProgress() sharing one opening handle never crash on closed DB,
+      // and close() during an active statement defers closing until inUse drops to 0.
+      let releaseShared!: () => void;
+      const sharedGate = new Promise<void>((resolve) => {
+        releaseShared = resolve;
+      });
+      let sharedOpens = 0;
+      let sharedClosedCount = 0;
+      let closeDuringQuery = false;
+      let closedInsideAll = -1;
+      const sharedReader = new NativeSessionActivityReader(
+        root,
+        "root-sess",
+        "1.5.18",
+        async (targetPath) => {
+          sharedOpens += 1;
+          const idx = sharedOpens;
+          if (idx === 1) await sharedGate;
+          const realDb = await openNativeExecutionDatabase(targetPath);
+          return {
+            prepare: (sqlText: string) => {
+              const stmt = realDb.prepare(sqlText);
+              return {
+                all: (...params: unknown[]) => {
+                  if (idx === 1 && sqlText.includes("not_fully_idle")) {
+                    throw new Error("concurrent activity failure");
+                  }
+                  if (closeDuringQuery && sqlText.includes("not_fully_idle")) {
+                    closeDuringQuery = false;
+                    sharedReader.close();
+                    closedInsideAll = sharedClosedCount;
+                  }
+                  return stmt.all(...params);
+                },
+              };
+            },
+            close: () => {
+              sharedClosedCount += 1;
+              realDb.close();
+            },
+          };
+        },
+        undefined,
+        true,
+      );
+      try {
+        const pAct = sharedReader.activity();
+        const pChild = sharedReader.childProgress();
+        releaseShared();
+        const [actResult, childResult] = await Promise.allSettled([pAct, pChild]);
+        expect(actResult.status).toBe("rejected");
+        expect(childResult).toEqual({
+          status: "fulfilled",
+          value: [{ conversationId: "child-1", stepCount: 3, lastModifiedTime: "2026-12-31T00:00:01Z" }],
+        });
+        expect(sharedClosedCount).toBe(1);
+
+        // Close mid-query keeps DB open until statement finishes, then closes in finally
+        closeDuringQuery = true;
+        expect(await sharedReader.activity()).toBe("running");
+        expect(closedInsideAll).toBe(1);
+        expect(sharedClosedCount).toBe(2);
+      } finally {
+        sharedReader.close();
+      }
+
+      // Case 5: atomic DB replacement mid-open closes stale handle and serves fresh inode cleanly.
+      let releaseFirstInode!: () => void;
+      const firstInodeGate = new Promise<void>((resolve) => {
+        releaseFirstInode = resolve;
+      });
+      let firstOpenStarted!: () => void;
+      const firstOpenEntered = new Promise<void>((resolve) => {
+        firstOpenStarted = resolve;
+      });
+      let inodeOpens = 0;
+      let staleClosed = 0;
+      const inodeReader = new NativeSessionActivityReader(
+        root,
+        "root-sess",
+        "1.5.18",
+        async (targetPath) => {
+          inodeOpens += 1;
+          const openIdx = inodeOpens;
+          if (openIdx === 1) {
+            const staleDb = await openNativeExecutionDatabase(targetPath);
+            firstOpenStarted();
+            await firstInodeGate;
+            return {
+              prepare: (sqlText: string) => staleDb.prepare(sqlText),
+              close: () => {
+                staleClosed += 1;
+                staleDb.close();
+              },
+            };
+          }
+          return openNativeExecutionDatabase(targetPath);
+        },
+        undefined,
+        true,
+      );
+      try {
+        const pFirst = inodeReader.activity();
+        await firstOpenEntered;
+
+        const staged = join(directory, "replaced-mid-open.db");
+        const nextDb = new DatabaseSync(staged);
+        try {
+          nextDb.exec(
+            "CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,status TEXT,not_fully_idle INTEGER)",
+          );
+          nextDb.prepare("INSERT INTO conversation_summaries VALUES(?,?,?)")
+            .run("root-sess", "CASCADE_RUN_STATUS_IDLE", 0);
+        } finally {
+          nextDb.close();
+        }
+        renameSync(staged, dbPath);
+
+        const pSecond = inodeReader.activity();
+        releaseFirstInode();
+        const [firstStatus, secondStatus] = await Promise.all([pFirst, pSecond]);
+        expect(firstStatus).toBe("idle");
+        expect(secondStatus).toBe("idle");
+        expect(staleClosed).toBe(1);
+        const opensAfterRace = inodeOpens;
+        expect(await inodeReader.activity()).toBe("idle");
+        expect(inodeOpens).toBe(opensAfterRace);
+      } finally {
+        inodeReader.close();
+      }
     },
   );
 });

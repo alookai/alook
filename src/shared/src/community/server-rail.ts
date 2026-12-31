@@ -130,7 +130,7 @@ function sameArray(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
-export function sameSet(left: readonly string[], right: readonly string[]): boolean {
+function sameSet(left: readonly string[], right: readonly string[]): boolean {
   if (left.length !== right.length) return false;
   const leftSet = new Set(left);
   if (leftSet.size !== left.length) return false;

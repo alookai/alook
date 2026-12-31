@@ -23,76 +23,63 @@ const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s<>()[\]"']+/gi
 
 const CHANNEL_REF_PRECHECK_RE = /#\d{4}|\/\.(?:dm|group|work)\//
 
-function stripCodeForChannelRefs(text: string): string {
-  const hasBacktick = text.includes("`")
-  const hasFenceCandidate = text.includes("```") || text.includes("~~~")
-  if (!hasBacktick && !hasFenceCandidate) return text
+function stripFencedCodeBlocks(text: string): string {
   const n = text.length
-  const backticks = hasBacktick ? createBacktickScanState() : undefined
   let out = ""
   let plainStart = 0
   let i = 0
-  let atLineStart = true
   while (i < n) {
-    if (atLineStart && hasFenceCandidate) {
-      const nextNl = text.indexOf("\n", i)
-      const lineEnd = nextNl === -1 ? n : nextNl
-      const indent = skipLeadingIndent(text, i, lineEnd)
-      if (nextNl !== -1 && indent - i <= 3) {
-        const fence = getCodeFenceOpenerAt(text, indent, lineEnd)
-        if (fence) {
-          if (i > plainStart) out += text.slice(plainStart, i)
-          out += "\n"
-          i = findCodeFenceEnd(text, i, fence.charCode, fence.len)
-          plainStart = i
-          atLineStart = true
-          continue
-        }
-      }
-      atLineStart = false
-    }
-    if (!hasBacktick) {
-      const nextNl = text.indexOf("\n", i)
-      if (nextNl === -1) break
-      i = nextNl + 1
-      atLineStart = true
-      continue
-    }
-    const c = text.charCodeAt(i)
-    if (c === 10) {
-      atLineStart = true
-      i += 1
-      continue
-    }
-    if (c === 96) {
-      let run = 1
-      while (i + run < n && text.charCodeAt(i + run) === 96) run += 1
-      const closeEnd = findMatchingBacktickClose(text, i + run, run, backticks)
-      if (closeEnd !== -1) {
+    const nextNl = text.indexOf("\n", i)
+    const lineEnd = nextNl === -1 ? n : nextNl
+    const indent = skipLeadingIndent(text, i, lineEnd)
+    if (nextNl !== -1 && indent - i <= 3) {
+      const fence = getCodeFenceOpenerAt(text, indent, lineEnd)
+      if (fence) {
         if (i > plainStart) out += text.slice(plainStart, i)
-        out += " "
-        i = closeEnd
+        out += "\n"
+        i = findCodeFenceEnd(text, i, fence.charCode, fence.len)
         plainStart = i
-      } else {
-        i += run
-      }
-      continue
-    }
-    const nextBacktick = text.indexOf("`", i + 1)
-    if (hasFenceCandidate) {
-      const nextNl = text.indexOf("\n", i + 1)
-      if (nextNl !== -1 && (nextBacktick === -1 || nextNl < nextBacktick)) {
-        i = nextNl + 1
-        atLineStart = true
         continue
       }
     }
-    if (nextBacktick === -1) break
-    i = nextBacktick
+    if (nextNl === -1) break
+    i = nextNl + 1
   }
   if (plainStart === 0) return text
   if (plainStart < n) out += text.slice(plainStart)
   return out
+}
+
+function stripInlineCodeSpans(text: string): string {
+  const n = text.length
+  const backticks = createBacktickScanState()
+  let out = ""
+  let plainStart = 0
+  let i = text.indexOf("`")
+  while (i !== -1 && i < n) {
+    let run = 1
+    while (i + run < n && text.charCodeAt(i + run) === 96) run += 1
+    const closeEnd = findMatchingBacktickClose(text, i + run, run, backticks)
+    if (closeEnd !== -1) {
+      if (i > plainStart) out += text.slice(plainStart, i)
+      out += " "
+      i = closeEnd
+      plainStart = i
+    } else {
+      i += run
+    }
+    i = text.indexOf("`", i)
+  }
+  if (plainStart === 0) return text
+  if (plainStart < n) out += text.slice(plainStart)
+  return out
+}
+
+function stripCodeForChannelRefs(text: string): string {
+  const strippedFences = text.includes("```") || text.includes("~~~")
+    ? stripFencedCodeBlocks(text)
+    : text
+  return strippedFences.includes("`") ? stripInlineCodeSpans(strippedFences) : strippedFences
 }
 
 export function extractChannelRefsFromText(content: string): string[] {

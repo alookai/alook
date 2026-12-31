@@ -176,6 +176,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
   }
 
   protected override async admitInitialPrompt(input: LaneStartInput, sessionId: string): Promise<LaneAdmission> {
+    this.activityReader?.close?.();
     this.activityReader = this.options.activityReader
       ?? new NativeSessionActivityReader(
         this.stateHome,
@@ -274,6 +275,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
     await this.executionRead?.catch(() => undefined);
     await this.activityRead;
     this.activityReader?.close?.();
+    this.activityReader = undefined;
   }
 
   protected override async handshake(ctx: AdapterLaunchContext): Promise<void> {
