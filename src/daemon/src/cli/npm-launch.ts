@@ -1,10 +1,16 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { readPathEnv } from "@alook/shared/child-env";
+import { isSafeAbsoluteWindowsPath, readEnvCaseInsensitive } from "./shell-environment.js";
 
 const MAX_SHIM_BYTES = 8 * 1024;
 const WIN_SHELL_META_RE = /[\x00-\x1f"&|<>^]/;
-const WIN_SHIM_DIR_PREFIXES = ["%~dp0\\", "%~dp0/", "%~dp0", "%dp0%\\", "%dp0%/", "%dp0%", "$basedir/", "${basedir}/", ".\\", "./"] as const;
+const WIN_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
+const BATCH_ASSIGN_PREFIX_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const NPM_JS_BASENAME_RE = /^npm(?:[-.]cli)?\.(?:c|m)?js$/;
+const WIN_SHIM_DIR_PREFIXES = ["%~dp0", "%dp0%", ".\\", "./"] as const;
+const WIN_NPM_CLI_REL = path.win32.join("node_modules", "npm", "bin", "npm-cli.js");
+const WIN_NPM_DIR_CANDIDATES = [WIN_NPM_CLI_REL, "npm.exe", "npm.cmd", "npm.bat"] as const;
 
 export interface NpmLaunchCommand {
   file: string;
@@ -18,7 +24,7 @@ export interface NpmLaunchFileProbe {
   realpath?(filePath: string): string | null;
 }
 
-export function readBoundedShimText(filePath: string, maxBytes: number = MAX_SHIM_BYTES): string | null {
+function readBoundedShimText(filePath: string, maxBytes: number): string | null {
   try {
     const stat = fs.statSync(filePath);
     if (!stat.isFile() || stat.size === 0 || stat.size > maxBytes) return null;
@@ -30,29 +36,29 @@ export function readBoundedShimText(filePath: string, maxBytes: number = MAX_SHI
 
 const defaultNpmLaunchFileProbe: NpmLaunchFileProbe = {
   isFile(filePath) {
-    try { return fs.statSync(filePath).isFile(); } catch { return false; }
+    try {
+      return fs.statSync(filePath).isFile();
+    } catch {
+      return false;
+    }
   },
   isExecutable(filePath) {
-    try { fs.accessSync(filePath, fs.constants.X_OK); return true; } catch { return false; }
+    try {
+      fs.accessSync(filePath, fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
   },
   readFileText: readBoundedShimText,
   realpath(filePath) {
-    try { return fs.realpathSync(filePath); } catch { return null; }
+    try {
+      return fs.realpathSync(filePath);
+    } catch {
+      return null;
+    }
   },
 };
-
-function readEnvCaseInsensitive(env: Readonly<NodeJS.ProcessEnv>, name: string): string | undefined {
-  const upper = name.toUpperCase();
-  for (const [key, value] of Object.entries(env)) {
-    if (key.toUpperCase() === upper && value !== undefined && value.length > 0) return value;
-  }
-  return undefined;
-}
-
-function pathEnvironmentKey(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
-  if (platform !== "win32") return "PATH";
-  return Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
-}
 
 function unquoteEntry(raw: string, platform: NodeJS.Platform): string {
   const trimmed = raw.trim();
@@ -62,8 +68,7 @@ function unquoteEntry(raw: string, platform: NodeJS.Platform): string {
 function isSafeLaunchPath(filePath: string, platform: NodeJS.Platform): boolean {
   if (!filePath || filePath.includes("\0") || /[\r\n]/.test(filePath)) return false;
   if (platform !== "win32") return path.posix.isAbsolute(filePath);
-  if (filePath.startsWith("\\\\") || filePath.startsWith("//")) return false;
-  return /^[A-Za-z]:[\\/]/.test(filePath) && !WIN_SHELL_META_RE.test(filePath);
+  return isSafeAbsoluteWindowsPath(filePath) && !WIN_SHELL_META_RE.test(filePath);
 }
 
 function normalizePathEntry(value: string, platform: NodeJS.Platform): string {
@@ -84,13 +89,50 @@ export function envWithNodeDirOnPath(
   const nodeDir = pathApi.dirname(nodePath);
   if (!nodeDir) return { ...env };
 
-  const key = pathEnvironmentKey(env, platform);
-  const existing = env[key];
-  const entries = existing ? existing.split(pathApi.delimiter).filter((entry) => entry.length > 0) : [];
+  const matchingKeys = platform === "win32"
+    ? Object.keys(env).filter((key) => key.toUpperCase() === "PATH")
+    : ["PATH"];
+  const key = platform === "win32"
+    ? (matchingKeys.find((k) => (env[k]?.length ?? 0) > 0) ?? matchingKeys[0] ?? "PATH")
+    : "PATH";
+  const existing = platform === "win32" ? readPathEnv(env) : env[key];
+  const entries = existing
+    ? existing.split(pathApi.delimiter).filter((entry) => entry.length > 0)
+    : [];
   const target = normalizePathEntry(nodeDir, platform);
-  if (entries[0] && normalizePathEntry(entries[0], platform) === target) return { ...env };
-  const nextEntries = [nodeDir, ...entries.filter((entry) => normalizePathEntry(entry, platform) !== target)];
-  return { ...env, [key]: nextEntries.join(pathApi.delimiter) };
+  const hasDuplicatePathKeys = platform === "win32" && matchingKeys.length > 1;
+  if (!hasDuplicatePathKeys && entries[0] && normalizePathEntry(entries[0], platform) === target) {
+    return { ...env };
+  }
+  const nextEntries = [
+    nodeDir,
+    ...entries.filter((entry) => normalizePathEntry(entry, platform) !== target),
+  ];
+  const nextEnv: NodeJS.ProcessEnv = { ...env };
+  if (platform === "win32") {
+    for (const dupKey of matchingKeys) delete nextEnv[dupKey];
+  }
+  nextEnv[key] = nextEntries.join(pathApi.delimiter);
+  return nextEnv;
+}
+
+function dirsWithRealpath(
+  filePath: string,
+  platform: NodeJS.Platform,
+  probe: NpmLaunchFileProbe,
+): string[] {
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  const dirs: string[] = [];
+  for (const candidate of [filePath, probe.realpath?.(filePath)]) {
+    if (!candidate || !isSafeLaunchPath(candidate, platform)) continue;
+    const dir = pathApi.dirname(candidate);
+    if (!dir) continue;
+    const key = normalizePathEntry(dir, platform);
+    if (!dirs.some((existing) => normalizePathEntry(existing, platform) === key)) {
+      dirs.push(dir);
+    }
+  }
+  return dirs;
 }
 
 function tokenizeShimText(text: string): string[] {
@@ -102,32 +144,38 @@ function tokenizeShimText(text: string): string[] {
   return tokens;
 }
 
+function stripBatchAssignment(raw: string): string {
+  const stripped = raw.trim().replace(BATCH_ASSIGN_PREFIX_RE, "").trim();
+  return stripped.replace(/^(["'])(.*)\1$/, "$2").trim();
+}
+
 function isVerifiedWinNpmCli(candidate: string, probe: NpmLaunchFileProbe): string | null {
   if (!isSafeLaunchPath(candidate, "win32") || candidate.includes("%")) return null;
   const normalized = path.win32.normalize(candidate);
-  if (!isSafeLaunchPath(normalized, "win32") || path.win32.basename(normalized).toLowerCase() !== "npm-cli.js") return null;
+  if (!isSafeLaunchPath(normalized, "win32")) return null;
+  if (path.win32.basename(normalized).toLowerCase() !== "npm-cli.js") return null;
   return probe.isFile(normalized) ? normalized : null;
 }
 
 function adjacentWinNpmCli(dir: string, probe: NpmLaunchFileProbe): string | null {
-  return isVerifiedWinNpmCli(path.win32.join(dir, "node_modules", "npm", "bin", "npm-cli.js"), probe);
+  return isVerifiedWinNpmCli(path.win32.join(dir, WIN_NPM_CLI_REL), probe);
 }
 
-function stripWinShimPrefix(token: string): string | null {
+function stripWinShimPrefix(
+  token: string,
+): { matched: true; tail: string | null } | { matched: false } {
   const lower = token.toLowerCase();
   for (const prefix of WIN_SHIM_DIR_PREFIXES) {
-    if (lower.startsWith(prefix)) return token.slice(prefix.length);
+    if (!lower.startsWith(prefix)) continue;
+    const tail = token.slice(prefix.length).replace(/^[\\/]+/, "");
+    if (!tail || WIN_DRIVE_PREFIX_RE.test(tail)) return { matched: true, tail: null };
+    return { matched: true, tail };
   }
-  return null;
+  return { matched: false };
 }
 
 function resolveWinCmdShimToNpmCli(cmdPath: string, probe: NpmLaunchFileProbe): string | null {
-  const dirs = [path.win32.dirname(cmdPath)];
-  const real = probe.realpath?.(cmdPath);
-  if (real && isSafeLaunchPath(real, "win32")) {
-    const realDir = path.win32.dirname(real);
-    if (realDir.toLowerCase() !== dirs[0]!.toLowerCase()) dirs.push(realDir);
-  }
+  const dirs = dirsWithRealpath(cmdPath, "win32", probe);
   for (const dir of dirs) {
     const direct = adjacentWinNpmCli(dir, probe);
     if (direct) return direct;
@@ -136,18 +184,23 @@ function resolveWinCmdShimToNpmCli(cmdPath: string, probe: NpmLaunchFileProbe): 
   const text = probe.readFileText?.(cmdPath, MAX_SHIM_BYTES);
   if (!text) return null;
   for (const rawToken of tokenizeShimText(text)) {
-    const token = rawToken.trim();
+    const token = stripBatchAssignment(rawToken);
     if (!token || WIN_SHELL_META_RE.test(token)) continue;
-    const relativeTail = stripWinShimPrefix(token);
-    const candidates = relativeTail !== null ? dirs.map((dir) => path.win32.resolve(dir, relativeTail)) : [token];
+    const prefixed = stripWinShimPrefix(token);
+    if (prefixed.matched && prefixed.tail === null) continue;
+    const candidates = prefixed.matched
+      ? dirs.map((dir) => path.win32.resolve(dir, prefixed.tail!))
+      : [token];
     for (const candidate of candidates) {
       const cli = isVerifiedWinNpmCli(candidate, probe);
       if (cli) return cli;
       if (isSafeLaunchPath(candidate, "win32") && !candidate.includes("%")) {
         const ext = path.win32.extname(candidate).toLowerCase();
         if (ext === ".cmd" || ext === ".bat") {
-          const hop = adjacentWinNpmCli(path.win32.dirname(path.win32.normalize(candidate)), probe);
-          if (hop) return hop;
+          for (const hopDir of dirsWithRealpath(path.win32.normalize(candidate), "win32", probe)) {
+            const hop = adjacentWinNpmCli(hopDir, probe);
+            if (hop) return hop;
+          }
         }
       }
     }
@@ -155,25 +208,16 @@ function resolveWinCmdShimToNpmCli(cmdPath: string, probe: NpmLaunchFileProbe): 
   return null;
 }
 
-function siblingNpmCandidates(nodePath: string, platform: NodeJS.Platform, probe: NpmLaunchFileProbe): string[] {
+function siblingNpmCandidates(
+  nodePath: string,
+  platform: NodeJS.Platform,
+  probe: NpmLaunchFileProbe,
+): string[] {
   const pathApi = platform === "win32" ? path.win32 : path.posix;
-  const nodePaths: string[] = [];
-  for (const p of [nodePath, probe.realpath?.(nodePath)]) {
-    if (!p || !isSafeLaunchPath(p, platform)) continue;
-    const key = normalizePathEntry(p, platform);
-    if (!nodePaths.some((existing) => normalizePathEntry(existing, platform) === key)) nodePaths.push(p);
-  }
   const out: string[] = [];
-  for (const resolvedNode of nodePaths) {
-    const nodeDir = pathApi.dirname(resolvedNode);
-    if (!nodeDir) continue;
+  for (const nodeDir of dirsWithRealpath(nodePath, platform, probe)) {
     if (platform === "win32") {
-      out.push(
-        pathApi.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"),
-        pathApi.join(nodeDir, "npm.exe"),
-        pathApi.join(nodeDir, "npm.cmd"),
-        pathApi.join(nodeDir, "npm.bat"),
-      );
+      for (const rel of WIN_NPM_DIR_CANDIDATES) out.push(pathApi.join(nodeDir, rel));
     } else {
       out.push(
         pathApi.resolve(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
@@ -190,12 +234,21 @@ function launchFromNpmPath(args: {
   nodePath: string;
   probe: NpmLaunchFileProbe;
   requireExecutable: boolean;
+  requireNpmJsBasename?: boolean;
 }): NpmLaunchCommand | null {
   const pathApi = args.platform === "win32" ? path.win32 : path.posix;
   const cleaned = unquoteEntry(args.npmPath, args.platform);
   if (!isSafeLaunchPath(cleaned, args.platform) || !args.probe.isFile(cleaned)) return null;
   const extension = pathApi.extname(cleaned).toLowerCase();
-  if ([".js", ".cjs", ".mjs"].includes(extension)) return { file: args.nodePath, prefixArgs: [cleaned] };
+  if ([".js", ".cjs", ".mjs"].includes(extension)) {
+    if (
+      args.requireNpmJsBasename
+      && !NPM_JS_BASENAME_RE.test(pathApi.basename(cleaned).toLowerCase())
+    ) {
+      return null;
+    }
+    return { file: args.nodePath, prefixArgs: [cleaned] };
+  }
   if (args.platform === "win32") {
     if (extension === ".exe") return { file: cleaned, prefixArgs: [] };
     if (extension === ".cmd" || extension === ".bat") {
@@ -234,15 +287,21 @@ export function resolveNpmLaunchCommand(options: {
   const platform = options.platform ?? process.platform;
   const nodePath = options.nodePath ?? process.execPath;
   const probe = options.probe ?? defaultNpmLaunchFileProbe;
-  const tryCandidate = (npmPath: string): NpmLaunchCommand | null => launchFromNpmPath({
-    npmPath, platform, nodePath, probe, requireExecutable: platform !== "win32",
-  });
+  const tryCandidate = (npmPath: string, requireNpmJsBasename = false): NpmLaunchCommand | null =>
+    launchFromNpmPath({
+      npmPath,
+      platform,
+      nodePath,
+      probe,
+      requireExecutable: platform !== "win32",
+      requireNpmJsBasename,
+    });
 
   const inherited = options.npmExecPath ?? (
     platform === "win32" ? readEnvCaseInsensitive(env, "npm_execpath") : env.npm_execpath
   );
   if (inherited) {
-    const launch = tryCandidate(inherited);
+    const launch = tryCandidate(inherited, true);
     if (launch) return launch;
   }
 
@@ -253,7 +312,7 @@ export function resolveNpmLaunchCommand(options: {
 
   const pathApi = platform === "win32" ? path.win32 : path.posix;
   const names = platform === "win32" ? ["npm.exe", "npm.cmd", "npm.bat"] : ["npm"];
-  const pathValue = platform === "win32" ? readPathEnv(env) : env[pathEnvironmentKey(env, platform)];
+  const pathValue = readPathEnv(env);
   for (const rawDir of pathValue?.split(pathApi.delimiter) ?? []) {
     const directory = unquoteEntry(rawDir, platform);
     if (!isSafeLaunchPath(directory, platform)) continue;
@@ -265,12 +324,14 @@ export function resolveNpmLaunchCommand(options: {
 
   if (platform === "win32") {
     for (const directory of windowsFallbackNpmDirs(env)) {
-      for (const rel of [path.win32.join("node_modules", "npm", "bin", "npm-cli.js"), "npm.exe", "npm.cmd", "npm.bat"]) {
+      for (const rel of WIN_NPM_DIR_CANDIDATES) {
         const launch = tryCandidate(path.win32.join(directory, rel));
         if (launch) return launch;
       }
     }
   }
 
-  throw new Error("npm launch context unavailable and no safe npm executable was found on PATH or beside Node; daemon remains online");
+  throw new Error(
+    "npm launch context unavailable and no safe npm executable was found on PATH or beside Node; daemon remains online",
+  );
 }

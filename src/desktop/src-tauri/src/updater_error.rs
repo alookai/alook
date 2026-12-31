@@ -20,23 +20,36 @@ fn classify_http_status(code: u16) -> &'static str {
 
 fn extract_http_status_from_network_message(msg: &str) -> Option<u16> {
     let lower = msg.to_ascii_lowercase();
-    let idx = lower.find("status")?;
-    let rest = &lower[idx + "status".len()..];
-    let trimmed = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ':');
-    let digits: String = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.len() != 3 {
-        return None;
+    for (idx, _) in lower.match_indices("status") {
+        let rest = &lower[idx + "status".len()..];
+        let trimmed = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ':');
+        let digit_len = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digit_len != 3 {
+            continue;
+        }
+        let after = &trimmed[digit_len..];
+        if after
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+        {
+            continue;
+        }
+        if let Ok(code) = trimmed[..digit_len].parse::<u16>() {
+            if (100..=599).contains(&code) {
+                return Some(code);
+            }
+        }
     }
-    digits
-        .parse::<u16>()
-        .ok()
-        .filter(|&code| (100..=599).contains(&code))
+    None
 }
 
-fn classify_error_chain_text(err: &dyn StdError) -> Option<&'static str> {
-    let mut cur: Option<&dyn StdError> = Some(err);
+fn classify_error_source_chain(mut cur: Option<&(dyn StdError + 'static)>) -> Option<&'static str> {
     for _ in 0..8 {
         let Some(node) = cur else { break };
+        if node.is::<rustls::Error>() {
+            return Some("tls");
+        }
         let lower = node.to_string().to_ascii_lowercase();
         if lower.contains("dns")
             || lower.contains("failed to lookup address")
@@ -51,9 +64,6 @@ fn classify_error_chain_text(err: &dyn StdError) -> Option<&'static str> {
             || lower.contains("ssl")
             || lower.contains("certificate")
             || lower.contains("handshake")
-            || lower.contains("rustls")
-            || lower.contains("webpki")
-            || lower.contains("x509")
         {
             return Some("tls");
         }
@@ -69,14 +79,14 @@ fn classify_reqwest_error(err: &reqwest::Error) -> &'static str {
     if let Some(status) = err.status() {
         return classify_http_status(status.as_u16());
     }
-    if let Some(kind) = classify_error_chain_text(err) {
+    if err.is_decode() {
+        return "invalid_json";
+    }
+    if let Some(kind) = classify_error_source_chain(err.source()) {
         return kind;
     }
     if err.is_connect() {
         return "connect";
-    }
-    if err.is_decode() {
-        return "invalid_json";
     }
     "network"
 }
@@ -194,7 +204,7 @@ mod tests {
     }
 
     #[derive(Debug)]
-    struct DummyErr(&'static str, Option<Box<DummyErr>>);
+    struct DummyErr(&'static str, Option<Box<dyn StdError + 'static>>);
     impl fmt::Display for DummyErr {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.write_str(self.0)
@@ -202,7 +212,7 @@ mod tests {
     }
     impl StdError for DummyErr {
         fn source(&self) -> Option<&(dyn StdError + 'static)> {
-            self.1.as_deref().map(|e| e as &dyn StdError)
+            self.1.as_deref()
         }
     }
 
@@ -233,7 +243,24 @@ mod tests {
             (UpdaterError::TargetNotFound(pii_url.into()), "target_not_found"),
             (UpdaterError::TargetsNotFound(vec![pii_url.into()]), "target_not_found"),
             (
-                UpdaterError::Network(format!("Download request failed with status: 429 Too Many Requests ({pii_url})")),
+                UpdaterError::Network(format!(
+                    "Download request failed with status: 429 Too Many Requests ({pii_url})"
+                )),
+                "http_429",
+            ),
+            (
+                UpdaterError::Network(
+                    "https://status.example.com/release failed with status: 503 Service Unavailable"
+                        .into(),
+                ),
+                "http_5xx",
+            ),
+            (
+                UpdaterError::Network("download failed status: 500ms elapsed".into()),
+                "network",
+            ),
+            (
+                UpdaterError::Network("status 429".into()),
                 "http_429",
             ),
             (
@@ -316,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn classifies_dns_and_tls_from_nested_error_source_chain() {
+    fn classifies_dns_and_tls_from_source_chain_without_url_false_positives() {
         let dns = DummyErr(
             "error sending request for url (https://alice@secret.internal/)",
             Some(Box::new(DummyErr(
@@ -324,19 +351,25 @@ mod tests {
                 None,
             ))),
         );
-        assert_eq!(classify_error_chain_text(&dns), Some("dns"));
+        assert_eq!(classify_error_source_chain(dns.source()), Some("dns"));
 
-        let tls = DummyErr(
+        // Typed rustls::Error alert (Display is "received fatal alert: ProtocolVersion",
+        // containing none of "tls"/"ssl"/"certificate"/"handshake").
+        let rustls_wrapped = DummyErr(
             "client error (Connect)",
-            Some(Box::new(DummyErr(
-                "invalid peer certificate: UnknownIssuer (rustls)",
-                None,
+            Some(Box::new(rustls::Error::AlertReceived(
+                rustls::AlertDescription::ProtocolVersion,
             ))),
         );
-        assert_eq!(classify_error_chain_text(&tls), Some("tls"));
+        assert_eq!(classify_error_source_chain(rustls_wrapped.source()), Some("tls"));
 
-        let other = DummyErr("connection refused", None);
-        assert_eq!(classify_error_chain_text(&other), None);
+        // Outer error embeds URL containing "ddns"/"ssl"/"tls", inner error is plain connect refused:
+        // walking from err.source() skips outer URL and avoids false-positive dns/tls classification.
+        let url_false_positive = DummyErr(
+            "error sending request for url (https://ddns.ssl.tls.example.com/update.json)",
+            Some(Box::new(DummyErr("connection refused", None))),
+        );
+        assert_eq!(classify_error_source_chain(url_false_positive.source()), None);
     }
 
     #[tokio::test]
@@ -344,7 +377,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
 
-        async fn serve_once(response: &'static str, delay_ms: u64) -> String {
+        async fn serve_once(path: &'static str, response: &'static str, delay_ms: u64) -> String {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
             tokio::spawn(async move {
@@ -358,7 +391,7 @@ mod tests {
                     let _ = stream.shutdown().await;
                 }
             });
-            format!("http://{addr}/manifest.json")
+            format!("http://{addr}{path}")
         }
 
         let client = reqwest::Client::builder()
@@ -372,18 +405,25 @@ mod tests {
             ("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n", "http_5xx"),
             ("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", "http_4xx"),
         ] {
-            let url = serve_once(resp, 0).await;
+            let url = serve_once("/manifest.json", resp, 0).await;
             let err = client.get(&url).send().await.unwrap().error_for_status().unwrap_err();
             assert_eq!(classify_updater_error(&UpdaterError::Reqwest(err)), expected);
         }
 
         // Timeout
-        let slow_url = serve_once("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}", 500).await;
+        let slow_url =
+            serve_once("/manifest.json", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}", 500)
+                .await;
         let timeout_err = client.get(&slow_url).send().await.unwrap_err();
         assert_eq!(classify_updater_error(&UpdaterError::Reqwest(timeout_err)), "timeout");
 
-        // Invalid JSON decode
-        let bad_json_url = serve_once("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nnot", 0).await;
+        // Invalid JSON decode on URL containing ddns/ssl/tls tokens must stay "invalid_json"
+        let bad_json_url = serve_once(
+            "/ddns/ssl/tls/certificate/manifest.json",
+            "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nnot",
+            0,
+        )
+        .await;
         let decode_err = client
             .get(&bad_json_url)
             .send()
@@ -394,12 +434,12 @@ mod tests {
             .unwrap_err();
         assert_eq!(classify_updater_error(&UpdaterError::Reqwest(decode_err)), "invalid_json");
 
-        // Connect refused on closed local port
+        // Connect refused on closed local port with ddns/ssl/tls URL tokens must stay "connect"
         let closed_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let closed_addr = closed_listener.local_addr().unwrap();
         drop(closed_listener);
         let connect_err = client
-            .get(format!("http://{closed_addr}/manifest.json"))
+            .get(format!("http://{closed_addr}/ddns/ssl/tls/manifest.json"))
             .send()
             .await
             .unwrap_err();

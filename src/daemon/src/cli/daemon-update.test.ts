@@ -43,7 +43,6 @@ import {
   type DaemonUpdateStatusEvent,
   type NpmLaunchFileProbe,
 } from "./daemon-self-update";
-import { readBoundedShimText } from "./npm-launch";
 import { createSelfUpdateCommandListener } from "../daemon/self-update-command";
 
 const machineId = "cm_update_unit_123456";
@@ -564,9 +563,30 @@ describe("daemon self-update lifecycle", () => {
     const shimCmd = "C:\\Users\\dev\\scoop\\shims\\npm.cmd";
     const targetCli = "C:\\Users\\dev\\scoop\\apps\\nodejs\\current\\node_modules\\npm\\bin\\npm-cli.js";
     const hopCmd = "C:\\Users\\dev\\scoop\\apps\\nodejs\\current\\npm.cmd";
+    const linkHopCmd = "C:\\Users\\dev\\links\\npm.cmd";
     const files = new Set([shimCmd, targetCli]);
 
-    // 1) Relative %~dp0 shim target
+    // 1) Relative %~dp0 shim target (including double-backslash prefix and SET assignment form)
+    for (const shimBody of [
+      '@echo off\r\n"%~dp0\\..\\apps\\nodejs\\current\\node_modules\\npm\\bin\\npm-cli.js" %*\r\n',
+      '@echo off\r\n"%~dp0\\\\..\\apps\\nodejs\\current\\node_modules\\npm\\bin\\npm-cli.js" %*\r\n',
+      '@echo off\r\nSET "NPM_CLI_JS=%~dp0\\..\\apps\\nodejs\\current\\node_modules\\npm\\bin\\npm-cli.js"\r\n',
+      '@echo off\r\nSET "NPM_CLI_JS=\'%~dp0\\..\\apps\\nodejs\\current\\node_modules\\npm\\bin\\npm-cli.js\'"\r\n',
+    ]) {
+      expect(resolveNpmLaunchCommand({
+        env: { PATH: "C:\\Users\\dev\\scoop\\shims" },
+        platform: "win32",
+        nodePath: "C:\\node\\node.exe",
+        probe: {
+          isFile: (f) => files.has(f),
+          isExecutable: () => false,
+          readFileText: (f) => (f === shimCmd ? shimBody : null),
+          realpath: () => null,
+        },
+      })).toEqual({ file: "C:\\node\\node.exe", prefixArgs: [targetCli] });
+    }
+
+    // 2) 1-hop .cmd shim (direct and symlinked via realpath)
     expect(resolveNpmLaunchCommand({
       env: { PATH: "C:\\Users\\dev\\scoop\\shims" },
       platform: "win32",
@@ -574,14 +594,10 @@ describe("daemon self-update lifecycle", () => {
       probe: {
         isFile: (f) => files.has(f),
         isExecutable: () => false,
-        readFileText: (f) => f === shimCmd
-          ? '@echo off\r\n"%~dp0\\..\\apps\\nodejs\\current\\node_modules\\npm\\bin\\npm-cli.js" %*\r\n'
-          : null,
-        realpath: () => null,
+        readFileText: (f) => (f === shimCmd ? `@"${hopCmd}" %*\r\n` : null),
       },
     })).toEqual({ file: "C:\\node\\node.exe", prefixArgs: [targetCli] });
 
-    // 2) 1-hop .cmd shim (Scoop wrapper pointing at real npm.cmd)
     expect(resolveNpmLaunchCommand({
       env: { PATH: "C:\\Users\\dev\\scoop\\shims" },
       platform: "win32",
@@ -589,14 +605,16 @@ describe("daemon self-update lifecycle", () => {
       probe: {
         isFile: (f) => files.has(f),
         isExecutable: () => false,
-        readFileText: (f) => f === shimCmd ? `@"${hopCmd}" %*\r\n` : null,
+        readFileText: (f) => (f === shimCmd ? `@"${linkHopCmd}" %*\r\n` : null),
+        realpath: (f) => (f === linkHopCmd ? hopCmd : null),
       },
     })).toEqual({ file: "C:\\node\\node.exe", prefixArgs: [targetCli] });
 
-    // 3) Rejects non-npm-cli.js, UNC path, NUL, and shell-control chars in shim or env
+    // 3) Rejects non-npm-cli.js, UNC, NUL, shell-control chars, and drive-root escape after %~dp0
     const evilFiles = new Set([
       shimCmd,
       "C:\\evil\\not-npm.js",
+      "C:\\evil\\npm-cli.js",
       "\\\\evil\\share\\node_modules\\npm\\bin\\npm-cli.js",
       "C:\\bad&calc\\npm-cli.js",
     ]);
@@ -606,6 +624,8 @@ describe("daemon self-update lifecycle", () => {
       '"C:\\bad&calc\\npm-cli.js" %*',
       '"%UNEXPANDED%\\npm-cli.js" %*',
       '"C:\\tools\\npm-cli.js\0evil" %*',
+      '"%~dp0C:\\evil\\npm-cli.js" %*',
+      '"%~dp0\\C:\\evil\\npm-cli.js" %*',
     ]) {
       expect(() => resolveNpmLaunchCommand({
         env: { PATH: "C:\\Users\\dev\\scoop\\shims", NPM_EXECPATH: "\\\\evil\\share\\npm-cli.js" },
@@ -645,18 +665,36 @@ describe("daemon self-update lifecycle", () => {
         realpath: (f) => (f === shimCmd ? realCmd : null),
       },
     })).toEqual({ file: "C:\\node\\node.exe", prefixArgs: [realCli] });
+  });
 
-    // 5) Bounded shim reader accepts small files and rejects empty, oversized, and missing files
-    const smallShim = path.join(baseDir, "small.cmd");
-    const emptyShim = path.join(baseDir, "empty.cmd");
-    const bigShim = path.join(baseDir, "big.cmd");
-    fs.writeFileSync(smallShim, "@echo off\r\n");
-    fs.writeFileSync(emptyShim, "");
-    fs.writeFileSync(bigShim, "a".repeat(9 * 1024));
-    expect(readBoundedShimText(smallShim)).toBe("@echo off\r\n");
-    expect(readBoundedShimText(emptyShim)).toBeNull();
-    expect(readBoundedShimText(bigShim)).toBeNull();
-    expect(readBoundedShimText(path.join(baseDir, "missing.cmd"))).toBeNull();
+  it("ignores non-npm npm_execpath JS scripts (pnpm/yarn) and deduplicates duplicate-case Windows PATH keys", () => {
+    const pnpmCjs = "C:\\tools\\pnpm.cjs";
+    const fallbackCli = "C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js";
+    expect(resolveNpmLaunchCommand({
+      env: { npm_execpath: pnpmCjs, ProgramFiles: "C:\\Program Files" },
+      platform: "win32",
+      nodePath: "C:\\isolated\\node.exe",
+      probe: {
+        isFile: (f) => f === pnpmCjs || f === fallbackCli,
+        isExecutable: () => false,
+      },
+    })).toEqual({ file: "C:\\isolated\\node.exe", prefixArgs: [fallbackCli] });
+
+    const merged = envWithNodeDirOnPath(
+      { PATH: "", Path: "C:\\Windows\\System32" },
+      "C:\\node\\node.exe",
+      "win32",
+    );
+    expect(merged).toEqual({ Path: "C:\\node;C:\\Windows\\System32" });
+    expect("PATH" in merged).toBe(false);
+
+    const alreadyFirst = envWithNodeDirOnPath(
+      { PATH: "", Path: "C:\\node;C:\\Windows\\System32" },
+      "C:\\node\\node.exe",
+      "win32",
+    );
+    expect(alreadyFirst).toEqual({ Path: "C:\\node;C:\\Windows\\System32" });
+    expect("PATH" in alreadyFirst).toBe(false);
   });
 
   it("supports case-insensitive NPM_EXECPATH and standard Windows fallback dirs only after sibling and PATH miss", () => {

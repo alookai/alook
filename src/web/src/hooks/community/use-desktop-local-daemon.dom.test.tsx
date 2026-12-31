@@ -3358,6 +3358,40 @@ describe("useDesktopRuntimeBoot (unified Logo runtime boot & anti-hang guarantee
       expect(screen.getByTestId("connection-outcome").textContent).toBe("connected")
       expect(screen.getByTestId("blocking").textContent).toBe("false")
       expect(mocks.reportClientError).not.toHaveBeenCalled()
+
+      // 3) Slow 1,500ms-timeout probes fail closed within MAX_BRIDGE_VERIFY_ELAPSED_MS (<= 10s)
+      resetBootCase({ resetTauri: true, clearReports: true, bridgeUnavailable: true })
+      let initialProbeDone = false
+      mocks.refreshLocalBridgeStatus.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            if (!initialProbeDone) {
+              initialProbeDone = true
+              resolve({ ...UNAVAILABLE_BRIDGE, unavailableReason: "ipc_error" })
+              return
+            }
+            setTimeout(() => {
+              resolve({ ...UNAVAILABLE_BRIDGE, unavailableReason: "ipc_error" })
+            }, 1_500)
+          }),
+      )
+      mockTauri({
+        daemon_local_machines: [makeLocalRecord({ running: true })],
+      })
+
+      renderBootHarness()
+      await flushMicrotasks()
+      await advanceTimers(10_000)
+      expect(screen.getByTestId("connection-outcome").textContent).toBe("discovery_unknown")
+      expectDiscoveryUnknownReport("bridge_ipc_error", "bridge_verify", 3)
+      expect(mocks.reportClientError).toHaveBeenCalledWith(
+        "Desktop local discovery unknown (bridge_ipc_error)",
+        expect.objectContaining({
+          state: expect.objectContaining({
+            elapsedMs: 9_000,
+          }),
+        }),
+      )
     })
   })
 
