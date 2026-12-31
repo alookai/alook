@@ -1611,4 +1611,75 @@ describe("daemon self-update lifecycle", () => {
     await vi.advanceTimersByTimeAsync(DEFAULT_SILENT_EXIT_GRACE_MS * 2);
     expect(normalStatuses).toEqual([{ phase: "started", code: "helper_started" }]);
   });
+
+  it("handles helper process error override and wall-clock deadline exhaustion across retry and proxy detection", async () => {
+    vi.useFakeTimers();
+    const owner = writePid();
+    const logPath = path.join(daemonDir, "update.log");
+    const intentFile = path.join(daemonDir, "update-intent.json");
+
+    // 1. Child 'error' event surfaces failureOverride code and resets shared npm deadline for the next run.
+    const errStatuses: DaemonUpdateStatusEvent[] = [];
+    const errChild = fakeChild(88_101);
+    const spawnErr = vi.fn(() => errChild);
+    const errHandle = createSelfUpdateHandler(owner, {
+      spawnProcess: asSpawn(spawnErr),
+      ...portableDarwin,
+      helperTimeoutMs: 5_000,
+      onStatus: (s) => errStatuses.push(s),
+    });
+    errHandle();
+    errChild.emit("error", Object.assign(new Error("spawn EACCES"), { code: "EACCES" }));
+    expect(errStatuses).toEqual([
+      { phase: "started", code: "helper_started" },
+      { phase: "failed", code: "permission_denied" },
+    ]);
+
+    // 2. Wall clock jumping past deadline before retryTimer fires reports stage:"retry" without writing intent.
+    const retryStatuses: DaemonUpdateStatusEvent[] = [];
+    const retryChild0 = fakeChild(88_102);
+    const spawnRetry = vi.fn(() => retryChild0);
+    const retryHandle = createSelfUpdateHandler(owner, {
+      spawnProcess: asSpawn(spawnRetry),
+      ...portableDarwin,
+      helperTimeoutMs: 8_000,
+      onStatus: (s) => retryStatuses.push(s),
+    });
+    retryHandle();
+    expect(spawnRetry).toHaveBeenCalledTimes(1);
+    fs.appendFileSync(logPath, "npm error code ETIMEDOUT\n");
+    retryChild0.emit("exit", 1, null);
+    expect(fs.existsSync(intentFile)).toBe(false);
+    vi.setSystemTime(Date.now() + 20_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(spawnRetry).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(intentFile)).toBe(false);
+    expect(retryStatuses).toEqual([
+      { phase: "started", code: "helper_started" },
+      { phase: "failed", code: "helper_timeout" },
+    ]);
+    expect(fs.readFileSync(logPath, "utf8")).toContain('"stage":"retry"');
+
+    // 3. Wall clock jumping past deadline while detectSystemProxy resolves reports stage:"proxy_detect" without spawn.
+    const proxyStatuses: DaemonUpdateStatusEvent[] = [];
+    const spawnProxy = vi.fn(() => fakeChild(88_103));
+    const detectJump = vi.fn(async () => {
+      vi.setSystemTime(Date.now() + 10_000);
+      return {};
+    });
+    const proxyHandle = createSelfUpdateHandler(owner, {
+      spawnProcess: asSpawn(spawnProxy),
+      ...portableDarwin,
+      npmLaunchEnv: { PATH: "/usr/bin" },
+      detectSystemProxy: detectJump,
+      helperTimeoutMs: 2_000,
+      onStatus: (s) => proxyStatuses.push(s),
+    });
+    proxyHandle();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(spawnProxy).not.toHaveBeenCalled();
+    expect(fs.existsSync(intentFile)).toBe(false);
+    expect(proxyStatuses).toEqual([{ phase: "failed", code: "helper_timeout" }]);
+    expect(fs.readFileSync(logPath, "utf8")).toContain('"stage":"proxy_detect"');
+  });
 });

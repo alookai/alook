@@ -592,7 +592,6 @@ export function createDaemonSelfUpdateHandler(
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
   let silentExitGraceTimer: ReturnType<typeof setTimeout> | null = null;
-  let silentExitStopCleanup: (() => void) | null = null;
   let npmUpdateDeadlineMs: number | null = null;
   let watchdogOwner: ChildProcess | string | null = null;
   const helperTimeoutMs = deps.helperTimeoutMs ?? DEFAULT_HELPER_TIMEOUT_MS;
@@ -608,9 +607,6 @@ export function createDaemonSelfUpdateHandler(
   const clearSilentExitGrace = (): void => {
     if (silentExitGraceTimer !== null) clearTimeout(silentExitGraceTimer);
     silentExitGraceTimer = null;
-    const cleanup = silentExitStopCleanup;
-    silentExitStopCleanup = null;
-    cleanup?.();
   };
 
   const clearTimeoutWatchdog = (): void => {
@@ -628,7 +624,7 @@ export function createDaemonSelfUpdateHandler(
     stage?: "prepare" | "proxy_detect" | "retry",
   ): void => {
     npmUpdateDeadlineMs = null;
-    removeIntentIfMatches(context.baseDir, context.machineId, requestId);
+    if (requestId) removeIntentIfMatches(context.baseDir, context.machineId, requestId);
     const fields = stage ? { attempt, timeoutMs: helperTimeoutMs, stage } : { attempt, timeoutMs: helperTimeoutMs };
     const msg = stage === "prepare" ? "daemon self-update prepare timed out" : "daemon self-update helper timed out";
     appendUpdateLog(context.baseDir, context.machineId, "helper_timeout", fields);
@@ -647,15 +643,12 @@ export function createDaemonSelfUpdateHandler(
     const prepareAbort = new AbortController();
     activePrepareAbort = prepareAbort;
     let prepareSettled = false;
-    const onStop = () => prepareAbort.abort(deps.stopSignal?.reason);
-    deps.stopSignal?.addEventListener("abort", onStop, { once: true });
     const settle = (): boolean => {
       if (prepareSettled || activePrepareId !== requestId) return false;
       prepareSettled = true;
       activePrepareId = null;
       if (activePrepareAbort === prepareAbort) activePrepareAbort = null;
       preparingLaunch = false;
-      deps.stopSignal?.removeEventListener("abort", onStop);
       if (watchdogOwner === requestId) clearTimeoutWatchdog();
       return true;
     };
@@ -708,11 +701,6 @@ export function createDaemonSelfUpdateHandler(
     },
     npmRemainingTimeoutMs?: number,
   ): void => {
-    if (deps.stopSignal?.aborted) {
-      npmUpdateDeadlineMs = null;
-      removeIntentIfMatches(context.baseDir, context.machineId, requestId);
-      return;
-    }
     const installSource: DaemonInstallSource = managedLaunch ? "managed-slot" : "npm";
     const rawEnv = envWithNodeDirOnPath(
       deps.npmLaunchEnv ?? process.env,
@@ -838,9 +826,6 @@ export function createDaemonSelfUpdateHandler(
         }
         // Hold single-flight briefly for an in-flight SIGTERM before surfacing silent exit-0 as failure.
         clearSilentExitGrace();
-        const onStopDuringGrace = () => clearSilentExitGrace();
-        deps.stopSignal?.addEventListener("abort", onStopDuringGrace, { once: true });
-        silentExitStopCleanup = () => deps.stopSignal?.removeEventListener("abort", onStopDuringGrace);
         silentExitGraceTimer = setTimeout(() => {
           clearSilentExitGrace();
           npmUpdateDeadlineMs = null;
@@ -913,7 +898,6 @@ export function createDaemonSelfUpdateHandler(
         })
           .then((prepared) => {
             if (!prepare.settle()) return;
-            if (deps.stopSignal?.aborted) { removeIntentIfMatches(context.baseDir, context.machineId, requestId); return; }
             if (prepared.status === "not_newer" || !prepared.nextVersion || !prepared.nextEntryPath) {
               removeIntentIfMatches(context.baseDir, context.machineId, requestId);
               appendUpdateLog(context.baseDir, context.machineId, "managed_slot_not_newer", { runningVersion });
@@ -936,7 +920,6 @@ export function createDaemonSelfUpdateHandler(
           })
           .catch((error) => {
             if (!prepare.settle()) return;
-            if (deps.stopSignal?.aborted) { removeIntentIfMatches(context.baseDir, context.machineId, requestId); return; }
             handleLaunchError(error);
           });
         return;
@@ -951,6 +934,11 @@ export function createDaemonSelfUpdateHandler(
       if (attempt === 0 || npmUpdateDeadlineMs === null) {
         npmUpdateDeadlineMs = Date.now() + helperTimeoutMs;
       }
+      const remainingBeforeProxy = remainingNpmBudgetMs();
+      if (remainingBeforeProxy <= 0) {
+        reportTimeoutFailure(attempt, requestId, "retry");
+        return;
+      }
       requestId = crypto.randomUUID();
       const intent: DaemonUpdateIntent = {
         schemaVersion: UPDATE_INTENT_SCHEMA_VERSION,
@@ -958,11 +946,6 @@ export function createDaemonSelfUpdateHandler(
         ...current,
       };
       writePrivateJsonAtomic(intentPath(context.baseDir, context.machineId), intent);
-      const remainingBeforeProxy = remainingNpmBudgetMs();
-      if (remainingBeforeProxy <= 0) {
-        reportTimeoutFailure(attempt, requestId, "retry");
-        return;
-      }
       const shouldDetectProxy = !hasExplicitProxyEnv(baseEnv)
         && !deps.stopSignal?.aborted
         && (deps.detectSystemProxy !== undefined || (process.env.NODE_ENV !== "test" && (platform === "darwin" || platform === "win32")));
@@ -975,11 +958,6 @@ export function createDaemonSelfUpdateHandler(
           .catch(() => ({} as Record<string, string>))
           .then((proxyEnv) => {
             if (!prepare.settle()) return;
-            if (deps.stopSignal?.aborted) {
-              npmUpdateDeadlineMs = null;
-              removeIntentIfMatches(context.baseDir, context.machineId, requestId);
-              return;
-            }
             const remainingAfterProxy = remainingNpmBudgetMs();
             if (remainingAfterProxy <= 0) {
               reportTimeoutFailure(attempt, requestId, "proxy_detect");

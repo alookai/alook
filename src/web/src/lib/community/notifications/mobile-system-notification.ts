@@ -111,24 +111,25 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+const TAURI_COMMAND_MISSING_RE =
+  /\b(?:Command\s+\S+\s+not\s+(?:found|allowed\s+by\s+ACL)|not\s+allowed\.?\s+Command\s+not\s+found)\b/i
+
 function isTauriCommandNotFoundError(error: unknown, command: string): boolean {
   const { message } = readNativeErrorDetails(error)
   if (!message) return false
   const escaped = escapeRegExp(command)
-  return new RegExp(
-    `(?:^|\\b)(?:Command\\s+${escaped}\\s+not found|${escaped}\\s+not allowed\\.\\s*Command not found)(?:\\b|$)`,
-    "i",
-  ).test(message)
+  const pattern = [
+    `Command\\s+${escaped}\\s+not\\s+found`,
+    `Command\\s+${escaped}\\s+not\\s+allowed\\s+by\\s+ACL`,
+    `${escaped}\\s+not\\s+allowed\\.?\\s+Command\\s+not\\s+found`,
+  ].join("|")
+  return new RegExp(`(?:^|\\b)(?:${pattern})(?:\\b|$)`, "i").test(message)
 }
 
 export function classifyMobilePushPeekError(error: unknown): MobilePushPeekErrorReason {
   const { code, message } = readNativeErrorDetails(error)
   const lowerCode = code.toLowerCase()
-  if (
-    isTauriCommandNotFoundError(error, "mobile_system_notification_peek_activation")
-    || isTauriCommandNotFoundError(error, "mobile_system_notification_take_activation")
-    || /\bCommand\s+[a-z0-9_]+\s+not found\b|\bnot allowed\.\s*Command not found\b/i.test(message)
-  ) {
+  if (TAURI_COMMAND_MISSING_RE.test(message)) {
     return "command_not_found"
   }
   if (

@@ -77,12 +77,13 @@ import {
 
 export type RequestNativeConversationDismissal = (viewerUserId: string, target: NativeSystemNotificationConversation) => void
 const nativeRetryDelays = [1_000, 5_000, 30_000, 60_000] as const
-const MOBILE_WAKE_TO_NOTIF_OUTCOME: Partial<Record<MobilePushWakeOutcome, NotifPipelineOutcome>> = {
+const MOBILE_WAKE_TO_NOTIF_OUTCOME: Record<MobilePushWakeOutcome, NotifPipelineOutcome | null> = {
   navigated: "ok",
   viewer_mismatch: "stale",
   aborted: "suppressed",
   navigate_failed: "error",
   ack_failed: "error",
+  peek_failed: null,
 }
 function toOwnerGuard(assertOwner: () => void, signal: AbortSignal): ActiveViewGuard {
   return Object.assign(() => assertOwner(), { signal })

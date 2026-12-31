@@ -772,7 +772,7 @@ describe("useShellDaemonUpdateController", () => {
     renderer.unmount()
   })
 
-  it("preserves an offline machine in retry with its failure reason after 180s timeout instead of clearing", async () => {
+  it("preserves an offline machine in retry with its failure reason after 210s timeout instead of clearing", async () => {
     vi.useFakeTimers()
     mocks.machines = { machines: [machine("machine-1", "0.1.34")], isSuccess: true }
     const requestUpdate = vi.fn(async () => {})
