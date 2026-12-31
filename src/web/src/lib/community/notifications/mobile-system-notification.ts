@@ -74,12 +74,85 @@ const REGISTRATION_ALLOWED_KEYS = new Set<string>([
   "liveActivityPushToken",
   "promotedNotificationsEnabled",
 ])
+export type MobilePushPeekErrorReason =
+  | "command_not_found"
+  | "untrusted_caller"
+  | "store_unavailable"
+  | "invalid_native_response"
+  | "unknown"
+
 const PENDING_UNREGISTRATION_STORAGE_KEY = "alook:mobile-push-pending-unregister:v1"
 const MOBILE_PUSH_INSTALLATION_ID_HEADER = "X-Alook-Push-Installation-Id"
 const registrationClient = new QueryClient()
 const registrationPolicy = createStore({ suppressed: false })
 const syncedLiveActivityTokens = new Map<string, string | null>()
 let cachedMobileInstallationId: string | null = null
+let legacyTakeActivationMode = false
+
+export function resetMobileSystemNotificationLegacyModeForTests(): void {
+  legacyTakeActivationMode = false
+}
+
+function readNativeErrorDetails(error: unknown): { code: string; message: string } {
+  if (typeof error === "string") return { code: "", message: error }
+  if (error instanceof Error) {
+    const rawCode = (error as Error & { code?: unknown }).code
+    return { code: typeof rawCode === "string" ? rawCode : "", message: error.message }
+  }
+  if (isObject(error)) {
+    const code = typeof error.code === "string" ? error.code : ""
+    const message = typeof error.message === "string" ? error.message : ""
+    return { code, message }
+  }
+  return { code: "", message: "" }
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
+const TAURI_COMMAND_MISSING_RE =
+  /\b(?:Command\s+\S+\s+not\s+(?:found|allowed\s+by\s+ACL)|not\s+allowed\.?\s+Command\s+not\s+found)\b/i
+
+function isTauriCommandNotFoundError(error: unknown, command: string): boolean {
+  const { message } = readNativeErrorDetails(error)
+  if (!message) return false
+  const escaped = escapeRegExp(command)
+  const pattern = [
+    `Command\\s+${escaped}\\s+not\\s+found`,
+    `Command\\s+${escaped}\\s+not\\s+allowed\\s+by\\s+ACL`,
+    `${escaped}\\s+not\\s+allowed\\.?\\s+Command\\s+not\\s+found`,
+  ].join("|")
+  return new RegExp(`(?:^|\\b)(?:${pattern})(?:\\b|$)`, "i").test(message)
+}
+
+export function classifyMobilePushPeekError(error: unknown): MobilePushPeekErrorReason {
+  const { code, message } = readNativeErrorDetails(error)
+  const lowerCode = code.toLowerCase()
+  if (TAURI_COMMAND_MISSING_RE.test(message)) {
+    return "command_not_found"
+  }
+  if (
+    lowerCode === "untrusted_caller"
+    || lowerCode === "caller_not_trusted"
+    || /\buntrusted_caller\b|Caller is not trusted/i.test(message)
+  ) {
+    return "untrusted_caller"
+  }
+  if (
+    lowerCode === "store_unavailable"
+    || /\bstore_unavailable\b|storage is unavailable/i.test(message)
+  ) {
+    return "store_unavailable"
+  }
+  if (
+    lowerCode === "invalid_native_response"
+    || /\binvalid_native_response\b/i.test(message)
+  ) {
+    return "invalid_native_response"
+  }
+  return "unknown"
+}
 
 export const mobileSystemNotificationCapabilitiesStore =
   createStore<MobileSystemNotificationCapabilitiesState>({
@@ -434,16 +507,40 @@ export async function listenMobileSystemNotificationSignals(
 }
 
 export async function peekMobileSystemNotificationActivation(): Promise<MobileSystemNotificationActivation | null> {
-  const value = await tauriInvoke<unknown>("mobile_system_notification_peek_activation")
-  if (value === null || value === undefined) return null
+  let value: unknown
+  let usedLegacyTakeFallback = false
+  if (legacyTakeActivationMode) {
+    value = await tauriInvoke<unknown>("mobile_system_notification_take_activation")
+  } else {
+    try {
+      value = await tauriInvoke<unknown>("mobile_system_notification_peek_activation")
+    } catch (error) {
+      if (!isTauriCommandNotFoundError(error, "mobile_system_notification_peek_activation")) {
+        throw error
+      }
+      value = await tauriInvoke<unknown>("mobile_system_notification_take_activation")
+      usedLegacyTakeFallback = true
+    }
+  }
+  if (value === null || value === undefined) {
+    if (usedLegacyTakeFallback) legacyTakeActivationMode = true
+    return null
+  }
   const activation = parseMobileSystemNotificationActivation(value)
   if (!activation) throw new Error("invalid_native_response")
+  if (usedLegacyTakeFallback) legacyTakeActivationMode = true
   return activation
 }
 
 export async function ackMobileSystemNotificationActivation(notificationId: string): Promise<void> {
   if (!UUID.test(notificationId)) throw new Error("invalid_notification_id")
-  await tauriInvoke("mobile_system_notification_ack_activation", { notificationId })
+  if (legacyTakeActivationMode) return
+  try {
+    await tauriInvoke("mobile_system_notification_ack_activation", { notificationId })
+  } catch (error) {
+    if (isTauriCommandNotFoundError(error, "mobile_system_notification_ack_activation")) return
+    throw error
+  }
 }
 
 export async function clearMobileSystemNotificationsForViewer(viewerUserId: string): Promise<void> {

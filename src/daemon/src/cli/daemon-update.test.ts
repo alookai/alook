@@ -30,6 +30,7 @@ import { daemonReplace } from "./daemon-update";
 import {
   DEFAULT_HELPER_TIMEOUT_MS,
   DEFAULT_RETRY_DELAYS_MS,
+  DEFAULT_SILENT_EXIT_GRACE_MS,
   appendUpdateLog,
   createDaemonSelfUpdateHandler,
   envWithNodeDirOnPath,
@@ -81,11 +82,13 @@ describe("daemon self-update lifecycle", () => {
   let baseDir: string;
   let daemonDir: string;
   let npmPath: string;
+  let testStopControllers: AbortController[];
 
   beforeEach(() => {
     lifecycleMocks.daemonResume.mockReset();
     lifecycleMocks.spawn.mockReset();
     lifecycleMocks.stopExactDaemonPid.mockReset();
+    testStopControllers = [];
     baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "daemon-update-unit-"));
     daemonDir = path.join(baseDir, "daemons", machineId);
     fs.mkdirSync(daemonDir, { recursive: true, mode: 0o700 });
@@ -94,6 +97,7 @@ describe("daemon self-update lifecycle", () => {
   });
 
   afterEach(() => {
+    for (const ctrl of testStopControllers) ctrl.abort();
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
@@ -140,7 +144,14 @@ describe("daemon self-update lifecycle", () => {
     deps: Parameters<typeof createDaemonSelfUpdateHandler>[1] = {},
     configOverrides: Partial<Parameters<typeof createDaemonSelfUpdateHandler>[0]> = {},
   ) {
-    const resolvedDeps = "npmExecPath" in deps ? deps : { npmExecPath: npmPath, ...deps };
+    let stopSignal = deps.stopSignal;
+    if (!stopSignal) {
+      const ctrl = new AbortController();
+      testStopControllers.push(ctrl);
+      stopSignal = ctrl.signal;
+    }
+    const baseDeps = "npmExecPath" in deps ? deps : { npmExecPath: npmPath, ...deps };
+    const resolvedDeps = { ...baseDeps, stopSignal };
     return createDaemonSelfUpdateHandler({
       machineId,
       baseDir,
@@ -1429,5 +1440,246 @@ describe("daemon self-update lifecycle", () => {
       expect(fs.existsSync(path.join(daemonDir, "daemon.replace.lock"))).toBe(true);
       expect(fs.existsSync(lastUpdateStatusPath(baseDir, machineId))).toBe(true);
     }, { setEnv: true });
+  });
+
+  it("enforces one shared helperTimeoutMs deadline across npm proxy detection, child spawns, and retry backoffs", async () => {
+    vi.useFakeTimers();
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+    const owner = writePid();
+    const logPath = path.join(daemonDir, "update.log");
+
+    // 1. Slow proxy detection consumes part of the shared budget; child times out at total helperTimeoutMs, not proxy+helperTimeoutMs.
+    const slowStatuses: DaemonUpdateStatusEvent[] = [];
+    const child1 = fakeChild(77_001);
+    const spawn1 = vi.fn(() => child1);
+    const detectSlow = vi.fn(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 400));
+      return {};
+    });
+    const slowHandle = createSelfUpdateHandler(owner, {
+      spawnProcess: asSpawn(spawn1),
+      ...portableDarwin,
+      npmLaunchEnv: { PATH: "/usr/bin" },
+      detectSystemProxy: detectSlow,
+      helperTimeoutMs: 1_000,
+      helperKillGraceMs: 100,
+      onStatus: (s) => slowStatuses.push(s),
+    });
+    slowHandle();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(spawn1).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(599);
+    expect(slowStatuses).toEqual([{ phase: "started", code: "helper_started" }]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(slowStatuses).toEqual([
+      { phase: "started", code: "helper_started" },
+      { phase: "failed", code: "helper_timeout" },
+    ]);
+    expect(killSpy).toHaveBeenCalledWith(-77_001, "SIGTERM");
+
+    // 2. Hung proxy detection exceeding helperTimeoutMs aborts its signal, cleans intent, emits helper_timeout, and releases single-flight.
+    const hungStatuses: DaemonUpdateStatusEvent[] = [];
+    let detectorSignal: AbortSignal | undefined;
+    const spawn2 = vi.fn(() => fakeChild(77_002));
+    const detectHung = vi.fn((_platform: NodeJS.Platform, opts?: { signal?: AbortSignal }) => {
+      detectorSignal = opts?.signal;
+      return new Promise<Record<string, string>>(() => {});
+    });
+    const hungHandle = createSelfUpdateHandler(owner, {
+      spawnProcess: asSpawn(spawn2),
+      ...portableDarwin,
+      npmLaunchEnv: { PATH: "/usr/bin" },
+      detectSystemProxy: detectHung,
+      helperTimeoutMs: 500,
+      onStatus: (s) => hungStatuses.push(s),
+    });
+    hungHandle();
+    expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(detectorSignal?.aborted).toBe(true);
+    expect(spawn2).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(daemonDir, "update-intent.json"))).toBe(false);
+    expect(hungStatuses).toEqual([{ phase: "failed", code: "helper_timeout" }]);
+    expect(fs.readFileSync(logPath, "utf8")).toContain('"stage":"proxy_detect"');
+
+    // 3. Retryable failure fails immediately when remaining budget <= retry delay, and bounds retried child to remaining budget.
+    const retryStatuses: DaemonUpdateStatusEvent[] = [];
+    const retryChild0 = fakeChild(77_003);
+    const retryChild1 = fakeChild(77_004);
+    const retryChildren = [retryChild0, retryChild1];
+    const spawn3 = vi.fn(() => retryChildren.shift()!);
+    const retryHandle = createSelfUpdateHandler(owner, {
+      spawnProcess: asSpawn(spawn3),
+      ...portableDarwin,
+      helperTimeoutMs: 8_000,
+      helperKillGraceMs: 100,
+      onStatus: (s) => retryStatuses.push(s),
+    });
+    retryHandle();
+    expect(spawn3).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    fs.appendFileSync(logPath, "npm error code ETIMEDOUT\n");
+    retryChild0.emit("exit", 1, null);
+    // Remaining budget = 6,000ms > 5,000ms retry delay -> schedules attempt 1.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(spawn3).toHaveBeenCalledTimes(2);
+    // Remaining budget for attempt 1 is 1,000ms -> times out at total 8,000ms, NOT 15,000ms!
+    await vi.advanceTimersByTimeAsync(999);
+    expect(retryStatuses).toEqual([{ phase: "started", code: "helper_started" }]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(retryStatuses).toEqual([
+      { phase: "started", code: "helper_started" },
+      { phase: "failed", code: "helper_timeout" },
+    ]);
+    expect(killSpy).toHaveBeenCalledWith(-77_004, "SIGTERM");
+
+    // Budget <= first retry delay (5,000ms) -> fails immediately with network_error without scheduling a retry.
+    const tightStatuses: DaemonUpdateStatusEvent[] = [];
+    const tightChild = fakeChild(77_005);
+    const spawn4 = vi.fn(() => tightChild);
+    const tightHandle = createSelfUpdateHandler(owner, {
+      spawnProcess: asSpawn(spawn4),
+      ...portableDarwin,
+      helperTimeoutMs: 4_000,
+      onStatus: (s) => tightStatuses.push(s),
+    });
+    tightHandle();
+    fs.appendFileSync(logPath, "npm error code ECONNRESET\n");
+    tightChild.emit("exit", 1, null);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(spawn4).toHaveBeenCalledTimes(1);
+    expect(tightStatuses).toEqual([
+      { phase: "started", code: "helper_started" },
+      { phase: "failed", code: "network_error" },
+    ]);
+  });
+
+  it("surfaces silent exit-0 without daemon shutdown after grace window while holding single-flight, and cancels cleanly on stopSignal abort", async () => {
+    vi.useFakeTimers();
+    const owner = writePid();
+    const logPath = path.join(daemonDir, "update.log");
+
+    // 1. Daemon stays alive after helper exits 0 -> holds single-flight during grace, then emits failed + releases guard.
+    const statuses: DaemonUpdateStatusEvent[] = [];
+    const child0 = fakeChild(88_001);
+    const child1 = fakeChild(88_002);
+    const children = [child0, child1];
+    const spawnProcess = vi.fn(() => children.shift()!);
+    const handle = createSelfUpdateHandler(owner, {
+      spawnProcess: asSpawn(spawnProcess),
+      ...portableDarwin,
+      onStatus: (s) => statuses.push(s),
+    });
+
+    handle();
+    expect(spawnProcess).toHaveBeenCalledTimes(1);
+    child0.emit("exit", 0, null);
+
+    // During the grace window, no failure is emitted yet and duplicate handle() calls are suppressed.
+    await vi.advanceTimersByTimeAsync(DEFAULT_SILENT_EXIT_GRACE_MS - 1);
+    handle();
+    expect(spawnProcess).toHaveBeenCalledTimes(1);
+    expect(statuses).toEqual([{ phase: "started", code: "helper_started" }]);
+
+    // Once grace elapses without stopSignal abort, emit failed and release single-flight.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(statuses).toEqual([
+      { phase: "started", code: "helper_started" },
+      { phase: "failed", code: "update_failed" },
+    ]);
+    expect(fs.readFileSync(logPath, "utf8")).toContain('"event":"helper_exited_without_replacement"');
+
+    // Subsequent update trigger now proceeds cleanly.
+    handle();
+    expect(spawnProcess).toHaveBeenCalledTimes(2);
+
+    // 2. Normal replacement: stopSignal aborts during grace window -> cancels cleanly with ZERO failed status.
+    const normalStatuses: DaemonUpdateStatusEvent[] = [];
+    const normalStop = new AbortController();
+    const normalChild = fakeChild(88_003);
+    const normalSpawn = vi.fn(() => normalChild);
+    const normalHandle = createSelfUpdateHandler(owner, {
+      spawnProcess: asSpawn(normalSpawn),
+      ...portableDarwin,
+      stopSignal: normalStop.signal,
+      onStatus: (s) => normalStatuses.push(s),
+    });
+    normalHandle();
+    normalChild.emit("exit", 0, null);
+    await vi.advanceTimersByTimeAsync(200);
+    normalStop.abort();
+    await vi.advanceTimersByTimeAsync(DEFAULT_SILENT_EXIT_GRACE_MS * 2);
+    expect(normalStatuses).toEqual([{ phase: "started", code: "helper_started" }]);
+  });
+
+  it("handles helper process error override and wall-clock deadline exhaustion across retry and proxy detection", async () => {
+    vi.useFakeTimers();
+    const owner = writePid();
+    const logPath = path.join(daemonDir, "update.log");
+    const intentFile = path.join(daemonDir, "update-intent.json");
+
+    // 1. Child 'error' event surfaces failureOverride code and resets shared npm deadline for the next run.
+    const errStatuses: DaemonUpdateStatusEvent[] = [];
+    const errChild = fakeChild(88_101);
+    const spawnErr = vi.fn(() => errChild);
+    const errHandle = createSelfUpdateHandler(owner, {
+      spawnProcess: asSpawn(spawnErr),
+      ...portableDarwin,
+      helperTimeoutMs: 5_000,
+      onStatus: (s) => errStatuses.push(s),
+    });
+    errHandle();
+    errChild.emit("error", Object.assign(new Error("spawn EACCES"), { code: "EACCES" }));
+    expect(errStatuses).toEqual([
+      { phase: "started", code: "helper_started" },
+      { phase: "failed", code: "permission_denied" },
+    ]);
+
+    // 2. Wall clock jumping past deadline before retryTimer fires reports stage:"retry" without writing intent.
+    const retryStatuses: DaemonUpdateStatusEvent[] = [];
+    const retryChild0 = fakeChild(88_102);
+    const spawnRetry = vi.fn(() => retryChild0);
+    const retryHandle = createSelfUpdateHandler(owner, {
+      spawnProcess: asSpawn(spawnRetry),
+      ...portableDarwin,
+      helperTimeoutMs: 8_000,
+      onStatus: (s) => retryStatuses.push(s),
+    });
+    retryHandle();
+    expect(spawnRetry).toHaveBeenCalledTimes(1);
+    fs.appendFileSync(logPath, "npm error code ETIMEDOUT\n");
+    retryChild0.emit("exit", 1, null);
+    expect(fs.existsSync(intentFile)).toBe(false);
+    vi.setSystemTime(Date.now() + 20_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(spawnRetry).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(intentFile)).toBe(false);
+    expect(retryStatuses).toEqual([
+      { phase: "started", code: "helper_started" },
+      { phase: "failed", code: "helper_timeout" },
+    ]);
+    expect(fs.readFileSync(logPath, "utf8")).toContain('"stage":"retry"');
+
+    // 3. Wall clock jumping past deadline while detectSystemProxy resolves reports stage:"proxy_detect" without spawn.
+    const proxyStatuses: DaemonUpdateStatusEvent[] = [];
+    const spawnProxy = vi.fn(() => fakeChild(88_103));
+    const detectJump = vi.fn(async () => {
+      vi.setSystemTime(Date.now() + 10_000);
+      return {};
+    });
+    const proxyHandle = createSelfUpdateHandler(owner, {
+      spawnProcess: asSpawn(spawnProxy),
+      ...portableDarwin,
+      npmLaunchEnv: { PATH: "/usr/bin" },
+      detectSystemProxy: detectJump,
+      helperTimeoutMs: 2_000,
+      onStatus: (s) => proxyStatuses.push(s),
+    });
+    proxyHandle();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(spawnProxy).not.toHaveBeenCalled();
+    expect(fs.existsSync(intentFile)).toBe(false);
+    expect(proxyStatuses).toEqual([{ phase: "failed", code: "helper_timeout" }]);
+    expect(fs.readFileSync(logPath, "utf8")).toContain('"stage":"proxy_detect"');
   });
 });

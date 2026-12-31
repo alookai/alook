@@ -5,6 +5,7 @@ import {
   ackMobileSystemNotificationActivation,
   acknowledgeMobileSystemNotificationRegistration,
   checkMobileSystemNotificationPermission,
+  classifyMobilePushPeekError,
   clearMobileDirectReplyToken,
   clearMobileSystemNotificationsForViewer,
   clearPendingMobileSystemNotificationUnregistration,
@@ -25,6 +26,7 @@ import {
   readPendingMobileSystemNotificationUnregistration,
   requestMobileSystemNotificationPermission,
   resetMobileLiveActivityTokenSyncCache,
+  resetMobileSystemNotificationLegacyModeForTests,
   mobileSystemNotificationHref,
   resumeMobileSystemNotificationRegistration,
   snapshotMobileSystemNotificationRegistration,
@@ -60,9 +62,11 @@ beforeEach(() => {
   nativeMocks.tauri = true
   nativeMocks.mobile = true
   nativeMocks.invoke.mockReset()
+  resetMobileSystemNotificationLegacyModeForTests()
 })
 
 afterEach(() => {
+  resetMobileSystemNotificationLegacyModeForTests()
   vi.unstubAllGlobals()
 })
 
@@ -983,5 +987,143 @@ describe("mobile notification activation", () => {
       kind: "update",
       token: laPush,
     })
+  })
+})
+
+describe("mobile notification activation legacy N-1 fallback and peek error classification", () => {
+  it("falls back from peek_activation to take_activation on Tauri command_not_found, caches legacy mode only on success, and makes ack a clean no-op", async () => {
+    const payload = { notificationId, messageId: "message_1", targetId: "channel_1" }
+    nativeMocks.invoke
+      .mockRejectedValueOnce(new Error("Command mobile_system_notification_peek_activation not found"))
+      .mockResolvedValueOnce(payload)
+      .mockResolvedValueOnce(null)
+
+    await expect(peekMobileSystemNotificationActivation()).resolves.toEqual(payload)
+    expect(nativeMocks.invoke).toHaveBeenNthCalledWith(1, "mobile_system_notification_peek_activation")
+    expect(nativeMocks.invoke).toHaveBeenNthCalledWith(2, "mobile_system_notification_take_activation")
+
+    // Once legacy take_activation succeeded, subsequent peeks go straight to take_activation.
+    await expect(peekMobileSystemNotificationActivation()).resolves.toBeNull()
+    expect(nativeMocks.invoke).toHaveBeenCalledTimes(3)
+    expect(nativeMocks.invoke).toHaveBeenNthCalledWith(3, "mobile_system_notification_take_activation")
+
+    // In legacy mode, ack is a clean no-op (no IPC invoke) while still enforcing UUID validation.
+    await expect(ackMobileSystemNotificationActivation(notificationId)).resolves.toBeUndefined()
+    expect(nativeMocks.invoke).toHaveBeenCalledTimes(3)
+    await expect(ackMobileSystemNotificationActivation("not-a-uuid")).rejects.toThrow(
+      "invalid_notification_id",
+    )
+  })
+
+  it("matches Tauri v2 release ACL rejection and debug command-missing errors, caching legacy mode on success", async () => {
+    const payload = { notificationId, messageId: "message_acl", targetId: "channel_1" }
+    nativeMocks.invoke
+      .mockRejectedValueOnce("Command mobile_system_notification_peek_activation not allowed by ACL")
+      .mockResolvedValueOnce(payload)
+      .mockResolvedValueOnce(null)
+
+    await expect(peekMobileSystemNotificationActivation()).resolves.toEqual(payload)
+    await expect(peekMobileSystemNotificationActivation()).resolves.toBeNull()
+    expect(nativeMocks.invoke.mock.calls.map((c) => c[0])).toEqual([
+      "mobile_system_notification_peek_activation",
+      "mobile_system_notification_take_activation",
+      "mobile_system_notification_take_activation",
+    ])
+
+    // Debug-build ACL command-missing format also falls back and caches legacy mode on null.
+    resetMobileSystemNotificationLegacyModeForTests()
+    nativeMocks.invoke.mockReset()
+    nativeMocks.invoke
+      .mockRejectedValueOnce("mobile_system_notification_peek_activation not allowed. Command not found")
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+
+    await expect(peekMobileSystemNotificationActivation()).resolves.toBeNull()
+    await expect(peekMobileSystemNotificationActivation()).resolves.toBeNull()
+    expect(nativeMocks.invoke.mock.calls.map((c) => c[0])).toEqual([
+      "mobile_system_notification_peek_activation",
+      "mobile_system_notification_take_activation",
+      "mobile_system_notification_take_activation",
+    ])
+  })
+
+  it("classifies ACL rejection as command_not_found when take_activation fallback also rejects", async () => {
+    const aclFallbackError = new Error("Command mobile_system_notification_take_activation not allowed by ACL")
+    nativeMocks.invoke
+      .mockRejectedValueOnce("Command mobile_system_notification_peek_activation not allowed by ACL")
+      .mockRejectedValueOnce(aclFallbackError)
+
+    const rejected = await peekMobileSystemNotificationActivation().catch((err) => err)
+    expect(rejected).toBe(aclFallbackError)
+    expect(classifyMobilePushPeekError(rejected)).toBe("command_not_found")
+  })
+
+  it("does not cache legacy mode if take_activation rejects or returns an invalid payload", async () => {
+    nativeMocks.invoke
+      .mockRejectedValueOnce(new Error("Command mobile_system_notification_peek_activation not found"))
+      .mockRejectedValueOnce(new Error("store_unavailable"))
+      .mockRejectedValueOnce(new Error("Command mobile_system_notification_peek_activation not found"))
+      .mockResolvedValueOnce({ notificationId: "bad-uuid", messageId: "m1", targetId: "c1" })
+      .mockResolvedValueOnce(null)
+
+    await expect(peekMobileSystemNotificationActivation()).rejects.toThrow("store_unavailable")
+    await expect(peekMobileSystemNotificationActivation()).rejects.toThrow("invalid_native_response")
+    // Legacy mode must NOT have been cached, so the next call still tries peek_activation first.
+    await expect(peekMobileSystemNotificationActivation()).resolves.toBeNull()
+    expect(nativeMocks.invoke.mock.calls.map((c) => c[0])).toEqual([
+      "mobile_system_notification_peek_activation",
+      "mobile_system_notification_take_activation",
+      "mobile_system_notification_peek_activation",
+      "mobile_system_notification_take_activation",
+      "mobile_system_notification_peek_activation",
+    ])
+  })
+
+  it("never falls back to take_activation on store_unavailable, untrusted_caller, or runtime errors", async () => {
+    for (const err of [
+      new Error("store_unavailable"),
+      new Error("untrusted_caller"),
+      new Error("Command other_command not found"),
+      new Error("ipc timeout"),
+    ]) {
+      nativeMocks.invoke.mockReset()
+      nativeMocks.invoke.mockRejectedValueOnce(err)
+      await expect(peekMobileSystemNotificationActivation()).rejects.toThrow()
+      expect(nativeMocks.invoke).toHaveBeenCalledTimes(1)
+      expect(nativeMocks.invoke).toHaveBeenCalledWith("mobile_system_notification_peek_activation")
+    }
+  })
+
+  it("swallows command_not_found and release ACL errors on ack_activation while rethrowing real errors", async () => {
+    nativeMocks.invoke
+      .mockRejectedValueOnce(new Error("Command mobile_system_notification_ack_activation not found"))
+      .mockRejectedValueOnce("Command mobile_system_notification_ack_activation not allowed by ACL")
+      .mockRejectedValueOnce(new Error("store_unavailable"))
+
+    await expect(ackMobileSystemNotificationActivation(notificationId)).resolves.toBeUndefined()
+    await expect(ackMobileSystemNotificationActivation(notificationId)).resolves.toBeUndefined()
+    await expect(ackMobileSystemNotificationActivation(notificationId)).rejects.toThrow("store_unavailable")
+  })
+
+  it("classifies peek errors (including plain-object Rust errors and release ACL rejections) into zero-PII slugs", () => {
+    const cases: Array<[unknown, string]> = [
+      [new Error("Command mobile_system_notification_peek_activation not found"), "command_not_found"],
+      ["Command mobile_system_notification_peek_activation not allowed by ACL", "command_not_found"],
+      ["mobile_system_notification_peek_activation not allowed. Command not found", "command_not_found"],
+      [{ code: "store_unavailable", message: "Native push storage is unavailable" }, "store_unavailable"],
+      [{ code: "untrusted_caller", message: "Caller is not trusted" }, "untrusted_caller"],
+      [{ code: "invalid_native_response", message: "malformed payload" }, "invalid_native_response"],
+      [new Error("untrusted_caller: https://evil.example"), "untrusted_caller"],
+      [new Error("store_unavailable while reading /data/user/0/secret"), "store_unavailable"],
+      [new Error("invalid_native_response"), "invalid_native_response"],
+      [new Error("unexpected sqlite busy for u_alice_secret"), "unknown"],
+      [{ code: 500, message: 123 }, "unknown"],
+      [null, "unknown"],
+    ]
+    for (const [input, expected] of cases) {
+      const slug = classifyMobilePushPeekError(input)
+      expect(slug).toBe(expected)
+      expect(slug).toMatch(/^[\w.-]{1,48}$/)
+    }
   })
 })

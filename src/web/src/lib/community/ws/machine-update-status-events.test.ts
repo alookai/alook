@@ -10,6 +10,7 @@ vi.mock("@alook/shared/client-errors/collector", () => ({
 }))
 
 import {
+  DAEMON_UPDATE_TIMEOUT_MS,
   beginMachineUpdates,
   clearMachineUpdates,
   getMachineUpdateSnapshot,
@@ -109,6 +110,84 @@ describe("machine-update-status-events Web telemetry", () => {
     expect(thirdState.fromVersion).toBeUndefined()
     expect(thirdState.toVersion).toBe("0.1.115")
 
+    clearMachineUpdates(qc)
+  })
+
+  it("keeps 30s headroom above daemon 180s helper timeout and suppresses duplicate WS failed reporting on the same attempt while keeping post-reload and retry reporting", () => {
+    expect(DAEMON_UPDATE_TIMEOUT_MS).toBe(210_000)
+    expect(DAEMON_UPDATE_TIMEOUT_MS).toBeGreaterThan(180_000)
+
+    const qc = new QueryClient()
+    beginMachineUpdates(qc, [{ id: "cm_slow_win_1", daemonVersion: "0.1.114" }])
+
+    // First failure reports once.
+    handleMachineUpdateStatus(
+      {
+        type: "community:machine.update_status",
+        machineId: "cm_slow_win_1",
+        phase: "failed",
+        code: "helper_timeout",
+      },
+      { queryClient: qc, accountId: "u_alice" } as never,
+    )
+    expect(mocks.reportClientError).toHaveBeenCalledTimes(1)
+
+    // Duplicate WS failed arrives for the same failed attempt -> updates UI reason text WITHOUT double-reporting!
+    handleMachineUpdateStatus(
+      {
+        type: "community:machine.update_status",
+        machineId: "cm_slow_win_1",
+        phase: "failed",
+        code: "network_error",
+      },
+      { queryClient: qc, accountId: "u_alice" } as never,
+    )
+    expect(mocks.reportClientError).toHaveBeenCalledTimes(1)
+    expect(getMachineUpdateSnapshot(qc).get("cm_slow_win_1")).toMatchObject({
+      phase: "failed",
+      reason: "Network error while downloading the update. Check your connection and try again.",
+    })
+
+    // Post-reload WS rollback_ready with no tracked entry (current === undefined) MUST still report!
+    handleMachineUpdateStatus(
+      {
+        type: "community:machine.update_status",
+        machineId: "cm_post_reload_2",
+        phase: "rolled_back",
+        code: "rollback_ready",
+      },
+      { queryClient: qc, accountId: "u_alice" } as never,
+    )
+    expect(mocks.reportClientError).toHaveBeenCalledTimes(2)
+    expect(mocks.reportClientError).toHaveBeenLastCalledWith(
+      "Daemon update outcome",
+      expect.objectContaining({
+        kind: "daemon_update_outcome",
+        code: "rollback_ready",
+        state: expect.objectContaining({ updateOutcome: "rolled_back" }),
+      }),
+    )
+
+    // Starting a fresh update attempt clears outcomeReported so a subsequent failure reports cleanly.
+    beginMachineUpdates(qc, [{ id: "cm_slow_win_1", daemonVersion: "0.1.114" }])
+    handleMachineUpdateStatus(
+      {
+        type: "community:machine.update_status",
+        machineId: "cm_slow_win_1",
+        phase: "failed",
+        code: "update_failed",
+      },
+      { queryClient: qc, accountId: "u_alice" } as never,
+    )
+    expect(mocks.reportClientError).toHaveBeenCalledTimes(3)
+    expect(mocks.reportClientError).toHaveBeenLastCalledWith(
+      "Daemon update outcome",
+      expect.objectContaining({
+        kind: "daemon_update_outcome",
+        code: "update_failed",
+        state: expect.objectContaining({ updateOutcome: "failed" }),
+      }),
+    )
     clearMachineUpdates(qc)
   })
 })
