@@ -1,6 +1,8 @@
 "use client"
 
 import { common_action_open_named } from "#paraglide/messages/common_action_open_named"
+import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { errors_image_load_failed } from "#paraglide/messages/errors_image_load_failed"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -166,8 +168,8 @@ function ContentImageAttempt({
   loading = "lazy",
   decoding = "async",
   loadingLabel,
-  errorLabel = "Image failed to load",
-  retryLabel = "Retry",
+  errorLabel = errors_image_load_failed(),
+  retryLabel = common_action_retry(),
   onActivate,
   onActivateIntent,
   onActivatePointerDown,

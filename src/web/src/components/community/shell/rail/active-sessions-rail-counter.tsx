@@ -2,6 +2,9 @@
 
 import { useCallback, useId, type CSSProperties, type ReactElement, type ReactNode } from "react"
 import {
+  community_shell_rail_active_running_aria,
+} from "#paraglide/messages/community_shell_rail_active_running_aria"
+import {
   community_shell_rail_active_sessions_aria,
 } from "#paraglide/messages/community_shell_rail_active_sessions_aria"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -400,7 +403,7 @@ export function ActiveSessionsRailCounterView({
           data-combo-band={band}
           data-open={open ? "true" : undefined}
           data-pinned={pinned && !isMobile ? "true" : undefined}
-          aria-label={`${displayCount} running`}
+          aria-label={community_shell_rail_active_running_aria({ count: displayCount })}
           onFocus={preload}
           className="relative grid size-11 shrink-0 place-items-center rounded-lg border-0 bg-transparent p-0 transition-transform duration-150 hover:bg-sidebar-accent/70 active:scale-95 data-[open=true]:bg-sidebar-accent/70 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-9 sm:w-10"
         >

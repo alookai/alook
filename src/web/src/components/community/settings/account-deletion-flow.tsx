@@ -3,6 +3,7 @@
 import { auth_action_resend_code } from "#paraglide/messages/auth_action_resend_code"
 import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
 import { common_action_back } from "#paraglide/messages/common_action_back"
+import * as m from "#paraglide/messages"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import {
   community_settings_account_delete_deleting,
@@ -75,13 +76,13 @@ type Props = {
 const ACCOUNT_DELETION_CODE_PATH = "/api/community/users/me/account-deletion/code"
 const ACCOUNT_DELETION_SUBMIT_PATH = "/api/community/users/me/account-deletion"
 
-const DELETION_ERROR_COPY: Record<string, string> = {
-  INVALID_OTP: "That code is incorrect. Try again.",
-  OTP_EXPIRED: "That code expired. Send a new code.",
-  TOO_MANY_ATTEMPTS: "Too many incorrect attempts. Send a new code.",
-  RATE_LIMITED: "Too many requests. Try again when the timer ends.",
-  CODE_SEND_FAILED: "We couldn't send the code. Try again.",
-  ACCOUNT_DELETION_FAILED: "Your account wasn't deleted. Try again.",
+const DELETION_ERROR_COPY: Record<string, () => string> = {
+  INVALID_OTP: () => m.community_settings_account_delete_err_invalid_otp(),
+  OTP_EXPIRED: () => m.community_settings_account_delete_err_otp_expired(),
+  TOO_MANY_ATTEMPTS: () => m.community_settings_account_delete_err_too_many_attempts(),
+  RATE_LIMITED: () => m.community_settings_account_delete_err_rate_limited(),
+  CODE_SEND_FAILED: () => m.community_settings_account_delete_err_send_failed(),
+  ACCOUNT_DELETION_FAILED: () => m.community_settings_account_delete_err_submit_failed(),
 }
 
 const AccountDeletionCodeReceiptSchema = z.strictObject({ ok: z.literal(true), expires_in: z.number().int().nonnegative(), resend_after: z.number().int().nonnegative() })
@@ -143,7 +144,7 @@ async function classifyDeletionResponseError(
   })
   const apiError = new ApiError(classified.message, response.status, details, path, classified.meta)
   reportApiRequestFailure(apiError, { method: "POST", path })
-  return (serverError && DELETION_ERROR_COPY[serverError]) ?? classified.message
+  return (serverError && DELETION_ERROR_COPY[serverError]?.()) ?? classified.message
 }
 
 function classifyDeletionCaughtError(err: unknown, path: string, fallback: string): string {
@@ -266,7 +267,13 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
     } catch (err) {
       if (isAbortError(err)) return
       try { source.assertActive() } catch { return }
-      setError(classifyDeletionCaughtError(err, ACCOUNT_DELETION_CODE_PATH, "We couldn't send the code. Try again."))
+      setError(
+        classifyDeletionCaughtError(
+          err,
+          ACCOUNT_DELETION_CODE_PATH,
+          m.community_settings_account_delete_err_send_failed(),
+        ),
+      )
     } finally { source.release() }
   }
   const deleteAccount = async () => {
@@ -315,7 +322,11 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
       try { source.assertActive() } catch { return }
       setOtp("")
       setError(
-        classifyDeletionCaughtError(err, ACCOUNT_DELETION_SUBMIT_PATH, "Your account wasn't deleted. Try again."),
+        classifyDeletionCaughtError(
+          err,
+          ACCOUNT_DELETION_SUBMIT_PATH,
+          m.community_settings_account_delete_err_submit_failed(),
+        ),
       )
     } finally { source.release() }
   }

@@ -1,3 +1,4 @@
+import { errors_page_needs_update } from "#paraglide/messages/errors_page_needs_update"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { createStore } from "@tanstack/store"
 import {
@@ -73,8 +74,8 @@ let lastProbeDiagnostic: VersionProbeFailure | null = null
 let cancelSchemaWatchdog = () => {}, removeLoopListeners = () => {}, lastPhase: UpdateState["phase"] = "current"
 
 export class BusinessSchemaMismatch extends Error {
-  constructor(public expectedVersion = BUSINESS_SCHEMA_VERSION as number, message = "This page needs an update") {
-    super(message)
+  constructor(public expectedVersion = BUSINESS_SCHEMA_VERSION as number, message?: string) {
+    super(message ?? errors_page_needs_update())
     this.name = "BusinessSchemaMismatch"
   }
 }

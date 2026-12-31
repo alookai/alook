@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import {
   isReactiveOnlyAccountPool,
   MachineAccountsErrorCodeSchema,
@@ -10,8 +11,8 @@ import {
   type MachineAccountsSnapshot,
 } from "@alook/shared"
 import {
+  formatQuotaResetInline,
   remainingPercent,
-  resetLabel,
   selectMostConstrainedLimit,
   selectPrimaryPoolLimits,
 } from "@/lib/community/bots/quota-helpers"
@@ -39,29 +40,29 @@ export interface MachineAccountPoolActions {
   readonly onCancelLogin?: (flowId?: string) => unknown | Promise<unknown>
 }
 
-const MACHINE_ACCOUNTS_ERROR_MESSAGES: Readonly<Record<MachineAccountsErrorCode, string>> = {
-  ACCOUNTS_CONFLICT: "Accounts changed on this machine. Review the updated list and try again.",
-  ACCOUNTS_UNAVAILABLE: "Couldn't reach this machine. Try again.",
-  ACCOUNT_NOT_FOUND: "That account was already removed.",
-  DEFAULT_ACCOUNT_PROTECTED: "The default account can't be renamed or removed.",
-  ACCOUNT_LIMIT_REACHED: "Account limit reached for this agent. Remove an account first.",
-  INVALID_LABEL: "Enter a valid account name (up to 64 characters).",
-  INVALID_REORDER: "Couldn't reorder accounts. Refresh and try again.",
-  AGY_VERSION_UNSUPPORTED: "Update Antigravity on this machine to add multiple accounts.",
-  LOGIN_IN_PROGRESS: "A sign-in is already in progress for this agent.",
-  LOGIN_NOT_FOUND: "That sign-in session is no longer active.",
-  LOGIN_CANCELLED: "Sign-in cancelled.",
-  LOGIN_TIMEOUT: "Sign-in timed out. Try again.",
-  LOGIN_CODE_INVALID: "That code didn't work. Check it and try again.",
-  LOGIN_START_FAILED: "Couldn't start sign-in on this machine. Try again.",
-  LOGIN_CODE_FAILED: "Couldn't verify that code. Try again.",
-  LOGIN_CANCEL_FAILED: "Couldn't cancel sign-in. Try again.",
-  LOGIN_NETWORK_ERROR: "Couldn't reach the sign-in service. Check your network or proxy settings and try again.",
-  LOGIN_NO_CREDENTIALS: "Sign-in finished, but your account couldn't be saved. Try again.",
-  MACHINE_OFFLINE: "This machine is offline. Reconnect it to manage accounts.",
-  DAEMON_UPDATE_REQUIRED: "Update Alook on this machine to manage accounts.",
-  RATE_LIMITED: "Too many requests. Wait a moment and try again.",
-  INVALID_REQUEST: "Couldn't process that request. Try again.",
+const MACHINE_ACCOUNTS_ERROR_MESSAGES: Readonly<Record<MachineAccountsErrorCode, () => string>> = {
+  ACCOUNTS_CONFLICT: () => m.community_machines_accounts_err_conflict(),
+  ACCOUNTS_UNAVAILABLE: () => m.community_machines_accounts_err_unavailable(),
+  ACCOUNT_NOT_FOUND: () => m.community_machines_accounts_err_not_found(),
+  DEFAULT_ACCOUNT_PROTECTED: () => m.community_machines_accounts_err_default_protected(),
+  ACCOUNT_LIMIT_REACHED: () => m.community_machines_accounts_err_limit_reached(),
+  INVALID_LABEL: () => m.community_machines_accounts_err_invalid_label(),
+  INVALID_REORDER: () => m.community_machines_accounts_err_invalid_reorder(),
+  AGY_VERSION_UNSUPPORTED: () => m.community_machines_accounts_err_agy_unsupported(),
+  LOGIN_IN_PROGRESS: () => m.community_machines_accounts_err_login_in_progress(),
+  LOGIN_NOT_FOUND: () => m.community_machines_accounts_err_login_not_found(),
+  LOGIN_CANCELLED: () => m.community_machines_accounts_err_login_cancelled(),
+  LOGIN_TIMEOUT: () => m.community_machines_accounts_err_login_timeout(),
+  LOGIN_CODE_INVALID: () => m.community_machines_accounts_err_login_code_invalid(),
+  LOGIN_START_FAILED: () => m.community_machines_accounts_err_login_start_failed(),
+  LOGIN_CODE_FAILED: () => m.community_machines_accounts_err_login_code_failed(),
+  LOGIN_CANCEL_FAILED: () => m.community_machines_accounts_err_login_cancel_failed(),
+  LOGIN_NETWORK_ERROR: () => m.community_machines_accounts_err_login_network(),
+  LOGIN_NO_CREDENTIALS: () => m.community_machines_accounts_err_login_no_credentials(),
+  MACHINE_OFFLINE: () => m.community_machines_accounts_err_machine_offline(),
+  DAEMON_UPDATE_REQUIRED: () => m.community_machines_accounts_err_daemon_update_required(),
+  RATE_LIMITED: () => m.auth_error_rate_limited(),
+  INVALID_REQUEST: () => m.community_machines_accounts_err_invalid_request(),
 }
 
 export function parseMachineAccountsErrorCode(
@@ -73,15 +74,15 @@ export function parseMachineAccountsErrorCode(
 
 export function formatMachineAccountsError(
   code: string | undefined,
-  fallback = "Couldn't update accounts on this machine. Try again.",
+  fallback = m.community_machines_accounts_err_fallback(),
 ): string {
   const known = parseMachineAccountsErrorCode(code)
-  return known ? MACHINE_ACCOUNTS_ERROR_MESSAGES[known] : fallback
+  return known ? MACHINE_ACCOUNTS_ERROR_MESSAGES[known]() : fallback
 }
 
 export function formatLoginFlowError(rawError: string | undefined): string | null {
   if (!rawError) return null
-  return formatMachineAccountsError(rawError, "Sign-in didn't finish. Try again.")
+  return formatMachineAccountsError(rawError, m.community_machines_accounts_signin_failed())
 }
 
 export function accountPrimaryLimit(account: MachineAccountSummary) {
@@ -101,8 +102,7 @@ export function isAccountInCooldown(account: MachineAccountSummary, nowMs = Date
 
 export function formatCooldownReset(cooldownUntil: string | undefined, nowMs = Date.now()): string | null {
   if (!cooldownUntil) return null
-  const label = resetLabel({ resetsAt: cooldownUntil }, nowMs)
-  return label === "Reset unavailable" ? null : label.replace(/^Resets/, "resets")
+  return formatQuotaResetInline({ resetsAt: cooldownUntil }, nowMs)
 }
 
 export function hasPoolAttention(pool: MachineAccountPoolState | undefined): boolean {

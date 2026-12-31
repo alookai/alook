@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { describe, expect, it, vi } from "vitest"
 import { act, render, fireEvent } from "@/test/react-dom-harness"
 import {
@@ -335,5 +337,45 @@ describe("restored machine observations", () => {
     act(() => { setAccountProtectionEnabled("u-card-reactive", false) })
     expect(view.queryByText("Not protected")).toBeNull()
     resetOwnerStubForTest()
+  })
+
+  it("localizes Intel/x64 platform label and handles fix-prompt copy rejection", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("clipboard denied"))
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+    try {
+      setLocale("zh-CN", { reload: false })
+      const view = render(
+        <MachineCard
+          machine={{
+            ...stable,
+            platform: "linux",
+            arch: "x64",
+            status: "online",
+            lastRuntimeError: {
+              requested: "claude",
+              available: [],
+              at: "2026-12-28T00:00:00.000Z",
+            },
+          }}
+          onDelete={() => {}}
+          onReconnect={() => {}}
+        />,
+      )
+      expect(view.container.textContent).toContain(m.community_machines_platform_intel_x64())
+      fireEvent.click(view.getByRole("button", { name: m.community_machines_card_copy_fix_prompt() }))
+      await act(async () => { await Promise.resolve() })
+      expect(writeText).toHaveBeenCalledOnce()
+
+      view.rerender(
+        <MachineCard
+          machine={{ ...stable, platform: "linux", arch: "arm64", status: "online" }}
+          onDelete={() => {}}
+          onReconnect={() => {}}
+        />,
+      )
+      expect(view.container.textContent).toContain("Linux · arm64")
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

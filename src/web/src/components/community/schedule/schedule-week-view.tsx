@@ -1,12 +1,6 @@
 "use client"
 
-import { community_schedule_attention_needed_aria } from "#paraglide/messages/community_schedule_attention_needed_aria"
-import { community_schedule_days_of_week_aria } from "#paraglide/messages/community_schedule_days_of_week_aria"
-import { community_schedule_empty_day } from "#paraglide/messages/community_schedule_empty_day"
-import { community_schedule_overflow_aria } from "#paraglide/messages/community_schedule_overflow_aria"
-import {
-  community_schedule_overlapping_tasks_count,
-} from "#paraglide/messages/community_schedule_overlapping_tasks_count"
+import * as m from "#paraglide/messages"
 import {
   useCallback, useId, useMemo, useRef, useState,
   type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type TransitionEvent,
@@ -97,7 +91,7 @@ function ScheduleOverflowRail({
             type="button"
             data-open={open || undefined}
             data-schedule-overflow-trigger=""
-            aria-label={community_schedule_overflow_aria({
+            aria-label={m.community_schedule_overflow_aria({
               count: String(overflow.hiddenCount),
               time: slotTime,
             })}
@@ -135,7 +129,7 @@ function ScheduleOverflowRail({
             {slotTime}
           </span>
           <span className="text-xs tabular-nums text-muted-foreground">
-            {community_schedule_overlapping_tasks_count({ count: overflow.items.length })}
+            {m.community_schedule_overlapping_tasks_count({ count: overflow.items.length })}
           </span>
         </div>
         <ScrollArea className="max-h-72" contentClassName="flex flex-col gap-1 p-1.5">
@@ -222,18 +216,18 @@ function MobileDayPane({
 }) {
   const heading = useMemo(() => formatMobileDayHeading(day, now), [day, now])
   const countLabel = refreshing
-    ? "Updating…"
+    ? m.errors_updating()
     : items.length === 0
-      ? "No tasks"
+      ? m.community_schedule_tasks_count_zero()
       : items.length === 1
-        ? "1 task"
-        : `${items.length} tasks`
+        ? m.community_schedule_tasks_count_one()
+        : m.community_schedule_tasks_count_other({ count: items.length })
 
   const body = refreshing ? (
     <ScheduleAgendaInlineSkeleton />
   ) : items.length === 0 ? (
     <div className="flex flex-1 items-center justify-center px-6 py-16">
-      <EmptyState icon={CalendarDays} label={community_schedule_empty_day()} />
+      <EmptyState icon={CalendarDays} label={m.community_schedule_empty_day()} />
     </div>
   ) : (
     <div className="flex flex-col gap-5 px-2 pt-2 pb-6">
@@ -532,7 +526,7 @@ export function ScheduleWeekView({
           <div className={styles.dayStrip}>
             <div
               role="tablist"
-              aria-label={community_schedule_days_of_week_aria()}
+              aria-label={m.community_schedule_days_of_week_aria()}
               className={styles.dayStripTrack}
             >
               {selectedDayIndex >= 0 ? (
@@ -888,7 +882,7 @@ export function ScheduleWeekView({
                                 {degraded ? (
                                   <TriangleAlertIcon
                                     className="size-3 shrink-0 text-warning"
-                                    aria-label={community_schedule_attention_needed_aria()}
+                                    aria-label={m.community_schedule_attention_needed_aria()}
                                   />
                                 ) : settled ? (
                                   <Check className="size-3 shrink-0 text-approval-pass" aria-hidden />
@@ -914,7 +908,7 @@ export function ScheduleWeekView({
                                   {degraded ? (
                                     <TriangleAlertIcon
                                       className="size-3 shrink-0 text-warning"
-                                      aria-label={community_schedule_attention_needed_aria()}
+                                      aria-label={m.community_schedule_attention_needed_aria()}
                                     />
                                   ) : settled ? (
                                     <Check className="size-3 shrink-0 text-approval-pass" aria-hidden />

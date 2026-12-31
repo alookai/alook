@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { useCallback, useEffect, useSyncExternalStore } from "react"
 import type { QueryClient } from "@tanstack/react-query"
 import {
@@ -20,35 +21,35 @@ export const DAEMON_UPDATE_TIMEOUT_MS = 210_000
 export const MACHINE_UPDATE_REQUEST_TIMEOUT_MS = 15_000
 export const LATEST_DAEMON_VERSION_QUERY_KEY = ["community", "latest-daemon-version"] as const
 
-const UPDATE_TIMEOUT_REASON = "Update didn’t finish."
-const REQUEST_TIMEOUT_REASON = "Couldn’t confirm the update started. Check the machine before retrying."
-
-const DAEMON_UPDATE_STATUS_MESSAGES: Readonly<Record<DaemonUpdateStatusCode, string>> = {
-  permission_denied: "Permission denied — check folder permissions or update manually on this machine.",
-  not_newer: "The update isn’t ready yet. Wait a minute and try again.",
-  npm_not_found: "Required tools weren’t found on this machine. Install Node.js or update manually.",
-  network_error: "Network error while downloading the update. Check your connection and try again.",
-  helper_timeout: "Update didn’t finish in time. Try again or update manually on this machine.",
-  ownership_mismatch: "Alook on this machine restarted before the update started. Try again.",
-  node_unsupported: "This machine’s Node.js version is too old for this update.",
-  rollback_ready: "Update failed to start and rolled back to the previous version.",
-  replacement_failed: "Alook couldn’t restart after updating. Try again or update manually on this machine.",
-  minisign_failed: "Update signature check failed. Try again or update manually on this machine.",
-  sha256_mismatch: "Update integrity check failed. Try again or update manually on this machine.",
-  size_mismatch: "Update download size check failed. Try again or update manually on this machine.",
-  downgrade_rejected: "Update was rejected because it is older than the minimum required version.",
-  slot_health_failed: "Downloaded update failed its startup health check. Try again or update manually.",
-  slot_lock_timeout: "Another update is already in progress on this machine. Wait a moment and try again.",
-  helper_started: "Update started.",
-  update_failed: "Update didn’t finish. Try again or update manually on this machine.",
+const DAEMON_UPDATE_STATUS_MESSAGES: Readonly<Record<DaemonUpdateStatusCode, () => string>> = {
+  permission_denied: () => m.community_machines_update_err_permission_denied(),
+  not_newer: () => m.community_machines_update_err_not_newer(),
+  npm_not_found: () => m.community_machines_update_err_npm_not_found(),
+  network_error: () => m.community_machines_update_err_network(),
+  helper_timeout: () => m.community_machines_update_err_helper_timeout(),
+  ownership_mismatch: () => m.community_machines_update_err_ownership_mismatch(),
+  node_unsupported: () => m.community_machines_update_err_node_unsupported(),
+  rollback_ready: () => m.community_machines_update_err_rollback_ready(),
+  replacement_failed: () => m.community_machines_update_err_replacement_failed(),
+  minisign_failed: () => m.community_machines_update_err_minisign_failed(),
+  sha256_mismatch: () => m.community_machines_update_err_sha256_mismatch(),
+  size_mismatch: () => m.community_machines_update_err_size_mismatch(),
+  downgrade_rejected: () => m.community_machines_update_err_downgrade_rejected(),
+  slot_health_failed: () => m.community_machines_update_err_slot_health_failed(),
+  slot_lock_timeout: () => m.community_machines_update_err_slot_lock_timeout(),
+  helper_started: () => m.community_machines_update_status_started(),
+  update_failed: () => m.community_machines_update_err_failed(),
 }
 
 function isTimeoutError(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "TimeoutError"
 }
 
-export function formatMachineUpdateRequestError(error: unknown, fallback = "Update didn’t start."): string {
-  if (isTimeoutError(error)) return REQUEST_TIMEOUT_REASON
+export function formatMachineUpdateRequestError(
+  error: unknown,
+  fallback = m.community_machines_update_err_not_started(),
+): string {
+  if (isTimeoutError(error)) return m.community_machines_update_err_request_timeout()
   const message = getErrorMessage(error, fallback).replace(/[\r\n\x00-\x1f]+/g, " ").trim().slice(0, 180)
   return message || fallback
 }
@@ -176,6 +177,7 @@ function notifyFailureListeners(store: MachineUpdateStore, machineId: string, re
 
 function flushExpiredEntries(store: MachineUpdateStore): void {
   const now = nowMonotonic()
+  const timeoutReason = m.community_machines_update_err_timeout()
   const timedOut: Array<{ id: string; baselineVersion: string | null; startedAtMs?: number }> = []
   for (const [id, entry] of store.entries) {
     if (entry.phase === "accepted" && entry.deadlineMs !== undefined && entry.deadlineMs <= now) {
@@ -184,7 +186,7 @@ function flushExpiredEntries(store: MachineUpdateStore): void {
         requestId: entry.requestId,
         baselineVersion: entry.baselineVersion,
         startedAtMs: entry.startedAtMs,
-        reason: UPDATE_TIMEOUT_REASON,
+        reason: timeoutReason,
         outcomeReported: true,
       })
       timedOut.push({ id, baselineVersion: entry.baselineVersion, startedAtMs: entry.startedAtMs })
@@ -194,7 +196,7 @@ function flushExpiredEntries(store: MachineUpdateStore): void {
   commitStore(store)
   for (const item of timedOut) {
     reportDaemonUpdateOutcome("timed_out", "helper_timeout", item.baselineVersion, null, item.startedAtMs)
-    notifyFailureListeners(store, item.id, UPDATE_TIMEOUT_REASON, true)
+    notifyFailureListeners(store, item.id, timeoutReason, true)
   }
 }
 
@@ -260,7 +262,7 @@ export function settleMachineUpdates(
       phase: "failed",
       requestId,
       baselineVersion: current.baselineVersion,
-      reason: failureReasons?.[id] ?? "Update didn’t start.",
+      reason: failureReasons?.[id] ?? m.community_machines_update_err_not_started(),
     })
     settledFailedIds.push(id)
     changed = true
@@ -336,7 +338,7 @@ export function handleMachineUpdateStatus(
   const current = store.entries.get(event.machineId)
   const wasActive = isMachineUpdateActive(current)
   const alreadyReported = current?.phase === "failed" && current.outcomeReported === true
-  const reason = DAEMON_UPDATE_STATUS_MESSAGES[event.code] ?? DAEMON_UPDATE_STATUS_MESSAGES.update_failed
+  const reason = (DAEMON_UPDATE_STATUS_MESSAGES[event.code] ?? DAEMON_UPDATE_STATUS_MESSAGES.update_failed)()
   store.entries.set(event.machineId, {
     phase: "failed",
     requestId: current?.requestId ?? nextRequestId(),

@@ -10,6 +10,10 @@ import { community_schedule_nav_earlier } from "#paraglide/messages/community_sc
 import { community_schedule_nav_later } from "#paraglide/messages/community_schedule_nav_later"
 import { community_schedule_nav_next_week } from "#paraglide/messages/community_schedule_nav_next_week"
 import { community_schedule_nav_prev_week } from "#paraglide/messages/community_schedule_nav_prev_week"
+import { community_schedule_tasks_count_one } from "#paraglide/messages/community_schedule_tasks_count_one"
+import { community_schedule_tasks_count_other } from "#paraglide/messages/community_schedule_tasks_count_other"
+import { community_schedule_tasks_count_zero } from "#paraglide/messages/community_schedule_tasks_count_zero"
+import { errors_updating } from "#paraglide/messages/errors_updating"
 import { home_demo_agenda } from "#paraglide/messages/home_demo_agenda"
 import { home_demo_schedule_view_aria } from "#paraglide/messages/home_demo_schedule_view_aria"
 import { home_demo_today } from "#paraglide/messages/home_demo_today"
@@ -68,8 +72,8 @@ function ScheduleDesktopNavTray({
   jumpToToday: () => void
 }) {
   const hoverCapable = useHoverCapable()
-  const prevLabel = view === "week" ? "Previous week" : "Earlier dates"
-  const nextLabel = view === "week" ? "Next week" : "Later dates"
+  const prevLabel = view === "week" ? community_schedule_nav_prev_week() : community_schedule_nav_earlier()
+  const nextLabel = view === "week" ? community_schedule_nav_next_week() : community_schedule_nav_later()
   const prevButton = (
     <button
       type="button"
@@ -279,12 +283,12 @@ export function ScheduleWorkspace({
   const monthLabel = isMobile ? headingParts.monthShort : headingParts.month
   const stepDays = view === "week" ? 7 : 14
   const taskCountLabel = refreshing
-    ? "Updating…"
+    ? errors_updating()
     : filteredOccurrences.length === 0
-      ? "No tasks"
+      ? community_schedule_tasks_count_zero()
       : filteredOccurrences.length === 1
-        ? "1 task"
-        : `${filteredOccurrences.length} tasks`
+        ? community_schedule_tasks_count_one()
+        : community_schedule_tasks_count_other({ count: filteredOccurrences.length })
   const viewMotionClass = viewDirection > 0
     ? styles.slideFromRightSoft
     : viewDirection < 0

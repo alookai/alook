@@ -57,6 +57,7 @@ import { community_social_more_actions_for } from "#paraglide/messages/community
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_remove } from "#paraglide/messages/common_action_remove"
 import { common_state_copied } from "#paraglide/messages/common_state_copied"
+import { community_bots_quota_percent_left } from "#paraglide/messages/community_bots_quota_percent_left"
 import { community_bots_tasks_active } from "#paraglide/messages/community_bots_tasks_active"
 import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
 import {
@@ -69,6 +70,7 @@ import {
 import {
   community_machines_accounts_cancel_rename,
 } from "#paraglide/messages/community_machines_accounts_cancel_rename"
+import { community_machines_accounts_code_copied } from "#paraglide/messages/community_machines_accounts_code_copied"
 import { community_machines_accounts_code_label } from "#paraglide/messages/community_machines_accounts_code_label"
 import { community_machines_accounts_copy_code } from "#paraglide/messages/community_machines_accounts_copy_code"
 import { community_machines_accounts_copy_link } from "#paraglide/messages/community_machines_accounts_copy_link"
@@ -79,6 +81,7 @@ import { community_machines_accounts_heading } from "#paraglide/messages/communi
 import {
   community_machines_accounts_limit_reached,
 } from "#paraglide/messages/community_machines_accounts_limit_reached"
+import { community_machines_accounts_link_copied } from "#paraglide/messages/community_machines_accounts_link_copied"
 import { community_machines_accounts_move_down } from "#paraglide/messages/community_machines_accounts_move_down"
 import { community_machines_accounts_move_up } from "#paraglide/messages/community_machines_accounts_move_up"
 import { community_machines_accounts_name_aria } from "#paraglide/messages/community_machines_accounts_name_aria"
@@ -100,6 +103,10 @@ import {
   community_machines_accounts_sign_in_again,
 } from "#paraglide/messages/community_machines_accounts_sign_in_again"
 import { community_machines_accounts_signed_out } from "#paraglide/messages/community_machines_accounts_signed_out"
+import {
+  community_machines_accounts_signin_failed,
+} from "#paraglide/messages/community_machines_accounts_signin_failed"
+import { community_messages_copy_failed } from "#paraglide/messages/community_messages_copy_failed"
 import {
   community_machines_accounts_stored_locally,
 } from "#paraglide/messages/community_machines_accounts_stored_locally"
@@ -138,7 +145,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { copyTextToClipboard } from "@/lib/clipboard"
-import { remainingPercent, resetLabel } from "@/lib/community/bots/quota-helpers"
+import { formatQuotaResetInline, remainingPercent } from "@/lib/community/bots/quota-helpers"
 import { compactRuntimeLabel } from "@/lib/community/bots/runtime-label"
 import { tid } from "@/lib/community/testids"
 import { accountPrimaryLimit, formatCooldownReset, formatLoginFlowError, isAccountInCooldown, resolveActiveAccountId, type MachineAccountPoolActions } from "@/lib/community/ws/machine-accounts-events"
@@ -261,14 +268,13 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
   }
   const pct = remainingPercent(limit)
   const switchingSoon = isAccountInCooldown(account) || (canAutoSwitch && autoSwitchEnabled && pct <= thresholdPercent && (isActive || pct <= Math.max(thresholdPercent, 5)))
-  const rawReset = resetLabel(limit)
-  const countdown = rawReset === "Reset unavailable" ? null : rawReset.replace(/^Resets/, "resets")
+  const countdown = formatQuotaResetInline(limit)
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-xs">
       {planPrefix}
       <QuotaRing remainingPct={pct} className="size-3.5 shrink-0" />
       <span className={cn("shrink-0 font-medium tabular-nums", quotaTextTone(pct, thresholdPercent))}>
-        <span className="font-mono">{pct}%</span> left
+        {community_bots_quota_percent_left({ percent: pct })}
       </span>
       {switchingSoon ? (
         <>
@@ -306,7 +312,7 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
       setCopiedKey(kind)
       toast.success(message)
     } catch {
-      toast.error("Copy failed")
+      toast.error(community_messages_copy_failed())
     }
   }
   const codeSubmitBusy = Boolean(disabled) || submittingCode
@@ -366,7 +372,7 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
             tooltip={copiedKey === "code" ? common_state_copied() : community_machines_accounts_copy_code()}
             aria-label={community_machines_accounts_copy_code()}
             className="-mr-1 size-11 shrink-0 sm:mr-0 sm:size-7"
-            onClick={() => void copyValue("code", flow.userCode, "Sign-in code copied")}
+            onClick={() => void copyValue("code", flow.userCode, community_machines_accounts_code_copied())}
           >
             {copiedKey === "code"
               ? <Check className="size-3.5" aria-hidden="true" />
@@ -400,7 +406,7 @@ function InlineSignInCard({ poolId, flow, disabled, cancelDisabled, onSubmitCode
             tooltip={copiedKey === "link" ? common_state_copied() : community_machines_accounts_copy_link()}
             aria-label={community_machines_accounts_copy_link()}
             className="size-11 shrink-0 sm:size-8"
-            onClick={() => void copyValue("link", flow.verificationUrl, "Sign-in link copied")}
+            onClick={() => void copyValue("link", flow.verificationUrl, community_machines_accounts_link_copied())}
           >
             {copiedKey === "link"
               ? <Check className="size-3.5" aria-hidden="true" />
@@ -460,7 +466,7 @@ export function MachineRuntimeAccountsSection({
   const disabled = busy || structurallyDisabled
   const activeFlow = pool.loginFlow && (pool.loginFlow.status === "pending" || pool.loginFlow.status === "awaiting_code") ? pool.loginFlow : null
   const failedFlowError = pool.loginFlow?.status === "failed"
-    ? (formatLoginFlowError(pool.loginFlow.error) ?? "Sign-in didn't finish. Try again.")
+    ? (formatLoginFlowError(pool.loginFlow.error) ?? community_machines_accounts_signin_failed())
     : null
 
   const exitRename = () => {

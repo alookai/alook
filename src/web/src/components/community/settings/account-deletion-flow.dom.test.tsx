@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import React from "react"
 import { QueryClient } from "@tanstack/react-query"
@@ -308,5 +310,51 @@ describe("retired deletion UI commands", () => {
     fireEvent.click(screen.getByTestId(tid.accountDeletionSendCode)); const input = await screen.findByTestId(tid.accountDeletionOtp); fireEvent.change(input, { target: { value: "123456" } }); fireEvent.click(screen.getByTestId(tid.accountDeletionSubmit))
     await waitFor(() => expect(complete).toBeTypeOf("function")); mounted.rerender(<output>Current screen</output>)
     await act(async () => complete(currentError("ACCOUNT_DELETION_FAILED", 500))); expect(signal.aborted).toBe(true); expect(onDeleted).not.toHaveBeenCalled(); expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  })
+
+  it("localizes every known server error code on send-code and submit across locales", async () => {
+    try {
+      for (const locale of ["en", "zh-CN"] as const) {
+        setLocale(locale, { reload: false })
+
+        for (const [code, status, expected] of [
+          ["CODE_SEND_FAILED", 500, m.community_settings_account_delete_err_send_failed()],
+          ["RATE_LIMITED", 429, m.community_settings_account_delete_err_rate_limited()],
+        ] as const) {
+          vi.stubGlobal("fetch", vi.fn(async () => currentResponse({ error: code }, { status })))
+          const mounted = render(
+            <AccountDeletionFlow email="owner@example.com" onCancel={vi.fn()} onDeleted={vi.fn()} />,
+          )
+          fireEvent.click(screen.getByTestId(tid.accountDeletionSendCode))
+          expect(await screen.findByRole("alert")).toHaveTextContent(expected)
+          mounted.unmount()
+        }
+
+        for (const [code, status, expected] of [
+          ["INVALID_OTP", 400, m.community_settings_account_delete_err_invalid_otp()],
+          ["OTP_EXPIRED", 400, m.community_settings_account_delete_err_otp_expired()],
+          ["TOO_MANY_ATTEMPTS", 429, m.community_settings_account_delete_err_too_many_attempts()],
+          ["ACCOUNT_DELETION_FAILED", 500, m.community_settings_account_delete_err_submit_failed()],
+        ] as const) {
+          vi.stubGlobal(
+            "fetch",
+            vi.fn()
+              .mockResolvedValueOnce(currentResponse({ ok: true, expires_in: 300, resend_after: 0 }))
+              .mockResolvedValueOnce(currentResponse({ error: code }, { status })),
+          )
+          const mounted = render(
+            <AccountDeletionFlow email="owner@example.com" onCancel={vi.fn()} onDeleted={vi.fn()} />,
+          )
+          fireEvent.click(screen.getByTestId(tid.accountDeletionSendCode))
+          const input = await screen.findByTestId(tid.accountDeletionOtp)
+          fireEvent.change(input, { target: { value: "123456" } })
+          fireEvent.click(screen.getByTestId(tid.accountDeletionSubmit))
+          expect(await screen.findByRole("alert")).toHaveTextContent(expected)
+          mounted.unmount()
+        }
+      }
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

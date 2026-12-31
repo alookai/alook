@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import type {
   CommunityRole as Role,
   ServerDefaultNotificationLevel,
@@ -78,9 +79,9 @@ export function serverNotificationActorDescription({
   serverName?: string
   botName?: string | null
 }) {
-  const scope = serverName ? serverName : "this server"
+  const scope = serverName ? serverName : m.community_settings_server_this_server()
   if (botName) {
-    return `Choose which messages in ${scope} wake ${botName} up.`
+    return m.community_settings_notif_actor_bot_desc({ server: scope, bot: botName })
   }
-  return `Choose which messages in ${scope} notify you.`
+  return m.community_settings_notif_actor_self_desc({ server: scope })
 }

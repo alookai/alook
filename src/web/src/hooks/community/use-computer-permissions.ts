@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useCallback, useEffect, useRef } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { getErrorMessage } from "@/lib/api/client"
@@ -107,7 +108,7 @@ export function useComputerPermissions({
       }
     } catch (err) {
       if (!mountedRef.current || requestSeqRef.current !== seq) return
-      setError(getErrorMessage(err, "Couldn't check macOS permissions."))
+      setError(getErrorMessage(err, m.community_settings_computer_use_check_error()))
     } finally {
       inFlightRef.current = false
       if (mountedRef.current && requestSeqRef.current === seq) {
@@ -172,7 +173,7 @@ export function useComputerPermissions({
       startPostOpenPoll()
     } catch (err) {
       if (!mountedRef.current || resettingRef.current || openSeqRef.current !== seq) return
-      setError(getErrorMessage(err, "Couldn't open System Settings."))
+      setError(getErrorMessage(err, m.community_settings_startup_open_settings_error()))
     } finally {
       if (openSeqRef.current === seq) {
         openingRef.current = false
@@ -200,10 +201,10 @@ export function useComputerPermissions({
       if (!mountedRef.current) return
       setStatus(next)
       setResetOpen(false)
-      setNotice("Permissions were reset. Open System Settings above to grant them again.")
+      setNotice(m.community_settings_computer_use_reset_notice())
     } catch (err) {
       if (!mountedRef.current) return
-      setError(getErrorMessage(err, "Couldn't reset macOS permissions."))
+      setError(getErrorMessage(err, m.community_settings_computer_use_reset_error()))
       setResetOpen(false)
     } finally {
       resettingRef.current = false

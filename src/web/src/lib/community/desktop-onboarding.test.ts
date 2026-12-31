@@ -11,8 +11,8 @@ import {
   DESKTOP_ONBOARDING_SETUP_REPLY_TIMEOUT_MS,
   DESKTOP_ONBOARDING_SETUP_REPLY_TTL_MS,
   DesktopOnboardingButlerError,
-  MANUAL_BUTLER_BIO,
-  MANUAL_BUTLER_WAKE_PROMPT,
+  getManualButlerBio,
+  getManualButlerWakePrompt,
   clearDesktopOnboardingSetupReplies,
   desktopOnboardingCompletedKey,
   extractFailedDetectedDesktopAgents,
@@ -61,8 +61,8 @@ describe("desktop-onboarding storage and prompt", () => {
   })
 
   it("restores pre-#2233 butler bio, wake prompt, and capitalized randomBotName helper", () => {
-    expect(MANUAL_BUTLER_BIO).toContain("Your personal Alook butler")
-    expect(MANUAL_BUTLER_WAKE_PROMPT).toContain("Hi! You're my first Alook assistant.")
+    expect(getManualButlerBio()).toContain("Your personal Alook butler")
+    expect(getManualButlerWakePrompt()).toContain("Hi! You're my first Alook assistant.")
     const name = randomBotName()
     expect(name.length).toBeGreaterThan(0)
     expect(name[0]).toBe(name[0]!.toUpperCase())
@@ -277,7 +277,7 @@ describe("initializeDesktopOnboardingButler", () => {
 
     expect(res).toEqual({ botId: "bot_1", dmChannelId: "dm_1", promptMessageId: "msg_1", promptMessageSeq: 7 })
     expect(createBot).toHaveBeenCalledWith(expect.objectContaining({
-      description: MANUAL_BUTLER_BIO,
+      description: getManualButlerBio(),
       machineId: "cm_1",
       runtime: "claude",
       allowRemoteMachines: true,
@@ -287,7 +287,7 @@ describe("initializeDesktopOnboardingButler", () => {
     expect(createBot.mock.calls[0]![0]).not.toHaveProperty("model")
     expect(openDm).not.toHaveBeenCalled()
     expect(sendWake).toHaveBeenCalledWith("dm_1", {
-      content: MANUAL_BUTLER_WAKE_PROMPT,
+      content: getManualButlerWakePrompt(),
       nonce: "onboard-butler-wake:bot_1",
     })
     expect(checkpoints).toEqual([{ botId: "bot_1", dmChannelId: "dm_1" }])
@@ -332,7 +332,7 @@ describe("initializeDesktopOnboardingButler", () => {
     expect(openDm).toHaveBeenCalledTimes(1)
     expect(sendWake).toHaveBeenCalledTimes(2)
     expect(sendWake).toHaveBeenLastCalledWith("dm_fallback", {
-      content: MANUAL_BUTLER_WAKE_PROMPT,
+      content: getManualButlerWakePrompt(),
       nonce: "onboard-butler-wake:bot_2",
     })
 

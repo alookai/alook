@@ -2,6 +2,9 @@
 
 import { common_action_download_image } from "#paraglide/messages/common_action_download_image"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import {
+  community_messages_share_external_image,
+} from "#paraglide/messages/community_messages_share_external_image"
 import { errors_image_unavailable } from "#paraglide/messages/errors_image_unavailable"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -33,7 +36,7 @@ function markdownFallbackLabel(src: string, alt: string): string {
   } catch {
     // ignore malformed URL
   }
-  return "External image"
+  return community_messages_share_external_image()
 }
 
 function MarkdownImageAttempt({

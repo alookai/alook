@@ -340,4 +340,43 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     const popover = await view.findByTestId(tid.machineRuntimePopover("m1", "claude"))
     expect(popover).toHaveTextContent("Up to date")
   })
+
+  it("handles clipboard errors gracefully when copying manual update command or fix prompt", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("clipboard denied"))
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+
+    const manualView = render(
+      <MachineRuntimes
+        machineId="m1"
+        machineName="Studio Mac"
+        machineOnline
+        machineCapabilities={[RUNTIME_UPDATE_CAPABILITY]}
+        latestVersions={{ opencode: "2.0.0" }}
+        runtimes={[
+          {
+            id: "opencode",
+            status: "healthy",
+            version: "1.0.0",
+            installMethod: "brew",
+            updateCapability: "manual",
+          },
+        ]}
+      />,
+    )
+    fireEvent.click(manualView.getByTestId(tid.machineRuntimeChip("m1", "opencode")))
+    fireEvent.click(await manualView.findByRole("button", { name: "Copy update command" }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    manualView.unmount()
+
+    const unhealthyView = render(
+      <MachineRuntimes
+        machineId="m2"
+        machineName="Studio Mac"
+        runtimes={[{ id: "claude", status: "unhealthy" }]}
+      />,
+    )
+    fireEvent.click(unhealthyView.getByRole("button", { name: /Claude unavailable/i }))
+    fireEvent.click(await unhealthyView.findByRole("button", { name: "Copy fix prompt for your AI agent" }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
+  })
 })

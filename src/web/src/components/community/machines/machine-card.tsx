@@ -1,5 +1,7 @@
 "use client"
 
+import * as m from "#paraglide/messages"
+import { getLocale } from "#paraglide/runtime"
 import { common_state_copied } from "#paraglide/messages/common_state_copied"
 import { common_status_online } from "#paraglide/messages/common_status_online"
 import {
@@ -88,7 +90,11 @@ function MachineCardFrame({ children }: { children: ReactNode }) {
 
 function formatMachinePlatform(platform?: string | null, arch?: string | null): string {
   const os = platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : platform === "linux" ? "Linux" : platform || ""
-  const cpu = platform === "darwin" && arch === "arm64" ? "Apple Silicon" : arch === "x64" ? "Intel / x64" : arch || ""
+  const cpu = platform === "darwin" && arch === "arm64"
+    ? m.community_machines_platform_apple_silicon()
+    : arch === "x64"
+      ? m.community_machines_platform_intel_x64()
+      : arch || ""
   return [os, cpu].filter(Boolean).join(" · ")
 }
 
@@ -241,10 +247,10 @@ function MachineCardBody({
   )
   const showUpdateClisButton = upgradableRuntimeIds.length > 0 && Boolean(onTriggerMachineRuntimeUpdates)
   const updateClisLabel = updatingClis
-    ? "Updating…"
+    ? errors_updating()
     : upgradableRuntimeIds.length === 1
-      ? "Update agent"
-      : `Update ${upgradableRuntimeIds.length} agents`
+      ? m.community_machines_update_agent_one()
+      : m.community_machines_update_agent_many({ count: upgradableRuntimeIds.length })
   const handleUpdateClis = async () => {
     if (!onTriggerMachineRuntimeUpdates || upgradableRuntimeIds.length === 0 || updatingClis) return
     setUpdatingClis(true)
@@ -255,7 +261,11 @@ function MachineCardBody({
     }
   }
   const lastSeenLabel = useMemo(
-    () => machine.lastSeenAt === undefined ? "Checking last seen…" : machine.lastSeenAt ? `Last seen · ${timeAgo(machine.lastSeenAt)}` : "Not connected yet",
+    () => machine.lastSeenAt === undefined
+      ? m.community_machines_checking_last_seen()
+      : machine.lastSeenAt
+        ? m.community_machines_last_seen_ago({ time: timeAgo(machine.lastSeenAt) })
+        : m.community_shell_rail_not_connected_yet(),
     [machine.lastSeenAt],
   )
   const platformLabel = formatMachinePlatform(machine.platform, machine.arch)
@@ -274,7 +284,7 @@ function MachineCardBody({
       await copyTextToClipboard(prompt)
       setCopiedFixPrompt(true)
     } catch {
-      toast.error("Copy failed")
+      toast.error(m.community_messages_copy_failed())
     }
   }
   const hoverCapable = useHoverCapable()
@@ -327,7 +337,7 @@ function MachineCardBody({
                   {lastSeenLabel}
                 </TooltipTrigger>
                 <TooltipContent side="bottom" sideOffset={4}>
-                  {machine.lastSeenAt ? new Date(machine.lastSeenAt).toLocaleString() : "—"}
+                  {machine.lastSeenAt ? new Date(machine.lastSeenAt).toLocaleString(getLocale()) : "—"}
                 </TooltipContent>
               </Tooltip>
             </span>
@@ -378,10 +388,10 @@ function MachineCardBody({
                 {community_machines_runtime_error_detail({
                   requested: machine.lastRuntimeError.requested
                     ? runtimeLabel(machine.lastRuntimeError.requested)
-                    : "an AI agent",
+                    : m.community_machines_runtime_error_any_agent(),
                   available: machine.lastRuntimeError.available.length > 0
                     ? machine.lastRuntimeError.available.map(runtimeLabel).join(", ")
-                    : "none",
+                    : m.community_machines_runtime_error_none(),
                 })}
               </Alert>
             )}

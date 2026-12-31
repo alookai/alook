@@ -863,6 +863,38 @@ describe("Desktop unified local daemon scheduler, auto-restart & zero-terminal l
     reconnect.trigger()
     await waitFor(() => expect(reconnect.outcomes).toEqual([{ status: "not_local" }]))
     expect(mocks.toastError).not.toHaveBeenCalled()
+
+    // Empty pairLocalDaemon error message falls back to localized connect-failed copy.
+    resetDesktopLocalDaemonForTest()
+    mocks.onlineAccount.current = true
+    mockTauri(
+      {
+        daemon_local_machines: [makeLocalRecord()],
+        daemon_runtime_capability: RUNTIME_CAPABLE,
+        daemon_pair: makePairResult(null, { status: "failed", success: false, message: "" }),
+      },
+      { strict: true, includeDefaultListen: false },
+    )
+    reconnect.outcomes.length = 0
+    reconnect.trigger()
+    await waitFor(() =>
+      expect(reconnect.outcomes).toEqual([
+        { status: "fallback", reason: "Couldn't connect this computer." },
+      ]),
+    )
+    expect(mocks.toastError).toHaveBeenCalledWith("Couldn't connect this computer.")
+
+    // Non-Error throw falls back to localized connect-failed copy.
+    resetDesktopLocalDaemonForTest()
+    mocks.onlineAccount.current = true
+    mocks.apiFetch.mockRejectedValueOnce(null)
+    reconnect.outcomes.length = 0
+    reconnect.trigger()
+    await waitFor(() =>
+      expect(reconnect.outcomes).toEqual([
+        { status: "fallback", reason: "Couldn't connect this computer." },
+      ]),
+    )
   })
 
   it("always auto-starts a previously stopped owned local daemon when Desktop opens (no Stop suppression)", async () => {

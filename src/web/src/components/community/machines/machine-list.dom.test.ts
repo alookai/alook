@@ -652,6 +652,12 @@ describe("machine daemon update UI", () => {
         target: "desktop_link_share",
       })
 
+      // Share + clipboard both failing emits localized error toast.
+      share.mockRejectedValueOnce(new Error("share failed"))
+      writeText.mockRejectedValueOnce(new Error("clipboard denied"))
+      fireEvent.click(shareBtn)
+      await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't copy link"))
+
       // Clicking "I have a machine nearby" tracks the mobile expand funnel step.
       fireEvent.click(renderer.getByTestId(tid.machinePairOpen))
       expect(trackSpy).toHaveBeenLastCalledWith({
@@ -903,6 +909,32 @@ describe("machine daemon update UI", () => {
     })
     clearAccountLocalStorage()
     localStorage.clear()
+  })
+
+  it("shows localized error toasts when machine delete fails with MACHINE_HAS_BOTS or an unknown error", async () => {
+    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.95", package: "@alook/daemon" })
+    mocks.machines.current = [machine({ id: "m-del-err", hostname: "MacBook Pro" })]
+
+    const owner = await createCommunityQueryOwner()
+    const view = renderOwnedMachineList(owner)
+
+    mocks.apiFetch.mockRejectedValueOnce(
+      new ApiError("has bots", 409, undefined, undefined, { code: "MACHINE_HAS_BOTS" }),
+    )
+    fireEvent.click(view.getByRole("button", { name: "Delete machine" }))
+    fireEvent.click(view.getByRole("button", { name: "Delete" }))
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        "This machine now has bots on it — delete or move them first",
+      ),
+    )
+
+    mocks.apiFetch.mockRejectedValueOnce(null)
+    fireEvent.click(view.getByRole("button", { name: "Delete machine" }))
+    fireEvent.click(view.getByRole("button", { name: "Delete" }))
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith("Couldn't delete the machine"),
+    )
   })
 
   it("tracks desktop_download_clicked with surface=machines_empty on empty-state Download Desktop app click", async () => {

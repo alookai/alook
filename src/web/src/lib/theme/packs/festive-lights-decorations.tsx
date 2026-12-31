@@ -1,5 +1,11 @@
 "use client"
 
+import {
+  community_settings_theme_festive_fairy_lights,
+} from "#paraglide/messages/community_settings_theme_festive_fairy_lights"
+import {
+  community_settings_theme_festive_winter_snow,
+} from "#paraglide/messages/community_settings_theme_festive_winter_snow"
 import { memo, useId, type CSSProperties } from "react"
 import { IconButton } from "@/components/ui/icon-button"
 import festiveLights from "@/components/brand/festive-lights.module.css"
@@ -423,7 +429,7 @@ export function FestiveLightsSidebarControls() {
         size="icon-xs"
         tooltip="❄"
         onClick={triggerFestiveLightsSnowBurst}
-        aria-label="Winter snow"
+        aria-label={community_settings_theme_festive_winter_snow()}
         className={festiveLights.easterEggIconBtn}
       >
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -435,7 +441,7 @@ export function FestiveLightsSidebarControls() {
         size="icon-xs"
         tooltip="✦"
         onClick={cycleFestiveLightsMode}
-        aria-label="Fairy lights"
+        aria-label={community_settings_theme_festive_fairy_lights()}
         data-light-mode={lightMode}
         className={festiveLights.easterEggIconBtn}
       >

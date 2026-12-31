@@ -2,6 +2,7 @@
 
 import { community_members_owner_badge } from "#paraglide/messages/community_members_owner_badge"
 import { community_members_this_member } from "#paraglide/messages/community_members_this_member"
+import { community_settings_server_this_server } from "#paraglide/messages/community_settings_server_this_server"
 import {
   community_settings_trust_transfer_confirm_desc,
 } from "#paraglide/messages/community_settings_trust_transfer_confirm_desc"
@@ -233,7 +234,9 @@ export function ServerSettingsTrust({
         <TabsContent value="access" className="space-y-8 outline-none">
           <PolicyRadioSection
             title={community_settings_trust_invite_title()}
-            description={community_settings_trust_invite_desc({ serverName: serverName || "this server" })}
+            description={community_settings_trust_invite_desc({
+              serverName: serverName || community_settings_server_this_server(),
+            })}
             value={invitePolicy}
             disabled={!onUpdatePolicies || savingPolicy}
             options={getPolicyOptions().map((o) => ({ value: o.value, label: o.label, hint: o.inviteHint }))}
@@ -269,7 +272,9 @@ export function ServerSettingsTrust({
         <TabsContent value="notifications" className="space-y-6 outline-none">
           <PolicyRadioSection
             title={community_settings_trust_default_notif_title()}
-            description={community_settings_trust_default_notif_desc({ serverName: serverName || "this server" })}
+            description={community_settings_trust_default_notif_desc({
+              serverName: serverName || community_settings_server_this_server(),
+            })}
             value={defaultNotificationLevel}
             disabled={!onUpdatePolicies || savingPolicy}
             options={getDefaultNotificationOptions()}

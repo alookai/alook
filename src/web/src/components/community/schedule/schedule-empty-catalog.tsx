@@ -15,16 +15,29 @@ import { community_schedule_empty_no_bots_desc } from "#paraglide/messages/commu
 import { community_schedule_empty_no_bots_title } from "#paraglide/messages/community_schedule_empty_no_bots_title"
 import { community_schedule_empty_range_title } from "#paraglide/messages/community_schedule_empty_range_title"
 import {
+  community_schedule_empty_starter_one_of_bots,
+} from "#paraglide/messages/community_schedule_empty_starter_one_of_bots"
+import {
   community_schedule_empty_starter_subtitle,
 } from "#paraglide/messages/community_schedule_empty_starter_subtitle"
+import { community_schedule_idea_custom_cadence } from "#paraglide/messages/community_schedule_idea_custom_cadence"
 import { community_schedule_idea_custom_desc } from "#paraglide/messages/community_schedule_idea_custom_desc"
+import { community_schedule_idea_custom_prompt } from "#paraglide/messages/community_schedule_idea_custom_prompt"
 import { community_schedule_idea_custom_title } from "#paraglide/messages/community_schedule_idea_custom_title"
+import { community_schedule_idea_daily_cadence } from "#paraglide/messages/community_schedule_idea_daily_cadence"
 import { community_schedule_idea_daily_desc } from "#paraglide/messages/community_schedule_idea_daily_desc"
+import { community_schedule_idea_daily_prompt } from "#paraglide/messages/community_schedule_idea_daily_prompt"
 import { community_schedule_idea_daily_title } from "#paraglide/messages/community_schedule_idea_daily_title"
+import { community_schedule_idea_morning_cadence } from "#paraglide/messages/community_schedule_idea_morning_cadence"
 import { community_schedule_idea_morning_desc } from "#paraglide/messages/community_schedule_idea_morning_desc"
+import { community_schedule_idea_morning_prompt } from "#paraglide/messages/community_schedule_idea_morning_prompt"
 import { community_schedule_idea_morning_title } from "#paraglide/messages/community_schedule_idea_morning_title"
+import { community_schedule_idea_weekly_cadence } from "#paraglide/messages/community_schedule_idea_weekly_cadence"
 import { community_schedule_idea_weekly_desc } from "#paraglide/messages/community_schedule_idea_weekly_desc"
+import { community_schedule_idea_weekly_prompt } from "#paraglide/messages/community_schedule_idea_weekly_prompt"
 import { community_schedule_idea_weekly_title } from "#paraglide/messages/community_schedule_idea_weekly_title"
+import { community_schedule_jump_last_prefix } from "#paraglide/messages/community_schedule_jump_last_prefix"
+import { community_schedule_jump_next_prefix } from "#paraglide/messages/community_schedule_jump_next_prefix"
 import { community_schedule_show_all_bots } from "#paraglide/messages/community_schedule_show_all_bots"
 import { useState } from "react"
 import { Activity, ArrowRight, Bell, Bookmark, Bot, CalendarDays, ChevronDown, FileText } from "@/components/icons/lucide"
@@ -45,37 +58,33 @@ const SCHEDULE_STARTER_TEMPLATES = [
     id: "daily-standup",
     title: community_schedule_idea_daily_title,
     description: community_schedule_idea_daily_desc,
-    cadence: "Weekdays · 9:00 AM",
+    cadence: community_schedule_idea_daily_cadence,
     icon: FileText,
-    prompt:
-      "Set up a recurring schedule every weekday at 9:00 AM to summarize recent channel updates into a short daily summary. First confirm which channel to summarize and where to post it.",
+    prompt: community_schedule_idea_daily_prompt,
   },
   {
     id: "pr-ci-watch",
     title: community_schedule_idea_morning_title,
     description: community_schedule_idea_morning_desc,
-    cadence: "Weekdays · 10:00 AM",
+    cadence: community_schedule_idea_morning_cadence,
     icon: Activity,
-    prompt:
-      "Set up a recurring weekday 10:00 AM schedule to check open tasks and flag blockers. First ask which project and conversation to post updates in.",
+    prompt: community_schedule_idea_morning_prompt,
   },
   {
     id: "weekly-recap",
     title: community_schedule_idea_weekly_title,
     description: community_schedule_idea_weekly_desc,
-    cadence: "Fridays · 4:00 PM",
+    cadence: community_schedule_idea_weekly_cadence,
     icon: Bookmark,
-    prompt:
-      "Set up a weekly Friday 4:00 PM schedule to compile a concise recap of decisions and open threads from the week. First ask which channels to include and where to post the recap.",
+    prompt: community_schedule_idea_weekly_prompt,
   },
   {
     id: "custom-reminder",
     title: community_schedule_idea_custom_title,
     description: community_schedule_idea_custom_desc,
-    cadence: "Flexible",
+    cadence: community_schedule_idea_custom_cadence,
     icon: Bell,
-    prompt:
-      "Help me set up a custom one-time or recurring reminder. First ask me what you should remind me about, when it should run, and which conversation to post in.",
+    prompt: community_schedule_idea_custom_prompt,
   },
 ] as const
 
@@ -116,10 +125,12 @@ export function ScheduleEmptyCatalog({
 
   if (outsideRangeJump && onJumpToSchedule) {
     const jumpTimeLabel = formatScheduleJumpTime(outsideRangeJump.iso)
-    const jumpPrefix = outsideRangeJump.kind === "next" ? "Next scheduled:" : "Last scheduled:"
+    const jumpPrefix = outsideRangeJump.kind === "next"
+      ? community_schedule_jump_next_prefix()
+      : community_schedule_jump_last_prefix()
     const emptyTitle = selectedBot
-      ? `No scheduled tasks for ${selectedBot.name} in these dates`
-      : "No scheduled tasks in these dates"
+      ? community_schedule_bot_empty_title({ name: selectedBot.name })
+      : community_schedule_empty_range_title()
     const targetEvent = outsideRangeJump.event
 
     return (
@@ -365,7 +376,7 @@ export function ScheduleEmptyCatalog({
         <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
           <span>
             {community_schedule_empty_starter_subtitle({
-              target: directBot ? directBot.name : "one of your bots",
+              target: directBot ? directBot.name : community_schedule_empty_starter_one_of_bots(),
             })}
           </span>
         </p>
@@ -392,7 +403,7 @@ export function ScheduleEmptyCatalog({
                   if (!onAskBot || askingBot) return
                   if (directBot) {
                     trackEmptyStateCtaClick("schedule_catalog", "starter_catalog", "pick_template")
-                    onAskBot(directBot.id, template.prompt)
+                    onAskBot(directBot.id, template.prompt())
                     return
                   }
                   setExpandedTemplateId((current) => (current === template.id ? null : template.id))
@@ -405,7 +416,7 @@ export function ScheduleEmptyCatalog({
                     {template.title()}
                   </span>
                   <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {template.cadence}
+                    {template.cadence()}
                   </span>
                 </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">
@@ -429,7 +440,7 @@ export function ScheduleEmptyCatalog({
                       onClick={() => {
                         setExpandedTemplateId(null)
                         trackEmptyStateCtaClick("schedule_catalog", "starter_catalog", "pick_template")
-                        onAskBot(bot.id, template.prompt)
+                        onAskBot(bot.id, template.prompt())
                       }}
                     >
                       <ScheduleActorAvatar actor={bot} size={16} />

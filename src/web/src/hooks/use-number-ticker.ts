@@ -1,6 +1,7 @@
 "use client"
 
 import { useLayoutEffect, useMemo, useRef } from "react"
+import { getLocale } from "#paraglide/runtime"
 import { prefersReducedMotion } from "@/lib/reduced-motion"
 
 const DEFAULT_DURATION_MS = 260
@@ -28,11 +29,11 @@ interface ActiveTickerRoll {
   ghosts: HTMLSpanElement[]
 }
 
-function getNumberFormatter(compact: boolean, decimals: number): Intl.NumberFormat {
-  const cacheKey = `${compact ? "c" : "s"}:${decimals}`
+function getNumberFormatter(locale: string, compact: boolean, decimals: number): Intl.NumberFormat {
+  const cacheKey = `${locale}:${compact ? "c" : "s"}:${decimals}`
   let formatter = formatterCache.get(cacheKey)
   if (!formatter) {
-    formatter = new Intl.NumberFormat(undefined, {
+    formatter = new Intl.NumberFormat(locale, {
       notation: compact ? "compact" : "standard",
       compactDisplay: "short",
       minimumFractionDigits: decimals,
@@ -43,10 +44,15 @@ function getNumberFormatter(compact: boolean, decimals: number): Intl.NumberForm
   return formatter
 }
 
-function formatTickerSnapshot(value: number, compact: boolean, decimals: number): FormattedTickerSnapshot {
+function formatTickerSnapshot(
+  value: number,
+  compact: boolean,
+  decimals: number,
+  locale: string,
+): FormattedTickerSnapshot {
   const normalizedValue = Object.is(value, -0) ? 0 : value
   const safeDecimals = Number.isFinite(decimals) ? Math.max(0, Math.min(20, Math.trunc(decimals))) : 0
-  const formatter = getNumberFormatter(compact, safeDecimals)
+  const formatter = getNumberFormatter(locale, compact, safeDecimals)
   const parts = formatter.formatToParts(normalizedValue)
 
   let remainingInteger = 0
@@ -124,9 +130,10 @@ export function useNumberTicker({
   compact?: boolean
   duration?: number
 }) {
+  const locale = getLocale()
   const snapshot = useMemo(
-    () => formatTickerSnapshot(value, compact, decimals),
-    [value, compact, decimals],
+    () => formatTickerSnapshot(value, compact, decimals, locale),
+    [value, compact, decimals, locale],
   )
   const effectiveDuration = duration === undefined
     ? DEFAULT_DURATION_MS

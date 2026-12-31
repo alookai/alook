@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { describe, expect, it, vi } from "vitest"
 import { render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
@@ -278,5 +280,42 @@ describe("CreateChannelDialog bot permissions", () => {
     await user.click(screen.getByTestId(tid.createChannelSubmit))
 
     expect(onCreate).toHaveBeenCalledWith({ name: "ideas", type: "forum" })
+  })
+
+  it("localizes create and edit dialog titles with and without category", () => {
+    try {
+      for (const locale of ["en", "zh-CN"] as const) {
+        setLocale(locale, { reload: false })
+        const createPlain = render(<CreateChannelDialog category="" onClose={vi.fn()} onCreate={vi.fn()} />)
+        expect(screen.getByText(m.community_settings_channel_create_new_title())).toBeInTheDocument()
+        createPlain.unmount()
+
+        const editPlain = render(
+          <CreateChannelDialog
+            category=""
+            initial={{ name: "general", type: "text" }}
+            onClose={vi.fn()}
+            onCreate={vi.fn()}
+          />,
+        )
+        expect(screen.getByText(m.community_channels_edit_channel())).toBeInTheDocument()
+        editPlain.unmount()
+
+        const editCategorized = render(
+          <CreateChannelDialog
+            category="Ops"
+            initial={{ name: "general", type: "text" }}
+            onClose={vi.fn()}
+            onCreate={vi.fn()}
+          />,
+        )
+        expect(
+          screen.getByText(m.community_settings_channel_create_edit_in_category({ category: "Ops" })),
+        ).toBeInTheDocument()
+        editCategorized.unmount()
+      }
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

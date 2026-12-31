@@ -312,7 +312,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       && machine.lastSeenAt && isPresenceOnline(machine.status))
     if (justConnected && !connectedHostname) {
       latchOnboardingForAccount(getCommunityDbRegistry(queryClient)?.accountId)
-      setConnectedHostname(justConnected.hostname || "machine")
+      setConnectedHostname(justConnected.hostname || msg.community_bots_machine_label())
     }
   }, [
     machines, acceptedPairing, pendingTokenId, pairOpen,
@@ -331,7 +331,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     if (!isSelfHosted) {
       if (!capacity) {
         void queryClient.invalidateQueries({ queryKey: communityKeys.machines() })
-        toast.error(getErrorMessage(machinesError, "Couldn't load your machine allowance."))
+        toast.error(getErrorMessage(machinesError, msg.community_machines_list_allowance_load_error()))
         return
       }
       if (capacity.ownedCount >= capacity.limit) {
@@ -358,7 +358,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       setLimitOpen(true)
     } catch (error) {
       try { assert() } catch { return }
-      toast.error(getErrorMessage(error, "Couldn't refresh your machine allowance."))
+      toast.error(getErrorMessage(error, msg.community_machines_list_allowance_refresh_error()))
     }
   }, [closePair, queryClient, setLimitOpen, source])
 
@@ -366,7 +366,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     setPairMode({
       kind: "reconnect",
       machineId: machine.id,
-      hostname: machine.hostname || "machine",
+      hostname: machine.hostname || msg.community_bots_machine_label(),
     })
     resetPairing()
     setActivePairMachineId(machine.id)
@@ -381,7 +381,11 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     void reconnectIfLocal(machine.id).then((outcome) => {
       if (outcome.status === "started" || outcome.status === "already_in_progress") return
       if (outcome.status === "limit_reached") {
-        setPairMode({ kind: "reconnect", machineId: machine.id, hostname: machine.hostname || "machine" })
+        setPairMode({
+          kind: "reconnect",
+          machineId: machine.id,
+          hostname: machine.hostname || msg.community_bots_machine_label(),
+        })
         void onLimitReached()
         return
       }
@@ -427,7 +431,8 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       try { assert() } catch { return }
       if ((error instanceof DOMException && error.name === "AbortError") || isOwnerSignCancelled(error)) return
       toast.error(isApiErrorCode(error, "MACHINE_HAS_BOTS")
-        ? "This machine now has bots on it — delete or move them first" : getErrorMessage(error, "Couldn't delete the machine"))
+        ? msg.community_machines_list_delete_has_bots()
+        : getErrorMessage(error, msg.community_machines_list_delete_error()))
     }
   }
 
@@ -483,14 +488,14 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       void queryClient.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
       try { assert.assertOwner() } catch { return }
       if (getMachineUpdateSnapshot(queryClient).get(machine.id)?.phase === "accepted") {
-        toast.success("Update requested — the machine will restart and reconnect")
+        toast.success(msg.community_machines_list_update_requested())
       }
     } catch (error) {
       if (!isOwnerCurrent() || isOwnerSignCancelled(error)) {
         clearMachineUpdates(queryClient, { machineId: machine.id, requestId })
         return
       }
-      const reason = formatMachineUpdateRequestError(error, "Couldn't start the update")
+      const reason = formatMachineUpdateRequestError(error, msg.community_machines_list_update_start_error())
       settleMachineUpdates(queryClient, requestId, [], [machine.id], { [machine.id]: reason })
       try { assert.assertOwner() } catch { return }
       toast.error(reason)
@@ -505,10 +510,21 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     try {
       await machineCommand.mutateAsync({ kind, id: machine.id, token, assert })
       assert()
-      toast.success(kind === "stop" ? "Disconnect requested" : "Restart requested")
+      toast.success(
+        kind === "stop"
+          ? msg.community_machines_list_disconnect_requested()
+          : msg.community_machines_list_restart_requested(),
+      )
     } catch (error) {
       try { assert() } catch { return }
-      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(getErrorMessage(error, kind === "stop" ? "Couldn't disconnect this machine" : "Couldn't restart this machine"))
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        toast.error(getErrorMessage(
+          error,
+          kind === "stop"
+            ? msg.community_machines_list_disconnect_error()
+            : msg.community_machines_list_restart_error(),
+        ))
+      }
     } finally {
       setPendingCommands((current) => { const next = new Map(current); next.delete(machine.id); return next })
     }
@@ -601,13 +617,13 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     if (outcome === "shared") {
       trackMobilePairingAction("machines_empty", "desktop_link_share")
       setShareFeedback("shared")
-      toast.success("Desktop link shared")
+      toast.success(msg.community_machines_desktop_link_shared())
     } else if (outcome === "copied") {
       trackMobilePairingAction("machines_empty", "desktop_link_copy")
       setShareFeedback("copied")
-      toast.success("Desktop link copied")
+      toast.success(msg.community_machines_desktop_link_copied())
     } else if (outcome === "failed") {
-      toast.error("Couldn't copy link")
+      toast.error(msg.community_messages_markdown_copy_link_error())
     }
   }
 
@@ -948,7 +964,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         open={Boolean(confirmStop)}
         onOpenChange={(open) => !open && setStopMachineId(null)}
         title={community_machines_disconnect_title({
-          name: confirmStop ? machineName(confirmStop) : "this machine",
+          name: confirmStop ? machineName(confirmStop) : msg.community_machines_this_computer(),
         })}
         description={community_machines_disconnect_dialog_desc()}
         cancelLabel={common_action_cancel()}
@@ -962,7 +978,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       />
       <MachineDeleteDialog
         open={Boolean(confirmDelete)}
-        hostname={confirmDelete?.hostname || "machine"}
+        hostname={confirmDelete?.hostname || msg.community_bots_machine_label()}
         blockedBots={botsToDelete}
         onOpenChange={(open) => !open && setConfirmDelete(null)}
         onManageBots={() => {

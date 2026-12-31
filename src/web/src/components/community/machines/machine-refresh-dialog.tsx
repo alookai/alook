@@ -4,6 +4,7 @@ import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { community_machines_action_restart } from "#paraglide/messages/community_machines_action_restart"
 import { community_machines_refresh_dialog_desc } from "#paraglide/messages/community_machines_refresh_dialog_desc"
 import { community_machines_refresh_dialog_title } from "#paraglide/messages/community_machines_refresh_dialog_title"
+import { community_machines_this_computer } from "#paraglide/messages/community_machines_this_computer"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { machineName } from "@/lib/community/bots/machine-name"
 import { tid } from "@/lib/community/testids"
@@ -29,7 +30,7 @@ export function MachineRefreshDialog({ machine, onOpenChange, onConfirm }: {
         <AlertDialogHeader>
           <AlertDialogTitle>
             {community_machines_refresh_dialog_title({
-              machine: machine ? machineName(machine) : "machine",
+              machine: machine ? machineName(machine) : community_machines_this_computer(),
             })}
           </AlertDialogTitle>
           <AlertDialogDescription>

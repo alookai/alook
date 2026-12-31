@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { common_loading_channels } from "#paraglide/messages/common_loading_channels"
 import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
@@ -18,6 +19,7 @@ import {
 import { community_shell_server_no_channels } from "#paraglide/messages/community_shell_server_no_channels"
 import { community_settings_channels_load_error } from "#paraglide/messages/community_settings_channels_load_error"
 import { community_settings_channels_server_default_prefix } from "#paraglide/messages/community_settings_channels_server_default_prefix"
+import { getLocale } from "#paraglide/runtime"
 import { useCallback, useMemo } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { Bell, Hash, Lock } from "@/components/icons/lucide"
@@ -58,23 +60,41 @@ import {
 } from "../channels/sidebar/channel-tree-primitives"
 import { MentionPill } from "../messages/markdown/inline-marks"
 
-const channelCreatedAtFormat = new Intl.DateTimeFormat(undefined, {
-  year: "numeric",
-  month: "short",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-})
+const channelCreatedAtFormatCache = new Map<string, Intl.DateTimeFormat>()
+
+function getChannelCreatedAtFormat(): Intl.DateTimeFormat {
+  const locale = getLocale()
+  let fmt = channelCreatedAtFormatCache.get(locale)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+    channelCreatedAtFormatCache.set(locale, fmt)
+  }
+  return fmt
+}
 
 type FormattedAdminChannel = AdminChannel & { createdAtLabel: string }
 
 function groupChannels(channels: AdminChannel[]) {
+  const createdAtFmt = getChannelCreatedAtFormat()
   const groups = new Map<string, { name: string; private: boolean; channels: FormattedAdminChannel[] }>()
   for (const channel of channels) {
     const key = channel.category?.id ?? "__uncategorized__"
-    const group = groups.get(key) ?? { name: channel.category?.name ?? "Uncategorized", private: channel.category?.private ?? false, channels: [] }
+    const group = groups.get(key) ?? {
+      name: channel.category?.name ?? m.community_settings_channels_uncategorized(),
+      private: channel.category?.private ?? false,
+      channels: [],
+    }
     const ts = new Date(channel.createdAt)
-    group.channels.push({ ...channel, createdAtLabel: Number.isNaN(ts.getTime()) ? channel.createdAt : channelCreatedAtFormat.format(ts) })
+    group.channels.push({
+      ...channel,
+      createdAtLabel: Number.isNaN(ts.getTime()) ? channel.createdAt : createdAtFmt.format(ts),
+    })
     groups.set(key, group)
   }
   return [...groups.entries()]
@@ -132,7 +152,7 @@ export function ServerSettingsChannelsView({
     <div data-slot="community-settings-channels" data-testid={tid.settingsChannels} className={channels?.length === 0 ? "flex flex-1 flex-col gap-4" : "space-y-4"}>
       {isError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
-          <p>{getErrorMessage(error, "Couldn’t refresh channels.")}</p>
+          <p>{getErrorMessage(error, m.community_settings_channels_refresh_error())}</p>
           <Button
             variant="ghost"
             size="sm"
@@ -180,7 +200,10 @@ export function ServerSettingsChannelsView({
               className={cn(CHANNEL_CATEGORY_HEADER_CLASS, "min-h-11 cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-0")}
               onClick={() => setCollapsed((cur) => { const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id); return next })}
             >
-              <ChannelCategoryIcon isPrivate={group.private} privateLabel="Private group" />
+              <ChannelCategoryIcon
+                isPrivate={group.private}
+                privateLabel={m.community_settings_channels_private_group()}
+              />
               <span className="pointer-events-none flex-1 truncate text-left">{group.name}</span>
               <ChannelCategoryChevron open={open} />
             </button>
@@ -197,10 +220,12 @@ export function ServerSettingsChannelsView({
                     : level ? "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary" : "text-muted-foreground/55 hover:text-foreground"
                   const noAccess = channel.hasChannelAccess === false
                   const tooltip = noAccess
-                    ? "Join this private channel to change its default notifications"
+                    ? m.community_settings_channels_private_join_hint()
                     : level === null
-                      ? `Uses server default (${serverDefaultDisplay})`
-                      : `Channel default: ${notifOptions.find((o) => o.value === level)?.label ?? level}`
+                      ? m.community_settings_channels_uses_server_default({ level: serverDefaultDisplay })
+                      : m.community_settings_channels_channel_default_tip({
+                          level: notifOptions.find((o) => o.value === level)?.label ?? level,
+                        })
                   const trigger = (
                     <Button
                       variant="ghost"
@@ -307,7 +332,7 @@ export function ServerSettingsChannels({ serverId, serverDefaultNotificationLeve
   const onSetDefault = useCallback((channelId: string, level: ChannelDefaultNotificationLevel | null) => {
     setPendingByChannelId((cur) => new Map(cur).set(channelId, level))
     void renameChannel.mutateAsync({ serverId, channelId, defaultNotificationLevel: level })
-      .catch((error) => toastApiError(error, "Failed to update channel notifications"))
+      .catch((error) => toastApiError(error, m.community_settings_channels_notif_update_error()))
       .finally(() => setPendingByChannelId((cur) => { if (!cur.has(channelId)) return cur; const next = new Map(cur); next.delete(channelId); return next }))
   }, [renameChannel, serverId, setPendingByChannelId])
   return (

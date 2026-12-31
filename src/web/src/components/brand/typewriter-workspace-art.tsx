@@ -1,15 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { brand_typewriter_workspace_alt } from "#paraglide/messages/brand_typewriter_workspace_alt";
 import { useTheme } from "next-themes";
 
 const workspaceImages = {
   light: "/landing/typewriter-workspace.webp",
   dark: "/landing/typewriter-workspace-dark.webp",
 };
-
-const DEFAULT_ALT =
-  "Alook workspace with two people and two bots chatting in the same channel";
 
 const emptySubscribe = () => () => {};
 
@@ -23,7 +21,7 @@ function useHydrated(): boolean {
 
 export function TypewriterWorkspaceArt({
   onSettled,
-  alt = DEFAULT_ALT,
+  alt = brand_typewriter_workspace_alt(),
 }: {
   onSettled?: () => void;
   alt?: string;

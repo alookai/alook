@@ -8,6 +8,9 @@ import {
   community_settings_automation_setup_prompt_desc,
 } from "#paraglide/messages/community_settings_automation_setup_prompt_desc"
 import { community_settings_automation_setup_prompt_label } from "#paraglide/messages/community_settings_automation_setup_prompt_label"
+import {
+  community_settings_automation_setup_prompt_text,
+} from "#paraglide/messages/community_settings_automation_setup_prompt_text"
 import { community_settings_automation_setup_prompt_toggle } from "#paraglide/messages/community_settings_automation_setup_prompt_toggle"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { ChevronDown } from "@/components/icons/lucide"
@@ -15,11 +18,10 @@ import { Button } from "@/components/ui/button"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
 import { copyTextToClipboard } from "@/lib/clipboard"
 
-const setupPrompt = "Read https://alook.ai/agent.md and help me set up Alook Automation. Ask what I want to automate, help me choose permissions and limits, and walk me through connecting it on my computer."
-
 export function AutomationSetupPrompt() {
   const [open, setOpen] = useAtom(useCreateAtom(false))
   const [copyState, setCopyState] = useAtom(useCreateAtom<"idle" | "copied" | "error">("idle"))
+  const setupPrompt = community_settings_automation_setup_prompt_text()
   return (
     <section className="space-y-3" data-testid="automation-setup-prompt">
       <Button

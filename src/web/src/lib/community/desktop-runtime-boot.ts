@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared/mode"
 import type { BootIpcFailureReason } from "@alook/shared/client-errors"
@@ -62,7 +63,7 @@ const CORRUPT_BOOT_SNAPSHOT_ERROR: DesktopRuntimeBootSnapshot = {
   phase: "error",
   downloadedBytes: 0,
   totalBytes: null,
-  errorMessage: "Check your connection and try again.",
+  get errorMessage() { return m.errors_view_recovery_check_connection() },
   retryable: true,
 }
 
@@ -237,7 +238,7 @@ function makeCurrentRetryableErrorSnapshot(): DesktopRuntimeBootSnapshot {
     phase: "error",
     downloadedBytes: currentSnapshot.downloadedBytes,
     totalBytes: currentSnapshot.totalBytes,
-    errorMessage: "Check your connection and try again.",
+    errorMessage: m.errors_view_recovery_check_connection(),
     retryable: true,
   }
 }
@@ -811,12 +812,12 @@ function resolveStartingDetail(
 ): string | null {
   const safeMs = Number.isFinite(startingElapsedMs) && startingElapsedMs > 0 ? startingElapsedMs : 0
   if (startingStage === "start_local") {
-    return safeMs >= 2_500 ? "Connecting to Alook…" : null
+    return safeMs >= 2_500 ? m.community_onboarding_desktop_boot_connecting() : null
   }
   if (startingStage === "auto_pair") {
-    if (safeMs >= 10_000) return "Almost ready — first-time setup can take a moment."
-    if (safeMs >= 3_000) return "Checking installed tools…"
-    return "Setting up this computer…"
+    if (safeMs >= 10_000) return m.community_onboarding_desktop_boot_almost_ready()
+    if (safeMs >= 3_000) return m.community_onboarding_desktop_boot_checking_tools()
+    return m.community_onboarding_desktop_boot_setting_up()
   }
   return null
 }
@@ -852,30 +853,30 @@ export function resolveBootCopy(params: {
   switch (params.phase) {
     case "checking":
       return {
-        title: params.checkingRevealed ? "Preparing Alook…" : null,
+        title: params.checkingRevealed ? m.community_onboarding_desktop_boot_preparing() : null,
         detail: null,
       }
     case "downloading":
       return {
-        title: "Downloading components…",
+        title: m.community_onboarding_desktop_boot_downloading(),
         detail: null,
       }
     case "verifying":
       return {
-        title: "Verifying installation…",
+        title: m.community_onboarding_desktop_boot_verifying(),
         detail: null,
       }
     case "starting":
       return {
-        title: "Starting up…",
+        title: m.community_onboarding_desktop_boot_starting(),
         detail: resolveStartingDetail(params.startingStage, params.startingElapsedMs),
       }
     case "error":
       return {
-        title: "Couldn’t finish setup.",
+        title: m.community_onboarding_desktop_boot_error_title(),
         detail: params.offline
-          ? "You’re offline. Reconnect and try again."
-          : (params.errorMessage?.trim() || "Check your connection and try again."),
+          ? m.community_onboarding_desktop_boot_offline()
+          : (params.errorMessage?.trim() || m.errors_view_recovery_check_connection()),
       }
     case "ready":
       return { title: null, detail: null }

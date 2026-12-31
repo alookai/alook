@@ -409,6 +409,10 @@ describe("PairMachineSheet desktop daemon integration", () => {
     expect(copiedPrompt).toContain("Alook agent guide: https://alook.ai/agent.md")
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Prompt copied")
 
+    writeText.mockRejectedValueOnce(new Error("clipboard denied"))
+    fireEvent.click(renderer.getByRole("button", { name: "Copy prompt" }))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Copy failed"))
+
     fireEvent.click(renderer.getByRole("tab", { name: "Manual setup" }))
     expect(await renderer.findByTestId(tid.machinePairCommand)).toBeInTheDocument()
     expect(renderer.getByTestId(tid.machinePairCopy)).toBeInTheDocument()
@@ -910,6 +914,17 @@ describe("portable pairing commands", () => {
         target: "desktop_link_copy",
       })
       expect(mocks.apiFetch).not.toHaveBeenCalled()
+
+      // Native share success and clipboard failure toast branches
+      const share = vi.fn().mockResolvedValueOnce(undefined)
+      vi.stubGlobal("navigator", { ...navigator, share, clipboard: { writeText } })
+      fireEvent.click(renderer.getByTestId(tid.machineMobileShareLink))
+      await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Desktop link shared"))
+
+      share.mockRejectedValueOnce(new Error("share failed"))
+      writeText.mockRejectedValueOnce(new Error("clipboard denied"))
+      fireEvent.click(renderer.getByTestId(tid.machineMobileShareLink))
+      await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't copy link"))
 
       // Expanding "I have a computer nearby" tracks the funnel event, reveals pairing tabs with no top banner, and mints once.
       fireEvent.click(renderer.getByTestId(tid.machinePairMobileExpand))

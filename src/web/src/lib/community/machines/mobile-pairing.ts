@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { getClientPlatform, isDesktop, isMobile, isTauri } from "@alook/shared/mode"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { copyTextToClipboard } from "@/lib/clipboard"
@@ -52,8 +53,8 @@ export function canNativeShareDesktopLink(): boolean {
 export async function shareOrCopyDesktopDownloadLink(): Promise<DesktopLinkShareOutcome> {
   if (canNativeShareDesktopLink()) {
     const shareResult = await shareOutText({
-      title: "Alook Desktop",
-      text: "Download Alook on your computer to run local coding agents:",
+      title: m.community_machines_share_desktop_title(),
+      text: m.community_machines_share_desktop_text(),
       url: DESKTOP_DOWNLOAD_SHARE_URL,
     })
     if (shareResult.status === "ok") return "shared"
