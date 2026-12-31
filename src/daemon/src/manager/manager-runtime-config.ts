@@ -4,15 +4,14 @@ import { interruptedTurnMessage, type AgentState } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
 import { executeSessionReset, stopOrDeliverFreshSession } from "./manager-session-reset.js";
 import {
-  ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS,
   SESSION_STOP_GRACE_MS,
   type DaemonAgentSession,
   type ManagedSessionLifecycle,
   type RolloverBackendSessionsOptions,
   type RuntimeConfigUpdateResult,
 } from "./manager-trace-types.js";
+import { clearRolloverTimer, scheduleRolloverTimer } from "../accounts/account-env.js";
 import { runtimeModelName, sanitizeRemoteRuntimeConfig, type RuntimeConfig } from "../runtime-config.js";
-import { clampTimeoutMs } from "../util/security.js";
 
 export function canConvergeRuntimeConfigNow(agent: AgentState | undefined): boolean {
   if (!agent || agent.status !== "running" || agent.resetting) return false;
@@ -178,27 +177,15 @@ export function hasPendingBoundaryUpdate(host: ManagerRuntimeHost, agentId: stri
   return host.pendingRuntimeConfigUpdates.has(agentId) || host.pendingAccountRollover.has(agentId);
 }
 
-export function isSessionAccountMismatch(
-  recordedOwner: { sessionId: string; accountId: string | null; sessionScope?: string } | undefined,
-  candidateSessionId: string,
-  activeAccountId: string | null,
-  activeSessionScope?: string,
-): boolean {
-  if (!recordedOwner) return activeAccountId !== null || activeSessionScope !== undefined;
-  return recordedOwner.sessionId !== candidateSessionId
-    || recordedOwner.accountId !== activeAccountId
-    || recordedOwner.sessionScope !== activeSessionScope;
-}
-
 export function clearAccountRolloverTimer(host: ManagerRuntimeHost, agentId: string): void {
   const armed = host.accountRolloverTimers.get(agentId);
   if (!armed) return;
-  clearTimeout(armed.timer);
+  clearRolloverTimer(armed);
   host.accountRolloverTimers.delete(agentId);
 }
 
 export function clearAllAccountRolloverTimers(host: ManagerRuntimeHost): void {
-  for (const armed of host.accountRolloverTimers.values()) clearTimeout(armed.timer);
+  for (const armed of host.accountRolloverTimers.values()) clearRolloverTimer(armed);
   host.accountRolloverTimers.clear();
 }
 
@@ -290,27 +277,17 @@ export function scheduleBusyAccountRollover(
   options?: RolloverBackendSessionsOptions,
 ): void {
   if (host.shuttingDown || host.sessions.get(agentId) !== session) return;
-  const defaultDelay = options?.immediate
-    ? Math.min(host.opts.accountRolloverGraceMs, ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS)
-    : host.opts.accountRolloverGraceMs;
-  const delayMs = Math.max(0, options?.graceMs ?? defaultDelay);
-  const deadlineAt = host.now() + delayMs;
-  const existing = host.accountRolloverTimers.get(agentId);
-  if (!existing || deadlineAt < existing.deadlineAt) {
-    clearAccountRolloverTimer(host, agentId);
-    const timer = setTimeout(() => {
-      forceAccountRollover(host, agentId, session);
-    }, clampTimeoutMs(delayMs));
-    timer.unref?.();
-    host.accountRolloverTimers.set(agentId, { timer, deadlineAt });
-  }
-  if (options?.immediate && typeof session.interrupt === "function") {
-    try {
-      void Promise.resolve(
-        session.interrupt({ requestId: randomUUID(), reason: "account_switch" }),
-      ).catch(() => {});
-    } catch {}
-  }
+  const slot = scheduleRolloverTimer({
+    existing: host.accountRolloverTimers.get(agentId),
+    baseGraceMs: host.opts.accountRolloverGraceMs,
+    nowMs: host.now(),
+    options,
+    onTimeout: () => forceAccountRollover(host, agentId, session),
+    onInterrupt: typeof session.interrupt === "function"
+      ? () => session.interrupt!({ requestId: randomUUID(), reason: "account_switch" })
+      : undefined,
+  });
+  host.accountRolloverTimers.set(agentId, slot);
 }
 
 export async function restartForRuntimeConfig(

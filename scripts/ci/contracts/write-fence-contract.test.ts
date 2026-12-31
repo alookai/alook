@@ -40,569 +40,339 @@ function expectRuleViolated(
   ).toBe(true)
 }
 
+type MutationCase = readonly [pattern: string | RegExp, replacement: string, detail?: string]
+
+function assertMutationsViolate(
+  relPath: string,
+  expectedRule: WriteFenceRule,
+  cases: readonly MutationCase[],
+): void {
+  const src = readTarget(relPath)
+  for (const [pattern, replacement, detail] of cases) {
+    expectRuleViolated(relPath, mutateOnce(src, pattern, replacement), expectedRule, detail)
+  }
+}
+
 describe("Daemon & WS-DO canonical write-fence AST contract", () => {
   it("reports zero write-fence violations across the live repository", () => {
     expect(scanWriteFenceViolations(root)).toEqual([])
   })
 
   it("Rule 1 (mail-write-fence): single-point barrier deletions fail closed (RED->GREEN)", () => {
-    const mailSrc = readTarget(F.proxyLocalMail)
-    // 1a. Post-PII fence in prepareEmailOutbound.
-    expectRuleViolated(
-      F.proxyLocalMail,
-      mutateOnce(
-        mailSrc,
+    const catchFence = "const fenced = checkMailOutboundFence(ctx, connector);\n      if (fenced) return fenced;"
+    const smtpConnect = "this.socket = socket;\n    this.fence.assertAlive(socket);"
+
+    assertMutationsViolate(F.proxyLocalMail, "mail-write-fence", [
+      // 1a. Post-PII fence in prepareEmailOutbound.
+      [
         "const postPiiFenced = checkMailOutboundFence(ctx, connector);",
         "const postPiiFenced = null;",
-      ),
-      "mail-write-fence",
-      "prepareEmailOutbound",
-    )
-    // 1b. Single-point deletion of post-sendDirect fence in executeEmailSend.
-    expectRuleViolated(
-      F.proxyLocalMail,
-      mutateOnce(
-        mailSrc,
+        "prepareEmailOutbound",
+      ],
+      // 1b. Single-point deletion of post-sendDirect fence in executeEmailSend.
+      [
         "const postFenced = checkMailOutboundFence(ctx, connector);",
         "const postFenced = null;",
-      ),
-      "mail-write-fence",
-      "executeEmailSend",
-    )
-    // 1c. Single-point deletion & post-await bypass of sendDirect catch fence in executeEmailSend.
-    expectRuleViolated(
-      F.proxyLocalMail,
-      mutateOnce(
-        mailSrc,
-        "const fenced = checkMailOutboundFence(ctx, connector);\n      if (fenced) return fenced;",
-        "",
-      ),
-      "mail-write-fence",
-      "executeEmailSend",
-    )
-    expectRuleViolated(
-      F.proxyLocalMail,
-      mutateOnce(
-        mailSrc,
-        "const fenced = checkMailOutboundFence(ctx, connector);\n      if (fenced) return fenced;",
-        "await Promise.resolve();\n      const fenced = checkMailOutboundFence(ctx, connector);\n"
-          + "      if (fenced) return fenced;",
-      ),
-      "mail-write-fence",
-      "executeEmailSend",
-    )
-    // 1c-2. P0-2: deleting postCardFenced or wrapping postFenced in conditional if(false) fails closed.
-    expectRuleViolated(
-      F.proxyLocalMail,
-      mutateOnce(
-        mailSrc,
+        "executeEmailSend",
+      ],
+      // 1c. Single-point deletion & post-await bypass of sendDirect catch fence in executeEmailSend.
+      [catchFence, "", "executeEmailSend"],
+      [catchFence, `await Promise.resolve();\n      ${catchFence}`, "executeEmailSend"],
+      // 1c-2. P0-2: deleting postCardFenced or wrapping postFenced in conditional if(false) fails closed.
+      [
         "const postCardFenced = checkMailOutboundFence(ctx, connector);\n  if (postCardFenced) return postCardFenced;",
         "",
-      ),
-      "mail-write-fence",
-      "executeEmailSend",
-    )
-    expectRuleViolated(
-      F.proxyLocalMail,
-      mutateOnce(
-        mailSrc,
+        "executeEmailSend",
+      ],
+      [
         "const postFenced = checkMailOutboundFence(ctx, connector);\n    if (postFenced) return postFenced;",
         "if (false) { const postFenced = checkMailOutboundFence(ctx, connector); if (postFenced) return postFenced; }",
-      ),
-      "mail-write-fence",
-      "executeEmailSend",
-    )
-    // 1d. Single-point deletion of executeEmailDraft post-createDraft fence & buildMailOutboundDeps wiring fail closed.
-    expectRuleViolated(
-      F.proxyLocalMail,
-      mutateOnce(
-        mailSrc,
+        "executeEmailSend",
+      ],
+      // 1d. Single-point deletion of executeEmailDraft post-createDraft fence & buildMailOutboundDeps wiring.
+      [
         "const postDraftFenced = checkMailOutboundFence(ctx, prep.connector);\n"
           + "  if (postDraftFenced) return postDraftFenced;",
         "",
-      ),
-      "mail-write-fence",
-      "executeEmailDraft",
-    )
-    expectRuleViolated(
-      F.proxyLocalMail,
-      mutateOnce(
-        mailSrc,
+        "executeEmailDraft",
+      ],
+      [
         "assertWriteAlive: ctx.assertWriteAlive, isWriteAlive: ctx.isWriteAlive,",
         "",
-      ),
-      "mail-write-fence",
-      "buildMailOutboundDeps",
-    )
-    expectRuleViolated(
-      F.proxyLocalMail,
-      mutateOnce(
-        mailSrc,
+        "buildMailOutboundDeps",
+      ],
+      [
         "const res = await exec(buildMailOutboundDeps(deps, rateLimiter, ctx), parsed.data);",
         "const res = await exec(ctx as never, parsed.data);",
-      ),
-      "mail-write-fence",
-      "createMailRoutes",
-    )
+        "createMailRoutes",
+      ],
+    ])
+
     // 1e. Dropping isWriteAlive wiring on GmailConnector.sendDirect.
-    const gmailSrc = readTarget(F.gmailConnector)
-    expectRuleViolated(
-      F.gmailConnector,
-      mutateOnce(gmailSrc, "this.smtpClient({ isWriteAlive })", "this.smtpClient()"),
-      "mail-write-fence",
-      "sendDirect",
-    )
+    assertMutationsViolate(F.gmailConnector, "mail-write-fence", [
+      ["this.smtpClient({ isWriteAlive })", "this.smtpClient()", "sendDirect"],
+    ])
+
     // 1f. Single-point deletion & dead/swallowed bypass of SMTP post-connect assertAlive in connectAndAuth.
-    const smtpSrc = readTarget(F.smtpClient)
-    expectRuleViolated(
-      F.smtpClient,
-      mutateOnce(smtpSrc, "this.socket = socket;\n    this.fence.assertAlive(socket);", "this.socket = socket;"),
-      "mail-write-fence",
-      "connectAndAuth",
-    )
-    expectRuleViolated(
-      F.smtpClient,
-      mutateOnce(
-        smtpSrc,
-        "this.socket = socket;\n    this.fence.assertAlive(socket);",
-        "this.socket = socket;\n    if (false) { this.fence.assertAlive(socket); }",
-      ),
-      "mail-write-fence",
-      "connectAndAuth",
-    )
-    expectRuleViolated(
-      F.smtpClient,
-      mutateOnce(
-        smtpSrc,
-        "this.socket = socket;\n    this.fence.assertAlive(socket);",
-        "this.socket = socket;\n    try { this.fence.assertAlive(socket); } catch {}",
-      ),
-      "mail-write-fence",
-      "connectAndAuth",
-    )
+    assertMutationsViolate(F.smtpClient, "mail-write-fence", [
+      [smtpConnect, "this.socket = socket;", "connectAndAuth"],
+      [smtpConnect, "this.socket = socket;\n    if (false) { this.fence.assertAlive(socket); }", "connectAndAuth"],
+      [smtpConnect, "this.socket = socket;\n    try { this.fence.assertAlive(socket); } catch {}", "connectAndAuth"],
+    ])
+
     // 1g. Single-point deletion of IMAP intermediate assertAlive after readContinuation() in login & appendDraft.
-    const imapSrc = readTarget(F.imapClient)
-    expectRuleViolated(
-      F.imapClient,
-      mutateOnce(
-        imapSrc,
+    assertMutationsViolate(F.imapClient, "mail-write-fence", [
+      [
         "await this.readContinuation();\n    this.fence.assertAlive(this.socket);",
         "await this.readContinuation();",
-      ),
-      "mail-write-fence",
-      "login",
-    )
-    expectRuleViolated(
-      F.imapClient,
-      mutateOnce(
-        imapSrc,
+        "login",
+      ],
+      [
         "await this.readContinuation();\n    this.fence.assertAlive(this.socket);\n"
           + "    this.socket!.write(`${normalized}\\r\\n`);",
         "await this.readContinuation();\n    this.socket!.write(`${normalized}\\r\\n`);",
-      ),
-      "mail-write-fence",
-      "appendDraft",
-    )
+        "appendDraft",
+      ],
+    ])
   })
 
   it("Rule 2 (remote-computer-write-fence): single-point barrier deletions fail closed (RED->GREEN)", () => {
-    const compSrc = readTarget(F.proxyLocalComputer)
-    // 2a. Removing post-upload blob cleanup on fence in file_push.
-    expectRuleViolated(
-      F.proxyLocalComputer,
-      mutateOnce(
-        compSrc,
+    assertMutationsViolate(F.proxyLocalComputer, "remote-computer-write-fence", [
+      // 2a. Removing post-upload blob cleanup on fence in file_push.
+      [
         "      if (isFenced()) {\n        await cleanupPushBlob();\n        return null;\n      }",
         "      if (isFenced()) {\n        return null;\n      }",
-      ),
-      "remote-computer-write-fence",
-      "cleanupPushBlob",
-    )
-    // 2b. Single-point deletions of intermediate fencePull after downloadAndOpenBlob & scanAttachmentForPii.
-    expectRuleViolated(
-      F.proxyLocalComputer,
-      mutateOnce(
-        compSrc,
+        "cleanupPushBlob",
+      ],
+      // 2b. Single-point deletions of intermediate fencePull after downloadAndOpenBlob & scanAttachmentForPii.
+      [
         "      if (await fencePull()) return null;\n      if (piiProxy) {",
         "      if (piiProxy) {",
-      ),
-      "remote-computer-write-fence",
-      "handleRemoteBinaryTransfer",
-    )
-    expectRuleViolated(
-      F.proxyLocalComputer,
-      mutateOnce(
-        compSrc,
+        "handleRemoteBinaryTransfer",
+      ],
+      [
         "        if (await fencePull()) return null;\n      }\n      const written = await atomicWriteBinaryFile(",
         "      }\n      const written = await atomicWriteBinaryFile(",
-      ),
-      "remote-computer-write-fence",
-      "handleRemoteBinaryTransfer",
-    )
-    // 2c. Single-point deletion of intermediate isFenced after requestTransferTicket in handleLocalComputerRoute.
-    expectRuleViolated(
-      F.proxyLocalComputer,
-      mutateOnce(
-        compSrc,
+        "handleRemoteBinaryTransfer",
+      ],
+      // 2c. Single-point deletion of intermediate isFenced after requestTransferTicket in handleLocalComputerRoute.
+      [
         "const ticketRes = await deps.remoteTunnel.requestTransferTicket(remoteMachineId, reg);\n"
           + "      if (isFenced()) return;",
         "const ticketRes = await deps.remoteTunnel.requestTransferTicket(remoteMachineId, reg);",
-      ),
-      "remote-computer-write-fence",
-      "handleLocalComputerRoute",
-    )
-    // 2d. Dropping assertWriteAlive wiring into materializeRemoteScreenshotsAsync.
-    expectRuleViolated(
-      F.proxyLocalComputer,
-      mutateOnce(
-        compSrc,
+        "handleLocalComputerRoute",
+      ],
+      // 2d. Dropping assertWriteAlive wiring into materializeRemoteScreenshotsAsync.
+      [
         "...(deps.assertWriteAlive ? { assertWriteAlive: deps.assertWriteAlive } : {}),",
         "",
-      ),
-      "remote-computer-write-fence",
-      "materializeRemoteScreenshotsAsync",
-    )
+        "materializeRemoteScreenshotsAsync",
+      ],
+    ])
   })
 
   it("Rule 3 (im-wechat-outbound-fence): single-point deletions & fail-closed guards (RED->GREEN)", () => {
-    const imMgrSrc = readTarget(F.imConnectorManager)
-    // 3a. Bare console.log(this.stopped) or placing if (this.stopped) AFTER this.report() fails closed.
-    expectRuleViolated(
-      F.imConnectorManager,
-      mutateOnce(
-        imMgrSrc,
+    const emailReportBody = "this.report({\n"
+      + "      triggerId: input.triggerId, botId: input.botId, direction: \"outbound\", "
+      + "status: input.ok ? \"dispatched\" : \"failed\",\n"
+      + "      eventType: \"email.reply\", summary: summarize(input.summary), "
+      + "lastError: input.lastError ? truncate(input.lastError, 240) : null,\n"
+      + "      occurredAtMs: Date.now(), recordAuditWake: false,\n    });"
+
+    assertMutationsViolate(F.imConnectorManager, "im-wechat-outbound-fence", [
+      // 3a. Bare console.log(this.stopped) or placing if (this.stopped) AFTER this.report() fails closed.
+      [
         "if (this.stopped) return;\n    this.report({",
         "console.log(this.stopped);\n    this.report({",
-      ),
-      "im-wechat-outbound-fence",
-      "reportEmailOutboundDelivery",
-    )
-    expectRuleViolated(
-      F.imConnectorManager,
-      mutateOnce(
-        imMgrSrc,
-        "if (this.stopped) return;\n    this.report({\n"
-          + "      triggerId: input.triggerId, botId: input.botId, direction: \"outbound\", "
-          + "status: input.ok ? \"dispatched\" : \"failed\",\n"
-          + "      eventType: \"email.reply\", summary: summarize(input.summary), "
-          + "lastError: input.lastError ? truncate(input.lastError, 240) : null,\n"
-          + "      occurredAtMs: Date.now(), recordAuditWake: false,\n    });",
-        "this.report({\n"
-          + "      triggerId: input.triggerId, botId: input.botId, direction: \"outbound\", "
-          + "status: input.ok ? \"dispatched\" : \"failed\",\n"
-          + "      eventType: \"email.reply\", summary: summarize(input.summary), "
-          + "lastError: input.lastError ? truncate(input.lastError, 240) : null,\n"
-          + "      occurredAtMs: Date.now(), recordAuditWake: false,\n    });\n    if (this.stopped) return;",
-      ),
-      "im-wechat-outbound-fence",
-      "reportEmailOutboundDelivery",
-    )
-    // R3 P1-3(3): dead-branch or closure-wrapped if (this.stopped) return fails closed.
-    expectRuleViolated(
-      F.imConnectorManager,
-      mutateOnce(
-        imMgrSrc,
+        "reportEmailOutboundDelivery",
+      ],
+      [
+        `if (this.stopped) return;\n    ${emailReportBody}`,
+        `${emailReportBody}\n    if (this.stopped) return;`,
+        "reportEmailOutboundDelivery",
+      ],
+      // R3 P1-3(3): dead-branch or closure-wrapped if (this.stopped) return fails closed.
+      [
         "if (this.stopped) return;\n    this.report({",
         "if (false) { if (this.stopped) return; }\n    this.report({",
-      ),
-      "im-wechat-outbound-fence",
-      "reportEmailOutboundDelivery",
-    )
-    expectRuleViolated(
-      F.imConnectorManager,
-      mutateOnce(
-        imMgrSrc,
+        "reportEmailOutboundDelivery",
+      ],
+      [
         "if (this.stopped) return;\n    this.report({",
         "const noop = () => { if (this.stopped) return; };\n    this.report({",
-      ),
-      "im-wechat-outbound-fence",
-      "reportEmailOutboundDelivery",
-    )
-    // 3b. Dropping or passing undefined for opts in sendExternalReply fails closed.
-    expectRuleViolated(
-      F.imConnectorManager,
-      mutateOnce(
-        imMgrSrc,
+        "reportEmailOutboundDelivery",
+      ],
+      // 3b. Dropping or passing undefined for opts in sendExternalReply fails closed.
+      [
         "await adapter.sendMessage(externalRef, text, attachments, opts)",
         "await adapter.sendMessage(externalRef, text, attachments, undefined)",
-      ),
-      "im-wechat-outbound-fence",
-      "sendExternalReply",
-    )
+        "sendExternalReply",
+      ],
+    ])
+
     // 3c. Single-point deletion of first-fetch blockedAfterUrl in uploadOutboundMediaToCdn.
-    const wxMediaSrc = readTarget(F.wechatMedia)
-    expectRuleViolated(
-      F.wechatMedia,
-      mutateOnce(
-        wxMediaSrc,
+    assertMutationsViolate(F.wechatMedia, "im-wechat-outbound-fence", [
+      [
         "const blockedAfterUrl = checkWeChatOutboundAlive(ctx);\n    if (blockedAfterUrl) return blockedAfterUrl;",
         "",
-      ),
-      "im-wechat-outbound-fence",
-      "uploadOutboundMediaToCdn",
-    )
+        "uploadOutboundMediaToCdn",
+      ],
+    ])
+
     // 3d. Single-point deletion of post-fetch fence in postSendMessageItems.
-    const wxOutSrc = readTarget(F.wechatOutbound)
-    expectRuleViolated(
-      F.wechatOutbound,
-      mutateOnce(
-        wxOutSrc,
+    assertMutationsViolate(F.wechatOutbound, "im-wechat-outbound-fence", [
+      [
         "const blockedAfter = checkWeChatOutboundAlive(ctx);\n      if (blockedAfter) return blockedAfter;",
         "",
-      ),
-      "im-wechat-outbound-fence",
-      "postSendMessageItems",
-    )
+        "postSendMessageItems",
+      ],
+    ])
+
     // 3e. Fail-closed when pre-body or post-body assertWriteAlive is dropped in LocalCapabilityHost.executeRoute.
-    const hostSrc = readTarget(F.localCapabilityHost)
-    expectRuleViolated(
-      F.localCapabilityHost,
-      mutateOnce(
-        hostSrc,
+    assertMutationsViolate(F.localCapabilityHost, "im-wechat-outbound-fence", [
+      [
         "if (writeFenceEnabled && !assertWriteAlive()) {\n      req.resume?.();\n      return;\n    }",
         "",
-      ),
-      "im-wechat-outbound-fence",
-      "executeRoute",
-    )
-    expectRuleViolated(
-      F.localCapabilityHost,
-      mutateOnce(
-        hostSrc,
+        "executeRoute",
+      ],
+      [
         "body = await readLocalJsonBody(req, bodyPolicy);\n"
           + "        if (res.destroyed || (writeFenceEnabled && !assertWriteAlive())) return;",
-        "body = await readLocalJsonBody(req, bodyPolicy);\n"
-          + "        if (res.destroyed) return;",
-      ),
-      "im-wechat-outbound-fence",
-      "executeRoute",
-    )
-    expectRuleViolated(
-      F.localCapabilityHost,
-      mutateOnce(
-        hostSrc,
+        "body = await readLocalJsonBody(req, bodyPolicy);\n        if (res.destroyed) return;",
+        "executeRoute",
+      ],
+      [
         "const auth = this.authorizeRequest(input, matched.spec.audience === \"main_only\");",
         "const auth = null as never;",
-      ),
-      "im-wechat-outbound-fence",
-      "handleLocalOnly",
-    )
-    // 3f. Dropping assertWriteAlive, handleLocalOnly, or writeFenceToken wiring in credential-proxy fails closed.
-    const proxySrc = readTarget(F.credentialProxy)
-    expectRuleViolated(
-      F.credentialProxy,
-      mutateOnce(
-        proxySrc,
+        "handleLocalOnly",
+      ],
+    ])
+
+    // 3f-3g. Dropping assertWriteAlive, handleLocalOnly, or writeFenceToken wiring in credential-proxy / piiProxy.
+    assertMutationsViolate(F.credentialProxy, "im-wechat-outbound-fence", [
+      [
         "await capabilityHost.handleLocalOnly({ req, res, method, pathname, requestUrl, matched });",
         "return;",
-      ),
-      "im-wechat-outbound-fence",
-      "handleLocalOnly",
-    )
-    expectRuleViolated(
-      F.credentialProxy,
-      mutateOnce(
-        proxySrc,
+        "handleLocalOnly",
+      ],
+      [
         "log: ctx.log, assertWriteAlive: ctx.assertWriteAlive, onPiiError: ctx.reportPiiError,",
         "log: ctx.log, onPiiError: ctx.reportPiiError,",
-      ),
-      "im-wechat-outbound-fence",
-      "handleLocalComputerRoute",
-    )
-    expectRuleViolated(
-      F.credentialProxy,
-      mutateOnce(proxySrc, "writeFenceToken,\n          extFiltered,", "extFiltered,"),
-      "im-wechat-outbound-fence",
-      "tryHandleLocalFirst",
-    )
-    // 3g. Dropping assertWriteAlive wiring into dispatchLocalInboxPull or post-readJson in createPiiRoute fails closed.
-    expectRuleViolated(
-      F.credentialProxy,
-      mutateOnce(proxySrc, "assertWriteAlive: assertCloudWriteAlive,", ""),
-      "im-wechat-outbound-fence",
-      "dispatchLocalInboxPull",
-    )
-    const piiSrc = readTarget(F.piiProxy)
-    expectRuleViolated(
-      F.piiProxy,
-      mutateOnce(
-        piiSrc,
+        "handleLocalComputerRoute",
+      ],
+      ["writeFenceToken,\n          extFiltered,", "extFiltered,", "tryHandleLocalFirst"],
+      ["assertWriteAlive: assertCloudWriteAlive,", "", "dispatchLocalInboxPull"],
+    ])
+    assertMutationsViolate(F.piiProxy, "im-wechat-outbound-fence", [
+      [
         "if (ctx.method !== \"GET\" && (ctx.res.destroyed || !ctx.assertWriteAlive())) return { handled: true };",
         "if (ctx.method !== \"GET\" && ctx.res.destroyed) return { handled: true };",
-      ),
-      "im-wechat-outbound-fence",
-      "createPiiRoute",
-    )
+        "createPiiRoute",
+      ],
+    ])
   })
 
   it("Rule 4 (daemon-ws-handler-fence): single-point deletions fail closed (RED->GREEN)", () => {
-    const wsSrc = readTarget(F.daemonWsHandlers)
-    expectRuleViolated(
-      F.daemonWsHandlers,
-      mutateOnce(
-        wsSrc,
-        "await botSync.enrollAgent(botId);\n      checkImFence();",
-        "await botSync.enrollAgent(botId);",
-      ),
-      "daemon-ws-handler-fence",
-      "onDeliverImEvent",
-    )
-    // P0-2: replacing capture-bound `if (fence)` guard with `if (false)` fails closed.
-    expectRuleViolated(
-      F.daemonWsHandlers,
-      mutateOnce(
-        wsSrc,
-        "    if (fence) {\n      const cacheReady = botSync.isBotCacheReady?.() ?? false;",
-        "    if (false) {\n      const cacheReady = botSync.isBotCacheReady?.() ?? false;",
-      ),
-      "daemon-ws-handler-fence",
-      "email:approve_send",
-    )
-    // R3 P1-3(2): reassigning fence or inserting trailing await inside `if (fence)` fails closed.
-    expectRuleViolated(
-      F.daemonWsHandlers,
-      mutateOnce(
-        wsSrc,
-        "const fence = !isDeleteConfig ? botSync.writeFence?.capture(command.botId) : undefined;\n    if (fence) {",
-        "let fence = !isDeleteConfig ? botSync.writeFence?.capture(command.botId) : undefined;\n"
-          + "    fence = undefined;\n    if (fence) {",
-      ),
-      "daemon-ws-handler-fence",
-      "email:approve_send",
-    )
-    expectRuleViolated(
-      F.daemonWsHandlers,
-      mutateOnce(
-        wsSrc,
-        "      if (status !== \"ok\") {\n        reportImFenced(status);\n"
-          + "        return WS_CONTROL_COMMAND_CONSUMED;\n      }\n    }",
-        "      if (status !== \"ok\") {\n        reportImFenced(status);\n"
-          + "        return WS_CONTROL_COMMAND_CONSUMED;\n      }\n      await Promise.resolve();\n    }",
-      ),
-      "daemon-ws-handler-fence",
-      "email:approve_send",
-    )
     const piiFenceSnippet =
       "const fenceStatus = fence\n"
       + "          ? botSync.writeFence.check(fence, { requireCached: false })\n"
       + '          : "ok";'
-    expectRuleViolated(
-      F.daemonWsHandlers,
-      mutateOnce(wsSrc, piiFenceSnippet, 'const fenceStatus = "ok";'),
-      "daemon-ws-handler-fence",
-      "pii:manage",
-    )
-    expectRuleViolated(
-      F.daemonWsHandlers,
-      mutateOnce(
-        wsSrc,
+
+    assertMutationsViolate(F.daemonWsHandlers, "daemon-ws-handler-fence", [
+      [
+        "await botSync.enrollAgent(botId);\n      checkImFence();",
+        "await botSync.enrollAgent(botId);",
+        "onDeliverImEvent",
+      ],
+      // P0-2: replacing capture-bound `if (fence)` guard with `if (false)` fails closed.
+      [
+        "    if (fence) {\n      const cacheReady = botSync.isBotCacheReady?.() ?? false;",
+        "    if (false) {\n      const cacheReady = botSync.isBotCacheReady?.() ?? false;",
+        "email:approve_send",
+      ],
+      // R3 P1-3(2): reassigning fence or inserting trailing await inside `if (fence)` fails closed.
+      [
+        "const fence = !isDeleteConfig ? botSync.writeFence?.capture(command.botId) : undefined;\n    if (fence) {",
+        "let fence = !isDeleteConfig ? botSync.writeFence?.capture(command.botId) : undefined;\n"
+          + "    fence = undefined;\n    if (fence) {",
+        "email:approve_send",
+      ],
+      [
+        "      if (status !== \"ok\") {\n        reportImFenced(status);\n"
+          + "        return WS_CONTROL_COMMAND_CONSUMED;\n      }\n    }",
+        "      if (status !== \"ok\") {\n        reportImFenced(status);\n"
+          + "        return WS_CONTROL_COMMAND_CONSUMED;\n      }\n      await Promise.resolve();\n    }",
+        "email:approve_send",
+      ],
+      [piiFenceSnippet, 'const fenceStatus = "ok";', "pii:manage"],
+      [
         "const deletedMidAwait = Boolean(fence && botSync.writeFence?.wasDeletedSince?.(fence));",
         "const deletedMidAwait = false;",
-      ),
-      "daemon-ws-handler-fence",
-      "local_triggers:manage",
-    )
+        "local_triggers:manage",
+      ],
+    ])
   })
 
   it("Rule 5 (clone-and-wsdo-write-fence): single-point deletions & exiting prop guard (RED->GREEN)", () => {
-    const clonesSrc = readTarget(F.clonesRuntime)
     // Single-point deletion of catch addPendingOwnerDmDelete alone (pre-persist call remains intact).
-    expectRuleViolated(
-      F.clonesRuntime,
-      mutateOnce(
-        clonesSrc,
+    assertMutationsViolate(F.clonesRuntime, "clone-and-wsdo-write-fence", [
+      [
         "        && !this.store.findByOwnerDmChannelId(agentId, ownerDm.channelId)\n      ) {\n"
           + "        this.store.addPendingOwnerDmDelete(agentId, ownerDm.channelId);",
         "        && !this.store.findByOwnerDmChannelId(agentId, ownerDm.channelId)\n      ) {",
-      ),
-      "clone-and-wsdo-write-fence",
-      "createClone",
-    )
+        "createClone",
+      ],
+    ])
 
-    const telemetrySrc = readTarget(F.wsDoTelemetry)
     // Single-point deletion of isAborted guard before reconcileWakeTypingOnActivity.
-    expectRuleViolated(
-      F.wsDoTelemetry,
-      mutateOnce(
-        telemetrySrc,
+    assertMutationsViolate(F.wsDoTelemetry, "clone-and-wsdo-write-fence", [
+      [
         "if (!isAborted()) {\n      await reconcileWakeTypingOnActivity(",
         "if (true) {\n      await reconcileWakeTypingOnActivity(",
-      ),
-      "clone-and-wsdo-write-fence",
-      "handleActivityFrame",
-    )
+        "handleActivityFrame",
+      ],
+    ])
 
-    const readySrc = readTarget(F.wsDoReady)
-    // Single-point deletion of pre-put isReadyEpochStillLive check alone.
-    expectRuleViolated(
-      F.wsDoReady,
-      mutateOnce(
-        readySrc,
+    // Single-point deletions & dead/wrong-key rollback delete in handleReadyFrame.
+    assertMutationsViolate(F.wsDoReady, "clone-and-wsdo-write-fence", [
+      [
         "    if (!(await isReadyEpochStillLive(context, identity))) {\n"
           + "      if (!isForceClosed()) await recoverClosedReady(context, identity, startForceCloseGen)\n"
           + "      return true\n    }\n    if (await abortIfOfflineSuperseded()) return true",
         "    if (await abortIfOfflineSuperseded()) return true",
-      ),
-      "clone-and-wsdo-write-fence",
-      "handleReadyFrame",
-    )
-    // Single-point deletion of pre-put abortIfOfflineSuperseded check alone.
-    expectRuleViolated(
-      F.wsDoReady,
-      mutateOnce(
-        readySrc,
+        "handleReadyFrame",
+      ],
+      [
         "    if (await abortIfOfflineSuperseded()) return true\n\n"
           + "    await context.ctx.storage.put<CommunityMachineHandle>(HANDLE_KEY",
         "    await context.ctx.storage.put<CommunityMachineHandle>(HANDLE_KEY",
-      ),
-      "clone-and-wsdo-write-fence",
-      "handleReadyFrame",
-    )
-
-    // R3 P1-3(1): dead closure or wrong key in post-put HANDLE_KEY rollback delete fails closed.
-    expectRuleViolated(
-      F.wsDoReady,
-      mutateOnce(
-        readySrc,
+        "handleReadyFrame",
+      ],
+      [
         "await context.ctx.storage.delete(HANDLE_KEY)",
         "const noop = () => context.ctx.storage.delete(HANDLE_KEY)",
-      ),
-      "clone-and-wsdo-write-fence",
-      "handleReadyFrame",
-    )
-    expectRuleViolated(
-      F.wsDoReady,
-      mutateOnce(
-        readySrc,
+        "handleReadyFrame",
+      ],
+      [
         "await context.ctx.storage.delete(HANDLE_KEY)",
         "await context.ctx.storage.delete(OTHER_KEY)",
-      ),
-      "clone-and-wsdo-write-fence",
-      "handleReadyFrame",
-    )
+        "handleReadyFrame",
+      ],
+    ])
 
-    const presenceSrc = readTarget(F.wsDoPresence)
-    // Non-exiting bare reference or post-guard await barrier before clearPendingStaleClearState fails closed.
-    expectRuleViolated(
-      F.wsDoPresence,
-      mutateOnce(
-        presenceSrc,
+    // Non-exiting bare reference or post-guard await barrier before clearPendingStaleClearState.
+    assertMutationsViolate(F.wsDoPresence, "clone-and-wsdo-write-fence", [
+      [
         "if (synced && sync.pendingSyncMutationGen !== startGen)",
         "void sync.pendingSyncMutationGen; if (false)",
-      ),
-      "clone-and-wsdo-write-fence",
-      "pendingSyncMutationGen",
-    )
-    expectRuleViolated(
-      F.wsDoPresence,
-      mutateOnce(
-        presenceSrc,
+        "pendingSyncMutationGen",
+      ],
+      [
         "    sync.pendingOwnedBotRuntimeSync = !synced\n    if (synced) clearPendingStaleClearState(sync)",
         "    await Promise.resolve()\n    sync.pendingOwnedBotRuntimeSync = !synced\n"
           + "    if (synced) clearPendingStaleClearState(sync)",
-      ),
-      "clone-and-wsdo-write-fence",
-      "pendingSyncMutationGen",
-    )
+        "pendingSyncMutationGen",
+      ],
+    ])
   })
 })

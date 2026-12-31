@@ -242,6 +242,52 @@ async function renderController(
   }
 }
 
+function makeTodoItem(
+  messageId: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    id: `question:${messageId}`,
+    messageId,
+    serverId: "s1",
+    server: "Server",
+    channelId: "c1",
+    channel: "Channel",
+    parentChannelId: null,
+    createdAt: "2026-09-27T00:00:00.000Z",
+    m: { id: messageId },
+    ...overrides,
+  } as never
+}
+
+function makeContractJsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json",
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+    },
+  })
+}
+
+function makeSingleMessageResponse(id: string, seq: number, channelId = "c1") {
+  return makeContractJsonResponse(singleMessageReadFixture(messageResourceFixture({
+    id,
+    channelId,
+    seq,
+    authorId: "author",
+    authorName: "Author",
+    authorAvatarVersion: 0,
+  })))
+}
+
+const SAMPLE_MARKED = {
+  id: "mk1",
+  serverId: "s1",
+  channelId: "c1",
+  m: { id: "message-7", seq: 7 },
+} as never
+
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe("useShellInboxController", () => {
@@ -473,12 +519,7 @@ describe("useShellInboxController", () => {
   it("closes Marked without creating a projection", async () => {
     const hook = await renderController()
     order.length = 0
-    await act(async () => hook.current.popoverProps.onOpenMarked?.({
-      id: "mk1",
-      serverId: "s1",
-      channelId: "c1",
-      m: { id: "message-7", seq: 7 },
-    } as never))
+    await act(async () => hook.current.popoverProps.onOpenMarked?.(SAMPLE_MARKED))
     expect(order).toEqual(["close", "cancel", "clear", "push"])
     expect(hook.pushed).toEqual(["/c/channels/s1/c1?seq=7"])
     expect(mocks.warmup).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
@@ -502,12 +543,8 @@ describe("useShellInboxController", () => {
   it("reopens Inbox when navigation throws", async () => {
     const error = new Error("push failed")
     const hook = await renderController(undefined, () => { throw error })
-    await expect(act(async () => hook.current.popoverProps.onOpenMarked?.({
-      id: "mk1",
-      serverId: "s1",
-      channelId: "c1",
-      m: { id: "message-7", seq: 7 },
-    } as never))).rejects.toThrow("push failed")
+    await expect(act(async () => hook.current.popoverProps.onOpenMarked?.(SAMPLE_MARKED)))
+      .rejects.toThrow("push failed")
     expect(mocks.onOpenChange).toHaveBeenCalledWith(true)
   })
 
@@ -600,17 +637,8 @@ describe("useShellInboxController", () => {
     const hook = await renderController()
     order.length = 0
 
-    await act(async () => hook.current.popoverProps.onOpenTodo?.({
-      id: "question:q_srv",
-      messageId: "q_srv",
-      serverId: "s1",
-      server: "Server",
-      channelId: "c1",
-      channel: "Channel",
-      parentChannelId: null,
-      createdAt: "2026-09-27T00:00:00.000Z",
-      m: { id: "q_srv", seq: 12 },
-    } as never))
+    await act(async () =>
+      hook.current.popoverProps.onOpenTodo?.(makeTodoItem("q_srv", { m: { id: "q_srv", seq: 12 } })))
     expect(order).toEqual(["close", "cancel", "clear", "push"])
     expect(hook.pushed).toEqual(["/c/channels/s1/c1?seq=12"])
     expect(mocks.warmup).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
@@ -621,30 +649,12 @@ describe("useShellInboxController", () => {
       anchorSeq: 12,
     }))
 
-    await act(async () => hook.current.popoverProps.onOpenTodo?.({
-      id: "question:q_noseq",
-      messageId: "q_noseq",
-      serverId: "s1",
-      server: "Server",
-      channelId: "c1",
-      channel: "Channel",
-      parentChannelId: null,
-      createdAt: "2026-09-27T00:00:00.000Z",
-      m: { id: "q_noseq" },
-    } as never))
+    await act(async () => hook.current.popoverProps.onOpenTodo?.(makeTodoItem("q_noseq")))
     expect(hook.pushed.at(-1)).toBe("/c/channels/s1/c1")
 
-    await act(async () => hook.current.popoverProps.onOpenTodo?.({
-      id: "question:q_dm",
-      messageId: "q_dm",
-      serverId: null,
-      server: "Peer",
-      channelId: "dm1",
-      channel: "Peer",
-      parentChannelId: null,
-      createdAt: "2026-09-27T00:00:00.000Z",
-      m: { id: "q_dm", seq: 9 },
-    } as never))
+    const dmTodoBase = { serverId: null, server: "Peer", channelId: "dm1", channel: "Peer" }
+    await act(async () =>
+      hook.current.popoverProps.onOpenTodo?.(makeTodoItem("q_dm", { ...dmTodoBase, m: { id: "q_dm", seq: 9 } })))
     expect(hook.pushed.at(-1)).toBe("/c/me/dm1?seq=9")
     expect(mocks.warmup).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
       href: "/c/me/dm1?seq=9",
@@ -653,56 +663,36 @@ describe("useShellInboxController", () => {
       expectedSurfaceKind: "dm",
     }))
 
-    await act(async () => hook.current.popoverProps.onOpenTodo?.({
-      id: "question:q_dm_thread", messageId: "q_dm_thread", serverId: null, server: "Alli",
-      channelId: "th-dm-1", channel: "OAuth", parentChannelId: "dm1",
-      createdAt: "2026-09-27T00:00:00.000Z", m: { id: "q_dm_thread", seq: 4 },
-    } as never))
+    await act(async () => hook.current.popoverProps.onOpenTodo?.(makeTodoItem("q_dm_thread", {
+      serverId: null,
+      server: "Alli",
+      channelId: "th-dm-1",
+      channel: "OAuth",
+      parentChannelId: "dm1",
+      m: { id: "q_dm_thread", seq: 4 },
+    })))
     expect(mocks.warmup).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
-      href: "/c/me/th-dm-1?seq=4", channelId: "th-dm-1", scopeKind: "dm", expectedSurfaceKind: "thread",
+      href: "/c/me/th-dm-1?seq=4",
+      channelId: "th-dm-1",
+      scopeKind: "dm",
+      expectedSurfaceKind: "thread",
     }))
 
-    await act(async () => hook.current.popoverProps.onOpenTodo?.({
-      id: "question:q_dm_noseq",
-      messageId: "q_dm_noseq",
-      serverId: null,
-      server: "Peer",
-      channelId: "dm1",
-      channel: "Peer",
-      parentChannelId: null,
-      createdAt: "2026-09-27T00:00:00.000Z",
-      m: { id: "q_dm_noseq" },
-    } as never))
+    await act(async () => hook.current.popoverProps.onOpenTodo?.(makeTodoItem("q_dm_noseq", dmTodoBase)))
     expect(hook.pushed.at(-1)).toBe("/c/me/dm1")
 
-    const errorHook = await renderController(undefined, () => { throw new Error("todo push failed") })
-    await expect(act(async () => errorHook.current.popoverProps.onOpenTodo?.({
-      id: "question:q_err",
-      messageId: "q_err",
-      serverId: "s1",
-      server: "Server",
-      channelId: "c1",
-      channel: "Channel",
-      parentChannelId: null,
-      createdAt: "2026-09-27T00:00:00.000Z",
-      m: { id: "q_err", seq: 3 },
-    } as never))).rejects.toThrow("todo push failed")
+    const errorHook = await renderController(undefined, () => {
+      throw new Error("todo push failed")
+    })
+    await expect(act(async () =>
+      errorHook.current.popoverProps.onOpenTodo?.(makeTodoItem("q_err", { m: { id: "q_err", seq: 3 } }))))
+      .rejects.toThrow("todo push failed")
     expect(mocks.onOpenChange).toHaveBeenCalledWith(true)
   })
 
   it("wires submitTodo and dismissTodo without navigation", async () => {
     const hook = await renderController()
-    const todo = {
-      id: "question:q1",
-      messageId: "q1",
-      serverId: "s1",
-      server: "Server",
-      channelId: "c1",
-      channel: "Channel",
-      parentChannelId: null,
-      createdAt: "2026-09-27T00:00:00.000Z",
-      m: { id: "q1", seq: 4 },
-    } as never
+    const todo = makeTodoItem("q1", { m: { id: "q1", seq: 4 } })
 
     let result: unknown
     await act(async () => {
@@ -828,23 +818,7 @@ describe("useShellInboxController", () => {
     expect(hook.pushed).toEqual(["/c/channels/s1/c1?seq=42", "/c/me/dm1?seq=11"])
 
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify(singleMessageReadFixture(messageResourceFixture({
-          id: "older-uncached",
-          channelId: "c1",
-          seq: 7,
-          authorId: "author",
-          authorName: "Author",
-          authorAvatarVersion: 0,
-        }))),
-        {
-          status: 200,
-          headers: {
-            "content-type": "application/json",
-            [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          },
-        },
-      ),
+      makeSingleMessageResponse("older-uncached", 7),
     )
     try {
       await act(async () => {
@@ -867,7 +841,9 @@ describe("useShellInboxController", () => {
   })
 
   it("reopens Inbox when opening a cached reply target throws", async () => {
-    const hook = await renderController(undefined, () => { throw new Error("reply jump failed") })
+    const hook = await renderController(undefined, () => {
+      throw new Error("reply jump failed")
+    })
     const registry = getCommunityDbRegistry(hook.queryClient)!
     await act(async () => {
       registry.collections.messages.utils.writeUpsert(messageResourceFixture({
@@ -892,7 +868,9 @@ describe("useShellInboxController", () => {
     let abortedSignals = 0
     const fetchSpy = vi.spyOn(globalThis, "fetch")
       .mockImplementationOnce((_input, init) => new Promise<Response>((resolve) => {
-        init?.signal?.addEventListener("abort", () => { abortedSignals += 1 })
+        init?.signal?.addEventListener("abort", () => {
+          abortedSignals += 1
+        })
         resolveFirst = resolve
       }))
       .mockImplementationOnce((_input, init) => new Promise<Response>((_resolve, reject) => {
@@ -913,34 +891,13 @@ describe("useShellInboxController", () => {
       })
       await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1))
       await act(async () => {
-        hook.current.popoverProps.onOpenMarked?.({
-          id: "mk1",
-          serverId: "s1",
-          channelId: "c1",
-          m: { id: "message-7", seq: 7 },
-        } as never)
+        hook.current.popoverProps.onOpenMarked?.(SAMPLE_MARKED)
       })
       expect(hook.pushed).toEqual(["/c/channels/s1/c1?seq=7"])
 
       // Late resolution of the superseded fetch must not hijack navigation.
       await act(async () => {
-        resolveFirst(new Response(
-          JSON.stringify(singleMessageReadFixture(messageResourceFixture({
-            id: "in-flight-1",
-            channelId: "c1",
-            seq: 3,
-            authorId: "author",
-            authorName: "Author",
-            authorAvatarVersion: 0,
-          }))),
-          {
-            status: 200,
-            headers: {
-              "content-type": "application/json",
-              [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-            },
-          },
-        ))
+        resolveFirst(makeSingleMessageResponse("in-flight-1", 3))
         await Promise.resolve()
         await Promise.resolve()
       })
@@ -989,30 +946,11 @@ describe("useShellInboxController", () => {
       }
       fetchCalls += 1
       if (mode === "pending-then-fail") {
-        return new Promise<Response>((resolve) => { resolveFirst = resolve })
+        return new Promise<Response>((resolve) => {
+          resolveFirst = resolve
+        })
       }
-      if (mode === "pinned") {
-        return Promise.resolve(new Response(
-          JSON.stringify({ conversations: [pinnedRow] }),
-          {
-            status: 200,
-            headers: {
-              "content-type": "application/json",
-              [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-            },
-          },
-        ))
-      }
-      return Promise.resolve(new Response(
-        JSON.stringify({ conversations: [] }),
-        {
-          status: 200,
-          headers: {
-            "content-type": "application/json",
-            [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-          },
-        },
-      ))
+      return Promise.resolve(makeContractJsonResponse({ conversations: mode === "pinned" ? [pinnedRow] : [] }))
     })
 
     try {

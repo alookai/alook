@@ -634,4 +634,18 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     fireEvent.click(trigger)
     expect(inboxRender.container.querySelector('[data-slot="memory-update-mute-button"]')).toBeNull()
   })
+
+  it("omits 'earlier' qualifier in MutedSystemEventFoldRow when collapseAll is true", () => {
+    const collapsedTail = render(<MutedSystemEventFoldRow count={5} expanded={false} collapseAll />)
+    expect(collapsedTail.getByRole("button").textContent).toBe("5 events")
+    collapsedTail.unmount()
+
+    const expandedTail = render(<MutedSystemEventFoldRow count={5} expanded collapseAll />)
+    expect(expandedTail.getByRole("button").textContent).toBe("Hide 5 events")
+    expandedTail.unmount()
+
+    const historical = render(<MutedSystemEventFoldRow count={5} expanded={false} />)
+    expect(historical.getByRole("button").textContent).toBe("5 earlier events")
+    historical.unmount()
+  })
 })

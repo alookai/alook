@@ -17,6 +17,11 @@ import {
   AccountStoreError, backendToAccountPool, isSafeContainedPath, lstatIfExists,
   type AccountEnvPatch, type AccountPool, type AccountStore, type ResolveAccountEnvFn,
 } from "./account-store.js";
+import {
+  ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS,
+  type RolloverBackendSessionsOptions,
+} from "../manager/manager-trace-types.js";
+import { clampTimeoutMs } from "../util/security.js";
 
 export const MIN_AGY_ACCOUNT_VERSION = [1, 5, 16] as const;
 export const AGY_DEFAULT_ISOLATED_SESSION_SCOPE = "default:isolated";
@@ -496,6 +501,11 @@ export function usesManagedAccountPool(
   return !(backendId === "claude" && (hasCustomEndpoint ?? hasCustomEndpointProvider(runtimeConfig ?? undefined)));
 }
 
+export type ActiveSessionScopeForFn = (
+  backendId: BuiltinBackendId,
+  options?: { hasCustomEndpoint?: boolean; userEnv?: Readonly<Record<string, string | undefined>> },
+) => string | undefined;
+
 export function tryActiveAccountId(
   activeAccountIdFor: ActiveAccountIdForFn | undefined,
   backendId: BuiltinBackendId,
@@ -507,6 +517,70 @@ export function tryActiveAccountId(
   } catch {
     return undefined;
   }
+}
+
+export function tryActiveSessionScope(
+  activeSessionScopeFor: ActiveSessionScopeForFn | undefined,
+  backendId: BuiltinBackendId,
+  options: { hasCustomEndpoint?: boolean; userEnv?: Readonly<Record<string, string | undefined>> },
+): { ok: true; scope: string | undefined } | { ok: false } {
+  if (!activeSessionScopeFor) return { ok: false };
+  try {
+    return { ok: true, scope: activeSessionScopeFor(backendId, options) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export function isSessionAccountMismatch(
+  recordedOwner: { sessionId?: string; accountId?: string | null; sessionScope?: string } | undefined,
+  candidateSessionId: string,
+  activeAccountId: string | null,
+  activeSessionScope?: string,
+): boolean {
+  if (!recordedOwner || recordedOwner.accountId === undefined) {
+    return activeAccountId !== null || activeSessionScope !== undefined;
+  }
+  return (recordedOwner.sessionId !== undefined && recordedOwner.sessionId !== candidateSessionId)
+    || recordedOwner.accountId !== activeAccountId
+    || recordedOwner.sessionScope !== activeSessionScope;
+}
+
+export interface RolloverTimerSlot {
+  timer: ReturnType<typeof setTimeout>;
+  deadlineAt: number;
+}
+
+export function clearRolloverTimer(slot: RolloverTimerSlot | null | undefined): void {
+  if (slot) clearTimeout(slot.timer);
+}
+
+export function scheduleRolloverTimer(params: {
+  existing: RolloverTimerSlot | null | undefined;
+  baseGraceMs: number;
+  nowMs: number;
+  options?: RolloverBackendSessionsOptions;
+  onTimeout: () => void;
+  onInterrupt?: () => unknown;
+}): RolloverTimerSlot {
+  const defaultDelay = params.options?.immediate
+    ? Math.min(params.baseGraceMs, ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS)
+    : params.baseGraceMs;
+  const delayMs = Math.max(0, params.options?.graceMs ?? defaultDelay);
+  const deadlineAt = params.nowMs + delayMs;
+  let slot = params.existing ?? null;
+  if (!slot || deadlineAt < slot.deadlineAt) {
+    clearRolloverTimer(slot);
+    const timer = setTimeout(params.onTimeout, clampTimeoutMs(delayMs));
+    timer.unref?.();
+    slot = { timer, deadlineAt };
+  }
+  if (params.options?.immediate && params.onInterrupt) {
+    try {
+      void Promise.resolve(params.onInterrupt()).catch(() => {});
+    } catch {}
+  }
+  return slot;
 }
 
 export function pinLaunchAccountEnv(params: {

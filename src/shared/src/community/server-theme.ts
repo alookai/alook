@@ -1,3 +1,4 @@
+import { utf8ByteLength } from "../lib/utf8"
 import {
   IMMUTABLE_THEME_TOKENS,
   THEME_PALETTE_PRESET_IDS,
@@ -151,12 +152,6 @@ export type ServerThemeParseResult<T> =
 export interface ServerThemeValidator<T> {
   safeParse(input: unknown): ServerThemeParseResult<T>
   parse(input: unknown): T
-}
-
-const textEncoder = new TextEncoder()
-
-function utf8ByteLength(value: string): number {
-  return textEncoder.encode(value).length
 }
 
 function ok<T>(data: T): ServerThemeParseResult<T> {

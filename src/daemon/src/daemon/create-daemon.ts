@@ -55,11 +55,9 @@ import {
   createDaemonRouter,
   createDaemonWakeCooldown,
   createEffectiveActivitySync,
-  createSidechatWakeRouter,
-  isDmThreadRef,
-  isVerifiedOwnerDmThreadRef,
   startDaemonStatusWriter,
 } from "./daemon-manager-wiring.js";
+import { createSidechatCoordinator } from "./sidechat-coordinator.js";
 import {
   createDiagnosticFsmTrace,
   createRuntimeRawLineTap,
@@ -192,8 +190,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       const backends = poolToBackends(pool);
       for (const b of backends) telemetryRef?.applyAccountSwitchedQuota(b, cachedObservation);
       const rolloverOpts = { immediate: reason === "auto_rate_limit" };
-      const clones = localClonesRef?.runtime.rolloverIdleSessions(backends, rolloverOpts);
-      const bots = await managerRef?.rolloverBackendSessions(backends, rolloverOpts);
+      const [clones, bots] = await Promise.all([
+        localClonesRef?.runtime.rolloverIdleSessions(backends, rolloverOpts),
+        managerRef?.rolloverBackendSessions(backends, rolloverOpts),
+      ]);
       log.info("account_switched", {
         pool, reason, immediateBots: bots?.immediate ?? 0,
         deferredBots: bots?.deferred ?? 0, recoveredClones: clones?.recovered ?? 0,
@@ -661,15 +661,39 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     const bot = botSync.getBot(agentId);
     return bot?.name && bot?.discriminator ? formatHandle(bot.name, bot.discriminator) : undefined;
   };
-  const isOwnerDmWake = (cmd: { agentId: string; unreadNotice: { channelId?: string; channel: string } }): boolean => {
-    const cid = cmd.unreadNotice.channelId;
-    if (!cid) return false;
-    if (isVerifiedOwnerDmThreadRef(cmd.unreadNotice.channel, resolveOwnerHandle(cmd.agentId))) return true;
-    return Boolean(
-      isDmThreadRef(cmd.unreadNotice.channel)
-      && localClones.runtime.store.findByOwnerDmChannelId(cmd.agentId, cid),
-    );
-  };
+  const ensureRuntimeHealthy = process.env.NODE_ENV === "test" && !opts.runtimeSelfHeal
+    ? undefined
+    : createRuntimeSelfHeal({
+      isRuntimeHealthy: (id) => (router ? router.isRuntimeHealthy(id) : true),
+      applyRuntimeProbe: (runtime, options) => router?.applyRuntimeProbe(runtime, options) ?? false,
+      stopSignal: stopAbort.signal,
+      logger: log.child("runtime-self-heal"),
+      ...opts.runtimeSelfHeal,
+    });
+  const sidechatCoordinator = createSidechatCoordinator({
+    botSync,
+    localClones: localClones.runtime,
+    resolveOwnerHandle,
+    ...(botSync.writeFence ? { botWriteFence: botSync.writeFence } : {}),
+    onBeforeAgent: async (agentId) => {
+      await botSync.ensureBotEnrolled(agentId);
+      ensureAgentWorkdirAndSeedMemory(workingDirectoryBase, agentId, undefined, log);
+    },
+    ...(ensureRuntimeHealthy
+      ? {
+          isRuntimeHealthy: (id: string) => (router ? router.isRuntimeHealthy(id) : true),
+          ensureRuntimeHealthy,
+        }
+      : {}),
+    onWakeObserved: (cmd) => {
+      botSync.clearBotStopped?.(cmd.agentId);
+      recovery.bumpServerWakeEpoch(cmd.agentId);
+      selfSleepScheduler?.observeMessage();
+      followSync.getWatchdog()?.observeIncomingChannelMessage(cmd.agentId, cmd.unreadNotice.channel);
+    },
+    getChannel: () => channelRef,
+    log: log.child("sidechat"),
+  });
 
   const proxy = await startCredentialProxy(
     broker,
@@ -722,7 +746,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onTelemetry: telemetry.recordWsControlTelemetry,
     onBotAuditEventAck: ({ agentId, eventId }) =>
       timeline.acknowledgeIdleResetEvent(agentId, eventId),
-    shouldBypassWakeCoordinator: isOwnerDmWake,
+    onInterceptWake: (cmd) => sidechatCoordinator.tryHandleWake(cmd),
     ...(ownerIngress ? { ownerIngress } : {}),
     ...(opts.clockNow ? { now: opts.clockNow } : {}),
     logger: log.child("ws"),
@@ -798,16 +822,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     statusFilePath: opts.statusFilePath,
   });
 
-  const ensureRuntimeHealthy = process.env.NODE_ENV === "test" && !opts.runtimeSelfHeal
-    ? undefined
-    : createRuntimeSelfHeal({
-      isRuntimeHealthy: (id) => (router ? router.isRuntimeHealthy(id) : true),
-      applyRuntimeProbe: (runtime, options) => router?.applyRuntimeProbe(runtime, options) ?? false,
-      stopSignal: stopAbort.signal,
-      logger: log.child("runtime-self-heal"),
-      ...opts.runtimeSelfHeal,
-    });
-
   router = createDaemonRouter({
     opts,
     manager,
@@ -818,11 +832,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     ensureAgentWorkdir: (agentId, seedMemoryMd) =>
       ensureAgentWorkdirAndSeedMemory(workingDirectoryBase, agentId, seedMemoryMd, log),
     ...(ensureRuntimeHealthy ? { ensureRuntimeHealthy } : {}),
-    routeWakeToClone: createSidechatWakeRouter({
-      botSync,
-      localClones: localClones.runtime,
-      isOwnerDmWake,
-    }),
     e2eePubKey: e2eeKey.pubKeyB64Url,
     hostFingerprint,
     ...(ownerIngress ? { ownerIngress } : {}),

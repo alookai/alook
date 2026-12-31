@@ -133,7 +133,7 @@ function SheetContent({
         {isSideSheet ? (
           <div
             data-slot="sheet-safe-frame"
-            className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+            className="relative flex min-h-0 min-w-0 flex-1 flex-col alook-rounded-inherit"
           >
             {content}
           </div>

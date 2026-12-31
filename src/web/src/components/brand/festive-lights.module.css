@@ -629,6 +629,27 @@
 
 .theme [data-slot="button"][data-variant="ghost"] { border-radius: 3px; }
 
+.theme [data-slot="artifact-action-bar"] [data-slot="button"]:is(
+  [data-variant="ghost"],
+  [data-variant="default"]
+) {
+  border-radius: 9999px;
+}
+
+.theme [data-slot="artifact-action-bar"] [data-slot="button"][data-variant="default"],
+.theme [data-slot="artifact-action-bar"] [data-slot="button"][data-variant="default"]:active:not(:disabled) {
+  border: 0;
+  box-shadow: none;
+  transform: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .theme [data-slot="artifact-action-bar"] [data-slot="button"][data-variant="default"]:hover:not(:disabled) {
+    box-shadow: none;
+    transform: none;
+  }
+}
+
 /* ── Cream Ticket & Seafoam Badges ── */
 .theme [data-slot="badge"][data-variant="default"] {
   border-radius: 2px;

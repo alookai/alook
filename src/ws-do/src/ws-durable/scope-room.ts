@@ -1,4 +1,5 @@
 import {
+  isRecord,
   isValidCommunityUserTarget,
   validateCommunityWsEvent,
   WS_EVENTS,
@@ -446,10 +447,6 @@ type BatchPresenceTargetResult =
   | { kind: "non-ok"; status: number }
   | { kind: "invalid-json"; status: number }
   | { kind: "invalid-body"; status: number }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
 
 async function checkBatchPresenceTarget(env: Env, userId: string): Promise<BatchPresenceTargetResult> {
   const doId = env.WS_DO.idFromName("user:" + userId)

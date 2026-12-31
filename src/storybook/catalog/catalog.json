@@ -3064,6 +3064,7 @@
       "source": "src/web/src/components/community/bots/bot-trigger-primitives.tsx",
       "application": "Web",
       "candidates": [
+        "CopyableWellField",
         "DisclosureToggle",
         "MonoInputField",
         "SetupStepsList"
@@ -3100,7 +3101,6 @@
       "source": "src/web/src/components/community/bots/bot-trigger-shared.tsx",
       "application": "Web",
       "candidates": [
-        "CopyableWellField",
         "ExternalSecretSaveForm",
         "ImPairingCodeWell",
         "ImProviderCredentialFields",
@@ -6908,6 +6908,7 @@
       "source": "src/web/src/components/community/pages/page-loading-overlay.tsx",
       "application": "Web",
       "candidates": [
+        "ArtifactActionBar",
         "ArtifactConflictBanner",
         "ArtifactCornerActions",
         "ArtifactErrorState",
@@ -15753,6 +15754,12 @@
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {
+      "id": "web-business-open-artifact--editable-doc-sheet-mobile-dark",
+      "title": "Web/Business/Open Artifact",
+      "name": "Editable Doc Sheet Mobile Dark",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
       "id": "web-business-open-artifact--readonly-doc-sheet",
       "title": "Web/Business/Open Artifact",
       "name": "Readonly Doc Sheet",
@@ -15762,6 +15769,12 @@
       "id": "web-business-open-artifact--editable-slides-sheet",
       "title": "Web/Business/Open Artifact",
       "name": "Editable Slides Sheet",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--editable-slides-sheet-mobile-dark",
+      "title": "Web/Business/Open Artifact",
+      "name": "Editable Slides Sheet Mobile Dark",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {
@@ -15780,6 +15793,24 @@
       "id": "web-business-open-artifact--custom-theme-slides",
       "title": "Web/Business/Open Artifact",
       "name": "Custom Theme Slides",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--dashboard-sheet",
+      "title": "Web/Business/Open Artifact",
+      "name": "Dashboard Sheet",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--dashboard-sheet-mobile-dark",
+      "title": "Web/Business/Open Artifact",
+      "name": "Dashboard Sheet Mobile Dark",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--shipmas-toolbar-concentricity",
+      "title": "Web/Business/Open Artifact",
+      "name": "Shipmas Toolbar Concentricity",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {

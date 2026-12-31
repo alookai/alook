@@ -401,6 +401,15 @@
 }
 
 /* Disabled keys: flat quiet tray fill, no lip, no glow, no gloss */
+.alook-tn :is(button, a)[data-variant]:not(
+  [data-variant="ghost"],
+  [data-variant="link"],
+  [data-variant="outline"],
+  [data-slot="badge"]
+):is(:disabled, [aria-disabled="true"], [data-disabled])::before {
+  display: none;
+}
+
 .alook-tn :is(button, a)[data-variant]:is(:disabled, [aria-disabled="true"], [data-disabled]),
 .alook-tn :is(button, a)[data-variant][data-variant="default"]:is(:disabled, [aria-disabled="true"], [data-disabled]) {
   opacity: 1 !important;

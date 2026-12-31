@@ -57,7 +57,18 @@ import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Code2Icon, ImagePlus, ListFilter, Pencil, Plus, Trash2, XIcon } from "@/components/icons/lucide"
-import { ArtifactConflictBanner, ArtifactCornerActions, ArtifactErrorState, ArtifactWindowButtons, PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
+import {
+  ARTIFACT_TOOLBAR_BTN_CLASS,
+  ARTIFACT_TOOLBAR_ICON_BTN_CLASS,
+  ARTIFACT_TOOLBAR_ICON_OR_LABEL_BTN_CLASS,
+  ARTIFACT_TOOLBAR_PRIMARY_BTN_CLASS,
+  ArtifactActionBar,
+  ArtifactConflictBanner,
+  ArtifactCornerActions,
+  ArtifactErrorState,
+  ArtifactWindowButtons,
+  PageLoadingOverlay,
+} from "@/components/community/pages/page-loading-overlay"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { IconButton } from "@/components/ui/icon-button"
@@ -250,31 +261,38 @@ export function AlookSlidesSheetSurface({
       <style>{SLIDE_BUILTIN_THEME_CSS}</style>
       {scopedThemeCss && <style data-slides-custom-theme="true">{scopedThemeCss}</style>}
       {showHeader ? (
-        <header data-testid={tid.slidesHeader} className={styles.floatingHeader}>
+        <header
+          data-testid={tid.slidesHeader}
+          data-slides-editing={editing ? "true" : undefined}
+          className={styles.floatingHeader}
+        >
           <div className={`${styles.floatingTitle} flex min-w-0 items-baseline gap-2.5`}>
             {titleSlot(displayTitle, false)}
             <span data-testid={tid.slidesCounter} className="hidden shrink-0 font-mono text-xs tabular-nums opacity-70 sm:inline">{counterLabel}</span>
             {editing && <span className={cn("size-1.5 shrink-0 rounded-full", isDirty ? "bg-warning" : "bg-primary")} aria-hidden="true" />}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 rounded-full border border-border bg-card px-1.5 py-1 text-foreground shadow-sm sm:gap-0.5">
+          <ArtifactActionBar className={editing ? "max-sm:gap-0" : undefined}>
             <Button
               type="button"
-              variant={showGrid ? "secondary" : "ghost"}
+              variant="ghost"
               size="sm"
+              aria-pressed={showGrid}
               data-testid={tid.slidesGridTrigger}
               onClick={() => setShowGrid((v) => !v)}
-              className="hidden h-8 px-2 text-xs font-medium sm:inline-flex"
+              className={cn("hidden sm:inline-flex", ARTIFACT_TOOLBAR_BTN_CLASS)}
             >
               {community_pages_slides_grid()}
             </Button>
             <Button
               type="button"
-              variant={showMd ? "secondary" : "ghost"}
+              variant="ghost"
               size="sm"
+              aria-label={community_pages_slides_text()}
+              aria-pressed={showMd}
               data-testid={tid.slidesMdTrigger}
               onClick={() => setShowMd((v) => !v)}
-              className="h-8 gap-1 px-2 text-xs font-medium"
+              className={ARTIFACT_TOOLBAR_ICON_OR_LABEL_BTN_CLASS}
             >
               <Code2Icon className="size-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">{community_pages_slides_text()}</span>
@@ -283,7 +301,18 @@ export function AlookSlidesSheetSurface({
             {editing && (
               <>
                 <Popover>
-                  <PopoverTrigger render={<Button type="button" variant="ghost" size="sm" data-testid={tid.slidesLayoutTrigger} className="h-8 gap-1 px-2 text-xs font-medium" />}>
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        aria-label={community_pages_slides_layout()}
+                        data-testid={tid.slidesLayoutTrigger}
+                        className={ARTIFACT_TOOLBAR_ICON_OR_LABEL_BTN_CLASS}
+                      />
+                    }
+                  >
                     <ListFilter className="size-3.5" aria-hidden="true" />
                     <span className="hidden sm:inline">{community_pages_slides_layout()}</span>
                   </PopoverTrigger>
@@ -322,6 +351,7 @@ export function AlookSlidesSheetSurface({
                               size="icon"
                               aria-label={community_pages_slides_add_image()}
                               data-testid={tid.slidesImageTrigger}
+                              className={ARTIFACT_TOOLBAR_ICON_BTN_CLASS}
                             />
                           }
                         />
@@ -349,16 +379,16 @@ export function AlookSlidesSheetSurface({
             <Popover>
               <PopoverTrigger
                 render={
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="icon"
                     aria-label={community_pages_slides_style_aria()}
                     data-testid={tid.slidesStyleTrigger}
-                    onClick={() => { if (!editing && doc?.canEdit) handleEnterEdit() }}
-                    className={cn(
-                      "relative inline-flex size-8 items-center justify-center rounded-full outline-none",
-                      "hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
-                      "max-sm:after:absolute max-sm:after:content-[''] alook-icon-touch",
-                    )}
+                    onClick={() => {
+                      if (!editing && doc?.canEdit) handleEnterEdit()
+                    }}
+                    className={ARTIFACT_TOOLBAR_ICON_BTN_CLASS}
                   />
                 }
               >
@@ -467,8 +497,16 @@ export function AlookSlidesSheetSurface({
 
             {!editing ? (
               <>
-                <Button type="button" variant="ghost" size="sm" data-testid={tid.slidesEditButton} onClick={handleEnterEdit} className="h-8 gap-1 px-2 text-xs font-medium">
-                  <Pencil className="size-3.5" aria-hidden="true" /><span>{home_demo_edit()}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid={tid.slidesEditButton}
+                  onClick={handleEnterEdit}
+                  className={ARTIFACT_TOOLBAR_BTN_CLASS}
+                >
+                  <Pencil className="size-3.5" aria-hidden="true" />
+                  <span>{home_demo_edit()}</span>
                 </Button>
                 {page && doc?.canManageShare && shareTrigger(page.id)}
               </>
@@ -484,22 +522,31 @@ export function AlookSlidesSheetSurface({
                     setEditing(false)
                     setConflict(null)
                   }}
-                  className="h-8 px-2 text-xs font-medium"
+                  className={cn(ARTIFACT_TOOLBAR_BTN_CLASS, "max-sm:px-1.5")}
                 >
                   {common_action_cancel()}
                 </Button>
                 <Button
-                  type="button" variant="default" size="sm" disabled={saving || !isDirty}
-                  data-testid={tid.slidesSaveButton} onClick={() => { void performSave() }}
-                  className="h-8 px-2.5 text-xs font-medium"
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  disabled={saving || !isDirty}
+                  data-testid={tid.slidesSaveButton}
+                  onClick={() => { void performSave() }}
+                  className={ARTIFACT_TOOLBAR_PRIMARY_BTN_CLASS}
                 >
                   {saving ? community_settings_saving() : tools_codex_save_prefix()}
                 </Button>
               </>
             )}
 
-            <ArtifactWindowButtons fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} onClose={onClose} closeTooltip="Close slides" compactClose />
-          </div>
+            <ArtifactWindowButtons
+              fullscreen={fullscreen}
+              onToggleFullscreen={onToggleFullscreen}
+              onClose={onClose}
+              closeTooltip="Close slides"
+            />
+          </ArtifactActionBar>
         </header>
       ) : (
         <>

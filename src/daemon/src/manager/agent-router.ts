@@ -75,16 +75,51 @@ export class UnknownRuntimeError extends Error {
   }
 }
 
+export interface AgentCommandErrorReport {
+  agentId: AgentId;
+  launchId: string;
+  err: unknown;
+  includeWakeAckOnRuntimeError?: boolean;
+}
+
+export async function reportAgentCommandError(
+  channel: Pick<HostControlChannel, "reportWakeAck" | "reportSessionError"> | null | undefined,
+  report: AgentCommandErrorReport,
+): Promise<string> {
+  if (report.err instanceof UnknownRuntimeError) {
+    const frame: SessionErrorFrame = {
+      type: "session.error",
+      code: "runtime_not_available",
+      agentId: report.agentId,
+      launchId: report.launchId,
+      payload: { requested: report.err.requested ?? null, available: report.err.available },
+    };
+    await channel?.reportSessionError?.(frame);
+    if (!report.includeWakeAckOnRuntimeError) return "runtime_not_available";
+    await channel?.reportWakeAck?.({
+      agentId: report.agentId,
+      launchId: report.launchId,
+      status: "error",
+      error: { code: "bot_runtime_missing", message: report.err.message },
+    });
+    return "bot_runtime_missing";
+  }
+  const code = classifyErrorCode(report.err);
+  await channel?.reportWakeAck?.({
+    agentId: report.agentId,
+    launchId: report.launchId,
+    status: "error",
+    error: { code, message: report.err instanceof Error ? report.err.message : String(report.err) },
+  });
+  return code;
+}
+
 export interface AgentRouterOpts {
   manager: AgentProcessManager;
   channel: HostControlChannel & {
     modelSeenGeneration?: (agentId: string) => number;
     releaseInFlight?: (agentId: string, launchId?: string, retryable?: boolean) => void;
   };
-  routeWakeToClone?: (
-    cmd: Extract<HostCommand, { type: "agent:wake" }>,
-    checkFence?: () => BotWriteFenceStatus,
-  ) => Promise<boolean>;
   botWriteFence?: BotWriteFence;
 
   runtimeReport: HostReadyRuntime[];
@@ -468,33 +503,20 @@ export class AgentRouter {
       }
       this.log.info(`${opName} ok`, { agentId });
     } catch (err) {
-      if (err instanceof UnknownRuntimeError) {
-        const frame: SessionErrorFrame = {
-          type: "session.error",
-          code: "runtime_not_available",
-          agentId,
-          launchId,
-          payload: { requested: err.requested ?? null, available: err.available },
-        };
-        await this.opts.channel.reportSessionError?.(frame);
-        this.log.info(`${opName} error`, { agentId, "error.code": "runtime_not_available" });
-        return;
-      }
-      // Non-runtime throw (enroll failure, spawn threw, …). Mirror the wake
-      // arm: send an error ack so the web isn't left with only a daemon log
-      // line and no negative signal.
-      const code = classifyErrorCode(err);
-      await this.opts.channel.reportWakeAck?.({
+      const code = await reportAgentCommandError(this.opts.channel, {
         agentId,
         launchId,
-        status: "error",
-        error: { code, message: err instanceof Error ? err.message : String(err) },
+        err,
       });
-      this.log.warn(`${opName} failed`, {
-        agentId,
-        "error.code": code,
-        err: err instanceof Error ? err.message : String(err),
-      });
+      if (code === "runtime_not_available") {
+        this.log.info(`${opName} error`, { agentId, "error.code": code });
+      } else {
+        this.log.warn(`${opName} failed`, {
+          agentId,
+          "error.code": code,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
   }
 
@@ -613,6 +635,7 @@ export class AgentRouter {
                 launchId: cmd.launchId,
                 status: "ok",
               });
+              this.opts.channel.releaseInFlight?.(cmd.agentId, cmd.launchId, false);
               return false;
             }
             return true;
@@ -621,16 +644,6 @@ export class AgentRouter {
           const agentSnapshot = this.opts.manager.snapshot?.().agents?.[cmd.agentId];
           const beforeStatus = agentSnapshot?.status ?? "unregistered";
           await this.opts.onBeforeAgent?.(cmd.agentId);
-          if (!(await checkWakeFence())) return;
-          if (
-            this.opts.routeWakeToClone
-            && (await this.opts.routeWakeToClone(cmd, () =>
-              this.checkCommandFence(fence, { checkModelSeen: true, requireNotStopped: true })))
-          ) {
-            await this.opts.channel.reportWakeAck?.({ agentId: cmd.agentId, launchId: cmd.launchId, status: "ok" });
-            this.opts.channel.releaseInFlight?.(cmd.agentId, cmd.launchId, false);
-            return;
-          }
           if (!(await checkWakeFence())) return;
           if (this.needsRuntimeSelfHeal(cmd.config?.runtime)) {
             await this.opts.ensureRuntimeHealthy!(cmd.config.runtime);
@@ -681,50 +694,13 @@ export class AgentRouter {
           });
           this.log.info("agent:wake ack", { agentId: cmd.agentId, status: "ok" });
         } catch (err) {
-          if (err instanceof UnknownRuntimeError) {
-            // Forward a structured session.error so the server / machine DO
-            // can render "runtime not available" on the card instead of
-            // crashing the launch lifecycle.
-            const frame: SessionErrorFrame = {
-              type: "session.error",
-              code: "runtime_not_available",
-              agentId: cmd.agentId,
-              launchId: cmd.launchId,
-              payload: {
-                requested: err.requested ?? null,
-                available: err.available,
-              },
-            };
-            await this.opts.channel.reportSessionError?.(frame);
-            await this.opts.channel.reportWakeAck?.({
-              agentId: cmd.agentId,
-              launchId: cmd.launchId,
-              status: "error",
-              error: {
-                code: "bot_runtime_missing",
-                message: err.message,
-              },
-            });
-            this.log.info("agent:wake ack", {
-              agentId: cmd.agentId,
-              status: "error",
-              "error.code": "bot_runtime_missing",
-            });
-            return;
-          }
-          {
-            const code = classifyErrorCode(err);
-            await this.opts.channel.reportWakeAck?.({
-              agentId: cmd.agentId,
-              launchId: cmd.launchId,
-              status: "error",
-              error: {
-                code,
-                message: err instanceof Error ? err.message : String(err),
-              },
-            });
-            this.log.info("agent:wake ack", { agentId: cmd.agentId, status: "error", "error.code": code });
-          }
+          const code = await reportAgentCommandError(this.opts.channel, {
+            agentId: cmd.agentId,
+            launchId: cmd.launchId,
+            err,
+            includeWakeAckOnRuntimeError: true,
+          });
+          this.log.info("agent:wake ack", { agentId: cmd.agentId, status: "error", "error.code": code });
           return;
         }
         break;
@@ -807,7 +783,7 @@ export class AgentRouter {
         this.log.info("agent:stop received", { agentId: cmd.agentId });
         try {
           this.running.delete(cmd.agentId);
-          void this.opts.manager.stop(cmd.agentId);
+          await this.opts.manager.stop(cmd.agentId);
           await this.opts.channel.reportStoppedAck?.({
             agentId: cmd.agentId,
             status: "ok",

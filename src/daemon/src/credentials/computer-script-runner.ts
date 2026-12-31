@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads";
+import { isRecord as isPlainObject } from "@alook/shared";
 import { scrubStrictChildEnv } from "../util/security.js";
 import {
   COMPUTER_COMMAND_OPS,
@@ -204,10 +205,6 @@ const GUI_TARGET_OPS = new Set([
 const WINDOW_ACTION_METHODS = new Set([
   "click", "setValue", "typeText", "key", "scroll", "hover", "drag", "windowAction",
 ]);
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 export function validateComputerScriptInput(
   rawCode: unknown,

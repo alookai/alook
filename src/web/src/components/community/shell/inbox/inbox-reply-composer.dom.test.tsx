@@ -87,19 +87,26 @@ function baseProps() {
   }
 }
 
+type ComposerTestProps = Partial<React.ComponentProps<typeof InboxReplyComposer>>
+
+function makeChannelComposer(overrides: ComposerTestProps = {}) {
+  return (
+    <InboxReplyComposer
+      {...baseProps()}
+      channelId="ch_pub"
+      serverId="s1"
+      isPrivateChannel={false}
+      viewerUserId="u_me"
+      channelType="text"
+      context="channel"
+      {...overrides}
+    />
+  )
+}
+
 describe("InboxReplyComposer mention roster resolution", () => {
   it("loads server members for public channels and excludes the current viewer", () => {
-    const view = render(
-      <InboxReplyComposer
-        {...baseProps()}
-        channelId="ch_pub"
-        serverId="s1"
-        isPrivateChannel={false}
-        viewerUserId="u_me"
-        channelType="text"
-        context="channel"
-      />,
-    )
+    const view = render(makeChannelComposer())
     expect(mocks.serverMembers).toHaveBeenCalledWith("s1")
     expect(mocks.channelMembers).toHaveBeenCalledWith("ch_pub", false, "s1", "access")
     expect(mocks.composerProps?.members).toEqual([sampleServerMembers[1]])
@@ -114,18 +121,12 @@ describe("InboxReplyComposer mention roster resolution", () => {
   })
 
   it("loads parent channel access roster for private channels and threads inside private channels", () => {
-    const view = render(
-      <InboxReplyComposer
-        {...baseProps()}
-        channelId="th_priv"
-        parentChannelId="ch_priv_parent"
-        serverId="s1"
-        isPrivateChannel
-        viewerUserId="u_me"
-        channelType="thread"
-        context="channel"
-      />,
-    )
+    const view = render(makeChannelComposer({
+      channelId: "th_priv",
+      parentChannelId: "ch_priv_parent",
+      isPrivateChannel: true,
+      channelType: "thread",
+    }))
     expect(mocks.serverMembers).toHaveBeenCalledWith(null)
     expect(mocks.channelMembers).toHaveBeenCalledWith("ch_priv_parent", true, "s1", "access")
     expect(mocks.composerProps?.members).toEqual([
@@ -136,15 +137,12 @@ describe("InboxReplyComposer mention roster resolution", () => {
   })
 
   it("loads group DM members via channel access roster without a serverId", () => {
-    const view = render(
-      <InboxReplyComposer
-        {...baseProps()}
-        channelId="grp_1"
-        viewerUserId="u_me"
-        channelType="group_dm"
-        context="channel"
-      />,
-    )
+    const view = render(makeChannelComposer({
+      channelId: "grp_1",
+      serverId: undefined,
+      isPrivateChannel: undefined,
+      channelType: "group_dm",
+    }))
     expect(mocks.serverMembers).toHaveBeenCalledWith(null)
     expect(mocks.channelMembers).toHaveBeenCalledWith("grp_1", true, null, "access")
     expect(mocks.composerProps?.members).toEqual([
@@ -154,13 +152,7 @@ describe("InboxReplyComposer mention roster resolution", () => {
   })
 
   it("skips member fetches for 1:1 DMs, explicit members overrides, or when no community registry is mounted", () => {
-    const dmView = render(
-      <InboxReplyComposer
-        {...baseProps()}
-        channelId="dm_1"
-        context="dm"
-      />,
-    )
+    const dmView = render(<InboxReplyComposer {...baseProps()} channelId="dm_1" context="dm" />)
     expect(mocks.serverMembers).toHaveBeenCalledWith(null)
     expect(mocks.channelMembers).toHaveBeenCalledWith("dm_1", false, undefined, "access")
     expect(mocks.composerProps?.members).toEqual([])
@@ -169,12 +161,7 @@ describe("InboxReplyComposer mention roster resolution", () => {
 
     mocks.hasRegistry = false
     const noRegView = render(
-      <InboxReplyComposer
-        {...baseProps()}
-        channelId="ch_pub"
-        serverId="s1"
-        context="channel"
-      />,
+      <InboxReplyComposer {...baseProps()} channelId="ch_pub" serverId="s1" context="channel" />,
     )
     expect(mocks.composerProps?.members).toEqual([])
     expect(mocks.composerProps?.mentionCandidates).toBeUndefined()
@@ -188,18 +175,7 @@ describe("InboxReplyComposer mention roster resolution", () => {
       authorName: "Evan You",
       text: "Check the card stack",
     }
-    const view = render(
-      <InboxReplyComposer
-        {...baseProps()}
-        channelId="ch_pub"
-        serverId="s1"
-        isPrivateChannel={false}
-        viewerUserId="u_me"
-        channelType="text"
-        context="channel"
-        replyingTo={replyingTo}
-      />,
-    )
+    const view = render(makeChannelComposer({ replyingTo }))
     expect(mocks.composerProps?.draftKey).toBe("inbox/ch_pub")
     const firstReplyingTo = mocks.composerProps?.replyingTo
     expect(firstReplyingTo).toEqual({
@@ -209,27 +185,11 @@ describe("InboxReplyComposer mention roster resolution", () => {
     })
 
     // Rerendering with the same replyingTo reference (e.g. when a new unread arrives) must not allocate a new object.
-    view.rerender(
-      <InboxReplyComposer
-        {...baseProps()}
-        channelId="ch_pub"
-        serverId="s1"
-        isPrivateChannel={false}
-        viewerUserId="u_me"
-        channelType="text"
-        context="channel"
-        replyingTo={replyingTo}
-      />,
-    )
+    view.rerender(makeChannelComposer({ replyingTo }))
     expect(mocks.composerProps?.replyingTo).toBe(firstReplyingTo)
 
     // Omitting channelId leaves draftKey undefined.
-    view.rerender(
-      <InboxReplyComposer
-        {...baseProps()}
-        context="dm"
-      />,
-    )
+    view.rerender(<InboxReplyComposer {...baseProps()} context="dm" />)
     expect(mocks.composerProps?.draftKey).toBeUndefined()
     view.unmount()
   })
@@ -250,15 +210,12 @@ describe("InboxReplyComposer mention roster resolution", () => {
       searchMembers,
       refetch,
     })
-    const view = render(
-      <InboxReplyComposer
-        {...baseProps()}
-        channelId="grp_1"
-        viewerUserId="u_me"
-        channelType="group_dm"
-        context="channel"
-      />,
-    )
+    const view = render(makeChannelComposer({
+      channelId: "grp_1",
+      serverId: undefined,
+      isPrivateChannel: undefined,
+      channelType: "group_dm",
+    }))
     const candidates = mocks.composerProps?.mentionCandidates as {
       failed?: boolean
       hasMore?: boolean
@@ -274,36 +231,21 @@ describe("InboxReplyComposer mention roster resolution", () => {
 
   it("waits on useServer when channel privacy is unknown, surfaces retry on failure, and resolves private roster without leaking server members", () => {
     const serverRefetch = vi.fn().mockResolvedValue(undefined)
+    const renderUnknownChannel = () => makeChannelComposer({ channelId: "ch_unknown", isPrivateChannel: null })
     mocks.server.mockReturnValue({ server: null, isError: false, isFetching: true, refetch: serverRefetch })
-    const view = render(
-      <InboxReplyComposer
-        {...baseProps()}
-        channelId="ch_unknown"
-        serverId="s1"
-        isPrivateChannel={null}
-        viewerUserId="u_me"
-        channelType="text"
-        context="channel"
-      />,
-    )
+    const view = render(renderUnknownChannel())
     expect(mocks.server).toHaveBeenCalledWith("s1")
     expect(mocks.serverMembers).toHaveBeenCalledWith(null)
     expect(mocks.channelMembers).toHaveBeenCalledWith("ch_unknown", false, "s1", "access")
     expect(mocks.composerProps?.mentionCandidates).toEqual({ loading: true, failed: false })
 
     mocks.server.mockReturnValue({ server: null, isError: true, isFetching: false, refetch: serverRefetch })
-    view.rerender(
-      <InboxReplyComposer
-        {...baseProps()}
-        channelId="ch_unknown"
-        serverId="s1"
-        isPrivateChannel={null}
-        viewerUserId="u_me"
-        channelType="text"
-        context="channel"
-      />,
-    )
-    const failedCandidates = mocks.composerProps?.mentionCandidates as { loading: boolean; failed: boolean; retry?: () => void }
+    view.rerender(renderUnknownChannel())
+    const failedCandidates = mocks.composerProps?.mentionCandidates as {
+      loading: boolean
+      failed: boolean
+      retry?: () => void
+    }
     expect(failedCandidates).toMatchObject({ loading: false, failed: true })
     failedCandidates.retry?.()
     expect(serverRefetch).toHaveBeenCalledWith({ cancelRefetch: false })
@@ -314,17 +256,7 @@ describe("InboxReplyComposer mention roster resolution", () => {
       isFetching: false,
       refetch: serverRefetch,
     })
-    view.rerender(
-      <InboxReplyComposer
-        {...baseProps()}
-        channelId="ch_unknown"
-        serverId="s1"
-        isPrivateChannel={null}
-        viewerUserId="u_me"
-        channelType="text"
-        context="channel"
-      />,
-    )
+    view.rerender(renderUnknownChannel())
     expect(mocks.serverMembers).toHaveBeenLastCalledWith(null)
     expect(mocks.channelMembers).toHaveBeenLastCalledWith("ch_unknown", true, "s1", "access")
     expect(mocks.composerProps?.members).toEqual([expect.objectContaining({ userId: "u_alli" })])
@@ -339,79 +271,68 @@ describe("InboxReplyComposer mention roster resolution", () => {
       isFetching: false,
       refetch: serverRefetch,
     })
-    const view = render(
-      <InboxReplyComposer
-        {...baseProps()}
-        channelId="ch_missing_from_snapshot"
-        serverId="s1"
-        isPrivateChannel={null}
-        viewerUserId="u_me"
-        channelType="text"
-        context="channel"
-      />,
-    )
+    const view = render(makeChannelComposer({
+      channelId: "ch_missing_from_snapshot",
+      isPrivateChannel: null,
+    }))
     expect(mocks.serverMembers).toHaveBeenCalledWith(null)
     expect(mocks.channelMembers).toHaveBeenCalledWith("ch_missing_from_snapshot", false, "s1", "access")
     expect(mocks.composerProps?.members).toEqual([])
-    const candidates = mocks.composerProps?.mentionCandidates as { loading: boolean; failed: boolean; retry?: () => void }
+    const candidates = mocks.composerProps?.mentionCandidates as {
+      loading: boolean
+      failed: boolean
+      retry?: () => void
+    }
     expect(candidates).toMatchObject({ loading: false, failed: true })
     candidates.retry?.()
     expect(serverRefetch).toHaveBeenCalledWith({ cancelRefetch: false })
     view.unmount()
   })
 
-  it("blocks auto-reload while an Inbox reply/upload is in flight even after popover unmount, and unblocks on settle", async () => {
-    const unregisterProbe = registerAutoReloadCleanlinessProbe(() => true)
-    const observedClean: boolean[] = []
-    const unsubChanges = subscribeAutoReloadBlockerChanges(() => {
-      observedClean.push(isDocumentCleanForAutoUpdate())
-    })
-    let resolveSend!: () => void
-    const onSend = vi.fn(() => new Promise<void>((resolve) => { resolveSend = resolve }))
-    const view = render(
-      <InboxReplyComposer
-        {...baseProps()}
-        channelId="ch_pub"
-        context="dm"
-        onSend={onSend}
-      />,
-    )
-    try {
-      expect(isDocumentCleanForAutoUpdate()).toBe(true)
-      const onAcceptSend = mocks.composerProps?.onAcceptSend as (markdown: string) => boolean
-      expect(onAcceptSend("Quick reply")).toBe(true)
-      expect(onSend).toHaveBeenCalledOnce()
-      expect(isDocumentCleanForAutoUpdate()).toBe(false)
-
-      // Closing the Inbox popover (unmounting composer) must NOT drop the in-flight send guard
-      view.unmount()
-      expect(isDocumentCleanForAutoUpdate()).toBe(false)
-
-      observedClean.length = 0
-      await act(async () => {
-        resolveSend()
-        await Promise.resolve()
+  it(
+    "blocks auto-reload while an Inbox reply/upload is in flight even after popover unmount, and unblocks on settle",
+    async () => {
+      const unregisterProbe = registerAutoReloadCleanlinessProbe(() => true)
+      const observedClean: boolean[] = []
+      const unsubChanges = subscribeAutoReloadBlockerChanges(() => {
+        observedClean.push(isDocumentCleanForAutoUpdate())
       })
-      expect(isDocumentCleanForAutoUpdate()).toBe(true)
-      expect(observedClean).toContain(true)
-    } finally {
-      unsubChanges()
-      unregisterProbe()
-    }
-  })
+      let resolveSend!: () => void
+      const onSend = vi.fn(() => new Promise<void>((resolve) => {
+        resolveSend = resolve
+      }))
+      const view = render(
+        <InboxReplyComposer {...baseProps()} channelId="ch_pub" context="dm" onSend={onSend} />,
+      )
+      try {
+        expect(isDocumentCleanForAutoUpdate()).toBe(true)
+        const onAcceptSend = mocks.composerProps?.onAcceptSend as (markdown: string) => boolean
+        expect(onAcceptSend("Quick reply")).toBe(true)
+        expect(onSend).toHaveBeenCalledOnce()
+        expect(isDocumentCleanForAutoUpdate()).toBe(false)
+
+        // Closing the Inbox popover (unmounting composer) must NOT drop the in-flight send guard
+        view.unmount()
+        expect(isDocumentCleanForAutoUpdate()).toBe(false)
+
+        observedClean.length = 0
+        await act(async () => {
+          resolveSend()
+          await Promise.resolve()
+        })
+        expect(isDocumentCleanForAutoUpdate()).toBe(true)
+        expect(observedClean).toContain(true)
+      } finally {
+        unsubChanges()
+        unregisterProbe()
+      }
+    },
+  )
 
   it("defers mention roster queries and TipTap mount until composer intent when inside InboxDeckStaggerContext", () => {
     const view = render(
       <InboxDeckStaggerContext value={true}>
-        <InboxReplyComposer
-          {...baseProps()}
-          channelId="ch_pub"
-          serverId="s1"
-          isPrivateChannel={false}
-          viewerUserId="u_me"
-          channelType="text"
-          context="channel"
-        />
+        {makeChannelComposer()}
       </InboxDeckStaggerContext>,
     )
     // Open frame: 0 member queries and TipTap deferred past 280ms open morph
@@ -430,16 +351,7 @@ describe("InboxReplyComposer mention roster resolution", () => {
     mocks.serverMembers.mockClear()
     const replyView = render(
       <InboxDeckStaggerContext value={true}>
-        <InboxReplyComposer
-          {...baseProps()}
-          channelId="ch_pub"
-          serverId="s1"
-          isPrivateChannel={false}
-          viewerUserId="u_me"
-          channelType="text"
-          context="channel"
-          replyingTo={{ id: "m_1", authorName: "Evan You", text: "Hello" }}
-        />
+        {makeChannelComposer({ replyingTo: { id: "m_1", authorName: "Evan You", text: "Hello" } })}
       </InboxDeckStaggerContext>,
     )
     expect(mocks.serverMembers).toHaveBeenLastCalledWith("s1")

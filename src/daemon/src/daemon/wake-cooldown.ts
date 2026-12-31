@@ -1,5 +1,6 @@
 import { PRESERVED_SPAWN_ERROR_CODES, type BuiltinBackendId } from "@alook/agent-driver";
 import { classifyClaudeError, classifyDevinRateLimitError } from "@alook/agent-driver/host";
+import { hasCustomEndpointProvider } from "../accounts/account-env.js";
 import { backendToAccountPool, type AccountPool } from "../accounts/account-store.js";
 import type { Logger } from "../logger.js";
 import type { RuntimeConfig } from "../runtime-config.js";
@@ -314,5 +315,5 @@ export class WakeCooldownController {
 }
 
 export function isCustomEndpointConfig(config: RuntimeConfig | null | undefined): boolean {
-  return config?.provider?.kind === "custom";
+  return hasCustomEndpointProvider(config ?? undefined);
 }

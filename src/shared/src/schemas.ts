@@ -1,4 +1,5 @@
 import { AgentModelReportSchema } from "./models/model-observation";
+import { utf8ByteLength } from "./lib/utf8";
 import {
   ATTRIBUTION_CLIENT_TYPES,
   ATTRIBUTION_CONVERSATION_TYPES,
@@ -584,8 +585,6 @@ export const CommunityAgentSendRequestSchema = z
     }
   });
 export type CommunityAgentSendRequest = z.infer<typeof CommunityAgentSendRequestSchema>;
-
-const utf8ByteLength = (value: string): number => new TextEncoder().encode(value).byteLength;
 
 export const BotForwardMessagesRequestSchema = z.strictObject({
   messageRefs: z.array(z.string().min(1).max(256)).min(1).max(MAX_FORWARDED_MESSAGES),

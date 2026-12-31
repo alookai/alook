@@ -730,7 +730,6 @@ export function registerDaemonWsHandlers(
       botSync.clearBotStopped?.(cmd.agentId);
       deps.invalidateAgentUnreadBoundary(cmd.agentId, true);
       recovery.bumpServerWakeEpoch(cmd.agentId);
-      void deps.getLocalClones?.()?.onBotCommand(cmd.agentId, "model_switch");
       return;
     }
     if (cmd.type === "agent:runtime_config_update") {
@@ -753,7 +752,6 @@ export function registerDaemonWsHandlers(
     const agentId = cmd.type === "agent:stop" ? cmd.agentId : cmd.botId;
     if (cmd.type === "agent:stop") {
       botSync.markBotStopped?.(agentId);
-      void deps.getLocalClones?.()?.onBotCommand(agentId, "stop");
       deps.getLivenessReminder?.()?.clearAgent(agentId);
       deps.onBotStopped?.(agentId);
       deps.getFollowWatchdog()?.clearAgent(agentId);

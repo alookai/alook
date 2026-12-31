@@ -18,12 +18,55 @@ interface UpstreamCall {
 }
 
 const cleanups: Array<() => Promise<void>> = [];
+const JSON_CT = { "content-type": "application/json" } as const;
 
 afterEach(async () => {
   while (cleanups.length > 0) {
     await cleanups.pop()!().catch(() => undefined);
   }
 });
+
+function sendJson(res: http.ServerResponse, body: unknown, status = 200): void {
+  res.writeHead(status, JSON_CT);
+  res.end(JSON.stringify(body));
+}
+
+function sendResolveMsg(
+  res: http.ServerResponse,
+  seq: string,
+  content: Record<string, unknown>,
+  extra: { channel?: string; sender?: string } = {},
+): void {
+  sendJson(res, {
+    message: {
+      seq: `#${seq}`,
+      channel: extra.channel ?? "/srv#0001/general",
+      sender: extra.sender ?? "@alice#0001",
+      content,
+      time: "",
+    },
+  });
+}
+
+function postJson(
+  url: string,
+  voucher: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  return fetch(url, {
+    method: "POST",
+    headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+function postForward(
+  proxy: RunningProxy,
+  voucher: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  return postJson(`${proxy.url}${FORWARD_PATH}`, voucher, body);
+}
 
 async function startMockUpstream(
   handler: (call: UpstreamCall, res: http.ServerResponse) => void,
@@ -113,127 +156,63 @@ async function setupProxy(options: {
 describe("credential proxy POST /api/community/messages/forward", () => {
   it("blocks clones with 403 main_only_denied and blocks /.local/* refs before upstream", async () => {
     const upstream = await startMockUpstream((_call, res) => {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ state: "sent", message: { channel: "/srv#1/digest", seq: "#1" } }));
+      sendJson(res, { state: "sent", message: { channel: "/srv#1/digest", seq: "#1" } });
     });
     const { proxy, mainVoucher, cloneVoucher } = await setupProxy({ upstreamUrl: upstream.url });
 
-    const cloneRes = await fetch(`${proxy.url}${FORWARD_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${cloneVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        target: "/.dm/owner#0001/#1",
-        messageRefs: ["/.dm/owner#0001/#1#2"],
-      }),
+    const cloneRes = await postForward(proxy, cloneVoucher, {
+      target: "/.dm/owner#0001/#1",
+      messageRefs: ["/.dm/owner#0001/#1#2"],
     });
     expect(cloneRes.status).toBe(403);
     await expect(cloneRes.json()).resolves.toMatchObject({ code: "main_only_denied" });
 
-    const localTargetRes = await fetch(`${proxy.url}${FORWARD_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        target: "/.local/clones",
-        messageRefs: ["/srv#0001/general#1"],
-      }),
+    const localTargetRes = await postForward(proxy, mainVoucher, {
+      target: "/.local/clones",
+      messageRefs: ["/srv#0001/general#1"],
     });
     expect(localTargetRes.status).toBe(404);
 
-    const localSrcRes = await fetch(`${proxy.url}${FORWARD_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        target: "/srv#0001/digest",
-        messageRefs: ["/.local/clones#1"],
-      }),
+    const localSrcRes = await postForward(proxy, mainVoucher, {
+      target: "/srv#0001/digest",
+      messageRefs: ["/.local/clones#1"],
     });
     expect(localSrcRes.status).toBe(404);
     expect(upstream.calls).toHaveLength(0);
   });
 
   it("scans comment, source text, attachments, and Pages fail-closed before forwarding", async () => {
+    const resolveContents: Record<string, Record<string, unknown>> = {
+      "1": { text: "contains TOP_SECRET text" },
+      "2": {
+        text: "clean text",
+        attachments: [
+          {
+            id: "att_leak",
+            filename: "notes.txt",
+            contentType: "text/plain",
+            size: 20,
+          },
+        ],
+      },
+      "3": {
+        text: "clean text",
+        pages: [
+          {
+            kind: "alook_page",
+            id: "page_leak",
+            type: "docs",
+            title: "Doc",
+          },
+        ],
+      },
+      "4": { text: "completely safe" },
+    };
     const upstream = await startMockUpstream((call, res) => {
       if (call.method === "GET" && call.path.startsWith("/api/community/messages/resolve?")) {
-        const u = new URL(call.path, "http://upstream");
-        const seq = u.searchParams.get("seq");
-        if (seq === "1") {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              message: {
-                seq: "#1",
-                channel: "/srv#0001/general",
-                sender: "@alice#0001",
-                content: { text: "contains TOP_SECRET text" },
-                time: "",
-              },
-            }),
-          );
-          return;
-        }
-        if (seq === "2") {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              message: {
-                seq: "#2",
-                channel: "/srv#0001/general",
-                sender: "@alice#0001",
-                content: {
-                  text: "clean text",
-                  attachments: [
-                    {
-                      id: "att_leak",
-                      filename: "notes.txt",
-                      contentType: "text/plain",
-                      size: 20,
-                    },
-                  ],
-                },
-                time: "",
-              },
-            }),
-          );
-          return;
-        }
-        if (seq === "3") {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              message: {
-                seq: "#3",
-                channel: "/srv#0001/general",
-                sender: "@alice#0001",
-                content: {
-                  text: "clean text",
-                  pages: [
-                    {
-                      kind: "alook_page",
-                      id: "page_leak",
-                      type: "docs",
-                      title: "Doc",
-                    },
-                  ],
-                },
-                time: "",
-              },
-            }),
-          );
-          return;
-        }
-        if (seq === "4") {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              message: {
-                seq: "#4",
-                channel: "/srv#0001/general",
-                sender: "@alice#0001",
-                content: { text: "completely safe" },
-                time: "",
-              },
-            }),
-          );
+        const seq = new URL(call.path, "http://upstream").searchParams.get("seq") ?? "";
+        if (resolveContents[seq]) {
+          sendResolveMsg(res, seq, resolveContents[seq]!);
           return;
         }
       }
@@ -243,93 +222,49 @@ describe("credential proxy POST /api/community/messages/forward", () => {
         return;
       }
       if (call.method === "GET" && call.path === "/api/community/pages/page_leak/doc") {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ title: "Doc", markdown: "Page body with TOP_SECRET" }));
+        sendJson(res, { title: "Doc", markdown: "Page body with TOP_SECRET" });
         return;
       }
       if (call.method === "POST" && call.path === FORWARD_PATH) {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            state: "sent",
-            message: {
-              channel: "/srv#0001/digest",
-              seq: "#9",
-              content: { text: "" },
-            },
-          }),
-        );
+        sendJson(res, {
+          state: "sent",
+          message: {
+            channel: "/srv#0001/digest",
+            seq: "#9",
+            content: { text: "" },
+          },
+        });
         return;
       }
-      res.writeHead(404, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "not found" }));
+      sendJson(res, { error: "not found" }, 404);
     });
 
     const { proxy, mainVoucher } = await setupProxy({
       upstreamUrl: upstream.url,
       pii: makeBlockingPii("TOP_SECRET"),
     });
+    const fwd = (seq: string, comment?: string) =>
+      postForward(proxy, mainVoucher, {
+        target: "/srv#0001/digest",
+        messageRefs: [`/srv#0001/general#${seq}`],
+        ...(comment !== undefined ? { comment } : {}),
+      });
 
     // 1. PII in comment -> 422 before any upstream call
-    const commentBlocked = await fetch(`${proxy.url}${FORWARD_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        target: "/srv#0001/digest",
-        messageRefs: ["/srv#0001/general#4"],
-        comment: "leaking TOP_SECRET",
-      }),
-    });
+    const commentBlocked = await fwd("4", "leaking TOP_SECRET");
     expect(commentBlocked.status).toBe(422);
     await expect(commentBlocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
 
-    // 2. PII in source message text -> 422 before POST /forward
-    const srcTextBlocked = await fetch(`${proxy.url}${FORWARD_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        target: "/srv#0001/digest",
-        messageRefs: ["/srv#0001/general#1"],
-      }),
-    });
-    expect(srcTextBlocked.status).toBe(422);
-    await expect(srcTextBlocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
-
-    // 3. PII in source attachment -> 422 before POST /forward
-    const srcAttBlocked = await fetch(`${proxy.url}${FORWARD_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        target: "/srv#0001/digest",
-        messageRefs: ["/srv#0001/general#2"],
-      }),
-    });
-    expect(srcAttBlocked.status).toBe(422);
-    await expect(srcAttBlocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
-
-    // 4. PII in source Page -> 422 before POST /forward
-    const srcPageBlocked = await fetch(`${proxy.url}${FORWARD_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        target: "/srv#0001/digest",
-        messageRefs: ["/srv#0001/general#3"],
-      }),
-    });
-    expect(srcPageBlocked.status).toBe(422);
-    await expect(srcPageBlocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    // 2-4. PII in source text (#1), attachment (#2), and Page (#3) -> 422 before POST /forward
+    for (const seq of ["1", "2", "3"]) {
+      const blocked = await fwd(seq);
+      expect(blocked.status, `seq ${seq}`).toBe(422);
+      await expect(blocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    }
     expect(upstream.calls.filter((c) => c.path === FORWARD_PATH)).toHaveLength(0);
 
     // 5. Clean source message + clean comment -> forwards cleanly
-    const cleanRes = await fetch(`${proxy.url}${FORWARD_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        target: "/srv#0001/digest",
-        messageRefs: ["/srv#0001/general#4"],
-        comment: "safe summary",
-      }),
-    });
+    const cleanRes = await fwd("4", "safe summary");
     expect(cleanRes.status).toBe(200);
     expect(upstream.calls.filter((c) => c.path === FORWARD_PATH)).toHaveLength(1);
   });
@@ -338,21 +273,19 @@ describe("credential proxy POST /api/community/messages/forward", () => {
     const ackBeacons = new InboxAckBeaconStore();
     const upstream = await startMockUpstream((call, res) => {
       if (call.path === PULL_PATH) {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({
+        sendJson(res, {
           messages: [
             { channel: "/srv#0001/digest", seq: "#5", sender: "@alice#0001", content: { text: "new" }, time: "" },
           ],
           hasMore: false,
-        }));
+        });
         return;
       }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({
+      sendJson(res, {
         state: "sent",
         message: { channel: "/srv#0001/digest", seq: "#6", content: { text: "" } },
         ackApplied: [{ channel: "/srv#0001/digest", channelId: "ch_dst", seq: 5 }],
-      }));
+      });
     });
 
     // Broken PII config blocks even without comment
@@ -360,13 +293,9 @@ describe("credential proxy POST /api/community/messages/forward", () => {
       upstreamUrl: upstream.url,
       pii: makeBlockingPii("x", { broken: true }),
     });
-    const brokenRes = await fetch(`${brokenCtx.proxy.url}${FORWARD_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${brokenCtx.mainVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        target: "/srv#0001/digest",
-        messageRefs: ["/srv#0001/general#1"],
-      }),
+    const brokenRes = await postForward(brokenCtx.proxy, brokenCtx.mainVoucher, {
+      target: "/srv#0001/digest",
+      messageRefs: ["/srv#0001/general#1"],
     });
     expect(brokenRes.status).toBe(422);
     await expect(brokenRes.json()).resolves.toMatchObject({ code: "PII_CONFIG_UNAVAILABLE" });
@@ -382,35 +311,23 @@ describe("credential proxy POST /api/community/messages/forward", () => {
     ]);
 
     // Trigger inbox pull -> opens post-pull alignment window for /srv#0001/digest
-    const pullRes = await fetch(`${proxy.url}${PULL_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ max: 10 }),
-    });
+    const pullRes = await postJson(`${proxy.url}${PULL_PATH}`, mainVoucher, { max: 10 });
     expect(pullRes.status).toBe(200);
 
     // Immediate forward into /srv#0001/digest is blocked by pullSendAlignmentGuard (409)
-    const blockedGuard = await fetch(`${proxy.url}${FORWARD_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        target: "/srv#0001/digest",
-        messageRefs: ["/srv#0001/general#1"],
-      }),
+    const blockedGuard = await postForward(proxy, mainVoucher, {
+      target: "/srv#0001/digest",
+      messageRefs: ["/srv#0001/general#1"],
     });
     expect(blockedGuard.status).toBe(409);
     await expect(blockedGuard.json()).resolves.toMatchObject({ code: "channel_not_aligned" });
 
     // Forward into another channel expands --ack beacon into ackCursors and strips caller ack
-    const okRes = await fetch(`${proxy.url}${FORWARD_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        target: "/srv#0001/other",
-        messageRefs: ["/srv#0001/general#1"],
-        ack: beaconId,
-        skipAlignment: true,
-      }),
+    const okRes = await postForward(proxy, mainVoucher, {
+      target: "/srv#0001/other",
+      messageRefs: ["/srv#0001/general#1"],
+      ack: beaconId,
+      skipAlignment: true,
     });
     expect(okRes.status).toBe(200);
     const fwdCall = upstream.calls.find((c) => c.path === FORWARD_PATH);
@@ -425,96 +342,62 @@ describe("credential proxy POST /api/community/messages/forward", () => {
     const upstream = await startMockUpstream((call, res) => {
       if (call.method === "GET" && call.path.startsWith("/api/community/messages/resolve?")) {
         const seq = new URL(call.path, "http://upstream").searchParams.get("seq");
-        if (seq === "10") {
-          res.writeHead(404, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: "message not found" }));
-          return;
-        }
-        if (seq === "11") {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ message: "not-an-object" }));
-          return;
-        }
-        if (seq === "12") {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ message: { seq: "#12", content: "not-an-object" } }));
-          return;
-        }
+        if (seq === "10") return sendJson(res, { error: "message not found" }, 404);
+        if (seq === "11") return sendJson(res, { message: "not-an-object" });
+        if (seq === "12") return sendJson(res, { message: { seq: "#12", content: "not-an-object" } });
         if (seq === "15") {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              message: { seq: "#999", content: { text: "mismatched seq payload" } },
-            }),
-          );
-          return;
+          return sendJson(res, { message: { seq: "#999", content: { text: "mismatched seq payload" } } });
         }
         if (seq === "13") {
-          res.writeHead(200, { "content-type": "application/json", "content-length": "999999" });
+          res.writeHead(200, { ...JSON_CT, "content-length": "999999" });
           res.end("{}");
           return;
         }
         if (seq === "14") {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(
-            JSON.stringify({
-              message: {
-                seq: "#14",
-                channel: "/srv#0001/general",
-                sender: "@alice#0001",
-                content: { question: { summary: "TOP_SECRET choice" } },
-                time: "",
-              },
-            }),
-          );
-          return;
+          return sendResolveMsg(res, "14", {
+            question: { summary: "TOP_SECRET choice" },
+          });
         }
       }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ state: "sent", message: { channel: "/srv#0001/digest", seq: "#1" } }));
+      sendJson(res, {
+        state: "sent",
+        message: {
+          channel: "/srv#0001/digest",
+          seq: "#1",
+        },
+      });
     });
 
     const { proxy, mainVoucher } = await setupProxy({
       upstreamUrl: upstream.url,
       pii: makeBlockingPii("TOP_SECRET"),
     });
-    const postForward = (messageRefs: string[]) =>
-      fetch(`${proxy.url}${FORWARD_PATH}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ target: "/srv#0001/digest", messageRefs }),
-      });
+    const fwd = (messageRefs: string[]) =>
+      postForward(proxy, mainVoucher, { target: "/srv#0001/digest", messageRefs });
 
     // Mixed channels rejected 400 before upstream POST
-    const mixed = await postForward(["/srv#0001/general#1", "/srv#0001/other#2"]);
-    expect(mixed.status).toBe(400);
-
+    expect((await fwd(["/srv#0001/general#1", "/srv#0001/other#2"])).status).toBe(400);
     // 404 passthrough
-    const missing = await postForward(["/srv#0001/general#10"]);
-    expect(missing.status).toBe(404);
+    expect((await fwd(["/srv#0001/general#10"])).status).toBe(404);
 
-    // Malformed upstream message / content -> 502 forward_source_fetch_failed
-    const badMsg = await postForward(["/srv#0001/general#11"]);
+    // Malformed upstream message / content / mismatched seq -> 502 forward_source_fetch_failed
+    const badMsg = await fwd(["/srv#0001/general#11"]);
     expect(badMsg.status).toBe(502);
     await expect(badMsg.json()).resolves.toMatchObject({ code: "forward_source_fetch_failed" });
 
-    const badContent = await postForward(["/srv#0001/general#12"]);
-    expect(badContent.status).toBe(502);
+    expect((await fwd(["/srv#0001/general#12"])).status).toBe(502);
 
-    // Mismatched seq from upstream -> fail-closed 502 forward_source_fetch_failed
-    const mismatchedSeq = await postForward(["/srv#0001/general#15"]);
+    const mismatchedSeq = await fwd(["/srv#0001/general#15"]);
     expect(mismatchedSeq.status).toBe(502);
-    await expect(mismatchedSeq.json()).resolves.toMatchObject({
-      code: "forward_source_fetch_failed",
-    });
+    await expect(mismatchedSeq.json()).resolves.toMatchObject({ code: "forward_source_fetch_failed" });
 
     // Oversized source payload (413) -> fail-closed 422 PII_UNAVAILABLE
-    const oversized = await postForward(["/srv#0001/general#13"]);
+    const oversized = await fwd(["/srv#0001/general#13"]);
     expect(oversized.status).toBe(422);
     await expect(oversized.json()).resolves.toMatchObject({ code: "PII_UNAVAILABLE" });
 
     // Structured content (question) scanned & blocked with 422 PII_BLOCKED
-    const structuredBlocked = await postForward(["/srv#0001/general#14"]);
+    const structuredBlocked = await fwd(["/srv#0001/general#14"]);
     expect(structuredBlocked.status).toBe(422);
     await expect(structuredBlocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
 
@@ -525,29 +408,19 @@ describe("credential proxy POST /api/community/messages/forward", () => {
     const upstream = await startMockUpstream((call, res) => {
       if (call.method === "GET" && call.path.startsWith("/api/community/messages/resolve?")) {
         const u = new URL(call.path, "http://upstream");
-        const ref = u.searchParams.get("ref") ?? "";
-        const seq = u.searchParams.get("seq") ?? "1";
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            message: {
-              seq: `#${seq}`,
-              channel: ref,
-              sender: "@alice#0001",
-              content: { text: "safe same-DM message" },
-              time: "",
-            },
-          }),
-        );
+        sendResolveMsg(res, u.searchParams.get("seq") ?? "1", { text: "safe same-DM message" }, {
+          channel: u.searchParams.get("ref") ?? "",
+        });
         return;
       }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(
-        JSON.stringify({
-          state: "sent",
-          message: { channel: "/.dm/alice#0001", seq: "#9", content: { text: "" } },
-        }),
-      );
+      sendJson(res, {
+        state: "sent",
+        message: {
+          channel: "/.dm/alice#0001",
+          seq: "#9",
+          content: { text: "" },
+        },
+      });
     });
 
     const { proxy, mainVoucher } = await setupProxy({
@@ -555,11 +428,7 @@ describe("credential proxy POST /api/community/messages/forward", () => {
       pii: makeBlockingPii("TOP_SECRET"),
     });
     const send = (target: string, messageRefs: string[]) =>
-      fetch(`${proxy.url}${FORWARD_PATH}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ target, messageRefs }),
-      });
+      postForward(proxy, mainVoucher, { target, messageRefs });
 
     const outwardCases: Array<[string, string[]]> = [
       ["/srv#0001/general", ["/.dm/alice#0001#1"]],
@@ -577,46 +446,36 @@ describe("credential proxy POST /api/community/messages/forward", () => {
     expect(upstream.calls).toHaveLength(0);
 
     // Same-DM and same-DM-thread forwards are allowed through
-    const sameDm = await send("/.dm/ALICE#0001", ["/.dm/alice#0001#1"]);
-    expect(sameDm.status).toBe(200);
-    const sameDmThread = await send("/.dm/alice#0001/#42", ["/.dm/alice#0001/#42#1"]);
-    expect(sameDmThread.status).toBe(200);
+    expect((await send("/.dm/ALICE#0001", ["/.dm/alice#0001#1"])).status).toBe(200);
+    expect((await send("/.dm/alice#0001/#42", ["/.dm/alice#0001/#42#1"])).status).toBe(200);
   });
 
   it("blocks forwarded message when msg.sender matches local PII filter (P1-3)", async () => {
     const upstream = await startMockUpstream((call, res) => {
       if (call.method === "GET" && call.path.startsWith("/api/community/messages/resolve?")) {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            message: {
-              seq: "#1",
-              channel: "/srv#0001/general",
-              sender: "@TOP_SECRET_USER#0001",
-              content: { text: "benign message body" },
-              time: "",
-            },
-          }),
+        return sendResolveMsg(
+          res,
+          "1",
+          { text: "benign message body" },
+          { sender: "@TOP_SECRET_USER#0001" },
         );
-        return;
       }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(
-        JSON.stringify({ state: "sent", message: { channel: "/srv#0001/digest", seq: "#1" } }),
-      );
+      sendJson(res, {
+        state: "sent",
+        message: {
+          channel: "/srv#0001/digest",
+          seq: "#1",
+        },
+      });
     });
 
     const { proxy, mainVoucher } = await setupProxy({
       upstreamUrl: upstream.url,
       pii: makeBlockingPii("TOP_SECRET"),
     });
-    const res = await fetch(`${proxy.url}${FORWARD_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        target: "/srv#0001/digest",
-        messageRefs: ["/srv#0001/general#1"],
-      }),
+    const res = await postForward(proxy, mainVoucher, {
+      target: "/srv#0001/digest",
+      messageRefs: ["/srv#0001/general#1"],
     });
     expect(res.status).toBe(422);
     await expect(res.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
@@ -647,61 +506,64 @@ describe("credential proxy POST /api/community/messages/forward", () => {
       "4": { id: "pg_cov_leak", type: "page" },
       "5": { id: "sld_clean", type: "slides" },
     };
+    const jsonRoutes: Record<string, unknown> = {
+      "/api/community/pages/sld_md_leak/doc": {
+        type: "slides",
+        title: "Deck",
+        markdown: "# Hi\n\n![img](./assets/md.png)",
+      },
+      "/api/community/pages/sld_css_leak/doc": {
+        type: "slides",
+        title: "Deck",
+        markdown: "# Hi",
+        themeCss: '.alook-slide-canvas { background-image: url("./assets/bg.png"); }',
+      },
+      "/api/community/pages/sld_cov_leak/doc": {
+        type: "slides",
+        title: "Deck",
+        markdown: "# Hi",
+      },
+      "/api/community/pages/pg_cov_leak/state": {
+        pageId: "pg_cov_leak",
+        title: "Clean",
+        archiveAttachmentId: "att_ok",
+        state: {},
+        version: 0,
+      },
+      "/api/community/pages/sld_clean/doc": {
+        type: "slides",
+        title: "Deck",
+        markdown: "# Clean\n\n![ok](./assets/ok.png)",
+      },
+    };
+    const pngRoutes: Record<string, Buffer> = {
+      "/api/community/pages/sld_md_leak/assets/md.png": secretPng,
+      "/api/community/pages/sld_css_leak/assets/bg.png": secretPng,
+      "/api/community/pages/sld_cov_leak/cover": secretPng,
+      "/api/community/pages/pg_cov_leak/cover": secretPng,
+      "/api/community/pages/sld_clean/assets/ok.png": cleanPng,
+    };
 
     const upstream = await startMockUpstream((call, res) => {
       if (call.method === "GET" && call.path.startsWith("/api/community/messages/resolve?")) {
         const seq = new URL(call.path, "http://upstream").searchParams.get("seq") ?? "";
         const pg = seqToPage[seq]!;
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({
-          message: {
-            seq: `#${seq}`,
-            channel: "/srv#0001/general",
-            sender: "@alice#0001",
-            content: { text: "see deck", pages: [{ kind: "alook_page", id: pg.id, type: pg.type, title: "Deck" }] },
-            time: "",
-          },
-        }));
-        return;
+        return sendResolveMsg(res, seq, {
+          text: "see deck",
+          pages: [
+            {
+              kind: "alook_page",
+              id: pg.id,
+              type: pg.type,
+              title: "Deck",
+            },
+          ],
+        });
       }
-      if (call.method === "GET" && call.path === "/api/community/pages/sld_md_leak/doc") {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Hi\n\n![img](./assets/md.png)" }));
-        return;
-      }
-      if (call.method === "GET" && call.path === "/api/community/pages/sld_md_leak/assets/md.png") {
+      if (call.method === "GET" && call.path in jsonRoutes) return sendJson(res, jsonRoutes[call.path]);
+      if (call.method === "GET" && call.path in pngRoutes) {
         res.writeHead(200, { "content-type": "image/png" });
-        res.end(secretPng);
-        return;
-      }
-      if (call.method === "GET" && call.path === "/api/community/pages/sld_css_leak/doc") {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({
-          type: "slides", title: "Deck", markdown: "# Hi",
-          themeCss: '.alook-slide-canvas { background-image: url("./assets/bg.png"); }',
-        }));
-        return;
-      }
-      if (call.method === "GET" && call.path === "/api/community/pages/sld_css_leak/assets/bg.png") {
-        res.writeHead(200, { "content-type": "image/png" });
-        res.end(secretPng);
-        return;
-      }
-      if (call.method === "GET" && call.path === "/api/community/pages/sld_cov_leak/doc") {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Hi" }));
-        return;
-      }
-      if (call.method === "GET" && call.path === "/api/community/pages/sld_cov_leak/cover") {
-        res.writeHead(200, { "content-type": "image/png" });
-        res.end(secretPng);
-        return;
-      }
-      if (call.method === "GET" && call.path === "/api/community/pages/pg_cov_leak/state") {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({
-          pageId: "pg_cov_leak", title: "Clean", archiveAttachmentId: "att_ok", state: {}, version: 0,
-        }));
+        res.end(pngRoutes[call.path]);
         return;
       }
       if (call.method === "GET" && call.path.includes("/attachments/att_ok")) {
@@ -709,30 +571,17 @@ describe("credential proxy POST /api/community/messages/forward", () => {
         res.end("<html>ok</html>");
         return;
       }
-      if (call.method === "GET" && call.path === "/api/community/pages/pg_cov_leak/cover") {
-        res.writeHead(200, { "content-type": "image/png" });
-        res.end(secretPng);
-        return;
-      }
-      if (call.method === "GET" && call.path === "/api/community/pages/sld_clean/doc") {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Clean\n\n![ok](./assets/ok.png)" }));
-        return;
-      }
-      if (call.method === "GET" && call.path === "/api/community/pages/sld_clean/assets/ok.png") {
-        res.writeHead(200, { "content-type": "image/png" });
-        res.end(cleanPng);
-        return;
-      }
       if (call.method === "POST" && call.path === FORWARD_PATH) {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({
-          state: "sent", message: { channel: "/srv#0001/digest", seq: "#10", content: { text: "" } },
-        }));
-        return;
+        return sendJson(res, {
+          state: "sent",
+          message: {
+            channel: "/srv#0001/digest",
+            seq: "#10",
+            content: { text: "" },
+          },
+        });
       }
-      res.writeHead(404, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "not found" }));
+      sendJson(res, { error: "not found" }, 404);
     });
 
     const { proxy, mainVoucher } = await setupProxy({
@@ -740,11 +589,7 @@ describe("credential proxy POST /api/community/messages/forward", () => {
       pii: makeBlockingPii("TOP_SECRET"),
     });
     const fwd = (seq: string) =>
-      fetch(`${proxy.url}${FORWARD_PATH}`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
-        body: JSON.stringify({ target: "/srv#0001/digest", messageRefs: [`/srv#0001/general#${seq}`] }),
-      });
+      postForward(proxy, mainVoucher, { target: "/srv#0001/digest", messageRefs: [`/srv#0001/general#${seq}`] });
 
     for (const seq of ["1", "2", "3", "4"]) {
       const r = await fwd(seq);

@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
 import { AgentRouter, UnknownRuntimeError, UnknownBotError } from "./agent-router";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
-import { isVerifiedOwnerDmThreadRef } from "../daemon/daemon-manager-wiring.js";
+import {
+  createSidechatCoordinator,
+  isVerifiedOwnerDmThreadRef,
+} from "../daemon/sidechat-coordinator.js";
 import { createPrepareUnreadDelivery } from "../daemon/daemon-unread-wiring.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
@@ -1355,36 +1358,47 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
       expect(isVerifiedOwnerDmThreadRef("/.dm/gus#1813/#42", emptyOwner), String(emptyOwner)).toBe(false);
     }
 
-    // Cold start: ownerHandle unknown until onBeforeAgent -> routeWakeToClone acks ok & releases inFlight cleanly
+    // Cold start: ownerHandle unknown until onBeforeAgent -> SidechatCoordinator handles without WakeCoordinator
     let ownerHandle: string | undefined;
     const routed: string[] = [];
+    let channelRef: WsControlChannel | null = null;
+    const sidechat = createSidechatCoordinator({
+      botSync: {
+        getBot: () => ({ name: "A", discriminator: "0001", runtime: "claude" }),
+        ensureBotRuntime: vi.fn(async () => {}),
+        seedBotRuntimeFallback: vi.fn(),
+      },
+      localClones: {
+        store: { findByOwnerDmChannelId: () => null } as never,
+        wakeOrCreateSidechatClone: async (_agentId, channelId, _ref, latestSeq) => {
+          routed.push(`${channelId}:${latestSeq}`);
+          return true;
+        },
+      },
+      resolveOwnerHandle: () => ownerHandle,
+      onBeforeAgent: async () => { ownerHandle = "gus#1813"; },
+      getChannel: () => channelRef,
+    });
     const channel = new WsControlChannel({
       url: "ws://local",
       webSocketFactory: () => ({ on: () => {}, send: () => {}, close: () => {} }) as never,
-      shouldBypassWakeCoordinator: (cmd) =>
-        Boolean(cmd.unreadNotice.channelId && isVerifiedOwnerDmThreadRef(cmd.unreadNotice.channel, ownerHandle)),
+      onInterceptWake: (cmd) => sidechat.tryHandleWake(cmd),
     });
+    channelRef = channel;
     const { mgr, delivers } = fakeManager();
     const router = new AgentRouter({
       manager: mgr, channel, runtimeReport: [{ id: "claude", status: "healthy" }],
       onBeforeAgent: async () => { ownerHandle = "gus#1813"; },
-      routeWakeToClone: async (cmd) => {
-        if (!cmd.unreadNotice.channelId || !isVerifiedOwnerDmThreadRef(cmd.unreadNotice.channel, ownerHandle)) return false;
-        routed.push(`${cmd.unreadNotice.channelId}:${cmd.unreadNotice.latestSeq}`);
-        return true;
-      },
     });
     await router.start();
-    const releaseSpy = vi.spyOn(channel, "releaseInFlight");
     const ingest = (launchId: string, ch: string, channelId: string, latestSeq: number) =>
       channel.ingestCommand(makeWakeCmd({ launchId, unreadNotice: { kind: "unread_notice", channel: ch, channelId, latestSeq } }));
 
     await ingest("l_cold", "/.dm/gus#1813/#42", "ch_42", 1);
     expect(routed).toEqual(["ch_42:1"]);
     expect(delivers).toHaveLength(0);
-    expect(releaseSpy).toHaveBeenCalledWith("a1", "l_cold", false);
 
-    // Warm start bypasses WakeCoordinator directly & a real main-bot wake is NOT wedged by l_cold
+    // Warm start intercepts directly & a real main-bot wake is NOT wedged by l_cold
     await ingest("l_warm", "/.dm/gus#1813/#42", "ch_42", 2);
     expect(routed).toEqual(["ch_42:1", "ch_42:2"]);
     await ingest("l_main", "/.dm/gus#1813", "ch_root", 5);
@@ -1851,26 +1865,27 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     expect(delivers).toHaveLength(1);
   });
 
-  it("P1-5 (2/3) & P1-D: fences wake before routeWakeToClone and handles clone_cancelled on stop/removal", async () => {
+  it("P1-5 (2/3) & P1-D: fences sidechat wake before clone routing and handles clone_cancelled", async () => {
     let modelSeen = 1;
     let alive = true;
     let epoch = 0;
     let releaseEnroll!: () => void;
     let rejectClone!: (err: Error) => void;
-    const { createSidechatWakeRouter } = await import("../daemon/daemon-manager-wiring.js");
     const wakeOrCreateSidechatClone = vi.fn(
       () => new Promise<boolean>((_resolve, reject) => { rejectClone = reject; }),
     );
-    const routeWakeToClone = createSidechatWakeRouter({
+    const wakeAcks: Array<Record<string, unknown>> = [];
+    const sidechat = createSidechatCoordinator({
       botSync: {
         getBot: () => ({ name: "A", discriminator: "0001", runtime: "claude" }),
         ensureBotRuntime: vi.fn(async () => {}),
         seedBotRuntimeFallback: vi.fn(),
       },
-      localClones: { wakeOrCreateSidechatClone },
-      isOwnerDmWake: () => true,
-    });
-    const { ch, delivers, fire } = await startRouter({
+      localClones: {
+        store: { findByOwnerDmChannelId: () => null } as never,
+        wakeOrCreateSidechatClone,
+      },
+      resolveOwnerHandle: () => "gus#1813",
       botWriteFence: {
         capture: (botId) => ({ botId, lifecycleEpoch: epoch, modelSeenGen: modelSeen }),
         check: (token, opts) => {
@@ -1881,27 +1896,27 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
         },
       },
       onBeforeAgent: () => new Promise<void>((resolve) => { releaseEnroll = resolve; }),
-      routeWakeToClone,
+      getChannel: () => ({
+        reportWakeAck: async (info) => { wakeAcks.push(info); },
+      }),
     });
-    const wakeAck = vi.spyOn(ch, "reportWakeAck");
 
-    // 1. modelSeenGen bump during enroll -> skipped BEFORE routeWakeToClone, acks ok.
-    const wakeP = fire(makeWakeCmd({
+    // 1. lifecycleEpoch bump (agent:stop) during enroll -> skipped BEFORE wakeOrCreateSidechatClone, acks ok.
+    const wakeP = sidechat.tryHandleWake(makeWakeCmd({
       launchId: "l_sidechat_stop",
       unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813/#9", channelId: "ch_9", latestSeq: 2 },
     }));
     await vi.waitFor(() => expect(releaseEnroll).toBeTypeOf("function"));
-    modelSeen = 2;
+    epoch += 1;
     releaseEnroll();
     releaseEnroll = undefined as never;
-    await wakeP;
+    expect(await wakeP).toBe(true);
     expect(wakeOrCreateSidechatClone).not.toHaveBeenCalled();
-    expect(delivers).toEqual([]);
-    expect(wakeAck).toHaveBeenCalledWith({ agentId: "a1", launchId: "l_sidechat_stop", status: "ok" });
+    expect(wakeAcks).toContainEqual({ agentId: "a1", launchId: "l_sidechat_stop", status: "ok" });
 
     // 2. P1-D: clone_cancelled while stopped -> acks ok (no false error).
-    wakeAck.mockClear();
-    const stopCloneP = fire(makeWakeCmd({
+    wakeAcks.length = 0;
+    const stopCloneP = sidechat.tryHandleWake(makeWakeCmd({
       launchId: "l_clone_stop",
       unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813/#9", channelId: "ch_9", latestSeq: 3 },
     }));
@@ -1911,13 +1926,12 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     await vi.waitFor(() => expect(wakeOrCreateSidechatClone).toHaveBeenCalledTimes(1));
     epoch += 1;
     rejectClone(new Error("clone_cancelled"));
-    await stopCloneP;
-    expect(wakeAck).toHaveBeenCalledWith({ agentId: "a1", launchId: "l_clone_stop", status: "ok" });
-    expect(delivers).toEqual([]);
+    expect(await stopCloneP).toBe(true);
+    expect(wakeAcks).toContainEqual({ agentId: "a1", launchId: "l_clone_stop", status: "ok" });
 
     // 3. P1-D: clone_cancelled while removed -> throws UnknownBotError -> bot_unknown error ack.
-    wakeAck.mockClear();
-    const rmCloneP = fire(makeWakeCmd({
+    wakeAcks.length = 0;
+    const rmCloneP = sidechat.tryHandleWake(makeWakeCmd({
       launchId: "l_clone_rm",
       unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813/#9", channelId: "ch_9", latestSeq: 4 },
     }));
@@ -1928,8 +1942,8 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     alive = false;
     epoch += 1;
     rejectClone(new Error("clone_cancelled"));
-    await rmCloneP;
-    expect(wakeAck).toHaveBeenCalledWith(expect.objectContaining({
+    expect(await rmCloneP).toBe(true);
+    expect(wakeAcks).toContainEqual(expect.objectContaining({
       agentId: "a1",
       launchId: "l_clone_rm",
       status: "error",
@@ -2015,5 +2029,64 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     expect(onBeforeAgent).toHaveBeenCalledTimes(1);
     expect(onBeforeAgent).toHaveBeenCalledWith("a1");
     expect(resets.map((r) => r.launchId)).toEqual(["r-rollover", "b-1"]);
+  });
+
+  it("releases WakeCoordinator inFlight on stopped wake fence and awaits manager.stop before stopped ack", async () => {
+    const releaseInFlight = vi.fn();
+    const wakeAcks: Array<Record<string, unknown>> = [];
+    const stoppedAcks: Array<Record<string, unknown>> = [];
+    let stopResolved = false;
+    let releaseStop!: () => void;
+    const stopGate = new Promise<void>((resolve) => {
+      releaseStop = () => {
+        stopResolved = true;
+        resolve();
+      };
+    });
+    let listener: ((cmd: HostCommand) => void | Promise<void>) | undefined;
+    const router = new AgentRouter({
+      manager: {
+        register: vi.fn(),
+        deliver: vi.fn(),
+        stop: vi.fn(async () => { await stopGate; }),
+        liveSessionReports: () => [],
+        liveAgentActivities: () => [],
+        snapshot: () => ({ agents: {} }),
+      } as never,
+      channel: {
+        onCommand: (cb: (cmd: HostCommand) => void | Promise<void>) => { listener = cb; },
+        reportReady: vi.fn(async () => {}),
+        reportWakeAck: vi.fn(async (ack) => { wakeAcks.push(ack); }),
+        reportStoppedAck: vi.fn(async (ack) => { stoppedAcks.push(ack); }),
+        releaseInFlight,
+      } as never,
+      botWriteFence: {
+        capture: (botId) => ({ botId, lifecycleEpoch: 0 }),
+        check: () => "stopped",
+      },
+      runtimeReport: [{ id: "codex" }],
+    });
+    await router.start();
+
+    // 1. Stopped fence on agent:wake acks ok AND releases inFlight so subsequent wakes cannot wedge.
+    await listener!({
+      type: "agent:wake",
+      agentId: "bot-stop",
+      launchId: "l-stopped",
+      config: DEFAULT_CFG,
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1 },
+    });
+    expect(wakeAcks).toEqual([{ agentId: "bot-stop", launchId: "l-stopped", status: "ok" }]);
+    expect(releaseInFlight).toHaveBeenCalledWith("bot-stop", "l-stopped", false);
+
+    // 2. agent:stop awaits manager.stop() (including clone hibernation) BEFORE emitting agent_stopped_ack!
+    const stopP = Promise.resolve(listener!({ type: "agent:stop", agentId: "bot-stop" }));
+    await Promise.resolve();
+    expect(stopResolved).toBe(false);
+    expect(stoppedAcks).toHaveLength(0);
+    releaseStop();
+    await stopP;
+    expect(stopResolved).toBe(true);
+    expect(stoppedAcks).toEqual([{ agentId: "bot-stop", status: "ok" }]);
   });
 });
