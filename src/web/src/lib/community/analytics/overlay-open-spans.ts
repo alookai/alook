@@ -1,7 +1,7 @@
 "use client"
 
 import {
-  peekAnalyticsTimerToken,
+  claimPointerDownAnalyticsTimer,
   startAnalyticsTimer,
   startPointerDownAnalyticsTimer,
 } from "@/lib/analytics-foundation"
@@ -37,8 +37,10 @@ export function startTaskDetailOpen(
   messageId: string,
   opts?: { surface?: TaskDetailOpenSurface; pointerDown?: boolean },
 ): number {
-  const pendingToken = !opts?.pointerDown ? peekAnalyticsTimerToken("task_detail.load", messageId) : 0
-  if (pendingToken > 0 && !opts?.surface) return pendingToken
+  if (!opts?.pointerDown && !opts?.surface) {
+    const pendingToken = claimPointerDownAnalyticsTimer("task_detail.load", messageId)
+    if (pendingToken > 0) return pendingToken
+  }
   return startOverlayOpen(
     "task_detail.load",
     opts?.surface ?? "task_detail",

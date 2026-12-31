@@ -973,4 +973,43 @@ describe("analytics-foundation client SDK", () => {
       perfNowSpy.mockRestore()
     }
   })
+
+  it("P2-1: clears pending account-switch handoff and sessionStorage when claimed in a hidden tab", () => {
+    sessionStorage.clear()
+    const origVis = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    try {
+      resetAnalyticsFoundationForTests()
+      markAccountSwitchPending("reload")
+      expect(sessionStorage.getItem("alook:account-switch-started-at")).toMatch(/^\d+$/)
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+      expect(claimAccountSwitchTimer("user_hidden")).toBe(0)
+      expect(sessionStorage.getItem("alook:account-switch-started-at")).toBeNull()
+
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+      expect(claimAccountSwitchTimer("user_after_hidden")).toBe(0)
+    } finally {
+      if (origVis) Object.defineProperty(document, "visibilityState", origVis)
+      else Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+      sessionStorage.clear()
+    }
+  })
+
+  it("P2-2: startTaskDetailOpen without surface disarms pointerdown fallback cancel on direct store open", async () => {
+    const { startTaskDetailOpen } = await import("@/lib/community/analytics/overlay-open-spans")
+    resetAnalyticsFoundationForTests()
+    const ptrToken = startTaskDetailOpen("msg_pd_direct", { surface: "tasks_card", pointerDown: true })
+    expect(ptrToken).toBeGreaterThan(0)
+    window.dispatchEvent(new Event("pointerup"))
+    expect(startTaskDetailOpen("msg_pd_direct")).toBe(ptrToken)
+    vi.advanceTimersByTime(500)
+    expect(peekAnalyticsTimerToken("task_detail.load", "msg_pd_direct")).toBe(ptrToken)
+    expect(finishAnalyticsTimer("task_detail.load", { matchId: "msg_pd_direct", afterPaint: false })).toBe(true)
+    flushAnalyticsEvents()
+    const payload = await readBeaconPayload(sendBeaconMock.mock.calls.at(-1)?.[1])
+    expect(payload.events.some((e) => (
+      e.name === "task_detail.load"
+      && e.surface === "tasks_card"
+      && e.outcome === "ok"
+    ))).toBe(true)
+  })
 })

@@ -22,6 +22,7 @@ registerOverlayLoader("task_detail", {
 
 function TaskDetailPaneBody({ messageId, close }: { messageId: string; close: () => void }) {
   const active = Boolean(useDesktopPaneItem()?.active)
+  useAnalyticsOpenTimer("task_detail.load", true, true, messageId)
   return <taskDetailSheetLazy.Component messageId={messageId} open embedded onOpenChange={(next) => { if (!next) close() }} loadControl={overlayLoad(close, active)} />
 }
 
@@ -31,7 +32,7 @@ export function LazyTaskDetailSheet() {
   const messageId = useSelector(registry ? registry.runtime.ui : ABSENT_UI_STORE, (s) => s.activeTaskMessageId)
   const openPane = useOpenDesktopPane()
   const close = useCallback(() => { registry?.runtime.ui.actions.setActiveTaskMessageId(null) }, [registry])
-  useAnalyticsOpenTimer("task_detail.load", Boolean(messageId), true, messageId ?? undefined)
+  useAnalyticsOpenTimer("task_detail.load", Boolean(messageId), !openPane, messageId ?? undefined)
   const cachedTask = messageId && queryClient
     ? queryClient.getQueryData<BotTasksResponse>(communityKeys.botTasks())?.tasks.find((t) => t.messageId === messageId)
     : undefined

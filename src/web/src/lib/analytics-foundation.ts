@@ -367,6 +367,16 @@ export function peekAnalyticsTimerToken(key: string, matchId?: string): number {
   return entry.token
 }
 
+export function claimPointerDownAnalyticsTimer(key: string, matchId?: string): number {
+  const entry = pendingTimers.get(key)
+  if (!entry || (entry.matchId && matchId !== entry.matchId)) return 0
+  if (entry.pointerDown) {
+    entry.pointerDown = false
+    detachTimerPointerDown(entry)
+  }
+  return entry.token
+}
+
 export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsTimerMeta): number {
   try {
     if (typeof window === "undefined" || !key || !name) return 0
@@ -610,7 +620,11 @@ export function markAccountSwitchPending(mode: "in_app" | "reload" = "in_app"): 
 export function claimAccountSwitchTimer(viewerId: string): number {
   try {
     if (typeof window === "undefined" || !viewerId) return 0
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") return 0
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      pendingAccountSwitch = null
+      try { window.sessionStorage?.removeItem(ACCOUNT_SWITCH_KEY) } catch {}
+      return 0
+    }
     let handoff = pendingAccountSwitch
     pendingAccountSwitch = null
     if (!handoff) {

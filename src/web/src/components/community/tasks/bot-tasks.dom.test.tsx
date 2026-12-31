@@ -3449,4 +3449,117 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       analytics.restore()
     }
   })
+
+  it("P1-1: preserves task_detail.load spans in Desktop side-pane mode and isolates pane unmounts", async () => {
+    type DesktopPaneContent = import("@/contexts/community/desktop-pane-context").DesktopPaneContent
+    const { useCallback, useState } = await import("react")
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const { peekAnalyticsTimerToken } = await import("@/lib/analytics-foundation")
+    const {
+      DesktopPaneContext,
+      DesktopPaneItemContext,
+    } = await import("@/contexts/community/desktop-pane-context")
+    const { LazyTaskDetailSheet } = await import("./lazy-task-detail-sheet")
+    const { startTaskDetailOpen } = await import("@/lib/community/analytics/overlay-open-spans")
+    const analytics = captureAnalyticsBeaconEvents()
+
+    const flushDoubleRaf = () =>
+      act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+      })
+
+    try {
+      const taskPane1 = makeTask({ id: "msg_pane_1", title: "Desktop pane task" })
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      const registry = createCommunityDbRegistry(queryClient, "owner_1")
+      registerCommunityDbRegistry(registry)
+      let setPaneState!: (next: DesktopPaneContent | null) => void
+
+      function DesktopPaneHost() {
+        const [pane, setPane] = useState<DesktopPaneContent | null>(null)
+        setPaneState = setPane
+        const dismiss = useCallback(() => setPane(null), [])
+        const openPane = useCallback((content: DesktopPaneContent) => setPane(content), [])
+        return (
+          <DesktopPaneContext.Provider value={openPane}>
+            <LazyTaskDetailSheet />
+            {pane && (
+              <DesktopPaneItemContext.Provider value={{ active: true, close: dismiss, guard: () => () => {} }}>
+                {typeof pane.body === "function" ? pane.body(dismiss) : pane.body}
+              </DesktopPaneItemContext.Provider>
+            )}
+          </DesktopPaneContext.Provider>
+        )
+      }
+
+      const view = render(
+        <QueryClientProvider client={queryClient}>
+          <CommunityDbProvider registry={registry}>
+            <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+              <DesktopPaneHost />
+            </CurrentUserProvider>
+          </CommunityDbProvider>
+        </QueryClientProvider>,
+      )
+
+      // (a) Cold Desktop side-pane open: useDesktopPaneRequest resets activeTaskMessageId to null before paint
+      apiFetchMock.mockResolvedValueOnce({
+        task: taskPane1,
+        sourceMessage: null,
+        events: [],
+        replies: [],
+        canReply: false,
+      })
+      startTaskDetailOpen("msg_pane_1", { surface: "tasks_card", pointerDown: true })
+      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId("msg_pane_1") })
+      expect(registry.runtime.ui.get().activeTaskMessageId).toBeNull()
+      await waitFor(() => {
+        expect(view.getByTestId("task-detail-msg_pane_1")).toBeInTheDocument()
+      })
+      await flushDoubleRaf()
+      const coldPaneEvents = await analytics.flushAndRead()
+      expect(coldPaneEvents.some((e) => (
+        e.name === "task_detail.load"
+        && e.surface === "tasks_card"
+        && e.outcome === "ok"
+      ))).toBe(true)
+      expect(coldPaneEvents.some((e) => e.name === "ui.span.fetch" && e.surface === "task_detail.load")).toBe(true)
+      expect(coldPaneEvents.some((e) => e.name === "ui.span.render" && e.surface === "task_detail.load")).toBe(true)
+      expect(coldPaneEvents.some((e) => e.name === "ui.span.paint_gpu" && e.surface === "task_detail.load")).toBe(true)
+
+      // (b) Warm Desktop side-pane reopen emits task_detail.load + render/paint_gpu spans
+      act(() => { setPaneState(null) })
+      apiFetchMock.mockResolvedValueOnce({
+        task: taskPane1,
+        sourceMessage: null,
+        events: [],
+        replies: [],
+        canReply: false,
+      })
+      startTaskDetailOpen("msg_pane_1", { surface: "tasks_card", pointerDown: true })
+      act(() => { registry.runtime.ui.actions.setActiveTaskMessageId("msg_pane_1") })
+      await waitFor(() => {
+        expect(view.getByTestId("task-detail-msg_pane_1")).toBeInTheDocument()
+      })
+      await flushDoubleRaf()
+      const warmPaneEvents = await analytics.flushAndRead()
+      expect(warmPaneEvents.some((e) => (
+        e.name === "task_detail.load"
+        && e.surface === "tasks_card"
+        && e.target === "warm"
+        && e.outcome === "ok"
+      ))).toBe(true)
+      expect(warmPaneEvents.some((e) => e.name === "ui.span.render" && e.surface === "task_detail.load")).toBe(true)
+      expect(warmPaneEvents.some((e) => e.name === "ui.span.paint_gpu" && e.surface === "task_detail.load")).toBe(true)
+
+      // (c) Unmounting Desktop Task Pane A does not cancel an active timer for Task Pane B
+      const paneBToken = startTaskDetailOpen("msg_pane_2", { surface: "tasks_card" })
+      expect(paneBToken).toBeGreaterThan(0)
+      act(() => { setPaneState(null) })
+      expect(peekAnalyticsTimerToken("task_detail.load", "msg_pane_2")).toBe(paneBToken)
+      view.unmount()
+    } finally {
+      analytics.restore()
+    }
+  })
 })
