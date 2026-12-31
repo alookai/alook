@@ -21,7 +21,7 @@ type BillingServiceEnv = Pick<
   | "BETTER_AUTH_URL"
   | "WS_DO_WORKER"
   | "DEV_WS_DO_URL"
->
+> & Partial<Pick<ApiEnv, "ANALYTICS">>
 
 async function requireBillingOwner(db: Database, userId: string, founderAcknowledged = false) {
   const effective = await queries.billing.getEffectivePlan(db, userId)
