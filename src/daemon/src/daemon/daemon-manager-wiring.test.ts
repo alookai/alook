@@ -1326,14 +1326,16 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     expect(markLocallyStopped).toHaveBeenCalledExactlyOnceWith("bot-rm");
   });
 
-  it("createSidechatWakeRouter handles fallback runtime seeding, non-owner wakes, and error/false fencing", async () => {
-    const { createSidechatWakeRouter } = await import("./daemon-manager-wiring.js");
+  it("createSidechatCoordinator handles fallback seeding, non-owner wakes, and fencing", async () => {
+    const { createSidechatCoordinator } = await import("./sidechat-coordinator.js");
     const ensureBotRuntime = vi.fn(async () => { throw new Error("offline"); });
     const seedBotRuntimeFallback = vi.fn();
     const wakeOrCreateSidechatClone = vi.fn<() => Promise<boolean>>();
-    let isOwner = false;
+    const wakeAcks: Array<Record<string, unknown>> = [];
+    let ownerHandle: string | undefined = "other#9999";
     let runtimePresent = false;
-    const router = createSidechatWakeRouter({
+    let fenceStatus: "ok" | "stopped" = "ok";
+    const sidechat = createSidechatCoordinator({
       botSync: {
         getBot: () => (runtimePresent
           ? { name: "B", discriminator: "0001", runtime: "claude" }
@@ -1341,8 +1343,18 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
         ensureBotRuntime,
         seedBotRuntimeFallback,
       },
-      localClones: { wakeOrCreateSidechatClone },
-      isOwnerDmWake: () => isOwner,
+      localClones: {
+        store: { findByOwnerDmChannelId: () => null } as never,
+        wakeOrCreateSidechatClone,
+      },
+      resolveOwnerHandle: () => ownerHandle,
+      botWriteFence: {
+        capture: (botId) => ({ botId, lifecycleEpoch: 0 }),
+        check: () => fenceStatus,
+      },
+      getChannel: () => ({
+        reportWakeAck: async (info) => { wakeAcks.push(info); },
+      }),
     });
     const wakeCmd = {
       type: "agent:wake" as const,
@@ -1358,28 +1370,41 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     };
 
     // 1. Non-owner DM wake returns false immediately.
-    expect(await router(wakeCmd, () => "ok")).toBe(false);
+    expect(await sidechat.tryHandleWake(wakeCmd)).toBe(false);
     expect(ensureBotRuntime).not.toHaveBeenCalled();
 
-    // 2. Missing runtime triggers ensureBotRuntime -> catches -> seeds fallback; !routed throws when alive.
-    isOwner = true;
+    // 2. Missing runtime triggers ensureBotRuntime -> catches -> seeds fallback; !routed reports error ack.
+    ownerHandle = "gus#1813";
     wakeOrCreateSidechatClone.mockResolvedValueOnce(false);
-    await expect(router(wakeCmd, () => "ok")).rejects.toThrow(/Sidechat clone unavailable/);
+    expect(await sidechat.tryHandleWake(wakeCmd)).toBe(true);
     expect(ensureBotRuntime).toHaveBeenCalledWith("bot-1");
     expect(seedBotRuntimeFallback).toHaveBeenCalledTimes(1);
+    expect(wakeAcks.at(-1)).toMatchObject({
+      agentId: "bot-1",
+      launchId: "l-1",
+      status: "error",
+      error: { message: expect.stringMatching(/Sidechat clone unavailable/) },
+    });
 
-    // 3. !routed returns false when fence tripped to stopped mid-await.
+    // 3. !routed acks ok when fence tripped to stopped mid-await.
     runtimePresent = true;
-    let status: "ok" | "stopped" = "ok";
     wakeOrCreateSidechatClone.mockImplementationOnce(async () => {
-      status = "stopped";
+      fenceStatus = "stopped";
       return false;
     });
-    expect(await router(wakeCmd, () => status)).toBe(false);
+    expect(await sidechat.tryHandleWake(wakeCmd)).toBe(true);
+    expect(wakeAcks.at(-1)).toEqual({ agentId: "bot-1", launchId: "l-1", status: "ok" });
 
-    // 4. Genuine error while fence is still ok rethrows cleanly.
+    // 4. Genuine error while fence is still ok reports error ack cleanly.
+    fenceStatus = "ok";
     wakeOrCreateSidechatClone.mockRejectedValueOnce(new Error("clone_disk_full"));
-    await expect(router(wakeCmd, () => "ok")).rejects.toThrow("clone_disk_full");
+    expect(await sidechat.tryHandleWake(wakeCmd)).toBe(true);
+    expect(wakeAcks.at(-1)).toMatchObject({
+      agentId: "bot-1",
+      launchId: "l-1",
+      status: "error",
+      error: { message: "clone_disk_full" },
+    });
   });
 
   it("converges IM triggers past 3+ concurrent mutations and filters removed bots", async () => {
@@ -1620,6 +1645,122 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     } finally {
       stop.abort();
       globalThis.fetch = origFetch;
+    }
+  });
+
+  it("onAgentTeardown cascades stop/model_switch/crash/stalled while preserving reset and idle_stop", async () => {
+    const hibernateAgentClones = vi.fn(async () => {});
+    const { fakeSession } = await import("../test-utils/daemon-test-harness.js");
+    const { AgentProcessManager } = await import("../manager/index.js");
+    const { makeRuntimeConfig } = await import("@alook/shared");
+
+    const opts = createDaemonManagerOptions({
+      opts: {
+        driverFor: () => ({ id: "codex" }) as never,
+        capabilities: [],
+        agentCliPath: undefined,
+      },
+      resolvedCliPath: undefined,
+      workdirFor: () => "/tmp/w",
+      broker: {} as never,
+      proxyUrl: "http://127.0.0.1:1",
+      channel: {
+        reportAgentSession: vi.fn(),
+        recordAgentActivity: vi.fn(),
+        clearWaitingForPull: vi.fn(),
+        releaseInFlight: vi.fn(),
+      } as never,
+      inboxAckBeacons: { clearActiveTurn: vi.fn() } as never,
+      timeline: {
+        fenceSession: vi.fn(),
+        forgetSession: () => true,
+        setSession: () => true,
+        resumeSessionId: () => null,
+      } as never,
+      telemetry: {
+        clearTokenUsageAvailability: vi.fn(),
+        observeMainSession: vi.fn(),
+        activeRuntimeTracker: { observeActivity: vi.fn(), checkpointWorker: vi.fn() },
+        stopActivityReassert: vi.fn(),
+        observeSuccessfulTurn: vi.fn(),
+        recordTurnEndReason: vi.fn(),
+        syncDailyUsage: vi.fn(),
+        setTokenUsageAvailability: vi.fn(),
+        recordTokenUsage: vi.fn(),
+        recordContextUsage: vi.fn(),
+        handleProviderQuota: vi.fn(),
+        recordOpTelemetry: vi.fn(),
+        clearContextUsage: vi.fn(),
+        clearContextLimit: vi.fn(),
+      } as never,
+      botSync: {
+        hasBot: () => true,
+        getBot: () => ({ name: "B", discriminator: "0001", runtime: "codex" }),
+        getEnrolledKey: () => "rk",
+      } as never,
+      localClones: { hibernateAgentClones, hasWorkingClones: () => false } as never,
+      syncEffectiveActivity: vi.fn(),
+      selfSleepScheduler: null,
+      diagnosticTrace: { source: null },
+      emitBotAuditEvent: vi.fn(),
+      invalidateAgentUnreadBoundary: vi.fn(),
+      sessionFactory: (() => {
+        throw new Error("unused");
+      }) as never,
+      prepareUnreadDelivery: (async () => ({ kind: "skip" as const })) as never,
+      log: { child: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) } as never,
+      isStopping: () => false,
+      getManager: () => null,
+      getRouter: () => null,
+      getFollowWatchdog: () => null,
+    });
+
+    // 1. Direct reason matrix on wired onAgentTeardown.
+    await opts.onAgentTeardown?.("bot-1", "stop");
+    expect(hibernateAgentClones).toHaveBeenLastCalledWith("bot-1", { clearRecovery: true });
+    await opts.onAgentTeardown?.("bot-1", "model_switch");
+    expect(hibernateAgentClones).toHaveBeenLastCalledWith("bot-1", { skipPinned: true });
+    await opts.onAgentTeardown?.("bot-1", "stalled");
+    expect(hibernateAgentClones).toHaveBeenLastCalledWith("bot-1");
+    await opts.onAgentTeardown?.("bot-1", "force_exit");
+    expect(hibernateAgentClones).toHaveBeenLastCalledWith("bot-1");
+    await opts.onAgentTeardown?.("bot-1", "crash");
+    expect(hibernateAgentClones).toHaveBeenLastCalledWith("bot-1");
+
+    hibernateAgentClones.mockClear();
+    await opts.onAgentTeardown?.("bot-1", "reset");
+    await opts.onAgentTeardown?.("bot-1", "nap");
+    await opts.onAgentTeardown?.("bot-1", "runtime_config");
+    expect(hibernateAgentClones).not.toHaveBeenCalled();
+
+    // 2. Real AgentProcessManager: hard_reset (resetSession) & idle_stop NEVER hibernate clones; stop DOES!
+    const sessions: Array<ReturnType<typeof fakeSession>> = [];
+    const manager = new AgentProcessManager({
+      ...opts,
+      idleTimeoutMs: 50,
+      sessionFactory: () => {
+        const s = fakeSession({ closeOnStop: true, immediateStart: true });
+        sessions.push(s);
+        return s as never;
+      },
+    });
+    try {
+      const cfg = makeRuntimeConfig({ runtime: "codex" });
+      manager.register("bot-1", { runtimeConfig: cfg, launchId: "l1" });
+      manager.deliver("bot-1", { id: "m1", text: "hi" });
+      await vi.waitFor(() => expect(sessions).toHaveLength(1));
+
+      // resetSession (hard_reset / commit --reset) preserves clones (zero spurious "stop" teardown).
+      await manager.resetSession("bot-1", { runtimeConfig: cfg, launchId: "l2" });
+      expect(hibernateAgentClones).not.toHaveBeenCalled();
+
+      // Wake again and stop -> cascades clearRecovery: true!
+      manager.deliver("bot-1", { id: "m2", text: "hi2" });
+      await vi.waitFor(() => expect(sessions).toHaveLength(2));
+      await manager.stop("bot-1");
+      expect(hibernateAgentClones).toHaveBeenCalledWith("bot-1", { clearRecovery: true });
+    } finally {
+      await manager.stopAll();
     }
   });
 });

@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { isMentionEndBoundary, isMentionStartBoundary } from "@alook/shared";
+import { selectInlinedUnreadBatch } from "../manager/unread-delivery.js";
 import { LOCAL_CLONES_REF, type AgentAttachmentRef, type Message } from "../server/contract.js";
 
 // Mirrors @alook/shared `validateCommunityName` / `chat-syntax-plugin.ts`:
@@ -585,6 +586,7 @@ export interface LocalCloneRecord {
   externalSessionId?: string;
   backendId?: string;
   accountId?: string | null;
+  sessionScope?: string;
   override?: LocalCloneOverride;
   ownerDmChannelId?: string;
   ownerDmRef?: string;
@@ -605,6 +607,7 @@ export interface PersistedCloneRecord {
   externalSessionId?: string;
   backendId?: string;
   accountId?: string | null;
+  sessionScope?: string;
   override?: PersistedCloneOverride;
   threads?: number[];
   ownerDmChannelId?: string;
@@ -651,6 +654,7 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
           ? rec.accountId.trim()
           : undefined;
       const trimStr = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+      const sessionScope = trimStr(rec.sessionScope);
       const ownerDmChannelId = trimStr(rec.ownerDmChannelId);
       const ownerDmRef = trimStr(rec.ownerDmRef);
       let override: PersistedCloneOverride | undefined;
@@ -687,6 +691,7 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
         ...(externalSessionId ? { externalSessionId } : {}),
         ...(backendId ? { backendId } : {}),
         ...(externalSessionId && accountId !== undefined ? { accountId } : {}),
+        ...(externalSessionId && sessionScope ? { sessionScope } : {}),
         ...(override ? { override } : {}),
         ...(threads !== undefined ? { threads } : {}),
         ...(ownerDmChannelId ? { ownerDmChannelId } : {}),
@@ -699,34 +704,36 @@ export function loadPersistedClones(filePath: string): PersistedCloneRecord[] {
   }
 }
 
-export function isCloneAccountMismatch(
-  recordedAccountId: string | null | undefined,
-  activeAccountId: string | null,
-): boolean {
-  return recordedAccountId !== undefined
-    ? recordedAccountId !== activeAccountId
-    : activeAccountId !== null;
-}
-
 export function applyCloneExternalSession(
-  clone: { externalSessionId?: string; backendId?: string; accountId?: string | null },
+  clone: { externalSessionId?: string; backendId?: string; accountId?: string | null; sessionScope?: string },
   externalSessionId: string | null | undefined,
   backendId?: string | null,
   accountId?: string | null,
+  sessionScope?: string | null,
 ): boolean {
   const trimOpt = (v: string | null | undefined) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
   const nextSession = trimOpt(externalSessionId);
   const nextBackend = backendId !== undefined ? trimOpt(backendId) : (nextSession ? clone.backendId : undefined);
   const nextAccount = nextSession ? (accountId !== undefined ? accountId : clone.accountId) : undefined;
-  if (clone.externalSessionId === nextSession && clone.backendId === nextBackend && clone.accountId === nextAccount) {
+  const nextScope = nextSession
+    ? (sessionScope !== undefined ? trimOpt(sessionScope) : clone.sessionScope)
+    : undefined;
+  if (
+    clone.externalSessionId === nextSession
+    && clone.backendId === nextBackend
+    && clone.accountId === nextAccount
+    && clone.sessionScope === nextScope
+  ) {
     return false;
   }
   clone.externalSessionId = nextSession;
   clone.backendId = nextBackend;
   clone.accountId = nextAccount;
+  clone.sessionScope = nextScope;
   if (nextSession === undefined) delete clone.externalSessionId;
   if (nextBackend === undefined) delete clone.backendId;
   if (nextAccount === undefined) delete clone.accountId;
+  if (nextScope === undefined) delete clone.sessionScope;
   return true;
 }
 
@@ -844,6 +851,51 @@ export function checkLocalAlignmentInIndex(input: {
   }
   if (unreadCount === 0) return { blocked: false, unreadCount: 0, channel };
   return { blocked: true, unreadCount, latestMsgRef: `${channel}#${latestSeq}`, channel };
+}
+
+export function selectLocalUnreadBatch(params: {
+  filePath: string;
+  unread: readonly MsgIndexEntry[];
+  localLimit: number;
+  maxBytes: number;
+  channelBase: string;
+  cloudNotice?: { channel: string; seq: number; time: string };
+}): {
+  batch: MsgIndexEntry[];
+  messages: Message[];
+  oversizedSingle: boolean;
+  cloudIncluded: boolean;
+} {
+  const candidates: MsgIndexEntry[] = [];
+  let rawBytes = 0;
+  for (const entry of params.unread) {
+    if (candidates.length >= params.localLimit || (candidates.length > 0 && rawBytes > params.maxBytes * 2)) break;
+    candidates.push(entry);
+    rawBytes += entry.length;
+  }
+  const candidateMessages = readEntriesFromFile(params.filePath, candidates).map((row) =>
+    toWireMessage(row, params.channelBase),
+  );
+  const cloudMsg: Message | undefined = params.cloudNotice
+    ? {
+        seq: `#${params.cloudNotice.seq}`,
+        channel: params.cloudNotice.channel,
+        sender: "@system",
+        time: params.cloudNotice.time,
+        content: {
+          text:
+            `New unread in ${params.cloudNotice.channel} (up to #${params.cloudNotice.seq}). `
+            + "Run `alook inbox pull` to read.",
+        },
+      }
+    : undefined;
+  const selected = selectInlinedUnreadBatch(candidates, candidateMessages, params.maxBytes, cloudMsg);
+  return {
+    batch: selected.batch,
+    messages: selected.messages,
+    oversizedSingle: selected.oversizedSingle,
+    cloudIncluded: selected.trailingIncluded,
+  };
 }
 
 export function listPendingOwnerDmDeleteAgents(stateDir: string): string[] {

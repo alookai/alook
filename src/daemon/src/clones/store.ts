@@ -4,6 +4,7 @@ import * as path from "node:path";
 import {
   LOCAL_CLONES_MAX_TEXT_BYTES, LOCAL_CLONES_REF, type Cursor, type Message, type Page, type ServerMember,
 } from "../server/contract.js";
+import { MAX_INLINE_UNREAD_BYTES } from "../manager/unread-delivery.js";
 import {
   LocalClonesError, MAX_BEACONS_PER_MEMBER, ackLocalBeaconInMap, allocateLocalBeacon, hasLocalBeaconInMap,
   pruneSatisfiedBeaconsInMap, setMaxSeq, setOrDeleteSeq, type LocalBeaconEntry,
@@ -13,7 +14,8 @@ import {
   compactJsonlFile, cursorKey, extractMentionTargets, formatLocalChannelRef, listPendingOwnerDmDeleteAgents,
   loadJsonlIndex, loadPendingOwnerDmDeletes, loadPersistedClones, mutatePendingOwnerDmDeletes,
   normalizeHandle, pendingOwnerDmDeletesFilePath, pushThreadIndexEntry, readEntriesFromFile,
-  recordMessageReferencedHandles, sanitizeAgentId, savePersistedClones, selectHistorySlice, toWireMessage,
+  recordMessageReferencedHandles, sanitizeAgentId, savePersistedClones, selectHistorySlice, selectLocalUnreadBatch,
+  toWireMessage,
   type AppendMessageInput, type AppendMessageResult, type LocalAlignmentCheck, type LocalCloneOverride,
   type LocalCloneRecord, type LocalCloneStatus, type MsgIndexEntry, type StoredLocalMessage,
 } from "./jsonl-log.js";
@@ -455,11 +457,12 @@ export class LocalClonesStore {
     externalSessionId: string | null | undefined,
     backendId?: string | null,
     accountId?: string | null,
+    sessionScope?: string | null,
   ): void {
     const state = this.getLoadedOrPersistedAgent(agentId);
     const clone = state?.clones.get(normalizeHandle(handle).toLowerCase());
     if (!state || !clone) return;
-    if (applyCloneExternalSession(clone, externalSessionId, backendId, accountId)) {
+    if (applyCloneExternalSession(clone, externalSessionId, backendId, accountId, sessionScope)) {
       this.persistClones(agentId, state);
     }
   }
@@ -857,38 +860,31 @@ export class LocalClonesStore {
 
     const limit = Math.max(1, options.max ?? 20);
     const localLimit = cloudSeq ? Math.max(0, limit - 1) : limit;
-    const maxBytes = options.maxBytes ?? 32 * 1024;
-    const batch: MsgIndexEntry[] = [];
-    let batchBytes = 0;
-    for (const entry of unread) {
-      if (batch.length >= localLimit || (batch.length > 0 && batchBytes + entry.length > maxBytes)) break;
-      batch.push(entry);
-      batchBytes += entry.length;
-    }
+    const maxBytes = options.maxBytes ?? MAX_INLINE_UNREAD_BYTES;
+    const { batch, messages, oversizedSingle, cloudIncluded } = selectLocalUnreadBatch({
+      filePath: state.filePath,
+      unread,
+      localLimit,
+      maxBytes,
+      channelBase: this.channelBaseFor(agentId),
+      ...(cloud && cloudSeq ? { cloudNotice: { channel: cloud.channel, seq: cloudSeq, time: cloud.time } } : {}),
+    });
     const maxSeqByThread = new Map<number | null, number>();
     for (const entry of batch) {
       if (entry.seq > (maxSeqByThread.get(entry.threadSeq) ?? 0)) maxSeqByThread.set(entry.threadSeq, entry.seq);
     }
 
-    const autoAck = options.autoAck === true;
-    const channelBase = this.channelBaseFor(agentId);
-    const ackBeaconId = autoAck || maxSeqByThread.size === 0
+    const autoAck = options.autoAck === true && !oversizedSingle;
+    const ackBeaconId = autoAck || oversizedSingle || maxSeqByThread.size === 0
       ? null
       : allocateLocalBeacon(state.beacons, mKey, maxSeqByThread, "l", MAX_BEACONS_PER_MEMBER);
-    const messages = readEntriesFromFile(state.filePath, batch).map((row) => toWireMessage(row, channelBase));
-    if (cloud && cloudSeq) {
-      messages.push({
-        seq: `#${cloudSeq}`, channel: cloud.channel, sender: "@system", time: cloud.time,
-        content: { text: `New unread in ${cloud.channel} (up to #${cloudSeq}). Run \`alook inbox pull\` to read.` },
-      });
-    }
     const prevDelivered = new Map<string, number>();
     const prevCursors = new Map<string, number>();
     let prevCloudAdmitted: number | null = null;
     let committed = false;
     return {
       messages,
-      hasMore: batch.length < unread.length,
+      hasMore: batch.length < unread.length || (Boolean(cloudSeq) && !cloudIncluded),
       ackBeaconId,
       commitDelivery: () => {
         if (!options.isMain && !state.clones.has(mKey)) return;
@@ -902,7 +898,7 @@ export class LocalClonesStore {
           }
         }
         if (autoAck) pruneSatisfiedBeaconsInMap(state.beacons, state.cursors, mKey);
-        if (cloud && cloudSeq && state.cloudUnread.get(mKey) === cloud) {
+        if (cloud && cloudSeq && cloudIncluded && state.cloudUnread.get(mKey) === cloud) {
           prevCloudAdmitted ??= cloud.admittedSeq;
           cloud.admittedSeq = Math.max(cloud.admittedSeq, cloudSeq);
         }

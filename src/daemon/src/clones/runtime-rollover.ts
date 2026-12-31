@@ -1,11 +1,15 @@
 import type { BuiltinBackendId } from "@alook/agent-driver";
-import { tryActiveAccountId, usesManagedAccountPool } from "../accounts/account-env.js";
+import {
+  isSessionAccountMismatch,
+  scheduleRolloverTimer,
+  tryActiveAccountId,
+  tryActiveSessionScope,
+  usesManagedAccountPool,
+} from "../accounts/account-env.js";
 import {
   ACCOUNT_ROLLOVER_GRACE_MS,
-  ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS,
   type RolloverBackendSessionsOptions,
 } from "../manager/manager-trace-types.js";
-import { clampTimeoutMs } from "../util/security.js";
 import { computeCloneExpiryAt } from "./clone-snapshots.js";
 import {
   armCloneRecovery,
@@ -26,12 +30,15 @@ export interface CloneRolloverResult {
 
 function isCloneOnActiveAccount(host: CloneLifecycleHost, entry: ActiveCloneEntry): boolean {
   if (!entry.backendId) return false;
-  const currentAccountId = tryActiveAccountId(
-    host.activeAccountIdFor,
-    entry.backendId,
-    Boolean(entry.hasCustomEndpoint),
-  );
-  return currentAccountId !== undefined && currentAccountId === entry.accountId;
+  const hasCustom = Boolean(entry.hasCustomEndpoint);
+  const currentAccountId = tryActiveAccountId(host.activeAccountIdFor, entry.backendId, hasCustom);
+  if (currentAccountId === undefined) return false;
+  const scopeRes = tryActiveSessionScope(host.activeSessionScopeFor, entry.backendId, {
+    hasCustomEndpoint: hasCustom,
+    ...(entry.userEnv ? { userEnv: entry.userEnv } : {}),
+  });
+  const currentScope = scopeRes.ok ? scopeRes.scope : entry.sessionScope;
+  return !isSessionAccountMismatch(entry, "live", currentAccountId, currentScope);
 }
 
 function cancelCloneRolloverOnActiveAccount(host: CloneLifecycleHost, entry: ActiveCloneEntry): void {
@@ -61,7 +68,7 @@ function hibernateEntryForRollover(
   host: CloneLifecycleHost,
   entry: ActiveCloneEntry,
   forceRewake = false,
-): void {
+): Promise<void> {
   clearCloneRolloverTimer(entry);
   entry.pendingAccountRollover = false;
   entry.discardTokenReminder = true;
@@ -71,7 +78,7 @@ function hibernateEntryForRollover(
   const epoch = host.clearEpochs.get(entry.agentId) ?? 0;
   host.store.setCloneExternalSessionId(entry.agentId, entry.handle, null);
   clearCloneTokenCounter(host.eventHost, entry.agentId, entry.handle);
-  void host.eventHost.hibernateEntry(entry).then(() => {
+  return host.eventHost.hibernateEntry(entry).then(() => {
     if (!shouldRewake) return;
     if (
       !host.isClosing()
@@ -115,48 +122,17 @@ function forceCloneAccountRollover(
   } else if (hadActiveWork && !hasQueued && !recover && host.resolveMainAgent(entry.agentId)) {
     recover = armCloneRecovery(host.eventHost, entry, "pending_prompt", "account_switch");
   }
-  hibernateEntryForRollover(host, entry, recover);
+  void hibernateEntryForRollover(host, entry, recover);
 }
 
-function scheduleBusyCloneAccountRollover(
-  host: CloneLifecycleHost,
-  entry: ActiveCloneEntry,
-  options?: RolloverBackendSessionsOptions,
-): void {
-  if (host.isClosing() || entry.stopping) return;
-  const baseGraceMs = host.accountRolloverGraceMs ?? ACCOUNT_ROLLOVER_GRACE_MS;
-  const defaultDelay = options?.immediate
-    ? Math.min(baseGraceMs, ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS)
-    : baseGraceMs;
-  const delayMs = Math.max(0, options?.graceMs ?? defaultDelay);
-  const newDeadlineAt = Date.now() + delayMs;
-  const shouldArmTimer = !entry.rolloverTimer
-    || entry.rolloverDeadlineAt == null
-    || newDeadlineAt < entry.rolloverDeadlineAt;
-  if (shouldArmTimer) {
-    clearCloneRolloverTimer(entry);
-    const startEpoch = host.clearEpochs.get(entry.agentId) ?? 0;
-    const timer = setTimeout(() => {
-      forceCloneAccountRollover(host, entry, startEpoch);
-    }, clampTimeoutMs(delayMs));
-    timer.unref?.();
-    entry.rolloverTimer = timer;
-    entry.rolloverDeadlineAt = newDeadlineAt;
-  }
-  if (options?.immediate && typeof entry.session.interrupt === "function") {
-    try {
-      void Promise.resolve(entry.session.interrupt("account_switch")).catch(() => {});
-    } catch {}
-  }
-}
-
-export function rolloverIdleCloneSessions(
+export async function rolloverIdleCloneSessions(
   host: CloneLifecycleHost,
   backends: readonly BuiltinBackendId[],
   options?: RolloverBackendSessionsOptions,
-): CloneRolloverResult {
+): Promise<CloneRolloverResult> {
   if (host.isClosing() || backends.length === 0) return { rolledOver: 0, deferred: 0, recovered: 0 };
   const targets = new Set<string>(backends);
+  const hibernations: Promise<void>[] = [];
   let rolledOver = 0;
   let deferred = 0;
   let recovered = 0;
@@ -170,12 +146,22 @@ export function rolloverIdleCloneSessions(
     if (entry.steeringInFlight || isCloneEntryWorking(entry)) {
       entry.pendingAccountRollover = true;
       deferred += 1;
-      scheduleBusyCloneAccountRollover(host, entry, options);
+      const startEpoch = host.clearEpochs.get(entry.agentId) ?? 0;
+      entry.rolloverSlot = scheduleRolloverTimer({
+        existing: entry.rolloverSlot,
+        baseGraceMs: host.accountRolloverGraceMs ?? ACCOUNT_ROLLOVER_GRACE_MS,
+        nowMs: Date.now(),
+        options,
+        onTimeout: () => forceCloneAccountRollover(host, entry, startEpoch),
+        onInterrupt: typeof entry.session.interrupt === "function"
+          ? () => entry.session.interrupt!("account_switch")
+          : undefined,
+      });
       continue;
     }
     const recover = consumeCloneRateLimitRecovery(host.eventHost, entry.agentId, entry.handle);
     if (recover) recovered += 1;
-    hibernateEntryForRollover(host, entry, recover);
+    hibernations.push(hibernateEntryForRollover(host, entry, recover));
     rolledOver += 1;
   }
   const now = Date.now();
@@ -201,6 +187,7 @@ export function rolloverIdleCloneSessions(
     host.wakeClone(rec.agentId, rec.handle);
     recovered += 1;
   }
+  if (hibernations.length > 0) await Promise.allSettled(hibernations);
   return { rolledOver, deferred, recovered };
 }
 
@@ -211,6 +198,6 @@ export function handleCloneIdleRollover(host: CloneLifecycleHost, entry: ActiveC
     return isCloneEntryWorking(entry);
   }
   const recover = consumeCloneRateLimitRecovery(host.eventHost, entry.agentId, entry.handle);
-  hibernateEntryForRollover(host, entry, recover);
+  void hibernateEntryForRollover(host, entry, recover);
   return true;
 }

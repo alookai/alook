@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLONE_HANDLE_RE, inferSenderRole, readEntriesFromFile, type MsgIndexEntry } from "./jsonl-log.js";
+import { formatLocalUnreadPrompt, MAX_INLINE_UNREAD_BYTES } from "../manager/unread-delivery.js";
 import { LocalClonesError, LocalClonesStore, extractMentionTargets } from "./store.js";
 
 const tmpDirs: string[] = [];
@@ -1054,5 +1055,145 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
     // Missing state directory returns empty cleanly
     const missingStore = new LocalClonesStore(path.join(dir, "does-not-exist"));
     expect(missingStore.loadedAgentIdsWithClones()).toEqual([]);
+  });
+
+  it("issueUnreadBatch does not autoAck an oversized (>32 KiB) single message so inbox pull still returns it", () => {
+    const dir = makeStateDir();
+    const store = new LocalClonesStore(dir);
+    const clone = store.createClone("bot-cap", "Main#0001", "Cap test");
+    const bigText = `@${clone.handle} ${"z".repeat(40_000)}`;
+    store.appendMessage("bot-cap", {
+      senderHandle: "Main#0001",
+      isMain: true,
+      mainHandle: "Main#0001",
+      threadSeq: null,
+      text: bigText,
+    });
+
+    const batch = store.issueUnreadBatch("bot-cap", clone.handle, { isMain: false, max: 20, autoAck: true });
+    expect(batch.messages).toHaveLength(1);
+    expect(batch.ackBeaconId).toBeNull();
+    batch.commitDelivery();
+
+    // Because the single message exceeded 32 KiB, autoAck stayed false and pullInbox still returns it!
+    const pulled = store.pullInbox("bot-cap", clone.handle, { isMain: false });
+    expect(pulled.messages).toHaveLength(1);
+    expect(pulled.messages[0]!.content.text).toBe(bigText);
+    store.closeAll();
+  });
+
+  it("P0-1: exact formatted wire-byte cap prevents unread loss at 32 KiB boundary (single, 2-msg, local+cloud)", () => {
+    const dir = makeStateDir();
+    const store = new LocalClonesStore(dir);
+    try {
+      // (a) Single ~32.6 KiB message: raw JSONL fits <= 32 KiB, formatted wire JSON exceeds 32 KiB.
+      const cSingle = store.createClone("bot-b1", "Main#0001", "Single boundary");
+      const nearLimit = `@${cSingle.handle} ${"a".repeat(MAX_INLINE_UNREAD_BYTES - 120)}`;
+      store.appendMessage("bot-b1", {
+        senderHandle: "Main#0001",
+        isMain: true,
+        mainHandle: "Main#0001",
+        threadSeq: null,
+        text: nearLimit,
+      });
+      const bSingle = store.issueUnreadBatch("bot-b1", cSingle.handle, { isMain: false, max: 20, autoAck: true });
+      const pSingle = formatLocalUnreadPrompt(bSingle.messages, bSingle.hasMore, bSingle.ackBeaconId);
+      expect(pSingle).toContain("inbox pull");
+      expect(bSingle.ackBeaconId).toBeNull();
+      bSingle.commitDelivery();
+      const pullSingle = store.pullInbox("bot-b1", cSingle.handle, { isMain: false });
+      expect(pullSingle.messages).toHaveLength(1);
+      expect(pullSingle.messages[0]!.content.text).toBe(nearLimit);
+
+      // (b) Two ~16.3 KiB messages crossing 32 KiB after wire formatting: tested for BOTH autoAck=true & false.
+      for (const autoAck of [true, false]) {
+        const agentId = autoAck ? "bot-b2-auto" : "bot-b2-beacon";
+        const cPair = store.createClone(agentId, "Main#0001", "Pair boundary");
+        const m1 = `@${cPair.handle} m1-${"b".repeat(16_300)}`;
+        const m2 = `@${cPair.handle} m2-${"c".repeat(16_300)}`;
+        store.appendMessage(agentId, {
+          senderHandle: "Main#0001",
+          isMain: true,
+          mainHandle: "Main#0001",
+          threadSeq: null,
+          text: m1,
+        });
+        store.appendMessage(agentId, {
+          senderHandle: "Main#0001",
+          isMain: true,
+          mainHandle: "Main#0001",
+          threadSeq: null,
+          text: m2,
+        });
+        const bPair = store.issueUnreadBatch(agentId, cPair.handle, { isMain: false, max: 20, autoAck });
+        expect(bPair.messages).toHaveLength(1);
+        expect(bPair.hasMore).toBe(true);
+        const prompt = formatLocalUnreadPrompt(bPair.messages, bPair.hasMore, bPair.ackBeaconId);
+        expect(prompt).toContain("m1-");
+        expect(prompt).not.toContain("m2-");
+        bPair.commitDelivery();
+        const pulled = store.pullInbox(agentId, cPair.handle, {
+          isMain: false,
+          ...(bPair.ackBeaconId ? { ack: bPair.ackBeaconId } : {}),
+        });
+        expect(pulled.messages).toHaveLength(1);
+        expect(pulled.messages[0]!.content.text).toBe(m2);
+      }
+
+      // (c) Local message (~32.5 KiB) + cloudUnread notice crossing 32 KiB: cloud notice is NOT lost!
+      const cCloud = store.createClone("bot-b3", "Main#0001", "Cloud boundary");
+      const bigLocal = `@${cCloud.handle} ${"d".repeat(MAX_INLINE_UNREAD_BYTES - 250)}`;
+      store.appendMessage("bot-b3", {
+        senderHandle: "Main#0001",
+        isMain: true,
+        mainHandle: "Main#0001",
+        threadSeq: null,
+        text: bigLocal,
+      });
+      store.recordCloudUnread("bot-b3", cCloud.handle, {
+        channelId: "dm_1",
+        channel: "/.dm/owner#0001/#1",
+        latestSeq: 9,
+      });
+      const b1 = store.issueUnreadBatch("bot-b3", cCloud.handle, { isMain: false, max: 20, autoAck: true });
+      expect(b1.messages).toHaveLength(1);
+      expect(b1.hasMore).toBe(true);
+      b1.commitDelivery();
+      // Next batch delivers the deferred cloud notice (admittedSeq was NOT advanced past it!).
+      const b2 = store.issueUnreadBatch("bot-b3", cCloud.handle, { isMain: false, max: 20, autoAck: true });
+      expect(b2.messages).toHaveLength(1);
+      expect(b2.messages[0]!.sender).toBe("@system");
+      expect(b2.messages[0]!.content.text).toContain("#9");
+
+      // (d) P2-3: CJK + 4-byte emoji UTF-8 boundary (UTF-16 .length << 32 KiB, UTF-8 bytes > 32 KiB).
+      const cUtf8 = store.createClone("bot-b4", "Main#0001", "UTF-8 boundary");
+      // cjk-fixture
+      const utf8Half = `@${cUtf8.handle} ${"中😀".repeat(2_350)}`;
+      expect(utf8Half.length).toBeLessThan(8_000);
+      expect(Buffer.byteLength(utf8Half, "utf8")).toBeGreaterThan(16_400);
+      store.appendMessage("bot-b4", {
+        senderHandle: "Main#0001",
+        isMain: true,
+        mainHandle: "Main#0001",
+        threadSeq: null,
+        text: `${utf8Half}-1`,
+      });
+      store.appendMessage("bot-b4", {
+        senderHandle: "Main#0001",
+        isMain: true,
+        mainHandle: "Main#0001",
+        threadSeq: null,
+        text: `${utf8Half}-2`,
+      });
+      const bUtf8 = store.issueUnreadBatch("bot-b4", cUtf8.handle, { isMain: false, max: 20, autoAck: true });
+      expect(bUtf8.messages).toHaveLength(1);
+      expect(bUtf8.hasMore).toBe(true);
+      bUtf8.commitDelivery();
+      const pullUtf8 = store.pullInbox("bot-b4", cUtf8.handle, { isMain: false });
+      expect(pullUtf8.messages).toHaveLength(1);
+      expect(pullUtf8.messages[0]!.content.text).toBe(`${utf8Half}-2`);
+    } finally {
+      store.closeAll();
+    }
   });
 });

@@ -1387,4 +1387,38 @@ describe("WsControlChannel — logging", () => {
     });
     ch.close();
   });
+
+  it("onInterceptWake bypasses WakeCoordinator for both ws and local wakes", async () => {
+    const intercepted: string[] = [];
+    const { ch, ws } = openChannel({
+      onInterceptWake: (cmd) => {
+        if (!cmd.unreadNotice.channel.startsWith("/.dm/gus#1813/")) return false;
+        intercepted.push(cmd.launchId);
+        return true;
+      },
+    });
+    const delivered: string[] = [];
+    ch.onCommand((cmd) => {
+      if (cmd.type === "agent:wake") delivered.push(cmd.launchId);
+    });
+    const localRes = await ch.ingestLocalWake({
+      type: "agent:wake",
+      agentId: "bot-1",
+      config: { runtime: "codex" },
+      launchId: "local_sidechat_1",
+      unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813/#4", channelId: "dm_4", latestSeq: 1 },
+    });
+    expect(localRes).toBe("accepted");
+    expect(intercepted).toEqual(["local_sidechat_1"]);
+    expect(delivered).toEqual([]);
+    emitJson(ws, {
+      type: "agent:wake",
+      agentId: "bot-1",
+      config: { runtime: "codex" },
+      launchId: "ws_normal_1",
+      unreadNotice: { kind: "unread_notice", channel: "/s/general", channelId: "ch_1", latestSeq: 2 },
+    });
+    await vi.waitFor(() => expect(delivered).toEqual(["ws_normal_1"]));
+    ch.close();
+  });
 });

@@ -7,6 +7,7 @@ import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-dr
 import { makeRuntimeConfig } from "@alook/shared";
 import { AgentProcessManager } from "../manager/manager-runtime.js";
 import { createDaemonTelemetry } from "../daemon/daemon-telemetry.js";
+import { isCustomEndpointConfig, WakeCooldownController } from "../daemon/wake-cooldown.js";
 import { fakeDriver, fakeSession, stubLogger, type FakeSession } from "../test-utils/daemon-test-harness.js";
 import { AccountAutoSwitchCoordinator, deriveAccountSourceEpoch } from "./account-autoswitch.js";
 import { AccountStore } from "./account-store.js";
@@ -682,7 +683,8 @@ describe("AccountAutoSwitchCoordinator", () => {
     handleCloneSessionEvent(
       {
         store: {} as never, idleTimeoutMs: 0, stuckTurnTimeoutMs: 0, sendRetryBaseMs: 10, maxConsecutiveSendFailures: 3,
-        isClosing: () => true, resolveMainHandle: () => null, setCloneWorking: vi.fn(), wakeMainBot: vi.fn(),
+        isClosing: () => true, resolveMainHandle: () => null, setCloneWorking: vi.fn(),
+        wakeMainBot: () => false,
         hibernateEntry: vi.fn(async () => {}), onCloneIdle: vi.fn(), fallbackFromStaleResume: vi.fn(),
         terminateCloneWithNotice: vi.fn(async () => {}), postCloneNoticeAndWake: vi.fn(async () => {}),
         onRuntimeError: (info) => { runtimeErrors.push(info); },
@@ -1034,5 +1036,122 @@ describe("AccountAutoSwitchCoordinator", () => {
     expect(store.getState("codex").activeAccountId).toBeNull();
     expect(store.getState("codex").defaultCooldownUntil).toBeUndefined();
     expect(onAccountSwitched).not.toHaveBeenCalled();
+  });
+
+  it("custom-endpoint clone 429 never poisons host OAuth auto-switch; OAuth clone forwards resetsAt", async () => {
+    const { handleCloneSessionEvent } = await import("../clones/runtime-events.js");
+    const root = makeTmp();
+    const fixedNow = Date.parse("2026-12-31T18:00:00.000Z");
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root, now: () => fixedNow });
+    store.addOrUpdateAccount("claude", { id: "acc_c1", label: "Claude Alt" });
+    store.setPolicy("claude", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+    const onAccountSwitched = vi.fn();
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      now: () => fixedNow,
+      onAccountSwitched,
+      probeQuota: async () => quotaWithRemaining(80),
+    });
+    type ObservedErr = Parameters<typeof coordinator.handleRuntimeError>[0] & { agentId: string };
+    const observedErrors: ObservedErr[] = [];
+    const host = {
+      store: {} as never,
+      idleTimeoutMs: 0,
+      stuckTurnTimeoutMs: 0,
+      sendRetryBaseMs: 10,
+      maxConsecutiveSendFailures: 3,
+      isClosing: () => true,
+      resolveMainHandle: () => null,
+      setCloneWorking: vi.fn(),
+      wakeMainBot: () => false,
+      hibernateEntry: vi.fn(async () => {}),
+      onCloneIdle: vi.fn(),
+      fallbackFromStaleResume: vi.fn(),
+      terminateCloneWithNotice: vi.fn(async () => {}),
+      postCloneNoticeAndWake: vi.fn(async () => {}),
+      onRuntimeError: (info: ObservedErr) => {
+        observedErrors.push(info);
+      },
+    };
+    const makeEntry = (hasCustomEndpoint: boolean) => ({
+      agentId: "bot_1",
+      handle: hasCustomEndpoint ? "Custom#0001#1" : "OAuth#0001#2",
+      pinned: false,
+      voucher: "v",
+      session: {} as never,
+      backendId: "claude" as const,
+      accountId: null,
+      ...(hasCustomEndpoint ? { hasCustomEndpoint: true } : {}),
+      configuredModel: null,
+      observedModel: null,
+      ephemeralWorkDir: root,
+      resumedFromSessionId: null,
+      sessionEstablished: true,
+      unsubscribe: vi.fn(),
+      busy: true,
+      steeringInFlight: false,
+      steerReturnedWhileInFlight: false,
+      inFlightReturnedSteerIds: new Set<string>(),
+      committedSteerReverts: [],
+      workingReported: false,
+      workingSince: null,
+      turnStartedForCurrentSend: true,
+      dirty: false,
+      stopping: false,
+      flushGen: 0,
+      consecutiveSendFailures: 0,
+      retryTimer: null,
+      idleTimer: null,
+      stuckTurnTimer: null,
+      pendingCommit: null,
+    });
+
+    // 1. Custom-endpoint Claude clone 429 forwards hasCustomEndpoint: true -> zero auto-switch / zero cooldown!
+    handleCloneSessionEvent(host, makeEntry(true), {
+      type: "turn_failed",
+      code: "claude.rate_limit",
+      reason: "HTTP 429 custom endpoint throttled",
+      resetsAt: "2026-12-31T19:00:00.000Z",
+    });
+    expect(observedErrors).toHaveLength(1);
+    expect(observedErrors[0]).toMatchObject({
+      backendId: "claude",
+      hasCustomEndpoint: true,
+      resetsAt: "2026-12-31T19:00:00.000Z",
+    });
+    await expect(coordinator.handleRuntimeError(observedErrors[0]!)).resolves.toBe(false);
+    expect(store.getState("claude").activeAccountId).toBeNull();
+    expect(store.getState("claude").defaultCooldownUntil).toBeUndefined();
+    expect(onAccountSwitched).not.toHaveBeenCalled();
+
+    // 2. Managed OAuth Claude clone 429 forwards explicit hasCustomEndpoint: false + resetsAt!
+    handleCloneSessionEvent(host, makeEntry(false), {
+      type: "turn_failed",
+      code: "claude.rate_limit",
+      reason: "HTTP 429 quota exceeded",
+      resetsAt: "2026-12-31T19:30:00.000Z",
+    });
+    expect(observedErrors).toHaveLength(2);
+    expect(observedErrors[1]!.hasCustomEndpoint).toBe(false);
+    expect(observedErrors[1]!.resetsAt).toBe("2026-12-31T19:30:00.000Z");
+
+    // P1-1: managed-OAuth override clone under a custom-endpoint parent MUST cool down pool scope, NOT parent agent!
+    const cooldown = new WakeCooldownController({
+      now: () => fixedNow,
+      resolveScope: (agentId) => (
+        agentId === "bot_1"
+          ? { backendId: "claude", accountId: null, hasCustomEndpoint: true }
+          : { backendId: "claude", accountId: null, hasCustomEndpoint: false }
+      ),
+    });
+    expect(isCustomEndpointConfig({ provider: { kind: "custom_endpoint" } } as never)).toBe(true);
+    cooldown.observeRuntimeError(observedErrors[1]!);
+    expect(cooldown.canRunBackgroundWake("bot_1", "local_trigger")).toBe(true);
+    expect(cooldown.canRunBackgroundWake("bot_sibling_oauth", "local_trigger")).toBe(false);
+
+    await expect(coordinator.handleRuntimeError(observedErrors[1]!)).resolves.toBe(true);
+    expect(store.getState("claude").activeAccountId).toBe("acc_c1");
+    expect(store.getState("claude").defaultCooldownUntil).toBe("2026-12-31T19:30:00.000Z");
+    expect(onAccountSwitched).toHaveBeenCalledTimes(1);
   });
 });

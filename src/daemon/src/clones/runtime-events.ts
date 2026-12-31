@@ -9,13 +9,14 @@ import {
 } from "../telemetry/op-telemetry-buffer.js";
 import { sanitizeCloneErrorCode } from "../telemetry/native-analytics.js";
 import { isPoolRateLimitError } from "../accounts/account-autoswitch.js";
+import { clearRolloverTimer, type RolloverTimerSlot } from "../accounts/account-env.js";
+import { formatLocalUnreadPrompt } from "../manager/unread-delivery.js";
 import { clampTimeoutMs } from "../util/security.js";
 import {
   buildCloneMemoryTokenReminderPrompt,
   TokenMilestoneCounter,
   type MemoryTokenTelemetryEvent,
 } from "../memory/size-reminder.js";
-import { formatLocalUnreadPrompt } from "./prompt.js";
 import { normalizeHandle, type LocalClonesStore } from "./store.js";
 import {
   isNonResumeError,
@@ -36,6 +37,8 @@ export interface ActiveCloneEntry {
   session: CloneManagedSession;
   backendId: BuiltinBackendId | null;
   accountId: string | null;
+  sessionScope?: string;
+  userEnv?: Readonly<Record<string, string | undefined>>;
   hasCustomEndpoint?: boolean;
   pendingAccountRollover?: boolean;
   discardTokenReminder?: boolean;
@@ -74,8 +77,7 @@ export interface ActiveCloneEntry {
   retryTimer: ReturnType<typeof setTimeout> | null;
   idleTimer: ReturnType<typeof setTimeout> | null;
   stuckTurnTimer: ReturnType<typeof setTimeout> | null;
-  rolloverTimer?: ReturnType<typeof setTimeout> | null;
-  rolloverDeadlineAt?: number | null;
+  rolloverSlot?: RolloverTimerSlot | null;
   pendingCommit: (() => void) | null;
 }
 
@@ -114,7 +116,15 @@ export interface CloneEventHost {
   onOpTelemetry?: (event: DaemonOpEvent) => void;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
-  onRuntimeError?: (info: { agentId: string; backendId: BuiltinBackendId; code: string; message: string; accountId?: string | null }) => void;
+  onRuntimeError?: (info: {
+    agentId: string;
+    backendId: BuiltinBackendId;
+    code: string;
+    message: string;
+    accountId?: string | null;
+    resetsAt?: string;
+    hasCustomEndpoint?: boolean;
+  }) => void;
   onError?: (agentId: string, cloneHandle: string, error: unknown) => void;
 }
 
@@ -154,7 +164,7 @@ export function armCloneRecovery(
   phase: "pending_switch" | "pending_prompt",
   reason: "rate_limit" | "account_switch",
 ): boolean {
-  if (!entry.backendId || (entry.backendId === "claude" && entry.hasCustomEndpoint)) return false;
+  if (!entry.backendId || entry.hasCustomEndpoint) return false;
   const map = host.rateLimitRecovery;
   const key = cloneEntryKey(entry.agentId, entry.handle);
   if (!map || map.get(key)?.phase === "attempted") return false;
@@ -167,6 +177,25 @@ export function armCloneRecovery(
     phase,
   });
   return true;
+}
+
+function reportCloneRuntimeError(
+  host: CloneEventHost,
+  entry: ActiveCloneEntry,
+  code: string,
+  message: string,
+  resetsAt?: string,
+): void {
+  if (!entry.backendId) return;
+  host.onRuntimeError?.({
+    agentId: entry.agentId,
+    backendId: entry.backendId,
+    code,
+    message,
+    accountId: entry.accountId,
+    ...(resetsAt ? { resetsAt } : {}),
+    hasCustomEndpoint: Boolean(entry.hasCustomEndpoint),
+  });
 }
 
 function markCloneRateLimitedIfMatched(
@@ -240,11 +269,8 @@ export function canSteerEntry(entry: ActiveCloneEntry): boolean {
 }
 
 export function clearCloneRolloverTimer(entry: ActiveCloneEntry): void {
-  if (entry.rolloverTimer) {
-    clearTimeout(entry.rolloverTimer);
-    entry.rolloverTimer = null;
-  }
-  entry.rolloverDeadlineAt = null;
+  clearRolloverTimer(entry.rolloverSlot);
+  entry.rolloverSlot = null;
 }
 
 export function clearEntryTimers(entry: ActiveCloneEntry): void {
@@ -416,6 +442,7 @@ export function handleCloneSessionEvent(
         event.externalSessionId,
         entry.backendId ?? undefined,
         entry.accountId,
+        entry.sessionScope,
       );
       if (entry.busy && entry.turnStartedForCurrentSend) {
         commitPendingDelivery(entry);
@@ -539,15 +566,7 @@ export function handleCloneSessionEvent(
       if (!entry.busy) return;
       const errCode = typeof event.code === "string" ? event.code : "turn_failed";
       markCloneRateLimitedIfMatched(host, entry, errCode, event.reason);
-      if (entry.backendId) {
-        host.onRuntimeError?.({
-          agentId: entry.agentId,
-          backendId: entry.backendId,
-          code: errCode,
-          message: event.reason,
-          accountId: entry.accountId,
-        });
-      }
+      reportCloneRuntimeError(host, entry, errCode, event.reason, event.resetsAt);
       if (!entry.sessionEstablished && entry.backendId && typeof event.code === "string") {
         host.onRuntimeSpawnFailed?.(entry.backendId, event.code);
       }
@@ -604,14 +623,8 @@ export function handleCloneSessionEvent(
     }
     case "session_closed": {
       entry.sessionActivity = null;
-      if (entry.backendId && typeof event.code === "string") {
-        host.onRuntimeError?.({
-          agentId: entry.agentId,
-          backendId: entry.backendId,
-          code: event.code,
-          message: event.reason,
-          accountId: entry.accountId,
-        });
+      if (typeof event.code === "string") {
+        reportCloneRuntimeError(host, entry, event.code, event.reason, event.resetsAt);
       }
       if (!entry.sessionEstablished && entry.backendId && typeof event.code === "string") {
         host.onRuntimeSpawnFailed?.(entry.backendId, event.code);
@@ -857,16 +870,11 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     const errCode = typeof (err as { code?: unknown } | undefined)?.code === "string"
       ? (err as { code: string }).code
       : "send_failed";
+    const errResetsAt = typeof (err as { resetsAt?: unknown } | undefined)?.resetsAt === "string"
+      ? (err as { resetsAt: string }).resetsAt
+      : undefined;
     markCloneRateLimitedIfMatched(host, entry, errCode, msg);
-    if (entry.backendId) {
-      host.onRuntimeError?.({
-        agentId: entry.agentId,
-        backendId: entry.backendId,
-        code: errCode,
-        message: msg,
-        accountId: entry.accountId,
-      });
-    }
+    reportCloneRuntimeError(host, entry, errCode, msg, errResetsAt);
     if (entry.stopping) return;
     if (entry.pendingAccountRollover) {
       entry.dirty = true;
