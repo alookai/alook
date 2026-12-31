@@ -143,6 +143,14 @@ export const RATE_LIMITS = {
   "releases:syncIp": { windowMs: 60_000, max: 30, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
   "sdk:read": { windowMs: 60_000, max: 300, failClosed: true, auth: "authenticated", keyKind: "token", storage: "sharded" },
   "sdk:write": { windowMs: 60_000, max: 60, failClosed: true, auth: "authenticated", keyKind: "token", storage: "sharded" },
+  "spotlight:dismiss": {
+    windowMs: 60_000,
+    max: 30,
+    failClosed: true,
+    auth: "authenticated",
+    keyKind: "user",
+    storage: "sharded",
+  },
   "webhook:ingest": { windowMs: 60_000, max: 60, failClosed: true, auth: "unauthenticated", keyKind: "token", storage: "sharded" },
   /**
    * IP-scoped webhook ingest limit checked before per-token shard tracking.
