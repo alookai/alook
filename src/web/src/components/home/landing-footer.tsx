@@ -73,15 +73,27 @@ export function LandingFooter({ zone = "main" }: { zone?: PublicZone }) {
                     <ul className={styles.footerColumnList}>
                       {column.links.map((link) => (
                         <li key={link.href}>
-                          <ZoneLink
-                            href={link.href}
-                            zone={zone}
-                            prefetch={false}
-                            className={MARKETING_SITE_LINK_CLASS_NAME}
-                            style={MARKETING_SITE_LINK_STYLE}
-                          >
-                            {link.label}
-                          </ZoneLink>
+                          {link.href.startsWith("https://") ? (
+                            <a
+                              href={link.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={MARKETING_SITE_LINK_CLASS_NAME}
+                              style={MARKETING_SITE_LINK_STYLE}
+                            >
+                              {link.label}
+                            </a>
+                          ) : (
+                            <ZoneLink
+                              href={link.href}
+                              zone={zone}
+                              prefetch={false}
+                              className={MARKETING_SITE_LINK_CLASS_NAME}
+                              style={MARKETING_SITE_LINK_STYLE}
+                            >
+                              {link.label}
+                            </ZoneLink>
+                          )}
                         </li>
                       ))}
                     </ul>

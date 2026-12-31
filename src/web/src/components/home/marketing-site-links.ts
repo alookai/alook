@@ -53,6 +53,7 @@ export const MARKETING_FOOTER_COLUMNS = [
       { href: "/privacy", label: m.legal_privacy_title(), usesDocumentNavigation: false },
       { href: "/terms", label: m.legal_terms_title(), usesDocumentNavigation: false },
       { href: "/dpa", label: m.legal_dpa_footer_label(), usesDocumentNavigation: false },
+      { href: "https://status.alook.ai", label: m.nav_status(), usesDocumentNavigation: true },
     ],
   },
 ] as const

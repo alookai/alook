@@ -104,7 +104,11 @@ describe("landing identity profile preview", () => {
           { name: "Privacy Policy", href: "/privacy" },
           { name: "Terms of Service", href: "/terms" },
           { name: "Data Processing Addendum", href: "/dpa" },
+          { name: "System Status", href: "https://status.alook.ai" },
         ])
+      const statusLink = navigation!.querySelector('a[href="https://status.alook.ai"]')
+      expect(statusLink?.getAttribute("target")).toBe("_blank")
+      expect(statusLink?.getAttribute("rel")).toBe("noopener noreferrer")
       const ordered = [brand!, slogan!, social!, navigation!]
       for (let index = 1; index < ordered.length; index++) {
         expect(ordered[index - 1].compareDocumentPosition(ordered[index]) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
