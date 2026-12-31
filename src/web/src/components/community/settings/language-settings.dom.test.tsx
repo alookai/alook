@@ -82,7 +82,9 @@ describe("LanguageSettings", () => {
     expect(options).toHaveLength(ACTIVE_LOCALES.length + 1)
     const enIdx = ACTIVE_LOCALES.indexOf("en") + 1
     const zhCnIdx = ACTIVE_LOCALES.indexOf("zh-CN") + 1
+    const zhTwIdx = ACTIVE_LOCALES.indexOf("zh-TW") + 1
     const jaIdx = ACTIVE_LOCALES.indexOf("ja") + 1
+    const koIdx = ACTIVE_LOCALES.indexOf("ko") + 1
 
     // Auto -> "Auto" + "Follow browser"
     expect(options[0]).toHaveTextContent("Auto")
@@ -96,9 +98,17 @@ describe("LanguageSettings", () => {
     expect(options[zhCnIdx]).toHaveTextContent(LOCALE_ENDONYMS["zh-CN"])
     expect(options[zhCnIdx]).toHaveTextContent("Simplified Chinese")
 
+    // Traditional Chinese -> endonym + English secondary label
+    expect(options[zhTwIdx]).toHaveTextContent(LOCALE_ENDONYMS["zh-TW"])
+    expect(options[zhTwIdx]).toHaveTextContent("Traditional Chinese")
+
     // Japanese -> endonym + English secondary label
     expect(options[jaIdx]).toHaveTextContent(LOCALE_ENDONYMS.ja)
     expect(options[jaIdx]).toHaveTextContent("Japanese")
+
+    // Korean -> endonym + English secondary label
+    expect(options[koIdx]).toHaveTextContent(LOCALE_ENDONYMS.ko)
+    expect(options[koIdx]).toHaveTextContent("Korean")
 
     // Re-selecting the active Auto option is a no-op
     await clickOption(options[0]!)
@@ -145,6 +155,7 @@ describe("LanguageSettings", () => {
     expect(options).toHaveLength(ACTIVE_LOCALES.length + 1)
     const enIdx = ACTIVE_LOCALES.indexOf("en") + 1
     const zhCnIdx = ACTIVE_LOCALES.indexOf("zh-CN") + 1
+    const zhTwIdx = ACTIVE_LOCALES.indexOf("zh-TW") + 1
 
     // Auto -> localized primary + localized secondary
     expect(options[0]).toHaveTextContent("\u81ea\u52a8")
@@ -157,6 +168,10 @@ describe("LanguageSettings", () => {
     // Simplified Chinese -> Endonym only, no duplicate secondary when active locale is zh-CN
     expect(options[zhCnIdx]).toHaveTextContent(LOCALE_ENDONYMS["zh-CN"])
     expect(options[zhCnIdx]!.querySelectorAll("span > span")).toHaveLength(1)
+
+    // Traditional Chinese -> Endonym + zh-CN secondary
+    expect(options[zhTwIdx]).toHaveTextContent(LOCALE_ENDONYMS["zh-TW"])
+    expect(options[zhTwIdx]).toHaveTextContent("\u7e41\u4f53\u4e2d\u6587")
 
     view.unmount()
   })
@@ -210,14 +225,57 @@ describe("LanguageSettings", () => {
     const options = screen.getAllByRole("option")
     expect(options).toHaveLength(ACTIVE_LOCALES.length + 1)
 
+    const enIdx = ACTIVE_LOCALES.indexOf("en") + 1
     const koIdx = ACTIVE_LOCALES.indexOf("ko") + 1
     expect(koIdx).toBeGreaterThan(0)
     expect(options[koIdx]).toHaveTextContent(LOCALE_ENDONYMS.ko)
     expect(options[koIdx]!.querySelectorAll("span > span")).toHaveLength(1)
 
     // English -> Endonym "English" + Korean secondary
-    expect(options[1]).toHaveTextContent("English")
-    expect(options[1]).toHaveTextContent("\uc601\uc5b4")
+    expect(options[enIdx]).toHaveTextContent("English")
+    expect(options[enIdx]).toHaveTextContent("\uc601\uc5b4")
+
+    view.unmount()
+  })
+
+  it("renders dual-column labels in zh-TW and omits duplicate Traditional Chinese secondary", async () => {
+    setLocale("zh-TW", { reload: false })
+    const view = render(<LanguageSettings />)
+    const trigger = screen.getByTestId(tid.settingsLanguageSelect)
+    expect(trigger).toHaveAccessibleName("\u986f\u793a\u8a9e\u8a00")
+    expect(trigger).toHaveTextContent("\u81ea\u52d5")
+
+    fireEvent.click(trigger)
+    await act(async () => {})
+    const options = screen.getAllByRole("option")
+    expect(options).toHaveLength(ACTIVE_LOCALES.length + 1)
+    const enIdx = ACTIVE_LOCALES.indexOf("en") + 1
+    const zhCnIdx = ACTIVE_LOCALES.indexOf("zh-CN") + 1
+    const zhTwIdx = ACTIVE_LOCALES.indexOf("zh-TW") + 1
+    const jaIdx = ACTIVE_LOCALES.indexOf("ja") + 1
+    const koIdx = ACTIVE_LOCALES.indexOf("ko") + 1
+
+    // Auto -> Taiwan localized primary + secondary
+    expect(options[0]).toHaveTextContent("\u81ea\u52d5")
+    expect(options[0]).toHaveTextContent("\u8ddf\u96a8\u700f\u89bd\u5668")
+
+    // English -> Endonym "English" + Taiwan secondary
+    expect(options[enIdx]).toHaveTextContent("English")
+    expect(options[enIdx]).toHaveTextContent("\u82f1\u6587")
+
+    // Simplified Chinese -> Endonym + Taiwan secondary
+    expect(options[zhCnIdx]).toHaveTextContent(LOCALE_ENDONYMS["zh-CN"])
+    expect(options[zhCnIdx]).toHaveTextContent("\u7c21\u9ad4\u4e2d\u6587")
+
+    // Traditional Chinese -> Endonym only, no duplicate secondary when active locale is zh-TW
+    expect(options[zhTwIdx]).toHaveTextContent(LOCALE_ENDONYMS["zh-TW"])
+    expect(options[zhTwIdx]!.querySelectorAll("span > span")).toHaveLength(1)
+
+    // Japanese & Korean -> Endonym + Taiwan secondary
+    expect(options[jaIdx]).toHaveTextContent(LOCALE_ENDONYMS.ja)
+    expect(options[jaIdx]).toHaveTextContent("\u65e5\u6587")
+    expect(options[koIdx]).toHaveTextContent(LOCALE_ENDONYMS.ko)
+    expect(options[koIdx]).toHaveTextContent("\u97d3\u6587")
 
     view.unmount()
   })

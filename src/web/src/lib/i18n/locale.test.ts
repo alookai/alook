@@ -83,7 +83,8 @@ describe("i18n locale resolver", () => {
     expect(parseLocaleCookie("broken-pair; alook_locale=en")).toBe("en")
 
     expect(resolveLocaleFromAcceptLanguage("zh-Hans-CN,zh;q=0.9,en;q=0.8")).toBe("zh-CN")
-    expect(resolveLocaleFromAcceptLanguage("zh-TW,zh-HK;q=0.9,en-US;q=0.8")).toBe("en")
+    expect(resolveLocaleFromAcceptLanguage("zh-TW,zh-HK;q=0.9,en-US;q=0.8")).toBe("zh-TW")
+    expect(resolveLocaleFromAcceptLanguage("zh-TW,zh-HK;q=0.9,en-US;q=0.8", ["en", "zh-CN"])).toBe("en")
     expect(resolveLocaleFromAcceptLanguage("zh-TW,zh-HK;q=0.9,en-US;q=0.8", ["en", "zh-CN", "zh-TW"])).toBe("zh-TW")
     expect(resolveLocaleFromAcceptLanguage("ja-JP,en;q=0.8", ["en", "zh-CN", "ja"])).toBe("ja")
     expect(resolveLocaleFromAcceptLanguage("ko-KR,en;q=0.8", ["en", "zh-CN", "ko"])).toBe("ko")
@@ -93,7 +94,8 @@ describe("i18n locale resolver", () => {
     expect(resolveLocaleFromAcceptLanguage("zh-CN", ["en"])).toBeNull()
     expect(resolveLocaleFromAcceptLanguage(null)).toBeNull()
 
-    expect(resolveLocaleFromLanguages(["zh-Hant-TW", "zh-SG", "en-US"])).toBe("zh-CN")
+    expect(resolveLocaleFromLanguages(["zh-Hant-TW", "zh-SG", "en-US"])).toBe("zh-TW")
+    expect(resolveLocaleFromLanguages(["zh-Hant-TW", "zh-SG", "en-US"], ["en", "zh-CN"])).toBe("zh-CN")
     expect(resolveLocaleFromLanguages(["fr-FR"], ["en", "zh-CN"])).toBeNull()
     expect(resolveLocaleFromLanguages([])).toBeNull()
   })
