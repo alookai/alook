@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -8,6 +9,7 @@ public enum ShareIntakeConstants {
   public static let stagingPrefix = ".staging-"
   public static let stagingGraceSeconds: TimeInterval = 30
   public static let maxFiles = 10
+  public static let maxPendingBatches = 5
   public static let maxFileBytes: Int64 = 25 * 1024 * 1024
   public static let maxTextBytes = 32 * 1024
   public static let maxUrlBytes = 4_096
@@ -16,6 +18,8 @@ public enum ShareIntakeConstants {
   public static let ttlSeconds: TimeInterval = 24 * 60 * 60
   public static let maxCacheBytes: UInt64 = 256 * 1024 * 1024
   public static let copyBufferBytes = 64 * 1024
+  public static let fileFingerprintSampleBytes = 64 * 1024
+  public static let hostLaunchWatchdogSeconds: TimeInterval = 1.0
 }
 
 public struct StagedShareFileEntry: Codable, Equatable {
@@ -53,6 +57,7 @@ public struct StagedShareManifest: Codable, Equatable {
   public let url: String?
   public let files: [StagedShareFileEntry]
   public let truncatedFileCount: Int?
+  public let contentFingerprint: String?
 
   public init(
     batchId: String,
@@ -60,7 +65,8 @@ public struct StagedShareManifest: Codable, Equatable {
     text: String? = nil,
     url: String? = nil,
     files: [StagedShareFileEntry] = [],
-    truncatedFileCount: Int? = nil
+    truncatedFileCount: Int? = nil,
+    contentFingerprint: String? = nil
   ) {
     self.batchId = batchId
     self.receivedAtMs = receivedAtMs
@@ -68,6 +74,66 @@ public struct StagedShareManifest: Codable, Equatable {
     self.url = url
     self.files = files
     self.truncatedFileCount = truncatedFileCount
+    self.contentFingerprint = contentFingerprint
+  }
+}
+
+public enum ShareLaunchPhase: Equatable {
+  case staging
+  case launching
+  case fallback(retryFailed: Bool)
+  case completed
+}
+
+public enum ShareLaunchEvent: Equatable {
+  case stagingFailed
+  case stagingSucceeded
+  case openURLResult(Bool)
+  case openURLUnavailable
+  case watchdogExpired
+  case userTappedOpen
+  case userTappedDone
+}
+
+public struct ShareLaunchStateMachine: Equatable {
+  public private(set) var phase: ShareLaunchPhase = .staging
+  public private(set) var attempt: Int = 0
+  private var hasRetried = false
+
+  public init() {}
+
+  @discardableResult
+  public mutating func apply(_ event: ShareLaunchEvent, attempt eventAttempt: Int? = nil) -> Bool {
+    if let eventAttempt = eventAttempt, eventAttempt != attempt {
+      return false
+    }
+    switch (phase, event) {
+    case (.staging, .stagingFailed):
+      phase = .completed
+      return true
+    case (.staging, .stagingSucceeded):
+      attempt += 1
+      phase = .launching
+      return true
+    case (.launching, .openURLResult(true)):
+      phase = .completed
+      return true
+    case (.launching, .openURLResult(false)),
+         (.launching, .openURLUnavailable),
+         (.launching, .watchdogExpired):
+      phase = .fallback(retryFailed: hasRetried)
+      return true
+    case (.fallback, .userTappedOpen):
+      hasRetried = true
+      attempt += 1
+      phase = .launching
+      return true
+    case (.fallback, .userTappedDone):
+      phase = .completed
+      return true
+    default:
+      return false
+    }
   }
 }
 
@@ -466,6 +532,88 @@ public enum ShareIntakeCore {
     )
   }
 
+  public static func computeContentFingerprint(
+    text: String?,
+    url: String?,
+    files: [StagedShareFileEntry],
+    batchDirectory: URL
+  ) -> String {
+    var hasher = SHA256()
+    func feed(_ value: String) {
+      hasher.update(data: Data(value.utf8))
+    }
+    feed("v1\0")
+    if let text = text {
+      let data = Data(text.utf8)
+      feed("T:\(data.count):")
+      hasher.update(data: data)
+    } else {
+      feed("T:-")
+    }
+    if let url = url {
+      let data = Data(url.utf8)
+      feed("|U:\(data.count):")
+      hasher.update(data: data)
+    } else {
+      feed("|U:-")
+    }
+    feed("|F:\(files.count):")
+    for file in files {
+      feed("I:\(file.name.utf8.count):\(file.name)|\(file.mime)|\(file.bytes)|")
+      let itemURL = batchDirectory.appendingPathComponent(file.stagedName)
+      if let handle = try? FileHandle(forReadingFrom: itemURL) {
+        defer { try? handle.close() }
+        if let sample = try? handle.read(upToCount: ShareIntakeConstants.fileFingerprintSampleBytes),
+           !sample.isEmpty {
+          feed("D:\(sample.count):")
+          hasher.update(data: sample)
+        } else {
+          feed("D:0:")
+        }
+      } else {
+        feed("D:missing:")
+      }
+    }
+    return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+  }
+
+  private static func readManifestTimestampMs(_ dirURL: URL) -> Int64? {
+    let manifestURL = dirURL.appendingPathComponent("manifest.json")
+    guard let data = try? Data(contentsOf: manifestURL),
+          let manifest = try? JSONDecoder().decode(StagedShareManifest.self, from: data) else {
+      return nil
+    }
+    return manifest.receivedAtMs
+  }
+
+  private static func removeDuplicatePendingBatches(
+    in rootURL: URL,
+    matching fingerprint: String,
+    excluding batchId: String
+  ) {
+    let fm = FileManager.default
+    guard let entries = try? fm.contentsOfDirectory(
+      at: rootURL,
+      includingPropertiesForKeys: [.isDirectoryKey],
+      options: []
+    ) else { return }
+
+    for entry in entries {
+      let name = entry.lastPathComponent
+      if name == batchId || name.hasPrefix(ShareIntakeConstants.stagingPrefix) {
+        continue
+      }
+      guard UUID(uuidString: name) != nil else { continue }
+      let manifestURL = entry.appendingPathComponent("manifest.json")
+      guard let data = try? Data(contentsOf: manifestURL),
+            let existing = try? JSONDecoder().decode(StagedShareManifest.self, from: data),
+            existing.contentFingerprint == fingerprint else {
+        continue
+      }
+      try? fm.removeItem(at: entry)
+    }
+  }
+
   public static func finalizeBatch(
     batchId: String,
     batchDirectory: URL,
@@ -482,19 +630,26 @@ public enum ShareIntakeCore {
       try? fm.removeItem(at: batchDirectory)
       return nil
     }
-    let manifest = StagedShareManifest(
-      batchId: normalizedId,
-      receivedAtMs: max(1, nowMs),
+    let receivedAtMs = max(1, nowMs)
+    let fingerprint = computeContentFingerprint(
       text: classified.text,
       url: classified.url,
       files: files,
-      truncatedFileCount: skippedCount > 0 ? skippedCount : nil
+      batchDirectory: batchDirectory
     )
+    let manifest = StagedShareManifest(
+      batchId: normalizedId,
+      receivedAtMs: receivedAtMs,
+      text: classified.text,
+      url: classified.url,
+      files: files,
+      truncatedFileCount: skippedCount > 0 ? skippedCount : nil,
+      contentFingerprint: fingerprint
+    )
+    let rootURL = batchDirectory.deletingLastPathComponent()
     let tmpURL = batchDirectory.appendingPathComponent("manifest.json.tmp")
     let finalURL = batchDirectory.appendingPathComponent("manifest.json")
-    let finalDirectory = batchDirectory
-      .deletingLastPathComponent()
-      .appendingPathComponent(normalizedId, isDirectory: true)
+    let finalDirectory = rootURL.appendingPathComponent(normalizedId, isDirectory: true)
     do {
       let data = try JSONEncoder().encode(manifest)
       try data.write(to: tmpURL, options: [.atomic])
@@ -503,6 +658,7 @@ public enum ShareIntakeCore {
       }
       try fm.moveItem(at: tmpURL, to: finalURL)
       excludeFromBackup(batchDirectory)
+      removeDuplicatePendingBatches(in: rootURL, matching: fingerprint, excluding: normalizedId)
       if batchDirectory.standardizedFileURL != finalDirectory.standardizedFileURL {
         if fm.fileExists(atPath: finalDirectory.path) {
           try fm.removeItem(at: finalDirectory)
@@ -510,6 +666,11 @@ public enum ShareIntakeCore {
         try fm.moveItem(at: batchDirectory, to: finalDirectory)
         excludeFromBackup(finalDirectory)
       }
+      sweep(
+        rootURL: rootURL,
+        now: Date(timeIntervalSince1970: Double(receivedAtMs) / 1000.0),
+        keepName: normalizedId
+      )
       return manifest
     } catch {
       try? fm.removeItem(at: tmpURL)
@@ -565,6 +726,7 @@ public enum ShareIntakeCore {
     now: Date = Date(),
     ttlSeconds: TimeInterval = ShareIntakeConstants.ttlSeconds,
     maxBytes: UInt64 = ShareIntakeConstants.maxCacheBytes,
+    maxBatches: Int = ShareIntakeConstants.maxPendingBatches,
     keepName: String? = nil
   ) {
     let fm = FileManager.default
@@ -578,14 +740,21 @@ public enum ShareIntakeCore {
     ) else { return }
 
     let cutoff = now.addingTimeInterval(-ttlSeconds)
-    var retained: [(url: URL, modified: Date, size: UInt64)] = []
+    var retained: [(url: URL, sortMs: Int64, size: UInt64)] = []
     var totalBytes: UInt64 = 0
+    var keptCommittedCount = 0
 
     for entry in entries {
       let name = entry.lastPathComponent
-      if let keep = keepName, name == keep { continue }
       let values = try? entry.resourceValues(forKeys: [.contentModificationDateKey])
       let modified = values?.contentModificationDate ?? .distantPast
+      if let keep = keepName, name == keep {
+        if !name.hasPrefix(ShareIntakeConstants.stagingPrefix) {
+          keptCommittedCount += 1
+          totalBytes += directorySize(entry)
+        }
+        continue
+      }
       if name.hasPrefix(ShareIntakeConstants.stagingPrefix) {
         let withinGrace = isStagingDirectoryName(name)
           && now.timeIntervalSince(modified) < ShareIntakeConstants.stagingGraceSeconds
@@ -600,15 +769,22 @@ public enum ShareIntakeCore {
       }
       let size = directorySize(entry)
       totalBytes += size
-      retained.append((entry, modified, size))
+      let sortMs = readManifestTimestampMs(entry) ?? Int64(modified.timeIntervalSince1970 * 1000)
+      retained.append((entry, sortMs, size))
     }
 
-    guard totalBytes > maxBytes else { return }
-    retained.sort { $0.modified < $1.modified }
+    let allowedRetained = max(0, maxBatches - keptCommittedCount)
+    guard totalBytes > maxBytes || retained.count > allowedRetained else { return }
+    retained.sort {
+      if $0.sortMs != $1.sortMs { return $0.sortMs < $1.sortMs }
+      return $0.url.lastPathComponent < $1.url.lastPathComponent
+    }
+    var remainingCount = retained.count
     for item in retained {
-      if totalBytes <= maxBytes { break }
+      if totalBytes <= maxBytes && remainingCount <= allowedRetained { break }
       try? fm.removeItem(at: item.url)
       totalBytes = totalBytes > item.size ? totalBytes - item.size : 0
+      remainingCount -= 1
     }
   }
 
