@@ -33,6 +33,7 @@ import {
 import { ChevronLeft, Mail, Monitor } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { getWebhookProviderCopy, getWebhookProviderLabel } from "@/lib/community/bots/webhook-provider-copy"
 import { tid } from "@/lib/community/testids"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
@@ -102,7 +103,7 @@ export function BotTriggerProviderChooser({
     provider: BotWebhookProvider,
     { iconSize = "size-5", className = "" }: { iconSize?: string; className?: string } = {},
   ) => {
-    const meta = BOT_WEBHOOK_PROVIDER_META[provider]
+    const copy = getWebhookProviderCopy(provider)
     const rowClassName = [
       "h-auto min-h-11 w-full justify-start gap-3 rounded-xl px-3 py-2.5",
       "text-left font-normal hover:bg-accent/50",
@@ -123,8 +124,8 @@ export function BotTriggerProviderChooser({
       >
         <WebhookProviderIcon provider={provider} className={`${iconSize} shrink-0`} />
         <span className="min-w-0 flex-1 whitespace-normal">
-          <span className="block text-sm font-medium text-foreground">{meta.label}</span>
-          <span className="block text-xs text-muted-foreground">{meta.shortDescription}</span>
+          <span className="block text-sm font-medium text-foreground">{copy.label}</span>
+          <span className="block text-xs text-muted-foreground">{copy.shortDescription}</span>
         </span>
       </Button>
     )
@@ -182,7 +183,7 @@ export function BotTriggerProviderChooser({
       {header}
       <div className="grid grid-cols-2 gap-2">
         {WEBHOOK_NAMED_PROVIDERS.map((provider) => {
-          const meta = BOT_WEBHOOK_PROVIDER_META[provider]
+          const label = getWebhookProviderLabel(provider)
           return (
             <Button
               key={provider}
@@ -195,7 +196,7 @@ export function BotTriggerProviderChooser({
               className="stagger-fade h-auto min-h-11 w-full justify-start gap-2 rounded-xl bg-muted/30 px-3 py-2.5 text-left hover:bg-accent/50"
             >
               <WebhookProviderIcon provider={provider} className="size-4 shrink-0" />
-              <span className="min-w-0 truncate">{meta.label}</span>
+              <span className="min-w-0 truncate">{label}</span>
             </Button>
           )
         })}

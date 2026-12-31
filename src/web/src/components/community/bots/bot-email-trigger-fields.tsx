@@ -45,9 +45,32 @@ import {
   community_settings_server_theme_default,
 } from "#paraglide/messages/community_settings_server_theme_default"
 import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
+import {
+  community_bots_email_trigger_err_folder_max,
+} from "#paraglide/messages/community_bots_email_trigger_err_folder_max"
+import {
+  community_bots_email_trigger_err_invalid_gmail,
+} from "#paraglide/messages/community_bots_email_trigger_err_invalid_gmail"
+import {
+  community_bots_email_trigger_err_invalid_sender_email,
+} from "#paraglide/messages/community_bots_email_trigger_err_invalid_sender_email"
+import {
+  community_bots_email_trigger_err_password_length,
+} from "#paraglide/messages/community_bots_email_trigger_err_password_length"
+import {
+  community_bots_email_trigger_err_password_required,
+} from "#paraglide/messages/community_bots_email_trigger_err_password_required"
+import {
+  community_bots_email_trigger_err_verify_password,
+} from "#paraglide/messages/community_bots_email_trigger_err_verify_password"
+import {
+  community_bots_email_trigger_outbound_ask,
+} from "#paraglide/messages/community_bots_email_trigger_outbound_ask"
+import {
+  community_bots_email_trigger_scope_entire_folder,
+} from "#paraglide/messages/community_bots_email_trigger_scope_entire_folder"
 import { useState } from "react"
 import {
-  BOT_WEBHOOK_PROVIDER_META,
   DEFAULT_EMAIL_FOLDER_OR_LABEL,
   DEFAULT_EMAIL_OUTBOUND_POLICY,
   DEFAULT_EMAIL_READ_SCOPE,
@@ -70,6 +93,7 @@ import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Textarea } from "@/components/ui/textarea"
 import { getErrorMessage } from "@/lib/api/client"
+import { getWebhookProviderCopy } from "@/lib/community/bots/webhook-provider-copy"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
@@ -101,14 +125,18 @@ const normalizeAppPasswordInput = (raw: string): string | null =>
 
 export const formatEmailFolderLabel = (raw: string | null | undefined): string => {
   const trimmed = raw?.trim()
-  return !trimmed || trimmed.toUpperCase() === DEFAULT_EMAIL_FOLDER_OR_LABEL ? "Inbox" : trimmed
+  return !trimmed || trimmed.toUpperCase() === DEFAULT_EMAIL_FOLDER_OR_LABEL ? home_preview_inbox() : trimmed
 }
 
 export const formatEmailOutboundPolicyLabel = (policy: EmailOutboundPolicy | null | undefined): string =>
-  policy === "auto_send" ? "Send automatically" : "Ask before sending"
+  policy === "auto_send"
+    ? community_bots_email_outbound_auto_label()
+    : community_bots_email_trigger_outbound_ask()
 
 export const formatEmailReadScopeLabel = (scope: EmailReadScope | null | undefined): string =>
-  scope === "folder" ? "Entire folder" : "Allowed senders only"
+  scope === "folder"
+    ? community_bots_email_trigger_scope_entire_folder()
+    : community_bots_trigger_allowed_senders_only()
 
 export function createEmailTriggerDraft(
   webhook?: Pick<BotWebhookSummary, "accountEmail" | "outboundPolicy" | "allowedSenders" | "folderOrLabel" | "readScope">,
@@ -136,30 +164,39 @@ export function validateEmailTriggerDraft(
   options: { isEdit: boolean; alreadyConnected: boolean },
 ): { ok: true; fields: EmailTriggerPayloadFields; connect?: EmailConnectRequest } | { ok: false; error: string } {
   const accountEmail = normalizeStrictEmailAddress(draft.accountEmail)
-  if (!accountEmail) return { ok: false, error: "Enter a valid Gmail address (for example, you@gmail.com)." }
+  if (!accountEmail) return { ok: false, error: community_bots_email_trigger_err_invalid_gmail() }
 
   const trimmedPassword = draft.appPassword.trim()
   let connect: EmailConnectRequest | undefined
   if (trimmedPassword.length > 0) {
     const normalized = normalizeAppPasswordInput(trimmedPassword)
-    if (!normalized) return { ok: false, error: "Google App Password must be 16 letters (spaces are fine)." }
+    if (!normalized) return { ok: false, error: community_bots_email_trigger_err_password_length() }
     connect = { accountEmail, appPassword: normalized }
   } else if (!options.isEdit || !options.alreadyConnected) {
-    return { ok: false, error: "Paste your 16-letter Google App Password to connect Gmail." }
+    return { ok: false, error: community_bots_email_trigger_err_password_required() }
   }
 
   const allowedSenders: string[] = []
   for (const entry of parseAllowedSendersInput(draft.allowedSendersText)) {
     const normalized = normalizeStrictEmailAddress(entry)
-    if (!normalized) return { ok: false, error: `“${entry}” is not a valid email address.` }
+    if (!normalized) {
+      return { ok: false, error: community_bots_email_trigger_err_invalid_sender_email({ email: entry }) }
+    }
     if (!allowedSenders.includes(normalized)) allowedSenders.push(normalized)
   }
   if (allowedSenders.length === 0) allowedSenders.push(accountEmail)
 
   const trimmedFolder = draft.folderOrLabel.trim()
-  const folderOrLabel = !trimmedFolder || trimmedFolder.toLowerCase() === "inbox" ? DEFAULT_EMAIL_FOLDER_OR_LABEL : trimmedFolder
+  const isDefaultInbox =
+    !trimmedFolder ||
+    trimmedFolder.toLowerCase() === "inbox" ||
+    trimmedFolder === home_preview_inbox()
+  const folderOrLabel = isDefaultInbox ? DEFAULT_EMAIL_FOLDER_OR_LABEL : trimmedFolder
   if (folderOrLabel.length > EMAIL_FOLDER_MAX_LENGTH) {
-    return { ok: false, error: `Mailbox folder or label must be ${EMAIL_FOLDER_MAX_LENGTH} characters or fewer.` }
+    return {
+      ok: false,
+      error: community_bots_email_trigger_err_folder_max({ max: EMAIL_FOLDER_MAX_LENGTH }),
+    }
   }
 
   return {
@@ -182,11 +219,11 @@ export function validateEmailCredentials(
 ): { ok: true; credentials: EmailConnectRequest } | { ok: false; error: string } {
   const normalizedEmail = normalizeStrictEmailAddress(accountEmail)
   if (!normalizedEmail) {
-    return { ok: false, error: "Enter a valid Gmail address (for example, you@gmail.com)." }
+    return { ok: false, error: community_bots_email_trigger_err_invalid_gmail() }
   }
   const normalizedPassword = normalizeAppPasswordInput(appPassword)
   if (!normalizedPassword) {
-    return { ok: false, error: "Google App Password must be 16 letters (spaces are fine)." }
+    return { ok: false, error: community_bots_email_trigger_err_password_length() }
   }
   return { ok: true, credentials: { accountEmail: normalizedEmail, appPassword: normalizedPassword } }
 }
@@ -201,7 +238,7 @@ export async function runEmailConnectSafely(
     const res = await connectFn(triggerId, input)
     return res.ok
       ? { ok: true, accountEmail: res.accountEmail }
-      : { ok: false, error: res.error || "Could not verify your Google App Password. Try again." }
+      : { ok: false, error: res.error || community_bots_email_trigger_err_verify_password() }
   } catch (cause) {
     return isAbortError(cause)
       ? { ok: false, aborted: true }
@@ -298,7 +335,7 @@ export function EmailAccountCredentialInputs({
   const [showPassword, setShowPassword] = useState(false)
   const [guideOpen, setGuideOpen] = useState(defaultGuideOpen ?? false)
   const inputControl = compact ? "h-10 sm:h-8" : control
-  const gmailMeta = BOT_WEBHOOK_PROVIDER_META.gmail
+  const gmailCopy = getWebhookProviderCopy("gmail")
   const needsPassword = !isEdit || !alreadyConnected
 
   return (
@@ -329,7 +366,7 @@ export function EmailAccountCredentialInputs({
           label={community_bots_email_app_password_guide()}
           compact
         />
-        {guideOpen ? <SetupStepsList label={gmailMeta.label} steps={gmailMeta.setupSteps} boxed /> : null}
+        {guideOpen ? <SetupStepsList label={gmailCopy.label} steps={gmailCopy.setupSteps} boxed /> : null}
       </div>
 
       <div className="space-y-1.5">

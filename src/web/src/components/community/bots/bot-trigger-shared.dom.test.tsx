@@ -1,9 +1,12 @@
 import React from "react"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import type { BotWebhookDelivery } from "@alook/shared"
 import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { EmailAccountCredentialInputs } from "./bot-email-trigger-fields"
+import { ImPairingPanel } from "./bot-im-pairing-panel"
 import {
   CopyableWellField,
   DisclosureToggle,
@@ -551,5 +554,134 @@ describe("BotTriggersListPanel mobile readability", () => {
       emptyIm.getByText("No emails yet. New messages from allowed senders will appear here."),
     ).toBeInTheDocument()
     emptyIm.unmount()
+  })
+
+  afterEach(() => {
+    setLocale("en", { reload: false })
+  })
+
+  it("localizes delivery errors, state notes, subtitles, pairing refresh error, and short secret error", async () => {
+    setLocale("zh-CN", { reload: false })
+    expect(formatDeliveryError("bot_inactive")).toBe(m.community_bots_trigger_err_bot_inactive())
+    expect(formatDeliveryError("bot_unbound")).toBe(m.community_bots_trigger_err_bot_unbound())
+    expect(formatDeliveryError("pairing_code_expired")).toBe(
+      m.community_bots_trigger_err_pairing_expired(),
+    )
+    expect(formatDeliveryError("session_expired")).toBe(
+      m.community_bots_trigger_err_session_expired(),
+    )
+
+    const emailItem = sampleItem("em-cov", "email", { outboundPolicy: "approval_required" })
+    const imItemCov = sampleItem("im-cov", "im", { requireMentionInGroups: false })
+    const panel = render(renderPanel({
+      activeTab: "im",
+      imTriggers: [imItemCov],
+      emailTriggers: [emailItem],
+    }))
+    expect(panel.container.textContent).toContain(m.community_bots_trigger_subtitle_dm_groups())
+    panel.rerender(renderPanel({
+      activeTab: "email",
+      imTriggers: [imItemCov],
+      emailTriggers: [emailItem],
+    }))
+    expect(panel.container.textContent).toContain(m.community_bots_email_trigger_outbound_ask())
+    panel.unmount()
+
+    const emailDeliveries: BotWebhookDelivery[] = [
+      sampleDelivery("d-em-p", { direction: "outbound", status: "pending", lastError: null }),
+      sampleDelivery("d-em-f", { direction: "outbound", status: "failed", lastError: null }),
+      sampleDelivery("d-em-ok", { direction: "outbound", status: "dispatched", lastError: null }),
+    ]
+    const emailHist = render(renderHistory(emailItem, { deliveries: emailDeliveries }))
+    expect(emailHist.container.textContent).toContain(
+      m.community_bots_trigger_state_waiting_approval(),
+    )
+    expect(emailHist.container.textContent).toContain(m.community_bots_trigger_state_send_failed())
+    expect(emailHist.container.textContent).toContain(m.community_social_email_status_sent())
+    emailHist.unmount()
+
+    const imDeliveries: BotWebhookDelivery[] = [
+      sampleDelivery("d-im-rf", { direction: "outbound", status: "failed", lastError: null }),
+      sampleDelivery("d-im-q", { direction: "inbound", status: "pending", lastError: null }),
+      sampleDelivery("d-im-m", { direction: "inbound", status: "ignored", lastError: "mention_required" }),
+      sampleDelivery("d-im-ef", { direction: "inbound", status: "ignored", lastError: "event_filtered" }),
+    ]
+    const imHist = render(renderHistory(imItemCov, { deliveries: imDeliveries }))
+    expect(imHist.container.textContent).toContain(m.community_bots_trigger_state_reply_failed())
+    expect(imHist.container.textContent).toContain(m.community_bots_trigger_state_queued())
+    expect(imHist.container.textContent).toContain(m.community_bots_trigger_note_mention_required())
+    expect(imHist.container.textContent).toContain(m.community_bots_trigger_note_event_filtered())
+    imHist.unmount()
+
+    // ExternalSecretSaveForm save failure fallback
+    const secretForm = render(
+      <ExternalSecretSaveForm
+        id="ext-err"
+        provider="sentry"
+        saved={false}
+        saving={false}
+        value="whsec_valid_secret_1234"
+        onChange={vi.fn()}
+        onSave={vi.fn().mockRejectedValueOnce("non-error")}
+        inputTestId="ext-err-input"
+        saveTestId="ext-err-save"
+      />,
+    )
+    fireEvent.submit(secretForm.container.querySelector("form")!)
+    await waitFor(() =>
+      expect(secretForm.getByRole("alert")).toHaveTextContent(
+        m.community_bots_trigger_err_save_key(),
+      ),
+    )
+    secretForm.unmount()
+
+    // ImPairingPanel refresh error fallback
+    const pairUi = render(
+      <ImPairingPanel
+        botName="Maia"
+        webhook={{
+          id: "tg-1",
+          botId: "bot-1",
+          name: "Telegram",
+          provider: "telegram",
+          category: "im",
+          transport: "cloud_webhook",
+          enabled: true,
+          hasSigningSecret: false,
+          hasOutboundCredentials: true,
+          connectionStatus: "connected",
+          eventFilter: null,
+          payloadFilter: null,
+          coalesce: null,
+          accessPolicy: "allowlist",
+          allowedSenders: [],
+          requireMentionInGroups: true,
+          botUsername: "maia_bot",
+          botAccountLabel: null,
+          pairingCode: "123456",
+          pairingExpiresAt: null,
+          region: null,
+          feishuAppId: null,
+          machineName: null,
+          machineOnline: null,
+          daemonLastError: null,
+          instruction: "",
+          lastDelivery: null,
+          createdAt: "2026-12-28T00:00:00.000Z",
+          updatedAt: "2026-12-28T00:00:00.000Z",
+          lastTriggeredAt: null,
+        }}
+        refreshing={false}
+        onRefreshCode={vi.fn().mockRejectedValueOnce("non-error")}
+        onDone={vi.fn()}
+      />,
+    )
+    fireEvent.click(pairUi.getByTestId(tid.botImPairingRefresh))
+    await waitFor(() =>
+      expect(pairUi.getByRole("alert")).toHaveTextContent(
+        m.community_bots_trigger_err_refresh_code(),
+      ),
+    )
+    pairUi.unmount()
   })
 })

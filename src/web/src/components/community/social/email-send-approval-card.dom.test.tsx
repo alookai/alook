@@ -1,5 +1,7 @@
 import { QueryClient } from "@tanstack/react-query"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import type { EmailSendApprovalEmbed } from "@alook/shared"
 import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
@@ -261,5 +263,47 @@ describe("EmailSendApprovalCard", () => {
     fireEvent.click(detailsBtn)
     expect(view.getByRole("button", { name: "Hide details" })).toHaveAttribute("aria-expanded", "true")
     expect(view.getByText(/launch summary preview/)).toBeInTheDocument()
+  })
+
+  afterEach(() => {
+    setLocale("en", { reload: false })
+  })
+
+  it("localizes non-reply eyebrow, fallback errors, and locale-aware truncation counts", async () => {
+    setLocale("zh-CN", { reload: false })
+    const onDecision = vi
+      .fn()
+      .mockRejectedValueOnce("non-error-approve")
+      .mockRejectedValueOnce("non-error-reject")
+    const embed = makeEmbed({
+      summary: {
+        ...makeEmbed().summary,
+        subject: "Q2 launch checklist",
+        bodyTruncated: true,
+        bodyCharLength: 12_345,
+      },
+    })
+    const view = render(
+      <EmailSendApprovalCard embed={embed} botName="Maia" canDecide onDecision={onDecision} />,
+    )
+    expect(view.getByText(m.community_social_email_approval_aria())).toBeInTheDocument()
+    expect(
+      view.getByText(
+        m.community_social_email_preview_truncated({ count: (12_345).toLocaleString("zh-CN") }),
+      ),
+    ).toBeInTheDocument()
+
+    fireEvent.click(view.getByTestId(tid.emailSendApprove))
+    await waitFor(() =>
+      expect(view.getByRole("alert")).toHaveTextContent(m.community_social_email_approval_err_send()),
+    )
+
+    fireEvent.click(view.getByTestId(tid.emailSendDecline))
+    await waitFor(() =>
+      expect(view.getByRole("alert")).toHaveTextContent(
+        m.community_social_email_approval_err_decline(),
+      ),
+    )
+    view.unmount()
   })
 })

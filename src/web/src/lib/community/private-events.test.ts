@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { formatImSenderLabel, mutedSystemEventFromMessage, privateEventFromAuditEvent } from "./private-events"
 
 const wakeAudit = (
@@ -324,6 +326,41 @@ describe("privateEventFromAuditEvent", () => {
       systemIcon: "memory",
       memoryUpdate: notesEmbed,
       createdAt: "2026-12-20T09:05:00.000Z",
+    })
+  })
+
+  afterEach(() => {
+    setLocale("en", { reload: false })
+  })
+
+  it("localizes webhook/generic/fallback summaries dynamically across locales", () => {
+    setLocale("zh-CN", { reload: false })
+    expect(webhookAudit("bae_wh_blank", "del_blank", "2026-11-30T06:06:00.000Z", {
+      triggerId: "wh_gen",
+      triggerName: "",
+      provider: "generic",
+      eventType: "",
+      summary: "",
+    })).toEqual({
+      id: "bae_wh_blank",
+      eventKind: "webhook",
+      source: m.community_bots_webhook_provider_generic_label(),
+      summary: m.community_bots_private_event_trigger_ran(),
+      provider: "generic",
+      createdAt: "2026-11-30T06:06:00.000Z",
+    })
+
+    expect(wakeAudit("bae_sched_zh", "run_zh", "2026-11-30T06:06:30.000Z", {
+      reason: "schedule",
+      scheduleId: "sch_zh",
+      runId: "run_zh",
+      title: "",
+    })).toEqual({
+      id: "bae_sched_zh",
+      eventKind: "schedule",
+      source: m.community_schedule_heading(),
+      summary: m.community_schedule_default_title(),
+      createdAt: "2026-11-30T06:06:30.000Z",
     })
   })
 })

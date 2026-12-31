@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import type { BotTriggerRequestPayload, BotWebhookSummary } from "@alook/shared"
@@ -1384,5 +1386,192 @@ describe("BotTriggerRequestCard", () => {
     await waitFor(() => expect(screen.getByTestId(tid.botTriggerApprove)).toHaveTextContent("Connecting…"))
     finishWx({ botTrigger: approvedPayload(wxReconnect, "wh-wx-1") })
     await waitFor(() => expect(screen.queryByTestId(tid.botTriggerApprove)).toBeNull())
+  })
+
+  afterEach(() => {
+    setLocale("en", { reload: false })
+  })
+
+  it("covers proposal detail badges/update values, IM delete eyebrows, Feishu validation, setup steps, and WeChat QR error", async () => {
+    setLocale("zh-CN", { reload: false })
+
+    // 1. Create IM proposal with accessPolicy=anyone & requireMentionInGroups=false + Feishu validation
+    const feishuCreate = requestFixture({
+      requestId: "req-fs-cov",
+      action: "create",
+      provider: "feishu",
+      category: "im",
+      targetName: "Feishu Ops",
+      create: {
+        name: "Feishu Ops",
+        instruction: "",
+        accessPolicy: "anyone",
+        requireMentionInGroups: false,
+      },
+    })
+    const { rerender } = renderCard(feishuCreate, "msg-fs-cov")
+    expect(screen.getByText(m.community_social_bot_trigger_badge_anyone())).toBeInTheDocument()
+    expect(screen.getByText(m.community_social_bot_trigger_badge_groups_all())).toBeInTheDocument()
+
+    // Missing Feishu App ID, then missing App Secret
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      m.community_social_bot_trigger_err_app_id({ provider: "Feishu" }),
+    )
+    fireEvent.change(screen.getByTestId(tid.botTriggerFeishuAppIdInput), {
+      target: { value: "cli_123456" },
+    })
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      m.community_social_bot_trigger_err_app_secret({ provider: "Feishu" }),
+    )
+
+    // 2. Update proposal with enabled:true, accessPolicy:anyone/allowlist, requireMentionInGroups:false, requireSecret:false
+    const updateAll = requestFixture({
+      requestId: "req-upd-cov",
+      action: "update",
+      provider: "telegram",
+      category: "im",
+      targetTriggerId: "wh-tg-1",
+      targetName: "Telegram Bot",
+      create: undefined,
+      update: {
+        enabled: true,
+        accessPolicy: "anyone",
+        requireMentionInGroups: false,
+        requireSecret: false,
+      },
+    })
+    rerender(<BotTriggerRequestCard request={updateAll} messageId="msg-upd-cov" viewerUserId="owner-1" />)
+    expect(screen.getByText(m.community_social_bot_trigger_turn_on())).toBeInTheDocument()
+    expect(screen.getByText(m.community_bots_webhook_anyone())).toBeInTheDocument()
+    expect(screen.getByText(m.community_settings_trust_notif_all())).toBeInTheDocument()
+    expect(screen.getByText(m.community_social_bot_trigger_disable())).toBeInTheDocument()
+
+    rerender(
+      <BotTriggerRequestCard
+        request={{ ...updateAll, requestId: "req-upd-cov-2", update: { accessPolicy: "allowlist" } }}
+        messageId="msg-upd-cov-2"
+        viewerUserId="owner-1"
+      />,
+    )
+    expect(screen.getByText(m.community_social_bot_trigger_badge_approved_only())).toBeInTheDocument()
+
+    // 3. Pending & approved IM delete eyebrows + Removing... spinner
+    let finishDel!: (res: unknown) => void
+    mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finishDel = resolve }))
+    const imDelete = requestFixture({
+      requestId: "req-del-im",
+      action: "delete",
+      provider: "telegram",
+      category: "im",
+      targetTriggerId: "wh-tg-del",
+      targetName: "Telegram Bot",
+      create: undefined,
+    })
+    rerender(<BotTriggerRequestCard request={imDelete} messageId="msg-del-im" viewerUserId="owner-1" />)
+    expect(
+      screen.getByText(m.community_social_bot_trigger_eyebrow_delete_conn({ provider: "Telegram" })),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    await waitFor(() =>
+      expect(screen.getByTestId(tid.botTriggerApprove)).toHaveTextContent(
+        m.community_members_removing(),
+      ),
+    )
+    finishDel({ botTrigger: approvedPayload(imDelete, "wh-tg-del") })
+    await waitFor(() =>
+      expect(
+        screen.getByText(m.community_social_bot_trigger_eyebrow_conn_removal({ provider: "Telegram" })),
+      ).toBeInTheDocument(),
+    )
+
+    // 4. Allowing... spinner
+    let finishAllow!: (res: unknown) => void
+    mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finishAllow = resolve }))
+    const imAllow = requestFixture({
+      requestId: "req-allow-spin",
+      action: "allow_sender",
+      provider: "telegram",
+      category: "im",
+      targetTriggerId: "wh-tg-1",
+      targetName: "Telegram Bot",
+      create: undefined,
+      allowSender: { senderId: "u_42" },
+    })
+    rerender(<BotTriggerRequestCard request={imAllow} messageId="msg-allow-spin" viewerUserId="owner-1" />)
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    await waitFor(() =>
+      expect(screen.getByTestId(tid.botTriggerApprove)).toHaveTextContent(
+        m.community_bots_trigger_allowing(),
+      ),
+    )
+    finishAllow({ botTrigger: approvedPayload(imAllow, "wh-tg-1", { added: true }) })
+    await waitFor(() => expect(screen.queryByTestId(tid.botTriggerApprove)).toBeNull())
+
+    // 5. Credentials panel SetupStepsList toggle
+    const ghCreate = requestFixture({
+      requestId: "req-gh-steps",
+      action: "create",
+      provider: "github",
+      category: "webhook",
+      targetName: "GitHub CI",
+      create: { name: "GitHub CI", instruction: "" },
+    })
+    mocks.request.mockResolvedValueOnce({
+      botTrigger: approvedPayload(ghCreate, "wh-gh-s"),
+      webhook: webhookFixture({ id: "wh-gh-s", provider: "github", name: "GitHub CI" }),
+      webhookUrl: "https://alook.test/api/webhooks/bot/gh_s",
+      signingSecret: "whsec_steps_1234",
+    })
+    rerender(<BotTriggerRequestCard request={ghCreate} messageId="msg-gh-steps" viewerUserId="owner-1" />)
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    await waitFor(() => expect(screen.getByTestId(tid.botTriggerCredentialsPanel)).toBeInTheDocument())
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: m.community_social_bot_trigger_setup_steps({ provider: "GitHub" }),
+      }),
+    )
+    expect(screen.getByText(m.community_bots_webhook_provider_step_github_1())).toBeInTheDocument()
+
+    // 6. Approved email with machineName shows via-machine subtitle
+    const gmConnected = approvedPayload(
+      gmailRequest({
+        requestId: "req-gm-via",
+        action: "create",
+        create: { name: "Work Gmail", instruction: "", accountEmail: "owner@gmail.com" },
+      }),
+      "wh-gm-via",
+      { connectionStatus: "connected", accountEmail: "owner@gmail.com", machineName: "Studio Mac" },
+    )
+    rerender(<BotTriggerRequestCard request={gmConnected} messageId="msg-gm-via" viewerUserId="owner-1" />)
+    expect(
+      screen.getByText(
+        new RegExp(m.community_bots_trigger_subtitle_via_machine({ machine: "Studio Mac" })),
+      ),
+    ).toBeInTheDocument()
+
+    // 7. WeChat QR start failure shows localized fallback error
+    const wxApproved = approvedPayload(
+      requestFixture({
+        requestId: "req-wx-qrerr",
+        action: "create",
+        provider: "wechat",
+        category: "im",
+        transport: "daemon_poll",
+        targetName: "WeChat",
+        create: { name: "WeChat", instruction: "" },
+      }),
+      "wh-wx-qrerr",
+    )
+    mocks.request.mockRejectedValueOnce("non-error")
+    rerender(<BotTriggerRequestCard request={wxApproved} messageId="msg-wx-qrerr" viewerUserId="owner-1" />)
+    fireEvent.click(screen.getByTestId(tid.botTriggerQrOpen))
+    fireEvent.click(screen.getByTestId(tid.botTriggerQrGenerate))
+    await waitFor(() =>
+      expect(screen.getByTestId(tid.botTriggerQrStatus)).toHaveTextContent(
+        m.community_bots_webhook_err_wechat_qr(),
+      ),
+    )
   })
 })

@@ -1,7 +1,14 @@
 import React, { useState } from "react"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import { fireEvent, render, within } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
+import {
+  formatEmailOutboundPolicyLabel,
+  formatEmailReadScopeLabel,
+  validateEmailCredentials,
+} from "./bot-email-trigger-fields"
 import {
   BotWebhookFilterBadges,
   BotWebhookFilterFields,
@@ -275,6 +282,78 @@ describe("BotWebhookFilterFields", () => {
       ok: true,
       payloadFilter: null,
       coalesce: { windowSec: 60, keyPath: null },
+    })
+  })
+
+  afterEach(() => {
+    setLocale("en", { reload: false })
+  })
+
+  it("localizes generic event hint, blank contains rule error, and email trigger helpers", () => {
+    setLocale("zh-CN", { reload: false })
+    const genericView = render(
+      <BotWebhookFilterFields
+        provider="generic"
+        eventFilterText=""
+        onEventFilterChange={() => {}}
+        draft={createWebhookFilterDraft()}
+        onChange={() => {}}
+        disabled={false}
+      />,
+    )
+    expect(genericView.getByText(m.community_bots_webhook_events_default_hint())).toBeInTheDocument()
+    genericView.unmount()
+
+    expect(
+      serializeWebhookFilterDraft({
+        payloadMatch: "all",
+        payloadRules: [{ id: "r1", path: "a.b", op: "contains", value: "   ", existsValue: true }],
+        coalesceWindowSec: "",
+        coalesceKeyPath: "",
+      }),
+    ).toEqual({
+      ok: false,
+      error: m.community_bots_webhook_err_rule_value_required({ index: 1 }),
+    })
+
+    // Exceeds BotWebhookPayloadFilterSchema max-rules cap (16) -> triggers schema error path
+    const tooManyRules = Array.from({ length: 17 }, (_, i) => ({
+      id: `r${i}`,
+      path: `a.k${i}`,
+      op: "eq" as const,
+      value: "v",
+      existsValue: true,
+    }))
+    const payloadSchemaFail = serializeWebhookFilterDraft({
+      payloadMatch: "all",
+      payloadRules: tooManyRules,
+      coalesceWindowSec: "",
+      coalesceKeyPath: "",
+    })
+    expect(payloadSchemaFail.ok).toBe(false)
+
+    // Coalesce window out of schema range (numeric string that passes whole-number but fails range)
+    const coalesceRangeFail = serializeWebhookFilterDraft({
+      payloadMatch: "all",
+      payloadRules: [],
+      coalesceWindowSec: "5",
+      coalesceKeyPath: "",
+    })
+    expect(coalesceRangeFail.ok).toBe(false)
+
+    expect(formatEmailOutboundPolicyLabel("auto_send")).toBe(
+      m.community_bots_email_outbound_auto_label(),
+    )
+    expect(formatEmailReadScopeLabel("folder")).toBe(
+      m.community_bots_email_trigger_scope_entire_folder(),
+    )
+    expect(validateEmailCredentials("not-an-email", "abcd efgh ijkl mnop")).toEqual({
+      ok: false,
+      error: m.community_bots_email_trigger_err_invalid_gmail(),
+    })
+    expect(validateEmailCredentials("ops@gmail.com", "short")).toEqual({
+      ok: false,
+      error: m.community_bots_email_trigger_err_password_length(),
     })
   })
 })

@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { common_label_name } from "#paraglide/messages/common_label_name"
 import {
   community_bots_webhook_security_key_label,
@@ -51,6 +52,7 @@ import {
   formatEmailReadScopeLabel,
 } from "@/components/community/bots/bot-email-trigger-fields"
 import { DisclosureToggle, TriggerProposalFilterDetails } from "@/components/community/bots/bot-trigger-shared"
+import { getWebhookProviderLabel } from "@/lib/community/bots/webhook-provider-copy"
 import { cn } from "@/lib/utils"
 
 function resolvedDetailsToggleLabel(open: boolean, ruleCount: number): string {
@@ -127,17 +129,28 @@ export function BotTriggerProposalDetails({
   if (request.action === "create" && request.create) {
     const spec = request.create
     const badges = [
-      spec.feishuRegion && (spec.feishuRegion === "global" ? "Lark" : "Feishu"),
-      spec.accessPolicy && (spec.accessPolicy === "anyone" ? "Anyone can message" : "Approved senders only"),
-      meta.category === "im" && meta.supportsGroups && spec.requireMentionInGroups !== undefined
-        && (spec.requireMentionInGroups ? "Groups: @mention only" : "Groups: all messages"),
-      spec.requireSecret === true && "Security key enabled",
-      request.provider === "wechat" && "1:1 DMs via QR login",
+      spec.feishuRegion && getWebhookProviderLabel(spec.feishuRegion === "global" ? "lark" : "feishu"),
+      spec.accessPolicy &&
+        (spec.accessPolicy === "anyone"
+          ? m.community_social_bot_trigger_badge_anyone()
+          : m.community_social_bot_trigger_badge_approved_only()),
+      meta.category === "im" &&
+        meta.supportsGroups &&
+        spec.requireMentionInGroups !== undefined &&
+        (spec.requireMentionInGroups
+          ? m.community_social_bot_trigger_badge_groups_mention()
+          : m.community_social_bot_trigger_badge_groups_all()),
+      spec.requireSecret === true && m.community_social_bot_trigger_badge_key_enabled(),
+      request.provider === "wechat" && m.community_social_bot_trigger_badge_wechat_qr(),
       ...(meta.category === "email"
         ? [
             formatEmailOutboundPolicyLabel(spec.outboundPolicy),
-            `Folder: ${formatEmailFolderLabel(spec.folderOrLabel)}`,
-            `Read: ${formatEmailReadScopeLabel(spec.readScope)}`,
+            m.community_social_bot_trigger_badge_folder({
+              folder: formatEmailFolderLabel(spec.folderOrLabel),
+            }),
+            m.community_social_bot_trigger_badge_read_scope({
+              scope: formatEmailReadScopeLabel(spec.readScope),
+            }),
           ]
         : []),
     ].filter((item): item is string => Boolean(item))
@@ -215,12 +228,14 @@ export function BotTriggerProposalDetails({
       u.enabled !== undefined && {
         key: "enabled",
         label: community_settings_profile_status_label(),
-        value: u.enabled ? "Turn on" : "Pause",
+        value: u.enabled
+          ? m.community_social_bot_trigger_turn_on()
+          : m.home_faq_replay_pause(),
       },
       u.feishuRegion !== undefined && {
         key: "feishuRegion",
         label: community_social_bot_trigger_region(),
-        value: u.feishuRegion === "global" ? "Lark" : "Feishu",
+        value: getWebhookProviderLabel(u.feishuRegion === "global" ? "lark" : "feishu"),
       },
       u.feishuAppId !== undefined && {
         key: "feishuAppId",
@@ -231,17 +246,23 @@ export function BotTriggerProposalDetails({
       u.accessPolicy !== undefined && {
         key: "accessPolicy",
         label: community_settings_trust_tab_access(),
-        value: u.accessPolicy === "anyone" ? "Anyone" : "Approved senders only",
+        value: u.accessPolicy === "anyone"
+          ? m.community_bots_webhook_anyone()
+          : m.community_social_bot_trigger_badge_approved_only(),
       },
       u.requireMentionInGroups !== undefined && {
         key: "requireMentionInGroups",
         label: community_social_bot_trigger_groups(),
-        value: u.requireMentionInGroups ? "@mention only" : "All messages",
+        value: u.requireMentionInGroups
+          ? m.community_social_bot_trigger_mention_only()
+          : m.community_settings_trust_notif_all(),
       },
       u.requireSecret !== undefined && {
         key: "requireSecret",
         label: community_bots_webhook_security_key_label(),
-        value: u.requireSecret ? "Enable" : "Disable",
+        value: u.requireSecret
+          ? m.community_social_bot_trigger_enable()
+          : m.community_social_bot_trigger_disable(),
       },
       u.rotateCredentials && {
         key: "rotate",
@@ -252,14 +273,14 @@ export function BotTriggerProposalDetails({
         key: "updateCreds",
         label: community_social_bot_trigger_login_details(),
         value: meta.category === "email"
-          ? "Update Google App Password"
+          ? m.community_social_bot_trigger_update_gmail_password()
           : request.provider === "wechat"
             ? community_social_bot_trigger_wechat_reconnect()
             : meta.secretMode === "generated"
               ? community_social_bot_trigger_rotate_link_key()
               : showSecretInputs
-                ? "Update key (you'll enter it below)"
-                : "Update key",
+                ? m.community_social_bot_trigger_update_key_below()
+                : m.community_social_bot_trigger_update_key(),
       },
       u.accountEmail !== undefined && {
         key: "accountEmail",
@@ -285,7 +306,7 @@ export function BotTriggerProposalDetails({
       u.regeneratePairingCode && {
         key: "pairing",
         label: community_social_bot_trigger_pairing(),
-        value: "Generate new 6-digit code",
+        value: m.community_social_bot_trigger_generate_code(),
       },
     ]
     const rows = candidateRows.filter((row): row is ProposalRow => Boolean(row))
@@ -352,9 +373,17 @@ export function BotTriggerProposalDetails({
   if (request.action === "allow_sender" && request.allowSender) {
     const { senderId, senderLabel, chatLabel } = request.allowSender
     const items: Array<[string, string, boolean]> = [
-      [request.category === "email" ? "Email address" : "Sender ID", senderId, true],
-      ...(senderLabel ? [["Sender", senderLabel, false] as [string, string, boolean]] : []),
-      ...(chatLabel ? [["Chat", chatLabel, false] as [string, string, boolean]] : []),
+      [
+        request.category === "email"
+          ? m.legal_privacy_personal_item_email()
+          : m.community_social_bot_trigger_sender_id(),
+        senderId,
+        true,
+      ],
+      ...(senderLabel
+        ? [[m.community_social_bot_trigger_sender_label(), senderLabel, false] as [string, string, boolean]]
+        : []),
+      ...(chatLabel ? [[m.home_demo_chat(), chatLabel, false] as [string, string, boolean]] : []),
     ]
     return (
       <dl className="space-y-1.5 pt-1 text-xs">
@@ -368,7 +397,9 @@ export function BotTriggerProposalDetails({
       <div className="rounded-lg border border-destructive/25 bg-destructive/5 p-2.5 text-xs leading-5 text-destructive">
         {community_social_bot_trigger_delete_prefix()}{" "}
         <span className="font-medium">{request.targetName}</span>
-        {community_social_bot_trigger_delete_suffix({ provider: meta.label })}
+        {community_social_bot_trigger_delete_suffix({
+          provider: getWebhookProviderLabel(request.provider),
+        })}
       </div>
     )
   }
