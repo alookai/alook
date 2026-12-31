@@ -604,9 +604,9 @@ describe("viewer-centric message chain folding", () => {
     const withoutReply: FlatItem = { ...withReply, replyTo: undefined }
     const expanded: FlatItem = { ...withReply, expanded: true }
 
-    expect(resolveItemHeightFingerprint(withReply)).toBe("mcf:0:3:1:1")
-    expect(resolveItemHeightFingerprint(withoutReply)).toBe("mcf:0:3:1:0")
-    expect(resolveItemHeightFingerprint(expanded)).toBe("mcf:1:3:1:1")
+    expect(resolveItemHeightFingerprint(withReply)).toBe("mcf:0:1:1")
+    expect(resolveItemHeightFingerprint(withoutReply)).toBe("mcf:0:1:0")
+    expect(resolveItemHeightFingerprint(expanded)).toBe("mcf:1:1:1")
     expect(resolveItemCacheKey(withReply)).not.toBe(resolveItemCacheKey(withoutReply))
     expect(estimateFlatItemSize(withReply, 640, 1)).toBe(66)
     expect(estimateFlatItemSize(withoutReply, 640, 1)).toBe(40)
