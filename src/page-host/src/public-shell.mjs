@@ -187,7 +187,30 @@ export function renderPublicSharePageResponse(input, extraHeaders = {}) {
   const directUrl = input.directUrl;
   const preconnects = contentOrigin ? `<link rel="preconnect" href="${escapeHtml(contentOrigin)}">` : "";
 
-  const configJson = escapeScriptJson({ token: input.token, contentOrigin: contentOrigin || "" });
+  const isLive = Boolean(input.isLive);
+  const liveTicket = typeof input.liveTicket === "string" && input.liveTicket ? input.liveTicket : null;
+  const configJson = escapeScriptJson({
+    token: input.token, contentOrigin: contentOrigin || "", ...(isLive ? { isLive: true, liveTicket } : {}),
+  });
+  const liveMsgJs = isLive ? `
+    if(m.method==='live.ticket'){
+      if(!cfg.isLive)return replyFrame(m.id,false,{code:'NOT_LIVE',message:'Live disabled'});
+      fetch('/api/public/pages/'+encodeURIComponent(cfg.token)+'/viewer-token',{method:'POST',credentials:'omit'})
+        .then(function(r){if(!r.ok)throw 0;return r.json();})
+        .then(function(d){
+          if(!d||!d.liveTicket)throw 0;
+          cfg.liveTicket=d.liveTicket;
+          replyFrame(m.id,true,{liveTicket:d.liveTicket,isLive:Boolean(d.isLive)});
+        })
+        .catch(function(){replyFrame(m.id,false,{code:'TICKET_FAILED',message:'Could not refresh live ticket'});});
+      return;
+    }` : `
+    if(m.method==='live.ticket')return replyFrame(m.id,false,{code:'NOT_LIVE',message:'Live disabled'});`;
+  const initLiveFields = isLive
+    ? "isLive:Boolean(cfg.isLive),liveTicket:cfg.liveTicket" : "isLive:false,liveTicket:null";
+  const liveRetryJs = isLive ? `
+          cfg.isLive=Boolean(data&&data.isLive);
+          cfg.liveTicket=data&&typeof data.liveTicket==='string'?data.liveTicket:null;` : "";
   const scriptBody = `
 (function(){
   var cfg=${configJson};
@@ -195,8 +218,7 @@ export function renderPublicSharePageResponse(input, extraHeaders = {}) {
   var overlay=document.getElementById('alook-public-loading');
   var errBox=document.getElementById('alook-public-error');
   var retryBtn=document.getElementById('alook-public-retry');
-  var revealed=false;
-  var fallbackTimer=null;
+  var revealed=false,fallbackTimer=null;
   function reveal(){
     if(revealed)return;
     revealed=true;
@@ -215,12 +237,19 @@ export function renderPublicSharePageResponse(input, extraHeaders = {}) {
     if(errBox)errBox.hidden=false;
   }
   function replyFrame(id,ok,payload){
-    if(frame&&frame.contentWindow&&cfg.contentOrigin)frame.contentWindow.postMessage(ok?{channel:'alook-page-v1',id:id,ok:true,result:payload}:{channel:'alook-page-v1',id:id,ok:false,error:payload},cfg.contentOrigin);
+    if(frame&&frame.contentWindow&&cfg.contentOrigin){
+      var msg=ok?{channel:'alook-page-v1',id:id,ok:true,result:payload}
+        :{channel:'alook-page-v1',id:id,ok:false,error:payload};
+      frame.contentWindow.postMessage(msg,cfg.contentOrigin);
+    }
   }
   window.addEventListener('message',function(e){
     var m=e.data;
-    if(!frame||e.source!==frame.contentWindow||!cfg.contentOrigin||e.origin!==cfg.contentOrigin||!m||typeof m!=='object'||m.channel!=='alook-page-v1'||typeof m.id!=='string')return;
-    if(m.method==='init')return replyFrame(m.id,true,{mode:'public',canWrite:false,canSend:false,botName:null});
+    if(!frame||e.source!==frame.contentWindow||!cfg.contentOrigin||e.origin!==cfg.contentOrigin)return;
+    if(!m||typeof m!=='object'||m.channel!=='alook-page-v1'||typeof m.id!=='string')return;
+    if(m.method==='init'){
+      return replyFrame(m.id,true,{mode:'public',canWrite:false,canSend:false,botName:null,${initLiveFields}});
+    }${liveMsgJs}
     if(m.method==='state.get'){
       fetch('/api/public/pages/'+encodeURIComponent(cfg.token)+'/state',{method:'GET',credentials:'omit'})
         .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
@@ -237,11 +266,12 @@ export function renderPublicSharePageResponse(input, extraHeaders = {}) {
       fetch('/api/public/pages/'+encodeURIComponent(cfg.token)+'/viewer-token',{method:'POST',credentials:'omit'})
         .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
         .then(function(data){
-          revealed=false;
+          revealed=false;${liveRetryJs}
           if(errBox)errBox.hidden=true;
           if(overlay){overlay.classList.remove('fade-out');overlay.hidden=false;}
           if(frame){frame.hidden=false;frame.dataset.visible='false';frame.setAttribute('aria-hidden','true');}
-          if(data.directUrl&&data.contentOrigin&&typeof data.directUrl==='string'&&data.directUrl.indexOf(data.contentOrigin+'/')===0&&frame){
+          if(data.directUrl&&data.contentOrigin&&typeof data.directUrl==='string'
+            &&data.directUrl.indexOf(data.contentOrigin+'/')===0&&frame){
             frame.src=data.directUrl;
           }else{
             throw new Error('Untrusted origin');

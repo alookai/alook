@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { mapWithConcurrency } from "@alook/shared/concurrency";
+import { assertNoPageSecrets } from "./page-secret-scan.js";
 import { archiveKeeps, createPageZip, foldedName, type PageZipInputEntry } from "./page-zip.js";
 
 const PAGE_ARCHIVE_LIMITS = { compressed: 16 * 1024 * 1024, expanded: 32 * 1024 * 1024, files: 2000 } as const;
@@ -126,6 +127,8 @@ export async function preparePageDirectory(directory: string) {
   if (!byPath.has("index.html")) {
     throw new Error("Static HTML Page directory requires root index.html");
   }
+
+  assertNoPageSecrets(entries);
 
   const bytes = createPageZip(entries, "page");
   if (bytes.byteLength > PAGE_ARCHIVE_LIMITS.compressed) {

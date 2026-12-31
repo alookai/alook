@@ -169,8 +169,8 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("alook.sendReply");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Alook Page — Dashboard");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("$ALOOK_CLI page upload --dashboard <dashboard.json>");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Custom living boards updated in place");
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("full-screen / multi-file HTML/CSS/JS artifacts needing a standalone shareable URL");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Custom static or live-KV boards/apps updated in place");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("standalone shareable HTML/CSS/JS pages");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Collaborative Markdown Docs that humans edit online");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("$ALOOK_CLI page write --id <page_id> --dir <dir>");
     const surfaceSection = ALOOK_RICH_FORMAT_GUIDE_CONTENT.slice(surfaceIdx, genuiIdx);
@@ -336,5 +336,31 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_DOC_GUIDE_CONTENT).toContain("confirm with your owner before enabling a recurring watcher");
     expect(ALOOK_DOC_GUIDE_CONTENT).toContain("$ALOOK_CLI platform trigger local create -h");
     expect(ALOOK_DOC_GUIDE_CONTENT).toContain("$ALOOK_CLI platform trigger local test --file ./watch.ts");
+  });
+
+  it("documents HTML Live KV, literal SDK detection, and secret scan in alook-rich-format.md", () => {
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Doc, Slides, Dashboard, or HTML (static or live-KV)");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("**Alook Page — HTML**");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).not.toContain("**Alook Page — Static HTML**");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("- **HTML Alook Page (static or dynamic)**:");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(
+      "Never bundle secrets (`page upload/write --dir` rejects API keys/tokens/private keys).",
+    );
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(
+      "literal `window.alook.kv` / `alook.kv` / `alook?.kv` (no destructuring)",
+    );
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("`kv.subscribe(cb)`");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain('`{type:"all",entries}`');
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain('`{type:"kv",op:"set"|"inc"|"del",key,value?}`');
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(
+      "live KV works on public links while public sharing is on, disabling disconnects",
+    );
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("`alook.ready()` resolves host info (`{isLive}`");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(
+      "`alook.send({ text })` notifies the creator bot (in-app only; rejects on public links).",
+    );
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).not.toContain("- **Static HTML Alook Page**:");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).not.toContain("public links are read-only");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).not.toContain("page state get");
   });
 });

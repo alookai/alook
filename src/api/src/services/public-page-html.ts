@@ -21,6 +21,8 @@ export interface ApiPublicPageHtmlInput {
   title: string
   directUrl: string
   contentOrigin: string
+  isLive?: boolean
+  liveTicket?: string
 }
 
 function escapeHtml(value: string): string {
@@ -148,34 +150,47 @@ export function renderPublicPageResponse(input: ApiPublicPageHtmlInput): Respons
   const escapedTitle = escapeHtml(input.title)
   const preconnects = `<link rel="preconnect" href="${escapeHtml(input.contentOrigin)}">`
 
+  const isLive = Boolean(input.isLive)
   const configJson = escapeScriptJson({
     token: input.token,
     contentOrigin: input.contentOrigin,
+    ...(isLive ? { isLive: true, liveTicket: input.liveTicket || null } : {}),
   })
+  const initReplyJs = isLive
+    ? `{mode:'public',canWrite:false,canSend:false,botName:null,isLive:Boolean(cfg.isLive),liveTicket:cfg.liveTicket}`
+    : `{mode:'public',canWrite:false,canSend:false,botName:null,isLive:false,liveTicket:null}`
+  const liveMsgJs = isLive ? `
+    if(m.method==='live.ticket'){
+      if(!cfg.isLive)return rp(m.id,false,{code:'NOT_LIVE',message:'Live disabled'});
+      return void fetch(base+'/viewer-token',{method:'POST',credentials:'omit'})
+        .then(function(r){if(!r.ok)throw 0;return r.json();})
+        .then(function(d){
+          if(!d||!d.liveTicket)throw 0;
+          cfg.liveTicket=d.liveTicket;
+          rp(m.id,true,{liveTicket:d.liveTicket,isLive:Boolean(d.isLive)});
+        },function(){
+          rp(m.id,false,{code:'TICKET_FAILED',message:'Could not refresh live ticket'});
+        });
+    }` : `
+    if(m.method==='live.ticket')return rp(m.id,false,{code:'NOT_LIVE',message:'Live disabled'});`
+  const liveRetryJs = isLive ? `
+          cfg.isLive=Boolean(data&&data.isLive);
+          cfg.liveTicket=data&&typeof data.liveTicket==='string'?data.liveTicket:null;` : ""
 
   const viewerScript = `
 (function(){
-  var cfg=${configJson};
-  var frame=document.getElementById('alook-public-frame');
-  var overlay=document.getElementById('alook-public-loading');
-  var errBox=document.getElementById('alook-public-error');
-  var retryBtn=document.getElementById('alook-public-retry');
-  var revealed=false;
-  var fallbackTimer=null;
-
+  var cfg=${configJson},$=function(i){return document.getElementById('alook-public-'+i);};
+  var frame=$('frame'),overlay=$('loading'),errBox=$('error'),retryBtn=$('retry'),rv=false,ft=null;
   function reveal(){
-    if(revealed)return;
-    revealed=true;
-    if(fallbackTimer){clearTimeout(fallbackTimer);fallbackTimer=null;}
+    if(rv)return;
+    rv=true;
+    if(ft){clearTimeout(ft);ft=null;}
     if(frame){frame.dataset.visible='true';frame.removeAttribute('aria-hidden');}
     if(overlay){overlay.classList.add('fade-out');setTimeout(function(){overlay.hidden=true;},190);}
   }
-  function armFallback(){
-    if(fallbackTimer)clearTimeout(fallbackTimer);
-    fallbackTimer=setTimeout(reveal,6000);
-  }
+  function arm(){if(ft)clearTimeout(ft);ft=setTimeout(reveal,6000);}
   function showError(){
-    if(fallbackTimer){clearTimeout(fallbackTimer);fallbackTimer=null;}
+    if(ft){clearTimeout(ft);ft=null;}
     if(frame)frame.hidden=true;
     if(overlay)overlay.hidden=true;
     if(errBox)errBox.hidden=false;
@@ -187,7 +202,7 @@ export function renderPublicPageResponse(input: ApiPublicPageHtmlInput): Respons
   window.addEventListener('message',function(e){
     var m=e.data;
     if(!frame||e.source!==frame.contentWindow||!cfg.contentOrigin||e.origin!==cfg.contentOrigin||!m||typeof m!=='object'||m.channel!==ch||typeof m.id!=='string')return;
-    if(m.method==='init')return rp(m.id,true,{mode:'public',canWrite:false,canSend:false,botName:null});
+    if(m.method==='init')return rp(m.id,true,${initReplyJs});${liveMsgJs}
     if(m.method==='state.get')return void fetch(base+'/state',{credentials:'omit'}).then(function(r){if(!r.ok)throw 0;return r.json();}).then(function(d){rp(m.id,true,d);},function(){rp(m.id,false,{code:'LOAD_FAILED',message:'Could not load page data'});});
     rp(m.id,false,{code:'READ_ONLY',message:'This shared link is view only'});
   });
@@ -198,7 +213,7 @@ export function renderPublicPageResponse(input: ApiPublicPageHtmlInput): Respons
       fetch(base+'/viewer-token',{method:'POST',credentials:'omit'})
         .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
         .then(function(data){
-          revealed=false;
+          rv=false;${liveRetryJs}
           if(errBox)errBox.hidden=true;
           if(overlay){overlay.classList.remove('fade-out');overlay.hidden=false;}
           if(frame){frame.hidden=false;frame.dataset.visible='false';frame.setAttribute('aria-hidden','true');}
@@ -207,13 +222,13 @@ export function renderPublicPageResponse(input: ApiPublicPageHtmlInput): Respons
           }else{
             throw new Error('Untrusted origin');
           }
-          armFallback();
+          arm();
         })
         .catch(function(){showError();})
         .finally(function(){retryBtn.disabled=false;});
     });
   }
-  armFallback();
+  arm();
 })();`
 
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow">${PUBLIC_FAVICON_HTML}<title>${escapedTitle} · Alook</title>${preconnects}<style nonce="${nonce}">${BASE_CSS}</style></head><body><main class="shell"><iframe id="alook-public-frame" name="${PUBLIC_FRAME_NAME}" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageFrame}" title="${escapedTitle}" src="${escapeHtml(input.directUrl)}" sandbox="${OPEN_ARTIFACT_SANDBOX}" allow="${OPEN_ARTIFACT_FRAME_ALLOW}" referrerpolicy="strict-origin" aria-hidden="true" class="frame"></iframe><div id="alook-public-loading" role="status" aria-live="polite" aria-atomic="true" data-testid="${PUBLIC_PAGE_TESTIDS.publicPageLoading}" class="overlay"><div class="mark" aria-hidden="true">${ALOOK_PUBLIC_LOGO_SVG}</div><div><p class="loading-title">${escapedTitle}</p><p class="loading-label">Opening page…</p></div></div><div id="alook-public-error" class="state" hidden><span class="state-icon" aria-hidden="true">!</span><div><h1>Couldn&apos;t open page</h1><p>This page couldn&apos;t finish loading. Try again in a moment.</p></div><button id="alook-public-retry" type="button" class="btn">Retry</button></div></main>${PUBLIC_BADGE_HTML}<script nonce="${nonce}">${viewerScript.replace(/^\s+/gm, "").replace(/\n/g, "")}${PUBLIC_BADGE_SCRIPT}</script></body></html>`

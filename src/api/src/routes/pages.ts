@@ -917,7 +917,14 @@ export const pagesRoutes = new Hono<AppEnv>()
       }
     } else if (body.publicAccess && updated.publicShareToken) {
       const tokenHash = await queries.communityPage.publicShareTokenHash(updated.publicShareToken)
-      await syncPageHostPublicShare(c.env, updated.artifactId, tokenHash)
+      const synced = await syncPageHostPublicShare(c.env, updated.artifactId, tokenHash)
+      if (!synced) {
+        await queries.communityPage.setPagePublicShareToken(db, pageId, human.userId, existing.publicShareToken)
+        return Response.json(
+          { error: "Failed to sync public share" },
+          { status: 503, headers: PRIVATE_NO_STORE_HEADERS },
+        )
+      }
     }
     return Response.json(
       sharePayload(

@@ -1115,4 +1115,26 @@ describe("pages & public-pages routes", () => {
       headers: makeHumanHeaders({ "X-Alook-Bot-Id": "bot_1" }),
     })).status).toBe(403)
   })
+
+  it("rolls back publicShareToken and returns 503 when syncPageHostPublicShare fails on PATCH /:id/share", async () => {
+    const existing = makePageRecord({ id: "page_sync_fail", type: "page", publicShareToken: "old_tok_123" })
+    const next = { ...existing, publicShareToken: "new_tok_456" }
+    q.communityPage.getOwnedPage.mockResolvedValueOnce(existing)
+    q.communityPage.setPagePublicShareToken.mockResolvedValueOnce(next).mockResolvedValueOnce(existing)
+    const failEnv = {
+      ...env,
+      ALOOK_PAGE_ORIGIN: "https://page.alook.ai",
+      ALOOK_PAGE_SERVICE_KEY: "test-page-host-service-key-32bytes-minimum-ok",
+      ALOOK_PAGE_HOST: { fetch: async () => new Response("down", { status: 503 }) },
+    }
+    const res = await pagesRoutes.request("https://alook.ai/page_sync_fail/share", {
+      method: "PATCH",
+      headers: { Cookie: humanCookie(), "Content-Type": "application/json" },
+      body: JSON.stringify({ publicAccess: true }),
+    }, failEnv)
+    expect(res.status).toBe(503)
+    expect(q.communityPage.setPagePublicShareToken).toHaveBeenLastCalledWith(
+      expect.anything(), "page_sync_fail", "owner_1", "old_tok_123",
+    )
+  })
 })

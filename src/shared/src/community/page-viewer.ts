@@ -102,18 +102,22 @@ export function pageServiceAuthorized(request: Request, secret: string | undefin
 }
 
 type DirectPageOpenResult =
-  | { ok: true; directUrl: string; contentOrigin: string; staticDirect: true; contentVersion?: string }
+  | {
+      ok: true
+      directUrl: string
+      contentOrigin: string
+      staticDirect: true
+      contentVersion?: string
+      isLive: boolean
+      liveTicket?: string
+    }
   | { ok: false; status: 404 | 503 }
 
 async function mintDirectPageOpen(
   binding: PageHostBinding | undefined,
   origin: string,
   secret: string | undefined,
-  input: {
-    artifactId: string
-    subject: string
-    nodeEnv?: string
-  },
+  input: { artifactId: string; subject: string; nodeEnv?: string },
 ): Promise<DirectPageOpenResult> {
   if (!secret || Buffer.byteLength(secret) < 32) return { ok: false, status: 503 }
   const isDev = (input.nodeEnv ?? process.env.NODE_ENV) === "development"
@@ -142,6 +146,8 @@ async function mintDirectPageOpen(
       directUrl?: unknown
       contentOrigin?: unknown
       contentVersion?: unknown
+      isLive?: unknown
+      liveTicket?: unknown
     }
     if (typeof body.directUrl !== "string" || typeof body.contentOrigin !== "string") {
       return { ok: false, status: 503 }
@@ -151,12 +157,16 @@ async function mintDirectPageOpen(
     if (!normalizedOrigin || parsedUrl.origin !== normalizedOrigin || parsedUrl.username || parsedUrl.password) {
       return { ok: false, status: 503 }
     }
+    const str = (v: unknown) => (typeof v === "string" && v ? v : undefined)
+    const liveTicket = str(body.liveTicket)
     return {
       ok: true,
       directUrl: parsedUrl.href,
       contentOrigin: normalizedOrigin,
       staticDirect: true,
-      ...(typeof body.contentVersion === "string" && body.contentVersion ? { contentVersion: body.contentVersion } : {}),
+      ...(str(body.contentVersion) ? { contentVersion: body.contentVersion as string } : {}),
+      isLive: body.isLive === true,
+      ...(liveTicket ? { liveTicket } : {}),
     }
   } catch {
     return { ok: false, status: 503 }
@@ -229,6 +239,8 @@ export async function issuePageViewer(
     canWrite: isInteractivePage && access.canWrite,
     canSend: creatorBot !== null,
     botName: creatorBot?.name ?? null,
+    isLive: direct.isLive,
+    ...(direct.liveTicket ? { liveTicket: direct.liveTicket } : {}),
   }
 }
 
@@ -269,6 +281,8 @@ export async function issuePublicPageViewer(
     contentOrigin: direct.contentOrigin,
     allowedOrigins: [direct.contentOrigin],
     expiresAt,
+    isLive: direct.isLive,
+    ...(direct.liveTicket ? { liveTicket: direct.liveTicket } : {}),
   }
 }
 
@@ -276,9 +290,11 @@ export async function syncPageHostPublicShare(
   env: PageHostEnv,
   artifactId: string,
   tokenHash: string,
-): Promise<void> {
+): Promise<boolean> {
   const origin = pageHostOrigin(env.ALOOK_PAGE_ORIGIN)
-  if (!origin || !env.ALOOK_PAGE_SERVICE_KEY || Buffer.byteLength(env.ALOOK_PAGE_SERVICE_KEY) < 32) return
+  if (!origin || !env.ALOOK_PAGE_SERVICE_KEY || Buffer.byteLength(env.ALOOK_PAGE_SERVICE_KEY) < 32) {
+    return true
+  }
   try {
     const response = await fetchPageHost(
       env.ALOOK_PAGE_HOST,
@@ -296,8 +312,9 @@ export async function syncPageHostPublicShare(
       env.NODE_ENV,
     )
     await response.body?.cancel()
+    return response.ok
   } catch {
-    // Best-effort; page-host resolves lazily via /public-resolve on first miss.
+    return false
   }
 }
 

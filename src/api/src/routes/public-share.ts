@@ -189,6 +189,8 @@ export const publicShareRoutes = new Hono<AppEnv>().get("/:token", async (c) => 
     title: result.title,
     directUrl: result.directUrl,
     contentOrigin: result.contentOrigin,
+    isLive: result.isLive,
+    liveTicket: result.liveTicket,
   })
 }).get("/:token/assets/:name", async (c) => {
   const token = c.req.param("token")
