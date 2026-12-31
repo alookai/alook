@@ -9,7 +9,9 @@ static NSString * const kAlookNativeClientValue = @"native";
 
 static const NSUInteger kAlookMaxBatchEvents = 5;
 static const NSUInteger kAlookMaxStackFrames = 8;
+static const NSUInteger kAlookMaxLeafLeadingFrames = 6;
 static const NSUInteger kAlookMaxCallStackDepth = 64;
+static const NSUInteger kAlookMaxCallStackNodes = 256;
 static const NSUInteger kAlookMaxMessageChars = 256;
 static const NSUInteger kAlookMaxFrameChars = 160;
 static const NSUInteger kAlookMaxBatchBytes = 4 * 1024;
@@ -185,11 +187,44 @@ static NSString *alookRedactText(NSString * _Nullable raw, NSUInteger maxChars) 
     return alookTruncateString(collapsed, maxChars);
 }
 
-static NSArray<NSString *> *alookExtractCallStackFrames(MXCallStackTree * _Nullable callStackTree) {
-    if (callStackTree == nil) {
-        return @[];
+static BOOL alookIsAppBinaryName(NSString *binaryName) {
+    NSString *lower = binaryName.lowercaseString;
+    return [lower isEqualToString:@"alook"]
+        || [lower hasPrefix:@"alook-"]
+        || [lower hasPrefix:@"alook."]
+        || [lower hasPrefix:@"alookliveactivity"]
+        || [lower hasPrefix:@"alooknotificationservice"]
+        || [lower hasPrefix:@"alookshare"];
+}
+
+static NSString *alookFormatCallStackFrame(NSDictionary *frameDict, NSString * _Nonnull * _Nullable outBinary) {
+    id rawBinary = frameDict[@"binaryName"];
+    NSString *binaryName = [rawBinary isKindOfClass:[NSString class]]
+        ? alookSanitizeBinaryName((NSString *)rawBinary)
+        : @"unknown";
+    if (outBinary != NULL) {
+        *outBinary = binaryName;
     }
-    NSData *jsonData = [callStackTree JSONRepresentation];
+    id rawUuid = frameDict[@"binaryUUID"];
+    NSString *binaryUuid = [rawUuid isKindOfClass:[NSString class]]
+        ? alookSanitizeBinaryUUID((NSString *)rawUuid)
+        : nil;
+    id rawOffset = frameDict[@"offsetIntoBinaryTextSegment"];
+    NSString *formatted = nil;
+    if ([rawOffset isKindOfClass:[NSNumber class]]) {
+        unsigned long long offset = [(NSNumber *)rawOffset unsignedLongLongValue];
+        formatted = binaryUuid != nil
+            ? [NSString stringWithFormat:@"%@ [%@] +0x%llx", binaryName, binaryUuid, offset]
+            : [NSString stringWithFormat:@"%@ +0x%llx", binaryName, offset];
+    } else {
+        formatted = binaryUuid != nil
+            ? [NSString stringWithFormat:@"%@ [%@]", binaryName, binaryUuid]
+            : binaryName;
+    }
+    return alookTruncateString(formatted, kAlookMaxFrameChars);
+}
+
+static NSArray<NSString *> *alookExtractCallStackFramesFromJSONData(NSData * _Nullable jsonData) {
     if (jsonData.length == 0) {
         return @[];
     }
@@ -234,62 +269,90 @@ static NSArray<NSString *> *alookExtractCallStackFrames(MXCallStackTree * _Nulla
         return @[];
     }
 
+    // MetricKit MXCallStackTree stores thread entry frames at the root and crashing frames at the leaves.
+    // Find the deepest root-to-leaf path (bounded by depth and node cap) so innermost crash frames are preserved.
     NSMutableArray<NSDictionary *> *worklist = [NSMutableArray array];
     for (NSInteger i = (NSInteger)rootFrames.count - 1; i >= 0; i--) {
         id node = rootFrames[(NSUInteger)i];
         if ([node isKindOfClass:[NSDictionary class]]) {
-            [worklist addObject:@{ @"node": node, @"depth": @0 }];
+            [worklist addObject:@{ @"node": node, @"path": @[ node ] }];
         }
     }
 
-    NSMutableArray<NSString *> *frames = [NSMutableArray arrayWithCapacity:kAlookMaxStackFrames];
-    while (worklist.count > 0 && frames.count < kAlookMaxStackFrames) {
+    NSArray<NSDictionary *> *deepestPath = @[];
+    NSUInteger visited = 0;
+    while (worklist.count > 0 && visited < kAlookMaxCallStackNodes) {
         NSDictionary *entry = worklist.lastObject;
         [worklist removeLastObject];
+        visited += 1;
 
-        NSUInteger depth = [entry[@"depth"] unsignedIntegerValue];
-        if (depth >= kAlookMaxCallStackDepth) {
+        NSDictionary *frameDict = entry[@"node"];
+        NSArray<NSDictionary *> *path = entry[@"path"];
+        if (path.count > deepestPath.count) {
+            deepestPath = path;
+        }
+        if (path.count >= kAlookMaxCallStackDepth) {
             continue;
         }
-        NSDictionary *frameDict = entry[@"node"];
-        id rawBinary = frameDict[@"binaryName"];
-        NSString *binaryName = [rawBinary isKindOfClass:[NSString class]]
-            ? alookSanitizeBinaryName((NSString *)rawBinary)
-            : @"unknown";
-        id rawUuid = frameDict[@"binaryUUID"];
-        NSString *binaryUuid = [rawUuid isKindOfClass:[NSString class]]
-            ? alookSanitizeBinaryUUID((NSString *)rawUuid)
-            : nil;
-        id rawOffset = frameDict[@"offsetIntoBinaryTextSegment"];
-        NSString *formatted = nil;
-        if ([rawOffset isKindOfClass:[NSNumber class]]) {
-            unsigned long long offset = [(NSNumber *)rawOffset unsignedLongLongValue];
-            formatted = binaryUuid != nil
-                ? [NSString stringWithFormat:@"%@ [%@] +0x%llx", binaryName, binaryUuid, offset]
-                : [NSString stringWithFormat:@"%@ +0x%llx", binaryName, offset];
-        } else {
-            formatted = binaryUuid != nil
-                ? [NSString stringWithFormat:@"%@ [%@]", binaryName, binaryUuid]
-                : binaryName;
-        }
-        NSString *cleanFrame = alookTruncateString(formatted, kAlookMaxFrameChars);
-        if (cleanFrame.length > 0) {
-            [frames addObject:cleanFrame];
-        }
-
         id subFramesObj = frameDict[@"subFrames"];
-        if ([subFramesObj isKindOfClass:[NSArray class]] && depth + 1 < kAlookMaxCallStackDepth) {
+        if ([subFramesObj isKindOfClass:[NSArray class]]) {
             NSArray *subFrames = (NSArray *)subFramesObj;
             for (NSInteger i = (NSInteger)subFrames.count - 1; i >= 0; i--) {
                 id child = subFrames[(NSUInteger)i];
                 if ([child isKindOfClass:[NSDictionary class]]) {
-                    [worklist addObject:@{ @"node": child, @"depth": @(depth + 1) }];
+                    NSArray<NSDictionary *> *childPath = [path arrayByAddingObject:(NSDictionary *)child];
+                    [worklist addObject:@{ @"node": child, @"path": childPath }];
                 }
             }
         }
     }
 
-    return [frames copy];
+    if (deepestPath.count == 0) {
+        return @[];
+    }
+
+    NSMutableArray<NSString *> *leafFirstFrames = [NSMutableArray arrayWithCapacity:deepestPath.count];
+    NSMutableArray<NSNumber *> *leafFirstIsApp = [NSMutableArray arrayWithCapacity:deepestPath.count];
+    for (NSInteger i = (NSInteger)deepestPath.count - 1; i >= 0; i--) {
+        NSString *binaryName = @"unknown";
+        NSString *cleanFrame = alookFormatCallStackFrame(deepestPath[(NSUInteger)i], &binaryName);
+        if (cleanFrame.length > 0) {
+            [leafFirstFrames addObject:cleanFrame];
+            [leafFirstIsApp addObject:@(alookIsAppBinaryName(binaryName))];
+        }
+    }
+
+    if (leafFirstFrames.count <= kAlookMaxStackFrames) {
+        return [leafFirstFrames copy];
+    }
+
+    NSMutableArray<NSString *> *selected = [NSMutableArray arrayWithCapacity:kAlookMaxStackFrames];
+    NSMutableArray<NSNumber *> *pickedIndices = [NSMutableArray arrayWithCapacity:kAlookMaxStackFrames];
+    NSUInteger leading = MIN(kAlookMaxLeafLeadingFrames, leafFirstFrames.count);
+    for (NSUInteger i = 0; i < leading; i++) {
+        [selected addObject:leafFirstFrames[i]];
+        [pickedIndices addObject:@(i)];
+    }
+    for (NSUInteger i = leading; i < leafFirstFrames.count && selected.count < kAlookMaxStackFrames; i++) {
+        if ([leafFirstIsApp[i] boolValue]) {
+            [selected addObject:leafFirstFrames[i]];
+            [pickedIndices addObject:@(i)];
+        }
+    }
+    for (NSUInteger i = leading; i < leafFirstFrames.count && selected.count < kAlookMaxStackFrames; i++) {
+        if (![pickedIndices containsObject:@(i)]) {
+            [selected addObject:leafFirstFrames[i]];
+            [pickedIndices addObject:@(i)];
+        }
+    }
+    return [selected copy];
+}
+
+static NSArray<NSString *> *alookExtractCallStackFrames(MXCallStackTree * _Nullable callStackTree) {
+    if (callStackTree == nil) {
+        return @[];
+    }
+    return alookExtractCallStackFramesFromJSONData([callStackTree JSONRepresentation]);
 }
 
 static BOOL alookShouldDeleteForStatusCode(NSInteger statusCode) {
@@ -411,6 +474,10 @@ static NSData * _Nullable alookEncodeBoundedBatch(NSArray<NSDictionary *> *event
     dispatch_async(instance.ioQueue, ^{
         [instance flushPendingCrashOnIoQueueAtPath:copiedPath];
     });
+}
+
++ (NSArray<NSString *> *)extractCallStackFramesFromJSONData:(nullable NSData *)jsonData {
+    return alookExtractCallStackFramesFromJSONData(jsonData);
 }
 
 - (void)registerSubscriberIfNeeded {

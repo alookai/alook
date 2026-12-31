@@ -941,6 +941,44 @@ describe("POST /api/client-errors", () => {
     expect(points[3]!.doubles).toEqual([1, 0])
   })
 
+  it("populates WAE blob20 with 0-PII native crash summary for MXCrashDiagnostic without leaking UUIDs or paths", async () => {
+    spyLogs()
+    const res = await postNativeEvents(
+      [
+        {
+          platform: "ios",
+          kind: "native_exception",
+          appVersion: "26.12.3002",
+          surface: "/other",
+          boundary: "ios_metrickit",
+          name: "MXCrashDiagnostic",
+          code: "metrickit_crash",
+          message: "signal=6 exc=6 code=0 Abort trap",
+          stack: [
+            "libsystem_kernel.dylib [550E8400-E29B-41D4-A716-446655440000] +0x10",
+            "Alook [550E8400-E29B-41D4-A716-446655440000] +0x1a2b3c",
+          ],
+        },
+      ],
+      {
+        "X-Alook-Client": "native",
+        "Content-Type": "application/json",
+        "User-Agent": "AlookNative/26.12.3002 (iOS 26)",
+      },
+    )
+    expect(res.status).toBe(204)
+    expect(writeDataPoint).toHaveBeenCalledTimes(1)
+    const point = writeDataPoint.mock.calls[0]?.[0] as { blobs: string[]; doubles: number[] }
+    expect(point.blobs).toHaveLength(20)
+    expect(point.blobs[0]).toBe("ios")
+    expect(point.blobs[5]).toBe("native_exception")
+    expect(point.blobs[11]).toBe("native_shell")
+    expect(point.blobs[12]).toBe("ios/26")
+    expect(point.blobs.slice(13, 19)).toEqual(["", "", "", "", "", ""])
+    expect(point.blobs[19]).toBe("sig6:exc6:Alook+0x1a2b3c")
+    expect(point.blobs[19]).not.toContain("550E8400")
+  })
+
   it("ingests zero-PII low-severity mobile_push_wake with disjoint WAE tail and rejects invalid fields", async () => {
     const { warnSpy, infoSpy, errSpy } = spyLogs()
 
