@@ -952,4 +952,42 @@ final class MobilePushPluginTests: XCTestCase {
     XCTAssertTrue(serverSpec.bindsSenderAvatar)
     XCTAssertTrue(serverSpec.bindsGroupAvatar)
   }
+
+  func testLiveAvatarCacheEnforcesAllowlistDownsampleLruTtlIsolationAndClear() throws {
+    XCTAssertEqual(
+      alookNormalizeLiveAvatarUrl("https://alook.ai/api/community/users/b1/avatar?v=2&exp=1&sig=s"),
+      "/api/community/users/b1/avatar?v=2"
+    )
+    XCTAssertNil(alookNormalizeLiveAvatarUrl("/api/community/bots/b1/avatar"))
+    XCTAssertNil(alookNormalizeLiveAvatarUrl("https://lh3.googleusercontent.com/a/example"))
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128))
+    let png = renderer.pngData { ctx in
+      UIColor.systemTeal.setFill()
+      ctx.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
+    }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("alook-av-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var now = Date(timeIntervalSince1970: 1_767_000_000)
+    let cache = AlookLiveAvatarCache(directory: dir, now: { now }, maxFiles: 2, maxTotalBytes: 64 * 1024)
+    XCTAssertTrue(cache.store(viewerUserId: "v1", avatarUrl: "/api/community/users/b1/avatar?v=2", imageData: png))
+    let img = cache.loadUIImage(
+      viewerUserId: "v1",
+      avatarUrl: "https://alook.ai/api/community/users/b1/avatar?v=2&sig=x"
+    )
+    XCTAssertNotNil(img)
+    XCTAssertLessThanOrEqual(Int(img?.size.width ?? 999), alookLiveAvatarMaxPixelSize)
+    XCTAssertNil(cache.loadUIImage(viewerUserId: "v2", avatarUrl: "/api/community/users/b1/avatar?v=2"))
+    now.addTimeInterval(10)
+    XCTAssertTrue(cache.store(viewerUserId: "v1", avatarUrl: "/api/community/users/b2/avatar", imageData: png))
+    now.addTimeInterval(10)
+    XCTAssertTrue(cache.store(viewerUserId: "v1", avatarUrl: "/api/community/users/b3/avatar", imageData: png))
+    XCTAssertNil(cache.loadData(viewerUserId: "v1", avatarUrl: "/api/community/users/b1/avatar?v=2"))
+    now.addTimeInterval(alookLiveAvatarTtlSeconds + 10)
+    XCTAssertNil(cache.loadData(viewerUserId: "v1", avatarUrl: "/api/community/users/b3/avatar"))
+    let badName = alookLiveAvatarCacheFileName(viewerUserId: "v1", avatarUrl: "/api/community/users/b4/avatar")!
+    try Data("corrupt".utf8).write(to: dir.appendingPathComponent(badName))
+    XCTAssertNil(cache.loadUIImage(viewerUserId: "v1", avatarUrl: "/api/community/users/b4/avatar"))
+    cache.clearAll()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+  }
 }

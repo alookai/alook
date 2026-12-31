@@ -109,7 +109,10 @@ internal object AlookHomeWidgetUpdater {
                 views.setTextViewText(R.id.widget_small_live_label, if (state.liveCount > 0) "Live" else "0 live")
 
                 val layout = resolveWidgetAvatarSlots(state.liveCount, state.liveBots)
-                val avatars = LiveStatusWidgetRenderer.renderAvatarStackBitmap(layout, isDark, density, 19f)
+                val avatarCache = MobileLiveAvatarCache(context)
+                val avatars = LiveStatusWidgetRenderer.renderAvatarStackBitmap(layout, isDark, density, 19f) {
+                    avatarCache.loadBitmap(viewerUserId, it.avatarUrl)
+                }
                 if (avatars != null) {
                     views.setImageViewBitmap(R.id.widget_small_avatars, avatars)
                     views.setViewVisibility(R.id.widget_small_avatars, View.VISIBLE)
@@ -202,7 +205,10 @@ internal object AlookHomeWidgetUpdater {
                 if (layout.showLiveCluster) {
                     views.setTextViewText(R.id.widget_med_header_label, "Live")
                     views.setViewVisibility(R.id.widget_med_header_label, View.VISIBLE)
-                    val avatars = LiveStatusWidgetRenderer.renderAvatarStackBitmap(layout, isDark, density, 19f)
+                    val avatarCache = MobileLiveAvatarCache(context)
+                    val avatars = LiveStatusWidgetRenderer.renderAvatarStackBitmap(layout, isDark, density, 19f) {
+                        avatarCache.loadBitmap(viewerUserId, it.avatarUrl)
+                    }
                     if (avatars != null) {
                         views.setImageViewBitmap(R.id.widget_med_avatars, avatars)
                         views.setViewVisibility(R.id.widget_med_avatars, View.VISIBLE)

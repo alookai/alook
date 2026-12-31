@@ -18,10 +18,10 @@ use mobile::MobilePush;
 #[cfg(target_os = "ios")]
 pub use mobile::{install_early_delegate, intake_live_deep_link};
 pub use models::{
-    AckActivationRequest, AcknowledgeRequest, Activation, ClearViewerRequest,
-    DismissConversationRequest, DismissRequest, ListenRequest, PermissionResponse,
-    RegistrationSnapshot, SetBadgeRequest, SetDirectReplyTokenRequest, SyncLiveStatusRequest,
-    TriggerHapticRequest, UnlistenRequest,
+    AckActivationRequest, AcknowledgeRequest, Activation, CacheLiveStatusAvatarRequest,
+    ClearViewerRequest, DismissConversationRequest, DismissRequest, ListenRequest,
+    PermissionResponse, RegistrationSnapshot, SetBadgeRequest, SetDirectReplyTokenRequest,
+    SyncLiveStatusRequest, TriggerHapticRequest, UnlistenRequest,
 };
 
 pub trait MobilePushExt<R: Runtime> {

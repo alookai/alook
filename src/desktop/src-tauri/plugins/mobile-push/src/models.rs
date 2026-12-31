@@ -117,3 +117,11 @@ pub struct SyncLiveStatusRequest {
     pub viewer_user_id: String,
     pub snapshot_json: String,
 }
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheLiveStatusAvatarRequest {
+    pub viewer_user_id: String,
+    pub avatar_url: String,
+    pub data_base64: String,
+}

@@ -330,6 +330,7 @@ internal object MobileLiveStatusNotifier {
                 .edit { remove(KEY_LAST_REVISION).remove(KEY_LAST_VIEWER) }
         }
         NotificationManagerCompat.from(context).cancel(LIVE_STATUS_TAG, LIVE_STATUS_ID)
+        runCatching { MobileLiveAvatarCache(context).clearAll() }
         runCatching {
             if (MobileWidgetSnapshotStore(context).clear()) {
                 AlookHomeWidgetUpdater.updateAll(context)
@@ -353,6 +354,9 @@ internal object MobileLiveStatusNotifier {
         clearWidgetWhenViewerMissing: Boolean = true,
     ): Boolean {
         runCatching {
+            if (viewerUserId.isNullOrEmpty() && clearWidgetWhenViewerMissing && snapshot.phase == "ended") {
+                MobileLiveAvatarCache(context).clearAll()
+            }
             val widgetChanged = syncWidgetSnapshotForLiveStatus(
                 MobileWidgetSnapshotStore(context),
                 viewerUserId,

@@ -12,12 +12,18 @@ import {
   type LiveStatusRowV1,
   type LiveStatusSnapshotV1,
 } from "@alook/shared"
+import { webInternalTransport } from "@/lib/alook-sdk"
 import {
   isTaskBlockedByViewer,
   type BotTask,
 } from "@/lib/community/models/bot-task"
 import type { ActiveSessionsSnapshot } from "@/lib/community/rail/active-sessions-model"
-import { createCoalescedTauriInvoker } from "./tauri-coalesced-invoke"
+import {
+  createCoalescedTauriInvoker,
+  currentTauriInvoke,
+  isUnsupportedTauriCommandError,
+  type TauriInvokeFn,
+} from "./tauri-coalesced-invoke"
 
 const BOT_AVATAR_PATH_RE = /^\/api\/community\/bots\/([A-Za-z0-9_-]{1,128})\/avatar(?:\?v=([1-9]\d*))?$/
 
@@ -196,6 +202,76 @@ const enqueueLiveStatusSync = createCoalescedTauriInvoker<
   },
 })
 
+type AvatarCacheState = { synced: Set<string>; inFlight: Set<string>; unsupported: boolean }
+const avatarStates = new WeakMap<TauriInvokeFn, AvatarCacheState>()
+const fallbackAvatarState: AvatarCacheState = { synced: new Set(), inFlight: new Set(), unsupported: false }
+
+function getAvatarState(): AvatarCacheState {
+  const ref = currentTauriInvoke()
+  if (!ref) return fallbackAvatarState
+  const existing = avatarStates.get(ref)
+  if (existing) return existing
+  const created: AvatarCacheState = { synced: new Set(), inFlight: new Set(), unsupported: false }
+  avatarStates.set(ref, created)
+  return created
+}
+
+async function encodeAvatarBlobToJpegBase64(blob: Blob): Promise<string | null> {
+  if (typeof createImageBitmap !== "function" || typeof document === "undefined") return null
+  const bitmap = await createImageBitmap(blob)
+  try {
+    const side = Math.min(bitmap.width, bitmap.height)
+    const size = Math.min(side, 64)
+    const canvas = document.createElement("canvas")
+    canvas.width = size
+    canvas.height = size
+    const ctx = size > 0 ? canvas.getContext("2d") : null
+    if (!ctx) return null
+    ctx.drawImage(
+      bitmap, Math.floor((bitmap.width - side) / 2), Math.floor((bitmap.height - side) / 2),
+      side, side, 0, 0, size, size,
+    )
+    const prefix = "data:image/jpeg;base64,"
+    for (const quality of [0.8, 0.6, 0.45]) {
+      const dataUrl = canvas.toDataURL("image/jpeg", quality)
+      if (!dataUrl.startsWith(prefix)) continue
+      const b64 = dataUrl.slice(prefix.length)
+      const byteLen = Math.floor((b64.length * 3) / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0)
+      if (byteLen > 0 && byteLen <= 16_384) return b64
+    }
+    return null
+  } finally {
+    bitmap.close?.()
+  }
+}
+
+async function prefetchLiveStatusAvatars(viewerUserId: string, liveBots: readonly LiveStatusBotV1[]): Promise<void> {
+  const state = getAvatarState()
+  if (state.unsupported) return
+  for (const { avatarUrl } of liveBots) {
+    if (!avatarUrl || !isValidLiveStatusAvatarUrl(avatarUrl)) continue
+    const key = `${viewerUserId}:${avatarUrl}`
+    if (state.synced.has(key) || state.inFlight.has(key)) continue
+    state.inFlight.add(key)
+    try {
+      const res = await webInternalTransport.fetchLiveStatusAvatar(avatarUrl)
+      if (!res.ok || !(res.headers?.get("content-type")?.toLowerCase() ?? "").startsWith("image/")) continue
+      const dataBase64 = await encodeAvatarBlobToJpegBase64(await res.blob())
+      if (!dataBase64 || state.unsupported) continue
+      await tauriInvoke("mobile_live_status_cache_avatar", { viewerUserId, avatarUrl, dataBase64 })
+      if (state.synced.size >= 128) state.synced.clear()
+      state.synced.add(key)
+    } catch (error) {
+      if (isUnsupportedTauriCommandError(error)) {
+        state.unsupported = true
+        return
+      }
+    } finally {
+      state.inFlight.delete(key)
+    }
+  }
+}
+
 export async function syncMobileLiveStatus(
   viewerUserId: string,
   snapshot: LiveStatusSnapshotV1,
@@ -204,9 +280,13 @@ export async function syncMobileLiveStatus(
   if (!isTauri() || !isMobile()) return
   const key = `${viewerUserId}:${hashLiveStatusSnapshot(snapshot)}`
   await enqueueLiveStatusSync({ viewerUserId, snapshot }, key, Boolean(options?.force))
+  if (viewerUserId && snapshot.liveBots.length > 0) {
+    void prefetchLiveStatusAvatars(viewerUserId, snapshot.liveBots)
+  }
 }
 
 export async function clearMobileLiveStatus(viewerUserId = ""): Promise<void> {
+  getAvatarState().synced.clear()
   const ended = buildLiveStatusSnapshot({
     revision: 1,
     updatedAtMs: Date.now(),

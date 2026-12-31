@@ -404,6 +404,15 @@ class AlookFirebaseMessagingService : FirebaseMessagingService() {
         } else {
             null
         }
+        if (avatarBitmap != null && route.viewerUserId != null) {
+            runCatching {
+                if (MobileLiveAvatarCache(applicationContext)
+                        .storeBitmap(route.viewerUserId, data["senderAvatarUrl"], avatarBitmap)
+                ) {
+                    AlookHomeWidgetUpdater.updateAll(applicationContext)
+                }
+            }
+        }
         val mediaThumb = if (isRich) {
             MobilePushMediaFetcher.fetchThumbnail(data["mediaThumbUrl"], apiBaseUrl)
         } else {
