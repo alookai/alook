@@ -1,9 +1,11 @@
 import React from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, setupUser, waitFor } from "@/test/react-dom-harness"
-import { useQueryClient } from "@tanstack/react-query"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, setupUser, waitFor, within } from "@/test/react-dom-harness"
+import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { renderCommunity as render } from "@/test/community-owner-harness"
+import { communityKeys } from "@/lib/query-keys"
+import { getCommunityRuntime } from "@/stores/community/runtime"
 
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
@@ -70,16 +72,27 @@ vi.mock("@/components/ui/button", () => ({
     React.createElement("button", props, children),
 }))
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/c/me/machines",
+  useSearchParams: () => new URLSearchParams(),
+}))
+
 vi.mock("@/components/community/shell/community-sheet", () => ({
-  CommunitySheet: ({ children, footer }: {
+  CommunitySheet: ({ open, onOpenChange, children, footer }: {
+    open?: boolean
+    onOpenChange?: (open: boolean) => void
     children?: React.ReactNode
     footer?: React.ReactNode | ((requestClose: () => void) => React.ReactNode)
-  }) => React.createElement(
-    "div",
-    {},
-    children,
-    typeof footer === "function" ? footer(vi.fn()) : footer,
-  ),
+  }) => {
+    if (open === false) return null
+    return React.createElement(
+      "div",
+      {},
+      children,
+      typeof footer === "function" ? footer(() => onOpenChange?.(false)) : footer,
+    )
+  },
 }))
 
 import { ApiError } from "@/lib/errors"
@@ -97,6 +110,7 @@ import {
   PairMachineSheet,
   PairMachineSteps,
 } from "./pair-machine-sheet"
+import { MachineList } from "./machine-list"
 import { resetDesktopSshSupportForTest } from "@/lib/community/desktop-ssh-remote"
 import * as analyticsFoundation from "@/lib/analytics-foundation"
 import { tid } from "@/lib/community/testids"
@@ -140,6 +154,11 @@ describe("PairMachineSheet desktop daemon integration", () => {
       }
       return Promise.resolve({ success: true, message: "Daemon paired and started" })
     })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    resetDesktopSshSupportForTest()
   })
 
   it.each(["pair", "reconnect"] as const)("keeps automatic %s unconsumed until confirmation and rejects its late cross-account result", async kind => {
@@ -545,7 +564,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
     setPendingTokenId.mockClear()
     fireEvent.click(renderer.getByTestId(tid.machinePairRetry))
 
-    await waitFor(() => expect(setPendingTokenId).toHaveBeenCalledWith("cmt_recovered"))
+    await waitFor(() => expect(setPendingTokenId).toHaveBeenCalledWith("cmt_recovered", null))
     expect(setPendingTokenId.mock.calls[0]).toEqual([null])
     expect(mocks.toastError).not.toHaveBeenCalled()
   })
@@ -560,6 +579,142 @@ describe("PairMachineSheet desktop daemon integration", () => {
     expect(command).toContain("npx --yes @alook/daemon@latest daemon start --machine-key cmt_local_token")
     expect(command).toContain("--server-url http://localhost:3000")
     expect(command).toContain("--ws-url ws://localhost:8788/api/ws/community-daemon")
+  })
+
+  const sshHost = (alias: string, hostname: string, user = "ubuntu") => ({
+    alias, hostname, user, port: 22, source: "ssh_config", hasProxy: false,
+  })
+  const machineRow = (id: string, hostname: string, status: "online" | "offline") => ({
+    id, hostname, displayName: hostname, platform: "linux", arch: "x64", osRelease: "6.8",
+    daemonVersion: "0.1.125", lastSeenAt: status === "online" ? "2026-12-31T10:00:00Z" : null,
+    status, availableRuntimes: [], createdAt: "2026-12-31T00:00:00Z", updatedAt: "2026-12-31T00:00:00Z",
+  })
+
+  it("handles N-1 hide, Add/Reconnect SSH flows, Connect another reset, errors, and copy fallbacks", async () => {
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "ssh_discover_hosts") throw new Error("Command ssh_discover_hosts not found")
+      return { available: true, reason: null, nodeVersion: "22.14.0" }
+    })
+    const outdated = renderSheet({ pendingTokenId: "cmt_existing" })
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("ssh_discover_hosts"))
+    expect(outdated.queryByRole("tab", { name: "Remote SSH" })).toBeNull()
+    expect(mocks.toastError).not.toHaveBeenCalled()
+    outdated.unmount()
+
+    resetDesktopSshSupportForTest()
+    const user = setupUser()
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+    let qc!: QueryClient
+    const CaptureQc = () => {
+      qc = useQueryClient()
+      return React.createElement(MachineList)
+    }
+    let rows = [machineRow("cm_A", "host-a", "offline"), machineRow("cm_B", "staging-b", "offline")]
+    const capacity = {
+      plan: { id: "pro", displayName: "Pro" }, isFounder: false, limit: 5, ownedCount: 2, onlineCount: 0,
+    }
+    let pairSeq = 0
+    let failNextReconnect = false
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (path.includes("view=observations")) return { machineCapacity: capacity, quotas: [] }
+      if (path.startsWith("/api/community/machines/pair")) return { tokenId: `cmt_pair_${++pairSeq}` }
+      if (path.endsWith("/reconnect") && failNextReconnect) throw new Error("MACHINE_LIMIT_REACHED")
+      if (path.endsWith("/cm_A/reconnect")) return { tokenId: "cmt_reconn_A" }
+      if (path.endsWith("/cm_B/reconnect")) return { tokenId: "cmt_reconn_B" }
+      if (path.startsWith("/api/community/machines")) return { machines: rows, complete: true }
+      return path.startsWith("/api/community/bots") ? { bots: [] } : {}
+    })
+    const sshHosts = [sshHost("staging-b", "10.0.1.43", "deploy"), sshHost("build-02", "10.0.1.44", "ci")]
+    mocks.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "daemon_runtime_capability") return { available: true, reason: null, nodeVersion: "22.14.0" }
+      if (cmd === "ssh_discover_hosts") return { sshAvailable: true, hosts: sshHosts }
+      if (cmd === "daemon_local_find_machine" || cmd === "daemon_status") return null
+      if (cmd === "ssh_remote_pair_prepare" && args?.target === "auth-host") {
+        return { ok: false, runId: args?.runId, errorCode: "auth_required" }
+      }
+      return { ok: true, runId: args?.runId }
+    })
+    const syncMachines = () => qc.setQueryData(
+      communityKeys.machines(), { machines: rows, machineCapacity: capacity, complete: true, observed: true },
+    )
+    const publishOnline = (id: string, hostname: string, tokenId: string) => {
+      const next = machineRow(id, hostname, "online")
+      rows = rows.some((m) => m.id === id) ? rows.map((m) => (m.id === id ? next : m)) : [...rows, next]
+      syncMachines()
+      getCommunityRuntime(qc).ui.actions.setAcceptedMachinePairing({ tokenId, machineId: id })
+    }
+    const view = render(React.createElement(CaptureQc))
+    await waitFor(() => expect(view.getByTestId(tid.machinePairOpen)).toBeInTheDocument())
+    const rowEl = (alias: string) => view.container.querySelector(`[data-ssh-host="${alias}"]`) as HTMLElement | null
+    const expectActivate = (match: Record<string, unknown>) => waitFor(() => {
+      expect(mocks.invoke).toHaveBeenCalledWith("ssh_remote_pair_activate", expect.objectContaining(match))
+    })
+    const expectOnlineBtn = () => waitFor(() => {
+      expect(view.getByRole("button", { name: "Connect another computer" })).toBeInTheDocument()
+    })
+    const reconnectStagingB = async () => {
+      await user.click(await view.findByRole("tab", { name: "Remote SSH" }))
+      await waitFor(() => expect(rowEl("staging-b")).not.toBeNull())
+      await user.click(within(rowEl("staging-b")!).getByRole("button", { name: "Reconnect" }))
+      await expectActivate({ machineKey: "cmt_reconn_B", machineId: "cm_B" })
+      expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/machines/cm_B/reconnect", expect.anything())
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        "ssh_remote_pair_prepare", expect.objectContaining({ target: "staging-b", machineId: "cm_B" }),
+      )
+      await act(async () => { publishOnline("cm_B", "staging-b", "cmt_reconn_B") })
+      await expectOnlineBtn()
+    }
+    await user.click(view.getByTestId(tid.machinePairOpen))
+    await reconnectStagingB()
+    expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({ name: "machine.ssh_enroll", outcome: "ok" }))
+    await user.click(view.getByRole("button", { name: "Connect another computer" }))
+    const pairBefore = pairSeq
+    await user.click(within(rowEl("build-02")!).getByRole("button", { name: "Connect" }))
+    await waitFor(() => expect(pairSeq).toBe(pairBefore + 1))
+    const token2 = `cmt_pair_${pairSeq}`
+    await expectActivate({ machineKey: token2 })
+    expect(view.queryByRole("button", { name: "Connect another computer" })).toBeNull()
+    await act(async () => { publishOnline("cm_2", "build-02", token2) })
+    await expectOnlineBtn()
+    await user.click(view.getByRole("button", { name: "Done" }))
+    rows = rows.map((m) => (m.id === "cm_B" ? machineRow("cm_B", "staging-b", "offline") : m))
+    await act(async () => { syncMachines() })
+    await user.click(view.getAllByRole("button", { name: "Reconnect" })[0]!)
+    await reconnectStagingB()
+    await user.click(view.getByRole("button", { name: "Done" }))
+    view.unmount()
+    trackSpy.mockRestore()
+    const onLimitReached = vi.fn()
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"))
+    vi.stubGlobal("navigator", { clipboard: { writeText } })
+    failNextReconnect = true
+    const sshView = renderSheet({
+      pendingTokenId: "cmt_mount_pair", onLimitReached,
+      existingMachines: [{ id: "cm_off", hostname: "staging-b", displayName: "B", status: "offline" }],
+    })
+    const click = (name: string) => user.click(sshView.getByRole("button", { name }))
+    await user.click(await sshView.findByRole("tab", { name: "Remote SSH" }))
+    await waitFor(() => expect(sshView.container.querySelector('[data-ssh-host="staging-b"]')).not.toBeNull())
+    await click("Reconnect")
+    await waitFor(() => expect(onLimitReached).toHaveBeenCalledTimes(1))
+    expect(sshView.getByText("Couldn't connect over SSH")).toBeInTheDocument()
+    await click("Back to hosts")
+    await click("Connect by address")
+    const input = sshView.getByRole("textbox", { name: "SSH address" })
+    await user.type(input, "auth-host")
+    fireEvent.submit(input.closest("form")!)
+    await user.click(await sshView.findByRole("button", { name: "Use Manual setup" }))
+    expect(await sshView.findByTestId(tid.machinePairCommand)).toBeInTheDocument()
+    await user.click(sshView.getByTestId(tid.machinePairCopy))
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Command copied"))
+    await user.click(sshView.getByTestId(tid.machinePairCopy))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Copy failed"))
+    sshView.rerender(React.createElement(PairMachineSheet, {
+      open: true, onOpenChange: vi.fn(), pendingTokenId: "cmt_done",
+      setPendingTokenId: vi.fn(), connectedHostname: "staging-b",
+    }))
+    expect(sshView.getByTestId(tid.machinePairStatus)).toHaveTextContent("staging-b")
+    expect(sshView.getByTestId(tid.machinePairStatus)).toHaveTextContent("Online")
   })
 })
 
@@ -732,57 +887,5 @@ describe("portable pairing commands", () => {
     await act(async () => { await Promise.resolve() })
     expect(renderer.getByTestId(tid.machinePairMobileGuide)).toBeInTheDocument()
     expect(mocks.apiFetch).not.toHaveBeenCalled()
-  })
-
-  it("silently hides Remote SSH on N-1 shells and reconnects offline SSH hosts with machineId", async () => {
-    resetDesktopSshSupportForTest()
-    mocks.isTauri.mockReturnValue(true)
-    mocks.isDesktop.mockReturnValue(true)
-    mocks.invoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "ssh_discover_hosts") throw new Error("Command ssh_discover_hosts not found")
-      return { available: true, reason: null, nodeVersion: "22.14.0" }
-    })
-
-    const outdated = renderSheet({ pendingTokenId: "cmt_existing" })
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("ssh_discover_hosts"))
-    expect(outdated.queryByRole("tab", { name: "Remote SSH" })).toBeNull()
-    expect(mocks.toastError).not.toHaveBeenCalled()
-    outdated.unmount()
-
-    resetDesktopSshSupportForTest()
-    const user = setupUser()
-    mocks.apiFetch.mockImplementation(async (path: string) => ({
-      tokenId: path.endsWith("/reconnect") ? "cmt_reconnected_0123456789abcdef" : "cmt_pair_0123456789abcdef01234567",
-    }))
-    mocks.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === "daemon_runtime_capability") return { available: true, reason: null, nodeVersion: "22.14.0" }
-      if (cmd === "ssh_discover_hosts") {
-        const host = {
-          alias: "prod-gpu-01", hostname: "10.0.1.42", user: "ubuntu",
-          port: 22, source: "ssh_config", hasProxy: false,
-        }
-        return { sshAvailable: true, hosts: [host] }
-      }
-      return { ok: true, runId: args?.runId }
-    })
-
-    const renderer = renderSheet({
-      pendingTokenId: "cmt_pair_existing",
-      existingMachines: [{ id: "cm_off_gpu", hostname: "prod-gpu-01", displayName: "Prod GPU", status: "offline" }],
-    })
-    await user.click(await renderer.findByRole("tab", { name: "Remote SSH" }))
-    await user.click(await renderer.findByRole("button", { name: "Reconnect" }))
-
-    await waitFor(() => {
-      expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/machines/cm_off_gpu/reconnect", expect.anything())
-      expect(mocks.invoke).toHaveBeenCalledWith(
-        "ssh_remote_pair_prepare",
-        expect.objectContaining({ target: "prod-gpu-01", machineId: "cm_off_gpu" }),
-      )
-      expect(mocks.invoke).toHaveBeenCalledWith(
-        "ssh_remote_pair_activate",
-        expect.objectContaining({ machineKey: "cmt_reconnected_0123456789abcdef", machineId: "cm_off_gpu" }),
-      )
-    })
   })
 })

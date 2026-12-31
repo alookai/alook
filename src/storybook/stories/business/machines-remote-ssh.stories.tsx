@@ -19,16 +19,16 @@ const USER = {
   id: "demo-lin", email: "lin@acme.dev", name: "Lin",
   discriminator: "1813", avatar: "/landing/people/lin.webp",
 }
-const makeHost = (
+const host = (
   alias: string, hostname: string, user: string, extra?: Partial<DiscoveredSshHost>,
 ): DiscoveredSshHost => ({
   id: `${extra?.source ?? "ssh_config"}:${alias}`,
   alias, hostname, user, port: 22, source: "ssh_config", hasProxy: false, ...extra,
 })
 const HOSTS: readonly DiscoveredSshHost[] = [
-  makeHost("prod-gpu-01", "10.0.1.42", "ubuntu"),
-  makeHost("staging-bastion", "172.16.4.18", "deploy", { port: 2222, hasProxy: true }),
-  makeHost("build-runner-04", "192.168.12.88", "ci", { source: "known_hosts" }),
+  host("prod-gpu-01", "10.0.1.42", "ubuntu"),
+  host("staging-bastion", "172.16.4.18", "deploy", { port: 2222, hasProxy: true }),
+  host("build-runner-04", "192.168.12.88", "ci", { source: "known_hosts" }),
 ]
 const EXISTING: readonly ExistingSshMachineRef[] = [
   { id: "m-gpu-online", hostname: "prod-gpu-01", displayName: "Prod GPU", status: "online" },
@@ -45,7 +45,6 @@ function RemoteSshPreview({ scenario, locale = "en", textScale = 100, expandManu
   textScale?: 100 | 125
   expandManual?: boolean
 }) {
-  const [token, setToken] = useState<string | null>(TOKEN)
   const [ready, setReady] = useState(false)
   overwriteGetLocale(() => locale)
 
@@ -66,40 +65,33 @@ function RemoteSshPreview({ scenario, locale = "en", textScale = 100, expandManu
           if (cmd === "ssh_discover_hosts") return { sshAvailable: true, hosts: HOSTS }
           const runId = String(args?.runId ?? "preview")
           const ch = args?.onProgress as StoryChannel<SshPairProgressEvent> | undefined
-          if (scenario === "progress") {
-            setTimeout(() => ch?.onmessage({ runId, stage: "connect", status: "ok" }), 30)
-            return new Promise(() => {})
+          if (scenario !== "progress") {
+            return { ok: false, runId, errorCode: "unknown_host_key", recoveryCommand: "ssh -- prod-gpu-01" }
           }
-          return { ok: false, runId, errorCode: "unknown_host_key", recoveryCommand: "ssh -- prod-gpu-01" }
+          setTimeout(() => ch?.onmessage({ runId, stage: "connect", status: "ok" }), 30)
+          return new Promise(() => {})
         },
       },
     }
     let disposed = false
     void Promise.resolve().then(() => { if (!disposed) setReady(true) })
-    const find = <T extends HTMLElement>(sel: string, match: (t: string) => boolean) =>
-      Array.from(document.querySelectorAll<T>(sel)).find((el) => match(el.textContent?.trim() ?? ""))
+    const findEl = <T extends HTMLElement>(sel: string, fn: (t: string) => boolean) =>
+      [...document.querySelectorAll<T>(sel)].find((el) => fn(el.textContent?.trim() ?? ""))
     const timer = setInterval(() => {
-      const tabLabel = locale === "zh-CN" ? "远程 SSH" : "Remote SSH" // cjk-fixture
-      const tab = find<HTMLElement>('[role="tab"]', (t) => t === tabLabel)
+      const tab = findEl<HTMLElement>('[role="tab"]', (t) => t === (locale === "zh-CN" ? "远程 SSH" : "Remote SSH")) // cjk-fixture
       if (!tab) return
-      if (tab.getAttribute("data-active") === null && tab.getAttribute("aria-selected") !== "true") {
-        tab.click()
-        return
-      }
+      if (tab.getAttribute("data-active") === null && tab.getAttribute("aria-selected") !== "true") return tab.click()
       if (scenario === "hosts") {
-        if (expandManual) {
-          const label = locale === "zh-CN" ? "手动输入地址连接" : "Connect by address" // cjk-fixture
-          const toggle = find<HTMLButtonElement>("button", (t) => t.includes(label))
-          if (toggle && toggle.getAttribute("aria-expanded") !== "true") toggle.click()
-        }
+        const lbl = locale === "zh-CN" ? "手动输入地址连接" : "Connect by address" // cjk-fixture
+        const toggle = expandManual ? findEl<HTMLButtonElement>("button", (t) => t.includes(lbl)) : undefined
+        if (toggle && toggle.getAttribute("aria-expanded") !== "true") toggle.click()
         if (document.querySelector('[data-ssh-view="hosts"]')) clearInterval(timer)
         return
       }
       const btn = document.querySelector<HTMLButtonElement>('[data-ssh-host="prod-gpu-01"] button')
-      if (btn) {
-        btn.click()
-        clearInterval(timer)
-      }
+      if (!btn) return
+      btn.click()
+      clearInterval(timer)
     }, 60)
     return () => {
       disposed = true
@@ -116,13 +108,12 @@ function RemoteSshPreview({ scenario, locale = "en", textScale = 100, expandManu
     <Fixtures accountId={USER.id}>
       <CurrentUserProvider initialUser={USER}>
         <AppSurface className="flex h-screen w-full items-center justify-center bg-background">
-          {ready ? (
+          {ready && (
             <PairMachineSheet
-              open onOpenChange={() => {}} pendingTokenId={token} connectedHostname={null}
-              setPendingTokenId={(next) => { if (next) setToken(next) }}
-              existingMachines={scenario === "hosts" && locale === "en" ? EXISTING : undefined}
+              open onOpenChange={() => {}} pendingTokenId={TOKEN} setPendingTokenId={() => {}}
+              connectedHostname={null} existingMachines={scenario === "hosts" && locale === "en" ? EXISTING : undefined}
             />
-          ) : null}
+          )}
         </AppSurface>
       </CurrentUserProvider>
     </Fixtures>
@@ -142,23 +133,20 @@ async function assertSheetReady(selector: string) {
   return target
 }
 const playFor = (selector: string) => async () => { await assertSheetReady(selector) }
+const tokenHandler = (url: string) => http.post(url, () => communityJson({ tokenId: TOKEN }))
 
 const meta = {
-  title: "Web/Business/Machines Remote SSH",
-  component: RemoteSshPreview,
-  tags: ["ai-generated"],
+  title: "Web/Business/Machines Remote SSH", component: RemoteSshPreview, tags: ["ai-generated"],
   parameters: {
     layout: "fullscreen",
     msw: {
       handlers: [
-        http.post("*/api/community/machines/pair", () => communityJson({ tokenId: TOKEN })),
-        http.post("*/api/community/machines/:id/reconnect", () => communityJson({ tokenId: TOKEN })),
+        tokenHandler("*/api/community/machines/pair"), tokenHandler("*/api/community/machines/:id/reconnect"),
         ...previewNetworkHandlers,
       ],
     },
   },
 } satisfies Meta<typeof RemoteSshPreview>
-
 export default meta
 type Story = StoryObj<typeof meta>
 
@@ -170,17 +158,14 @@ export const HostDiscovery: Story = {
     await expect(document.querySelector('[data-ssh-host="staging-bastion"]')?.textContent).toContain("Reconnect")
   },
 }
-export const ProgressSteps: Story = {
-  args: { scenario: "progress" },
-  play: playFor('[data-ssh-view="progress"]'),
-}
+export const ProgressSteps: Story = { args: { scenario: "progress" }, play: playFor('[data-ssh-view="progress"]') }
 export const ErrorStates: Story = {
   args: { scenario: "error-host-key" },
   play: async () => {
     const alertCard = await assertSheetReady('[data-ssh-error="unknown_host_key"] [role="alert"]')
-    const pLeft = alertCard.querySelector("p")!.getBoundingClientRect().left
-    const hLeft = alertCard.querySelector("h3")!.getBoundingClientRect().left
-    await expect(Math.abs(pLeft - hLeft)).toBeLessThanOrEqual(1)
+    const diff = alertCard.querySelector("p")!.getBoundingClientRect().left
+      - alertCard.querySelector("h3")!.getBoundingClientRect().left
+    await expect(Math.abs(diff)).toBeLessThanOrEqual(1)
   },
 }
 export const ZhCn125: Story = {

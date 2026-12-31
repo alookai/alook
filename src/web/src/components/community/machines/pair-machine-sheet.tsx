@@ -6,7 +6,7 @@ import { useCreateAtom } from "@tanstack/react-store";
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import {
   Check,
@@ -139,19 +139,22 @@ export function PairMachineSheet({
   mode = { kind: "pair" },
   daemonVersion = null,
   existingMachines,
+  onResetPairing,
   onLimitReached,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   pendingTokenId: string | null
-  setPendingTokenId: (tokenId: string | null) => void
+  setPendingTokenId: (tokenId: string | null, expectedMachineId?: string | null) => void
   connectedHostname: string | null
   mode?: PairMachineSheetMode
   daemonVersion?: string | null
   existingMachines?: readonly ExistingSshMachineRef[]
+  onResetPairing?: () => void
   onLimitReached?: () => void
 }) {
   const isReconnect = mode.kind === "reconnect"
+  const tokenTargetRef = useRef<string | null | undefined>(undefined)
   const queryClient = useQueryClient()
   const knownMachines = existingMachines
     ?? queryClient.getQueryData<{ machines?: readonly ExistingSshMachineRef[] }>(communityKeys.machines())?.machines
@@ -210,7 +213,9 @@ export function PairMachineSheet({
       assert()
       const result = await mutateGeneration({ token, assert })
       assert()
-      setPendingTokenId(result.tokenId)
+      const expected = mode.kind === "reconnect" ? mode.machineId : null
+      tokenTargetRef.current = expected
+      setPendingTokenId(result.tokenId, expected)
       return result.tokenId
     } catch (error) {
       try { assert() } catch { return null }
@@ -219,7 +224,7 @@ export function PairMachineSheet({
       }
       return null
     }
-  }, [mutateGeneration, source, origin, setPendingTokenId, onLimitReached])
+  }, [mutateGeneration, source, origin, mode, setPendingTokenId, onLimitReached])
   const generatedForKey = useCreateAtom<{ key: string; signal: AbortSignal } | null>(null)
   useEffect(() => {
     if (!shouldGenerateToken) {
@@ -276,9 +281,21 @@ export function PairMachineSheet({
 
   const sshDiscovery = useDesktopSshDiscovery(open && desktopNative && source.online)
   const showRemoteSshTab = desktopNative && sshDiscovery.data?.sshAvailable === true
+  const handleResetSshPairing = useCallback(() => {
+    tokenTargetRef.current = undefined
+    if (onResetPairing) onResetPairing()
+    else setPendingTokenId(null, null)
+  }, [onResetPairing, setPendingTokenId])
   const ensureTokenForSsh = useCallback(async (targetMachineId?: string): Promise<string | null> => {
-    if (!targetMachineId) return pendingTokenId ?? (await generate())
-    if (mode.kind === "reconnect" && mode.machineId === targetMachineId && pendingTokenId) return pendingTokenId
+    const expected = targetMachineId ?? null
+    const currentTarget = tokenTargetRef.current !== undefined
+      ? tokenTargetRef.current
+      : mode.kind === "reconnect" ? mode.machineId : null
+    if (pendingTokenId && !connectedHostname && currentTarget === expected) {
+      tokenTargetRef.current = expected
+      setPendingTokenId(pendingTokenId, expected)
+      return pendingTokenId
+    }
     const assert = source.tryCapture()
     if (!assert) return null
     try {
@@ -286,13 +303,19 @@ export function PairMachineSheet({
       assert()
       const res = await origin.runWith(
         token,
-        (opts) => webSdk.machines.reconnect(targetMachineId, opts),
+        (opts) => (targetMachineId ? webSdk.machines.reconnect(targetMachineId, opts) : webSdk.machines.pair(opts)),
         { signal: assert.signal, assertActive: assert },
       )
       assert()
+      tokenTargetRef.current = expected
+      setPendingTokenId(res.tokenId, expected)
       return res.tokenId
-    } catch { return null }
-  }, [generate, mode, origin, pendingTokenId, source])
+    } catch (error) {
+      try { assert() } catch { return null }
+      if (isApiErrorCode(error, "MACHINE_LIMIT_REACHED") && onLimitReached) onLimitReached()
+      return null
+    }
+  }, [connectedHostname, mode, onLimitReached, origin, pendingTokenId, setPendingTokenId, source])
   const [tabOverride, setTabOverride] = useState<"agent" | "manual" | "remote-ssh" | null>(null)
   const [promptCopied, setPromptCopied] = useState(false)
   const defaultTab: "agent" | "manual" = desktopNative ? "manual" : "agent"
@@ -337,6 +360,7 @@ export function PairMachineSheet({
       open={open}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) {
+          tokenTargetRef.current = undefined
           setTabOverride(null)
           setPromptCopied(false)
           setMobileComputerOpen(false)
@@ -523,6 +547,7 @@ export function PairMachineSheet({
               machineId={mode.kind === "reconnect" ? mode.machineId : undefined}
               connectedHostname={connectedHostname}
               onEnsureToken={ensureTokenForSsh}
+              onResetPairing={handleResetSshPairing}
               onSwitchToManual={() => setTabOverride("manual")}
             />
           </TabsContent>

@@ -25,7 +25,6 @@ export type SshPairProgressEvent = {
   runId: string
   stage: "confirm" | "connect" | "install" | "activate" | "done" | "error"
   status: "running" | "ok" | "error"
-  errorCode?: SshPairErrorCode
 }
 
 export type SshRemotePairResult = {
@@ -66,9 +65,7 @@ function invokeSshWithProgress(
 }
 
 export function formatSshAddress(host: { hostname: string; user?: string | null; port?: number | null }): string {
-  const user = host.user ? `${host.user}@` : ""
-  const port = host.port && host.port !== 22 ? `:${host.port}` : ""
-  return `${user}${host.hostname}${port}`
+  return `${host.user ? `${host.user}@` : ""}${host.hostname}${host.port && host.port !== 22 ? `:${host.port}` : ""}`
 }
 
 export function parseManualSshInput(raw: string): { target: string; user?: string; port?: number } | null {
@@ -116,14 +113,11 @@ export function matchExistingMachineForSshHost(
   if (!machines?.length) return null
   const hostKeys = new Set([...hostMatchKeys(host.alias, true), ...hostMatchKeys(host.hostname, true)])
   if (!hostKeys.size) return null
-  const matches = machines.filter((machine) =>
-    [...hostMatchKeys(machine.hostname, true), ...hostMatchKeys(machine.displayName, false)]
-      .some((key) => hostKeys.has(key)),
+  const matches = machines.filter((m) =>
+    [...hostMatchKeys(m.hostname, true), ...hostMatchKeys(m.displayName, false)].some((k) => hostKeys.has(k)),
   )
   return (preferredMachineId && matches.find((m) => m.id === preferredMachineId))
-    || matches.find((m) => m.status === "online")
-    || matches[0]
-    || null
+    || matches.find((m) => m.status === "online") || matches[0] || null
 }
 
 export async function discoverSshHosts(): Promise<{
@@ -160,14 +154,14 @@ export async function discoverSshHosts(): Promise<{
 export function prepareSshRemotePair(
   input: { target: string; user?: string; port?: number; runId: string; machineId?: string },
   onProgress?: (event: SshPairProgressEvent) => void,
-): Promise<SshRemotePairResult> {
+) {
   return invokeSshWithProgress("ssh_remote_pair_prepare", input, onProgress)
 }
 
 export function activateSshRemotePair(
   input: { runId: string; machineKey: string; machineId?: string; serverUrl?: string },
   onProgress?: (event: SshPairProgressEvent) => void,
-): Promise<SshRemotePairResult> {
+) {
   const serverUrl = input.serverUrl ?? (
     isLocalServiceEnvironment() && typeof location !== "undefined" ? location.origin : undefined
   )

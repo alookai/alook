@@ -54,9 +54,7 @@ function recordOutcome(
 }
 
 export function useSshRemotePair({
-  connectedHostname,
-  defaultMachineId,
-  onEnsureToken,
+  connectedHostname, defaultMachineId, onEnsureToken,
 }: {
   connectedHostname: string | null
   defaultMachineId?: string
@@ -65,16 +63,11 @@ export function useSshRemotePair({
   const [flow, setFlow] = useState<SshEnrollmentFlow>({ kind: "idle" })
   const runRef = useRef<ActiveRun | null>(null)
   const completedRunIdRef = useRef<string | null>(null)
-
   useEffect(() => () => { runRef.current = null }, [])
 
-  const onlineComplete =
-    flow.kind === "progress"
-    && Boolean(connectedHostname)
+  const onlineComplete = flow.kind === "progress" && Boolean(connectedHostname)
     && (flow.activeStep === "start" || flow.activeStep === "online")
-  const derivedFlow: SshEnrollmentFlow = onlineComplete
-    ? { ...flow, activeStep: "online", completed: true }
-    : flow
+  const derivedFlow: SshEnrollmentFlow = onlineComplete ? { ...flow, activeStep: "online", completed: true } : flow
 
   useEffect(() => {
     if (!onlineComplete || flow.kind !== "progress" || completedRunIdRef.current === flow.runId) return
@@ -85,9 +78,7 @@ export function useSshRemotePair({
   }, [flow, onlineComplete])
 
   const startConnection = useCallback(async (target: SshActiveTarget) => {
-    const runId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `ssh-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    const runId = crypto.randomUUID()
     const startedAt = analyticsNowMs()
     const isActive = () => runRef.current?.id === runId
     const setStep = (activeStep: SshUiStepId) => {
@@ -115,24 +106,19 @@ export function useSshRemotePair({
     try {
       const machineId = target.reconnectMachineId ?? defaultMachineId
       const prepared = await prepareSshRemotePair(
-        { target: target.target, runId, user: target.user, port: target.port, machineId },
-        onProgress,
+        { target: target.target, runId, user: target.user, port: target.port, machineId }, onProgress,
       )
       if (!isActive()) return
       if (!prepared.ok) return fail(prepared.errorCode ?? "unknown", prepared.recoveryCommand)
-
       setStep("start")
       const machineKey = await onEnsureToken(machineId)
       if (!isActive()) return
       if (!machineKey) return fail("token_failed")
-
       const activated = await activateSshRemotePair({ runId, machineKey, machineId }, onProgress)
       if (!isActive()) return
       if (!activated.ok) return fail(activated.errorCode ?? "activation_failed", activated.recoveryCommand)
       setStep("online")
-    } catch {
-      fail("unknown")
-    }
+    } catch { fail("unknown") }
   }, [defaultMachineId, onEnsureToken])
 
   const reset = useCallback((recordCancel = false) => {

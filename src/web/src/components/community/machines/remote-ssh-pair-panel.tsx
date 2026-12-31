@@ -88,16 +88,14 @@ function HostRowCard({
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-sm font-medium leading-snug text-foreground">{alias}</span>
-            {tag ? (
-              <Badge variant="outline" className={cn("font-normal", !hasProxy && "text-muted-foreground")}>
-                {tag}
-              </Badge>
-            ) : null}
-            {offline ? (
+            {tag && (
+              <Badge variant="outline" className={cn("font-normal", !hasProxy && "text-muted-foreground")}>{tag}</Badge>
+            )}
+            {offline && (
               <Badge variant="outline" className="font-normal text-muted-foreground">
                 {m.community_shell_daemon_update_status_offline()}
               </Badge>
-            ) : null}
+            )}
           </div>
           <span className="truncate font-mono text-xs leading-normal tabular-nums text-muted-foreground">
             {address}
@@ -110,7 +108,8 @@ function HostRowCard({
 }
 
 export function RemoteSshPairPanel({
-  hosts, existingMachines, loadingHosts = false, machineId, connectedHostname, onEnsureToken, onSwitchToManual,
+  hosts, existingMachines, loadingHosts = false, machineId, connectedHostname,
+  onEnsureToken, onResetPairing, onSwitchToManual,
 }: {
   hosts: readonly DiscoveredSshHost[]
   existingMachines?: readonly ExistingSshMachineRef[]
@@ -118,6 +117,7 @@ export function RemoteSshPairPanel({
   machineId?: string
   connectedHostname: string | null
   onEnsureToken: (targetMachineId?: string) => Promise<string | null>
+  onResetPairing?: () => void
   onSwitchToManual: () => void
 }) {
   const [query, setQuery] = useState("")
@@ -139,6 +139,7 @@ export function RemoteSshPairPanel({
   const showManualForm = manualOpen || (!loadingHosts && hosts.length === 0)
 
   const connectTarget = (target: SshActiveTarget) => {
+    if (connectedHostname) onResetPairing?.()
     setCopiedCommand(false)
     void startConnection(target)
   }
@@ -152,6 +153,12 @@ export function RemoteSshPairPanel({
       address: formatSshAddress({ hostname: target, user: user ?? null, port: port ?? null }),
       reconnectMachineId: manualMatch && manualMatch.status !== "online" ? manualMatch.id : undefined,
     })
+  }
+
+  const backToHosts = (clearPairing = false) => {
+    setCopiedCommand(false)
+    if (clearPairing) onResetPairing?.()
+    reset()
   }
 
   const handleCopyCommand = async (command: string) => {
@@ -196,7 +203,7 @@ export function RemoteSshPairPanel({
         <div className="flex items-center gap-2">
           {flow.completed ? (
             <Button
-              type="button" variant="ghost" size="sm" onClick={reset}
+              type="button" variant="ghost" size="sm" onClick={() => backToHosts(true)}
               className="-ml-2 text-muted-foreground hover:text-foreground"
             >
               {m.community_machines_pair_ssh_connect_another()}
@@ -223,7 +230,7 @@ export function RemoteSshPairPanel({
             </h3>
             <p className="text-sm leading-relaxed text-muted-foreground">{errorBody()}</p>
           </div>
-          {flow.error.recoveryCommand ? (
+          {flow.error.recoveryCommand && (
             <div data-slot="command-block" className="flex min-w-0 items-center gap-2 rounded-lg font-mono text-xs">
               <code title={flow.error.recoveryCommand} className="min-w-0 flex-1 truncate leading-relaxed tabular-nums">
                 {flow.error.recoveryCommand}
@@ -238,13 +245,13 @@ export function RemoteSshPairPanel({
                 {copiedCommand ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
               </IconButton>
             </div>
-          ) : null}
+          )}
           <div className="flex flex-wrap items-center gap-2">
-            {suggestManual ? (
+            {suggestManual && (
               <Button type="button" size="sm" onClick={onSwitchToManual}>
                 {m.community_machines_pair_ssh_switch_manual()}
               </Button>
-            ) : null}
+            )}
             <Button
               type="button" variant={suggestManual ? "secondary" : "default"} size="sm"
               onClick={() => connectTarget(flow.target)}
@@ -252,12 +259,8 @@ export function RemoteSshPairPanel({
               {m.common_action_try_again()}
             </Button>
             <Button
-              type="button" variant="ghost" size="sm"
-              className="text-muted-foreground hover:text-foreground"
-              onClick={() => {
-                setCopiedCommand(false)
-                reset()
-              }}
+              type="button" variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground"
+              onClick={() => backToHosts()}
             >
               {m.community_machines_pair_ssh_back_to_hosts()}
             </Button>
@@ -267,7 +270,8 @@ export function RemoteSshPairPanel({
     )
   }
 
-  const manualActionLabel = manualMatch && manualMatch.status !== "online"
+  const isManualOnline = manualMatch?.status === "online"
+  const manualActionLabel = manualMatch && !isManualOnline
     ? m.community_machines_action_reconnect() : m.community_machines_pair_ssh_connect()
   const manualOnlineName = manualMatch?.displayName?.trim() || manualMatch?.hostname || ""
 
@@ -344,11 +348,15 @@ export function RemoteSshPairPanel({
       )}
 
       <div className="@container flex flex-col gap-2">
-        {hosts.length > 0 ? (
+        {hosts.length > 0 && (
           <Button
             type="button" variant="ghost" size="sm" aria-expanded={showManualForm}
             onClick={() => setManualOpen((open) => !open)}
-            className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:bg-control-ghost-hover aria-expanded:hover:text-foreground sm:h-7"
+            className={cn(
+              "-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7",
+              "aria-expanded:bg-transparent aria-expanded:text-muted-foreground",
+              "aria-expanded:hover:bg-control-ghost-hover aria-expanded:hover:text-foreground",
+            )}
           >
             <ChevronDown
               aria-hidden="true"
@@ -359,9 +367,9 @@ export function RemoteSshPairPanel({
             />
             {m.community_machines_pair_ssh_connect_by_address()}
           </Button>
-        ) : null}
+        )}
 
-        {showManualForm ? (
+        {showManualForm && (
           <form onSubmit={handleConnectManual} className="flex flex-col gap-2 rounded-xl bg-muted/40 p-3.5">
             <div className="flex flex-col gap-2 @xs:flex-row @xs:items-center">
               <Input
@@ -375,17 +383,16 @@ export function RemoteSshPairPanel({
                 {manualActionLabel}
               </Button>
             </div>
-            {manualMatch?.status === "online" ? (
-              <p role="status" className="text-xs leading-relaxed text-warning">
-                {m.community_machines_pair_ssh_already_connected_hint({ name: manualOnlineName })}
-              </p>
-            ) : (
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {m.community_machines_pair_ssh_manual_hint()}
-              </p>
-            )}
+            <p
+              role={isManualOnline ? "status" : undefined}
+              className={cn("text-xs leading-relaxed", isManualOnline ? "text-warning" : "text-muted-foreground")}
+            >
+              {isManualOnline
+                ? m.community_machines_pair_ssh_already_connected_hint({ name: manualOnlineName })
+                : m.community_machines_pair_ssh_manual_hint()}
+            </p>
           </form>
-        ) : null}
+        )}
       </div>
     </div>
   )
