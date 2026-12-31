@@ -858,6 +858,18 @@ export function createVirtualizerBridgeProxy(): VirtualizerBridgeProxy {
   }
 }
 
+export function readObservedRootDimensions(
+  entries: readonly ResizeObserverEntry[],
+  root: HTMLDivElement,
+  lastGeometry: ScrollGeometrySnapshot | null,
+): { width: number; height: number; scrollHeight: number } {
+  const box = entries.find((entry) => entry.target === root)?.contentRect
+  const height = box ? box.height : (lastGeometry?.clientHeight ?? root.clientHeight)
+  const width = box && box.width > 0 ? box.width : (lastGeometry?.clientWidth ?? root.clientWidth)
+  const scrollHeight = lastGeometry ? lastGeometry.scrollHeight : root.scrollHeight
+  return { width, height, scrollHeight }
+}
+
 export type ScrollBridgeControl = {
   writeFencedScrollTop: (top: number, behavior?: ScrollBehavior) => void
   getMode: () => ScrollState["mode"]

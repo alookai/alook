@@ -19,7 +19,7 @@ import {
   distanceFromEnd, estimatePrependPrefixDelta, evaluateScrollWriteFence, findMessageIndex,
   firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible,
   isInteractiveKeyboardTarget, isLeadingFirstKeyFoldTransition,
-  isUpwardScrollAwayFromTailGeometry, leadingStateOf, measureMessageRow, readScrollGeometry,
+  isUpwardScrollAwayFromTailGeometry, leadingStateOf, measureMessageRow, readObservedRootDimensions, readScrollGeometry,
   resolveAnchorBounds, resolveClampDrop, subscribeDocumentVisibility, tryDetachedPureTailAppendGeometry,
   type ActiveDrag, type ConversationScrollInput, type PaginationOp, type PositionOutcome, type PresentOp, type ReadingAnchor, type ReconcileTrigger,
   type ResolvedConversationScrollProps, type ScrollBridgeControl,
@@ -55,7 +55,6 @@ function createScrollEngine(
   let initialSettled = false
   let entryResolved = false
   let pendingInitialResizeSync = false
-  let pendingInitialResizeWaitFrames = 0
   let pendingReadReady = false
   let readReady = false
   let positionOutcome: PositionOutcome = "pending"
@@ -254,20 +253,14 @@ function createScrollEngine(
       const root = getRoot()
       if (
         pendingInitialResizeSync && !entryResolved && root && props.visible
+        && root.clientHeight > 0 && root.clientWidth > 0
         && !props.initialPositionMessageId && !props.scrollToMessageId
       ) {
-        if (pendingInitialResizeWaitFrames > 0) {
-          pendingInitialResizeWaitFrames -= 1
-          scheduleFrame()
+        const hasMsgs = props.items.some((item) => item.kind === "message")
+        if ((props.initialScrollReady || props.dataState !== "pending") && hasMsgs) {
+          props.virtualizerBridge?.syncObservedRect?.(root.clientWidth, root.clientHeight)
+          resolveInitialTailEntry(root, prevFirstKey, prevTailKey)
           return
-        }
-        if (root.clientHeight > 0 && root.clientWidth > 0) {
-          const hasMsgs = props.items.some((item) => item.kind === "message")
-          if ((props.initialScrollReady || props.dataState !== "pending") && hasMsgs) {
-            props.virtualizerBridge?.syncObservedRect?.(root.clientWidth, root.clientHeight)
-            resolveInitialTailEntry(root, prevFirstKey, prevTailKey)
-            return
-          }
         }
       }
       const finishPendingReadReady = () => {
@@ -907,32 +900,8 @@ function createScrollEngine(
         && !props.scrollToMessageId && props.virtualizerBridge?.hasWarmObservedRect?.()
       ) {
         if ((!props.initialScrollReady && props.dataState === "pending") || !hasMessages) return
-        if (!pendingInitialResizeSync) {
-          pendingInitialResizeSync = true
-          pendingInitialResizeWaitFrames = typeof ResizeObserver !== "undefined" ? 1 : 0
-        }
+        pendingInitialResizeSync = true
         scheduleFrame()
-        return
-      }
-      const leadingStable = firstKey === null
-        || hadPrevLeadingState === null
-        || leadingState === null
-        || leadingState === hadPrevLeadingState
-      const hasStableFollowingGeometry = entryResolved && state.mode === "following" && root
-        && lastGeometry !== null && lastGeometry.clientHeight > 0 && lastGeometry.clientWidth > 0
-        && lastGeometry.tailPaddingEnd === props.tailPaddingEnd
-        && props.virtualizerBridge?.hasWarmObservedRect?.()
-        && firstKey === hadPrevFirst && tailKey === hadPrevTail && leadingStable
-      if (hasStableFollowingGeometry) {
-        scheduleFrame()
-        if (
-          props.preserveInitialPresentation
-          && !readReady
-          && props.dataState === "ready"
-          && props.targetDataState === "ready"
-        ) {
-          setReadReady(true)
-        }
         return
       }
       if (!root || root.clientHeight <= 0 || root.clientWidth <= 0) { lastSyncedLayout = null; if (hasMessages && (props.initialScrollReady || props.dataState === "ready")) scheduleFrame(); return }
@@ -1204,38 +1173,25 @@ function createScrollEngine(
 
       const ro = new ResizeObserver((entries) => {
         if (!props.visible) return
-        const rootEntry = entries.find((entry) => entry.target === root)
-        const box = rootEntry?.contentRect
-        const knownHeight = box ? box.height : (lastGeometry?.clientHeight ?? root.clientHeight)
-        if (knownHeight <= 0) return
+        const observed = readObservedRootDimensions(entries, root, lastGeometry)
+        if (observed.height <= 0) return
         attachFooter()
         if (pendingInitialResizeSync && !entryResolved && !props.initialPositionMessageId && !props.scrollToMessageId) {
-          const observedWidth = box && box.width > 0 ? box.width : (lastGeometry?.clientWidth ?? root.clientWidth)
-          const observedHeight = box && box.height > 0 ? box.height : knownHeight
-          if (observedWidth > 0 && observedHeight > 0) {
-            props.virtualizerBridge?.syncObservedRect?.(observedWidth, observedHeight)
-          }
+          if (observed.width > 0) props.virtualizerBridge?.syncObservedRect?.(observed.width, observed.height)
           const hasMsgs = props.items.some((item) => item.kind === "message")
           if ((props.initialScrollReady || props.dataState !== "pending") && hasMsgs) {
             resolveInitialTailEntry(root, prevFirstKey, prevTailKey)
             return
           }
         }
-        const observedWidth = box && box.width > 0 ? box.width : (lastGeometry?.clientWidth ?? root.clientWidth)
         const isVp = !!lastGeometry && (
-          lastGeometry.clientHeight !== knownHeight
-          || lastGeometry.clientWidth !== observedWidth
+          lastGeometry.clientHeight !== observed.height || lastGeometry.clientWidth !== observed.width
           || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd
         )
         const isFooter = !!footer && entries.some((entry) => entry.target === footer)
         reconcileScroll(isFooter ? "footer-resize" : isVp ? "viewport-resize" : "content-resize")
-        const knownScrollHeight = lastGeometry ? lastGeometry.scrollHeight : root.scrollHeight
-        if (
-          olderFillRetired
-          && props.messageWindow !== olderFillRetiredWindow
-          && knownHeight > 0
-          && knownScrollHeight <= knownHeight + 1
-        ) {
+        const canClearOlderFill = olderFillRetired && props.messageWindow !== olderFillRetiredWindow
+        if (canClearOlderFill && observed.scrollHeight <= observed.height + 1) {
           setOlderFillRetired(false)
         }
         syncIndicators(!entryResolved || state.mode === "jumping")

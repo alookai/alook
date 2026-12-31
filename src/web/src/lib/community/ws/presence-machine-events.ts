@@ -1,6 +1,7 @@
 import { appendBotAuditEvent, type AuditEvent } from "@/hooks/community/use-bot-audit-log"
 import { pruneBotTasksForRemovedBots } from "@/lib/community/bots/bot-cache-lifecycle"
 import {
+  deriveBotRuntimeState,
   filterLiveBotClones,
   isOwnedBotRuntimeOnline,
   isSyntheticCloneId,
@@ -175,7 +176,7 @@ function syncOwnedBotRuntimeSideEffects(
     const online = isOwnedBotRuntimeOnline(entry)
     if (!online) {
       finishBotSteerAck(entry.botId, { outcome: "error", errorCode: "bot_offline" })
-    } else if (entry.state !== "working") {
+    } else if (deriveBotRuntimeState(null, true, entry, true, scopes) !== "working") {
       finishBotSteerAck(entry.botId)
     }
     const becameIdle = Boolean(prev)

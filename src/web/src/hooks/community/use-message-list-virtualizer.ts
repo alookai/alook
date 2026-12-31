@@ -614,11 +614,14 @@ export function useMessageListVirtualizer({
     [frameRowLimit, pinnedIndexes],
   )
 
-  const flushTotalSizeNotification = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>, defer = true) => {
+  const flushTotalSizeNotification = useCallback(
+    (instance: Virtualizer<HTMLDivElement, HTMLElement>, defer?: boolean) => {
     const nextTotalSize = instance.getTotalSize()
     if (lastTotalSizeRef.current !== nextTotalSize) {
       lastTotalSizeRef.current = nextTotalSize
-      scrollBridgeControlRef.current?.notifyTotalSizeChanged({ defer, totalSize: nextTotalSize })
+      const ctrl = scrollBridgeControlRef.current
+      const resolvedDefer = defer ?? (ctrl?.getMode() !== "following" || Boolean(ctrl?.isInitialTailPending?.()))
+      ctrl?.notifyTotalSizeChanged({ defer: resolvedDefer, totalSize: nextTotalSize })
     }
   }, [])
 
@@ -640,11 +643,7 @@ export function useMessageListVirtualizer({
     }
     flushPendingMeasured()
     if (isRemeasuringRef.current || suppressSizeNotifyRef.current || isCommittingRowsRef.current) return
-    flushTotalSizeNotification(
-      instance,
-      scrollBridgeControlRef.current?.getMode() !== "following"
-        || Boolean(scrollBridgeControlRef.current?.isInitialTailPending?.()),
-    )
+    flushTotalSizeNotification(instance)
   }, [flushPendingMeasured, flushTotalSizeNotification])
 
   const virtualizerRef = useRef<Virtualizer<HTMLDivElement, HTMLElement> | null>(null)
@@ -730,10 +729,8 @@ export function useMessageListVirtualizer({
       const isScrollStepMount = isDetached && isSameItemsMount && pendingNodes.length <= 4
         && scrollOffset !== null && scrollOffset > 0 && hasObservedRect
       const isWarmMount = hasWarmTailCache || switchedScope || hadPreviousScopeRef.current || compactOverscan
-      const isColdWarmupBatch = coldDesktopSwitchOnMount
-        && !coldSwitchExpandedRef.current
-        && !isDetached
-      if (isColdWarmupBatch && warmSwitchOverscanReady) coldSwitchExpandedRef.current = true
+      const isColdWarmupBatch = coldDesktopSwitchOnMount && !coldSwitchExpandedRef.current && !isDetached
+      if (isColdWarmupBatch && !isFirstRowBatchForScope && warmSwitchOverscanReady) coldSwitchExpandedRef.current = true
       const canDeferInitialRowRead = ((deferInitialRowRead && !hasExplicitJumpTarget) || coldDesktopSwitchOnMount) && (isFirstRowBatchForScope || isColdWarmupBatch)
       const canReuseCachedMountRead = (scopeObserved.hasObserved || switchedScope || hadPreviousScopeRef.current || hasObservedInitialRectRef.current || canDeferInitialRowRead)
         && !wasHiddenRef.current && scrollVisible && typeof ResizeObserver !== "undefined"
@@ -784,11 +781,7 @@ export function useMessageListVirtualizer({
         })
       }
     }
-    flushTotalSizeNotification(
-      virtualizer,
-      scrollBridgeControlRef.current?.getMode() !== "following"
-        || Boolean(scrollBridgeControlRef.current?.isInitialTailPending?.()),
-    )
+    flushTotalSizeNotification(virtualizer)
   }, [applyPremeasuredBatch, coldDesktopSwitchOnMount, compactOverscan, deferInitialRowRead, flushTotalSizeNotification, hasExplicitJumpTarget, hasWarmTailCache, readScrollViewportRect, renderGeneration, scopeKey, scopeObserved.hasObserved, virtualizer, warmSwitchOverscanReady])
 
   useLayoutEffect(() => {
