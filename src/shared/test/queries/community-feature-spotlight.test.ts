@@ -38,7 +38,7 @@ const SAMPLE_PAYLOAD_JSON = JSON.stringify({
     {
       headline: { en: "Server Themes" },
       summary: { en: "Switch workspaces into curated themes." },
-      visual: { kind: "scene", sceneId: "partner-themes" },
+      visual: { kind: "scene_bundle", assetKey: "rel-2612/1111111111111111.html", alt: { en: "Theme preview" } },
       cta: { type: "none" },
     },
   ],

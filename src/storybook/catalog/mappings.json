@@ -3,12 +3,16 @@
     "kind": "direct",
     "examples": [
       {
-        "story": "web-business-feature-spotlight--desktop-partner-themes-light",
-        "region": "Option C desktop fullBleed feature spotlight carousel in Light mode"
+        "story": "web-business-feature-spotlight--desktop-multilingual-light",
+        "region": "Option C desktop fullBleed feature spotlight carousel with sandboxed CSS+SVG scene in Light mode"
       },
       {
-        "story": "web-business-feature-spotlight--desktop-partner-themes-dark",
-        "region": "Option C desktop fullBleed feature spotlight carousel in Dark mode"
+        "story": "web-business-feature-spotlight--desktop-multilingual-dark",
+        "region": "Option C desktop fullBleed feature spotlight carousel with sandboxed CSS+SVG scene in Dark mode"
+      },
+      {
+        "story": "web-business-feature-spotlight--desktop-partner-themes-light",
+        "region": "Option C desktop feature spotlight Partner Themes sandboxed scene in Light mode"
       },
       {
         "story": "web-business-feature-spotlight--mobile-compact-light",
@@ -19,59 +23,17 @@
         "region": "Option C feature spotlight rendering a raster media slide"
       }
     ],
-    "reason": "The authored stories mount FeatureSpotlightDialog directly across Desktop and Mobile fullBleed dialogs, Light and Dark modes, en and zh-CN locales, and scene plus raster media slides."
+    "reason": "The authored stories mount FeatureSpotlightDialog directly across Desktop and Mobile fullBleed dialogs, Light and Dark modes, multi-locale copy, sandboxed CSS+SVG scene bundles, and raster media slides."
   },
   "src/web/src/components/community/feature-spotlight/feature-spotlight-gate.tsx": {
     "kind": "composition",
     "examples": [
       {
-        "story": "web-business-feature-spotlight--desktop-partner-themes-light",
+        "story": "web-business-feature-spotlight--desktop-multilingual-light",
         "region": "Lazy Option C host gating FeatureSpotlightDialog behind dwell and eligibility"
       }
     ],
     "reason": "Runtime shell host that lazily mounts FeatureSpotlightDialog after visibility dwell or manual What's New trigger; the visual modal is covered directly by the feature-spotlight stories."
-  },
-  "src/web/src/components/community/feature-spotlight/scenes/desktop-silent-launch-scene.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-feature-spotlight--desktop-silent-launch-light",
-        "region": "Desktop Silent Launch menu-bar tray pulse and wake card in Light mode"
-      },
-      {
-        "story": "web-business-feature-spotlight--desktop-silent-launch-dark",
-        "region": "Desktop Silent Launch menu-bar tray pulse and wake card in Dark mode"
-      }
-    ],
-    "reason": "Rendered directly inside FeatureSpotlightDialog for the desktop-silent-launch scene slide."
-  },
-  "src/web/src/components/community/feature-spotlight/scenes/mobile-widgets-scene.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-feature-spotlight--desktop-mobile-widgets-light",
-        "region": "Mobile Widgets Dynamic Island and home screen digest card in Light mode"
-      },
-      {
-        "story": "web-business-feature-spotlight--desktop-mobile-widgets-dark",
-        "region": "Mobile Widgets Dynamic Island and home screen digest card in Dark mode"
-      }
-    ],
-    "reason": "Rendered directly inside FeatureSpotlightDialog for the mobile-widgets scene slide."
-  },
-  "src/web/src/components/community/feature-spotlight/scenes/partner-themes-scene.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-feature-spotlight--desktop-partner-themes-light",
-        "region": "Partner Themes layered mini-workspace crossfade and swatch orbs in Light mode"
-      },
-      {
-        "story": "web-business-feature-spotlight--desktop-partner-themes-dark",
-        "region": "Partner Themes layered mini-workspace crossfade and swatch orbs in Dark mode"
-      }
-    ],
-    "reason": "Rendered directly inside FeatureSpotlightDialog for the partner-themes scene slide."
   },
   "src/web/src/components/community/channels/channel-pinned-bar.tsx": {
     "kind": "direct",

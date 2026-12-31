@@ -16,6 +16,7 @@ import {
   featureSpotlightStateQueryKey,
   fetchFeatureSpotlightCatalog,
   fetchFeatureSpotlightUserState,
+  fetchSpotlightSceneBundle,
   parseFeatureSpotlightCatalogResponse,
   parseFeatureSpotlightUserState,
   postFeatureSpotlightDismiss,
@@ -40,7 +41,11 @@ const VALID_ENTRY: FeatureSpotlightCatalogEntry = {
       {
         headline: { en: "Server themes are here" },
         summary: { en: "Pick a custom atmosphere per server." },
-        visual: { kind: "scene", sceneId: "partner-themes" },
+        visual: {
+          kind: "scene_bundle",
+          assetKey: "rel-26-12/1111111111111111.html",
+          alt: { en: "Server themes preview" },
+        },
         cta: {
           type: "open_server_settings",
           tab: "appearance",
@@ -195,5 +200,36 @@ describe("feature-spotlight-api", () => {
       action: "cta_clicked",
     })
     expect(res.action).toBe("cta_clicked")
+  })
+
+  it("fetches and validates spotlight scene bundles fail-closed", async () => {
+    const validHtml = '<style>.stage{opacity:1}</style><div class="stage"></div>'
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(validHtml, { status: 200 }))
+      .mockResolvedValueOnce(new Response("<script>alert(1)</script>", { status: 200 }))
+      .mockResolvedValueOnce(new Response("not found", { status: 404 }))
+      .mockRejectedValueOnce(new TypeError("offline"))
+
+    const controller = new AbortController()
+    const sceneUrl = "/api/public/spotlights/assets/rel-26-12/1111111111111111.html"
+    await expect(fetchSpotlightSceneBundle(sceneUrl, controller.signal))
+      .resolves.toBe(validHtml)
+    expect(fetchSpy).toHaveBeenCalledWith(
+      sceneUrl,
+      { method: "GET", headers: { Accept: "text/plain" }, signal: controller.signal },
+    )
+
+    await expect(fetchSpotlightSceneBundle("/api/public/spotlights/assets/rel-26-12/2222222222222222.html"))
+      .resolves.toBeNull()
+    await expect(fetchSpotlightSceneBundle("/api/public/spotlights/assets/rel-26-12/3333333333333333.html"))
+      .resolves.toBeNull()
+    await expect(fetchSpotlightSceneBundle("/api/public/spotlights/assets/rel-26-12/4444444444444444.html"))
+      .resolves.toBeNull()
+
+    const aborted = new AbortController()
+    aborted.abort()
+    await expect(fetchSpotlightSceneBundle(sceneUrl, aborted.signal))
+      .resolves.toBeNull()
+    await expect(fetchSpotlightSceneBundle("")).resolves.toBeNull()
   })
 })

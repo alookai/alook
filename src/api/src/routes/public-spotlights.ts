@@ -5,9 +5,14 @@ import { matchesIfNoneMatch, normalizeDocEtag } from "@alook/shared/doc-storage"
 import {
   FEATURE_SPOTLIGHT_ID_RE,
   MAX_FEATURE_SPOTLIGHT_ASSET_BYTES,
+  MAX_SPOTLIGHT_SCENE_BYTES,
   parseFeatureSpotlightPayload,
   SPOTLIGHT_ASSET_FILENAME_RE,
+  SPOTLIGHT_SCENE_ASSET_CACHE_CONTROL,
+  SPOTLIGHT_SCENE_ASSET_CONTENT_TYPE,
+  validateSpotlightSceneBundle,
   type FeatureSpotlightCatalogEntry,
+  type SpotlightAssetExtension,
   type SpotlightRasterFormat,
 } from "@alook/shared/feature-spotlight"
 import { Hono } from "hono"
@@ -109,12 +114,44 @@ const makeNotModifiedResponse = (etag: string) =>
     headers: { "Cache-Control": CATALOG_CACHE_CONTROL, ETag: etag, "X-Content-Type-Options": "nosniff" },
   })
 
-function applyAssetHeaders(headers: Headers, contentType?: string): void {
-  if (contentType) headers.set("Content-Type", contentType)
-  headers.set("Cache-Control", ASSET_CACHE_CONTROL)
-  headers.set("Content-Disposition", "inline")
+function applyAssetHeaders(
+  headers: Headers,
+  options: { readonly contentType?: string; readonly isSceneBundle?: boolean },
+): void {
+  if (options.contentType) headers.set("Content-Type", options.contentType)
+  headers.set("Cache-Control", options.isSceneBundle ? SPOTLIGHT_SCENE_ASSET_CACHE_CONTROL : ASSET_CACHE_CONTROL)
+  headers.set("Content-Disposition", options.isSceneBundle ? "attachment" : "inline")
   headers.set("Content-Security-Policy", "sandbox; default-src 'none'")
   headers.set("X-Content-Type-Options", "nosniff")
+}
+
+async function readBoundedBytes(stream: ReadableStream<Uint8Array>, maxBytes: number): Promise<Uint8Array | null> {
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const step = await reader.read()
+      if (step.done) break
+      if (!step.value || step.value.byteLength === 0) continue
+      total += step.value.byteLength
+      if (total > maxBytes) {
+        void reader.cancel().catch(() => undefined)
+        return null
+      }
+      chunks.push(step.value)
+    }
+  } catch (err) {
+    void reader.cancel().catch(() => undefined)
+    throw err
+  }
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return out
 }
 
 export const publicSpotlightsRoutes = new Hono<AppEnv>()
@@ -211,15 +248,20 @@ export const publicSpotlightsRoutes = new Hono<AppEnv>()
       return c.json({ error: "invalid spotlight asset path" }, 400, { "Cache-Control": "no-store" })
     }
 
-    const ext = filenameMatch[1] as SpotlightRasterFormat
-    const contentType = ASSET_CONTENT_TYPES[ext]
+    const ext = filenameMatch[1] as SpotlightAssetExtension
+    const isSceneBundle = ext === "html"
+    const contentType = isSceneBundle
+      ? SPOTLIGHT_SCENE_ASSET_CONTENT_TYPE
+      : ASSET_CONTENT_TYPES[ext as SpotlightRasterFormat]
+    const cacheControl = isSceneBundle ? SPOTLIGHT_SCENE_ASSET_CACHE_CONTROL : ASSET_CACHE_CONTROL
+    const maxBytes = isSceneBundle ? MAX_SPOTLIGHT_SCENE_BYTES : MAX_FEATURE_SPOTLIGHT_ASSET_BYTES
     const r2Key = `spotlights/${spotlightId}/${filename}`
 
     try {
       const res = await getConditionalMediaResponse(c.env.COMMUNITY_MEDIA, r2Key, c.req.raw, {
-        cacheControl: ASSET_CACHE_CONTROL,
+        cacheControl,
         defaultContentType: contentType,
-        maxBytes: MAX_FEATURE_SPOTLIGHT_ASSET_BYTES,
+        maxBytes,
       })
       if (!res) {
         recordPublicMetric(c.env, "asset", "not_found", startedAt)
@@ -231,18 +273,38 @@ export const publicSpotlightsRoutes = new Hono<AppEnv>()
         return c.json({ error: "spotlight asset invalid" }, 500, { "Cache-Control": "no-store" })
       }
       if (res.status === 200 && c.req.method !== "HEAD" && res.body) {
-        const verified = await peekAndVerifyRasterStream(res, ext)
+        if (isSceneBundle) {
+          const bytes = await readBoundedBytes(res.body, MAX_SPOTLIGHT_SCENE_BYTES)
+          const validated = bytes ? validateSpotlightSceneBundle(bytes) : null
+          if (!bytes || !validated?.ok) {
+            log.warn("public_spotlight_scene_invalid", {
+              spotlightId,
+              filename,
+              reason: validated?.ok === false ? validated.reason : "too_large",
+            })
+            recordPublicMetric(c.env, "asset", "r2_hit", startedAt, "invalid_scene_bundle")
+            return c.json({ error: "spotlight asset invalid" }, 500, { "Cache-Control": "no-store" })
+          }
+          const headers = new Headers(res.headers)
+          applyAssetHeaders(headers, { contentType, isSceneBundle: true })
+          recordPublicMetric(c.env, "asset", "r2_hit", startedAt)
+          return new Response(validated.html, { status: 200, headers })
+        }
+        const verified = await peekAndVerifyRasterStream(res, ext as SpotlightRasterFormat)
         if (!verified.ok) {
           log.warn("public_spotlight_asset_invalid_magic", { spotlightId, filename, ext })
           recordPublicMetric(c.env, "asset", "r2_hit", startedAt, "invalid_magic_bytes")
           return c.json({ error: "spotlight asset invalid" }, 500, { "Cache-Control": "no-store" })
         }
         const headers = new Headers(res.headers)
-        applyAssetHeaders(headers, contentType)
+        applyAssetHeaders(headers, { contentType, isSceneBundle: false })
         recordPublicMetric(c.env, "asset", "r2_hit", startedAt)
         return new Response(verified.body, { status: 200, headers })
       }
-      applyAssetHeaders(res.headers, res.status === 304 ? undefined : contentType)
+      applyAssetHeaders(res.headers, {
+        contentType: res.status === 304 ? undefined : contentType,
+        isSceneBundle,
+      })
       recordPublicMetric(c.env, "asset", res.status === 304 ? "not_modified" : "r2_hit", startedAt)
       return res
     } catch (err) {

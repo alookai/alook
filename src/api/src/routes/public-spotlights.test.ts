@@ -1,4 +1,9 @@
-import { MAX_FEATURE_SPOTLIGHT_ASSET_BYTES } from "@alook/shared/feature-spotlight"
+import {
+  MAX_FEATURE_SPOTLIGHT_ASSET_BYTES,
+  MAX_SPOTLIGHT_SCENE_BYTES,
+  SPOTLIGHT_SCENE_ASSET_CACHE_CONTROL,
+  SPOTLIGHT_SCENE_ASSET_CONTENT_TYPE,
+} from "@alook/shared/feature-spotlight"
 import type { FeatureSpotlightRow } from "@alook/shared/db"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
@@ -20,20 +25,26 @@ vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 
 import { app } from "../app"
 
-const VALID_PAYLOAD_JSON = JSON.stringify({
-  schemaVersion: 1,
-  platforms: ["web", "desktop"],
-  minAccountAgeHours: 24,
-  allowIfSentMessage: true,
-  slides: [
-    {
-      headline: { en: "Server Themes" },
-      summary: { en: "Give each workspace its own palette." },
-      visual: { kind: "scene", sceneId: "partner-themes" },
-      cta: { type: "none" },
-    },
-  ],
-})
+function makePayloadJson(spotlightId: string): string {
+  return JSON.stringify({
+    schemaVersion: 1,
+    platforms: ["web", "desktop"],
+    minAccountAgeHours: 24,
+    allowIfSentMessage: true,
+    slides: [
+      {
+        headline: { en: "Server Themes" },
+        summary: { en: "Give each workspace its own palette." },
+        visual: {
+          kind: "scene_bundle",
+          assetKey: `${spotlightId}/1111111111111111.html`,
+          alt: { en: "Themes preview" },
+        },
+        cta: { type: "none" },
+      },
+    ],
+  })
+}
 
 const VALID_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00])
 const VALID_WEBP = new Uint8Array([
@@ -42,13 +53,14 @@ const VALID_WEBP = new Uint8Array([
 const FAKE_SVG = new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'></svg>")
 
 function makeRow(overrides: Partial<FeatureSpotlightRow> = {}): FeatureSpotlightRow {
+  const id = overrides.id ?? "rel-2612"
   return {
-    id: "rel-2612",
+    id,
     releaseVersion: "26.12",
     status: "active",
     priority: 100,
     schemaVersion: 1,
-    payloadJson: VALID_PAYLOAD_JSON,
+    payloadJson: makePayloadJson(id),
     publishedAt: "2026-12-01T00:00:00.000Z",
     expiresAt: "2099-01-01T00:00:00.000Z",
     version: 1,
@@ -323,5 +335,122 @@ describe("public feature spotlight catalog and R2 asset routes", () => {
       brokenEnv,
     )
     expect(r2Err.status).toBe(500)
+  })
+
+  it(
+    "streams validated .html scene bundles as text/plain attachment and rejects unsafe or oversized scenes",
+    async () => {
+    const validSceneBytes = new TextEncoder().encode('<style>.stage{opacity:1}</style><div class="stage"></div>')
+    const xssSceneBytes = new TextEncoder().encode("<div><script>alert(1)</script></div>")
+    const oversizedSceneBytes = new TextEncoder().encode(`<div>${"a".repeat(MAX_SPOTLIGHT_SCENE_BYTES)}</div>`)
+    const bucket = makeFakeR2Bucket({
+      "spotlights/rel-2612/1111111111111111.html": {
+        bytes: validSceneBytes,
+        contentType: "text/html",
+        etag: '"etag-scene-1"',
+      },
+      "spotlights/rel-2612/2222222222222222.html": {
+        bytes: xssSceneBytes,
+        contentType: "text/plain; charset=utf-8",
+        etag: '"etag-scene-xss"',
+      },
+      "spotlights/rel-2612/3333333333333333.html": {
+        bytes: oversizedSceneBytes,
+        contentType: "text/plain; charset=utf-8",
+        etag: '"etag-scene-big"',
+      },
+    })
+    const writeDataPoint = vi.fn()
+    const env = {
+      ...makeApiEnv("pub-secret"),
+      COMMUNITY_MEDIA: bucket,
+      ANALYTICS: { writeDataPoint } as unknown as AnalyticsEngineDataset,
+    }
+
+    const okRes = await app.fetch(
+      new Request("https://alook.ai/api/public/spotlights/assets/rel-2612/1111111111111111.html"),
+      env,
+    )
+    expect(okRes.status).toBe(200)
+    expect(okRes.headers.get("Content-Type")).toBe(SPOTLIGHT_SCENE_ASSET_CONTENT_TYPE)
+    expect(okRes.headers.get("Content-Disposition")).toBe("attachment")
+    expect(okRes.headers.get("Cache-Control")).toBe(SPOTLIGHT_SCENE_ASSET_CACHE_CONTROL)
+    expect(okRes.headers.get("X-Content-Type-Options")).toBe("nosniff")
+    expect(okRes.headers.get("Content-Security-Policy")).toBe("sandbox; default-src 'none'")
+    expect(await okRes.text()).toBe('<style>.stage{opacity:1}</style><div class="stage"></div>')
+
+    const headRes = await app.fetch(
+      new Request("https://alook.ai/api/public/spotlights/assets/rel-2612/1111111111111111.html", {
+        method: "HEAD",
+      }),
+      env,
+    )
+    expect(headRes.status).toBe(200)
+    expect(headRes.headers.get("Content-Type")).toBe(SPOTLIGHT_SCENE_ASSET_CONTENT_TYPE)
+    expect(headRes.headers.get("Content-Disposition")).toBe("attachment")
+
+    const notModRes = await app.fetch(
+      new Request("https://alook.ai/api/public/spotlights/assets/rel-2612/1111111111111111.html", {
+        headers: { "if-none-match": '"etag-scene-1"' },
+      }),
+      env,
+    )
+    expect(notModRes.status).toBe(304)
+    expect(notModRes.headers.get("Content-Disposition")).toBe("attachment")
+
+    const xssRes = await app.fetch(
+      new Request("https://alook.ai/api/public/spotlights/assets/rel-2612/2222222222222222.html"),
+      env,
+    )
+    expect(xssRes.status).toBe(500)
+    expect(writeDataPoint.mock.calls.map((c) => (c[0] as { blobs: string[] }).blobs[9])).toContain(
+      "invalid_scene_bundle",
+    )
+
+    const bigRes = await app.fetch(
+      new Request("https://alook.ai/api/public/spotlights/assets/rel-2612/3333333333333333.html"),
+      env,
+    )
+    expect(bigRes.status).toBe(500)
+
+    // Mismatched R2 metadata size (reports small size, streams > 64 KiB) fails closed
+    const streamOverflowBucket = {
+      get: vi.fn(async () => ({
+        size: 16,
+        httpEtag: '"etag-trick"',
+        httpMetadata: { contentType: "text/plain" },
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(0))
+            controller.enqueue(oversizedSceneBytes)
+            controller.close()
+          },
+        }),
+      })),
+    } as unknown as R2Bucket
+    const streamOverflowRes = await app.fetch(
+      new Request("https://alook.ai/api/public/spotlights/assets/rel-2612/1111111111111111.html"),
+      { ...env, COMMUNITY_MEDIA: streamOverflowBucket },
+    )
+    expect(streamOverflowRes.status).toBe(500)
+
+    // Stream read error propagates cleanly to 500
+    const brokenStreamBucket = {
+      get: vi.fn(async () => ({
+        size: 16,
+        httpEtag: '"etag-err"',
+        httpMetadata: { contentType: "text/plain" },
+        body: new ReadableStream<Uint8Array>({
+          pull() {
+            throw new Error("stream-failed")
+          },
+        }),
+      })),
+    } as unknown as R2Bucket
+    const streamErrRes = await app.fetch(
+      new Request("https://alook.ai/api/public/spotlights/assets/rel-2612/1111111111111111.html"),
+      { ...env, COMMUNITY_MEDIA: brokenStreamBucket },
+    )
+    expect(streamErrRes.status).toBe(500)
   })
 })

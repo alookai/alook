@@ -1,0 +1,154 @@
+/* Option C Feature Spotlight Modal Chrome
+ * Invariant: ALL keyframes and transitions animate `transform` and `opacity` ONLY.
+ * Light & Dark parity: Dark selectors override CSS custom property values ONLY.
+ */
+
+.heroStageWrap {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-bottom: 1px solid color-mix(in oklch, var(--foreground) 9%, transparent);
+  touch-action: pan-y;
+}
+
+.slideTrack { width: 100%; }
+.slideEnterForward { animation: spSlideInForward 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.slideEnterBackward { animation: spSlideInBackward 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+
+@keyframes spSlideInForward {
+  from { opacity: 0; transform: translate3d(24px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes spSlideInBackward {
+  from { opacity: 0; transform: translate3d(-24px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.closePill {
+  --sp-close-bg: color-mix(in oklch, var(--popover) 84%, transparent);
+  --sp-close-border: color-mix(in oklch, var(--foreground) 14%, transparent);
+  --sp-close-shadow: 0 2px 8px -2px rgb(24 20 14 / 0.16);
+
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 20;
+  border-radius: 9999px;
+  border: 1px solid var(--sp-close-border);
+  background: var(--sp-close-bg);
+  color: var(--foreground);
+  box-shadow: var(--sp-close-shadow);
+}
+
+:global(.dark) .closePill,
+:global([data-theme-mode="dark"]) .closePill,
+:global([data-color-mode="dark"]) .closePill,
+:global([data-tn-mode="dark"]) .closePill {
+  --sp-close-bg: color-mix(in oklch, var(--popover) 78%, transparent);
+  --sp-close-border: color-mix(in oklch, var(--foreground) 18%, transparent);
+  --sp-close-shadow: 0 4px 12px -2px rgb(0 0 0 / 0.55);
+}
+
+.copyBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 6px;
+  min-height: 92px;
+  padding: 18px 20px 14px;
+}
+
+@media (min-width: 640px) {
+  .copyBlock {
+    min-height: 96px;
+    padding: 20px 24px 16px;
+  }
+}
+
+.headline {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--foreground);
+}
+
+.bodyCopy {
+  font-size: 14px;
+  line-height: 1.52;
+  color: var(--muted-foreground);
+  max-width: 48ch;
+}
+
+.splitFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px 18px;
+  border-top: 1px solid color-mix(in oklch, var(--foreground) 7%, transparent);
+}
+
+@media (min-width: 640px) {
+  .splitFooter {
+    padding: 12px 24px 20px;
+  }
+}
+
+.paginationCluster { display: inline-flex; align-items: center; gap: 4px; }
+.paginationArrow { color: var(--muted-foreground); opacity: 0.78; transition: opacity 150ms ease; }
+@media (hover: hover) { .paginationArrow:hover:not(:disabled) { opacity: 1; } }
+
+.carouselDots { display: inline-flex; align-items: center; gap: 2px; }
+
+.carouselDotButton {
+  --sp-dot-bg: color-mix(in oklch, var(--foreground) 20%, transparent);
+  --sp-dot-active: color-mix(in oklch, var(--foreground) 72%, transparent);
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
+}
+
+.carouselDotButton:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
+
+.carouselDotPill {
+  display: block;
+  width: 14px;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--sp-dot-bg);
+  transform: scaleX(0.36);
+  opacity: 0.75;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+}
+
+.carouselDotButton[data-active="true"] .carouselDotPill {
+  background: var(--sp-dot-active);
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+:global(.dark) .carouselDotButton,
+:global([data-theme-mode="dark"]) .carouselDotButton,
+:global([data-color-mode="dark"]) .carouselDotButton,
+:global([data-tn-mode="dark"]) .carouselDotButton {
+  --sp-dot-bg: color-mix(in oklch, var(--foreground) 24%, transparent);
+  --sp-dot-active: color-mix(in oklch, var(--foreground) 76%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slideEnterForward, .slideEnterBackward { animation: none; }
+  .carouselDotPill, .paginationArrow { transition: none; }
+}

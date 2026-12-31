@@ -1,25 +1,35 @@
 import { describe, expect, it } from "vitest"
 import {
   buildSpotlightAssetPublicUrl,
-  collectSpotlightMediaAssetKeys,
+  buildSpotlightSceneSrcDoc,
+  collectSpotlightAssetKeys,
   FEATURE_SPOTLIGHT_ID_RE,
   isFeatureSpotlightDismissAction,
   isFeatureSpotlightStatus,
   isIsoTimestampString,
   isValidSpotlightInternalPath,
+  MAX_FEATURE_SPOTLIGHT_LOCALES,
   MAX_FEATURE_SPOTLIGHT_PAYLOAD_BYTES,
+  MAX_SPOTLIGHT_SCENE_BYTES,
   parseFeatureSpotlightPayload,
+  resolveSpotlightLocalizedText,
   selectEligibleFeatureSpotlight,
   SPOTLIGHT_DIALOG_IDS,
   SPOTLIGHT_INTERNAL_PATHS,
   SPOTLIGHT_PANEL_IDS,
+  SPOTLIGHT_SCENE_SRCDOC_CSP,
   SPOTLIGHT_SERVER_SETTINGS_TABS,
   SPOTLIGHT_USER_SETTINGS_TABS,
   validateFeatureSpotlightPayload,
+  validateSpotlightSceneBundle,
   type FeatureSpotlightCatalogEntry,
   type FeatureSpotlightEligibilityContext,
   type FeatureSpotlightPayloadV1,
 } from "./feature-spotlight"
+
+const SCENE_KEY_1 = "rel-2612/1111111111111111.html"
+const SCENE_KEY_2 = "rel-2612/2222222222222222.html"
+const SCENE_KEY_3 = "rel-2612/3333333333333333.html"
 
 const SAMPLE_PAYLOAD: FeatureSpotlightPayloadV1 = {
   schemaVersion: 1,
@@ -28,9 +38,9 @@ const SAMPLE_PAYLOAD: FeatureSpotlightPayloadV1 = {
   allowIfSentMessage: true,
   slides: [
     {
-      headline: { en: "Server Themes", "zh-CN": "服务器主题" }, // cjk-fixture
+      headline: { en: "Server Themes", "zh-CN": "服务器主题", "zh-TW": "伺服器主題", ja: "テーマ", ko: "테마" }, // cjk-fixture
       summary: { en: "Switch workspaces into curated palettes." },
-      visual: { kind: "scene", sceneId: "partner-themes" },
+      visual: { kind: "scene_bundle", assetKey: SCENE_KEY_1, alt: { en: "Theme preview" } },
       cta: {
         type: "open_server_settings",
         tab: "appearance",
@@ -53,13 +63,13 @@ const SAMPLE_PAYLOAD: FeatureSpotlightPayloadV1 = {
     {
       headline: { en: "Quick Jump" },
       summary: { en: "Jump across workspaces fast." },
-      visual: { kind: "scene", sceneId: "desktop-silent-launch" },
+      visual: { kind: "scene_bundle", assetKey: SCENE_KEY_2, alt: { en: "Quick jump preview" } },
       cta: { type: "open_dialog", dialogId: "quick-switcher", label: { en: "Open switcher" } },
     },
     {
       headline: { en: "Mobile Widgets" },
       summary: { en: "Track live updates from home screen." },
-      visual: { kind: "scene", sceneId: "mobile-widgets" },
+      visual: { kind: "scene_bundle", assetKey: SCENE_KEY_3, alt: { en: "Mobile widgets preview" } },
       cta: { type: "navigate_internal", path: "/download", label: { en: "Get mobile" } },
     },
   ],
@@ -107,9 +117,12 @@ describe("feature spotlight pure-TS contract", () => {
     expect(parsed.success).toBe(true)
     if (parsed.success) {
       expect(parsed.data.slides).toHaveLength(4)
-      expect(collectSpotlightMediaAssetKeys(parsed.data)).toEqual([
+      expect(collectSpotlightAssetKeys(parsed.data)).toEqual([
+        SCENE_KEY_1,
         "rel-2612/0123456789abcdef.webp",
         "rel-2612/fedcba9876543210.webp",
+        SCENE_KEY_2,
+        SCENE_KEY_3,
       ])
     }
 
@@ -119,7 +132,7 @@ describe("feature spotlight pure-TS contract", () => {
       slides: [{
         headline: { en: "Clean Release" },
         summary: { en: "Simple update." },
-        visual: { kind: "scene", sceneId: "mobile-widgets" },
+        visual: { kind: "scene_bundle", assetKey: SCENE_KEY_1, alt: { en: "Clean visual" } },
         cta: { type: "none" },
       }],
     })
@@ -180,7 +193,7 @@ describe("feature spotlight pure-TS contract", () => {
       slides: [{
         headline: { en: "Tasks Panel" },
         summary: { en: "Review active tasks in one place." },
-        visual: { kind: "scene", sceneId: "desktop-silent-launch" },
+        visual: { kind: "scene_bundle", assetKey: SCENE_KEY_2, alt: { en: "Tasks preview" } },
         cta: { type: "open_panel", panelId: "tasks", label: { en: "Open tasks" } },
       }],
     })
@@ -208,7 +221,7 @@ describe("feature spotlight pure-TS contract", () => {
         slides: [{
           headline: { en: "Title" },
           summary: { en: "Summary" },
-          visual: { kind: "scene", sceneId: "partner-themes" },
+          visual: { kind: "scene_bundle", assetKey: SCENE_KEY_1, alt: { en: "Preview" } },
           cta,
         }],
       })
@@ -239,7 +252,10 @@ describe("feature spotlight pure-TS contract", () => {
     // Media validation failures: owner mismatch, format mismatch, bad visual kind, control chars
     const mediaCases: unknown[] = [
       { kind: "video", src: "https://evil.example/a.mp4" },
-      { kind: "scene", sceneId: "unknown-scene" },
+      { kind: "scene", sceneId: "partner-themes" },
+      { kind: "scene_bundle", assetKey: "rel-2612/0123456789abcdef.webp", alt: { en: "x" } },
+      { kind: "scene_bundle", assetKey: "other-id/0123456789abcdef.html", alt: { en: "x" } },
+      { kind: "scene_bundle", assetKey: SCENE_KEY_1, alt: { en: "x" }, extra: true },
       { kind: "media", format: "svg", assetKeyLight: "rel-2612/0123456789abcdef.svg", alt: { en: "x" } },
       { kind: "media", format: "png", assetKeyLight: "rel-2612/0123456789abcdef.webp", alt: { en: "x" } },
       { kind: "media", format: "webp", assetKeyLight: "other-id/0123456789abcdef.webp", alt: { en: "x" } },
@@ -273,10 +289,165 @@ describe("feature spotlight pure-TS contract", () => {
       slides: [{
         headline: "not-localized",
         summary: { en: "   " },
-        visual: { kind: "scene", sceneId: "partner-themes" },
+        visual: { kind: "scene_bundle", assetKey: SCENE_KEY_1, alt: { en: "Preview" } },
         cta: { type: "none" },
       }],
     }).success).toBe(false)
+  })
+
+  it("validates canonical BCP-47 locale maps and resolves locales with strict Chinese script isolation", () => {
+    // Rejects > 20 locales, non-canonical tags, and prototype keys
+    const tooMany: Record<string, string> = { en: "Hello" }
+    for (let i = 0; i < MAX_FEATURE_SPOTLIGHT_LOCALES; i += 1) {
+      tooMany[`aa-${String(100 + i)}`] = `v${i}`
+    }
+    expect(validateFeatureSpotlightPayload({
+      schemaVersion: 1,
+      platforms: ["web"],
+      slides: [{
+        headline: tooMany,
+        summary: { en: "Summary" },
+        visual: { kind: "scene_bundle", assetKey: SCENE_KEY_1, alt: { en: "Preview" } },
+        cta: { type: "none" },
+      }],
+    }).success).toBe(false)
+
+    for (const badLocale of ["ZH-cn", "zh_CN", "en-us", "en-US-x-priv", "toolonglang", "constructor"]) {
+      const res = validateFeatureSpotlightPayload({
+        schemaVersion: 1,
+        platforms: ["web"],
+        slides: [{
+          headline: { en: "Hi", [badLocale]: "Bad" },
+          summary: { en: "Summary" },
+          visual: { kind: "scene_bundle", assetKey: SCENE_KEY_1, alt: { en: "Preview" } },
+          cta: { type: "none" },
+        }],
+      })
+      expect(res.success).toBe(false)
+    }
+
+    // Script-safe resolution: Traditional NEVER falls back to zh-CN or bare zh; Simplified NEVER falls back to zh-TW
+    const cnOnly = { en: "English", "zh-CN": "简体", zh: "通用简中" } // cjk-fixture
+    expect(resolveSpotlightLocalizedText(cnOnly, "zh-TW")).toBe("English")
+    expect(resolveSpotlightLocalizedText(cnOnly, "zh-HK")).toBe("English")
+    expect(resolveSpotlightLocalizedText(cnOnly, "zh-Hant-TW")).toBe("English")
+    expect(resolveSpotlightLocalizedText(cnOnly, "zh-Hans-SG")).toBe("简体") // cjk-fixture
+    expect(resolveSpotlightLocalizedText(cnOnly, "zh-SG")).toBe("简体") // cjk-fixture
+
+    const twOnly = { en: "English", "zh-TW": "繁體" } // cjk-fixture
+    expect(resolveSpotlightLocalizedText(twOnly, "zh-CN")).toBe("English")
+    expect(resolveSpotlightLocalizedText(twOnly, "zh-Hans")).toBe("English")
+    expect(resolveSpotlightLocalizedText(twOnly, "zh")).toBe("English")
+    expect(resolveSpotlightLocalizedText(twOnly, "zh-Hant-HK")).toBe("繁體") // cjk-fixture
+    expect(resolveSpotlightLocalizedText(twOnly, "zh_HK")).toBe("繁體") // cjk-fixture
+
+    const multi = {
+      en: "English", "zh-CN": "简", "zh-TW": "繁", ja: "日", ko: "한", "pt-BR": "BR", pt: "PT", // cjk-fixture
+    }
+    expect(resolveSpotlightLocalizedText(multi, "ja-JP")).toBe("日") // cjk-fixture
+    expect(resolveSpotlightLocalizedText(multi, "ko-KR")).toBe("한")
+    expect(resolveSpotlightLocalizedText(multi, "pt-BR")).toBe("BR")
+    expect(resolveSpotlightLocalizedText(multi, "pt-PT")).toBe("PT")
+    expect(resolveSpotlightLocalizedText(multi, "de-DE")).toBe("English")
+    expect(resolveSpotlightLocalizedText(multi, "   ")).toBe("English")
+    expect(resolveSpotlightLocalizedText(multi, "toString")).toBe("English")
+  })
+
+  it("enforces zero-JS HTML+CSS+SVG allowlist validation and builds strict img-src none srcDoc", () => {
+    const validScene =
+      '<style>.stage{color:var(--fg)}/* ok */</style>'
+      + '<div class="stage" style="opacity:1"><svg viewBox="0 0 10 10">'
+      + '<defs><symbol id="m"><rect width="10" height="10" fill="url(#g)"/></symbol>'
+      + '<linearGradient id="g"><stop offset="0%" stop-color="#fff"/></linearGradient></defs>'
+      + '<use href="#m"/></svg></div>'
+
+    const ok = validateSpotlightSceneBundle(validScene)
+    expect(ok.ok).toBe(true)
+    const okBytes = validateSpotlightSceneBundle(new TextEncoder().encode(validScene))
+    expect(okBytes.ok).toBe(true)
+
+    const srcDoc = buildSpotlightSceneSrcDoc(validScene, {
+      theme: "dark",
+      reducedMotion: true,
+      locale: "zh-TW",
+    })
+    expect(srcDoc).toContain('lang="zh-TW" data-theme="dark" data-reduced-motion="true"')
+    expect(srcDoc).toContain(`content="${SPOTLIGHT_SCENE_SRCDOC_CSP}"`)
+    expect(srcDoc).toContain("img-src 'none'")
+    expect(srcDoc).toContain("object-src 'none'")
+    expect(srcDoc).toContain("media-src 'none'")
+    expect(srcDoc).toContain("connect-src 'none'")
+    expect(srcDoc).toContain("frame-src 'none'")
+    expect(srcDoc).toContain("child-src 'none'")
+    expect(srcDoc).toContain("worker-src 'none'")
+    expect(srcDoc).toContain(validScene)
+
+    const lightFallback = buildSpotlightSceneSrcDoc(validScene, {
+      theme: "light",
+      reducedMotion: false,
+      locale: "bad<locale>",
+    })
+    expect(lightFallback).toContain('lang="en" data-theme="light" data-reduced-motion="false"')
+    expect(buildSpotlightSceneSrcDoc("<script>alert(1)</script>", { theme: "light", reducedMotion: false })).toBeNull()
+
+    const rejectedScenes: Array<string | Uint8Array> = [
+      "",
+      new Uint8Array([0xff, 0xfe]),
+      `<div>${"a".repeat(MAX_SPOTLIGHT_SCENE_BYTES)}</div>`,
+      "<div>\u0007</div>",
+      "<!-- comment --><div>hi</div>",
+      "<!doctype html><div>hi</div>",
+      "<div>unclosed",
+      "<div <span/></div>",
+      "<div></span>",
+      "<123></123>",
+      "<script>alert(1)</script>",
+      '<div onload="alert(1)"></div>',
+      '<div data-bad="1"></div>',
+      "<div class=unquoted></div>",
+      '<svg><foreignObject><div>x</div></foreignObject></svg>',
+      '<iframe src="https://evil.example"></iframe>',
+      '<object data="x"></object>',
+      '<embed src="x"/>',
+      '<link rel="stylesheet" href="https://evil.example/a.css"/>',
+      '<base href="https://evil.example/"/>',
+      '<form action="/x"><input/></form>',
+      '<meta http-equiv="refresh" content="0;url=https://evil.example"/>',
+      '<a href="https://evil.example">click</a>',
+      '<svg><use href="https://evil.example/s.svg#a"/></svg>',
+      '<svg><use xlink:href="#a"/></svg>',
+      '<div href="#a"></div>',
+      '<div id="bad id"></div>',
+      '<div style="background:url(https://evil.example/a.png)"></div>',
+      '<div style="background:url(data:image/png;base64,AA==)"></div>',
+      '<div style="background:url(javascript:alert(1))"></div>',
+      '<div style="background:url(#ok"></div>',
+      '<div style="color:&#x6a;avascript:1"></div>',
+      '<svg><rect fill="url(https://evil.example/#g)"/></svg>',
+      '<style type="text/css">.a{}</style><div></div>',
+      "<style>.a{color:red}",
+      "<style>.a{color:red}<div/></style>",
+      "<style>@import url(#a);</style><div></div>",
+      "<style>@&#x69;mport url(#a);</style><div></div>",
+      "<style>.a{background:&#x75;rl(//evil.test/x)}</style><div></div>",
+      "<style>.a{background:url(&apos;https://evil.test/x&apos;)}</style><div></div>",
+      '<style>.a{background:image("https://evil.test/x.png")}</style><div></div>',
+      '<div style="background:image(\'https://evil.test/x.png\')"></div>',
+      "<svg><style>.a{color:red}</style><rect/></svg>",
+      "<svg><g><style>@&#x69;mport url(//evil.test/a.css);</style></g></svg>",
+      "<style>@font-face{font-family:x}</style><div></div>",
+      "<style>.a{background:url(https://evil.example/x)}</style><div></div>",
+      "<style>.a{background:\\75rl(https://evil.example/x)}</style><div></div>",
+      "<style>/* unclosed</style><div></div>",
+      "<style>*/ .a{}</style><div></div>",
+      "<style>/* a */ */ .a{}</style><div></div>",
+      "<style>body{}</style>",
+      `${"<div>".repeat(35)}${"</div>".repeat(35)}`,
+      `<div>${"<span/>".repeat(1005)}</div>`,
+    ]
+    for (const sample of rejectedScenes) {
+      expect(validateSpotlightSceneBundle(sample).ok).toBe(false)
+    }
   })
 
   it("enforces deterministic Top-1 eligibility, returning-user rule, platform, expiry, and safe-moment guards", () => {

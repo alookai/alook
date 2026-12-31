@@ -1,12 +1,14 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   buildSpotlightUpsertSql,
   buildSpotlightWranglerCommands,
   hashSpotlightAsset,
   MAX_FEATURE_SPOTLIGHT_ASSET_BYTES,
+  MAX_SPOTLIGHT_PACK_SCENE_BYTES,
+  MAX_SPOTLIGHT_SCENE_BYTES,
   parseSpotlightPublishArgs,
   runSpotlightPublishCli,
   validateSpotlightPublishBundle,
@@ -16,6 +18,8 @@ const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
 const WEBP_BYTES = new Uint8Array([
   0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
 ])
+const SCENE_BYTES = new TextEncoder().encode('<style>.stage{opacity:1}</style><div class="stage"></div>')
+const SCENE_HASHED = hashSpotlightAsset("rel-2612", "html", SCENE_BYTES)
 
 const VALID_SPEC = {
   id: "rel-2612",
@@ -32,9 +36,13 @@ const VALID_SPEC = {
     allowIfSentMessage: true,
     slides: [
       {
-        headline: { en: "Server Themes", "zh-CN": "服务器主题" }, // cjk-fixture
+        headline: { en: "Server Themes", "zh-CN": "服务器主题", "zh-TW": "伺服器主題" }, // cjk-fixture
         summary: { en: "Switch workspaces into curated palettes." },
-        visual: { kind: "scene" as const, sceneId: "partner-themes" as const },
+        visual: {
+          kind: "scene_bundle" as const,
+          assetKey: SCENE_HASHED.assetKey,
+          alt: { en: "Theme preview" },
+        },
         cta: { type: "none" as const },
       },
     ],
@@ -155,5 +163,118 @@ describe("feature spotlight local publish CLI", () => {
     })
     expect(cmds).toHaveLength(1)
     expect(cmds[0]!.args).toContain("alook-app")
+
+    // Staging --env auto-selects staging D1/R2 and forwards --env staging to wrangler d1 execute
+    expect(parseSpotlightPublishArgs(["--spec", "a.json", "--env", "staging", "--remote"])).toEqual({
+      specPath: "a.json",
+      assetPaths: [],
+      dryRun: true,
+      remote: true,
+      envName: "staging",
+      d1Database: "alook-app-staging",
+      r2Bucket: "alook-community-media-staging",
+    })
+    expect(() => parseSpotlightPublishArgs(["--spec", "a.json", "--env", "BAD ENV"])).toThrow(/Invalid value for --env/)
+
+    const stagingCmds = buildSpotlightWranglerCommands({
+      d1Database: "alook-app-staging",
+      r2Bucket: "alook-community-media-staging",
+      sqlFilePath: "/tmp/staging.sql",
+      assets: [],
+      remote: true,
+      envName: "staging",
+    })
+    expect(stagingCmds[0]!.args).toContain("--env")
+    expect(stagingCmds[0]!.args).toContain("staging")
+    expect(stagingCmds[0]!.env).toEqual({ CI: "true", BROWSER: "false" })
+
+    // Scene HTML validation & 256 KiB pack scene cap
+    expect(MAX_SPOTLIGHT_SCENE_BYTES).toBe(64 * 1024)
+    expect(MAX_SPOTLIGHT_PACK_SCENE_BYTES).toBe(256 * 1024)
+    expect(SCENE_HASHED.contentType).toBe("text/plain; charset=utf-8")
+    expect(() =>
+      hashSpotlightAsset("rel-2612", "html", new TextEncoder().encode("<script>alert(1)</script>")),
+    ).toThrow(/Invalid spotlight scene bundle/)
+    const oversizedHtml = new TextEncoder().encode(`<div>${"a".repeat(MAX_SPOTLIGHT_SCENE_BYTES)}</div>`)
+    expect(() => hashSpotlightAsset("rel-2612", "html", oversizedHtml)).toThrow(/Invalid spotlight scene bundle/)
+
+    const capDir = mkdtempSync(join(tmpdir(), "spotlight-pack-cap-"))
+    tempDirs.push(capDir)
+    const bigScene = `<div>${"x".repeat(60_000)}</div>`
+    const p1 = join(capDir, "s1.html")
+    const p2 = join(capDir, "s2.html")
+    const p3 = join(capDir, "s3.html")
+    const p4 = join(capDir, "s4.html")
+    const p5 = join(capDir, "s5.html")
+    for (const [idx, file] of [p1, p2, p3, p4, p5].entries()) {
+      writeFileSync(file, `<div>${String(idx).repeat(60_000)}</div>`, "utf8")
+    }
+    const h1 = hashSpotlightAsset("rel-2612", "html", new TextEncoder().encode(bigScene))
+    const specCapPath = join(capDir, "spec.json")
+    writeFileSync(specCapPath, JSON.stringify({
+      ...VALID_SPEC,
+      payload: {
+        ...VALID_SPEC.payload,
+        slides: [{
+          ...VALID_SPEC.payload.slides[0]!,
+          visual: { kind: "scene_bundle", assetKey: h1.assetKey, alt: { en: "Big" } },
+        }],
+      },
+    }))
+    expect(() =>
+      runSpotlightPublishCli([
+        "--spec", specCapPath,
+        "--asset", p1, "--asset", p2, "--asset", p3, "--asset", p4, "--asset", p5,
+      ]),
+    ).toThrow(/256 KiB/)
+  })
+
+  it("validates the committed 4-slide 5-locale launch pack end-to-end for Staging dry-run", () => {
+    const packRoot = resolve(import.meta.dirname, "../spotlights/locales/alook-2027-01-highlights")
+    const specPath = join(packRoot, "spec.json")
+    const sceneFiles = [
+      join(packRoot, "scenes/multilingual.html"),
+      join(packRoot, "scenes/multi-device.html"),
+      join(packRoot, "scenes/alook-page.html"),
+      join(packRoot, "scenes/partner-themes.html"),
+    ]
+    const runner = vi.fn()
+    const res = runSpotlightPublishCli(
+      [
+        "--spec", specPath,
+        "--asset", sceneFiles[0]!,
+        "--asset", sceneFiles[1]!,
+        "--asset", sceneFiles[2]!,
+        "--asset", sceneFiles[3]!,
+        "--env", "staging",
+        "--remote",
+      ],
+      { runCommand: runner },
+    )
+    expect(res.dryRun).toBe(true)
+    expect(runner).not.toHaveBeenCalled()
+    expect(res.bundle.id).toBe("alook-2027-01-highlights")
+    expect(res.bundle.payload.slides).toHaveLength(4)
+    expect(Buffer.byteLength(res.bundle.payloadJson, "utf8")).toBeLessThan(16_384)
+    expect(res.assets).toHaveLength(4)
+    expect(res.commands).toHaveLength(5)
+    expect(res.commands[0]!.args).toContain("text/plain; charset=utf-8")
+    expect(res.commands[4]!.args).toEqual(expect.arrayContaining(["--env", "staging", "alook-app-staging"]))
+
+    // Verify all 5 locales present on every slide and zero English glossary leaks in zh-CN / zh-TW
+    const rawSpec = JSON.parse(readFileSync(specPath, "utf8")) as {
+      payload: { slides: Array<{ headline: Record<string, string>; summary: Record<string, string> }> }
+    }
+    const forbiddenZhTerm = /(?<![A-Za-z_])(?:machines?|servers?|(?:sub-?)?threads?|dms?)(?![A-Za-z_])/i
+    for (const slide of rawSpec.payload.slides) {
+      for (const locale of ["en", "zh-CN", "zh-TW", "ja", "ko"]) {
+        expect(slide.headline[locale]?.length).toBeGreaterThan(0)
+        expect(slide.summary[locale]?.length).toBeGreaterThan(0)
+      }
+      for (const zhLocale of ["zh-CN", "zh-TW"]) {
+        expect(forbiddenZhTerm.test(slide.headline[zhLocale]!)).toBe(false)
+        expect(forbiddenZhTerm.test(slide.summary[zhLocale]!)).toBe(false)
+      }
+    }
   })
 })
