@@ -691,10 +691,10 @@ export async function settleChannelWarmVisit(
   channelId,
   triggerFn,
   waitForPaintedFn,
-  { expectReadAck = false, expectRichPreview = false } = {},
+  { expectReadAck = false, expectRichPreview = false, readAckTimeoutMs = 900 } = {},
 ) {
   let inflight = 0
-  let readAckSeen = false
+  let readAckSettled = false
   let resolveIdle = null
   let resolveReadAck = null
   const matchPath = url => {
@@ -709,14 +709,15 @@ export async function settleChannelWarmVisit(
     const kind = matchPath(req.url())
     if (!kind) return
     inflight++
-    if (kind === 'read') {
-      readAckSeen = true
-      resolveReadAck?.()
-    }
   }
   const onDone = req => {
-    if (!matchPath(req.url())) return
+    const kind = matchPath(req.url())
+    if (!kind) return
     inflight = Math.max(0, inflight - 1)
+    if (kind === 'read') {
+      readAckSettled = true
+      resolveReadAck?.()
+    }
     if (inflight === 0 && resolveIdle) resolveIdle()
   }
   page.on('request', onReq)
@@ -725,18 +726,20 @@ export async function settleChannelWarmVisit(
   try {
     await triggerFn()
     await waitForPaintedFn(page, channelId, 5)
-    if (expectRichPreview) {
+    if ((expectRichPreview || expectReadAck) && typeof page?.locator === 'function') {
       const scrollToPresentBtn = page.locator('[data-testid="community-scroll-to-present"]').first()
       if (await scrollToPresentBtn.isVisible().catch(() => false)) {
         await scrollToPresentBtn.click().catch(() => {})
         await scrollToPresentBtn.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
       }
+    }
+    if (expectRichPreview) {
       await waitForRichPreviewReady(page, channelId)
     }
-    if (expectReadAck && !readAckSeen) {
+    if (expectReadAck && !readAckSettled) {
       await Promise.race([
         new Promise(r => { resolveReadAck = r }),
-        page.waitForTimeout(900),
+        page.waitForTimeout(readAckTimeoutMs),
       ])
     } else {
       await page.waitForTimeout(150)

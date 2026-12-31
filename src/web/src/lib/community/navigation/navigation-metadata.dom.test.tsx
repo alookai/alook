@@ -13,6 +13,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { retireCommunityChannelReading, publishCommunityLiveSnapshot, captureCommunityLiveSnapshotToken, ingestReadStateSnapshot } from "@/lib/community-db/sync"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { useDmMessages } from "@/hooks/community/use-messages"
+import { CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS } from "@/lib/community/navigation/conversation-entry"
 import { cachedConversationNavigationHref, prepareNavigationMetadata } from "@/lib/community/navigation/navigation-metadata"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
@@ -178,23 +179,30 @@ describe("native navigation warming and DM consumer mounting", () => {
       expect(owner.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("c1") })).toHaveLength(1)
       firstMount.unmount()
 
-      // Dwell 15s (> 5s old cliff, < 60s WS-live staleTime): prefetch + remount fire 0 requests.
-      vi.advanceTimersByTime(15_000)
+      // Dwell 15s (> 5s default, < WS-live staleTime): prefetch + remount fire 0 requests.
+      const warmDwellMs = 15_000
+      vi.advanceTimersByTime(warmDwellMs)
       await prepareNavigationMetadata(owner.client, "/c/me/c1")
       const warmMount = renderHook(() => ({ metadata: useChannelMetadata(null, "c1"), messages: useDmMessages("c1") }), { wrapper })
       await waitFor(() => expect(warmMount.result.current.metadata.canRead).toBe(true))
       expect(load).toHaveBeenCalledTimes(1)
-      expect(owner.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("c1") })).toHaveLength(1)
+      const [entryBeforeExpiry] = owner.client.getQueryCache().findAll({
+        queryKey: communityKeys.conversationEntries("c1"),
+      })
+      expect(entryBeforeExpiry).toBeDefined()
       warmMount.unmount()
 
-      // Dwell past 60s expiry: prefetch refreshes the exact same QueryKey, then mount reuses it (no double fetch).
-      vi.advanceTimersByTime(50_000)
+      // Dwell past WS-live staleTime (< gcTime since unmount): prefetch refreshes same entry, mount reuses it.
+      vi.advanceTimersByTime(CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS - warmDwellMs + 5_000)
+      expect(owner.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("c1") }))
+        .toEqual([entryBeforeExpiry])
       await prepareNavigationMetadata(owner.client, "/c/me/c1")
       expect(load).toHaveBeenCalledTimes(2)
       const expiredMount = renderHook(() => ({ metadata: useChannelMetadata(null, "c1"), messages: useDmMessages("c1") }), { wrapper })
       await waitFor(() => expect(expiredMount.result.current.metadata.canRead).toBe(true))
       expect(load).toHaveBeenCalledTimes(2)
-      expect(owner.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("c1") })).toHaveLength(1)
+      expect(owner.client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("c1") }))
+        .toEqual([entryBeforeExpiry])
       expiredMount.unmount()
     } finally {
       vi.useRealTimers()

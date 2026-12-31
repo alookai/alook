@@ -804,6 +804,48 @@ test('settleChannelWarmVisit with expectRichPreview clicks scroll-to-present whe
   ])
 })
 
+test('settleChannelWarmVisit with expectReadAck scrolls to present and waits for PUT /read completion', async () => {
+  const events = []
+  let scrollBtnVisible = true
+  const emitter = new EventEmitter()
+  const readReq = { url: () => 'http://localhost:3000/api/community/channels/ch-b/read' }
+  emitter.locator = selector => ({
+    first() { return this },
+    async isVisible() {
+      events.push(`isVisible:${selector}`)
+      return selector === '[data-testid="community-scroll-to-present"]' ? scrollBtnVisible : false
+    },
+    async click() {
+      events.push(`click:${selector}`)
+      if (selector === '[data-testid="community-scroll-to-present"]') {
+        scrollBtnVisible = false
+        emitter.emit('request', readReq)
+      }
+    },
+    async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
+  })
+  emitter.waitForTimeout = async (ms) => {
+    events.push(`waitForTimeout:${ms}`)
+    await new Promise(r => setTimeout(r, 25))
+  }
+  emitter.evaluate = async () => { events.push('raf') }
+
+  const settlePromise = settleChannelWarmVisit(
+    emitter,
+    'ch-b',
+    async () => { events.push('trigger:ch-b') },
+    async (_p, cid, min) => { events.push(`waitForPainted:${cid}:${min}`) },
+    { expectReadAck: true, readAckTimeoutMs: 500 },
+  )
+  await new Promise(r => setTimeout(r, 10))
+  events.push('finish:read')
+  emitter.emit('requestfinished', readReq)
+  await settlePromise
+
+  assert.ok(events.includes('click:[data-testid="community-scroll-to-present"]'))
+  assert.ok(events.indexOf('finish:read') < events.indexOf('raf'))
+})
+
 test('runChannelInteractionProbes warms betaCh rich preview, waits before switching to largeCh, and still fails closed when preview never becomes ready', async () => {
   const runWarmChannelSwitchFlow = async ({ previewReady }) => {
     const events = []
