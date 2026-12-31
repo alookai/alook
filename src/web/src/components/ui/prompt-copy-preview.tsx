@@ -39,7 +39,7 @@ export function PromptCopyPreview({ value, label, onCopy, onManualCopy, copied =
       size="icon"
       tooltip={copied ? common_prompt_copied() : common_copy_prompt()}
       aria-label={common_copy_prompt()}
-      className="absolute top-2 right-2 size-11"
+      className="absolute top-2 right-2 size-11 sm:size-7"
       onClick={onCopy}
     >
       {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}

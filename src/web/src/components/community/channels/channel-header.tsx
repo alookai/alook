@@ -45,7 +45,13 @@ import type { RightPanel } from "@/components/community/shell/panel-types"
 import type { EntityKind } from "@/lib/community/models/navigation"
 import { tid } from "@/lib/community/testids"
 import { DELETE_BOT_CHAT_DIALOG_COPY } from "@/lib/community/channels/dm-cache"
-import { MessageHeader, MessageHeaderMobileBack, MessageHeaderTitlePlaceholder, type MessageHeaderTitleState } from "./message-header"
+import {
+  MessageHeader,
+  MessageHeaderMobileBack,
+  MessageHeaderTitlePlaceholder,
+  type MessageHeaderMobileBackDisplay,
+  type MessageHeaderTitleState,
+} from "./message-header"
 import { useConversationActivity } from "@/contexts/view-activity"
 
 export function ChannelHeaderSkeleton({ kind = "text" }: { kind?: EntityKind } = {}) {
@@ -58,7 +64,11 @@ export function ChannelHeaderSkeleton({ kind = "text" }: { kind?: EntityKind } =
           data-slot="loading-mobile-leading"
           data-channel-header-full={kind === "thread" || undefined}
           aria-hidden
-          className={`-ml-3 grid size-11 shrink-0 place-items-center ${kind === "thread" ? "" : "sm:hidden"}`}
+          className={
+            `-ml-3 grid size-11 shrink-0 place-items-center ${
+              kind === "thread" ? "sm:ml-0 sm:size-7" : "sm:hidden"
+            }`
+          }
         >
           <Skeleton className="size-6 rounded-md" />
         </div>
@@ -133,7 +143,7 @@ export function ChannelHeader({
   noServerDefaultNotif?: boolean
   server?: { id: string; name: string; icon: string | null }
   mobileBack?: () => void
-  mobileBackDisplay?: "viewport" | "always"
+  mobileBackDisplay?: MessageHeaderMobileBackDisplay
   onBack?: () => void
   tools?: { threads?: boolean; pinned?: boolean; members?: boolean }
 }) {
