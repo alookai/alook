@@ -235,4 +235,31 @@ describe("EmailSendApprovalCard", () => {
     expect(view.getByText("1 attachment")).toBeInTheDocument()
     view.unmount()
   })
+
+  it("omits recipient and attachment summary chips on resolved cards when both are empty", () => {
+    const view = render(
+      <EmailSendApprovalCard
+        embed={makeEmbed({
+          approvalId: "emap_empty_resolved",
+          status: "approved",
+          decidedAt: "2026-12-08T10:10:00.000Z",
+          summary: {
+            ...makeEmbed().summary,
+            to: [],
+            attachmentCount: 0,
+            attachments: [],
+          },
+        })}
+        botName="Maia"
+        canDecide={false}
+      />,
+    )
+    expect(view.queryByText(/^To:/)).toBeNull()
+    expect(view.queryByText(/attachment/i)).toBeNull()
+    const detailsBtn = view.getByRole("button", { name: "Show details" })
+    expect(detailsBtn).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(detailsBtn)
+    expect(view.getByRole("button", { name: "Hide details" })).toHaveAttribute("aria-expanded", "true")
+    expect(view.getByText(/launch summary preview/)).toBeInTheDocument()
+  })
 })

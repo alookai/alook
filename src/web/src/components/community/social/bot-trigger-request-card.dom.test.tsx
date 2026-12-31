@@ -1306,6 +1306,32 @@ describe("BotTriggerRequestCard", () => {
     expect(screen.getByText("Watch failures only.")).toBeInTheDocument()
   })
 
+  it("expands approved update allowedSenders details on toggle", () => {
+    const approvedUpdateSenders = approvedPayload(
+      requestFixture({
+        requestId: "req-em-upd-senders",
+        action: "update",
+        provider: "gmail",
+        category: "email",
+        transport: "daemon_poll",
+        targetTriggerId: "wh-gm-1",
+        targetName: "Inbox Monitor",
+        create: undefined,
+        update: {
+          allowedSenders: ["alerts@acme.com"],
+        },
+      }),
+      "wh-gm-1",
+    )
+    renderCard(approvedUpdateSenders, "msg-em-upd-senders")
+    const toggle = screen.getByRole("button", { name: "Show details" })
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByText("alerts@acme.com")).toBeNull()
+    fireEvent.click(toggle)
+    expect(screen.getByRole("button", { name: "Hide details" })).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByText("alerts@acme.com")).toBeInTheDocument()
+  })
+
   it("shows Rotating… and Connecting… while GitHub rotate and WeChat reconnect requests are in flight", async () => {
     let finishGh!: (res: unknown) => void
     mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finishGh = resolve }))
