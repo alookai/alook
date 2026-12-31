@@ -5,6 +5,7 @@ import { expect, waitFor } from "storybook/test"
 import { communityJson } from "../../preview/community-response"
 import { previewNetworkHandlers } from "../../preview/network"
 import { overwriteGetLocale } from "../../../web/.cache/paraglide/runtime"
+import zhCnDict from "../../../web/.cache/paraglide/dicts/zh-CN.json"
 import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
 import { CurrentUserProvider } from "../../../web/src/contexts/community/current-user"
 import { PairMachineSheet } from "../../../web/src/components/community/machines/pair-machine-sheet"
@@ -169,7 +170,22 @@ export const ErrorStates: Story = {
     await expect(Math.abs(diff)).toBeLessThanOrEqual(1)
   },
 }
+type LocaleDictMap = Record<string, { readonly rev: string; readonly d: ReadonlyArray<string | number> }>
+const globalLocale = globalThis as typeof globalThis & { __ALOOK_LOCALE_DICTS__?: LocaleDictMap }
+
 export const ZhCn125: Story = {
   args: { scenario: "hosts", locale: "zh-CN", textScale: 125, expandManual: true },
-  play: playFor('[data-ssh-view="hosts"] form'),
+  beforeEach: () => {
+    const prev = globalLocale.__ALOOK_LOCALE_DICTS__
+    globalLocale.__ALOOK_LOCALE_DICTS__ = { ...prev, "zh-CN": zhCnDict }
+    return () => {
+      if (prev === undefined) delete globalLocale.__ALOOK_LOCALE_DICTS__
+      else globalLocale.__ALOOK_LOCALE_DICTS__ = prev
+    }
+  },
+  play: async () => {
+    await assertSheetReady('[data-ssh-view="hosts"] form')
+    const activeTab = document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+    await expect(activeTab?.textContent).toContain("远程 SSH") // cjk-fixture
+  },
 }
