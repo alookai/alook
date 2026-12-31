@@ -1,9 +1,12 @@
 package ai.alook.plugin.mobilepush
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.core.graphics.createBitmap
 import kotlin.math.abs
@@ -172,6 +175,7 @@ internal object LiveStatusWidgetRenderer {
         isDark: Boolean,
         density: Float,
         avatarDp: Float = 19f,
+        avatarLoader: (MobileLiveStatusBot) -> Bitmap? = { null },
     ): Bitmap? {
         val totalSlots = layout.visibleBots.size + if (layout.overflowCount > 0) 1 else 0
         if (!layout.showLiveCluster || totalSlots <= 0) return null
@@ -199,39 +203,63 @@ internal object LiveStatusWidgetRenderer {
         val radius = sizePx / 2f
         val cy = height / 2f
 
-        fun drawCircleChip(index: Int, fill: Int, label: String, textColor: Int, textScale: Float) {
+        fun drawChip(
+            index: Int,
+            fill: Int,
+            label: String,
+            textColor: Int,
+            textScale: Float,
+            photo: Bitmap? = null,
+        ) {
             val cx = pad + radius + index * (sizePx - overlapPx)
             strokePaint.color = haloColor
             strokePaint.strokeWidth = strokePx + haloPx * 2f
             canvas.drawCircle(cx, cy, radius, strokePaint)
 
-            fillPaint.color = fill
-            canvas.drawCircle(cx, cy, radius, fillPaint)
+            if (photo != null) {
+                val scale = max(sizePx / photo.width.toFloat(), sizePx / photo.height.toFloat())
+                val shader = BitmapShader(photo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                shader.setLocalMatrix(
+                    Matrix().apply {
+                        setScale(scale, scale)
+                        postTranslate(cx - (photo.width * scale) / 2f, cy - (photo.height * scale) / 2f)
+                    },
+                )
+                val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    this.shader = shader
+                }
+                canvas.drawCircle(cx, cy, radius, imgPaint)
+            } else {
+                fillPaint.color = fill
+                canvas.drawCircle(cx, cy, radius, fillPaint)
+            }
 
             strokePaint.color = ringColor
             strokePaint.strokeWidth = strokePx
             canvas.drawCircle(cx, cy, radius - strokePx / 2f, strokePaint)
 
-            textPaint.color = textColor
-            textPaint.textSize = sizePx * textScale
-            val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
-            canvas.drawText(label, cx, baseline.roundToInt().toFloat(), textPaint)
+            if (photo == null) {
+                textPaint.color = textColor
+                textPaint.textSize = sizePx * textScale
+                val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(label, cx, baseline.roundToInt().toFloat(), textPaint)
+            }
         }
 
         layout.visibleBots.forEachIndexed { idx, bot ->
+            val cached = runCatching { avatarLoader(bot) }.getOrNull()
+                ?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
             val initial = bot.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "A"
-            drawCircleChip(idx, widgetAvatarColorForId(bot.id), initial, 0xFFFFFFFF.toInt(), 0.48f)
+            try {
+                drawChip(idx, widgetAvatarColorForId(bot.id), initial, 0xFFFFFFFF.toInt(), 0.48f, cached)
+            } finally {
+                cached?.recycle()
+            }
         }
         if (layout.overflowCount > 0) {
             val overflowFill = if (isDark) 0xFF2B2E36.toInt() else 0xFFE6E1D7.toInt()
             val overflowFg = if (isDark) 0xFFFFFFFF.toInt() else 0xFF1C1917.toInt()
-            drawCircleChip(
-                layout.visibleBots.size,
-                overflowFill,
-                "+${layout.overflowCount}",
-                overflowFg,
-                0.40f,
-            )
+            drawChip(layout.visibleBots.size, overflowFill, "+${layout.overflowCount}", overflowFg, 0.40f)
         }
         return bitmap
     }

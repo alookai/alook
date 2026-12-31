@@ -193,6 +193,7 @@ targets:
     sources:
       - path: AlookNotificationServiceExtension/NotificationService.swift
       - path: ../../plugins/mobile-push/ios/Sources/PushNotificationMediaHelper.swift
+      - path: ../../plugins/mobile-push/ios/Sources/AlookLiveAvatarCache.swift
       - path: AlookNotificationServiceExtension/PrivacyInfo.xcprivacy
         buildPhase: resources
     info:
@@ -244,6 +245,7 @@ targets:
         buildPhase: resources
       - path: ../../plugins/mobile-push/ios/Sources/AlookLiveStatusAttributes.swift
       - path: ../../plugins/mobile-push/ios/Sources/AlookHomeWidgetStore.swift
+      - path: ../../plugins/mobile-push/ios/Sources/AlookLiveAvatarCache.swift
     info:
       path: AlookLiveActivityExtension/Info.plist
       properties:
@@ -276,5 +278,9 @@ targets:
           PROVISIONING_PROFILE_SPECIFIER: Alook iOS Live Activity App Store Connect
     dependencies:
       - sdk: ActivityKit.framework
+      - sdk: CoreGraphics.framework
+      - sdk: ImageIO.framework
       - sdk: SwiftUI.framework
+      - sdk: UIKit.framework
+      - sdk: UniformTypeIdentifiers.framework
       - sdk: WidgetKit.framework

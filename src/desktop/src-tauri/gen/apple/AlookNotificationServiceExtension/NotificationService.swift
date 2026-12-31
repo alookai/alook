@@ -1,6 +1,4 @@
-import CoreGraphics
 import Foundation
-import ImageIO
 import Intents
 import UniformTypeIdentifiers
 import UserNotifications
@@ -114,9 +112,17 @@ final class NotificationService: UNNotificationServiceExtension {
     var mediaJpeg: Data?
 
     if let avatarUrl {
+      let viewerUserId = userInfo["viewerUserId"] as? String
       group.enter()
       downloadBounded(url: avatarUrl) { data in
-        if let data { avatarJpeg = self.downsampleToJpeg(data: data, maxPixelSize: 128) }
+        if let data {
+          avatarJpeg = self.downsampleToJpeg(data: data, maxPixelSize: 128)
+          AlookLiveAvatarCache.shared.store(
+            viewerUserId: viewerUserId,
+            avatarUrl: avatarUrl.absoluteString,
+            imageData: data
+          )
+        }
         group.leave()
       }
     }
@@ -227,31 +233,7 @@ final class NotificationService: UNNotificationServiceExtension {
   }
 
   private func downsampleToJpeg(data: Data, maxPixelSize: Int) -> Data? {
-    autoreleasepool {
-      let sourceOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
-      guard let source = CGImageSourceCreateWithData(data as CFData, sourceOpts as CFDictionary) else {
-        return nil
-      }
-      let thumbOpts: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceShouldCacheImmediately: false,
-        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-      ]
-      guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) else {
-        return nil
-      }
-      let out = NSMutableData()
-      guard let dest = CGImageDestinationCreateWithData(
-        out,
-        UTType.jpeg.identifier as CFString,
-        1,
-        nil
-      ) else { return nil }
-      CGImageDestinationAddImage(dest, cgImage, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
-      guard CGImageDestinationFinalize(dest) else { return nil }
-      return out as Data
-    }
+    alookDownsampleImageToJpeg(data, maxPixelSize: maxPixelSize, maxFileBytes: nil, qualities: [0.82])
   }
 
   private func createAttachment(jpegData: Data) -> UNNotificationAttachment? {

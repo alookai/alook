@@ -827,6 +827,12 @@ private struct SyncLiveStatusArgs: Decodable {
   let snapshotJson: String
 }
 
+private struct CacheLiveStatusAvatarArgs: Decodable {
+  let viewerUserId: String
+  let avatarUrl: String
+  let dataBase64: String
+}
+
 private struct AcknowledgeRegistrationArgs: Decodable {
   let providerToken: String
 }
@@ -1131,6 +1137,7 @@ final class MobilePushPlugin: Plugin {
         return
       }
       bridge.store.clearViewerPending(args.viewerUserId)
+      AlookLiveAvatarCache.shared.clearAll()
       MobileLiveActivityBridge.shared.endAll()
       let center = UNUserNotificationCenter.current()
       center.getDeliveredNotifications { delivered in
@@ -1278,6 +1285,19 @@ final class MobilePushPlugin: Plugin {
 
   @objc public func openLiveStatusSettings(_ invoke: Invoke) {
     MobileLiveActivityBridge.shared.openSettings {
+      invoke.resolve()
+    }
+  }
+
+  @objc public func cacheLiveStatusAvatar(_ invoke: Invoke) {
+    guard let args = try? invoke.parseArgs(CacheLiveStatusAvatarArgs.self) else {
+      invoke.reject("Live status avatar payload is invalid", code: "invalid_request")
+      return
+    }
+    DispatchQueue.global(qos: .utility).async {
+      _ = MobileLiveActivityBridge.shared.cacheAvatar(
+        viewerUserId: args.viewerUserId, avatarUrl: args.avatarUrl, dataBase64: args.dataBase64
+      )
       invoke.resolve()
     }
   }

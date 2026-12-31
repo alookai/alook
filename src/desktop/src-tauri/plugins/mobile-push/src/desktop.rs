@@ -89,6 +89,12 @@ impl<R: Runtime> MobilePush<R> {
         Err(Error::unavailable("Mobile push is unavailable"))
     }
 
+    pub async fn cache_live_status_avatar(
+        &self, _viewer_user_id: String, _avatar_url: String, _data_base64: String,
+    ) -> Result<(), Error> {
+        Err(Error::unavailable("Mobile push is unavailable"))
+    }
+
     pub async fn open_live_status_settings(&self) -> Result<(), Error> {
         Err(Error::unavailable("Mobile push is unavailable"))
     }

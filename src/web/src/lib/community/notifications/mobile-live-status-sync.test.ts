@@ -291,4 +291,147 @@ describe("mobile-live-status-sync", () => {
     expect(await openMobileLiveStatusSettings()).toBe(false)
     expect(sharedMocks.tauriInvoke).not.toHaveBeenCalled()
   })
+
+  it("prefetches bounded 64px/16KiB avatars, dedupes, clears on sign-out, and falls back on N-1", async () => {
+    const origFetch = globalThis.fetch
+    const origCreateImageBitmap = globalThis.createImageBitmap
+    const origDocument = globalThis.document
+    const closeSpy = vi.fn()
+    const drawImageSpy = vi.fn()
+    const toDataURLSpy = vi.fn()
+    const bitmapWidth = 128
+    const bitmapHeight = 96
+    let ctxAvailable = true
+
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => ({
+      ok: true,
+      headers: { get: (k: string): string | null => (k.toLowerCase() === "content-type" ? "image/png" : null) },
+      blob: async () => new Blob(["png"]),
+    }))
+    Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: fetchMock })
+    Object.defineProperty(globalThis, "createImageBitmap", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(async () => ({ width: bitmapWidth, height: bitmapHeight, close: closeSpy })),
+    })
+    const createdCanvas = {
+      width: 0,
+      height: 0,
+      getContext: () => (ctxAvailable ? { drawImage: drawImageSpy } : null),
+      toDataURL: toDataURLSpy,
+    }
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      writable: true,
+      value: { createElement: () => createdCanvas },
+    })
+
+    try {
+      const snap = projectForegroundLiveStatusSnapshot({
+        viewerUserId: "viewer_1",
+        activeSessions: makeSessions(1),
+        tasks: [],
+        updatedAtMs: 1_767_000_000_000,
+      })
+
+      // 1. Quality 0.8 returns >16 KiB, quality 0.6 fits <=16 KiB -> cached once and deduped.
+      const hugeB64 = "A".repeat(24_000)
+      const smallB64 = "QUJDRA=="
+      toDataURLSpy
+        .mockReturnValueOnce(`data:image/jpeg;base64,${hugeB64}`)
+        .mockReturnValueOnce(`data:image/jpeg;base64,${smallB64}`)
+
+      await syncMobileLiveStatus("viewer_1", snap)
+      await vi.waitFor(() => {
+        expect(sharedMocks.tauriInvoke).toHaveBeenCalledWith("mobile_live_status_cache_avatar", {
+          viewerUserId: "viewer_1",
+          avatarUrl: "/api/community/users/bot_1/avatar?v=3",
+          dataBase64: smallB64,
+        })
+      })
+      expect(fetchMock).toHaveBeenCalledWith("/api/community/users/bot_1/avatar?v=3", { credentials: "same-origin" })
+      expect(createdCanvas.width).toBe(64)
+      expect(createdCanvas.height).toBe(64)
+      expect(drawImageSpy).toHaveBeenCalledWith(expect.anything(), 16, 0, 96, 96, 0, 0, 64, 64)
+      expect(closeSpy).toHaveBeenCalledTimes(1)
+
+      // Repeat sync for same viewer+avatar does not re-fetch.
+      fetchMock.mockClear()
+      await syncMobileLiveStatus("viewer_1", snap, { force: true })
+      await new Promise((r) => setTimeout(r, 10))
+      expect(fetchMock).not.toHaveBeenCalled()
+
+      // Clear resets synced set so next sync fetches again; single '=' padding works too.
+      await clearMobileLiveStatus("viewer_1")
+      toDataURLSpy.mockReturnValueOnce("data:image/png;base64,abc").mockReturnValueOnce("data:image/jpeg;base64,QUJD=")
+      await syncMobileLiveStatus("viewer_1", snap, { force: true })
+      await vi.waitFor(() => {
+        expect(sharedMocks.tauriInvoke).toHaveBeenCalledWith("mobile_live_status_cache_avatar", {
+          viewerUserId: "viewer_1",
+          avatarUrl: "/api/community/users/bot_1/avatar?v=3",
+          dataBase64: "QUJD=",
+        })
+      })
+
+      // Non-image / 404 / oversized / missing ctx skip invoking cache command cleanly.
+      setMockWindow(undefined)
+      sharedMocks.tauriInvoke.mockClear()
+      fetchMock.mockResolvedValueOnce({
+        ok: false,
+        headers: { get: () => "text/html" },
+        blob: async () => new Blob([]),
+      })
+      await syncMobileLiveStatus("viewer_1", snap, { force: true })
+      await new Promise((r) => setTimeout(r, 10))
+      expect(sharedMocks.tauriInvoke).not.toHaveBeenCalledWith("mobile_live_status_cache_avatar", expect.anything())
+
+      ctxAvailable = false
+      await syncMobileLiveStatus("viewer_1", snap, { force: true })
+      await new Promise((r) => setTimeout(r, 10))
+      expect(sharedMocks.tauriInvoke).not.toHaveBeenCalledWith("mobile_live_status_cache_avatar", expect.anything())
+
+      ctxAvailable = true
+      toDataURLSpy.mockReturnValue(`data:image/jpeg;base64,${hugeB64}`)
+      await syncMobileLiveStatus("viewer_1", snap, { force: true })
+      await new Promise((r) => setTimeout(r, 10))
+      expect(sharedMocks.tauriInvoke).not.toHaveBeenCalledWith("mobile_live_status_cache_avatar", expect.anything())
+
+      // Missing createImageBitmap returns null cleanly.
+      Object.defineProperty(globalThis, "createImageBitmap", { configurable: true, writable: true, value: undefined })
+      await syncMobileLiveStatus("viewer_1", snap, { force: true })
+      await new Promise((r) => setTimeout(r, 10))
+      expect(sharedMocks.tauriInvoke).not.toHaveBeenCalledWith("mobile_live_status_cache_avatar", expect.anything())
+
+      // Unsupported N-1 command flips sticky unsupported flag (zero follow-up fetches).
+      Object.defineProperty(globalThis, "createImageBitmap", {
+        configurable: true,
+        writable: true,
+        value: vi.fn(async () => ({ width: 32, height: 32, close: closeSpy })),
+      })
+      setMockWindow(vi.fn(async () => undefined))
+      fetchMock.mockClear()
+      toDataURLSpy.mockReturnValue(`data:image/jpeg;base64,${smallB64}`)
+      sharedMocks.tauriInvoke.mockImplementation(async (cmd) => {
+        if (cmd === "mobile_live_status_cache_avatar") {
+          throw new Error("Command mobile_live_status_cache_avatar not found")
+        }
+        return undefined
+      })
+      await syncMobileLiveStatus("viewer_1", snap, { force: true })
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+      await new Promise((r) => setTimeout(r, 10))
+      fetchMock.mockClear()
+      await syncMobileLiveStatus("viewer_2", snap, { force: true })
+      await new Promise((r) => setTimeout(r, 10))
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: origFetch })
+      Object.defineProperty(globalThis, "createImageBitmap", {
+        configurable: true,
+        writable: true,
+        value: origCreateImageBitmap,
+      })
+      Object.defineProperty(globalThis, "document", { configurable: true, writable: true, value: origDocument })
+    }
+  })
 })

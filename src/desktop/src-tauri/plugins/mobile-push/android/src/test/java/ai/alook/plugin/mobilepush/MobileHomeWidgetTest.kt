@@ -1,11 +1,15 @@
 package ai.alook.plugin.mobilepush
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 private class InMemoryWidgetStorage : WidgetKeyValueStorage {
     private val map = mutableMapOf<String, String>()
@@ -144,5 +148,80 @@ class MobileHomeWidgetTest {
         assertEquals("2h", formatWidgetRelativeTime(1_000_000L, 8_200_000L))
         assertEquals("1d", formatWidgetRelativeTime(1_000_000L, 87_400_000L))
         assertNotNull(widgetAvatarColorForId("b1"))
+    }
+
+    @Test
+    fun liveAvatarCacheEnforcesAllowlistBoundsIsolationLruTtlAndClear() {
+        assertEquals("/api/community/users/b1/avatar?v=2", normalizeLiveAvatarUrl("/api/community/users/b1/avatar?v=2"))
+        assertEquals(
+            "/api/community/users/b1/avatar?v=2",
+            normalizeLiveAvatarUrl("https://alook.ai/api/community/users/b1/avatar?v=2&exp=123&sig=abc"),
+        )
+        assertEquals(
+            "/api/community/users/b1/avatar",
+            normalizeLiveAvatarUrl("https://staging.alook.ai/api/community/users/b1/avatar?exp=1&sig=s"),
+        )
+        for (bad in listOf(
+            "/api/community/bots/b1/avatar",
+            "https://lh3.googleusercontent.com/a/example",
+            "http://alook.ai/api/community/users/b1/avatar",
+            "https://alook.ai:8443/api/community/users/b1/avatar",
+            "/api/community/users/../bots/b1/avatar",
+        )) {
+            assertNull(normalizeLiveAvatarUrl(bad))
+        }
+        val keyA = liveAvatarCacheFileName("viewer_a", "/api/community/users/b1/avatar?v=2")
+        val keyB = liveAvatarCacheFileName("viewer_b", "/api/community/users/b1/avatar?v=2")
+        assertNotNull(keyA)
+        assertNotEquals(keyA, keyB)
+
+        val dir = Files.createTempDirectory("alook-live-avatars").toFile()
+        try {
+            var now = 1_767_000_000_000L
+            val cache = MobileLiveAvatarCache(
+                dir,
+                nowMs = { now },
+                transcoder = { it },
+                maxFiles = 2,
+                maxTotalBytes = 500,
+            )
+            val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4)
+
+            assertFalse(
+                cache.storeEncodedBytes(
+                    "viewer_a",
+                    "/api/community/users/b1/avatar",
+                    ByteArray(LIVE_AVATAR_MAX_FILE_BYTES + 1),
+                ),
+            )
+            assertTrue(cache.storeEncodedBytes("viewer_a", "/api/community/users/b1/avatar?v=2", jpeg))
+            assertArrayEquals(
+                jpeg,
+                cache.loadBytes("viewer_a", "https://alook.ai/api/community/users/b1/avatar?v=2&exp=1&sig=s"),
+            )
+            assertNull(cache.loadBytes("viewer_b", "/api/community/users/b1/avatar?v=2"))
+
+            // LRU eviction by maxFiles = 2 evicts oldest entry.
+            now += 1_000L
+            assertTrue(cache.storeEncodedBytes("viewer_a", "/api/community/users/b2/avatar", jpeg))
+            now += 1_000L
+            assertTrue(cache.storeEncodedBytes("viewer_a", "/api/community/users/b3/avatar", jpeg))
+            assertNull(cache.loadBytes("viewer_a", "/api/community/users/b1/avatar?v=2"))
+            assertNotNull(cache.loadBytes("viewer_a", "/api/community/users/b3/avatar"))
+
+            // TTL expiry purges stale file on read.
+            now += LIVE_AVATAR_TTL_MS + 1_000L
+            assertNull(cache.loadBytes("viewer_a", "/api/community/users/b3/avatar"))
+
+            // Corrupt/oversized on-disk file fails closed; clearAll purges directory.
+            assertTrue(cache.storeEncodedBytes("viewer_a", "/api/community/users/b4/avatar", jpeg))
+            val corruptName = liveAvatarCacheFileName("viewer_a", "/api/community/users/b5/avatar")!!
+            File(dir, corruptName).writeBytes(ByteArray(LIVE_AVATAR_MAX_FILE_BYTES + 10))
+            assertNull(cache.loadBytes("viewer_a", "/api/community/users/b5/avatar"))
+            cache.clearAll()
+            assertFalse(dir.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

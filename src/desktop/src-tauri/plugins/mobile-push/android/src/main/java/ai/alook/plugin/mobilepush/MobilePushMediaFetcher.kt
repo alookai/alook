@@ -44,6 +44,16 @@ internal fun computeSampleSize(width: Int, height: Int, maxDim: Int): Int {
     return sample
 }
 
+internal fun decodeBoundedBitmap(bytes: ByteArray, maxDim: Int): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+    }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+}.getOrNull()
+
 internal object MobilePushMediaFetcher {
     fun fetchAvatar(rawUrl: String?, apiBaseUrl: String): Bitmap? =
         fetchBoundedBitmap(rawUrl, apiBaseUrl, MOBILE_PUSH_AVATAR_MAX_PX)?.let(::cropCircular)
@@ -54,15 +64,7 @@ internal object MobilePushMediaFetcher {
     private fun fetchBoundedBitmap(rawUrl: String?, apiBaseUrl: String, maxDim: Int): Bitmap? {
         val url = resolveTrustedPushMediaUrl(rawUrl, apiBaseUrl) ?: return null
         val bytes = downloadBoundedBytes(url) ?: return null
-        return runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-            val opts = BitmapFactory.Options().apply {
-                inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
-            }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-        }.getOrNull()
+        return decodeBoundedBitmap(bytes, maxDim)
     }
 
     private fun downloadBoundedBytes(urlString: String): ByteArray? = runCatching {

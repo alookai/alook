@@ -1,8 +1,8 @@
 use crate::{
-    AckActivationRequest, AcknowledgeRequest, Activation, ClearViewerRequest,
-    DismissConversationRequest, DismissRequest, Error, ListenRequest, PermissionResponse,
-    RegistrationSnapshot, SetBadgeRequest, SetDirectReplyTokenRequest, SyncLiveStatusRequest,
-    TriggerHapticRequest, UnlistenRequest,
+    AckActivationRequest, AcknowledgeRequest, Activation, CacheLiveStatusAvatarRequest,
+    ClearViewerRequest, DismissConversationRequest, DismissRequest, Error, ListenRequest,
+    PermissionResponse, RegistrationSnapshot, SetBadgeRequest, SetDirectReplyTokenRequest,
+    SyncLiveStatusRequest, TriggerHapticRequest, UnlistenRequest,
 };
 use serde::de::DeserializeOwned;
 use tauri::{
@@ -193,6 +193,13 @@ impl<R: Runtime> MobilePush<R> {
             )
             .await
             .map_err(Into::into)
+    }
+
+    pub async fn cache_live_status_avatar(
+        &self, viewer_user_id: String, avatar_url: String, data_base64: String,
+    ) -> Result<(), Error> {
+        let req = CacheLiveStatusAvatarRequest { viewer_user_id, avatar_url, data_base64 };
+        self.0.run_mobile_plugin_async("cacheLiveStatusAvatar", req).await.map_err(Into::into)
     }
 
     pub async fn open_live_status_settings(&self) -> Result<(), Error> {

@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
@@ -170,6 +171,38 @@ pub fn validate_live_status_snapshot_json(
         return Err(MobileSystemNotificationError::new("invalid_request", "Live status snapshot exceeds maximum size"));
     }
     Ok(serialized)
+}
+
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub fn validate_live_status_avatar_url(value: &str) -> Result<(), MobileSystemNotificationError> {
+    let invalid = || MobileSystemNotificationError::new("invalid_request", "Live status avatar url is invalid");
+    if value.is_empty() || value.len() > 180 || value.contains("..") {
+        return Err(invalid());
+    }
+    let (path, query) = value.split_once('?').map_or((value, None), |(p, q)| (p, Some(q)));
+    let valid_path = path
+        .strip_prefix("/api/community/users/")
+        .and_then(|rest| rest.strip_suffix("/avatar"))
+        .is_some_and(safe_id);
+    let valid_query = query.map_or(true, |q| {
+        q.strip_prefix("v=")
+            .is_some_and(|v| !v.is_empty() && !v.starts_with('0') && v.bytes().all(|b| b.is_ascii_digit()))
+    });
+    if valid_path && valid_query { Ok(()) } else { Err(invalid()) }
+}
+
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub fn validate_live_status_avatar_base64(value: &str) -> Result<(), MobileSystemNotificationError> {
+    let invalid = || MobileSystemNotificationError::new("invalid_request", "Live status avatar data is invalid");
+    const MAX_BYTES: usize = 16 * 1024;
+    if value.is_empty() || value.len() > 21_848 {
+        return Err(invalid());
+    }
+    let out = STANDARD.decode(value).map_err(|_| invalid())?;
+    let is_image = out.starts_with(&[0xFF, 0xD8, 0xFF])
+        || out.starts_with(&[0x89, 0x50, 0x4E, 0x47])
+        || (out.len() >= 12 && &out[0..4] == b"RIFF" && &out[8..12] == b"WEBP");
+    if !out.is_empty() && out.len() <= MAX_BYTES && is_image { Ok(()) } else { Err(invalid()) }
 }
 
 pub fn validate_permission(
@@ -561,5 +594,30 @@ mod tests {
         for value in ["", "../viewer", "channel:1", &"a".repeat(129)] {
             assert!(validate_target_id(value).is_err());
         }
+    }
+
+    #[test]
+    fn validates_live_status_avatar_url_and_base64_bounds() {
+        assert!(validate_live_status_avatar_url("/api/community/users/bot_1/avatar").is_ok());
+        assert!(validate_live_status_avatar_url("/api/community/users/bot-2/avatar?v=3").is_ok());
+        for bad in [
+            "", "/api/community/bots/bot_1/avatar", "https://alook.ai/api/community/users/u1/avatar",
+            "https://lh3.googleusercontent.com/a/example", "/api/community/users/../avatar",
+            "/api/community/users/u1/avatar?v=0", "/api/community/users/u1/avatar?v=1&x=2",
+        ] {
+            assert!(validate_live_status_avatar_url(bad).is_err(), "expected reject: {bad}");
+        }
+        let jpeg = STANDARD.encode([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+        let png = STANDARD.encode([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        let webp = STANDARD.encode(b"RIFF\x04\x00\x00\x00WEBP");
+        assert!(validate_live_status_avatar_base64(&jpeg).is_ok());
+        assert!(validate_live_status_avatar_base64(&png).is_ok());
+        assert!(validate_live_status_avatar_base64(&webp).is_ok());
+        let mut oversized = vec![0xFF, 0xD8, 0xFF];
+        oversized.resize(16 * 1024 + 1, 0xAB);
+        assert!(validate_live_status_avatar_base64(&STANDARD.encode(&oversized)).is_err());
+        assert!(validate_live_status_avatar_base64("").is_err());
+        assert!(validate_live_status_avatar_base64("%%%not-base64%%%").is_err());
+        assert!(validate_live_status_avatar_base64(&STANDARD.encode(b"not-an-image")).is_err());
     }
 }

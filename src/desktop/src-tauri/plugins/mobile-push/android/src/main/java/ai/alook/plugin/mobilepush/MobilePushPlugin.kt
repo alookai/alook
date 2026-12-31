@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.Base64
 import android.view.HapticFeedbackConstants
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
@@ -89,6 +90,13 @@ class SetDirectReplyTokenArgs {
 class SyncLiveStatusArgs {
     var viewerUserId: String = ""
     var snapshotJson: String = ""
+}
+
+@InvokeArg
+class CacheLiveStatusAvatarArgs {
+    var viewerUserId: String = ""
+    var avatarUrl: String = ""
+    var dataBase64: String = ""
 }
 
 // HapticFeedbackConstants.CONFIRM (16) and REJECT (17) were added in API 30 (Android 11).
@@ -379,6 +387,7 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
         }
         runCatching { store.clearViewerPending(args.viewerUserId) }
         runCatching { directReplyStore.clearIfOwnerMatches(args.viewerUserId) }
+        runCatching { MobileLiveAvatarCache(activity.applicationContext).clearAll() }
         runCatching { MobileLiveStatusNotifier.cancel(activity.applicationContext) }
         dismissMatchingNotifications(invoke) { tag ->
             mobilePushNotificationTagMatchesViewer(tag, args.viewerUserId)
@@ -532,6 +541,26 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
         }
         runCatching {
             MobileLiveStatusNotifier.applySnapshotJson(activity.applicationContext, viewer, args.snapshotJson)
+        }
+        invoke.resolve()
+    }
+
+    @Command
+    fun cacheLiveStatusAvatar(invoke: Invoke) {
+        val args = runCatching { invoke.parseArgs(CacheLiveStatusAvatarArgs::class.java) }.getOrNull()
+        val rawBytes = args?.let { runCatching { Base64.decode(it.dataBase64, Base64.DEFAULT) }.getOrNull() }
+        if (args == null || !validMobilePushTargetId(args.viewerUserId)
+            || normalizeLiveAvatarUrl(args.avatarUrl) == null
+            || rawBytes == null || rawBytes.size !in 1..LIVE_AVATAR_MAX_FILE_BYTES
+        ) {
+            return invoke.reject("Live status avatar payload is invalid", "invalid_request")
+        }
+        runCatching {
+            if (MobileLiveAvatarCache(activity.applicationContext)
+                    .storeEncodedBytes(args.viewerUserId, args.avatarUrl, rawBytes)
+            ) {
+                AlookHomeWidgetUpdater.updateAll(activity.applicationContext)
+            }
         }
         invoke.resolve()
     }

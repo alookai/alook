@@ -225,6 +225,7 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
         mobile_system_notification_runtime::mobile_direct_reply_set_token,
         mobile_system_notification_runtime::mobile_direct_reply_clear_token,
         mobile_system_notification_runtime::mobile_live_status_sync,
+        mobile_system_notification_runtime::mobile_live_status_cache_avatar,
         mobile_system_notification_runtime::mobile_live_status_open_settings,
         unread_badge::set_unread_badge,
         mobile_haptics::trigger_mobile_haptic,

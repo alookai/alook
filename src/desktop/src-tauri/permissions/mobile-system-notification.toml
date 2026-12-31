@@ -16,6 +16,7 @@ commands.allow = [
   "mobile_direct_reply_set_token",
   "mobile_direct_reply_clear_token",
   "mobile_live_status_sync",
+  "mobile_live_status_cache_avatar",
   "mobile_live_status_open_settings",
   "set_unread_badge",
   "trigger_mobile_haptic",

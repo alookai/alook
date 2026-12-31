@@ -1,9 +1,9 @@
 use crate::current_listener::CurrentListener;
 use crate::mobile_system_notification::{
-    validate_activation, validate_direct_reply_token, validate_live_status_snapshot_json,
-    validate_notification_id, validate_permission, validate_provider_token, validate_snapshot,
-    validate_target_id, Activation, MobileSystemNotificationError, PermissionResponse,
-    RegistrationSnapshot,
+    validate_activation, validate_direct_reply_token, validate_live_status_avatar_base64,
+    validate_live_status_avatar_url, validate_live_status_snapshot_json, validate_notification_id,
+    validate_permission, validate_provider_token, validate_snapshot, validate_target_id,
+    Activation, MobileSystemNotificationError, PermissionResponse, RegistrationSnapshot,
 };
 use crate::native_command_guard::guard;
 use std::sync::Mutex;
@@ -391,6 +391,21 @@ pub async fn mobile_live_status_sync(
     }
     let snapshot_json = validate_live_status_snapshot_json(&snapshot)?;
     window.app_handle().mobile_push().sync_live_status(viewer_user_id, snapshot_json).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn mobile_live_status_cache_avatar(
+    window: WebviewWindow,
+    viewer_user_id: String,
+    avatar_url: String,
+    data_base64: String,
+) -> Result<(), MobileSystemNotificationError> {
+    guard_trusted(&window)?;
+    validate_target_id(&viewer_user_id)?;
+    validate_live_status_avatar_url(&avatar_url)?;
+    validate_live_status_avatar_base64(&data_base64)?;
+    window.app_handle().mobile_push().cache_live_status_avatar(viewer_user_id, avatar_url, data_base64).await?;
     Ok(())
 }
 

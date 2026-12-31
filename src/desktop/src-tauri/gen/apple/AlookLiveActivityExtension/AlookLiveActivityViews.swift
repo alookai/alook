@@ -125,14 +125,20 @@ struct LiveAvatarChipsView: View {
   var size: CGFloat = 18
 
   var body: some View {
+    let viewerUserId = AlookHomeWidgetStore.shared.read()?.viewerUserId
     HStack(spacing: -5) {
       ForEach(Array(layout.visibleBots.enumerated()), id: \.element.id) { index, bot in
         let initial = String(bot.name.prefix(1)).uppercased()
+        let cached = AlookLiveAvatarCache.shared.loadUIImage(viewerUserId: viewerUserId, avatarUrl: bot.avatarUrl)
         ZStack {
-          Circle().fill(LivePalette.avatarColor(for: bot.id))
-          Text(initial)
-            .font(.system(size: max(8, size * 0.48), weight: .bold))
-            .foregroundStyle(.white)
+          if let cached {
+            Image(uiImage: cached).resizable().scaledToFill().clipShape(Circle())
+          } else {
+            Circle().fill(LivePalette.avatarColor(for: bot.id))
+            Text(initial)
+              .font(.system(size: max(8, size * 0.48), weight: .bold))
+              .foregroundStyle(.white)
+          }
         }
         .frame(width: size, height: size)
         .overlay(Circle().stroke(LivePalette.emerald, lineWidth: 1.5))

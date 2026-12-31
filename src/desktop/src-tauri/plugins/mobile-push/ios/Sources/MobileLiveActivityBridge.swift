@@ -3,6 +3,9 @@ import UIKit
 #if canImport(ActivityKit)
 import ActivityKit
 #endif
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 struct MobileLiveActivityTokens: Equatable {
   var startToken: String?
@@ -103,6 +106,7 @@ final class MobileLiveActivityBridge: @unchecked Sendable {
     }
     if viewerUserId.isEmpty {
       AlookHomeWidgetStore.shared.clear()
+      AlookLiveAvatarCache.shared.clearAll()
     } else {
       AlookHomeWidgetStore.shared.write(viewerUserId: viewerUserId, state: state)
     }
@@ -125,6 +129,7 @@ final class MobileLiveActivityBridge: @unchecked Sendable {
   func endAll(completion: (() -> Void)? = nil) {
     revisionGuard.reset()
     AlookHomeWidgetStore.shared.clear()
+    AlookLiveAvatarCache.shared.clearAll()
     #if canImport(ActivityKit)
     if #available(iOS 16.2, *) {
       Task.detached(priority: .userInitiated) { [weak self] in
@@ -135,6 +140,16 @@ final class MobileLiveActivityBridge: @unchecked Sendable {
     }
     #endif
     completion?()
+  }
+
+  func cacheAvatar(viewerUserId: String, avatarUrl: String, dataBase64: String) -> Bool {
+    guard let data = Data(base64Encoded: dataBase64), (1...alookLiveAvatarMaxFileBytes).contains(data.count),
+          AlookLiveAvatarCache.shared.store(viewerUserId: viewerUserId, avatarUrl: avatarUrl, imageData: data)
+    else { return false }
+    #if canImport(WidgetKit)
+    WidgetCenter.shared.reloadTimelines(ofKind: alookHomeWidgetKind)
+    #endif
+    return true
   }
 
   func openSettings(completion: @escaping () -> Void) {
