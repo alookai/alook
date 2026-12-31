@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { getLocale } from "#paraglide/runtime"
 import {
   formatEstimatedUsd,
   type DailyUsageBreakdownEntry,
@@ -160,23 +162,48 @@ export function formatEstimatedDayCost(
 
 export function formatModelRateLine(pricing: ModelPricing): string {
   const fmt = (rate: number) => `$${Number(rate.toFixed(4))}`
-  const parts = [`${fmt(pricing.inputPerM)} in`, `${fmt(pricing.outputPerM)} out`]
+  const parts = [
+    m.community_bots_usage_rate_in({ rate: fmt(pricing.inputPerM) }),
+    m.community_bots_usage_rate_out({ rate: fmt(pricing.outputPerM) }),
+  ]
   if (pricing.cacheReadPerM > 0 || pricing.cacheWritePerM > 0) {
-    parts.push(`${fmt(pricing.cacheReadPerM)} reused`)
-    if (pricing.cacheWritePerM > 0) parts.push(`${fmt(pricing.cacheWritePerM)} saved`)
+    parts.push(m.community_bots_usage_rate_reused({ rate: fmt(pricing.cacheReadPerM) }))
+    if (pricing.cacheWritePerM > 0) {
+      parts.push(m.community_bots_usage_rate_saved({ rate: fmt(pricing.cacheWritePerM) }))
+    }
   }
-  return `${parts.join(" · ")} / 1M tokens`
+  return m.community_bots_usage_rate_per_m({ parts: parts.join(" · ") })
 }
 
-const EXACT_FMT = new Intl.NumberFormat(undefined)
-const DAY_FMT = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-})
+const exactNumberFormatters = new Map<string, Intl.NumberFormat>()
+const dayDateFormatters = new Map<string, Intl.DateTimeFormat>()
+
+function getExactFormatter(): Intl.NumberFormat {
+  const locale = getLocale()
+  let formatter = exactNumberFormatters.get(locale)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale)
+    exactNumberFormatters.set(locale, formatter)
+  }
+  return formatter
+}
+
+function getDayFormatter(): Intl.DateTimeFormat {
+  const locale = getLocale()
+  let formatter = dayDateFormatters.get(locale)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    })
+    dayDateFormatters.set(locale, formatter)
+  }
+  return formatter
+}
 
 export function formatExactTokens(value: number): string {
-  return EXACT_FMT.format(value)
+  return getExactFormatter().format(value)
 }
 
 export function formatCompactTokens(value: number): string {
@@ -195,7 +222,7 @@ export function formatCompactTokens(value: number): string {
       return `${formatted}${unit.suffix}`
     }
   }
-  return EXACT_FMT.format(Math.round(value))
+  return getExactFormatter().format(Math.round(value))
 }
 
 export function formatActiveDuration(ms: number): string {
@@ -206,22 +233,22 @@ export function formatActiveDuration(ms: number): string {
   if (totalMinutes < 60) return `${totalMinutes}m`
   const hours = Math.floor(totalMinutes / 60)
   const mins = totalMinutes % 60
-  if (hours >= 100) return `${EXACT_FMT.format(hours)}h`
+  if (hours >= 100) return `${getExactFormatter().format(hours)}h`
   return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`
 }
 
 export function formatMetricValue(metric: DailyUsageMetric, mode: "compact" | "exact" = "exact"): string {
-  if (metric === null) return "No data"
+  if (metric === null) return m.community_bots_quota_no_data()
   return mode === "compact" ? formatCompactTokens(metric) : formatExactTokens(metric)
 }
 
 export function formatUsageDayLabel(day: string): string {
   const parsed = new Date(`${day}T00:00:00.000Z`)
-  return Number.isNaN(parsed.getTime()) ? day : DAY_FMT.format(parsed)
+  return Number.isNaN(parsed.getTime()) ? day : getDayFormatter().format(parsed)
 }
 
 export function formatBreakdownModelLabel(model: string | null): string {
-  return model ?? "Default model"
+  return model ?? m.community_bots_usage_default_model()
 }
 
 export function hasAnyActiveTime(usage: BotTokenUsage | undefined): boolean {

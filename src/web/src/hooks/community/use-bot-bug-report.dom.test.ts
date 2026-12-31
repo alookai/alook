@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
 import { onlineManager, QueryClient } from "@tanstack/react-query"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -121,6 +123,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  setLocale("en", { reload: false })
   onlineManager.setOnline(true)
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -177,6 +180,21 @@ describe("bug-report frontend adapter", () => {
     expect(bugReportErrorMessage("Bearer secret /Users/private")).toBe(
       "Couldn't finish the bug report.",
     )
+  })
+
+  it("localizes all server and client error codes dynamically when switching to zh-CN", () => {
+    setLocale("zh-CN", { reload: false })
+    expect(bugReportErrorMessage("offline")).toBe(m.community_bots_bug_report_err_offline())
+    expect(bugReportErrorMessage("rate_limited")).toBe(m.community_bots_bug_report_err_rate_limited())
+    expect(bugReportErrorMessage("target_unavailable")).toBe(
+      m.community_bots_bug_report_err_target_unavailable(),
+    )
+    expect(bugReportErrorMessage("nonce_conflict")).toBe(
+      m.community_bots_bug_report_err_nonce_conflict(),
+    )
+    expect(bugReportErrorMessage("network_error")).toBe(m.community_bots_bug_report_err_network())
+    expect(bugReportErrorMessage("unknown")).toBe(m.community_bots_bug_report_err_internal())
+    expect(bugReportErrorMessage("offline")).not.toBe("Make sure this machine is online in Machines.")
   })
 })
 

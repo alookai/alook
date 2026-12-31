@@ -1,5 +1,7 @@
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import type { BotSummary, BotUsageDay } from "@/hooks/community/use-bots"
 import { tid } from "@/lib/community/testids"
 import { fireEvent, render as rtlRender } from "@/test/react-dom-harness"
@@ -28,7 +30,12 @@ vi.mock("@/components/ui/dialog", () => ({
 }))
 
 import { BotTokenUsagePanel } from "./bot-token-usage-chart"
+import { InteractiveUsageChart } from "./bot-token-usage-series-chart"
 import { DayTooltipBody } from "./bot-token-usage-series-primitives"
+
+afterEach(() => {
+  setLocale("en", { reload: false })
+})
 
 const unavailable = null
 const dayFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" })
@@ -639,6 +646,148 @@ describe("BotTokenUsagePanel", () => {
     fireEvent.click(renderer.getByRole("tab", { name: /By AI agent/ }))
     expect(renderer.getByTestId(tid.botUsagePanel)).toHaveTextContent(
       "No AI agent breakdown recorded yet",
+    )
+  })
+
+  it("localizes active_time day selection, closed last-day axis, and agent/model count formatting", () => {
+    setLocale("zh-CN", { reload: false })
+    const seriesDays = [
+      {
+        day: "2026-08-29",
+        period: "closed" as const,
+        total: 120_000,
+        input: 80_000,
+        output: 40_000,
+        cache: 0,
+        unavailable: false,
+        activeMs: 900_000,
+        activeUnavailable: false,
+      },
+      {
+        day: "2026-08-30",
+        period: "closed" as const,
+        total: 0,
+        input: 0,
+        output: 0,
+        cache: 0,
+        unavailable: true,
+        activeMs: 0,
+        activeUnavailable: true,
+      },
+    ]
+    const activeChart = rtlRender(React.createElement(InteractiveUsageChart, {
+      series: {
+        days: seriesDays,
+        total: 120_000,
+        dailyAvg: 60_000,
+        hasKnownData: true,
+        input: 80_000,
+        output: 40_000,
+        cache: 0,
+        totalActiveMs: 900_000,
+        dailyAvgActiveMs: 900_000,
+        activeTimeDataDays: 1,
+        hasActiveTimeData: true,
+      },
+      windowDays: 7,
+      metricMode: "active_time",
+      showActiveTime: true,
+      activePillDisplay: "total",
+      selectedDayKey: "2026-08-30",
+      onSelectDay: vi.fn(),
+      ariaLabel: "Active chart",
+    }))
+    expect(activeChart.container.textContent).toContain(m.community_bots_quota_no_data())
+
+    activeChart.rerender(React.createElement(InteractiveUsageChart, {
+      series: {
+        days: seriesDays,
+        total: 120_000,
+        dailyAvg: 60_000,
+        hasKnownData: true,
+        input: 80_000,
+        output: 40_000,
+        cache: 0,
+        totalActiveMs: 900_000,
+        dailyAvgActiveMs: 900_000,
+        activeTimeDataDays: 1,
+        hasActiveTimeData: true,
+      },
+      windowDays: 7,
+      metricMode: "tokens",
+      showActiveTime: true,
+      activePillDisplay: "total",
+      selectedDayKey: null,
+      onSelectDay: vi.fn(),
+      ariaLabel: "Tokens chart",
+    }))
+    expect(activeChart.container.textContent).toContain(m.community_bots_token_usage_agent_time())
+
+    activeChart.rerender(React.createElement(InteractiveUsageChart, {
+      series: {
+        days: seriesDays,
+        total: 120_000,
+        dailyAvg: 60_000,
+        hasKnownData: true,
+        input: 80_000,
+        output: 40_000,
+        cache: 0,
+        totalActiveMs: 900_000,
+        dailyAvgActiveMs: 900_000,
+        activeTimeDataDays: 1,
+        hasActiveTimeData: true,
+      },
+      windowDays: 7,
+      metricMode: "active_time",
+      showActiveTime: true,
+      activePillDisplay: "daily_avg",
+      selectedDayKey: "2026-08-29",
+      onSelectDay: vi.fn(),
+      ariaLabel: "Active selected chart",
+    }))
+    expect(activeChart.container.textContent).toContain(
+      m.community_bots_usage_tokens_count({ tokens: "120K" }),
+    )
+
+    const manyModelsBot = {
+      id: "b_many",
+      name: "MultiModel",
+      image: null,
+      usage: {
+        capability: "supported" as const,
+        days: thirtyDays({
+          30: { input: 600_000, output: 100_000, cache: 0 },
+        }).map((d, idx) =>
+          idx === 29
+            ? {
+                ...d,
+                breakdowns: ["claude", "codex", "cursor", "opencode", "grok", "pi"].map((backendId, i) => ({
+                  backendId,
+                  model: `model-${i + 1}`,
+                  metrics: { input: 100_000, output: 10_000, cache: 0 },
+                })),
+              }
+            : d,
+        ),
+      },
+    } as BotSummary
+    const panel = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: { id: "m1", status: "offline" } as never, bots: [manyModelsBot] }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+    fireEvent.click(panel.getByRole("tab", { name: m.community_bots_token_usage_by_agent() }))
+    expect(panel.getByTestId(tid.botUsagePanel)).toHaveTextContent(
+      m.community_bots_usage_count_agent_other({ count: 6 }),
+    )
+    fireEvent.click(panel.getByRole("tab", { name: m.community_bots_token_usage_by_model() }))
+    expect(panel.getByTestId(tid.botUsagePanel)).toHaveTextContent(
+      m.community_bots_usage_count_model_other({ count: 6 }),
+    )
+    fireEvent.click(panel.getByRole("tab", { name: m.community_bots_token_usage_by_machine() }))
+    expect(panel.getByTestId(tid.botUsagePanel)).toHaveTextContent(
+      m.community_shell_daemon_update_status_offline(),
     )
   })
 })

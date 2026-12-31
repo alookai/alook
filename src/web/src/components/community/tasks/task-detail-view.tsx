@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useCallback, useContext, useMemo, useRef, useState } from "react"
+import * as msgs from "#paraglide/messages"
 import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
 import {
   community_bots_tasks_detail_progress_aria,
@@ -11,6 +11,7 @@ import { community_bots_tasks_reply_placeholder } from "#paraglide/messages/comm
 import {
   community_bots_tasks_reply_unavailable,
 } from "#paraglide/messages/community_bots_tasks_reply_unavailable"
+import { memo, useCallback, useContext, useMemo, useRef, useState } from "react"
 import { messagePreviewText, type CommunityChannelResource, type MentionType } from "@alook/shared"
 import { LoaderCircle } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
@@ -59,6 +60,12 @@ import type { Member } from "@/lib/community/models/people"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
 import { TASK_STATUS_META, TaskStatusBadge, TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
+
+function splitTargetAffixes(template: string): { prefix: string; suffix?: string } {
+  const [rawPrefix = "", rawSuffix = ""] = template.split("\u0000")
+  const suffix = rawSuffix.trim()
+  return { prefix: rawPrefix.trim(), ...(suffix ? { suffix } : {}) }
+}
 
 const EMPTY_MEMBERS: Member[] = []
 const EVENT_GLYPH: Record<BotTaskEvent["kind"], BotTaskStatus> = {
@@ -210,6 +217,12 @@ const TaskDetailEventItem = memo(function TaskDetailEventItem({
   const rawEventNote = event.note?.trim() || null
   const hasEventBlockers = event.kind === "blocked" && Boolean(event.blockedBy?.length)
   const hasEventHolders = event.kind === "hold" && Boolean(event.holdBy?.length)
+  const eventWaitingAffixes = hasEventBlockers
+    ? splitTargetAffixes(msgs.community_bots_task_event_waiting_on_target({ target: "\u0000" }))
+    : null
+  const eventHeldAffixes = hasEventHolders
+    ? splitTargetAffixes(msgs.community_bots_task_event_held_by_target({ target: "\u0000" }))
+    : null
   const isBlocked = glyph === "blocked"
   return (
     <div
@@ -240,26 +253,28 @@ const TaskDetailEventItem = memo(function TaskDetailEventItem({
           <span className={isBlocked ? cn("font-medium", TASK_STATUS_META.blocked.toneClass) : undefined}>
             {actionLabel}
           </span>
-          {hasEventBlockers && (
+          {hasEventBlockers && eventWaitingAffixes && (
             <>
               <span aria-hidden="true" className="text-muted-foreground/65">·</span>
               <TaskWaitingOn
                 blockers={event.blockedBy}
                 dataSlot="task-event-waiting-on"
-                prefix="waiting on"
+                prefix={eventWaitingAffixes.prefix}
+                suffix={eventWaitingAffixes.suffix}
                 avatarSize={14}
                 className="gap-1"
                 nameClassName="text-foreground"
               />
             </>
           )}
-          {hasEventHolders && (
+          {hasEventHolders && eventHeldAffixes && (
             <>
               <span aria-hidden="true" className="text-muted-foreground/65">·</span>
               <TaskWaitingOn
                 blockers={event.holdBy}
                 dataSlot="task-event-held-by"
-                prefix="held by"
+                prefix={eventHeldAffixes.prefix}
+                suffix={eventHeldAffixes.suffix}
                 avatarSize={14}
                 className="gap-1"
                 nameClassName="text-foreground"
@@ -440,7 +455,11 @@ export function TaskDetailView({
       if (!isRepliableChannel(message.channelId)) return
       setReplyState({
         taskId: task.messageId,
-        target: toReplyTarget(message, "Unknown user", effectiveReplyChannelId ?? undefined),
+        target: toReplyTarget(
+          message,
+          msgs.community_shell_inbox_unknown_user(),
+          effectiveReplyChannelId ?? undefined,
+        ),
       })
       composerRef.current?.focusEditor()
     },
@@ -555,6 +574,9 @@ export function TaskDetailView({
   const showHeaderTitle = hasMoreOlder || !sourceMessage
   const hasHeaderBlockers = task.status === "blocked" && Boolean(task.blockedBy?.length)
   const hasHeaderHolders = task.status === "hold" && Boolean(task.holdBy?.length)
+  const headerHeldAffixes = hasHeaderHolders
+    ? splitTargetAffixes(msgs.community_bots_tasks_held_by_target({ target: "\u0000" }))
+    : null
   const hasHeaderActors = task.participants.length > 0 || hasHeaderBlockers || hasHeaderHolders
 
   return (
@@ -624,14 +646,15 @@ export function TaskDetailView({
               />
             </>
           )}
-          {hasHeaderHolders && (
+          {hasHeaderHolders && headerHeldAffixes && (
             <>
               {task.participants.length > 0 && (
                 <span aria-hidden="true" className="text-muted-foreground/65">·</span>
               )}
               <TaskWaitingOn
                 blockers={task.holdBy}
-                prefix="Held by"
+                prefix={headerHeldAffixes.prefix}
+                suffix={headerHeldAffixes.suffix}
                 dataSlot="task-detail-held-by"
                 avatarSize={14}
                 className="text-xs text-muted-foreground"
@@ -679,7 +702,9 @@ export function TaskDetailView({
                       <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
                     )}
                     <span>
-                      {isLoadingOlder ? community_bots_tasks_loading_older() : community_bots_tasks_load_older()}
+                      {isLoadingOlder
+                        ? community_bots_tasks_loading_older()
+                        : community_bots_tasks_load_older()}
                     </span>
                   </Button>
                 </div>

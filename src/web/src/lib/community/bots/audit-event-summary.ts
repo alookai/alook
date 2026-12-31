@@ -1,17 +1,19 @@
+import * as m from "#paraglide/messages"
+import { getLocale } from "#paraglide/runtime"
 import type { AuditEvent, AuditKind } from "@/lib/community/models/audit"
 
-const SUMMARY_BY_KIND: Record<AuditKind, string> = {
-  cli_invocation: "Ran an action",
-  tool_call: "Used a tool",
-  text: "Finished replying",
-  thinking: "Thinking",
-  turn_interrupt: "Stopping current reply",
-  wake_trigger: "Woke for a new message",
-  session_reset: "Fresh chat requested",
-  nap: "Started a fresh chat",
-  model_changed: "Model changed",
-  provider_changed: "AI agent changed",
-  error: "Encountered an error",
+const SUMMARY_BY_KIND: Record<AuditKind, () => string> = {
+  cli_invocation: m.community_bots_audit_ran_action,
+  tool_call: m.community_bots_audit_used_tool,
+  text: m.community_bots_audit_finished_replying,
+  thinking: m.tools_session_turn_thinking,
+  turn_interrupt: m.community_bots_audit_stopping_reply,
+  wake_trigger: m.community_bots_audit_woke_message,
+  session_reset: m.community_bots_activity_fresh_requested_lead,
+  nap: m.community_bots_activity_fresh_started_lead,
+  model_changed: m.community_bots_audit_model_changed,
+  provider_changed: m.community_bots_audit_agent_changed,
+  error: m.community_bots_audit_encountered_error,
 }
 
 /**
@@ -32,42 +34,42 @@ export function summarizeAuditEvent(
     const reason = event.payload && typeof event.payload === "object" && "reason" in event.payload
       ? event.payload.reason
       : null
-    if (reason === "webhook") return "Woke for a trigger"
-    if (reason === "schedule") return "Woke for a scheduled task"
-    if (reason === "im") return "Woke for a chat message"
+    if (reason === "webhook") return m.community_bots_audit_woke_trigger()
+    if (reason === "schedule") return m.community_bots_audit_woke_schedule()
+    if (reason === "im") return m.community_bots_audit_woke_chat()
   }
-  return SUMMARY_BY_KIND[event.kind]
+  return SUMMARY_BY_KIND[event.kind]()
 }
 
-const ALOOK_ACTION_BY_SUBCOMMAND: ReadonlyMap<string, string> = new Map([
-  ["send", "Sent a message"],
-  ["externalSend", "Sent a message"],
-  ["read", "Read channel history"],
-  ["resolve", "Read channel history"],
-  ["reactAdd", "Reacted to a message"],
-  ["messagePropertyList", "Checked message details"],
-  ["markSet", "Marked a message"],
-  ["markRemove", "Unmarked a message"],
-  ["markList", "Checked marked messages"],
-  ["channelMember", "Checked channel members"],
-  ["attachmentUpload", "Uploaded a file"],
-  ["attachmentDownload", "Downloaded a file"],
-  ["listMembers", "Checked server members"],
-  ["listChannels", "Checked channels"],
-  ["listFriends", "Checked friends"],
-  ["friendRequest", "Sent a friend request"],
-  ["friendRemove", "Removed a friend"],
-  ["inboxPull", "Checked inbox"],
-  ["inboxSnapshot", "Checked inbox"],
-  ["profileBioUpdate", "Updated profile"],
-  ["profileAvatarUpdate", "Updated profile"],
-  ["commit", "Saved a note"],
-  ["memoryCommit", "Saved a note"],
-  ["pageWrite", "Updated a page"],
-  ["pageUpload", "Uploaded a page"],
-  ["pageRead", "Read a page"],
-  ["pageList", "Checked pages"],
-  ["nap", "Started a fresh chat"],
+const ALOOK_ACTION_BY_SUBCOMMAND: ReadonlyMap<string, () => string> = new Map([
+  ["send", m.community_bots_audit_sent_message],
+  ["externalSend", m.community_bots_audit_sent_message],
+  ["read", m.community_bots_audit_read_history],
+  ["resolve", m.community_bots_audit_read_history],
+  ["reactAdd", m.community_bots_audit_reacted_message],
+  ["messagePropertyList", m.community_bots_audit_checked_details],
+  ["markSet", m.community_bots_audit_marked_message],
+  ["markRemove", m.community_bots_audit_unmarked_message],
+  ["markList", m.community_bots_audit_checked_marked],
+  ["channelMember", m.community_bots_audit_checked_channel_members],
+  ["attachmentUpload", m.community_bots_audit_uploaded_file],
+  ["attachmentDownload", m.community_bots_audit_downloaded_file],
+  ["listMembers", m.community_bots_audit_checked_server_members],
+  ["listChannels", m.community_bots_audit_checked_channels],
+  ["listFriends", m.community_bots_audit_checked_friends],
+  ["friendRequest", m.community_bots_audit_sent_friend_request],
+  ["friendRemove", m.community_bots_audit_removed_friend],
+  ["inboxPull", m.community_bots_audit_checked_inbox],
+  ["inboxSnapshot", m.community_bots_audit_checked_inbox],
+  ["profileBioUpdate", m.community_bots_audit_updated_profile],
+  ["profileAvatarUpdate", m.community_bots_audit_updated_profile],
+  ["commit", m.community_bots_audit_saved_note],
+  ["memoryCommit", m.community_bots_audit_saved_note],
+  ["pageWrite", m.community_bots_audit_updated_page],
+  ["pageUpload", m.community_bots_audit_uploaded_page],
+  ["pageRead", m.community_bots_audit_read_page],
+  ["pageList", m.community_bots_audit_checked_pages],
+  ["nap", m.community_bots_activity_fresh_started_lead],
 ])
 
 export function formatAlookAuditCommand(payload: unknown): string {
@@ -75,55 +77,55 @@ export function formatAlookAuditCommand(payload: unknown): string {
     && typeof payload.subcommand === "string"
     ? payload.subcommand
     : null
-  if (!subcommand) return "Ran an action"
+  if (!subcommand) return m.community_bots_audit_ran_action()
   const propertyType = payload && typeof payload === "object" && "propertyType" in payload
     && (payload.propertyType === "emoji" || payload.propertyType === "tag" || payload.propertyType === "mark")
     ? payload.propertyType
     : null
   if (subcommand === "messagePropertySet") {
-    if (propertyType === "emoji") return "Reacted to a message"
-    if (propertyType === "mark") return "Marked a message"
-    if (propertyType === "tag") return "Tagged a message"
-    return "Updated a message"
+    if (propertyType === "emoji") return m.community_bots_audit_reacted_message()
+    if (propertyType === "mark") return m.community_bots_audit_marked_message()
+    if (propertyType === "tag") return m.community_bots_audit_tagged_message()
+    return m.community_bots_audit_updated_message()
   }
   if (subcommand === "messagePropertyRemove") {
-    if (propertyType === "emoji") return "Removed a reaction"
-    if (propertyType === "mark") return "Unmarked a message"
-    if (propertyType === "tag") return "Removed a tag"
-    return "Updated a message"
+    if (propertyType === "emoji") return m.community_bots_audit_removed_reaction()
+    if (propertyType === "mark") return m.community_bots_audit_unmarked_message()
+    if (propertyType === "tag") return m.community_bots_audit_removed_tag()
+    return m.community_bots_audit_updated_message()
   }
   const mapped = ALOOK_ACTION_BY_SUBCOMMAND.get(subcommand)
-  return mapped ?? "Ran an action"
+  return mapped ? mapped() : m.community_bots_audit_ran_action()
 }
 
-const TOOL_LABELS: ReadonlyMap<string, string> = new Map([
-  ["read", "Read a file"],
-  ["read_file", "Read a file"],
-  ["view_file", "Read a file"],
-  ["write", "Edited a file"],
-  ["write_file", "Edited a file"],
-  ["edit", "Edited a file"],
-  ["edit_file", "Edited a file"],
-  ["replace_file_content", "Edited a file"],
-  ["multi_replace_file_content", "Edited a file"],
-  ["apply_patch", "Edited a file"],
-  ["bash", "Ran a command"],
-  ["shell", "Ran a command"],
-  ["exec", "Ran a command"],
-  ["exec_command", "Ran a command"],
-  ["run_command", "Ran a command"],
-  ["terminal", "Ran a command"],
-  ["grep", "Searched files"],
-  ["grep_search", "Searched files"],
-  ["glob", "Searched files"],
-  ["find", "Searched files"],
-  ["find_by_name", "Searched files"],
-  ["list_dir", "Searched files"],
-  ["search", "Searched files"],
-  ["web_search", "Searched the web"],
-  ["search_web", "Searched the web"],
-  ["web_fetch", "Checked a web page"],
-  ["fetch", "Checked a web page"],
+const TOOL_LABELS: ReadonlyMap<string, () => string> = new Map([
+  ["read", m.community_bots_audit_read_file],
+  ["read_file", m.community_bots_audit_read_file],
+  ["view_file", m.community_bots_audit_read_file],
+  ["write", m.community_bots_audit_edited_file],
+  ["write_file", m.community_bots_audit_edited_file],
+  ["edit", m.community_bots_audit_edited_file],
+  ["edit_file", m.community_bots_audit_edited_file],
+  ["replace_file_content", m.community_bots_audit_edited_file],
+  ["multi_replace_file_content", m.community_bots_audit_edited_file],
+  ["apply_patch", m.community_bots_audit_edited_file],
+  ["bash", m.community_bots_audit_ran_command],
+  ["shell", m.community_bots_audit_ran_command],
+  ["exec", m.community_bots_audit_ran_command],
+  ["exec_command", m.community_bots_audit_ran_command],
+  ["run_command", m.community_bots_audit_ran_command],
+  ["terminal", m.community_bots_audit_ran_command],
+  ["grep", m.community_bots_audit_searched_files],
+  ["grep_search", m.community_bots_audit_searched_files],
+  ["glob", m.community_bots_audit_searched_files],
+  ["find", m.community_bots_audit_searched_files],
+  ["find_by_name", m.community_bots_audit_searched_files],
+  ["list_dir", m.community_bots_audit_searched_files],
+  ["search", m.community_bots_audit_searched_files],
+  ["web_search", m.community_bots_audit_searched_web],
+  ["search_web", m.community_bots_audit_searched_web],
+  ["web_fetch", m.community_bots_audit_checked_web_page],
+  ["fetch", m.community_bots_audit_checked_web_page],
 ])
 
 export function formatAuditToolName(payload: unknown): string {
@@ -131,12 +133,13 @@ export function formatAuditToolName(payload: unknown): string {
     && typeof payload.name === "string"
     ? payload.name.trim().toLowerCase()
     : ""
-  return TOOL_LABELS.get(name) ?? "Used a tool"
+  const getter = TOOL_LABELS.get(name)
+  return getter ? getter() : m.community_bots_audit_used_tool()
 }
 
 export function formatAuditPreviewTime(iso: string): string {
   const date = new Date(iso)
-  return date.toLocaleTimeString(undefined, {
+  return date.toLocaleTimeString(getLocale(), {
     hour: "2-digit",
     minute: "2-digit",
   })

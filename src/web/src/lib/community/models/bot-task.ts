@@ -1,3 +1,4 @@
+import * as msgs from "#paraglide/messages"
 import {
   messagePreviewCoreText,
   sanitizeInlinePreviewMarkup,
@@ -78,13 +79,13 @@ export type BotTaskDetailResponse = {
   nextBeforeCursor?: string | null
 }
 
-const EVENT_LABELS: Record<BotTaskEventKind, string> = {
-  marked: "started working",
-  blocked: "is blocked",
-  hold: "put on hold",
-  resumed: "resumed working",
-  done: "finished",
-  progress: "posted an update",
+const EVENT_LABEL_GETTERS: Record<BotTaskEventKind, () => string> = {
+  marked: msgs.community_bots_task_event_started,
+  blocked: msgs.community_bots_task_event_blocked,
+  hold: msgs.community_bots_task_event_hold,
+  resumed: msgs.community_bots_task_event_resumed,
+  done: msgs.community_bots_task_event_finished,
+  progress: msgs.community_bots_task_event_progress,
 }
 const ts = (iso: string | undefined) => {
   const n = iso ? Date.parse(iso) : NaN
@@ -203,12 +204,22 @@ export function formatTaskBlockerLabel(
 
 export function formatTaskBlockerTooltip(
   blockers: readonly Pick<BotTaskBlocker, "name">[] | undefined,
-  prefix = "Waiting on",
+  prefix?: string,
 ): string | undefined {
   const names = blockerNames(blockers)
   if (names.length === 0) return undefined
-  const label = prefix ? `${prefix[0]!.toUpperCase()}${prefix.slice(1)}` : "Waiting on"
-  return `${label} ${names.join(", ")}`
+  const joined = names.join(", ")
+  if (!prefix) return msgs.community_bots_tasks_waiting_on_target({ target: joined })
+  const label = `${prefix[0]!.toUpperCase()}${prefix.slice(1)}`
+  return `${label} ${joined}`
+}
+
+export function formatTaskHolderTooltip(
+  holders: readonly Pick<BotTaskBlocker, "name">[] | undefined,
+): string | undefined {
+  const names = blockerNames(holders)
+  if (names.length === 0) return undefined
+  return msgs.community_bots_tasks_held_by_target({ target: names.join(", ") })
 }
 
 export function formatTaskLocationLabel(
@@ -216,7 +227,10 @@ export function formatTaskLocationLabel(
   serverName?: string | null,
 ): string {
   const pill = taskChannelPillMeta(task, serverName)
-  if (task.channelType === "dm") return pill.label ? `DM · ${pill.label}` : "DM"
+  if (task.channelType === "dm") {
+    const dmLabel = msgs.community_shell_quick_switcher_kind_dm()
+    return pill.label ? `${dmLabel} · ${pill.label}` : dmLabel
+  }
   if (pill.serverPrefix) return `${pill.serverPrefix} / ${pill.label}`
   return pill.showIcon ? `/ ${pill.label}` : pill.label
 }
@@ -229,22 +243,22 @@ export function taskChannelPillMeta(
     return {
       showIcon: true,
       icon: "group",
-      serverPrefix: "Group",
-      label: task.channelName || "Group chat",
+      serverPrefix: msgs.community_shell_quick_switcher_kind_group(),
+      label: task.channelName || msgs.community_shell_inbox_group_chat(),
     }
   }
   if (task.channelType === "dm") {
     return {
       showIcon: false,
-      serverPrefix: "DM",
-      label: task.channelName || `@${task.participants[0]?.botName ?? "Bot"}`,
+      serverPrefix: msgs.community_shell_quick_switcher_kind_dm(),
+      label: task.channelName || `@${task.participants[0]?.botName ?? msgs.community_bots_privacy_bot_label()}`,
     }
   }
   return {
     showIcon: true,
     ...(task.channelName ? { icon: "channel" as const } : {}),
     serverPrefix: serverName || undefined,
-    label: task.channelName || "channel",
+    label: task.channelName || msgs.community_bots_task_channel_fallback(),
   }
 }
 
@@ -294,7 +308,7 @@ export function buildTaskDetailTimeline<M extends Msg = Msg>(
         id: `ev:${e.id}`,
         createdAt: e.createdAt,
         event: e,
-        actionLabel: EVENT_LABELS[e.kind],
+        actionLabel: EVENT_LABEL_GETTERS[e.kind](),
       },
       t: ts(e.createdAt),
       rank: 2,

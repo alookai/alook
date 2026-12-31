@@ -8,6 +8,9 @@ import { community_bots_tasks_detail_title } from "#paraglide/messages/community
 import {
   community_bots_tasks_detail_unavailable,
 } from "#paraglide/messages/community_bots_tasks_detail_unavailable"
+import {
+  community_settings_server_notif_actor_self,
+} from "#paraglide/messages/community_settings_server_notif_actor_self"
 import { useQueryClient, type InfiniteData } from "@tanstack/react-query"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { runAcceptedMessageIntent } from "@/components/community/messages/list/message-channel-controller-send"
@@ -150,7 +153,7 @@ export function TaskDetailSheet({
 
   const viewer = useMemo(() => {
     if (previewViewer) return previewViewer
-    const name = viewerProfile?.name || "You"
+    const name = viewerProfile?.name || community_settings_server_notif_actor_self()
     return {
       id: viewerId ?? "",
       name,

@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { BOT_MODEL_NAME_MAX_LENGTH, requiresExplicitModel, validateRuntimeModelFormat } from "@alook/shared"
 
 export interface BotCreateRequiredFields {
@@ -25,13 +26,13 @@ export function validateBotCreateFields({
   const errors: BotCreateFieldErrors = {}
 
   if (!name.trim()) {
-    errors.name = "Name is required"
+    errors.name = m.community_bots_form_name_required()
   }
   if (!machineId) {
-    errors.machineId = "Pick a machine"
+    errors.machineId = m.community_bots_form_machine_required()
   }
   if (!runtime) {
-    errors.runtime = "Pick an AI agent"
+    errors.runtime = m.community_bots_form_runtime_required()
   }
   errors.model = validateBotModel(model, runtime, catalogModelIds)
 
@@ -47,9 +48,13 @@ export function validateBotModel(
   runtime?: string,
   catalogModelIds?: readonly string[],
 ): string | undefined {
-  if (requiresExplicitModel(runtime) && !model?.trim()) return "Choose a model before saving"
+  if (requiresExplicitModel(runtime) && !model?.trim()) {
+    return m.community_bots_form_model_required()
+  }
   if (model === null) return undefined
-  if (model.trim().length === 0) return "Enter a model name"
-  if (model.length > BOT_MODEL_NAME_MAX_LENGTH) return `Model name must be ${BOT_MODEL_NAME_MAX_LENGTH} characters or fewer`
+  if (model.trim().length === 0) return m.community_bots_form_model_enter()
+  if (model.length > BOT_MODEL_NAME_MAX_LENGTH) {
+    return m.community_bots_form_model_max_length({ max: BOT_MODEL_NAME_MAX_LENGTH })
+  }
   return validateRuntimeModelFormat(runtime, model, catalogModelIds)
 }

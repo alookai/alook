@@ -1,8 +1,9 @@
-import type { ReactNode } from "react"
+import * as m from "#paraglide/messages"
 import { community_billing_upgrade_view_plan } from "#paraglide/messages/community_billing_upgrade_view_plan"
 import { community_bots_summary_aria } from "#paraglide/messages/community_bots_summary_aria"
 import { community_bots_summary_loading_aria } from "#paraglide/messages/community_bots_summary_loading_aria"
 import { community_shell_rail_bots } from "#paraglide/messages/community_shell_rail_bots"
+import type { ReactNode } from "react"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ArrowRight } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -20,9 +21,16 @@ export function CapacityUsageTriggerContent({ kind, summary, inUse, isFounder, l
   const owned = summary?.ownedCount ?? 0
   const limit = summary?.limit ?? 0
   const percent = limit > 0 ? Math.min(100, Math.max(0, (owned / limit) * 100)) : 0
-  const planName = (isFounder ?? summary?.isFounder) ? "Founder" : summary?.plan?.displayName
+  const planName = (isFounder ?? summary?.isFounder)
+    ? m.community_billing_founder_name()
+    : summary?.plan?.displayName
   const atCapacity = Boolean(summary && limit > 0 && (owned >= limit || inUse >= limit))
-  const singular = kind === "bot" ? "bot" : "machine"
+  const isSingular = limit === 1 && owned === 1
+  const unitLabel = kind === "bot"
+    ? (isSingular ? m.community_bots_summary_unit_bot_one() : m.community_bots_summary_unit_bot_other())
+    : (isSingular
+        ? m.pricing_limit_machine_singular().trim()
+        : m.pricing_limit_machine_plural().trim())
   return (
     <>
       <svg aria-hidden="true" className="size-4 shrink-0 -rotate-90" viewBox="0 0 20 20" fill="none">
@@ -33,7 +41,7 @@ export function CapacityUsageTriggerContent({ kind, summary, inUse, isFounder, l
         <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
           <span className={atCapacity ? "shrink-0 font-medium text-foreground tabular-nums" : "shrink-0 tabular-nums"}>
             {owned}/{limit}
-            <span className="hidden sm:inline">{" "}{limit === 1 && owned === 1 ? singular : `${singular}s`}</span>
+            <span className="hidden sm:inline">{` ${unitLabel}`}</span>
           </span>
           <span className="hidden truncate text-muted-foreground sm:inline">· {planName}</span>
         </span>
@@ -64,7 +72,7 @@ export function BotActiveSummary({ summary, isFounder = false, onViewPlan }: { s
   const active = summary?.activeCount ?? 0
   const total = summary?.ownedCount ?? 0
   const limit = summary?.limit ?? 0
-  const planName = isFounder ? "Founder" : summary?.plan.displayName
+  const planName = isFounder ? m.community_billing_founder_name() : summary?.plan.displayName
   return (
     <Popover>
       <PopoverTrigger
@@ -103,8 +111,12 @@ export function BotActiveSummary({ summary, isFounder = false, onViewPlan }: { s
           planName={planName}
           inUse={total}
           limit={limit}
-          inUseAriaLabel={`${total} of ${limit} bot slots used`}
-          ownedLabel={`${active} active · ${total} ${total === 1 ? "bot" : "bots"} owned`}
+          inUseAriaLabel={m.community_bots_summary_slots_used_aria({ used: total, limit })}
+          ownedLabel={
+            total === 1
+              ? m.community_bots_summary_owned_one({ active, owned: total })
+              : m.community_bots_summary_owned_other({ active, owned: total })
+          }
           footer={onViewPlan && (
             <PopoverClose
               onClick={onViewPlan}

@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_bots_quota_no_data } from "#paraglide/messages/community_bots_quota_no_data"
 import { community_bots_quota_no_usage_day } from "#paraglide/messages/community_bots_quota_no_usage_day"
 import { community_bots_token_usage_agent_time } from "#paraglide/messages/community_bots_token_usage_agent_time"
@@ -192,9 +193,9 @@ export function EstimatedCostPill({
   const hasApproxCache = !selectedDay && cost?.hasApproximateCache === true
 
   const tooltipNote = [
-    "Estimated pay-as-you-go cost (not what you actually pay).",
-    isPartial ? "Some models or older days aren't included." : null,
-    hasApproxCache ? "Reused conversation text uses the lower reused-input rate." : null,
+    m.community_bots_usage_est_cost_base(),
+    isPartial ? m.community_bots_usage_est_cost_partial() : null,
+    hasApproxCache ? m.community_bots_usage_est_cost_cache() : null,
   ].filter(Boolean).join(" ")
 
   return (
@@ -306,8 +307,8 @@ export function ActiveTimeFooterBar({
   days: AggregatedUsageDay[]
 }) {
   const emptyMessage = selected
-    ? (selected.activeUnavailable ? "No agent time recorded on this day." : null)
-    : (!hasActiveTimeData ? "Active time starts counting as your bots work." : null)
+    ? (selected.activeUnavailable ? m.community_bots_usage_no_agent_time_day() : null)
+    : (!hasActiveTimeData ? m.community_bots_usage_active_time_empty_hint() : null)
 
   if (emptyMessage) {
     return (
@@ -317,7 +318,9 @@ export function ActiveTimeFooterBar({
     )
   }
 
-  const primaryLabel = selected ? "Agent time" : "Active days"
+  const primaryLabel = selected
+    ? community_bots_token_usage_agent_time()
+    : m.community_bots_usage_active_days()
   const primaryValue = selected
     ? formatActiveDuration(selected.activeMs)
     : `${countActiveTimeDataDays(days)} / ${days.length}`

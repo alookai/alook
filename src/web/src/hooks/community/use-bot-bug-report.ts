@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useEffect } from "react"
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query"
 import { useCreateStore, useSelector } from "@tanstack/react-store"
@@ -78,23 +79,23 @@ type BugReportFailure =
   | { type: "invalid_payload" }
   | { type: "deadline" }
 
-const errorMessages: Record<BugReportUiErrorCode, string> = {
-  offline: "Make sure this machine is online in Machines.",
-  timeout: "Creating the bug report took too long.",
-  upload_conflict: "Couldn't upload the bug report safely.",
-  invalid_upload: "The bug report upload was rejected.",
-  diagnostics_unavailable: "Bug reports aren't available right now.",
-  collector_busy: "Another bug report is already in progress. Wait a moment.",
-  bot_not_bound: "This bot is no longer available on that machine.",
-  collection_failed: "Couldn't gather details for the bug report.",
-  local_artifact_invalid: "Couldn't prepare the bug report.",
-  bundle_too_large: "The error logs were too large to send.",
-  upload_failed: "Couldn't upload the bug report.",
-  internal_error: "Couldn't finish the bug report.",
-  rate_limited: "You can send another report in a minute.",
-  target_unavailable: "Bug reports aren't available for this bot right now.",
-  nonce_conflict: "Something got out of sync. Send the report again.",
-  network_error: "Unable to connect — check your internet connection.",
+const ERROR_MESSAGE_GETTERS: Record<BugReportUiErrorCode, () => string> = {
+  offline: m.community_bots_bug_report_err_offline,
+  timeout: m.community_bots_bug_report_err_timeout,
+  upload_conflict: m.community_bots_bug_report_err_upload_conflict,
+  invalid_upload: m.community_bots_bug_report_err_invalid_upload,
+  diagnostics_unavailable: m.community_bots_bug_report_err_unavailable,
+  collector_busy: m.community_bots_bug_report_err_collector_busy,
+  bot_not_bound: m.community_bots_bug_report_err_not_bound,
+  collection_failed: m.community_bots_bug_report_err_collection_failed,
+  local_artifact_invalid: m.community_bots_bug_report_err_artifact_invalid,
+  bundle_too_large: m.community_bots_bug_report_err_too_large,
+  upload_failed: m.community_bots_bug_report_err_upload_failed,
+  internal_error: m.community_bots_bug_report_err_internal,
+  rate_limited: m.community_bots_bug_report_err_rate_limited,
+  target_unavailable: m.community_bots_bug_report_err_target_unavailable,
+  nonce_conflict: m.community_bots_bug_report_err_nonce_conflict,
+  network_error: m.community_bots_bug_report_err_network,
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -163,7 +164,7 @@ export function projectOwnerBugReport(value: unknown): OwnerBugReport | null {
 }
 
 export function bugReportErrorMessage(code: unknown): string {
-  return isUiErrorCode(code) ? errorMessages[code] : errorMessages.internal_error
+  return isUiErrorCode(code) ? ERROR_MESSAGE_GETTERS[code]() : ERROR_MESSAGE_GETTERS.internal_error()
 }
 
 export function startBugReportAttempt(

@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { common_state_copied } from "#paraglide/messages/common_state_copied"
 import {
@@ -53,11 +54,13 @@ type BugReportDialogProps =
   | DialogViewProps
 
 function statusTitle(phase: BugReportPhase, errorCode: BugReportUiErrorCode | null): string {
-  if (phase === "failed" && errorCode === "rate_limited") return "A report was sent recently"
-  if (phase === "collecting") return "Gathering app logs"
-  if (phase === "uploaded") return "Report uploaded"
-  if (phase === "timeout") return "Gathering logs timed out"
-  return "Report failed"
+  if (phase === "failed" && errorCode === "rate_limited") {
+    return m.community_bots_bug_report_status_rate_limited()
+  }
+  if (phase === "collecting") return m.community_bots_bug_report_status_collecting()
+  if (phase === "uploaded") return m.community_bots_bug_report_status_uploaded()
+  if (phase === "timeout") return m.community_bots_bug_report_status_timeout()
+  return m.community_bots_bug_report_status_failed()
 }
 
 function ReportIdCopy({ reportId }: { reportId: string }) {
@@ -101,10 +104,10 @@ function ReportIdCopy({ reportId }: { reportId: string }) {
 function BugReportDialogView(props: DialogViewProps) {
   const status = props.phase !== "confirm" && props.phase !== "submitting"
   const submitLabel = props.phase === "failed" || props.phase === "timeout"
-    ? "Try again"
+    ? m.common_action_try_again()
     : props.isSubmitting
-      ? "Submitting…"
-      : "Send report"
+      ? m.community_bots_bug_report_submitting()
+      : m.community_bots_bug_report_send()
   const showSubmit = props.phase !== "collecting"
     && props.phase !== "uploaded"
     && !(props.phase === "failed" && props.errorCode === "rate_limited")

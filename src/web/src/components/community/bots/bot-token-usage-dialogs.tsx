@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import {
   community_bots_token_usage_by_agent_model,
 } from "#paraglide/messages/community_bots_token_usage_by_agent_model"
@@ -37,8 +38,13 @@ import {
   UsageMetricCell,
   formatOrdinalRank,
   modelLogoProvider,
-  pluralCount,
 } from "./bot-token-usage-ui"
+
+const formatBotCount = (count: number) =>
+  count === 1 ? m.community_billing_cap_unit_bot_one() : m.community_billing_cap_unit_bot_other({ count })
+
+const formatModelCount = (count: number) =>
+  count === 1 ? m.community_bots_usage_count_model_one() : m.community_bots_usage_count_model_other({ count })
 
 type RankedDetailRow = {
   key: string
@@ -219,13 +225,18 @@ function BotUsageDetailDialog({
     )
   }, [metricMode, rollup.breakdowns])
 
-  const dialogDescription = [machineLabel, `Last ${windowDays} days`].filter(Boolean).join(" · ")
+  const dialogDescription = [
+    machineLabel,
+    community_bots_token_usage_last_days({ days: windowDays }),
+  ].filter(Boolean).join(" · ")
   const isActiveMode = metricMode === "active_time"
 
   return (
     <UsageDetailDialogShell
       testId={tid.botUsageDialog(bot.id)}
-      title={`${bot.name} · ${isActiveMode ? "Active time" : "Token usage"}`}
+      title={`${bot.name} · ${
+        isActiveMode ? m.community_bots_token_usage_active_time() : tools_cost_usage_card_title()
+      }`}
       description={dialogDescription}
       beforeScroll={<DetailMetricTabs value={metricMode} onChange={setMetricMode} />}
       onClose={onClose}
@@ -244,8 +255,8 @@ function BotUsageDetailDialog({
         summaryTestId={tid.botUsageDialogSummary(bot.id)}
         rawDaysByKey={rawDaysByKey}
         ariaLabel={isActiveMode
-          ? `Daily active time for ${bot.name} over the last ${windowDays} days`
-          : `Daily token usage for ${bot.name} over the last ${windowDays} days`}
+          ? m.community_bots_usage_daily_active_aria({ name: bot.name, days: windowDays })
+          : m.community_bots_usage_daily_tokens_aria({ name: bot.name, days: windowDays })}
       />
 
       {sortedBreakdowns.length > 0 && (
@@ -307,12 +318,15 @@ function MachineUsageDetailDialog({
       title={`${machineLabel} · ${tools_cost_usage_card_title()}`}
       description={
         `${community_bots_token_usage_last_days({ days: windowDays })} · `
-        + pluralCount(rollup.supportedBotCount, "bot")
+        + formatBotCount(rollup.supportedBotCount)
       }
       windowDays={windowDays}
       series={rollup}
-      ariaLabel={`Daily token usage for ${machineLabel} over the last ${windowDays} days`}
-      listHeading="Bots on this machine"
+      ariaLabel={m.community_bots_usage_daily_tokens_aria({
+        name: machineLabel,
+        days: windowDays,
+      })}
+      listHeading={m.community_bots_usage_machine_bots_heading()}
       rows={botRankDetailRows(rollup.byBot, onSelectBot)}
       onClose={onClose}
     />
@@ -391,12 +405,15 @@ export function BotUsageDetailDialogs({
         )}
         description={
           `${community_bots_token_usage_last_days({ days: windowDays })} · `
-          + `${pluralCount(agent.modelCount, "model")} · ${pluralCount(agent.botCount, "bot")}`
+          + `${formatModelCount(agent.modelCount)} · ${formatBotCount(agent.botCount)}`
         }
         windowDays={windowDays}
         series={agent}
-        ariaLabel={`Daily token usage for ${agent.label} over the last ${windowDays} days`}
-        listHeading="Models used"
+        ariaLabel={m.community_bots_usage_daily_tokens_aria({
+          name: agent.label,
+          days: windowDays,
+        })}
+        listHeading={m.community_bots_usage_agent_models_heading()}
         rows={agent.byModel.map((item) => ({
           key: item.key,
           label: item.label,
@@ -422,7 +439,7 @@ export function BotUsageDetailDialogs({
         description={
           `${tools_cost_usage_card_title()} · ${model.backendLabel} · `
           + `${community_bots_token_usage_last_days({ days: windowDays })} · `
-          + pluralCount(model.botCount, "bot")
+          + formatBotCount(model.botCount)
         }
         headerExtra={(
           <p className="font-mono text-xs text-muted-foreground">
@@ -433,8 +450,11 @@ export function BotUsageDetailDialogs({
         )}
         windowDays={windowDays}
         series={model}
-        ariaLabel={`Daily token usage for ${model.label} over the last ${windowDays} days`}
-        listHeading="Bots using this model"
+        ariaLabel={m.community_bots_usage_daily_tokens_aria({
+          name: model.label,
+          days: windowDays,
+        })}
+        listHeading={m.community_bots_usage_model_bots_heading()}
         rows={botRankDetailRows(model.byBot, openBot)}
         onClose={close}
       />

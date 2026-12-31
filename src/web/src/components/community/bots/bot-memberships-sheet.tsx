@@ -8,6 +8,7 @@ import {
 import { community_bots_memberships_empty_label } from "#paraglide/messages/community_bots_memberships_empty_label"
 import { community_bots_memberships_group_chats } from "#paraglide/messages/community_bots_memberships_group_chats"
 import { community_bots_memberships_leave_aria } from "#paraglide/messages/community_bots_memberships_leave_aria"
+import { community_bots_memberships_leave_failed } from "#paraglide/messages/community_bots_memberships_leave_failed"
 import {
   community_bots_memberships_leave_channel,
 } from "#paraglide/messages/community_bots_memberships_leave_channel"
@@ -78,7 +79,7 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
       if (await memberships.leave(target)) { assert(); setTarget(null); setError(null) }
     } catch (cause) {
       try { assert() } catch { return }
-      setError(getErrorMessage(cause, "Couldn't leave. Try again."))
+      setError(getErrorMessage(cause, community_bots_memberships_leave_failed()))
     }
   }
   const groupDms = memberships.data?.groupDms ?? []

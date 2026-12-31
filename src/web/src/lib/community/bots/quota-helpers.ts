@@ -1,28 +1,108 @@
 import type { QuotaLimit } from "@alook/shared"
+import * as m from "#paraglide/messages"
+import { getLocale } from "#paraglide/runtime"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 
-const RESET_FMT = new Intl.DateTimeFormat(undefined, {
-  month: "short",
-  day: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-})
+const resetFormatters = new Map<string, Intl.DateTimeFormat>()
 
-export function resetLabel(limit: Pick<QuotaLimit, "resetsAt">, nowMs = Date.now()): string {
-  if (!limit.resetsAt) return "Reset unavailable"
+function getResetFormatter(): Intl.DateTimeFormat {
+  const locale = getLocale()
+  let formatter = resetFormatters.get(locale)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    })
+    resetFormatters.set(locale, formatter)
+  }
+  return formatter
+}
+
+export type QuotaResetState =
+  | { kind: "unavailable" }
+  | { kind: "at"; date: Date }
+  | { kind: "lt_min" }
+  | { kind: "days_hours"; days: number; hours: number }
+  | { kind: "days"; days: number }
+  | { kind: "hours_mins"; hours: number; mins: number }
+  | { kind: "hours"; hours: number }
+  | { kind: "mins"; mins: number }
+
+export function resolveQuotaResetState(
+  limit: Pick<QuotaLimit, "resetsAt">,
+  nowMs = Date.now(),
+): QuotaResetState {
+  if (!limit.resetsAt) return { kind: "unavailable" }
   const parsed = new Date(limit.resetsAt)
   const resetMs = parsed.getTime()
-  if (Number.isNaN(resetMs)) return "Reset unavailable"
+  if (Number.isNaN(resetMs)) return { kind: "unavailable" }
   const diffMs = resetMs - nowMs
-  if (diffMs <= 0) return `Resets ${RESET_FMT.format(parsed)}`
+  if (diffMs <= 0) return { kind: "at", date: parsed }
   const totalMinutes = Math.floor(diffMs / 60_000)
-  if (totalMinutes < 1) return "Resets in <1m"
+  if (totalMinutes < 1) return { kind: "lt_min" }
   const days = Math.floor(totalMinutes / 1440)
   const hours = Math.floor((totalMinutes % 1440) / 60)
-  const minutes = totalMinutes % 60
-  if (days > 0) return hours > 0 ? `Resets in ${days}d ${hours}h` : `Resets in ${days}d`
-  if (hours > 0) return minutes > 0 ? `Resets in ${hours}h ${minutes}m` : `Resets in ${hours}h`
-  return `Resets in ${minutes}m`
+  const mins = totalMinutes % 60
+  if (days > 0) return hours > 0 ? { kind: "days_hours", days, hours } : { kind: "days", days }
+  if (hours > 0) return mins > 0 ? { kind: "hours_mins", hours, mins } : { kind: "hours", hours }
+  return { kind: "mins", mins }
+}
+
+export function resetLabel(limit: Pick<QuotaLimit, "resetsAt">, nowMs = Date.now()): string {
+  const state = resolveQuotaResetState(limit, nowMs)
+  switch (state.kind) {
+    case "unavailable":
+      return m.community_bots_quota_reset_unavailable()
+    case "at":
+      return m.community_bots_quota_resets_at({ when: getResetFormatter().format(state.date) })
+    case "lt_min":
+      return m.community_bots_quota_resets_lt_min()
+    case "days_hours":
+      return m.community_bots_quota_resets_days_hours({ days: state.days, hours: state.hours })
+    case "days":
+      return m.community_bots_quota_resets_days({ days: state.days })
+    case "hours_mins":
+      return m.community_bots_quota_resets_hours_mins({ hours: state.hours, mins: state.mins })
+    case "hours":
+      return m.community_bots_quota_resets_hours({ hours: state.hours })
+    case "mins":
+      return m.community_bots_quota_resets_mins({ mins: state.mins })
+  }
+}
+
+export function formatQuotaResetInline(
+  limit: Pick<QuotaLimit, "resetsAt">,
+  nowMs = Date.now(),
+): string | null {
+  const state = resolveQuotaResetState(limit, nowMs)
+  switch (state.kind) {
+    case "unavailable":
+      return null
+    case "at":
+      return m.community_bots_quota_resets_inline_at({
+        when: getResetFormatter().format(state.date),
+      })
+    case "lt_min":
+      return m.community_bots_quota_resets_inline_lt_min()
+    case "days_hours":
+      return m.community_bots_quota_resets_inline_days_hours({
+        days: state.days,
+        hours: state.hours,
+      })
+    case "days":
+      return m.community_bots_quota_resets_inline_days({ days: state.days })
+    case "hours_mins":
+      return m.community_bots_quota_resets_inline_hours_mins({
+        hours: state.hours,
+        mins: state.mins,
+      })
+    case "hours":
+      return m.community_bots_quota_resets_inline_hours({ hours: state.hours })
+    case "mins":
+      return m.community_bots_quota_resets_inline_mins({ mins: state.mins })
+  }
 }
 
 export function productIdentity(limit: QuotaLimit): string {

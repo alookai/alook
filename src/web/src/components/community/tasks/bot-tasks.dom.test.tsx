@@ -996,7 +996,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
     // Group DM / DM / Work thread pill labels + canReply=false hides composer
     const groupView = render(<TaskDetailView task={MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!} canReply={false} onAcceptSend={onAcceptSend} />, { wrapper })
-    expect(groupView.getByTestId("task-detail-jump").textContent).toContain("Group chat")
+    expect(groupView.getByTestId("task-detail-jump").textContent).toContain("Group Chat")
     expect(groupView.queryByTestId("mock-composer")).toBeNull()
   })
 

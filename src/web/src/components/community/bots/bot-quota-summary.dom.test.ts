@@ -165,6 +165,16 @@ describe("quota helpers", () => {
     expect(quotaRowWindowLabel(limit({ window: { kind: "provider_defined", id: "5h", displayName: "Five Hour Limit Remaining" } }))).toBe("5h limit")
     expect(quotaRowWindowLabel(limit({ window: { kind: "provider_defined", id: "weekly", displayName: "Weekly Limit Remaining" } }))).toBe("Weekly limit")
     expect(quotaRowWindowLabel(limit({ window: { kind: "provider_defined", id: "daily", displayName: "Daily Limit Remaining" } }))).toBe("Daily limit")
+    expect(
+      quotaRowWindowLabel(
+        limit({ window: { kind: "provider_defined", id: "monthly", displayName: "Monthly Limit Remaining" } }),
+      ),
+    ).toBe("Monthly limit")
+    expect(
+      quotaRowWindowLabel(
+        limit({ window: { kind: "provider_defined", id: "session", displayName: "Session Limit Remaining" } }),
+      ),
+    ).toBe("Session limit")
     expect(quotaRowWindowLabel(limit({ window: { kind: "rolling", durationSeconds: 18_000, displayName: "5 hour usage limit" } }))).toBe("5 hour usage limit")
     expect(quotaRowWindowLabel(limit({ window: { kind: "calendar", period: "week", displayName: "Weekly usage limit" } }))).toBe("Weekly usage limit")
   })
@@ -255,7 +265,7 @@ describe("MachineQuotaSummary", () => {
     expect(text(detail)).toContain("Codex")
     expect(text(detail)).toContain("Grok")
     expect(text(detail)).toContain("Pi")
-    expect(text(detail)).toContain("Pending")
+    expect(text(detail)).toContain("Checking…")
     expect(text(detail)).toContain("Not supported")
     expect(text(detail)).toContain("5 hour usage limit")
     expect(text(detail)).toContain("Weekly usage limit")
@@ -341,7 +351,7 @@ describe("MachineQuotaSummary", () => {
     fireEvent.click(trigger)
     const detail = renderer.getByTestId("community-machine-quota-detail-m1")
     expect(text(detail.querySelector('[data-quota-backend="cursor"]')!)).toBe("CursorUnavailable")
-    expect(text(detail.querySelector('[data-quota-backend="codex"]')!)).toBe("Codex (automatic)Pending")
+    expect(text(detail.querySelector('[data-quota-backend="codex"]')!)).toBe("Codex (automatic)Checking…")
     expect(text(detail)).not.toMatch(/%|Resets|Updated/)
   })
 
@@ -414,7 +424,7 @@ it("does not use legacy quota for pending or unavailable explicit Codex sources"
   fireEvent.click(trigger)
   const detail = renderer.getByTestId("community-machine-quota-detail-m1")
   expect(text(detail.querySelector('[data-quota-backend="codex"]')!)).toContain("80% left")
-  expect(text(detail.querySelector('[data-quota-backend="codex-app"]')!)).toContain("Pending")
+  expect(text(detail.querySelector('[data-quota-backend="codex-app"]')!)).toContain("Checking…")
   expect(text(detail.querySelector('[data-quota-backend="codex-cli"]')!)).toContain("Unavailable")
 })
 

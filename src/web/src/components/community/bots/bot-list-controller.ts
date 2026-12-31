@@ -1,6 +1,7 @@
 "use client"
 
 
+import * as m from "#paraglide/messages"
 import { isSelfHostedPlan } from "@alook/shared"
 import { createStore, useSelector, useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useMutationState, useQueryClient } from "@tanstack/react-query"
@@ -163,7 +164,7 @@ export function useBotListController(): BotListController {
   const setActive = useSetBotActive()
   const createOrGetDm = useCreateOrGetDm()
   const { start: startBotChat, pending: startingBotChat } = useStartBotChat(source)
-  const createLabel = "Create a bot"
+  const createLabel = m.community_bots_create_title()
   const planSummary = !isSelfHosted && botsQuery.data?.plan && botsQuery.data.limit !== undefined && botsQuery.data.ownedCount !== undefined && botsQuery.data.activeCount !== undefined && botsQuery.data.isFounder !== undefined
     ? {
         plan: botsQuery.data.plan,
@@ -201,7 +202,7 @@ export function useBotListController(): BotListController {
       assertUi()
       router.push(`/c/me/${data.conversation.id}`)
     } catch (e) {
-      toastApiError(e, "Failed to open chat", assertUi)
+      toastApiError(e, m.community_bots_list_open_chat_failed(), assertUi)
     }
   }
 
@@ -216,9 +217,9 @@ export function useBotListController(): BotListController {
     ) ?? bots[0]
     if (bot) await startBotChat({
       botId: bot.id,
-      content: "Help me create a bot. Ask me what I need.",
+      content: m.community_bots_list_ask_create_prompt(),
       onAccepted: () => setCreateOpen(false),
-      errorMessage: "Failed to start bot creation chat",
+      errorMessage: m.community_bots_list_ask_create_failed(),
     })
   }
 
@@ -278,7 +279,11 @@ export function useBotListController(): BotListController {
     try {
       await setActive.mutateAsync({ id: bot.id, active, assertActive: assert })
       assert()
-      toast.success(`${bot.name} is now ${active ? "Active" : "Inactive"}`)
+      toast.success(
+        active
+          ? m.community_bots_list_now_active({ name: bot.name })
+          : m.community_bots_list_now_inactive({ name: bot.name }),
+      )
     } catch (error) {
       try { assert() } catch { return }
       const status = (error as { status?: number } | undefined)?.status
@@ -286,17 +291,22 @@ export function useBotListController(): BotListController {
         if (canShowLimit) {
           setBillingOpen(true)
         } else {
-          toast.error("Active bot limit reached — deactivate another bot to activate this one.")
+          toast.error(m.community_bots_list_active_limit_error())
         }
       } else {
-        toastApiError(error, `Couldn't make ${bot.name} ${active ? "active" : "inactive"}`)
+        toastApiError(
+          error,
+          active
+            ? m.community_bots_list_activate_failed({ name: bot.name })
+            : m.community_bots_list_deactivate_failed({ name: bot.name }),
+        )
       }
     }
   }
 
   const machineName = (id: string): string => {
     const machine = machines.find((item) => item.id === id)
-    if (!machine) return "Machine unavailable"
+    if (!machine) return m.community_bots_list_machine_unavailable()
     return resolveMachineName(machine)
   }
 
@@ -499,9 +509,9 @@ export function useBotListController(): BotListController {
     try {
       await del.mutateAsync({ id: confirmDelete.id, assertActive: assert })
       assert()
-      toast.success(`Deleted ${name}`)
+      toast.success(m.community_bots_webhook_toast_deleted({ name }))
     } catch (e) {
-      toastApiError(e, "Couldn't delete the bot", assert)
+      toastApiError(e, m.community_bots_list_delete_failed(), assert)
     } finally {
       try { assert(); setDeleteBotId((current) => current === id ? null : current) } catch {}
     }
@@ -514,15 +524,15 @@ export function useBotListController(): BotListController {
     try {
       await resetSession.mutateAsync({ id: confirmReset.id, assertActive: assert })
       assert()
-      toast.success("Restart requested.")
+      toast.success(m.community_bots_list_restart_requested())
     } catch (e) {
       try { assert() } catch { return }
       const status = (e as { status?: number } | undefined)?.status
       const message = (e as { message?: string } | undefined)?.message ?? ""
       if (status === 409 && message.toLowerCase().includes("offline")) {
-        toast.error("Bot is offline — bring it online before restarting.")
+        toast.error(m.community_bots_list_restart_offline())
       } else {
-        toastApiError(e, "Couldn't restart the bot")
+        toastApiError(e, m.community_bots_list_restart_failed())
       }
     } finally {
       try { assert(); setResetBotId((current) => current === id ? null : current) } catch {}
@@ -538,16 +548,18 @@ export function useBotListController(): BotListController {
       const { dispatched } = await resetMachineAgents.mutateAsync({ id: confirmResetMachine, assertActive: assert })
       assert()
       toast.success(
-        `Restarting ${dispatched} bot${dispatched === 1 ? "" : "s"} on ${name}.`,
+        dispatched === 1
+          ? m.community_bots_list_restarting_machine_one({ count: dispatched, machine: name })
+          : m.community_bots_list_restarting_machine_other({ count: dispatched, machine: name }),
       )
     } catch (e) {
       try { assert() } catch { return }
       const status = (e as { status?: number } | undefined)?.status
       const message = (e as { message?: string } | undefined)?.message ?? ""
       if (status === 409 && message.toLowerCase().includes("offline")) {
-        toast.error(`${name} is offline — bring it online before restarting.`)
+        toast.error(m.community_bots_list_restart_machine_offline({ machine: name }))
       } else {
-        toastApiError(e, "Couldn't restart the bots on this machine")
+        toastApiError(e, m.community_bots_list_restart_machine_failed())
       }
     } finally {
       try { assert(); setConfirmResetMachine((current) => current === id ? null : current) } catch {}

@@ -1,15 +1,19 @@
-const backendLabels = new Map([
+import { community_bots_runtime_codex_auto } from "#paraglide/messages/community_bots_runtime_codex_auto"
+import { community_bots_runtime_cursor_builtin } from "#paraglide/messages/community_bots_runtime_cursor_builtin"
+import { community_bots_runtime_pi_background } from "#paraglide/messages/community_bots_runtime_pi_background"
+
+const backendLabels = new Map<string, string | (() => string)>([
   ["claude", "Claude"],
-  ["codex", "Codex (automatic)"],
+  ["codex", community_bots_runtime_codex_auto],
   ["codex-app", "Codex App"],
   ["codex-cli", "Codex CLI"],
   ["cursor", "Cursor"],
-  ["cursor-sdk", "Cursor (Built-in)"],
+  ["cursor-sdk", community_bots_runtime_cursor_builtin],
   ["devin", "Devin"],
   ["grok", "Grok"],
   ["opencode", "OpenCode"],
   ["pi", "Pi"],
-  ["pi-durable", "Pi (Background)"],
+  ["pi-durable", community_bots_runtime_pi_background],
   ["antigravity", "Antigravity"],
   ["agy", "Antigravity CLI"],
   ["qoder", "Qoder"],
@@ -25,7 +29,9 @@ const compactBackendLabels = new Map([
 ])
 
 export function runtimeLabel(runtime: string): string {
-  return backendLabels.get(runtime) ?? runtime
+  const entry = backendLabels.get(runtime)
+  if (typeof entry === "function") return entry()
+  return entry ?? runtime
 }
 
 export function compactRuntimeLabel(runtime: string): string {

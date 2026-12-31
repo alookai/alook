@@ -1,5 +1,8 @@
 "use client"
 
+import {
+  community_social_parallel_task_working,
+} from "#paraglide/messages/community_social_parallel_task_working"
 import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
 import type {
@@ -148,7 +151,7 @@ export function useBotWorkingBadgeState(
     : 0
   const isWorking = runtimeState.isWorking
   const statusEmoji = runtimeState.statusEmoji?.trim() || null
-  const statusLabel = runtimeState.statusText?.trim() || "Working"
+  const statusLabel = runtimeState.statusText?.trim() || community_social_parallel_task_working()
 
   return {
     isBot: true,

@@ -1,8 +1,11 @@
 "use client"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { community_bots_create_ask_bot } from "#paraglide/messages/community_bots_create_ask_bot"
+import { community_bots_create_avatar_failed } from "#paraglide/messages/community_bots_create_avatar_failed"
 import { community_bots_create_bot_setup_hint } from "#paraglide/messages/community_bots_create_bot_setup_hint"
+import { community_bots_create_failed } from "#paraglide/messages/community_bots_create_failed"
 import { community_bots_create_submit } from "#paraglide/messages/community_bots_create_submit"
+import { community_bots_create_success } from "#paraglide/messages/community_bots_create_success"
 import { community_bots_create_title } from "#paraglide/messages/community_bots_create_title"
 import {
   community_bots_local_trigger_opening_chat,
@@ -347,7 +350,7 @@ export function CreateBotSheet({
           try { assert() } catch { return }
           if (isAbortError(e)) return
           avatarFailed = true
-          toastApiError(e, "Bot created, but the avatar photo failed to upload", assert)
+          toastApiError(e, community_bots_create_avatar_failed(), assert)
         }
       }
       const dmId = data.dmId
@@ -360,14 +363,19 @@ export function CreateBotSheet({
             },
           }
         : undefined
-      if (!avatarFailed) toast.success(`Created ${name.trim()}`, openDmAction ? { action: openDmAction } : undefined)
+      if (!avatarFailed) {
+        toast.success(
+          community_bots_create_success({ name: name.trim() }),
+          openDmAction ? { action: openDmAction } : undefined,
+        )
+      }
       assert()
       await onCreated?.(data.bot)
       assert()
       handleOpenChange(false)
     } catch (e) {
       if (isAbortError(e)) return
-      toastApiError(e, "Couldn't create the bot", assert)
+      toastApiError(e, community_bots_create_failed(), assert)
     } finally {
       submittingRef.current = false
       setSubmitting(false)

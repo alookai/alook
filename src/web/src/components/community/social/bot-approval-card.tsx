@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { auth_mobile_action_approve } from "#paraglide/messages/auth_mobile_action_approve"
 import { community_social_bot_approval_denied } from "#paraglide/messages/community_social_bot_approval_denied"
 import { community_social_bot_approval_deny } from "#paraglide/messages/community_social_bot_approval_deny"
@@ -44,7 +45,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
       await decide.mutateAsync({ friendshipId: approval.friendshipId, decision })
       triggerMobileHaptic(decision === "approve" ? "success" : "warning")
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Couldn't record your decision — try again"
+      const msg = err instanceof Error ? err.message : m.community_social_bot_approval_error()
       toast(msg)
     }
   }
@@ -115,15 +116,20 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
       </div>
     )
   }
-  if (status === "superseded") return chip("Replaced by a newer request", true)
-  if (status === "cancelled") return chip(`${other.name} withdrew the request`, true)
-
-  if (waitingOn === "addressee" || waitingOn === "other-owner") {
-    const name = waitingOnProfile ? waiting.name : "them"
-    return chip(`You approved — waiting for ${name} to accept`)
+  if (status === "superseded") return chip(m.community_social_bot_approval_superseded(), true)
+  if (status === "cancelled") {
+    return chip(m.community_social_bot_approval_cancelled({ name: other.name }), true)
   }
 
-  if (readOnly) return chip("Awaiting your decision")
+  if (waitingOn === "addressee" || waitingOn === "other-owner") {
+    return chip(
+      waitingOnProfile
+        ? m.community_social_bot_approval_waiting_named({ name: waiting.name })
+        : m.community_social_bot_approval_waiting_other(),
+    )
+  }
+
+  if (readOnly) return chip(m.community_social_bot_approval_awaiting())
 
   return (
     <div

@@ -1,5 +1,6 @@
 import staticContractInput0 from "./bot-activity-dialog.tsx?raw"
-import { resolve } from "node:path"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { BotSummary } from "@/hooks/community/use-bots"
@@ -722,6 +723,26 @@ describe("BotActivityModal CommunitySheet contract", () => {
     expect(filterBotActivityEvents(sample, "errors").map((e) => e.id)).toEqual(["e1"])
     expect(filterBotActivityEvents(sample, "tools").map((e) => e.id)).toEqual(["e2", "e3"])
     expect(filterBotActivityEvents(sample, "lifecycle").map((e) => e.id)).toEqual(["e4"])
+  })
+
+  it("localizes Yesterday and prior-year day dividers cleanly across locales", () => {
+    vi.setSystemTime(new Date("2026-08-28T12:00:00.000Z"))
+    setLocale("zh-CN", { reload: false })
+    try {
+      auditState.events = [
+        event("prev-year", "2025-05-03T12:00:00.000Z"),
+        event("yesterday", "2026-08-27T12:00:00.000Z"),
+        event("today", "2026-08-28T11:00:00.000Z"),
+      ]
+      const { renderer } = renderModal()
+      act(() => vi.advanceTimersByTime(500))
+      const text = renderer.container.textContent ?? ""
+      expect(text).toContain(m.home_demo_today())
+      expect(text).toContain(m.common_time_yesterday())
+      expect(text).toContain("2025")
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 
 })

@@ -1,5 +1,8 @@
 "use client"
 
+import {
+  community_social_parallel_task_working,
+} from "#paraglide/messages/community_social_parallel_task_working"
 import { useMemo } from "react"
 import type { OwnedBotRuntimeEntry } from "@alook/shared"
 import { useBots, type BotSummary } from "@/hooks/community/use-bots"
@@ -39,7 +42,7 @@ function resolveRunningOwnedBots(
     return [{
       ...bot,
       activityEmoji: runtimeState.statusEmoji || "⚡",
-      activityText: runtimeState.statusText || "Working",
+      activityText: runtimeState.statusText || community_social_parallel_task_working(),
     }]
   })
 }

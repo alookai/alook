@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useCallback, useEffect, useMemo, useRef } from "react"
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
 import { RuntimeModelDiscoveryResultSchema } from "@alook/shared"
@@ -54,18 +55,18 @@ export function useRuntimeModels(machineId: string, runtimeId: string, options?:
         || !["cached_report", "fresh_discovery"].includes(response.source)
         || !Number.isFinite(Date.parse(response.observedAt))
       ) {
-        throw new Error("Couldn't load models.")
+        throw new Error(m.community_bots_model_load_failed())
       }
       await handleRuntimeModels({ type: "community:runtime.models", requestId, machineId, runtimeId, result: result.data }, { queryClient }, "http")
     }).catch((error: unknown) => {
       if (isAbortError(error)) return
       const message = typeof error === "object" && error !== null && "name" in error && error.name === "TimeoutError"
-        ? "Couldn’t load models in time. Try again."
+        ? m.community_bots_model_load_timeout()
         : isApiErrorCode(error, "UPGRADE_REQUIRED")
-          ? "Update Alook on this machine to see available models."
+          ? m.community_bots_model_load_upgrade()
           : isApiErrorCode(error, "MACHINE_OFFLINE")
-            ? "This machine is offline."
-            : error instanceof Error ? error.message : "Couldn't load models."
+            ? m.community_bots_model_load_offline()
+            : error instanceof Error ? error.message : m.community_bots_model_load_failed()
       finishError(requestId, message)
     })
   }, [finishError, machineId, origin, queryClient, queryKey, runtimeId])
