@@ -383,7 +383,7 @@ export function PostTagDialog({
               type="button"
               variant="ghost"
               size="icon"
-              className="-my-2 size-11 transition-colors"
+              className="-my-2 size-11 transition-colors sm:my-0 sm:size-7"
               tooltip={community_bots_tasks_close_tooltip()}
               data-testid={tid.forumTagDialogCancel}
               disabled={busy}

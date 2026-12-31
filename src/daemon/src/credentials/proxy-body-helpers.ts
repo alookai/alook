@@ -1,26 +1,145 @@
-import type * as http from "http";
+import type * as http from "node:http";
 import * as path from "path";
 import { URL } from "url";
 import type { Cursor, InboxPullResponse } from "../server/contract.js";
 import type { CachedSelfUploadAttachment } from "../daemon/local-self-upload-cache.js";
+
+type BoundedRawBodyResult = { ok: true; body: Buffer } | { ok: false; reason: "too_large" | "aborted" };
+
+export class LocalHttpError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string, readonly hint?: string) {
+    super(message);
+    this.name = "LocalHttpError";
+  }
+}
+
+export function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
+  if (res.destroyed || res.writableEnded || res.headersSent) return;
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+export function replyAndDrain(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  status: number,
+  body: unknown,
+): void {
+  writeJson(res, status, body);
+  req.resume?.();
+}
+
+export function handleEnvelopeError(res: http.ServerResponse, err: unknown): boolean {
+  const e = err instanceof Error
+    ? (err as { status?: unknown; code?: unknown; hint?: unknown; message: string })
+    : null;
+  if (!e || typeof e.status !== "number" || typeof e.code !== "string") return false;
+  if (res.destroyed) return true;
+  if (e.code === "request_aborted") {
+    if (!res.writableEnded) res.destroy();
+    return true;
+  }
+  const hint = typeof e.hint === "string" && e.hint ? { hint: e.hint } : {};
+  writeJson(res, e.status, { error: e.message, code: e.code, ...hint });
+  return true;
+}
+
+export function createRequestAbortSignal(res: http.ServerResponse): { signal: AbortSignal; dispose: () => void } {
+  const controller = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) controller.abort();
+  };
+  res.once("close", onClose);
+  return { signal: controller.signal, dispose: () => res.off("close", onClose) };
+}
+
+export async function readBoundedRawBody(req: http.IncomingMessage, maxBytes: number): Promise<BoundedRawBodyResult> {
+  const declared = Number(req.headers["content-length"] ?? 0);
+  if (!Number.isFinite(declared) || declared > maxBytes) {
+    req.resume();
+    return { ok: false, reason: "too_large" };
+  }
+  return new Promise<BoundedRawBodyResult>((resolve) => {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let tooLarge = false;
+    let settled = false;
+    const done = (result: BoundedRawBodyResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    req.on("data", (chunk: Buffer) => {
+      bytes += chunk.byteLength;
+      if (bytes > maxBytes) tooLarge = true;
+      else chunks.push(chunk);
+    });
+    req.on("end", () =>
+      done(tooLarge ? { ok: false, reason: "too_large" } : { ok: true, body: Buffer.concat(chunks, bytes) }),
+    );
+    req.on("aborted", () => done({ ok: false, reason: "aborted" }));
+    req.on("error", () => done({ ok: false, reason: "aborted" }));
+    req.on("close", () => done(tooLarge ? { ok: false, reason: "too_large" } : { ok: false, reason: "aborted" }));
+  });
+}
+
+export async function readLocalRawBody(
+  req: http.IncomingMessage,
+  opts: { maxBytes: number; rejectEncoded?: boolean },
+): Promise<Buffer> {
+  if (opts.rejectEncoded && normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
+    req.resume();
+    throw new LocalHttpError(415, "unsupported_media_type", "unsupported content-encoding");
+  }
+  const raw = await readBoundedRawBody(req, opts.maxBytes);
+  if (raw.ok) return raw.body;
+  throw raw.reason === "too_large"
+    ? new LocalHttpError(413, "payload_too_large", "request body too large")
+    : new LocalHttpError(400, "request_aborted", "request body was aborted");
+}
+
+export async function readLocalJsonBody(
+  req: http.IncomingMessage,
+  opts: { maxBytes: number; allowEmpty?: boolean; rejectEncoded?: boolean },
+): Promise<Record<string, unknown>> {
+  let buf = await readLocalRawBody(req, opts);
+  if (buf.byteLength === 0) {
+    if (opts.allowEmpty) return {};
+    throw new LocalHttpError(400, "invalid_json", "request body must be a JSON object");
+  }
+  if (buf.byteLength >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) buf = buf.subarray(3);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder("utf-8").decode(buf));
+  } catch {
+    throw new LocalHttpError(400, "invalid_json", "invalid JSON payload");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new LocalHttpError(400, "invalid_json", "request body must be a JSON object");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+export async function readOrHandleBody<T>(
+  res: http.ServerResponse,
+  read: () => Promise<T>,
+): Promise<{ ok: true; value: T } | { ok: false }> {
+  try {
+    return { ok: true, value: await read() };
+  } catch (err) {
+    if (handleEnvelopeError(res, err)) return { ok: false };
+    throw err;
+  }
+}
 
 const MAX_UPSTREAM_ACK_CURSORS = 200;
 const TERMINAL_ACK_FAILURE_CODES = new Set(["forbidden", "unresolvable", "no_such_seq"]);
 
 export type InboxPullContentEncoding = "identity" | "gzip" | "deflate" | "br" | "other";
 
-export type BoundedRawBodyResult =
-  | { ok: true; body: Buffer }
-  | { ok: false; reason: "too_large" | "aborted" };
-
 export type ParsedRequestPathResult =
   | { ok: true; requestUrl: URL; pathname: string; normalizedDecodedPath: string }
   | { ok: false };
-
-export function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "content-type": "application/json" });
-  res.end(JSON.stringify(body));
-}
 
 export function firstHeaderValue(value: string | string[] | undefined): string | null {
   if (typeof value === "string") return value;
@@ -152,81 +271,6 @@ export function parseValidChannelIdCursors(raw: unknown): NonNullable<InboxPullR
     (cursor): cursor is NonNullable<InboxPullResponse["ackCursors"]>[number] =>
       typeof cursor.channelId === "string" && cursor.channelId.length > 0,
   );
-}
-
-export async function readBoundedRawBody(req: http.IncomingMessage, maxBytes: number): Promise<BoundedRawBodyResult> {
-  const declaredLength = Number(req.headers["content-length"] ?? 0);
-  if (!Number.isFinite(declaredLength) || declaredLength > maxBytes) {
-    req.resume();
-    return { ok: false, reason: "too_large" };
-  }
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  let tooLarge = false;
-  let ended = false;
-  let aborted = false;
-  await new Promise<void>((resolve) => {
-    const finish = () => resolve();
-    req.on("data", (chunk: Buffer) => {
-      bytes += chunk.byteLength;
-      if (bytes > maxBytes) {
-        tooLarge = true;
-      } else {
-        chunks.push(chunk);
-      }
-    });
-    req.on("end", () => {
-      ended = true;
-      finish();
-    });
-    req.on("aborted", () => {
-      aborted = true;
-      finish();
-    });
-    req.on("error", () => {
-      aborted = true;
-      finish();
-    });
-    req.on("close", () => {
-      if (!ended) aborted = true;
-      finish();
-    });
-  });
-  if (tooLarge) return { ok: false, reason: "too_large" };
-  if (aborted || !ended) return { ok: false, reason: "aborted" };
-  return { ok: true, body: Buffer.concat(chunks, bytes) };
-}
-
-export type BoundedJsonObjectResult =
-  | { ok: true; value: Record<string, unknown> }
-  | { ok: false; reason: "too_large" | "aborted" | "empty" | "invalid_json" | "not_object" };
-
-export async function readBoundedJsonObject(
-  req: http.IncomingMessage,
-  maxBytes: number,
-  allowEmpty = false,
-): Promise<BoundedJsonObjectResult> {
-  const raw = await readBoundedRawBody(req, maxBytes);
-  if (!raw.ok) return raw;
-  if (raw.body.byteLength === 0) return allowEmpty ? { ok: true, value: {} } : { ok: false, reason: "empty" };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(new TextDecoder("utf-8").decode(raw.body));
-  } catch {
-    return { ok: false, reason: "invalid_json" };
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, reason: "not_object" };
-  return { ok: true, value: parsed as Record<string, unknown> };
-}
-
-export async function readBoundedJsonBody(req: http.IncomingMessage, maxBytes: number): Promise<unknown> {
-  const raw = await readBoundedRawBody(req, maxBytes);
-  if (!raw.ok || raw.body.byteLength === 0) return null;
-  try {
-    return JSON.parse(new TextDecoder("utf-8").decode(raw.body)) as unknown;
-  } catch {
-    return null;
-  }
 }
 
 export function extractUploadedFileFromMultipart(

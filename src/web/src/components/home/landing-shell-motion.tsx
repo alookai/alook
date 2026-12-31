@@ -554,7 +554,7 @@ export function LandingMobileChatMotion({ beat }: { beat: number }) {
               rightPanel={null}
               onToggle={() => {}}
               mobileBack={() => {}}
-              mobileBackDisplay="always"
+              mobileBackDisplay="mobile-preview"
               tools={{ threads: false, pinned: false, members: false }}
             />
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

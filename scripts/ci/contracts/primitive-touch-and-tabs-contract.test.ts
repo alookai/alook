@@ -84,4 +84,67 @@ describe("primitive touch-target apron & canonical Tabs static contract", () => 
       { line: 2, rule: "no-unlayered-important-tabs-crusher" },
     ])
   })
+
+  it("rejects bare size-11 on IconButton (direct, conditional sm:hidden, const, &&, ternary)", () => {
+    const bad = [
+      'const BAD = "size-11 shrink-0"',
+      'const ALSO_BAD = "-ml-3 size-11"',
+      "export function BadIconButtons({ display, cond, compact }: {",
+      "  display: string; cond: boolean; compact: boolean",
+      "}) {",
+      "  return (",
+      "    <>",
+      '      <IconButton tooltip="Bare" className="size-11" />',
+      '      <IconButton tooltip="Bypass" className={cn("-ml-3 size-11", display === "viewport" && "sm:hidden")} />',
+      '      <IconButton tooltip="Const" className={BAD} />',
+      '      <IconButton tooltip="ConstBypass" className={cn(ALSO_BAD, cond && "sm:hidden")} />',
+      '      <IconButton tooltip="AndUnguarded" className={cn("shrink-0", cond && "size-11")} />',
+      '      <IconButton tooltip="Ternary" className={compact ? "size-11 shrink-0" : "text-muted-foreground"} />',
+      '      <IconButton tooltip="SmSize11" className="size-11 sm:size-11" />',
+      "    </>",
+      "  )",
+      "}",
+    ].join("\n")
+
+    const { violations } = findTsxViolationsInSource("src/web/src/components/sample-icon-bad.tsx", bad)
+    expect(violations.map((v) => ({ line: v.line, rule: v.rule }))).toEqual([
+      { line: 8, rule: "no-bare-icon-button-size-11" },
+      { line: 9, rule: "no-bare-icon-button-size-11" },
+      { line: 10, rule: "no-bare-icon-button-size-11" },
+      { line: 11, rule: "no-bare-icon-button-size-11" },
+      { line: 12, rule: "no-bare-icon-button-size-11" },
+      { line: 13, rule: "no-bare-icon-button-size-11" },
+      { line: 14, rule: "no-bare-icon-button-size-11" },
+    ])
+  })
+
+  it("allows guarded IconButton size-11 variants and non-size-11 mobile/desktop ternaries", () => {
+    const good = [
+      'const GOOD_CONST = "size-11 shrink-0 sm:size-8"',
+      "export function GoodIconButtons({ display, mobile, compact, cond }: {",
+      "  display: string; mobile: boolean; compact: boolean; cond: boolean",
+      "}) {",
+      "  return (",
+      "    <>",
+      '      <IconButton tooltip="SmSize" className="size-11 sm:size-7" />',
+      '      <IconButton tooltip="SmHidden" className="size-11 sm:hidden" />',
+      '      <IconButton tooltip="MdHidden" className="size-11 md:hidden" />',
+      '      <IconButton tooltip="Transparent" className="size-11 bg-transparent!" />',
+      '      <IconButton tooltip="MaxSm" className="max-sm:size-11" />',
+      '      <IconButton tooltip="TernarySize" className={mobile ? "size-11" : "size-7"} />',
+      '      <IconButton tooltip="TernaryBg" className={compact ? "size-11 bg-transparent!" : GOOD_CONST} />',
+      '      <IconButton',
+      '        tooltip="BackFixed"',
+      '        className={cn("-ml-3 size-11 sm:ml-0 sm:size-7", display === "viewport" && "sm:hidden")}',
+      "      />",
+      '      <IconButton tooltip="AndGuarded" className={cn("sm:size-7", cond && "size-11")} />',
+      '      <IconButton tooltip="ConstGood" className={GOOD_CONST} />',
+      "    </>",
+      "  )",
+      "}",
+    ].join("\n")
+
+    const { violations } = findTsxViolationsInSource("src/web/src/components/sample-icon-good.tsx", good)
+    expect(violations).toEqual([])
+  })
 })

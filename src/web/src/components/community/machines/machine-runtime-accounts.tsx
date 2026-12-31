@@ -851,7 +851,7 @@ export function MachineAccountsDialog({
               size="icon-sm"
               tooltip={community_bots_tasks_close_tooltip()}
               aria-label={community_bots_tasks_close_tooltip()}
-              className="-mr-2 size-11 shrink-0 text-muted-foreground hover:text-foreground"
+              className="-mr-2 size-11 shrink-0 text-muted-foreground hover:text-foreground sm:mr-0 sm:size-7"
               onClick={() => onOpenChange(false)}
             >
               <XIcon className="size-4" aria-hidden="true" />

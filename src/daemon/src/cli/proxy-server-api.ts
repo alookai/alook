@@ -1,5 +1,8 @@
-import { LOCAL_CLONES_PATH, LOCAL_MEMORY_COMMIT_PATH } from "../credentials/local-paths.js";
-import { communityProxyRoutes } from "../credentials/route-policy.js";
+import {
+  communityProxyRoutes,
+  LOCAL_CLONES_PATH,
+  LOCAL_MEMORY_COMMIT_PATH,
+} from "../credentials/local-paths.js";
 import { normalizeProxyBaseUrl, resolveProxyEnv } from "./proxy-env.js";
 import { withTransientMutationRetry } from "./transient-mutation-retry.js";
 import { LOCAL_MAIL_PROXY_ROUTES } from "@alook/shared/email-trigger-contract";

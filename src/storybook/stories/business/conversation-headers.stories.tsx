@@ -380,6 +380,12 @@ export const DesktopDefault: Story = {
     for (const badge of readOnlyBadges) {
       await expect(badge.querySelector(".lucide-pencil-off")).not.toBeNull()
     }
+    const visibleBackButtons = [...canvasElement.querySelectorAll<HTMLElement>('button[aria-label="Back"]')]
+      .filter((btn) => btn.getBoundingClientRect().width > 0)
+    await expect(visibleBackButtons).toHaveLength(1)
+    const backRect = visibleBackButtons[0]!.getBoundingClientRect()
+    await expect(backRect.width).toBeCloseTo(28, 0)
+    await expect(backRect.height).toBeCloseTo(28, 0)
   },
 }
 
@@ -388,8 +394,10 @@ export const DesktopTechnostalgia: Story = {
 }
 
 export const MobileDefault: Story = {
+  globals: { viewport: { value: "mobile2" } },
   render: () => <ConversationHeadersMatrix pack="default" mobile />,
   play: async ({ canvasElement }) => {
+    await expect(window.innerWidth).toBeLessThan(640)
     const visibleBackButtons = [...canvasElement.querySelectorAll<HTMLElement>('button[aria-label="Back"]')]
       .filter((btn) => btn.getBoundingClientRect().width > 0)
     await expect(visibleBackButtons.length).toBeGreaterThanOrEqual(5)
@@ -402,6 +410,7 @@ export const MobileDefault: Story = {
 }
 
 export const MobileTechnostalgia: Story = {
+  globals: { viewport: { value: "mobile2" } },
   render: () => <ConversationHeadersMatrix pack="technostalgia" mobile />,
 }
 

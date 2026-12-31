@@ -14,8 +14,15 @@ import {
   parseRef,
 } from "../server/contract.js";
 import type { InternalRegistration } from "./credential-broker.js";
+import type { LocalRouteContext, LocalRouteHandlerDef, LocalRouteResult } from "./local-capability-host.js";
+import {
+  LocalHttpError,
+  readLocalJsonBody,
+  readLocalRawBody,
+  readOrHandleBody,
+  writeJson,
+} from "./proxy-body-helpers.js";
 import type { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
-import { normalizeContentEncoding, readBoundedRawBody, writeJson } from "./proxy-body-helpers.js";
 import type { MatchedProxyRoute } from "./route-policy.js";
 
 const STRICT_POS_INT_RE = /^[1-9]\d*$/;
@@ -188,40 +195,6 @@ function extractMessageText(body: Record<string, unknown>): string {
   return typeof body.text === "string" ? body.text : "";
 }
 
-async function readStrictJsonObject(
-  req: http.IncomingMessage,
-  res: http.ServerResponse,
-  maxBytes = 32 * 1024,
-): Promise<Record<string, unknown> | null> {
-  if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
-    req.resume();
-    writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
-    return null;
-  }
-  const raw = await readBoundedRawBody(req, maxBytes);
-  if (res.destroyed) return null;
-  if (!raw.ok) {
-    if (raw.reason === "too_large") {
-      writeJson(res, 413, { error: "request body too large", code: "payload_too_large" });
-    } else if (!res.writableEnded) {
-      res.destroy();
-    }
-    return null;
-  }
-  if (raw.body.byteLength === 0) return {};
-  try {
-    const parsed = JSON.parse(raw.body.toString("utf8")) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      writeJson(res, 400, { error: "request body must be a JSON object", code: "invalid_json" });
-      return null;
-    }
-    return parsed as Record<string, unknown>;
-  } catch {
-    writeJson(res, 400, { error: "invalid JSON payload", code: "invalid_json" });
-    return null;
-  }
-}
-
 export function hasLocalRefInQuery(requestUrl: URL): boolean {
   for (const key of ["ref", "target", "channel"] as const) {
     if (requestUrl.searchParams.getAll(key).some(isLocalRef)) return true;
@@ -253,22 +226,9 @@ export async function checkLocalRefBodyBarrier(params: {
     if (req.headers["content-length"] === undefined && req.headers["transfer-encoding"] === undefined) {
       return { handled: false };
     }
-    if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
-      req.resume();
-      writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
-      return { handled: true };
-    }
-    const raw = await readBoundedRawBody(req, 256 * 1024);
-    if (res.destroyed) return { handled: true };
-    if (!raw.ok) {
-      if (raw.reason === "too_large") {
-        writeJson(res, 413, { error: "request body too large", code: "payload_too_large" });
-      } else if (!res.writableEnded) {
-        res.destroy();
-      }
-      return { handled: true };
-    }
-    bodyBuf = raw.body;
+    const raw = await readOrHandleBody(res, () => readLocalRawBody(req, { maxBytes: 256 * 1024, rejectEncoded: true }));
+    if (!raw.ok || res.destroyed) return { handled: true };
+    bodyBuf = raw.value;
   }
 
   if (bodyBuf.byteLength > 0) {
@@ -295,235 +255,166 @@ export async function checkLocalRefBodyBarrier(params: {
   return { handled: false, bufferedBody: bodyBuf };
 }
 
-export async function handleClonesManageRoute(params: {
-  req: http.IncomingMessage;
-  res: http.ServerResponse;
-  method: string;
-  requestUrl: URL;
-  matched: MatchedProxyRoute;
-  reg: InternalRegistration;
-  clonesService?: LocalCloneRuntime;
-  assertWriteAlive?: () => boolean;
-}): Promise<void> {
-  const { req, res, method, requestUrl, matched, reg, clonesService, assertWriteAlive } = params;
-  const rawMachine = requestUrl.searchParams.get("machine")?.trim();
-  if (rawMachine !== undefined && rawMachine !== "self") {
-    req.resume();
-    writeJson(res, 400, {
-      error: "cross-machine clones (--machine) are no longer supported",
-      code: "unsupported_operation",
-      hint: REMOTE_CLONES_RETIRED_HINT,
-    });
-    return;
-  }
-  if (!clonesService) {
-    req.resume();
-    writeJson(res, 503, { error: "local clones service unavailable", code: "clones_unavailable" });
-    return;
-  }
-  const isCreate = matched.spec.id === "local.clones.create" && method === "POST";
-  const body = isCreate ? await readStrictJsonObject(req, res) : (req.resume(), undefined);
-  if (isCreate && !body) return;
-  if (isCreate && assertWriteAlive && !assertWriteAlive()) return;
+function bad(status: number, code: string, msg: string, hint?: string): never {
+  throw new LocalHttpError(status, code, msg, hint);
+}
+
+async function runClonesOp(fn: () => Promise<LocalRouteResult> | LocalRouteResult): Promise<LocalRouteResult> {
   try {
-    switch (matched.spec.id) {
-      case "local.clones.list":
-        writeJson(res, 200, { clones: clonesService.listActiveClones(reg.agentId) });
-        return;
-      case "local.clones.deleted":
-        writeJson(res, 200, { clones: clonesService.listDeletedClones(reg.agentId) });
-        return;
-      case "local.clones.create": {
-        for (const [field, code] of [
-          ["backend", "invalid_backend"],
-          ["model", "invalid_model"],
-        ] as const) {
-          if (body![field] !== undefined && typeof body![field] !== "string") {
-            writeJson(res, 400, { error: `${field} must be a non-empty string`, code });
-            return;
-          }
-        }
-        const opts = {
-          ...(body!.backend !== undefined ? { backend: body!.backend as string } : {}),
-          ...(body!.model !== undefined ? { model: body!.model as string } : {}),
-        };
-        const purpose = typeof body!.purpose === "string" ? body!.purpose : "";
-        const created = await clonesService.createClone(
-          reg.agentId,
-          purpose,
-          Object.keys(opts).length > 0 ? opts : undefined,
-        );
-        if (!res.destroyed && !res.writableEnded) writeJson(res, 200, created as unknown as Record<string, unknown>);
-        return;
-      }
-      case "local.clones.recover": {
-        const recovered = await clonesService.recoverClone(reg.agentId, matched.params.handle ?? "");
-        if (!res.destroyed && !res.writableEnded) writeJson(res, 200, recovered as unknown as Record<string, unknown>);
-        return;
-      }
-      case "local.clones.delete": {
-        const deleted = await clonesService.deleteClone(reg.agentId, matched.params.handle ?? "");
-        if (!res.destroyed && !res.writableEnded) writeJson(res, 200, deleted as unknown as Record<string, unknown>);
-        return;
-      }
-      default:
-        writeJson(res, 404, { error: "unknown local clones route", code: "not_found" });
-    }
+    return await fn();
   } catch (err) {
+    if (err instanceof LocalHttpError) throw err;
     const out = serializeClonesError(err);
-    if (!res.destroyed && !res.writableEnded) writeJson(res, out.status, out.body as Record<string, unknown>);
+    return { status: out.status, body: out.body };
   }
 }
 
-export async function handleClonesChatRoute(params: {
-  req: http.IncomingMessage;
-  res: http.ServerResponse;
-  method: string;
-  requestUrl: URL;
-  matched: MatchedProxyRoute;
-  reg: InternalRegistration;
+export function createCloneRoutes(deps: {
   clonesService?: LocalCloneRuntime;
   pullSendAlignmentGuard: PullSendAlignmentGuard;
-  assertWriteAlive?: () => boolean;
-}): Promise<void> {
-  const {
-    req,
-    res,
-    method,
-    requestUrl,
-    matched,
-    reg,
-    clonesService,
-    pullSendAlignmentGuard,
-    assertWriteAlive,
-  } = params;
-  const sender = reg.clone ? { isMain: false, cloneHandle: reg.clone.cloneHandle } : { isMain: true };
+}): LocalRouteHandlerDef[] {
+  const checkManagePreconditions = (ctx: { requestUrl: URL }): LocalRouteResult | void => {
+    const rawMachine = ctx.requestUrl.searchParams.get("machine")?.trim();
+    if (rawMachine !== undefined && rawMachine !== "self") {
+      bad(
+        400, "unsupported_operation",
+        "cross-machine clones (--machine) are no longer supported", REMOTE_CLONES_RETIRED_HINT,
+      );
+    }
+    if (!deps.clonesService) bad(503, "clones_unavailable", "local clones service unavailable");
+  };
 
-  if (matched.spec.id === "local.clones.messages" && method === "POST") {
-    const body = await readStrictJsonObject(req, res, LOCAL_CLONES_CHAT_HTTP_MAX_BYTES);
-    if (!body) return;
-    if (assertWriteAlive && !assertWriteAlive()) return;
-    const target = parseLocalClonesThread(typeof body.channel === "string" ? body.channel : "");
-    if (!target.ok) {
-      writeJson(res, target.status, {
-        error: target.error,
-        code: target.code,
-        ...(target.hint ? { hint: target.hint } : {}),
-      });
-      return;
-    }
-    if (!clonesService) {
-      writeJson(res, 503, { error: "local clones service unavailable", code: "clones_unavailable" });
-      return;
-    }
-    if (body.page !== undefined) {
-      writeJson(res, 400, {
-        error: "/.local/clones is text-only; Alook Pages are not supported in local clone chat",
-        code: "pages_not_supported",
-      });
-      return;
-    }
-    if (body.question !== undefined) {
-      writeJson(res, 400, {
-        error: "/.local/clones is text-only; decision cards are not supported in local clone chat",
-        code: "decision_cards_not_supported",
-      });
-      return;
-    }
-    if (body.attachments !== undefined) {
-      if (!Array.isArray(body.attachments)) {
-        writeJson(res, 400, { error: "attachments must be an array", code: "invalid_attachments" });
-        return;
-      }
-      if (body.attachments.length > 0) {
-        writeJson(res, 400, {
-          error: "/.local/clones is text-only; pass local file paths instead of attachments",
-          code: "attachments_not_supported",
-        });
-        return;
-      }
-    }
-    const text = extractMessageText(body);
-    if (Buffer.byteLength(text, "utf8") > LOCAL_CLONES_MAX_TEXT_BYTES) {
-      writeJson(res, 413, {
-        error: `message text exceeds 256 KiB (${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes) limit`,
-        code: "message_too_large",
-      });
-      return;
-    }
-    const replyToSeq = parseReplyTo(body.replyToSeq !== undefined ? body.replyToSeq : body.replyTo);
-    if (replyToSeq === null) {
-      writeJson(res, 400, { error: "replyToSeq must be a positive integer", code: "invalid_reply_to" });
-      return;
-    }
-    const actorKey = localAlignmentActorKey(reg);
-    await pullSendAlignmentGuard.waitForInFlightPulls(actorKey);
-    if (res.destroyed || res.writableEnded) return;
-    if (assertWriteAlive && !assertWriteAlive()) return;
-    const guard = pullSendAlignmentGuard.checkSend(actorKey, {
-      channel: target.threadSeq === null ? LOCAL_CLONES_REF : `${LOCAL_CLONES_REF}/#${target.threadSeq}`,
-    });
-    if (guard.blocked) {
-      writeJson(res, 409, { error: guard.error, code: "channel_not_aligned", hint: guard.hint });
-      return;
-    }
-    try {
-      const sent = clonesService.sendMessage(reg.agentId, sender, {
-        threadSeq: target.threadSeq,
-        text,
-        replyToSeq,
-        ack: typeof body.ack === "string" ? body.ack : undefined,
-      });
-      writeJson(res, 200, sent as unknown as Record<string, unknown>);
-    } catch (err) {
-      const out = serializeClonesError(err);
-      writeJson(res, out.status, out.body as Record<string, unknown>);
-    }
-    return;
-  }
+  const requireThread = (rawRef: string) => {
+    const target = parseLocalClonesThread(rawRef);
+    if (!target.ok) bad(target.status, target.code, target.error, target.hint);
+    return target;
+  };
 
-  req.resume();
-  const target = parseLocalClonesThread(requestUrl.searchParams.get("ref") ?? "");
-  if (!target.ok) {
-    writeJson(res, target.status, {
-      error: target.error,
-      code: target.code,
-      ...(target.hint ? { hint: target.hint } : {}),
-    });
-    return;
-  }
-  if (!clonesService) {
-    writeJson(res, 503, { error: "local clones service unavailable", code: "clones_unavailable" });
-    return;
-  }
-  try {
-    if (matched.spec.id === "local.clones.members") {
-      writeJson(res, 200, clonesService.listMembers(reg.agentId) as unknown as Record<string, unknown>);
-      return;
-    }
-    const before = parsePosInt(requestUrl.searchParams.get("before"));
-    const after = parsePosInt(requestUrl.searchParams.get("after"));
-    const around = parsePosInt(requestUrl.searchParams.get("around"));
-    const limit = parsePosInt(requestUrl.searchParams.get("limit"));
-    if (before === null || after === null || around === null || limit === null) {
-      writeJson(res, 400, { error: "invalid pagination query parameter", code: "invalid_query" });
-      return;
-    }
-    writeJson(
-      res,
-      200,
-      clonesService.readHistory(reg.agentId, {
-        threadSeq: target.threadSeq,
-        before,
-        after,
-        around,
-        limit,
-      }) as unknown as Record<string, unknown>,
-    );
-  } catch (err) {
-    const out = serializeClonesError(err);
-    writeJson(res, out.status, out.body as Record<string, unknown>);
-  }
+  const manageRoute = (
+    id: string,
+    fn: (svc: LocalCloneRuntime, ctx: LocalRouteContext) => Promise<LocalRouteResult> | LocalRouteResult,
+    maxBytes?: number,
+  ): LocalRouteHandlerDef => ({
+    id,
+    body: maxBytes ? { kind: "json", maxBytes, allowEmpty: true, rejectEncoded: true } : { kind: "none" },
+    preCheck: checkManagePreconditions,
+    handler: (ctx) => runClonesOp(() => fn(deps.clonesService!, ctx)),
+  });
+
+  return [
+    {
+      id: "local.clones.messages",
+      body: (m) =>
+        m === "POST"
+          ? { kind: "json", maxBytes: LOCAL_CLONES_CHAT_HTTP_MAX_BYTES, allowEmpty: true, rejectEncoded: true }
+          : { kind: "none" },
+      handler: (ctx) =>
+        runClonesOp(async () => {
+          if (ctx.method === "POST") {
+            const body = ctx.body;
+            const target = requireThread(typeof body.channel === "string" ? body.channel : "");
+            if (!deps.clonesService) bad(503, "clones_unavailable", "local clones service unavailable");
+            for (const [key, code, label] of [
+              ["page", "pages_not_supported", "Alook Pages"],
+              ["question", "decision_cards_not_supported", "decision cards"],
+            ] as const) {
+              if (body[key] !== undefined) {
+                bad(400, code, `/.local/clones is text-only; ${label} are not supported in local clone chat`);
+              }
+            }
+            if (body.attachments !== undefined) {
+              if (!Array.isArray(body.attachments)) bad(400, "invalid_attachments", "attachments must be an array");
+              if (body.attachments.length > 0) {
+                bad(
+                  400, "attachments_not_supported",
+                  "/.local/clones is text-only; pass local file paths instead of attachments",
+                );
+              }
+            }
+            const text = extractMessageText(body);
+            if (Buffer.byteLength(text, "utf8") > LOCAL_CLONES_MAX_TEXT_BYTES) {
+              bad(
+                413, "message_too_large",
+                `message text exceeds 256 KiB (${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes) limit`,
+              );
+            }
+            const replyToSeq = parseReplyTo(body.replyToSeq !== undefined ? body.replyToSeq : body.replyTo);
+            if (replyToSeq === null) bad(400, "invalid_reply_to", "replyToSeq must be a positive integer");
+            const actorKey = localAlignmentActorKey(ctx.reg);
+            await deps.pullSendAlignmentGuard.waitForInFlightPulls(actorKey);
+            if (ctx.res.destroyed || ctx.res.writableEnded || !ctx.assertWriteAlive()) return { handled: true };
+            const guard = deps.pullSendAlignmentGuard.checkSend(actorKey, {
+              channel: target.threadSeq === null ? LOCAL_CLONES_REF : `${LOCAL_CLONES_REF}/#${target.threadSeq}`,
+            });
+            if (guard.blocked) bad(409, "channel_not_aligned", guard.error, guard.hint);
+            const sender = ctx.reg.clone
+              ? { isMain: false, cloneHandle: ctx.reg.clone.cloneHandle }
+              : { isMain: true };
+            return {
+              status: 200,
+              body: deps.clonesService.sendMessage(ctx.reg.agentId, sender, {
+                threadSeq: target.threadSeq, text, replyToSeq,
+                ack: typeof body.ack === "string" ? body.ack : undefined,
+              }),
+            };
+          }
+          const target = requireThread(ctx.requestUrl.searchParams.get("ref") ?? "");
+          if (!deps.clonesService) bad(503, "clones_unavailable", "local clones service unavailable");
+          const before = parsePosInt(ctx.requestUrl.searchParams.get("before"));
+          const after = parsePosInt(ctx.requestUrl.searchParams.get("after"));
+          const around = parsePosInt(ctx.requestUrl.searchParams.get("around"));
+          const limit = parsePosInt(ctx.requestUrl.searchParams.get("limit"));
+          if (before === null || after === null || around === null || limit === null) {
+            bad(400, "invalid_query", "invalid pagination query parameter");
+          }
+          return {
+            status: 200,
+            body: deps.clonesService.readHistory(ctx.reg.agentId, {
+              threadSeq: target.threadSeq, before, after, around, limit,
+            }),
+          };
+        }),
+    },
+    {
+      id: "local.clones.members",
+      body: { kind: "none" },
+      handler: (ctx) =>
+        runClonesOp(() => {
+          requireThread(ctx.requestUrl.searchParams.get("ref") ?? "");
+          if (!deps.clonesService) bad(503, "clones_unavailable", "local clones service unavailable");
+          return { status: 200, body: deps.clonesService.listMembers(ctx.reg.agentId) };
+        }),
+    },
+    manageRoute("local.clones.list", (s, c) => ({ status: 200, body: { clones: s.listActiveClones(c.reg.agentId) } })),
+    manageRoute("local.clones.create", async (s, c) => {
+      for (const [field, code] of [["backend", "invalid_backend"], ["model", "invalid_model"]] as const) {
+        if (c.body[field] !== undefined && typeof c.body[field] !== "string") {
+          bad(400, code, `${field} must be a non-empty string`);
+        }
+      }
+      const opts = {
+        ...(c.body.backend !== undefined ? { backend: c.body.backend as string } : {}),
+        ...(c.body.model !== undefined ? { model: c.body.model as string } : {}),
+      };
+      return {
+        status: 200,
+        body: await s.createClone(
+          c.reg.agentId,
+          typeof c.body.purpose === "string" ? c.body.purpose : "",
+          Object.keys(opts).length > 0 ? opts : undefined,
+        ),
+      };
+    }, 32 * 1024),
+    manageRoute("local.clones.deleted", (s, c) => ({
+      status: 200, body: { clones: s.listDeletedClones(c.reg.agentId) },
+    })),
+    manageRoute("local.clones.recover", async (s, c) => ({
+      status: 200, body: await s.recoverClone(c.reg.agentId, c.params.handle ?? ""),
+    })),
+    manageRoute("local.clones.delete", async (s, c) => ({
+      status: 200, body: await s.deleteClone(c.reg.agentId, c.params.handle ?? ""),
+    })),
+  ];
 }
 
 export async function dispatchLocalInboxPull(params: {
@@ -542,8 +433,10 @@ export async function dispatchLocalInboxPull(params: {
   let maxInvalid = parsed?.maxInvalid === true;
 
   if (parsed === undefined) {
-    const bodyObj = await readStrictJsonObject(req, res);
-    if (!bodyObj) return true;
+    const read = await readOrHandleBody(res, () =>
+      readLocalJsonBody(req, { maxBytes: 32 * 1024, allowEmpty: true, rejectEncoded: true }));
+    if (!read.ok || res.destroyed) return true;
+    const bodyObj = read.value;
     if (assertWriteAlive && !assertWriteAlive()) return true;
     ack = typeof bodyObj.ack === "string" ? bodyObj.ack : undefined;
     if (bodyObj.max !== undefined) {

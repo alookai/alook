@@ -15,11 +15,16 @@ import {
   LOCAL_PII_PATH,
   LOCAL_TRIGGERS_PATH,
 } from "./local-paths.js";
-import { EmailOutboundRateLimiter } from "./proxy-local-mail.js";
-import { handleLocalOnlyRoute, tryHandleLocalFirstRoute } from "./proxy-local-routes.js";
-import { handleLocalTriggersRoute } from "./proxy-local-triggers.js";
+import { createMachineRoutes } from "../daemon/local-machine-service.js";
+import { createMemoryRoute } from "../memory/proxy.js";
+import { createPiiRoute } from "../pii/proxy.js";
+import { LocalCapabilityHost } from "./local-capability-host.js";
+import { handleLocalComputerRoute } from "./proxy-local-computer.js";
+import { createCloneRoutes } from "./proxy-local-clones.js";
+import { createExternalSendRoute, createMailRoutes, EmailOutboundRateLimiter } from "./proxy-local-mail.js";
+import { createTriggerRoutes } from "./proxy-local-triggers.js";
 import { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
-import { matchProxyRoute, type MatchedProxyRoute } from "./route-policy.js";
+import { matchProxyRoute } from "./route-policy.js";
 import { LocalTriggerManager } from "../triggers/manager.js";
 
 const NOOP_SRC = "export default () => null;";
@@ -247,16 +252,18 @@ describe("CredentialProxy local triggers routes", () => {
     expect(Date.now() - t0).toBeLessThan(8_000);
 
     // P2-2 & P2-3: skips writeJson when response is already destroyed/ended after test() or stop() resolves
-    for (const [routeId, method, path, body] of [
-      ["local.triggers.testDraft", "POST", `${LOCAL_TRIGGERS_PATH}/test`, JSON.stringify({ source: NOOP_SRC })],
-      ["local.triggers.stop", "POST", `${LOCAL_TRIGGERS_PATH}/lt_123456/stop`, ""],
+    for (const [method, path, body] of [
+      ["POST", `${LOCAL_TRIGGERS_PATH}/test`, JSON.stringify({ source: NOOP_SRC })],
+      ["POST", `${LOCAL_TRIGGERS_PATH}/lt_123456/stop`, ""],
     ] as const) {
       const fakeReq = Object.assign(Readable.from(body ? [Buffer.from(body)] : []), {
-        method, url: path, headers: {},
+        method, url: path, headers: { authorization: "Bearer v_disc" },
       });
       const writeHead = vi.fn();
       const end = vi.fn();
-      const fakeRes = Object.assign(new EventEmitter(), { destroyed: false, writableEnded: false, writeHead, end });
+      const fakeRes = Object.assign(new EventEmitter(), {
+        destroyed: false, writableEnded: false, headersSent: false, writeHead, end,
+      });
       const fakeManager = {
         test: async () => {
           fakeRes.destroyed = true;
@@ -267,13 +274,22 @@ describe("CredentialProxy local triggers routes", () => {
           return { id: "lt_123456", running: false };
         },
       } as unknown as LocalTriggerManager;
-      await handleLocalTriggersRoute({
+      const fakeBroker = {
+        upstreamBaseUrl: "http://127.0.0.1:1",
+        check: () => ({
+          ok: true as const,
+          reg: { agentId: "bot_disc", launchId: "l", runnerKey: "rk", capabilities: new Set(["read", "send"]) },
+        }),
+      } as unknown as CredentialBroker;
+      const host = new LocalCapabilityHost({ broker: fakeBroker })
+        .register(...createTriggerRoutes(fakeManager));
+      await host.handleLocalOnly({
         req: fakeReq as unknown as IncomingMessage,
         res: fakeRes as unknown as ServerResponse,
+        method,
+        pathname: path,
         requestUrl: new URL(`http://127.0.0.1${path}`),
-        matched: { spec: { id: routeId }, params: { id: "lt_123456" } } as unknown as MatchedProxyRoute,
-        reg: { agentId: "bot_disc" } as unknown as InternalRegistration,
-        localTriggers: fakeManager,
+        matched: matchProxyRoute(method, path, path)!,
       });
       expect(writeHead).not.toHaveBeenCalled();
       expect(end).not.toHaveBeenCalled();
@@ -351,25 +367,47 @@ describe("CredentialProxy local triggers routes", () => {
         const { req, releaseBody } = makePausedReq(opts.method, opts.pathname, opts.payload, "Bearer v_tok");
         const cap = makeCapturedRes();
         const matched = matchProxyRoute(opts.method, opts.pathname, opts.pathname)!;
-        const done = handleLocalOnlyRoute({
+        const computerController = (
+          opts.computerController ?? { execute: vi.fn(), dispose: vi.fn(), isInitialized: () => false }
+        ) as never;
+        const host = new LocalCapabilityHost({
+          broker: opts.broker as unknown as CredentialBroker,
+          botWriteFence: opts.botWriteFence as never,
+        }).register(
+          createMemoryRoute({ commit: opts.memoryCommit as never }),
+          createPiiRoute(opts.piiProxy as never),
+          {
+            id: "local.computer",
+            body: { kind: "stream" },
+            writeFence: true,
+            handler: async (ctx) => {
+              await handleLocalComputerRoute(ctx.req, ctx.res, ctx.reg, computerController, {
+                requestUrl: ctx.requestUrl,
+                serverBaseUrl: ctx.broker.upstreamBaseUrl,
+                assertWriteAlive: ctx.assertWriteAlive,
+                onPiiError: ctx.reportPiiError,
+              });
+              return { handled: true };
+            },
+          },
+          ...createCloneRoutes({
+            clonesService: opts.clonesService as never,
+            pullSendAlignmentGuard: new PullSendAlignmentGuard(),
+          }),
+          ...createMailRoutes({
+            imConnectorManager: opts.imConnectorManager as never,
+            piiProxy: opts.piiProxy as never,
+            rateLimiter: new EmailOutboundRateLimiter(),
+          }),
+          ...createTriggerRoutes(localTriggers),
+        );
+        const done = host.handleLocalOnly({
           req: req as unknown as IncomingMessage,
           res: cap.res as unknown as ServerResponse,
           method: opts.method,
+          pathname: opts.pathname,
           requestUrl: new URL(`http://127.0.0.1${opts.pathname}`),
           matched,
-          broker: opts.broker as unknown as CredentialBroker,
-          memoryCommit: opts.memoryCommit as never,
-          memoryCommitResetError: undefined,
-          piiProxy: opts.piiProxy as never,
-          clonesService: opts.clonesService as never,
-          localTriggers,
-          pullSendAlignmentGuard: new PullSendAlignmentGuard(),
-          computerController: (
-            opts.computerController ?? { execute: vi.fn(), dispose: vi.fn(), isInitialized: () => false }
-          ) as never,
-          imConnectorManager: opts.imConnectorManager as never,
-          emailRateLimiter: new EmailOutboundRateLimiter(),
-          botWriteFence: opts.botWriteFence,
         });
         return { done, releaseBody, cap };
       };
@@ -455,15 +493,34 @@ describe("CredentialProxy local triggers routes", () => {
         pathname: string;
         req?: IncomingMessage;
         writeFenceToken: { botId: string; lifecycleEpoch: number };
-        extFiltered?: Parameters<typeof tryHandleLocalFirstRoute>[0]["extFiltered"];
-        localExternalSend?: Parameters<typeof tryHandleLocalFirstRoute>[0]["localExternalSend"];
-        piiProxy?: Parameters<typeof tryHandleLocalFirstRoute>[0]["piiProxy"];
-        imConnectorManager?: Parameters<typeof tryHandleLocalFirstRoute>[0]["imConnectorManager"];
-        machineService?: Parameters<typeof tryHandleLocalFirstRoute>[0]["machineService"];
-        emitProxyRequestObservation?: Parameters<typeof tryHandleLocalFirstRoute>[0]["emitProxyRequestObservation"];
+        extFiltered?: Parameters<LocalCapabilityHost["tryHandleLocalFirst"]>[0]["extFiltered"];
+        localExternalSend?: Parameters<typeof createExternalSendRoute>[0]["localExternalSend"];
+        piiProxy?: Parameters<typeof createExternalSendRoute>[0]["piiProxy"];
+        imConnectorManager?: Parameters<typeof createExternalSendRoute>[0]["imConnectorManager"];
+        machineService?: Parameters<typeof createMachineRoutes>[0];
+        emitProxyRequestObservation?: ConstructorParameters<
+          typeof LocalCapabilityHost
+        >[0]["emitProxyRequestObservation"];
       }) => {
         const cap = makeCapturedRes();
-        const done = tryHandleLocalFirstRoute({
+        const host = new LocalCapabilityHost({
+          broker: liveBroker as unknown as CredentialBroker,
+          selfMachineId: "cm_1",
+          hasLocalMachineService: Boolean(opts.machineService),
+          botWriteFence: fence as never,
+          emitProxyRequestObservation: opts.emitProxyRequestObservation ?? vi.fn(),
+        }).register(
+          ...createMachineRoutes(opts.machineService, "cm_1"),
+          createExternalSendRoute({
+            fetchUpstream: vi.fn() as never,
+            upstreamTimeoutMs: 5_000,
+            piiProxy: opts.piiProxy,
+            localExternalSend: opts.localExternalSend,
+            imConnectorManager: opts.imConnectorManager,
+            rateLimiter: new EmailOutboundRateLimiter(),
+          }),
+        );
+        const done = host.tryHandleLocalFirst({
           req: opts.req ?? ({ headers: { authorization: "Bearer v_tok" } } as unknown as IncomingMessage),
           res: cap.res as unknown as ServerResponse,
           method: "POST",
@@ -471,20 +528,8 @@ describe("CredentialProxy local triggers routes", () => {
           requestUrl: new URL(`http://127.0.0.1${opts.pathname}`),
           matched: matchProxyRoute("POST", opts.pathname, opts.pathname)!,
           reg: makeReg("bot_fenced"),
-          broker: liveBroker as unknown as CredentialBroker,
-          fetchUpstream: vi.fn() as never,
-          upstreamTimeoutMs: 5_000,
-          selfMachineId: "cm_1",
-          machineService: opts.machineService,
-          selfUploads: undefined,
-          piiProxy: opts.piiProxy,
-          localExternalSend: opts.localExternalSend,
-          imConnectorManager: opts.imConnectorManager,
-          emailRateLimiter: new EmailOutboundRateLimiter(),
-          botWriteFence: fence,
           writeFenceToken: opts.writeFenceToken,
           extFiltered: opts.extFiltered,
-          emitProxyRequestObservation: opts.emitProxyRequestObservation ?? vi.fn(),
         });
         return { cap, done };
       };

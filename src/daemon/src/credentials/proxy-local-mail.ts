@@ -1,13 +1,13 @@
 import crypto from "node:crypto";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ServerResponse } from "node:http";
 import {
   EMAIL_APPROVE_SEND_RESULT_FRAME_TYPE,
   EMAIL_MAX_TOTAL_ATTACHMENT_BYTES,
   EMAIL_SNIPPET_MAX_LENGTH,
-  LOCAL_MAIL_PATH,
   MailDraftCreateRequestSchema,
   MailSendRequestSchema,
   computeEmailApprovalPayloadDigest,
+  isEmailReplyRef,
   parseEmailReplyRefPlatform,
   parseMailMessagesSearchParams,
   type EmailApprovalPayload,
@@ -18,6 +18,7 @@ import {
   type MailSendApprovalSummary,
   type MailSendResponse,
 } from "@alook/shared";
+import type { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
 import { sanitizeEmailTransportError, validateEmailHeaders } from "../im/email/email-protocol.js";
 import { classifyImError } from "../telemetry/native-analytics.js";
 import { emitOpError, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
@@ -33,15 +34,20 @@ import {
 import { PiiError } from "../pii/evaluator.js";
 import {
   checkTextsForPii,
-  createBotPiiErrorReporter,
+  handlePiiFailure,
   logPiiFailure,
   writePiiError,
   type PiiLogSink,
   type PiiProxy,
 } from "../pii/proxy.js";
 import { stripTrailingSlashes, type CredentialBroker, type InternalRegistration } from "./credential-broker.js";
-import { readBoundedJsonBody, writeJson } from "./proxy-body-helpers.js";
-import type { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
+import type { LocalRouteContext, LocalRouteHandlerDef, LocalRouteResult } from "./local-capability-host.js";
+import {
+  resolveAndScanReferencedAttachments,
+  type LocalExternalSendAttachment,
+  type UpstreamFetchFn,
+} from "./proxy-attachment-transport.js";
+import { DEFAULT_UPSTREAM_TIMEOUT_MS } from "./route-policy.js";
 
 const MAIL_BODY_MAX_BYTES = 128 * 1024;
 const APPROVAL_TTL_MS = 15 * 60 * 1000;
@@ -92,21 +98,14 @@ export interface SendOwnerApprovalCardInput {
 }
 export type SendOwnerApprovalCardFn = (input: SendOwnerApprovalCardInput) => Promise<{ approvalRef?: string }>;
 
-export interface LocalMailRouteContext {
-  req: IncomingMessage;
-  res: ServerResponse;
-  method: string;
-  requestUrl: URL;
-  matched?: { spec: { id: string }; params?: Record<string, string> };
+interface MailOutboundDeps {
   reg: InternalRegistration;
   broker: CredentialBroker;
   imConnectorManager?: ImConnectorManager;
   piiProxy?: PiiProxy;
   selfUploads?: LocalSelfUploadCache;
   rateLimiter: EmailOutboundRateLimiter;
-  resolveOwnerHandle?: (agentId: string) => string | undefined;
-  piiAlertCooldowns?: Map<string, number>;
-  piiErrorAlertCooldownMs?: number;
+  reportPiiError?: (error: unknown) => void;
   sendOwnerApprovalCard?: SendOwnerApprovalCardFn;
   onOpTelemetry?: (event: DaemonOpEvent) => void;
   log?: PiiLogSink;
@@ -114,20 +113,21 @@ export interface LocalMailRouteContext {
   isWriteAlive?: () => boolean;
 }
 
-type MailOutboundDeps = Omit<LocalMailRouteContext, "req" | "res" | "method" | "requestUrl" | "matched">;
 type OutboundFailure = { ok: false; status: number; code: string; error: string; piiError?: unknown; retryAfterMs?: number };
 
-export function writeOutboundFailure(res: ServerResponse, fail: OutboundFailure): void {
-  if (res.destroyed || res.writableEnded) return;
+function outboundFailureResult(res: ServerResponse, fail: OutboundFailure): LocalRouteResult {
   if (fail.piiError) {
     writePiiError(res, fail.piiError);
-    return;
+    return { handled: true };
   }
-  writeJson(res, fail.status, {
-    error: fail.error,
-    code: fail.code,
-    ...(fail.retryAfterMs !== undefined ? { retryAfterMs: fail.retryAfterMs } : {}),
-  });
+  return {
+    status: fail.status,
+    body: {
+      error: fail.error,
+      code: fail.code,
+      ...(fail.retryAfterMs !== undefined ? { retryAfterMs: fail.retryAfterMs } : {}),
+    },
+  };
 }
 
 async function postOwnerApprovalCard(
@@ -161,12 +161,7 @@ async function postOwnerApprovalCard(
   return ref ? { ok: true, approvalRef: ref } : { ok: true };
 }
 
-type EmailPiiAlertContext = Partial<
-  Pick<
-    MailOutboundDeps,
-    "broker" | "reg" | "resolveOwnerHandle" | "piiAlertCooldowns" | "piiErrorAlertCooldownMs" | "log"
-  >
->;
+type EmailPiiAlertContext = Partial<Pick<MailOutboundDeps, "reportPiiError" | "log">>;
 
 async function enforceEmailPii(
   piiProxy: PiiProxy | undefined,
@@ -215,14 +210,7 @@ async function enforceEmailPii(
     return { ok: true };
   } catch (error) {
     logPiiFailure(error, { botId, route: "local.mail", log: alert?.log });
-    createBotPiiErrorReporter({
-      broker: alert?.broker,
-      reg: alert?.reg,
-      resolveOwnerHandle: alert?.resolveOwnerHandle,
-      cooldowns: alert?.piiAlertCooldowns,
-      cooldownMs: alert?.piiErrorAlertCooldownMs,
-      log: alert?.log,
-    })(error);
+    alert?.reportPiiError?.(error);
     return { ok: false, error };
   }
 }
@@ -543,7 +531,7 @@ export async function executeEmailApproveSendCommand(
   }
 }
 
-export async function handleLocalMailExternalSend(
+async function handleLocalMailExternalSend(
   ctx: MailOutboundDeps,
   input: { externalRef: string; text: string; attachmentIds?: readonly string[] },
 ): Promise<{ ok: true; response: ExternalSendResponse } | OutboundFailure> {
@@ -559,95 +547,230 @@ export async function handleLocalMailExternalSend(
   };
 }
 
-export async function handleLocalMailRoute(ctx: LocalMailRouteContext): Promise<void> {
-  const { req, res, method, requestUrl, reg, imConnectorManager } = ctx;
-  const pathname = requestUrl.pathname;
-  if (!imConnectorManager) {
-    writeJson(res, 503, { error: "Email connector is unavailable", code: "email_unavailable" });
-    return;
-  }
+async function executeEmailDraft(
+  ctx: MailOutboundDeps,
+  input: Parameters<typeof executeEmailSend>[1],
+): Promise<{ ok: true; response: MailDraftCreateResponse } | OutboundFailure> {
+  const prep = await prepareEmailOutbound(ctx, { ...input, requireRecipient: false });
+  if (!prep.ok) return prep;
+  let draft: { draftId: string; accountEmail: string };
   try {
-    if (method === "GET" && pathname === `${LOCAL_MAIL_PATH}/accounts`) {
-      writeJson(res, 200, { accounts: imConnectorManager.listEmailAccounts(reg.agentId) });
-      return;
-    }
-    if (method === "GET" && pathname === `${LOCAL_MAIL_PATH}/messages`) {
-      const parsed = parseMailMessagesSearchParams(requestUrl.searchParams);
-      if (!parsed.ok) { writeJson(res, 400, { error: parsed.error, code: "invalid_request" }); return; }
-      const connector = imConnectorManager.resolveGmailConnector(reg.agentId, { account: parsed.query.account });
-      if (!connector) { writeJson(res, 404, { error: "No connected Gmail account found", code: "account_not_found" }); return; }
-      if (!connector.triggerConfig.enabled) { writeJson(res, 409, { error: "This email trigger is paused.", code: "trigger_paused" }); return; }
-      writeJson(res, 200, await connector.listMessages(parsed.query));
-      return;
-    }
-    const rawMailRef = ctx.matched?.params?.mailRef ?? pathname.match(new RegExp(`^${LOCAL_MAIL_PATH}/messages/([^/]+)$`))?.[1];
-    if (method === "GET" && rawMailRef !== undefined) {
-      let mailRef = rawMailRef;
-      if (!ctx.matched?.params?.mailRef) {
-        try { mailRef = decodeURIComponent(rawMailRef); }
-        catch { writeJson(res, 400, { error: "Invalid mailRef encoding", code: "invalid_request" }); return; }
-      }
-      const connector = imConnectorManager.resolveGmailConnector(reg.agentId, { mailRef });
-      if (!connector) { writeJson(res, 404, { error: "Email message not found", code: "not_found" }); return; }
-      if (!connector.triggerConfig.enabled) { writeJson(res, 409, { error: "This email trigger is paused.", code: "trigger_paused" }); return; }
-      const detail = await connector.getMessageDetail(mailRef);
-      if (!detail) { writeJson(res, 404, { error: "Email message not found", code: "not_found" }); return; }
-      writeJson(res, 200, detail);
-      return;
-    }
-    if (method === "POST" && pathname === `${LOCAL_MAIL_PATH}/drafts`) {
-      const parsed = MailDraftCreateRequestSchema.safeParse(await readBoundedJsonBody(req, MAIL_BODY_MAX_BYTES));
-      if (ctx.assertWriteAlive && !ctx.assertWriteAlive()) return;
-      if (!parsed.success) { writeJson(res, 400, { error: parsed.error.issues[0]?.message ?? "Invalid draft request", code: "invalid_request" }); return; }
-      const prep = await prepareEmailOutbound(ctx, { ...parsed.data, requireRecipient: false });
-      if (!prep.ok) { writeOutboundFailure(res, prep); return; }
-      let draft: { draftId: string; accountEmail: string };
-      try {
-        draft = await prep.connector.createDraft(
-          {
-            ...prep.target,
-            text: parsed.data.text,
-            attachments: prep.attachments.map(({ filename, contentType, data }) => ({ filename, contentType, data })),
-          },
-          ctx.isWriteAlive ? { isWriteAlive: ctx.isWriteAlive } : undefined,
-        );
-      } catch (err) {
-        const fenced = checkMailOutboundFence(ctx, prep.connector);
-        if (fenced) {
-          writeOutboundFailure(res, fenced);
-          return;
-        }
-        const { outcome, errorCode } = classifyImError(err, { protocol: "imap" });
-        emitOpError(ctx.onOpTelemetry, "daemon.im", "gmail", "send", errorCode, outcome);
-        throw err;
-      }
-      const postDraftFenced = checkMailOutboundFence(ctx, prep.connector);
-      if (postDraftFenced) {
-        writeOutboundFailure(res, postDraftFenced);
-        return;
-      }
-      const response: MailDraftCreateResponse = {
-        state: "draft_created", draftId: draft.draftId, accountEmail: draft.accountEmail, triggerId: prep.connector.triggerConfig.triggerId,
-      };
-      writeJson(res, 200, response);
-      return;
-    }
-    if (method === "POST" && pathname === `${LOCAL_MAIL_PATH}/send`) {
-      const parsed = MailSendRequestSchema.safeParse(await readBoundedJsonBody(req, MAIL_BODY_MAX_BYTES));
-      if (ctx.assertWriteAlive && !ctx.assertWriteAlive()) return;
-      if (!parsed.success) { writeJson(res, 400, { error: parsed.error.issues[0]?.message ?? "Invalid send request", code: "invalid_request" }); return; }
-      const result = await executeEmailSend(ctx, parsed.data);
-      if (!result.ok) { writeOutboundFailure(res, result); return; }
-      writeJson(res, 200, result.response);
-      return;
-    }
-    writeJson(res, 404, { error: "unknown mail route", code: "not_found" });
+    draft = await prep.connector.createDraft(
+      {
+        ...prep.target,
+        text: input.text,
+        attachments: prep.attachments.map(({ filename, contentType, data }) => ({ filename, contentType, data })),
+      },
+      ctx.isWriteAlive ? { isWriteAlive: ctx.isWriteAlive } : undefined,
+    );
   } catch (err) {
-    if (ctx.assertWriteAlive && !ctx.assertWriteAlive()) return;
-    if (method === "GET") {
-      const { outcome, errorCode } = classifyImError(err, { protocol: "imap" });
-      emitOpError(ctx.onOpTelemetry, "daemon.im", "gmail", "poll", errorCode, outcome);
-    }
-    writeJson(res, 502, { error: sanitizeEmailTransportError(err), code: "mail_operation_failed" });
+    const fenced = checkMailOutboundFence(ctx, prep.connector);
+    if (fenced) return fenced;
+    const { outcome, errorCode } = classifyImError(err, { protocol: "imap" });
+    emitOpError(ctx.onOpTelemetry, "daemon.im", "gmail", "send", errorCode, outcome);
+    throw err;
   }
+  const postDraftFenced = checkMailOutboundFence(ctx, prep.connector);
+  if (postDraftFenced) return postDraftFenced;
+  return {
+    ok: true,
+    response: {
+      state: "draft_created",
+      draftId: draft.draftId,
+      accountEmail: draft.accountEmail,
+      triggerId: prep.connector.triggerConfig.triggerId,
+    },
+  };
+}
+
+const MAIL_UNAVAILABLE: LocalRouteResult = {
+  status: 503,
+  body: { error: "Email connector is unavailable", code: "email_unavailable" },
+};
+
+type MailDeps = Pick<
+  MailOutboundDeps,
+  "imConnectorManager" | "piiProxy" | "selfUploads" | "rateLimiter" | "sendOwnerApprovalCard"
+>;
+
+function buildMailOutboundDeps(
+  deps: MailDeps,
+  rateLimiter: EmailOutboundRateLimiter,
+  ctx: LocalRouteContext,
+): MailOutboundDeps {
+  return {
+    reg: ctx.reg, broker: ctx.broker, imConnectorManager: deps.imConnectorManager,
+    piiProxy: deps.piiProxy, selfUploads: deps.selfUploads, rateLimiter,
+    reportPiiError: ctx.reportPiiError, sendOwnerApprovalCard: deps.sendOwnerApprovalCard,
+    onOpTelemetry: ctx.onOpTelemetry, log: ctx.log,
+    assertWriteAlive: ctx.assertWriteAlive, isWriteAlive: ctx.isWriteAlive,
+  };
+}
+
+export function createMailRoutes(deps: MailDeps): LocalRouteHandlerDef[] {
+  const rateLimiter = deps.rateLimiter;
+  const route = (
+    id: string,
+    body: LocalRouteHandlerDef["body"],
+    fn: (mgr: ImConnectorManager, ctx: LocalRouteContext) => Promise<LocalRouteResult> | LocalRouteResult,
+  ): LocalRouteHandlerDef => ({
+    id,
+    body,
+    preCheck: () => (deps.imConnectorManager ? undefined : MAIL_UNAVAILABLE),
+    handler: async (ctx) => {
+      try {
+        return await fn(deps.imConnectorManager!, ctx);
+      } catch (err) {
+        if (!ctx.assertWriteAlive()) return { handled: true };
+        if (ctx.method === "GET") {
+          const { outcome, errorCode } = classifyImError(err, { protocol: "imap" });
+          emitOpError(ctx.onOpTelemetry, "daemon.im", "gmail", "poll", errorCode, outcome);
+        }
+        return { status: 502, body: { error: sanitizeEmailTransportError(err), code: "mail_operation_failed" } };
+      }
+    },
+  });
+
+  const writeRoute = <T>(
+    id: string,
+    schema: {
+      safeParse(v: unknown): { success: true; data: T } | { success: false; error: { issues: { message?: string }[] } };
+    },
+    fallbackMsg: string,
+    exec: (d: MailOutboundDeps, data: T) => Promise<{ ok: true; response: unknown } | OutboundFailure>,
+  ) =>
+    route(id, { kind: "json", maxBytes: MAIL_BODY_MAX_BYTES, rejectEncoded: true }, async (_mgr, ctx) => {
+      const parsed = schema.safeParse(ctx.body);
+      if (!parsed.success) {
+        const error = parsed.error.issues[0]?.message ?? fallbackMsg;
+        return { status: 400, body: { error, code: "invalid_request" } };
+      }
+      const res = await exec(buildMailOutboundDeps(deps, rateLimiter, ctx), parsed.data);
+      return res.ok ? { status: 200, body: res.response } : outboundFailureResult(ctx.res, res);
+    });
+
+  const resolveConn = (
+    mgr: ImConnectorManager, agentId: string, query: { account?: string; mailRef?: string },
+    notFound: { code: string; error: string },
+  ): GmailConnector | { status: number; body: unknown } => {
+    const conn = mgr.resolveGmailConnector(agentId, query);
+    if (!conn) return { status: 404, body: notFound };
+    if (!conn.triggerConfig.enabled) {
+      return { status: 409, body: { error: "This email trigger is paused.", code: "trigger_paused" } };
+    }
+    return conn;
+  };
+
+  return [
+    route("local.mail.accounts", { kind: "none" }, (mgr, ctx) => ({
+      status: 200, body: { accounts: mgr.listEmailAccounts(ctx.reg.agentId) },
+    })),
+    route("local.mail.messages", { kind: "none" }, async (mgr, ctx) => {
+      const parsed = parseMailMessagesSearchParams(ctx.requestUrl.searchParams);
+      if (!parsed.ok) return { status: 400, body: { error: parsed.error, code: "invalid_request" } };
+      const conn = resolveConn(mgr, ctx.reg.agentId, { account: parsed.query.account }, {
+        error: "No connected Gmail account found", code: "account_not_found",
+      });
+      return "status" in conn ? conn : { status: 200, body: await conn.listMessages(parsed.query) };
+    }),
+    route("local.mail.message", { kind: "none" }, async (mgr, ctx) => {
+      const mailRef = ctx.params.mailRef ?? "";
+      const conn = resolveConn(mgr, ctx.reg.agentId, { mailRef }, {
+        error: "Email message not found", code: "not_found",
+      });
+      if ("status" in conn) return conn;
+      const detail = await conn.getMessageDetail(mailRef);
+      return detail
+        ? { status: 200, body: detail }
+        : { status: 404, body: { error: "Email message not found", code: "not_found" } };
+    }),
+    writeRoute("local.mail.drafts", MailDraftCreateRequestSchema, "Invalid draft request", executeEmailDraft),
+    writeRoute("local.mail.send", MailSendRequestSchema, "Invalid send request", executeEmailSend),
+  ];
+}
+
+export type LocalExternalSendHandler = (
+  input: { agentId: string; externalRef: string; text: string; attachments?: LocalExternalSendAttachment[] },
+  opts?: { isWriteAlive?: () => boolean },
+) => Promise<{ ok: true; response: ExternalSendResponse } | { ok: false; status: number; error: string }>;
+
+export function createExternalSendRoute(deps: MailDeps & {
+  fetchUpstream?: UpstreamFetchFn;
+  upstreamTimeoutMs?: number;
+  localExternalSend?: LocalExternalSendHandler;
+}): LocalRouteHandlerDef {
+  const rateLimiter = deps.rateLimiter;
+  return {
+    id: "messages.externalSend",
+    body: { kind: "stream" },
+    writeFence: true,
+    handler: async (ctx) => {
+      const ext = ctx.extFiltered;
+      if (!ext) return { status: 400, body: { error: "invalid external send request" } };
+      const { assertWriteAlive, isWriteAlive } = ctx;
+      if (!assertWriteAlive()) return { handled: true };
+      if (isEmailReplyRef(ext.externalRef)) {
+        try {
+          const mailRes = await handleLocalMailExternalSend(
+            buildMailOutboundDeps(deps, rateLimiter, ctx),
+            {
+              externalRef: ext.externalRef, text: ext.text,
+              ...(ext.attachments.length > 0 ? { attachmentIds: ext.attachments } : {}),
+            },
+          );
+          if (!assertWriteAlive()) return { handled: true };
+          return mailRes.ok ? { status: 200, body: mailRes.response } : outboundFailureResult(ctx.res, mailRes);
+        } catch (err) {
+          if (!assertWriteAlive()) return { handled: true };
+          return { status: 502, body: { error: sanitizeEmailTransportError(err, "Local email send failed") } };
+        }
+      }
+      const { localExternalSend, fetchUpstream } = deps;
+      if (!localExternalSend || !fetchUpstream) {
+        return { status: 503, body: { error: "WeChat IM connector unavailable", code: "im_unavailable" } };
+      }
+      try {
+        const resolved = await resolveAndScanReferencedAttachments({
+          attachmentIds: ext.attachments, needBytes: true, fetchUpstream,
+          broker: ctx.broker, reg: ctx.reg, purpose: "external_send",
+          timeoutMs: deps.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
+          selfUploads: deps.selfUploads, piiProxy: deps.piiProxy,
+        });
+        if (!resolved.ok) {
+          if (resolved.kind === "pii") {
+            handlePiiFailure(ctx.res, resolved.error, {
+              botId: ctx.reg.agentId, route: "messages.externalSend.attachments",
+              log: ctx.log, onPiiError: ctx.reportPiiError,
+            });
+            return { handled: true };
+          }
+          ctx.log?.warn("pii_referenced_attachment_fetch_failed", {
+            botId: ctx.reg.agentId, route: "messages.externalSend.attachments",
+            status: resolved.status, ...(resolved.code ? { code: resolved.code } : {}),
+          });
+          return {
+            status: resolved.status,
+            body: {
+              error: resolved.error,
+              ...(resolved.code ? { code: resolved.code } : {}),
+              ...(resolved.hint ? { hint: resolved.hint } : {}),
+            },
+          };
+        }
+        if (!assertWriteAlive()) return { handled: true };
+        const res = await localExternalSend(
+          {
+            agentId: ctx.reg.agentId, externalRef: ext.externalRef, text: ext.text,
+            ...(resolved.attachments.length > 0 ? { attachments: resolved.attachments } : {}),
+          },
+          { isWriteAlive },
+        );
+        if (!assertWriteAlive()) return { handled: true };
+        return res.ok ? { status: 200, body: res.response } : { status: res.status, body: { error: res.error } };
+      } catch (err) {
+        if (!assertWriteAlive()) return { handled: true };
+        return { status: 502, body: { error: err instanceof Error ? err.message : "Local external send failed" } };
+      }
+    },
+  };
 }

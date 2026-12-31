@@ -112,19 +112,37 @@ describe("Daemon & WS-DO canonical write-fence AST contract", () => {
       "mail-write-fence",
       "executeEmailSend",
     )
-    // 1d. Single-point deletion of /drafts assertWriteAlive alone (sibling /send intact).
+    // 1d. Single-point deletion of executeEmailDraft post-createDraft fence & buildMailOutboundDeps wiring fail closed.
     expectRuleViolated(
       F.proxyLocalMail,
       mutateOnce(
         mailSrc,
-        "const parsed = MailDraftCreateRequestSchema.safeParse("
-          + "await readBoundedJsonBody(req, MAIL_BODY_MAX_BYTES));\n"
-          + "      if (ctx.assertWriteAlive && !ctx.assertWriteAlive()) return;",
-        "const parsed = MailDraftCreateRequestSchema.safeParse("
-          + "await readBoundedJsonBody(req, MAIL_BODY_MAX_BYTES));",
+        "const postDraftFenced = checkMailOutboundFence(ctx, prep.connector);\n"
+          + "  if (postDraftFenced) return postDraftFenced;",
+        "",
       ),
       "mail-write-fence",
-      "handleLocalMailRoute",
+      "executeEmailDraft",
+    )
+    expectRuleViolated(
+      F.proxyLocalMail,
+      mutateOnce(
+        mailSrc,
+        "assertWriteAlive: ctx.assertWriteAlive, isWriteAlive: ctx.isWriteAlive,",
+        "",
+      ),
+      "mail-write-fence",
+      "buildMailOutboundDeps",
+    )
+    expectRuleViolated(
+      F.proxyLocalMail,
+      mutateOnce(
+        mailSrc,
+        "const res = await exec(buildMailOutboundDeps(deps, rateLimiter, ctx), parsed.data);",
+        "const res = await exec(ctx as never, parsed.data);",
+      ),
+      "mail-write-fence",
+      "createMailRoutes",
     )
     // 1e. Dropping isWriteAlive wiring on GmailConnector.sendDirect.
     const gmailSrc = readTarget(F.gmailConnector)
@@ -335,32 +353,85 @@ describe("Daemon & WS-DO canonical write-fence AST contract", () => {
       "im-wechat-outbound-fence",
       "postSendMessageItems",
     )
-    // 3e. Fail-closed when machineDiscoverModels case is renamed/missing.
-    const routesSrc = readTarget(F.proxyLocalRoutes)
+    // 3e. Fail-closed when pre-body or post-body assertWriteAlive is dropped in LocalCapabilityHost.executeRoute.
+    const hostSrc = readTarget(F.localCapabilityHost)
     expectRuleViolated(
-      F.proxyLocalRoutes,
-      mutateOnce(routesSrc, 'case "machineDiscoverModels":', 'case "machineDiscoverModelsRenamed":'),
-      "im-wechat-outbound-fence",
-      "machineDiscoverModels",
-    )
-    // 3f. Dropping assertWriteAlive wiring in handleLocalOnlyRoute piiLocal.
-    expectRuleViolated(
-      F.proxyLocalRoutes,
+      F.localCapabilityHost,
       mutateOnce(
-        routesSrc,
-        "await handleLocalPii(req, res, localVerdict.reg.agentId, piiProxy, log, assertWriteAlive);",
-        "await handleLocalPii(req, res, localVerdict.reg.agentId, piiProxy, log);",
+        hostSrc,
+        "if (writeFenceEnabled && !assertWriteAlive()) {\n      req.resume?.();\n      return;\n    }",
+        "",
       ),
       "im-wechat-outbound-fence",
-      'case "piiLocal"',
+      "executeRoute",
     )
-    // 3g. Dropping assertWriteAlive wiring into dispatchLocalInboxPull.
+    expectRuleViolated(
+      F.localCapabilityHost,
+      mutateOnce(
+        hostSrc,
+        "body = await readLocalJsonBody(req, bodyPolicy);\n"
+          + "        if (res.destroyed || (writeFenceEnabled && !assertWriteAlive())) return;",
+        "body = await readLocalJsonBody(req, bodyPolicy);\n"
+          + "        if (res.destroyed) return;",
+      ),
+      "im-wechat-outbound-fence",
+      "executeRoute",
+    )
+    expectRuleViolated(
+      F.localCapabilityHost,
+      mutateOnce(
+        hostSrc,
+        "const auth = this.authorizeRequest(input, matched.spec.audience === \"main_only\");",
+        "const auth = null as never;",
+      ),
+      "im-wechat-outbound-fence",
+      "handleLocalOnly",
+    )
+    // 3f. Dropping assertWriteAlive, handleLocalOnly, or writeFenceToken wiring in credential-proxy fails closed.
     const proxySrc = readTarget(F.credentialProxy)
+    expectRuleViolated(
+      F.credentialProxy,
+      mutateOnce(
+        proxySrc,
+        "await capabilityHost.handleLocalOnly({ req, res, method, pathname, requestUrl, matched });",
+        "return;",
+      ),
+      "im-wechat-outbound-fence",
+      "handleLocalOnly",
+    )
+    expectRuleViolated(
+      F.credentialProxy,
+      mutateOnce(
+        proxySrc,
+        "log: ctx.log, assertWriteAlive: ctx.assertWriteAlive, onPiiError: ctx.reportPiiError,",
+        "log: ctx.log, onPiiError: ctx.reportPiiError,",
+      ),
+      "im-wechat-outbound-fence",
+      "handleLocalComputerRoute",
+    )
+    expectRuleViolated(
+      F.credentialProxy,
+      mutateOnce(proxySrc, "writeFenceToken,\n          extFiltered,", "extFiltered,"),
+      "im-wechat-outbound-fence",
+      "tryHandleLocalFirst",
+    )
+    // 3g. Dropping assertWriteAlive wiring into dispatchLocalInboxPull or post-readJson in createPiiRoute fails closed.
     expectRuleViolated(
       F.credentialProxy,
       mutateOnce(proxySrc, "assertWriteAlive: assertCloudWriteAlive,", ""),
       "im-wechat-outbound-fence",
       "dispatchLocalInboxPull",
+    )
+    const piiSrc = readTarget(F.piiProxy)
+    expectRuleViolated(
+      F.piiProxy,
+      mutateOnce(
+        piiSrc,
+        "if (ctx.method !== \"GET\" && (ctx.res.destroyed || !ctx.assertWriteAlive())) return { handled: true };",
+        "if (ctx.method !== \"GET\" && ctx.res.destroyed) return { handled: true };",
+      ),
+      "im-wechat-outbound-fence",
+      "createPiiRoute",
     )
   })
 

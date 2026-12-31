@@ -1,5 +1,6 @@
 import { isEmailReplyRef } from "@alook/shared/email-trigger-contract";
 import type { ProxyOwnerIngressPolicy } from "../auth/daemon-gateway.js";
+import type { BotCapability } from "./credential-broker.js";
 import {
   LOCAL_CLONES_PATH,
   LOCAL_COMPUTER_PATH,
@@ -9,37 +10,15 @@ import {
   LOCAL_TRIGGERS_PATH,
 } from "./local-paths.js";
 
-export const communityProxyRoutes = {
-  channelMessages: (channelId: string) => `/api/community/channels/${channelId}/messages`,
-  externalSend: "/api/community/messages/external-send",
-  messageForward: "/api/community/messages/forward",
-  messageProperties: (messageId: string) => `/api/community/messages/${messageId}/properties`,
-  inboxPull: "/api/community/users/me/inbox/pull",
-  inboxAck: "/api/community/users/me/inbox/ack",
-  inboxSnapshot: "/api/community/users/me/inbox/snapshot",
-  profile: "/api/community/users/me/profile",
-  avatar: "/api/community/users/me/avatar",
-  marks: "/api/community/users/me/marks",
-  notifications: "/api/community/users/me/notifications",
-  notificationChannel: (channelId: string) => `/api/community/users/me/notifications/channel/${channelId}`,
-  notificationServer: (serverId: string) => `/api/community/users/me/notifications/server/${serverId}`,
-} as const;
-
 export const DEFAULT_UPSTREAM_TIMEOUT_MS = 20_000;
 const MODEL_DISCOVERY_WAIT_TIMEOUT_MS = 55_000;
 
-type LocalHandlerId =
-  | "memoryCommit"
-  | "piiLocal"
-  | "clonesManage"
-  | "clonesChat"
-  | "computerLocal"
-  | "mailLocal"
-  | "triggersLocal"
-  | "localExternalSend"
-  | "machineInfo"
-  | "machineModels"
-  | "machineDiscoverModels";
+type RouteAudience = "main_only" | "main_and_clone";
+
+type LocalPiiPolicy =
+  | { mode: "none"; exemptionReason: string }
+  | { mode: "handler_managed"; rationale: string }
+  | { mode: "request_transform"; transform: RequestTransform };
 
 type RequestTransform =
   | "piiSend"
@@ -64,11 +43,10 @@ export interface LocalityPredicateContext {
 
 type RouteLocality =
   | { kind: "denied"; status: 403 | 404 | 410; code: string; error: string }
-  | { kind: "local_only"; handler: LocalHandlerId }
+  | { kind: "local_only" }
   | {
       kind: "local_first";
       shouldHandleLocally: (ctx: LocalityPredicateContext) => boolean;
-      handler: LocalHandlerId;
       cloudTimeoutMs?: (url: URL) => number;
     }
   | { kind: "cloud_only"; timeoutMs?: (url: URL) => number };
@@ -82,12 +60,20 @@ export interface ProxyRouteSpec {
    * When set, raw request URL must match exactly (rejects query strings).
    * `mismatchStatus` controls whether a query-string mismatch returns 404 or 405.
    */
-  exactUrl?: { path: string; allowedQueryKeys?: readonly string[]; queryMismatchStatus: 404 | 405; methodMismatchStatus: 405 };
+  exactUrl?: {
+    path: string;
+    allowedQueryKeys?: readonly string[];
+    queryMismatchStatus: 404 | 405;
+    methodMismatchStatus: 405;
+  };
   capability?: string | ((method: string) => string | undefined);
+  audience?: RouteAudience;
   auditOperation?: string | null | ((method: string) => string | null);
+  outboundSync?: boolean;
   propertyAuditQuery?: boolean;
   locality: RouteLocality;
-  /** Main-bot-only method gate (static main-only route IDs live in `MAIN_ONLY_ROUTE_IDS`). */
+  localPiiPolicy?: LocalPiiPolicy;
+  /** Main-bot-only method gate for cloud routes (local routes declare explicit `audience`). */
   mainOnly?: (method: string) => boolean;
   /** Clone write/ack route restricted to the clone's bound Owner DM thread. */
   channelScoped?: "send" | "property" | "rename" | "ack" | "schedule";
@@ -106,21 +92,6 @@ export interface MatchedProxyRoute {
   propertyMetadata?: { propertyType: "emoji" | "tag" | "mark" };
   methodMismatchStatus?: 405;
   queryMismatchStatus?: 404 | 405;
-}
-
-function decodeSegment(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
-}
-
-const SELF_MACHINE_SENTINEL = "self";
-
-function isSelfMachine(ctx: LocalityPredicateContext): boolean {
-  if (ctx.params.id === SELF_MACHINE_SENTINEL) return true;
-  return Boolean(ctx.hasLocalMachineService && ctx.machineId && ctx.params.id === ctx.machineId);
 }
 
 type RouteBuilderExtra = Omit<
@@ -148,27 +119,6 @@ function cloudRoute(
   };
 }
 
-function localRoute(
-  id: string,
-  methods: readonly string[],
-  pattern: RegExp,
-  handler: LocalHandlerId,
-  capability: ProxyRouteSpec["capability"],
-  ownerIngress: ProxyOwnerIngressPolicy,
-  extra?: RouteBuilderExtra,
-): ProxyRouteSpec {
-  return {
-    id,
-    methods,
-    pattern,
-    capability,
-    auditOperation: null,
-    ownerIngress,
-    ...extra,
-    locality: { kind: "local_only", handler },
-  };
-}
-
 function deniedRoute(
   id: string,
   pattern: RegExp,
@@ -188,142 +138,125 @@ function deniedRoute(
   };
 }
 
-function selfMachineRoute(
+function decodeRouteSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+function compileRoutePath(routePath: string): {
+  pattern: RegExp;
+  params?: (match: RegExpExecArray) => Record<string, string>;
+} {
+  const names: string[] = [];
+  const body = routePath
+    .split("/")
+    .map((seg) => (seg.startsWith(":") && seg.length > 1
+      ? (names.push(seg.slice(1)), "([^/]+)")
+      : seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+    .join("/");
+  const pattern = new RegExp(`^${body}$`);
+  return names.length === 0
+    ? { pattern }
+    : { pattern, params: (m) => Object.fromEntries(names.map((n, i) => [n, decodeRouteSegment(m[i + 1]!)])) };
+}
+
+function localRoute(
   id: string,
   methods: readonly string[],
-  pattern: RegExp,
-  handler: LocalHandlerId,
-  cloudTimeoutMs?: (url: URL) => number,
+  routePath: string,
+  capability: BotCapability | ((method: string) => BotCapability | undefined),
+  audience: RouteAudience,
+  localPiiPolicy: LocalPiiPolicy,
+  ownerIngress: ProxyOwnerIngressPolicy,
+  extra?: Partial<Pick<ProxyRouteSpec, "exactUrl" | "auditOperation" | "outboundSync">> & {
+    shouldHandleLocally?: (ctx: LocalityPredicateContext) => boolean;
+    cloudTimeoutMs?: (url: URL) => number;
+  },
 ): ProxyRouteSpec {
+  const { pattern, params } = compileRoutePath(routePath);
+  const { shouldHandleLocally, cloudTimeoutMs, ...rest } = extra ?? {};
+  const locality: RouteLocality = shouldHandleLocally
+    ? { kind: "local_first", shouldHandleLocally, ...(cloudTimeoutMs ? { cloudTimeoutMs } : {}) }
+    : { kind: "local_only" };
   return {
-    id,
-    methods,
-    pattern,
-    params: (match) => ({ id: decodeSegment(match[1]!) }),
-    capability: "read",
-    auditOperation: null,
-    ownerIngress: "public_or_self_state",
-    locality: {
-      kind: "local_first",
-      shouldHandleLocally: isSelfMachine,
-      handler,
-      ...(cloudTimeoutMs ? { cloudTimeoutMs } : {}),
-    },
+    id, methods, pattern, ...(params ? { params } : {}), capability, audience, localPiiPolicy,
+    ...(localPiiPolicy.mode === "request_transform" ? { requestTransform: localPiiPolicy.transform } : {}),
+    auditOperation: null, ownerIngress, ...rest, locality,
   };
 }
 
-function localMailRoute(
-  id: string,
-  method: "GET" | "POST",
-  suffix: string,
-  extra?: Partial<Pick<ProxyRouteSpec, "params" | "auditOperation">>,
-): ProxyRouteSpec {
-  return localRoute(
-    id,
-    [method],
-    new RegExp(`^${escapeRegExp(LOCAL_MAIL_PATH)}${suffix}$`),
-    "mailLocal",
-    method === "GET" ? "read" : "send",
-    "public_or_self_state",
-    extra,
-  );
-}
-
-function localTriggerRoute(
-  id: string, method: "GET" | "POST" | "PATCH" | "DELETE", suffix: string, withId = false,
-): ProxyRouteSpec {
-  return localRoute(
-    id, [method], new RegExp(`^${LOCAL_TRIGGERS_RE}${suffix}$`), "triggersLocal",
-    method === "GET" ? "read" : "send", "public_or_self_state", withId ? { params: decodeTriggerId } : undefined,
-  );
-}
-
-const LOCAL_CLONES_RE = escapeRegExp(LOCAL_CLONES_PATH);
-const LOCAL_TRIGGERS_RE = escapeRegExp(LOCAL_TRIGGERS_PATH);
-const decodeHandle = (match: RegExpExecArray) => ({ handle: decodeSegment(match[1]!) });
-const decodeTriggerId = (match: RegExpExecArray) => ({ id: decodeSegment(match[1]!) });
-const decodeChannelId = (match: RegExpExecArray) => ({ channelId: decodeSegment(match[1]!) });
+const decodeChannelId = (match: RegExpExecArray) => ({ channelId: decodeRouteSegment(match[1]!) });
 const getReadElseSend = (method: string) => (method === "GET" ? "read" : "send");
 const nonGetMainOnly = (method: string) => method !== "GET";
 const methodAudit = (map: Readonly<Record<string, string>>) => (method: string) => map[method] ?? null;
 const PUB: ProxyOwnerIngressPolicy = "public_or_self_state";
+const isSelfMachine = (ctx: LocalityPredicateContext): boolean =>
+  ctx.params.id === "self" || Boolean(ctx.hasLocalMachineService && ctx.machineId && ctx.params.id === ctx.machineId);
+
+const CLONES_PII: LocalPiiPolicy = {
+  mode: "none", exemptionReason: "Host-local clone lifecycle and /.local/clones chat; never leaves this machine.",
+};
+const MAIL_READ_PII: LocalPiiPolicy = {
+  mode: "none", exemptionReason: "Read-only local Gmail metadata/message retrieval.",
+};
+const MAIL_WRITE_PII: LocalPiiPolicy = {
+  mode: "handler_managed",
+  rationale: "enforceEmailPii scans subject, text, recipients, and attachments before draft/send.",
+};
+const TRIGGERS_PII: LocalPiiPolicy = {
+  mode: "none", exemptionReason: "Local script trigger management; scripts and state stay on host.",
+};
 
 export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
-  // ── Local-only daemon routes (`/__alook/local/*`) ──────────────────────
-  localRoute(
-    "local.memoryCommit",
-    ["POST"],
-    new RegExp(`^${escapeRegExp(LOCAL_MEMORY_COMMIT_PATH)}$`),
-    "memoryCommit",
-    "send",
-    PUB,
-    { exactUrl: { path: LOCAL_MEMORY_COMMIT_PATH, queryMismatchStatus: 405, methodMismatchStatus: 405 } },
-  ),
-  localRoute(
-    "local.pii",
-    ["GET", "POST"],
-    new RegExp(`^${escapeRegExp(LOCAL_PII_PATH)}$`),
-    "piiLocal",
-    getReadElseSend,
-    PUB,
-  ),
-  localRoute(
-    "local.computer",
-    ["POST"],
-    new RegExp(`^${escapeRegExp(LOCAL_COMPUTER_PATH)}$`),
-    "computerLocal",
-    "read",
-    PUB,
-    {
+  // ── Local-only daemon routes (`/__alook/local/*`, mandatory audience + PII policy) ──
+  localRoute("local.memoryCommit", ["POST"], LOCAL_MEMORY_COMMIT_PATH, "send", "main_only",
+    { mode: "none", exemptionReason: "Local daemon memory commit log; never leaves the host." }, PUB,
+    { exactUrl: { path: LOCAL_MEMORY_COMMIT_PATH, queryMismatchStatus: 405, methodMismatchStatus: 405 } }),
+  localRoute("local.pii", ["GET", "POST"], LOCAL_PII_PATH, getReadElseSend, "main_only",
+    { mode: "none", exemptionReason: "Local PII rule management endpoint; never leaves host." }, PUB),
+  localRoute("local.computer", ["POST"], LOCAL_COMPUTER_PATH, "read", "main_and_clone",
+    { mode: "handler_managed", rationale: "proxy-local-computer.ts scans computer payloads and screenshots." }, PUB, {
       exactUrl: {
-        path: LOCAL_COMPUTER_PATH,
-        allowedQueryKeys: ["machine"],
-        queryMismatchStatus: 405,
-        methodMismatchStatus: 405,
+        path: LOCAL_COMPUTER_PATH, allowedQueryKeys: ["machine"],
+        queryMismatchStatus: 405, methodMismatchStatus: 405,
       },
-    },
-  ),
-  localRoute(
-    "local.clones.messages",
-    ["GET", "POST"],
-    new RegExp(`^${LOCAL_CLONES_RE}/messages$`),
-    "clonesChat",
-    "read",
-    PUB,
-  ),
-  localRoute("local.clones.members", ["GET"], new RegExp(`^${LOCAL_CLONES_RE}/members$`), "clonesChat", "read", PUB),
-  localRoute("local.clones.list", ["GET"], new RegExp(`^${LOCAL_CLONES_RE}$`), "clonesManage", "read", PUB),
-  localRoute("local.clones.create", ["POST"], new RegExp(`^${LOCAL_CLONES_RE}$`), "clonesManage", "send", PUB),
-  localRoute("local.clones.deleted", ["GET"], new RegExp(`^${LOCAL_CLONES_RE}/deleted$`), "clonesManage", "read", PUB),
-  localRoute(
-    "local.clones.recover",
-    ["POST"],
-    new RegExp(`^${LOCAL_CLONES_RE}/([^/]+)/recover$`),
-    "clonesManage",
-    "send",
-    PUB,
-    { params: decodeHandle },
-  ),
-  localRoute(
-    "local.clones.delete", ["DELETE"], new RegExp(`^${LOCAL_CLONES_RE}/([^/]+)$`), "clonesManage", "send", PUB,
-    { params: decodeHandle },
-  ),
-  localMailRoute("local.mail.accounts", "GET", "/accounts"),
-  localMailRoute("local.mail.messages", "GET", "/messages"),
-  localMailRoute("local.mail.message", "GET", "/messages/([^/]+)", {
-    params: (match) => ({ mailRef: decodeSegment(match[1]!) }),
-  }),
-  localMailRoute("local.mail.drafts", "POST", "/drafts", { auditOperation: "send" }),
-  localMailRoute("local.mail.send", "POST", "/send", { auditOperation: "send" }),
-  localTriggerRoute("local.triggers.list", "GET", ""),
-  localTriggerRoute("local.triggers.add", "POST", ""),
-  localTriggerRoute("local.triggers.testDraft", "POST", "/test"),
-  localTriggerRoute("local.triggers.detail", "GET", "/([^/]+)", true),
-  localTriggerRoute("local.triggers.update", "PATCH", "/([^/]+)", true),
-  localTriggerRoute("local.triggers.delete", "DELETE", "/([^/]+)", true),
-  localTriggerRoute("local.triggers.start", "POST", "/([^/]+)/start", true),
-  localTriggerRoute("local.triggers.stop", "POST", "/([^/]+)/stop", true),
-  localTriggerRoute("local.triggers.test", "POST", "/([^/]+)/test", true),
+    }),
+  ...([
+    ["local.clones.messages", ["GET", "POST"], "/messages", "read", "main_and_clone"],
+    ["local.clones.members", ["GET"], "/members", "read", "main_and_clone"],
+    ["local.clones.list", ["GET"], "", "read", "main_and_clone"],
+    ["local.clones.create", ["POST"], "", "send", "main_only"],
+    ["local.clones.deleted", ["GET"], "/deleted", "read", "main_only"],
+    ["local.clones.recover", ["POST"], "/:handle/recover", "send", "main_only"],
+    ["local.clones.delete", ["DELETE"], "/:handle", "send", "main_only"],
+  ] as const).map(([id, methods, suffix, cap, aud]) =>
+    localRoute(id, methods, `${LOCAL_CLONES_PATH}${suffix}`, cap, aud, CLONES_PII, PUB)),
+  ...([
+    ["local.mail.accounts", "GET", "/accounts", false],
+    ["local.mail.messages", "GET", "/messages", false],
+    ["local.mail.message", "GET", "/messages/:mailRef", false],
+    ["local.mail.drafts", "POST", "/drafts", false],
+    ["local.mail.send", "POST", "/send", true],
+  ] as const).map(([id, m, suffix, sync]) =>
+    localRoute(id, [m], `${LOCAL_MAIL_PATH}${suffix}`, m === "GET" ? "read" : "send", "main_only",
+      m === "GET" ? MAIL_READ_PII : MAIL_WRITE_PII, PUB,
+      m === "POST" ? { auditOperation: "send", ...(sync ? { outboundSync: true } : {}) } : undefined)),
+  ...([
+    ["local.triggers.list", "GET", ""],
+    ["local.triggers.add", "POST", ""],
+    ["local.triggers.testDraft", "POST", "/test"],
+    ["local.triggers.detail", "GET", "/:id"],
+    ["local.triggers.update", "PATCH", "/:id"],
+    ["local.triggers.delete", "DELETE", "/:id"],
+    ["local.triggers.start", "POST", "/:id/start"],
+    ["local.triggers.stop", "POST", "/:id/stop"],
+    ["local.triggers.test", "POST", "/:id/test"],
+  ] as const).map(([id, m, suffix]) =>
+    localRoute(id, [m], `${LOCAL_TRIGGERS_PATH}${suffix}`, m === "GET" ? "read" : "send",
+      "main_only", TRIGGERS_PII, PUB)),
   deniedRoute("local.deniedFallback", /^\/__alook\/local(?:\/|$)/, 404, "not_found", "unknown local route"),
 
   // ── Explicitly denied `/api/community/*` routes ────────────────────────
@@ -344,15 +277,20 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
 
   // ── Machines: self-machine `local_first`, owner list `cloud_only`, rest 403
   cloudRoute("machines.list", ["GET"], /^\/api\/community\/machines$/, "read", PUB),
-  selfMachineRoute("machines.info", ["GET"], /^\/api\/community\/machines\/([^/]+)$/, "machineInfo"),
-  selfMachineRoute("machines.models", ["GET"], /^\/api\/community\/machines\/([^/]+)\/models$/, "machineModels"),
-  selfMachineRoute(
-    "machines.discoverModels",
-    ["POST"],
-    /^\/api\/community\/machines\/([^/]+)\/discover-models$/,
-    "machineDiscoverModels",
-    (url) => (url.searchParams.get("wait") === "1" ? MODEL_DISCOVERY_WAIT_TIMEOUT_MS : DEFAULT_UPSTREAM_TIMEOUT_MS),
-  ),
+  localRoute("machines.info", ["GET"], "/api/community/machines/:id", "read", "main_and_clone",
+    { mode: "none", exemptionReason: "Read-only local machine runtime info." }, PUB,
+    { shouldHandleLocally: isSelfMachine }),
+  localRoute("machines.models", ["GET"], "/api/community/machines/:id/models", "read", "main_and_clone",
+    { mode: "none", exemptionReason: "Read-only local machine model catalog." }, PUB,
+    { shouldHandleLocally: isSelfMachine }),
+  localRoute("machines.discoverModels", ["POST"], "/api/community/machines/:id/discover-models",
+    "read", "main_only",
+    { mode: "none", exemptionReason: "Control-plane model discovery trigger ({ runtimeIds?, force? }); no text." },
+    PUB, {
+      shouldHandleLocally: isSelfMachine,
+      cloudTimeoutMs: (url) =>
+        url.searchParams.get("wait") === "1" ? MODEL_DISCOVERY_WAIT_TIMEOUT_MS : DEFAULT_UPSTREAM_TIMEOUT_MS,
+    }),
   deniedRoute(
     "machines.denied",
     /^\/api\/community\/machines(?:\/|$)/,
@@ -362,27 +300,16 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     "read",
   ),
 
-  // ── External IM send (`local_first` for `ext_wx_*`, `cloud_only` otherwise)
-  {
-    id: "messages.externalSend",
-    methods: ["POST"],
-    pattern: /^\/api\/community\/messages\/external-send$/,
-    capability: "send",
-    auditOperation: "send",
-    requestTransform: "piiExternalSend",
-    ownerIngress: "public_or_self_state",
-    locality: {
-      kind: "local_first",
+  // ── External IM send (`local_first` for `ext_wx_*`/email, `cloud_only` otherwise)
+  localRoute("messages.externalSend", ["POST"], "/api/community/messages/external-send", "send", "main_only",
+    { mode: "request_transform", transform: "piiExternalSend" }, PUB, {
       shouldHandleLocally: (ctx) =>
-        Boolean(
-          ctx.externalRef
-          && (ctx.externalRef.startsWith("ext_wx_") || isEmailReplyRef(ctx.externalRef)),
-        ),
-      handler: "localExternalSend",
-    },
-  },
+        Boolean(ctx.externalRef && (ctx.externalRef.startsWith("ext_wx_") || isEmailReplyRef(ctx.externalRef))),
+      auditOperation: "send", outboundSync: true,
+    }),
   cloudRoute("messages.forward", ["POST"], /^\/api\/community\/messages\/forward$/, "send", PUB, {
     auditOperation: "send",
+    outboundSync: true,
     requestTransform: "piiForward",
     responseTransform: ["ingestLocalWakes"],
   }),
@@ -395,6 +322,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
   cloudRoute("channels.messages.send", ["POST"], /^\/api\/community\/channels\/([^/]+)\/messages\/?$/, "send", PUB, {
     params: decodeChannelId,
     auditOperation: "send",
+    outboundSync: true,
     channelScoped: "send",
     requestTransform: "piiSend",
     responseTransform: ["ingestLocalWakes"],
@@ -410,7 +338,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     "attach",
     PUB,
     {
-      params: (match) => ({ channelId: decodeSegment(match[1]!), attachmentId: decodeSegment(match[2]!) }),
+      params: (match) => ({ channelId: decodeRouteSegment(match[1]!), attachmentId: decodeRouteSegment(match[2]!) }),
       auditOperation: "attachmentDownload",
       mainOnly: nonGetMainOnly,
     },
@@ -464,7 +392,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     getReadElseSend,
     PUB,
     {
-      params: (match) => ({ messageId: decodeSegment(match[1]!) }),
+      params: (match) => ({ messageId: decodeRouteSegment(match[1]!) }),
       auditOperation: methodAudit({
         GET: "messagePropertyList",
         PUT: "messagePropertySet",
@@ -642,10 +570,6 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
   deniedRoute("api.deniedFallback", /^\/api(?:\/|$)/, 404, "not_found", "unknown API route"),
 ];
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function stripQuery(pathname: string): string {
   return pathname.split("?")[0] ?? pathname;
 }
@@ -669,19 +593,26 @@ function extractPropertyMetadata(
   return type === "emoji" || type === "tag" || type === "mark" ? { propertyType: type } : undefined;
 }
 
-const MAIN_ONLY_ROUTE_IDS = new Set([
-  "local.memoryCommit", "local.pii", "local.clones.create", "local.clones.deleted",
-  "local.clones.recover", "local.clones.delete", "messages.externalSend", "messages.forward",
-  "channels.participants.self", "channels.create", "users.inbox.snapshot", "users.profile", "users.avatar",
-  "servers.categories.create", "servers.leave", "invites.join", "bots.triggerRequests", "platform.feedback",
-  "pages.delete", "machines.discoverModels",
+const CLOUD_MAIN_ONLY_ROUTE_IDS = new Set([
+  "messages.forward",
+  "channels.participants.self",
+  "channels.create",
+  "users.inbox.snapshot",
+  "users.profile",
+  "users.avatar",
+  "servers.categories.create",
+  "servers.leave",
+  "invites.join",
+  "bots.triggerRequests",
+  "platform.feedback",
+  "pages.delete",
 ]);
 
 export function isMainOnlyRoute(spec: ProxyRouteSpec, method: string): boolean {
-  if (spec.mainOnly?.(method) || MAIN_ONLY_ROUTE_IDS.has(spec.id)) return true;
-  return spec.id.startsWith("local.mail.")
-    || spec.id.startsWith("local.triggers.")
-    || spec.id.startsWith("users.notifications.")
+  if (spec.audience === "main_only") return true;
+  if (spec.audience === "main_and_clone") return false;
+  if (spec.mainOnly?.(method) || CLOUD_MAIN_ONLY_ROUTE_IDS.has(spec.id)) return true;
+  return spec.id.startsWith("users.notifications.")
     || spec.id.startsWith("friends.")
     || spec.id.startsWith("bots.me.webhooks.");
 }

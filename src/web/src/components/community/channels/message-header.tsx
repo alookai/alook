@@ -62,6 +62,8 @@ export function MessageHeader({
   )
 }
 
+export type MessageHeaderMobileBackDisplay = "viewport" | "always" | "mobile-preview"
+
 export function MessageHeaderMobileBack({
   onNavigate,
   label = "Back",
@@ -69,7 +71,7 @@ export function MessageHeaderMobileBack({
 }: {
   onNavigate: () => void
   label?: string
-  display?: "viewport" | "always"
+  display?: MessageHeaderMobileBackDisplay
 }) {
   const hydrated = useHydratedClient()
   return (
@@ -79,7 +81,8 @@ export function MessageHeaderMobileBack({
       onClick={onNavigate}
       disabled={!hydrated}
       className={cn(
-        "-ml-3 size-11 shrink-0 text-muted-foreground hover:text-foreground focus-visible:ring-inset",
+        "-ml-3 shrink-0 text-muted-foreground hover:text-foreground focus-visible:ring-inset",
+        display === "mobile-preview" ? "size-11" : "size-11 sm:ml-0 sm:size-7",
         display === "viewport" && "sm:hidden",
       )}
       tooltip={label}
