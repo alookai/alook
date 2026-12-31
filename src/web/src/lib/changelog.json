@@ -1,5 +1,17 @@
 [
   {
+    "version": "v26.12.3101",
+    "date": "2026-12-31",
+    "summary": "Multi-locale UI, mobile push avatars, and Remote SSH onboarding",
+    "highlights": [
+      "Added full 5-locale UI support (English, Simplified Chinese, Traditional Chinese, Japanese, Korean) with a standalone Language settings tab",
+      "Fixed mobile push and widget/Live Activity avatars, per-conversation Android notification grouping, and iPadOS Share Extension launch",
+      "Added Remote SSH auto-discovery and one-click onboarding, Trusted Devices verification, and cross-device QR sign-in",
+      "Unified Alook Page toolbars and sharing, tightened Web/Daemon performance, and raised macOS minimum version to 13.3"
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v26.12.3101"
+  },
+  {
     "version": "v26.12.3002",
     "date": "2026-12-30",
     "summary": "Desktop & mobile native release, faster account quotas, and cache isolation",

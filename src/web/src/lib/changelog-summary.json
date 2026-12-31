@@ -1,5 +1,11 @@
 [
   {
+    "version": "v26.12.3101",
+    "date": "2026-12-31",
+    "summary": "Multi-locale UI, mobile push avatars, and Remote SSH onboarding",
+    "highlightCount": 4
+  },
+  {
     "version": "v26.12.3002",
     "date": "2026-12-30",
     "summary": "Desktop & mobile native release, faster account quotas, and cache isolation",
@@ -321,24 +327,6 @@
     "version": "v0.1.81",
     "date": "2026-12-02",
     "summary": "Swipeable Inbox stack, text-selection quoting, and instant local agent wakes",
-    "highlightCount": 3
-  },
-  {
-    "version": "v0.1.80",
-    "date": "2026-12-01",
-    "summary": "Clickable agent error DM alerts, friend removal controls, and faster homepage loads",
-    "highlightCount": 3
-  },
-  {
-    "version": "v0.1.79",
-    "date": "2026-12-01",
-    "summary": "30-day machine quota history, daily active runtime tracking, and batched agent wakes",
-    "highlightCount": 3
-  },
-  {
-    "version": "v0.1.78",
-    "date": "2026-12-01",
-    "summary": "Usage & token cost charts, public web link sharing, and IM bridge hardening",
     "highlightCount": 3
   }
 ]
