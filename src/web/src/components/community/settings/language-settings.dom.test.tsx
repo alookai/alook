@@ -6,6 +6,7 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { tid } from "@/lib/community/testids"
 import {
+  ACTIVE_LOCALES,
   LOCALE_COOKIE_NAME,
   LOCALE_ENDONYMS,
   LOCALE_STORAGE_KEY,
@@ -78,7 +79,7 @@ describe("LanguageSettings", () => {
     fireEvent.click(trigger)
     await act(async () => {})
     const options = screen.getAllByRole("option")
-    expect(options).toHaveLength(3)
+    expect(options).toHaveLength(ACTIVE_LOCALES.length + 1)
 
     // Auto -> "Auto" + "Follow browser"
     expect(options[0]).toHaveTextContent("Auto")
@@ -134,7 +135,7 @@ describe("LanguageSettings", () => {
     fireEvent.click(trigger)
     await act(async () => {})
     const options = screen.getAllByRole("option")
-    expect(options).toHaveLength(3)
+    expect(options).toHaveLength(ACTIVE_LOCALES.length + 1)
 
     // Auto -> localized primary + localized secondary
     expect(options[0]).toHaveTextContent("\u81ea\u52a8")
@@ -147,6 +148,30 @@ describe("LanguageSettings", () => {
     // Simplified Chinese -> Endonym only, no duplicate secondary when active locale is zh-CN
     expect(options[2]).toHaveTextContent(LOCALE_ENDONYMS["zh-CN"])
     expect(options[2]!.querySelectorAll("span > span")).toHaveLength(1)
+
+    view.unmount()
+  })
+
+  it("renders dual-column labels in ko and omits duplicate Korean secondary", async () => {
+    setLocale("ko", { reload: false })
+    const view = render(<LanguageSettings />)
+    const trigger = screen.getByTestId(tid.settingsLanguageSelect)
+    expect(trigger).toHaveAccessibleName("\ud45c\uc2dc \uc5b8\uc5b4")
+    expect(trigger).toHaveTextContent("\uc790\ub3d9")
+
+    fireEvent.click(trigger)
+    await act(async () => {})
+    const options = screen.getAllByRole("option")
+    expect(options).toHaveLength(ACTIVE_LOCALES.length + 1)
+
+    const koIdx = ACTIVE_LOCALES.indexOf("ko") + 1
+    expect(koIdx).toBeGreaterThan(0)
+    expect(options[koIdx]).toHaveTextContent(LOCALE_ENDONYMS.ko)
+    expect(options[koIdx]!.querySelectorAll("span > span")).toHaveLength(1)
+
+    // English -> Endonym "English" + Korean secondary
+    expect(options[1]).toHaveTextContent("English")
+    expect(options[1]).toHaveTextContent("\uc601\uc5b4")
 
     view.unmount()
   })
