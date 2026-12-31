@@ -20,9 +20,12 @@
  */
 import { execFileSync, spawn, type ChildProcess } from "child_process";
 import { randomUUID } from "node:crypto";
+import { accessSync, constants as fsConstants, statSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { win32 } from "node:path";
+import type { JsonObject } from "../contract.js";
+import { Utf8TextDecoder } from "./utf8-lines.js";
 import { assertSafeWindowsShellArgs, quoteWindowsShimCommand, scrubAgentSpawnEnv, scrubbedProbeEnv } from "./probe.js";
 import {
   buildWindowsSupervisorBaseEnv,
@@ -39,9 +42,163 @@ import {
   WINDOWS_JOB_RUNNER_ENV,
   WINDOWS_JOB_STDIN_PIPE_ENV,
   WINDOWS_JOB_TRACE_ENV,
+  WINDOWS_RUNNER_SPAWN_ERROR_PREFIX,
 } from "./windows-job-supervisor.js";
 
-export { buildWindowsSupervisorBaseEnv, resolveWindowsJobAssemblyPath };
+export { buildWindowsSupervisorBaseEnv, resolveWindowsJobAssemblyPath, WINDOWS_RUNNER_SPAWN_ERROR_PREFIX };
+
+export const SPAWN_FAILURE_STAGES = ["supervisor_powershell", "target_binary", "cwd"] as const;
+export type SpawnFailureStage = (typeof SPAWN_FAILURE_STAGES)[number];
+
+export interface SpawnFailureDetails {
+  readonly spawnStage: SpawnFailureStage;
+  readonly errno?: string;
+}
+
+const SPAWN_ERRNO_RE = /^[A-Z0-9_]{1,32}$/;
+const DEFINITIVE_SPAWN_ERRNOS = new Set(["ENOENT", "EACCES", "EPERM", "EISDIR", "ENOTDIR"]);
+const spawnFailureDetailsByError = new WeakMap<object, SpawnFailureDetails>();
+
+export function isSpawnFailureStage(value: unknown): value is SpawnFailureStage {
+  return value === "supervisor_powershell" || value === "target_binary" || value === "cwd";
+}
+
+export function normalizeSpawnErrno(code: unknown): string | undefined {
+  if (typeof code !== "string") return undefined;
+  const normalized = code.trim().toUpperCase();
+  return SPAWN_ERRNO_RE.test(normalized) ? normalized : undefined;
+}
+
+export function isDefinitiveSpawnErrno(errno: string | undefined): boolean {
+  return Boolean(errno && DEFINITIVE_SPAWN_ERRNOS.has(errno));
+}
+
+export function toSpawnFailureJsonDetails(details: SpawnFailureDetails): JsonObject {
+  return {
+    spawnStage: details.spawnStage,
+    ...(details.errno ? { errno: details.errno } : {}),
+  };
+}
+
+export function getSpawnFailureDetails(error: unknown): SpawnFailureDetails | undefined {
+  return error && typeof error === "object" ? spawnFailureDetailsByError.get(error) : undefined;
+}
+
+function inspectCwdFailure(cwd: string): string | undefined {
+  try {
+    const stat = statSync(cwd);
+    if (!stat.isDirectory()) return "ENOTDIR";
+    const mode = process.platform === "win32"
+      ? fsConstants.R_OK
+      : fsConstants.R_OK | fsConstants.X_OK;
+    accessSync(cwd, mode);
+    return undefined;
+  } catch (error) {
+    return normalizeSpawnErrno((error as NodeJS.ErrnoException | undefined)?.code) ?? "ENOENT";
+  }
+}
+
+export function classifySpawnError(
+  error: unknown,
+  cwd: string,
+  defaultStage: "supervisor_powershell" | "target_binary",
+): SpawnFailureDetails {
+  const existing = getSpawnFailureDetails(error);
+  if (existing) return existing;
+  const rawErrno = error && typeof error === "object"
+    ? normalizeSpawnErrno((error as NodeJS.ErrnoException).code)
+    : undefined;
+  const cwdErrno = inspectCwdFailure(cwd);
+  const details: SpawnFailureDetails = cwdErrno
+    ? { spawnStage: "cwd", errno: rawErrno ?? cwdErrno }
+    : { spawnStage: defaultStage, ...(rawErrno ? { errno: rawErrno } : {}) };
+  if (error && typeof error === "object") spawnFailureDetailsByError.set(error, details);
+  return details;
+}
+
+export function classifySpawnErrorIfErrno(
+  error: unknown,
+  cwd: string,
+  defaultStage: "supervisor_powershell" | "target_binary",
+): SpawnFailureDetails | undefined {
+  const existing = getSpawnFailureDetails(error);
+  if (existing) return existing;
+  const rawErrno = error && typeof error === "object"
+    ? normalizeSpawnErrno((error as NodeJS.ErrnoException).code)
+    : undefined;
+  return rawErrno ? classifySpawnError(error, cwd, defaultStage) : undefined;
+}
+
+export function parseWindowsRunnerSpawnErrorMarker(line: string): SpawnFailureDetails | null {
+  if (!line.startsWith(WINDOWS_RUNNER_SPAWN_ERROR_PREFIX)) return null;
+  try {
+    const parsed = JSON.parse(line.slice(WINDOWS_RUNNER_SPAWN_ERROR_PREFIX.length)) as Record<string, unknown>;
+    if (!isSpawnFailureStage(parsed?.stage)) return null;
+    const errno = normalizeSpawnErrno(parsed.errno);
+    return { spawnStage: parsed.stage, ...(errno ? { errno } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+interface RunnerStderrStream {
+  on(event: "data", listener: (chunk: Uint8Array | string) => void): unknown;
+  on(event: "end", listener: () => void): unknown;
+}
+
+export function attachWindowsRunnerStderrConsumer(
+  stream: RunnerStderrStream | null | undefined,
+  handlers: {
+    onSpawnError: (details: SpawnFailureDetails) => void;
+    onVisibleText: (text: string) => void;
+  },
+): void {
+  if (!stream) return;
+  const decoder = new Utf8TextDecoder();
+  let pending = "";
+  const emitLines = (lines: readonly string[]) => {
+    const visibleLines: string[] = [];
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const parsed = parseWindowsRunnerSpawnErrorMarker(trimmed);
+      if (parsed) {
+        handlers.onSpawnError(parsed);
+        continue;
+      }
+      visibleLines.push(trimmed);
+    }
+    const visible = visibleLines.join("\n");
+    if (visible) handlers.onVisibleText(visible);
+  };
+  const push = (text: string) => {
+    if (!text) return;
+    pending += text;
+    const parts = pending.split(/\r?\n/);
+    pending = parts.pop() ?? "";
+    if (parts.length > 0) emitLines(parts);
+  };
+  const flush = () => {
+    const tail = decoder.end();
+    if (tail) push(tail);
+    if (!pending) return;
+    const remaining = pending;
+    pending = "";
+    emitLines([remaining]);
+  };
+  stream.on("data", (chunk: Uint8Array | string) => {
+    push(decoder.write(chunk));
+  });
+  stream.on("end", flush);
+  (stream as { on: (event: string, listener: () => void) => unknown }).on("close", flush);
+}
+
+export function formatSpawnFailureMessage(details: SpawnFailureDetails, fallback = "Failed to start runtime"): string {
+  const suffix = details.errno
+    ? `stage=${details.spawnStage}, errno=${details.errno}`
+    : `stage=${details.spawnStage}`;
+  return `${fallback} (${suffix})`;
+}
 
 const WINDOWS_SUPERVISED_MIN_TIMEOUT_MS = 30_000;
 
@@ -159,6 +316,7 @@ export function spawnAgentProcess(command: string, args: string[], opts: AgentSp
     } catch (error) {
       stdinServer?.close();
       stdinProxy?.destroy();
+      classifySpawnError(error, opts.cwd, "supervisor_powershell");
       throw error;
     }
     if (stdinProxy) Object.defineProperty(proc, "stdin", { value: stdinProxy });
@@ -167,7 +325,10 @@ export function spawnAgentProcess(command: string, args: string[], opts: AgentSp
       stdinSocket?.destroy();
       stdinProxy?.destroy();
     };
-    proc.once("error", closeStdinBridge);
+    proc.once("error", (error) => {
+      classifySpawnError(error, opts.cwd, "supervisor_powershell");
+      closeStdinBridge();
+    });
     proc.once("exit", closeStdinBridge);
     if (proc.pid) {
       const pid = proc.pid;
@@ -179,15 +340,20 @@ export function spawnAgentProcess(command: string, args: string[], opts: AgentSp
       });
     }
   } else {
-    proc = spawn(command, args, {
-      cwd: opts.cwd,
-      // stdout/stderr always piped (we read stream-json/JSON-RPC); stdin defaults
-      // to pipe for persistent transports. See AgentSpawnOptions.stdin.
-      stdio: [opts.stdin ?? "pipe", "pipe", "pipe"],
-      env: childEnv,
-      shell: false,
-      detached: isPosix,
-    });
+    try {
+      proc = spawn(command, args, {
+        cwd: opts.cwd,
+        // stdout/stderr always piped (we read stream-json/JSON-RPC); stdin defaults
+        // to pipe for persistent transports. See AgentSpawnOptions.stdin.
+        stdio: [opts.stdin ?? "pipe", "pipe", "pipe"],
+        env: childEnv,
+        shell: false,
+        detached: isPosix,
+      });
+    } catch (error) {
+      classifySpawnError(error, opts.cwd, "target_binary");
+      throw error;
+    }
   }
   proc.stdin?.on("error", () => {});
   return proc;

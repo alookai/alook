@@ -227,6 +227,9 @@ export function onExit(state: ManagerState, event: Extract<ManagerEvent, { type:
   if (event.stripInboxUnread || (event.terminationSemantics === "owner_request" && !agent.resetting)) {
     agent.inbox = agent.inbox.filter((m) => !m.includeWakeFooter);
   }
+  if (event.spawnFailureReason != null && !agent.resetting) {
+    agent.inbox = [];
+  }
 
   if (event.interrupted && !agent.recoveryAttempted && agent.inbox.length === 0) {
     agent.recoveryAttempted = true;

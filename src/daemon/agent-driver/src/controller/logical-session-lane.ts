@@ -17,6 +17,7 @@ import { scrubDriverErrorMessage } from "../internal/errors.js";
 import {
   driverError,
   inputReferences,
+  SpawnStartFailureError,
   StructuredLaneAdmissionError,
   TransientStartFailureError,
 } from "./logical-session-types.js";
@@ -30,6 +31,9 @@ const TRANSIENT_START_ERROR_RE = /\b(?:EOF|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPI
 function isTransientStartError(error: unknown): boolean {
   if (error instanceof TransientStartFailureError) return true;
   if (error instanceof StructuredLaneAdmissionError) return false;
+  if (error instanceof SpawnStartFailureError) {
+    return error.retryable && TRANSIENT_START_ERROR_RE.test(error.message);
+  }
   if (!(error instanceof Error)) return false;
   const code = (error as NodeJS.ErrnoException).code;
   if (typeof code === "string" && DEFINITIVE_OS_ERROR_CODES.has(code)) return false;
@@ -221,6 +225,13 @@ async function openPhysicalLaneOnce<Specs, Id extends BackendId<Specs>>(
     }
     if (admission.reason === "transient_start_failure") {
       throw new TransientStartFailureError(admission.error ?? admission.reason);
+    }
+    if (admission.details) {
+      throw new SpawnStartFailureError(
+        admission.error ?? admission.reason,
+        admission.details,
+        admission.retryable ?? true,
+      );
     }
     throw new Error(admission.error ?? admission.reason);
   }

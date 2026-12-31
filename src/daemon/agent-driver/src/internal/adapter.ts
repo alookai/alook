@@ -121,7 +121,13 @@ export interface LaneSendInput extends LaneStartInput {
 
 export type LaneAdmission =
   | { readonly ok: true; readonly acceptedAs: "prompt" | "steer"; readonly receipt: string }
-  | { readonly ok: false; readonly reason: string; readonly error?: string };
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly error?: string;
+      readonly details?: JsonObject;
+      readonly retryable?: boolean;
+    };
 
 export interface LaneInterruptInput {
   readonly requestId?: string;

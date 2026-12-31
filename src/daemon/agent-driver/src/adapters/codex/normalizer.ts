@@ -162,6 +162,29 @@ function codexErrorInfoCode(value: unknown, fallback: string): string {
     : fallback;
 }
 
+const CODEX_CHATGPT_UNSUPPORTED_MODEL_PHRASE =
+  "not supported when using codex with a chatgpt account";
+const CODEX_UNSUPPORTED_MODEL_GUIDANCE = "Choose a supported model in Bot Settings.";
+
+function codexUnsupportedModelEvent(
+  rawMessage: unknown,
+): Extract<AdapterEvent, { kind: "error" }> | null {
+  if (typeof rawMessage !== "string") return null;
+  const lower = rawMessage.toLowerCase();
+  if (!lower.includes(CODEX_CHATGPT_UNSUPPORTED_MODEL_PHRASE)) return null;
+  const trimmed = rawMessage.trim();
+  const message = lower.includes("bot settings")
+    ? trimmed
+    : `${trimmed.endsWith(".") ? trimmed : `${trimmed}.`} ${CODEX_UNSUPPORTED_MODEL_GUIDANCE}`;
+  return {
+    kind: "error",
+    code: "codex.unsupported_model",
+    category: "configuration",
+    retryable: false,
+    message,
+  };
+}
+
 function codexRpcErrorCode(value: unknown): string {
   return typeof value === "number" && Number.isSafeInteger(value)
     ? `codex.rpc.${value}`
@@ -393,6 +416,8 @@ export class CodexEventNormalizer {
     }
 
     if (msg?.error && msg.id !== undefined) {
+      const unsupported = codexUnsupportedModelEvent(msg.error?.message);
+      if (unsupported) return [unsupported];
       return [{
         kind: "error",
         code: codexRpcErrorCode(msg.error?.code),
@@ -502,13 +527,14 @@ export class CodexEventNormalizer {
         const prefix = fallback ? [fallback] : [];
         if (params.turn.status === "failed") {
           const error = params.turn.error;
+          const errorEvent = codexUnsupportedModelEvent(error?.message) ?? {
+            kind: "error" as const,
+            code: codexErrorInfoCode(error?.codexErrorInfo, "codex.turn_failed"),
+            message: error?.message ?? "Codex turn failed",
+          };
           return [
             ...prefix,
-            {
-              kind: "error",
-              code: codexErrorInfoCode(error?.codexErrorInfo, "codex.turn_failed"),
-              message: error?.message ?? "Codex turn failed",
-            },
+            errorEvent,
             { kind: "turn_end", sessionId: this.threadId ?? undefined, turnOwner: this.turnReceipt(params.threadId, params.turn.id), outcome: "failed" },
           ];
         }
@@ -527,15 +553,19 @@ export class CodexEventNormalizer {
         ];
       }
 
-      case "error":
+      case "error": {
         if (params?.willRetry === true) {
           return [{ kind: "runtime_recovery", stage: "retrying", source: "codex_stream" }];
         }
+        const rawMessage = params?.error?.message ?? params?.message;
+        const unsupported = codexUnsupportedModelEvent(rawMessage);
+        if (unsupported) return [unsupported];
         return [{
           kind: "error",
           code: codexErrorInfoCode(params?.error?.codexErrorInfo, "codex.error"),
-          message: params?.error?.message ?? params?.message ?? "Codex error",
+          message: rawMessage ?? "Codex error",
         }];
+      }
 
       case "account/rateLimits/updated":
         return this.mergeQuotaSnapshots(params);

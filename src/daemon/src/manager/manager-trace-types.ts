@@ -325,6 +325,8 @@ export interface ManagerRuntimeOpts {
     accountId?: string | null;
     resetsAt?: string;
     hasCustomEndpoint?: boolean;
+    spawnStage?: string;
+    errno?: string;
   }) => void;
   canRunBackgroundWake?: (agentId: string, source: "maintain_idle_memory") => boolean;
   onBotAuditEvent?: (

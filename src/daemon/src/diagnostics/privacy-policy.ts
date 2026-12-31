@@ -52,7 +52,11 @@ export const DAEMON_LOG_DIAGNOSTIC_POLICY: readonly DaemonLogPolicyEntry[] = [
     agentId: AGENT, runtime: RUNTIME, model: string(256, { scrub: true }),
   } },
   { header: "@alook/daemon:manager", message: "spawn failed", scope: "target", fields: {
-    agentId: AGENT, runtime: RUNTIME, reason: string(64, { scrub: true }),
+    agentId: AGENT,
+    runtime: RUNTIME,
+    reason: string(64, { scrub: true }),
+    spawnStage: string(32, { values: ["supervisor_powershell", "target_binary", "cwd"] }),
+    errno: string(32, { scrub: true }),
   } },
   { header: "@alook/daemon:manager", message: "runtime stderr", scope: "target", fields: {
     agentId: AGENT, runtime: RUNTIME, text: string(65_536, { scrub: true }),

@@ -1084,4 +1084,79 @@ describe("CodexEventNormalizer — thread/tokenUsage/updated fallback", () => {
       { kind: "turn_end", sessionId: "fresh-thread", turnOwner: "codex:fresh-thread:t1", outcome: "success" },
     ]);
   });
+
+  it("classifies ChatGPT unsupported-model errors across turn/completed, error notifications, and RPC responses", () => {
+    const n = new CodexEventNormalizer();
+    adoptRootTurn(n, "th_model", "turn_1");
+    const rawMsg = "The 'o3-pro' model is not supported when using Codex with a ChatGPT account.";
+
+    // 1. turn/completed failed (even when codexErrorInfo is badRequest/other)
+    const completed = n.normalizeLine(notify("turn/completed", {
+      threadId: "th_model",
+      turn: {
+        id: "turn_1",
+        status: "failed",
+        error: { codexErrorInfo: "badRequest", message: rawMsg },
+      },
+    }));
+    expect(completed).toEqual([
+      {
+        kind: "error",
+        code: "codex.unsupported_model",
+        category: "configuration",
+        retryable: false,
+        message: `${rawMsg} Choose a supported model in Bot Settings.`,
+      },
+      { kind: "turn_end", sessionId: "th_model", turnOwner: "codex:th_model:turn_1", outcome: "failed" },
+    ]);
+
+    // 2. case "error" notification (including codexErrorInfo: "other")
+    const notif = n.normalizeLine(notify("error", {
+      willRetry: false,
+      error: {
+        codexErrorInfo: "other",
+        message: "The 'gpt-5-codex-legacy' model is not supported when using Codex with a ChatGPT account",
+      },
+    }));
+    expect(notif).toEqual([
+      {
+        kind: "error",
+        code: "codex.unsupported_model",
+        category: "configuration",
+        retryable: false,
+        message: "The 'gpt-5-codex-legacy' model is not supported when using Codex with a ChatGPT account. Choose a supported model in Bot Settings.",
+      },
+    ]);
+
+    // 3. JSON-RPC error response
+    const rpc = n.normalizeLine(JSON.stringify({
+      jsonrpc: "2.0",
+      id: 7,
+      error: { code: -32602, message: rawMsg },
+    }));
+    expect(rpc).toEqual([
+      {
+        kind: "error",
+        code: "codex.unsupported_model",
+        category: "configuration",
+        retryable: false,
+        message: `${rawMsg} Choose a supported model in Bot Settings.`,
+      },
+    ]);
+
+    // 4. Does not duplicate Bot Settings guidance when already present and handles 20k-char input in linear time
+    const padded = `${"x".repeat(20_000)} ${rawMsg} Choose a supported model in Bot Settings.`;
+    const started = performance.now();
+    const longEvent = n.normalizeLine(notify("error", { error: { message: padded } }));
+    expect(performance.now() - started).toBeLessThan(100);
+    expect(longEvent).toEqual([
+      {
+        kind: "error",
+        code: "codex.unsupported_model",
+        category: "configuration",
+        retryable: false,
+        message: padded,
+      },
+    ]);
+  });
 });

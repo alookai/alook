@@ -1012,4 +1012,27 @@ describe("AccountAutoSwitchCoordinator", () => {
     expect(freshClrRes.minRemainingPercent).toBe(89);
     expect(coordinator.getCachedQuota("agy", "acc_clr")?.minRemainingPercent).toBe(89);
   });
+
+  it("never triggers account cooldown or auto-switch on codex.unsupported_model", async () => {
+    const root = makeTmp();
+    const store = new AccountStore({ alookHome: join(root, ".alook"), hostHomeDir: root });
+    store.addOrUpdateAccount("codex", { id: "acc_alt", label: "Alt" });
+    store.setPolicy("codex", { autoSwitchEnabled: true, switchThresholdPercent: 5 });
+    const onAccountSwitched = vi.fn();
+    const coordinator = new AccountAutoSwitchCoordinator({
+      store,
+      onAccountSwitched,
+      probeQuota: async () => quotaWithRemaining(80),
+    });
+
+    await expect(coordinator.handleRuntimeError({
+      backendId: "codex-cli",
+      code: "codex.unsupported_model",
+      message: "The 'o3-pro' model is not supported when using Codex with a ChatGPT account. Choose a supported model in Bot Settings.",
+      accountId: null,
+    })).resolves.toBe(false);
+    expect(store.getState("codex").activeAccountId).toBeNull();
+    expect(store.getState("codex").defaultCooldownUntil).toBeUndefined();
+    expect(onAccountSwitched).not.toHaveBeenCalled();
+  });
 });

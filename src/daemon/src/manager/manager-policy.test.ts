@@ -2072,4 +2072,23 @@ describe("idle memory maintenance dirty flag and circuit-breaker", () => {
       expect.objectContaining({ type: "spawn", agentId: "bot-daily" }),
     ]);
   });
+
+  it("drops residual non-reset inbox on spawnFailureReason exit to prevent synchronous respawn loops", () => {
+    let s = createInitialManagerState();
+    s = reduceManager(s, { type: "register", agentId: "a" }).state;
+    // Initial wake transitions idle -> starting; second queued event lands in inbox during starting
+    s = wake(s, { id: "m1", text: "first" }, 10).state;
+    s = wake(s, { id: "m2", text: "queued burst" }, 11).state;
+    expect(s.agents.a.inbox).toHaveLength(1);
+
+    const exited = reduceManager(s, {
+      type: "exit",
+      agentId: "a",
+      spawnFailureReason: "failed_to_start",
+      nowMs: 12,
+    });
+    expect(exited.effects).toEqual([]);
+    expect(exited.state.agents.a.status).toBe("idle");
+    expect(exited.state.agents.a.inbox).toEqual([]);
+  });
 });

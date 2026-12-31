@@ -80,6 +80,7 @@ const KNOWN_BOT_ERROR_TITLES: ReadonlyMap<string, string> = new Map([
   ["rate_limited", "Too many requests — try again soon"],
   ["quota_exhausted", "Usage limit exceeded"],
   ["model_not_found", "Model not found"],
+  ["unsupported_model", "Model not supported"],
   ["usage_limit_exceeded", "Usage limit exceeded"],
   ["unauthorized", "Sign-in required"],
   ["authentication_required", "Sign-in required"],
@@ -230,6 +231,7 @@ const ACTIONABLE_BOT_ERROR_SUFFIXES = new Set([
   "usage_limit_exceeded",
   "quota_exhausted",
   "rate_limited",
+  "unsupported_model",
 ]);
 
 function isActionableBotErrorCode(code: string): boolean {

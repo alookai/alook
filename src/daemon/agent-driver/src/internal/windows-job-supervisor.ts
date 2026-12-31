@@ -11,6 +11,7 @@ export const WINDOWS_JOB_ASSEMBLY_ENV = "ALOOK_WINDOWS_JOB_ASSEMBLY";
 export const WINDOWS_JOB_ENV_COUNT_ENV = "ALOOK_WINDOWS_JOB_ENV_COUNT";
 export const WINDOWS_JOB_ENV_CHUNK_PREFIX = "ALOOK_WINDOWS_JOB_ENV_CHUNK_";
 export const WINDOWS_JOB_ENV_CHUNK_SIZE = 16_384;
+export const WINDOWS_RUNNER_SPAWN_ERROR_PREFIX = "__ALOOK_SPAWN_ERROR__ ";
 const WINDOWS_JOB_PRIVATE_ENV =
   /^ALOOK_WINDOWS_JOB_(?:NODE|PAYLOAD|RUNNER|STDIN_PIPE|TRACE|ASSEMBLY|ENV_COUNT|ENV_CHUNK_[0-9]+)$/i;
 
@@ -114,22 +115,41 @@ const targetEnv = (() => {
 for (const key of Object.keys(process.env)) {
   if (privateEnvironment.test(key)) delete process.env[key];
 }
+const reportSpawnError = (e) => {
+  const { statSync, accessSync, constants: fsConstants } = require('node:fs');
+  const rawCode = typeof e?.code === 'string' ? e.code.trim().toUpperCase() : '';
+  const errno = /^[A-Z0-9_]{1,32}$/.test(rawCode) ? rawCode : '';
+  let stage = 'target_binary';
+  try {
+    const st = statSync(p.cwd);
+    if (!st.isDirectory()) stage = 'cwd';
+    else accessSync(p.cwd, fsConstants.R_OK);
+  } catch {
+    stage = 'cwd';
+  }
+  console.error('${WINDOWS_RUNNER_SPAWN_ERROR_PREFIX}' + JSON.stringify(errno ? { stage, errno } : { stage }));
+  console.error(e);
+  process.exitCode = 1;
+};
 const run = (stdin) => {
-  const c = spawn(p.command, p.args, {
-    cwd: p.cwd,
-    env: targetEnv,
-    shell: p.shell,
-    stdio: [stdin, 'inherit', 'inherit'],
-    windowsHide: true,
-  });
+  let c;
+  try {
+    c = spawn(p.command, p.args, {
+      cwd: p.cwd,
+      env: targetEnv,
+      shell: p.shell,
+      stdio: [stdin, 'inherit', 'inherit'],
+      windowsHide: true,
+    });
+  } catch (e) {
+    reportSpawnError(e);
+    return;
+  }
   c.once('spawn', () => {
     mark('target-spawn', c.pid);
     if (stdin !== 'ignore') stdin.unref();
   });
-  c.once('error', (e) => {
-    console.error(e);
-    process.exitCode = 1;
-  });
+  c.once('error', reportSpawnError);
   c.once('exit', (code, signal) => {
     process.exitCode = signal ? 1 : (code ?? 1);
   });

@@ -1,6 +1,6 @@
 
 import { EventEmitter } from "events";
-import { Utf8LineFramer, Utf8TextDecoder } from "../internal/utf8-lines.js";
+import { Utf8LineFramer } from "../internal/utf8-lines.js";
 import type {
   BackendConfig,
   AdapterLaunchContext,
@@ -21,7 +21,17 @@ import type {
   RuntimeSettingsUpdateResult,
 } from "../contract.js";
 import { combineAbortSignals } from "../internal/cli-transport.js";
-import { killProcessTree, SESSION_STOP_GRACE_MS } from "../internal/kill-tree.js";
+import {
+  attachWindowsRunnerStderrConsumer,
+  classifySpawnErrorIfErrno,
+  formatSpawnFailureMessage,
+  getSpawnFailureDetails,
+  isDefinitiveSpawnErrno,
+  killProcessTree,
+  SESSION_STOP_GRACE_MS,
+  toSpawnFailureJsonDetails,
+  type SpawnFailureDetails,
+} from "../internal/kill-tree.js";
 
 const DEFAULT_PROMPT_ADMISSION_TIMEOUT_MS = 60_000;
 
@@ -67,6 +77,8 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
   private spawnPromise?: Promise<SpawnedProcess>;
   private stopPromise?: Promise<void>;
   private pendingInterrupt?: PendingInterrupt;
+  private spawnFailureDetails?: SpawnFailureDetails;
+  private initialStartComplete = false;
   private pendingPromptAdmission?: {
     resolve(admission: LaneAdmission): void;
     timer?: ReturnType<typeof setTimeout>;
@@ -133,7 +145,25 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
         return { ok: false, reason: "closed", error: "runtime lane stopped during spawn" };
       }
       this.settlePendingInterrupt(false);
-      this.settlePendingPrompt({ ok: false, reason: "runtime_error", error: String(error) });
+      const details = getSpawnFailureDetails(error)
+        ?? this.spawnFailureDetails
+        ?? classifySpawnErrorIfErrno(
+          error,
+          this.ctx.workingDirectory,
+          process.platform === "win32" ? "supervisor_powershell" : "target_binary",
+        );
+      const spawnMeta = details
+        ? {
+            details: toSpawnFailureJsonDetails(details),
+            retryable: !isDefinitiveSpawnErrno(details.errno),
+          }
+        : {};
+      this.settlePendingPrompt({
+        ok: false,
+        reason: "runtime_error",
+        error: details ? formatSpawnFailureMessage(details) : String(error),
+        ...spawnMeta,
+      });
       throw error;
     } finally {
       if (spawnPromise && this.spawnPromise === spawnPromise) this.spawnPromise = undefined;
@@ -150,8 +180,12 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
       this.settlePendingPrompt(rejection);
       return pendingAuthority ?? rejection;
     }
-    return pendingAuthority
-      ?? this.admitPrompt(input.terminalOwner, `${this.driver.id}:process:${proc.pid ?? this.ctx.launchId}`);
+    const fallbackReceipt = `${this.driver.id}:process:${proc.pid ?? this.ctx.launchId}`;
+    const admissionPromise = pendingAuthority ?? this.admitPrompt(input.terminalOwner, fallbackReceipt);
+    return admissionPromise.then((admission) => {
+      if (admission.ok) this.initialStartComplete = true;
+      return admission;
+    });
   }
 
   async send(input: LaneSendInput): Promise<LaneAdmission> {
@@ -301,7 +335,6 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
 
   private attachProcess(proc: SpawnedProcessHandle): void {
     const stdout = new Utf8LineFramer();
-    const stderr = new Utf8TextDecoder();
     proc.stdout?.on("data", (chunk) => {
       this.events.emit("stdout", chunk.toString());
       const lines = stdout.write(chunk);
@@ -332,13 +365,13 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
         }
       }
     });
-    proc.stderr?.on("data", (chunk) => {
-      const text = stderr.write(chunk).trim();
-      if (text) this.events.emit("stderr", text);
-    });
-    proc.stderr?.on("end", () => {
-      const text = stderr.end().trim();
-      if (text) this.events.emit("stderr", text);
+    attachWindowsRunnerStderrConsumer(proc.stderr, {
+      onSpawnError: (details) => {
+        this.spawnFailureDetails ??= details;
+      },
+      onVisibleText: (visible) => {
+        this.events.emit("stderr", visible);
+      },
     });
     proc.stdin?.on?.("error", (err) => {
       if (this.closed) return;
@@ -348,11 +381,43 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
       if (this.events.listenerCount("error") > 0) this.events.emit("error", normalized);
     });
     proc.on("error", (err) => {
-      this.settlePendingPrompt({ ok: false, reason: "runtime_error", error: String(err) });
+      const details = getSpawnFailureDetails(err)
+        ?? this.spawnFailureDetails
+        ?? classifySpawnErrorIfErrno(
+          err,
+          this.ctx.workingDirectory,
+          process.platform === "win32" ? "supervisor_powershell" : "target_binary",
+        );
+      if (details) this.spawnFailureDetails ??= details;
+      const spawnMeta = details
+        ? {
+            details: toSpawnFailureJsonDetails(details),
+            retryable: !isDefinitiveSpawnErrno(details.errno),
+          }
+        : {};
+      this.settlePendingPrompt({
+        ok: false,
+        reason: "runtime_error",
+        error: details ? formatSpawnFailureMessage(details) : String(err),
+        ...spawnMeta,
+      });
       this.events.emit("error", err);
     });
     proc.on("exit", (code, signal) => {
-      this.settlePendingPrompt({ ok: false, reason: "closed", error: "runtime exited before command admission" });
+      const details = this.spawnFailureDetails;
+      const hadPendingAdmission = Boolean(this.pendingPromptAdmission);
+      if (details) {
+        this.settlePendingPrompt({
+          ok: false,
+          reason: "runtime_error",
+          error: formatSpawnFailureMessage(details),
+          details: toSpawnFailureJsonDetails(details),
+          retryable: !isDefinitiveSpawnErrno(details.errno),
+        });
+        if (!this.initialStartComplete && hadPendingAdmission) return;
+      } else {
+        this.settlePendingPrompt({ ok: false, reason: "closed", error: "runtime exited before command admission" });
+      }
       this.events.emit("exit", { code, signal, reason: this.requestedStopReason ? "requested" : "runtime_exit" });
     });
   }

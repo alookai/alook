@@ -7,6 +7,8 @@ import {
   AUTH_WAKE_COOLDOWN_CEILING_MS,
   isCustomEndpointConfig,
   RESET_HINT_BUFFER_MS,
+  SPAWN_FAILURE_BACKOFF_MS,
+  SPAWN_RAPID_FAILURE_WINDOW_MS,
   WAKE_COOLDOWN_BACKOFF_MS,
   WakeCooldownController,
 } from "./wake-cooldown.js";
@@ -16,6 +18,7 @@ import { LocalTriggerManager } from "../triggers/manager.js";
 import { AgentRouter } from "../manager/agent-router.js";
 import { LocalMachineService } from "./local-machine-service.js";
 import { AgentProcessManager, type DaemonAgentSession } from "../manager/manager-runtime.js";
+import { WakeCoordinator } from "../manager/wake-coordinator.js";
 import { createDaemonRecovery } from "./daemon-recovery.js";
 import { createDaemonWakeCooldown } from "./daemon-manager-wiring.js";
 
@@ -602,6 +605,344 @@ describe("Daemon background-wake cooldown gates", () => {
     } finally {
       globalThis.fetch = origFetch;
       await mgr.stopAll();
+    }
+  });
+
+  it("arms per-agent spawn_failure backoff on definitive OS EPERM and rapid failed_to_start without affecting siblings or codex.unsupported_model", async () => {
+    let nowMs = Date.parse("2026-12-31T03:00:00.000Z");
+    const cooldown = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "codex-cli", accountId: "acc_1", hasCustomEndpoint: false }),
+      now: () => nowMs,
+      log: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+    });
+
+    // codex.unsupported_model is non-retryable configuration error -> never arms wake cooldown
+    expect(cooldown.observeRuntimeError({
+      agentId: "bot_a",
+      backendId: "codex-cli",
+      code: "codex.unsupported_model",
+      message: "The 'o3-pro' model is not supported when using Codex with a ChatGPT account. Choose a supported model in Bot Settings.",
+    })).toBeNull();
+    expect(cooldown.canRunBackgroundWake("bot_a", "cloud_schedule")).toBe(true);
+
+    // Single generic failed_to_start without definitive errno does not arm yet
+    expect(cooldown.observeRuntimeError({
+      agentId: "bot_generic",
+      backendId: "codex-cli",
+      code: "failed_to_start",
+      message: "Launch failed (failed_to_start)",
+    })).toBeNull();
+    // Second rapid generic failed_to_start within 60s arms per-agent backoff
+    nowMs += SPAWN_RAPID_FAILURE_WINDOW_MS - 1_000;
+    const rapidArmed = cooldown.observeRuntimeError({
+      agentId: "bot_generic",
+      backendId: "codex-cli",
+      code: "failed_to_start",
+      message: "Launch failed (failed_to_start)",
+    });
+    expect(rapidArmed).toMatchObject({ kind: "spawn_failure", code: "failed_to_start", consecutiveFailures: 1 });
+    expect(cooldown.canRunBackgroundWake("bot_generic", "local_trigger")).toBe(false);
+    expect(cooldown.canRunBackgroundWake("bot_sibling", "local_trigger")).toBe(true);
+
+    // Definitive OS EPERM arms immediately and escalates [15s, 60s, 5m, 15m] strictly per-agent
+    for (let i = 0; i < SPAWN_FAILURE_BACKOFF_MS.length; i += 1) {
+      const entry = cooldown.observeRuntimeError({
+        agentId: "bot_win",
+        backendId: "codex-cli",
+        code: "failed_to_start",
+        message: "Failed to start runtime (stage=supervisor_powershell, errno=EPERM)",
+        spawnStage: "supervisor_powershell",
+        errno: "EPERM",
+      });
+      expect(entry?.kind).toBe("spawn_failure");
+      expect(entry?.untilMs).toBe(nowMs + SPAWN_FAILURE_BACKOFF_MS[i]!);
+      expect(cooldown.canRunBackgroundWake("bot_win", "cloud_schedule")).toBe(false);
+      // Sibling on the exact same backend/account is strictly unaffected
+      expect(cooldown.canRunBackgroundWake("bot_sibling", "cloud_schedule")).toBe(true);
+    }
+
+    // Turn success and clearAgent clear both active cooldown and rapid failure window
+    cooldown.observeTurnSuccess("bot_win");
+    expect(cooldown.canRunBackgroundWake("bot_win", "cloud_schedule")).toBe(true);
+    cooldown.clearAgent("bot_generic");
+    expect(cooldown.canRunBackgroundWake("bot_generic", "local_trigger")).toBe(true);
+
+    // End-to-end manager teardown check: failed_to_start details -> telemetry, audit, and cooldown arming
+    const opEvents: Array<{ errorCode?: string; target?: string }> = [];
+    const auditEvents: Array<{ kind: string; payload: { code?: string } }> = [];
+    const mgr = new AgentProcessManager({
+      driverFor: () => ({ id: "codex-cli" }) as never,
+      baseContextFor: (agentId) => ({ agentId, workingDirectory: tmpdir() }),
+      onOpTelemetry: (ev) => { opEvents.push({ errorCode: ev.errorCode, target: ev.target }); },
+      onBotAuditEvent: (_id, ev) => { auditEvents.push(ev as never); },
+      onRuntimeError: (info) => { cooldown.observeRuntimeError(info); },
+      sessionFactory: () => {
+        const closedResult = {
+          outcome: "failed_to_start" as const,
+          requested: false as const,
+          error: {
+            category: "process" as const,
+            code: "failed_to_start",
+            message: "Failed to start runtime (stage=supervisor_powershell, errno=EPERM)",
+            retryable: false,
+            details: { spawnStage: "supervisor_powershell", errno: "EPERM" },
+          },
+          cleanup: { status: "released" as const },
+        };
+        const session = {
+          backend: "codex-cli",
+          sessionInstanceId: "si_eperm",
+          events: (async function* () {
+            yield {
+              sequence: 1,
+              sessionInstanceId: "si_eperm",
+              at: nowMs,
+              type: "session_failed",
+              error: closedResult.error,
+            };
+            yield {
+              sequence: 2,
+              sessionInstanceId: "si_eperm",
+              at: nowMs,
+              type: "session_closed",
+              result: closedResult,
+            };
+          })() as never,
+          closed: Promise.resolve(closedResult),
+          start: async () => ({
+            status: "rejected",
+            reason: "runtime_unavailable",
+            error: closedResult.error,
+          }),
+          send: async () => ({ status: "rejected", reason: "closed" }),
+          interrupt: async () => ({ status: "closed" }),
+          stop: async () => ({ status: "closed", result: closedResult }),
+          snapshot: () => ({ state: "closed", diagnostics: {} }) as never,
+        } as unknown as DaemonAgentSession;
+        return session;
+      },
+      logger: {
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+        debug: vi.fn(),
+        child: () => ({
+          info: vi.fn(),
+          warn: vi.fn(),
+          error: vi.fn(),
+          debug: vi.fn(),
+        }),
+      } as never,
+    });
+    try {
+      mgr.register("bot_mgr_eperm", {
+        runtimeConfig: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+      });
+      mgr.deliver("bot_mgr_eperm", { id: "m1", text: "hi" });
+      await vi.waitFor(() => expect(opEvents.some((e) => e.target === "spawn")).toBe(true));
+      expect(opEvents.find((e) => e.target === "spawn")?.errorCode).toBe("spawn.supervisor_powershell.eperm");
+      expect(auditEvents.find((e) => e.kind === "error")?.payload.code).toBe("failed_to_start");
+      expect(cooldown.canRunBackgroundWake("bot_mgr_eperm", "cloud_schedule")).toBe(false);
+    } finally {
+      await mgr.stopAll();
+    }
+  });
+
+  it("releases queued unread launchIds on failedOpen and failed_to_start teardown without wedging wakes", async () => {
+    const dropped: Array<{ agentId: string; launchId?: string; retryable?: boolean }> = [];
+    const coord = new WakeCoordinator();
+    let rejectOpen: ((err: Error) => void) | null = null;
+    const callsByAgent = new Map<string, number>();
+    const deliveredTexts: string[] = [];
+
+    const makeSuccessSession = (id: string): DaemonAgentSession => {
+      let resolveStop!: () => void;
+      const stopped = new Promise<void>((resolve) => { resolveStop = resolve; });
+      const stoppedResult = {
+        outcome: "stopped" as const,
+        requested: true as const,
+        exitCode: 0,
+        signal: null,
+        cleanup: { status: "released" as const },
+      };
+      return {
+        backend: "codex-cli",
+        sessionInstanceId: `si_ok_${id}`,
+        events: (async function* () {
+          await stopped;
+          yield {
+            sequence: 1,
+            sessionInstanceId: `si_ok_${id}`,
+            at: 1000,
+            type: "session_closed",
+            result: stoppedResult,
+          };
+        })() as never,
+        closed: stopped.then(() => stoppedResult),
+        start: async (input: { text: string }) => {
+          deliveredTexts.push(input.text);
+          return { status: "accepted", acceptedAs: "prompt" };
+        },
+        send: async (input: { text: string }) => {
+          deliveredTexts.push(input.text);
+          return { status: "accepted", acceptedAs: "prompt" };
+        },
+        interrupt: async () => ({ status: "closed" }),
+        stop: async () => {
+          resolveStop();
+          return { status: "closed", result: stoppedResult };
+        },
+        snapshot: () => ({ state: "running", diagnostics: {} }) as never,
+      } as unknown as DaemonAgentSession;
+    };
+
+    const wakeConfig = {
+      version: 1 as const,
+      runtime: "codex-cli" as const,
+      model: { kind: "default" as const },
+      mode: { kind: "default" as const },
+    };
+
+    const mgr = new AgentProcessManager({
+      driverFor: () => ({ id: "codex-cli" }) as never,
+      baseContextFor: (agentId) => ({ agentId, workingDirectory: tmpdir() }),
+      onUnreadDropped: (agentId, launchId, retryable) => {
+        dropped.push({ agentId, launchId, retryable });
+        if (launchId !== undefined) {
+          coord.releaseInFlight(agentId, launchId, retryable === true);
+        }
+      },
+      sessionFactory: ({ agentId }) => {
+        const n = (callsByAgent.get(agentId) ?? 0) + 1;
+        callsByAgent.set(agentId, n);
+        if (agentId === "bot_wake_open" && n === 1) {
+          return new Promise<DaemonAgentSession>((_resolve, reject) => {
+            rejectOpen = reject;
+          });
+        }
+        if (agentId === "bot_wake_td" && n === 1) {
+          const closedResult = {
+            outcome: "failed_to_start" as const,
+            requested: false as const,
+            error: {
+              category: "process" as const,
+              code: "failed_to_start",
+              message: "Failed to start runtime (stage=supervisor_powershell, errno=EPERM)",
+              retryable: false,
+              details: { spawnStage: "supervisor_powershell", errno: "EPERM" },
+            },
+            cleanup: { status: "released" as const },
+          };
+          let resolveClose!: () => void;
+          const closeGate = new Promise<void>((resolve) => { resolveClose = resolve; });
+          return {
+            backend: "codex-cli",
+            sessionInstanceId: "si_teardown_fail",
+            events: (async function* () {
+              await closeGate;
+              yield {
+                sequence: 1,
+                sessionInstanceId: "si_teardown_fail",
+                at: 1000,
+                type: "session_failed",
+                error: closedResult.error,
+              };
+              yield {
+                sequence: 2,
+                sessionInstanceId: "si_teardown_fail",
+                at: 1000,
+                type: "session_closed",
+                result: closedResult,
+              };
+            })() as never,
+            closed: closeGate.then(() => closedResult),
+            start: async () => {
+              await coord.run(
+                {
+                  type: "agent:wake",
+                  agentId: "bot_wake_td",
+                  config: wakeConfig,
+                  unreadNotice: { kind: "unread_notice", channel: "/srv/ch", latestSeq: 2 },
+                  launchId: "l_td_2",
+                },
+                (cmd) => {
+                  mgr.deliver(cmd.agentId, {
+                    id: `m_${cmd.launchId}`,
+                    text: "wake-td-2",
+                    includeWakeFooter: true,
+                    unreadLaunchId: cmd.launchId,
+                  });
+                },
+              );
+              resolveClose();
+              return {
+                status: "rejected" as const,
+                reason: "runtime_unavailable" as const,
+                error: closedResult.error,
+              };
+            },
+            send: async () => ({ status: "rejected", reason: "closed" }),
+            interrupt: async () => ({ status: "closed" }),
+            stop: async () => ({ status: "closed", result: closedResult }),
+            snapshot: () => ({ state: "closed", diagnostics: {} }) as never,
+          } as unknown as DaemonAgentSession;
+        }
+        return makeSuccessSession(`${agentId}_${n}`);
+      },
+      logger: {
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+        debug: vi.fn(),
+        child: () => ({
+          info: vi.fn(),
+          warn: vi.fn(),
+          error: vi.fn(),
+          debug: vi.fn(),
+        }),
+      } as never,
+    });
+
+    try {
+      mgr.register("bot_wake_open", { runtimeConfig: wakeConfig });
+      mgr.register("bot_wake_td", { runtimeConfig: wakeConfig });
+
+      // 1. failedOpen: unread wake l2 queued in agent.inbox while non-unread open is pending
+      mgr.deliver("bot_wake_open", { id: "m_bg_1", text: "background-1" });
+      await vi.waitFor(() => expect(rejectOpen).not.toBeNull());
+      const resOpen = await coord.run(
+        {
+          type: "agent:wake",
+          agentId: "bot_wake_open",
+          config: wakeConfig,
+          unreadNotice: { kind: "unread_notice", channel: "/srv/ch", latestSeq: 1 },
+          launchId: "l2",
+        },
+        (cmd) => {
+          mgr.deliver(cmd.agentId, {
+            id: `m_${cmd.launchId}`,
+            text: "wake-l2",
+            includeWakeFooter: true,
+            unreadLaunchId: cmd.launchId,
+          });
+        },
+      );
+      expect(resOpen.state).toBe("accepted");
+      rejectOpen!(new Error("factory open failed"));
+
+      // 2. failed_to_start teardown: unread wake l_td_2 queued in agent.inbox while start fails
+      mgr.deliver("bot_wake_td", { id: "m_bg_2", text: "background-2" });
+
+      await vi.waitFor(() => {
+        expect(dropped.some((d) => d.agentId === "bot_wake_open" && d.launchId === "l2" && d.retryable === true))
+          .toBe(true);
+        expect(dropped.some((d) => d.agentId === "bot_wake_td" && d.launchId === "l_td_2" && d.retryable === true))
+          .toBe(true);
+        expect(deliveredTexts.some((t) => t.includes("wake-l2"))).toBe(true);
+        expect(deliveredTexts.some((t) => t.includes("wake-td-2"))).toBe(true);
+      });
+    } finally {
+      await mgr.stopAll().catch(() => {});
     }
   });
 });
