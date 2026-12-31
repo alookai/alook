@@ -77,17 +77,19 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
       expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1)
 
       const rows = Array.from(card.children) as HTMLElement[]
-      expect(rows.length).toBeGreaterThanOrEqual(2)
+      expect(rows).toHaveLength(3)
 
       const metrics = rows.map((row) => {
         const label = row.querySelector<HTMLElement>('[data-slot="label"]')!
         const tabsList = row.querySelector<HTMLElement>('[data-slot="tabs-list"]')
-        const control = tabsList ?? row.querySelector<HTMLElement>('[role="combobox"], button')!
+        const selectTrigger = row.querySelector<HTMLElement>('[data-slot="select-trigger"]')
+        const control = tabsList ?? selectTrigger!
         const triggers = Array.from(row.querySelectorAll<HTMLElement>('[data-slot="tabs-trigger"]'))
         const rowStyle = getComputedStyle(row)
         expect(rowStyle.borderTopWidth).toBe("0px")
         expect(rowStyle.borderBottomWidth).toBe("0px")
         expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth + 1)
+        expect(control.scrollWidth).toBeLessThanOrEqual(control.clientWidth + 1)
         for (const trigger of triggers) {
           expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1)
         }
@@ -110,12 +112,12 @@ describe("Settings card All-or-Nothing Wrapping geometry (real Chromium)", () =>
         expect(m.stacked).toBe(expectedDirection === "column")
       }
       const tabsMetrics = metrics.filter((m) => m.typography !== null)
-      expect(tabsMetrics.length).toBeGreaterThanOrEqual(2)
-      for (let i = 1; i < tabsMetrics.length; i++) {
-        expect(tabsMetrics[i]!.typography).toEqual(tabsMetrics[0]!.typography)
+      expect(tabsMetrics).toHaveLength(2)
+      expect(tabsMetrics[1]!.typography).toEqual(tabsMetrics[0]!.typography)
+      for (const m of metrics.slice(1)) {
         const edgeDelta = expectedDirection === "column"
-          ? Math.abs(tabsMetrics[0]!.controlLeft - tabsMetrics[i]!.controlLeft)
-          : Math.abs(tabsMetrics[0]!.controlRight - tabsMetrics[i]!.controlRight)
+          ? Math.abs(metrics[0]!.controlLeft - m.controlLeft)
+          : Math.abs(metrics[0]!.controlRight - m.controlRight)
         expect(edgeDelta).toBeLessThanOrEqual(1)
       }
     },

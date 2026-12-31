@@ -2129,6 +2129,7 @@
   "community_settings_account_delete_title": "删除你的账号？",
   "community_settings_advanced_label": "高级",
   "community_settings_advanced_sections_aria": "高级设置分组",
+  "community_settings_appearance_language_label": "语言",
   "community_settings_appearance_palette_aria": "配色方案",
   "community_settings_appearance_palette_label": "配色",
   "community_settings_appearance_style_clean_warm": "Clean Warm",

@@ -15,6 +15,7 @@ import {
   resolveLocaleFromAcceptLanguage,
   resolveLocaleFromLanguages,
   resolveRequestLocale,
+  subscribeLocalePreference,
   toAnalyticsLocaleSlug,
 } from "./locale"
 
@@ -267,5 +268,11 @@ describe("i18n locale resolver", () => {
     expect(navMismatch.runtimeLocale).toBe("en")
     expect(navMismatch.bootRecord.source).toBe("navigator")
     expect(navMismatch.bootRecord.errorCode).toBe("ssr_cookie_drift")
+  })
+
+  it("returns a safe no-op unsubscribe for subscribeLocalePreference outside a browser window", () => {
+    const unsubscribe = subscribeLocalePreference(() => {})
+    expect(typeof unsubscribe).toBe("function")
+    expect(() => unsubscribe()).not.toThrow()
   })
 })

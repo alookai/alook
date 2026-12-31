@@ -41,6 +41,7 @@ export const tid = {
   messageChainFold: "community-message-chain-fold",
   appearanceStyleOption: (stylePack: string) => `community-appearance-style-${stylePack}`,
   appearancePresetOption: (preset: string) => `community-appearance-preset-${preset}`,
+  appearanceLanguageSelect: "community-appearance-language",
   decisionCard: "community-decision-card",
   decisionCardTab: (questionId: string) => `community-decision-card-tab-${questionId}`,
   decisionCardNext: "community-decision-card-next",
