@@ -8,9 +8,58 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
+#[cfg(windows)]
+const EXTERNAL_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(not(windows))]
 const EXTERNAL_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const MIN_EXTERNAL_NODE: (u64, u64, u64) = (22, 12, 0);
 const MAX_EXTERNAL_NODE_CANDIDATES: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExternalProbeFailureReason {
+    StatFailed,
+    ShimUnrecognized,
+    NodeNotFound,
+    NodeTooOld,
+    NodeProbeFailed,
+    DaemonVerFailed,
+    DaemonCapsMissing,
+}
+
+impl ExternalProbeFailureReason {
+    pub(crate) fn as_code(self) -> &'static str {
+        match self {
+            Self::StatFailed => "ext_stat_failed",
+            Self::ShimUnrecognized => "ext_shim_unrecognized",
+            Self::NodeNotFound => "ext_node_not_found",
+            Self::NodeTooOld => "ext_node_too_old",
+            Self::NodeProbeFailed => "ext_node_probe_failed",
+            Self::DaemonVerFailed => "ext_daemon_ver_failed",
+            Self::DaemonCapsMissing => "ext_daemon_caps_missing",
+        }
+    }
+
+    fn priority(self) -> u8 {
+        match self {
+            Self::StatFailed => 1,
+            Self::ShimUnrecognized => 2,
+            Self::NodeNotFound => 3,
+            Self::NodeProbeFailed => 4,
+            Self::NodeTooOld => 5,
+            Self::DaemonVerFailed => 6,
+            Self::DaemonCapsMissing => 7,
+        }
+    }
+}
+
+fn record_external_probe_failure(
+    slot: &mut Option<ExternalProbeFailureReason>,
+    next: ExternalProbeFailureReason,
+) {
+    if slot.is_none_or(|prev| next.priority() > prev.priority()) {
+        *slot = Some(next);
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VerifiedExternalLaunch {
@@ -175,7 +224,7 @@ fn tokenize_shim_text(text: &str) -> Vec<String> {
 }
 
 fn strip_shim_dir_prefix(norm: &str) -> &str {
-    ["$basedir/", "${basedir}/", "%dp0%/", "%~dp0/", "%~dp0", "./"]
+    ["$basedir/", "${basedir}/", "%dp0%/", "%dp0%", "%~dp0/", "%~dp0", "./"]
         .into_iter()
         .find_map(|p| {
             norm.as_bytes()
@@ -483,28 +532,52 @@ fn minimal_probe_env(env: &[(String, String)]) -> Vec<(String, String)> {
     env.iter().filter(|(k, _)| ALLOWED.iter().any(|a| if cfg!(windows) { k.eq_ignore_ascii_case(a) } else { k == a })).cloned().collect()
 }
 fn probe_node_version_cached(
-    node_bin: &Path, probe_env: &[(String, String)], cache: &mut HashMap<PathBuf, Option<String>>,
-) -> Option<String> {
+    node_bin: &Path, probe_env: &[(String, String)],
+    cache: &mut HashMap<PathBuf, Result<String, ExternalProbeFailureReason>>,
+) -> Result<String, ExternalProbeFailureReason> {
     if let Some(cached) = cache.get(node_bin) { return cached.clone(); }
-    let verified = spawn_detached_managed_process(
+    let verified = match spawn_detached_managed_process(
         node_bin, &["--version".into()], probe_env, None, EXTERNAL_PROBE_TIMEOUT, "probe timed out".into(),
-    ).ok().filter(|o| o.success).and_then(|o| {
-        parse_loose_semver(&o.stdout)?.meets_floor(MIN_EXTERNAL_NODE).then(|| o.stdout.trim().trim_start_matches('v').to_string())
-    });
+    ) {
+        Ok(o) if o.success => match parse_loose_semver(&o.stdout) {
+            Some(v) if v.meets_floor(MIN_EXTERNAL_NODE) => Ok(o.stdout.trim().trim_start_matches('v').to_string()),
+            Some(_) => Err(ExternalProbeFailureReason::NodeTooOld),
+            None => Err(ExternalProbeFailureReason::NodeProbeFailed),
+        },
+        _ => Err(ExternalProbeFailureReason::NodeProbeFailed),
+    };
     cache.insert(node_bin.to_path_buf(), verified.clone());
     verified
 }
 fn probe_external_candidate(
     node_bin: &Path, node_version: &str, cli_entry: &Path, probe_env: &[(String, String)],
-) -> Option<VerifiedExternalLaunch> {
-    let run = |args: &[OsString]| spawn_detached_managed_process(node_bin, args, probe_env, None, EXTERNAL_PROBE_TIMEOUT, "probe timed out".into()).ok().filter(|o| o.success);
+) -> Result<VerifiedExternalLaunch, ExternalProbeFailureReason> {
+    let run = |args: &[OsString]| {
+        spawn_detached_managed_process(node_bin, args, probe_env, None, EXTERNAL_PROBE_TIMEOUT, "probe timed out".into())
+            .ok()
+            .filter(|o| o.success)
+    };
     let entry_os = cli_entry.as_os_str().to_os_string();
-    let daemon_version = run(&[entry_os.clone(), "--version".into()])?.stdout.trim().trim_start_matches('v').to_string();
-    parse_managed_semver(&daemon_version)?;
-    let help = run(&[entry_os, "daemon".into(), "start".into(), "--help".into()])?;
+    let Some(ver_out) = run(&[entry_os.clone(), "--version".into()]) else {
+        return Err(ExternalProbeFailureReason::DaemonVerFailed);
+    };
+    let daemon_version = ver_out.stdout.trim().trim_start_matches('v').to_string();
+    if parse_managed_semver(&daemon_version).is_none() {
+        return Err(ExternalProbeFailureReason::DaemonVerFailed);
+    }
+    let Some(help) = run(&[entry_os, "daemon".into(), "start".into(), "--help".into()]) else {
+        return Err(ExternalProbeFailureReason::DaemonCapsMissing);
+    };
     let combined = format!("{}\n{}", help.stdout, help.stderr);
-    if !["--credential-stdin", "--startup-receipt", "--install-source"].iter().all(|f| combined.contains(f)) { return None; }
-    Some(VerifiedExternalLaunch { node_bin: node_bin.to_path_buf(), node_version: node_version.to_string(), cli_entry: cli_entry.to_path_buf(), daemon_version })
+    if !["--credential-stdin", "--startup-receipt", "--install-source"].iter().all(|f| combined.contains(f)) {
+        return Err(ExternalProbeFailureReason::DaemonCapsMissing);
+    }
+    Ok(VerifiedExternalLaunch {
+        node_bin: node_bin.to_path_buf(),
+        node_version: node_version.to_string(),
+        cli_entry: cli_entry.to_path_buf(),
+        daemon_version,
+    })
 }
 pub(crate) fn resolve_external_daemon_outcome_in(managed_root: Option<&Path>, env: &[(String, String)]) -> ExternalDaemonProbeOutcome {
     resolve_external_daemon_outcome_internal(managed_root, env, false)
@@ -526,6 +599,15 @@ fn is_managed_or_desktop_shim(cand: &Path, managed_root: Option<&Path>) -> bool 
     }
     if let Ok(canon) = canonicalize_for_launch(cand) {
         if managed_root.is_some_and(|r| is_inside_dir(&canon, r)) {
+            return true;
+        }
+    } else if let Ok(link_target) = fs::read_link(cand) {
+        let resolved = if link_target.is_absolute() {
+            link_target
+        } else {
+            cand.parent().map_or(link_target.clone(), |p| p.join(&link_target))
+        };
+        if managed_root.is_some_and(|r| is_inside_dir(&resolved, r)) {
             return true;
         }
     }
@@ -555,7 +637,9 @@ fn is_managed_or_desktop_shim(cand: &Path, managed_root: Option<&Path>) -> bool 
     }
     false
 }
-fn resolve_external_daemon_outcome_internal(managed_root: Option<&Path>, env: &[(String, String)], allow_temp: bool) -> ExternalDaemonProbeOutcome {
+fn resolve_external_daemon_outcome_with_stat<F: FnMut(&Path) -> std::io::Result<fs::Metadata>>(
+    managed_root: Option<&Path>, env: &[(String, String)], allow_temp: bool, mut stat_fn: F,
+) -> ExternalDaemonProbeOutcome {
     let Some(path_val) = path_env_value(env).filter(|v| !v.trim().is_empty()) else {
         return ExternalDaemonProbeOutcome::Unavailable {
             reason: "shell_path_missing: Shell PATH is unavailable for external Alook CLI lookup.".into(),
@@ -567,45 +651,62 @@ fn resolve_external_daemon_outcome_internal(managed_root: Option<&Path>, env: &[
         &["alook-daemon"]
     };
     let probe_env = minimal_probe_env(env);
-    let mut node_cache = HashMap::<PathBuf, Option<String>>::new();
-    let (mut seen, mut found_candidate) = (Vec::<(PathBuf, PathBuf)>::new(), false);
+    let mut node_cache = HashMap::<PathBuf, Result<String, ExternalProbeFailureReason>>::new();
+    let (mut seen, mut failure_reason) = (Vec::<(PathBuf, PathBuf)>::new(), None::<ExternalProbeFailureReason>);
     for dir in std::env::split_paths(path_val).filter(|d| is_trusted_absolute_path(d, managed_root, env, allow_temp)) {
         for name in bin_names {
             let cand = dir.join(name);
-            match fs::symlink_metadata(&cand) {
+            match stat_fn(&cand) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(_) => { found_candidate = true; continue; }
+                Err(_) => {
+                    record_external_probe_failure(&mut failure_reason, ExternalProbeFailureReason::StatFailed);
+                    continue;
+                }
                 Ok(_) if is_managed_or_desktop_shim(&cand, managed_root) => continue,
-                Ok(_) => found_candidate = true,
+                Ok(_) => {}
             }
-            let Some((entry, preferred_node)) =
-                resolve_external_cli_target(&cand, managed_root, env, allow_temp)
-            else {
+            let Some((entry, preferred_node)) = resolve_external_cli_target(&cand, managed_root, env, allow_temp) else {
+                record_external_probe_failure(&mut failure_reason, ExternalProbeFailureReason::ShimUnrecognized);
                 continue;
             };
-            for node in resolve_external_node_candidates(
-                &dir,
-                preferred_node.as_deref(),
-                managed_root,
-                env,
-                allow_temp,
-            ) {
+            let nodes = resolve_external_node_candidates(&dir, preferred_node.as_deref(), managed_root, env, allow_temp);
+            if nodes.is_empty() {
+                record_external_probe_failure(&mut failure_reason, ExternalProbeFailureReason::NodeNotFound);
+                continue;
+            }
+            for node in nodes {
                 if seen.iter().any(|(n, e)| n == &node && e == &entry) { continue; }
                 seen.push((node.clone(), entry.clone()));
-                let Some(node_ver) = probe_node_version_cached(&node, &probe_env, &mut node_cache) else { continue };
-                if let Some(v) = probe_external_candidate(&node, &node_ver, &entry, &probe_env) {
-                    return ExternalDaemonProbeOutcome::Verified(v);
+                let node_ver = match probe_node_version_cached(&node, &probe_env, &mut node_cache) {
+                    Ok(v) => v,
+                    Err(reason) => {
+                        record_external_probe_failure(&mut failure_reason, reason);
+                        continue;
+                    }
+                };
+                match probe_external_candidate(&node, &node_ver, &entry, &probe_env) {
+                    Ok(v) => return ExternalDaemonProbeOutcome::Verified(v),
+                    Err(reason) => record_external_probe_failure(&mut failure_reason, reason),
                 }
             }
         }
     }
-    if found_candidate {
+    if let Some(reason_code) = failure_reason {
         ExternalDaemonProbeOutcome::Unavailable {
-            reason: "external_cli_probe_failed: Installed external Alook CLI could not be verified.".into(),
+            reason: format!(
+                "external_cli_probe_failed: {}: Installed external Alook CLI could not be verified.",
+                reason_code.as_code()
+            ),
         }
     } else {
         ExternalDaemonProbeOutcome::Absent
     }
+}
+
+fn resolve_external_daemon_outcome_internal(
+    managed_root: Option<&Path>, env: &[(String, String)], allow_temp: bool,
+) -> ExternalDaemonProbeOutcome {
+    resolve_external_daemon_outcome_with_stat(managed_root, env, allow_temp, |p| fs::symlink_metadata(p))
 }
 
 #[cfg(test)]
@@ -792,7 +893,77 @@ mod tests {
         assert_eq!(extract_npm_shim_entry(&win_dp0_shim), Some(pnpm_entry.clone()));
         assert_eq!(strip_shim_dir_prefix("\u{6d4b}\u{8bd5}/node_modules/@alook/daemon/dist/cli/index.js"), "\u{6d4b}\u{8bd5}/node_modules/@alook/daemon/dist/cli/index.js");
         assert_eq!(strip_shim_dir_prefix("%~dp0node_modules/@alook/daemon/dist/cli/index.js"), "node_modules/@alook/daemon/dist/cli/index.js");
+        assert_eq!(strip_shim_dir_prefix("%dp0%node_modules/@alook/daemon/dist/cli/index.js"), "node_modules/@alook/daemon/dist/cli/index.js");
         assert!(!is_inside_dir_for_platform(&root.join("missing/../outside/a"), &root.join("missing"), false));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn emits_all_seven_zero_pii_external_probe_failure_reasons_and_handles_dangling_managed_symlink() {
+        let root = make_temp_dir("ext-reasons");
+        let managed = root.join("managed");
+        let bin_dir = root.join("bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        let env = vec![("PATH".to_string(), bin_dir.to_string_lossy().into_owned())];
+        let assert_reason = |outcome: ExternalDaemonProbeOutcome, expected: &str| {
+            let ExternalDaemonProbeOutcome::Unavailable { reason } = outcome else {
+                panic!("expected Unavailable({expected}), got {outcome:?}");
+            };
+            assert!(reason.starts_with(&format!("external_cli_probe_failed: {expected}:")), "got: {reason}");
+            assert!(expected.len() <= 24);
+            assert_eq!(crate::native_telemetry::sanitize_analytics_slug(expected), expected);
+            assert!(!reason.contains(&root.to_string_lossy().into_owned()), "path leaked: {reason}");
+        };
+
+        // 1) ext_stat_failed
+        let stat_out = resolve_external_daemon_outcome_with_stat(Some(&managed), &env, true, |_| {
+            Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"))
+        });
+        assert_reason(stat_out, "ext_stat_failed");
+
+        // 2) ext_shim_unrecognized
+        let shim_path = bin_dir.join("alook-daemon");
+        fs::write(&shim_path, "#!/bin/sh\necho custom\n").unwrap();
+        assert_reason(resolve_external_daemon_outcome_internal(Some(&managed), &env, true), "ext_shim_unrecognized");
+        fs::remove_file(&shim_path).unwrap();
+
+        // Dangling symlink pointing inside managed_root is treated as managed -> Absent.
+        std::os::unix::fs::symlink(managed.join("slots/0.1.999/dist/cli/index.js"), &shim_path).unwrap();
+        assert_eq!(resolve_external_daemon_outcome_internal(Some(&managed), &env, true), ExternalDaemonProbeOutcome::Absent);
+        fs::remove_file(&shim_path).unwrap();
+
+        // 3) ext_node_not_found
+        let entry = write_mock_pkg(&root.join("lib/node_modules/@alook/daemon"), "@alook/daemon", "alook-daemon", "dist/cli/index.js", "// ok\n");
+        std::os::unix::fs::symlink(&entry, &shim_path).unwrap();
+        assert_reason(resolve_external_daemon_outcome_internal(Some(&managed), &env, true), "ext_node_not_found");
+
+        // 4) ext_node_probe_failed
+        let fake_node = bin_dir.join("node");
+        fs::write(&fake_node, "#!/bin/sh\nexit 1\n").unwrap();
+        make_executable(&fake_node);
+        assert_reason(resolve_external_daemon_outcome_internal(Some(&managed), &env, true), "ext_node_probe_failed");
+
+        // 5) ext_node_too_old
+        fs::write(&fake_node, "#!/bin/sh\necho v20.19.0\n").unwrap();
+        assert_reason(resolve_external_daemon_outcome_internal(Some(&managed), &env, true), "ext_node_too_old");
+
+        // 6) ext_daemon_ver_failed
+        fs::write(&fake_node, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo v22.14.0; exit 0; fi\nexit 1\n").unwrap();
+        assert_reason(resolve_external_daemon_outcome_internal(Some(&managed), &env, true), "ext_daemon_ver_failed");
+
+        // 7) ext_daemon_caps_missing
+        fs::write(&fake_node, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo v22.14.0; exit 0; fi\nif [ \"$2\" = \"--version\" ]; then echo 0.1.124; exit 0; fi\necho '--credential-stdin'\n").unwrap();
+        assert_reason(resolve_external_daemon_outcome_internal(Some(&managed), &env, true), "ext_daemon_caps_missing");
+
+        // Priority: higher-stage NodeTooOld overrides earlier ShimUnrecognized across PATH dirs.
+        let bad_dir = root.join("bad-bin");
+        fs::create_dir_all(&bad_dir).unwrap();
+        fs::write(bad_dir.join("alook-daemon"), "broken").unwrap();
+        fs::write(&fake_node, "#!/bin/sh\necho v20.19.0\n").unwrap();
+        let multi_env = vec![("PATH".to_string(), format!("{}:{}", bad_dir.display(), bin_dir.display()))];
+        assert_reason(resolve_external_daemon_outcome_internal(Some(&managed), &multi_env, true), "ext_node_too_old");
+
         let _ = fs::remove_dir_all(&root);
     }
 
