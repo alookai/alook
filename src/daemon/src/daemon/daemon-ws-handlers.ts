@@ -21,6 +21,7 @@ import {
   handleRemoteComputerTunnelReq,
   type ComputerProxyController,
 } from "../credentials/proxy-local-computer.js";
+import type { TransferProtectedDirs } from "../credentials/remote-transfer.js";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
@@ -165,6 +166,7 @@ export interface RegisterDaemonWsHandlersDeps {
   peerKeyPinStore?: PeerKeyPinStore;
   replayGuard?: TunnelReplayGuard;
   ownerIngress?: DaemonGateway;
+  protectedTransferDirs?: TransferProtectedDirs;
   onOpTelemetry?: (event: DaemonOpEvent) => void;
   recordPiiTelemetry?: (event: { outcome: "blocked" | "timeout" | "error"; code?: string }) => void;
   revocationSyncRetryDelaysMs?: readonly number[];
@@ -449,6 +451,7 @@ export function registerDaemonWsHandlers(
           }
         : {}),
       signal: reqSignal,
+      protectedDirs: deps.protectedTransferDirs,
       logWarn: (msg, fields) => log.warn(msg, fields),
     }).then(
       (res) => channel.reportMachineTunnelRes(res),

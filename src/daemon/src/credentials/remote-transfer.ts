@@ -2,6 +2,8 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEq
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { DEFAULT_BASE_DIR, daemonsDir } from "../cli/daemon-state.js";
+import { LOCAL_BRIDGE_PATH_ENV, resolveLocalBridgeTokenPath } from "./local-paths.js";
 import { scanAttachmentForPii } from "../pii/attachment-filter.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import {
@@ -15,6 +17,118 @@ const TRANSFER_AAD_PREFIX = "alook-transfer-v1:";
 const TRANSFER_HTTP_TIMEOUT_MS = 25_000;
 const READ_CHUNK_BYTES = 256 * 1024;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+const CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32";
+const WINDOWS_PIPE_RE = /^[\\/]{2}\.[\\/]pipe[\\/]/i;
+const PROTECTED_ALOOK_FILE_RE = new RegExp(
+  "(?:\\.owner-trust\\.json|\\.owner-journal\\.jsonl|\\.credential\\.json|peer-key-pins[^/\\\\]*\\.json"
+    + "|^\\.?e2ee-key[^/\\\\]*\\.json|^\\.?daemon-state\\.json|^\\.?machines\\.json|^\\.?local-bridge\\.token)",
+  "i",
+);
+
+const normPath = (p: string): string => (CASE_INSENSITIVE_FS ? path.resolve(p).toLowerCase() : path.resolve(p));
+const isWithinDir = (target: string, dir: string): boolean =>
+  target === dir || target.startsWith(dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`);
+const isAllowedCloneWorkspace = (target: string, dDir: string): boolean => {
+  const segs = path.relative(dDir, target).split(path.sep);
+  return segs.length >= 4 && Boolean(segs[0]) && segs[1] === "local-clones" && segs[2] === "workspaces";
+};
+const isAllowedMachineCloneWorkspace = (target: string, mDir: string): boolean => {
+  const segs = path.relative(mDir, target).split(path.sep);
+  return segs.length >= 3 && segs[0] === "local-clones" && segs[1] === "workspaces" && Boolean(segs[2]);
+};
+
+export interface TransferProtectedDirs {
+  baseDirs?: readonly string[];
+  daemonDirs?: readonly string[];
+}
+
+async function resolveRealPathWithAncestors(inputPath: string, opLabel: string): Promise<string> {
+  let current = path.resolve(inputPath);
+  const tail: string[] = [];
+  while (true) {
+    try {
+      const real = await fs.promises.realpath(current);
+      return tail.length > 0 ? path.join(real, ...tail.reverse()) : real;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      const parent = path.dirname(current);
+      if ((code === "ENOENT" || code === "ENOTDIR") && parent !== current) {
+        tail.push(path.basename(current));
+        current = parent;
+        continue;
+      }
+      throw mapTransferFsError(opLabel, inputPath, err);
+    }
+  }
+}
+
+export async function assertTransferPathAllowed(
+  targetPath: string,
+  opLabel: string,
+  protectedDirs?: TransferProtectedDirs,
+): Promise<string> {
+  const realTarget = await resolveRealPathWithAncestors(targetPath, opLabel);
+  const resolved = normPath(realTarget);
+  const envHome = process.env.ALOOK_HOME?.trim();
+  const envDataDir = process.env.ALOOK_DATA_DIR?.trim();
+  const envProjRoot = process.env.ALOOK_PROJECT_ROOT?.trim();
+  const extraBases = (protectedDirs?.baseDirs ?? []).map((d) => d.trim()).filter(Boolean);
+  const extraDaemons = (protectedDirs?.daemonDirs ?? []).map((d) => d.trim()).filter(Boolean);
+  const alookHomes = [...new Set([path.join(os.homedir(), ".alook"), ...(envHome ? [envHome] : [])])];
+  const daemonBases = [
+    ...new Set([
+      DEFAULT_BASE_DIR,
+      ...alookHomes.map((h) => path.join(h, "daemon")),
+      ...(envDataDir ? [envDataDir] : []),
+      ...(envProjRoot ? [path.join(envProjRoot, "daemon")] : []),
+      ...extraBases,
+    ]),
+  ];
+  const rawBridge = process.env[LOCAL_BRIDGE_PATH_ENV]?.trim();
+  const nonPipeBridge = rawBridge && !WINDOWS_PIPE_RE.test(rawBridge) ? rawBridge : undefined;
+  const rawBridgeTok = process.env.ALOOK_LOCAL_BRIDGE_TOKEN_PATH?.trim();
+  const bridgePaths = [
+    nonPipeBridge,
+    nonPipeBridge ? resolveLocalBridgeTokenPath({ socketPath: nonPipeBridge }) : undefined,
+    rawBridgeTok && !WINDOWS_PIPE_RE.test(rawBridgeTok) ? rawBridgeTok : undefined,
+  ].filter((v): v is string => Boolean(v));
+  const resolveAll = (dirs: string[]): Promise<string[]> =>
+    Promise.all(
+      [...new Set(dirs)].map(async (d) => normPath(await resolveRealPathWithAncestors(d, opLabel).catch(() => d))),
+    );
+  const [resolvedHomes, blockedDirs, daemonTopDirs, daemonsDirs, machineDirs] = await Promise.all([
+    resolveAll(alookHomes),
+    resolveAll([
+      ...alookHomes.flatMap((h) => [
+        path.join(h, "runtime"),
+        path.join(h, "runtime-homes"),
+        path.join(h, "accounts"),
+        path.join(h, "vouchers"),
+        path.join(h, "vouchers-clones"),
+      ]),
+      ...bridgePaths,
+    ]),
+    resolveAll(daemonBases),
+    resolveAll(daemonBases.map((b) => daemonsDir(b))),
+    resolveAll(extraDaemons),
+  ]);
+  if (
+    blockedDirs.some((dir) => isWithinDir(resolved, dir))
+    || daemonsDirs.some((dir) => isWithinDir(resolved, dir) && !isAllowedCloneWorkspace(resolved, dir))
+    || machineDirs.some((dir) => isWithinDir(resolved, dir) && !isAllowedMachineCloneWorkspace(resolved, dir))
+  ) {
+    throw transferError("permission_denied", `${opLabel}: refusing transfer targeting protected Alook directory.`);
+  }
+  const parent = path.dirname(resolved);
+  if (daemonTopDirs.some((dir) => resolved === dir || parent === dir)) {
+    throw transferError("permission_denied", `${opLabel}: refusing transfer targeting Alook daemon root.`);
+  }
+  const dataRoots = [...resolvedHomes, ...daemonTopDirs, ...machineDirs];
+  if (PROTECTED_ALOOK_FILE_RE.test(path.basename(resolved)) && dataRoots.some((r) => isWithinDir(resolved, r))) {
+    throw transferError("permission_denied", `${opLabel}: refusing transfer targeting protected Alook control file.`);
+  }
+  return realTarget;
+}
 
 export interface RemoteTransferTicket {
   transferId: string;
@@ -199,8 +313,10 @@ export async function readBinaryFileForTransfer(
   opLabel: string,
   maxBytes = REMOTE_TRANSFER_MAX_BYTES,
   pii?: { proxy: PiiProxy; subjectId?: string; subjectIds?: readonly string[] },
+  protectedDirs?: TransferProtectedDirs,
 ): Promise<{ path: string; bytes: Buffer; sha256: string }> {
   const resolved = expandTransferPath(sourceRaw, field);
+  await assertTransferPathAllowed(resolved, opLabel, protectedDirs);
   const noFollow = fs.constants.O_NOFOLLOW ?? 0;
   if (!noFollow) {
     try {
@@ -249,7 +365,12 @@ export async function readBinaryFileForTransfer(
   return { path: resolved, bytes, sha256: sha256Hex(bytes) };
 }
 
-export async function resolveTransferDestination(destRaw: unknown, field: string, opLabel: string, opts?: { sourceFilename?: string; mkdirp?: boolean }): Promise<{ resolved: string; existingMode?: number }> {
+export async function resolveTransferDestination(
+  destRaw: unknown,
+  field: string,
+  opLabel: string,
+  opts?: { sourceFilename?: string; mkdirp?: boolean; protectedDirs?: TransferProtectedDirs },
+): Promise<{ resolved: string; existingMode?: number }> {
   const safeName = sanitizeTransferFilename(opts?.sourceFilename);
   const checkTarget = async (target: string, allowDirJoin: boolean): Promise<{ resolved: string; existingMode?: number }> => {
     try {
@@ -269,6 +390,7 @@ export async function resolveTransferDestination(destRaw: unknown, field: string
     }
   };
   const checked = await checkTarget(expandTransferPath(destRaw, field), true);
+  await assertTransferPathAllowed(checked.resolved, opLabel, opts?.protectedDirs);
   if (!opts?.mkdirp) {
     try {
       if (!(await fs.promises.stat(path.dirname(checked.resolved))).isDirectory()) {
@@ -282,7 +404,19 @@ export async function resolveTransferDestination(destRaw: unknown, field: string
   return checked;
 }
 
-export async function atomicWriteBinaryFile(destRaw: unknown, bytes: Uint8Array, field: string, opLabel: string, opts?: { sourceFilename?: string; mkdirp?: boolean; mode?: number; defaultMode?: number }): Promise<{ path: string; bytesWritten: number }> {
+export async function atomicWriteBinaryFile(
+  destRaw: unknown,
+  bytes: Uint8Array,
+  field: string,
+  opLabel: string,
+  opts?: {
+    sourceFilename?: string;
+    mkdirp?: boolean;
+    mode?: number;
+    defaultMode?: number;
+    protectedDirs?: TransferProtectedDirs;
+  },
+): Promise<{ path: string; bytesWritten: number }> {
   const { resolved, existingMode } = await resolveTransferDestination(destRaw, field, opLabel, opts);
   if (opts?.mkdirp === true) {
     try {
@@ -296,9 +430,11 @@ export async function atomicWriteBinaryFile(destRaw: unknown, bytes: Uint8Array,
   try {
     await fs.promises.writeFile(tmp, bytes, { flag: "wx", ...(mode !== undefined ? { mode } : {}) });
     if (mode !== undefined && process.platform !== "win32") await fs.promises.chmod(tmp, mode);
+    await assertTransferPathAllowed(resolved, opLabel, opts?.protectedDirs);
     await fs.promises.rename(tmp, resolved);
   } catch (err) {
     await fs.promises.rm(tmp, { force: true }).catch(() => undefined);
+    if ((err as { code?: unknown })?.code === "permission_denied") throw err;
     throw mapTransferFsError(opLabel, resolved, err);
   }
   return { path: resolved, bytesWritten: bytes.byteLength };

@@ -49,6 +49,7 @@ import {
   transferError,
   type RemoteBlobDownloadSpec,
   type RemoteBlobUploadSpec,
+  type TransferProtectedDirs,
 } from "./remote-transfer.js";
 
 const LOCAL_COMPUTER_BODY_MAX_BYTES = 1024 * 1024;
@@ -281,6 +282,7 @@ export async function executeComputerPayload(
     isRemote?: boolean;
     target?: "local_proxy" | "remote_tunnel";
     signal?: AbortSignal;
+    protectedDirs?: TransferProtectedDirs;
     onOpTelemetry?: (event: DaemonOpEvent) => void;
   },
 ): Promise<ComputerHttpResult> {
@@ -316,11 +318,12 @@ export async function executeComputerPayload(
         allowMutations: opts.allowMutations,
         controller: opts.controller,
         signal: opts.signal,
+        protectedDirs: opts.protectedDirs,
       });
       return finish({ status: 200, body: { success: result } });
     }
     const hostOp = validated.kind === "pull" ? "readFile" : "writeFile";
-    const result = await executeHostComputerOp(hostOp, validated.params);
+    const result = await executeHostComputerOp(hostOp, validated.params, { protectedDirs: opts.protectedDirs });
     return finish({ status: 200, body: { success: result } });
   } catch (error) {
     return finish(errorToHttpResult(error));
@@ -377,8 +380,10 @@ async function handleRemoteBinaryTransfer(params: {
   log?: PiiLogSink;
   onPiiError?: (error: unknown) => void;
   assertWriteAlive?: () => boolean;
+  protectedDirs?: TransferProtectedDirs;
 }): Promise<ComputerHttpResult | null> {
   const { mode, remoteMachineId, stepParams, reg, remoteTunnel, piiProxy, fetchBlob, assertWriteAlive } = params;
+  const protectedDirs = params.protectedDirs;
   const isFenced = (): boolean => Boolean(assertWriteAlive && !assertWriteAlive());
   const op = mode === "pull" ? "readFile" : "writeFile";
   const route = `local.computer.file_${mode}`;
@@ -398,7 +403,10 @@ async function handleRemoteBinaryTransfer(params: {
 
   if (mode === "pull") {
     try {
-      await resolveTransferDestination(stepParams.saveTo, "saveTo", "readFile", { sourceFilename: sanitizeTransferFilename(common.remotePath), mkdirp: common.mkdirp });
+      const sourceFilename = sanitizeTransferFilename(common.remotePath);
+      await resolveTransferDestination(
+        stepParams.saveTo, "saveTo", "readFile", { sourceFilename, mkdirp: common.mkdirp, protectedDirs },
+      );
     } catch (err) {
       return isFenced() ? null : errorToHttpResult(err);
     }
@@ -453,7 +461,10 @@ async function handleRemoteBinaryTransfer(params: {
         });
         if (await fencePull()) return null;
       }
-      const written = await atomicWriteBinaryFile(stepParams.saveTo, plaintext, "saveTo", "readFile", { sourceFilename: sanitizeTransferFilename(s.path), mkdirp: common.mkdirp, defaultMode: 0o600 });
+      const written = await atomicWriteBinaryFile(
+        stepParams.saveTo, plaintext, "saveTo", "readFile",
+        { sourceFilename: sanitizeTransferFilename(s.path), mkdirp: common.mkdirp, defaultMode: 0o600, protectedDirs },
+      );
       if (isFenced()) return null;
       return { status: 200, body: { success: { path: s.path, savedTo: written.path, bytes: written.bytesWritten, sha256: s.sha256 } } };
     } catch (err) {
@@ -466,7 +477,10 @@ async function handleRemoteBinaryTransfer(params: {
 
   let src: { path: string; bytes: Buffer; sha256: string };
   try {
-    src = await readBinaryFileForTransfer(stepParams.fromPath, "fromPath", "writeFile", REMOTE_TRANSFER_MAX_BYTES, piiProxy ? { proxy: piiProxy, subjectId: reg.agentId } : undefined);
+    const pushPii = piiProxy ? { proxy: piiProxy, subjectId: reg.agentId } : undefined;
+    src = await readBinaryFileForTransfer(
+      stepParams.fromPath, "fromPath", "writeFile", REMOTE_TRANSFER_MAX_BYTES, pushPii, protectedDirs,
+    );
   } catch (err) {
     if (isFenced()) return null;
     reportPiiCatch(err);
@@ -539,6 +553,7 @@ export async function handleLocalComputerRoute(
     log?: PiiLogSink;
     onPiiError?: (error: unknown) => void;
     assertWriteAlive?: () => boolean;
+    protectedDirs?: TransferProtectedDirs;
   },
 ): Promise<void> {
   const fail = (status: number, code: string, error: string, extra?: Record<string, unknown>) => {
@@ -609,6 +624,7 @@ export async function handleLocalComputerRoute(
         log: deps.log,
         onPiiError: deps.onPiiError,
         assertWriteAlive: deps.assertWriteAlive,
+        protectedDirs: deps.protectedDirs,
       });
       if (result && !res.destroyed && !res.writableEnded) writeJson(res, result.status, result.body);
       return;
@@ -750,6 +766,7 @@ export async function handleLocalComputerRoute(
       controller,
       isRemote: false,
       signal: abortController.signal,
+      protectedDirs: deps?.protectedDirs,
       onOpTelemetry: deps?.onOpTelemetry,
     });
     if (!res.destroyed && !res.writableEnded) writeJson(res, result.status, result.body);
@@ -776,6 +793,7 @@ export async function handleRemoteComputerTunnelReq(
     onOpTelemetry?: (event: DaemonOpEvent) => void;
     onPiiError?: (error: unknown) => void;
     signal?: AbortSignal;
+    protectedDirs?: TransferProtectedDirs;
     logWarn?: (msg: string, fields?: Record<string, unknown>) => void;
   },
 ): Promise<MachineTunnelResFrame> {
@@ -833,12 +851,10 @@ export async function handleRemoteComputerTunnelReq(
       }
       try {
         if (deps.piiProxy) await checkRemoteTunnelPiiTexts(deps.piiProxy, piiSubjects, [inner.path]);
+        const pullPii = deps.piiProxy ? { proxy: deps.piiProxy, subjectIds: piiSubjects } : undefined;
         const src = await readBinaryFileForTransfer(
-          inner.path,
-          "path",
-          "readFile",
-          Math.min(spec.maxBytes, REMOTE_TRANSFER_MAX_BYTES),
-          deps.piiProxy ? { proxy: deps.piiProxy, subjectIds: piiSubjects } : undefined,
+          inner.path, "path", "readFile", Math.min(spec.maxBytes, REMOTE_TRANSFER_MAX_BYTES),
+          pullPii, deps.protectedDirs,
         );
         if (src.bytes.byteLength === 0) {
           const empty = { path: src.path, bytes: 0, sha256: src.sha256, inlineEmpty: true };
@@ -887,9 +903,7 @@ export async function handleRemoteComputerTunnelReq(
         const sourceFilename = typeof inner.sourceFilename === "string"
           ? sanitizeTransferFilename(inner.sourceFilename) : undefined;
         const written = await atomicWriteBinaryFile(inner.path, plaintext, "path", "writeFile", {
-          sourceFilename,
-          mkdirp: inner.mkdirp === true,
-          defaultMode: 0o600,
+          sourceFilename, mkdirp: inner.mkdirp === true, defaultMode: 0o600, protectedDirs: deps.protectedDirs,
         });
         if (deps.piiProxy) await checkRemoteTunnelPiiTexts(deps.piiProxy, piiSubjects, [written.path]);
         return {
@@ -918,6 +932,7 @@ export async function handleRemoteComputerTunnelReq(
       target: "remote_tunnel",
       controller: deps.computerController,
       signal: deps.signal,
+      protectedDirs: deps.protectedDirs,
       onOpTelemetry: deps.onOpTelemetry,
     });
     if (deps.piiProxy) {

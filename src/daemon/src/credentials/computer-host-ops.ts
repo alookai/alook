@@ -8,6 +8,7 @@ import { ensurePrivateDir } from "../cli/private-json-file.js";
 import { scrubStrictChildEnv } from "../util/security.js";
 import { REMOTE_TRANSFER_MAX_BYTES } from "../server/contract.js";
 import {
+  assertTransferPathAllowed,
   atomicWriteBinaryFile,
   expandTransferPath,
   mapTransferFsError,
@@ -15,6 +16,7 @@ import {
   sanitizeTransferFilename,
   sha256Hex,
   transferError,
+  type TransferProtectedDirs,
 } from "./remote-transfer.js";
 
 export const HOST_COMPUTER_OPS = [
@@ -246,7 +248,10 @@ async function execShell(params: Record<string, unknown>, abortSignal?: AbortSig
   });
 }
 
-async function execReadFile(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function execReadFile(
+  params: Record<string, unknown>,
+  protectedDirs?: TransferProtectedDirs,
+): Promise<Record<string, unknown>> {
   if (params.saveTo !== undefined) {
     if (params.offsetBytes !== undefined || params.maxBytes !== undefined) {
       throw hostOpError("invalid_argument", "readFile: offsetBytes and maxBytes cannot be combined with saveTo.");
@@ -254,10 +259,13 @@ async function execReadFile(params: Record<string, unknown>): Promise<Record<str
     if (params.mkdirp !== undefined && typeof params.mkdirp !== "boolean") {
       throw hostOpError("invalid_argument", "readFile: mkdirp must be a boolean.");
     }
-    const src = await readBinaryFileForTransfer(params.path, "path", "readFile", REMOTE_TRANSFER_MAX_BYTES);
+    const src = await readBinaryFileForTransfer(
+      params.path, "path", "readFile", REMOTE_TRANSFER_MAX_BYTES, undefined, protectedDirs,
+    );
     const written = await atomicWriteBinaryFile(params.saveTo, src.bytes, "saveTo", "readFile", {
       sourceFilename: sanitizeTransferFilename(src.path),
       mkdirp: params.mkdirp === true,
+      protectedDirs,
     });
     return {
       path: src.path,
@@ -270,11 +278,12 @@ async function execReadFile(params: Record<string, unknown>): Promise<Record<str
     throw hostOpError("invalid_argument", "readFile: mkdirp is only valid with saveTo.");
   }
   const resolved = expandPath(params.path, "path");
+  const safePath = await assertTransferPathAllowed(resolved, "readFile", protectedDirs);
   const offsetBytes = parseBoundedInt(params.offsetBytes, "offsetBytes", 0, Number.MAX_SAFE_INTEGER, 0);
   const maxBytes = parseBoundedInt(params.maxBytes, "maxBytes", 1, FILE_MAX_BYTES, READ_DEFAULT_MAX_BYTES);
   let st: fs.Stats;
   try {
-    st = await fs.promises.stat(resolved);
+    st = await fs.promises.stat(safePath);
   } catch (err) {
     throw mapFsError("readFile", resolved, err);
   }
@@ -284,7 +293,7 @@ async function execReadFile(params: Record<string, unknown>): Promise<Record<str
   let bytesRead = 0;
   if (toRead > 0) {
     try {
-      const handle = await fs.promises.open(resolved, "r");
+      const handle = await fs.promises.open(safePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
       try {
         const buf = Buffer.allocUnsafe(toRead);
         const res = await handle.read(buf, 0, toRead, offsetBytes);
@@ -307,7 +316,10 @@ async function execReadFile(params: Record<string, unknown>): Promise<Record<str
   };
 }
 
-async function execWriteFile(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function execWriteFile(
+  params: Record<string, unknown>,
+  protectedDirs?: TransferProtectedDirs,
+): Promise<Record<string, unknown>> {
   if (params.mkdirp !== undefined && typeof params.mkdirp !== "boolean") {
     throw hostOpError("invalid_argument", "writeFile: mkdirp must be a boolean.");
   }
@@ -315,10 +327,13 @@ async function execWriteFile(params: Record<string, unknown>): Promise<Record<st
     if (params.content !== undefined) {
       throw hostOpError("invalid_argument", "writeFile: content and fromPath are mutually exclusive.");
     }
-    const src = await readBinaryFileForTransfer(params.fromPath, "fromPath", "writeFile", REMOTE_TRANSFER_MAX_BYTES);
+    const src = await readBinaryFileForTransfer(
+      params.fromPath, "fromPath", "writeFile", REMOTE_TRANSFER_MAX_BYTES, undefined, protectedDirs,
+    );
     const written = await atomicWriteBinaryFile(params.path, src.bytes, "path", "writeFile", {
       sourceFilename: sanitizeTransferFilename(src.path),
       mkdirp: params.mkdirp === true,
+      protectedDirs,
     });
     return { path: written.path, fromPath: src.path, bytesWritten: written.bytesWritten, sha256: src.sha256 };
   }
@@ -329,7 +344,10 @@ async function execWriteFile(params: Record<string, unknown>): Promise<Record<st
   if (bytes.byteLength > FILE_MAX_BYTES) {
     throw hostOpError("invalid_argument", `writeFile: content exceeds ${FILE_MAX_BYTES} byte limit.`);
   }
-  return atomicWriteBinaryFile(params.path, bytes, "path", "writeFile", { mkdirp: params.mkdirp === true });
+  return atomicWriteBinaryFile(params.path, bytes, "path", "writeFile", {
+    mkdirp: params.mkdirp === true,
+    protectedDirs,
+  });
 }
 
 async function execListDir(params: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -367,7 +385,7 @@ async function execStat(params: Record<string, unknown>): Promise<Record<string,
 export async function executeHostComputerOp(
   op: HostComputerOp,
   rawParams?: unknown,
-  opts?: { signal?: AbortSignal },
+  opts?: { signal?: AbortSignal; protectedDirs?: TransferProtectedDirs },
 ): Promise<unknown> {
   if (opts?.signal?.aborted) {
     throw hostOpError("action_timeout", `${op}: aborted before execution.`);
@@ -388,9 +406,9 @@ export async function executeHostComputerOp(
       case "shell":
         return await execShell(params, opts?.signal);
       case "readFile":
-        return await execReadFile(params);
+        return await execReadFile(params, opts?.protectedDirs);
       case "writeFile":
-        return await execWriteFile(params);
+        return await execWriteFile(params, opts?.protectedDirs);
       case "listDir":
         return await execListDir(params);
       case "stat":

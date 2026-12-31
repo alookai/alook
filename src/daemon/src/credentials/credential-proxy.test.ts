@@ -3008,6 +3008,8 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       gateHttpIngress: (spec?: { ownerIngress?: string }) => ({
         ok: true, policy: spec?.ownerIngress ?? "passthrough",
       }),
+      consumeOneTimeSchedule: () => {},
+      tagPinnedServerFields: () => false,
       ...extra,
     });
 

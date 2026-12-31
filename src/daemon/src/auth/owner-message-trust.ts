@@ -32,6 +32,8 @@ export interface OwnerMessageVerifyOpts {
 const STRICT_SEQ_RE = /^#[1-9]\d{0,11}$/;
 const STRICT_ISO_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
 const TAG_FENCE_RE = /\[(\s*\/?\s*(?:server|unverified)\s*)\]/gi;
+const SAFE_ATTACHMENT_MIME_RE =
+  /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}(?:;[ \t]*charset=[a-z0-9._-]+)?$/i;
 const FORUM_HINT_RE = /^This is a forum post, please reply in (\/[^\r\n\t\x00-\x1f]{1,180})\.$/;
 const VALID_PAGE_TYPES = new Set(["doc", "slides", "dashboard", "html"]);
 const ALLOWED_HISTORY_OUTER_KEYS = new Set([
@@ -136,13 +138,19 @@ function sanitizeMarkMeta(raw: Record<string, unknown>, tagNotes: boolean): Reco
   return out;
 }
 
-export function tagPinnedServerFields(body: Record<string, unknown>, kind: "properties" | "channels"): boolean {
+export function tagPinnedServerFields(
+  body: Record<string, unknown>,
+  kind: "properties" | "channels" | "schedules",
+): boolean {
   let changed = false;
-  const tagNote = (rec: Record<string, unknown>): void => {
-    if (typeof rec.note === "string" && rec.note.length > 0) {
-      rec.note = tagServerText(rec.note);
+  const tagField = (rec: Record<string, unknown>, key: string): void => {
+    if (typeof rec[key] === "string" && rec[key].length > 0) {
+      rec[key] = tagServerText(rec[key]);
       changed = true;
     }
+  };
+  const tagNote = (rec: Record<string, unknown>): void => {
+    tagField(rec, "note");
     if (Array.isArray(rec.otherBotMarks)) for (const e of rec.otherBotMarks) if (isObj(e)) tagNote(e);
   };
   if (kind === "properties") {
@@ -150,15 +158,28 @@ export function tagPinnedServerFields(body: Record<string, unknown>, kind: "prop
     if (body.type === "mark") tagNote(body);
     return changed;
   }
+  if (kind === "schedules") {
+    const tagEvent = (ev: Record<string, unknown>): void => {
+      tagField(ev, "title");
+      tagField(ev, "description");
+      if (isObj(ev.sourceMessage)) tagField(ev.sourceMessage, "preview");
+      if (isObj(ev.lastExecution)) {
+        tagField(ev.lastExecution, "ackResult");
+        tagField(ev.lastExecution, "lastError");
+      }
+    };
+    if (Array.isArray(body.events)) for (const ev of body.events) if (isObj(ev)) tagEvent(ev);
+    if (Array.isArray(body.occurrences)) for (const occ of body.occurrences) if (isObj(occ)) tagField(occ, "ackResult");
+    if (isObj(body.event)) tagEvent(body.event);
+    else if (!Array.isArray(body.events)) tagEvent(body);
+    return changed;
+  }
   const lists: unknown[] = [body.channels];
   if (Array.isArray(body.groups)) for (const g of body.groups) if (isObj(g)) lists.push(g.channels);
   for (const list of lists) {
     if (!Array.isArray(list)) continue;
     for (const ch of list) {
-      if (isObj(ch) && isObj(ch.last) && typeof ch.last.text === "string" && ch.last.text.length > 0) {
-        ch.last.text = tagServerText(ch.last.text);
-        changed = true;
-      }
+      if (isObj(ch) && isObj(ch.last)) tagField(ch.last, "text");
     }
   }
   return changed;
@@ -188,10 +209,11 @@ function sanitizeVerifiedAttachments(
       || typeof att.contentType !== "string" || att.contentType.length > 128
       || typeof att.size !== "number" || !Number.isSafeInteger(att.size) || att.size < 0
     ) return null;
+    const trimmedMime = att.contentType.trim();
     out.push({
       id: att.id,
       filename: tagFilename ? (att.filename ? tagServerText(att.filename) : OWNER_SERVER_TAG) : att.filename,
-      contentType: att.contentType,
+      contentType: SAFE_ATTACHMENT_MIME_RE.test(trimmedMime) ? trimmedMime : "application/octet-stream",
       size: att.size,
     });
   }
@@ -570,7 +592,7 @@ export class OwnerMessageTrust {
   ): Message | null {
     if (msg.content.question !== undefined || msg.content.memoryUpdate !== undefined) return null;
     if (!verdict.isForward && msg.content.replyTo !== undefined && verdict.replyToSeq === null) return null;
-    const safeAtts = sanitizeVerifiedAttachments(msg.content.attachments, verdict.isForward);
+    const safeAtts = sanitizeVerifiedAttachments(msg.content.attachments, true);
     const safeSender = kind === "owner" && trust.ownerHandle
       ? `@${trust.ownerHandle.replace(/^@+/, "")}`
       : isSafeAlookHandle(msg.sender) ? msg.sender : null;
