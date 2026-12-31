@@ -113,7 +113,7 @@ export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpe
           </p>
           {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error.message}</p>}
           <div className="flex justify-start gap-2" aria-busy={decide.isPending}>
-            <Button size="lg" disabled={decide.isPending}
+            <Button size="default" disabled={decide.isPending}
               data-testid={tid.botCreationApprove} onClick={() => submit("approve")}>
               {decide.isPending && decide.variables?.decision === "approve"
                 ? community_channels_dm_mention_creating()
@@ -121,7 +121,7 @@ export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpe
                   ? community_bots_create_submit()
                   : community_social_bot_creation_create_many({ count })}
             </Button>
-            <Button size="lg" variant="ghost" disabled={decide.isPending}
+            <Button size="default" variant="ghost" disabled={decide.isPending}
               data-testid={tid.botCreationDecline} onClick={() => submit("decline")}>
               {decide.isPending && decide.variables?.decision === "decline"
                 ? community_social_request_declining()
@@ -146,7 +146,14 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
   const heading = <><span className="min-w-0 truncate">{name}</span>{identity && <span className="ml-1.5 shrink-0 text-sm font-normal tracking-wide text-muted-foreground">#{discriminator}</span>}</>
   const badgeClass = "min-w-0 max-w-full shrink-0 whitespace-nowrap text-left"
 
-  return <article className="alook-bot-creation-card relative flex h-70 w-70 min-w-0 shrink-0 snap-start flex-col overflow-hidden rounded-xl border border-border bg-popover p-2" aria-label={bot.name}>
+  return (
+    <article
+      className={
+        "alook-bot-creation-card relative flex h-60 w-66 min-w-0 shrink-0 snap-start " +
+        "flex-col overflow-hidden rounded-xl border border-border bg-popover p-2"
+      }
+      aria-label={bot.name}
+    >
     {status !== "pending" && (
       <RubberStamp
         label={
@@ -163,34 +170,52 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
         className="absolute right-3 top-3 z-10"
       />
     )}
-    <div className="relative -m-2 mb-0 h-12 shrink-0 overflow-hidden rounded-t-lg">
+    <div className="relative -m-2 mb-0 h-10 shrink-0 overflow-hidden rounded-t-lg">
       <SeededBackdrop seed={seed} />
     </div>
-    <div className="relative -mt-7 mb-2 flex shrink-0 items-end px-2">
-      <div className="shrink-0 rounded-full ring-[5px] ring-popover">
-        <ProfileAvatar label={name} seed={seed} src={avatar} size={56} />
+    <div className="relative -mt-6 mb-1.5 flex shrink-0 items-end px-2">
+      <div className="shrink-0 rounded-full ring-4 ring-popover">
+        <ProfileAvatar label={name} seed={seed} src={avatar} size={48} />
       </div>
     </div>
-    <div className="mx-1 mb-1 flex min-h-0 flex-1 flex-col rounded-lg bg-card p-3">
-      {identity && onOpenProfile ? <button type="button" aria-label={`${name}#${discriminator}`} title={`${name}#${discriminator}`}
-        className="flex min-h-11 min-w-0 shrink-0 items-baseline text-left text-lg font-semibold leading-tight tracking-[-0.015em] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:min-h-7"
-        onClick={(event) => onOpenProfile(name, event, discriminator, identity.id)}>{heading}</button>
-        : <p title={name} className="flex min-w-0 shrink-0 items-baseline text-lg font-semibold leading-tight tracking-[-0.015em]">{heading}</p>}
+    <div className="mx-1 mb-1 flex min-h-0 flex-1 flex-col rounded-lg bg-card p-2.5">
+      {identity && onOpenProfile ? (
+        <button
+          type="button"
+          aria-label={`${name}#${discriminator}`}
+          title={`${name}#${discriminator}`}
+          className={
+            "flex min-h-11 min-w-0 shrink-0 items-baseline text-left text-sm font-semibold " +
+            "leading-snug tracking-tight underline-offset-4 hover:underline " +
+            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:min-h-6"
+          }
+          onClick={(event) => onOpenProfile(name, event, discriminator, identity.id)}
+        >
+          {heading}
+        </button>
+      ) : (
+        <p
+          title={name}
+          className="flex min-w-0 shrink-0 items-baseline text-sm font-semibold leading-snug tracking-tight"
+        >
+          {heading}
+        </p>
+      )}
       <OverlayScrollArea
-        className="mt-1.5 flex min-h-0 flex-1 flex-col"
+        className="mt-1 flex min-h-0 flex-1 flex-col"
         viewportProps={{ tabIndex: 0, "aria-label": `${name} reason` }}
         viewportClassName="min-h-0 flex-1 overscroll-y-contain rounded-sm pr-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <p className="wrap-anywhere whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">{bot.reason}</p>
+        <p className="wrap-anywhere whitespace-pre-wrap text-xs leading-5 text-muted-foreground">{bot.reason}</p>
       </OverlayScrollArea>
       <OverlayScrollArea
-        className="mt-3 shrink-0"
+        className="mt-2 shrink-0"
         viewportProps={{ tabIndex: 0, "aria-label": `${name} configuration` }}
         viewportClassName={
-          "max-h-14 overscroll-y-contain rounded-sm outline-none" +
+          "max-h-12 overscroll-y-contain rounded-sm outline-none" +
           " focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         }
-        contentClassName="flex flex-wrap items-start gap-1.5"
+        contentClassName="flex flex-wrap items-start gap-1"
       >
         <Badge
           variant="secondary"
@@ -234,5 +259,6 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
         )}
       </OverlayScrollArea>
     </div>
-  </article>
+    </article>
+  )
 }

@@ -5,6 +5,7 @@ import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { EmailAccountCredentialInputs } from "./bot-email-trigger-fields"
 import {
+  CopyableWellField,
   DisclosureToggle,
   ExternalSecretSaveForm,
   ImPairingCodeWell,
@@ -21,9 +22,49 @@ import {
 vi.mock("@/hooks/community/use-community-view-source", () => ({
   useCommunityViewSource: () => ({
     signal: new AbortController().signal,
+    capture: () => () => {},
     tryCapture: () => () => {},
   }),
 }))
+
+describe("CopyableWellField", () => {
+  it("selects on focus, copies cleanly, and shows fallback notice when clipboard fails", async () => {
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"))
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    })
+    const ui = render(
+      <CopyableWellField
+        id="well-test"
+        label="Trigger link"
+        value="https://alook.test/api/webhooks/bot/bwh_123"
+        testId="well-input"
+        compact
+      />,
+    )
+    const input = ui.getByTestId("well-input") as HTMLInputElement
+    const selectSpy = vi.spyOn(input, "select")
+    fireEvent.focus(input)
+    expect(selectSpy).toHaveBeenCalledOnce()
+
+    const copyBtn = ui.getByRole("button", { name: /Copy Trigger link/i })
+    fireEvent.click(copyBtn)
+    await waitFor(() => expect(ui.getByText("Copied")).toBeInTheDocument())
+
+    ui.rerender(
+      <CopyableWellField
+        id="well-test-2"
+        label="Security key"
+        value="whsec_test_999"
+        testId="well-input"
+      />,
+    )
+    fireEvent.click(ui.getByRole("button", { name: /Copy Security key/i }))
+    await waitFor(() => expect(ui.getByRole("status")).toBeInTheDocument())
+    ui.unmount()
+  })
+})
 
 describe("ImPairingCodeWell", () => {
   it("opens Telegram pairing link via Tauri opener in native clients", () => {

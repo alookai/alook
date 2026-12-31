@@ -208,6 +208,31 @@ describe("EmailSendApprovalCard", () => {
       />,
     )
     expect(view.getByText("Declined — email was not sent.")).toBeInTheDocument()
+
+    // Resolved card collapses full preview behind Show details and expands on click
+    const detailsBtn = view.getByRole("button", { name: "Show details" })
+    expect(detailsBtn).toHaveAttribute("aria-expanded", "false")
+    expect(view.queryByText(/launch summary preview/)).toBeNull()
+    fireEvent.click(detailsBtn)
+    expect(view.getByRole("button", { name: "Hide details" })).toHaveAttribute("aria-expanded", "true")
+    expect(view.getByText(/launch summary preview/)).toBeInTheDocument()
+
+    // Pending card with count-only attachment fallback renders attachment chip inline
+    view.rerender(
+      <EmailSendApprovalCard
+        embed={makeEmbed({
+          status: "pending",
+          summary: {
+            ...makeEmbed().summary,
+            attachmentCount: 1,
+            attachments: [],
+          },
+        })}
+        botName="Maia"
+        canDecide
+      />,
+    )
+    expect(view.getByText("1 attachment")).toBeInTheDocument()
     view.unmount()
   })
 })

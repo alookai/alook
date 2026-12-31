@@ -1097,4 +1097,250 @@ describe("BotTriggerRequestCard", () => {
     )
     expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeInTheDocument()
   })
+
+  it(
+    "approves GitHub and GitLab updateCredentials with 0 inputs and reveals rotated URL and one-time key",
+    async () => {
+    for (const provider of ["github", "gitlab"] as const) {
+      const req = requestFixture({
+        requestId: `req-${provider}-rot`,
+        action: "update",
+        provider,
+        category: "webhook",
+        targetTriggerId: `wh-${provider}-1`,
+        targetName: `${provider} CI`,
+        reason: "Rotate webhook secret.",
+        create: undefined,
+        update: { updateCredentials: true },
+      })
+      mocks.request.mockResolvedValueOnce({
+        botTrigger: approvedPayload(req, `wh-${provider}-1`, { connectionStatus: "connected" }),
+        webhook: webhookFixture({ id: `wh-${provider}-1`, provider, name: `${provider} CI` }),
+        webhookUrl: `https://alook.test/api/webhooks/bot/bwh_${provider}_new`,
+        signingSecret: `whsec_${provider}_rotated_999`,
+      })
+
+      const view = renderCard(req, `msg-${provider}-rot`)
+      expect(screen.getByText("Generate a new link & security key")).toBeInTheDocument()
+      expect(screen.getByTestId(tid.botTriggerApprove)).toHaveTextContent("Approve & rotate")
+      expect(screen.queryByTestId(tid.botTriggerSigningSecretInput)).toBeNull()
+
+      fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+
+      await waitFor(() =>
+        expect(mocks.request).toHaveBeenCalledWith(
+          `/api/community/bots/trigger-requests/req-${provider}-rot`,
+          expect.objectContaining({
+            method: "PATCH",
+            body: JSON.stringify({ decision: "approve" }),
+          }),
+        ),
+      )
+      expect(screen.getByTestId(tid.botTriggerCredentialsPanel)).toBeInTheDocument()
+      expect(screen.getByTestId(tid.botTriggerUrlValue)).toHaveValue(
+        `https://alook.test/api/webhooks/bot/bwh_${provider}_new`,
+      )
+      expect(screen.getByTestId(tid.botTriggerSecretValue)).toHaveValue(
+        `whsec_${provider}_rotated_999`,
+      )
+      view.unmount()
+    }
+  })
+
+  it("approves WeChat updateCredentials with 0 inputs and auto-opens inline QR panel", async () => {
+    const req = requestFixture({
+      requestId: "req-wx-reauth",
+      action: "update",
+      provider: "wechat",
+      category: "im",
+      transport: "daemon_poll",
+      targetTriggerId: "wh-wx-1",
+      targetName: "WeChat Personal",
+      reason: "WeChat session expired.",
+      create: undefined,
+      update: { updateCredentials: true },
+    })
+
+    mocks.request.mockImplementation((url: string, init?: { method?: string }) => {
+      if (url === "/api/community/bots/trigger-requests/req-wx-reauth" && init?.method === "PATCH") {
+        return Promise.resolve({
+          botTrigger: approvedPayload(req, "wh-wx-1", { connectionStatus: "session_expired" }),
+          webhook: webhookFixture({
+            id: "wh-wx-1",
+            provider: "wechat",
+            category: "im",
+            transport: "daemon_poll",
+            name: "WeChat Personal",
+            machineName: "Work Mac",
+            machineOnline: true,
+            connectionStatus: "session_expired",
+          }),
+        })
+      }
+      if (url === "/api/community/bots/bot-1/webhooks/wh-wx-1/im-qr" && init?.method === "POST") {
+        return Promise.resolve({
+          sessionId: "qr-reauth-1",
+          qrUrl: "https://weixin.qq.com/x/reauth-qr",
+          status: "pending",
+          expiresAt: "2026-12-31T10:15:00.000Z",
+        })
+      }
+      if (url === "/api/community/bots/bot-1/webhooks/wh-wx-1/im-qr") {
+        return Promise.resolve({
+          triggerId: "wh-wx-1",
+          connectionStatus: "scan_required",
+          qrStatus: "pending",
+          sessionId: "qr-reauth-1",
+          qrUrl: "https://weixin.qq.com/x/reauth-qr",
+          expiresAt: "2026-12-31T10:15:00.000Z",
+          botAccountLabel: null,
+          error: null,
+        })
+      }
+      return Promise.reject(new Error(`Unexpected fetch: ${url}`))
+    })
+
+    renderCard(req, "msg-wx-reauth")
+    expect(screen.getByText("Reconnect via WeChat QR")).toBeInTheDocument()
+    expect(screen.getByTestId(tid.botTriggerApprove)).toHaveTextContent("Approve & reconnect")
+
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    await waitFor(() => expect(screen.getByTestId(tid.botTriggerQrPanel)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId(tid.botTriggerQrSvg)).toBeInTheDocument())
+  })
+
+  it(
+    "blocks blank optional webhook updateCredentials, checks Slack xoxb- prefix, and collapses approved rule pills",
+    () => {
+    const genericReq = requestFixture({
+      requestId: "req-gen-upd",
+      action: "update",
+      provider: "generic",
+      category: "webhook",
+      targetTriggerId: "wh-gen-1",
+      targetName: "Custom Hook",
+      create: undefined,
+      update: { updateCredentials: true },
+    })
+    const { rerender } = renderCard(genericReq, "msg-gen-upd")
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    expect(screen.getByRole("alert")).toHaveTextContent(/Fill in at least one updated field/i)
+
+    const slackReq = requestFixture({
+      requestId: "req-sl-prefix",
+      action: "update",
+      provider: "slack",
+      category: "im",
+      targetTriggerId: "wh-sl-1",
+      targetName: "Slack Ops",
+      create: undefined,
+      update: { updateCredentials: true },
+    })
+    rerender(<BotTriggerRequestCard request={slackReq} messageId="msg-sl-prefix" viewerUserId="owner-1" />)
+    fireEvent.change(screen.getByTestId(tid.botTriggerBotTokenInput), {
+      target: { value: "invalid-token" },
+    })
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    expect(screen.getByRole("alert")).toHaveTextContent(/starts with xoxb-/i)
+
+    const approvedWithRules = approvedPayload(
+      requestFixture({
+        requestId: "req-gh-collapsed",
+        action: "create",
+        provider: "github",
+        targetName: "GitHub CI",
+        create: {
+          name: "GitHub CI",
+          eventFilter: ["workflow_run.completed"],
+          payloadFilter: {
+            match: "all",
+            rules: [{ path: "workflow_run.conclusion", op: "eq", value: "failure" }],
+          },
+          coalesce: { windowSec: 60, keyPath: "workflow_run.name" },
+          instruction: "Summarize failures.",
+        },
+      }),
+      "wh-gh-collapsed",
+    )
+    rerender(
+      <BotTriggerRequestCard request={approvedWithRules} messageId="msg-gh-col" viewerUserId="owner-1" />,
+    )
+    const toggle = screen.getByRole("button", { name: "3 rules · Show details" })
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByText("workflow_run.completed")).toBeNull()
+    expect(screen.queryByText("Summarize failures.")).toBeNull()
+
+    fireEvent.click(toggle)
+    expect(screen.getByRole("button", { name: "Hide details" })).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByText("workflow_run.completed")).toBeInTheDocument()
+    expect(screen.getByText("Summarize failures.")).toBeInTheDocument()
+
+    // Resolved update request collapses rule/instruction details behind a single rule summary toggle
+    const approvedUpdateWithRule = approvedPayload(
+      requestFixture({
+        requestId: "req-gh-upd-col",
+        action: "update",
+        provider: "github",
+        targetTriggerId: "wh-gh-1",
+        targetName: "GitHub CI",
+        create: undefined,
+        update: {
+          eventFilter: ["workflow_run.completed"],
+          instruction: "Watch failures only.",
+        },
+      }),
+      "wh-gh-1",
+    )
+    rerender(
+      <BotTriggerRequestCard
+        request={approvedUpdateWithRule}
+        messageId="msg-gh-upd-col"
+        viewerUserId="owner-1"
+      />,
+    )
+    const updToggle = screen.getByRole("button", { name: "1 rule · Show details" })
+    expect(updToggle).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByText("Watch failures only.")).toBeNull()
+    fireEvent.click(updToggle)
+    expect(screen.getByRole("button", { name: "Hide details" })).toHaveAttribute("aria-expanded", "true")
+    expect(screen.getByText("Watch failures only.")).toBeInTheDocument()
+  })
+
+  it("shows Rotating… and Connecting… while GitHub rotate and WeChat reconnect requests are in flight", async () => {
+    let finishGh!: (res: unknown) => void
+    mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finishGh = resolve }))
+    const ghRotate = requestFixture({
+      requestId: "req-gh-spin",
+      action: "update",
+      provider: "github",
+      targetTriggerId: "wh-gh-1",
+      targetName: "GitHub CI",
+      create: undefined,
+      update: { updateCredentials: true },
+    })
+    const { rerender } = renderCard(ghRotate, "msg-gh-spin")
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    await waitFor(() => expect(screen.getByTestId(tid.botTriggerApprove)).toHaveTextContent("Rotating…"))
+    finishGh({ botTrigger: approvedPayload(ghRotate, "wh-gh-1") })
+    await waitFor(() => expect(screen.queryByTestId(tid.botTriggerApprove)).toBeNull())
+
+    let finishWx!: (res: unknown) => void
+    mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finishWx = resolve }))
+    const wxReconnect = requestFixture({
+      requestId: "req-wx-spin",
+      action: "update",
+      provider: "wechat",
+      category: "im",
+      transport: "daemon_poll",
+      targetTriggerId: "wh-wx-1",
+      targetName: "WeChat",
+      create: undefined,
+      update: { updateCredentials: true },
+    })
+    rerender(<BotTriggerRequestCard request={wxReconnect} messageId="msg-wx-spin" viewerUserId="owner-1" />)
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    await waitFor(() => expect(screen.getByTestId(tid.botTriggerApprove)).toHaveTextContent("Connecting…"))
+    finishWx({ botTrigger: approvedPayload(wxReconnect, "wh-wx-1") })
+    await waitFor(() => expect(screen.queryByTestId(tid.botTriggerApprove)).toBeNull())
+  })
 })

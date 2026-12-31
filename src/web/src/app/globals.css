@@ -2212,7 +2212,7 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
       inset-inline: 0;
     }
 
-    :is([data-slot="input"], .alook-touch-input) {
+    :is([data-slot="input"]:not([readonly]), .alook-touch-input:not([readonly])) {
       font-size: max(16px, 1rem);
     }
   }
@@ -2235,14 +2235,28 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
 }
 
 @media (pointer: coarse) and (width < 40rem) {
-  :is([data-slot="input"], .alook-touch-input):is(.text-xs, .text-sm, .text-base) {
+  :is(
+    [data-slot="input"]:not([readonly]),
+    .alook-touch-input:not([readonly])
+  ):is(.text-xs, .text-sm, .text-base) {
     font-size: max(16px, 1rem);
   }
 }
 
 @media (pointer: coarse) and (width >= 40rem) {
-  :is([data-slot="input"], .alook-touch-input):is(.sm\:text-xs, .sm\:text-sm, .sm\:text-base),
-  :is([data-slot="input"], .alook-touch-input):is(.text-xs, .text-sm, .text-base):not(.sm\:text-lg, .sm\:text-xl, .sm\:text-2xl, .sm\:text-3xl) {
+  :is(
+    [data-slot="input"]:not([readonly]),
+    .alook-touch-input:not([readonly])
+  ):is(.sm\:text-xs, .sm\:text-sm, .sm\:text-base),
+  :is(
+    [data-slot="input"]:not([readonly]),
+    .alook-touch-input:not([readonly])
+  ):is(.text-xs, .text-sm, .text-base):not(
+    .sm\:text-lg,
+    .sm\:text-xl,
+    .sm\:text-2xl,
+    .sm\:text-3xl
+  ) {
     font-size: max(16px, 1rem);
   }
 }
