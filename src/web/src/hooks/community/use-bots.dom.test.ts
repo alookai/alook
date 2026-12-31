@@ -8,8 +8,7 @@ import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/co
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { useCommunityWsStore } from "@/stores/community/ws"
-import { rememberActiveOwnerUserId, resetOwnerStubForTest } from "@/lib/owner-auth/egress-stub"
-import { OwnerEgressDeniedError } from "@/lib/owner-auth/sign-context"
+import { OwnerEgressDeniedError, rememberActiveOwnerUserId, resetOwnerStubForTest } from "@/lib/owner-auth/egress-stub"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 
 function QueryClientProvider({ client, children }: { client: QueryClient; children?: React.ReactNode }) {

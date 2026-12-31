@@ -9,11 +9,13 @@ import { DaemonGateway } from "../auth/daemon-gateway.js";
 import { OWNER_SERVER_TAG } from "../auth/owner-message-trust.js";
 import { OwnerTrustStore } from "../auth/owner-trust-store.js";
 import {
+  createPinnedGateway,
   createTestControlChannel,
   generateEd25519KeyPair,
   makeControlEnvelope,
   makeDeviceCert,
   makeRevocationList,
+  makeStubWsHandlersDeps,
   makeTempDirFactory,
 } from "../auth/owner-auth.test-helpers.js";
 import { loadOrCreateMachineE2eeKey, openTunnelRes } from "../clones/e2ee.js";
@@ -128,25 +130,21 @@ describe("Owner-Signed Control Plane E2E V2 (Single Ingress + Bot/IM/Revocation/
 
     const pinStore = new PeerKeyPinStore(path.join(dir, "pins.json"));
     const clearPinSpy = vi.spyOn(pinStore, "clear");
-    registerDaemonWsHandlers({
-      channel, opts: { serverUrl: "http://127.0.0.1:1", machineKey: "cmk_test" },
-      selfMachineId: MACHINE_ID, e2eeKey: loadOrCreateMachineE2eeKey(path.join(dir, "e2ee.json")),
-      peerKeyPinStore: pinStore, replayGuard: new TunnelReplayGuard(),
+    registerDaemonWsHandlers(makeStubWsHandlersDeps({
+      channel,
+      opts: { serverUrl: "http://127.0.0.1:1", machineKey: "cmk_test" },
+      selfMachineId: MACHINE_ID,
+      e2eeKey: loadOrCreateMachineE2eeKey(path.join(dir, "e2ee.json")),
+      peerKeyPinStore: pinStore,
+      replayGuard: new TunnelReplayGuard(),
       ownerIngress: ingress,
-      botSync, localPiiStore: piiStore, imConnectorManager: imManager,
+      botSync,
+      localPiiStore: piiStore,
+      imConnectorManager: imManager,
       inboxAckBeacons: new InboxAckBeaconStore(),
-      recovery: {
-        restoreLocalWork: async () => {}, resyncPendingDiagnostics: async () => {},
-        bumpServerWakeEpoch: () => {}, bumpLocalMessageEpoch: () => {}, clearInterruptedTurnBestEffort: () => {},
-        getRestoreEpoch: () => 0, deliverLocalMessage: async () => ({ delivered: false }),
-        snapshotInterruptedTurnsForShutdown: () => [],
-      } as never,
-      isStopping: () => false, stopSignal: stopAbort.signal, log: createLogger({ header: "ws-e2e" }),
-      getManager: () => null, getLocalClones: () => null, getLivenessReminder: () => null,
-      getFollowWatchdog: () => null, refreshMachineQuotas: () => {},
-      selfSleepScheduler: { cancelForAgent: () => {}, cancelAll: () => {} } as never,
-      invalidateAgentUnreadBoundary: () => {},
-    });
+      stopSignal: stopAbort.signal,
+      log: createLogger({ header: "ws-e2e" }),
+    }));
 
     // 1. Unsigned PII setEnabled(false) -> rejected; delegated phone cert -> succeeds
     const piiOp = { action: "setEnabled" as const, pluginId, enabled: false, expectedRevision };
@@ -345,7 +343,7 @@ describe("Owner-Signed Control Plane E2E V2 (Single Ingress + Bot/IM/Revocation/
     const maInfo = trustStore.ensureMachineAuthKey()!;
     const botCert = makeDeviceCert({
       root,
-      device: { pubKey: maInfo.pubKey, keyId: maInfo.keyId, privKey: root.privKey, sign: () => "" },
+      device: maInfo,
       ownerUserId: OWNER_ID,
       allowedScopes: ["bot:message"],
       issuedAt: now,
@@ -398,21 +396,10 @@ describe("Owner-Signed Control Plane E2E V2 (Single Ingress + Bot/IM/Revocation/
   });
 
   it("RED-P0-3: syncOwnerRevocations fails closed on null CRL at rev=0 and runs parallel with restore", async () => {
-    const root = generateEd25519KeyPair();
-    const trustStore = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID });
-    trustStore.bootstrap({ ownerUserId: OWNER_ID, ownerRootPubKey: root.pubKey });
-
+    const { store: trustStore, gateway: revGateway } = createPinnedGateway({
+      daemonDir: dir, machineId: MACHINE_ID, ownerUserId: OWNER_ID,
+    });
     let openCb: ((info: { isInitialConnect: boolean; disconnectedDurationMs: number }) => void) | undefined;
-    const fakeChannel = {
-      onCommand: () => {},
-      onOpen: (cb: (info: { isInitialConnect: boolean; disconnectedDurationMs: number }) => void) => { openCb = cb; },
-      onClose: () => {},
-      onWakeDesiredAdvance: () => {},
-      setOwnerIngressRejectionHandler: () => {},
-      reportPiiResult: () => {}, reportLocalTriggersResult: () => {}, reportAccountsResult: () => {},
-      reportEmailApproveSendResult: () => {}, reportEmailConnectResult: () => {},
-      reportImStatus: () => {}, reportMachineTunnelRes: () => {},
-    };
     const restoreStarted = vi.fn(async () => {});
     vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       new Response(JSON.stringify({ revocationList: null }), {
@@ -420,38 +407,25 @@ describe("Owner-Signed Control Plane E2E V2 (Single Ingress + Bot/IM/Revocation/
       }),
     );
 
-    const revGateway = new DaemonGateway(trustStore);
-    registerDaemonWsHandlers({
-      channel: fakeChannel as never,
+    registerDaemonWsHandlers(makeStubWsHandlersDeps({
+      channel: {
+        onOpen: (cb: (info: { isInitialConnect: boolean; disconnectedDurationMs: number }) => void) => { openCb = cb; },
+      },
       opts: { serverUrl: "http://127.0.0.1:1", machineKey: "cmk_test" },
-      selfMachineId: MACHINE_ID, e2eeKey: loadOrCreateMachineE2eeKey(path.join(dir, "rev-e2ee.json")),
-      ownerIngress: revGateway, revocationSyncRetryDelaysMs: [1],
-      botSync: {
-        hasBot: () => true, listBotIds: () => [], isBotCacheReady: () => true, handleBotFrame: () => false,
-      } as never,
+      selfMachineId: MACHINE_ID,
+      e2eeKey: loadOrCreateMachineE2eeKey(path.join(dir, "rev-e2ee.json")),
+      ownerIngress: revGateway,
+      revocationSyncRetryDelaysMs: [1],
       localPiiStore: new PiiStore(dir),
-      imConnectorManager: {
-        handleCommand: async () => {}, listTriggerConfigs: () => [], syncAuthoritativeTriggers: async () => {},
-      } as never,
       inboxAckBeacons: new InboxAckBeaconStore(),
-      recovery: {
-        restoreLocalWork: restoreStarted, resyncPendingDiagnostics: async () => {},
-        bumpServerWakeEpoch: () => {}, bumpLocalMessageEpoch: () => {}, clearInterruptedTurnBestEffort: () => {},
-        getRestoreEpoch: () => 0, deliverLocalMessage: async () => ({ delivered: false }),
-        snapshotInterruptedTurnsForShutdown: () => [],
-      } as never,
-      isStopping: () => false, stopSignal: stopAbort.signal, log: createLogger({ header: "ws-rev" }),
-      getManager: () => null, getLocalClones: () => null, getLivenessReminder: () => null,
-      getFollowWatchdog: () => null, refreshMachineQuotas: () => {},
-      selfSleepScheduler: { cancelForAgent: () => {}, cancelAll: () => {} } as never,
-      invalidateAgentUnreadBoundary: () => {},
-    });
+      recovery: { restoreLocalWork: restoreStarted },
+      stopSignal: stopAbort.signal,
+      log: createLogger({ header: "ws-rev" }),
+    }));
 
     openCb?.({ isInitialConnect: false, disconnectedDurationMs: 100 });
-    // restoreLocalWork runs IMMEDIATELY in parallel without waiting for revocation retry delays!
     expect(restoreStarted).toHaveBeenCalledTimes(1);
     await new Promise((r) => setTimeout(r, 40));
-    // Returning 200 { revocationList: null } when rev>0 MUST keep revocation sync degraded!
     expect(trustStore.isRevocationSyncDegraded()).toBe(true);
   });
 
@@ -460,16 +434,6 @@ describe("Owner-Signed Control Plane E2E V2 (Single Ingress + Bot/IM/Revocation/
     const trustStore = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID });
     const revGateway = new DaemonGateway(trustStore);
     let openCb: ((info: { isInitialConnect: boolean; disconnectedDurationMs: number }) => void) | undefined;
-    const fakeChannel = {
-      onCommand: () => {},
-      onOpen: (cb: (info: { isInitialConnect: boolean; disconnectedDurationMs: number }) => void) => { openCb = cb; },
-      onClose: () => {},
-      onWakeDesiredAdvance: () => {},
-      setOwnerIngressRejectionHandler: () => {},
-      reportPiiResult: () => {}, reportLocalTriggersResult: () => {}, reportAccountsResult: () => {},
-      reportEmailApproveSendResult: () => {}, reportEmailConnectResult: () => {},
-      reportImStatus: () => {}, reportMachineTunnelRes: () => {},
-    };
     const revUrls: string[] = [];
     const rev0 = makeRevocationList({ root, ownerUserId: OWNER_ID, rev: 0, revokedKeyIds: [], issuedAt: Date.now() });
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -480,31 +444,20 @@ describe("Owner-Signed Control Plane E2E V2 (Single Ingress + Bot/IM/Revocation/
     });
     const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
 
-    const wsHandlers = registerDaemonWsHandlers({
-      channel: fakeChannel as never,
+    const wsHandlers = registerDaemonWsHandlers(makeStubWsHandlersDeps({
+      channel: {
+        onOpen: (cb: (info: { isInitialConnect: boolean; disconnectedDurationMs: number }) => void) => { openCb = cb; },
+      },
       opts: { serverUrl: "http://127.0.0.1:1", machineKey: "cmk_test" },
-      selfMachineId: MACHINE_ID, e2eeKey: loadOrCreateMachineE2eeKey(path.join(dir, "post-boot-e2ee.json")),
-      ownerIngress: revGateway, revocationSyncRetryDelaysMs: [1],
-      botSync: {
-        hasBot: () => true, listBotIds: () => [], isBotCacheReady: () => true, handleBotFrame: () => false,
-      } as never,
+      selfMachineId: MACHINE_ID,
+      e2eeKey: loadOrCreateMachineE2eeKey(path.join(dir, "post-boot-e2ee.json")),
+      ownerIngress: revGateway,
+      revocationSyncRetryDelaysMs: [1],
       localPiiStore: new PiiStore(dir),
-      imConnectorManager: {
-        handleCommand: async () => {}, listTriggerConfigs: () => [], syncAuthoritativeTriggers: async () => {},
-      } as never,
       inboxAckBeacons: new InboxAckBeaconStore(),
-      recovery: {
-        restoreLocalWork: async () => {}, resyncPendingDiagnostics: async () => {},
-        bumpServerWakeEpoch: () => {}, bumpLocalMessageEpoch: () => {}, clearInterruptedTurnBestEffort: () => {},
-        getRestoreEpoch: () => 0, deliverLocalMessage: async () => ({ delivered: false }),
-        snapshotInterruptedTurnsForShutdown: () => [],
-      } as never,
-      isStopping: () => false, stopSignal: stopAbort.signal, log: createLogger({ header: "ws-post-boot" }),
-      getManager: () => null, getLocalClones: () => null, getLivenessReminder: () => null,
-      getFollowWatchdog: () => null, refreshMachineQuotas: () => {},
-      selfSleepScheduler: { cancelForAgent: () => {}, cancelAll: () => {} } as never,
-      invalidateAgentUnreadBoundary: () => {},
-    });
+      stopSignal: stopAbort.signal,
+      log: createLogger({ header: "ws-post-boot" }),
+    }));
 
     // Connect while unpinned: no revocation poll yet
     openCb?.({ isInitialConnect: true, disconnectedDurationMs: 0 });
@@ -547,9 +500,8 @@ describe("Owner-Signed Control Plane E2E V2 (Single Ingress + Bot/IM/Revocation/
     expect(rebindRes).toMatchObject({ status: 200, readyChanged: true, trustRootChanged: true });
     const ma = trustStore.getMachineAuthPublicInfo()!;
     const botCert = makeDeviceCert({
-      root: mac2Root,
-      device: { pubKey: ma.pubKey, keyId: ma.keyId, privKey: mac2Root.privKey, sign: () => "" },
-      ownerUserId: OWNER_ID, allowedScopes: ["bot:message"], issuedAt: clockMs, expiresAt: clockMs + 86_400_000,
+      root: mac2Root, device: ma, ownerUserId: OWNER_ID, allowedScopes: ["bot:message"],
+      issuedAt: clockMs, expiresAt: clockMs + 86_400_000,
     });
     const certRes = gw.handleLocalTrustRequest({
       method: "POST", pathname: "/v1/owner-trust/machine-cert", req: { headers: {} },
@@ -624,26 +576,21 @@ describe("Owner-Signed Control Plane E2E V2 (Single Ingress + Bot/IM/Revocation/
     imManager.syncTriggers(gw.clampImTriggers([offlineDisabledTrigger]));
     expect(imManager.getTriggerConfig(BOT_ID, "tr_off_1")?.enabled).toBe(false);
     const { channel, pushCommand } = createTestControlChannel({ ownerIngress: gw });
-    registerDaemonWsHandlers({
-      channel, opts: { serverUrl: "http://127.0.0.1:1", machineKey: "cmk_r6" },
-      selfMachineId: MACHINE_ID, e2eeKey: loadOrCreateMachineE2eeKey(path.join(dir, "r6-e2ee.json")),
-      ownerIngress: gw, revocationSyncRetryDelaysMs: [1], revocationRefreshIntervalMs: 0,
-      botSync: {
-        hasBot: () => true, listBotIds: () => [BOT_ID], isBotCacheReady: () => true, handleBotFrame: () => false,
-      } as never,
-      localPiiStore: new PiiStore(dir), imConnectorManager: imManager, inboxAckBeacons: new InboxAckBeaconStore(),
-      recovery: {
-        restoreLocalWork: async () => {}, resyncPendingDiagnostics: async () => {},
-        bumpServerWakeEpoch: () => {}, bumpLocalMessageEpoch: () => {}, clearInterruptedTurnBestEffort: () => {},
-        getRestoreEpoch: () => 0, deliverLocalMessage: async () => ({ delivered: false }),
-        snapshotInterruptedTurnsForShutdown: () => [],
-      } as never,
-      isStopping: () => false, stopSignal: stopAbort.signal, log: createLogger({ header: "r6-im" }),
-      getManager: () => null, getLocalClones: () => null, getLivenessReminder: () => null,
-      getFollowWatchdog: () => null, refreshMachineQuotas: () => {},
-      selfSleepScheduler: { cancelForAgent: () => {}, cancelAll: () => {} } as never,
-      invalidateAgentUnreadBoundary: () => {},
-    });
+    registerDaemonWsHandlers(makeStubWsHandlersDeps({
+      channel,
+      opts: { serverUrl: "http://127.0.0.1:1", machineKey: "cmk_r6" },
+      selfMachineId: MACHINE_ID,
+      e2eeKey: loadOrCreateMachineE2eeKey(path.join(dir, "r6-e2ee.json")),
+      ownerIngress: gw,
+      revocationSyncRetryDelaysMs: [1],
+      revocationRefreshIntervalMs: 0,
+      botSync: { listBotIds: () => [BOT_ID], handleBotFrame: () => false },
+      localPiiStore: new PiiStore(dir),
+      imConnectorManager: imManager,
+      inboxAckBeacons: new InboxAckBeaconStore(),
+      stopSignal: stopAbort.signal,
+      log: createLogger({ header: "r6-im" }),
+    }));
     await pushCommand({
       type: "im:config_sync", botId: BOT_ID, triggerId: "tr_off_1", provider: "wechat",
       action: "set_enabled", enabled: true,

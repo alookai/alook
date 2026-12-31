@@ -1,5 +1,48 @@
 import { OWNER_AUTH_CAPABILITY_HEADER } from "@alook/shared/owner-auth";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
+
+async function readBoundedFetchJson(
+  res: {
+    body?: ReadableStream<Uint8Array> | null;
+    bytes?: () => Promise<Uint8Array>;
+    text?: () => Promise<string>;
+    json: () => Promise<unknown>;
+  },
+  maxBytes: number,
+): Promise<unknown | null> {
+  const bodyStream = "body" in res ? res.body : null;
+  if (bodyStream && typeof bodyStream.getReader === "function") {
+    const reader = bodyStream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return JSON.parse(Buffer.concat(chunks, total).toString("utf8")) as unknown;
+  }
+  const compat = res as { bytes?: () => Promise<Uint8Array>; text?: () => Promise<string> };
+  if (typeof compat.bytes === "function") {
+    const raw = await compat.bytes();
+    return raw.byteLength > maxBytes ? null : (JSON.parse(Buffer.from(raw).toString("utf8")) as unknown);
+  }
+  if (typeof compat.text === "function") {
+    const text = await compat.text();
+    return Buffer.byteLength(text, "utf8") > maxBytes ? null : (JSON.parse(text) as unknown);
+  }
+  return res.json();
+}
 import { executeEmailApproveSendCommand } from "../credentials/proxy-local-mail.js";
 import { stripTrailingSlashes } from "../credentials/credential-broker.js";
 import type {
@@ -422,39 +465,7 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
       if (!res.ok) return null;
       const rawEnc = (res.headers?.get?.("content-encoding") ?? "").trim().toLowerCase();
       if (deps.ownerIngress?.isPinned() && rawEnc && rawEnc !== "identity") return null;
-      let parsed: unknown;
-      const bodyStream = "body" in res ? res.body : null;
-      if (bodyStream && typeof bodyStream.getReader === "function") {
-        const reader = bodyStream.getReader();
-        const chunks: Uint8Array[] = [];
-        let total = 0;
-        try {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (!value) continue;
-            total += value.byteLength;
-            if (total > OWNER_VERIFY_MAX_BUFFER_BYTES) {
-              await reader.cancel().catch(() => {});
-              return null;
-            }
-            chunks.push(value);
-          }
-        } finally {
-          reader.releaseLock();
-        }
-        parsed = JSON.parse(Buffer.concat(chunks, total).toString("utf8")) as unknown;
-      } else if (typeof (res as { bytes?: () => Promise<Uint8Array> }).bytes === "function") {
-        const rawBytes = await (res as { bytes: () => Promise<Uint8Array> }).bytes();
-        if (rawBytes.byteLength > OWNER_VERIFY_MAX_BUFFER_BYTES) return null;
-        parsed = JSON.parse(Buffer.from(rawBytes).toString("utf8")) as unknown;
-      } else if (typeof (res as { text?: () => Promise<string> }).text === "function") {
-        const rawText = await (res as { text: () => Promise<string> }).text();
-        if (Buffer.byteLength(rawText, "utf8") > OWNER_VERIFY_MAX_BUFFER_BYTES) return null;
-        parsed = JSON.parse(rawText) as unknown;
-      } else {
-        parsed = await res.json();
-      }
+      const parsed = await readBoundedFetchJson(res, OWNER_VERIFY_MAX_BUFFER_BYTES);
       if (
         !parsed
         || typeof parsed !== "object"
@@ -629,14 +640,8 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
         inlinedMessages: formatted.inlinedMessages,
         onAccepted: () => {
           if (!isCurrentEpoch()) return;
-          if (autoAck && formatted.inlinedMessages.length > 0 && deps.ownerIngress) {
-            const deliveredCursors: Array<{ channel: string; seq: number }> = [];
-            for (const m of formatted.inlinedMessages) {
-              if (m.relation !== "owner" && m.relation !== "household_bot") continue;
-              const seqNum = parsePositiveSeq(m.seq);
-              if (seqNum !== null) deliveredCursors.push({ channel: m.channel, seq: seqNum });
-            }
-            if (deliveredCursors.length > 0) deps.ownerIngress.recordInboxAckedCursors(agentId, deliveredCursors);
+          if (autoAck && formatted.inlinedMessages.length > 0) {
+            deps.ownerIngress?.recordDeliveredOwnerCursors(agentId, formatted.inlinedMessages);
           }
           const hasRemainingStash = clearStashedMessages(agentId, formatted.inlinedMessages);
           const followWatchdog = deps.getFollowWatchdog();

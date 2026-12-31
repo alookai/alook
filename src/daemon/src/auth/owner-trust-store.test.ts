@@ -46,6 +46,7 @@ import {
   makeDeviceCert,
   makeRevocationList,
   makeTempDirFactory,
+  seedMachineCredentialFile,
 } from "./owner-auth.test-helpers.js";
 
 const OWNER_ID = "usr_owner_1";
@@ -235,6 +236,18 @@ describe("OwnerTrustStore V2", () => {
     const payload = {
       type: "email:approve_send", botId: "b1", approvalId: "ap_1", decision: "approve", digest: "a".repeat(64),
     };
+    const verifyEmail = (
+      s: OwnerTrustStore,
+      signer: ReturnType<typeof generateEd25519KeyPair>,
+      at: number,
+      cert?: ReturnType<typeof makeDeviceCert>,
+    ) => s.verifyCommand({
+      envelope: makeControlEnvelope({
+        signer, ownerUserId: OWNER_ID, machineId: MACHINE_ID,
+        scope: "email:approve_send", payload, iat: at, cert,
+      }),
+      expectedScope: "email:approve_send", expectedPayload: payload, requireMachineId: true, now: at,
+    });
 
     // >90d cumulative lifetime rejected
     const tooLongLifetime = makeDeviceCert({
@@ -242,26 +255,15 @@ describe("OwnerTrustStore V2", () => {
       issuedAt: NOW, expiresAt: NOW + OWNER_DEVICE_CERT_MAX_TTL_MS,
       enrolledAt: NOW, maxLifetimeExp: NOW + OWNER_DEVICE_MAX_LIFETIME_MS + 1,
     });
-    expect(store.verifyCommand({
-      envelope: makeControlEnvelope({
-        signer: phone, ownerUserId: OWNER_ID, machineId: MACHINE_ID,
-        scope: "email:approve_send", payload, iat: NOW, cert: tooLongLifetime,
-      }),
-      expectedScope: "email:approve_send", expectedPayload: payload, requireMachineId: true, now: NOW,
-    })).toMatchObject({ ok: false, code: "OWNER_CERT_TTL_EXCEEDED" });
+    expect(verifyEmail(store, phone, NOW, tooLongLifetime))
+      .toMatchObject({ ok: false, code: "OWNER_CERT_TTL_EXCEEDED" });
 
     // Valid all_delegatable cert succeeds on delegatable scope and survives 48h+ offline desktop (zero CRL deadlock)
     const phoneCert = makeDeviceCert({
       root, device: phone, ownerUserId: OWNER_ID, allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
       issuedAt: NOW, expiresAt: NOW + 7 * 86_400_000,
     });
-    expect(store.verifyCommand({
-      envelope: makeControlEnvelope({
-        signer: phone, ownerUserId: OWNER_ID, machineId: MACHINE_ID,
-        scope: "email:approve_send", payload, iat: NOW, cert: phoneCert,
-      }),
-      expectedScope: "email:approve_send", expectedPayload: payload, requireMachineId: true, now: NOW,
-    })).toMatchObject({ ok: true, signerKind: "delegated" });
+    expect(verifyEmail(store, phone, NOW, phoneCert)).toMatchObject({ ok: true, signerKind: "delegated" });
 
     // 7d CRL freshness enforced on delegated certs (T1-P0-1 / T1-P1-1); root commands remain exempt for recovery!
     const { expiresAt: _dropExp, ...missingExpRev } = makeRevocationList({
@@ -275,20 +277,9 @@ describe("OwnerTrustStore V2", () => {
     zeroExpStore.bootstrap({ ownerUserId: OWNER_ID, ownerRootPubKey: root.pubKey });
     const zeroEpoch = zeroExpStore.beginRevocationSyncEpoch();
     zeroExpStore.markRevocationSyncSucceeded(zeroEpoch);
-    expect(zeroExpStore.verifyCommand({
-      envelope: makeControlEnvelope({
-        signer: phone, ownerUserId: OWNER_ID, machineId: MACHINE_ID,
-        scope: "email:approve_send", payload, iat: NOW, cert: phoneCert,
-      }),
-      expectedScope: "email:approve_send", expectedPayload: payload, requireMachineId: true, now: NOW,
-    })).toMatchObject({ ok: false, code: "OWNER_REVOCATION_EXPIRED" });
-    expect(zeroExpStore.verifyCommand({
-      envelope: makeControlEnvelope({
-        signer: root, ownerUserId: OWNER_ID, machineId: MACHINE_ID,
-        scope: "email:approve_send", payload, iat: NOW,
-      }),
-      expectedScope: "email:approve_send", expectedPayload: payload, requireMachineId: true, now: NOW,
-    })).toMatchObject({ ok: true, signerKind: "root" });
+    expect(verifyEmail(zeroExpStore, phone, NOW, phoneCert))
+      .toMatchObject({ ok: false, code: "OWNER_REVOCATION_EXPIRED" });
+    expect(verifyEmail(zeroExpStore, root, NOW)).toMatchObject({ ok: true, signerKind: "root" });
 
     expect(store.applyRevocationList(makeRevocationList({
       root, ownerUserId: OWNER_ID, rev: 1, revokedKeyIds: [],
@@ -298,22 +289,9 @@ describe("OwnerTrustStore V2", () => {
       root, ownerUserId: OWNER_ID, rev: 1, revokedKeyIds: [],
       issuedAt: NOW, expiresAt: NOW + 3_600_000,
     }))).toMatchObject({ ok: true });
-    expect(store.verifyCommand({
-      envelope: makeControlEnvelope({
-        signer: phone, ownerUserId: OWNER_ID, machineId: MACHINE_ID,
-        scope: "email:approve_send", payload, iat: NOW + 4_000_000, cert: phoneCert,
-      }),
-      expectedScope: "email:approve_send", expectedPayload: payload,
-      requireMachineId: true, now: NOW + 4_000_000,
-    })).toMatchObject({ ok: false, code: "OWNER_REVOCATION_EXPIRED" });
-    expect(store.verifyCommand({
-      envelope: makeControlEnvelope({
-        signer: root, ownerUserId: OWNER_ID, machineId: MACHINE_ID,
-        scope: "email:approve_send", payload, iat: NOW + 4_000_000,
-      }),
-      expectedScope: "email:approve_send", expectedPayload: payload,
-      requireMachineId: true, now: NOW + 4_000_000,
-    })).toMatchObject({ ok: true, signerKind: "root" });
+    expect(verifyEmail(store, phone, NOW + 4_000_000, phoneCert))
+      .toMatchObject({ ok: false, code: "OWNER_REVOCATION_EXPIRED" });
+    expect(verifyEmail(store, root, NOW + 4_000_000)).toMatchObject({ ok: true, signerKind: "root" });
 
     // Same-rev fresh heartbeat renewal extends revocationExpiresAt cleanly & restores delegated cert
     clock = NOW + 4_000_000;
@@ -321,14 +299,7 @@ describe("OwnerTrustStore V2", () => {
       root, ownerUserId: OWNER_ID, rev: 1, revokedKeyIds: [],
       issuedAt: NOW + 4_000_000, expiresAt: NOW + 4_000_000 + OWNER_REVOCATION_MAX_TTL_MS,
     }))).toMatchObject({ ok: true });
-    expect(store.verifyCommand({
-      envelope: makeControlEnvelope({
-        signer: phone, ownerUserId: OWNER_ID, machineId: MACHINE_ID,
-        scope: "email:approve_send", payload, iat: NOW + 4_000_000, cert: phoneCert,
-      }),
-      expectedScope: "email:approve_send", expectedPayload: payload,
-      requireMachineId: true, now: NOW + 4_000_000,
-    })).toMatchObject({ ok: true, signerKind: "delegated" });
+    expect(verifyEmail(store, phone, NOW + 4_000_000, phoneCert)).toMatchObject({ ok: true, signerKind: "delegated" });
 
     // Withheld revocation floor & epoch protection
     const epoch = store.beginRevocationSyncEpoch();
@@ -342,14 +313,8 @@ describe("OwnerTrustStore V2", () => {
     }))).toMatchObject({ ok: true });
     store.markRevocationSyncFailed(epoch);
     expect(store.isRevocationSyncDegraded()).toBe(false);
-    expect(store.verifyCommand({
-      envelope: makeControlEnvelope({
-        signer: phone, ownerUserId: OWNER_ID, machineId: MACHINE_ID,
-        scope: "email:approve_send", payload, iat: NOW + 4_000_000, cert: phoneCert,
-      }),
-      expectedScope: "email:approve_send", expectedPayload: payload,
-      requireMachineId: true, now: NOW + 4_000_000,
-    })).toMatchObject({ ok: false, code: "OWNER_DEVICE_REVOKED" });
+    expect(verifyEmail(store, phone, NOW + 4_000_000, phoneCert))
+      .toMatchObject({ ok: false, code: "OWNER_DEVICE_REVOKED" });
     expect(OWNER_AUTH_REVOKE_DOMAIN).toBe("alook-owner-revoke-v1\n");
   });
 
@@ -400,19 +365,10 @@ describe("OwnerTrustStore V2", () => {
     const freshMachineId = "cm_1234567890vps1";
     fs.mkdirSync(path.join(freshVpsDir, "bot_existing_vps"), { recursive: true });
     fs.mkdirSync(path.join(freshVpsDir, "daemons", freshMachineId), { recursive: true });
-    fs.writeFileSync(
-      path.join(freshVpsDir, "daemons", `${freshMachineId}.credential.json`),
-      JSON.stringify({
-        schemaVersion: 1,
-        machineId: freshMachineId,
-        credential: "cmk_vps_test",
-        serverUrl: "http://127.0.0.1:9999",
-        wsUrl: "ws://127.0.0.1:9999/api/ws",
-        daemonVersion: "26.12.2902",
-        ownerUserId: OWNER_ID,
-      }),
-      { mode: 0o600 },
-    );
+    seedMachineCredentialFile(freshVpsDir, freshMachineId, {
+      credential: "cmk_vps_test", serverUrl: "http://127.0.0.1:9999",
+      wsUrl: "ws://127.0.0.1:9999/api/ws", daemonVersion: "26.12.2902", ownerUserId: OWNER_ID,
+    });
     const vpsTrigger = {
       botId: "bot_existing_vps",
       triggerId: "tr_vps_1",
@@ -535,7 +491,7 @@ describe("OwnerTrustStore V2", () => {
                 const nowMs = Date.now();
                 const cert = makeDeviceCert({
                   root: root2,
-                  device: { pubKey: devPub, keyId: trusted.machineAuth!.keyId, privKey: root2.privKey, sign: () => "" },
+                  device: { pubKey: devPub, keyId: trusted.machineAuth!.keyId },
                   ownerUserId: OWNER_ID, allowedScopes: ["bot:message"],
                   issuedAt: nowMs, expiresAt: nowMs + 86_400_000,
                 });

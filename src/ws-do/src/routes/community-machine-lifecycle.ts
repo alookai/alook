@@ -1,4 +1,4 @@
-import { isValidLocalMachineId, MachineUpdateRuntimeCommandSchema } from "@alook/shared"
+import { isValidLocalMachineId, MachineUpdateRuntimeCommandSchema, readBoundedTextRequest } from "@alook/shared"
 import { OwnerAuthEnvelopeSchema, OwnerRevocationListHostCommandSchema } from "@alook/shared/owner-auth"
 import { relayTunnelToMachine } from "../ws-durable/machine-control"
 import {
@@ -28,11 +28,14 @@ export async function handleMachineLifecycleCommand({ request, env, url, traceId
   reqLog.debug("forwarding machine lifecycle command", { command })
 
   let frame: Record<string, unknown> = { type: command }
-  if (command === "machine:update") {
-    const rawText = await request.text().catch(() => "")
-    if (rawText.trim().length > 0) {
+  if (command === "machine:update" && request.body !== null) {
+    const read = await readBoundedTextRequest(request, 64 * 1024)
+    if (!read.ok) return Response.json({ error: "invalid json" }, { status: read.reason === "oversized" ? 413 : 400 })
+    if (read.text.trim().length > 0) {
       let parsedJson: unknown
-      try { parsedJson = JSON.parse(rawText) } catch {
+      try {
+        parsedJson = JSON.parse(read.text)
+      } catch {
         return Response.json({ error: "invalid json" }, { status: 400 })
       }
       const rawAuth = parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)

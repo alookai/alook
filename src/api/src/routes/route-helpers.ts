@@ -109,6 +109,22 @@ export async function parseOptionalJsonBody<T = Record<string, unknown>>(
   }
 }
 
+export async function parseOptionalValidatedJsonBody<T>(
+  req: Request,
+  schema: SafeParseSchema<T>,
+  errorMessage = "invalid request body",
+  options?: { invalidJsonError?: string; requireJsonContentType?: boolean },
+): Promise<[T | undefined, null] | [null, Response]> {
+  if (options?.requireJsonContentType && !req.headers.get("content-type")?.includes("application/json")) {
+    return [undefined, null]
+  }
+  const [raw, jsonErr] = await parseOptionalJsonBody<unknown>(req, options?.invalidJsonError ?? errorMessage)
+  if (jsonErr || raw === undefined) return jsonErr ? [null, jsonErr] : [undefined, null]
+  const parsed = schema.safeParse(raw)
+  if (!parsed.success) return [null, Response.json({ error: errorMessage }, { status: 400 })]
+  return [parsed.data, null]
+}
+
 export async function parseValidatedJsonBody<T>(
   req: Request,
   schema: SafeParseSchema<T>,

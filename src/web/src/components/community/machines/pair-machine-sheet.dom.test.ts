@@ -607,6 +607,13 @@ describe("portable pairing commands", () => {
     expect(buildPairCommand("test-key", undefined, "0.1.109")).toBe(
       "npx --yes @alook/daemon@0.1.109 daemon start --machine-key test-key",
     )
+
+    const pinnedCmd = buildPairCommand("code_1", undefined, undefined, {
+      ownerPubKey: "P".repeat(43),
+      ownerHandle: "@gus#1813",
+    })
+    expect(pinnedCmd).toContain(`--owner-pubkey ${"P".repeat(43)}`)
+    expect(pinnedCmd).toContain("--owner-handle gus#1813")
   })
 
   it("keeps the help popover free of outbound links and pins daemonVersion in PairMachineSheet", async () => {

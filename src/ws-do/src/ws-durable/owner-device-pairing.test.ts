@@ -17,43 +17,44 @@ import {
 } from "@alook/shared/owner-auth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockWebSocket } from "../__mocks__/cf";
-import { cleanupHarness, createDO, resetHarness } from "./test-harness";
+import { handleOwnerSecurity } from "../routes/owner-security";
+import { cleanupHarness, createDO, createUserSocket, resetHarness } from "./test-harness";
 
-function makeEd25519Keypair() {
+async function makeEd25519Keypair() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
   const spki = publicKey.export({ format: "der", type: "spki" }) as Buffer;
   const rawPub = spki.subarray(spki.length - 32);
   const pubKeyB64Url = rawPub.toString("base64url");
+  const keyId = await computeOwnerKeyId(rawPub);
   const sign = (input: string) =>
     crypto.sign(null, Buffer.from(input, "utf8"), privateKey).toString("base64url");
-  return { rawPub, pubKeyB64Url, sign };
+  return { rawPub, pubKeyB64Url, keyId, sign };
 }
+
+const mkUserSock = (sessionId: string, clientKind: "web" | "desktop", extra: Record<string, unknown> = {}) =>
+  createUserSocket({ userId: "usr_1", sessionId, clientKind, communityContract: BUSINESS_SCHEMA_VERSION, ...extra });
 
 describe("owner-device-pairing & owner-security DO V2", () => {
   beforeEach(() => resetHarness());
   afterEach(() => cleanupHarness());
 
-  it("relays RFC 9382 SPAKE2-P256 pairing, blocks SDK sockets, and skips storage reads on idle close", async () => {
+  it("relays SPAKE2-P256 pairing, handles invalid/rate-limited/expired/hibernation cases, and blocks SDK", async () => {
     const { durable, getWebSockets, storage } = createDO();
-    const requester = createMockWebSocket();
-    const desktop = createMockWebSocket();
-    const sdkSock = createMockWebSocket();
+    const sendPair = (sock: ReturnType<typeof createMockWebSocket>, frame: unknown) =>
+      durable.webSocketMessage(sock as unknown as WebSocket, JSON.stringify(frame));
+    const seedExpired = async (id: string) => {
+      await storage.put("owner_pairing_pending_v1", {
+        ...((await storage.get("owner_pairing_pending_v1")) as Record<string, unknown> ?? {}),
+        [id]: { requestId: id, userId: "usr_1", requesterSessionId: "sess_mobile", expiresAt: Date.now() - 1_000 },
+      });
+    };
 
-    requester.serializeAttachment({
-      type: "user", authenticated: true, userId: "usr_1",
-      sessionId: "sess_mobile", clientKind: "web", communityContract: BUSINESS_SCHEMA_VERSION,
-    });
-    sdkSock.serializeAttachment({
-      type: "user", authenticated: true, userId: "usr_1",
-      sessionId: `${SDK_WS_SESSION_PREFIX}token_1`, clientKind: "desktop", communityContract: BUSINESS_SCHEMA_VERSION,
-    });
+    const requester = mkUserSock("sess_mobile", "web");
+    const desktop = mkUserSock("sess_desktop", "desktop");
+    const sdkSock = mkUserSock(`${SDK_WS_SESSION_PREFIX}token_1`, "desktop");
 
     // Zero storage.get() on normal disconnect when no pairing request is active
-    const idleSock = createMockWebSocket();
-    idleSock.serializeAttachment({
-      type: "user", authenticated: true, userId: "usr_1",
-      sessionId: "sess_idle", clientKind: "web", communityContract: BUSINESS_SCHEMA_VERSION,
-    });
+    const idleSock = mkUserSock("sess_idle", "web");
     const storageGetSpy = vi.spyOn(storage, "get");
     await durable.webSocketClose(idleSock as unknown as WebSocket, 1000, "bye", true);
     expect(storageGetSpy).not.toHaveBeenCalledWith("owner_pairing_pending_v1");
@@ -63,123 +64,111 @@ describe("owner-device-pairing & owner-security DO V2", () => {
     const tagB = "T".repeat(43);
     const tagA = "U".repeat(43);
 
-    // 1. No real desktop online (SDK socket with clientKind=desktop must NOT count)
+    // 1. Oversized & malformed frames -> invalid; no real desktop online -> desktop_offline
     getWebSockets.mockReturnValue([requester, sdkSock]);
-    await durable.webSocketMessage(
-      requester as unknown as WebSocket,
-      JSON.stringify({
-        type: "owner_device:request", requestId: "req_offline", kind: "pair",
-        deviceLabel: "iPhone", requestedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
-      }),
-    );
-    expect(JSON.parse(String(requester.send.mock.calls[0]![0]))).toEqual({
+    await sendPair(requester, { type: "owner_device:request", requestId: "req_big", pad: "x".repeat(20_000) });
+    expect(JSON.parse(String(requester.send.mock.calls.at(-1)![0]))).toEqual({
+      type: "owner_device:status", requestId: "req_big", status: "invalid",
+    });
+    await sendPair(requester, { type: "owner_device:request", requestId: "req_bad", kind: "bogus" });
+    expect(JSON.parse(String(requester.send.mock.calls.at(-1)![0]))).toEqual({
+      type: "owner_device:status", requestId: "req_bad", status: "invalid",
+    });
+    await sendPair(requester, {
+      type: "owner_device:request", requestId: "req_offline", kind: "pair",
+      deviceLabel: "iPhone", requestedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+    });
+    expect(JSON.parse(String(requester.send.mock.calls.at(-1)![0]))).toEqual({
       type: "owner_device:status", requestId: "req_offline", status: "desktop_offline",
     });
 
-    // 2. Desktop online -> request -> challenge(pakeA) -> submit -> wrong_code retry -> approve(confirmA)
-    desktop.serializeAttachment({
-      type: "user", authenticated: true, userId: "usr_1",
-      sessionId: "sess_desktop", clientKind: "desktop", communityContract: BUSINESS_SCHEMA_VERSION,
-    });
+    // 2. Desktop online -> request -> dup/unknown -> challenge -> dup drop -> submit -> retry -> approve
     getWebSockets.mockReturnValue([requester, desktop, sdkSock]);
     requester.send.mockClear();
-
-    await durable.webSocketMessage(
-      requester as unknown as WebSocket,
-      JSON.stringify({
-        type: "owner_device:request", requestId: "req_ok", kind: "pair",
-        deviceLabel: "iPhone", requestedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
-      }),
-    );
+    await seedExpired("req_exp_1");
+    await sendPair(requester, {
+      type: "owner_device:request", requestId: "req_ok", kind: "pair",
+      deviceLabel: "iPhone", requestedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+    });
     expect(desktop.send).toHaveBeenCalledTimes(1);
     expect(sdkSock.send).not.toHaveBeenCalled();
 
+    // Duplicate requestId & unknown requestId follow-up while expired entry is dirty
+    await seedExpired("req_exp_2");
+    await sendPair(requester, {
+      type: "owner_device:request", requestId: "req_ok", kind: "pair",
+      deviceLabel: "iPhone", requestedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+    });
+    expect(JSON.parse(String(requester.send.mock.calls.at(-1)![0]))).toEqual({
+      type: "owner_device:status", requestId: "req_ok", status: "invalid",
+    });
+    await seedExpired("req_exp_3");
+    await sendPair(desktop, { type: "owner_device:reject", requestId: "req_unknown", reason: "denied" });
+
     const now = Date.now();
-    await durable.webSocketMessage(
-      desktop as unknown as WebSocket,
-      JSON.stringify({
-        type: "owner_device:challenge", requestId: "req_ok", ownerRootPubKey: "B".repeat(43),
-        rootKeyId: "D".repeat(22), desktopLabel: "MacBook", pakeA,
-      }),
-    );
+    requester.send.mockClear();
+    await seedExpired("req_exp_4");
+    await sendPair(desktop, {
+      type: "owner_device:challenge", requestId: "req_ok", ownerRootPubKey: "B".repeat(43),
+      rootKeyId: "D".repeat(22), desktopLabel: "MacBook", pakeA,
+    });
     expect(JSON.parse(String(requester.send.mock.calls[0]![0]))).toMatchObject({
       type: "owner_device:challenge", requestId: "req_ok", pakeA,
     });
 
-    // Strict one-way state machine: 2nd owner_device:challenge MUST be dropped
+    // 2nd challenge dropped; wrong_code keeps pending alive for retry; approve completes
     requester.send.mockClear();
-    await durable.webSocketMessage(
-      desktop as unknown as WebSocket,
-      JSON.stringify({
-        type: "owner_device:challenge", requestId: "req_ok", ownerRootPubKey: "B".repeat(43),
-        rootKeyId: "D".repeat(22), desktopLabel: "MacBook-2", pakeA,
-      }),
-    );
+    await sendPair(desktop, {
+      type: "owner_device:challenge", requestId: "req_ok", ownerRootPubKey: "B".repeat(43),
+      rootKeyId: "D".repeat(22), desktopLabel: "MacBook-2", pakeA,
+    });
     expect(requester.send).not.toHaveBeenCalled();
 
-    // Attempt 1: wrong code keeps pending entry alive for retry
     desktop.send.mockClear();
-    await durable.webSocketMessage(
-      requester as unknown as WebSocket,
-      JSON.stringify({
-        type: "owner_device:submit", requestId: "req_ok",
-        devicePubKey: "A".repeat(43), deviceKeyId: "C".repeat(22), deviceLabel: "iPhone",
-        pakeB, confirmB: tagB,
-      }),
-    );
-    expect(desktop.send).toHaveBeenCalledTimes(1);
+    const submitBody = {
+      type: "owner_device:submit", requestId: "req_ok", devicePubKey: "A".repeat(43),
+      deviceKeyId: "C".repeat(22), deviceLabel: "iPhone", pakeB, confirmB: tagB,
+    };
+    await sendPair(requester, submitBody);
     expect(JSON.parse(String(desktop.send.mock.calls[0]![0]))).toMatchObject({
       type: "owner_device:submit", requestId: "req_ok", pakeB, confirmB: tagB,
     });
 
     requester.send.mockClear();
-    await durable.webSocketMessage(
-      desktop as unknown as WebSocket,
-      JSON.stringify({ type: "owner_device:reject", requestId: "req_ok", reason: "wrong_code", attemptsLeft: 2 }),
-    );
+    await seedExpired("req_exp_5");
+    await sendPair(desktop, {
+      type: "owner_device:reject", requestId: "req_ok", reason: "wrong_code", attemptsLeft: 2,
+    });
     expect(JSON.parse(String(requester.send.mock.calls[0]![0]))).toMatchObject({
       type: "owner_device:reject", requestId: "req_ok", reason: "wrong_code", attemptsLeft: 2,
     });
 
-    // Attempt 2: retry succeeds and approves with confirmA
     desktop.send.mockClear();
-    await durable.webSocketMessage(
-      requester as unknown as WebSocket,
-      JSON.stringify({
-        type: "owner_device:submit", requestId: "req_ok",
-        devicePubKey: "A".repeat(43), deviceKeyId: "C".repeat(22), deviceLabel: "iPhone",
-        pakeB, confirmB: tagB,
-      }),
-    );
+    await sendPair(requester, submitBody);
     expect(desktop.send).toHaveBeenCalledTimes(1);
-
     requester.send.mockClear();
-    await durable.webSocketMessage(
-      desktop as unknown as WebSocket,
-      JSON.stringify({
-        type: "owner_device:approve", requestId: "req_ok", ownerRootPubKey: "B".repeat(43),
-        confirmA: tagA,
-        cert: {
-          v: 1, ownerUserId: "usr_1", deviceKeyId: "C".repeat(22), devicePubKey: "A".repeat(43),
-          deviceLabel: "iPhone", allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
-          issuedAt: now, expiresAt: now + OWNER_DEVICE_CERT_MAX_TTL_MS,
-          enrolledAt: now, maxLifetimeExp: now + OWNER_DEVICE_MAX_LIFETIME_MS,
-          issuerKeyId: "D".repeat(22), issuerSig: "H".repeat(86),
-        },
-      }),
-    );
+    await sendPair(desktop, {
+      type: "owner_device:approve", requestId: "req_ok", ownerRootPubKey: "B".repeat(43), confirmA: tagA,
+      cert: {
+        v: 1, ownerUserId: "usr_1", deviceKeyId: "C".repeat(22), devicePubKey: "A".repeat(43),
+        deviceLabel: "iPhone", allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+        issuedAt: now, expiresAt: now + OWNER_DEVICE_CERT_MAX_TTL_MS,
+        enrolledAt: now, maxLifetimeExp: now + OWNER_DEVICE_MAX_LIFETIME_MS,
+        issuerKeyId: "D".repeat(22), issuerSig: "H".repeat(86),
+      },
+    });
     expect(JSON.parse(String(requester.send.mock.calls[0]![0]))).toMatchObject({
       type: "owner_device:approve", requestId: "req_ok", confirmA: tagA,
     });
 
-    // 3. Requester disconnect cancels active pending request on Desktop & survives DO hibernation via attachment flag
-    desktop.send.mockClear();
-    await durable.webSocketMessage(
-      requester as unknown as WebSocket,
-      JSON.stringify({
-        type: "owner_device:request", requestId: "req_drop", kind: "pair", deviceLabel: "iPhone",
-      }),
-    );
+    // 3. Multiple pending on same socket -> rejecting one keeps hasPendingOwnerPairing true; disconnect cancels rest
+    await sendPair(requester, {
+      type: "owner_device:request", requestId: "req_drop", kind: "pair", deviceLabel: "iPhone",
+    });
+    await sendPair(requester, {
+      type: "owner_device:request", requestId: "req_drop_2", kind: "pair", deviceLabel: "iPhone",
+    });
+    await sendPair(desktop, { type: "owner_device:reject", requestId: "req_drop_2", reason: "denied" });
     expect((requester.deserializeAttachment() as { hasPendingOwnerPairing?: boolean }).hasPendingOwnerPairing)
       .toBe(true);
     desktop.send.mockClear();
@@ -190,54 +179,28 @@ describe("owner-device-pairing & owner-security DO V2", () => {
     expect((requester.deserializeAttachment() as { hasPendingOwnerPairing?: boolean }).hasPendingOwnerPairing)
       .toBe(false);
 
-    // 4. V15 P2: When requester and desktop share a sessionId, desktop wrong_code reject routes to requester (NOT back to desktop)
-    const sharedReq = createMockWebSocket();
-    const sharedDesk = createMockWebSocket();
-    sharedReq.serializeAttachment({
-      type: "user", authenticated: true, userId: "usr_1",
-      sessionId: "sess_shared", clientKind: "web", communityContract: BUSINESS_SCHEMA_VERSION,
-    });
-    sharedDesk.serializeAttachment({
-      type: "user", authenticated: true, userId: "usr_1",
-      sessionId: "sess_shared", clientKind: "desktop", communityContract: BUSINESS_SCHEMA_VERSION,
-    });
+    // 4. Shared sessionId (live + post-DO-hibernation) & hibernation cancel by requester
+    const sharedReq = mkUserSock("sess_shared", "web");
+    const sharedDesk = mkUserSock("sess_shared", "desktop");
     getWebSockets.mockReturnValue([sharedReq, sharedDesk]);
-    await durable.webSocketMessage(
-      sharedReq as unknown as WebSocket,
-      JSON.stringify({
-        type: "owner_device:request", requestId: "req_shared", kind: "pair", deviceLabel: "Chrome",
-      }),
-    );
-    await durable.webSocketMessage(
-      sharedDesk as unknown as WebSocket,
-      JSON.stringify({
-        type: "owner_device:challenge", requestId: "req_shared", ownerRootPubKey: "B".repeat(43),
-        rootKeyId: "D".repeat(22), desktopLabel: "MacBook", pakeA,
-      }),
-    );
-    await durable.webSocketMessage(
-      sharedReq as unknown as WebSocket,
-      JSON.stringify({
-        type: "owner_device:submit", requestId: "req_shared",
-        devicePubKey: "A".repeat(43), deviceKeyId: "C".repeat(22), deviceLabel: "Chrome",
-        pakeB, confirmB: tagB,
-      }),
-    );
+    await sendPair(sharedReq, {
+      type: "owner_device:request", requestId: "req_shared", kind: "pair", deviceLabel: "Chrome",
+    });
+    await sendPair(sharedDesk, {
+      type: "owner_device:challenge", requestId: "req_shared", ownerRootPubKey: "B".repeat(43),
+      rootKeyId: "D".repeat(22), desktopLabel: "MacBook", pakeA,
+    });
+    await sendPair(sharedReq, { ...submitBody, requestId: "req_shared", deviceLabel: "Chrome" });
     sharedReq.send.mockClear();
     sharedDesk.send.mockClear();
-    await durable.webSocketMessage(
-      sharedDesk as unknown as WebSocket,
-      JSON.stringify({
-        type: "owner_device:reject", requestId: "req_shared", reason: "wrong_code", attemptsLeft: 2,
-      }),
-    );
+    await sendPair(sharedDesk, {
+      type: "owner_device:reject", requestId: "req_shared", reason: "wrong_code", attemptsLeft: 2,
+    });
     expect(sharedDesk.send).not.toHaveBeenCalled();
     expect(JSON.parse(String(sharedReq.send.mock.calls[0]![0]))).toEqual({
       type: "owner_device:reject", requestId: "req_shared", reason: "wrong_code", attemptsLeft: 2,
     });
 
-    // 5. V16 Track B P2-2: Post-DO-hibernation (empty liveMap), shared-sessionId desktop without
-    // hasPendingOwnerPairing is NOT misclassified as requester and does not receive requester frames.
     const pendingSnapshot = await storage.get("owner_pairing_pending_v1");
     const hib = createDO();
     await hib.storage.put("owner_pairing_pending_v1", pendingSnapshot);
@@ -246,38 +209,54 @@ describe("owner-device-pairing & owner-security DO V2", () => {
     sharedDesk.send.mockClear();
     await hib.durable.webSocketMessage(
       sharedDesk as unknown as WebSocket,
-      JSON.stringify({
-        type: "owner_device:reject", requestId: "req_shared", reason: "wrong_code", attemptsLeft: 1,
-      }),
+      JSON.stringify({ type: "owner_device:reject", requestId: "req_shared", reason: "wrong_code", attemptsLeft: 1 }),
     );
     expect(sharedDesk.send).not.toHaveBeenCalled();
     expect(JSON.parse(String(sharedReq.send.mock.calls[0]![0]))).toEqual({
       type: "owner_device:reject", requestId: "req_shared", reason: "wrong_code", attemptsLeft: 1,
     });
+    await hib.durable.webSocketMessage(
+      sharedReq as unknown as WebSocket,
+      JSON.stringify({ type: "owner_device:reject", requestId: "req_shared", reason: "cancelled" }),
+    );
+    expect(sharedDesk.send).toHaveBeenCalled();
+
+    // 5. Rate limit exhaustion
+    const rlReq = mkUserSock("sess_rl", "web");
+    getWebSockets.mockReturnValue([rlReq, desktop]);
+    for (let i = 0; i < 11; i++) {
+      await sendPair(rlReq, {
+        type: "owner_device:request", requestId: `req_rl_${i}`, kind: "pair",
+        deviceLabel: "Web", requestedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+      });
+    }
+    expect(JSON.parse(String(rlReq.send.mock.calls.at(-1)![0])).status).toBe("rate_limited");
   });
 
-  it("unifies PUT /inventory + monotonic revocations + same-rev refresh, replay guard, and dead routes", async () => {
+  it("unifies PUT /inventory, revocations, same-rev refresh, replay pruning, takeover, and routes", async () => {
     const { durable, storage } = createDO();
-    const root = makeEd25519Keypair();
-    const rootKeyId = await computeOwnerKeyId(root.rawPub);
+    const root = await makeEd25519Keypair();
     const hdr = { "content-type": "application/json", "x-alook-owner-user-id": "usr_1" };
+    const putInv = (body: unknown) => durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
+      method: "PUT", headers: hdr, body: typeof body === "string" ? body : JSON.stringify(body),
+    }));
+
     let seq = 0;
     const baseIat = Date.now();
     const signInv = async (
       primaryDeviceLabel: string | null,
       trustedDevices: Array<{ deviceKeyId: string; deviceLabel: string; approvedAt: number; lastActiveAt: number }>,
-      opts?: { signer?: ReturnType<typeof makeEd25519Keypair>; signerKeyId?: string; iat?: number; nonce?: string },
+      opts?: { signer?: Awaited<ReturnType<typeof makeEd25519Keypair>>; iat?: number; nonce?: string },
     ) => {
       seq += 1;
       const signer = opts?.signer ?? root;
-      const signerKeyId = opts?.signerKeyId ?? rootKeyId;
       const iat = opts?.iat ?? (baseIat + seq * 10);
       const nonce = opts?.nonce ?? `I${String(seq).padStart(4, "0")}${"N".repeat(19)}`;
       const payloadHash = await computeOwnerPayloadHash({
         type: "owner:inventory", ownerUserId: "usr_1", primaryDeviceLabel, trustedDevices,
       });
       const fields = {
-        v: 1 as const, keyId: signerKeyId, ownerUserId: "usr_1", scope: "owner:inventory" as const,
+        v: 1 as const, keyId: signer.keyId, ownerUserId: "usr_1", scope: "owner:inventory" as const,
         nonce, iat, exp: iat + 60_000, payloadHash,
       };
       return {
@@ -287,187 +266,145 @@ describe("owner-device-pairing & owner-security DO V2", () => {
     };
     const makeRevList = (
       rev: number,
-      opts?: { signer?: ReturnType<typeof makeEd25519Keypair>; issuedAt?: number; expiresAt?: number },
+      opts?: { signer?: Awaited<ReturnType<typeof makeEd25519Keypair>>; issuedAt?: number; expiresAt?: number },
     ): OwnerRevocationList => {
+      const signer = opts?.signer ?? root;
       const issuedAt = opts?.issuedAt ?? Date.now();
       const unsigned = {
         v: 1 as const, ownerUserId: "usr_1", rev, revokedKeyIds: rev > 0 ? ["D".repeat(22)] : [],
-        issuedAt, expiresAt: opts?.expiresAt ?? issuedAt + OWNER_REVOCATION_MAX_TTL_MS, issuerKeyId: rootKeyId,
+        issuedAt, expiresAt: opts?.expiresAt ?? issuedAt + OWNER_REVOCATION_MAX_TTL_MS, issuerKeyId: signer.keyId,
       };
       return {
         ...unsigned,
-        issuerSig: (opts?.signer ?? root).sign(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, unsigned)),
+        issuerSig: signer.sign(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, unsigned)),
       };
     };
 
-    // Unpinned unsigned PUT rejected
-    const unsigned = await durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
-      method: "PUT", headers: hdr, body: JSON.stringify({ primaryDeviceLabel: "NoAuth", trustedDevices: [] }),
-    }));
-    expect(unsigned.status).toBe(403);
+    expect((await durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
+      method: "GET", headers: { "x-alook-owner-user-id": "usr_1" },
+    }))).status).toBe(200);
+    expect((await putInv("{bad")).status).toBe(400);
+    expect((await putInv({ primaryDeviceLabel: "NoAuth", trustedDevices: [] })).status).toBe(403);
 
-    // Unpinned omitting rootPubKey WITH valid root-signed owner:inventory succeeds & pins root + persists ownerAuth
+    // Bootstrap & replay rejection
     const auth0 = await signInv("MacBook", []);
     const rev0 = makeRevList(0);
-    const bootRes = await durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
-      method: "PUT", headers: hdr,
-      body: JSON.stringify({
-        primaryDeviceLabel: "MacBook", trustedDevices: [], ownerAuth: auth0, revocationList: rev0,
-      }),
-    }));
+    const bootRes = await putInv({
+      primaryDeviceLabel: "MacBook", trustedDevices: [], ownerAuth: auth0, revocationList: rev0,
+    });
     expect(bootRes.status).toBe(200);
     expect(await bootRes.json()).toMatchObject({
-      inventory: { rootPubKey: root.pubKeyB64Url, rootKeyId, revocationRev: 0, ownerAuth: auth0 },
+      inventory: { rootPubKey: root.pubKeyB64Url, rootKeyId: root.keyId, revocationRev: 0, ownerAuth: auth0 },
       revocationAdvanced: true,
     });
+    expect((await putInv({ primaryDeviceLabel: "MacBook", trustedDevices: [], ownerAuth: auth0 })).status).toBe(409);
 
-    // Replaying exact same nonce -> 409 OWNER_SIG_REPLAYED
-    const replayRes = await durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
-      method: "PUT", headers: hdr,
-      body: JSON.stringify({ primaryDeviceLabel: "MacBook", trustedDevices: [], ownerAuth: auth0 }),
-    }));
-    expect(replayRes.status).toBe(409);
-
-    // Valid rev=1 via PUT /inventory advances revocationRev & sets revocationAdvanced: true
-    const auth1 = await signInv("MacBook", []);
+    // Advance rev=1, same-rev fresh refresh, stale rev=0, missing expiresAt, over-TTL CRL
     const rev1 = makeRevList(1, { issuedAt: baseIat + 100 });
-    const advRes = await durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
-      method: "PUT", headers: hdr,
-      body: JSON.stringify({
-        primaryDeviceLabel: "MacBook", trustedDevices: [], ownerAuth: auth1, revocationList: rev1,
-      }),
-    }));
+    const advRes = await putInv({
+      primaryDeviceLabel: "MacBook", trustedDevices: [], ownerAuth: await signInv("MacBook", []), revocationList: rev1,
+    });
     expect(advRes.status).toBe(200);
     expect(await advRes.json()).toMatchObject({
-      inventory: { revocationRev: 1 },
-      revocationList: { rev: 1 },
-      revocationAdvanced: true,
+      inventory: { revocationRev: 1 }, revocationList: { rev: 1 }, revocationAdvanced: true,
     });
 
-    // Same-rev fresher CRL (higher issuedAt) refreshes stored CRL & sets revocationAdvanced: true
-    const authRefresh = await signInv("MacBook", []);
     const rev1Fresh = makeRevList(1, { issuedAt: baseIat + 500 });
-    const refreshRes = await durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
-      method: "PUT", headers: hdr,
-      body: JSON.stringify({
-        primaryDeviceLabel: "MacBook", trustedDevices: [], ownerAuth: authRefresh, revocationList: rev1Fresh,
-      }),
-    }));
+    const refreshRes = await putInv({
+      primaryDeviceLabel: "MacBook", trustedDevices: [],
+      ownerAuth: await signInv("MacBook", []), revocationList: rev1Fresh,
+    });
     expect(refreshRes.status).toBe(200);
     expect(await refreshRes.json()).toMatchObject({
-      revocationList: { rev: 1, issuedAt: baseIat + 500 },
-      revocationAdvanced: true,
+      revocationList: { rev: 1, issuedAt: baseIat + 500 }, revocationAdvanced: true,
     });
 
-    // Decreasing rev=0 rejected with 409 OWNER_REVOCATION_STALE
-    const authStale = await signInv("MacBook", []);
-    const staleRes = await durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
-      method: "PUT", headers: hdr,
-      body: JSON.stringify({
-        primaryDeviceLabel: "MacBook", trustedDevices: [], ownerAuth: authStale, revocationList: rev0,
-      }),
-    }));
-    expect(staleRes.status).toBe(409);
+    expect((await putInv({
+      primaryDeviceLabel: "MacBook", trustedDevices: [], ownerAuth: await signInv("MacBook", []), revocationList: rev0,
+    })).status).toBe(409);
 
-    // Missing mandatory expiresAt rejected with 400
-    const authNoExp = await signInv("MacBook", []);
     const { expiresAt: _dropExp, ...noExpRev } = rev1Fresh;
-    const noExpRes = await durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
-      method: "PUT", headers: hdr,
-      body: JSON.stringify({
-        primaryDeviceLabel: "MacBook", trustedDevices: [], ownerAuth: authNoExp, revocationList: noExpRev,
-      }),
-    }));
-    expect(noExpRes.status).toBe(400);
+    expect((await putInv({
+      primaryDeviceLabel: "MacBook", trustedDevices: [],
+      ownerAuth: await signInv("MacBook", []), revocationList: noExpRev,
+    })).status).toBe(400);
 
-    // Revocation list TTL > 7d rejected with 403 OWNER_SIG_INVALID
-    const authOverTtl = await signInv("MacBook", []);
-    const overTtlRev = makeRevList(2, {
-      issuedAt: baseIat + 600,
-      expiresAt: baseIat + 600 + OWNER_REVOCATION_MAX_TTL_MS + 1,
-    });
-    const overTtlRes = await durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
-      method: "PUT", headers: hdr,
-      body: JSON.stringify({
-        primaryDeviceLabel: "MacBook", trustedDevices: [], ownerAuth: authOverTtl, revocationList: overTtlRev,
+    expect((await putInv({
+      primaryDeviceLabel: "MacBook", trustedDevices: [], ownerAuth: await signInv("MacBook", []),
+      revocationList: makeRevList(2, {
+        issuedAt: baseIat + 600, expiresAt: baseIat + 600 + OWNER_REVOCATION_MAX_TTL_MS + 1,
       }),
-    }));
-    expect(overTtlRes.status).toBe(403);
+    })).status).toBe(403);
 
-    // Single combined DO storage key (no split inventory/revocation keys)
-    expect(await storage.get("owner_security_state_v1")).toBeDefined();
+    // Seed 257 live replayNonces on same root -> triggers OWNER_INVENTORY_REPLAY_MAX_NONCES (256) pruning!
+    const currentState = (await storage.get("owner_security_state_v1")) as Record<string, unknown>;
+    const fullNonces: Record<string, number> = {};
+    for (let i = 0; i < 257; i++) fullNonces[`nonce_${i}`] = baseIat + 600_000 + i;
+    await storage.put("owner_security_state_v1", { ...currentState, replayNonces: fullNonces });
+    expect((await putInv({
+      primaryDeviceLabel: "MacBook", trustedDevices: [], ownerAuth: await signInv("MacBook", []),
+    })).status).toBe(200);
+    const prunedState = (await storage.get("owner_security_state_v1")) as { replayNonces: Record<string, number> };
+    expect(Object.keys(prunedState.replayNonces).length).toBe(256);
+
+    // Single storage key & dead routes
     expect(await storage.get("owner_security_inventory_v1")).toBeUndefined();
     expect(await storage.get("owner_security_revocations_v1")).toBeUndefined();
-
-    // GET /revocations serves latest rev=1; dead POST /revocations & POST /rebind fall through to 426
     const getRev = await durable.fetch(new Request("http://internal/internal/owner-security/revocations"));
     expect((await getRev.json()) as { revocationList: OwnerRevocationList | null }).toMatchObject({
       revocationList: { rev: 1, issuedAt: baseIat + 500 },
     });
-    const deadPostRev = await durable.fetch(new Request("http://internal/internal/owner-security/revocations", {
+    expect((await durable.fetch(new Request("http://internal/internal/owner-security/revocations", {
       method: "POST", headers: hdr, body: JSON.stringify({ revocationList: rev1 }),
-    }));
-    expect(deadPostRev.status).toBe(426);
-    const deadRebind = await durable.fetch(new Request("http://internal/internal/owner-security/rebind", {
+    }))).status).toBe(426);
+    expect((await durable.fetch(new Request("http://internal/internal/owner-security/rebind", {
       method: "POST", headers: hdr, body: JSON.stringify({}),
-    }));
-    expect(deadRebind.status).toBe(426);
+    }))).status).toBe(426);
 
-    // P0-COL2: explicit replaceRoot: true atomically replaces pinned cloud root + resets rev/replay floor
-    const { publicKey: rootBPubObj, privateKey: rootBPriv } = crypto.generateKeyPairSync("ed25519");
-    const rootBPub = rootBPubObj.export({ format: "der", type: "spki" }).subarray(-32).toString("base64url");
-    const rootBKeyId = crypto.createHash("sha256").update(Buffer.from(rootBPub, "base64url")).digest().subarray(0, 16)
-      .toString("base64url");
+    // P0-COL2: root takeover requires replaceRoot: true + signed revocationList
+    const rootB = await makeEd25519Keypair();
     const takeoverIat = baseIat + 1_000;
-    const takeoverHash = await computeOwnerPayloadHash({
-      type: "owner:inventory", ownerUserId: "usr_1", primaryDeviceLabel: "Mac #2", trustedDevices: [],
+    const takeoverAuth = await signInv("Mac #2", [], { signer: rootB, iat: takeoverIat });
+    const takeoverRev = makeRevList(0, { signer: rootB, issuedAt: takeoverIat });
+    expect((await putInv({
+      rootPubKey: rootB.pubKeyB64Url, rootKeyId: rootB.keyId, primaryDeviceLabel: "Mac #2",
+      trustedDevices: [], ownerAuth: takeoverAuth, revocationList: takeoverRev,
+    })).status).toBe(403);
+    expect((await putInv({
+      rootPubKey: rootB.pubKeyB64Url, rootKeyId: rootB.keyId, primaryDeviceLabel: "Mac #2",
+      trustedDevices: [], ownerAuth: takeoverAuth, replaceRoot: true,
+    })).status).toBe(400);
+    const acceptTakeover = await putInv({
+      rootPubKey: rootB.pubKeyB64Url, rootKeyId: rootB.keyId, primaryDeviceLabel: "Mac #2",
+      trustedDevices: [], ownerAuth: takeoverAuth, revocationList: takeoverRev, replaceRoot: true,
     });
-    const takeoverAuthFields = {
-      v: 1, keyId: rootBKeyId, ownerUserId: "usr_1", scope: "owner:inventory",
-      nonce: `takeover_${"n".repeat(16)}`, iat: takeoverIat, exp: takeoverIat + 120_000,
-      payloadHash: takeoverHash,
-    };
-    const takeoverAuth = {
-      ...takeoverAuthFields, alg: "ed25519" as const, pubKey: rootBPub,
-      sig: crypto.sign(
-        null, Buffer.from(buildOwnerSigningInput(OWNER_AUTH_CTRL_DOMAIN, takeoverAuthFields), "utf8"), rootBPriv,
-      ).toString("base64url"),
-    };
-    const takeoverRevFields = {
-      v: 1, ownerUserId: "usr_1", rev: 0, revokedKeyIds: [] as string[],
-      issuedAt: takeoverIat, expiresAt: takeoverIat + OWNER_REVOCATION_MAX_TTL_MS, issuerKeyId: rootBKeyId,
-    };
-    const takeoverRev = {
-      ...takeoverRevFields,
-      issuerSig: crypto.sign(
-        null, Buffer.from(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, takeoverRevFields), "utf8"), rootBPriv,
-      ).toString("base64url"),
-    };
-    // Without replaceRoot: true -> 403 OWNER_UNTRUSTED_SIGNER
-    const rejectTakeover = await durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
-      method: "PUT", headers: hdr,
-      body: JSON.stringify({
-        rootPubKey: rootBPub, rootKeyId: rootBKeyId, primaryDeviceLabel: "Mac #2",
-        trustedDevices: [], ownerAuth: takeoverAuth, revocationList: takeoverRev,
-      }),
-    }));
-    expect(rejectTakeover.status).toBe(403);
-    // With replaceRoot: true + fresh signed inventory & 7d CRL -> 200 OK & persisted
-    const acceptTakeover = await durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
-      method: "PUT", headers: hdr,
-      body: JSON.stringify({
-        rootPubKey: rootBPub, rootKeyId: rootBKeyId, primaryDeviceLabel: "Mac #2",
-        trustedDevices: [], ownerAuth: takeoverAuth, revocationList: takeoverRev, replaceRoot: true,
-      }),
-    }));
     expect(acceptTakeover.status).toBe(200);
-    const afterTakeover = (await acceptTakeover.json()) as {
-      inventory: { rootKeyId: string; primaryDeviceLabel: string };
-      revocationList: { issuerKeyId: string; rev: number };
-    };
-    expect(afterTakeover.inventory.rootKeyId).toBe(rootBKeyId);
-    expect(afterTakeover.inventory.primaryDeviceLabel).toBe("Mac #2");
-    expect(afterTakeover.revocationList.issuerKeyId).toBe(rootBKeyId);
+    expect(await acceptTakeover.json()).toMatchObject({
+      inventory: { rootKeyId: rootB.keyId, primaryDeviceLabel: "Mac #2" },
+      revocationList: { issuerKeyId: rootB.keyId, rev: 0 },
+    });
+
+    // routes/owner-security dispatch (non-match, bad percent-encoding, GET, PUT)
+    const stubFetch = vi.fn(async () => Response.json({ ok: true }));
+    const routeEnv = {
+      WS_DO: { idFromName: vi.fn((n: string) => n), get: vi.fn(() => ({ fetch: stubFetch })) },
+    } as never;
+    const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => log } as never;
+    expect(await handleOwnerSecurity({
+      request: new Request("http://ws/other"), env: routeEnv, url: new URL("http://ws/other"), traceId: "t", log,
+    })).toBeNull();
+    expect((await handleOwnerSecurity({
+      request: new Request("http://ws/user/%E0%A4%A/owner-security/inventory"),
+      env: routeEnv, url: new URL("http://ws/user/%E0%A4%A/owner-security/inventory"), traceId: "t", log,
+    }))?.status).toBe(400);
+    expect((await handleOwnerSecurity({
+      request: new Request("http://ws/user/usr_1/owner-security/inventory"),
+      env: routeEnv, url: new URL("http://ws/user/usr_1/owner-security/inventory"), traceId: "t", log,
+    }))?.status).toBe(200);
+    expect((await handleOwnerSecurity({
+      request: new Request("http://ws/user/usr_1/owner-security/inventory", { method: "PUT", body: "{}" }),
+      env: routeEnv, url: new URL("http://ws/user/usr_1/owner-security/inventory"), traceId: "t", log,
+    }))?.status).toBe(200);
   });
 
   it("gates owner:revocation_list push behind ownerSig capability and removes /owner-security-status", async () => {
@@ -477,18 +414,14 @@ describe("owner-device-pairing & owner-security DO V2", () => {
     modern.serializeAttachment({
       type: "community-machine", authenticated: true, machineId: "cm_1", userId: "usr_1",
       ownerSig: true, ownerSigEnforced: true, ownerMsgSig: true,
-      capabilities: [
-        OWNER_SIG_VERIFY_CAPABILITY, OWNER_SIG_ENFORCED_CAPABILITY, OWNER_MSG_SIG_CAPABILITY,
-      ],
+      capabilities: [OWNER_SIG_VERIFY_CAPABILITY, OWNER_SIG_ENFORCED_CAPABILITY, OWNER_MSG_SIG_CAPABILITY],
     });
     legacy.serializeAttachment({
       type: "community-machine", authenticated: true, machineId: "cm_1", userId: "usr_1", ownerSig: false,
     });
     getWebSockets.mockReturnValue([modern, legacy]);
 
-    const removedStatusRes = await durable.fetch(new Request("http://internal/owner-security-status"));
-    expect(removedStatusRes.status).toBe(426);
-
+    expect((await durable.fetch(new Request("http://internal/owner-security-status"))).status).toBe(426);
     const pushRes = await durable.fetch(new Request("http://internal/owner-revocation-list", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -496,10 +429,8 @@ describe("owner-device-pairing & owner-security DO V2", () => {
         type: "owner:revocation_list",
         revocationList: {
           v: 1, ownerUserId: "usr_1", rev: 1, revokedKeyIds: [],
-          issuedAt: 1000,
-          expiresAt: 1000 + OWNER_REVOCATION_MAX_TTL_MS,
-          issuerKeyId: "A".repeat(22),
-          issuerSig: "B".repeat(86),
+          issuedAt: 1000, expiresAt: 1000 + OWNER_REVOCATION_MAX_TTL_MS,
+          issuerKeyId: "A".repeat(22), issuerSig: "B".repeat(86),
         },
       }),
     }));

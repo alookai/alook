@@ -14,9 +14,7 @@ import { WS_CONTROL_COMMAND_CONSUMED } from "../server/ws-control-channel.js";
 import { LocalTriggerManager } from "../triggers/manager.js";
 import { LocalTriggerError } from "../triggers/types.js";
 import { buildScheduleEventPrompt } from "@alook/shared";
-import { DaemonGateway } from "../auth/daemon-gateway.js";
-import { OwnerTrustStore } from "../auth/owner-trust-store.js";
-import { generateEd25519KeyPair } from "../auth/owner-auth.test-helpers.js";
+import { createPinnedGateway, makeStubWsHandlersDeps } from "../auth/owner-auth.test-helpers.js";
 import { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import { registerDaemonWsHandlers, type RegisterDaemonWsHandlersDeps } from "./daemon-ws-handlers.js";
 
@@ -907,21 +905,16 @@ describe("daemon WS reserved machine ID and invalid botId guards", () => {
   });
 
   it("V12 P0-1: triggerScheduleSeed enrolls idle bots, marks 0-bot machines seeded, and re-seeds concurrent bot:added", async () => {
-    const noop = vi.fn();
-    const makeStoreGw = () => {
-      const d = mkdtempSync(join(tmpdir(), "alook-seed-ws-"));
-      const root = generateEd25519KeyPair();
-      const store = new OwnerTrustStore({ daemonDir: d, machineId: "cm_seed_1" });
-      store.bootstrap({ ownerUserId: "u_1", ownerRootPubKey: root.pubKey });
-      return { dir: d, store, gw: new DaemonGateway(store) };
-    };
-
     const dirs: string[] = [];
+    const makeStoreGw = () => {
+      const dir = mkdtempSync(join(tmpdir(), "alook-seed-ws-"));
+      dirs.push(dir);
+      return createPinnedGateway({ daemonDir: dir, machineId: "cm_seed_1", ownerUserId: "u_1" });
+    };
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     try {
       // (a) Idle bound bot is actively enrolled via botSync.enrollAgent and seeded cleanly on channel.onOpen!
       const a = makeStoreGw();
-      dirs.push(a.dir);
       const keysA = new Map<string, string>();
       const enrollA = vi.fn(async (id: string) => {
         keysA.set(id, `rk_${id}`);
@@ -941,41 +934,19 @@ describe("daemon WS reserved machine ID and invalid botId guards", () => {
         return new Response(JSON.stringify({ triggers: [] }), { status: 200 });
       });
       const openHooksA: Array<(info: { isInitialConnect: boolean }) => void> = [];
-      registerDaemonWsHandlers({
+      registerDaemonWsHandlers(makeStubWsHandlersDeps({
         opts: { serverUrl: "http://127.0.0.1:9999", machineKey: "mk" },
-        channel: {
-          onCommand: noop, onWakeDesiredAdvance: noop, onClose: noop,
-          onOpen: (cb: (info: { isInitialConnect: boolean }) => void) => openHooksA.push(cb),
-          reportLocalTriggersResult: noop, reportPiiResult: noop, reportAccountsResult: noop,
-          reportImStatus: noop, reportEmailConnectResult: noop, reportEmailApproveSendResult: noop,
-          reportRuntimeModels: noop, reportMachineUpdateStatus: noop, reportMachineTunnelRes: noop,
-          invalidateAgentWakeCoverage: noop,
-        },
-        imConnectorManager: { handleCommand: vi.fn(async () => {}), hasTrigger: () => false, syncTriggers: noop },
-        localPiiStore: { manage: noop },
-        localTriggers: {},
-        inboxAckBeacons: { clearAgent: noop },
-        ownerIngress: a.gw,
+        channel: { onOpen: (cb: (info: { isInitialConnect: boolean }) => void) => openHooksA.push(cb) },
+        ownerIngress: a.gateway,
         selfSleepScheduler: null,
         botSync: {
-          listBotIds: () => ["bot_idle"],
-          isBotCacheReady: () => true,
-          getEnrolledKey: (id: string) => keysA.get(id),
-          enrollAgent: enrollA,
-          handleBotFrame: () => true,
+          listBotIds: () => ["bot_idle"], getEnrolledKey: (id: string) => keysA.get(id), enrollAgent: enrollA,
         },
-        recovery: { restoreLocalWork: vi.fn(async () => {}), resyncPendingDiagnostics: vi.fn(async () => {}) },
-        stopSignal: new AbortController().signal,
-        log: { info: noop, warn: noop, error: noop, debug: noop, child: noop },
-        isStopping: () => false,
-        getFollowWatchdog: () => null,
-        invalidateAgentUnreadBoundary: noop,
-        refreshMachineQuotas: noop,
-      } as unknown as RegisterDaemonWsHandlersDeps);
+      }));
       openHooksA[0]!({ isInitialConnect: true });
-      await vi.waitFor(() => expect(a.gw.needsScheduleSeed()).toBe(false));
+      await vi.waitFor(() => expect(a.gateway.needsScheduleSeed()).toBe(false));
       expect(enrollA).toHaveBeenCalledWith("bot_idle");
-      expect(a.gw.gateWsCommand({
+      expect(a.gateway.gateWsCommand({
         type: "agent:event",
         agentId: "bot_idle",
         launchId: "schrun_sch_bot_idle",
@@ -988,45 +959,19 @@ describe("daemon WS reserved machine ID and invalid botId guards", () => {
 
       // (b) 0-bot pinned machine sets schedulesSeeded = true immediately once botSync.isBotCacheReady() is true
       const b = makeStoreGw();
-      dirs.push(b.dir);
       const openHooksB: Array<(info: { isInitialConnect: boolean }) => void> = [];
-      registerDaemonWsHandlers({
+      registerDaemonWsHandlers(makeStubWsHandlersDeps({
         opts: { serverUrl: "http://127.0.0.1:9999", machineKey: "mk" },
-        channel: {
-          onCommand: noop, onWakeDesiredAdvance: noop, onClose: noop,
-          onOpen: (cb: (info: { isInitialConnect: boolean }) => void) => openHooksB.push(cb),
-          reportLocalTriggersResult: noop, reportPiiResult: noop, reportAccountsResult: noop,
-          reportImStatus: noop, reportEmailConnectResult: noop, reportEmailApproveSendResult: noop,
-          reportRuntimeModels: noop, reportMachineUpdateStatus: noop, reportMachineTunnelRes: noop,
-          invalidateAgentWakeCoverage: noop,
-        },
-        imConnectorManager: { handleCommand: vi.fn(async () => {}), hasTrigger: () => false, syncTriggers: noop },
-        localPiiStore: { manage: noop },
-        localTriggers: {},
-        inboxAckBeacons: { clearAgent: noop },
-        ownerIngress: b.gw,
+        channel: { onOpen: (cb: (info: { isInitialConnect: boolean }) => void) => openHooksB.push(cb) },
+        ownerIngress: b.gateway,
         selfSleepScheduler: null,
-        botSync: {
-          listBotIds: () => [],
-          isBotCacheReady: () => true,
-          getEnrolledKey: () => undefined,
-          enrollAgent: vi.fn(),
-          handleBotFrame: () => true,
-        },
-        recovery: { restoreLocalWork: vi.fn(async () => {}), resyncPendingDiagnostics: vi.fn(async () => {}) },
-        stopSignal: new AbortController().signal,
-        log: { info: noop, warn: noop, error: noop, debug: noop, child: noop },
-        isStopping: () => false,
-        getFollowWatchdog: () => null,
-        invalidateAgentUnreadBoundary: noop,
-        refreshMachineQuotas: noop,
-      } as unknown as RegisterDaemonWsHandlersDeps);
+        botSync: { listBotIds: () => [], enrollAgent: vi.fn() },
+      }));
       openHooksB[0]!({ isInitialConnect: true });
-      await vi.waitFor(() => expect(b.gw.needsScheduleSeed()).toBe(false));
+      await vi.waitFor(() => expect(b.gateway.needsScheduleSeed()).toBe(false));
 
       // (c) Concurrent bot:added during in-flight seed re-seeds new bot before setting schedulesSeeded = true
       const c = makeStoreGw();
-      dirs.push(c.dir);
       const botsC = ["bot_1"];
       const keysC = new Map<string, string>([["bot_1", "rk_1"]]);
       let releaseFirstFetch!: () => void;
@@ -1049,47 +994,26 @@ describe("daemon WS reserved machine ID and invalid botId guards", () => {
         return new Response(JSON.stringify({ triggers: [] }), { status: 200 });
       });
       const openHooksC: Array<(info: { isInitialConnect: boolean }) => void> = [];
-      registerDaemonWsHandlers({
+      registerDaemonWsHandlers(makeStubWsHandlersDeps({
         opts: { serverUrl: "http://127.0.0.1:9999", machineKey: "mk" },
-        channel: {
-          onCommand: noop, onWakeDesiredAdvance: noop, onClose: noop,
-          onOpen: (cb: (info: { isInitialConnect: boolean }) => void) => openHooksC.push(cb),
-          reportLocalTriggersResult: noop, reportPiiResult: noop, reportAccountsResult: noop,
-          reportImStatus: noop, reportEmailConnectResult: noop, reportEmailApproveSendResult: noop,
-          reportRuntimeModels: noop, reportMachineUpdateStatus: noop, reportMachineTunnelRes: noop,
-          invalidateAgentWakeCoverage: noop,
-        },
-        imConnectorManager: { handleCommand: vi.fn(async () => {}), hasTrigger: () => false, syncTriggers: noop },
-        localPiiStore: { manage: noop },
-        localTriggers: {},
-        inboxAckBeacons: { clearAgent: noop },
-        ownerIngress: c.gw,
+        channel: { onOpen: (cb: (info: { isInitialConnect: boolean }) => void) => openHooksC.push(cb) },
+        ownerIngress: c.gateway,
         selfSleepScheduler: null,
         botSync: {
           listBotIds: () => [...botsC],
-          isBotCacheReady: () => true,
           getEnrolledKey: (id: string) => keysC.get(id),
           enrollAgent: async (id: string) => {
             keysC.set(id, `rk_${id}`);
             return `rk_${id}`;
           },
-          handleBotFrame: () => true,
         },
-        recovery: { restoreLocalWork: vi.fn(async () => {}), resyncPendingDiagnostics: vi.fn(async () => {}) },
-        stopSignal: new AbortController().signal,
-        log: { info: noop, warn: noop, error: noop, debug: noop, child: noop },
-        isStopping: () => false,
-        getFollowWatchdog: () => null,
-        invalidateAgentUnreadBoundary: noop,
-        refreshMachineQuotas: noop,
-      } as unknown as RegisterDaemonWsHandlersDeps);
+      }));
       openHooksC[0]!({ isInitialConnect: true });
       await vi.waitFor(() => expect(firstFetchBlocked).toBe(true));
-      // New bot arrives while seed for bot_1 is in-flight!
       botsC.push("bot_2");
       releaseFirstFetch();
-      await vi.waitFor(() => expect(c.gw.needsScheduleSeed()).toBe(false));
-      expect(c.gw.gateWsCommand({
+      await vi.waitFor(() => expect(c.gateway.needsScheduleSeed()).toBe(false));
+      expect(c.gateway.gateWsCommand({
         type: "agent:event",
         agentId: "bot_2",
         launchId: "schrun_sch_bot_2",
@@ -1102,6 +1026,104 @@ describe("daemon WS reserved machine ID and invalid botId guards", () => {
     } finally {
       fetchSpy.mockRestore();
       for (const d of dirs) rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it("reports error frames on rejected owner-gated WS commands, IM delta/delete, and pin clear warn", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-ws-rej-"));
+    try {
+      const imTriggerCfg = {
+        triggerId: "tr_wx", botId: "bot_1", provider: "wechat" as const, enabled: true,
+        name: "WX", accessPolicy: "allowlist" as const, allowedSenders: ["alice"], instruction: "help",
+      };
+      const { gateway } = createPinnedGateway({
+        daemonDir: dir, machineId: "cm_wu_1234567890", ownerUserId: "owner_wu_1",
+        seedBotIds: ["bot_1"], seedImTriggers: [imTriggerCfg],
+      });
+      const listeners: Array<(cmd: HostCommand) => unknown> = [];
+      let onRejected: ((cmd: HostCommand, err: { code: string; error: string }) => void) | undefined;
+      const reports = {
+        localTriggers: vi.fn(), accounts: vi.fn(), emailApprove: vi.fn(), emailConnect: vi.fn(), imStatus: vi.fn(),
+      };
+      const warn = vi.fn();
+      const imHandleCommand = vi.fn(async () => {});
+      registerDaemonWsHandlers(makeStubWsHandlersDeps({
+        channel: {
+          onCommand: (cb: (cmd: HostCommand) => unknown) => { listeners.push(cb); },
+          setOwnerIngressRejectionHandler: (cb: (cmd: HostCommand, err: { code: string; error: string }) => void) => {
+            onRejected = cb;
+          },
+          reportLocalTriggersResult: reports.localTriggers,
+          reportAccountsResult: reports.accounts,
+          reportImStatus: reports.imStatus,
+          reportEmailConnectResult: reports.emailConnect,
+          reportEmailApproveSendResult: reports.emailApprove,
+        },
+        imConnectorManager: {
+          handleCommand: imHandleCommand, hasTrigger: () => true, getTriggerConfig: () => imTriggerCfg,
+        },
+        localTriggers: undefined,
+        selfSleepScheduler: null,
+        botSync: { listBotIds: () => ["bot_1"], handleBotFrame: vi.fn() },
+        log: { warn },
+        ownerIngress: gateway,
+        resolvePinStore: () => ({ clear: () => { throw new Error("pin clear fail"); } }),
+      }));
+
+      const rejErr = { code: "OWNER_SIG_REQUIRED", error: "signature required" };
+      const rejCases: Array<[Record<string, unknown>, ReturnType<typeof vi.fn>, Record<string, unknown>]> = [
+        [
+          { type: "local_triggers:manage", requestId: "r_lt", botId: "bot_1",
+            operation: { action: "delete", triggerId: "t1" } },
+          reports.localTriggers, { requestId: "r_lt" },
+        ],
+        [
+          { type: "accounts:manage", requestId: "r_ac",
+            operation: { type: "remove", poolId: "claude", expectedRevision: 1, accountId: "a1" } },
+          reports.accounts, { requestId: "r_ac" },
+        ],
+        [
+          { type: "email:approve_send", requestId: "r_ea", botId: "bot_1",
+            approvalId: "ap_1", decision: "approve", digest: "sha256:abc" },
+          reports.emailApprove, { requestId: "r_ea", ok: false },
+        ],
+        [
+          { type: "email:connect", requestId: "r_ec", botId: "bot_1",
+            triggerId: "tr_gm", provider: "gmail", accountEmail: "me@example.com" },
+          reports.emailConnect, { requestId: "r_ec", ok: false },
+        ],
+        [
+          { type: "im:qr_start", requestId: "r_qr", botId: "bot_1", triggerId: "tr_wx", provider: "wechat" },
+          reports.imStatus, { status: "error" },
+        ],
+      ];
+      for (const [cmd, spy, expected] of rejCases) {
+        onRejected?.(cmd as HostCommand, rejErr);
+        expect(spy).toHaveBeenCalledWith(expect.objectContaining(expected));
+      }
+
+      const dispatch = (cmd: HostCommand) => {
+        for (const fn of listeners) if (fn(cmd) === WS_CONTROL_COMMAND_CONSUMED) break;
+      };
+      imHandleCommand.mockResolvedValueOnce(undefined);
+      dispatch({
+        type: "im:config_sync", action: "set_enabled", botId: "bot_1", triggerId: "tr_wx", enabled: false,
+      } as HostCommand);
+      imHandleCommand.mockRejectedValueOnce(new Error("delta fail"));
+      dispatch({
+        type: "im:config_sync", action: "allow_sender", botId: "bot_1",
+        triggerId: "tr_unknown_in_store", senderId: "bob",
+      } as HostCommand);
+      imHandleCommand.mockResolvedValueOnce(undefined);
+      dispatch({ type: "im:config_sync", action: "upsert", ...imTriggerCfg } as HostCommand);
+      imHandleCommand.mockRejectedValueOnce(new Error("upsert fail"));
+      dispatch({ type: "im:config_sync", action: "upsert", ...imTriggerCfg } as HostCommand);
+      dispatch({ type: "local_clones:teardown_remote", agentId: "bot_1" } as HostCommand);
+      await new Promise((r) => setTimeout(r, 15));
+      expect(imHandleCommand).toHaveBeenCalledTimes(4);
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

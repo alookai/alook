@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   BotCreationDecisionSchema,
+  BotWebhookUpdateSchema,
   CommunityAgentSendRequestSchema,
   CommunityBotActivationRequestSchema,
   CommunityBotCreateRequestSchema,
@@ -22,6 +23,10 @@ import {
 } from "../src/index";
 import { HostCommandSchema } from "../src/community/cli-contract";
 import {
+  OWNER_PAIR_CONFIRM_A_DOMAIN,
+  OWNER_PAIR_CONFIRM_B_DOMAIN,
+} from "../src/contracts/owner-auth-pake";
+import {
   OWNER_ALL_DELEGATABLE_SCOPES,
   OWNER_AUTH_CAPABILITY_HEADER,
   OWNER_AUTH_CERT_DOMAIN,
@@ -37,8 +42,6 @@ import {
   OWNER_DEVICE_WS_TYPES,
   OWNER_MESSAGE_AUTH_EMBED_KIND,
   OWNER_MSG_SIG_CAPABILITY,
-  OWNER_PAIR_CONFIRM_A_DOMAIN,
-  OWNER_PAIR_CONFIRM_B_DOMAIN,
   OWNER_REVOCATION_MAX_TTL_MS,
   OWNER_SIG_ENFORCED_CAPABILITY,
   OWNER_SIG_VERIFY_CAPABILITY,
@@ -63,6 +66,7 @@ import {
   computePairingConfirmB,
   computeSha256Hex,
   constantTimeEqualBytes,
+  createSpake2Submit,
   deriveSpake2PasswordScalar,
   extractMachineOwnerSecurity,
   findRawOwnerMessageAuthEmbed,
@@ -73,10 +77,14 @@ import {
   validateOwnerCertStructure,
   verifyEd25519Signature,
   verifyOwnerControlEnvelope,
+  verifyOwnerDeviceCert,
   verifyOwnerRevocationListSignature,
+  verifyOwnerSecurityInventoryProof,
+  verifySpake2ConfirmA,
 } from "../src/contracts/owner-auth-contract";
 import { toAgentMessages } from "../src/db/queries/community/agent-inbox";
 import { BotIdConflictError, createBot } from "../src/db/queries/community/bot";
+import { isBotIdUniqueConflict } from "../src/db/queries/community/bot-creation-helpers";
 
 const PUB = "A".repeat(43);
 const SIG = "B".repeat(86);
@@ -101,6 +109,17 @@ function makeCert(overrides: Record<string, unknown> = {}) {
     issuerSig: SIG,
     ...overrides,
   };
+}
+
+async function makeTestKeypair() {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const spki = publicKey.export({ format: "der", type: "spki" }) as Buffer;
+  const rawPub = new Uint8Array(spki.subarray(spki.length - 32));
+  const pubKey = bytesToBase64Url(rawPub);
+  const keyId = await computeOwnerKeyId(rawPub);
+  const sign = (input: string) =>
+    bytesToBase64Url(new Uint8Array(crypto.sign(null, Buffer.from(input, "utf8"), privateKey)));
+  return { rawPub, pubKey, keyId, sign };
 }
 
 function makeEnv(overrides: Record<string, unknown> = {}) {
@@ -270,6 +289,14 @@ describe("owner-auth-contract V2", () => {
       requestId: "req_1", devicePubKey: PUB, rootKeyId: KID,
     });
     expect(tagA1).toBe(tagA2);
+    const submitOut = await createSpake2Submit({
+      code: "482917", requestId: "req_1", ownerUserId: "usr_1",
+      rootKeyId: KID, pA: rfcPA, devicePubKey: PUB, deviceLabel: "iPhone",
+    });
+    const confirmAFields = { requestId: "req_1", devicePubKey: PUB, rootKeyId: KID };
+    const confirmAForSubmit = await computePairingConfirmA(submitOut.KcA, confirmAFields);
+    expect(await verifySpake2ConfirmA(submitOut.KcA, confirmAFields, confirmAForSubmit)).toBe(true);
+    expect(await verifySpake2ConfirmA(submitOut.KcA, confirmAFields, "X".repeat(43))).toBe(false);
     const offCurve = new Uint8Array(65);
     offCurve[0] = 0x04;
     offCurve[64] = 1;
@@ -311,83 +338,149 @@ describe("owner-auth-contract V2", () => {
       attemptsLeft: 2,
     }).success).toBe(true);
 
-    // verifyOwnerControlEnvelope: non-revoked paired device works even after unrelated revocation (P1-1)
-    const rootKp = crypto.generateKeyPairSync("ed25519");
-    const rootRawPub = (rootKp.publicKey.export({ format: "der", type: "spki" }) as Buffer).subarray(12);
-    const rootPubB64 = bytesToBase64Url(rootRawPub);
-    const rootKeyId = await computeOwnerKeyId(rootRawPub);
-    const devKp = crypto.generateKeyPairSync("ed25519");
-    const devRawPub = (devKp.publicKey.export({ format: "der", type: "spki" }) as Buffer).subarray(12);
-    const devPubB64 = bytesToBase64Url(devRawPub);
-    const devKeyId = await computeOwnerKeyId(devRawPub);
+    // verifyOwnerControlEnvelope: delegated cert (P1-1) + root-signed edge failures
+    const root = await makeTestKeypair();
+    const dev = await makeTestKeypair();
     const unsignedDevCert = {
-      v: 1 as const, ownerUserId: "usr_1", deviceKeyId: devKeyId, devicePubKey: devPubB64,
+      v: 1 as const, ownerUserId: "usr_1", deviceKeyId: dev.keyId, devicePubKey: dev.pubKey,
       deviceLabel: "Phone A", allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
       issuedAt: NOW, expiresAt: NOW + OWNER_DEVICE_CERT_MAX_TTL_MS,
-      enrolledAt: NOW, maxLifetimeExp: NOW + OWNER_DEVICE_MAX_LIFETIME_MS, issuerKeyId: rootKeyId,
+      enrolledAt: NOW, maxLifetimeExp: NOW + OWNER_DEVICE_MAX_LIFETIME_MS, issuerKeyId: root.keyId,
     };
     const devCert = {
       ...unsignedDevCert,
-      issuerSig: crypto.sign(
-        null, Buffer.from(buildOwnerSigningInput(OWNER_AUTH_CERT_DOMAIN, unsignedDevCert), "utf8"), rootKp.privateKey,
-      ).toString("base64url"),
+      issuerSig: root.sign(buildOwnerSigningInput(OWNER_AUTH_CERT_DOMAIN, unsignedDevCert)),
     };
     const delPayload = { type: "machine:delete" as const, machineId: "cm_1" };
     const delHash = await computeOwnerPayloadHash(delPayload);
     const unsignedDelEnv = {
-      v: 1 as const, keyId: devKeyId, ownerUserId: "usr_1", machineId: "cm_1",
+      v: 1 as const, keyId: dev.keyId, ownerUserId: "usr_1", machineId: "cm_1",
       scope: "machine:delete" as const, nonce: NONCE, iat: NOW, exp: NOW + 60_000, payloadHash: delHash,
     };
     const delEnv = {
       ...unsignedDelEnv, cert: devCert,
-      sig: crypto.sign(
-        null, Buffer.from(buildOwnerSigningInput(OWNER_AUTH_CTRL_DOMAIN, unsignedDelEnv), "utf8"), devKp.privateKey,
-      ).toString("base64url"),
+      sig: dev.sign(buildOwnerSigningInput(OWNER_AUTH_CTRL_DOMAIN, unsignedDelEnv)),
     };
     expect(await verifyOwnerControlEnvelope({
-      ownerAuth: delEnv, expectedRootPubKey: rootPubB64, expectedRootKeyId: rootKeyId,
+      ownerAuth: delEnv, expectedRootPubKey: root.pubKey, expectedRootKeyId: root.keyId,
       expectedOwnerUserId: "usr_1", expectedScope: "machine:delete", expectedMachineId: "cm_1",
       expectedPayload: delPayload, revokedKeyIds: ["Z".repeat(22)], currentRevocationRev: 5, nowMs: NOW,
     })).toBe(true);
     expect(await verifyOwnerControlEnvelope({
-      ownerAuth: delEnv, expectedRootPubKey: rootPubB64, expectedRootKeyId: rootKeyId,
+      ownerAuth: delEnv, expectedRootPubKey: root.pubKey, expectedRootKeyId: root.keyId,
       expectedOwnerUserId: "usr_1", expectedScope: "machine:delete", expectedMachineId: "cm_1",
-      expectedPayload: delPayload, revokedKeyIds: [devKeyId], currentRevocationRev: 5, nowMs: NOW,
+      expectedPayload: delPayload, revokedKeyIds: [dev.keyId], currentRevocationRev: 5, nowMs: NOW,
     })).toBe(false);
+
+    expect(await verifyOwnerDeviceCert(devCert, root.pubKey, { nowMs: NOW })).toBe(true);
+    expect(await verifyOwnerDeviceCert({ ...devCert, issuerSig: SIG }, root.pubKey, { nowMs: NOW })).toBe(false);
+    const invPayload = {
+      type: "owner:inventory", ownerUserId: "usr_1", primaryDeviceLabel: "Mac #1", trustedDevices: [],
+    };
+    const unsignedInvEnv = {
+      v: 1 as const, keyId: root.keyId, ownerUserId: "usr_1", scope: "owner:inventory" as const,
+      nonce: NONCE, iat: NOW, exp: NOW + 60_000, payloadHash: await computeOwnerPayloadHash(invPayload),
+    };
+    const invEnv = {
+      ...unsignedInvEnv,
+      sig: root.sign(buildOwnerSigningInput(OWNER_AUTH_CTRL_DOMAIN, unsignedInvEnv)),
+    };
+    expect(await verifyOwnerSecurityInventoryProof({
+      inventory: { primaryDeviceLabel: "Mac #1", trustedDevices: [] },
+      ownerAuth: invEnv,
+      expectedRootPubKey: root.pubKey,
+      expectedOwnerUserId: "usr_1",
+      nowMs: NOW,
+    })).toBe(true);
+    // validateOwnerCertStructure mismatch/TTL branches
+    type CertCase = [
+      typeof devCert,
+      Parameters<typeof validateOwnerCertStructure>[1],
+      string,
+      (() => boolean)?,
+    ];
+    const certCases: CertCase[] = [
+      [devCert, { ownerUserId: "usr_1", pubKey: root.pubKey }, "OWNER_CERT_INVALID"],
+      [devCert, { ownerUserId: "usr_1", keyId: root.keyId }, "OWNER_KEY_ID_MISMATCH"],
+      [devCert, { ownerUserId: "usr_1" }, "OWNER_KEY_ID_MISMATCH", () => false],
+      [devCert, { ownerUserId: "usr_1", issuerKeyId: dev.keyId }, "OWNER_UNTRUSTED_SIGNER"],
+      [
+        { ...devCert, expiresAt: NOW + OWNER_DEVICE_CERT_MAX_TTL_MS + 10_000 },
+        { ownerUserId: "usr_1" },
+        "OWNER_CERT_TTL_EXCEEDED",
+      ],
+    ];
+    for (const [c, opts, code, checkId] of certCases) {
+      expect(validateOwnerCertStructure(c, opts, NOW, checkId)).toMatchObject({ ok: false, code });
+    }
+
+    // verifyOwnerControlEnvelope root-signed valid + TTL/keyId/pubKey/minRevocationRev failures
+    const updPayload = { type: "machine:update" as const, machineId: "cm_1" };
+    const updHash = await computeOwnerPayloadHash(updPayload);
+    const makeRootEnv = (overrides: Record<string, unknown> = {}) => {
+      const base = {
+        v: 1 as const, alg: "ed25519" as const, keyId: root.keyId, pubKey: root.pubKey,
+        ownerUserId: "usr_1", machineId: "cm_1", scope: "machine:update" as const,
+        nonce: NONCE, iat: NOW, exp: NOW + 60_000, payloadHash: updHash, minRevocationRev: 2, ...overrides,
+      };
+      const input = buildOwnerSigningInput(OWNER_AUTH_CTRL_DOMAIN, {
+        v: base.v, keyId: base.keyId, ownerUserId: base.ownerUserId, machineId: base.machineId,
+        scope: base.scope, nonce: base.nonce, iat: base.iat, exp: base.exp,
+        payloadHash: base.payloadHash, minRevocationRev: base.minRevocationRev,
+      });
+      return { ...base, sig: root.sign(input) };
+    };
+    const validRootEnv = makeRootEnv();
+    expect(await verifyOwnerControlEnvelope({
+      ownerAuth: validRootEnv, expectedRootPubKey: root.pubKey, expectedRootKeyId: root.keyId,
+      expectedOwnerUserId: "usr_1", expectedScope: "machine:update", expectedMachineId: "cm_1",
+      expectedPayload: updPayload, currentRevocationRev: 3, nowMs: NOW,
+    })).toBe(true);
+    for (const [env, rev] of [
+      [makeRootEnv({ exp: NOW - 120_000, iat: NOW - 180_000 }), 3],
+      [makeRootEnv({ keyId: dev.keyId }), 3],
+      [makeRootEnv({ pubKey: dev.pubKey }), 3],
+      [validRootEnv, 1],
+    ] as const) {
+      expect(await verifyOwnerControlEnvelope({
+        ownerAuth: env, expectedRootPubKey: root.pubKey, expectedRootKeyId: root.keyId,
+        expectedOwnerUserId: "usr_1", expectedScope: "machine:update", expectedPayload: updPayload,
+        currentRevocationRev: rev, nowMs: NOW,
+      })).toBe(false);
+    }
+
+    // SPAKE2 invalid point encoding, canonicalize toJSON, Uint8Array sha256, base64/verify catches
+    await expect(spake2FinishB({
+      w: wGood, pA: new Uint8Array(65), idA: new Uint8Array([1]), idB: new Uint8Array([2]),
+    })).rejects.toThrow("SPAKE2_INVALID_POINT_ENCODING");
+    expect(canonicalizeOwnerAuthJson({ toJSON: () => ({ b: 2, a: 1 }) })).toBe('{"a":1,"b":2}');
+    expect(await computeSha256Hex(new Uint8Array([1, 2, 3]))).toMatch(/^[0-9a-f]{64}$/);
+    expect(base64UrlToBytes("!!!not-valid-base64!!!")).toBeNull();
+    expect(await verifyEd25519Signature("A".repeat(43), "msg", "B".repeat(86))).toBe(false);
+    expect(await verifyEd25519Signature("bad", "msg", "bad")).toBe(false);
   });
 
   it("verifies crypto helpers, Ed25519 signatures, strict schemas, and 20-entry bot-creation cap", async () => {
     const hash = await computeOwnerPayloadHash({ b: 2, a: 1 });
     expect(hash).toBe(crypto.createHash("sha256").update('{"a":1,"b":2}', "utf8").digest("hex"));
-    const kp = crypto.generateKeyPairSync("ed25519");
-    const rawPub = (kp.publicKey.export({ format: "der", type: "spki" }) as Buffer).subarray(12);
-    const pubB64 = bytesToBase64Url(rawPub);
-    expect(base64UrlToBytes(pubB64)?.byteLength).toBe(32);
-    expect(await computeOwnerKeyId(rawPub)).toBe(
-      crypto.createHash("sha256").update(rawPub).digest().subarray(0, 16).toString("base64url"),
+    const kp = await makeTestKeypair();
+    expect(base64UrlToBytes(kp.pubKey)?.byteLength).toBe(32);
+    expect(kp.keyId).toBe(
+      crypto.createHash("sha256").update(kp.rawPub).digest().subarray(0, 16).toString("base64url"),
     );
-    const sigB64 = crypto.sign(null, Buffer.from("hello", "utf8"), kp.privateKey).toString("base64url");
-    expect(await verifyEd25519Signature(pubB64, "hello", sigB64)).toBe(true);
-    expect(await verifyEd25519Signature(pubB64, "tampered", sigB64)).toBe(false);
-    const kpKeyId = await computeOwnerKeyId(rawPub);
+    const sigB64 = kp.sign("hello");
+    expect(await verifyEd25519Signature(kp.pubKey, "hello", sigB64)).toBe(true);
+    expect(await verifyEd25519Signature(kp.pubKey, "tampered", sigB64)).toBe(false);
     const okRevUnsigned = {
       v: 1 as const, ownerUserId: "usr_1", rev: 1, revokedKeyIds: [],
-      issuedAt: NOW, expiresAt: NOW + OWNER_REVOCATION_MAX_TTL_MS, issuerKeyId: kpKeyId,
+      issuedAt: NOW, expiresAt: NOW + OWNER_REVOCATION_MAX_TTL_MS, issuerKeyId: kp.keyId,
     };
-    const okRevSig = crypto.sign(
-      null,
-      Buffer.from(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, okRevUnsigned), "utf8"),
-      kp.privateKey,
-    ).toString("base64url");
-    expect(await verifyOwnerRevocationListSignature({ ...okRevUnsigned, issuerSig: okRevSig }, pubB64, "usr_1"))
+    const okRevSig = kp.sign(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, okRevUnsigned));
+    expect(await verifyOwnerRevocationListSignature({ ...okRevUnsigned, issuerSig: okRevSig }, kp.pubKey, "usr_1"))
       .toBe(true);
     const overRevUnsigned = { ...okRevUnsigned, expiresAt: NOW + OWNER_REVOCATION_MAX_TTL_MS + 1 };
-    const overRevSig = crypto.sign(
-      null,
-      Buffer.from(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, overRevUnsigned), "utf8"),
-      kp.privateKey,
-    ).toString("base64url");
-    expect(await verifyOwnerRevocationListSignature({ ...overRevUnsigned, issuerSig: overRevSig }, pubB64, "usr_1"))
+    const overRevSig = kp.sign(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, overRevUnsigned));
+    expect(await verifyOwnerRevocationListSignature({ ...overRevUnsigned, issuerSig: overRevSig }, kp.pubKey, "usr_1"))
       .toBe(false);
 
     const ownerAuth = makeEnv();
@@ -470,6 +563,11 @@ describe("owner-auth-contract V2", () => {
       ownerSecurity: { ownerSig: true, ownerSigEnforced: true, ownerMsgSig: true, ownerMsgEnforced: false },
     }))).toEqual({ ownerSig: true, ownerSigEnforced: true, ownerMsgSig: true });
     expect(extractMachineOwnerSecurity(null)).toBeUndefined();
+    expect(extractMachineOwnerSecurity('{"ownerSecurity": broken')).toBeUndefined();
+    expect(BotWebhookUpdateSchema.safeParse({ ownerAuth }).success).toBe(false);
+    expect(isBotIdUniqueConflict(new Error("UNIQUE constraint failed: user.email"))).toBe(true);
+    expect(isBotIdUniqueConflict(new Error("PRIMARY KEY constraint failed: user.id"))).toBe(true);
+    expect(isBotIdUniqueConflict(new Error("unrelated"))).toBe(false);
   });
 
   it("projects capability-gated message-plane embeds and enforces single-attempt BotIdConflictError", async () => {
@@ -605,20 +703,7 @@ describe("owner-auth-contract V2", () => {
     expect(isScopeAllowedByCert("all_delegatable", "bot:message")).toBe(false);
     expect(isScopeAllowedByCert(["message:send"], "bot:message")).toBe(false);
 
-    const botCert = {
-      v: 1 as const,
-      ownerUserId: "usr_1",
-      deviceKeyId: KID,
-      devicePubKey: PUB,
-      deviceLabel: "vps-1",
-      allowedScopes: ["bot:message"] as ["bot:message"],
-      issuedAt: NOW,
-      expiresAt: NOW + OWNER_DEVICE_CERT_MAX_TTL_MS,
-      enrolledAt: NOW,
-      maxLifetimeExp: NOW + OWNER_DEVICE_MAX_LIFETIME_MS,
-      issuerKeyId: KID,
-      issuerSig: SIG,
-    };
+    const botCert = makeCert({ deviceLabel: "vps-1", allowedScopes: ["bot:message"] });
     expect(OwnerDeviceCertSchema.safeParse(botCert).success).toBe(true);
     expect(OwnerDeviceCertSchema.safeParse({ ...botCert, allowedScopes: ["bot:message", "pii:manage"] }).success)
       .toBe(false);

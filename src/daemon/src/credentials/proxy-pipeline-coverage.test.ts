@@ -4,10 +4,8 @@ import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
 import * as zlib from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DaemonGateway } from "../auth/daemon-gateway.js";
-import { OwnerTrustStore } from "../auth/owner-trust-store.js";
 import {
-  generateEd25519KeyPair,
+  createPinnedGateway,
   makeTempDirFactory,
   signOwnerMessage,
 } from "../auth/owner-auth.test-helpers.js";
@@ -86,144 +84,92 @@ function makeResponseCapture(): {
 }
 
 describe("json-response-pipeline coverage", () => {
-  it("covers readBoundedJsonStream encodings (deflate, br, unsupported), overflow, skipParseIf, invalid JSON, error & close", async () => {
+  it("covers readBoundedJsonStream encodings, overflow, invalid JSON, error & close", async () => {
     const jsonBuf = Buffer.from(JSON.stringify({ ok: true }), "utf8");
-
-    // Deflate & Brotli bounded decompression
-    const deflated = zlib.deflateSync(jsonBuf);
-    const defRes = await readBoundedJsonStream(
-      makeIncoming([deflated], { "content-encoding": "deflate" }),
-      1024,
-      { allowDecompress: true },
-    );
-    expect(defRes).toMatchObject({ ok: true, parsed: { ok: true }, decompressed: true });
-
-    const brotli = zlib.brotliCompressSync(jsonBuf);
-    const brRes = await readBoundedJsonStream(
-      makeIncoming([brotli], { "content-encoding": "br" }),
-      1024,
-      { allowDecompress: true },
-    );
-    expect(brRes).toMatchObject({ ok: true, parsed: { ok: true }, decompressed: true });
-
-    // Unsupported encoding
-    const unsupRes = await readBoundedJsonStream(
-      makeIncoming([jsonBuf], { "content-encoding": "zstd" }),
-      1024,
-      { allowDecompress: true },
-    );
-    expect(unsupRes).toMatchObject({ ok: false, reason: "overflow" });
-
-    // Decompressed bomb overflow
     const bigGzip = zlib.gzipSync(Buffer.alloc(2048, 0x61));
-    const bombRes = await readBoundedJsonStream(
-      makeIncoming([bigGzip], { "content-encoding": "gzip" }),
-      128,
-      { allowDecompress: true },
-    );
-    expect(bombRes).toMatchObject({ ok: false, reason: "overflow" });
-
-    // Compressed rejected when !allowDecompress && !passthroughCompressed
-    const rejComp = await readBoundedJsonStream(
-      makeIncoming([bigGzip], { "content-encoding": "gzip" }),
-      1024,
-      { allowDecompress: false, passthroughCompressed: false },
-    );
-    expect(rejComp).toMatchObject({ ok: false, reason: "compressed" });
-
-    // Raw byte overflow
-    const rawOv = await readBoundedJsonStream(makeIncoming([Buffer.alloc(200, 0x61)]), 64);
-    expect(rawOv).toMatchObject({ ok: false, reason: "overflow" });
-
-    // skipParseIf
-    const skipped = await readBoundedJsonStream(makeIncoming([jsonBuf]), 1024, {
-      skipParseIf: () => true,
-    });
-    expect(skipped).toMatchObject({ ok: true, skippedParse: true, jsonValid: false });
-
-    // Invalid JSON with allowInvalidJson: false
-    const badJson = await readBoundedJsonStream(makeIncoming(["{not-json"]), 1024, {
-      allowInvalidJson: false,
-    });
-    expect(badJson).toMatchObject({ ok: false, reason: "invalid_json" });
-
-    // Upstream error & premature close
-    const errRes = await readBoundedJsonStream(makeIncoming([], {}, { errorAfter: new Error("reset") }), 1024);
-    expect(errRes).toMatchObject({ ok: false, reason: "invalid_json" });
-    const closeRes = await readBoundedJsonStream(makeIncoming([], {}, { prematureClose: true }), 1024);
-    expect(closeRes).toMatchObject({ ok: false, reason: "invalid_json" });
+    type StreamCase = [
+      () => http.IncomingMessage,
+      number,
+      Parameters<typeof readBoundedJsonStream>[2],
+      Record<string, unknown>,
+    ];
+    const cases: StreamCase[] = [
+      [
+        () => makeIncoming([zlib.deflateSync(jsonBuf)], { "content-encoding": "deflate" }),
+        1024, { allowDecompress: true }, { ok: true, parsed: { ok: true }, decompressed: true },
+      ],
+      [
+        () => makeIncoming([zlib.brotliCompressSync(jsonBuf)], { "content-encoding": "br" }),
+        1024, { allowDecompress: true }, { ok: true, parsed: { ok: true }, decompressed: true },
+      ],
+      [
+        () => makeIncoming([jsonBuf], { "content-encoding": "zstd" }),
+        1024, { allowDecompress: true }, { ok: false, reason: "overflow" },
+      ],
+      [
+        () => makeIncoming([bigGzip], { "content-encoding": "gzip" }),
+        128, { allowDecompress: true }, { ok: false, reason: "overflow" },
+      ],
+      [
+        () => makeIncoming([bigGzip], { "content-encoding": "gzip" }),
+        1024, { allowDecompress: false, passthroughCompressed: false }, { ok: false, reason: "compressed" },
+      ],
+      [() => makeIncoming([Buffer.alloc(200, 0x61)]), 64, undefined, { ok: false, reason: "overflow" }],
+      [() => makeIncoming(["{not-json"]), 1024, { allowInvalidJson: false }, { ok: false, reason: "invalid_json" }],
+      [
+        () => makeIncoming([], {}, { errorAfter: new Error("reset") }),
+        1024, undefined, { ok: false, reason: "invalid_json" },
+      ],
+      [() => makeIncoming([], {}, { prematureClose: true }), 1024, undefined, { ok: false, reason: "invalid_json" }],
+    ];
+    for (const [makeStream, limit, opts, expected] of cases) {
+      expect(await readBoundedJsonStream(makeStream(), limit, opts)).toMatchObject(expected);
+    }
   });
 
-  it("covers writeOwnerAuthVerifyFailed502 and pipeJsonResponse failClosed / decompressed / skipParseIf paths", async () => {
-    // Already-ended response is no-op
+  it("covers writeOwnerAuthVerifyFailed502 and pipeJsonResponse failClosed / decompressed paths", async () => {
     const cap0 = makeResponseCapture();
     cap0.res.end("done");
     writeOwnerAuthVerifyFailed502(cap0.res, "ignored");
     expect((await cap0.done).body.toString()).toBe("done");
 
-    // failClosed non-object JSON -> 502
-    const capArr = makeResponseCapture();
-    pipeJsonResponse(makeIncoming(["[1,2,3]"]), capArr.res, {
-      transforms: [() => {}],
-      failClosedOnOverflow: true,
-    });
-    expect((await capArr.done).status).toBe(502);
+    const runPipe = async (
+      stream: http.IncomingMessage,
+      opts: Parameters<typeof pipeJsonResponse>[2],
+    ) => {
+      const cap = makeResponseCapture();
+      pipeJsonResponse(stream, cap.res, opts);
+      return cap.done;
+    };
 
-    // failClosed transform throws -> 502
-    const capThrow = makeResponseCapture();
-    pipeJsonResponse(makeIncoming(['{"a":1}']), capThrow.res, {
-      transforms: [() => { throw new Error("boom"); }],
-      failClosedOnOverflow: true,
-    });
-    expect((await capThrow.done).status).toBe(502);
+    expect(
+      (await runPipe(makeIncoming(["[1,2,3]"]), { transforms: [() => {}], failClosedOnOverflow: true })).status,
+    ).toBe(502);
+    expect(
+      (await runPipe(makeIncoming(['{"a":1}']), {
+        transforms: [() => { throw new Error("boom"); }], failClosedOnOverflow: true,
+      })).status,
+    ).toBe(502);
+    expect(
+      (await runPipe(makeIncoming(["{bad"]), { transforms: [() => {}], failClosedOnOverflow: true })).status,
+    ).toBe(502);
 
-    // failClosed buffered error (invalid JSON) -> 502
-    const capBad = makeResponseCapture();
-    pipeJsonResponse(makeIncoming(["{bad"]), capBad.res, {
-      transforms: [() => {}],
-      failClosedOnOverflow: true,
-    });
-    expect((await capBad.done).status).toBe(502);
-
-    // failClosed decompressed + skipParseIf strips content-encoding/etag and forwards rawBody
-    const capSkipFc = makeResponseCapture();
-    pipeJsonResponse(
+    const rDecomp = await runPipe(
       makeIncoming([zlib.gzipSync(Buffer.from('{"a":1}'))], { "content-encoding": "gzip", etag: '"x"' }),
-      capSkipFc.res,
-      {
-        transforms: [() => {}],
-        failClosedOnOverflow: true,
-        allowBoundedDecompress: true,
-        skipParseIf: () => true,
-      },
+      { transforms: [() => {}], failClosedOnOverflow: true, allowBoundedDecompress: true },
     );
-    const rSkipFc = await capSkipFc.done;
-    expect(rSkipFc.status).toBe(200);
-    expect(rSkipFc.headers["content-encoding"]).toBeUndefined();
-    expect(rSkipFc.headers.etag).toBeUndefined();
-
-    // Non-failClosed skipParseIf
-    const capSkip = makeResponseCapture();
-    pipeJsonResponse(makeIncoming(['{"a":1}']), capSkip.res, {
-      transforms: [() => {}],
-      skipParseIf: () => true,
-    });
-    expect((await capSkip.done).status).toBe(200);
+    expect(rDecomp.status).toBe(200);
+    expect(rDecomp.headers["content-encoding"]).toBeUndefined();
+    expect(rDecomp.headers.etag).toBeUndefined();
   });
 });
 
 describe("proxy-inbox-observer coverage — pinned verification, invalid shape, compressed, throw, ackPulled", () => {
-  function makePinnedGw() {
-    const dir = tmp.mkDir();
-    const root = generateEd25519KeyPair();
-    const now = Date.now();
-    const store = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => now });
-    store.bootstrap({ ownerUserId: OWNER_ID, ownerRootPubKey: root.pubKey, ownerHandle: "gus#1813" });
-    return { root, now, store, gateway: new DaemonGateway(store) };
-  }
-
   it("handles invalid JSON/shape, compressed 502, verify throw 502, and verified requestAckPulled watermarks", async () => {
-    const { root, now, gateway } = makePinnedGw();
+    const now = Date.now();
+    const { root, gateway } = createPinnedGateway({
+      daemonDir: tmp.mkDir(), machineId: MACHINE_ID, ownerUserId: OWNER_ID, nowMs: now, ownerHandle: "gus#1813",
+    });
     const guard = new PullSendAlignmentGuard();
     const errors: unknown[] = [];
     const baseOpts = {
@@ -303,25 +249,16 @@ describe("proxy-inbox-observer coverage — pinned verification, invalid shape, 
 
 describe("proxy-upstream-forward coverage — history sanitize, properties/channels tag, schedule edge, webhooks clamp", () => {
   it("exercises pinned proxy transforms across history, properties, channels, schedule malformed/flat, and webhooks", async () => {
-    const dir = tmp.mkDir();
-    const root = generateEd25519KeyPair();
-    const store = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID });
-    store.bootstrap({
+    const { gateway } = createPinnedGateway({
+      daemonDir: tmp.mkDir(),
+      machineId: MACHINE_ID,
       ownerUserId: OWNER_ID,
-      ownerRootPubKey: root.pubKey,
       seedBotIds: ["bot_1"],
       seedImTriggers: [{
-        triggerId: "tr_wx",
-        botId: "bot_1",
-        provider: "wechat",
-        enabled: true,
-        name: "WX",
-        accessPolicy: "allowlist",
-        allowedSenders: ["alice"],
-        instruction: "help",
+        triggerId: "tr_wx", botId: "bot_1", provider: "wechat", enabled: true,
+        name: "WX", accessPolicy: "allowlist", allowedSenders: ["alice"], instruction: "help",
       }],
     });
-    const gateway = new DaemonGateway(store);
 
     const upstream = http.createServer((req, res) => {
       const url = req.url ?? "";

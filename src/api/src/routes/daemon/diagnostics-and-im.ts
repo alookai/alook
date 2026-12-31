@@ -28,6 +28,7 @@ import {
   type ApiDiagnosticUploadResult,
 } from "../../services/diagnostic-upload"
 import { wsDoFetch } from "../../services/ws-do-client"
+import { fetchUserOwnerSecurity } from "../machines/owner-security"
 import { tryGetExecutionCtx } from "../route-helpers"
 import type { AppEnv } from "../../types"
 
@@ -211,27 +212,13 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
   })
   .get("/owner-revocations", requireDaemonAuth(), async (c) => {
     const daemon = c.get("daemonAuth")!
-    try {
-      const res = await wsDoFetch(
-        c.env,
-        `/user/${encodeURIComponent(daemon.userId)}/owner-security/revocations`,
-        { method: "GET", signal: AbortSignal.timeout(4_000) },
-      )
-      if (!res.ok) {
-        await res.body?.cancel().catch(() => undefined)
-        return c.json(
-          { error: "owner revocations temporarily unavailable", code: "OWNER_REVOCATION_UNAVAILABLE" },
-          503,
-        )
-      }
-      const data = (await res.json()) as { revocationList?: unknown }
-      return c.json({ revocationList: data.revocationList ?? null }, 200)
-    } catch {
-      return c.json(
-        { error: "owner revocations temporarily unavailable", code: "OWNER_REVOCATION_UNAVAILABLE" },
-        503,
-      )
-    }
+    const fetched = await fetchUserOwnerSecurity<{ revocationList?: unknown }>(
+      c.env,
+      daemon.userId,
+      "revocations",
+    )
+    if (!fetched.ok) return fetched.response
+    return c.json({ revocationList: fetched.data.revocationList ?? null }, 200)
   })
   .post(
     "/im-deliveries",

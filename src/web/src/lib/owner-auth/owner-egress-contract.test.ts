@@ -1,6 +1,5 @@
 import fs from "node:fs"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import { describe, expect, it, vi } from "vitest"
 import {
@@ -11,32 +10,23 @@ import {
 import { OWNER_DEVICE_WS_TYPES } from "@alook/shared/owner-auth"
 import { USER_WS_CLIENT_ACTIVITY_EVENT } from "@alook/shared/user-ws-validation"
 import { assertRawTransportAllowed } from "@/lib/alook-sdk"
+import { SRC_ROOT, parseTs, readSource, unwrapTsExpression, walkProductionTs } from "@/test/architecture/ts-scan-utils"
 import {
   OWNER_DEVICE_CERT_HINT_PREFIX,
   OwnerEgressDeniedError,
   USER_WS_EGRESS_POLICY,
+  dispatchIncomingOwnerDeviceFrame,
   gateUserWsOutboundFrame,
+  hasAuthorizedDeviceCertHint,
+  needsLazyOwnerSigning,
+  registerIncomingOwnerDeviceDispatcher,
+  resetOwnerStubForTest,
   sendUserWsFrame,
+  setAccountProtectionEnabled,
+  setDeviceCertHint,
+  withOwnerSign,
   wrapUserWsSender,
 } from "./egress-stub"
-
-const WEB_SRC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-
-function collectProdTsFiles(dir: string): string[] {
-  const out: string[] = []
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) {
-      if (entry.name === "test" || entry.name === "__tests__" || entry.name === "node_modules") continue
-      out.push(...collectProdTsFiles(full))
-      continue
-    }
-    if (!/\.(?:ts|tsx)$/.test(entry.name)) continue
-    if (/\.(?:test|spec|dom\.test)\.(?:ts|tsx)$/.test(entry.name)) continue
-    out.push(full)
-  }
-  return out
-}
 
 function getStringLiteralValue(node: ts.Expression | undefined): string | null {
   if (!node) return null
@@ -45,8 +35,7 @@ function getStringLiteralValue(node: ts.Expression | undefined): string | null {
 }
 
 function staticImportsOf(relPath: string): string[] {
-  const src = fs.readFileSync(path.join(WEB_SRC_DIR, relPath), "utf8")
-  const sf = ts.createSourceFile(relPath, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const sf = parseTs(relPath)
   const out: string[] = []
   for (const stmt of sf.statements) {
     if (
@@ -88,34 +77,25 @@ describe("Owner Egress V2 Static & Boot-Bundle Contracts", () => {
       "./device-auth",
     ])
     for (const rel of bootFiles) {
-      const imports = staticImportsOf(rel)
-      for (const spec of imports) {
+      for (const spec of staticImportsOf(rel)) {
         if ((rel === "lib/desktop-ws-activity.ts" || rel === "hooks/community/use-desktop-local-daemon.ts")
           && spec === "@alook/shared") continue
         expect(forbidden.has(spec), `${rel} statically imports forbidden boot dep "${spec}"`).toBe(false)
       }
     }
-    expect(staticImportsOf("lib/owner-auth/sign-context.ts")).toEqual([])
-    expect(staticImportsOf("lib/api/client.ts")).not.toContain("@/lib/owner-auth/egress-stub")
-    expect(staticImportsOf("lib/alook-sdk.ts")).not.toContain("@/lib/owner-auth/egress-stub")
-    expect(staticImportsOf("lib/owner-auth/egress-stub.ts")).not.toContain("@alook/shared/owner-auth")
-    expect(fs.existsSync(path.join(WEB_SRC_DIR, "lib/owner-auth/index.ts"))).toBe(false)
+    expect(staticImportsOf("lib/owner-auth/egress-stub.ts")).toEqual(["@/lib/account-storage-reset"])
+    expect(fs.existsSync(path.join(SRC_ROOT, "lib/owner-auth/sign-context.ts"))).toBe(false)
+    expect(fs.existsSync(path.join(SRC_ROOT, "lib/owner-auth/index.ts"))).toBe(false)
     expect(OWNER_DEVICE_CERT_HINT_PREFIX).toBe("alook:owner-device-cert-present:")
   })
 
   it("forbids direct owner_auth_* Tauri calls and raw WebSocket .send() bypasses outside allowed files", () => {
-    const files = collectProdTsFiles(WEB_SRC_DIR)
     const directInvokeViolations: string[] = []
     const wsBypassViolations: string[] = []
 
-    for (const full of files) {
-      const rel = path.relative(WEB_SRC_DIR, full).replace(/\\/g, "/")
-      const src = fs.readFileSync(full, "utf8")
+    for (const rel of walkProductionTs(SRC_ROOT)) {
       const inOwnerAuth = rel.startsWith("lib/owner-auth/")
-      const sf = ts.createSourceFile(
-        full, src, ts.ScriptTarget.Latest, true, full.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-      )
-
+      const sf = parseTs(rel)
       const walk = (node: ts.Node): void => {
         if (ts.isCallExpression(node)) {
           const callee = node.expression
@@ -147,30 +127,29 @@ describe("Owner Egress V2 Static & Boot-Bundle Contracts", () => {
   })
 
   it("verifies transport, WS, query-provider, and sign-out security wiring", () => {
-    const wsSrc = fs.readFileSync(path.join(WEB_SRC_DIR, "hooks/use-user-ws.ts"), "utf8")
+    const wsSrc = readSource("hooks/use-user-ws.ts")
     expect(wsSrc).toContain("wrapUserWsSender")
     expect(wsSrc).toContain("setActiveOwnerWsSender")
     expect(wsSrc).toContain("dispatchIncomingOwnerDeviceFrame")
 
-    const clientSrc = fs.readFileSync(path.join(WEB_SRC_DIR, "lib/api/client.ts"), "utf8")
+    const clientSrc = readSource("lib/api/client.ts")
     expect(clientSrc).toContain('import("@/lib/owner-auth/owner-signer")')
     expect(clientSrc).toContain("prepareSignedHttpRequest")
     expect(clientSrc).toContain("needsLazyOwnerSigning")
     expect(clientSrc).not.toContain("observeDesktopOwnerAuthResponse")
     expect(clientSrc).not.toContain("cacheAttachmentDigest")
 
-    const sdkSrc = fs.readFileSync(path.join(WEB_SRC_DIR, "lib/alook-sdk.ts"), "utf8")
-    expect(sdkSrc).toContain("assertRawTransportAllowed")
+    expect(readSource("lib/alook-sdk.ts")).toContain("assertRawTransportAllowed")
 
-    const qpSrc = fs.readFileSync(path.join(WEB_SRC_DIR, "app/c/query-provider.tsx"), "utf8")
+    const qpSrc = readSource("app/c/query-provider.tsx")
     expect(qpSrc).toContain("registerAccountCacheResetHook(clearDesktopOwnerAuthCaches)")
     expect(qpSrc).toContain("rememberActiveOwnerUserId(userId)")
 
-    const authSrc = fs.readFileSync(path.join(WEB_SRC_DIR, "lib/auth-client.ts"), "utf8")
+    const authSrc = readSource("lib/auth-client.ts")
     expect(authSrc).toContain("clearDesktopOwnerAuthCaches()")
     expect(authSrc).toContain("clearAllStoredDeviceAuth(signOutEpoch)")
 
-    const runtimeUpdSrc = fs.readFileSync(path.join(WEB_SRC_DIR, "lib/community/bots/runtime-updates.ts"), "utf8")
+    const runtimeUpdSrc = readSource("lib/community/bots/runtime-updates.ts")
     expect(runtimeUpdSrc).toContain("withOwnerSign")
     expect(runtimeUpdSrc).toContain('"machine:update_runtime"')
   })
@@ -203,12 +182,8 @@ describe("Owner Egress V2 Static & Boot-Bundle Contracts", () => {
     }
     const discoveredWsTypes = new Set<string>()
     const unclassifiedCalls: string[] = []
-    for (const full of collectProdTsFiles(WEB_SRC_DIR)) {
-      const rel = path.relative(WEB_SRC_DIR, full).replace(/\\/g, "/")
-      const src = fs.readFileSync(full, "utf8")
-      const sf = ts.createSourceFile(
-        full, src, ts.ScriptTarget.Latest, true, full.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-      )
+    for (const rel of walkProductionTs(SRC_ROOT)) {
+      const sf = parseTs(rel)
       const walkWs = (node: ts.Node): void => {
         if (ts.isCallExpression(node)) {
           const calleeText = node.expression.getText(sf)
@@ -217,10 +192,7 @@ describe("Owner Egress V2 Static & Boot-Bundle Contracts", () => {
             || (rel === "hooks/community/use-community-ws.ts" && calleeText === "send")
           if (isWsSendCall) {
             const rawArg = calleeText.endsWith("sendUserWsFrame") ? node.arguments[1] : node.arguments[0]
-            let frameArg = rawArg
-            while (frameArg && (ts.isSatisfiesExpression(frameArg) || ts.isAsExpression(frameArg))) {
-              frameArg = frameArg.expression
-            }
+            const frameArg = rawArg ? unwrapTsExpression(rawArg) : undefined
             if (frameArg && ts.isObjectLiteralExpression(frameArg)) {
               for (const prop of frameArg.properties) {
                 if (
@@ -264,18 +236,42 @@ describe("Owner Egress V2 Static & Boot-Bundle Contracts", () => {
     expect(rawSend).toHaveBeenCalledTimes(4)
 
     expect(gateUserWsOutboundFrame({ type: "evil:frame" })).toMatchObject({ ok: false, code: "UNCLASSIFIED_WS_FRAME" })
+    expect(gateUserWsOutboundFrame({ noType: 1 })).toMatchObject({ ok: false, code: "UNCLASSIFIED_WS_FRAME" })
     expect(() => sendUserWsFrame(rawSend, { type: "owner_device:reject" })).toThrow(OwnerEgressDeniedError)
 
-    expect(() => assertRawTransportAllowed("POST", "/api/community/channels/ch_1/messages"))
-      .toThrow(OwnerEgressDeniedError)
-    expect(() => assertRawTransportAllowed("PUT", "/api/community/owner-security/inventory"))
-      .toThrow(OwnerEgressDeniedError)
-    expect(() => assertRawTransportAllowed("POST", "/api/community/bots/bot_1/pii"))
-      .toThrow(OwnerEgressDeniedError)
-    expect(() => assertRawTransportAllowed("DELETE", "/api/community/machines/cm_1"))
-      .toThrow(OwnerEgressDeniedError)
-    expect(() => assertRawTransportAllowed("POST", "/api/community/machines/cm_1/runtimes/claude/update"))
-      .toThrow(OwnerEgressDeniedError)
+    // Egress-stub cert hint, lazy check, storage failure fallback, and incoming dispatcher
+    resetOwnerStubForTest()
+    setDeviceCertHint("u-1", true)
+    expect(hasAuthorizedDeviceCertHint("u-1")).toBe(true)
+    setDeviceCertHint("u-1", false)
+    expect(hasAuthorizedDeviceCertHint("u-1")).toBe(false)
+    setAccountProtectionEnabled("u-1", false)
+    expect(needsLazyOwnerSigning(
+      "POST",
+      "/api/community/bots",
+      withOwnerSign({}, { kind: "control", scope: "bot:bind", payload: { type: "bot:added", botId: "b1" } }),
+      "u-1",
+    )).toBe(false)
+    const origStorage = globalThis.localStorage
+    vi.stubGlobal("localStorage", { getItem: () => { throw new Error("storage blocked") } })
+    expect(hasAuthorizedDeviceCertHint("u-2")).toBe(false)
+    vi.stubGlobal("localStorage", origStorage)
+    const seen: unknown[] = []
+    registerIncomingOwnerDeviceDispatcher((m) => seen.push(m))
+    expect(dispatchIncomingOwnerDeviceFrame({ type: "owner_device:status" })).toBe(true)
+    expect(seen).toHaveLength(1)
+    expect(dispatchIncomingOwnerDeviceFrame({ type: "other:frame" })).toBe(false)
+    resetOwnerStubForTest()
+
+    for (const [method, url] of [
+      ["POST", "/api/community/channels/ch_1/messages"],
+      ["PUT", "/api/community/owner-security/inventory"],
+      ["POST", "/api/community/bots/bot_1/pii"],
+      ["DELETE", "/api/community/machines/cm_1"],
+      ["POST", "/api/community/machines/cm_1/runtimes/claude/update"],
+    ] as const) {
+      expect(() => assertRawTransportAllowed(method, url)).toThrow(OwnerEgressDeniedError)
+    }
     expect(() => assertRawTransportAllowed("POST", "/api/community/notifications/devices")).not.toThrow()
     expect(() => assertRawTransportAllowed("GET", "/api/community/channels/ch_1/messages")).not.toThrow()
   })

@@ -9,7 +9,7 @@ import {
 import type { Message, MessageContent } from "../server/contract.js";
 import {
   OwnerTrustStore, computeOwnerPayloadHashSync, computeSha256HexSync,
-  verifyEd25519Signature, type OwnerTrustRecord,
+  type OwnerTrustRecord,
 } from "./owner-trust-store.js";
 
 export const OWNER_SERVER_TAG = "[SERVER]" as const;
@@ -26,8 +26,10 @@ export interface OwnerMessageVerifyOpts {
 
 const STRICT_SEQ_RE = /^#[1-9]\d{0,11}$/;
 const STRICT_ISO_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
-const INVISIBLE_HANDLE_TEST_RE = /[\p{Cf}\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u00AD\u034F\u061C\u115F\u1160\u180E\u3164\uFFA0]/u;
-const INVISIBLE_HANDLE_STRIP_RE = /[\p{Cf}\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u00AD\u034F\u061C\u115F\u1160\u180E\u3164\uFFA0]/gu;
+export const INVISIBLE_CHAR_SOURCE =
+  "[\\p{Cf}\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\u00AD\\u034F\\u061C\\u115F\\u1160\\u180E\\u3164\\uFFA0]";
+const INVISIBLE_HANDLE_TEST_RE = new RegExp(INVISIBLE_CHAR_SOURCE, "u");
+const INVISIBLE_HANDLE_STRIP_RE = new RegExp(INVISIBLE_CHAR_SOURCE, "gu");
 const NON_ASCII_SPACE_RE = /[^\S ]/u;
 const TAG_FENCE_RE = /\[(\s*\/?\s*(?:server|unverified)\s*)\]/gi;
 const REF_CTRL_OR_INJECT_RE = /[\r\n\t\x00-\x1f\x7f:;`|<>\\$"]/;
@@ -128,35 +130,35 @@ const tagOptionalNote = (raw: unknown, tagNotes: boolean): string | null | undef
 const sanitizeIsoOrNull = (v: unknown): string | null | undefined =>
   typeof v === "string" && STRICT_ISO_TIME_RE.test(v) ? v : v === null ? null : undefined;
 
-function sanitizeMarkMeta(raw: Record<string, unknown>, tagNotes: boolean): Record<string, unknown> {
+function sanitizeMarkCommon(rec: Record<string, unknown>, tagNotes: boolean): Record<string, unknown> {
   const out: Record<string, unknown> = {};
+  const blockedBy = sanitizeHandleList(rec.blockedBy);
+  if (blockedBy) out.blockedBy = blockedBy;
+  const holdBy = sanitizeHandleList(rec.holdBy);
+  if (holdBy) out.holdBy = holdBy;
+  const updatedAt = sanitizeIsoOrNull(rec.updatedAt);
+  if (updatedAt !== undefined) out.updatedAt = updatedAt;
+  const note = tagOptionalNote(rec.note, tagNotes);
+  if (note !== undefined) out.note = note;
+  return out;
+}
+
+function sanitizeMarkMeta(raw: Record<string, unknown>, tagNotes: boolean): Record<string, unknown> {
+  const out = sanitizeMarkCommon(raw, tagNotes);
   for (const key of ["following", "blocked", "hold"] as const) {
     if (typeof raw[key] === "boolean") out[key] = raw[key];
   }
-  const blockedBy = sanitizeHandleList(raw.blockedBy);
-  if (blockedBy) out.blockedBy = blockedBy;
-  const holdBy = sanitizeHandleList(raw.holdBy);
-  if (holdBy) out.holdBy = holdBy;
-  const updatedAt = sanitizeIsoOrNull(raw.updatedAt);
-  if (updatedAt !== undefined) out.updatedAt = updatedAt;
-  const note = tagOptionalNote(raw.note, tagNotes);
-  if (note !== undefined) out.note = note;
   if (Array.isArray(raw.otherBotMarks)) {
     out.otherBotMarks = raw.otherBotMarks
       .filter((e): e is Record<string, unknown> => isObj(e) && isSafeAlookHandle(e.handle))
-      .map((rec) => {
-        const eBlockedBy = sanitizeHandleList(rec.blockedBy);
-        const eHoldBy = sanitizeHandleList(rec.holdBy);
-        return {
-          handle: rec.handle,
-          note: tagOptionalNote(rec.note, tagNotes) ?? null,
-          blocked: rec.blocked === true,
-          ...(eBlockedBy ? { blockedBy: eBlockedBy } : {}),
-          ...(typeof rec.hold === "boolean" ? { hold: rec.hold } : {}),
-          ...(eHoldBy ? { holdBy: eHoldBy } : {}),
-          updatedAt: sanitizeIsoOrNull(rec.updatedAt) ?? null,
-        };
-      });
+      .map((rec) => ({
+        handle: rec.handle,
+        note: null,
+        blocked: rec.blocked === true,
+        ...(typeof rec.hold === "boolean" ? { hold: rec.hold } : {}),
+        updatedAt: null,
+        ...sanitizeMarkCommon(rec, tagNotes),
+      }));
   }
   return out;
 }
@@ -316,8 +318,9 @@ export function sanitizeHistoryJsonBody(
   body: Record<string, unknown>,
   pinned: boolean,
 ): { ok: true; changed: boolean } | { ok: false; error: string } {
+  const sanitize = (m: Message) => projectSanitizedMessage(m, { externalOnlyRelation: pinned, pinnedExternal: pinned });
   if (isMessageObject(body)) {
-    const clean = projectSanitizedMessage(body, { externalOnlyRelation: pinned, pinnedExternal: pinned });
+    const clean = sanitize(body);
     for (const k of Object.keys(body)) delete body[k];
     Object.assign(body, clean);
     return { ok: true, changed: true };
@@ -335,12 +338,12 @@ export function sanitizeHistoryJsonBody(
     const next: unknown[] = [];
     for (const item of body[key] as unknown[]) {
       if (isMessageObject(item)) {
-        const clean = projectSanitizedMessage(item, { externalOnlyRelation: pinned, pinnedExternal: pinned });
+        const clean = sanitize(item);
         const rec = item as unknown as Record<string, unknown>;
         next.push(isMark ? { ...clean, ...sanitizeMarkMeta(rec, pinned) } : clean);
         changed = true;
       } else if (isObj(item) && isMessageObject(item.message)) {
-        const clean = projectSanitizedMessage(item.message, { externalOnlyRelation: pinned, pinnedExternal: pinned });
+        const clean = sanitize(item.message);
         next.push(isMark ? { ...sanitizeMarkMeta(item, pinned), message: clean } : { message: clean });
         changed = true;
       } else if (pinned) {
@@ -355,11 +358,21 @@ export function sanitizeHistoryJsonBody(
     if (!isMessageObject(body.message)) {
       return pinned ? { ok: false, error: "Malformed 'message' field." } : { ok: true, changed };
     }
-    body.message = projectSanitizedMessage(body.message, { externalOnlyRelation: pinned, pinnedExternal: pinned });
+    body.message = sanitize(body.message);
     return { ok: true, changed: true };
   }
   return { ok: true, changed };
 }
+
+const buildMsgSigningInput = (fields: {
+  ownerUserId: string;
+  scope: "message:send" | "bot:message";
+  keyId: string;
+  iat: number;
+  nonce: string;
+  payloadHash: string;
+  minRevocationRev?: number;
+}): string => buildOwnerSigningInput(OWNER_AUTH_MSG_DOMAIN, { v: 1, ...fields });
 
 type VerifiedEmbedResult =
   | { ok: true; iat: number; isForward: boolean; forwardComment?: string; replyToSeq: string | null; pageId?: string }
@@ -438,8 +451,8 @@ export function signOutboundBotMessageBuffer(params: {
   }
 
   const nonce = crypto.randomBytes(16).toString("base64url");
-  const signingInput = buildOwnerSigningInput(OWNER_AUTH_MSG_DOMAIN, {
-    v: 1, ownerUserId: signer.ownerUserId, scope: "bot:message", keyId: signer.keyId,
+  const signingInput = buildMsgSigningInput({
+    ownerUserId: signer.ownerUserId, scope: "bot:message", keyId: signer.keyId,
     iat: nowMs, nonce, payloadHash, minRevocationRev: signer.minRevocationRev,
   });
   const sig = crypto.sign(null, Buffer.from(signingInput, "utf8"), signer.privKey).toString("base64url");
@@ -555,29 +568,12 @@ export class OwnerMessageTrust {
     if (computeOwnerPayloadHashSync(primary) !== env.payloadHash) {
       return failMsg("OWNER_PAYLOAD_HASH_MISMATCH", "Message payload hash mismatch.");
     }
-    const signingInput = buildOwnerSigningInput(OWNER_AUTH_MSG_DOMAIN, {
-      v: 1, ownerUserId: trust.ownerUserId, scope: expectedScope, keyId: env.keyId,
+    const signingInput = buildMsgSigningInput({
+      ownerUserId: trust.ownerUserId, scope: expectedScope, keyId: env.keyId,
       iat: env.iat, nonce: env.nonce, payloadHash: env.payloadHash, minRevocationRev: env.minRevocationRev,
     });
-    const verifyPubKey = env.cert ? env.cert.devicePubKey : trust.ownerRootPubKey;
-    if (!env.cert) {
-      if (env.keyId !== trust.rootKeyId || (env.pubKey && env.pubKey !== trust.ownerRootPubKey)) {
-        return failMsg("OWNER_UNTRUSTED_SIGNER", "Message signer key mismatch.");
-      }
-    } else {
-      const certVerdict = this.store.verifyCertAgainstTrust(
-        env.cert, trust,
-        { keyId: env.keyId, pubKey: env.pubKey, scope: expectedScope, minRevocationRev: env.minRevocationRev },
-        nowMs,
-      );
-      if (!certVerdict.ok) return certVerdict;
-    }
-    if (!verifyEd25519Signature(verifyPubKey, signingInput, env.sig)) {
-      return failMsg("OWNER_SIG_INVALID", "Invalid message signature.");
-    }
-    if (!env.cert && env.minRevocationRev !== undefined && env.minRevocationRev > trust.minRequiredRevocationRev) {
-      this.store.bumpMinRequiredRevocationRev(env.minRevocationRev);
-    }
+    const sigVerdict = this.store.verifyEnvelopeSignature(env, trust, expectedScope, signingInput, nowMs);
+    if (!sigVerdict.ok) return sigVerdict;
     const seen = this.store.checkAndRecordInboxSeen(
       opts?.actorKey ?? opts?.botSelfUserId ?? "",
       embed.clientMsgId,

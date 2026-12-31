@@ -492,42 +492,42 @@ describe("IndexedDB account isolation contract", () => {
     expect(collectViolations("safe-cache.ts", analyzeIdbCacheModule(compliant, null))).toEqual([])
   })
 
+  const collectImports = (sf: ts.SourceFile): string[] => {
+    const specs: string[] = []
+    const visit = (node: ts.Node): void => {
+      if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+        specs.push(node.moduleSpecifier.text)
+      } else if (
+        ts.isCallExpression(node)
+        && node.expression.kind === ts.SyntaxKind.ImportKeyword
+        && node.arguments.length === 1
+        && ts.isStringLiteral(node.arguments[0]!)
+      ) {
+        specs.push(node.arguments[0]!.text)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    return specs
+  }
+
+  const collectStringLiterals = (sf: ts.SourceFile): Set<string> => {
+    const strings = new Set<string>()
+    const visit = (node: ts.Node): void => {
+      if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+        strings.add(node.text)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    return strings
+  }
+
   it(
     "enforces dedicated alook-media-cache-v1 isolation from business DBs and account lifecycle auto-clear wiring",
     () => {
     const storeSf = parseTs("lib/media-cache/index.ts")
     const persisterSf = parseTs("lib/query-persister.ts")
-
-    const collectImports = (sf: ts.SourceFile): string[] => {
-      const specs: string[] = []
-      const visit = (node: ts.Node): void => {
-        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-          specs.push(node.moduleSpecifier.text)
-        } else if (
-          ts.isCallExpression(node)
-          && node.expression.kind === ts.SyntaxKind.ImportKeyword
-          && node.arguments.length === 1
-          && ts.isStringLiteral(node.arguments[0]!)
-        ) {
-          specs.push(node.arguments[0]!.text)
-        }
-        ts.forEachChild(node, visit)
-      }
-      visit(sf)
-      return specs
-    }
-
-    const collectStringLiterals = (sf: ts.SourceFile): Set<string> => {
-      const strings = new Set<string>()
-      const visit = (node: ts.Node): void => {
-        if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-          strings.add(node.text)
-        }
-        ts.forEachChild(node, visit)
-      }
-      visit(sf)
-      return strings
-    }
 
     const storeImports = collectImports(storeSf)
     expect(storeImports).not.toContain("@/lib/query-cache-store")
@@ -569,37 +569,6 @@ describe("IndexedDB account isolation contract", () => {
     const deviceAuthSf = parseTs("lib/owner-auth/device-auth.ts")
     const authClientSf = parseTs("lib/auth-client.ts")
     const accountStorageSf = parseTs("lib/community/account-local-storage.ts")
-
-    const collectImports = (sf: ts.SourceFile): string[] => {
-      const specs: string[] = []
-      const visit = (node: ts.Node): void => {
-        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-          specs.push(node.moduleSpecifier.text)
-        } else if (
-          ts.isCallExpression(node)
-          && node.expression.kind === ts.SyntaxKind.ImportKeyword
-          && node.arguments.length === 1
-          && ts.isStringLiteral(node.arguments[0]!)
-        ) {
-          specs.push(node.arguments[0]!.text)
-        }
-        ts.forEachChild(node, visit)
-      }
-      visit(sf)
-      return specs
-    }
-
-    const collectStringLiterals = (sf: ts.SourceFile): Set<string> => {
-      const strings = new Set<string>()
-      const visit = (node: ts.Node): void => {
-        if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-          strings.add(node.text)
-        }
-        ts.forEachChild(node, visit)
-      }
-      visit(sf)
-      return strings
-    }
 
     const deviceImports = collectImports(deviceAuthSf)
     expect(deviceImports).not.toContain("@/lib/query-cache-store")

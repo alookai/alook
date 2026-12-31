@@ -9,19 +9,23 @@ const fmtHandle = (name?: string | null, disc?: string | null): string | null =>
   return n && d ? `${n}#${d}` : null
 }
 
+export function readSessionOwnerHandle(accountId?: string | null): string | null {
+  try {
+    const u = authClient.$store.atoms.session.get().data?.user as
+      | { id?: string; name?: string; discriminator?: string }
+      | undefined
+    if (u && (!accountId || u.id === accountId)) return fmtHandle(u.name, u.discriminator)
+  } catch { /* session atom may be unavailable in unit tests */ }
+  return null
+}
+
 function viewerHandle(registry: CommunityDbRegistry | null | undefined, viewerId?: string | null): string | null {
   if (viewerId) {
     const p = registry?.collections.profiles.get(viewerId)
     const seg = fmtHandle(p?.name, p?.discriminator)
     if (seg) return seg
   }
-  try {
-    const u = authClient.$store.atoms.session.get().data?.user as
-      | { id?: string; name?: string; discriminator?: string }
-      | undefined
-    if (u && (!viewerId || u.id === viewerId)) return fmtHandle(u.name, u.discriminator)
-  } catch { /* session atom may be unavailable in unit tests */ }
-  return null
+  return readSessionOwnerHandle(viewerId)
 }
 
 function dmPeerHandle(

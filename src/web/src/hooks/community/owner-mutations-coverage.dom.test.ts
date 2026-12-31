@@ -1,19 +1,18 @@
-import { createElement, useLayoutEffect, type PropsWithChildren } from "react"
+import { createElement, type PropsWithChildren } from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { BotTriggerRequestPayload, BotWebhookSummary } from "@alook/shared"
 import { act, renderHook } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
-import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
-import { CommunityDbProvider } from "@/lib/community-db/projections"
+import { botWebhookSummaryFixture } from "@/test/community-resource-fixtures"
 import { communityKeys } from "@/lib/query-keys"
 import {
   clearDesktopOwnerAuthCaches,
+  readOwnerSignContext,
   rememberActiveOwnerUserId,
   resetOwnerStubForTest,
   setAccountProtectionEnabled,
 } from "@/lib/owner-auth/egress-stub"
-import { readOwnerSignContext } from "@/lib/owner-auth/sign-context"
 import {
   useBotTriggerConnectEmail,
   useBotTriggerDecision,
@@ -26,54 +25,25 @@ import { useCreateBot, useDeleteBot, useSetBotActive, useUpdateBot } from "./use
 const apiFetch = vi.fn()
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }))
 
-const sampleWechatWebhook = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSummary => ({
-  id: "wh_wx_1",
-  botId: "bot_1",
-  name: "WeChat",
-  provider: "wechat",
-  category: "im",
-  transport: "daemon_poll",
-  connectionStatus: "connected",
-  hasSigningSecret: false,
-  hasOutboundCredentials: false,
-  accessPolicy: "allowlist",
-  allowedSenders: ["alice"],
-  requireMentionInGroups: true,
-  pairingCode: null,
-  pairingExpiresAt: null,
-  botUsername: null,
-  botAccountLabel: null,
-  region: null,
-  feishuAppId: null,
-  machineName: "Mac",
-  machineOnline: true,
-  daemonLastError: null,
-  eventFilter: [],
-  payloadFilter: null,
-  coalesce: null,
-  instruction: "Help",
-  enabled: true,
-  lastTriggeredAt: null,
-  createdAt: "2026-12-30T00:00:00.000Z",
-  updatedAt: "2026-12-30T00:00:00.000Z",
-  lastDelivery: null,
-  ...overrides,
-})
+const sampleWechatWebhook = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSummary =>
+  botWebhookSummaryFixture({ id: "wh_wx_1", ...overrides })
 
-function makeWrapper(client: QueryClient) {
-  const registry = createCommunityDbRegistry(client, "u-1")
-  return function Wrapper({ children }: PropsWithChildren) {
-    useLayoutEffect(() => {
-      const unregister = registerCommunityDbRegistry(registry)
-      return () => { unregister() }
-    }, [])
-    return createElement(
-      CommunityTestProvider,
-      { client, userId: "u-1" },
-      createElement(CommunityDbProvider, { registry }, children),
-    )
-  }
+const bot1 = {
+  id: "bot_1",
+  name: "Alli",
+  discriminator: "1234",
+  description: "Helper",
+  machineId: "cm_1",
+  isActive: true,
+  allowRemoteMachines: true,
+  avatarVersion: 1,
+  image: "",
 }
+
+const makeWrapper = (client: QueryClient) =>
+  function Wrapper({ children }: PropsWithChildren) {
+    return createElement(CommunityTestProvider, { client, userId: "u-1" }, children)
+  }
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -90,17 +60,6 @@ afterEach(() => {
 describe("owner-signed mutations coverage — bot-trigger-request, use-bot-webhooks, use-bots", () => {
   it("attaches ownerSign context across all bot-trigger-request actions (create, update, delete, allow_sender, imQr, emailConnect, emailApprove)", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-    const bot1 = {
-      id: "bot_1",
-      name: "Alli",
-      discriminator: "1234",
-      description: "Helper",
-      machineId: "cm_1",
-      isActive: true,
-      allowRemoteMachines: true,
-      avatarVersion: 1,
-      image: "",
-    }
     client.setQueryData(communityKeys.bots(), { bots: [bot1], resources: { profiles: [] } })
     client.setQueryData(communityKeys.botWebhooks("bot_1"), { webhooks: [sampleWechatWebhook()] })
 
@@ -199,17 +158,6 @@ describe("owner-signed mutations coverage — bot-trigger-request, use-bot-webho
 
   it("attaches ownerSign context across useBotWebhooks (create, update, remove, allowSender, startImQr, connectEmail) and useBots", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-    const bot1 = {
-      id: "bot_1",
-      name: "Alli",
-      discriminator: "1234",
-      description: "Helper",
-      machineId: "cm_1",
-      isActive: true,
-      allowRemoteMachines: true,
-      avatarVersion: 1,
-      image: "",
-    }
     client.setQueryData(communityKeys.bots(), { bots: [bot1], resources: { profiles: [] } })
     client.setQueryData(communityKeys.botWebhooks("bot_1"), { webhooks: [sampleWechatWebhook()] })
     apiFetch.mockImplementation(async (url: string, opts?: { method?: string; body?: string }) => {

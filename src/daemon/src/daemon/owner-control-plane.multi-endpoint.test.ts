@@ -82,6 +82,31 @@ describe("Owner Control Plane Multi-Endpoint + 4-Quadrant Rolling Upgrade V2", (
     tmp.cleanup();
   });
 
+  const startTestBridge = (
+    dir: string,
+    machineId: string,
+    ownerUserId: string,
+    store: OwnerTrustStore,
+    tag: string,
+  ) => startLocalBridgeServer({
+    socketPath: process.platform === "win32"
+      ? `\\\\.\\pipe\\alook-owner-${tag}-${process.pid}-${Date.now()}`
+      : path.join(dir, `${tag}.sock`),
+    daemonDataDir: dir,
+    installSource: "npm",
+    localServices: {
+      machineId,
+      ownerUserId,
+      installSource: "npm",
+      ownerIngress: new DaemonGateway(store),
+      wakeIngress: async () => "accepted",
+      reprobeRuntimes: async () => ({ ok: true, healthyCount: 0, changed: false }),
+      getWakeCounters: () => ({ wsWin: 0, localWin: 0, localErr: 0 }),
+      recordLocalWakeError: () => undefined,
+    },
+    logger: createLogger({ header: `${tag}-bridge` }),
+  });
+
   it("simulates 4 actors + Compromised Relay over real Unix socket bridge and remote SSH daemon", async () => {
     const ownerUserId = "usr_fleet_1";
     const now = Date.now();
@@ -91,24 +116,7 @@ describe("Owner Control Plane Multi-Endpoint + 4-Quadrant Rolling Upgrade V2", (
     const desktopDir = tmp.mkDir();
     const remoteDir = tmp.mkDir();
     const desktopStore = new OwnerTrustStore({ daemonDir: desktopDir, machineId: "cm_desktop" });
-    desktopBridge = await startLocalBridgeServer({
-      socketPath: process.platform === "win32"
-        ? `\\\\.\\pipe\\alook-owner-ep1-${process.pid}-${Date.now()}`
-        : path.join(desktopDir, "local-bridge.sock"),
-      daemonDataDir: desktopDir,
-      installSource: "npm",
-      localServices: {
-        machineId: "cm_desktop",
-        ownerUserId,
-        installSource: "npm",
-        ownerIngress: new DaemonGateway(desktopStore),
-        wakeIngress: async () => "accepted",
-        reprobeRuntimes: async () => ({ ok: true, healthyCount: 0, changed: false }),
-        getWakeCounters: () => ({ wsWin: 0, localWin: 0, localErr: 0 }),
-        recordLocalWakeError: () => undefined,
-      },
-      logger: createLogger({ header: "multi-ep-bridge" }),
-    });
+    desktopBridge = await startTestBridge(desktopDir, "cm_desktop", ownerUserId, desktopStore, "ep1");
     expect(desktopBridge).not.toBeNull();
     const rev0 = makeRevocationList({ root: desktopRoot, ownerUserId, rev: 0, revokedKeyIds: [], issuedAt: now });
     expect((await bridgeJson(desktopBridge!, "POST", "/v1/owner-trust/bootstrap", {
@@ -217,21 +225,7 @@ describe("Owner Control Plane Multi-Endpoint + 4-Quadrant Rolling Upgrade V2", (
     expect(routerUnpinned.buildReady().capabilities).toContain(OWNER_SIG_VERIFY_CAPABILITY);
     expect(routerUnpinned.buildReady().capabilities).not.toContain(OWNER_SIG_ENFORCED_CAPABILITY);
 
-    desktopBridge = await startLocalBridgeServer({
-      socketPath: process.platform === "win32"
-        ? `\\\\.\\pipe\\alook-owner-ep2-${process.pid}-${Date.now()}`
-        : path.join(rootDir, "bridge.sock"),
-      daemonDataDir: rootDir,
-      installSource: "npm",
-      localServices: {
-        machineId, ownerUserId, installSource: "npm", ownerIngress: new DaemonGateway(storeV1),
-        wakeIngress: async () => "accepted",
-        reprobeRuntimes: async () => ({ ok: true, healthyCount: 0, changed: false }),
-        getWakeCounters: () => ({ wsWin: 0, localWin: 0, localErr: 0 }),
-        recordLocalWakeError: () => undefined,
-      },
-      logger: createLogger({ header: "upgrade-bridge" }),
-    });
+    desktopBridge = await startTestBridge(rootDir, machineId, ownerUserId, storeV1, "ep2");
     expect((await bridgeJson(desktopBridge!, "POST", "/v1/owner-trust/bootstrap", {
       ownerUserId, ownerRootPubKey: root1.pubKey,
     })).status).toBe(200);

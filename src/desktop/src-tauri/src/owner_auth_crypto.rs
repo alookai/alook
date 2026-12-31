@@ -22,9 +22,7 @@ pub(crate) const OWNER_REVOCATION_RENEW_WINDOW_MS: u64 = 3 * 86_400_000 + 12 * 3
 pub(crate) const MAX_REVOKED_KEYS: usize = 256;
 pub(crate) const KEY_ID_B64_LEN: usize = 22;
 
-const MAX_SAFE_INT_I64: i64 = 9_007_199_254_740_991;
-const MAX_SAFE_INT_U64: u64 = 9_007_199_254_740_991;
-const MAX_SAFE_INT_F64: f64 = 9_007_199_254_740_991.0;
+const MAX_SAFE_INT: u64 = (1 << 53) - 1;
 
 /// Single source of truth for all 17 owner-auth scopes: `(name, delegatable, human_title)`.
 pub(crate) const SCOPES: &[(&str, bool, &str)] = &[
@@ -212,18 +210,18 @@ pub(crate) fn canonical_json(value: &Value) -> Result<String, String> {
         Value::Bool(b) => Ok(if *b { "true" } else { "false" }.into()),
         Value::Number(n) => {
             if let Some(i) = n.as_i64() {
-                return (-MAX_SAFE_INT_I64..=MAX_SAFE_INT_I64)
+                return (-(MAX_SAFE_INT as i64)..=(MAX_SAFE_INT as i64))
                     .contains(&i)
                     .then(|| i.to_string())
                     .ok_or_else(|| "canonical JSON rejects integer outside JS safe range".into());
             }
             if let Some(u) = n.as_u64() {
-                return (u <= MAX_SAFE_INT_U64)
+                return (u <= MAX_SAFE_INT)
                     .then(|| u.to_string())
                     .ok_or_else(|| "canonical JSON rejects integer outside JS safe range".into());
             }
             let f = n.as_f64().ok_or("canonical JSON rejects non-finite number")?;
-            if !f.is_finite() || f.fract() != 0.0 || f.abs() > MAX_SAFE_INT_F64 {
+            if !f.is_finite() || f.fract() != 0.0 || f.abs() > MAX_SAFE_INT as f64 {
                 return Err("canonical JSON rejects non-integer or out-of-range float".into());
             }
             Ok(if f == 0.0 { "0".into() } else { (f as i64).to_string() })
@@ -368,18 +366,6 @@ pub(crate) fn sign_revocation_list(
 
 pub(crate) fn is_revocation_list_fresh(crl: &OwnerRevocationList, rev: u64, now_ms: u64) -> bool {
     crl.rev == rev && crl.expires_at.saturating_sub(now_ms) >= OWNER_REVOCATION_RENEW_WINDOW_MS
-}
-
-#[cfg(test)]
-pub(crate) fn describe_scopes_human(scopes: &DeviceAllowedScopes) -> String {
-    match scopes {
-        DeviceAllowedScopes::Preset(_) => "Send messages and manage your bots, integrations, and computers".into(),
-        DeviceAllowedScopes::List(list) => list
-            .iter()
-            .map(|s| find_scope(s).map_or("Account security setting", |(_, t)| t))
-            .collect::<Vec<_>>()
-            .join(", "),
-    }
 }
 
 fn clip_preview(clean: &str, with_total: bool) -> String {

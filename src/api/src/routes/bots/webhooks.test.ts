@@ -15,6 +15,7 @@ import {
   makeHumanSession,
   makeMockDbServices,
   makeRunnerKeyAuth,
+  makeSampleOwnerAuth,
   mockSharedDbQueries,
 } from "../route-test-helpers"
 
@@ -1099,54 +1100,35 @@ describe("community bots webhook and IM trigger routes", () => {
       name: "WeChat",
       instruction: "",
     })
-    const sampleOwnerAuth = {
-      v: 1 as const,
-      alg: "ed25519" as const,
-      keyId: "A".repeat(22),
-      pubKey: "B".repeat(43),
-      ownerUserId: "owner-1",
-      machineId: "mach-1",
-      scope: "im:policy" as const,
-      nonce: "N".repeat(24),
-      iat: 1_700_000_000_000,
-      exp: 1_700_000_060_000,
-      payloadHash: "a".repeat(64),
-      sig: "C".repeat(86),
+    const sampleOwnerAuth = makeSampleOwnerAuth({ keyId: "A".repeat(22), pubKey: "B".repeat(43), scope: "im:policy" })
+    const patchCases: Array<{
+      existing: typeof wechatRow
+      updated: typeof wechatRow
+      patch: Record<string, unknown>
+      expected: Record<string, unknown>
+    }> = [
+      {
+        existing: wechatRow,
+        updated: { ...wechatRow, enabled: true },
+        patch: { enabled: true },
+        expected: { action: "set_enabled", enabled: true },
+      },
+      {
+        existing: { ...wechatRow, enabled: true },
+        updated: { ...wechatRow, enabled: true, name: "WeChat VIP" },
+        patch: { enabled: true, name: "WeChat VIP" },
+        expected: { action: "upsert", name: "WeChat VIP" },
+      },
+    ]
+    for (const c of patchCases) {
+      pushed.length = 0
+      q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(c.existing)
+      q.communityBotWebhook.updateBotWebhook.mockResolvedValueOnce(c.updated)
+      expect((await patchWh("wh_wc_1", { ...c.patch, ownerAuth: sampleOwnerAuth }, { env })).status).toBe(200)
+      expect(pushed).toContainEqual(expect.objectContaining({
+        type: "im:config_sync", botId: "bot-1", triggerId: "wh_wc_1", provider: "wechat",
+        ...c.expected, ownerAuth: sampleOwnerAuth,
+      }))
     }
-
-    // 1. Toggle-only PATCH -> im:config_sync action: "set_enabled"
-    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(wechatRow)
-    q.communityBotWebhook.updateBotWebhook.mockResolvedValueOnce({ ...wechatRow, enabled: true })
-    expect((await patchWh("wh_wc_1", { enabled: true, ownerAuth: sampleOwnerAuth }, { env })).status).toBe(200)
-    expect(pushed).toContainEqual(
-      expect.objectContaining({
-        type: "im:config_sync",
-        botId: "bot-1",
-        triggerId: "wh_wc_1",
-        provider: "wechat",
-        action: "set_enabled",
-        enabled: true,
-        ownerAuth: sampleOwnerAuth,
-      }),
-    )
-
-    // 2. Partial edit with another field -> im:config_sync action: "upsert"
-    pushed.length = 0
-    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce({ ...wechatRow, enabled: true })
-    q.communityBotWebhook.updateBotWebhook.mockResolvedValueOnce({ ...wechatRow, enabled: true, name: "WeChat VIP" })
-    expect(
-      (await patchWh("wh_wc_1", { enabled: true, name: "WeChat VIP", ownerAuth: sampleOwnerAuth }, { env })).status,
-    ).toBe(200)
-    expect(pushed).toContainEqual(
-      expect.objectContaining({
-        type: "im:config_sync",
-        botId: "bot-1",
-        triggerId: "wh_wc_1",
-        provider: "wechat",
-        action: "upsert",
-        name: "WeChat VIP",
-        ownerAuth: sampleOwnerAuth,
-      }),
-    )
   })
 })

@@ -150,12 +150,12 @@ function assignDefined<T, K extends keyof T>(target: T, key: K, value: T[K] | un
   return true
 }
 
-async function syncBotTriggerToMachine(
+async function pushDaemonImDelta(
   env: ApiWsDoEnv,
+  machineId: string | null | undefined,
   botId: string,
-  machineId: string | null,
   webhook: StoredBotWebhook,
-  ownerAuth?: OwnerAuthEnvelope,
+  fields: Omit<Parameters<typeof pushImConfigSyncToMachine>[2], "type" | "botId" | "triggerId" | "provider">,
 ): Promise<void> {
   if (!machineId || webhook.transport !== "daemon_poll" || !isDaemonTriggerProvider(webhook.provider)) {
     return
@@ -165,6 +165,18 @@ async function syncBotTriggerToMachine(
     botId,
     triggerId: webhook.id,
     provider: webhook.provider,
+    ...fields,
+  })
+}
+
+async function syncBotTriggerToMachine(
+  env: ApiWsDoEnv,
+  botId: string,
+  machineId: string | null,
+  webhook: StoredBotWebhook,
+  ownerAuth?: OwnerAuthEnvelope,
+): Promise<void> {
+  await pushDaemonImDelta(env, machineId, botId, webhook, {
     action: "upsert",
     enabled: webhook.enabled,
     name: webhook.name,
@@ -691,17 +703,8 @@ export async function executeUpdateBotWebhook(
     && Object.keys(body).every(
       (k) => k === "enabled" || k === "ownerAuth" || (body as Record<string, unknown>)[k] === undefined,
     )
-  if (
-    isToggleOnly
-    && bot.machineId
-    && updated.transport === "daemon_poll"
-    && isDaemonTriggerProvider(updated.provider)
-  ) {
-    await pushImConfigSyncToMachine(env, bot.machineId, {
-      type: "im:config_sync",
-      botId: bot.id,
-      triggerId: updated.id,
-      provider: updated.provider,
+  if (isToggleOnly) {
+    await pushDaemonImDelta(env, bot.machineId, bot.id, updated, {
       action: "set_enabled",
       enabled: updated.enabled,
       ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}),
@@ -772,16 +775,8 @@ export async function executeDeleteBotWebhook(
     if (creds?.platform === "telegram") {
       await deleteTelegramWebhook(creds.botToken)
     }
-  } else if (
-    existing.transport === "daemon_poll"
-    && isDaemonTriggerProvider(existing.provider)
-    && bot?.machineId
-  ) {
-    await pushImConfigSyncToMachine(env, bot.machineId, {
-      type: "im:config_sync",
-      botId,
-      triggerId: existing.id,
-      provider: existing.provider,
+  } else {
+    await pushDaemonImDelta(env, bot?.machineId, botId, existing, {
       action: "delete",
       ...(ownerAuth ? { ownerAuth } : {}),
     })
@@ -822,17 +817,8 @@ export async function executeAllowBotImSender(
     return { ok: false, status: 400, error: "maximum allowed senders reached" }
   }
 
-  if (
-    ownerAuth
-    && result.webhook.transport === "daemon_poll"
-    && isDaemonTriggerProvider(result.webhook.provider)
-    && bot.machineId
-  ) {
-    await pushImConfigSyncToMachine(env, bot.machineId, {
-      type: "im:config_sync",
-      botId: bot.id,
-      triggerId: result.webhook.id,
-      provider: result.webhook.provider,
+  if (ownerAuth) {
+    await pushDaemonImDelta(env, bot.machineId, bot.id, result.webhook, {
       action: "allow_sender",
       senderId,
       ownerAuth,

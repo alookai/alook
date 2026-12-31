@@ -8,14 +8,10 @@ import {
   OWNER_PAIR_SESSION_TTL_MS,
   OwnerDeviceWsFrameSchema,
   base64UrlToBytes,
-  buildSpake2PairingContext,
-  bytesToBase64Url,
-  computePairingConfirmA,
-  computePairingConfirmB,
-  constantTimeEqualBytes,
-  deriveSpake2PasswordScalar,
-  spake2FinishB,
+  createSpake2Submit,
+  verifySpake2ConfirmA,
 } from "@alook/shared/owner-auth";
+import { stripTrailingSlashes } from "../credentials/credential-broker.js";
 import {
   DEFAULT_BASE_DIR,
   credentialFilePathByMachineId,
@@ -27,11 +23,20 @@ import {
 import {
   OwnerTrustStore,
   stripPrivateMachineAuth,
+  toMachineBotWireFields,
   type OwnerMachineAuthPublicInfo,
   type OwnerTrustRecord,
 } from "./owner-trust-store.js";
 
 const BOT_WORKDIR_RE = /^bot_[A-Za-z0-9_-]{1,120}$/;
+
+function parseJsonArg(text: string, label: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`invalid JSON for ${label}`);
+  }
+}
 
 function resolveTrustStore(opts: { id?: string; baseDir?: string }): {
   baseDir: string;
@@ -71,7 +76,7 @@ async function fetchExistingImTriggersForSeed(
 ): Promise<DaemonImTriggerConfig[]> {
   if (!record?.credential || !("serverUrl" in record) || !record.serverUrl) return [];
   try {
-    const res = await fetchImpl(`${record.serverUrl.replace(/\/+$/, "")}/api/community/daemon/im-triggers`, {
+    const res = await fetchImpl(`${stripTrailingSlashes(record.serverUrl)}/api/community/daemon/im-triggers`, {
       method: "GET",
       headers: { authorization: `Bearer ${record.credential}` },
       signal: AbortSignal.timeout(3_000),
@@ -172,10 +177,14 @@ export async function daemonTrustOwner(opts: {
   store.ensureMachineAuthKey();
   if (opts.botCertArg?.trim()) {
     const rawArg = opts.botCertArg.trim();
-    let parsedCert: unknown;
-    try { parsedCert = JSON.parse(rawArg.startsWith("{") ? rawArg : fs.readFileSync(rawArg, "utf8")); }
-    catch { throw new Error("invalid JSON for --bot-cert"); }
-    const certRes = store.installMachineBotCert(parsedCert);
+    const rawText = rawArg.startsWith("{") ? rawArg : (() => {
+      try {
+        return fs.readFileSync(rawArg, "utf8");
+      } catch {
+        throw new Error("invalid JSON for --bot-cert");
+      }
+    })();
+    const certRes = store.installMachineBotCert(parseJsonArg(rawText, "--bot-cert"));
     if (!certRes.ok) throw new Error(certRes.error);
   }
   const st = store.getStatus();
@@ -198,13 +207,7 @@ export function daemonRevokeOwnerDevice(opts: {
   const { machineId, store } = resolveTrustStore(opts);
   const text = opts.filePath ? fs.readFileSync(opts.filePath, "utf8") : (opts.rawJson ?? "");
   if (!text.trim()) throw new Error("revocation list JSON is required via --file or --json");
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new Error("invalid JSON for owner revocation list");
-  }
-  const res = store.applyRevocationList(parsed);
+  const res = store.applyRevocationList(parseJsonArg(text, "owner revocation list"));
   if (!res.ok) throw new Error(res.error);
   return { machineId, trust: stripPrivateMachineAuth(res.trust) };
 }
@@ -221,18 +224,11 @@ export function getDaemonOwnerSecuritySummary(opts: { id?: string; baseDir?: str
     const { machineId, store } = resolveTrustStore(opts);
     const st = store.getStatus();
     if (!st.pinned || "corrupt" in st) return { machineId, pinned: st.pinned };
-    const ma = store.ensureMachineAuthKey();
     return {
       machineId,
       pinned: true,
       rootKeyId: st.trust.rootKeyId,
-      ...(ma
-        ? {
-            machineBotKeyId: ma.keyId,
-            machineBotPubKey: ma.pubKey,
-            ...(ma.certExpiresAt !== undefined ? { machineBotCertExpiresAt: ma.certExpiresAt } : {}),
-          }
-        : {}),
+      ...toMachineBotWireFields(store.ensureMachineAuthKey()),
     };
   } catch {
     return null;
@@ -313,22 +309,23 @@ export async function daemonPairBots(opts: {
       if (!OWNER_PAIR_CODE_RE.test(code)) {
         return finish(new Error("pairing code must be 6 digits"));
       }
-      const w = await deriveSpake2PasswordScalar(code, requestId, trust.ownerUserId);
-      const ctx = buildSpake2PairingContext({
-        ownerUserId: trust.ownerUserId, rootKeyId: trust.rootKeyId, requestId,
+      const { pakeB, confirmB, KcA } = await createSpake2Submit({
+        code,
+        requestId,
+        ownerUserId: trust.ownerUserId,
+        rootKeyId: trust.rootKeyId,
+        pA: challengePakeA,
+        devicePubKey: ma.pubKey,
+        deviceLabel,
       });
-      const resB = await spake2FinishB({ w, pA: challengePakeA, ...ctx });
-      const confirmB = await computePairingConfirmB(resB.KcB, {
-        requestId, devicePubKey: ma.pubKey, deviceLabel,
-      });
-      pendingKcA = resB.KcA;
+      pendingKcA = KcA;
       ws.send(JSON.stringify({
         type: "owner_device:submit",
         requestId,
         devicePubKey: ma.pubKey,
         deviceKeyId: ma.keyId,
         deviceLabel,
-        pakeB: bytesToBase64Url(resB.pB),
+        pakeB,
         confirmB,
       }));
     };
@@ -374,17 +371,13 @@ export async function daemonPairBots(opts: {
         if (frame.ownerRootPubKey !== trust.ownerRootPubKey) {
           return finish(new Error("approval ownerRootPubKey mismatch"));
         }
-        const kcA = pendingKcA;
-        const confirmA = frame.confirmA;
-        void computePairingConfirmA(kcA, {
-          requestId, devicePubKey: ma.pubKey, rootKeyId: trust.rootKeyId,
-        }).then((expectedA) => {
+        void verifySpake2ConfirmA(
+          pendingKcA,
+          { requestId, devicePubKey: ma.pubKey, rootKeyId: trust.rootKeyId },
+          frame.confirmA,
+        ).then((matched) => {
           if (settled) return;
-          const gotBytes = base64UrlToBytes(confirmA);
-          const expBytes = base64UrlToBytes(expectedA);
-          if (!gotBytes || !expBytes || !constantTimeEqualBytes(gotBytes, expBytes)) {
-            return finish(new Error("pairing confirmation tag mismatch"));
-          }
+          if (!matched) return finish(new Error("pairing confirmation tag mismatch"));
           const applied = store.installMachineBotCert(frame.cert);
           if (!applied.ok) return finish(new Error(applied.error));
           finish(null, { machineId, certExpiresAt: frame.cert.expiresAt });

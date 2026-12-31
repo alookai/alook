@@ -9,10 +9,7 @@ import {
   type CommunityCliAckResponse,
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
-import {
-  OWNER_MESSAGE_AUTH_EMBED_KIND,
-  type OwnerMessageAuthInput,
-} from "@alook/shared/owner-auth"
+import { type OwnerMessageAuthInput } from "@alook/shared/owner-auth"
 import { preparePagePublication } from "@alook/shared/page-publish"
 import { flattenError } from "zod"
 import { recordAnalyticsEvent } from "./analytics"
@@ -31,6 +28,7 @@ import {
   prefetchLocalMachineBotIds,
   scheduleDeferredBroadcast,
 } from "./message-dispatcher"
+import { appendOwnerMessageAuthEmbed } from "./message-payload"
 import {
   prepareBotDecisionCard,
   resolveBotLocalWakes,
@@ -323,16 +321,8 @@ async function executeBotMessageDelivery(
         : {}),
     })
 
-  const mergeAuthEmbed = (baseEmbeds: string | undefined): string | undefined => {
-    if (!body.ownerMessageAuth) return baseEmbeds
-    const authEmbed = { kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1 as const, ...body.ownerMessageAuth }
-    if (!baseEmbeds) return JSON.stringify([authEmbed])
-    try {
-      const parsed = JSON.parse(baseEmbeds)
-      if (Array.isArray(parsed)) return JSON.stringify([...parsed, authEmbed])
-    } catch { /* fall through */ }
-    return JSON.stringify([authEmbed])
-  }
+  const mergeAuthEmbed = (baseEmbeds: string | undefined): string | undefined =>
+    appendOwnerMessageAuthEmbed(baseEmbeds, body.ownerMessageAuth)
 
   let pagePublication:
     | Extract<Awaited<ReturnType<typeof preparePagePublication>>, { ok: true }>

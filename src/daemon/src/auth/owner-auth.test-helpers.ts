@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { vi } from "vitest";
 import {
   OWNER_AUTH_CERT_DOMAIN,
   OWNER_AUTH_CTRL_DOMAIN,
@@ -18,10 +19,13 @@ import {
   type OwnerDeviceCert,
   type OwnerRevocationList,
 } from "@alook/shared/owner-auth";
+import { credentialFilePathByMachineId } from "../cli/daemon-state.js";
+import type { RegisterDaemonWsHandlersDeps } from "../daemon/daemon-ws-handlers.js";
 import type { HostCommand, Message } from "../server/contract.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
-import type { DaemonGateway } from "./daemon-gateway.js";
+import { DaemonGateway } from "./daemon-gateway.js";
 import {
+  OwnerTrustStore,
   computeOwnerKeyIdSync,
   computeOwnerPayloadHashSync,
   computeSha256HexSync,
@@ -68,7 +72,7 @@ export function makeTempDirFactory(prefix: string): {
 
 export function makeDeviceCert(opts: {
   root: TestKeyPair;
-  device: TestKeyPair;
+  device: Pick<TestKeyPair, "keyId" | "pubKey">;
   ownerUserId: string;
   allowedScopes: OwnerCertAllowedScopes;
   issuedAt: number;
@@ -154,6 +158,55 @@ export function makeRevocationList(opts: {
   return { ...unsigned, issuerSig: opts.root.sign(input) };
 }
 
+type TestAttachment = { id: string; bytes: Buffer; filename?: string; contentType?: string };
+
+function mapAttachments(attachments: TestAttachment[] | undefined, defaultName: string) {
+  return attachments?.map((a) => ({
+    id: a.id,
+    filename: a.filename ?? defaultName,
+    contentType: a.contentType ?? "application/octet-stream",
+    size: a.bytes.byteLength,
+  }));
+}
+
+function signMsgEnvelope(opts: {
+  signer: TestKeyPair;
+  ownerUserId: string;
+  scope: "message:send" | "bot:message";
+  payload: Parameters<typeof normalizeOwnerSignedPayload>[0];
+  iat: number;
+  nonce?: string;
+  cert?: OwnerDeviceCert;
+  minRevocationRev?: number;
+  includePubKey?: boolean;
+}) {
+  const payloadHash = computeOwnerPayloadHashSync(normalizeOwnerSignedPayload(opts.payload));
+  const nonce = opts.nonce ?? crypto.randomBytes(16).toString("base64url");
+  const sig = opts.signer.sign(buildOwnerSigningInput(OWNER_AUTH_MSG_DOMAIN, {
+    v: 1,
+    ownerUserId: opts.ownerUserId,
+    scope: opts.scope,
+    keyId: opts.signer.keyId,
+    iat: opts.iat,
+    nonce,
+    payloadHash,
+    minRevocationRev: opts.minRevocationRev,
+  }));
+  return {
+    v: 1 as const,
+    keyId: opts.signer.keyId,
+    ...(opts.includePubKey ? { pubKey: opts.signer.pubKey } : {}),
+    ownerUserId: opts.ownerUserId,
+    scope: opts.scope,
+    iat: opts.iat,
+    nonce,
+    payloadHash,
+    sig,
+    ...(opts.minRevocationRev !== undefined ? { minRevocationRev: opts.minRevocationRev } : {}),
+    ...(opts.cert ? { cert: opts.cert } : {}),
+  };
+}
+
 export function signOwnerMessage(opts: {
   signer: TestKeyPair;
   ownerUserId: string;
@@ -165,37 +218,32 @@ export function signOwnerMessage(opts: {
   seq?: string;
   hint?: string;
   replyTo?: { seq: string; sender: string };
-  attachments?: Array<{ id: string; bytes: Buffer; filename?: string; contentType?: string }>;
+  attachments?: TestAttachment[];
   cert?: OwnerDeviceCert;
   minRevocationRev?: number;
   signConversationRefOverride?: string;
   dmRecipientHandle?: string;
 }): Message {
   const attachmentIds = (opts.attachments ?? []).map((a) => a.id);
-  const payload = normalizeOwnerSignedPayload({
-    type: "message:send",
-    conversationRef: opts.signConversationRefOverride ?? opts.channel,
-    senderUserId: opts.ownerUserId,
-    clientMsgId: opts.clientMsgId,
-    textHash: computeSha256HexSync(opts.text),
-    attachmentIds,
-    replyToRef: opts.replyTo?.seq ?? null,
-    ...(opts.dmRecipientHandle ? { dmRecipientHandle: opts.dmRecipientHandle } : {}),
+  const envelope = signMsgEnvelope({
+    signer: opts.signer,
+    ownerUserId: opts.ownerUserId,
+    scope: "message:send",
+    iat: opts.iat,
+    cert: opts.cert,
+    minRevocationRev: opts.minRevocationRev,
+    payload: {
+      type: "message:send",
+      conversationRef: opts.signConversationRefOverride ?? opts.channel,
+      senderUserId: opts.ownerUserId,
+      clientMsgId: opts.clientMsgId,
+      textHash: computeSha256HexSync(opts.text),
+      attachmentIds,
+      replyToRef: opts.replyTo?.seq ?? null,
+      ...(opts.dmRecipientHandle ? { dmRecipientHandle: opts.dmRecipientHandle } : {}),
+    },
   });
-  const payloadHash = computeOwnerPayloadHashSync(payload);
-  const nonce = crypto.randomBytes(16).toString("base64url");
-  const sig = opts.signer.sign(
-    buildOwnerSigningInput(OWNER_AUTH_MSG_DOMAIN, {
-      v: 1,
-      ownerUserId: opts.ownerUserId,
-      scope: "message:send",
-      keyId: opts.signer.keyId,
-      iat: opts.iat,
-      nonce,
-      payloadHash,
-      minRevocationRev: opts.minRevocationRev,
-    }),
-  );
+  const mappedAttachments = mapAttachments(opts.attachments, "file.bin");
   return {
     seq: opts.seq ?? "#1",
     channel: opts.channel,
@@ -206,16 +254,7 @@ export function signOwnerMessage(opts: {
     content: {
       text: opts.text,
       ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
-      ...(opts.attachments
-        ? {
-            attachments: opts.attachments.map((a) => ({
-              id: a.id,
-              filename: a.filename ?? "file.bin",
-              contentType: a.contentType ?? "application/octet-stream",
-              size: a.bytes.byteLength,
-            })),
-          }
-        : {}),
+      ...(mappedAttachments ? { attachments: mappedAttachments } : {}),
     },
     _authorId: opts.ownerUserId,
     _ownerAuth: {
@@ -223,18 +262,7 @@ export function signOwnerMessage(opts: {
       v: 1,
       clientMsgId: opts.clientMsgId,
       ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
-      envelope: {
-        v: 1,
-        keyId: opts.signer.keyId,
-        ownerUserId: opts.ownerUserId,
-        scope: "message:send",
-        iat: opts.iat,
-        nonce,
-        payloadHash,
-        sig,
-        ...(opts.minRevocationRev !== undefined ? { minRevocationRev: opts.minRevocationRev } : {}),
-        ...(opts.cert ? { cert: opts.cert } : {}),
-      },
+      envelope,
     },
   };
 }
@@ -250,31 +278,25 @@ export function signOwnerForwardMessage(opts: {
   clientMsgId: string;
   iat: number;
   seq?: string;
-  attachments?: Array<{ id: string; bytes: Buffer; filename?: string; contentType?: string }>;
+  attachments?: TestAttachment[];
   dmRecipientHandle?: string;
 }): Message {
-  const payload = normalizeOwnerSignedPayload({
-    type: "message:forward",
-    conversationRef: opts.channel,
-    senderUserId: opts.ownerUserId,
-    clientMsgId: opts.clientMsgId,
-    commentHash: computeSha256HexSync(opts.comment.trim()),
-    sourceMessageIds: opts.sourceMessageIds,
-    ...(opts.dmRecipientHandle ? { dmRecipientHandle: opts.dmRecipientHandle } : {}),
+  const envelope = signMsgEnvelope({
+    signer: opts.signer,
+    ownerUserId: opts.ownerUserId,
+    scope: "message:send",
+    iat: opts.iat,
+    payload: {
+      type: "message:forward",
+      conversationRef: opts.channel,
+      senderUserId: opts.ownerUserId,
+      clientMsgId: opts.clientMsgId,
+      commentHash: computeSha256HexSync(opts.comment.trim()),
+      sourceMessageIds: opts.sourceMessageIds,
+      ...(opts.dmRecipientHandle ? { dmRecipientHandle: opts.dmRecipientHandle } : {}),
+    },
   });
-  const payloadHash = computeOwnerPayloadHashSync(payload);
-  const nonce = crypto.randomBytes(16).toString("base64url");
-  const sig = opts.signer.sign(
-    buildOwnerSigningInput(OWNER_AUTH_MSG_DOMAIN, {
-      v: 1,
-      ownerUserId: opts.ownerUserId,
-      scope: "message:send",
-      keyId: opts.signer.keyId,
-      iat: opts.iat,
-      nonce,
-      payloadHash,
-    }),
-  );
+  const mappedAttachments = mapAttachments(opts.attachments, "fwd.bin");
   return {
     seq: opts.seq ?? "#2",
     channel: opts.channel,
@@ -283,16 +305,7 @@ export function signOwnerForwardMessage(opts: {
     relation: "owner",
     content: {
       text: opts.renderedText,
-      ...(opts.attachments
-        ? {
-            attachments: opts.attachments.map((a) => ({
-              id: a.id,
-              filename: a.filename ?? "fwd.bin",
-              contentType: a.contentType ?? "application/octet-stream",
-              size: a.bytes.byteLength,
-            })),
-          }
-        : {}),
+      ...(mappedAttachments ? { attachments: mappedAttachments } : {}),
     },
     _authorId: opts.ownerUserId,
     _ownerAuth: {
@@ -301,18 +314,195 @@ export function signOwnerForwardMessage(opts: {
       clientMsgId: opts.clientMsgId,
       forwardSourceMessageIds: opts.sourceMessageIds,
       forwardComment: opts.comment.trim(),
-      envelope: {
-        v: 1,
-        keyId: opts.signer.keyId,
-        ownerUserId: opts.ownerUserId,
-        scope: "message:send",
-        iat: opts.iat,
-        nonce,
-        payloadHash,
-        sig,
-      },
+      envelope,
     },
   };
+}
+
+export function signBotMessage(opts: {
+  signer: TestKeyPair;
+  cert: OwnerDeviceCert;
+  ownerUserId: string;
+  channel: string;
+  signConversationRef?: string;
+  sender: string;
+  text: string;
+  clientMsgId: string;
+  iat: number;
+  seq?: string;
+  authorId?: string;
+  dmRecipientHandle?: string;
+  pageId?: string;
+  pages?: Message["content"]["pages"];
+}): Message {
+  const envelope = signMsgEnvelope({
+    signer: opts.signer,
+    ownerUserId: opts.ownerUserId,
+    scope: "bot:message",
+    iat: opts.iat,
+    cert: opts.cert,
+    includePubKey: true,
+    payload: {
+      type: "bot:message",
+      conversationRef: opts.signConversationRef ?? opts.channel,
+      senderHandle: opts.sender,
+      clientMsgId: opts.clientMsgId,
+      textHash: computeSha256HexSync(opts.text),
+      attachmentIds: [],
+      replyToRef: null,
+      ...(opts.dmRecipientHandle ? { dmRecipientHandle: opts.dmRecipientHandle } : {}),
+      ...(opts.pageId ? { pageId: opts.pageId } : {}),
+    },
+  });
+  return {
+    seq: opts.seq ?? "#5",
+    channel: opts.channel,
+    sender: opts.sender,
+    time: new Date(opts.iat).toISOString(),
+    relation: "household_bot",
+    content: {
+      text: opts.text,
+      ...(opts.pages ? { pages: opts.pages } : {}),
+    },
+    _authorId: opts.authorId ?? "bot_2",
+    _ownerAuth: {
+      kind: OWNER_MESSAGE_AUTH_EMBED_KIND,
+      v: 1,
+      clientMsgId: opts.clientMsgId,
+      envelope,
+    },
+  };
+}
+
+export function createPinnedGateway(opts: {
+  daemonDir: string;
+  machineId: string;
+  ownerUserId: string;
+  root?: TestKeyPair;
+  nowMs?: number;
+  gatewayOptions?: ConstructorParameters<typeof DaemonGateway>[1];
+} & Omit<Parameters<OwnerTrustStore["bootstrap"]>[0], "ownerUserId" | "ownerRootPubKey">) {
+  let clock = opts.nowMs ?? Date.now();
+  const root = opts.root ?? generateEd25519KeyPair();
+  const store = new OwnerTrustStore({ daemonDir: opts.daemonDir, machineId: opts.machineId, now: () => clock });
+  const boot = store.bootstrap({
+    ownerUserId: opts.ownerUserId,
+    ownerRootPubKey: root.pubKey,
+    ownerHandle: opts.ownerHandle,
+    revocationList: opts.revocationList,
+    seedBotIds: opts.seedBotIds,
+    seedBotProfiles: opts.seedBotProfiles,
+    seedImTriggers: opts.seedImTriggers,
+  });
+  if (!boot.ok) throw new Error(`bootstrap failed: ${boot.error}`);
+  const gateway = new DaemonGateway(store, opts.gatewayOptions);
+  return {
+    dir: opts.daemonDir,
+    root,
+    store,
+    gateway,
+    setClock: (v: number) => { clock = v; },
+    getClock: () => clock,
+  };
+}
+
+export function seedMachineCredentialFile(
+  baseDir: string,
+  machineId: string,
+  fields: Record<string, unknown> = {},
+): string {
+  const credPath = credentialFilePathByMachineId(baseDir, machineId);
+  fs.mkdirSync(path.dirname(credPath), { recursive: true });
+  fs.writeFileSync(
+    credPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      machineId,
+      credential: "cmk_test_123456",
+      serverUrl: "https://api.example.test",
+      ...fields,
+    }),
+    { mode: 0o600 },
+  );
+  return credPath;
+}
+
+export function makeStubWsHandlersDeps(
+  overrides: Record<string, unknown> = {},
+): RegisterDaemonWsHandlersDeps {
+  const noop = vi.fn();
+  const base = {
+    opts: { serverUrl: "https://api.example.test", machineKey: "mk_1" },
+    channel: {
+      onCommand: noop,
+      onOpen: noop,
+      onClose: noop,
+      onWakeDesiredAdvance: noop,
+      setOwnerIngressRejectionHandler: noop,
+      reportLocalTriggersResult: noop,
+      reportPiiResult: noop,
+      reportAccountsResult: noop,
+      reportImStatus: noop,
+      reportEmailConnectResult: noop,
+      reportEmailApproveSendResult: noop,
+      reportRuntimeModels: noop,
+      reportMachineUpdateStatus: noop,
+      reportMachineTunnelRes: noop,
+      invalidateAgentWakeCoverage: noop,
+    },
+    imConnectorManager: {
+      handleCommand: vi.fn().mockResolvedValue(undefined),
+      hasTrigger: vi.fn().mockReturnValue(false),
+      syncTriggers: noop,
+      listTriggerConfigs: vi.fn().mockReturnValue([]),
+      syncAuthoritativeTriggers: vi.fn().mockResolvedValue(undefined),
+    },
+    localPiiStore: { manage: noop },
+    localTriggers: {},
+    inboxAckBeacons: { clearAgent: noop },
+    selfSleepScheduler: { cancelForAgent: noop, cancelAll: noop },
+    botSync: {
+      listMyBotsHttp: vi.fn().mockResolvedValue([]),
+      hasBot: vi.fn().mockReturnValue(true),
+      handleBotFrame: vi.fn().mockReturnValue(true),
+      listBotIds: vi.fn().mockReturnValue([]),
+      isBotCacheReady: vi.fn().mockReturnValue(true),
+      getEnrolledKey: vi.fn().mockReturnValue(undefined),
+      enrollAgent: vi.fn().mockResolvedValue("rk_1"),
+    },
+    recovery: {
+      restoreLocalWork: vi.fn().mockResolvedValue(undefined),
+      resyncPendingDiagnostics: vi.fn().mockResolvedValue(undefined),
+      bumpServerWakeEpoch: noop,
+      bumpLocalMessageEpoch: noop,
+      clearInterruptedTurnBestEffort: noop,
+      getRestoreEpoch: vi.fn().mockReturnValue(0),
+      deliverLocalMessage: vi.fn().mockResolvedValue({ delivered: false }),
+      snapshotInterruptedTurnsForShutdown: vi.fn().mockReturnValue([]),
+    },
+    stopSignal: new AbortController().signal,
+    log: { info: noop, warn: noop, error: noop, debug: noop, child: noop },
+    isStopping: vi.fn().mockReturnValue(false),
+    getManager: vi.fn().mockReturnValue(null),
+    getLocalClones: vi.fn().mockReturnValue(null),
+    getLivenessReminder: vi.fn().mockReturnValue(null),
+    getFollowWatchdog: vi.fn().mockReturnValue(null),
+    invalidateAgentUnreadBoundary: noop,
+    refreshMachineQuotas: noop,
+  };
+  const mergePlain = <T extends Record<string, unknown>>(fallback: T, override: unknown): unknown =>
+    override && typeof override === "object" && Object.getPrototypeOf(override) === Object.prototype
+      ? { ...fallback, ...(override as Record<string, unknown>) }
+      : (override ?? fallback);
+  return {
+    ...base,
+    ...overrides,
+    channel: mergePlain(base.channel, overrides.channel),
+    imConnectorManager: mergePlain(base.imConnectorManager, overrides.imConnectorManager),
+    botSync: mergePlain(base.botSync, overrides.botSync),
+    recovery: mergePlain(base.recovery, overrides.recovery),
+    log: mergePlain(base.log, overrides.log),
+  } as unknown as RegisterDaemonWsHandlersDeps;
 }
 
 export function createTestControlChannel(opts: {
@@ -328,7 +518,7 @@ export function createTestControlChannel(opts: {
     terminate: () => {},
     on: (ev: string, fn: (arg?: unknown) => void) => {
       if (ev === "message") handlers.message = fn as (raw: string) => void;
-      if (ev === "open") handlers.open = fn as () => void;
+      if (ev === "open") handlers.open = fn as (arg?: unknown) => void;
     },
     off: () => {},
   };

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   OWNER_ALL_DELEGATABLE_SCOPES,
-  OWNER_AUTH_CERT_DOMAIN,
   OWNER_AUTH_MSG_DOMAIN,
   OWNER_DEVICE_CERT_MAX_TTL_MS,
   OWNER_DEVICE_MAX_LIFETIME_MS,
@@ -9,7 +8,6 @@ import {
   buildOwnerSigningInput,
   buildSpake2PairingContext,
   bytesToBase64Url,
-  computeOwnerKeyId,
   computePairingConfirmA,
   computePairingConfirmB,
   deriveSpake2PasswordScalar,
@@ -25,12 +23,15 @@ vi.mock("@/lib/analytics-foundation", () => ({
 }))
 
 import { notifyAccountStorageReset } from "@/lib/account-storage-reset"
+import { createOwnerKeyFixture, type OwnerKeyFixture } from "@/test/owner-auth-fixtures"
 import {
   OWNER_DEVICE_CERT_HINT_PREFIX,
   clearDesktopOwnerAuthCaches,
+  getOwnerAccountEpoch,
   hasAuthorizedDeviceCertHint,
   onOwnerAuthRequired,
   rememberActiveOwnerUserId,
+  resetOwnerStubForTest,
 } from "./egress-stub"
 import {
   clearAllStoredDeviceAuth,
@@ -42,25 +43,9 @@ import {
   requestDeviceApproval,
   resetDeviceAuthForTest,
   signEnvelopeWithDeviceCert,
-  type DeviceApprovalHandle,
-  type DeviceApprovalOutcome,
-  type DeviceChallengeInfo,
-  type SilentRenewOutcome,
-  type StoredDeviceAuthSummary,
 } from "./device-auth"
-import type {
-  DesktopFinishPairingResult,
-  DesktopOwnerStateSnapshot,
-  DesktopRenewDeviceCertResult,
-  DesktopRevokeDeviceResult,
-  DesktopStartPairingResult,
-  DesktopTrustedDeviceRecord,
-  OwnerPublicKeyInfo,
-  OwnerTrustBootstrapResult,
-  OwnerTrustRebindResult,
-} from "./owner-signer"
 
-function installMemoryIndexedDB() {
+function installMemoryIndexedDB(opts?: { failOpen?: boolean }) {
   const stores = new Map<string, Map<string, unknown>>()
   let openCount = 0
   const makeReq = <T>(run: () => T) => {
@@ -117,6 +102,11 @@ function installMemoryIndexedDB() {
         },
       }
       queueMicrotask(() => {
+        if (opts?.failOpen) {
+          req.error = new Error("idb open failed")
+          req.onerror?.()
+          return
+        }
         req.result = db
         req.onupgradeneeded?.()
         req.onsuccess?.()
@@ -128,18 +118,17 @@ function installMemoryIndexedDB() {
   return { stores, getOpenCount: () => openCount }
 }
 
-async function generateRootKey() {
-  const kp = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]) as CryptoKeyPair
-  const rawPub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey))
-  return {
-    privateKey: kp.privateKey,
-    pubKey: bytesToBase64Url(rawPub),
-    keyId: await computeOwnerKeyId(rawPub),
-  }
-}
-
-async function signRaw(key: CryptoKey, input: string): Promise<string> {
-  return bytesToBase64Url(new Uint8Array(await crypto.subtle.sign("Ed25519", key, new TextEncoder().encode(input))))
+function installMemoryLocalStorage() {
+  const map = new Map<string, string>()
+  vi.stubGlobal("localStorage", {
+    get length() { return map.size },
+    key: (i: number) => [...map.keys()][i] ?? null,
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { map.set(k, v) },
+    removeItem: (k: string) => { map.delete(k) },
+    clear: () => { map.clear() },
+  })
+  return { map }
 }
 
 const P256_P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn
@@ -260,38 +249,74 @@ async function spake2FinishA(opts: {
   return { KcA: okm.slice(0, 16), KcB: okm.slice(16, 32) }
 }
 
-async function issueCert(
-  root: Awaited<ReturnType<typeof generateRootKey>>,
+async function runSpake2Pairing(
+  root: OwnerKeyFixture,
   opts: {
-    ownerUserId: string
-    devicePubKey: string
-    deviceKeyId: string
-    allowedScopes?: OwnerCertAllowedScopes
-    issuedAt?: number
-    expiresAt?: number
-    enrolledAt?: number
-    maxLifetimeExp?: number
+    code: string
+    deviceLabel?: string
+    requestedScopes?: OwnerCertAllowedScopes
+    certOverrides?: Partial<Parameters<OwnerKeyFixture["issueCert"]>[0]>
+    confirmAOverride?: string
+    minRevocationRev?: number
+    beforeSubmit?: (ctx: {
+      handle: ReturnType<typeof requestDeviceApproval>
+      reqFrame: Extract<OwnerDeviceWsFrame, { type: "owner_device:request" }>
+      challengeFrame: Extract<OwnerDeviceWsFrame, { type: "owner_device:challenge" }>
+      sent: OwnerDeviceWsFrame[]
+    }) => Promise<void>
   },
-): Promise<OwnerDeviceCert> {
-  const now = opts.issuedAt ?? Date.now()
-  const enrolledAt = opts.enrolledAt ?? now
-  const base = {
-    v: 1 as const,
-    ownerUserId: opts.ownerUserId,
-    deviceKeyId: opts.deviceKeyId,
-    devicePubKey: opts.devicePubKey,
-    deviceLabel: "Safari Mobile",
-    allowedScopes: opts.allowedScopes ?? OWNER_ALL_DELEGATABLE_SCOPES,
-    issuedAt: now,
-    expiresAt: opts.expiresAt ?? now + OWNER_DEVICE_CERT_MAX_TTL_MS,
-    enrolledAt,
-    maxLifetimeExp: opts.maxLifetimeExp ?? enrolledAt + OWNER_DEVICE_MAX_LIFETIME_MS,
-    issuerKeyId: root.keyId,
+) {
+  const sent: OwnerDeviceWsFrame[] = []
+  let challengeCalls = 0
+  const wrongCodes: number[] = []
+  const handle = requestDeviceApproval((f) => sent.push(f), {
+    deviceLabel: opts.deviceLabel ?? "iPad",
+    ownerUserId: "u_alice",
+    allowedScopes: opts.requestedScopes,
+    onChallenge: () => { challengeCalls += 1 },
+    onWrongCode: (left) => { wrongCodes.push(left) },
+  })
+  await vi.waitFor(() => expect(sent.length).toBe(1))
+  const reqFrame = sent[0]!
+  if (reqFrame.type !== "owner_device:request") throw new Error("expected request")
+  const w = await deriveSpake2PasswordScalar(opts.code, reqFrame.requestId, "u_alice")
+  const ctx = buildSpake2PairingContext({
+    ownerUserId: "u_alice", rootKeyId: root.keyId, requestId: reqFrame.requestId,
+  })
+  const deskStart = spake2StartA(w)
+  const challengeFrame: Extract<OwnerDeviceWsFrame, { type: "owner_device:challenge" }> = {
+    type: "owner_device:challenge",
+    requestId: reqFrame.requestId,
+    ownerRootPubKey: root.pubKey,
+    rootKeyId: root.keyId,
+    pakeA: bytesToBase64Url(deskStart.pA),
+    desktopLabel: "MacBook Pro",
   }
-  return {
-    ...base,
-    issuerSig: await signRaw(root.privateKey, buildOwnerSigningInput(OWNER_AUTH_CERT_DOMAIN, base)),
-  }
+  await handleOwnerDeviceWsFrame(challengeFrame)
+  await opts.beforeSubmit?.({ handle, reqFrame, challengeFrame, sent })
+  await handle.submitCode(opts.code)
+  const submit = sent[sent.length - 1]!
+  if (submit.type !== "owner_device:submit") throw new Error("expected submit")
+  const deskKeys = await spake2FinishA({
+    x: deskStart.x, w, pA: deskStart.pA, pB: base64UrlToBytes(submit.pakeB)!, ...ctx,
+  })
+  const cert = await root.issueCert({
+    devicePubKey: submit.devicePubKey,
+    deviceKeyId: submit.deviceKeyId,
+    ...opts.certOverrides,
+  })
+  const confirmA = opts.confirmAOverride ?? await computePairingConfirmA(deskKeys.KcA, {
+    requestId: reqFrame.requestId, devicePubKey: submit.devicePubKey, rootKeyId: root.keyId,
+  })
+  await handleOwnerDeviceWsFrame({
+    type: "owner_device:approve",
+    requestId: reqFrame.requestId,
+    ownerRootPubKey: root.pubKey,
+    cert,
+    ...(opts.minRevocationRev !== undefined ? { minRevocationRev: opts.minRevocationRev } : {}),
+    confirmA,
+  })
+  return { handle, reqFrame, submit, deskKeys, cert, sent, challengeCalls, wrongCodes }
 }
 
 describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms hot path)", () => {
@@ -301,91 +326,46 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
     idb = installMemoryIndexedDB()
     analyticsMock.trackAnalyticsEvent.mockReset()
     resetDeviceAuthForTest()
+    resetOwnerStubForTest()
   })
 
   afterEach(() => {
     resetDeviceAuthForTest()
+    resetOwnerStubForTest()
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   it("completes RFC 9382 SPAKE2-P256 pairing with wrong-code retry, verifies confirmA, and signs <1ms", async () => {
     expect(await isWebCryptoEd25519Supported()).toBe(true)
     expect(OWNER_DEVICE_CERT_HINT_PREFIX).toBe("alook:owner-device-cert-present:")
-    const root = await generateRootKey()
+    const root = await createOwnerKeyFixture("u_alice")
     rememberActiveOwnerUserId("u_alice")
 
-    const sent: OwnerDeviceWsFrame[] = []
-    let challengeCalls = 0
-    const wrongCodes: number[] = []
-    const handle = requestDeviceApproval((f) => sent.push(f), {
+    const { handle, reqFrame, submit, deskKeys, sent, challengeCalls, wrongCodes } = await runSpake2Pairing(root, {
+      code: "482917",
       deviceLabel: "Safari Mobile",
-      ownerUserId: "u_alice",
-      onChallenge: () => { challengeCalls += 1 },
-      onWrongCode: (left) => { wrongCodes.push(left) },
+      minRevocationRev: 2,
+      beforeSubmit: async ({ handle: h, reqFrame: rf, challengeFrame, sent: s }) => {
+        expect(rf.kind).toBe("pair")
+        await handleOwnerDeviceWsFrame({ ...challengeFrame, pakeA: "Z".repeat(87) })
+        // Wrong code + concurrent submitCode re-entrancy guard -> emits only ONE submit!
+        await Promise.all([h.submitCode("000000"), h.submitCode("000000")])
+        expect(s.length).toBe(2)
+        await handleOwnerDeviceWsFrame({
+          type: "owner_device:reject",
+          requestId: rf.requestId,
+          reason: "wrong_code",
+          attemptsLeft: 2,
+        })
+      },
     })
-
-    await vi.waitFor(() => expect(sent.length).toBe(1))
-    const reqFrame = sent[0]!
-    if (reqFrame.type !== "owner_device:request") throw new Error("expected request")
-    expect(reqFrame.kind).toBe("pair")
-
-    const realCode = "482917"
-    const w = await deriveSpake2PasswordScalar(realCode, reqFrame.requestId, "u_alice")
-    const ctx = buildSpake2PairingContext({
-      ownerUserId: "u_alice", rootKeyId: root.keyId, requestId: reqFrame.requestId,
-    })
-    const deskStart = spake2StartA(w)
-    const challengeFrame: OwnerDeviceWsFrame = {
-      type: "owner_device:challenge",
-      requestId: reqFrame.requestId,
-      ownerRootPubKey: root.pubKey,
-      rootKeyId: root.keyId,
-      pakeA: bytesToBase64Url(deskStart.pA),
-      desktopLabel: "MacBook Pro",
-    }
-    await handleOwnerDeviceWsFrame(challengeFrame)
-    // Duplicate challenge is ignored
-    await handleOwnerDeviceWsFrame({ ...challengeFrame, pakeA: "Z".repeat(87) })
     expect(challengeCalls).toBe(1)
-
-    // Wrong code attempt + V16 P2-3 concurrent submitCode re-entrancy guard -> emits only ONE submit!
-    await Promise.all([handle.submitCode("000000"), handle.submitCode("000000")])
-    expect(sent.length).toBe(2)
-    await handleOwnerDeviceWsFrame({
-      type: "owner_device:reject",
-      requestId: reqFrame.requestId,
-      reason: "wrong_code",
-      attemptsLeft: 2,
-    })
     expect(wrongCodes).toEqual([2])
-
-    // Correct code attempt -> SPAKE2 keys match -> confirmB & confirmA verify!
-    await handle.submitCode(realCode)
     expect(sent.length).toBe(3)
-    const submit = sent[2]!
-    if (submit.type !== "owner_device:submit") throw new Error("expected submit")
-    const deskKeys = await spake2FinishA({
-      x: deskStart.x, w, pA: deskStart.pA, pB: base64UrlToBytes(submit.pakeB)!, ...ctx,
-    })
     expect(submit.confirmB).toBe(await computePairingConfirmB(deskKeys.KcB, {
       requestId: reqFrame.requestId, devicePubKey: submit.devicePubKey, deviceLabel: submit.deviceLabel,
     }))
-    const confirmA = await computePairingConfirmA(deskKeys.KcA, {
-      requestId: reqFrame.requestId, devicePubKey: submit.devicePubKey, rootKeyId: root.keyId,
-    })
-    const cert = await issueCert(root, {
-      ownerUserId: "u_alice",
-      devicePubKey: submit.devicePubKey,
-      deviceKeyId: submit.deviceKeyId,
-    })
-    await handleOwnerDeviceWsFrame({
-      type: "owner_device:approve",
-      requestId: reqFrame.requestId,
-      ownerRootPubKey: root.pubKey,
-      cert,
-      minRevocationRev: 2,
-      confirmA,
-    })
     const outcome = await handle.promise
     expect(outcome.minRevocationRev).toBe(2)
     expect(hasAuthorizedDeviceCertHint("u_alice")).toBe(true)
@@ -429,142 +409,56 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
   })
 
   it("rejects tampered confirmA, purges IDB cert on revoked silent renew, and wipes on storage reset", async () => {
-    const root = await generateRootKey()
+    const root = await createOwnerKeyFixture("u_alice")
     rememberActiveOwnerUserId("u_alice")
-    const sent: OwnerDeviceWsFrame[] = []
 
-    // Tampered confirmA fails closed
-    const badHandle = requestDeviceApproval((f) => sent.push(f), { deviceLabel: "iPad", ownerUserId: "u_alice" })
-    await vi.waitFor(() => expect(sent.length).toBe(1))
-    const badW = await deriveSpake2PasswordScalar("123456", badHandle.requestId, "u_alice")
-    const badStart = spake2StartA(badW)
-    await handleOwnerDeviceWsFrame({
-      type: "owner_device:challenge",
-      requestId: badHandle.requestId,
-      ownerRootPubKey: root.pubKey,
-      rootKeyId: root.keyId,
-      pakeA: bytesToBase64Url(badStart.pA),
-    })
-    await badHandle.submitCode("123456")
-    const badSub = sent[1]!
-    if (badSub.type !== "owner_device:submit") throw new Error("expected submit")
-    const badCert = await issueCert(root, {
-      ownerUserId: "u_alice", devicePubKey: badSub.devicePubKey, deviceKeyId: badSub.deviceKeyId,
-    })
-    await handleOwnerDeviceWsFrame({
-      type: "owner_device:approve",
-      requestId: badHandle.requestId,
-      ownerRootPubKey: root.pubKey,
-      cert: badCert,
-      confirmA: "X".repeat(43),
-    })
-    await expect(badHandle.promise).rejects.toThrow(/OWNER_PAIR_CONFIRM_INVALID/)
+    const bad = await runSpake2Pairing(root, { code: "123456", confirmAOverride: "X".repeat(43) })
+    await expect(bad.handle.promise).rejects.toThrow(/OWNER_PAIR_CONFIRM_INVALID/)
 
-    // Track B P2-1: mismatched cert.allowedScopes vs requestedScopes is rejected fail-closed
-    sent.length = 0
-    const scopeHandle = requestDeviceApproval((f) => sent.push(f), {
-      deviceLabel: "iPad", ownerUserId: "u_alice", allowedScopes: ["message:send"],
+    const scopeBad = await runSpake2Pairing(root, {
+      code: "246810",
+      requestedScopes: ["message:send"],
+      certOverrides: { allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES },
     })
-    await vi.waitFor(() => expect(sent.length).toBe(1))
-    const scopeW = await deriveSpake2PasswordScalar("246810", scopeHandle.requestId, "u_alice")
-    const scopeCtx = buildSpake2PairingContext({
-      ownerUserId: "u_alice", rootKeyId: root.keyId, requestId: scopeHandle.requestId,
-    })
-    const scopeStart = spake2StartA(scopeW)
-    await handleOwnerDeviceWsFrame({
-      type: "owner_device:challenge",
-      requestId: scopeHandle.requestId,
-      ownerRootPubKey: root.pubKey,
-      rootKeyId: root.keyId,
-      pakeA: bytesToBase64Url(scopeStart.pA),
-    })
-    await scopeHandle.submitCode("246810")
-    const scopeSub = sent[1]!
-    if (scopeSub.type !== "owner_device:submit") throw new Error("expected submit")
-    const scopeKeys = await spake2FinishA({
-      x: scopeStart.x, w: scopeW, pA: scopeStart.pA, pB: base64UrlToBytes(scopeSub.pakeB)!, ...scopeCtx,
-    })
-    const widerCert = await issueCert(root, {
-      ownerUserId: "u_alice",
-      devicePubKey: scopeSub.devicePubKey,
-      deviceKeyId: scopeSub.deviceKeyId,
-      allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
-    })
-    await handleOwnerDeviceWsFrame({
-      type: "owner_device:approve",
-      requestId: scopeHandle.requestId,
-      ownerRootPubKey: root.pubKey,
-      cert: widerCert,
-      confirmA: await computePairingConfirmA(scopeKeys.KcA, {
-        requestId: scopeHandle.requestId, devicePubKey: scopeSub.devicePubKey, rootKeyId: root.keyId,
-      }),
-    })
-    await expect(scopeHandle.promise).rejects.toThrow(/OWNER_CERT_SCOPE_MISMATCH/)
+    await expect(scopeBad.handle.promise).rejects.toThrow(/OWNER_CERT_SCOPE_MISMATCH/)
 
     // Cancel sends bidirectional owner_device:reject { reason: "cancelled" }.
-    sent.length = 0
-    const cancelHandle = requestDeviceApproval((f) => sent.push(f), { deviceLabel: "iPad", ownerUserId: "u_alice" })
-    await vi.waitFor(() => expect(sent.length).toBe(1))
+    const cancelSent: OwnerDeviceWsFrame[] = []
+    const cancelHandle = requestDeviceApproval((f) => cancelSent.push(f), {
+      deviceLabel: "iPad", ownerUserId: "u_alice",
+    })
+    await vi.waitFor(() => expect(cancelSent.length).toBe(1))
     cancelHandle.cancel()
     await expect(cancelHandle.promise).rejects.toThrow(/cancelled/i)
-    expect(sent[1]).toEqual({ type: "owner_device:reject", requestId: cancelHandle.requestId, reason: "cancelled" })
+    expect(cancelSent[1]).toEqual({
+      type: "owner_device:reject", requestId: cancelHandle.requestId, reason: "cancelled",
+    })
 
     // Pair normally with cert expiring in 2 days (within 7d silent renew window).
-    sent.length = 0
     const now = Date.now()
-    const h = requestDeviceApproval((f) => sent.push(f), { deviceLabel: "iPad", ownerUserId: "u_alice" })
-    await vi.waitFor(() => expect(sent.length).toBe(1))
-    const w2 = await deriveSpake2PasswordScalar("654321", h.requestId, "u_alice")
-    const ctx2 = buildSpake2PairingContext({
-      ownerUserId: "u_alice", rootKeyId: root.keyId, requestId: h.requestId,
+    const paired = await runSpake2Pairing(root, {
+      code: "654321",
+      certOverrides: {
+        issuedAt: now - 12 * 86_400_000,
+        expiresAt: now + 2 * 86_400_000,
+        enrolledAt: now - 12 * 86_400_000,
+        maxLifetimeExp: now + 78 * 86_400_000,
+      },
     })
-    const start2 = spake2StartA(w2)
-    await handleOwnerDeviceWsFrame({
-      type: "owner_device:challenge",
-      requestId: h.requestId,
-      ownerRootPubKey: root.pubKey,
-      rootKeyId: root.keyId,
-      pakeA: bytesToBase64Url(start2.pA),
-    })
-    await h.submitCode("654321")
-    const sub2 = sent[1]!
-    if (sub2.type !== "owner_device:submit") throw new Error("expected submit")
-    const keys2 = await spake2FinishA({
-      x: start2.x, w: w2, pA: start2.pA, pB: base64UrlToBytes(sub2.pakeB)!, ...ctx2,
-    })
-    const expiringCert = await issueCert(root, {
-      ownerUserId: "u_alice",
-      devicePubKey: sub2.devicePubKey,
-      deviceKeyId: sub2.deviceKeyId,
-      issuedAt: now - 12 * 86_400_000,
-      expiresAt: now + 2 * 86_400_000,
-      enrolledAt: now - 12 * 86_400_000,
-      maxLifetimeExp: now + 78 * 86_400_000,
-    })
-    await handleOwnerDeviceWsFrame({
-      type: "owner_device:approve",
-      requestId: h.requestId,
-      ownerRootPubKey: root.pubKey,
-      cert: expiringCert,
-      confirmA: await computePairingConfirmA(keys2.KcA, {
-        requestId: h.requestId, devicePubKey: sub2.devicePubKey, rootKeyId: root.keyId,
-      }),
-    })
-    await h.promise
+    await paired.handle.promise
 
     const renewSent: OwnerDeviceWsFrame[] = []
     const renewPromise = maybeSilentRenewCert((f) => renewSent.push(f), { ownerUserId: "u_alice", nowMs: now })
     await vi.waitFor(() => expect(renewSent.length).toBe(1))
     const rReq = renewSent[0]!
     if (rReq.type !== "owner_device:request") throw new Error("expected renew")
-    const freshCert = await issueCert(root, {
-      ownerUserId: "u_alice",
-      devicePubKey: sub2.devicePubKey,
-      deviceKeyId: sub2.deviceKeyId,
+    const freshCert = await root.issueCert({
+      devicePubKey: paired.submit.devicePubKey,
+      deviceKeyId: paired.submit.deviceKeyId,
       issuedAt: now,
       expiresAt: now + OWNER_DEVICE_CERT_MAX_TTL_MS,
-      enrolledAt: expiringCert.enrolledAt,
-      maxLifetimeExp: expiringCert.maxLifetimeExp,
+      enrolledAt: paired.cert.enrolledAt,
+      maxLifetimeExp: paired.cert.maxLifetimeExp,
     })
     await handleOwnerDeviceWsFrame({
       type: "owner_device:approve",
@@ -574,7 +468,7 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
     })
     expect((await renewPromise).status).toBe("renewed")
 
-    // Track B P1-1: Silent renew rejection with "revoked" purges stored cert & emits ownerAuthRequired!
+    // Silent renew rejection with "revoked" purges stored cert & emits ownerAuthRequired
     const authEvents: string[] = []
     const unsubAuth = onOwnerAuthRequired((e) => authEvents.push(e.scope))
     const revokedRenewSent: OwnerDeviceWsFrame[] = []
@@ -593,7 +487,6 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
     expect(authEvents).toEqual(["owner:inventory"])
     unsubAuth()
 
-    // Rejects blank deviceLabel
     await expect(
       requestDeviceApproval(() => {}, { deviceLabel: "   ", ownerUserId: "u_alice" }).promise,
     ).rejects.toThrow(/Device label is required/)
@@ -610,24 +503,155 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
     expect(hasAuthorizedDeviceCertHint(null)).toBe(false)
     expect(hasAuthorizedDeviceCertHint("u_alice")).toBe(false)
     expect(await getStoredDeviceAuth("u_alice")).toBeNull()
+  })
 
-    type ExportedTypes = [
-      DeviceApprovalHandle,
-      DeviceApprovalOutcome,
-      DeviceChallengeInfo,
-      SilentRenewOutcome,
-      StoredDeviceAuthSummary,
-      DesktopFinishPairingResult,
-      DesktopStartPairingResult,
-      DesktopOwnerStateSnapshot,
-      DesktopRenewDeviceCertResult,
-      DesktopRevokeDeviceResult,
-      DesktopTrustedDeviceRecord,
-      OwnerPublicKeyInfo,
-      OwnerTrustBootstrapResult,
-      OwnerTrustRebindResult,
+  it("covers epoch storage wipe, IDB errors, Ed25519 fallback, pairing errors, and silent renew skips", async () => {
+    const { map } = installMemoryLocalStorage()
+    const { stores } = installMemoryIndexedDB()
+    rememberActiveOwnerUserId("u-1")
+    const epoch1 = getOwnerAccountEpoch()
+    map.set(`${OWNER_DEVICE_CERT_HINT_PREFIX}u-1`, "1")
+    map.set("unrelated:key", "keep")
+    const idStore = new Map<string, unknown>([["device:u-1", { deviceKeyId: "k1", ownerUserId: "u-1" }]])
+    stores.set("device_identity", idStore)
+
+    await clearAllStoredDeviceAuth(epoch1 + 99)
+    expect(map.get(`${OWNER_DEVICE_CERT_HINT_PREFIX}u-1`)).toBe("1")
+    expect(idStore.size).toBe(1)
+
+    await clearAllStoredDeviceAuth(epoch1)
+    expect(map.has(`${OWNER_DEVICE_CERT_HINT_PREFIX}u-1`)).toBe(false)
+    expect(map.get("unrelated:key")).toBe("keep")
+    expect(idStore.size).toBe(0)
+
+    await clearStoredDeviceCert("u-1")
+    expect(await getStoredDeviceAuth("u-1")).toBeNull()
+
+    resetDeviceAuthForTest()
+    installMemoryIndexedDB({ failOpen: true })
+    await expect(getStoredDeviceAuth("u-1")).rejects.toThrow(/idb open failed/)
+
+    resetDeviceAuthForTest()
+    vi.stubGlobal("indexedDB", undefined)
+    expect(await getStoredDeviceAuth("u-1")).toBeNull()
+
+    installMemoryIndexedDB()
+    resetDeviceAuthForTest()
+    vi.spyOn(crypto.subtle, "generateKey").mockRejectedValueOnce(new Error("unsupported"))
+    expect(await isWebCryptoEd25519Supported()).toBe(false)
+    resetDeviceAuthForTest()
+
+    const sent: unknown[] = []
+    const waitSent = async (prev: number) => {
+      await vi.waitFor(() => expect(sent.length).toBeGreaterThan(prev))
+    }
+    const h1 = requestDeviceApproval((f) => sent.push(f), { deviceLabel: "Web", ownerUserId: "u-1", timeoutMs: 500 })
+    await expect(h1.submitCode("123456")).rejects.toThrow("OWNER_PAIR_NOT_READY")
+    await waitSent(0)
+    clearDesktopOwnerAuthCaches()
+    await expect(h1.promise).rejects.toThrow("Account session changed")
+
+    const hTimeout = requestDeviceApproval((f) => sent.push(f), {
+      deviceLabel: "Web", ownerUserId: "u-1", timeoutMs: 25,
+    })
+    await expect(hTimeout.promise).rejects.toThrow(/timed out/i)
+
+    const root = await createOwnerKeyFixture("u-1")
+    expect(await handleOwnerDeviceWsFrame({
+      type: "owner_device:challenge",
+      requestId: "req_bad",
+      ownerRootPubKey: "bad",
+      rootKeyId: root.keyId,
+      pakeA: "A".repeat(87),
+    })).toBe(false)
+
+    const fakeCert: OwnerDeviceCert = {
+      v: 1,
+      ownerUserId: "u-1",
+      deviceKeyId: root.keyId,
+      devicePubKey: root.pubKey,
+      deviceLabel: "Web 2",
+      allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + OWNER_DEVICE_CERT_MAX_TTL_MS,
+      enrolledAt: Date.now(),
+      maxLifetimeExp: Date.now() + OWNER_DEVICE_MAX_LIFETIME_MS,
+      issuerKeyId: root.keyId,
+      issuerSig: "A".repeat(86),
+    }
+
+    const errorCases: Array<{
+      frames: (reqId: string) => OwnerDeviceWsFrame[]
+      expectErr: RegExp
+      expectStatuses?: string[]
+    }> = [
+      {
+        frames: (reqId) => [{
+          type: "owner_device:challenge", requestId: reqId,
+          ownerRootPubKey: root.pubKey, rootKeyId: "B".repeat(22), pakeA: "A".repeat(87),
+        }],
+        expectErr: /OWNER_CHALLENGE_KEYID_MISMATCH/,
+      },
+      {
+        frames: (reqId) => [{
+          type: "owner_device:approve", requestId: reqId,
+          ownerRootPubKey: root.pubKey, cert: fakeCert, confirmA: "C".repeat(43),
+        }],
+        expectErr: /OWNER_CERT_ROOT_MISMATCH/,
+      },
+      {
+        frames: (reqId) => [
+          {
+            type: "owner_device:challenge", requestId: reqId,
+            ownerRootPubKey: root.pubKey, rootKeyId: root.keyId, pakeA: "A".repeat(87),
+          },
+          {
+            type: "owner_device:approve", requestId: reqId,
+            ownerRootPubKey: root.pubKey, cert: fakeCert, confirmA: "C".repeat(43),
+          },
+        ],
+        expectErr: /OWNER_PAIR_CONFIRM_MISSING/,
+      },
+      {
+        frames: (reqId) => [{ type: "owner_device:status", requestId: reqId, status: "desktop_offline" }],
+        expectErr: /desktop_offline/,
+        expectStatuses: ["desktop_offline"],
+      },
     ]
-    const typeCheck: ExportedTypes | null = null
-    expect(typeCheck).toBeNull()
+    for (const c of errorCases) {
+      const statuses: string[] = []
+      const prev = sent.length
+      const h = requestDeviceApproval((f) => sent.push(f), {
+        deviceLabel: "Web 2", ownerUserId: "u-1", timeoutMs: 500, onStatus: (s) => statuses.push(s),
+      })
+      await waitSent(prev)
+      for (const frame of c.frames(h.requestId)) await handleOwnerDeviceWsFrame(frame)
+      await expect(h.promise).rejects.toThrow(c.expectErr)
+      if (c.expectStatuses) expect(statuses).toEqual(c.expectStatuses)
+    }
+    expect(await handleOwnerDeviceWsFrame({ type: "owner_device:request", requestId: "x" } as never)).toBe(false)
+
+    // maybeSilentRenewCert skips: no_cert, expired, lifetime_exceeded
+    const now = Date.now()
+    const freshIdb = installMemoryIndexedDB()
+    const renewCases: Array<[OwnerDeviceCert | null, string]> = [
+      [null, "no_cert"],
+      [{ ...fakeCert, expiresAt: now - 1000 }, "expired"],
+      [{ ...fakeCert, expiresAt: now + 1000, maxLifetimeExp: now - 1000 }, "lifetime_exceeded"],
+    ]
+    for (const [cert, reason] of renewCases) {
+      if (cert) {
+        const mapStore = freshIdb.stores.get("device_identity") ?? new Map<string, unknown>()
+        freshIdb.stores.set("device_identity", mapStore)
+        mapStore.set("owner:u-1", {
+          deviceKeyId: root.keyId, devicePubKey: root.pubKey, deviceLabel: "Web",
+          ownerUserId: "u-1", ownerRootPubKey: root.pubKey, minRevocationRev: 0, cert,
+        })
+      }
+      resetDeviceAuthForTest()
+      expect(await maybeSilentRenewCert(() => {}, { ownerUserId: "u-1", nowMs: now })).toEqual({
+        status: "skipped", reason,
+      })
+    }
   })
 })

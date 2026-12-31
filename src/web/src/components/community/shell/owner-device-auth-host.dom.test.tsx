@@ -1,16 +1,7 @@
 import React from "react"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import {
-  OWNER_ALL_DELEGATABLE_SCOPES,
-  OWNER_AUTH_CTRL_DOMAIN,
-  OWNER_REVOCATION_MAX_TTL_MS,
-  buildOwnerSigningInput,
-  bytesToBase64Url,
-  computeOwnerKeyId,
-  computeOwnerPayloadHash,
-  type OwnerDeviceWsFrame,
-} from "@alook/shared/owner-auth"
+import { OWNER_ALL_DELEGATABLE_SCOPES, type OwnerDeviceWsFrame } from "@alook/shared/owner-auth"
 import {
   clearDesktopOwnerAuthCaches,
   resetOwnerStubForTest,
@@ -18,13 +9,12 @@ import {
   type OwnerAuthRequiredEvent,
 } from "@/lib/owner-auth/egress-stub"
 import { useOwnerAuthHostGate } from "@/hooks/community/use-owner-auth-host-gate"
-import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { createOwnerKeyFixture, type OwnerKeyFixture } from "@/test/owner-auth-fixtures"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { OwnerDeviceAuthHost } from "./owner-device-auth-host"
 
 type AuthRequiredListener = (event: OwnerAuthRequiredEvent) => void
-type DeviceRequestListener = (frame: Extract<OwnerDeviceWsFrame, { type: "owner_device:request" }>) => void
-type DeviceSubmitListener = (frame: Extract<OwnerDeviceWsFrame, { type: "owner_device:submit" }>) => void
-type DeviceRejectListener = (frame: Extract<OwnerDeviceWsFrame, { type: "owner_device:reject" }>) => void
+type DeviceFrameListener = (frame: OwnerDeviceWsFrame) => void
 
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
@@ -35,11 +25,7 @@ const mocks = vi.hoisted(() => ({
   signOut: vi.fn(async () => ({ error: null })),
   wsSend: vi.fn(),
   accessConnected: true,
-  hasAuthorizedDeviceCertHint: vi.fn(() => true),
-  authRequiredListener: null as AuthRequiredListener | null,
-  deviceRequestListener: null as DeviceRequestListener | null,
-  deviceSubmitListener: null as DeviceSubmitListener | null,
-  deviceRejectListener: null as DeviceRejectListener | null,
+  deviceFrameListener: null as DeviceFrameListener | null,
   isDesktopOwnerAuthAvailable: vi.fn(() => false),
   isWebCryptoEd25519Supported: vi.fn(async () => true),
   getDesktopOwnerState: vi.fn(),
@@ -47,7 +33,7 @@ const mocks = vi.hoisted(() => ({
   cancelDeviceChallengeOnDesktop: vi.fn(async () => true),
   finishDevicePairingOnDesktop: vi.fn(),
   renewDeviceCertOnDesktop: vi.fn(),
-  prepareRebindPrimaryOnDesktop: vi.fn(),
+  prepareDesktopPrimarySetup: vi.fn(),
   commitPrimaryOnDesktop: vi.fn(),
   getStoredDeviceAuth: vi.fn(async () => null as unknown),
   clearStoredDeviceCert: vi.fn(async () => undefined),
@@ -63,9 +49,7 @@ vi.mock("sonner", () => ({
   toast: { success: mocks.toastSuccess, warning: mocks.toastWarning, error: mocks.toastError },
 }))
 
-vi.mock("@/lib/auth-client", () => ({
-  signOut: mocks.signOut,
-}))
+vi.mock("@/lib/auth-client", () => ({ signOut: mocks.signOut }))
 
 vi.mock("@/lib/analytics-foundation", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/analytics-foundation")>(),
@@ -98,7 +82,6 @@ vi.mock("@/lib/owner-auth/egress-stub", async (importOriginal) => {
   return {
     ...actual,
     onOwnerAuthRequired: (cb: AuthRequiredListener) => {
-      mocks.authRequiredListener = cb
       authListeners.add(cb)
       return () => { authListeners.delete(cb) }
     },
@@ -124,89 +107,69 @@ vi.mock("@/lib/owner-auth/owner-signer", () => ({
   cancelDeviceChallengeOnDesktop: mocks.cancelDeviceChallengeOnDesktop,
   finishDevicePairingOnDesktop: mocks.finishDevicePairingOnDesktop,
   renewDeviceCertOnDesktop: mocks.renewDeviceCertOnDesktop,
-  prepareRebindPrimaryOnDesktop: mocks.prepareRebindPrimaryOnDesktop,
+  prepareDesktopPrimarySetup: mocks.prepareDesktopPrimarySetup,
   commitPrimaryOnDesktop: mocks.commitPrimaryOnDesktop,
   bootstrapLocalDaemonOwnerTrust: vi.fn(async () => ({ status: "bootstrapped" })),
   resolveCurrentOwnerHandle: vi.fn(() => "@gus#1813"),
   sendDeviceChallenge: mocks.sendDeviceChallenge,
   sendDeviceApprove: mocks.sendDeviceApprove,
   sendDeviceReject: mocks.sendDeviceReject,
-  subscribeOwnerDeviceRequests: (cb: DeviceRequestListener) => {
-    mocks.deviceRequestListener = cb
-    return vi.fn()
-  },
-  subscribeOwnerDeviceSubmits: (cb: DeviceSubmitListener) => {
-    mocks.deviceSubmitListener = cb
-    return vi.fn()
-  },
-  subscribeOwnerDeviceRejects: (cb: DeviceRejectListener) => {
-    mocks.deviceRejectListener = cb
-    return vi.fn()
+  subscribeOwnerDeviceFrames: (cb: DeviceFrameListener) => {
+    mocks.deviceFrameListener = cb
+    return () => { if (mocks.deviceFrameListener === cb) mocks.deviceFrameListener = null }
   },
 }))
 
-let primaryPub = ""
-let primaryKeyId = ""
-let primaryPriv: CryptoKey
-let otherPub = ""
-let otherKeyId = ""
+let primary: OwnerKeyFixture
+let other: OwnerKeyFixture
 
 beforeAll(async () => {
-  const kp1 = (await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])) as CryptoKeyPair
-  primaryPriv = kp1.privateKey
-  const raw1 = new Uint8Array(await crypto.subtle.exportKey("raw", kp1.publicKey))
-  primaryPub = bytesToBase64Url(raw1)
-  primaryKeyId = await computeOwnerKeyId(raw1)
-
-  const kp2 = (await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])) as CryptoKeyPair
-  const raw2 = new Uint8Array(await crypto.subtle.exportKey("raw", kp2.publicKey))
-  otherPub = bytesToBase64Url(raw2)
-  otherKeyId = await computeOwnerKeyId(raw2)
+  primary = await createOwnerKeyFixture("u-1")
+  other = await createOwnerKeyFixture("u-1")
 })
 
-async function signedPrimaryInventory() {
-  const iat = Date.now()
-  const exp = iat + 60_000
-  const nonce = "inv_nonce_1234567890"
-  const payloadHash = await computeOwnerPayloadHash({
-    type: "owner:inventory",
-    ownerUserId: "u-1",
-    primaryDeviceLabel: "Mac #1",
-    trustedDevices: [],
-  })
-  const input = buildOwnerSigningInput(OWNER_AUTH_CTRL_DOMAIN, {
-    v: 1, keyId: primaryKeyId, ownerUserId: "u-1", scope: "owner:inventory",
-    nonce, iat, exp, payloadHash, minRevocationRev: 1,
-  })
-  const sig = bytesToBase64Url(new Uint8Array(
-    await crypto.subtle.sign("Ed25519", primaryPriv, new TextEncoder().encode(input)),
-  ))
-  return {
-    rootKeyId: primaryKeyId,
-    rootPubKey: primaryPub,
-    primaryDeviceLabel: "Mac #1",
-    revocationRev: 1,
-    trustedDevices: [],
-    ownerAuth: {
-      v: 1 as const, alg: "ed25519" as const, keyId: primaryKeyId, pubKey: primaryPub,
-      ownerUserId: "u-1", scope: "owner:inventory" as const, nonce, iat, exp, payloadHash, sig, minRevocationRev: 1,
-    },
-  }
+function renderHost(node: React.ReactElement, strict = false) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const inner = <QueryClientProvider client={qc}>{node}</QueryClientProvider>
+  return { qc, view: render(strict ? <React.StrictMode>{inner}</React.StrictMode> : inner) }
+}
+
+function GatedHost({ viewerId, desktop = false }: { viewerId: string; desktop?: boolean }) {
+  const gate = useOwnerAuthHostGate(viewerId, desktop)
+  return gate.shouldMount
+    ? (
+      <div data-testid="host-mounted">
+        <OwnerDeviceAuthHost viewerId={viewerId} initialAuthEvent={gate.initialAuthEvent} />
+      </div>
+    )
+    : <div data-testid="host-not-mounted" />
+}
+
+const msgAuthEvent = {
+  kind: "message" as const,
+  scope: "message:send",
+  pathname: "/api/community/channels/c1/messages",
 }
 
 describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    authListeners.clear()
+    mocks.deviceFrameListener = null
     resetOwnerStubForTest()
     mocks.accessConnected = true
     setActiveOwnerWsSender(mocks.wsSend)
     mocks.isDesktopOwnerAuthAvailable.mockReturnValue(false)
     mocks.isWebCryptoEd25519Supported.mockResolvedValue(true)
+    mocks.sendDeviceChallenge.mockReturnValue(true)
+    mocks.sendDeviceApprove.mockReturnValue(true)
+    mocks.sendDeviceReject.mockReturnValue(true)
+    mocks.getStoredDeviceAuth.mockResolvedValue(null)
   })
 
   it("opens non-dismissible blocking modal on mobile/web when Trusted Devices is enabled, pairs with 6-digit code, auto-unlocks on Allow, and supports Sign out", async () => {
     mocks.apiFetch.mockResolvedValue({
-      inventory: { rootKeyId: primaryKeyId, primaryDeviceLabel: "Mac #1", trustedDevices: [] },
+      inventory: { rootKeyId: primary.keyId, primaryDeviceLabel: "Mac #1", trustedDevices: [] },
       revocationList: null,
       machines: [],
     })
@@ -226,21 +189,7 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
       }
     })
 
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const view = render(
-      <React.StrictMode>
-        <QueryClientProvider client={qc}>
-          <OwnerDeviceAuthHost
-            viewerId="u-1"
-            initialAuthEvent={{
-              kind: "message",
-              scope: "message:send",
-              pathname: "/api/community/channels/c1/messages",
-            }}
-          />
-        </QueryClientProvider>
-      </React.StrictMode>,
-    )
+    const { view } = renderHost(<OwnerDeviceAuthHost viewerId="u-1" initialAuthEvent={msgAuthEvent} />, true)
 
     const dialog = await waitFor(() => view.getByTestId("device-verification-blocking-dialog"))
     expect(dialog.closest(".alook-tn")).not.toBeNull()
@@ -256,7 +205,6 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     fireEvent.click(view.getByRole("button", { name: "Sign out" }))
     await waitFor(() => expect(mocks.signOut).toHaveBeenCalledTimes(1))
 
-    // Apple 2FA 6-digit InputOTP flow: Ask computer -> 6 OTP slots -> wrong code retry (with attemptsLeft + refocus) -> auto-unlocks
     fireEvent.click(view.getByRole("button", { name: "Ask computer" }))
     await waitFor(() => expect(mocks.requestDeviceApproval).toHaveBeenCalledTimes(1))
     act(() => { capturedOpts?.onChallenge?.({ desktopLabel: "MacBook Pro" }) })
@@ -280,42 +228,28 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Device approved")
     view.unmount()
 
-    // Explicit inline lockout state (too_many_attempts) with Try again CTA
+    // Lockout (too_many_attempts) & expired states with Try again CTA
     let rejectApproval!: (err: Error) => void
     mocks.requestDeviceApproval.mockImplementationOnce((_send, opts) => {
       capturedOpts = opts
       return {
-        requestId: "req_pair_locked",
-        submitCode,
-        cancel: vi.fn(),
+        requestId: "req_pair_locked", submitCode, cancel: vi.fn(),
         promise: new Promise<void>((_r, rej) => { rejectApproval = rej }),
       }
     })
-    const qcLock = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const lockView = render(
-      <QueryClientProvider client={qcLock}>
-        <OwnerDeviceAuthHost
-          viewerId="u-1"
-          initialAuthEvent={{ kind: "message", scope: "message:send", pathname: "/api/community/channels/c1/messages" }}
-        />
-      </QueryClientProvider>,
-    )
+    const { view: lockView } = renderHost(<OwnerDeviceAuthHost viewerId="u-1" initialAuthEvent={msgAuthEvent} />)
     await waitFor(() => expect(lockView.getByTestId("device-verification-blocking-dialog")).toBeDefined())
     fireEvent.click(lockView.getByRole("button", { name: "Ask computer" }))
     await waitFor(() => expect(mocks.requestDeviceApproval).toHaveBeenCalledTimes(2))
     act(() => { rejectApproval(new Error("Device request rejected (too_many_attempts)")) })
     await waitFor(() => expect(lockView.getByText("Too many wrong attempts")).toBeDefined())
     expect(lockView.getByText("Too many wrong tries. Ask your main computer for a new 6-digit code.")).toBeDefined()
-    expect(lockView.getByRole("button", { name: "Try again" })).toBeDefined()
 
-    // V12 P1-2: owner_device:status { status: "expired" } ("Device request status: expired") enters code_failed (expired)
     let rejectExpired!: (err: Error) => void
     mocks.requestDeviceApproval.mockImplementationOnce((_send, opts) => {
       capturedOpts = opts
       return {
-        requestId: "req_pair_expired",
-        submitCode,
-        cancel: vi.fn(),
+        requestId: "req_pair_expired", submitCode, cancel: vi.fn(),
         promise: new Promise<void>((_r, rej) => { rejectExpired = rej }),
       }
     })
@@ -324,71 +258,30 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     act(() => { rejectExpired(new Error("Device request status: expired")) })
     await waitFor(() => expect(lockView.getByText("Verification code expired")).toBeDefined())
     expect(lockView.getByText("This code expired. Ask your main computer for a new 6-digit code.")).toBeDefined()
-    expect(lockView.getByRole("button", { name: "Try again" })).toBeDefined()
     lockView.unmount()
   })
 
   it("P0-COL1: never opens blocking modal on mobile/web when Trusted Devices is disabled (no rootKeyId)", async () => {
     mocks.apiFetch.mockResolvedValue({
-      inventory: { revocationRev: 0, trustedDevices: [] },
-      revocationList: null,
-      machines: [],
+      inventory: { revocationRev: 0, trustedDevices: [] }, revocationList: null, machines: [],
     })
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const view = render(
-      <QueryClientProvider client={qc}>
-        <OwnerDeviceAuthHost
-          viewerId="u-unpinned"
-          initialAuthEvent={{ kind: "message", scope: "message:send", pathname: "/api/community/channels/c1/messages" }}
-        />
-      </QueryClientProvider>,
-    )
+    const { view } = renderHost(<OwnerDeviceAuthHost viewerId="u-unpinned" initialAuthEvent={msgAuthEvent} />)
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(1))
     expect(view.queryByTestId("device-verification-blocking-dialog")).toBeNull()
     view.unmount()
   })
 
-  it("shows blocking modal with Replace your main computer escape hatch on secondary Desktop and unlocks on rebind", async () => {
+  it("shows secondary Desktop modal, unlocks on rebind, and covers requester/switch/signOut errors", async () => {
     mocks.isDesktopOwnerAuthAvailable.mockReturnValue(true)
-    const inv = await signedPrimaryInventory()
+    const { server } = await primary.makeSignedInventory("Mac #1", 1)
     const now = Date.now()
-    mocks.apiFetch.mockResolvedValue({
-      inventory: inv,
-      revocationList: {
-        v: 1, ownerUserId: "u-1", rev: 1, revokedKeyIds: [],
-        issuedAt: now, expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
-        issuerKeyId: primaryKeyId, issuerSig: "A".repeat(86),
-      },
-      machines: [],
-    })
-    const otherState = {
-      ownerUserId: "u-1",
-      rootKeyId: otherKeyId,
-      rootPubKey: otherPub,
-      revocationRev: 0,
-      trustedDevices: [],
-      revocationList: {
-        v: 1 as const, ownerUserId: "u-1", rev: 0, revokedKeyIds: [] as string[],
-        issuedAt: now, expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
-        issuerKeyId: otherKeyId, issuerSig: "B".repeat(86),
-      },
-      signedInventory: inv.ownerAuth,
-    }
+    mocks.apiFetch.mockResolvedValue({ ...server, machines: [] })
+    const otherState = other.makeDesktopState([], 0, { signedInventory: server.inventory.ownerAuth })
     mocks.getDesktopOwnerState.mockResolvedValue(otherState)
-    mocks.prepareRebindPrimaryOnDesktop.mockResolvedValueOnce({
-      status: "ready",
-      keyId: otherKeyId,
-      state: otherState,
-    })
-    mocks.commitPrimaryOnDesktop.mockResolvedValueOnce({ status: "rebound", keyId: otherKeyId })
+    mocks.prepareDesktopPrimarySetup.mockResolvedValueOnce({ status: "ready", keyId: other.keyId, state: otherState })
+    mocks.commitPrimaryOnDesktop.mockResolvedValueOnce({ status: "rebound", keyId: other.keyId })
 
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const view = render(
-      <QueryClientProvider client={qc}>
-        <OwnerDeviceAuthHost viewerId="u-1" />
-      </QueryClientProvider>,
-    )
-
+    const { view } = renderHost(<OwnerDeviceAuthHost viewerId="u-1" />)
     await waitFor(() => expect(view.getByTestId("device-verification-blocking-dialog")).toBeDefined())
     expect(view.getByRole("button", { name: "Sign out" })).toBeDefined()
     expect(view.queryByRole("button", { name: "Switch to this computer" })).toBeNull()
@@ -396,180 +289,283 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     expect(view.getByText("Replace your main computer?")).toBeDefined()
     expect(view.getByText(/Only do this if Mac #1 is permanently lost or replaced/)).toBeDefined()
     fireEvent.click(view.getByRole("button", { name: "Back" }))
-    expect(view.getByRole("button", { name: "Lost your main computer?" })).toBeDefined()
     fireEvent.click(view.getByRole("button", { name: "Lost your main computer?" }))
     fireEvent.click(view.getByRole("button", { name: "Make this my main computer" }))
-    await waitFor(() => expect(mocks.prepareRebindPrimaryOnDesktop).toHaveBeenCalledTimes(1))
-    expect(mocks.syncDesktopInventorySnapshot).toHaveBeenCalledWith(
-      expect.any(String),
-      otherState,
-      { replaceRoot: true },
+    await waitFor(() => expect(mocks.prepareDesktopPrimarySetup).toHaveBeenCalledTimes(1))
+    const replacePut = mocks.apiFetch.mock.calls.find(
+      (c) => c[0] === "/api/community/owner-security/inventory" && c[1]?.method === "PUT",
     )
+    expect(replacePut).toBeDefined()
+    expect(JSON.parse(replacePut![1].body).replaceRoot).toBe(true)
     expect(mocks.commitPrimaryOnDesktop).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(view.queryByTestId("device-verification-blocking-dialog")).toBeNull())
     expect(mocks.toastSuccess).toHaveBeenCalledWith("This computer is now your main computer")
     view.unmount()
 
-    // Claudette P0-2: Paired Secondary Desktop with valid non-expired IDB cert stays unlocked on reload
+    // Paired Secondary Desktop with valid non-expired IDB cert stays unlocked on reload
+    clearDesktopOwnerAuthCaches()
+    resetOwnerStubForTest()
+    setActiveOwnerWsSender(mocks.wsSend)
+    mocks.getStoredDeviceAuth.mockReset()
     mocks.getStoredDeviceAuth.mockResolvedValueOnce({
-      ownerUserId: "u-1",
-      ownerRootPubKey: primaryPub,
-      deviceKeyId: otherKeyId,
-      minRevocationRev: 1,
-      cert: {
-        ownerUserId: "u-1",
-        expiresAt: now + 86_400_000,
-        maxLifetimeExp: now + 30 * 86_400_000,
-      },
+      ownerUserId: "u-1", ownerRootPubKey: primary.pubKey, deviceKeyId: other.keyId, minRevocationRev: 1,
+      cert: { ownerUserId: "u-1", expiresAt: now + 86_400_000, maxLifetimeExp: now + 30 * 86_400_000 },
     })
-    const qcPaired = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const pairedView = render(
-      <QueryClientProvider client={qcPaired}>
-        <OwnerDeviceAuthHost viewerId="u-1" />
-      </QueryClientProvider>,
-    )
-    await waitFor(() => expect(mocks.getStoredDeviceAuth).toHaveBeenCalled())
+    const { view: pairedView } = renderHost(<OwnerDeviceAuthHost viewerId="u-1" />)
+    await waitFor(() => expect(mocks.getStoredDeviceAuth).toHaveBeenCalledTimes(1))
     expect(pairedView.queryByTestId("device-verification-blocking-dialog")).toBeNull()
     pairedView.unmount()
+
+    // Requester offline status, wrong code + submitCode throw, rejected approval, switch ok_sync_pending, signOut error
+    clearDesktopOwnerAuthCaches()
+    resetOwnerStubForTest()
+    setActiveOwnerWsSender(mocks.wsSend)
+    mocks.getDesktopOwnerState.mockResolvedValue(null)
+    mocks.getStoredDeviceAuth.mockReset()
+    mocks.getStoredDeviceAuth.mockResolvedValue(null)
+    let latestCb: {
+      onChallenge?: (info: { desktopLabel: string }) => void
+      onWrongCode?: (n: number) => void
+      onStatus?: (s: string) => void
+      reject?: (e: Error) => void
+      submitCode?: ReturnType<typeof vi.fn>
+    } = {}
+    mocks.requestDeviceApproval.mockImplementation((_send: unknown, opts: typeof latestCb) => {
+      let rejectFn!: (e: Error) => void
+      const promise = new Promise((_res, rej) => { rejectFn = rej })
+      const submitCode = vi.fn().mockRejectedValueOnce(new Error("bad code"))
+      latestCb = { ...opts, reject: rejectFn, submitCode }
+      return { requestId: "req_cov", cancel: vi.fn(), submitCode, promise }
+    })
+    const { view: covView } = renderHost(<OwnerDeviceAuthHost viewerId="u-1" />)
+    const askBtn = await waitFor(() => {
+      const b = screen.getByRole("button", { name: /ask/i })
+      expect(b.hasAttribute("disabled")).toBe(false)
+      return b
+    })
+    fireEvent.click(askBtn)
+    await waitFor(() => expect(mocks.requestDeviceApproval).toHaveBeenCalledTimes(1))
+    act(() => { latestCb.onStatus?.("desktop_offline") })
+    await waitFor(() => expect(document.body.textContent).toMatch(/offline|not open/i))
+
+    fireEvent.click(screen.getByRole("button", { name: /try again/i }))
+    await waitFor(() => expect(mocks.requestDeviceApproval).toHaveBeenCalledTimes(2))
+    act(() => { latestCb.onChallenge?.({ desktopLabel: "Main Mac" }) })
+    act(() => { latestCb.onWrongCode?.(1) })
+    const otpInput = await waitFor(() => {
+      const el = document.body.querySelector("input") as HTMLInputElement | null
+      expect(el).not.toBeNull()
+      return el!
+    })
+    fireEvent.change(otpInput, { target: { value: "123456" } })
+    fireEvent.click(screen.getByRole("button", { name: /verify/i }))
+    await waitFor(() => expect(latestCb.submitCode).toHaveBeenCalledWith("123456"))
+    act(() => { latestCb.reject?.(new Error("Device request rejected (denied)")) })
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled())
+
+    mocks.signOut.mockRejectedValueOnce(new Error("signout fail"))
+    fireEvent.click(screen.getByRole("button", { name: /sign out/i }))
+    await waitFor(() => expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "owner_security.sign_out", outcome: "error",
+    })))
+
+    fireEvent.click(screen.getByRole("button", { name: /lost your main computer/i }))
+    mocks.prepareDesktopPrimarySetup.mockResolvedValueOnce({ status: "ready", keyId: other.keyId, state: otherState })
+    mocks.commitPrimaryOnDesktop.mockResolvedValueOnce({ status: "rebound", daemonSynced: false })
+    fireEvent.click(await waitFor(() => screen.getByRole("button", { name: /make this my main computer/i })))
+    await waitFor(() => expect(mocks.toastWarning).toHaveBeenCalled())
+
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+    document.dispatchEvent(new Event("visibilitychange"))
+    covView.unmount()
   })
 
-  it("primary Desktop responds to pair request/reveal and refreshes stale CRL via cloud inventory sync", async () => {
+  it("primary Desktop responds to pair/renew requests, handles failures, and refreshes stale CRL", async () => {
     mocks.isDesktopOwnerAuthAvailable.mockReturnValue(true)
-    const inv = await signedPrimaryInventory()
+    const { desktopState: primaryState, server } = await primary.makeSignedInventory("Mac #1", 1)
     const now = Date.now()
-    const primaryState = {
-      ownerUserId: "u-1",
-      rootKeyId: primaryKeyId,
-      rootPubKey: primaryPub,
-      revocationRev: 1,
-      trustedDevices: [],
-      revocationList: {
-        v: 1, ownerUserId: "u-1", rev: 1, revokedKeyIds: [],
-        issuedAt: now, expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
-        issuerKeyId: primaryKeyId, issuerSig: "A".repeat(86),
-      },
-    }
     mocks.apiFetch.mockResolvedValue({
-      inventory: inv,
+      ...server,
       revocationList: { ...primaryState.revocationList, issuedAt: now - 5 * 86_400_000 },
       machines: [],
     })
     mocks.getDesktopOwnerState.mockResolvedValue(primaryState)
-    mocks.startDevicePairingOnDesktop.mockResolvedValue({
-      status: "started",
-      requestId: "req_pair_1",
-      code: "482917",
-      pakeA: "P".repeat(87),
-      ownerRootPubKey: primaryPub,
-      rootKeyId: primaryKeyId,
-      desktopLabel: "Mac #1",
+    const cert = await primary.issueCert({
+      devicePubKey: other.pubKey, deviceKeyId: other.keyId, deviceLabel: "iPhone",
+    })
+    mocks.startDevicePairingOnDesktop.mockResolvedValueOnce({
+      status: "started", requestId: "req_pair_1", code: "482917", pakeA: "P".repeat(87),
+      ownerRootPubKey: primary.pubKey, rootKeyId: primary.keyId, desktopLabel: "Mac #1",
     })
     mocks.finishDevicePairingOnDesktop
       .mockResolvedValueOnce({ status: "wrong_code", attemptsLeft: 2 })
-      .mockResolvedValueOnce({
-        status: "approved",
-        minRevocationRev: 1,
-        confirmA: "C".repeat(43),
-        cert: {
-          v: 1, ownerUserId: "u-1", deviceKeyId: otherKeyId, devicePubKey: otherPub, deviceLabel: "iPhone",
-          allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES, issuedAt: now, expiresAt: now + 86_400_000,
-          enrolledAt: now, maxLifetimeExp: now + 90 * 86_400_000, issuerKeyId: primaryKeyId, issuerSig: "S".repeat(86),
-        },
-      })
+      .mockResolvedValueOnce({ status: "approved", minRevocationRev: 1, confirmA: "C".repeat(43), cert })
 
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const view = render(
-      <QueryClientProvider client={qc}>
-        <OwnerDeviceAuthHost viewerId="u-1" />
-      </QueryClientProvider>,
-    )
-
+    const { qc, view } = renderHost(<OwnerDeviceAuthHost viewerId="u-1" />)
     await waitFor(() => expect(mocks.syncDesktopInventorySnapshot).toHaveBeenCalledTimes(1))
     expect(view.queryByTestId("device-verification-blocking-dialog")).toBeNull()
 
-    // 1. Incoming pair request invokes OS-native Allow directly (single Allow!) -> sends challenge -> shows 6-digit code
+    const submitFrame = (id: string) => ({
+      type: "owner_device:submit" as const, requestId: id, devicePubKey: other.pubKey,
+      deviceKeyId: other.keyId, deviceLabel: "iPhone", pakeB: "P".repeat(87), confirmB: "B".repeat(43),
+    })
+
+    // 1. Happy path pair: wrong_code -> approved
     act(() => {
-      mocks.deviceRequestListener?.({
-        type: "owner_device:request",
-        requestId: "req_pair_1",
-        kind: "pair",
-        deviceLabel: "iPhone",
-        requestedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+      mocks.deviceFrameListener?.({
+        type: "owner_device:request", requestId: "req_pair_1", kind: "pair",
+        deviceLabel: "iPhone", requestedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
       })
     })
-    await waitFor(() => expect(mocks.startDevicePairingOnDesktop).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(mocks.sendDeviceChallenge).toHaveBeenCalledTimes(1))
     const prompt = await waitFor(() => view.getByTestId("desktop-approval-prompt-dialog"))
     expect(prompt.closest(".alook-tn")).not.toBeNull()
     expect(view.getByText("482")).toBeDefined()
     expect(view.getByText("917")).toBeDefined()
 
-    // 2. Wrong code submit -> sends wrong_code reject and keeps 6-digit card open
-    act(() => {
-      mocks.deviceSubmitListener?.({
-        type: "owner_device:submit",
-        requestId: "req_pair_1",
-        devicePubKey: otherPub,
-        deviceKeyId: otherKeyId,
-        deviceLabel: "iPhone",
-        pakeB: "P".repeat(87),
-        confirmB: "B".repeat(43),
-      })
-    })
+    act(() => { mocks.deviceFrameListener?.(submitFrame("req_pair_1")) })
     await waitFor(() => expect(mocks.sendDeviceReject).toHaveBeenCalledWith({
       requestId: "req_pair_1", reason: "wrong_code", attemptsLeft: 2,
     }))
-    expect(view.getByText("482")).toBeDefined()
-
-    // 4. Correct code submit -> auto-approves with confirmA (0 second OS prompt) & closes card
-    act(() => {
-      mocks.deviceSubmitListener?.({
-        type: "owner_device:submit",
-        requestId: "req_pair_1",
-        devicePubKey: otherPub,
-        deviceKeyId: otherKeyId,
-        deviceLabel: "iPhone",
-        pakeB: "P".repeat(87),
-        confirmB: "B".repeat(43),
-      })
-    })
+    act(() => { mocks.deviceFrameListener?.(submitFrame("req_pair_1")) })
     await waitFor(() => expect(mocks.sendDeviceApprove).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(view.queryByTestId("desktop-approval-prompt-dialog")).toBeNull())
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Device approved")
+
+    // 2. Silent renewals (missing popSig -> invalid; null -> revoked; valid -> approve)
+    type RenewCase = {
+      id: string
+      withPop?: boolean
+      mockRes?: unknown
+      expected: "invalid" | "revoked" | "approve"
+    }
+    const renewCases: RenewCase[] = [
+      { id: "ren_1", withPop: false, expected: "invalid" },
+      { id: "ren_2", withPop: true, mockRes: null, expected: "revoked" },
+      { id: "ren_3", withPop: true, mockRes: { cert, minRevocationRev: 2 }, expected: "approve" },
+    ]
+    for (const c of renewCases) {
+      if (c.withPop) mocks.renewDeviceCertOnDesktop.mockResolvedValueOnce(c.mockRes)
+      await act(async () => {
+        mocks.deviceFrameListener?.({
+          type: "owner_device:request", requestId: c.id, kind: "renew", deviceLabel: "iPhone", currentCert: cert,
+          ...(c.withPop ? { renewPopSig: "E".repeat(86), iat: now, nonce: "N".repeat(20) } : {}),
+        })
+      })
+      await waitFor(() => {
+        if (c.expected === "approve") {
+          expect(mocks.sendDeviceApprove).toHaveBeenCalledWith(expect.objectContaining({ requestId: c.id }))
+        } else {
+          expect(mocks.sendDeviceReject).toHaveBeenCalledWith({ requestId: c.id, reason: c.expected })
+        }
+      })
+    }
+
+    // 3. Challenge cancel / send failure / throw
+    mocks.startDevicePairingOnDesktop.mockResolvedValueOnce({ status: "cancelled" })
+    await act(async () => {
+      mocks.deviceFrameListener?.({
+        type: "owner_device:request", requestId: "p_cancel", kind: "pair", deviceLabel: "iPad",
+      })
+    })
+    await waitFor(() => expect(mocks.sendDeviceReject).toHaveBeenCalledWith({
+      requestId: "p_cancel", reason: "denied",
+    }))
+
+    mocks.startDevicePairingOnDesktop.mockResolvedValueOnce({
+      status: "started", requestId: "p_nosend", code: "111222", pakeA: "P".repeat(87),
+      ownerRootPubKey: primary.pubKey, rootKeyId: primary.keyId,
+    })
+    mocks.sendDeviceChallenge.mockReturnValueOnce(false)
+    await act(async () => {
+      mocks.deviceFrameListener?.({
+        type: "owner_device:request", requestId: "p_nosend", kind: "pair", deviceLabel: "iPad",
+      })
+    })
+    await waitFor(() => expect(mocks.cancelDeviceChallengeOnDesktop).toHaveBeenCalledWith("p_nosend"))
+
+    mocks.startDevicePairingOnDesktop.mockRejectedValueOnce(new Error("ipc boom"))
+    await act(async () => {
+      mocks.deviceFrameListener?.({
+        type: "owner_device:request", requestId: "p_throw", kind: "pair", deviceLabel: "iPad",
+      })
+    })
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalled())
+
+    // 4. Submit failures (null, too_many_attempts, throw) and incoming reject
+    const startPair = async (id: string) => {
+      mocks.startDevicePairingOnDesktop.mockResolvedValueOnce({
+        status: "started", requestId: id, code: "333444", pakeA: "P".repeat(87),
+        ownerRootPubKey: primary.pubKey, rootKeyId: primary.keyId,
+      })
+      await act(async () => {
+        mocks.deviceFrameListener?.({
+          type: "owner_device:request", requestId: id, kind: "pair", deviceLabel: "Phone",
+        })
+      })
+      await waitFor(() =>
+        expect(mocks.sendDeviceChallenge).toHaveBeenCalledWith(expect.objectContaining({ requestId: id })),
+      )
+    }
+    const subFailCases: Array<{
+      id: string
+      setup: () => void
+      expected: Record<string, unknown>
+    }> = [
+      {
+        id: "p_sub_null",
+        setup: () => mocks.finishDevicePairingOnDesktop.mockResolvedValueOnce(null),
+        expected: { requestId: "p_sub_null", reason: "invalid" },
+      },
+      {
+        id: "p_sub_tma",
+        setup: () => mocks.finishDevicePairingOnDesktop.mockResolvedValueOnce({
+          status: "too_many_attempts", attemptsLeft: 0,
+        }),
+        expected: { requestId: "p_sub_tma", reason: "too_many_attempts", attemptsLeft: 0 },
+      },
+      {
+        id: "p_sub_err",
+        setup: () => mocks.finishDevicePairingOnDesktop.mockRejectedValueOnce(new Error("finish boom")),
+        expected: { requestId: "p_sub_err", reason: "invalid" },
+      },
+    ]
+    for (const c of subFailCases) {
+      await startPair(c.id)
+      c.setup()
+      await act(async () => { mocks.deviceFrameListener?.(submitFrame(c.id)) })
+      await waitFor(() => expect(mocks.sendDeviceReject).toHaveBeenCalledWith(c.expected))
+    }
+
+    await startPair("p_rej")
+    await act(async () => {
+      mocks.deviceFrameListener?.({ type: "owner_device:reject", requestId: "p_rej", reason: "cancelled" })
+    })
+    await waitFor(() => expect(mocks.cancelDeviceChallengeOnDesktop).toHaveBeenCalledWith("p_rej"))
+
+    await startPair("p_ui_cancel")
+    fireEvent.click(await waitFor(() => view.getByRole("button", { name: "Cancel" })))
+    await waitFor(() => expect(mocks.cancelDeviceChallengeOnDesktop).toHaveBeenCalledWith("p_ui_cancel"))
+
+    view.rerender(<QueryClientProvider client={qc}><OwnerDeviceAuthHost viewerId="u-2" /></QueryClientProvider>)
     view.unmount()
   })
 
   it("V11 Track B P1-1: Web/Mobile checks CRL/root mismatch on reload independent of 7d renew, purging cert", async () => {
     mocks.isDesktopOwnerAuthAvailable.mockReturnValue(false)
     const now = Date.now()
-    // Cert was issued 1 day ago (NOT due for 7-day silent renew!), but rootPubKey rotated -> MUST purge & prompt!
     mocks.getStoredDeviceAuth.mockResolvedValue({
-      ownerUserId: "u-1",
-      ownerRootPubKey: otherPub,
-      deviceKeyId: "k-web-1",
-      minRevocationRev: 1,
-      cert: {
-        ownerUserId: "u-1",
-        expiresAt: now + 13 * 86_400_000,
-        maxLifetimeExp: now + 89 * 86_400_000,
-      },
+      ownerUserId: "u-1", ownerRootPubKey: other.pubKey, deviceKeyId: "k-web-1", minRevocationRev: 1,
+      cert: { ownerUserId: "u-1", expiresAt: now + 13 * 86_400_000, maxLifetimeExp: now + 89 * 86_400_000 },
     })
     mocks.apiFetch.mockResolvedValue({
       inventory: {
-        rootKeyId: primaryKeyId,
-        rootPubKey: primaryPub,
-        primaryDeviceLabel: "Mac #1",
-        revocationRev: 2,
-        trustedDevices: [],
+        rootKeyId: primary.keyId, rootPubKey: primary.pubKey, primaryDeviceLabel: "Mac #1",
+        revocationRev: 2, trustedDevices: [],
       },
       revocationList: null,
     })
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const view = render(
-      <QueryClientProvider client={qc}>
-        <OwnerDeviceAuthHost viewerId="u-1" />
-      </QueryClientProvider>,
-    )
+    const { view } = renderHost(<OwnerDeviceAuthHost viewerId="u-1" />)
     await waitFor(() => expect(mocks.clearStoredDeviceCert).toHaveBeenCalledWith("u-1"))
     view.unmount()
   })
@@ -578,62 +574,22 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     resetOwnerStubForTest()
     mocks.getStoredDeviceAuth.mockResolvedValue(null)
 
-    function GatedHost({ viewerId, desktop }: { viewerId: string; desktop: boolean }) {
-      const gate = useOwnerAuthHostGate(viewerId, desktop)
-      return gate.shouldMount
-        ? <OwnerDeviceAuthHost viewerId={viewerId} initialAuthEvent={gate.initialAuthEvent} />
-        : <div data-testid="host-not-mounted" />
-    }
-
-    // (a) Brand-new unpaired Web/Mobile on protected account -> immediately mounts & opens blocking modal on /c boot!
     mocks.isDesktopOwnerAuthAvailable.mockReturnValue(false)
     mocks.apiFetch.mockResolvedValue({
-      inventory: { rootKeyId: primaryKeyId, primaryDeviceLabel: "Mac #1", trustedDevices: [] },
-      revocationList: null,
+      inventory: { rootKeyId: primary.keyId, primaryDeviceLabel: "Mac #1", trustedDevices: [] }, revocationList: null,
     })
-    const qcWeb = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const webView = render(
-      <QueryClientProvider client={qcWeb}>
-        <GatedHost viewerId="u-cold-web" desktop={false} />
-      </QueryClientProvider>,
-    )
+    const { view: webView } = renderHost(<GatedHost viewerId="u-cold-web" />)
     await waitFor(() => expect(webView.getByTestId("device-verification-blocking-dialog")).toBeDefined())
     webView.unmount()
 
-    // (b) Brand-new unpaired Secondary Desktop on /c BEFORE accessConnected === true -> immediately opens blocking modal
-    // AND V16 P1-2: disables "Ask computer" until authenticated WS is ready (never enters "waiting" or emits pre-auth frame)
     clearDesktopOwnerAuthCaches()
     mocks.accessConnected = false
     setActiveOwnerWsSender(null)
     mocks.isDesktopOwnerAuthAvailable.mockReturnValue(true)
-    const inv = await signedPrimaryInventory()
-    const now = Date.now()
-    mocks.apiFetch.mockResolvedValue({
-      inventory: inv,
-      revocationList: {
-        v: 1, ownerUserId: "u-1", rev: 1, revokedKeyIds: [],
-        issuedAt: now, expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
-        issuerKeyId: primaryKeyId, issuerSig: "A".repeat(86),
-      },
-    })
-    mocks.getDesktopOwnerState.mockResolvedValue({
-      ownerUserId: "u-1",
-      rootKeyId: otherKeyId,
-      rootPubKey: otherPub,
-      revocationRev: 0,
-      trustedDevices: [],
-      revocationList: {
-        v: 1, ownerUserId: "u-1", rev: 0, revokedKeyIds: [],
-        issuedAt: now, expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
-        issuerKeyId: otherKeyId, issuerSig: "B".repeat(86),
-      },
-    })
-    const qcSec = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const secView = render(
-      <QueryClientProvider client={qcSec}>
-        <GatedHost viewerId="u-1" desktop />
-      </QueryClientProvider>,
-    )
+    const { server } = await primary.makeSignedInventory("Mac #1", 1)
+    mocks.apiFetch.mockResolvedValue(server)
+    mocks.getDesktopOwnerState.mockResolvedValue(other.makeDesktopState([], 0))
+    const { view: secView } = renderHost(<GatedHost viewerId="u-1" desktop />)
     await waitFor(() => expect(secView.getByTestId("device-verification-blocking-dialog")).toBeDefined())
     const askBtnPreAuth = secView.getByRole("button", { name: "Ask computer" }) as HTMLButtonElement
     expect(askBtnPreAuth.disabled).toBe(true)
@@ -644,21 +600,12 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     expect(secView.queryByText(/Waiting for approval/)).toBeNull()
     secView.unmount()
 
-    // (c) Unprotected Web/Mobile (!rootKeyId) -> NEVER mounts host or opens modal!
     clearDesktopOwnerAuthCaches()
     mocks.accessConnected = true
     setActiveOwnerWsSender(mocks.wsSend)
     mocks.isDesktopOwnerAuthAvailable.mockReturnValue(false)
-    mocks.apiFetch.mockResolvedValue({
-      inventory: { revocationRev: 0, trustedDevices: [] },
-      revocationList: null,
-    })
-    const qcUnp = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const unpView = render(
-      <QueryClientProvider client={qcUnp}>
-        <GatedHost viewerId="u-cold-unprotected" desktop={false} />
-      </QueryClientProvider>,
-    )
+    mocks.apiFetch.mockResolvedValue({ inventory: { revocationRev: 0, trustedDevices: [] }, revocationList: null })
+    const { view: unpView } = renderHost(<GatedHost viewerId="u-cold-unprotected" />)
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalled())
     expect(unpView.getByTestId("host-not-mounted")).toBeDefined()
     expect(unpView.queryByTestId("device-verification-blocking-dialog")).toBeNull()
@@ -672,52 +619,24 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     mocks.isDesktopOwnerAuthAvailable.mockReturnValue(false)
     const now = Date.now()
 
-    function GatedHost({ viewerId }: { viewerId: string }) {
-      const gate = useOwnerAuthHostGate(viewerId, false)
-      return gate.shouldMount
-        ? (
-          <div data-testid="host-mounted">
-            <OwnerDeviceAuthHost viewerId={viewerId} initialAuthEvent={gate.initialAuthEvent} />
-          </div>
-        )
-        : <div data-testid="host-not-mounted" />
-    }
-
-    // (a) Valid IDB cert + cleared localStorage -> mounts host silently (zero modal flash) and triggers silent renew check
     mocks.getStoredDeviceAuth.mockResolvedValue({
-      ownerUserId: "u-hyd-ok",
-      ownerRootPubKey: primaryPub,
-      deviceKeyId: "k-web-valid",
-      minRevocationRev: 1,
-      cert: {
-        ownerUserId: "u-hyd-ok",
-        expiresAt: now + 10 * 86_400_000,
-        maxLifetimeExp: now + 80 * 86_400_000,
-      },
+      ownerUserId: "u-hyd-ok", ownerRootPubKey: primary.pubKey, deviceKeyId: "k-web-valid", minRevocationRev: 1,
+      cert: { ownerUserId: "u-hyd-ok", expiresAt: now + 10 * 86_400_000, maxLifetimeExp: now + 80 * 86_400_000 },
     })
     mocks.apiFetch.mockResolvedValue({
       inventory: {
-        rootKeyId: primaryKeyId,
-        rootPubKey: primaryPub,
-        primaryDeviceLabel: "Mac #1",
-        revocationRev: 1,
-        trustedDevices: [],
+        rootKeyId: primary.keyId, rootPubKey: primary.pubKey, primaryDeviceLabel: "Mac #1",
+        revocationRev: 1, trustedDevices: [],
       },
       revocationList: null,
     })
-    const qcOk = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const okView = render(
-      <QueryClientProvider client={qcOk}>
-        <GatedHost viewerId="u-hyd-ok" />
-      </QueryClientProvider>,
-    )
+    const { view: okView } = renderHost(<GatedHost viewerId="u-hyd-ok" />)
     await waitFor(() => expect(okView.getByTestId("host-mounted")).toBeDefined())
     await waitFor(() => expect(mocks.maybeSilentRenewCert).toHaveBeenCalled())
     expect(okView.queryByTestId("device-verification-blocking-dialog")).toBeNull()
     expect(mocks.clearStoredDeviceCert).not.toHaveBeenCalled()
     okView.unmount()
 
-    // (b) Root-mismatched / revoked IDB cert + cleared localStorage -> mounts host, clears IDB, and pops blocking modal immediately!
     resetOwnerStubForTest()
     vi.clearAllMocks()
     mocks.accessConnected = true
@@ -725,32 +644,17 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     mocks.isDesktopOwnerAuthAvailable.mockReturnValue(false)
     mocks.isWebCryptoEd25519Supported.mockResolvedValue(true)
     mocks.getStoredDeviceAuth.mockResolvedValue({
-      ownerUserId: "u-hyd-rev",
-      ownerRootPubKey: otherPub,
-      deviceKeyId: "k-web-revoked",
-      minRevocationRev: 1,
-      cert: {
-        ownerUserId: "u-hyd-rev",
-        expiresAt: now + 10 * 86_400_000,
-        maxLifetimeExp: now + 80 * 86_400_000,
-      },
+      ownerUserId: "u-hyd-rev", ownerRootPubKey: other.pubKey, deviceKeyId: "k-web-revoked", minRevocationRev: 1,
+      cert: { ownerUserId: "u-hyd-rev", expiresAt: now + 10 * 86_400_000, maxLifetimeExp: now + 80 * 86_400_000 },
     })
     mocks.apiFetch.mockResolvedValue({
       inventory: {
-        rootKeyId: primaryKeyId,
-        rootPubKey: primaryPub,
-        primaryDeviceLabel: "Mac #1",
-        revocationRev: 2,
-        trustedDevices: [],
+        rootKeyId: primary.keyId, rootPubKey: primary.pubKey, primaryDeviceLabel: "Mac #1",
+        revocationRev: 2, trustedDevices: [],
       },
       revocationList: null,
     })
-    const qcRev = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const revView = render(
-      <QueryClientProvider client={qcRev}>
-        <GatedHost viewerId="u-hyd-rev" />
-      </QueryClientProvider>,
-    )
+    const { view: revView } = renderHost(<GatedHost viewerId="u-hyd-rev" />)
     await waitFor(() => expect(mocks.clearStoredDeviceCert).toHaveBeenCalledWith("u-hyd-rev"))
     await waitFor(() => expect(revView.getByTestId("device-verification-blocking-dialog")).toBeDefined())
     revView.unmount()

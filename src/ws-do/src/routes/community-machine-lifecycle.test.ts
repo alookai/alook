@@ -408,4 +408,42 @@ describe("ws-do router", () => {
       expect(await internal.json()).toEqual(payload)
     })
   })
+
+  describe("forward-update & forward-owner-revocation-list validation", () => {
+    it("handles invalid JSON, array JSON, and owner revocation list forwarding", async () => {
+      mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a"])
+      suite.doMock.stubFetch.mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ sent: 1, unsupported: 0 }))),
+      )
+
+      expect((await suite.handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/cm_1/forward-update",
+        { method: "POST", body: "{bad" },
+      ), suite.env as any)).status).toBe(400)
+
+      expect((await suite.handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/cm_1/forward-update",
+        { method: "POST", body: "[]" },
+      ), suite.env as any)).status).toBe(200)
+
+      expect((await suite.handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/cm_1/forward-owner-revocation-list",
+        { method: "POST", body: JSON.stringify([]) },
+      ), suite.env as any)).status).toBe(400)
+
+      const now = Date.now()
+      expect((await suite.handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/cm_1/forward-owner-revocation-list",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            revocationList: {
+              v: 1, ownerUserId: "usr_1", rev: 1, revokedKeyIds: [],
+              issuedAt: now, expiresAt: now + 3_600_000, issuerKeyId: "A".repeat(22), issuerSig: "B".repeat(86),
+            },
+          }),
+        },
+      ), suite.env as any)).status).toBe(200)
+    })
+  })
 })

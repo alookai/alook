@@ -1,6 +1,7 @@
 import { SDK_WS_SESSION_PREFIX, utf8ByteLength } from "@alook/shared"
 import {
   OWNER_AUTH_CLOCK_SKEW_MS,
+  OWNER_PAIR_SESSION_TTL_MS,
   OwnerDeviceWsFrameSchema,
   OwnerSecurityInventoryPutSchema,
   verifyOwnerRevocationListSignature,
@@ -8,6 +9,7 @@ import {
   type OwnerRevocationList,
   type OwnerSecurityInventory,
 } from "@alook/shared/owner-auth"
+import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import {
   isWebSocketOpen,
   safeSendWebSocket,
@@ -16,7 +18,6 @@ import {
   type WsDurableContext,
 } from "./internal"
 
-const OWNER_DEVICE_PAIR_TTL_MS = 180_000
 const MAX_PENDING_OWNER_DEVICE_REQUESTS = 8
 const MAX_OWNER_DEVICE_PAIR_ATTEMPTS = 3
 const MAX_OWNER_DEVICE_REQUESTS_PER_MINUTE = 10
@@ -71,36 +72,35 @@ function setSocketPendingFlag(ws: WebSocket, value: boolean): void {
   }
 }
 
-function listOnlineDesktopSockets(context: WsDurableContext, userId: string): WebSocket[] {
+function findUserSockets(
+  context: WsDurableContext,
+  userId: string,
+  predicate: (state: UserConnectionState) => boolean,
+): WebSocket[] {
   const out: WebSocket[] = []
   for (const ws of context.ctx.getWebSockets()) {
     if (!isWebSocketOpen(ws)) continue
     const s = ws.deserializeAttachment() as ConnectionState | null | undefined
     if (s?.type === "user" && s.authenticated && s.userId === userId
-      && s.clientKind === "desktop" && !s.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) {
+      && !s.sessionId?.startsWith(SDK_WS_SESSION_PREFIX) && predicate(s)) {
       out.push(ws)
     }
   }
   return out
 }
 
+const listOnlineDesktopSockets = (context: WsDurableContext, userId: string): WebSocket[] =>
+  findUserSockets(context, userId, (s) => s.clientKind === "desktop")
+
 function resolveRequesterSockets(context: WsDurableContext, entry: PersistedPendingReq): WebSocket[] {
   const live = getLiveRequesterMap(context.ctx).get(entry.requestId)
   if (live && isWebSocketOpen(live)) return [live]
-  const out: WebSocket[] = []
-  for (const ws of context.ctx.getWebSockets()) {
-    if (!isWebSocketOpen(ws)) continue
-    const s = ws.deserializeAttachment() as ConnectionState | null | undefined
-    if (s?.type !== "user" || !s.authenticated || s.userId !== entry.userId) continue
-    if (s.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) continue
-    if (
-      s.hasPendingOwnerPairing === true
-      && (entry.requesterSessionId ? s.sessionId === entry.requesterSessionId : s.clientKind !== "desktop")
-    ) {
-      out.push(ws)
-    }
-  }
-  return out
+  return findUserSockets(
+    context,
+    entry.userId,
+    (s) => s.hasPendingOwnerPairing === true
+      && (entry.requesterSessionId ? s.sessionId === entry.requesterSessionId : s.clientKind !== "desktop"),
+  )
 }
 
 function prunePendingRecord(
@@ -221,23 +221,18 @@ export async function handleOwnerDeviceWsFrame(
     const rawHits = (batch.get(OWNER_PAIRING_RATE_KEY) as number[] | undefined) ?? []
     const { pending, dirty } = prunePendingRecord(context, rawPending, now)
     const desktops = listOnlineDesktopSockets(context, state.userId)
-    if (desktops.length === 0) {
-      if (dirty) await savePending(context, pending)
-      sendStatus(frame.requestId, "desktop_offline")
-      return true
-    }
-    if (Object.hasOwn(pending, frame.requestId)) {
-      if (dirty) await savePending(context, pending)
-      sendStatus(frame.requestId, "invalid")
-      return true
-    }
     const recentHits = rawHits.filter((ts) => ts > now - OWNER_DEVICE_RATE_WINDOW_MS)
-    if (
-      recentHits.length >= MAX_OWNER_DEVICE_REQUESTS_PER_MINUTE
-      || Object.keys(pending).length >= MAX_PENDING_OWNER_DEVICE_REQUESTS
-    ) {
+    const rejectStatus = desktops.length === 0
+      ? "desktop_offline"
+      : Object.hasOwn(pending, frame.requestId)
+        ? "invalid"
+        : (recentHits.length >= MAX_OWNER_DEVICE_REQUESTS_PER_MINUTE
+          || Object.keys(pending).length >= MAX_PENDING_OWNER_DEVICE_REQUESTS)
+          ? "rate_limited"
+          : null
+    if (rejectStatus) {
       if (dirty) await savePending(context, pending)
-      sendStatus(frame.requestId, "rate_limited")
+      sendStatus(frame.requestId, rejectStatus)
       return true
     }
     recentHits.push(now)
@@ -245,7 +240,7 @@ export async function handleOwnerDeviceWsFrame(
       requestId: frame.requestId,
       userId: state.userId,
       requesterSessionId: state.sessionId ?? null,
-      expiresAt: now + OWNER_DEVICE_PAIR_TTL_MS,
+      expiresAt: now + OWNER_PAIR_SESSION_TTL_MS,
       stage: "requested",
     }
     liveMap.set(frame.requestId, ws)
@@ -261,49 +256,48 @@ export async function handleOwnerDeviceWsFrame(
   const rawPending = await context.ctx.storage.get<Record<string, PersistedPendingReq>>(OWNER_PAIRING_PENDING_KEY)
   const { pending, dirty } = prunePendingRecord(context, rawPending, now)
   const entry = pending[frame.requestId]
-  if (!entry || entry.userId !== state.userId) {
-    if (dirty) await savePending(context, pending)
-    return true
-  }
-  const isRequester = liveMap.has(frame.requestId)
-    ? liveMap.get(frame.requestId) === ws
-    : Boolean(
-      state.hasPendingOwnerPairing === true
-      && state.sessionId
-      && entry.requesterSessionId === state.sessionId,
-    )
-  const requesters = resolveRequesterSockets(context, entry)
+  let saved = false
+  if (entry && entry.userId === state.userId) {
+    const isRequester = liveMap.has(frame.requestId)
+      ? liveMap.get(frame.requestId) === ws
+      : Boolean(
+        state.hasPendingOwnerPairing === true
+        && state.sessionId
+        && entry.requesterSessionId === state.sessionId,
+      )
+    const requesters = resolveRequesterSockets(context, entry)
 
-  // Strict state machine: requested -> challenged -> submit (up to 3 attempts) -> settled.
-  if (frame.type === "owner_device:challenge" && state.clientKind === "desktop" && entry.stage === "requested") {
-    entry.stage = "challenged"
-    entry.expiresAt = now + OWNER_DEVICE_PAIR_TTL_MS
-    await savePending(context, pending)
-    broadcast(requesters, frame)
-  } else if (
-    frame.type === "owner_device:submit"
-    && isRequester
-    && entry.stage === "challenged"
-    && (entry.attempts ?? 0) < MAX_OWNER_DEVICE_PAIR_ATTEMPTS
-  ) {
-    entry.attempts = (entry.attempts ?? 0) + 1
-    await savePending(context, pending)
-    broadcast(listOnlineDesktopSockets(context, state.userId), frame)
-  } else if (frame.type === "owner_device:approve" && state.clientKind === "desktop") {
-    broadcast(requesters, frame)
-    await clearPendingEntry(context, pending, frame.requestId, requesters)
-  } else if (frame.type === "owner_device:reject" && (isRequester || state.clientKind === "desktop")) {
-    const targets = isRequester ? listOnlineDesktopSockets(context, state.userId) : requesters
-    broadcast(targets, isRequester ? { ...frame, reason: frame.reason ?? "cancelled" } : frame)
-    const keepForRetry = !isRequester && frame.reason === "wrong_code" && (frame.attemptsLeft ?? 0) > 0
-    if (!keepForRetry) {
-      await clearPendingEntry(context, pending, frame.requestId, requesters)
-    } else if (dirty) {
+    // Strict state machine: requested -> challenged -> submit (up to 3 attempts) -> settled.
+    if (frame.type === "owner_device:challenge" && state.clientKind === "desktop" && entry.stage === "requested") {
+      entry.stage = "challenged"
+      entry.expiresAt = now + OWNER_PAIR_SESSION_TTL_MS
       await savePending(context, pending)
+      saved = true
+      broadcast(requesters, frame)
+    } else if (
+      frame.type === "owner_device:submit"
+      && isRequester
+      && entry.stage === "challenged"
+      && (entry.attempts ?? 0) < MAX_OWNER_DEVICE_PAIR_ATTEMPTS
+    ) {
+      entry.attempts = (entry.attempts ?? 0) + 1
+      await savePending(context, pending)
+      saved = true
+      broadcast(listOnlineDesktopSockets(context, state.userId), frame)
+    } else if (frame.type === "owner_device:approve" && state.clientKind === "desktop") {
+      broadcast(requesters, frame)
+      await clearPendingEntry(context, pending, frame.requestId, requesters)
+      saved = true
+    } else if (frame.type === "owner_device:reject" && (isRequester || state.clientKind === "desktop")) {
+      const targets = isRequester ? listOnlineDesktopSockets(context, state.userId) : requesters
+      broadcast(targets, isRequester ? { ...frame, reason: frame.reason ?? "cancelled" } : frame)
+      if (!(!isRequester && frame.reason === "wrong_code" && (frame.attemptsLeft ?? 0) > 0)) {
+        await clearPendingEntry(context, pending, frame.requestId, requesters)
+        saved = true
+      }
     }
-  } else if (dirty) {
-    await savePending(context, pending)
   }
+  if (dirty && !saved) await savePending(context, pending)
   return true
 }
 
@@ -322,13 +316,11 @@ export async function handleOwnerSecurityInternalFetch(
     })
   }
   if (url.pathname === "/internal/owner-security/inventory" && request.method === "PUT") {
-    let raw: unknown
-    try {
-      raw = await request.json()
-    } catch {
-      return Response.json({ error: "invalid JSON" }, { status: 400 })
+    const read = await readBoundedJsonRequest(request, 64 * 1024)
+    if (!read.ok) {
+      return Response.json({ error: "invalid JSON" }, { status: read.reason === "oversized" ? 413 : 400 })
     }
-    const parsed = OwnerSecurityInventoryPutSchema.safeParse(raw)
+    const parsed = OwnerSecurityInventoryPutSchema.safeParse(read.value)
     if (!parsed.success) return Response.json({ error: "invalid owner security inventory" }, { status: 400 })
     const { revocationList: proofList, ownerAuth: env, replaceRoot, ...invData } = parsed.data
 
@@ -346,7 +338,7 @@ export async function handleOwnerSecurityInternalFetch(
       return errJson("root key does not match pinned owner root", "OWNER_UNTRUSTED_SIGNER", 403)
     }
     const expectedRootPub = isRootTakeover ? reqPub : (pinnedRootPub || reqPub || (env?.pubKey ?? ""))
-    if (!expectedRootPub || !env || env.scope !== "owner:inventory" || env.cert || env.exp === undefined) {
+    if (!expectedRootPub || !env) {
       return errJson("root-signed owner:inventory proof required", "OWNER_ROOT_REQUIRED", 403)
     }
     const now = Date.now()
@@ -380,7 +372,7 @@ export async function handleOwnerSecurityInternalFetch(
       }
     }
 
-    prunedNonces[env.nonce] = env.exp + OWNER_AUTH_CLOCK_SKEW_MS
+    prunedNonces[env.nonce] = (env.exp ?? now) + OWNER_AUTH_CLOCK_SKEW_MS
     const nonceKeys = Object.keys(prunedNonces)
     if (nonceKeys.length > OWNER_INVENTORY_REPLAY_MAX_NONCES) {
       nonceKeys.sort((a, b) => (prunedNonces[a] ?? 0) - (prunedNonces[b] ?? 0))
@@ -390,14 +382,14 @@ export async function handleOwnerSecurityInternalFetch(
     }
 
     const storedRevNum = isRootTakeover ? 0 : (storedRev?.rev ?? 0)
-    const revAdvanced = Boolean(proofList && (isRootTakeover || !storedRev || proofList.rev > storedRevNum))
-    const revRefreshed = Boolean(
-      !isRootTakeover && proofList && storedRev && proofList.rev === storedRevNum
-      && proofList.issuedAt >= storedRev.issuedAt
-      && proofList.expiresAt >= storedRev.expiresAt
-      && (proofList.issuedAt > storedRev.issuedAt || proofList.expiresAt > storedRev.expiresAt),
+    const shouldPersistRev = Boolean(
+      proofList && (
+        isRootTakeover || !storedRev || proofList.rev > storedRevNum
+        || (proofList.rev === storedRevNum && proofList.issuedAt >= storedRev.issuedAt
+          && proofList.expiresAt >= storedRev.expiresAt
+          && (proofList.issuedAt > storedRev.issuedAt || proofList.expiresAt > storedRev.expiresAt))
+      ),
     )
-    const shouldPersistRev = revAdvanced || revRefreshed
     const nextRevList = shouldPersistRev && proofList ? proofList : (isRootTakeover ? undefined : storedRev)
     const nextPublic: OwnerSecurityInventory = {
       ...invData,

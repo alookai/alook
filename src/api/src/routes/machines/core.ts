@@ -3,7 +3,6 @@ import { queries } from "@alook/shared/db"
 import {
   OwnerAuthEnvelopeSchema,
   verifyOwnerControlEnvelope,
-  type OwnerAuthEnvelope,
   type OwnerRevocationList,
   type OwnerSecurityInventory,
 } from "@alook/shared/owner-auth"
@@ -17,7 +16,7 @@ import {
 } from "../../services/bot-fanout"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { discoverModels } from "../../services/discover-models"
-import { parseDevWsPort, wsDoFetch } from "../../services/ws-do-client"
+import { parseDevWsPort } from "../../services/ws-do-client"
 import { broadcastToUserSafe } from "../../services/fanout"
 import { forceCloseCommunityMachinesByDoNames } from "../../services/machine-disconnect"
 import {
@@ -35,11 +34,18 @@ import { checkRateLimit } from "../../services/rate-limit"
 import type { ApiEnv, AppEnv } from "../../types"
 import {
   makeFanoutDeps,
-  parseOptionalJsonBody,
+  parseOptionalValidatedJsonBody,
   rateLimitExceededResponse,
   runBoundedTasks,
   tryGetExecutionCtx,
 } from "../route-helpers"
+import { fetchUserOwnerSecurity } from "./owner-security"
+
+const DeleteMachineBodySchema = z.object({
+  cascade: z.boolean().optional(),
+  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+  remoteTeardownOwnerAuthByBotId: z.record(z.string().min(1).max(128), OwnerAuthEnvelopeSchema).optional(),
+})
 
 export function buildMachinePairPayload(
   token: { tokenId: string; expiresAt: string },
@@ -145,53 +151,28 @@ export const machineCoreRoutes = new Hono<AppEnv>()
     if (!machine) return c.json({ error: "machine not found" }, 404)
 
     const bots = await queries.communityBot.listBotsBoundToMachine(db, id, human.userId)
-    const DeleteMachineBodySchema = z.object({
-      cascade: z.boolean().optional(),
-      ownerAuth: OwnerAuthEnvelopeSchema.optional(),
-      remoteTeardownOwnerAuthByBotId: z.record(z.string().min(1).max(128), OwnerAuthEnvelopeSchema).optional(),
-    })
-    let cascade = false
-    let ownerAuth: OwnerAuthEnvelope | undefined
-    let teardownAuthByBotId: Record<string, OwnerAuthEnvelope> | undefined
-    const [rawJson, bodyErr] = await parseOptionalJsonBody<unknown>(c.req.raw, "invalid JSON body")
+    const [parsedBody, bodyErr] = await parseOptionalValidatedJsonBody(
+      c.req.raw,
+      DeleteMachineBodySchema,
+      "invalid machine delete payload",
+      { invalidJsonError: "invalid JSON body" },
+    )
     if (bodyErr) return bodyErr
-    if (rawJson !== undefined) {
-      const parsedBody = DeleteMachineBodySchema.safeParse(rawJson)
-      if (!parsedBody.success) {
-        return c.json({ error: "invalid machine delete payload" }, 400)
-      }
-      if (parsedBody.data.cascade === true) cascade = true
-      ownerAuth = parsedBody.data.ownerAuth
-      teardownAuthByBotId = parsedBody.data.remoteTeardownOwnerAuthByBotId
-    }
+    const cascade = parsedBody?.cascade === true
+    const ownerAuth = parsedBody?.ownerAuth
+    const teardownAuthByBotId = parsedBody?.remoteTeardownOwnerAuthByBotId
     if (bots.length > 0 && !cascade) {
       return c.json({ error: "MACHINE_HAS_BOTS", bots }, 409)
     }
 
     // Track B P0-4 / P1-2: Fail closed (503) if DO inventory is unavailable; when protection is enabled,
     // verify `machine:delete` ownerAuth against pinned root/cert + revocation list before deleting.
-    const invRes = await wsDoFetch(
-      c.env,
-      `/user/${encodeURIComponent(human.userId)}/owner-security/inventory`,
-      { method: "GET", signal: AbortSignal.timeout(4_000) },
-    ).catch(() => null)
-    if (!invRes || !invRes.ok) {
-      if (invRes) await invRes.body?.cancel().catch(() => undefined)
-      return c.json(
-        { error: "owner security inventory unavailable", code: "OWNER_INVENTORY_UNAVAILABLE" },
-        503,
-      )
-    }
-    const invData = (await invRes.json().catch(() => null)) as {
+    const fetchedInv = await fetchUserOwnerSecurity<{
       inventory?: OwnerSecurityInventory
       revocationList?: OwnerRevocationList | null
-    } | null
-    if (!invData) {
-      return c.json(
-        { error: "owner security inventory unavailable", code: "OWNER_INVENTORY_UNAVAILABLE" },
-        503,
-      )
-    }
+    }>(c.env, human.userId, "inventory")
+    if (!fetchedInv.ok) return fetchedInv.response
+    const invData = fetchedInv.data
     const rootPubKey = invData.inventory?.rootPubKey
     const rootKeyId = invData.inventory?.rootKeyId
     if (rootPubKey && rootKeyId) {

@@ -26,7 +26,13 @@ import {
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
-import { buildImPolicyControlSpec, buildImPolicyUpdateSpec } from "./im-policy-sign"
+import {
+  asImProvider,
+  buildEmailConnectSignSpec,
+  buildImPolicyControlSpec,
+  buildImPolicyUpdateSpec,
+  buildImQrSignSpec,
+} from "./im-policy-sign"
 import { resolveBotForOwnerSign, resolveBotWebhookForOwnerSign } from "./resolve-bot-sign-meta"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
@@ -57,11 +63,17 @@ export function useBotWebhooks(
   const source = useCommunityViewSource(`bot-webhooks:${botId}`, open)
   const queryKey = communityKeys.botWebhooks(botId)
   const resolveMachineId = async () => (await resolveBotForOwnerSign(client, botId))?.machineId
-  const resolveWebhook = (webhookId: string, view: ReturnType<typeof source.capture>) =>
-    resolveBotWebhookForOwnerSign(
-      client, botId, webhookId,
-      () => origin.run((opts) => webSdk.bots.listWebhooks(botId, opts), { signal: view.signal, assertActive: view }),
-    )
+  const resolveExistingImSign = async (webhookId: string, view: ReturnType<typeof source.capture>) => {
+    const [existing, machineId] = await Promise.all([
+      resolveBotWebhookForOwnerSign(
+        client, botId, webhookId,
+        () => origin.run((opts) => webSdk.bots.listWebhooks(botId, opts), { signal: view.signal, assertActive: view }),
+      ),
+      resolveMachineId(),
+    ])
+    view()
+    return { existing, machineId, provider: asImProvider(existing?.provider) }
+  }
 
   const query = useQuery<{ webhooks: BotWebhookSummary[] }>({
     queryKey,
@@ -87,7 +99,7 @@ export function useBotWebhooks(
     mutationFn: async (input) => {
       const view = source.capture()
       view()
-      const provider = input.provider === "wechat" || input.provider === "gmail" ? input.provider : null
+      const provider = asImProvider(input.provider)
       const machineId = provider ? await resolveMachineId() : undefined
       view()
       const spec = provider
@@ -124,9 +136,7 @@ export function useBotWebhooks(
     mutationFn: async ({ webhookId, input }) => {
       const view = source.capture()
       view()
-      const [existing, machineId] = await Promise.all([resolveWebhook(webhookId, view), resolveMachineId()])
-      view()
-      const provider = existing?.provider === "wechat" || existing?.provider === "gmail" ? existing.provider : null
+      const { existing, machineId, provider } = await resolveExistingImSign(webhookId, view)
       const spec = provider
         ? buildImPolicyUpdateSpec({
           botId, triggerId: webhookId, machineId,
@@ -159,9 +169,7 @@ export function useBotWebhooks(
     mutationFn: async (webhookId) => {
       const view = source.capture()
       view()
-      const [existing, machineId] = await Promise.all([resolveWebhook(webhookId, view), resolveMachineId()])
-      view()
-      const provider = existing?.provider === "wechat" || existing?.provider === "gmail" ? existing.provider : null
+      const { machineId, provider } = await resolveExistingImSign(webhookId, view)
       const spec = provider
         ? buildImPolicyControlSpec({
           botId, triggerId: webhookId, machineId, provider, action: "delete",
@@ -246,9 +254,7 @@ export function useBotWebhooks(
     mutationFn: async ({ webhookId, senderId }) => {
       const view = source.capture()
       view()
-      const [existing, machineId] = await Promise.all([resolveWebhook(webhookId, view), resolveMachineId()])
-      view()
-      const provider = existing?.provider === "wechat" || existing?.provider === "gmail" ? existing.provider : null
+      const { machineId, provider } = await resolveExistingImSign(webhookId, view)
       const spec = provider
         ? buildImPolicyControlSpec({
           botId, triggerId: webhookId, machineId,
@@ -281,12 +287,7 @@ export function useBotWebhooks(
       view()
       const machineId = await resolveMachineId()
       view()
-      const spec = machineId
-        ? {
-          kind: "control" as const, scope: "im:qr_start", machineId,
-          payload: { type: "im:qr_start", botId, triggerId, provider: "wechat" },
-        }
-        : null
+      const spec = buildImQrSignSpec(botId, triggerId, machineId)
       const raw = await origin.run(
         (options) => webSdk.bots.startImQr(botId, triggerId, withOwnerSign(options, spec)),
         { signal: view.signal, assertActive: view },
@@ -328,15 +329,7 @@ export function useBotWebhooks(
       view()
       const machineId = await resolveMachineId()
       view()
-      const spec = machineId
-        ? {
-          kind: "control" as const, scope: "email:connect", machineId,
-          payload: {
-            type: "email:connect", botId, triggerId, provider: "gmail",
-            accountEmail: input.accountEmail.trim().toLowerCase(),
-          },
-        }
-        : null
+      const spec = buildEmailConnectSignSpec(botId, triggerId, machineId, input.accountEmail)
       const raw = await origin.run(
         (options) => webSdk.bots.connectEmailTrigger(botId, triggerId, input, withOwnerSign(options, spec)),
         { signal: view.signal, assertActive: view },

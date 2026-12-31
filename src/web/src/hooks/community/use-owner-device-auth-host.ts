@@ -69,6 +69,20 @@ const makeRuntime = (viewerId: string | null | undefined) => ({
 })
 type HostRuntime = ReturnType<typeof makeRuntime>
 
+const makeRequesterState = (
+  phase: inv.DeviceApprovalRequestPhase,
+  mainComputerName: string,
+  desktopSecondary: boolean,
+  extra?: Partial<Pick<RequesterState, "codeError" | "submittingCode" | "failureReason">>,
+): RequesterState => ({
+  phase,
+  mainComputerName,
+  codeError: null,
+  submittingCode: false,
+  desktopSecondary,
+  ...extra,
+})
+
 const getPrimaryLabel = (qc: QueryClient, viewerId?: string | null, fallback?: string): string =>
   fallback || inv.getCachedOwnerSecurityServer(qc, viewerId)?.inventory?.primaryDeviceLabel?.trim()
     || m.community_machines_device_default_computer()
@@ -206,20 +220,77 @@ export function useOwnerDeviceAuthHost(
         if (!isLive() || cur.req !== null || !server?.inventory?.rootKeyId) return
         const main = server.inventory.primaryDeviceLabel?.trim() || getPrimaryLabel(qc, viewerId)
         track("owner_security.approval_prompt", undefined, event.kind)
-        setRequester({
-          phase: ok ? "confirm" : "upgrade_needed",
-          mainComputerName: main,
-          codeError: null,
-          submittingCode: false,
-          desktopSecondary: desktop,
-        })
+        setRequester(makeRequesterState(ok ? "confirm" : "upgrade_needed", main, desktop))
       })
     }
 
     const unsubs = [
       onOwnerAuthRequired(promptAuth),
-      ownerSigner.subscribeOwnerDeviceRequests((frame) => {
+      ownerSigner.subscribeOwnerDeviceFrames((frame) => {
         if (!ownerSigner.isDesktopOwnerAuthAvailable()) return
+        if (frame.type === "owner_device:reject") {
+          if (cur.activePair?.requestId === frame.requestId) {
+            clearDesktopPairing(cur, true)
+            if (isLive()) setDesktopPrompt(null)
+          }
+          return
+        }
+        if (frame.type === "owner_device:submit") {
+          const pair = cur.activePair
+          if (!pair || pair.requestId !== frame.requestId || cur.finishing) return
+          cur.finishing = true
+          void ownerSigner.finishDevicePairingOnDesktop({
+            requestId: frame.requestId,
+            devicePubKey: frame.devicePubKey,
+            deviceLabel: frame.deviceLabel || pair.deviceLabel,
+            pakeB: frame.pakeB,
+            confirmB: frame.confirmB,
+          }).then((res) => {
+            if (!isLive()) return void clearDesktopPairing(cur, true, "cancelled")
+            if (!res) {
+              clearDesktopPairing(cur, true, "invalid")
+              setDesktopPrompt(null)
+              toast.error(m.community_machines_approve_err_desktop())
+              return
+            }
+            if (res.status === "wrong_code") {
+              ownerSigner.sendDeviceReject({
+                requestId: frame.requestId, reason: "wrong_code", attemptsLeft: res.attemptsLeft,
+              })
+              return
+            }
+            if (res.status === "too_many_attempts") {
+              clearDesktopPairing(cur, false)
+              setDesktopPrompt(null)
+              ownerSigner.sendDeviceReject({
+                requestId: frame.requestId, reason: "too_many_attempts", attemptsLeft: 0,
+              })
+              return
+            }
+            if (res.status !== "approved") return
+            clearDesktopPairing(cur, false)
+            setDesktopPrompt(null)
+            ownerSigner.sendDeviceApprove({
+              requestId: frame.requestId,
+              ownerRootPubKey: pair.ownerRootPubKey,
+              cert: res.cert,
+              minRevocationRev: res.minRevocationRev,
+              confirmA: res.confirmA,
+            })
+            track("owner_security.desktop_approve", "ok")
+            toast.success(m.community_machines_approve_toast_ok())
+            void safe(inv.syncDesktopInventorySnapshot(), null, "owner_security.inventory_sync", "sync_failed")
+              .finally(() => { if (isLive()) void qc.invalidateQueries(invQuery()) })
+          }).catch(() => {
+            clearDesktopPairing(cur, true, "invalid")
+            if (isLive()) {
+              setDesktopPrompt(null)
+              track("owner_security.desktop_approve", "error", undefined, "desktop_approval_failed")
+              toast.error(m.community_machines_approve_err_desktop())
+            }
+          }).finally(() => { if (isLive()) cur.finishing = false })
+          return
+        }
         if (frame.kind === "renew") return void handleSilentRenewal(frame, qc, viewerId, isLive)
         if (cur.checkingRole || cur.activePair) return
         if (cur.finishing) return void abortPairing(frame.requestId, "denied", false)
@@ -279,68 +350,6 @@ export function useOwnerDeviceAuthHost(
           }
         }).finally(() => { if (isLive()) cur.checkingRole = false })
       }),
-      ownerSigner.subscribeOwnerDeviceSubmits((frame) => {
-        const pair = cur.activePair
-        if (!pair || pair.requestId !== frame.requestId || cur.finishing) return
-        cur.finishing = true
-        void ownerSigner.finishDevicePairingOnDesktop({
-          requestId: frame.requestId,
-          devicePubKey: frame.devicePubKey,
-          deviceLabel: frame.deviceLabel || pair.deviceLabel,
-          pakeB: frame.pakeB,
-          confirmB: frame.confirmB,
-        }).then((res) => {
-          if (!isLive()) return void clearDesktopPairing(cur, true, "cancelled")
-          if (!res) {
-            clearDesktopPairing(cur, true, "invalid")
-            setDesktopPrompt(null)
-            toast.error(m.community_machines_approve_err_desktop())
-            return
-          }
-          if (res.status === "wrong_code") {
-            ownerSigner.sendDeviceReject({
-              requestId: frame.requestId, reason: "wrong_code", attemptsLeft: res.attemptsLeft,
-            })
-            return
-          }
-          if (res.status === "too_many_attempts") {
-            clearDesktopPairing(cur, false)
-            setDesktopPrompt(null)
-            ownerSigner.sendDeviceReject({
-              requestId: frame.requestId, reason: "too_many_attempts", attemptsLeft: 0,
-            })
-            return
-          }
-          if (res.status !== "approved") return
-          clearDesktopPairing(cur, false)
-          setDesktopPrompt(null)
-          ownerSigner.sendDeviceApprove({
-            requestId: frame.requestId,
-            ownerRootPubKey: pair.ownerRootPubKey,
-            cert: res.cert,
-            minRevocationRev: res.minRevocationRev,
-            confirmA: res.confirmA,
-          })
-          track("owner_security.desktop_approve", "ok")
-          toast.success(m.community_machines_approve_toast_ok())
-          void safe(inv.syncDesktopInventorySnapshot(), null, "owner_security.inventory_sync", "sync_failed")
-            .finally(() => { if (isLive()) void qc.invalidateQueries(invQuery()) })
-        }).catch(() => {
-          clearDesktopPairing(cur, true, "invalid")
-          if (isLive()) {
-            setDesktopPrompt(null)
-            track("owner_security.desktop_approve", "error", undefined, "desktop_approval_failed")
-            toast.error(m.community_machines_approve_err_desktop())
-          }
-        }).finally(() => { if (isLive()) cur.finishing = false })
-      }),
-      ownerSigner.subscribeOwnerDeviceRejects((frame) => {
-        if (!ownerSigner.isDesktopOwnerAuthAvailable()) return
-        if (cur.activePair?.requestId === frame.requestId) {
-          clearDesktopPairing(cur, true)
-          if (isLive()) setDesktopPrompt(null)
-        }
-      }),
     ]
 
     promptRef.current = promptAuth
@@ -365,9 +374,10 @@ export function useOwnerDeviceAuthHost(
     const cur = ref.current
     let active = true
     const isLive = () => active && cur.viewerId === viewerId
-    if (ownerSigner.isDesktopOwnerAuthAvailable()) {
-      const check = () => {
-        if (cur.crlRefreshing) return
+    const isDesktopMode = ownerSigner.isDesktopOwnerAuthAvailable()
+    const check = () => {
+      if (cur.crlRefreshing) return
+      if (isDesktopMode) {
         const isMain = getDesktopRole(viewerId) === "main_computer"
         if (
           isMain
@@ -382,56 +392,36 @@ export function useOwnerDeviceAuthHost(
           isLive,
           (main) => {
             if (cur.switchedDesktopFor !== cur.viewerId && !cur.req) {
-              setRequester({
-                phase: "confirm", mainComputerName: main,
-                codeError: null, submittingCode: false, desktopSecondary: true,
-              })
+              setRequester(makeRequesterState("confirm", main, true))
             }
           },
           inv.syncDesktopInventorySnapshot,
           viewerId,
           { forceFresh: !isMain },
         ).then((ts) => {
-          if (ts !== null && getDesktopRole(viewerId) === "main_computer") {
-            cur.lastCrlIssuedAt = ts
-          }
+          if (ts !== null && getDesktopRole(viewerId) === "main_computer") cur.lastCrlIssuedAt = ts
           if (active && accessConnected && getDesktopRole(viewerId) === "secondary_desktop") {
             triggerSilentRenew(cur, viewerId, getActiveOwnerWsSender())
           }
         }).finally(() => { cur.crlRefreshing = false })
+        return
       }
-      check()
-      const timer = setInterval(check, CRL_CHECK_INTERVAL_MS)
-      const onVis = () => { if (typeof document !== "undefined" && document.visibilityState === "visible") check() }
-      if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis)
-      return () => {
-        active = false
-        cur.crlRefreshing = false
-        cur.renewedFor = null
-        clearInterval(timer)
-        if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis)
-      }
-    }
-    const checkWebCert = () => {
-      if (cur.crlRefreshing) return
       cur.crlRefreshing = true
       void inv.checkLocalCertRevocation(qc, viewerId, isLive, { forceFresh: true })
         .then((revoked) => {
-          if (!revoked && active && accessConnected) {
-            triggerSilentRenew(cur, viewerId, getActiveOwnerWsSender())
-          }
+          if (!revoked && active && accessConnected) triggerSilentRenew(cur, viewerId, getActiveOwnerWsSender())
         })
         .finally(() => { cur.crlRefreshing = false })
     }
-    checkWebCert()
-    const onVis = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") checkWebCert()
-    }
+    check()
+    const timer = isDesktopMode ? setInterval(check, CRL_CHECK_INTERVAL_MS) : null
+    const onVis = () => { if (typeof document !== "undefined" && document.visibilityState === "visible") check() }
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis)
     return () => {
       active = false
       cur.crlRefreshing = false
       cur.renewedFor = null
+      if (timer !== null) clearInterval(timer)
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis)
     }
   }, [accessConnected, qc, viewerId])
@@ -449,30 +439,18 @@ export function useOwnerDeviceAuthHost(
     ref.current.handle = null
     const desktopSecondary = ref.current.req?.desktopSecondary === true
     const main = getPrimaryLabel(qc, ref.current.viewerId, ref.current.req?.mainComputerName)
-    const markOffline = () => {
-      setRequester({
-        phase: "desktop_offline", mainComputerName: main,
-        codeError: null, submittingCode: false, desktopSecondary,
-      })
-      track("owner_security.approval_complete", "error", "desktop_offline", "desktop_offline")
-    }
-    setRequester({
-      phase: "waiting", mainComputerName: main,
-      codeError: null, submittingCode: false, desktopSecondary,
-    })
+    setRequester(makeRequesterState("waiting", main, desktopSecondary))
     track("owner_security.approval_request", undefined, isRetry ? "retry" : "initial")
     const startViewer = ref.current.viewerId
     const isCurrent = () => ref.current.handle === handle && ref.current.viewerId === startViewer
     const handle = deviceAuth.requestDeviceApproval((frame) => send(frame), {
       deviceLabel: inv.detectDeviceLabel(),
       ownerUserId: startViewer ?? undefined,
-      onChallenge: (info) => isCurrent() && setRequester((prev) => ({
-        phase: "enter_code",
-        mainComputerName: info.desktopLabel?.trim() || prev?.mainComputerName || main,
-        codeError: null,
-        submittingCode: false,
-        desktopSecondary: prev?.desktopSecondary === true,
-      })),
+      onChallenge: (info) => isCurrent() && setRequester((prev) => makeRequesterState(
+        "enter_code",
+        info.desktopLabel?.trim() || prev?.mainComputerName || main,
+        prev?.desktopSecondary === true,
+      )),
       onWrongCode: (attemptsLeft) => isCurrent() && setRequester((prev) => (prev ? {
         ...prev,
         phase: "enter_code",
@@ -483,7 +461,11 @@ export function useOwnerDeviceAuthHost(
             : m.community_machines_approve_err_wrong_code(),
         submittingCode: false,
       } : prev)),
-      onStatus: (status) => { if (isCurrent() && status === "desktop_offline") markOffline() },
+      onStatus: (status) => {
+        if (!isCurrent() || status !== "desktop_offline") return
+        setRequester(makeRequesterState("desktop_offline", main, desktopSecondary))
+        track("owner_security.approval_complete", "error", "desktop_offline", "desktop_offline")
+      },
     })
     ref.current.handle = handle
     const settle = (err?: unknown) => {
@@ -500,14 +482,9 @@ export function useOwnerDeviceAuthHost(
       const isTooMany = msg.includes("too_many_attempts")
       const isTimeout = msg.includes("timed out") || msg.includes("(expired)") || msg.includes(": expired")
       if (isTooMany || isTimeout) {
-        setRequester({
-          phase: "code_failed",
-          mainComputerName: main,
-          codeError: null,
-          submittingCode: false,
-          desktopSecondary,
+        setRequester(makeRequesterState("code_failed", main, desktopSecondary, {
           failureReason: isTooMany ? "too_many_attempts" : "expired",
-        })
+        }))
         track(
           "owner_security.approval_complete",
           isTimeout ? "timeout" : "error",
@@ -516,10 +493,7 @@ export function useOwnerDeviceAuthHost(
         )
         return
       }
-      setRequester({
-        phase: "confirm", mainComputerName: main,
-        codeError: null, submittingCode: false, desktopSecondary,
-      })
+      setRequester(makeRequesterState("confirm", main, desktopSecondary))
       const code = msg.includes("rejected") ? "rejected" : "approval_failed"
       track("owner_security.approval_complete", "error", undefined, code)
       toast.error(
@@ -557,34 +531,21 @@ export function useOwnerDeviceAuthHost(
         await signOut()
         return
       }
-      const outcome = await inv.performDesktopPrimarySetup({
+      await inv.executeDesktopPrimarySetup(qc, {
         mode: "rebind",
         viewerId: startViewer,
         isLive: () => ref.current.viewerId === startViewer,
-        syncSnapshot: inv.syncDesktopInventorySnapshot,
+        surface: "device_approval",
+        onCommitted: () => {
+          ref.current.handle?.cancel()
+          ref.current.handle = null
+          ref.current.switchedDesktopFor = startViewer ?? null
+          setRequester(null)
+        },
       })
-      if (outcome === "aborted") return
-      track("owner_security.switch_primary", outcome === "ok_sync_pending" ? "ok" : outcome)
-      if (outcome === "ok" || outcome === "ok_sync_pending") {
-        ref.current.handle?.cancel()
-        ref.current.handle = null
-        ref.current.switchedDesktopFor = startViewer ?? null
-        setRequester(null)
-        if (outcome === "ok_sync_pending") {
-          toast.warning(m.community_machines_trusted_switch_sync_pending())
-        } else {
-          toast.success(m.community_machines_trusted_switch_ok())
-        }
-        void qc.invalidateQueries(invQuery())
-        void qc.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
-      }
     } catch {
       if (ref.current.viewerId !== startViewer) return
-      track(
-        kind === "sign_out" ? "owner_security.sign_out" : "owner_security.switch_primary",
-        "error", undefined, kind === "sign_out" ? "sign_out_failed" : "switch_failed",
-      )
-      if (kind === "switch") toast.error(m.community_machines_trusted_switch_err())
+      track("owner_security.sign_out", "error", undefined, "sign_out_failed")
     } finally {
       if (ref.current.viewerId === startViewer) setBusyAction(null)
     }

@@ -23,7 +23,7 @@ import { useBotCreationDecision } from "@/hooks/community/mutations/bot-creation
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { isAbortError } from "@/lib/errors"
-import { isOwnerSignCancelled } from "@/lib/owner-auth/sign-context"
+import { isOwnerSignCancelled } from "@/lib/owner-auth/egress-stub"
 import { tid } from "@/lib/community/testids"
 import type { OpenProfile } from "./profile-types"
 

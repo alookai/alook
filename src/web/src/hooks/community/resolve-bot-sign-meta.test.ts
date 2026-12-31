@@ -1,8 +1,9 @@
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { communityKeys } from "@/lib/query-keys"
-import { OwnerEgressDeniedError, registerOwnerSigningActiveCheck } from "@/lib/owner-auth/sign-context"
+import { botWebhookSummaryFixture } from "@/test/community-resource-fixtures"
 import {
+  OwnerEgressDeniedError,
   rememberActiveOwnerUserId,
   resetOwnerStubForTest,
   setAccountProtectionEnabled,
@@ -13,7 +14,6 @@ const mocks = vi.hoisted(() => ({
   listWebhooks: vi.fn(),
   getOwnerSecurityInventory: vi.fn(),
   trackAnalyticsEvent: vi.fn(),
-  signingActive: false,
 }))
 
 vi.mock("@/lib/analytics-foundation", () => ({
@@ -40,41 +40,25 @@ vi.mock("@/lib/alook-sdk", () => ({
 
 import { resolveBotForOwnerSign, resolveBotWebhookForOwnerSign } from "./resolve-bot-sign-meta"
 
-const sampleWebhook = {
-  id: "wh_1",
-  botId: "bot_1",
+const sampleWebhook = botWebhookSummaryFixture({
   name: "Gmail Inbox",
-  provider: "gmail" as const,
-  category: "email" as const,
-  transport: "daemon_poll" as const,
-  connectionStatus: "connected" as const,
-  hasSigningSecret: false,
+  provider: "gmail",
+  category: "email",
   hasOutboundCredentials: true,
-  accessPolicy: "allowlist" as const,
   allowedSenders: ["boss@example.com"],
   requireMentionInGroups: false,
-  pairingCode: null,
-  pairingExpiresAt: null,
-  botUsername: null,
-  botAccountLabel: null,
-  region: null,
-  feishuAppId: null,
   machineName: "MacBook",
-  machineOnline: true,
-  daemonLastError: null,
   accountEmail: "owner@example.com",
   folderOrLabel: "INBOX",
-  outboundPolicy: "approval_required" as const,
-  readScope: "allowed_senders" as const,
+  outboundPolicy: "approval_required",
+  readScope: "allowed_senders",
   eventFilter: null,
-  payloadFilter: null,
-  coalesce: null,
   instruction: "Summarize",
-  enabled: true,
-  lastTriggeredAt: null,
-  createdAt: "2026-12-30T00:00:00.000Z",
-  updatedAt: "2026-12-30T00:00:00.000Z",
-  lastDelivery: null,
+})
+
+const enableSigning = () => {
+  rememberActiveOwnerUserId("u_active")
+  setAccountProtectionEnabled("u_active", true)
 }
 
 describe("resolveBotForOwnerSign & resolveBotWebhookForOwnerSign (cold-cache ensureQueryData)", () => {
@@ -83,14 +67,11 @@ describe("resolveBotForOwnerSign & resolveBotWebhookForOwnerSign (cold-cache ens
     mocks.listWebhooks.mockReset()
     mocks.getOwnerSecurityInventory.mockReset()
     mocks.trackAnalyticsEvent.mockReset()
-    mocks.signingActive = false
     resetOwnerStubForTest()
-    registerOwnerSigningActiveCheck(() => mocks.signingActive)
   })
 
   afterEach(() => {
     resetOwnerStubForTest()
-    registerOwnerSigningActiveCheck(() => false)
   })
 
   it("skips network fetch when explicitly unpinned or warm, and fetches on cold unknown protection", async () => {
@@ -147,7 +128,7 @@ describe("resolveBotForOwnerSign & resolveBotWebhookForOwnerSign (cold-cache ens
     mocks.botsQueryFn.mockReset()
 
     // Warm cache + signing active -> synchronous cache hit, 0 network fetches.
-    mocks.signingActive = true
+    enableSigning()
     client.setQueryData(communityKeys.bots(), { bots: [{ id: "bot_1", machineId: "cm_warm" }] })
     client.setQueryData(communityKeys.botWebhooks("bot_1"), { webhooks: [sampleWebhook] })
     expect((await resolveBotForOwnerSign(client, "bot_1"))?.machineId).toBe("cm_warm")
@@ -158,7 +139,7 @@ describe("resolveBotForOwnerSign & resolveBotWebhookForOwnerSign (cold-cache ens
 
   it("fetches via ensureQueryData on cold cache when owner signing is active", async () => {
     const client = new QueryClient()
-    mocks.signingActive = true
+    enableSigning()
     mocks.botsQueryFn.mockResolvedValueOnce({
       bots: [{ id: "bot_1", machineId: "cm_cold", allowRemoteMachines: true }],
     })
@@ -188,7 +169,7 @@ describe("resolveBotForOwnerSign & resolveBotWebhookForOwnerSign (cold-cache ens
 
   it("fails closed with OwnerEgressDeniedError + 0-PII telemetry when cold metadata fetch fails while signing is active", async () => {
     const client = new QueryClient()
-    mocks.signingActive = true
+    enableSigning()
     mocks.botsQueryFn.mockRejectedValueOnce(new Error("network down"))
     mocks.listWebhooks.mockRejectedValueOnce(new Error("network down"))
 

@@ -1,8 +1,51 @@
 use super::*;
-use owner_auth_keystore::InMemoryKeyStore;
 use ring::signature::{UnparsedPublicKey, ED25519};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use zeroize::Zeroizing;
+
+struct InMemoryKeyStore {
+    entries: Mutex<HashMap<String, Vec<u8>>>,
+}
+
+impl InMemoryKeyStore {
+    fn new() -> Self {
+        Self { entries: Mutex::new(HashMap::new()) }
+    }
+}
+
+impl OwnerKeyStore for InMemoryKeyStore {
+    fn load_pkcs8(&self, _dir: &Path, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+        let guard = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(guard.get(account).map(|v| Zeroizing::new(v.clone())))
+    }
+    fn store_pkcs8(&self, _dir: &Path, account: &str, pkcs8: &[u8]) -> Result<(), String> {
+        let mut guard = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.insert(account.to_string(), pkcs8.to_vec());
+        Ok(())
+    }
+    fn delete_pkcs8(&self, _dir: &Path, account: &str) -> Result<(), String> {
+        self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(account);
+        Ok(())
+    }
+}
+
+fn derive_party_b(
+    code: &str, req_id: &str, owner_uid: &str, root_key_id: &str,
+    pake_a_b64: &str, dev_pub: &str, label: &str, y_byte: u8,
+) -> (String, String, owner_auth_pake::Spake2Keys) {
+    let pa: [u8; 65] = URL_SAFE_NO_PAD.decode(pake_a_b64).unwrap().try_into().unwrap();
+    let w = owner_auth_pake::derive_spake2_password_scalar(code, req_id, owner_uid);
+    let (id_a, id_b, aad) = owner_auth_pake::build_pairing_context(owner_uid, root_key_id, req_id);
+    let (pb, keys) = owner_auth_pake::spake2_finish_b_for_test(&w, &pa, &id_a, &id_b, &aad, [y_byte; 32]).unwrap();
+    let tag_b = owner_auth_pake::compute_confirm_tag_b64url(
+        &keys.kc_b,
+        &signing_input(owner_auth_pake::OWNER_PAIR_CONFIRM_B_DOMAIN, &serde_json::json!({
+            "requestId": req_id, "devicePubKey": dev_pub, "deviceLabel": label,
+        })).unwrap(),
+    );
+    (URL_SAFE_NO_PAD.encode(pb), tag_b, keys)
+}
 
 static OWNER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -103,13 +146,8 @@ fn dialogs_show_all_control_fields_truncation_counts_and_zero_jargon_or_raw_ids(
     assert_eq!(sanitize_dialog_label(hostile), "MyFakeCode: 123 456evilPhone");
 
     let long_text = "x".repeat(80);
-    let summary = describe_scopes_human(&DeviceAllowedScopes::Preset("all_delegatable".into()));
-    assert!(!summary.to_ascii_lowercase().contains("assistant"));
-    assert!(!summary.to_ascii_lowercase().contains("local service"));
-
     let long_name = "y".repeat(72);
     for &(raw, _, _) in SCOPES {
-        assert!(!summary.contains(raw), "raw scope leaked: {raw}");
         let (title, msg, _) = format_control_confirm_dialog(
             raw,
             Some("cm_prod_1"),
@@ -270,72 +308,45 @@ fn spake2_rfc9382_vectors_and_apple_2fa_pairing_lifecycle() {
     let code = started["code"].as_str().unwrap().to_string();
     assert_eq!(code.len(), 6);
     assert!(code.chars().all(|c| c.is_ascii_digit()));
-    let pake_a_bytes: [u8; 65] = URL_SAFE_NO_PAD.decode(started["pakeA"].as_str().unwrap()).unwrap().try_into().unwrap();
-    let (id_a, id_b, aad) = owner_auth_pake::build_pairing_context(&owner_uid, &state.root_key_id, &req_id);
+    let pake_a_b64 = started["pakeA"].as_str().unwrap();
 
     // Attempt 1: wrong code -> wrong_code with attemptsLeft: 2
     let wrong_code = if code == "000000" { "000001" } else { "000000" };
-    let w_wrong = owner_auth_pake::derive_spake2_password_scalar(wrong_code, &req_id, &owner_uid);
-    let (p_b_wrong, kb_wrong) = owner_auth_pake::spake2_finish_b_for_test(
-        &w_wrong, &pake_a_bytes, &id_a, &id_b, &aad, [0x11; 32],
-    ).unwrap();
-    let bad_tag_b = owner_auth_pake::compute_confirm_tag_b64url(
-        &kb_wrong.kc_b,
-        &signing_input(owner_auth_pake::OWNER_PAIR_CONFIRM_B_DOMAIN, &serde_json::json!({
-            "requestId": req_id, "devicePubKey": dev_pub, "deviceLabel": "Gus iPhone",
-        })).unwrap(),
+    let (pb_wrong, bad_tag_b, _) = derive_party_b(
+        wrong_code, &req_id, &owner_uid, &state.root_key_id, pake_a_b64, &dev_pub, "Gus iPhone", 0x11,
     );
     let r1 = finish_pairing_in(
-        &dir, &owner_uid, &req_id, &dev_pub, "Gus iPhone",
-        &URL_SAFE_NO_PAD.encode(p_b_wrong), &bad_tag_b, None, &ks, t0 + 1_000,
+        &dir, &owner_uid, &req_id, &dev_pub, "Gus iPhone", &pb_wrong, &bad_tag_b, None, &ks, t0 + 1_000,
     ).unwrap();
     assert_eq!(r1["status"], "wrong_code");
     assert_eq!(r1["attemptsLeft"], 2);
 
     // Attempt 2: tampered devicePubKey fails confirmB -> wrong_code with attemptsLeft: 1
-    let w_good = owner_auth_pake::derive_spake2_password_scalar(&code, &req_id, &owner_uid);
-    let (p_b_good, kb_good) = owner_auth_pake::spake2_finish_b_for_test(
-        &w_good, &pake_a_bytes, &id_a, &id_b, &aad, [0x22; 32],
-    ).unwrap();
-    let tag_b_good = owner_auth_pake::compute_confirm_tag_b64url(
-        &kb_good.kc_b,
-        &signing_input(owner_auth_pake::OWNER_PAIR_CONFIRM_B_DOMAIN, &serde_json::json!({
-            "requestId": req_id, "devicePubKey": dev_pub, "deviceLabel": "Gus iPhone",
-        })).unwrap(),
+    let (pb_good, tag_b_good, kb_good) = derive_party_b(
+        &code, &req_id, &owner_uid, &state.root_key_id, pake_a_b64, &dev_pub, "Gus iPhone", 0x22,
     );
     let (_, evil_pub, _) = kp_from_byte(0x99);
     let r2 = finish_pairing_in(
-        &dir, &owner_uid, &req_id, &evil_pub, "Gus iPhone",
-        &URL_SAFE_NO_PAD.encode(p_b_good), &tag_b_good, None, &ks, t0 + 2_000,
+        &dir, &owner_uid, &req_id, &evil_pub, "Gus iPhone", &pb_good, &tag_b_good, None, &ks, t0 + 2_000,
     ).unwrap();
     assert_eq!(r2["status"], "wrong_code");
     assert_eq!(r2["attemptsLeft"], 1);
 
     // Attempt 3: valid code & matching devicePubKey -> approved + verifiable confirmA!
     let r3 = finish_pairing_in(
-        &dir, &owner_uid, &req_id, &dev_pub, "Gus iPhone",
-        &URL_SAFE_NO_PAD.encode(p_b_good), &tag_b_good, None, &ks, t0 + 3_000,
+        &dir, &owner_uid, &req_id, &dev_pub, "Gus iPhone", &pb_good, &tag_b_good, None, &ks, t0 + 3_000,
     ).unwrap();
     assert_eq!(r3["status"], "approved");
 
     // Own P1-1: MITM deviceLabel substitution between StartPairing (OS prompt) and FinishPairing is rejected!
     let lbl_req = format!("req_lbl_spoof_{t0}");
     let lbl_s = start_pairing_in(&dir, &owner_uid, &lbl_req, "Work MacBook", &scopes, None, &ks, t0 + 3_500).unwrap();
-    let lbl_pa: [u8; 65] = URL_SAFE_NO_PAD.decode(lbl_s["pakeA"].as_str().unwrap()).unwrap().try_into().unwrap();
-    let lbl_w = owner_auth_pake::derive_spake2_password_scalar(lbl_s["code"].as_str().unwrap(), &lbl_req, &owner_uid);
-    let (lid1, lid2, laad1) = owner_auth_pake::build_pairing_context(&owner_uid, &state.root_key_id, &lbl_req);
-    let (lbl_pb, lbl_kb) = owner_auth_pake::spake2_finish_b_for_test(
-        &lbl_w, &lbl_pa, &lid1, &lid2, &laad1, [0x29; 32],
-    ).unwrap();
-    let spoofed_tag_b = owner_auth_pake::compute_confirm_tag_b64url(
-        &lbl_kb.kc_b,
-        &signing_input(owner_auth_pake::OWNER_PAIR_CONFIRM_B_DOMAIN, &serde_json::json!({
-            "requestId": lbl_req, "devicePubKey": dev_pub, "deviceLabel": "Chrome on Linux",
-        })).unwrap(),
+    let (lbl_pb, spoofed_tag_b, _) = derive_party_b(
+        lbl_s["code"].as_str().unwrap(), &lbl_req, &owner_uid, &state.root_key_id,
+        lbl_s["pakeA"].as_str().unwrap(), &dev_pub, "Chrome on Linux", 0x29,
     );
     let lbl_res = finish_pairing_in(
-        &dir, &owner_uid, &lbl_req, &dev_pub, "Chrome on Linux",
-        &URL_SAFE_NO_PAD.encode(lbl_pb), &spoofed_tag_b, None, &ks, t0 + 3_600,
+        &dir, &owner_uid, &lbl_req, &dev_pub, "Chrome on Linux", &lbl_pb, &spoofed_tag_b, None, &ks, t0 + 3_600,
     ).unwrap();
     assert_eq!(lbl_res["status"], "wrong_code");
     let cert: OwnerDeviceCert = serde_json::from_value(r3["cert"].clone()).unwrap();
@@ -351,7 +362,6 @@ fn spake2_rfc9382_vectors_and_apple_2fa_pairing_lifecycle() {
     // Lockout after 3 wrong attempts + off-curve rejection
     let lock_req = format!("req_lock_{t0}");
     let lock_s = start_pairing_in(&dir, &owner_uid, &lock_req, "iPad", &scopes, None, &ks, t0 + 4_000).unwrap();
-    let lock_pa: [u8; 65] = URL_SAFE_NO_PAD.decode(lock_s["pakeA"].as_str().unwrap()).unwrap().try_into().unwrap();
     let mut off_curve = [0u8; 65];
     off_curve[0] = 0x04;
     off_curve[64] = 1;
@@ -359,22 +369,19 @@ fn spake2_rfc9382_vectors_and_apple_2fa_pairing_lifecycle() {
         &dir, &owner_uid, &lock_req, &dev_pub, "iPad",
         &URL_SAFE_NO_PAD.encode(off_curve), &tag_b_good, None, &ks, t0 + 4_500,
     ).is_err());
-    let (lid_a, lid_b, laad) = owner_auth_pake::build_pairing_context(&owner_uid, &state.root_key_id, &lock_req);
-    let (lpb, _) = owner_auth_pake::spake2_finish_b_for_test(
-        &w_wrong, &lock_pa, &lid_a, &lid_b, &laad, [0x33; 32],
-    ).unwrap();
+    let (lpb, _, _) = derive_party_b(
+        wrong_code, &lock_req, &owner_uid, &state.root_key_id,
+        lock_s["pakeA"].as_str().unwrap(), &dev_pub, "iPad", 0x33,
+    );
     let _ = finish_pairing_in(
-        &dir, &owner_uid, &lock_req, &dev_pub, "iPad",
-        &URL_SAFE_NO_PAD.encode(lpb), &bad_tag_b, None, &ks, t0 + 4_600,
+        &dir, &owner_uid, &lock_req, &dev_pub, "iPad", &lpb, &bad_tag_b, None, &ks, t0 + 4_600,
     ).unwrap();
     let locked = finish_pairing_in(
-        &dir, &owner_uid, &lock_req, &dev_pub, "iPad",
-        &URL_SAFE_NO_PAD.encode(lpb), &bad_tag_b, None, &ks, t0 + 4_700,
+        &dir, &owner_uid, &lock_req, &dev_pub, "iPad", &lpb, &bad_tag_b, None, &ks, t0 + 4_700,
     ).unwrap();
     assert_eq!(locked["status"], "too_many_attempts");
     assert!(finish_pairing_in(
-        &dir, &owner_uid, &lock_req, &dev_pub, "iPad",
-        &URL_SAFE_NO_PAD.encode(lpb), &bad_tag_b, None, &ks, t0 + 4_800,
+        &dir, &owner_uid, &lock_req, &dev_pub, "iPad", &lpb, &bad_tag_b, None, &ks, t0 + 4_800,
     ).is_err());
 
     // bot:message scope pairing + silent renew + 7d CRL on revoke
@@ -382,21 +389,12 @@ fn spake2_rfc9382_vectors_and_apple_2fa_pairing_lifecycle() {
     let bot_scopes = DeviceAllowedScopes::List(vec!["bot:message".into()]);
     let vps_req = format!("req_vps_{t0}");
     let vps_s = start_pairing_in(&dir, &owner_uid, &vps_req, "VPS Worker", &bot_scopes, None, &ks, t0 + 5_000).unwrap();
-    let vps_pa: [u8; 65] = URL_SAFE_NO_PAD.decode(vps_s["pakeA"].as_str().unwrap()).unwrap().try_into().unwrap();
-    let vps_w = owner_auth_pake::derive_spake2_password_scalar(vps_s["code"].as_str().unwrap(), &vps_req, &owner_uid);
-    let (vid_a, vid_b, vaad) = owner_auth_pake::build_pairing_context(&owner_uid, &state.root_key_id, &vps_req);
-    let (vps_pb, vps_kb) = owner_auth_pake::spake2_finish_b_for_test(
-        &vps_w, &vps_pa, &vid_a, &vid_b, &vaad, [0x44; 32],
-    ).unwrap();
-    let vps_tag = owner_auth_pake::compute_confirm_tag_b64url(
-        &vps_kb.kc_b,
-        &signing_input(owner_auth_pake::OWNER_PAIR_CONFIRM_B_DOMAIN, &serde_json::json!({
-            "requestId": vps_req, "devicePubKey": vps_pub, "deviceLabel": "VPS Worker",
-        })).unwrap(),
+    let (vps_pb, vps_tag, _) = derive_party_b(
+        vps_s["code"].as_str().unwrap(), &vps_req, &owner_uid, &state.root_key_id,
+        vps_s["pakeA"].as_str().unwrap(), &vps_pub, "VPS Worker", 0x44,
     );
     let vps_res = finish_pairing_in(
-        &dir, &owner_uid, &vps_req, &vps_pub, "VPS Worker",
-        &URL_SAFE_NO_PAD.encode(vps_pb), &vps_tag, None, &ks, t0 + 5_100,
+        &dir, &owner_uid, &vps_req, &vps_pub, "VPS Worker", &vps_pb, &vps_tag, None, &ks, t0 + 5_100,
     ).unwrap();
     let vps_cert: OwnerDeviceCert = serde_json::from_value(vps_res["cert"].clone()).unwrap();
     assert_eq!(vps_cert.allowed_scopes, bot_scopes);

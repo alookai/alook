@@ -24,8 +24,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useMachineCommandRpc } from "./use-machine-command-rpc"
 import { webSdk } from "@/lib/alook-sdk"
-import { isOwnerSignCancelled } from "@/lib/owner-auth/sign-context"
-import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
+import { isOwnerSignCancelled, withOwnerSign } from "@/lib/owner-auth/egress-stub"
 
 export function hasMachineAccountsCapability(capabilities: readonly string[] | undefined): boolean {
   return capabilities === undefined || capabilities.includes(MACHINE_ACCOUNTS_CAPABILITY)

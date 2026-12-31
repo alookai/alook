@@ -1,4 +1,11 @@
-import { parseCommunityServerMembersRead, CommunityResourceProfileSchema, CommunityInvitesReadSchema, type CommunityInviteListItem, type CommunityResourceProfile } from "@alook/shared"
+import {
+  parseCommunityServerMembersRead,
+  CommunityResourceProfileSchema,
+  CommunityInvitesReadSchema,
+  type BotWebhookSummary,
+  type CommunityInviteListItem,
+  type CommunityResourceProfile,
+} from "@alook/shared"
 import { CommunityAcceptedFriendsReadSchema, CommunityBlockedFriendsReadSchema, CommunityPendingFriendsReadSchema, AccountAttentionSnapshotSchema, CommunityThreadsReadSchema, encodeCommunityBrowserEvent, BUSINESS_SCHEMA_VERSION, CommunityMachineSummarySchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema, CommunityServerResourceSchema, CommunityCategoryResourceSchema, CommunityResourceBundleSchema,
   type CommunityChannelResource, type CommunityMessageResource, type CommunityResourceBundle } from "@alook/shared"
 
@@ -95,6 +102,42 @@ export function dmListRowFixture(fields: Partial<import("@/lib/community/models/
 
 export function machineResourceFixture(fields: Partial<ReturnType<typeof CommunityMachineSummarySchema.parse>> = {}) {
   return CommunityMachineSummarySchema.parse({ id: "m1", hostname: "host", displayName: "Host", platform: "darwin", arch: "arm64", osRelease: "26", daemonVersion: "0.1.53", lastSeenAt: null, status: "online", availableRuntimes: [], createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z", ...fields })
+}
+
+export function botWebhookSummaryFixture(overrides: Partial<BotWebhookSummary> = {}): BotWebhookSummary {
+  return {
+    id: "wh_1",
+    botId: "bot_1",
+    name: "WeChat",
+    provider: "wechat",
+    category: "im",
+    transport: "daemon_poll",
+    connectionStatus: "connected",
+    hasSigningSecret: false,
+    hasOutboundCredentials: false,
+    accessPolicy: "allowlist",
+    allowedSenders: ["alice"],
+    requireMentionInGroups: true,
+    pairingCode: null,
+    pairingExpiresAt: null,
+    botUsername: null,
+    botAccountLabel: null,
+    region: null,
+    feishuAppId: null,
+    machineName: "Mac",
+    machineOnline: true,
+    daemonLastError: null,
+    eventFilter: [],
+    payloadFilter: null,
+    coalesce: null,
+    instruction: "Help",
+    enabled: true,
+    lastTriggeredAt: null,
+    createdAt: "2026-12-30T00:00:00.000Z",
+    updatedAt: "2026-12-30T00:00:00.000Z",
+    lastDelivery: null,
+    ...overrides,
+  }
 }
 
 

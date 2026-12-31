@@ -7,13 +7,12 @@ import {
   EMAIL_CONNECT_COMMAND_TYPE,
   EmailConnectRequestSchema,
   EmailSendApprovalDecideRequestSchema,
-  ImQrStartRequestSchema,
   WS_EVENTS,
   buildBotWebhookEventPrompt,
   computeBotTriggerConnectionStatus,
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
-import { OptionalOwnerAuthBodySchema, type OwnerAuthEnvelope } from "@alook/shared/owner-auth"
+import { OptionalOwnerAuthBodySchema, OptionalOwnerAuthOnlySchema } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import {
@@ -41,7 +40,7 @@ import { generateApiId } from "../../services/member-dto"
 import type { AppEnv } from "../../types"
 import {
   makeFanoutDeps,
-  parseOptionalJsonBody,
+  parseOptionalValidatedJsonBody,
   parseValidatedJsonBody,
   resolveOwnedBotPrimary,
 } from "../route-helpers"
@@ -164,14 +163,13 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     const webhookId = c.req.param("webhookId")
     const db = getPrimaryDb(c.env.DB)
 
-    let ownerAuth: OwnerAuthEnvelope | undefined
-    const [rawBody, bodyErr] = await parseOptionalJsonBody<unknown>(c.req.raw, "invalid ownerAuth payload")
+    const [parsedBody, bodyErr] = await parseOptionalValidatedJsonBody(
+      c.req.raw,
+      OptionalOwnerAuthBodySchema,
+      "invalid ownerAuth payload",
+    )
     if (bodyErr) return bodyErr
-    if (rawBody !== undefined) {
-      const parsedBody = OptionalOwnerAuthBodySchema.safeParse(rawBody)
-      if (!parsedBody.success) return c.json({ error: "invalid ownerAuth payload" }, 400)
-      ownerAuth = parsedBody.data.ownerAuth
-    }
+    const ownerAuth = parsedBody?.ownerAuth
 
     const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
     const result = await executeDeleteBotWebhook(
@@ -284,16 +282,14 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       return c.json({ error: "This machine is offline.", code: "machine_offline" }, 409)
     }
 
-    let ownerAuth: OwnerAuthEnvelope | undefined
-    const [parsedBody, bodyErr] = await parseOptionalJsonBody<unknown>(c.req.raw, "Invalid JSON body.")
+    const [parsedQrReq, bodyErr] = await parseOptionalValidatedJsonBody(
+      c.req.raw,
+      OptionalOwnerAuthOnlySchema,
+      "Invalid QR login request.",
+      { invalidJsonError: "Invalid JSON body." },
+    )
     if (bodyErr) return bodyErr
-    if (parsedBody !== undefined) {
-      const parsedQrReq = ImQrStartRequestSchema.safeParse(parsedBody)
-      if (!parsedQrReq.success) {
-        return c.json({ error: "Invalid QR login request." }, 400)
-      }
-      ownerAuth = parsedQrReq.data.ownerAuth
-    }
+    const ownerAuth = parsedQrReq?.ownerAuth
 
     const started = await startImQrLoginOnMachine(c.env, bot.machineId, {
       type: "im:qr_start",

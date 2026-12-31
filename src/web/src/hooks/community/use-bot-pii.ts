@@ -6,8 +6,7 @@ import { PII_TEXT_MAX_BYTES, utf8ByteLength, type PiiOperation, type PiiSnapshot
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useMachineCommandRpc } from "./use-machine-command-rpc"
-import { isOwnerSignCancelled } from "@/lib/owner-auth/sign-context"
-import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
+import { isOwnerSignCancelled, withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { webSdk } from "@/lib/alook-sdk"
 
 export type BotPiiState = {

@@ -19,6 +19,7 @@ import type { StoredDeviceAuthSummary } from "@/lib/owner-auth/device-auth"
 import type { DesktopOwnerStateSnapshot } from "@/lib/owner-auth/owner-signer"
 import { communityKeys } from "@/lib/query-keys"
 import { timeAgo } from "@/lib/time"
+import { ownerSecurityServerQueryOptions } from "./use-owner-auth-host-gate"
 
 export type DeviceKind = "phone" | "browser" | "computer"
 export type DeviceApprovalRequestPhase =
@@ -49,7 +50,7 @@ const loadOwnerSigner = () => import("@/lib/owner-auth/owner-signer")
 const loadDeviceAuth = () => import("@/lib/owner-auth/device-auth")
 
 const ownerSecurityServerQueryKey = (viewerId?: string | null) =>
-  [...communityKeys.ownerSecurityInventory(), "server", viewerId?.trim() || getActiveOwnerUserId() || ""] as const
+  ownerSecurityServerQueryOptions(viewerId?.trim() || getActiveOwnerUserId() || "").queryKey
 
 async function isLocalCertRevokedOrMismatched(
   local: StoredDeviceAuthSummary | null,
@@ -61,6 +62,21 @@ async function isLocalCertRevokedOrMismatched(
   if (!crl || !crl.revokedKeyIds.includes(local.deviceKeyId)) return false
   const { verifyOwnerRevocationListSignature } = await import("@alook/shared/owner-auth")
   return verifyOwnerRevocationListSignature(crl, local.ownerRootPubKey).catch(() => false)
+}
+
+async function validateOrClearLocalCert(
+  local: StoredDeviceAuthSummary | null,
+  server: OwnerSecurityInventoryResponse | null | undefined,
+  ownerKey: string | null | undefined,
+  isLive: () => boolean,
+  deviceAuthMod: Awaited<ReturnType<typeof loadDeviceAuth>>,
+): Promise<boolean> {
+  if (!local?.cert) return false
+  const revokedOrMismatch = await isLocalCertRevokedOrMismatched(local, server)
+  if (!isLive()) return false
+  if (!revokedOrMismatch && deviceAuthMod.isStoredDeviceCertUnexpired(local)) return true
+  await deviceAuthMod.clearStoredDeviceCert(ownerKey ?? local.ownerUserId).catch(() => {})
+  return false
 }
 
 const ids = (list: ReadonlyArray<{ deviceKeyId: string }>) =>
@@ -92,14 +108,10 @@ export async function fetchOwnerSecurityServer(
   viewerId?: string | null,
   opts?: { forceFresh?: boolean },
 ): Promise<OwnerSecurityInventoryResponse | null | undefined> {
+  const effectiveId = viewerId?.trim() || getActiveOwnerUserId() || ""
   return qc.query<OwnerSecurityInventoryResponse>({
-    queryKey: ownerSecurityServerQueryKey(viewerId),
-    queryFn: async () => {
-      const res = await webInternalTransport.getOwnerSecurityInventory<OwnerSecurityInventoryResponse>()
-      setAccountProtectionEnabled(viewerId, Boolean(res?.inventory?.rootKeyId))
-      return res
-    },
-    staleTime: opts?.forceFresh ? 0 : 60_000,
+    ...ownerSecurityServerQueryOptions<OwnerSecurityInventoryResponse>(effectiveId),
+    ...(opts?.forceFresh ? { staleTime: 0 } : {}),
   }).then((res) => {
     setAccountProtectionEnabled(viewerId, Boolean(res?.inventory?.rootKeyId))
     return res
@@ -120,20 +132,11 @@ export async function checkLocalCertRevocation(
   if (!isLive() || !local?.cert) return false
   const server = await fetchOwnerSecurityServer(qc, viewerId, opts)
   if (!isLive() || !server?.inventory?.rootKeyId) return false
-  const nowMs = Date.now()
-  const revokedOrMismatch = await isLocalCertRevokedOrMismatched(local, server)
-  if (!isLive()) return false
-  const invalid = revokedOrMismatch
-    || !local.ownerRootPubKey
-    || local.cert.expiresAt <= nowMs
-    || local.cert.maxLifetimeExp <= nowMs
-  if (!invalid) return false
-  await deviceAuthMod.clearStoredDeviceCert(viewerId ?? local.ownerUserId).catch(() => {})
-  if (isLive()) {
-    emitOwnerAuthRequired({
-      kind: "control", scope: "owner:inventory", pathname: "/c/me/privacy?tab=devices",
-    })
-  }
+  const valid = await validateOrClearLocalCert(local, server, viewerId, isLive, deviceAuthMod)
+  if (valid || !isLive()) return false
+  emitOwnerAuthRequired({
+    kind: "control", scope: "owner:inventory", pathname: "/c/me/privacy?tab=devices",
+  })
   return true
 }
 
@@ -254,7 +257,7 @@ export async function syncDesktopInventorySnapshot(
   return state.revocationList.issuedAt
 }
 
-export async function performDesktopPrimarySetup(opts: {
+async function performDesktopPrimarySetup(opts: {
   mode: "enable" | "rebind"
   viewerId?: string | null
   isLive: () => boolean
@@ -263,9 +266,7 @@ export async function performDesktopPrimarySetup(opts: {
   const ownerSigner = await loadOwnerSigner()
   if (!ownerSigner.isDesktopOwnerAuthAvailable()) throw new Error("unavailable")
   const primaryName = detectDeviceLabel(true)
-  const prep = opts.mode === "enable"
-    ? await ownerSigner.prepareEnableProtectionOnDesktop(primaryName)
-    : await ownerSigner.prepareRebindPrimaryOnDesktop(primaryName)
+  const prep = await ownerSigner.prepareDesktopPrimarySetup(opts.mode, primaryName)
   if (!opts.isLive()) return "aborted"
   if (!prep) throw new Error("unavailable")
   if (prep.status === "cancelled") return "cancelled"
@@ -286,6 +287,64 @@ export async function performDesktopPrimarySetup(opts: {
   setAccountProtectionEnabled(ownerKey, true)
   setDesktopRole(ownerKey, "main_computer")
   return commit?.daemonSynced === false ? "ok_sync_pending" : "ok"
+}
+
+export async function executeDesktopPrimarySetup(
+  qc: QueryClient,
+  opts: {
+    mode: "enable" | "rebind"
+    viewerId?: string | null
+    isLive: () => boolean
+    surface: "privacy" | "device_approval"
+    onCommitted?: () => void
+  },
+): Promise<void> {
+  const isEnable = opts.mode === "enable"
+  const name = isEnable ? "owner_security.enable_protection" : "owner_security.switch_primary"
+  try {
+    const outcome = await performDesktopPrimarySetup({
+      mode: opts.mode,
+      viewerId: opts.viewerId,
+      isLive: opts.isLive,
+    })
+    if (outcome === "aborted") return
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name,
+      surface: opts.surface,
+      outcome: outcome === "ok_sync_pending" ? "ok" : outcome,
+    })
+    if (outcome === "cancelled") return
+    opts.onCommitted?.()
+    if (outcome === "ok_sync_pending") {
+      toast.warning(m.community_machines_trusted_switch_sync_pending())
+    } else {
+      toast.success(
+        isEnable ? m.community_machines_trusted_enable_ok() : m.community_machines_trusted_switch_ok(),
+      )
+    }
+    void qc.invalidateQueries({ queryKey: communityKeys.ownerSecurityInventory() })
+    void qc.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
+  } catch (err) {
+    if (!opts.isLive()) return
+    const errorCode = err instanceof Error && err.message === "unavailable"
+      ? "unavailable"
+      : isEnable
+        ? "enable_failed"
+        : "switch_failed"
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name,
+      surface: opts.surface,
+      outcome: "error",
+      errorCode,
+    })
+    toast.error(isEnable ? m.community_machines_trusted_enable_err() : m.community_machines_trusted_switch_err())
+    if (isEnable) {
+      // ARCH-P2-1: Refresh inventory so a Desktop #2 403 race updates out of the stale off-state card.
+      void qc.invalidateQueries({ queryKey: communityKeys.ownerSecurityInventory() })
+    }
+  }
 }
 
 export async function refreshDesktopPrimaryAndCrl(
@@ -316,22 +375,9 @@ export async function refreshDesktopPrimaryAndCrl(
     const deviceAuthMod = await loadDeviceAuth()
     const local = await deviceAuthMod.getStoredDeviceAuth(viewerId ?? undefined).catch(() => null)
     if (!isLive()) return null
-    const nowMs = Date.now()
-    const revokedOrMismatch = await isLocalCertRevokedOrMismatched(local, server)
-    if (!isLive()) return null
-    const hasValidPairedCert = Boolean(
-      !revokedOrMismatch
-      && local?.cert
-      && local.ownerRootPubKey
-      && local.cert.expiresAt > nowMs
-      && local.cert.maxLifetimeExp > nowMs,
-    )
-    if (hasValidPairedCert) {
+    if (await validateOrClearLocalCert(local, server, viewerId, isLive, deviceAuthMod)) {
       setDeviceCertHint(viewerId ?? local?.ownerUserId, true)
       return server.revocationList?.issuedAt ?? null
-    }
-    if (local?.cert) {
-      await deviceAuthMod.clearStoredDeviceCert(viewerId ?? local.ownerUserId).catch(() => {})
     }
     if (isLive()) {
       onSecondary(server.inventory.primaryDeviceLabel?.trim() || m.community_machines_device_default_computer())
@@ -410,18 +456,9 @@ async function fetchOwnerSecurity(qc: QueryClient, viewerId?: string | null, sig
   let inventoryUnverified = Boolean(
     desktop && desktopState?.isPrimary && inv?.rootKeyId && inv.rootKeyId !== desktopState.rootKeyId,
   )
-  const nowMs = Date.now()
-  const revokedOrMismatch = await isLocalCertRevokedOrMismatched(local, server)
-  const localCertUnexpired = Boolean(
-    !revokedOrMismatch
-    && local?.cert
-    && local.ownerRootPubKey
-    && local.cert.expiresAt > nowMs
-    && local.cert.maxLifetimeExp > nowMs,
+  const localCertUnexpired = await validateOrClearLocalCert(
+    local, server, ownerKey, () => !signal?.aborted, deviceAuthMod,
   )
-  if (local?.cert && !localCertUnexpired && !signal?.aborted) {
-    await deviceAuthMod.clearStoredDeviceCert(ownerKey).catch(() => {})
-  }
   if (!desktop && localCertUnexpired && local?.ownerRootPubKey && inv) {
     const ownerUserId = local.ownerUserId ?? local.cert?.ownerUserId ?? ""
     const envMinRev = inv.ownerAuth?.minRevocationRev ?? 0
@@ -512,75 +549,23 @@ export function useOwnerSecurityInventory({
       && !(item.allowedScopes as readonly string[]).includes("message:send"),
   }))
 
-  const enableProtection = async () => {
-    if (busy === "enable") return
-    const startViewer = viewerRef.current
-    const isLive = () => viewerRef.current === startViewer
-    setBusy("enable")
-    try {
-      const outcome = await performDesktopPrimarySetup({ mode: "enable", viewerId: startViewer, isLive })
-      if (outcome === "aborted") return
-      trackAnalyticsEvent({
-        kind: "interaction",
-        name: "owner_security.enable_protection",
-        surface: "privacy",
-        outcome: outcome === "ok_sync_pending" ? "ok" : outcome,
-      })
-      if (outcome === "cancelled") return
-      if (outcome === "ok_sync_pending") {
-        toast.warning(m.community_machines_trusted_switch_sync_pending())
-      } else {
-        toast.success(m.community_machines_trusted_enable_ok())
-      }
-      void qc.invalidateQueries({ queryKey: communityKeys.ownerSecurityInventory() })
-      void qc.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
-    } catch (err) {
-      if (!isLive()) return
-      const errorCode = err instanceof Error && err.message === "unavailable" ? "unavailable" : "enable_failed"
-      trackAnalyticsEvent({
-        kind: "interaction",
-        name: "owner_security.enable_protection",
-        surface: "privacy",
-        outcome: "error",
-        errorCode,
-      })
-      toast.error(m.community_machines_trusted_enable_err())
-      // ARCH-P2-1: Refresh inventory so a Desktop #2 403 race updates out of the stale off-state card.
-      void qc.invalidateQueries({ queryKey: communityKeys.ownerSecurityInventory() })
-    } finally {
-      if (isLive()) setBusy(null)
-    }
-  }
-
-  const runAction = async (kind: "remove" | "switch", deviceKeyId?: string) => {
-    const isRemove = kind === "remove"
+  const runAction = async (kind: "enable" | "remove" | "switch", deviceKeyId?: string) => {
     if (busy === kind) return
-    if (isRemove && viewerRole !== "main_computer") {
+    if (kind === "remove" && viewerRole !== "main_computer") {
       toast.error(m.community_machines_trusted_remove_main_only())
       return
     }
-    const name = isRemove ? "owner_security.device_remove" : "owner_security.switch_primary"
     const startViewer = viewerRef.current
     const isLive = () => viewerRef.current === startViewer
     setBusy(kind)
     try {
-      if (!isRemove) {
-        const outcome = await performDesktopPrimarySetup({ mode: "rebind", viewerId: startViewer, isLive })
-        if (outcome === "aborted") return
-        trackAnalyticsEvent({
-          kind: "interaction",
-          name,
+      if (kind !== "remove") {
+        await executeDesktopPrimarySetup(qc, {
+          mode: kind === "enable" ? "enable" : "rebind",
+          viewerId: startViewer,
+          isLive,
           surface: "privacy",
-          outcome: outcome === "ok_sync_pending" ? "ok" : outcome,
         })
-        if (outcome === "cancelled") return
-        if (outcome === "ok_sync_pending") {
-          toast.warning(m.community_machines_trusted_switch_sync_pending())
-        } else {
-          toast.success(m.community_machines_trusted_switch_ok())
-        }
-        void qc.invalidateQueries({ queryKey: communityKeys.ownerSecurityInventory() })
-        void qc.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
         return
       }
       const ownerSigner = await loadOwnerSigner()
@@ -589,7 +574,7 @@ export function useOwnerSecurityInventory({
       if (!isLive()) return
       trackAnalyticsEvent({
         kind: "interaction",
-        name,
+        name: "owner_security.device_remove",
         surface: "privacy",
         outcome: res.status === "cancelled" ? "cancelled" : "ok",
       })
@@ -606,24 +591,15 @@ export function useOwnerSecurityInventory({
       void qc.invalidateQueries({ queryKey: communityKeys.machines(), exact: true })
     } catch (err) {
       if (!isLive()) return
-      const errorCode =
-        err instanceof Error && err.message === "unavailable"
-          ? "unavailable"
-          : isRemove
-            ? "remove_failed"
-            : "switch_failed"
+      const errorCode = err instanceof Error && err.message === "unavailable" ? "unavailable" : "remove_failed"
       trackAnalyticsEvent({
         kind: "interaction",
-        name,
+        name: "owner_security.device_remove",
         surface: "privacy",
         outcome: "error",
         errorCode,
       })
-      toast.error(
-        isRemove
-          ? m.community_machines_trusted_remove_err()
-          : m.community_machines_trusted_switch_err(),
-      )
+      toast.error(m.community_machines_trusted_remove_err())
     } finally {
       if (isLive()) setBusy(null)
     }
@@ -651,7 +627,7 @@ export function useOwnerSecurityInventory({
     removing: busy === "remove",
     switchingComputer: busy === "switch",
     primaryDevice: { deviceLabel: primaryLabel, current: viewerRole === "main_computer" },
-    onEnableProtection: viewerRole !== "mobile_or_web" ? () => { void enableProtection() } : undefined,
+    onEnableProtection: viewerRole !== "mobile_or_web" ? () => { void runAction("enable") } : undefined,
     onRemoveDevice: (id: string) => { void runAction("remove", id) },
     onSwitchToThisComputer: () => { void runAction("switch") },
   }

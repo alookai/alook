@@ -54,8 +54,8 @@ import {
 import { currentModelObservation, type StoredModelObservation } from "../../../models/model-observation";
 import { communityMachine } from "../../community-machine-schema";
 import type { Database } from "../..";
-import { BotIdConflictError, isBotIdUniqueConflict } from "./bot-errors";
-import { buildBotCreationStatements, type CreateBotInput } from "./bot-creation-helpers";
+import { BotIdConflictError, buildBotCreationStatements, isBotIdUniqueConflict } from "./bot-creation-helpers";
+import type { CreateBotInput } from "./bot-creation-helpers";
 import { withUniqueDiscriminator } from "../user";
 import { nanoid } from "nanoid";
 import type { ReasoningEffort } from "../../../runtime-config";

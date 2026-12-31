@@ -1,28 +1,23 @@
 import React from "react"
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import {
-  OWNER_AUTH_CTRL_DOMAIN,
-  OWNER_AUTH_REVOKE_DOMAIN,
-  OWNER_REVOCATION_MAX_TTL_MS,
-  buildOwnerSigningInput,
-  bytesToBase64Url,
-  computeOwnerKeyId,
-  computeOwnerPayloadHash,
-  type OwnerAuthEnvelope,
-  type OwnerRevocationList,
-} from "@alook/shared/owner-auth"
+import { OWNER_ALL_DELEGATABLE_SCOPES } from "@alook/shared/owner-auth"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
-import type { DesktopOwnerStateSnapshot } from "@/lib/owner-auth/owner-signer"
+import { createOwnerKeyFixture, type OwnerKeyFixture } from "@/test/owner-auth-fixtures"
+import { clearDesktopOwnerAuthCaches, resetOwnerStubForTest } from "@/lib/owner-auth/egress-stub"
 import {
   detectDeviceLabel,
+  fetchOwnerSecurityServer,
+  getCachedOwnerSecurityServer,
   inferTrustedDeviceKind,
+  refreshDesktopPrimaryAndCrl,
   resolveDesktopViewerRole,
   syncDesktopInventorySnapshot,
   useOwnerSecurityInventory,
   type TrustedDeviceItem,
 } from "@/hooks/community/use-owner-security-inventory"
 import {
+  DesktopApprovalPrompt,
   DeviceApprovalRequestDialog,
   DeviceProtectionHelpDialog,
   formatMatchCode,
@@ -41,8 +36,7 @@ const mocks = vi.hoisted(() => ({
   desktopAvailable: false,
   getDesktopOwnerState: vi.fn(),
   revokeDeviceOnDesktop: vi.fn(),
-  prepareEnableProtectionOnDesktop: vi.fn(),
-  prepareRebindPrimaryOnDesktop: vi.fn(),
+  prepareDesktopPrimarySetup: vi.fn(),
   commitPrimaryOnDesktop: vi.fn(),
   getStoredDeviceAuth: vi.fn(),
   clearStoredDeviceCert: vi.fn(async () => undefined),
@@ -50,11 +44,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("sonner", () => ({
-  toast: {
-    success: mocks.toastSuccess,
-    warning: mocks.toastWarning,
-    error: mocks.toastError,
-  },
+  toast: { success: mocks.toastSuccess, warning: mocks.toastWarning, error: mocks.toastError },
 }))
 
 vi.mock("@alook/shared/mode", async (importOriginal) => ({
@@ -82,14 +72,14 @@ vi.mock("@/lib/owner-auth/owner-signer", () => ({
   isDesktopOwnerAuthAvailable: () => mocks.desktopAvailable,
   getDesktopOwnerState: mocks.getDesktopOwnerState,
   revokeDeviceOnDesktop: mocks.revokeDeviceOnDesktop,
-  prepareEnableProtectionOnDesktop: mocks.prepareEnableProtectionOnDesktop,
-  prepareRebindPrimaryOnDesktop: mocks.prepareRebindPrimaryOnDesktop,
+  prepareDesktopPrimarySetup: mocks.prepareDesktopPrimarySetup,
   commitPrimaryOnDesktop: mocks.commitPrimaryOnDesktop,
   bootstrapLocalDaemonOwnerTrust: vi.fn(async () => ({ status: "bootstrapped" })),
   resolveCurrentOwnerHandle: vi.fn(() => "@gus#1813"),
 }))
 
-vi.mock("@/lib/owner-auth/device-auth", () => ({
+vi.mock("@/lib/owner-auth/device-auth", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/owner-auth/device-auth")>(),
   getStoredDeviceAuth: mocks.getStoredDeviceAuth,
   clearStoredDeviceCert: mocks.clearStoredDeviceCert,
 }))
@@ -99,91 +89,16 @@ vi.mock("@/stores/community/ws", () => ({
     selector({ profileViewerId: mocks.profileViewerId }),
 }))
 
-type KeyFixture = {
-  pubKey: string
-  keyId: string
-  signCtrl: (payload: Record<string, unknown>, scope: "owner:inventory", minRev?: number) => Promise<OwnerAuthEnvelope>
-  signCrl: (rev: number, revokedKeyIds: string[]) => Promise<OwnerRevocationList>
-}
+const origUA = navigator.userAgent
+const setUA = (ua: string) => Object.defineProperty(navigator, "userAgent", { configurable: true, value: ua })
 
-async function createKeyFixture(ownerUserId: string): Promise<KeyFixture> {
-  const kp = (await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])) as CryptoKeyPair
-  const rawPub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey))
-  const pubKey = bytesToBase64Url(rawPub)
-  const keyId = await computeOwnerKeyId(rawPub)
-  return {
-    pubKey,
-    keyId,
-    async signCtrl(payload, scope, minRevocationRev) {
-      const iat = Date.now()
-      const exp = iat + 60_000
-      const nonce = "nonce_inventory_test_1234"
-      const payloadHash = await computeOwnerPayloadHash(payload)
-      const signingInput = buildOwnerSigningInput(OWNER_AUTH_CTRL_DOMAIN, {
-        v: 1, keyId, ownerUserId, scope, nonce, iat, exp, payloadHash, minRevocationRev,
-      })
-      const sigBytes = new Uint8Array(
-        await crypto.subtle.sign("Ed25519", kp.privateKey, new TextEncoder().encode(signingInput)),
-      )
-      return {
-        v: 1, alg: "ed25519", keyId, pubKey, ownerUserId, scope, nonce, iat, exp, payloadHash,
-        sig: bytesToBase64Url(sigBytes),
-        ...(minRevocationRev !== undefined ? { minRevocationRev } : {}),
-      }
-    },
-    async signCrl(rev, revokedKeyIds) {
-      const issuedAt = Date.now()
-      const base = {
-        v: 1 as const,
-        ownerUserId,
-        rev,
-        revokedKeyIds,
-        issuedAt,
-        expiresAt: issuedAt + OWNER_REVOCATION_MAX_TTL_MS,
-        issuerKeyId: keyId,
-      }
-      const sigBytes = new Uint8Array(
-        await crypto.subtle.sign(
-          "Ed25519", kp.privateKey, new TextEncoder().encode(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, base)),
-        ),
-      )
-      return { ...base, issuerSig: bytesToBase64Url(sigBytes) }
-    },
-  }
-}
-
-let primaryKey: KeyFixture
-let otherKey: KeyFixture
+let primaryKey: OwnerKeyFixture
+let otherKey: OwnerKeyFixture
 
 beforeAll(async () => {
-  primaryKey = await createKeyFixture("u-1")
-  otherKey = await createKeyFixture("u-1")
+  primaryKey = await createOwnerKeyFixture("u-1")
+  otherKey = await createOwnerKeyFixture("u-1")
 })
-
-function makeDesktopState(
-  key: KeyFixture,
-  devices: DesktopOwnerStateSnapshot["trustedDevices"] = [],
-  rev = 1,
-): DesktopOwnerStateSnapshot {
-  const now = Date.now()
-  return {
-    ownerUserId: "u-1",
-    rootKeyId: key.keyId,
-    rootPubKey: key.pubKey,
-    revocationRev: rev,
-    trustedDevices: devices,
-    revocationList: {
-      v: 1,
-      ownerUserId: "u-1",
-      rev,
-      revokedKeyIds: [],
-      issuedAt: now,
-      expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
-      issuerKeyId: key.keyId,
-      issuerSig: "A".repeat(86),
-    },
-  }
-}
 
 const SAMPLE_DEVICES: readonly TrustedDeviceItem[] = [
   {
@@ -202,6 +117,12 @@ const SAMPLE_DEVICES: readonly TrustedDeviceItem[] = [
   },
 ]
 
+function renderWithQc(node: React.ReactElement) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const view = render(<QueryClientProvider client={qc}>{node}</QueryClientProvider>)
+  return { qc, view }
+}
+
 describe("Trusted Devices UI, blocking modal, and single-primary inventory hook", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -209,10 +130,17 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     mocks.isDesktop = false
     mocks.desktopAvailable = false
     mocks.profileViewerId = "u-1"
+    mocks.getDesktopOwnerState.mockResolvedValue(null)
     mocks.getStoredDeviceAuth.mockResolvedValue(null)
+    clearDesktopOwnerAuthCaches()
+    resetOwnerStubForTest()
   })
 
-  it("formats match codes, infers device kinds, and detects labels", () => {
+  afterEach(() => {
+    setUA(origUA)
+  })
+
+  it("formats match codes, infers device kinds, and detects labels across browsers", () => {
     expect(formatMatchCode("482917")).toBe("482 917")
     expect(formatMatchCode("482-917")).toBe("482 917")
     expect(formatMatchCode("pending")).toBe("pending")
@@ -221,6 +149,15 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     expect(inferTrustedDeviceKind("Chrome on Mac")).toBe("browser")
     expect(detectDeviceLabel(true).length).toBeGreaterThan(0)
     expect(detectDeviceLabel(false).length).toBeGreaterThan(0)
+    for (const [ua, label] of [
+      ["Mozilla/5.0 (Macintosh; Intel Mac OS X) Edg/120.0", "Edge"],
+      ["Mozilla/5.0 (Windows NT 10.0) Firefox/121.0", "Firefox"],
+      ["Mozilla/5.0 (Linux) Chrome/121.0", "Chrome"],
+      ["Mozilla/5.0 (Macintosh) Version/17 Safari/605.1", "Safari"],
+    ] as const) {
+      setUA(ua)
+      expect(detectDeviceLabel()).toContain(label)
+    }
   })
 
   it("renders TrustedDevicesSection with zero dividers, no inline verify card, and Make this my main computer on secondary desktop", () => {
@@ -320,7 +257,6 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     expect(view.queryByRole("button", { name: "Switch to this computer" })).toBeNull()
     fireEvent.keyDown(view.getByTestId("device-verification-blocking-dialog"), { key: "Escape" })
     expect(view.getByTestId("device-verification-blocking-dialog")).toBeDefined()
-    // Phone/Web: Lost your main computer? opens read-only guidance with Back only
     fireEvent.click(view.getByRole("button", { name: "Lost your main computer?" }))
     expect(view.getByText("Replace your main computer")).toBeDefined()
     expect(view.getByText(/choose Lost your main computer\? there/)).toBeDefined()
@@ -339,14 +275,14 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
         deviceName="Mac"
         mainComputerName="MacBook Pro"
         onSubmitCode={onSubmitCode}
-        onSignOut={onSignOut}
         onSwitchToThisComputer={onSwitch}
       />,
     )
     fireEvent.change(view.getByTestId("device-verification-code-input"), { target: { value: "482917" } })
     expect(onSubmitCode).toHaveBeenCalledWith("482917")
+    fireEvent.click(view.getByRole("button", { name: "Verify" }))
+    expect(onSubmitCode).toHaveBeenCalledTimes(2)
 
-    // V16 Track A P2-1: pasting space-formatted "433 360" strips spaces and submits once; submittingCode blocks dupes
     const onPasteSubmit = vi.fn()
     view.rerender(
       <DeviceApprovalRequestDialog
@@ -390,7 +326,6 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     fireEvent.click(view.getByRole("button", { name: "Make this my main computer" }))
     expect(onSwitch).toHaveBeenCalledTimes(1)
 
-    // Generic fallback copy when mainComputerName is unknown
     view.rerender(
       <DeviceApprovalRequestDialog
         open
@@ -431,7 +366,25 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     )
     fireEvent.click(view.getByRole("button", { name: "Update Alook" }))
     expect(onUpdate).toHaveBeenCalledTimes(1)
+
+    // Closing dialog resets internal confirmingReplace and codeValue
+    view.rerender(
+      <DeviceApprovalRequestDialog
+        open={false}
+        phase="enter_code"
+        deviceName="Chrome on Mac"
+        mainComputerName="Main Mac"
+      />,
+    )
     view.unmount()
+
+    const onCancel = vi.fn()
+    const promptView = render(<DesktopApprovalPrompt open deviceLabel="iPhone" code="123456" onCancel={onCancel} />)
+    expect(document.body.textContent).toContain("123")
+    expect(document.body.textContent).toContain("456")
+    fireEvent.click(promptView.getByRole("button", { name: "Cancel" }))
+    expect(onCancel).toHaveBeenCalledTimes(1)
+    promptView.unmount()
 
     const helpClose = vi.fn()
     const helpView = render(<DeviceProtectionHelpDialog open onOpenChange={helpClose} />)
@@ -440,97 +393,95 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     helpView.unmount()
   })
 
-  it("resolves single-primary desktop role strictly via signed inventory proof and runs remove/switch actions", async () => {
-    const mac1 = makeDesktopState(primaryKey, [], 1)
-    const mac2 = makeDesktopState(otherKey, [], 0)
-    const signedInv = await primaryKey.signCtrl({
-      type: "owner:inventory",
-      ownerUserId: "u-1",
-      primaryDeviceLabel: "Mac #1",
-      trustedDevices: [],
-    }, "owner:inventory", 1)
+  it("resolves single-primary role via signed inventory and runs remove/switch/enable/CRL actions", async () => {
+    const mac1 = primaryKey.makeDesktopState([], 1)
+    const mac2 = otherKey.makeDesktopState([], 0)
+    const { ownerAuth: signedInv, desktopState, server } = await primaryKey.makeSignedInventory("Mac #1", 1)
 
+    expect(await resolveDesktopViewerRole(mac2, server.inventory)).toBe("secondary_desktop")
+    expect(await resolveDesktopViewerRole(mac1, server.inventory)).toBe("main_computer")
     expect(await resolveDesktopViewerRole(mac2, {
-      rootKeyId: primaryKey.keyId,
-      rootPubKey: primaryKey.pubKey,
-      primaryDeviceLabel: "Mac #1",
-      revocationRev: 1,
-      trustedDevices: [],
-      ownerAuth: signedInv,
-    })).toBe("secondary_desktop")
-
-    expect(await resolveDesktopViewerRole(mac1, {
-      rootKeyId: primaryKey.keyId,
-      rootPubKey: primaryKey.pubKey,
-      primaryDeviceLabel: "Mac #1",
-      revocationRev: 1,
-      trustedDevices: [],
-      ownerAuth: signedInv,
+      rootKeyId: primaryKey.keyId, rootPubKey: primaryKey.pubKey,
+      primaryDeviceLabel: "Fake", revocationRev: 1, trustedDevices: [],
     })).toBe("main_computer")
 
-    // Unsigned / forged inventory cannot demote desktop
-    expect(await resolveDesktopViewerRole(mac2, {
-      rootKeyId: primaryKey.keyId,
-      rootPubKey: primaryKey.pubKey,
-      primaryDeviceLabel: "Fake",
-      revocationRev: 1,
-      trustedDevices: [],
-    })).toBe("main_computer")
-
-    // P0-RT1: established Primary Desktop (isPrimary: true) cannot be demoted by an
-    // attacker-supplied self-signed owner:inventory with a different rootKeyId
-    const attackerInv = await otherKey.signCtrl({
-      type: "owner:inventory",
-      ownerUserId: "u-1",
-      primaryDeviceLabel: "Attacker Mac",
-      trustedDevices: [],
-    }, "owner:inventory", 0)
+    const { ownerAuth: attackerInv } = await otherKey.makeSignedInventory("Attacker Mac", 0)
     expect(await resolveDesktopViewerRole({ ...mac1, isPrimary: true }, {
-      rootKeyId: otherKey.keyId,
-      rootPubKey: otherKey.pubKey,
-      primaryDeviceLabel: "Attacker Mac",
-      revocationRev: 0,
-      trustedDevices: [],
-      ownerAuth: attackerInv,
+      rootKeyId: otherKey.keyId, rootPubKey: otherKey.pubKey,
+      primaryDeviceLabel: "Attacker Mac", revocationRev: 0, trustedDevices: [], ownerAuth: attackerInv,
     })).toBe("main_computer")
 
-    // Test useOwnerSecurityInventory hook on secondary desktop -> Switch to this computer
+    // fetchOwnerSecurityServer failure, syncDesktopInventorySnapshot failure, refreshDesktopPrimaryAndCrl branches
+    const qcUtil = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    mocks.apiFetch.mockRejectedValueOnce(new Error("net err"))
+    expect(await fetchOwnerSecurityServer(qcUtil, "u-1")).toBeUndefined()
+    expect(getCachedOwnerSecurityServer(qcUtil, "u-1")).toBeUndefined()
+
+    mocks.desktopAvailable = true
+    mocks.getDesktopOwnerState.mockRejectedValueOnce(new Error("keychain locked"))
+    expect(await syncDesktopInventorySnapshot("My Mac")).toBeNull()
+
+    mocks.apiFetch.mockResolvedValue(server)
+    const onSecondary = vi.fn()
+    mocks.getDesktopOwnerState.mockRejectedValueOnce(new Error("state err"))
+    expect(await refreshDesktopPrimaryAndCrl(
+      qcUtil, () => true, onSecondary, syncDesktopInventorySnapshot, "u-1", { forceFresh: true },
+    )).toBeNull()
+
+    mocks.getDesktopOwnerState.mockResolvedValueOnce({ ...desktopState, isPrimary: false, rootKeyId: "Z".repeat(22) })
+    mocks.getStoredDeviceAuth.mockResolvedValueOnce({
+      ownerUserId: "u-1", deviceKeyId: "D".repeat(22), ownerRootPubKey: "X".repeat(43),
+      cert: { issuerKeyId: "Z".repeat(22), expiresAt: Date.now() + 1000, maxLifetimeExp: Date.now() + 1000 },
+    })
+    expect(await refreshDesktopPrimaryAndCrl(
+      qcUtil, () => true, onSecondary, syncDesktopInventorySnapshot, "u-1",
+    )).toBeNull()
+    expect(mocks.clearStoredDeviceCert).toHaveBeenCalled()
+
+    mocks.getDesktopOwnerState.mockResolvedValueOnce({ ...desktopState, revocationRev: 5 })
+    mocks.apiFetch.mockImplementationOnce(async (_url: string, init?: { method?: string }) => {
+      if (init?.method === "PUT") throw new Error("put 500")
+      return server
+    })
+    expect(await refreshDesktopPrimaryAndCrl(
+      qcUtil, () => true, onSecondary, syncDesktopInventorySnapshot, "u-1",
+    )).toBeNull()
+
+    mocks.getDesktopOwnerState.mockResolvedValueOnce(desktopState)
+    expect(await refreshDesktopPrimaryAndCrl(
+      qcUtil, () => true, onSecondary, syncDesktopInventorySnapshot, "u-1",
+    )).toBe(server.revocationList.issuedAt)
+
+    // Secondary desktop -> Switch to this computer
+    mocks.apiFetch.mockClear()
     mocks.isTauri = true
     mocks.isDesktop = true
     mocks.desktopAvailable = true
     mocks.getDesktopOwnerState.mockResolvedValue({ ...mac2, signedInventory: attackerInv })
-    mocks.apiFetch.mockResolvedValue({
-      inventory: {
-        rootKeyId: primaryKey.keyId,
-        rootPubKey: primaryKey.pubKey,
-        primaryDeviceLabel: "Mac #1",
-        revocationRev: 1,
-        trustedDevices: [],
-        ownerAuth: signedInv,
-      },
-      revocationList: mac1.revocationList,
-      machines: [],
-    })
-    mocks.prepareRebindPrimaryOnDesktop.mockResolvedValueOnce({
-      status: "ready",
-      keyId: otherKey.keyId,
-      state: { ...mac2, signedInventory: attackerInv },
+    mocks.apiFetch.mockResolvedValue({ ...server, machines: [] })
+    mocks.prepareDesktopPrimarySetup.mockResolvedValueOnce({
+      status: "ready", keyId: otherKey.keyId, state: { ...mac2, signedInventory: attackerInv },
     })
     mocks.commitPrimaryOnDesktop.mockResolvedValueOnce({ status: "rebound", keyId: otherKey.keyId })
 
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    let hookResult!: ReturnType<typeof useOwnerSecurityInventory>
-    function Harness() {
-      hookResult = useOwnerSecurityInventory({ enabled: true, viewerId: "u-1" })
-      return null
+    let latest!: ReturnType<typeof useOwnerSecurityInventory>
+    function Probe({ enabled = true, viewerId }: { enabled?: boolean; viewerId?: string }) {
+      latest = useOwnerSecurityInventory({ enabled, ...(viewerId ? { viewerId } : {}) })
+      return (
+        <div>
+          <button type="button" onClick={latest.onRetry}>retry</button>
+          <button type="button" onClick={() => latest.onRemoveDevice("D".repeat(22))}>remove</button>
+          {latest.onEnableProtection && <button type="button" onClick={latest.onEnableProtection}>enable</button>}
+          {latest.onSwitchToThisComputer && (
+            <button type="button" onClick={latest.onSwitchToThisComputer}>switch</button>
+          )}
+        </div>
+      )
     }
-    const view = render(
-      <QueryClientProvider client={qc}>
-        <Harness />
-      </QueryClientProvider>,
-    )
-    await waitFor(() => expect(hookResult.viewerRole).toBe("secondary_desktop"))
-    await act(async () => { hookResult.onSwitchToThisComputer() })
+
+    const { qc, view } = renderWithQc(<Probe viewerId="u-1" />)
+    await waitFor(() => expect(latest.viewerRole).toBe("secondary_desktop"))
+    await act(async () => { latest.onSwitchToThisComputer() })
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("This computer is now your main computer"))
     expect(mocks.commitPrimaryOnDesktop).toHaveBeenCalledTimes(1)
     const replacePut = mocks.apiFetch.mock.calls.find(
@@ -542,129 +493,177 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     await qc.cancelQueries()
     qc.clear()
 
-    // Test syncDesktopInventorySnapshot PUT
+    // syncDesktopInventorySnapshot PUT
     mocks.getDesktopOwnerState.mockResolvedValueOnce({ ...mac1, signedInventory: signedInv })
     mocks.apiFetch.mockResolvedValueOnce({ ok: true })
     expect(await syncDesktopInventorySnapshot("Mac #1")).toBe(mac1.revocationList.issuedAt)
 
-    // Test TrustedDevicesTab emits ownerAuthRequired when mobile/web cert is expired (RT-P2-2)
-    mocks.emitOwnerAuthRequired.mockClear()
+    // Web viewer proof verification + stale minRevocationRev rollback error
+    const devA = {
+      deviceKeyId: "D".repeat(22),
+      devicePubKey: "E".repeat(43),
+      deviceLabel: "iPhone",
+      allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+      issuedAt: Date.now() - 1000,
+      approvedAt: Date.now() - 1000,
+      enrolledAt: Date.now() - 1000,
+      maxLifetimeExp: Date.now() + 86_400_000 * 60,
+      expiresAt: Date.now() + 86_400_000 * 10,
+      lastRenewedAt: Date.now() - 1000,
+      lastActiveAt: Date.now() - 5000,
+    }
+    const devBotOnly = {
+      ...devA, deviceKeyId: "F".repeat(22), deviceLabel: "VPS Bot",
+      allowedScopes: ["bot:message"] as ["bot:message"], lastActiveAt: 0,
+    }
+    const signed2 = await primaryKey.makeSignedInventory("Main Mac", 2, [devA, devBotOnly])
     mocks.isTauri = false
     mocks.isDesktop = false
     mocks.desktopAvailable = false
-    mocks.getStoredDeviceAuth.mockResolvedValueOnce({
-      ownerUserId: "u-1",
-      ownerRootPubKey: primaryKey.pubKey,
-      deviceKeyId: "k-expired",
-      minRevocationRev: 0,
-      cert: {
-        ownerUserId: "u-1",
-        expiresAt: Date.now() - 1_000,
-        maxLifetimeExp: Date.now() + 86_400_000,
-      },
-    })
-    mocks.apiFetch.mockResolvedValueOnce({
-      inventory: {
-        rootKeyId: primaryKey.keyId,
-        rootPubKey: primaryKey.pubKey,
-        primaryDeviceLabel: "Mac #1",
-        revocationRev: 1,
-        trustedDevices: [],
-        ownerAuth: signedInv,
-      },
-      revocationList: mac1.revocationList,
-    })
-    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const tabView = render(
-      <QueryClientProvider client={qc2}>
-        <TrustedDevicesTab enabled />
-      </QueryClientProvider>,
+    mocks.apiFetch.mockImplementation(async (_url: string, init?: { method?: string }) =>
+      init?.method === "PUT" ? { ok: true } : signed2.server,
     )
+    mocks.getStoredDeviceAuth.mockResolvedValue({
+      ownerUserId: "u-1", deviceKeyId: devA.deviceKeyId, ownerRootPubKey: primaryKey.pubKey, minRevocationRev: 1,
+      cert: {
+        ownerUserId: "u-1", issuerKeyId: signed2.desktopState.rootKeyId,
+        expiresAt: Date.now() + 86_400_000, maxLifetimeExp: Date.now() + 86_400_000 * 30,
+      },
+    })
+    const { view: webProofView } = renderWithQc(<Probe />)
+    await waitFor(() => expect(latest.trustedDevices).toHaveLength(2))
+    expect(latest.trustedDevices[0]!.current).toBe(true)
+    expect(latest.trustedDevices[1]!.needsUpdate).toBe(true)
+    fireEvent.click(webProofView.getByText("remove"))
+    expect(mocks.toastError).toHaveBeenCalled()
+    fireEvent.click(webProofView.getByText("retry"))
+    webProofView.unmount()
+
+    mocks.getStoredDeviceAuth.mockResolvedValue({
+      ownerUserId: "u-1", deviceKeyId: devA.deviceKeyId, ownerRootPubKey: primaryKey.pubKey, minRevocationRev: 99,
+      cert: {
+        ownerUserId: "u-1", issuerKeyId: signed2.desktopState.rootKeyId,
+        expiresAt: Date.now() + 86_400_000, maxLifetimeExp: Date.now() + 86_400_000 * 30,
+      },
+    })
+    const { view: rollbackView } = renderWithQc(<Probe />)
+    await waitFor(() => expect(latest.error).toBeTruthy())
+    rollbackView.unmount()
+
+    // TrustedDevicesTab emits ownerAuthRequired on expired cert and CRL-revoked cert
+    mocks.emitOwnerAuthRequired.mockClear()
+    mocks.clearStoredDeviceCert.mockClear()
+    mocks.getStoredDeviceAuth.mockResolvedValueOnce({
+      ownerUserId: "u-1", ownerRootPubKey: primaryKey.pubKey, deviceKeyId: "k-expired", minRevocationRev: 0,
+      cert: { ownerUserId: "u-1", expiresAt: Date.now() - 1_000, maxLifetimeExp: Date.now() + 86_400_000 },
+    })
+    mocks.apiFetch.mockResolvedValueOnce(server)
+    const { view: tabView } = renderWithQc(<TrustedDevicesTab enabled />)
     await waitFor(() => expect(mocks.emitOwnerAuthRequired).toHaveBeenCalledTimes(1))
     expect(mocks.clearStoredDeviceCert).toHaveBeenCalledWith("u-1")
     tabView.unmount()
 
-    // Track B P1-1: Verified CRL revocation purges IDB cert & triggers blocking modal
     mocks.emitOwnerAuthRequired.mockClear()
     mocks.clearStoredDeviceCert.mockClear()
     const signedCrlWithRevoked = await primaryKey.signCrl(2, ["k-revoked-device"])
     mocks.getStoredDeviceAuth.mockResolvedValueOnce({
-      ownerUserId: "u-1",
-      ownerRootPubKey: primaryKey.pubKey,
-      deviceKeyId: "k-revoked-device",
-      minRevocationRev: 1,
-      cert: {
-        ownerUserId: "u-1",
-        expiresAt: Date.now() + 86_400_000,
-        maxLifetimeExp: Date.now() + 30 * 86_400_000,
-      },
+      ownerUserId: "u-1", ownerRootPubKey: primaryKey.pubKey, deviceKeyId: "k-revoked-device", minRevocationRev: 1,
+      cert: { ownerUserId: "u-1", expiresAt: Date.now() + 86_400_000, maxLifetimeExp: Date.now() + 30 * 86_400_000 },
     })
     mocks.apiFetch.mockResolvedValueOnce({
-      inventory: {
-        rootKeyId: primaryKey.keyId,
-        rootPubKey: primaryKey.pubKey,
-        primaryDeviceLabel: "Mac #1",
-        revocationRev: 2,
-        trustedDevices: [],
-        ownerAuth: signedInv,
-      },
+      inventory: { ...server.inventory, revocationRev: 2 },
       revocationList: signedCrlWithRevoked,
     })
-    const qcRev = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const revView = render(
-      <QueryClientProvider client={qcRev}>
-        <TrustedDevicesTab enabled />
-      </QueryClientProvider>,
-    )
+    const { view: revView } = renderWithQc(<TrustedDevicesTab enabled />)
     await waitFor(() => expect(mocks.clearStoredDeviceCert).toHaveBeenCalledWith("u-1"))
     expect(mocks.emitOwnerAuthRequired).toHaveBeenCalledTimes(1)
     revView.unmount()
 
-    // Explicit opt-in: unpinned Desktop does NOT touch Keychain until Turn on device protection is clicked
-    // AND requires OS native confirmation dialog (`prepareEnableProtectionOnDesktop` -> PUT -> `commitPrimaryOnDesktop`)
+    // Main computer enableProtection (ok_sync_pending, unavailable) & 4 revokeDeviceOnDesktop outcomes
     vi.clearAllMocks()
     mocks.isTauri = true
     mocks.isDesktop = true
     mocks.desktopAvailable = true
-    mocks.apiFetch.mockResolvedValueOnce({
-      inventory: { revocationRev: 0, trustedDevices: [] },
-      revocationList: null,
-    })
-    const qc3 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const optInView = render(
-      <QueryClientProvider client={qc3}>
-        <TrustedDevicesTab enabled />
-      </QueryClientProvider>,
+    mocks.getDesktopOwnerState.mockResolvedValue(signed2.desktopState)
+    mocks.getStoredDeviceAuth.mockResolvedValue(null)
+    mocks.apiFetch.mockImplementation(async (_url: string, init?: { method?: string }) =>
+      init?.method === "PUT" ? { ok: true } : signed2.server,
     )
+    const { qc: qcMain, view: mainView } = renderWithQc(<Probe />)
+    await waitFor(() => expect(latest.viewerRole).toBe("main_computer"))
+
+    mocks.prepareDesktopPrimarySetup.mockResolvedValueOnce({ status: "ready", state: signed2.desktopState })
+    mocks.commitPrimaryOnDesktop.mockResolvedValueOnce({ status: "bootstrapped", daemonSynced: false })
+    fireEvent.click(mainView.getByText("enable"))
+    await waitFor(() => expect(mocks.toastWarning).toHaveBeenCalledTimes(1))
+
+    mocks.prepareDesktopPrimarySetup.mockResolvedValueOnce(null)
+    fireEvent.click(mainView.getByText("enable"))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledTimes(1))
+
+    const revokeCases: Array<{
+      res: unknown
+      failPut?: boolean
+      assert: () => void
+    }> = [
+      { res: { status: "cancelled" }, assert: () => expect(mocks.revokeDeviceOnDesktop).toHaveBeenCalledTimes(1) },
+      { res: { status: "revoked" }, assert: () => expect(mocks.toastSuccess).toHaveBeenCalledTimes(1) },
+      { res: { status: "revoked" }, failPut: true, assert: () => expect(mocks.toastWarning).toHaveBeenCalledTimes(2) },
+      { res: null, assert: () => expect(mocks.toastError).toHaveBeenCalledTimes(2) },
+    ]
+    for (const c of revokeCases) {
+      mocks.revokeDeviceOnDesktop.mockResolvedValueOnce(c.res)
+      if (c.failPut) {
+        mocks.apiFetch.mockImplementationOnce(async (_url: string, init?: { method?: string }) => {
+          if (init?.method === "PUT") throw new Error("sync 500")
+          return signed2.server
+        })
+      }
+      fireEvent.click(mainView.getByText("remove"))
+      await waitFor(c.assert)
+    }
+
+    mainView.rerender(<QueryClientProvider client={qcMain}><Probe enabled={false} /></QueryClientProvider>)
+    expect(latest.error).toBeNull()
+    mainView.unmount()
+
+    // Desktop state & stored device fetch rejection fallbacks + secondary desktop switch sync_pending & error
+    mocks.getDesktopOwnerState.mockRejectedValueOnce(new Error("state boom"))
+    mocks.getStoredDeviceAuth.mockRejectedValueOnce(new Error("idb boom"))
+    const { view: errView } = renderWithQc(<Probe />)
+    await waitFor(() => expect(latest.viewerRole).toBe("secondary_desktop"))
+    mocks.prepareDesktopPrimarySetup.mockResolvedValueOnce({ status: "ready", state: signed2.desktopState })
+    mocks.commitPrimaryOnDesktop.mockResolvedValueOnce({ status: "rebound", daemonSynced: false })
+    fireEvent.click(errView.getByText("switch"))
+    await waitFor(() => expect(mocks.toastWarning).toHaveBeenCalledTimes(3))
+    mocks.prepareDesktopPrimarySetup.mockRejectedValueOnce(new Error("switch boom"))
+    fireEvent.click(errView.getByText("switch"))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledTimes(3))
+    errView.unmount()
+
+    // Explicit opt-in: unpinned Desktop skips Keychain until Turn on device protection is clicked
+    vi.clearAllMocks()
+    mocks.isTauri = true
+    mocks.isDesktop = true
+    mocks.desktopAvailable = true
+    mocks.apiFetch.mockResolvedValueOnce({ inventory: { revocationRev: 0, trustedDevices: [] }, revocationList: null })
+    const { view: optInView } = renderWithQc(<TrustedDevicesTab enabled />)
     const enableBtn = await optInView.findByRole("button", { name: "Turn on device protection" })
     expect(mocks.getDesktopOwnerState).not.toHaveBeenCalled()
     expect(mocks.emitOwnerAuthRequired).not.toHaveBeenCalled()
-    // Cancel OS confirmation -> 0 PUT /inventory, 0 commit, 0 toast
-    mocks.prepareEnableProtectionOnDesktop.mockResolvedValueOnce({ status: "cancelled" })
+
+    mocks.prepareDesktopPrimarySetup.mockResolvedValueOnce({ status: "cancelled" })
     fireEvent.click(enableBtn)
-    await waitFor(() => expect(mocks.prepareEnableProtectionOnDesktop).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(mocks.prepareDesktopPrimarySetup).toHaveBeenCalledTimes(1))
     expect(mocks.commitPrimaryOnDesktop).not.toHaveBeenCalled()
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
 
-    // Confirm OS dialog -> PUT /inventory -> commitPrimaryOnDesktop -> toast success
-    mocks.prepareEnableProtectionOnDesktop.mockResolvedValueOnce({
-      status: "ready",
-      keyId: primaryKey.keyId,
-      state: { ...mac1, signedInventory: signedInv },
+    mocks.prepareDesktopPrimarySetup.mockResolvedValueOnce({
+      status: "ready", keyId: primaryKey.keyId, state: { ...mac1, signedInventory: signedInv },
     })
     mocks.commitPrimaryOnDesktop.mockResolvedValueOnce({ status: "bootstrapped", keyId: primaryKey.keyId })
     mocks.apiFetch.mockResolvedValueOnce({ ok: true })
-    mocks.apiFetch.mockResolvedValueOnce({
-      inventory: {
-        rootKeyId: primaryKey.keyId,
-        rootPubKey: primaryKey.pubKey,
-        primaryDeviceLabel: "Mac #1",
-        revocationRev: 1,
-        trustedDevices: [],
-        ownerAuth: signedInv,
-      },
-      revocationList: mac1.revocationList,
-    })
+    mocks.apiFetch.mockResolvedValueOnce(server)
     fireEvent.click(enableBtn)
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Device protection turned on"))
     expect(mocks.commitPrimaryOnDesktop).toHaveBeenCalledTimes(1)

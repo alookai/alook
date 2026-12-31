@@ -25,34 +25,51 @@ export function createOwnerRevocationSyncController(
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let refreshTimer: ReturnType<typeof setInterval> | null = null;
   const clear = () => {
-    if (retryTimer !== null) {
-      clearTimeout(retryTimer);
-      retryTimer = null;
-    }
-    if (refreshTimer !== null) {
-      clearInterval(refreshTimer);
-      refreshTimer = null;
-    }
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    if (refreshTimer !== null) clearInterval(refreshTimer);
+    retryTimer = null;
+    refreshTimer = null;
   };
   const safeTelemetry = (ev: DaemonOpEvent) => {
     try { (opts.onOpTelemetry ?? fallbackTelemetry)?.(ev); } catch {}
   };
-  const sleepRetry = (ms: number): Promise<void> => new Promise((resolve) => {
-    if (opts.stopSignal.aborted) {
-      resolve();
-      return;
+  const sleepRetry = (ms: number): Promise<void> => opts.stopSignal.aborted
+    ? Promise.resolve()
+    : new Promise((resolve) => {
+      const onAbort = () => {
+        clearTimeout(t);
+        resolve();
+      };
+      const t = setTimeout(() => {
+        opts.stopSignal.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      t.unref?.();
+      opts.stopSignal.addEventListener("abort", onAbort, { once: true });
+    });
+  const applyFetchedRevocationList = (revocationList: unknown): string | null => {
+    const hasLocalCrl = store!.hasValidLocalRevocationList();
+    if (!revocationList) {
+      if (hasLocalCrl) {
+        opts.log.info("retained valid local CRL (cloud CRL not yet published)");
+        return null;
+      }
+      opts.log.warn("rejected null owner revocation list while owner trust is pinned");
+      return "null_revocation_list";
     }
-    const onAbort = () => {
-      clearTimeout(t);
-      resolve();
-    };
-    const t = setTimeout(() => {
-      opts.stopSignal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    t.unref?.();
-    opts.stopSignal.addEventListener("abort", onAbort, { once: true });
-  });
+    const applied = store!.applyRevocationList(revocationList);
+    if (applied.ok) {
+      opts.log.info("synced owner revocation list on reconnect", { rev: applied.trust.revocationRev });
+      return null;
+    }
+    if (applied.code === "OWNER_REVOCATION_STALE") return null;
+    if (applied.code === "OWNER_UNTRUSTED_SIGNER" && hasLocalCrl) {
+      opts.log.info("retained valid local CRL (cloud CRL signed by different root)");
+      return null;
+    }
+    opts.log.warn("rejected invalid owner revocation list on reconnect", { code: applied.code });
+    return applied.code;
+  };
   const syncOnce = async (syncOpts: { syncEpoch?: number; isPeriodicRefresh?: boolean }): Promise<void> => {
     if (opts.isStopping() || !store?.isPinned()) return;
     const t0 = performance.now();
@@ -72,33 +89,13 @@ export function createOwnerRevocationSyncController(
         });
         if (res.ok) {
           const data = (await res.json()) as { revocationList?: unknown };
-          const hasLocalCrl = store.hasValidLocalRevocationList();
-          let valid = true;
-          if (data.revocationList) {
-            const applied = store.applyRevocationList(data.revocationList);
-            if (applied.ok) {
-              opts.log.info("synced owner revocation list on reconnect", { rev: applied.trust.revocationRev });
-            } else if (applied.code !== "OWNER_REVOCATION_STALE") {
-              if (applied.code === "OWNER_UNTRUSTED_SIGNER" && hasLocalCrl) {
-                opts.log.info("retained valid local CRL (cloud CRL signed by different root)");
-              } else {
-                opts.log.warn("rejected invalid owner revocation list on reconnect", { code: applied.code });
-                lastErrCode = applied.code;
-                valid = false;
-              }
-            }
-          } else if (hasLocalCrl) {
-            opts.log.info("retained valid local CRL (cloud CRL not yet published)");
-          } else {
-            opts.log.warn("rejected null owner revocation list while owner trust is pinned");
-            lastErrCode = "null_revocation_list";
-            valid = false;
-          }
-          if (valid) {
+          const errCode = applyFetchedRevocationList(data.revocationList);
+          if (!errCode) {
             if (syncEpoch > 0) store.markRevocationSyncSucceeded(syncEpoch);
             succeeded = true;
             break;
           }
+          lastErrCode = errCode;
         } else {
           lastErrCode = `http_${res.status}`;
           opts.log.warn("owner revocation sync returned non-ok status", { status: res.status, attempt });
@@ -121,9 +118,7 @@ export function createOwnerRevocationSyncController(
       });
       return;
     }
-    safeTelemetry({
-      kind: "operation", name: "owner_auth.revocation_sync", outcome: "error", errorCode: lastErrCode,
-    });
+    safeTelemetry({ kind: "operation", name: "owner_auth.revocation_sync", outcome: "error", errorCode: lastErrCode });
     if (syncOpts.isPeriodicRefresh && store.hasValidLocalRevocationList()) return;
     if (syncEpoch > 0) store.markRevocationSyncFailed(syncEpoch);
     if (retryTimer !== null) clearTimeout(retryTimer);

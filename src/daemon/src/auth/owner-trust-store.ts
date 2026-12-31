@@ -18,6 +18,7 @@ import {
   OwnerRevocationListSchema,
   buildOwnerSigningInput,
   isBotMessageCertScopes,
+  normalizeOwnerHandle,
   validateOwnerCertStructure,
   type OwnerAuthEnvelope,
   type OwnerAuthErrorCode,
@@ -31,10 +32,6 @@ import {
 } from "../cli/private-json-file.js";
 import {
   CompactOwnerJournal,
-  OWNER_DELIVERY_KEY_MAX_BYTES,
-  OWNER_REPLAY_KEY_MAX_BYTES,
-  OWNER_REPLAY_MAX_ENTRIES,
-  OWNER_SEEN_KEY_MAX_BYTES,
   computeOwnerKeyIdSync,
   computeOwnerPayloadHashSync,
   computeSha256HexSync,
@@ -58,7 +55,6 @@ export {
   computeOwnerKeyIdSync,
   computeOwnerPayloadHashSync,
   computeSha256HexSync,
-  verifyEd25519Signature,
 };
 
 const OWNER_TRUST_MAX_BYTES = 256 * 1024;
@@ -149,6 +145,17 @@ export type OwnerVerifyCommandResult =
 const toPublicMachineAuth = (ma?: OwnerMachineAuthRecord): OwnerMachineAuthPublicInfo | null =>
   ma ? { keyId: ma.keyId, pubKey: ma.pubKey, ...(ma.cert ? { certExpiresAt: ma.cert.expiresAt } : {}) } : null;
 
+export const toMachineBotWireFields = (
+  ma?: OwnerMachineAuthPublicInfo | null,
+): { machineBotKeyId?: string; machineBotPubKey?: string; machineBotCertExpiresAt?: number } =>
+  ma
+    ? {
+        machineBotKeyId: ma.keyId,
+        machineBotPubKey: ma.pubKey,
+        ...(ma.certExpiresAt !== undefined ? { machineBotCertExpiresAt: ma.certExpiresAt } : {}),
+      }
+    : {};
+
 export function stripPrivateMachineAuth(
   trust: OwnerTrustRecord,
 ): Omit<OwnerTrustRecord, "machineAuth"> & {
@@ -163,7 +170,7 @@ const fail = (code: OwnerAuthErrorCode, error: string): OwnerVerifyCommandResult
 const mutFail = (status: 400 | 403 | 409 | 500, code: OwnerAuthErrorCode, error: string): OwnerTrustMutationResult =>
   ({ ok: false, status, code, error });
 const imKey = (botId: string, triggerId: string): string => `${botId}:${triggerId}`;
-const normSender = (s: string): string => s.trim().replace(/^@/, "").toLowerCase();
+const normSender = (s: string): string => normalizeOwnerHandle(s) ?? "";
 const capBotMap = (bots: Record<string, OwnerBotEntry>): Record<string, OwnerBotEntry> => {
   const keys = Object.keys(bots);
   return keys.length > 256 ? Object.fromEntries(keys.slice(-256).map((k) => [k, bots[k]!])) : bots;
@@ -173,7 +180,17 @@ const keyIdMatchesPubKey = (pubKey: string, keyId: string): boolean => {
   return Boolean(imp && computeOwnerKeyIdSync(imp.raw) === keyId);
 };
 
-function toImCeiling(t: DaemonImTriggerConfig): OwnerImPolicyCeiling {
+export type ImPolicyDelta =
+  | { action: "allow_sender"; senderId: string }
+  | { action: "set_enabled"; enabled: boolean };
+
+export function pickImCeilingFields(
+  t: Pick<
+    OwnerImPolicyCeiling,
+    "provider" | "enabled" | "name" | "accessPolicy" | "allowedSenders" | "instruction"
+    | "accountEmail" | "folderOrLabel" | "outboundPolicy" | "readScope"
+  >,
+): OwnerImPolicyCeiling {
   return {
     provider: t.provider, enabled: t.enabled, name: t.name, accessPolicy: t.accessPolicy,
     allowedSenders: [...t.allowedSenders], instruction: t.instruction,
@@ -182,6 +199,24 @@ function toImCeiling(t: DaemonImTriggerConfig): OwnerImPolicyCeiling {
     ...(t.outboundPolicy !== undefined ? { outboundPolicy: t.outboundPolicy } : {}),
     ...(t.readScope !== undefined ? { readScope: t.readScope } : {}),
   };
+}
+
+export function applyImDeltaToCeiling(prev: OwnerImPolicyCeiling, delta: ImPolicyDelta): OwnerImPolicyCeiling {
+  if (delta.action === "set_enabled") return { ...prev, enabled: delta.enabled };
+  const target = normSender(delta.senderId);
+  const allowedSenders = prev.allowedSenders.some((s) => normSender(s) === target)
+    ? prev.allowedSenders
+    : [...prev.allowedSenders, delta.senderId].slice(0, 200);
+  return { ...prev, allowedSenders };
+}
+
+interface OwnerTrustSeedBase {
+  ownerUserId: string;
+  ownerHandle?: string;
+  revocationList?: unknown;
+  seedBotIds?: readonly string[];
+  seedBotProfiles?: Readonly<Record<string, OwnerBotProfilePin>>;
+  seedImTriggers?: readonly DaemonImTriggerConfig[];
 }
 
 function clampTriggerWithCeiling(t: DaemonImTriggerConfig, c: OwnerImPolicyCeiling): DaemonImTriggerConfig | null {
@@ -314,7 +349,7 @@ export class OwnerTrustStore {
       pinnedAt: this.nowFn(), revocationRev: 0, revocationIssuedAt: 0, revocationExpiresAt: 0,
       revokedKeyIds: [], minRequiredRevocationRev: 0, authorizedBots,
       authorizedImPolicies: input.seedImTriggers
-        ? Object.fromEntries(input.seedImTriggers.map((t) => [imKey(t.botId, t.triggerId), toImCeiling(t)]))
+        ? Object.fromEntries(input.seedImTriggers.map((t) => [imKey(t.botId, t.triggerId), pickImCeilingFields(t)]))
         : { ...(input.preserveFrom?.authorizedImPolicies ?? {}) },
       authorizedSchedules: { ...(input.preserveFrom?.authorizedSchedules ?? {}) },
       schedulesSeeded: input.preserveFrom?.schedulesSeeded ?? false,
@@ -328,26 +363,10 @@ export class OwnerTrustStore {
     };
   }
 
-  private consumeReplayNonce(
-    env: Pick<OwnerAuthEnvelope, "scope" | "keyId" | "nonce" | "exp">,
-    nowMs: number,
-  ): OwnerVerifyCommandResult | null {
-    const st = this.journal.load();
-    if (st === "corrupt") return fail("OWNER_REPLAY_CORRUPT", "Owner replay ledger is corrupt.");
-    for (const [k, exp] of st.replayNonces) if (exp <= nowMs) st.replayNonces.delete(k);
-    const replayKey = `${env.scope}\0${env.keyId}\0${env.nonce}`;
-    if (Buffer.byteLength(replayKey, "utf8") > OWNER_REPLAY_KEY_MAX_BYTES) {
-      return fail("OWNER_SIG_MALFORMED", "Owner signature replay key exceeds limit.");
-    }
-    if (st.replayNonces.has(replayKey)) return fail("OWNER_SIG_REPLAYED", "Owner signature nonce already used.");
-    if (st.replayNonces.size >= OWNER_REPLAY_MAX_ENTRIES) {
-      return fail("OWNER_REPLAY_CAPACITY_EXCEEDED", "Owner replay ledger is at capacity.");
-    }
-    const expUntil = (env.exp ?? nowMs) + OWNER_AUTH_CLOCK_SKEW_MS;
-    st.replayNonces.set(replayKey, expUntil);
-    this.journal.queue({ k: "r", id: replayKey, e: expUntil });
-    this.journal.flush(nowMs);
-    return null;
+  private markRevSynced(): void {
+    this.revSyncEpoch += 1;
+    this.revSyncState = "synced";
+    this.revSyncCompleted = true;
   }
 
   beginRevocationSyncEpoch(): number {
@@ -438,40 +457,7 @@ export class OwnerTrustStore {
     iatMs: number,
     opts?: { deferFlush?: boolean },
   ): { ok: true } | { ok: false; code: "OWNER_SIG_REPLAYED" | "OWNER_REPLAY_CORRUPT" } {
-    const chLower = channel.trim().toLowerCase();
-    const seenKey = `${actorKey}:${clientMsgId}`;
-    const deliveryKey = `${actorKey}:${chLower}:${seq}`;
-    const watermarkKey = `${actorKey}\0${chLower}`;
-    if (
-      !clientMsgId
-      || Buffer.byteLength(seenKey, "utf8") > OWNER_SEEN_KEY_MAX_BYTES
-      || !chLower
-      || Buffer.byteLength(deliveryKey, "utf8") > OWNER_DELIVERY_KEY_MAX_BYTES
-      || Buffer.byteLength(watermarkKey, "utf8") > OWNER_DELIVERY_KEY_MAX_BYTES
-    ) {
-      return { ok: false, code: "OWNER_REPLAY_CORRUPT" };
-    }
-    const seqNum = /^#[1-9]\d{0,11}$/.test(seq) ? Number.parseInt(seq.slice(1), 10) : Number.NaN;
-    if (!Number.isSafeInteger(seqNum) || seqNum <= 0) {
-      return { ok: false, code: "OWNER_REPLAY_CORRUPT" };
-    }
-    const st = this.journal.load();
-    if (st === "corrupt") return { ok: false, code: "OWNER_REPLAY_CORRUPT" };
-    const maxAcked = st.ackedWatermarks.get(watermarkKey) ?? 0;
-    if (maxAcked >= seqNum) {
-      return { ok: false, code: "OWNER_SIG_REPLAYED" };
-    }
-    const existing = st.seenMsgs.get(seenKey);
-    if (existing !== undefined) {
-      if (existing.acked) return { ok: false, code: "OWNER_SIG_REPLAYED" };
-      return existing.deliveryKey === deliveryKey ? { ok: true } : { ok: false, code: "OWNER_SIG_REPLAYED" };
-    }
-    if (iatMs <= st.evictedBeforeIat) return { ok: false, code: "OWNER_SIG_REPLAYED" };
-    st.seenMsgs.set(seenKey, { deliveryKey, iat: iatMs });
-    this.journal.queue({ k: "m", id: seenKey, d: deliveryKey, t: iatMs });
-    this.journal.evictSeenIfFull(st);
-    if (!opts?.deferFlush) this.journal.flush();
-    return { ok: true };
+    return this.journal.checkAndRecordInboxSeen(actorKey, clientMsgId, channel, seq, iatMs, opts);
   }
 
   recordInboxAckedCursors(
@@ -480,24 +466,7 @@ export class OwnerTrustStore {
     nowMs = this.nowFn(),
   ): void {
     if (!this.isPinned() || cursors.length === 0) return;
-    const st = this.journal.load();
-    if (st === "corrupt") return;
-    const maxByChannel = new Map<string, number>();
-    for (const c of cursors) {
-      const ch = c.channel.trim().toLowerCase();
-      if (!ch || !Number.isSafeInteger(c.seq) || c.seq <= 0) continue;
-      maxByChannel.set(ch, Math.max(maxByChannel.get(ch) ?? 0, c.seq));
-    }
-    if (maxByChannel.size === 0) return;
-    let queued = false;
-    for (const [ch, seq] of maxByChannel) {
-      const key = `${actorKey}\0${ch}`;
-      if (Buffer.byteLength(key, "utf8") <= OWNER_DELIVERY_KEY_MAX_BYTES
-        && this.journal.setAckWatermark(st, key, seq)) {
-        queued = true;
-      }
-    }
-    if (queued) this.journal.flush(nowMs);
+    this.journal.recordAckedCursors(actorKey, cursors, nowMs);
   }
 
   getStatus(): OwnerTrustStatus {
@@ -598,8 +567,39 @@ export class OwnerTrustStore {
     };
   }
 
-  bumpMinRequiredRevocationRev(rev: number): void {
-    this.updatePinnedTrust((t) => (rev > t.minRequiredRevocationRev ? { ...t, minRequiredRevocationRev: rev } : null));
+  verifyEnvelopeSignature(
+    env: Pick<OwnerAuthEnvelope, "keyId" | "pubKey" | "cert" | "sig" | "minRevocationRev">,
+    trust: OwnerTrustRecord,
+    expectedScope: OwnerAuthScope,
+    signingInput: string,
+    nowMs: number,
+    opts?: { skipRevBump?: boolean },
+  ): { ok: true; signerKind: "root" | "delegated" } | { ok: false; code: OwnerAuthErrorCode; error: string } {
+    const signerKind: "root" | "delegated" = env.cert ? "delegated" : "root";
+    const verifyPubKey = env.cert ? env.cert.devicePubKey : trust.ownerRootPubKey;
+    if (!env.cert) {
+      if (env.keyId !== trust.rootKeyId || (env.pubKey && env.pubKey !== trust.ownerRootPubKey)) {
+        return { ok: false, code: "OWNER_UNTRUSTED_SIGNER", error: "Signer does not match pinned owner root key." };
+      }
+    } else {
+      const certVerdict = this.verifyCertAgainstTrust(
+        env.cert,
+        trust,
+        { keyId: env.keyId, pubKey: env.pubKey, scope: expectedScope, minRevocationRev: env.minRevocationRev },
+        nowMs,
+      );
+      if (!certVerdict.ok) return certVerdict;
+    }
+    if (!verifyEd25519Signature(verifyPubKey, signingInput, env.sig)) {
+      return { ok: false, code: "OWNER_SIG_INVALID", error: "Invalid ownerAuth signature." };
+    }
+    if (
+      !opts?.skipRevBump && signerKind === "root"
+      && env.minRevocationRev !== undefined && env.minRevocationRev > trust.minRequiredRevocationRev
+    ) {
+      this.writeTrustAtomic({ ...trust, minRequiredRevocationRev: env.minRevocationRev });
+    }
+    return { ok: true, signerKind };
   }
 
   isBotAuthorized(botId: string): boolean {
@@ -646,28 +646,17 @@ export class OwnerTrustStore {
     const key = imKey(trigger.botId, trigger.triggerId);
     this.updatePinnedTrust((t) => ({
       ...t,
-      authorizedImPolicies: { ...t.authorizedImPolicies, [key]: toImCeiling(trigger) },
+      authorizedImPolicies: { ...t.authorizedImPolicies, [key]: pickImCeilingFields(trigger) },
     }));
   }
 
-  applyAuthorizedImDelta(
-    botId: string,
-    triggerId: string,
-    delta: { action: "allow_sender"; senderId: string } | { action: "set_enabled"; enabled: boolean },
-  ): OwnerImPolicyCeiling | null {
+  applyAuthorizedImDelta(botId: string, triggerId: string, delta: ImPolicyDelta): OwnerImPolicyCeiling | null {
     let updated: OwnerImPolicyCeiling | null = null;
     const key = imKey(botId, triggerId);
     this.updatePinnedTrust((t) => {
       const prev = t.authorizedImPolicies[key];
       if (!prev) return null;
-      updated = delta.action === "set_enabled"
-        ? { ...prev, enabled: delta.enabled }
-        : {
-            ...prev,
-            allowedSenders: prev.allowedSenders.some((s) => normSender(s) === normSender(delta.senderId))
-              ? prev.allowedSenders
-              : [...prev.allowedSenders, delta.senderId].slice(0, 200),
-          };
+      updated = applyImDeltaToCeiling(prev, delta);
       return { ...t, authorizedImPolicies: { ...t.authorizedImPolicies, [key]: updated } };
     });
     return updated;
@@ -735,17 +724,10 @@ export class OwnerTrustStore {
     return out;
   }
 
-  private seedTrust(mode: "bootstrap" | "rebind", input: {
-    ownerUserId: string;
-    pubKey: string;
-    ownerHandle?: string;
-    revocationList?: unknown;
-    oldRootAuth?: unknown;
-    nativeConfirmed?: boolean;
-    seedBotIds?: readonly string[];
-    seedBotProfiles?: Readonly<Record<string, OwnerBotProfilePin>>;
-    seedImTriggers?: readonly DaemonImTriggerConfig[];
-  }): OwnerTrustMutationResult {
+  private seedTrust(
+    mode: "bootstrap" | "rebind",
+    input: OwnerTrustSeedBase & { pubKey: string; oldRootAuth?: unknown; nativeConfirmed?: boolean },
+  ): OwnerTrustMutationResult {
     const ownerUserId = input.ownerUserId.trim();
     if (!ownerUserId || ownerUserId.length > 128) return mutFail(400, "OWNER_INVALID_INPUT", "Invalid ownerUserId.");
     const imp = importEd25519PubKey(input.pubKey);
@@ -811,29 +793,13 @@ export class OwnerTrustStore {
     return { ok: true, status: 200, trust: record };
   }
 
-  bootstrap(input: {
-    ownerUserId: string;
-    ownerRootPubKey: string;
-    ownerHandle?: string;
-    revocationList?: unknown;
-    seedBotIds?: readonly string[];
-    seedBotProfiles?: Readonly<Record<string, OwnerBotProfilePin>>;
-    seedImTriggers?: readonly DaemonImTriggerConfig[];
-  }): OwnerTrustMutationResult {
+  bootstrap(input: OwnerTrustSeedBase & { ownerRootPubKey: string }): OwnerTrustMutationResult {
     return this.seedTrust("bootstrap", { ...input, pubKey: input.ownerRootPubKey });
   }
 
-  rebind(input: {
-    ownerUserId: string;
-    newOwnerRootPubKey: string;
-    ownerHandle?: string;
-    revocationList?: unknown;
-    oldRootAuth?: unknown;
-    nativeConfirmed?: boolean;
-    seedBotIds?: readonly string[];
-    seedBotProfiles?: Readonly<Record<string, OwnerBotProfilePin>>;
-    seedImTriggers?: readonly DaemonImTriggerConfig[];
-  }): OwnerTrustMutationResult {
+  rebind(
+    input: OwnerTrustSeedBase & { newOwnerRootPubKey: string; oldRootAuth?: unknown; nativeConfirmed?: boolean },
+  ): OwnerTrustMutationResult {
     return this.seedTrust("rebind", { ...input, pubKey: input.newOwnerRootPubKey });
   }
 
@@ -847,7 +813,8 @@ export class OwnerTrustStore {
     const { trust } = s;
     if (list.ownerUserId !== trust.ownerUserId) return mutFail(403, "OWNER_USER_MISMATCH", "ownerUserId mismatch.");
     if (list.issuerKeyId !== trust.rootKeyId) return mutFail(403, "OWNER_UNTRUSTED_SIGNER", "issuerKeyId mismatch.");
-    if (list.issuedAt > this.nowFn() + OWNER_AUTH_CLOCK_SKEW_MS) {
+    const nowMs = this.nowFn();
+    if (list.issuedAt > nowMs + OWNER_AUTH_CLOCK_SKEW_MS) {
       return mutFail(400, "OWNER_CLOCK_SKEW", "Revocation list issuedAt is in the future.");
     }
     if (list.expiresAt < list.issuedAt || list.expiresAt - list.issuedAt > OWNER_REVOCATION_MAX_TTL_MS) {
@@ -860,23 +827,14 @@ export class OwnerTrustStore {
     }
     const sameRev = list.rev === trust.revocationRev;
     const dedupIds = [...new Set(list.revokedKeyIds)];
-    const sameRevokedKeys = dedupIds.length === trust.revokedKeyIds.length
+    const samePayload = sameRev && list.issuedAt === trust.revocationIssuedAt
+      && list.expiresAt === trust.revocationExpiresAt && dedupIds.length === trust.revokedKeyIds.length
       && dedupIds.every((id) => trust.revokedKeyIds.includes(id));
-    if (
-      sameRev
-      && list.issuedAt === trust.revocationIssuedAt
-      && list.expiresAt === trust.revocationExpiresAt
-      && sameRevokedKeys
-    ) {
-      if (list.expiresAt > this.nowFn() + OWNER_AUTH_CLOCK_SKEW_MS) {
-        this.revSyncEpoch += 1;
-        this.revSyncState = "synced";
-        this.revSyncCompleted = true;
-      }
+    if (samePayload) {
+      if (list.expiresAt > nowMs + OWNER_AUTH_CLOCK_SKEW_MS) this.markRevSynced();
       return { ok: true, status: 200, trust };
     }
-    const fresherSameRev = sameRev
-      && list.issuedAt >= trust.revocationIssuedAt
+    const fresherSameRev = sameRev && list.issuedAt >= trust.revocationIssuedAt
       && list.expiresAt >= trust.revocationExpiresAt
       && (list.issuedAt > trust.revocationIssuedAt || list.expiresAt > trust.revocationExpiresAt);
     if (list.rev < trust.revocationRev || (sameRev && !fresherSameRev)) {
@@ -887,12 +845,10 @@ export class OwnerTrustStore {
       revocationRev: list.rev,
       revocationIssuedAt: list.issuedAt,
       revocationExpiresAt: list.expiresAt,
-      revokedKeyIds: [...new Set(list.revokedKeyIds)],
+      revokedKeyIds: dedupIds,
     };
     this.writeTrustAtomic(next);
-    this.revSyncEpoch += 1;
-    this.revSyncState = "synced";
-    this.revSyncCompleted = true;
+    this.markRevSynced();
     return { ok: true, status: 200, trust: next };
   }
 
@@ -959,27 +915,16 @@ export class OwnerTrustStore {
     }
     const { trust } = state;
     if (env.ownerUserId !== trust.ownerUserId) return fail("OWNER_USER_MISMATCH", "Envelope ownerUserId mismatch.");
-    const signerKind: "root" | "delegated" = env.cert ? "delegated" : "root";
-    const verifyPubKey = env.cert ? env.cert.devicePubKey : trust.ownerRootPubKey;
-    if (!env.cert) {
-      if (envPubKey !== trust.ownerRootPubKey || env.keyId !== trust.rootKeyId) {
-        return fail("OWNER_UNTRUSTED_SIGNER", "Signer does not match pinned owner root key.");
-      }
-    } else {
-      const certVerdict = this.verifyCertAgainstTrust(env.cert, trust, {
-        keyId: env.keyId, pubKey: envPubKey, scope: input.expectedScope, minRevocationRev: env.minRevocationRev,
-      }, nowMs);
-      if (!certVerdict.ok) return fail(certVerdict.code, certVerdict.error);
-    }
-    if (!verifyEd25519Signature(verifyPubKey, ctrlInput, env.sig)) {
-      return fail("OWNER_SIG_INVALID", "Invalid ownerAuth signature.");
-    }
-    const replayErr = this.consumeReplayNonce(env, nowMs);
+    const sigVerdict = this.verifyEnvelopeSignature(env, trust, input.expectedScope, ctrlInput, nowMs, {
+      skipRevBump: true,
+    });
+    if (!sigVerdict.ok) return sigVerdict;
+    const replayErr = this.journal.consumeReplayNonce(env, nowMs);
     if (replayErr) return replayErr;
-    if (signerKind === "root" && env.minRevocationRev !== undefined
+    if (sigVerdict.signerKind === "root" && env.minRevocationRev !== undefined
       && env.minRevocationRev > trust.minRequiredRevocationRev) {
       this.writeTrustAtomic({ ...trust, minRequiredRevocationRev: env.minRevocationRev });
     }
-    return { ok: true, mode: "enforced", signerKind, keyId: env.keyId };
+    return { ok: true, mode: "enforced", signerKind: sigVerdict.signerKind, keyId: env.keyId };
   }
 }

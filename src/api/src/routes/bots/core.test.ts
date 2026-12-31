@@ -7,6 +7,7 @@ import {
   makeHumanSession,
   makeMockDbServices,
   makeRunnerKeyAuth,
+  makeSampleOwnerAuth,
   mockSharedDbQueries,
 } from "../route-test-helpers"
 
@@ -1193,20 +1194,7 @@ describe("community bots core routes", () => {
   })
 
   it("skips remote teardown when allowRemoteMachines is false and never forwards bot:delete auth", async () => {
-    const deleteAuth = {
-      v: 1 as const,
-      alg: "ed25519" as const,
-      keyId: "A".repeat(22),
-      pubKey: "B".repeat(43),
-      ownerUserId: "owner-1",
-      machineId: "mach-1",
-      scope: "bot:delete" as const,
-      nonce: "N".repeat(24),
-      iat: 1_700_000_000_000,
-      exp: 1_700_000_060_000,
-      payloadHash: "a".repeat(64),
-      sig: "C".repeat(86),
-    }
+    const deleteAuth = makeSampleOwnerAuth({ keyId: "A".repeat(22), pubKey: "B".repeat(43), scope: "bot:delete" })
     q.communityBot.listBotServerMemberships.mockResolvedValue([])
     q.communityBot.listBotChannelFollowTargets.mockResolvedValue([])
     q.communityBot.listBotScheduleEventIds.mockResolvedValue([])
@@ -1217,35 +1205,22 @@ describe("community bots core routes", () => {
       { id: "mach-2", status: "online" },
     ])
 
-    // 1. allowRemoteMachines === false -> 0 local_clones:teardown_remote pushes
-    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(
-      makeOwnedBot({ id: "bot-1", machineId: "mach-1", allowRemoteMachines: false }),
-    )
-    const ws1 = makeWsRecorder()
-    const exec1 = makeExecutionCtx()
-    const res1 = await req.human("DELETE", `${BOTS_PATH}/bot-1`, {
-      body: { ownerAuth: deleteAuth },
-      env: ws1.env,
-      execCtx: exec1.ctx,
-    })
-    await exec1.flush()
-    expect(res1.status).toBe(204)
-    expect(ws1.bodies().filter((b) => b.type === "local_clones:teardown_remote")).toEqual([])
+    const runDelete = async (allowRemoteMachines: boolean) => {
+      q.communityBot.getBotOwnedBy.mockResolvedValueOnce(
+        makeOwnedBot({ id: "bot-1", machineId: "mach-1", allowRemoteMachines }),
+      )
+      const ws = makeWsRecorder()
+      const exec = makeExecutionCtx()
+      const res = await req.human("DELETE", `${BOTS_PATH}/bot-1`, {
+        body: { ownerAuth: deleteAuth }, env: ws.env, execCtx: exec.ctx,
+      })
+      await exec.flush()
+      expect(res.status).toBe(204)
+      return ws.bodies().filter((b) => b.type === "local_clones:teardown_remote")
+    }
 
-    // 2. allowRemoteMachines === true -> teardown frame MUST NOT receive bot:delete ownerAuth
-    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(
-      makeOwnedBot({ id: "bot-1", machineId: "mach-1", allowRemoteMachines: true }),
-    )
-    const ws2 = makeWsRecorder()
-    const exec2 = makeExecutionCtx()
-    const res2 = await req.human("DELETE", `${BOTS_PATH}/bot-1`, {
-      body: { ownerAuth: deleteAuth },
-      env: ws2.env,
-      execCtx: exec2.ctx,
-    })
-    await exec2.flush()
-    expect(res2.status).toBe(204)
-    const teardownFrames = ws2.bodies().filter((b) => b.type === "local_clones:teardown_remote")
+    expect(await runDelete(false)).toEqual([])
+    const teardownFrames = await runDelete(true)
     expect(teardownFrames).toHaveLength(1)
     expect(teardownFrames[0]?.ownerAuth).toBeUndefined()
   })

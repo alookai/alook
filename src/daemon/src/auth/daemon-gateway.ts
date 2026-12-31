@@ -19,6 +19,7 @@ import {
   OWNER_MSG_SIG_CAPABILITY,
   OWNER_SIG_ENFORCED_CAPABILITY,
   OWNER_SIG_VERIFY_CAPABILITY,
+  normalizeOwnerHandle,
   normalizeOwnerSignedPayload,
   type OwnerAuthErrorCode,
   type OwnerAuthScope,
@@ -34,6 +35,7 @@ import {
   type PeerKeyPinStore,
   type TunnelReplayGuard,
 } from "../clones/e2ee-trust.js";
+import { parsePositiveSeq } from "../credentials/inbox-ack-beacon-store.js";
 import {
   isValidLocalMachineId,
   type MachineTunnelReqFrame,
@@ -56,7 +58,10 @@ import {
 } from "./owner-revocation-sync.js";
 import {
   OwnerTrustStore,
+  pickImCeilingFields,
   stripPrivateMachineAuth,
+  toMachineBotWireFields,
+  type ImPolicyDelta,
   type OwnerBotProfilePin,
   type OwnerImPolicyCeiling,
   type OwnerTrustMutationResult,
@@ -67,6 +72,12 @@ export const LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV = "ALOOK_DESKTOP_NATIVE_REBIN
 export const LOCAL_BRIDGE_NATIVE_REBIND_HEADER = "x-alook-native-rebind-secret";
 const MIN_NATIVE_REBIND_SECRET_LEN = 32;
 
+function timingSafeEqualUtf8(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  return bufA.byteLength === bufB.byteLength && crypto.timingSafeEqual(bufA, bufB);
+}
+
 function isNativeRebindAuthorized(
   req: Pick<http.IncomingMessage, "headers">,
   secretOrEnv: string | Readonly<Record<string, string | undefined>> = process.env,
@@ -76,10 +87,7 @@ function isNativeRebindAuthorized(
   if (!expected || expected.length < MIN_NATIVE_REBIND_SECRET_LEN) return false;
   const raw = req.headers[LOCAL_BRIDGE_NATIVE_REBIND_HEADER];
   const supplied = Array.isArray(raw) ? raw[0] : raw;
-  if (typeof supplied !== "string" || !supplied) return false;
-  const a = Buffer.from(supplied, "utf8");
-  const b = Buffer.from(expected, "utf8");
-  return a.byteLength === b.byteLength && crypto.timingSafeEqual(a, b);
+  return typeof supplied === "string" && supplied.length > 0 && timingSafeEqualUtf8(supplied, expected);
 }
 
 export type DaemonWsIngressPolicy =
@@ -186,7 +194,7 @@ export async function gateRemoteTunnelIngress(
   return null;
 }
 
-const normSender = (s: string): string => s.trim().replace(/^@/, "").toLowerCase();
+const normSender = (s: string): string => normalizeOwnerHandle(s) ?? "";
 
 function isImConfigSyncWidening(
   prev: Pick<
@@ -215,81 +223,71 @@ function isImConfigSyncWidening(
 }
 
 type GuardSpec = { scope: OwnerAuthScope; payload: unknown; alts?: unknown[]; requireMachineId?: boolean };
+const ctrl = (
+  scope: OwnerAuthScope,
+  payload: unknown,
+  extra?: Pick<GuardSpec, "alts" | "requireMachineId">,
+): GuardSpec => ({ scope, payload, ...extra });
+
 const CONTROL_SPECS: Readonly<
   Record<string, (store: OwnerTrustStore, cmd: HostCommand, prevIm?: DaemonImTriggerConfig) => GuardSpec | null>
 > = {
   "pii:manage": (_s, raw) => {
     const c = raw as PiiCommand;
     return c.operation.action === "remove" || (c.operation.action === "setEnabled" && !c.operation.enabled)
-      ? { scope: "pii:manage", payload: { type: "pii:manage", botId: c.botId, operation: c.operation } } : null;
+      ? ctrl("pii:manage", { type: "pii:manage", botId: c.botId, operation: c.operation })
+      : null;
   },
   "local_triggers:manage": (_s, raw) => {
     const c = raw as LocalTriggerCommand;
     return c.operation.action === "list"
       ? null
-      : {
-          scope: "local_triggers:manage",
-          payload: { type: "local_triggers:manage", botId: c.botId, operation: c.operation },
-        };
+      : ctrl("local_triggers:manage", { type: "local_triggers:manage", botId: c.botId, operation: c.operation });
   },
   "accounts:manage": (_s, raw) => {
     const c = raw as MachineAccountsManageCommand;
     return c.operation.type === "list"
       ? null
-      : { scope: "accounts:manage", payload: { type: "accounts:manage", operation: c.operation } };
+      : ctrl("accounts:manage", { type: "accounts:manage", operation: c.operation });
   },
   "email:approve_send": (_s, raw) => {
     const { botId, approvalId, decision, digest } = raw as EmailApproveSendCommand;
-    return {
-      scope: "email:approve_send",
-      payload: { type: "email:approve_send", botId, approvalId, decision, digest },
-    };
+    return ctrl("email:approve_send", { type: "email:approve_send", botId, approvalId, decision, digest });
   },
   "email:connect": (_s, raw) => {
     const { botId, triggerId, provider, accountEmail } = raw as EmailConnectCommand;
-    return { scope: "email:connect", payload: { type: "email:connect", botId, triggerId, provider, accountEmail } };
+    return ctrl("email:connect", { type: "email:connect", botId, triggerId, provider, accountEmail });
   },
   "im:qr_start": (_s, raw) => {
     const { botId, triggerId, provider } = raw as ImQrStartCommand;
-    return { scope: "im:qr_start", payload: { type: "im:qr_start", botId, triggerId, provider } };
+    return ctrl("im:qr_start", { type: "im:qr_start", botId, triggerId, provider });
   },
-  "local_clones:teardown_remote": (_s, raw) => ({
-    scope: "local_clones:teardown_remote",
-    payload: { type: "local_clones:teardown_remote", agentId: (raw as LocalClonesTeardownRemoteCommand).agentId },
-    requireMachineId: false,
-  }),
+  "local_clones:teardown_remote": (_s, raw) => ctrl(
+    "local_clones:teardown_remote",
+    { type: "local_clones:teardown_remote", agentId: (raw as LocalClonesTeardownRemoteCommand).agentId },
+    { requireMachineId: false },
+  ),
   "diagnostics:collect": (_s, raw) => {
     const { agentId, reportId, clientNonce } = raw as DiagnosticCollectCommand;
     return clientNonce
-      ? {
-          scope: "diagnostics:collect",
-          payload: { type: "diagnostics:collect", agentId, clientNonce },
+      ? ctrl("diagnostics:collect", { type: "diagnostics:collect", agentId, clientNonce }, {
           alts: [{ type: "diagnostics:collect", reportId, agentId }],
-        }
-      : { scope: "diagnostics:collect", payload: { type: "diagnostics:collect", reportId, agentId } };
+        })
+      : ctrl("diagnostics:collect", { type: "diagnostics:collect", reportId, agentId });
   },
-  "machine:update": (store) => ({
-    scope: "machine:update",
-    payload: { type: "machine:update", machineId: store.machineId },
-  }),
-  "machine:update_runtime": (store, raw) => ({
-    scope: "machine:update",
-    payload: {
-      type: "machine:update_runtime",
-      machineId: store.machineId,
-      runtimeId: (raw as MachineUpdateRuntimeCommand).runtimeId,
-    },
+  "machine:update": (store) => ctrl("machine:update", { type: "machine:update", machineId: store.machineId }),
+  "machine:update_runtime": (store, raw) => ctrl("machine:update", {
+    type: "machine:update_runtime",
+    machineId: store.machineId,
+    runtimeId: (raw as MachineUpdateRuntimeCommand).runtimeId,
   }),
   "bot:added": (_s, raw) => {
     const c = raw as Extract<HostCommand, { type: "bot:added" }>;
-    return {
-      scope: "bot:bind",
-      payload: {
-        type: "bot:added", botId: c.botId, name: c.name ?? "",
-        ...(c.description !== undefined ? { description: c.description } : {}),
-        ...(c.seedMemoryMd !== undefined ? { seedMemoryMd: c.seedMemoryMd } : {}),
-      },
-    };
+    return ctrl("bot:bind", {
+      type: "bot:added", botId: c.botId, name: c.name ?? "",
+      ...(c.description !== undefined ? { description: c.description } : {}),
+      ...(c.seedMemoryMd !== undefined ? { seedMemoryMd: c.seedMemoryMd } : {}),
+    });
   },
   "im:config_sync": (store, raw, prevIm) => {
     const c = raw as ImConfigSyncCommand;
@@ -297,7 +295,7 @@ const CONTROL_SPECS: Readonly<
     if (!isImConfigSyncWidening(prev, c)) return null;
     if (c.action === "allow_sender" || c.action === "set_enabled" || c.action === "delete") {
       const { ownerAuth: _o, ...rest } = c;
-      return { scope: "im:policy", payload: rest };
+      return ctrl("im:policy", rest);
     }
     const { type: _t, triggerId, ownerAuth: _o, name, ...base } = c;
     const withName = name !== undefined ? { ...base, name } : base;
@@ -310,11 +308,11 @@ const CONTROL_SPECS: Readonly<
           ]
         : []),
     ];
-    return {
-      scope: "im:policy",
-      payload: normalizeOwnerSignedPayload({ type: "im:config_sync", ...withName, triggerId }),
-      ...(alts.length > 0 ? { alts } : {}),
-    };
+    return ctrl(
+      "im:policy",
+      normalizeOwnerSignedPayload({ type: "im:config_sync", ...withName, triggerId }),
+      alts.length > 0 ? { alts } : undefined,
+    );
   },
 };
 
@@ -358,9 +356,6 @@ export class DaemonGateway {
   }
 
   isPinned(): boolean { return this.store?.isPinned() === true; }
-  hasValidLocalRevocationList(nowMs?: number): boolean {
-    return this.store?.hasValidLocalRevocationList(nowMs) === true;
-  }
   tagPinnedServerFields(body: Record<string, unknown>, kind: "properties" | "channels"): boolean {
     return this.isPinned() ? tagPinnedServerFields(body, kind) : false;
   }
@@ -378,16 +373,7 @@ export class DaemonGateway {
     const capabilities: string[] = [OWNER_SIG_VERIFY_CAPABILITY, OWNER_MSG_SIG_CAPABILITY];
     if (this.store?.isPinned()) capabilities.push(OWNER_SIG_ENFORCED_CAPABILITY);
     const ma = this.store?.ensureMachineAuthKey() ?? this.store?.getMachineAuthPublicInfo();
-    return {
-      capabilities,
-      ...(ma
-        ? {
-            machineBotKeyId: ma.keyId,
-            machineBotPubKey: ma.pubKey,
-            ...(ma.certExpiresAt !== undefined ? { machineBotCertExpiresAt: ma.certExpiresAt } : {}),
-          }
-        : {}),
-    };
+    return { capabilities, ...toMachineBotWireFields(ma) };
   }
 
   // ── Boundary 2: Cloud Background Sync ──
@@ -403,9 +389,6 @@ export class DaemonGateway {
   removeSyncedBot(botId: string, opts?: { deleted?: boolean }): void {
     if (!this.store?.isPinned() || opts?.deleted) this.store?.removeAuthorizedBot(botId);
   }
-  applyRevocationSync(rawList: unknown): OwnerTrustMutationResult | null {
-    return this.store ? this.store.applyRevocationList(rawList) : null;
-  }
 
   createRevocationSyncController(
     opts: RevocationSyncControllerOpts,
@@ -415,11 +398,7 @@ export class DaemonGateway {
   clampImTriggers(triggers: readonly DaemonImTriggerConfig[]): DaemonImTriggerConfig[] {
     return this.store ? this.store.clampImTriggersForPullSync(triggers) : [...triggers];
   }
-  applyAuthorizedImDelta(
-    botId: string,
-    triggerId: string,
-    delta: { action: "allow_sender"; senderId: string } | { action: "set_enabled"; enabled: boolean },
-  ): OwnerImPolicyCeiling | null {
+  applyAuthorizedImDelta(botId: string, triggerId: string, delta: ImPolicyDelta): OwnerImPolicyCeiling | null {
     return this.store?.applyAuthorizedImDelta(botId, triggerId, delta) ?? null;
   }
   recordAuthorizedImPolicy(trigger: DaemonImTriggerConfig): void {
@@ -478,6 +457,17 @@ export class DaemonGateway {
   recordInboxAckedCursors(agentId: string, cursors: ReadonlyArray<{ channel: string; seq: number }>): void {
     this.store?.recordInboxAckedCursors(agentId, cursors);
   }
+  recordDeliveredOwnerCursors(actorKey: string, messages: readonly Message[]): void {
+    if (!this.store?.isPinned()) return;
+    const cursors: Array<{ channel: string; seq: number }> = [];
+    for (const m of messages) {
+      if (!m || typeof m !== "object" || typeof m.channel !== "string" || typeof m.seq !== "string") continue;
+      if (m.relation !== "owner" && m.relation !== "household_bot") continue;
+      const seq = parsePositiveSeq(m.seq);
+      if (seq !== null) cursors.push({ channel: m.channel, seq });
+    }
+    if (cursors.length > 0) this.recordInboxAckedCursors(actorKey, cursors);
+  }
   sanitizeHistoryJsonBody(
     body: Record<string, unknown>,
   ): { ok: true; changed: boolean } | { ok: false; error: string } {
@@ -530,18 +520,20 @@ export class DaemonGateway {
       const [clamped] = this.store.clampImTriggersForPullSync([{
         triggerId: w.id,
         botId: typeof w.botId === "string" ? w.botId : defaultBotId,
-        provider: w.provider,
-        name: typeof w.name === "string" ? w.name : "",
-        enabled: w.enabled === true,
-        accessPolicy: w.accessPolicy === "anyone" ? "anyone" : "allowlist",
-        allowedSenders: Array.isArray(w.allowedSenders)
-          ? w.allowedSenders.filter((s): s is string => typeof s === "string") : [],
-        instruction: typeof w.instruction === "string" ? w.instruction : "",
-        ...(w.accountEmail !== undefined ? { accountEmail: w.accountEmail as string | null } : {}),
-        ...(typeof w.folderOrLabel === "string" ? { folderOrLabel: w.folderOrLabel } : {}),
-        ...(w.outboundPolicy === "auto_send" || w.outboundPolicy === "approval_required"
-          ? { outboundPolicy: w.outboundPolicy } : {}),
-        ...(w.readScope === "folder" || w.readScope === "allowed_senders" ? { readScope: w.readScope } : {}),
+        ...pickImCeilingFields({
+          provider: w.provider,
+          name: typeof w.name === "string" ? w.name : "",
+          enabled: w.enabled === true,
+          accessPolicy: w.accessPolicy === "anyone" ? "anyone" : "allowlist",
+          allowedSenders: Array.isArray(w.allowedSenders)
+            ? w.allowedSenders.filter((s): s is string => typeof s === "string") : [],
+          instruction: typeof w.instruction === "string" ? w.instruction : "",
+          ...(w.accountEmail !== undefined ? { accountEmail: w.accountEmail as string | null } : {}),
+          ...(typeof w.folderOrLabel === "string" ? { folderOrLabel: w.folderOrLabel } : {}),
+          ...(w.outboundPolicy === "auto_send" || w.outboundPolicy === "approval_required"
+            ? { outboundPolicy: w.outboundPolicy } : {}),
+          ...(w.readScope === "folder" || w.readScope === "allowed_senders" ? { readScope: w.readScope } : {}),
+        }),
       }]);
       modified = true;
       if (!clamped) continue;
@@ -596,22 +588,19 @@ export class DaemonGateway {
     if (args.method !== "POST" || !args.record) return { status: 404, body: { error: "not found" } };
     const t0 = performance.now();
     const { record } = args;
+    const str = (k: string): string => (typeof record[k] === "string" ? (record[k] as string).trim() : "");
     const daemonOwner = args.daemonOwnerUserId?.trim() ?? "";
-    const bodyOwner = typeof record.ownerUserId === "string" ? record.ownerUserId.trim() : "";
+    const bodyOwner = str("ownerUserId");
     let outcome: OwnerTrustMutationResult;
     let readyChanged = false;
     let trustRootChanged = false;
     if (args.pathname === "/v1/owner-trust/bootstrap" || args.pathname === "/v1/owner-trust/rebind") {
-      if (bodyOwner && daemonOwner) {
-        const a = Buffer.from(bodyOwner, "utf8");
-        const b = Buffer.from(daemonOwner, "utf8");
-        if (a.byteLength !== b.byteLength || !crypto.timingSafeEqual(a, b)) {
-          this.emitReject("owner_auth.bridge_reject", args.pathname, "OWNER_USER_MISMATCH");
-          return { status: 403, body: { ok: false, code: "OWNER_USER_MISMATCH", error: "ownerUserId mismatch" } };
-        }
+      if (bodyOwner && daemonOwner && !timingSafeEqualUtf8(bodyOwner, daemonOwner)) {
+        this.emitReject("owner_auth.bridge_reject", args.pathname, "OWNER_USER_MISMATCH");
+        return { status: 403, body: { ok: false, code: "OWNER_USER_MISMATCH", error: "ownerUserId mismatch" } };
       }
       const seeds = args.getSeeds?.();
-      const ownerHandle = typeof record.ownerHandle === "string" ? record.ownerHandle.trim() : "";
+      const ownerHandle = str("ownerHandle");
       const common = {
         ownerUserId: bodyOwner || daemonOwner,
         ...(ownerHandle ? { ownerHandle } : {}),
@@ -624,13 +613,11 @@ export class DaemonGateway {
             }
           : {}),
       };
-      const rawPub = typeof record.ownerRootPubKey === "string" ? record.ownerRootPubKey.trim() : "";
-      const rawNewPub = typeof record.newOwnerRootPubKey === "string" ? record.newOwnerRootPubKey.trim() : "";
       outcome = args.pathname === "/v1/owner-trust/bootstrap"
-        ? store.bootstrap({ ...common, ownerRootPubKey: rawPub })
+        ? store.bootstrap({ ...common, ownerRootPubKey: str("ownerRootPubKey") })
         : store.rebind({
             ...common,
-            newOwnerRootPubKey: rawNewPub,
+            newOwnerRootPubKey: str("newOwnerRootPubKey"),
             oldRootAuth: record.ownerAuth,
             nativeConfirmed: isNativeRebindAuthorized(args.req, this.nativeRebindSecret ?? process.env),
           });
@@ -734,6 +721,24 @@ export class DaemonGateway {
       }
       return { ok: true, policy, command, mode: "unpinned" };
     }
+    const verifyControl = (
+      spec: GuardSpec,
+      envelope: unknown,
+      extra?: { destructiveAllowed?: boolean },
+    ): DaemonWsIngressGateResult<T> => {
+      const t0 = pinned ? performance.now() : 0;
+      const v: OwnerVerifyCommandResult = this.store!.verifyCommand({
+        envelope,
+        expectedScope: spec.scope,
+        expectedPayload: spec.payload,
+        ...(spec.alts ? { alternateExpectedPayloads: spec.alts } : {}),
+        requireMachineId: spec.requireMachineId ?? true,
+      });
+      if (!v.ok) return reject(policy, v.code, v.error, cmdType);
+      if (v.mode === "enforced") this.emitOk("owner_auth.ws_control", cmdType, performance.now() - t0);
+      return { ok: true, policy, command, mode: v.mode, ...extra };
+    };
+
     if (policy === "owner_clamped_or_filtered") {
       if (!pinned) return { ok: true, policy, command, mode: "unpinned", destructiveAllowed: true };
       if (command.type === "sidechat:renamed") {
@@ -744,20 +749,11 @@ export class DaemonGateway {
           return reject(policy, "OWNER_SIG_REQUIRED", "Rejected bot:updated for unauthorized botId.", cmdType);
         }
         if (command.ownerAuth !== undefined) {
-          const t0 = performance.now();
-          const v = this.store.verifyCommand({
-            envelope: command.ownerAuth,
-            expectedScope: "bot:bind",
-            expectedPayload: {
-              type: "bot:updated", botId: command.botId,
-              ...(command.name !== undefined ? { name: command.name } : {}),
-              ...(command.description !== undefined ? { description: command.description } : {}),
-            },
-            requireMachineId: true,
-          });
-          if (!v.ok) return reject(policy, v.code, v.error, cmdType);
-          this.emitOk("owner_auth.ws_control", cmdType, performance.now() - t0);
-          return { ok: true, policy, command, mode: "enforced" };
+          return verifyControl(ctrl("bot:bind", {
+            type: "bot:updated", botId: command.botId,
+            ...(command.name !== undefined ? { name: command.name } : {}),
+            ...(command.description !== undefined ? { description: command.description } : {}),
+          }), command.ownerAuth);
         }
         const prof = this.store.getAuthorizedBotProfile(command.botId);
         return {
@@ -779,14 +775,11 @@ export class DaemonGateway {
           return { ok: true, policy, command, mode: "enforced", destructiveAllowed: false };
         }
         if (command.ownerAuth !== undefined) {
-          const t0 = performance.now();
-          const v = this.store.verifyCommand({
-            envelope: command.ownerAuth, expectedScope: "bot:delete",
-            expectedPayload: { type: "bot:delete", botId: command.botId }, requireMachineId: true,
-          });
-          if (!v.ok) return reject(policy, v.code, v.error, cmdType);
-          this.emitOk("owner_auth.ws_control", cmdType, performance.now() - t0);
-          return { ok: true, policy, command, mode: "enforced", destructiveAllowed: true };
+          return verifyControl(
+            ctrl("bot:delete", { type: "bot:delete", botId: command.botId }),
+            command.ownerAuth,
+            { destructiveAllowed: true },
+          );
         }
         return {
           ok: true,
@@ -815,17 +808,7 @@ export class DaemonGateway {
     );
     const spec = specBuilder(this.store, command, prevIm);
     if (!spec) return { ok: true, policy, command, mode: "unpinned" };
-    const t0 = pinned ? performance.now() : 0;
-    const verdict: OwnerVerifyCommandResult = this.store.verifyCommand({
-      envelope: (command as { ownerAuth?: unknown }).ownerAuth,
-      expectedScope: spec.scope,
-      expectedPayload: spec.payload,
-      ...(spec.alts ? { alternateExpectedPayloads: spec.alts } : {}),
-      requireMachineId: spec.requireMachineId ?? true,
-    });
-    if (!verdict.ok) return reject(policy, verdict.code, verdict.error, cmdType);
-    if (verdict.mode === "enforced") this.emitOk("owner_auth.ws_control", cmdType, performance.now() - t0);
-    return { ok: true, policy, command, mode: verdict.mode };
+    return verifyControl(spec, (command as { ownerAuth?: unknown }).ownerAuth);
   }
 }
 

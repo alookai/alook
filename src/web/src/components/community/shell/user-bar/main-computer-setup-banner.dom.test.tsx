@@ -68,15 +68,21 @@ describe("MainComputerSetupBanner", () => {
     mocks.machines = [{ id: "cm_1" }]
   })
 
+  const renderBanner = () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    return render(
+      <TooltipProvider>
+        <QueryClientProvider client={qc}>
+          <MainComputerSetupBanner />
+        </QueryClientProvider>
+      </TooltipProvider>,
+    )
+  }
+
   it("stays hidden with 0 fetches on Web/Mobile and on Desktop accounts with 0 machines", () => {
     mocks.isTauri = false
     mocks.isDesktop = false
-    const qcWeb = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const webView = render(
-      <QueryClientProvider client={qcWeb}>
-        <MainComputerSetupBanner />
-      </QueryClientProvider>,
-    )
+    const webView = renderBanner()
     expect(webView.queryByTestId("sidebar-setup-main-computer-warning")).toBeNull()
     expect(mocks.apiFetch).not.toHaveBeenCalled()
     webView.unmount()
@@ -84,12 +90,7 @@ describe("MainComputerSetupBanner", () => {
     mocks.isTauri = true
     mocks.isDesktop = true
     mocks.machines = []
-    const qcEmpty = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const emptyView = render(
-      <QueryClientProvider client={qcEmpty}>
-        <MainComputerSetupBanner />
-      </QueryClientProvider>,
-    )
+    const emptyView = renderBanner()
     expect(emptyView.queryByTestId("sidebar-setup-main-computer-warning")).toBeNull()
     expect(mocks.apiFetch).not.toHaveBeenCalled()
     emptyView.unmount()
@@ -98,14 +99,7 @@ describe("MainComputerSetupBanner", () => {
   it("does not flash while loading or on fetch error, shows on Desktop with machines when unconfigured, and navigates to Privacy -> Trusted devices", async () => {
     let resolveFetch!: (val: unknown) => void
     mocks.apiFetch.mockReturnValueOnce(new Promise((r) => { resolveFetch = r }))
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const view = render(
-      <TooltipProvider>
-        <QueryClientProvider client={qc}>
-          <MainComputerSetupBanner />
-        </QueryClientProvider>
-      </TooltipProvider>,
-    )
+    const view = renderBanner()
 
     // Loading -> zero flash
     expect(view.queryByTestId("sidebar-setup-main-computer-warning")).toBeNull()
@@ -123,12 +117,7 @@ describe("MainComputerSetupBanner", () => {
 
     // Fetch error -> never renders
     mocks.apiFetch.mockRejectedValueOnce(new Error("offline"))
-    const qcErr = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const errView = render(
-      <QueryClientProvider client={qcErr}>
-        <MainComputerSetupBanner />
-      </QueryClientProvider>,
-    )
+    const errView = renderBanner()
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(2))
     expect(errView.queryByTestId("sidebar-setup-main-computer-warning")).toBeNull()
     errView.unmount()
@@ -136,12 +125,7 @@ describe("MainComputerSetupBanner", () => {
 
   it("stays hidden when a main computer is configured and renders presentational view cleanly", async () => {
     mocks.apiFetch.mockResolvedValueOnce({ inventory: { rootKeyId: "root_key_1" } })
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const view = render(
-      <QueryClientProvider client={qc}>
-        <MainComputerSetupBanner />
-      </QueryClientProvider>,
-    )
+    const view = renderBanner()
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(1))
     expect(view.queryByTestId("sidebar-setup-main-computer-warning")).toBeNull()
     view.unmount()

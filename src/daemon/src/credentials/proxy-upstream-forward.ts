@@ -27,7 +27,7 @@ import {
   createSelfUploadCapture,
   resolveUpstreamTimeoutMs,
 } from "./proxy-attachment-transport.js";
-import { joinPath, writeJson } from "./proxy-body-helpers.js";
+import { joinPath, parseValidCursors, writeJson } from "./proxy-body-helpers.js";
 import {
   handleInboxPullOrAckResponse,
   type InboxPullObservationFailure,
@@ -95,25 +95,78 @@ function parseRequestedAckCursors(
   if (!filteredBody) return [];
   try {
     const parsed = JSON.parse(filteredBody.toString("utf8")) as Record<string, unknown>;
-    const list = parsed?.[field];
-    if (!Array.isArray(list)) return [];
-    const out: Array<{ channel: string; seq: number }> = [];
-    for (const item of list) {
-      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-      const rec = item as { channel?: unknown; seq?: unknown };
-      if (
-        typeof rec.channel === "string"
-        && typeof rec.seq === "number"
-        && Number.isSafeInteger(rec.seq)
-        && rec.seq > 0
-      ) {
-        out.push({ channel: rec.channel, seq: rec.seq });
-      }
-    }
-    return out;
+    return parseValidCursors(parsed?.[field]).map(({ channel, seq }) => ({ channel, seq }));
   } catch {
     return [];
   }
+}
+
+function prepareScheduleLedgerAudit(args: {
+  matched: MatchedProxyRoute | null;
+  method: string;
+  requestUrl: URL;
+  filteredBody: Buffer | undefined;
+  ownerIngress?: DaemonGateway;
+  agentId: string;
+}): { transform?: JsonResponseTransform; onDeleteSuccess?: () => void; requireFailClosed: boolean } {
+  const { matched, method, requestUrl, filteredBody, ownerIngress, agentId } = args;
+  if (!ownerIngress) return { requireFailClosed: false };
+  const op = matched?.spec.id === "schedule.events.collection" && method === "POST"
+    ? "create"
+    : matched?.spec.id === "schedule.events.item" && method === "PATCH"
+      ? "update"
+      : matched?.spec.id === "schedule.events.item" && method === "DELETE"
+        ? "delete"
+        : null;
+  if (!op) return { requireFailClosed: false };
+  let pathId: string | null = null;
+  if (op !== "create") {
+    const rawId = requestUrl.pathname.match(/\/schedule\/events\/([^/?#]+)$/)?.[1];
+    if (rawId) {
+      try { pathId = decodeURIComponent(rawId); } catch {}
+    }
+  }
+  if (op === "delete") {
+    return {
+      requireFailClosed: false,
+      ...(pathId ? { onDeleteSuccess: () => ownerIngress.removeAuthorizedSchedule(agentId, pathId!) } : {}),
+    };
+  }
+  if (!filteredBody) return { requireFailClosed: false };
+  let patch: { title?: string; description?: string; sourceMessageRef?: string } | null = null;
+  try {
+    const parsed = JSON.parse(filteredBody.toString("utf8")) as Record<string, unknown>;
+    patch = {
+      ...(typeof parsed.title === "string" ? { title: parsed.title } : {}),
+      ...(typeof parsed.description === "string" ? { description: parsed.description } : {}),
+      ...(typeof parsed.sourceMessageRef === "string" ? { sourceMessageRef: parsed.sourceMessageRef } : {}),
+    };
+  } catch {
+    return { requireFailClosed: false };
+  }
+  const active = op === "create"
+    ? patch.title !== undefined
+    : patch.title !== undefined || patch.description !== undefined || patch.sourceMessageRef !== undefined;
+  if (!active) return { requireFailClosed: false };
+  const reqPatch = patch;
+  return {
+    requireFailClosed: ownerIngress.isPinned(),
+    transform: (ctx) => {
+      const evObj = ctx.body.event && typeof ctx.body.event === "object"
+        ? (ctx.body.event as Record<string, unknown>)
+        : ctx.body;
+      const scheduleId = pathId ?? (typeof evObj.id === "string" ? evObj.id : null);
+      if (!scheduleId || !SAFE_SCHEDULE_ID_RE.test(scheduleId)) return;
+      const next = op === "create"
+        ? {
+          title: reqPatch.title,
+          description: reqPatch.description ?? "",
+          sourceMessageRef: reqPatch.sourceMessageRef ?? "",
+        }
+        : reqPatch;
+      ownerIngress.recordAuthorizedSchedule(agentId, scheduleId, next, op === "create");
+    },
+  };
 }
 
 export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
@@ -259,75 +312,11 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       if (ownerIngress.tagPinnedServerFields(ctx.body, externalTagKind)) ctx.bodyModified = true;
     });
   }
-  const scheduleAuditOp = matched?.spec.id === "schedule.events.collection" && method === "POST"
-    ? "scheduleCreate"
-    : matched?.spec.id === "schedule.events.item" && method === "PATCH"
-      ? "scheduleUpdate"
-      : matched?.spec.id === "schedule.events.item" && method === "DELETE"
-        ? "scheduleDelete"
-        : null;
-  const rawSchedulePathId = (scheduleAuditOp === "scheduleUpdate" || scheduleAuditOp === "scheduleDelete")
-    ? (requestUrl.pathname.match(/\/schedule\/events\/([^/?#]+)$/)?.[1] ?? null)
-    : null;
-  let schedulePathId: string | null = null;
-  if (rawSchedulePathId) {
-    try {
-      schedulePathId = decodeURIComponent(rawSchedulePathId);
-    } catch {
-      schedulePathId = null;
-    }
-  }
-  let scheduleReqPatch: { title?: string; description?: string; sourceMessageRef?: string } | null = null;
-  if ((scheduleAuditOp === "scheduleCreate" || scheduleAuditOp === "scheduleUpdate") && filteredBody) {
-    try {
-      const parsed = JSON.parse(filteredBody.toString("utf8")) as Record<string, unknown>;
-      scheduleReqPatch = {
-        ...(typeof parsed.title === "string" ? { title: parsed.title } : {}),
-        ...(typeof parsed.description === "string" ? { description: parsed.description } : {}),
-        ...(typeof parsed.sourceMessageRef === "string" ? { sourceMessageRef: parsed.sourceMessageRef } : {}),
-      };
-    } catch {
-      scheduleReqPatch = null;
-    }
-  }
-  const hasSchedulePatchFields = Boolean(
-    scheduleReqPatch && (
-      scheduleReqPatch.title !== undefined
-      || scheduleReqPatch.description !== undefined
-      || scheduleReqPatch.sourceMessageRef !== undefined
-    ),
-  );
-  if (
-    ownerIngress
-    && (
-      (scheduleAuditOp === "scheduleCreate" && scheduleReqPatch?.title !== undefined)
-      || (scheduleAuditOp === "scheduleUpdate" && hasSchedulePatchFields)
-    )
-  ) {
-    responseTransforms.push((ctx) => {
-      const evObj = ctx.body.event && typeof ctx.body.event === "object"
-        ? (ctx.body.event as Record<string, unknown>)
-        : ctx.body;
-      const scheduleId = schedulePathId ?? (typeof evObj.id === "string" ? evObj.id : null);
-      if (!scheduleId || !SAFE_SCHEDULE_ID_RE.test(scheduleId) || !scheduleReqPatch) return;
-      const patch = scheduleAuditOp === "scheduleCreate"
-        ? {
-            title: scheduleReqPatch.title,
-            description: scheduleReqPatch.description ?? "",
-            sourceMessageRef: scheduleReqPatch.sourceMessageRef ?? "",
-          }
-        : scheduleReqPatch;
-      ownerIngress.recordAuthorizedSchedule(reg.agentId, scheduleId, patch, scheduleAuditOp === "scheduleCreate");
-    });
-  }
-  const requiresScheduleLedger = Boolean(
-    isPinned
-    && ownerIngress
-    && (
-      (scheduleAuditOp === "scheduleCreate" && scheduleReqPatch?.title !== undefined)
-      || (scheduleAuditOp === "scheduleUpdate" && hasSchedulePatchFields)
-    ),
-  );
+  const scheduleAudit = prepareScheduleLedgerAudit({
+    matched, method, requestUrl, filteredBody, ownerIngress, agentId: reg.agentId,
+  });
+  if (scheduleAudit.transform) responseTransforms.push(scheduleAudit.transform);
+  const requiresScheduleLedger = scheduleAudit.requireFailClosed;
   if (requiresClampedSync && ownerIngress) {
     responseTransforms.push((ctx) => {
       if (matched?.spec.id === "bots.me.webhooks.list" && Array.isArray(ctx.body.webhooks)) {
@@ -468,30 +457,21 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       ) {
         return;
       }
-      if (
-        scheduleAuditOp === "scheduleDelete"
-        && schedulePathId
-        && ownerIngress
-        && res_.statusCode !== undefined
-        && res_.statusCode >= 200
-        && res_.statusCode < 300
-      ) {
-        ownerIngress.removeAuthorizedSchedule(reg.agentId, schedulePathId);
+      if (res_.statusCode !== undefined && res_.statusCode >= 200 && res_.statusCode < 300) {
+        scheduleAudit.onDeleteSuccess?.();
       }
       releaseInFlightPull?.();
 
+      const needsFullVerify = requiresClampedSync || externalTagKind !== null || requiresScheduleLedger;
+      const needsHistoryVerify = !needsFullVerify && isHistoryRoute && Boolean(ownerIngress);
+      const needsSendAck = !needsFullVerify && !needsHistoryVerify && isCommunitySend && requestHasAckCursors;
       pipeJsonResponse(res_, res, {
-        ...(requiresClampedSync || externalTagKind !== null || requiresScheduleLedger
+        ...(needsFullVerify || needsHistoryVerify
           ? { maxBufferBytes: OWNER_VERIFY_MAX_BUFFER_BYTES, failClosedOnOverflow: true }
-          : isHistoryRoute && ownerIngress
-            ? {
-                maxBufferBytes: OWNER_VERIFY_MAX_BUFFER_BYTES,
-                failClosedOnOverflow: true,
-                ...(!isPinned ? { allowBoundedDecompress: true } : {}),
-              }
-            : isCommunitySend && requestHasAckCursors
-              ? { maxBufferBytes: 1024 * 1024, ...(isPinned ? { failClosedOnOverflow: true } : {}) }
-              : {}),
+          : needsSendAck
+            ? { maxBufferBytes: 1024 * 1024, ...(isPinned ? { failClosedOnOverflow: true } : {}) }
+            : {}),
+        ...(needsHistoryVerify && !isPinned ? { allowBoundedDecompress: true } : {}),
         transforms: responseTransforms,
       });
     },

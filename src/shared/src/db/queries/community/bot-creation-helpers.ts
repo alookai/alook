@@ -4,7 +4,25 @@ import { communityUserProfile } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { communityBotSyntheticEmail } from "../../../constants";
+import { isUniqueConstraintError } from "../../../lib/db-errors";
 import type { ReasoningEffort } from "../../../runtime-config";
+
+export class BotIdConflictError extends Error {
+  readonly code = "BOT_ID_CONFLICT";
+  override readonly name = "BotIdConflictError";
+
+  constructor(botId: string) {
+    super(`Bot ID already exists: ${botId}`);
+  }
+}
+
+export function isBotIdUniqueConflict(err: unknown): boolean {
+  return (
+    isUniqueConstraintError(err, ["user.id"]) ||
+    isUniqueConstraintError(err, ["user.email"]) ||
+    /PRIMARY KEY.*user\.id/i.test(err instanceof Error ? err.message : String(err))
+  );
+}
 
 export type CreateBotInput = {
   botId?: string;

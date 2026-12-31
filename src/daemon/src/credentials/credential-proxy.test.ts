@@ -3003,21 +3003,19 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     registerCleanup(() => new Promise<void>((r) => srv.close(() => r())));
     const port = (srv.address() as { port: number }).port;
     const upstreamUrl = `http://127.0.0.1:${port}`;
+    const stubIngress = (pinned: boolean, extra: Record<string, unknown> = {}) => ({
+      isPinned: () => pinned,
+      gateHttpIngress: (spec?: { ownerIngress?: string }) => ({
+        ok: true, policy: spec?.ownerIngress ?? "passthrough",
+      }),
+      ...extra,
+    });
 
     // 1. Unpinned gzip POST /inbox/ack succeeds (no 502)
     const unpinnedBroker = new CredentialBroker({ upstreamBaseUrl: upstreamUrl });
     const unpinnedReg = unpinnedBroker.mint("bot_u", "l1", ["read", "send"], REAL_KEY);
     const unpinnedProxy = await startCredentialProxy(unpinnedBroker, {
-      localServices: {
-        ownerIngress: {
-          isPinned: () => false,
-          gateHttpIngress: (spec?: { ownerIngress?: string }) => ({
-            ok: true,
-            policy: spec?.ownerIngress ?? "passthrough",
-          }),
-          recordInboxAckedCursors: () => {},
-        },
-      } as never,
+      localServices: { ownerIngress: stubIngress(false, { recordInboxAckedCursors: () => {} }) } as never,
     });
     registerCleanup(() => unpinnedProxy.close());
     const ackRes = await proxyRequest(unpinnedProxy.url, unpinnedReg.voucher, "/api/community/users/me/inbox/ack", {
@@ -3040,12 +3038,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const pinnedProxy = await startCredentialProxy(pinnedBroker, {
       ackBeacons,
       localServices: {
-        ownerIngress: {
-          isPinned: () => true,
-          gateHttpIngress: (spec?: { ownerIngress?: string }) => ({
-            ok: true,
-            policy: spec?.ownerIngress ?? "passthrough",
-          }),
+        ownerIngress: stubIngress(true, {
           verifyInboxMessages: (msgs: unknown[]) => msgs,
           recordInboxAckedCursors: (actor: string, cursors: unknown) => {
             recordedWatermarks.push({ actor, cursors });
@@ -3058,17 +3051,13 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
           ) => {
             recordedSchedules.push({
               op: isCreate ? "create" : "update",
-              botId,
-              id,
-              title: fields.title,
-              desc: fields.description,
-              ref: fields.sourceMessageRef,
+              botId, id, title: fields.title, desc: fields.description, ref: fields.sourceMessageRef,
             });
           },
           removeAuthorizedSchedule: (botId: string, id: string) => {
             recordedSchedules.push({ op: "delete", botId, id });
           },
-        },
+        }),
       } as never,
     });
     registerCleanup(() => pinnedProxy.close());
@@ -3104,15 +3093,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     // V12 P0-2: PATCH schedule --ack ALSO forwards ack: true & ackResult intact when piiProxy is enabled!
     const piiProxySrv = await startCredentialProxy(pinnedBroker, {
       pii: makeSecretPii("SECRET", { id: "custom.secret" }) as never,
-      localServices: {
-        ownerIngress: {
-          isPinned: () => true,
-          gateHttpIngress: (spec?: { ownerIngress?: string }) => ({
-            ok: true,
-            policy: spec?.ownerIngress ?? "passthrough",
-          }),
-        },
-      } as never,
+      localServices: { ownerIngress: stubIngress(true) } as never,
     });
     registerCleanup(() => piiProxySrv.close());
     patchBodies.length = 0;

@@ -6,19 +6,13 @@ import { isDesktop, isTauri } from "@alook/shared/mode"
 import { ShieldAlert } from "@/components/icons/lucide"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useMachines } from "@/hooks/community/use-machines"
+import { ownerSecurityServerQueryOptions } from "@/hooks/community/use-owner-auth-host-gate"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
-import { webInternalTransport } from "@/lib/alook-sdk"
 import { privacyHref } from "@/lib/community/navigation/community-route"
-import { setAccountProtectionEnabled } from "@/lib/owner-auth/egress-stub"
-import { communityKeys } from "@/lib/query-keys"
 import { cn } from "@/lib/utils"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useCommunityPreviewNavigation } from "../community-preview-navigation"
-
-type OwnerSecurityStatusResponse = {
-  inventory?: { rootKeyId?: string | null } | null
-}
 
 export function MainComputerSetupBannerView({
   onOpenTrustedDevices,
@@ -69,14 +63,8 @@ export function MainComputerSetupBanner() {
   const enabled = desktopEnabled && machines.length > 0
 
   const query = useQuery({
-    queryKey: [...communityKeys.ownerSecurityInventory(), "server", viewerId?.trim() || ""],
-    queryFn: async () => {
-      const res = await webInternalTransport.getOwnerSecurityInventory<OwnerSecurityStatusResponse>()
-      setAccountProtectionEnabled(viewerId, Boolean(res?.inventory?.rootKeyId))
-      return res
-    },
+    ...ownerSecurityServerQueryOptions(viewerId),
     enabled,
-    staleTime: 60_000,
     retry: false,
   })
 

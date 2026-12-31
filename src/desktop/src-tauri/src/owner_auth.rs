@@ -8,7 +8,7 @@ mod owner_auth_keystore;
 mod owner_auth_pake;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use owner_auth_bridge::{post_bridge_sync, read_regular_file_nofollow, send_bridge_request};
+use owner_auth_bridge::{post_bridge_sync, send_bridge_request};
 use owner_auth_crypto::*;
 use owner_auth_keystore::{default_key_store, OwnerKeyStore};
 use owner_auth_pake::*;
@@ -153,20 +153,13 @@ fn identity_from_pkcs8(owner_user_id: &str, pkcs8: &[u8]) -> Result<Arc<LoadedOw
     }))
 }
 
-fn load_existing_identity(
-    dir: &Path, owner_user_id: &str, store: &dyn OwnerKeyStore,
+fn load_identity(
+    dir: &Path, owner_user_id: &str, store: &dyn OwnerKeyStore, create: bool,
 ) -> Result<Option<Arc<LoadedOwnerIdentity>>, String> {
-    let clean_acct = sanitize_account_segment(owner_user_id)?;
-    let Some(pkcs8) = store.load_pkcs8(dir, &clean_acct)? else { return Ok(None); };
-    Ok(Some(identity_from_pkcs8(owner_user_id, &pkcs8)?))
-}
-
-fn load_or_create_identity(
-    dir: &Path, owner_user_id: &str, store: &dyn OwnerKeyStore,
-) -> Result<Arc<LoadedOwnerIdentity>, String> {
     let clean_acct = sanitize_account_segment(owner_user_id)?;
     let pkcs8 = match store.load_pkcs8(dir, &clean_acct)? {
         Some(existing) => existing,
+        None if !create => return Ok(None),
         None => {
             let doc = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
                 .map_err(|_| "[keychain_unavailable] Ed25519 keygen failed".to_string())?;
@@ -174,11 +167,13 @@ fn load_or_create_identity(
             zeroize::Zeroizing::new(doc.as_ref().to_vec())
         }
     };
-    identity_from_pkcs8(owner_user_id, &pkcs8)
+    Ok(Some(identity_from_pkcs8(owner_user_id, &pkcs8)?))
 }
 
 fn load_devices_state(path: &Path, identity: &LoadedOwnerIdentity) -> Result<StoredDevicesState, String> {
-    let Some(bytes) = read_regular_file_nofollow(path, MAX_DEVICES_BYTES)? else {
+    let Some(bytes) = crate::managed_runtime::read_regular_file_nofollow(path, MAX_DEVICES_BYTES)
+        .map_err(|e| format!("[devices_store_corrupt] {e}"))?
+    else {
         return Ok(StoredDevicesState {
             version: OWNER_DEVICES_VERSION, owner_user_id: identity.owner_user_id.clone(), revocation_rev: 0,
             is_primary: false, pending_local_rebind: false, revoked_entries: Vec::new(),
@@ -200,14 +195,14 @@ fn load_devices_state(path: &Path, identity: &LoadedOwnerIdentity) -> Result<Sto
     Ok(signed.state)
 }
 
-fn try_with_existing_account_mut<T>(
-    dir: &Path, owner_user_id: &str, store: &dyn OwnerKeyStore,
+fn with_account_mut_opt<T>(
+    dir: &Path, owner_user_id: &str, store: &dyn OwnerKeyStore, create: bool,
     f: impl FnOnce(&mut AccountRuntime) -> Result<T, String>,
 ) -> Result<Option<T>, String> {
     let key = (dir.to_path_buf(), owner_user_id.to_string());
     let mut accounts = runtime().write().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !accounts.contains_key(&key) {
-        let Some(identity) = load_existing_identity(dir, owner_user_id, store)? else { return Ok(None); };
+        let Some(identity) = load_identity(dir, owner_user_id, store, create)? else { return Ok(None); };
         let devices_path = dir.join(format!("owner-devices-{}.json", sanitize_account_segment(owner_user_id)?));
         let devices = load_devices_state(&devices_path, &identity)?;
         accounts.insert(key.clone(), AccountRuntime {
@@ -221,37 +216,17 @@ fn with_account_mut<T>(
     dir: &Path, owner_user_id: &str, store: &dyn OwnerKeyStore,
     f: impl FnOnce(&mut AccountRuntime) -> Result<T, String>,
 ) -> Result<T, String> {
-    let key = (dir.to_path_buf(), owner_user_id.to_string());
-    let mut accounts = runtime().write().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !accounts.contains_key(&key) {
-        let identity = load_or_create_identity(dir, owner_user_id, store)?;
-        let devices_path = dir.join(format!("owner-devices-{}.json", sanitize_account_segment(owner_user_id)?));
-        let devices = load_devices_state(&devices_path, &identity)?;
-        accounts.insert(key.clone(), AccountRuntime {
-            identity, devices, devices_path, pake_sessions: HashMap::new(), challenge_timestamps: VecDeque::new(),
-        });
-    }
-    f(accounts.get_mut(&key).expect("account just inserted"))
+    Ok(with_account_mut_opt(dir, owner_user_id, store, true, f)?.expect("create=true"))
 }
 
-fn read_existing_account<T>(
-    dir: &Path, owner_user_id: &str, store: &dyn OwnerKeyStore, f: impl Fn(&AccountRuntime) -> T,
+fn read_account<T>(
+    dir: &Path, owner_user_id: &str, store: &dyn OwnerKeyStore, create: bool, f: impl Fn(&AccountRuntime) -> T,
 ) -> Result<Option<T>, String> {
     let key = (dir.to_path_buf(), owner_user_id.to_string());
     if let Some(acct) = runtime().read().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
         return Ok(Some(f(acct)));
     }
-    try_with_existing_account_mut(dir, owner_user_id, store, |acct| Ok(f(acct)))
-}
-
-fn read_or_load_account<T>(
-    dir: &Path, owner_user_id: &str, store: &dyn OwnerKeyStore, f: impl Fn(&AccountRuntime) -> T,
-) -> Result<T, String> {
-    let key = (dir.to_path_buf(), owner_user_id.to_string());
-    if let Some(acct) = runtime().read().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
-        return Ok(f(acct));
-    }
-    with_account_mut(dir, owner_user_id, store, |acct| Ok(f(acct)))
+    with_account_mut_opt(dir, owner_user_id, store, create, |acct| Ok(f(acct)))
 }
 
 fn ensure_revocation_list(acct: &mut AccountRuntime, now_ms: u64) -> Result<OwnerRevocationList, String> {
@@ -291,9 +266,7 @@ fn build_state_snapshot(
     Ok(OwnerStateSnapshot {
         owner_user_id: acct.identity.owner_user_id.clone(), root_key_id: acct.identity.key_id.clone(),
         root_pub_key: acct.identity.pub_key.clone(), revocation_rev: acct.devices.revocation_rev,
-        is_primary: acct.devices.is_primary
-            || acct.devices.revocation_rev > 0
-            || !acct.devices.trusted_devices.is_empty(),
+        is_primary: is_primary_account(&acct.devices),
         trusted_devices: acct.devices.trusted_devices.clone(), revocation_list: rev_list, signed_inventory,
     })
 }
@@ -308,8 +281,20 @@ fn enforce_device_capacity(
     Ok(())
 }
 
-pub(crate) fn get_existing_state_in(
-    dir: &Path, owner_user_id: &str, primary_label: Option<&str>, store: &dyn OwnerKeyStore, now_ms: u64,
+fn validate_req_id(request_id: &str) -> Result<&str, String> {
+    let id = request_id.trim();
+    if id.is_empty() || id.len() > 128 { return Err("invalid requestId".into()); }
+    Ok(id)
+}
+
+fn validate_device_label(device_label: &str) -> Result<String, String> {
+    let clean = sanitize_dialog_label(device_label);
+    if clean.is_empty() || clean.len() > 120 { return Err("invalid deviceLabel".into()); }
+    Ok(clean)
+}
+
+fn get_state_impl(
+    dir: &Path, owner_user_id: &str, primary_label: Option<&str>, store: &dyn OwnerKeyStore, now_ms: u64, create: bool,
 ) -> Result<Option<OwnerStateSnapshot>, String> {
     let key = (dir.to_path_buf(), owner_user_id.to_string());
     if let Some(acct) = runtime().read().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
@@ -319,27 +304,22 @@ pub(crate) fn get_existing_state_in(
             }
         }
     }
-    try_with_existing_account_mut(dir, owner_user_id, store, |acct| {
+    with_account_mut_opt(dir, owner_user_id, store, create, |acct| {
         let rev = ensure_revocation_list(acct, now_ms)?;
         build_state_snapshot(acct, rev, primary_label, now_ms)
     })
 }
 
+pub(crate) fn get_existing_state_in(
+    dir: &Path, owner_user_id: &str, primary_label: Option<&str>, store: &dyn OwnerKeyStore, now_ms: u64,
+) -> Result<Option<OwnerStateSnapshot>, String> {
+    get_state_impl(dir, owner_user_id, primary_label, store, now_ms, false)
+}
+
 pub(crate) fn get_state_in(
     dir: &Path, owner_user_id: &str, primary_label: Option<&str>, store: &dyn OwnerKeyStore, now_ms: u64,
 ) -> Result<OwnerStateSnapshot, String> {
-    let key = (dir.to_path_buf(), owner_user_id.to_string());
-    if let Some(acct) = runtime().read().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
-        if let Some(rev) = acct.devices.cached_revocation_list.as_ref() {
-            if is_revocation_list_fresh(rev, acct.devices.revocation_rev, now_ms) {
-                return build_state_snapshot(acct, rev.clone(), primary_label, now_ms);
-            }
-        }
-    }
-    with_account_mut(dir, owner_user_id, store, |acct| {
-        let rev = ensure_revocation_list(acct, now_ms)?;
-        build_state_snapshot(acct, rev, primary_label, now_ms)
-    })
+    Ok(get_state_impl(dir, owner_user_id, primary_label, store, now_ms, true)?.expect("create=true"))
 }
 
 fn is_primary_account(devices: &StoredDevicesState) -> bool {
@@ -354,7 +334,7 @@ pub(crate) fn sign_in(
     if matches!(scope, "owner:rebind" | "owner:inventory" | "bot:message") {
         return Err(format!("[sign_failed] {scope} is not allowed via direct sign_in"));
     }
-    let Some((id, floor, primary)) = read_existing_account(dir, owner_user_id, store, |a| {
+    let Some((id, floor, primary)) = read_account(dir, owner_user_id, store, false, |a| {
         (Arc::clone(&a.identity), a.devices.revocation_rev, is_primary_account(&a.devices))
     })? else {
         return Err("[sign_failed] device protection is not enabled on this computer".into());
@@ -377,13 +357,11 @@ pub(crate) fn start_pairing_in(
     requested_scopes: &DeviceAllowedScopes, desktop_label: Option<&str>,
     store: &dyn OwnerKeyStore, now_ms: u64,
 ) -> Result<Value, String> {
-    let req_id = request_id.trim();
-    if req_id.is_empty() || req_id.len() > 128 { return Err("invalid requestId".into()); }
-    let label = sanitize_dialog_label(device_label);
-    if label.is_empty() || label.len() > 120 { return Err("invalid deviceLabel".into()); }
+    let req_id = validate_req_id(request_id)?;
+    let label = validate_device_label(device_label)?;
     let scopes = validate_cert_scopes(requested_scopes)?;
 
-    try_with_existing_account_mut(dir, owner_user_id, store, |acct| {
+    with_account_mut_opt(dir, owner_user_id, store, false, |acct| {
         if !is_primary_account(&acct.devices) {
             return Err("this computer is not your main computer".into());
         }
@@ -436,15 +414,13 @@ pub(crate) fn finish_pairing_in(
     dir: &Path, owner_user_id: &str, request_id: &str, device_pub_key: &str, device_label: &str,
     pake_b_b64: &str, confirm_b: &str, ttl_ms: Option<u64>, store: &dyn OwnerKeyStore, now_ms: u64,
 ) -> Result<Value, String> {
-    let req_id = request_id.trim();
-    if req_id.is_empty() || req_id.len() > 128 { return Err("invalid requestId".into()); }
+    let req_id = validate_req_id(request_id)?;
     let (_, device_key_id) = decode_ed25519_pubkey(device_pub_key)?;
-    let clean_label = sanitize_dialog_label(device_label);
-    if clean_label.is_empty() || clean_label.len() > 120 { return Err("invalid deviceLabel".into()); }
+    let clean_label = validate_device_label(device_label)?;
     let p_b = URL_SAFE_NO_PAD.decode(pake_b_b64.trim().as_bytes()).map_err(|_| "invalid pakeB".to_string())?;
     if p_b.len() != 65 { return Err("invalid pakeB length".into()); }
 
-    try_with_existing_account_mut(dir, owner_user_id, store, |acct| {
+    with_account_mut_opt(dir, owner_user_id, store, false, |acct| {
         if !is_primary_account(&acct.devices) {
             return Err("this computer is not your main computer".into());
         }
@@ -586,9 +562,9 @@ pub(crate) fn lookup_device_label_in(
 ) -> Result<Option<String>, String> {
     let key_id = device_key_id.trim();
     if !is_valid_b64url(key_id, KEY_ID_B64_LEN, KEY_ID_B64_LEN) { return Err("invalid deviceKeyId".into()); }
-    read_or_load_account(dir, owner_user_id, store, |a| {
+    Ok(read_account(dir, owner_user_id, store, true, |a| {
         a.devices.trusted_devices.iter().find(|d| d.device_key_id == key_id).map(|d| d.device_label.clone())
-    })
+    })?.flatten())
 }
 
 pub(crate) fn revoke_device_in(
@@ -622,7 +598,7 @@ pub(crate) fn revoke_device_in(
 pub(crate) fn issue_local_machine_bot_cert_in(
     dir: &Path, owner_user_id: &str, machine_pub_key: &str, store: &dyn OwnerKeyStore, now_ms: u64,
 ) -> Result<OwnerDeviceCert, String> {
-    let id = read_or_load_account(dir, owner_user_id, store, |a| Arc::clone(&a.identity))?;
+    let id = read_account(dir, owner_user_id, store, true, |a| Arc::clone(&a.identity))?.expect("create=true");
     let scopes = DeviceAllowedScopes::List(vec![OWNER_BOT_MESSAGE_SCOPE.into()]);
     sign_device_cert(
         &id.key_pair, &id.key_id, &id.owner_user_id, machine_pub_key, "Machine Bot Signer",
@@ -651,7 +627,7 @@ pub(crate) fn mark_primary_in(
 }
 
 fn is_pending_local_rebind_in(dir: &Path, owner_user_id: &str, store: &dyn OwnerKeyStore) -> Result<bool, String> {
-    Ok(read_existing_account(dir, owner_user_id, store, |a| a.devices.pending_local_rebind)?.unwrap_or(false))
+    Ok(read_account(dir, owner_user_id, store, false, |a| a.devices.pending_local_rebind)?.unwrap_or(false))
 }
 
 struct CmdCtx<'a> {
@@ -773,8 +749,7 @@ pub async fn owner_auth_pairing(window: WebviewWindow, request: OwnerPairingRequ
         OwnerPairingRequest::StartPairing {
             request_id, device_label, requested_scopes, desktop_label,
         } => {
-            let clean_label = sanitize_dialog_label(&device_label);
-            if clean_label.is_empty() || clean_label.len() > 120 { return Err("invalid deviceLabel".into()); }
+            let clean_label = validate_device_label(&device_label)?;
             let scopes = validate_cert_scopes(&requested_scopes)?;
             let is_bot_signer = is_bot_message_scopes(&scopes);
             let (title, msg) = if is_bot_signer {
@@ -859,6 +834,21 @@ fn bridge_result(
     OwnerTrustBridgeResult { status: status.into(), pub_key, key_id, state: snap, daemon_synced }
 }
 
+async fn sync_daemon_for_ctx(
+    ctx: &CmdCtx<'_>,
+    target: &crate::local_bridge::ResolvedBridgeTarget,
+    snap: &OwnerStateSnapshot,
+    rebind: bool,
+    owner_handle: Option<&str>,
+) -> Result<OwnerTrustBridgeResult, String> {
+    let store: Arc<dyn OwnerKeyStore> = Arc::new(owner_auth_keystore::OsKeyStore);
+    let res = post_bridge_sync(
+        target, &ctx.owner_id, snap, rebind, owner_handle, Some((ctx.dir.clone(), store, now_unix_ms())),
+    ).await;
+    crate::local_bridge::ensure_active_account_unchanged(&ctx.owner_id, ctx.auth_gen)?;
+    res
+}
+
 #[tauri::command]
 pub async fn owner_auth_sync_local_daemon(
     window: WebviewWindow, request: OwnerSyncDaemonRequest,
@@ -915,14 +905,9 @@ pub async fn owner_auth_sync_local_daemon(
         let Some(target) = crate::local_bridge::resolve_bridge_target(Some(&ctx.owner_id)) else {
             return Ok(bridge_result(status, Some(snap), Some(false)));
         };
-        let store: Arc<dyn OwnerKeyStore> = Arc::new(owner_auth_keystore::OsKeyStore);
-        let res = post_bridge_sync(
-            &target, &ctx.owner_id, &snap, is_rebind,
-            request.owner_handle.as_deref(), Some((ctx.dir, store, now_unix_ms())),
-        ).await;
-        crate::local_bridge::ensure_active_account_unchanged(&ctx.owner_id, ctx.auth_gen)?;
-        return match res {
+        return match sync_daemon_for_ctx(&ctx, &target, &snap, is_rebind, request.owner_handle.as_deref()).await {
             Ok(mut out) => { out.state = Some(snap); out.daemon_synced = Some(true); Ok(out) }
+            Err(e) if e.starts_with("[account_switched]") => Err(e),
             Err(_) => Ok(bridge_result(status, Some(snap), Some(false))),
         };
     }
@@ -936,13 +921,7 @@ pub async fn owner_auth_sync_local_daemon(
     let Some(target) = crate::local_bridge::resolve_bridge_target(Some(&ctx.owner_id)) else {
         return Err("[bridge_unavailable] local daemon bridge target unavailable".to_string());
     };
-    let store: Arc<dyn OwnerKeyStore> = Arc::new(owner_auth_keystore::OsKeyStore);
-    let res = post_bridge_sync(
-        &target, &ctx.owner_id, &snap, pending_rebind,
-        request.owner_handle.as_deref(), Some((ctx.dir, store, now_unix_ms())),
-    ).await?;
-    crate::local_bridge::ensure_active_account_unchanged(&ctx.owner_id, ctx.auth_gen)?;
-    Ok(res)
+    sync_daemon_for_ctx(&ctx, &target, &snap, pending_rebind, request.owner_handle.as_deref()).await
 }
 
 #[cfg(test)]

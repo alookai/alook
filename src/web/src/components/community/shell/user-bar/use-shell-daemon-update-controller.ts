@@ -9,8 +9,7 @@ import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useMachines, type MachineSummary } from "@/hooks/community/use-machines"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
-import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
-import { isOwnerSignCancelled } from "@/lib/owner-auth/sign-context"
+import { isOwnerSignCancelled, withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { businessSchemaLifecycle, resolveLatestDaemonVersion } from "@/lib/business-schema-lifecycle"
 import {
   beginMachineUpdates,

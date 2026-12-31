@@ -194,16 +194,11 @@ mod platform {
 
     pub(super) fn load_pkcs8(dir: &Path, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         let path = blob_path(dir, account);
-        let meta = match std::fs::symlink_metadata(&path) {
-            Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(format!("[keychain_unavailable] DPAPI key metadata failed: {e}")),
+        let Some(mut encrypted) = crate::managed_runtime::read_regular_file_nofollow(&path, 64 * 1024)
+            .map_err(|e| format!("[keychain_unavailable] DPAPI key read failed: {e}"))?
+        else {
+            return Ok(None);
         };
-        if !meta.file_type().is_file() || meta.len() > 64 * 1024 {
-            return Err("[keychain_unavailable] invalid DPAPI root key file".into());
-        }
-        let mut encrypted = std::fs::read(&path)
-            .map_err(|e| format!("[keychain_unavailable] DPAPI key read failed: {e}"))?;
         let in_blob = CRYPT_INTEGER_BLOB { cbData: encrypted.len() as u32, pbData: encrypted.as_mut_ptr() };
         let mut out_blob = CRYPT_INTEGER_BLOB::default();
         unsafe {
@@ -259,10 +254,13 @@ mod platform {
         "[keychain_unavailable] Linux Secret Service keyring is unavailable; \
         start gnome-keyring or KWallet to protect your root key";
 
+    fn svc_proxy(conn: &Connection) -> Result<Proxy<'_>, String> {
+        Proxy::new(conn, DEST, ROOT_PATH, IFACE_SVC).map_err(|_| NO_KEYRING_MSG.to_string())
+    }
+
     fn open_session() -> Result<(Connection, OwnedObjectPath), String> {
         let conn = Connection::session().map_err(|_| NO_KEYRING_MSG.to_string())?;
-        let svc = Proxy::new(&conn, DEST, ROOT_PATH, IFACE_SVC).map_err(|_| NO_KEYRING_MSG.to_string())?;
-        let (_out, session): (OwnedValue, OwnedObjectPath) = svc
+        let (_out, session): (OwnedValue, OwnedObjectPath) = svc_proxy(&conn)?
             .call("OpenSession", &("plain", Value::from("")))
             .map_err(|_| NO_KEYRING_MSG.to_string())?;
         Ok((conn, session))
@@ -274,7 +272,7 @@ mod platform {
 
     pub(super) fn load_pkcs8(_dir: &Path, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
         let (conn, session) = open_session()?;
-        let svc = Proxy::new(&conn, DEST, ROOT_PATH, IFACE_SVC).map_err(|_| NO_KEYRING_MSG.to_string())?;
+        let svc = svc_proxy(&conn)?;
         let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
             svc.call("SearchItems", &(attrs(account),)).map_err(|_| NO_KEYRING_MSG.to_string())?;
         let Some(item_path) = unlocked.into_iter().next().or_else(|| locked.into_iter().next()) else {
@@ -311,9 +309,8 @@ mod platform {
     #[cfg(test)]
     pub(super) fn delete_pkcs8(_dir: &Path, account: &str) -> Result<(), String> {
         let (conn, _session) = open_session()?;
-        let svc = Proxy::new(&conn, DEST, ROOT_PATH, IFACE_SVC).map_err(|_| NO_KEYRING_MSG.to_string())?;
         let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
-            svc.call("SearchItems", &(attrs(account),)).map_err(|_| NO_KEYRING_MSG.to_string())?;
+            svc_proxy(&conn)?.call("SearchItems", &(attrs(account),)).map_err(|_| NO_KEYRING_MSG.to_string())?;
         for path in unlocked.into_iter().chain(locked.into_iter()) {
             let item = Proxy::new(&conn, DEST, path, IFACE_ITEM).map_err(|_| NO_KEYRING_MSG.to_string())?;
             let _: OwnedObjectPath = item.call("Delete", &()).map_err(|_| NO_KEYRING_MSG.to_string())?;
@@ -349,34 +346,5 @@ impl OwnerKeyStore for OsKeyStore {
     #[cfg(test)]
     fn delete_pkcs8(&self, dir: &Path, account: &str) -> Result<(), String> {
         platform::delete_pkcs8(dir, account)
-    }
-}
-
-#[cfg(test)]
-pub(crate) struct InMemoryKeyStore {
-    entries: std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>,
-}
-
-#[cfg(test)]
-impl InMemoryKeyStore {
-    pub(crate) fn new() -> Self {
-        Self { entries: std::sync::Mutex::new(std::collections::HashMap::new()) }
-    }
-}
-
-#[cfg(test)]
-impl OwnerKeyStore for InMemoryKeyStore {
-    fn load_pkcs8(&self, _dir: &Path, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-        let guard = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Ok(guard.get(account).map(|v| Zeroizing::new(v.clone())))
-    }
-    fn store_pkcs8(&self, _dir: &Path, account: &str, pkcs8: &[u8]) -> Result<(), String> {
-        let mut guard = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.insert(account.to_string(), pkcs8.to_vec());
-        Ok(())
-    }
-    fn delete_pkcs8(&self, _dir: &Path, account: &str) -> Result<(), String> {
-        self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(account);
-        Ok(())
     }
 }

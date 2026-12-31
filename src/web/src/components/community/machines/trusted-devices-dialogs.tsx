@@ -37,6 +37,8 @@ const DEVICE_GLYPHS = {
 } as const
 
 const PANEL_SURFACE = "rounded-2xl bg-muted/45 p-3.5"
+const GHOST_FOOTER_BTN_CLASS = "h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
+const OTP_GROUPS = [[0, 1, 2], [3, 4, 5]] as const
 
 function SecurityCodeBox({
   code,
@@ -165,23 +167,18 @@ export function DeviceApprovalRequestDialog({
   const [confirmingReplace, setConfirmingReplace] = useState(defaultConfirmingReplace)
   const [prevOpen, setPrevOpen] = useState(open)
   const [codeValue, setCodeValue] = useState("")
-  const [prevPhase, setPrevPhase] = useState(phase)
-  const [prevError, setPrevError] = useState(codeError)
+  const codeResetKey = `${open}:${phase === "enter_code"}:${codeError ?? ""}`
+  const [prevCodeResetKey, setPrevCodeResetKey] = useState(codeResetKey)
   const codeInputRef = useRefocusOnError<HTMLInputElement>(
     open && phase === "enter_code" && !submittingCode && Boolean(codeError),
   )
   if (open !== prevOpen) {
     setPrevOpen(open)
     if (!open && confirmingReplace) setConfirmingReplace(false)
-    if (!open && codeValue) setCodeValue("")
   }
-  if (phase !== prevPhase) {
-    setPrevPhase(phase)
-    if (phase !== "enter_code" && codeValue) setCodeValue("")
-  }
-  if (codeError !== prevError) {
-    setPrevError(codeError)
-    if (codeError && codeValue) setCodeValue("")
+  if (codeResetKey !== prevCodeResetKey) {
+    setPrevCodeResetKey(codeResetKey)
+    if ((!open || phase !== "enter_code" || Boolean(codeError)) && codeValue) setCodeValue("")
   }
 
   const handleCodeChange = (raw: string) => {
@@ -196,18 +193,32 @@ export function DeviceApprovalRequestDialog({
     }
   }
 
+  const confirmDeviceRow = (
+    <DeviceRow
+      className={PANEL_SURFACE}
+      kind={deviceKind ?? inferTrustedDeviceKind(deviceName)}
+      title={deviceName}
+      subtitle={m.community_machines_approve_confirm_subtitle({ computer: mainComputerName })}
+    />
+  )
+  const retryActionButton = (
+    <Button
+      type="button"
+      className="w-full gap-1.5 sm:w-auto"
+      disabled={connecting}
+      loading={connecting}
+      onClick={onRetry}
+    >
+      <RefreshCw className="size-3.5" aria-hidden="true" />
+      <span>{m.common_action_try_again()}</span>
+    </Button>
+  )
+
   const phases = {
     confirm: {
       title: m.community_machines_approve_confirm_title(),
       description: m.community_machines_approve_confirm_desc(),
-      body: (
-        <DeviceRow
-          className={PANEL_SURFACE}
-          kind={deviceKind ?? inferTrustedDeviceKind(deviceName)}
-          title={deviceName}
-          subtitle={m.community_machines_approve_confirm_subtitle({ computer: mainComputerName })}
-        />
-      ),
+      body: confirmDeviceRow,
       action: (
         <Button
           type="button"
@@ -258,32 +269,21 @@ export function DeviceApprovalRequestDialog({
             onChange={handleCodeChange}
             onComplete={handleCodeComplete}
           >
-            <InputOTPGroup>
-              {[0, 1, 2].map((index) => (
-                <InputOTPSlot
-                  key={index}
-                  index={index}
-                  aria-invalid={Boolean(codeError)}
-                  className={cn(
-                    "h-11 w-10 max-sm:w-9! max-sm:mx-px! bg-background",
-                    "font-mono text-lg font-semibold tabular-nums sm:size-11",
-                  )}
-                />
-              ))}
-            </InputOTPGroup>
-            <InputOTPGroup>
-              {[3, 4, 5].map((index) => (
-                <InputOTPSlot
-                  key={index}
-                  index={index}
-                  aria-invalid={Boolean(codeError)}
-                  className={cn(
-                    "h-11 w-10 max-sm:w-9! max-sm:mx-px! bg-background",
-                    "font-mono text-lg font-semibold tabular-nums sm:size-11",
-                  )}
-                />
-              ))}
-            </InputOTPGroup>
+            {OTP_GROUPS.map((group) => (
+              <InputOTPGroup key={group[0]}>
+                {group.map((index) => (
+                  <InputOTPSlot
+                    key={index}
+                    index={index}
+                    aria-invalid={Boolean(codeError)}
+                    className={cn(
+                      "h-11 w-10 max-sm:w-9! max-sm:mx-px! bg-background",
+                      "font-mono text-lg font-semibold tabular-nums sm:size-11",
+                    )}
+                  />
+                ))}
+              </InputOTPGroup>
+            ))}
           </InputOTP>
           {codeError ? (
             <p role="alert" className="text-center text-xs font-medium text-destructive">
@@ -312,26 +312,8 @@ export function DeviceApprovalRequestDialog({
       description: failureReason === "expired"
         ? m.community_machines_approve_code_failed_desc_expired()
         : m.community_machines_approve_code_failed_desc_locked(),
-      body: (
-        <DeviceRow
-          className={PANEL_SURFACE}
-          kind={deviceKind ?? inferTrustedDeviceKind(deviceName)}
-          title={deviceName}
-          subtitle={m.community_machines_approve_confirm_subtitle({ computer: mainComputerName })}
-        />
-      ),
-      action: (
-        <Button
-          type="button"
-          className="w-full gap-1.5 sm:w-auto"
-          disabled={connecting}
-          loading={connecting}
-          onClick={onRetry}
-        >
-          <RefreshCw className="size-3.5" aria-hidden="true" />
-          <span>{m.common_action_try_again()}</span>
-        </Button>
-      ),
+      body: confirmDeviceRow,
+      action: retryActionButton,
     },
     desktop_offline: {
       title: m.community_machines_approve_offline_title(),
@@ -351,18 +333,7 @@ export function DeviceApprovalRequestDialog({
           }
         />
       ),
-      action: (
-        <Button
-          type="button"
-          className="w-full gap-1.5 sm:w-auto"
-          disabled={connecting}
-          loading={connecting}
-          onClick={onRetry}
-        >
-          <RefreshCw className="size-3.5" aria-hidden="true" />
-          <span>{m.common_action_try_again()}</span>
-        </Button>
-      ),
+      action: retryActionButton,
     },
     upgrade_needed: {
       title: m.community_machines_approve_upgrade_title(),
@@ -461,7 +432,7 @@ export function DeviceApprovalRequestDialog({
                     variant="ghost"
                     size="sm"
                     disabled={signingOut || switchingComputer}
-                    className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
+                    className={GHOST_FOOTER_BTN_CLASS}
                     onClick={onSignOut}
                   >
                     {m.community_machines_approve_sign_out()}
@@ -472,7 +443,7 @@ export function DeviceApprovalRequestDialog({
                   variant="ghost"
                   size="sm"
                   disabled={signingOut || switchingComputer}
-                  className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  className={GHOST_FOOTER_BTN_CLASS}
                   onClick={() => setConfirmingReplace(true)}
                 >
                   {m.community_machines_approve_lost_link()}

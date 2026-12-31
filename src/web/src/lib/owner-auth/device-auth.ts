@@ -1,18 +1,16 @@
 import {
-  OWNER_ALL_DELEGATABLE_SCOPES, OWNER_AUTH_CERT_DOMAIN, OWNER_AUTH_CTRL_DOMAIN,
-  OWNER_AUTH_EPHEMERAL_MAX_TTL_MS, OWNER_AUTH_MSG_DOMAIN, OWNER_AUTH_RENEW_DOMAIN,
-  OWNER_ED25519_PUBKEY_RE, OwnerAuthEnvelopeSchema, OwnerDeviceCertSchema, base64UrlToBytes,
-  buildOwnerSigningInput, buildSpake2PairingContext, bytesToBase64Url, computeOwnerKeyId,
-  computeOwnerPayloadHash, computePairingConfirmA, computePairingConfirmB,
-  deriveSpake2PasswordScalar, isScopeAllowedByCert, spake2FinishB, validateOwnerCertStructure,
-  verifyEd25519Signature, type OwnerAuthEnvelope, type OwnerAuthScope, type OwnerCertAllowedScopes,
-  type OwnerDeviceCert, type OwnerDeviceWsFrame,
+  OWNER_ALL_DELEGATABLE_SCOPES, OWNER_AUTH_CTRL_DOMAIN, OWNER_AUTH_EPHEMERAL_MAX_TTL_MS,
+  OWNER_AUTH_MSG_DOMAIN, OWNER_AUTH_RENEW_DOMAIN, OWNER_ED25519_PUBKEY_RE,
+  OwnerAuthEnvelopeSchema, base64UrlToBytes, buildOwnerSigningInput, bytesToBase64Url,
+  computeOwnerKeyId, computeOwnerPayloadHash, createSpake2Submit, isScopeAllowedByCert,
+  verifyOwnerDeviceCert, verifySpake2ConfirmA, type OwnerAuthEnvelope, type OwnerAuthScope,
+  type OwnerCertAllowedScopes, type OwnerDeviceCert, type OwnerDeviceWsFrame,
 } from "@alook/shared/owner-auth"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import {
-  emitOwnerAuthRequired, getActiveOwnerUserId, getOwnerAccountEpoch, registerOwnerCacheClearer,
-  rememberActiveOwnerUserId, resetOwnerStubForTest, setDeviceCertHint,
+  clearStoredCertHints, emitOwnerAuthRequired, getActiveOwnerUserId, getOwnerAccountEpoch,
+  registerOwnerCacheClearer, rememberActiveOwnerUserId, resetOwnerStubForTest, setDeviceCertHint,
 } from "./egress-stub"
 
 type ApproveFrame = Extract<OwnerDeviceWsFrame, { type: "owner_device:approve" }>
@@ -31,19 +29,26 @@ type StoredDeviceAuthRecord = {
   ownerUserId?: string; ownerRootPubKey?: string; cert?: OwnerDeviceCert; minRevocationRev: number
 }
 export type StoredDeviceAuthSummary = Omit<StoredDeviceAuthRecord, "privateKey" | "publicKey">
-export type DeviceChallengeInfo = {
+type DeviceChallengeInfo = {
   requestId: string; ownerRootPubKey: string; rootKeyId: string; pakeA: string; desktopLabel?: string
 }
-export type DeviceApprovalOutcome = { cert: OwnerDeviceCert; ownerRootPubKey: string; minRevocationRev: number }
+type DeviceApprovalOutcome = { cert: OwnerDeviceCert; ownerRootPubKey: string; minRevocationRev: number }
 export type DeviceApprovalHandle = {
   requestId: string
   promise: Promise<DeviceApprovalOutcome>
   submitCode: (code: string) => Promise<void>
   cancel: () => void
 }
-export type SilentRenewOutcome =
+type SilentRenewOutcome =
   | { status: "renewed"; cert: OwnerDeviceCert; minRevocationRev: number }
   | { status: "skipped"; reason: string }
+
+export const isStoredDeviceCertUnexpired = (
+  rec: StoredDeviceAuthSummary | null | undefined,
+  nowMs = Date.now(),
+): boolean => Boolean(
+  rec?.cert && rec.ownerRootPubKey && rec.cert.expiresAt > nowMs && rec.cert.maxLifetimeExp > nowMs,
+)
 
 type PendingRequest = {
   kind: "pair" | "renew"; ownerUserId?: string; deviceLabel: string
@@ -58,13 +63,6 @@ type PendingRequest = {
   onStatus?: (status: StatusFrame["status"]) => void
   resolve: (outcome: DeviceApprovalOutcome) => void; reject: (err: Error) => void
   timer: ReturnType<typeof setTimeout>
-}
-
-function timingSafeEqualStrings(a: string, b: string): boolean {
-  if (a.length !== b.length || a.length === 0) return false
-  let diff = 0
-  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
-  return diff === 0
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null
@@ -172,16 +170,7 @@ async function writeStoredDeviceRecord(rec: StoredDeviceAuthRecord, ownerUserId?
 export async function clearAllStoredDeviceAuth(expectedEpoch?: number): Promise<void> {
   if (expectedEpoch !== undefined && getOwnerAccountEpoch() !== expectedEpoch) return
   cachedRecordsByKey.clear()
-  try {
-    if (typeof localStorage !== "undefined") {
-      const staleKeys: string[] = []
-      for (let i = 0; i < localStorage.length; i += 1) {
-        const k = localStorage.key(i)
-        if (k?.startsWith("alook:owner-device-cert-present:")) staleKeys.push(k)
-      }
-      for (const k of staleKeys) localStorage.removeItem(k)
-    }
-  } catch { /* storage unavailable */ }
+  clearStoredCertHints()
   if (typeof indexedDB === "undefined") return
   await idbWrite((s) => s.clear()).catch(() => undefined)
 }
@@ -234,25 +223,6 @@ async function ensureLocalDeviceIdentity(
   }
   await writeStoredDeviceRecord(rec, cleanOwner)
   return rec
-}
-
-async function verifyDeviceCert(
-  cert: OwnerDeviceCert, expectedOwnerRootPubKey: string, nowMs = Date.now(),
-): Promise<boolean> {
-  const parsed = OwnerDeviceCertSchema.safeParse(cert)
-  if (!parsed.success || !OWNER_ED25519_PUBKEY_RE.test(expectedOwnerRootPubKey)) return false
-  const c = parsed.data
-  const rootBytes = base64UrlToBytes(expectedOwnerRootPubKey)
-  const devBytes = base64UrlToBytes(c.devicePubKey)
-  if (!rootBytes || !devBytes) return false
-  const [issuerKeyId, computedDevId] = await Promise.all([computeOwnerKeyId(rootBytes), computeOwnerKeyId(devBytes)])
-  const check = validateOwnerCertStructure(
-    c, { ownerUserId: c.ownerUserId, pubKey: c.devicePubKey, keyId: computedDevId, issuerKeyId }, nowMs,
-  )
-  if (!check.ok || c.expiresAt <= nowMs) return false
-  const { issuerSig, ...unsigned } = c
-  const input = buildOwnerSigningInput(OWNER_AUTH_CERT_DOMAIN, unsigned)
-  return verifyEd25519Signature(expectedOwnerRootPubKey, input, issuerSig)
 }
 
 function settlePending(requestId: string): void {
@@ -358,20 +328,21 @@ export function requestDeviceApproval(
         if (!ownerId) throw new Error("OWNER_CHALLENGE_NO_OWNER")
         const pABytes = base64UrlToBytes(req.challenge.pakeA)
         if (!pABytes || pABytes.length !== 65) throw new Error("OWNER_CHALLENGE_PAKE_INVALID")
-        const w = await deriveSpake2PasswordScalar(digits, requestId, ownerId)
-        const ctx = buildSpake2PairingContext({
-          ownerUserId: ownerId, rootKeyId: req.challenge.rootKeyId, requestId,
-        })
-        const { pB, KcA, KcB } = await spake2FinishB({ w, pA: pABytes, ...ctx })
-        const confirmB = await computePairingConfirmB(KcB, {
-          requestId, devicePubKey: req.devicePubKey, deviceLabel: req.deviceLabel,
+        const { pakeB, confirmB, KcA } = await createSpake2Submit({
+          code: digits,
+          requestId,
+          ownerUserId: ownerId,
+          rootKeyId: req.challenge.rootKeyId,
+          pA: pABytes,
+          devicePubKey: req.devicePubKey,
+          deviceLabel: req.deviceLabel,
         })
         if (pendingRequests.get(requestId) !== req) return
         req.pendingKcA = KcA
         sendWs({
           type: "owner_device:submit", requestId,
           devicePubKey: req.devicePubKey, deviceKeyId: req.deviceKeyId,
-          deviceLabel: req.deviceLabel, pakeB: bytesToBase64Url(pB), confirmB,
+          deviceLabel: req.deviceLabel, pakeB, confirmB,
         })
       } catch (err) {
         req.submitting = false
@@ -424,12 +395,12 @@ async function handleApproveFrame(frame: ApproveFrame, req: PendingRequest): Pro
     if (!req.pendingKcA || !frame.confirmA || !req.challenge) {
       return req.reject(new Error("OWNER_PAIR_CONFIRM_MISSING"))
     }
-    const expectedConfirmA = await computePairingConfirmA(req.pendingKcA, {
-      requestId: frame.requestId, devicePubKey: req.devicePubKey, rootKeyId: req.challenge.rootKeyId,
-    })
-    if (!timingSafeEqualStrings(expectedConfirmA, frame.confirmA)) {
-      return req.reject(new Error("OWNER_PAIR_CONFIRM_INVALID"))
-    }
+    const matched = await verifySpake2ConfirmA(
+      req.pendingKcA,
+      { requestId: frame.requestId, devicePubKey: req.devicePubKey, rootKeyId: req.challenge.rootKeyId },
+      frame.confirmA,
+    )
+    if (!matched) return req.reject(new Error("OWNER_PAIR_CONFIRM_INVALID"))
   }
   const wrongUser = req.kind === "renew"
     ? (!req.ownerUserId || frame.cert.ownerUserId !== req.ownerUserId)
@@ -441,7 +412,9 @@ async function handleApproveFrame(frame: ApproveFrame, req: PendingRequest): Pro
   if (!scopesMatch(frame.cert.allowedScopes, req.requestedScopes)) {
     return req.reject(new Error("OWNER_CERT_SCOPE_MISMATCH"))
   }
-  if (!(await verifyDeviceCert(frame.cert, expectedRoot))) return req.reject(new Error("OWNER_CERT_SIG_INVALID"))
+  if (!(await verifyOwnerDeviceCert(frame.cert, expectedRoot, { strictExpiry: true }))) {
+    return req.reject(new Error("OWNER_CERT_SIG_INVALID"))
+  }
   const rec = await readStoredDeviceRecord(req.ownerUserId)
   if (!rec || rec.deviceKeyId !== req.deviceKeyId) return req.reject(new Error("Local device identity missing"))
   if (req.kind === "renew" && rec.ownerUserId !== frame.cert.ownerUserId) {
@@ -488,15 +461,15 @@ export async function maybeSilentRenewCert(
   if (!rec?.cert || !rec.ownerRootPubKey || rec.ownerUserId !== targetOwner) {
     return { status: "skipped", reason: "no_cert" }
   }
-  if (rec.cert.expiresAt <= nowMs) {
+  const skipReason = rec.cert.expiresAt <= nowMs
+    ? "expired"
+    : nowMs >= rec.cert.maxLifetimeExp
+      ? "lifetime_exceeded"
+      : null
+  if (skipReason) {
     setDeviceCertHint(targetOwner, false)
     emitOwnerAuthRequired({ kind: "control", scope: "owner:inventory", pathname: "/c/me/privacy?tab=devices" })
-    return { status: "skipped", reason: "expired" }
-  }
-  if (nowMs >= rec.cert.maxLifetimeExp) {
-    setDeviceCertHint(targetOwner, false)
-    emitOwnerAuthRequired({ kind: "control", scope: "owner:inventory", pathname: "/c/me/privacy?tab=devices" })
-    return { status: "skipped", reason: "lifetime_exceeded" }
+    return { status: "skipped", reason: skipReason }
   }
   if (rec.cert.expiresAt - nowMs >= RENEW_WINDOW_MS) return { status: "skipped", reason: "not_due" }
 

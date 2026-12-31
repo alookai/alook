@@ -57,9 +57,10 @@ function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
 
 const modInvP = (a: bigint): bigint => modPow(modP(a), P - 2n, P);
 
+const curveRhs = (x: bigint): bigint => modP(modP(modP(x * x) * x) + modP(A * x) + B);
+
 function decompressP256(x: bigint, odd: boolean): Point {
-  const rhs = modP(modP(modP(x * x) * x) + modP(A * x) + B);
-  const y = modPow(rhs, (P + 1n) >> 2n, P);
+  const y = modPow(curveRhs(x), (P + 1n) >> 2n, P);
   const chosenY = (y & 1n) === (odd ? 1n : 0n) ? y : modP(P - y);
   return { x, y: chosenY, inf: false };
 }
@@ -69,7 +70,7 @@ const N_POINT: Point = decompressP256(NX, true);
 
 function isOnCurve(x: bigint, y: bigint): boolean {
   if (x < 0n || x >= P || y < 0n || y >= P) return false;
-  return modP(y * y) === modP(modP(modP(x * x) * x) + modP(A * x) + B);
+  return modP(y * y) === curveRhs(x);
 }
 
 function pointNeg(pt: Point): Point {
@@ -157,28 +158,6 @@ function randomNonZeroScalar(): Uint8Array {
   return bigIntToBytes32BE(k);
 }
 
-function encodeU64LE(n: number): Uint8Array {
-  const out = new Uint8Array(8);
-  let v = BigInt(n);
-  for (let i = 0; i < 8; i += 1) {
-    out[i] = Number(v & 0xffn);
-    v >>= 8n;
-  }
-  return out;
-}
-
-function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
-  let total = 0;
-  for (const p of parts) total += p.byteLength;
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const p of parts) {
-    out.set(p, offset);
-    offset += p.byteLength;
-  }
-  return out;
-}
-
 async function sha256Bytes(data: Uint8Array): Promise<Uint8Array> {
   const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(data));
   return new Uint8Array(digest);
@@ -196,26 +175,15 @@ async function hmacSha256Bytes(key: Uint8Array, data: Uint8Array): Promise<Uint8
   return new Uint8Array(sig);
 }
 
-async function hkdfSha256(
-  salt: Uint8Array,
-  ikm: Uint8Array,
-  info: Uint8Array,
-  length: number,
-): Promise<Uint8Array> {
-  const effectiveSalt = salt.byteLength > 0 ? salt : new Uint8Array(32);
-  const prk = await hmacSha256Bytes(effectiveSalt, ikm);
-  const blocks: Uint8Array[] = [];
-  let prev = new Uint8Array(0);
-  let counter = 1;
-  let produced = 0;
-  while (produced < length) {
-    const input = concatBytes([prev, info, new Uint8Array([counter])]);
-    prev = new Uint8Array(await hmacSha256Bytes(prk, input));
-    blocks.push(prev);
-    produced += prev.byteLength;
-    counter += 1;
-  }
-  return concatBytes(blocks).subarray(0, length);
+async function hkdfSha256(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, length: number): Promise<Uint8Array> {
+  const effectiveSalt = salt.byteLength > 0 ? new Uint8Array(salt) : new Uint8Array(32);
+  const key = await crypto.subtle.importKey("raw", new Uint8Array(ikm), "HKDF", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: effectiveSalt, info: new Uint8Array(info) },
+    key,
+    length * 8,
+  );
+  return new Uint8Array(bits);
 }
 
 export function constantTimeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -236,14 +204,20 @@ function buildTranscript(
   wBytes: Uint8Array,
 ): Uint8Array {
   const items = [idA, idB, pA, pB, K, wBytes];
-  const parts: Uint8Array[] = [];
+  let total = items.length * 8;
+  for (const item of items) total += item.byteLength;
+  const out = new Uint8Array(total);
+  const view = new DataView(out.buffer);
+  let off = 0;
   for (const item of items) {
-    parts.push(encodeU64LE(item.byteLength), item);
+    view.setUint32(off, item.byteLength, true);
+    out.set(item, off + 8);
+    off += 8 + item.byteLength;
   }
-  return concatBytes(parts);
+  return out;
 }
 
-export interface Spake2KeySchedule {
+interface Spake2KeySchedule {
   readonly KcA: Uint8Array;
   readonly KcB: Uint8Array;
 }
@@ -260,10 +234,15 @@ async function deriveKeySchedule(
   const tt = buildTranscript(idA, idB, pA, pB, K, wBytes);
   const hashTt = await sha256Bytes(tt);
   const Ka = hashTt.subarray(16, 32);
-  const info = concatBytes([
-    new TextEncoder().encode("ConfirmationKeys"),
-    aad ?? new Uint8Array(0),
-  ]);
+  const prefix = new TextEncoder().encode("ConfirmationKeys");
+  const info = aad?.byteLength
+    ? (() => {
+      const merged = new Uint8Array(prefix.byteLength + aad.byteLength);
+      merged.set(prefix);
+      merged.set(aad, prefix.byteLength);
+      return merged;
+    })()
+    : prefix;
   const kc = await hkdfSha256(new Uint8Array(0), Ka, info, 32);
   return { KcA: kc.subarray(0, 16), KcB: kc.subarray(16, 32) };
 }

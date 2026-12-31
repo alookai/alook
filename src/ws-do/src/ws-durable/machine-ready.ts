@@ -257,6 +257,9 @@ export async function handleReadyFrame(
     }
     ws.serializeAttachment({ ...current, ...patch })
   }
+  const ownerSig = ready.capabilities.includes(OWNER_SIG_VERIFY_CAPABILITY)
+  const ownerSigEnforced = ready.capabilities.includes(OWNER_SIG_ENFORCED_CAPABILITY)
+  const ownerMsgSig = ready.capabilities.includes(OWNER_MSG_SIG_CAPABILITY)
   const writeSocketAttachment = (heartbeatEnabled: boolean): void => {
     patchAttachment({
       controlHeartbeat: heartbeatEnabled,
@@ -271,9 +274,9 @@ export async function handleReadyFrame(
       machineStop: ready.capabilities.includes(MACHINE_STOP_CAPABILITY),
       machineRefresh: ready.capabilities.includes(MACHINE_REFRESH_CAPABILITY),
       remoteComputer: ready.capabilities.includes(REMOTE_COMPUTER_CAPABILITY),
-      ownerSig: ready.capabilities.includes(OWNER_SIG_VERIFY_CAPABILITY),
-      ownerSigEnforced: ready.capabilities.includes(OWNER_SIG_ENFORCED_CAPABILITY),
-      ownerMsgSig: ready.capabilities.includes(OWNER_MSG_SIG_CAPABILITY),
+      ownerSig,
+      ownerSigEnforced,
+      ownerMsgSig,
       ...(heartbeatEnabled ? { lastHeartbeatAckAt: Date.now() } : {}),
       pendingHeartbeatNonce: undefined,
       platform: normalizeAnalyticsPlatform(ready.platform),
@@ -336,17 +339,14 @@ export async function handleReadyFrame(
     const availableRuntimes: CommunityMachineRuntime[] = ready.runtimeReport
     const deviceFingerprint = ready.deviceFingerprint
 
-    const hasOwnerSecurity =
-      ready.capabilities.includes(OWNER_SIG_VERIFY_CAPABILITY)
-      || ready.capabilities.includes(OWNER_SIG_ENFORCED_CAPABILITY)
-      || ready.capabilities.includes(OWNER_MSG_SIG_CAPABILITY)
+    const hasOwnerSecurity = ownerSig || ownerSigEnforced || ownerMsgSig
       || Boolean(ready.machineBotKeyId || ready.machineBotPubKey)
     const metadataPatch: Record<string, unknown> = {}
     if (hasOwnerSecurity) {
       metadataPatch.ownerSecurity = {
-        ownerSig: ready.capabilities.includes(OWNER_SIG_VERIFY_CAPABILITY),
-        ownerSigEnforced: ready.capabilities.includes(OWNER_SIG_ENFORCED_CAPABILITY),
-        ownerMsgSig: ready.capabilities.includes(OWNER_MSG_SIG_CAPABILITY),
+        ownerSig,
+        ownerSigEnforced,
+        ownerMsgSig,
         ...(ready.machineBotKeyId ? { machineBotKeyId: ready.machineBotKeyId } : {}),
         ...(ready.machineBotPubKey ? { machineBotPubKey: ready.machineBotPubKey } : {}),
         ...(ready.machineBotCertExpiresAt !== undefined

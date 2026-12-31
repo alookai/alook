@@ -2,63 +2,68 @@ import type * as http from "node:http";
 import * as zlib from "node:zlib";
 import { AgentWakeCommandSchema, MAX_LOCAL_BRIDGE_WAKE_FRAMES } from "@alook/shared";
 import type { LocalWakeIngressResult } from "../daemon/local-services.js";
+import { normalizeContentEncoding } from "./proxy-body-helpers.js";
 
 const DEFAULT_JSON_PIPELINE_MAX_BYTES = 64 * 1024;
 export const OWNER_VERIFY_MAX_BUFFER_BYTES = 2 * 1024 * 1024;
 
-function normalizeEncoding(headerValue: string | string[] | undefined): string {
-  return (Array.isArray(headerValue) ? headerValue.join(",") : headerValue ?? "").trim().toLowerCase();
-}
+type AsyncDecompressor = (
+  buf: Buffer,
+  opts: { maxOutputLength: number },
+  cb: (err: Error | null, result: Buffer) => void,
+) => void;
 
-function isIdentityEncoding(headerValue: string | string[] | undefined): boolean {
-  const normalized = normalizeEncoding(headerValue);
-  return !normalized || normalized === "identity";
-}
+const DECOMPRESSORS: Readonly<Record<string, AsyncDecompressor>> = {
+  gzip: zlib.gunzip,
+  "x-gzip": zlib.gunzip,
+  deflate: zlib.inflate,
+  br: zlib.brotliDecompress,
+};
 
 function decompressBoundedBuffer(
   raw: Buffer,
   encodingHeader: string | string[] | undefined,
   maxBytes: number,
 ): Promise<{ ok: true; body: Buffer } | { ok: false; error: string }> {
-  const enc = normalizeEncoding(encodingHeader);
+  const enc = (Array.isArray(encodingHeader) ? encodingHeader.join(",") : encodingHeader ?? "").trim().toLowerCase();
   if (!enc || enc === "identity") {
     return Promise.resolve(
-      raw.byteLength > maxBytes
-        ? { ok: false, error: "response exceeded buffer limit" }
-        : { ok: true, body: raw },
+      raw.byteLength > maxBytes ? { ok: false, error: "response exceeded buffer limit" } : { ok: true, body: raw },
     );
   }
-  const stream = enc === "gzip" || enc === "x-gzip"
-    ? zlib.createGunzip()
-    : enc === "deflate"
-      ? zlib.createInflate()
-      : enc === "br"
-        ? zlib.createBrotliDecompress()
-        : null;
-  if (!stream) return Promise.resolve({ ok: false, error: `unsupported content-encoding: ${enc}` });
+  const fn = DECOMPRESSORS[enc];
+  if (!fn) return Promise.resolve({ ok: false, error: `unsupported content-encoding: ${enc}` });
   return new Promise((resolve) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let settled = false;
-    const finish = (res: { ok: true; body: Buffer } | { ok: false; error: string }) => {
-      if (settled) return;
-      settled = true;
-      resolve(res);
-    };
-    stream.on("data", (chunk: Buffer) => {
-      total += chunk.byteLength;
-      if (total > maxBytes) {
-        chunks.length = 0;
-        stream.destroy();
-        finish({ ok: false, error: "decompressed response exceeded buffer limit" });
-        return;
-      }
-      chunks.push(Buffer.from(chunk));
+    fn(raw, { maxOutputLength: maxBytes }, (err, body) => {
+      if (!err) return resolve({ ok: true, body });
+      const tooLarge = (err as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE";
+      resolve({
+        ok: false,
+        error: tooLarge ? "decompressed response exceeded buffer limit" : "failed decompressing response",
+      });
     });
-    stream.on("end", () => finish({ ok: true, body: Buffer.concat(chunks, total) }));
-    stream.on("error", () => finish({ ok: false, error: "failed decompressing response" }));
-    stream.end(raw);
   });
+}
+
+export function writeRewrittenResponse(
+  res: http.ServerResponse,
+  statusCode: number,
+  headers: http.OutgoingHttpHeaders,
+  body: Buffer,
+  rewritten: boolean,
+  decompressed = false,
+): void {
+  const outHeaders: http.OutgoingHttpHeaders = { ...headers };
+  if (decompressed) delete outHeaders["content-encoding"];
+  if (rewritten || decompressed) {
+    delete outHeaders["transfer-encoding"];
+    delete outHeaders.etag;
+    outHeaders["content-length"] = String(body.byteLength);
+  }
+  if (!res.destroyed && !res.writableEnded) {
+    res.writeHead(statusCode, outHeaders);
+    res.end(body);
+  }
 }
 
 export function writeOwnerAuthVerifyFailed502(
@@ -68,15 +73,12 @@ export function writeOwnerAuthVerifyFailed502(
 ): void {
   if (res.destroyed || res.writableEnded) return;
   const payload = Buffer.from(JSON.stringify({ error, code }), "utf8");
-  res.writeHead(502, {
-    "content-type": "application/json",
-    "content-length": String(payload.byteLength),
-  });
+  res.writeHead(502, { "content-type": "application/json", "content-length": String(payload.byteLength) });
   res.end(payload);
 }
 
 export type BoundedJsonStreamResult =
-  | { ok: true; rawBody: Buffer; parsed: unknown; jsonValid: boolean; decompressed: boolean; skippedParse?: true }
+  | { ok: true; rawBody: Buffer; parsed: unknown; jsonValid: boolean; decompressed: boolean }
   | { ok: false; reason: "compressed" | "overflow" | "invalid_json"; error: string };
 
 export function readBoundedJsonStream(
@@ -87,10 +89,9 @@ export function readBoundedJsonStream(
     passthroughCompressed?: boolean;
     allowInvalidJson?: boolean;
     enforceMaxBytes?: boolean;
-    skipParseIf?: (rawBody: Buffer) => boolean;
   },
 ): Promise<BoundedJsonStreamResult> {
-  const isIdentity = isIdentityEncoding(upstreamRes.headers["content-encoding"]);
+  const isIdentity = normalizeContentEncoding(upstreamRes.headers["content-encoding"]) === "identity";
   const allowDecompress = opts?.allowDecompress === true;
   const passthroughCompressed = opts?.passthroughCompressed === true;
   const enforceMaxBytes = opts?.enforceMaxBytes !== false;
@@ -143,10 +144,6 @@ export function readBoundedJsonStream(
           rawBody = dec.body;
           decompressed = true;
         }
-        if (opts?.skipParseIf?.(rawBody)) {
-          finish({ ok: true, rawBody, parsed: undefined, jsonValid: false, decompressed, skippedParse: true });
-          return;
-        }
         try {
           finish({
             ok: true,
@@ -190,7 +187,6 @@ export interface JsonResponsePipelineOptions {
   maxBufferBytes?: number;
   failClosedOnOverflow?: boolean;
   allowBoundedDecompress?: boolean;
-  skipParseIf?: (rawBody: Buffer) => boolean;
   transforms: readonly JsonResponseTransform[];
 }
 
@@ -202,8 +198,9 @@ async function applyTransformsAndWrite(args: {
   transforms: readonly JsonResponseTransform[];
   downstreamRes: http.ServerResponse;
   failClosed: boolean;
+  decompressed?: boolean;
 }): Promise<void> {
-  const { statusCode, baseHeaders, rawBody, parsed, transforms, downstreamRes, failClosed } = args;
+  const { statusCode, baseHeaders, rawBody, parsed, transforms, downstreamRes, failClosed, decompressed } = args;
   let output = rawBody;
   const outHeaders: http.OutgoingHttpHeaders = { ...baseHeaders };
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -230,15 +227,7 @@ async function applyTransformsAndWrite(args: {
     }
     if (ctx.bodyModified) output = Buffer.from(JSON.stringify(ctx.body));
   }
-  if (output !== rawBody) {
-    delete outHeaders["transfer-encoding"];
-    delete outHeaders.etag;
-    outHeaders["content-length"] = String(output.byteLength);
-  }
-  if (!downstreamRes.destroyed && !downstreamRes.writableEnded) {
-    downstreamRes.writeHead(statusCode, outHeaders);
-    downstreamRes.end(output);
-  }
+  writeRewrittenResponse(downstreamRes, statusCode, outHeaders, output, output !== rawBody, decompressed);
 }
 
 export function pipeJsonResponse(
@@ -261,39 +250,25 @@ export function pipeJsonResponse(
     void (async () => {
       const buffered = await readBoundedJsonStream(upstreamRes, maxBytes, {
         allowDecompress: options.allowBoundedDecompress === true,
-        ...(options.skipParseIf ? { skipParseIf: options.skipParseIf } : {}),
       });
       if (!buffered.ok) {
         writeOwnerAuthVerifyFailed502(downstreamRes, buffered.error);
         return;
       }
-      const outHeaders: http.OutgoingHttpHeaders = { ...baseHeaders };
-      if (buffered.decompressed) {
-        delete outHeaders["content-encoding"];
-        delete outHeaders["transfer-encoding"];
-        delete outHeaders.etag;
-        outHeaders["content-length"] = String(buffered.rawBody.byteLength);
-      }
-      if (buffered.skippedParse) {
-        if (!downstreamRes.destroyed && !downstreamRes.writableEnded) {
-          downstreamRes.writeHead(statusCode, outHeaders);
-          downstreamRes.end(buffered.rawBody);
-        }
-        return;
-      }
       await applyTransformsAndWrite({
         statusCode,
-        baseHeaders: outHeaders,
+        baseHeaders,
         rawBody: buffered.rawBody,
         parsed: buffered.parsed,
         transforms: options.transforms,
         downstreamRes,
         failClosed: true,
+        decompressed: buffered.decompressed,
       });
     })();
     return;
   }
-  if (!isIdentityEncoding(upstreamRes.headers["content-encoding"])) {
+  if (normalizeContentEncoding(upstreamRes.headers["content-encoding"]) !== "identity") {
     downstreamRes.writeHead(statusCode, baseHeaders);
     upstreamRes.pipe(downstreamRes);
     return;
@@ -332,13 +307,6 @@ export function pipeJsonResponse(
         return;
       }
       const rawBody = Buffer.concat(chunks, totalBytes);
-      if (options.skipParseIf?.(rawBody)) {
-        if (!downstreamRes.destroyed && !downstreamRes.writableEnded) {
-          downstreamRes.writeHead(statusCode, baseHeaders);
-          downstreamRes.end(rawBody);
-        }
-        return;
-      }
       let parsed: unknown;
       try { parsed = JSON.parse(rawBody.toString("utf8")); } catch {}
       await applyTransformsAndWrite({

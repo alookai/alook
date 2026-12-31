@@ -1,12 +1,12 @@
 import { formatRef, parseFullMessageRef, parseRef } from "@alook/shared";
 import { z } from "zod";
+import { stripTrailingSlashes } from "../credentials/credential-broker.js";
 import { computeSha256HexSync } from "./owner-crypto-journal.js";
-import { isSafeAlookHandle } from "./owner-message-trust.js";
+import { INVISIBLE_CHAR_SOURCE, isSafeAlookHandle } from "./owner-message-trust.js";
 
 export const SAFE_SCHEDULE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const SHELL_UNSAFE_SCHEDULE_ARG_RE = /[\r\n\t\x00-\x1f\x7f:;`|<>\\$&'"()!{}%^*?[\]]/;
-const SHELL_INVISIBLE_OR_SPACE_RE =
-  /[\p{Cf}\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u00AD\u034F\u061C\u115F\u1160\u180E\u3164\uFFA0]|[^\S ]/u;
+const SHELL_INVISIBLE_OR_SPACE_RE = new RegExp(`${INVISIBLE_CHAR_SOURCE}|[^\\S ]`, "u");
 
 function isShellSafeScheduleArg(value: string): boolean {
   return value.length > 0
@@ -14,6 +14,8 @@ function isShellSafeScheduleArg(value: string): boolean {
     && !SHELL_UNSAFE_SCHEDULE_ARG_RE.test(value)
     && !SHELL_INVISIBLE_OR_SPACE_RE.test(value);
 }
+
+const isValidScheduleSource = (ref?: string): boolean => !ref?.trim() || isShellSafeScheduleArg(ref.trim());
 
 export const OwnerSchedulePinSchema = z.strictObject({
   id: z.string().regex(SAFE_SCHEDULE_ID_RE),
@@ -72,30 +74,28 @@ export function upsertSchedulePin(
   patch: SchedulePinPatch,
   isCreate: boolean,
 ): Record<string, OwnerSchedulePin> | null {
-  if (!botId || !SAFE_SCHEDULE_ID_RE.test(scheduleId)) return null;
-  if (patch.sourceMessageRef?.trim() && !isShellSafeScheduleArg(patch.sourceMessageRef.trim())) return null;
+  if (!botId || !SAFE_SCHEDULE_ID_RE.test(scheduleId) || !isValidScheduleSource(patch.sourceMessageRef)) return null;
   const hasField = patch.title !== undefined
     || patch.description !== undefined
     || patch.sourceMessageRef !== undefined;
-  if (!isCreate && !hasField) return null;
   const key = scheduleLedgerKey(botId, scheduleId);
   const prev = current[key];
-  if (!isCreate && !prev) return null;
-  if (isCreate && (!patch.title || !patch.title.trim())) return null;
-  const titleHash = patch.title !== undefined ? hashScheduleField(patch.title) : prev!.titleHash;
-  if (titleHash === EMPTY_SCHEDULE_HASH) return null;
-  const descHash = patch.description !== undefined
-    ? hashScheduleField(patch.description)
-    : (isCreate ? EMPTY_SCHEDULE_HASH : prev!.descHash);
-  const boundRefHash = patch.sourceMessageRef !== undefined
-    ? hashBoundRef(patch.sourceMessageRef)
-    : (isCreate ? EMPTY_SCHEDULE_HASH : prev!.boundRefHash);
+  if (!isCreate && (!hasField || !prev)) return null;
+  if (isCreate && !patch.title?.trim()) return null;
+  const pin: OwnerSchedulePin = {
+    id: scheduleId,
+    titleHash: patch.title !== undefined ? hashScheduleField(patch.title) : prev!.titleHash,
+    descHash: patch.description !== undefined
+      ? hashScheduleField(patch.description)
+      : (isCreate ? EMPTY_SCHEDULE_HASH : prev!.descHash),
+    boundRefHash: patch.sourceMessageRef !== undefined
+      ? hashBoundRef(patch.sourceMessageRef)
+      : (isCreate ? EMPTY_SCHEDULE_HASH : prev!.boundRefHash),
+  };
   if (
-    prev
-    && prev.id === scheduleId
-    && prev.titleHash === titleHash
-    && prev.descHash === descHash
-    && prev.boundRefHash === boundRefHash
+    pin.titleHash === EMPTY_SCHEDULE_HASH
+    || (prev && prev.id === pin.id && prev.titleHash === pin.titleHash
+      && prev.descHash === pin.descHash && prev.boundRefHash === pin.boundRefHash)
   ) {
     return null;
   }
@@ -104,7 +104,7 @@ export function upsertSchedulePin(
     const oldest = Object.keys(next)[0];
     if (oldest) delete next[oldest];
   }
-  next[key] = { id: scheduleId, titleHash, descHash, boundRefHash };
+  next[key] = pin;
   return next;
 }
 
@@ -127,16 +127,15 @@ export function seedSchedulePins(
   for (const item of items) {
     if (Object.keys(next).length >= MAX_AUTHORIZED_SCHEDULES) break;
     const count = perBot.get(item.botId) ?? 0;
-    if (count >= MAX_SEED_SCHEDULES_PER_BOT) continue;
-    if (!item.botId || !SAFE_SCHEDULE_ID_RE.test(item.scheduleId)) continue;
-    if (item.sourceMessageRef.trim() && !isShellSafeScheduleArg(item.sourceMessageRef.trim())) continue;
-    const title = item.title.trim();
-    if (!title) continue;
+    if (
+      count >= MAX_SEED_SCHEDULES_PER_BOT || !item.botId || !SAFE_SCHEDULE_ID_RE.test(item.scheduleId)
+      || !isValidScheduleSource(item.sourceMessageRef) || !item.title.trim()
+    ) continue;
     const key = scheduleLedgerKey(item.botId, item.scheduleId);
     if (Object.hasOwn(next, key)) continue;
     next[key] = {
       id: item.scheduleId,
-      titleHash: hashScheduleField(title),
+      titleHash: hashScheduleField(item.title),
       descHash: hashScheduleField(item.description),
       boundRefHash: hashBoundRef(item.sourceMessageRef),
     };
@@ -252,8 +251,7 @@ export async function fetchSchedulesForSeed(
 ): Promise<{ items: SeedScheduleItem[]; allOk: boolean }> {
   const items: SeedScheduleItem[] = [];
   let allOk = true;
-  let base = apiBaseUrl;
-  while (base.endsWith("/")) base = base.slice(0, -1);
+  const base = stripTrailingSlashes(apiBaseUrl);
   for (const botId of botIds) {
     const key = getRunnerKey(botId);
     if (!key) {
@@ -289,7 +287,7 @@ export async function fetchSchedulesForSeed(
           ? (r.sourceMessage as Record<string, unknown>)
           : null;
         const sourceMessageRef = typeof src?.ref === "string" ? src.ref : "";
-        if (sourceMessageRef.trim() && !isShellSafeScheduleArg(sourceMessageRef.trim())) continue;
+        if (!isValidScheduleSource(sourceMessageRef)) continue;
         items.push({
           botId,
           scheduleId: r.id,
@@ -353,45 +351,41 @@ export function createScheduleSeedController(deps: {
     const seededBotIds = new Set(botIds);
     inFlight = true;
     void (async () => {
-      let enrollFailed = false;
-      const seedableIds: string[] = [];
-      for (const id of botIds) {
-        if (deps.isStopping() || deps.stopSignal.aborted) return false;
-        if (!deps.getEnrolledKey(id)) {
-          try {
-            await deps.enrollAgent(id);
-          } catch (err) {
-            if (deps.isUnknownBotError(err)) continue;
-            enrollFailed = true;
-            continue;
+      let ok = false;
+      try {
+        let enrollFailed = false;
+        const seedableIds: string[] = [];
+        for (const id of botIds) {
+          if (deps.isStopping() || deps.stopSignal.aborted) return;
+          if (!deps.getEnrolledKey(id)) {
+            try {
+              await deps.enrollAgent(id);
+            } catch (err) {
+              if (!deps.isUnknownBotError(err)) enrollFailed = true;
+              continue;
+            }
           }
+          seedableIds.push(id);
         }
-        seedableIds.push(id);
+        if (deps.isStopping() || deps.stopSignal.aborted) return;
+        ok = await deps.seedExistingSchedulesFromCloud(
+          deps.serverUrl,
+          seedableIds,
+          (id) => deps.getEnrolledKey(id),
+          () => !enrollFailed && deps.listBotIds().every((id) => seededBotIds.has(id)),
+        );
+      } catch {
+        ok = false;
+      } finally {
+        inFlight = false;
+        const restart = restartRequested;
+        restartRequested = false;
+        if (!deps.isStopping() && !deps.stopSignal.aborted && deps.needsScheduleSeed()) {
+          if (restart || deps.listBotIds().some((id) => !seededBotIds.has(id))) trigger(0);
+          else if (!ok) scheduleRetry(attempt);
+        }
       }
-      if (deps.isStopping() || deps.stopSignal.aborted) return false;
-      return deps.seedExistingSchedulesFromCloud(
-        deps.serverUrl,
-        seedableIds,
-        (id) => deps.getEnrolledKey(id),
-        () => !enrollFailed && deps.listBotIds().every((id) => seededBotIds.has(id)),
-      );
-    })()
-      .then((ok) => {
-        inFlight = false;
-        const restart = restartRequested;
-        restartRequested = false;
-        if (deps.isStopping() || deps.stopSignal.aborted || !deps.needsScheduleSeed()) return;
-        const gainedNewBots = deps.listBotIds().some((id) => !seededBotIds.has(id));
-        if (restart || gainedNewBots) trigger(0);
-        else if (!ok) scheduleRetry(attempt);
-      })
-      .catch(() => {
-        inFlight = false;
-        const restart = restartRequested;
-        restartRequested = false;
-        if (restart) trigger(0);
-        else if (deps.needsScheduleSeed()) scheduleRetry(attempt);
-      });
+    })();
   };
   return { trigger, clearTimer };
 }

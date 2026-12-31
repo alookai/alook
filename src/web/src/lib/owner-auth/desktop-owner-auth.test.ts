@@ -34,22 +34,25 @@ vi.mock("@/lib/auth-session", () => ({
 import { buildImPolicyControlSpec, buildImPolicyUpdateSpec } from "@/hooks/community/im-policy-sign"
 import {
   clearDesktopOwnerAuthCaches,
+  getAccountProtectionEnabled,
   onOwnerAuthRequired,
   rememberActiveOwnerUserId,
   resetOwnerStubForTest,
   setAccountProtectionEnabled,
+  setActiveOwnerWsSender,
   setDesktopRole,
   withOwnerSign,
+  type OwnerSignSpec,
 } from "./egress-stub"
 import {
   bootstrapLocalDaemonOwnerTrust,
   cancelDeviceChallengeOnDesktop,
+  commitPrimaryOnDesktop,
   finishDevicePairingOnDesktop,
-  getDesktopOwnerPublicKey,
   getDesktopOwnerState,
   handleIncomingOwnerDeviceFrame,
   isDesktopOwnerAuthAvailable,
-  prepareRebindPrimaryOnDesktop,
+  prepareDesktopPrimarySetup,
   prepareSignedHttpRequest,
   renewDeviceCertOnDesktop,
   resetOwnerSignerForTest,
@@ -59,9 +62,7 @@ import {
   sendDeviceChallenge,
   sendDeviceReject,
   startDevicePairingOnDesktop,
-  subscribeOwnerDeviceRejects,
-  subscribeOwnerDeviceRequests,
-  subscribeOwnerDeviceSubmits,
+  subscribeOwnerDeviceFrames,
 } from "./owner-signer"
 
 const ROOT_PUB = "A".repeat(43)
@@ -115,6 +116,28 @@ async function mockEnvelope(req: { kind: string; scope?: string; machineId?: str
   }
 }
 
+const deleteMachineReq = (
+  account?: string,
+  probe?: () => Promise<{ inventory?: { rootKeyId?: string | null } } | undefined>,
+) =>
+  prepareSignedHttpRequest(
+    "/api/community/machines/cm_1",
+    withOwnerSign(
+      { method: "DELETE", ...(account ? { authenticationAccount: account } : {}), body: JSON.stringify({}) },
+      {
+        kind: "control", scope: "machine:delete", machineId: "cm_1",
+        payload: { type: "machine:delete", machineId: "cm_1" },
+      },
+    ),
+    undefined,
+    probe,
+  )
+
+async function signedPayloadHash(url: string, init: RequestInit, spec: OwnerSignSpec | null): Promise<string> {
+  const res = await prepareSignedHttpRequest(url, withOwnerSign(init, spec))
+  return JSON.parse(String(res?.body)).ownerAuth.payloadHash as string
+}
+
 describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed request signing)", () => {
   beforeEach(() => {
     runtime.tauri = true
@@ -145,7 +168,7 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
       }
       if (cmd === "owner_auth_sync_local_daemon") {
         const mode = (args?.request as { mode: string }).mode
-        return mode === "rebind"
+        return mode === "rebind" || mode === "enable"
           ? { status: "ready", pubKey: ROOT_PUB, keyId: ROOT_ID }
           : { status: "bootstrapped", pubKey: ROOT_PUB, keyId: ROOT_ID }
       }
@@ -181,7 +204,9 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
 
     expect(isDesktopOwnerAuthAvailable()).toBe(true)
     expect(resolveCurrentOwnerHandle("u_alice")).toBe("@gus#1813")
-    expect(await getDesktopOwnerPublicKey()).toEqual({ ownerUserId: "u_alice", keyId: ROOT_ID, pubKey: ROOT_PUB })
+    runtime.sessionUser = null
+    expect(resolveCurrentOwnerHandle("u_alice")).toBeUndefined()
+    runtime.sessionUser = { id: "u_alice", name: "gus", discriminator: "1813" }
 
     const [b1, b2] = await Promise.all([
       bootstrapLocalDaemonOwnerTrust(),
@@ -193,54 +218,55 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
       request: { mode: "bootstrap", ownerHandle: "@gus#1813" },
     })
 
-    expect(await prepareRebindPrimaryOnDesktop("Mac")).toEqual({
-      status: "ready",
-      pubKey: ROOT_PUB,
-      keyId: ROOT_ID,
+    expect(await prepareDesktopPrimarySetup("enable", "My Mac")).toEqual({
+      status: "ready", pubKey: ROOT_PUB, keyId: ROOT_ID,
+    })
+    expect(await prepareDesktopPrimarySetup("rebind", "Mac")).toEqual({
+      status: "ready", pubKey: ROOT_PUB, keyId: ROOT_ID,
+    })
+    expect(await commitPrimaryOnDesktop("@gus#1813")).toEqual({
+      status: "bootstrapped", pubKey: ROOT_PUB, keyId: ROOT_ID,
     })
     expect((await startDevicePairingOnDesktop({
-      requestId: "req_1",
-      deviceLabel: "iPhone",
-      requestedScopes: "all_delegatable",
+      requestId: "req_1", deviceLabel: "iPhone", requestedScopes: "all_delegatable",
     }))?.status).toBe("started")
     expect(await cancelDeviceChallengeOnDesktop("req_1")).toBe(true)
     expect((await finishDevicePairingOnDesktop({
-      requestId: "req_1",
-      devicePubKey: DEV_PUB,
-      deviceLabel: "iPhone",
-      pakeB: PAKE_PT,
-      confirmB: CONFIRM_TAG,
+      requestId: "req_1", devicePubKey: DEV_PUB, deviceLabel: "iPhone", pakeB: PAKE_PT, confirmB: CONFIRM_TAG,
     }))?.status).toBe("approved")
     expect((await renewDeviceCertOnDesktop({
-      currentCert: sampleCert,
-      renewPopSig: SIG,
-      iat: 1_750_000_000_000,
-      nonce: "N".repeat(22),
+      currentCert: sampleCert, renewPopSig: SIG, iat: 1_750_000_000_000, nonce: "N".repeat(22),
     }))?.cert.deviceKeyId).toBe(DEV_ID)
     expect((await revokeDeviceOnDesktop(DEV_ID))?.status).toBe("revoked")
 
-    // Verify WS responder & listener helpers (including subscribeOwnerDeviceSubmits/Rejects) are wired cleanly.
+    // Verify WS responder & single frame listener + malformed frame guard
     const rejectedIds: string[] = []
-    const unsubReq = subscribeOwnerDeviceRequests(() => {})
-    const unsubSub = subscribeOwnerDeviceSubmits(() => {})
-    const unsubRej = subscribeOwnerDeviceRejects((f) => rejectedIds.push(f.requestId))
+    const unsub = subscribeOwnerDeviceFrames((f) => {
+      if (f.type === "owner_device:reject") rejectedIds.push(f.requestId)
+    })
     handleIncomingOwnerDeviceFrame({ type: "owner_device:reject", requestId: "req_cancel_1", reason: "cancelled" })
     expect(rejectedIds).toEqual(["req_cancel_1"])
     expect(sendDeviceChallenge({
-      requestId: "req_1",
-      ownerRootPubKey: ROOT_PUB,
-      rootKeyId: ROOT_ID,
-      pakeA: PAKE_PT,
+      requestId: "req_1", ownerRootPubKey: ROOT_PUB, rootKeyId: ROOT_ID, pakeA: PAKE_PT,
     })).toBe(false)
     expect(sendDeviceApprove({
       requestId: "req_1", ownerRootPubKey: ROOT_PUB, cert: sampleCert, confirmA: CONFIRM_TAG,
     })).toBe(false)
     expect(sendDeviceReject({ requestId: "req_1", reason: "wrong_code", attemptsLeft: 2 })).toBe(false)
-    unsubReq()
-    unsubSub()
-    unsubRej()
+    const wsOut: unknown[] = []
+    setActiveOwnerWsSender((f) => wsOut.push(f))
+    expect(sendDeviceReject({ requestId: "req_1", reason: "denied" })).toBe(true)
+    expect(wsOut).toHaveLength(1)
+    expect(() => sendDeviceChallenge({
+      requestId: "req_1", ownerRootPubKey: "bad", rootKeyId: "bad", pakeA: "bad",
+    })).toThrow(/Malformed device WS frame/)
+    expect(() => sendDeviceApprove({
+      requestId: "req_1", ownerRootPubKey: "bad", cert: {} as typeof sampleCert,
+    })).toThrow(/Malformed device WS frame/)
+    setActiveOwnerWsSender(null)
+    unsub()
 
-    // Structured 0-PII errorCode telemetry on Keychain / bridge / outdated-shell errors (even when rethrow=false).
+    // Structured 0-PII errorCode telemetry on Keychain / bridge / outdated-shell errors
     runtime.invoke.mockRejectedValueOnce(new Error("[keychain_locked] macOS Keychain load failed (OSStatus -25308)"))
     expect(await getDesktopOwnerState()).toBeNull()
     expect(runtime.trackAnalyticsEvent).toHaveBeenCalledWith({
@@ -251,7 +277,6 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
     expect(runtime.trackAnalyticsEvent).toHaveBeenCalledWith({
       kind: "operation", name: "owner_auth.desktop_ipc", outcome: "error", errorCode: "bridge_unavailable",
     })
-    // Outdated binary error latches Desktop auth off cleanly AND records allowlisted outdated_native telemetry.
     runtime.invoke.mockRejectedValueOnce(new Error("Command owner_auth_get_state not found"))
     expect(await getDesktopOwnerState()).toBeNull()
     expect(isDesktopOwnerAuthAvailable()).toBe(false)
@@ -291,92 +316,53 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
     rememberActiveOwnerUserId("u_alice")
     setAccountProtectionEnabled("u_alice", true)
 
-    // 1. Minimal im:policy control specs (direct kind: "control", zero kind: "im_policy" indirection).
-    const allowSpec = buildImPolicyControlSpec({
-      botId: "bot_1",
-      triggerId: "wh_1",
-      machineId: "cm_1",
-      provider: "gmail",
-      action: "allow_sender",
-      senderId: "Alice@Example.com",
-    })
-    const allowRes = await prepareSignedHttpRequest(
+    // 1. Minimal im:policy control specs
+    expect(await signedPayloadHash(
       "/api/community/bots/bot_1/webhooks/wh_1/allow-sender",
-      withOwnerSign({ method: "POST", body: JSON.stringify({ senderId: "Alice@Example.com" }) }, allowSpec),
-    )
-    const allowBody = JSON.parse(String(allowRes?.body))
-    expect(allowBody.ownerAuth.scope).toBe("im:policy")
-    expect(allowBody.ownerAuth.payloadHash).toBe(await computeOwnerPayloadHash({
-      type: "im:config_sync",
-      botId: "bot_1",
-      triggerId: "wh_1",
-      provider: "gmail",
-      action: "allow_sender",
-      senderId: "alice@example.com",
+      { method: "POST", body: JSON.stringify({ senderId: "Alice@Example.com" }) },
+      buildImPolicyControlSpec({
+        botId: "bot_1", triggerId: "wh_1", machineId: "cm_1",
+        provider: "gmail", action: "allow_sender", senderId: "Alice@Example.com",
+      }),
+    )).toBe(await computeOwnerPayloadHash({
+      type: "im:config_sync", botId: "bot_1", triggerId: "wh_1",
+      provider: "gmail", action: "allow_sender", senderId: "alice@example.com",
     }))
 
-    const toggleSpec = buildImPolicyUpdateSpec({
-      botId: "bot_1",
-      triggerId: "wh_1",
-      machineId: "cm_1",
-      provider: "wechat",
-      existing: { name: "WeChat Support", enabled: true, accessPolicy: "allowlist", allowedSenders: ["wx_1"] },
-      patch: { enabled: false },
-    })
-    const toggleRes = await prepareSignedHttpRequest(
+    expect(await signedPayloadHash(
       "/api/community/bots/bot_1/webhooks/wh_1",
-      withOwnerSign({ method: "PATCH", body: JSON.stringify({ enabled: false }) }, toggleSpec),
-    )
-    expect(JSON.parse(String(toggleRes?.body)).ownerAuth.payloadHash).toBe(await computeOwnerPayloadHash({
-      type: "im:config_sync",
-      botId: "bot_1",
-      triggerId: "wh_1",
-      provider: "wechat",
-      action: "set_enabled",
-      enabled: false,
+      { method: "PATCH", body: JSON.stringify({ enabled: false }) },
+      buildImPolicyUpdateSpec({
+        botId: "bot_1", triggerId: "wh_1", machineId: "cm_1", provider: "wechat",
+        existing: { name: "WeChat Support", enabled: true, accessPolicy: "allowlist", allowedSenders: ["wx_1"] },
+        patch: { enabled: false },
+      }),
+    )).toBe(await computeOwnerPayloadHash({
+      type: "im:config_sync", botId: "bot_1", triggerId: "wh_1",
+      provider: "wechat", action: "set_enabled", enabled: false,
     }))
 
-    // Partial non-toggle IM trigger update merges existing trigger fields before hashing upsert payload!
-    const partialSpec = buildImPolicyUpdateSpec({
-      botId: "bot_1",
-      triggerId: "wh_2",
-      machineId: "cm_1",
-      provider: "gmail",
-      existing: {
-        name: "Inbox Alerts",
-        enabled: true,
-        accessPolicy: "allowlist",
-        allowedSenders: ["boss@example.com"],
-        instruction: "Old prompt",
-        accountEmail: "owner@example.com",
-        folderOrLabel: "INBOX",
-        outboundPolicy: "approval_required",
-        readScope: "allowed_senders",
-      },
-      patch: { instruction: "  New prompt  " },
-    })
-    const partialRes = await prepareSignedHttpRequest(
+    expect(await signedPayloadHash(
       "/api/community/bots/bot_1/webhooks/wh_2",
-      withOwnerSign({ method: "PATCH", body: JSON.stringify({ instruction: "  New prompt  " }) }, partialSpec),
-    )
-    expect(JSON.parse(String(partialRes?.body)).ownerAuth.payloadHash).toBe(await computeOwnerPayloadHash({
-      type: "im:config_sync",
-      botId: "bot_1",
-      triggerId: "wh_2",
-      provider: "gmail",
-      action: "upsert",
-      name: "Inbox Alerts",
-      enabled: true,
-      accessPolicy: "allowlist",
-      allowedSenders: ["boss@example.com"],
-      instruction: "New prompt",
-      accountEmail: "owner@example.com",
-      outboundPolicy: "approval_required",
-      readScope: "allowed_senders",
-      folderOrLabel: "INBOX",
+      { method: "PATCH", body: JSON.stringify({ instruction: "  New prompt  " }) },
+      buildImPolicyUpdateSpec({
+        botId: "bot_1", triggerId: "wh_2", machineId: "cm_1", provider: "gmail",
+        existing: {
+          name: "Inbox Alerts", enabled: true, accessPolicy: "allowlist",
+          allowedSenders: ["boss@example.com"], instruction: "Old prompt",
+          accountEmail: "owner@example.com", folderOrLabel: "INBOX",
+          outboundPolicy: "approval_required", readScope: "allowed_senders",
+        },
+        patch: { instruction: "  New prompt  " },
+      }),
+    )).toBe(await computeOwnerPayloadHash({
+      type: "im:config_sync", botId: "bot_1", triggerId: "wh_2", provider: "gmail", action: "upsert",
+      name: "Inbox Alerts", enabled: true, accessPolicy: "allowlist", allowedSenders: ["boss@example.com"],
+      instruction: "New prompt", accountEmail: "owner@example.com",
+      outboundPolicy: "approval_required", readScope: "allowed_senders", folderOrLabel: "INBOX",
     }))
 
-    // 2. Multi-bot DM creation request signs independent ownerAuthByBotId per bot including description.
+    // 2. Multi-bot DM creation request signs independent ownerAuthByBotId per bot
     const multiRes = await prepareSignedHttpRequest(
       "/api/community/bots/creation-requests/cr_1",
       withOwnerSign(
@@ -393,13 +379,10 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
     const multiBody = JSON.parse(String(multiRes?.body))
     expect(Object.keys(multiBody.ownerAuthByBotId).sort()).toEqual(["bot_a", "bot_b"])
     expect(multiBody.ownerAuthByBotId.bot_a.payloadHash).toBe(await computeOwnerPayloadHash({
-      type: "bot:added",
-      botId: "bot_a",
-      name: "Alpha",
-      description: "Helper A",
+      type: "bot:added", botId: "bot_a", name: "Alpha", description: "Helper A",
     }))
 
-    // 3. Pre-signed PUT /owner-security/inventory passes through with 0 extra Tauri IPC calls!
+    // 3. Pre-signed PUT /owner-security/inventory passes through with 0 extra Tauri IPC calls
     runtime.invoke.mockClear()
     const preSignedInv = await prepareSignedHttpRequest("/api/community/owner-security/inventory", {
       method: "PUT",
@@ -408,7 +391,7 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
     expect(runtime.invoke).not.toHaveBeenCalled()
     expect(JSON.parse(String(preSignedInv?.body)).ownerAuth).toEqual(signedInvEnv)
 
-    // Dual-signed bot delete / update (ownerAuth + remoteTeardownOwnerAuth) + diagnostics clientNonce.
+    // Dual-signed bot delete (ownerAuth + remoteTeardownOwnerAuth)
     const delRes = await prepareSignedHttpRequest(
       "/api/community/bots/bot_1",
       withOwnerSign(
@@ -427,17 +410,13 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
     expect(delBody.ownerAuth.scope).toBe("bot:delete")
     expect(delBody.remoteTeardownOwnerAuth.scope).toBe("local_clones:teardown_remote")
 
-    // 4. Message send with canonical conversationRef, #seq replyToRef, attachmentIds & forward.
+    // 4. Message send, forward, and fail-closed metadata edges
     const msgRes = await prepareSignedHttpRequest(
       "/api/community/channels/ch_1/messages",
       withOwnerSign(
         {
           method: "POST",
-          body: JSON.stringify({
-            content: "hello",
-            attachments: ["att_2", "att_1"],
-            replyToId: "msg_parent_42",
-          }),
+          body: JSON.stringify({ content: "hello", attachments: ["att_2", "att_1"], replyToId: "msg_parent_42" }),
         },
         {
           kind: "message", conversationRef: "/.dm/gus#1813/#583",
@@ -459,14 +438,23 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
       replyToRef: "#42",
     }))
 
-    // Unbound 1:1 DM without dmRecipientHandle fails closed when signing is active (Claudette P1-1).
-    await expect(prepareSignedHttpRequest(
-      "/api/community/channels/ch_1/messages",
+    const badJsonOpts = { method: "POST", body: "{not-json", authenticationAccount: "u_alice" }
+    expect(await prepareSignedHttpRequest("/api/community/channels/ch_1/messages", badJsonOpts)).toBe(badJsonOpts)
+
+    for (const opts of [
+      { method: "POST", body: JSON.stringify({ content: "hi" }), authenticationAccount: "u_alice" },
+      withOwnerSign(
+        { method: "POST", body: JSON.stringify({ content: "hi", replyToId: "m1" }) },
+        { kind: "message", conversationRef: "/srv#1/gen" },
+      ),
       withOwnerSign(
         { method: "POST", body: JSON.stringify({ content: "unbound dm" }) },
         { kind: "message", conversationRef: "/.dm/gus#1813", replyToRef: null },
       ),
-    )).rejects.toMatchObject({ code: "OWNER_SIGN_META_UNAVAILABLE" })
+    ]) {
+      await expect(prepareSignedHttpRequest("/api/community/channels/ch_1/messages", opts))
+        .rejects.toMatchObject({ code: "OWNER_SIGN_META_UNAVAILABLE" })
+    }
 
     const fwdRes = await prepareSignedHttpRequest(
       "/api/community/messages/forward",
@@ -488,28 +476,13 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
       sourceMessageIds: ["m1", "m2"],
     }))
 
-    // 5. Desktop native dialog Cancel & Keychain failure fail closed (Claudette P0-3) — NEVER send unsigned!
+    // 5. Desktop native dialog Cancel & Keychain failure fail closed
     runtime.invoke.mockResolvedValueOnce(null)
-    await expect(prepareSignedHttpRequest(
-      "/api/community/machines/cm_1",
-      withOwnerSign(
-        { method: "DELETE", body: JSON.stringify({}) },
-        { kind: "control", scope: "machine:delete", machineId: "cm_1",
-          payload: { type: "machine:delete", machineId: "cm_1" } },
-      ),
-    )).rejects.toMatchObject({ code: "OWNER_SIGN_CANCELLED" })
-
+    await expect(deleteMachineReq()).rejects.toMatchObject({ code: "OWNER_SIGN_CANCELLED" })
     runtime.invoke.mockRejectedValueOnce(new Error("[keychain_locked] macOS Keychain locked"))
-    await expect(prepareSignedHttpRequest(
-      "/api/community/machines/cm_1",
-      withOwnerSign(
-        { method: "DELETE", body: JSON.stringify({}) },
-        { kind: "control", scope: "machine:delete", machineId: "cm_1",
-          payload: { type: "machine:delete", machineId: "cm_1" } },
-      ),
-    )).rejects.toMatchObject({ code: "OWNER_SIGN_FAILED" })
+    await expect(deleteMachineReq()).rejects.toMatchObject({ code: "OWNER_SIGN_FAILED" })
 
-    // 6. Unpinned Web/Mobile (no rootKeyId) emits 0 auth-required events and passes unsigned cleanly (P0-COL1).
+    // 6. Unpinned & protected Web/Mobile + stale probe epoch guard + missing probe fail-closed
     runtime.tauri = false
     runtime.desktop = false
     const events: string[] = []
@@ -525,113 +498,84 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
     )
     expect(JSON.parse(String(unpinnedRes?.body)).ownerMessageAuth).toBeUndefined()
     expect(events).toEqual([])
+    expect(getAccountProtectionEnabled("u_unpinned")).toBe(false)
 
-    // 7. Protected Web/Mobile ALWAYS fails closed even WITHOUT enforce: true (RT-P1-1 / Claudette P0-3).
-    await expect(prepareSignedHttpRequest(
-      "/api/community/machines/cm_1",
-      withOwnerSign(
-        { method: "DELETE", authenticationAccount: "u_protected", body: JSON.stringify({}) },
-        {
-          kind: "control", scope: "machine:delete", machineId: "cm_1",
-          payload: { type: "machine:delete", machineId: "cm_1" },
-        },
-      ),
-      undefined,
-      async () => ({ inventory: { rootKeyId: ROOT_ID } }),
-    )).rejects.toMatchObject({ code: "OWNER_AUTH_REQUIRED" })
+    // P1-2: stale in-flight protection probe settling after sign-out MUST NOT pollute cache
+    rememberActiveOwnerUserId("u-stale")
+    let resolveProbe!: (v: { inventory: { rootKeyId: string } }) => void
+    let markProbeStarted!: () => void
+    const probeStarted = new Promise<void>((r) => { markProbeStarted = r })
+    const probePromise = new Promise<{ inventory: { rootKeyId: string } }>((r) => { resolveProbe = r })
+    const reqP = deleteMachineReq("u-stale", () => {
+      markProbeStarted()
+      return probePromise
+    }).catch((e) => e)
+    await probeStarted
+    clearDesktopOwnerAuthCaches()
+    resolveProbe({ inventory: { rootKeyId: "A".repeat(22) } })
+    await reqP
+    expect(getAccountProtectionEnabled("u-stale")).toBeUndefined()
+
+    await expect(deleteMachineReq("u-noprobe")).rejects.toMatchObject({ code: "OWNER_PROTECTION_CHECK_FAILED" })
+    events.length = 0
+    await expect(deleteMachineReq("u_protected", async () => ({ inventory: { rootKeyId: ROOT_ID } })))
+      .rejects.toMatchObject({ code: "OWNER_AUTH_REQUIRED" })
     expect(events).toEqual(["control:machine:delete"])
+    await expect(deleteMachineReq("u_web_null", async () => undefined))
+      .rejects.toMatchObject({ code: "OWNER_PROTECTION_CHECK_FAILED" })
 
-    // 7b. R9 P0-4 / P2-4: Web/Mobile probe 5xx / null fails closed and NEVER caches false!
-    await expect(prepareSignedHttpRequest(
-      "/api/community/machines/cm_1",
-      withOwnerSign(
-        { method: "DELETE", authenticationAccount: "u_web_null", body: JSON.stringify({}) },
-        {
-          kind: "control", scope: "machine:delete", machineId: "cm_1",
-          payload: { type: "machine:delete", machineId: "cm_1" },
-        },
-      ),
-      undefined,
-      async () => undefined,
-    )).rejects.toMatchObject({ code: "OWNER_PROTECTION_CHECK_FAILED" })
-
-    // 8. Secondary Desktop bypasses local Keychain `owner_auth_sign` and uses IDB cert / fails closed (Claudette P0-2).
+    // 7. Secondary Desktop, Desktop /inventory 5xx, null state, invalid sign response, outdated_native
     runtime.tauri = true
     runtime.desktop = true
     runtime.invoke.mockClear()
     setDesktopRole("u_sec_desktop", "secondary_desktop")
-    await expect(prepareSignedHttpRequest(
-      "/api/community/machines/cm_1",
-      withOwnerSign(
-        { method: "DELETE", authenticationAccount: "u_sec_desktop", body: JSON.stringify({}) },
-        {
-          kind: "control", scope: "machine:delete", machineId: "cm_1",
-          payload: { type: "machine:delete", machineId: "cm_1" },
-        },
-      ),
-      undefined,
-      async () => ({ inventory: { rootKeyId: ROOT_ID } }),
-    )).rejects.toMatchObject({ code: "OWNER_AUTH_REQUIRED" })
+    await expect(deleteMachineReq("u_sec_desktop", async () => ({ inventory: { rootKeyId: ROOT_ID } })))
+      .rejects.toMatchObject({ code: "OWNER_AUTH_REQUIRED" })
     expect(runtime.invoke).not.toHaveBeenCalled()
 
-    // 9. Desktop /inventory 5xx fails closed instead of silently sending unsigned (RT-P1-1).
-    await expect(prepareSignedHttpRequest(
-      "/api/community/machines/cm_1",
-      withOwnerSign(
-        { method: "DELETE", authenticationAccount: "u_5xx_desktop", body: JSON.stringify({}) },
-        {
-          kind: "control", scope: "machine:delete", machineId: "cm_1",
-          payload: { type: "machine:delete", machineId: "cm_1" },
-        },
-      ),
-      undefined,
-      async () => { throw new Error("500 internal error") },
-    )).rejects.toMatchObject({ code: "OWNER_PROTECTION_CHECK_FAILED" })
+    await expect(deleteMachineReq("u_5xx_desktop", async () => { throw new Error("500 internal error") }))
+      .rejects.toMatchObject({ code: "OWNER_PROTECTION_CHECK_FAILED" })
     unsub()
 
-    // Direct control signing works cleanly on Desktop via prepareSignedHttpRequest.
-    runtime.tauri = true
-    runtime.desktop = true
-    const desktopDel = await prepareSignedHttpRequest(
-      "/api/community/machines/cm_1",
-      withOwnerSign(
-        { method: "DELETE", body: JSON.stringify({}) },
-        { kind: "control", scope: "machine:delete", machineId: "cm_1",
-          payload: { type: "machine:delete", machineId: "cm_1" } },
-      ),
-    )
+    const desktopDel = await deleteMachineReq()
     expect(JSON.parse(String(desktopDel?.body)).ownerAuth.scope).toBe("machine:delete")
 
-    // Explicit opt-in OFF on Desktop: skips owner_auth_sign completely (0 Keychain/dialog calls).
     runtime.invoke.mockClear()
-    const desktopOff = await prepareSignedHttpRequest(
-      "/api/community/machines/cm_1",
-      withOwnerSign(
-        { method: "DELETE", authenticationAccount: "u_opt_out", body: JSON.stringify({}) },
-        { kind: "control", scope: "machine:delete", machineId: "cm_1",
-          payload: { type: "machine:delete", machineId: "cm_1" } },
-      ),
-      undefined,
-      async () => ({ inventory: {} }),
-    )
+    const desktopOff = await deleteMachineReq("u_opt_out", async () => ({ inventory: {} }))
     expect(JSON.parse(String(desktopOff?.body)).ownerAuth).toBeUndefined()
     expect(runtime.invoke).not.toHaveBeenCalled()
 
-    // V11 Own P2-2: resolveDesktopSigningRole probes /inventory even when accountProtectionEnabled
-    // is already cached true (so an unprimed Secondary Desktop never signs with its own local key!).
+    // Null Desktop state -> secondary_desktop -> OWNER_AUTH_REQUIRED
+    rememberActiveOwnerUserId("u-desk-null")
+    setAccountProtectionEnabled("u-desk-null", true)
+    runtime.invoke.mockResolvedValueOnce(null)
+    await expect(deleteMachineReq("u-desk-null", async () => ({ inventory: { rootKeyId: ROOT_ID } })))
+      .rejects.toMatchObject({ code: "OWNER_AUTH_REQUIRED" })
+
+    // Invalid sign response & outdated_native on owner_auth_sign
+    clearDesktopOwnerAuthCaches()
+    rememberActiveOwnerUserId("u-desk-bad")
+    setAccountProtectionEnabled("u-desk-bad", true)
+    runtime.invoke
+      .mockResolvedValueOnce({ ownerUserId: "u-desk-bad", rootKeyId: ROOT_ID, rootPubKey: ROOT_PUB, isPrimary: true })
+      .mockResolvedValueOnce("not-a-record")
+    await expect(deleteMachineReq("u-desk-bad", async () => ({ inventory: { rootKeyId: ROOT_ID } })))
+      .rejects.toMatchObject({ code: "OWNER_SIGN_FAILED" })
+
+    runtime.invoke.mockRejectedValueOnce(new Error("Command owner_auth_sign not found"))
+    const resOutdated = await deleteMachineReq("u-desk-bad", async () => ({ inventory: { rootKeyId: ROOT_ID } }))
+    expect(resOutdated).toBeDefined()
+    expect(isDesktopOwnerAuthAvailable()).toBe(false)
+
+    // V11 Own P2-2: resolveDesktopSigningRole probes /inventory even when accountProtectionEnabled is cached true
     resetOwnerSignerForTest()
     resetOwnerStubForTest()
     setAccountProtectionEnabled("u_cached_prot", true)
     runtime.invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "owner_auth_get_state") {
         return {
-          ownerUserId: "u_cached_prot",
-          rootKeyId: "OTHER_LOCAL_ROOT_ID_123",
-          rootPubKey: DEV_PUB,
-          revocationRev: 0,
-          isPrimary: false,
-          trustedDevices: [],
-          revocationList: sampleCrl,
+          ownerUserId: "u_cached_prot", rootKeyId: "OTHER_LOCAL_ROOT_ID_123", rootPubKey: DEV_PUB,
+          revocationRev: 0, isPrimary: false, trustedDevices: [], revocationList: sampleCrl,
         }
       }
       if (cmd === "owner_auth_sync_local_daemon") {
@@ -640,21 +584,8 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
       throw new Error(`unexpected ipc ${cmd}`)
     })
     const probeSpy = vi.fn(async () => ({ inventory: { rootKeyId: ROOT_ID } }))
-    await expect(prepareSignedHttpRequest(
-      "/api/community/machines/cm_1",
-      withOwnerSign(
-        { method: "DELETE", authenticationAccount: "u_cached_prot", body: JSON.stringify({}) },
-        {
-          kind: "control", scope: "machine:delete", machineId: "cm_1",
-          payload: { type: "machine:delete", machineId: "cm_1" },
-        },
-      ),
-      undefined,
-      probeSpy,
-    )).rejects.toMatchObject({ code: "OWNER_AUTH_REQUIRED" })
+    await expect(deleteMachineReq("u_cached_prot", probeSpy)).rejects.toMatchObject({ code: "OWNER_AUTH_REQUIRED" })
     expect(probeSpy).toHaveBeenCalledTimes(1)
-
-    // V11 Track B P2-2: bootstrapLocalDaemonOwnerTrust accepts "rebound" status cleanly.
     expect(await bootstrapLocalDaemonOwnerTrust("@gus#1813")).toEqual({
       status: "rebound", pubKey: ROOT_PUB, keyId: ROOT_ID,
     })

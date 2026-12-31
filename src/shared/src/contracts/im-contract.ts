@@ -79,10 +79,6 @@ export const BotImAttachmentRefSchema = z.strictObject({
 });
 export type BotImAttachmentRef = z.infer<typeof BotImAttachmentRefSchema>;
 
-export const ImQrStartRequestSchema = z.strictObject({
-  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
-});
-
 export const ImQrStartCommandSchema = z.strictObject({
   type: z.literal("im:qr_start"),
   requestId: z.string().min(1).max(128),

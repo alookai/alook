@@ -10,14 +10,11 @@ import {
   makeDeviceCert,
   makeRevocationList,
   makeTempDirFactory,
+  seedMachineCredentialFile,
 } from "../auth/owner-auth.test-helpers.js";
 import { registerDaemonCommands } from "./cli-daemon-commands.js";
 import { daemonRunFromIpc } from "./daemon-ipc-run.js";
-import {
-  credentialFilePathByMachineId,
-  daemonDirById,
-  pidfilePathById,
-} from "./daemon-state.js";
+import { daemonDirById, pidfilePathById } from "./daemon-state.js";
 
 const tmp = makeTempDirFactory("alook-cli-owner-cov-");
 const OWNER_ID = "owner_cli_1";
@@ -47,63 +44,27 @@ describe("cli-daemon-commands owner security subcommands coverage", () => {
   it("executes daemon trust-owner, status, revoke-owner-device, and pair-bots error paths cleanly", async () => {
     const baseDir = tmp.mkDir();
     const root = generateEd25519KeyPair();
-    const credPath = credentialFilePathByMachineId(baseDir, MACHINE_ID);
-    fs.mkdirSync(path.dirname(credPath), { recursive: true });
-    fs.writeFileSync(
-      credPath,
-      JSON.stringify({
-        machineId: MACHINE_ID,
-        credential: "cmk_cli_test_123456",
-        serverUrl: "https://api.example.test",
-        ownerUserId: OWNER_ID,
-      }),
-      { mode: 0o600 },
-    );
+    seedMachineCredentialFile(baseDir, MACHINE_ID, { ownerUserId: OWNER_ID });
 
     // 1. daemon trust-owner (initial pin with --seed-bot-id)
     const trustOk = await runCli([
-      "daemon",
-      "trust-owner",
-      root.pubKey,
-      "--id",
-      MACHINE_ID,
-      "--seed-bot-id",
-      "bot_1",
-      "--base-dir",
-      baseDir,
+      "daemon", "trust-owner", root.pubKey, "--id", MACHINE_ID, "--seed-bot-id", "bot_1", "--base-dir", baseDir,
     ]);
     expect(trustOk.error).toBeUndefined();
     expect(JSON.parse(trustOk.stdout)).toMatchObject({
-      success: {
-        machineId: MACHINE_ID,
-        ownerUserId: OWNER_ID,
-        rootKeyId: root.keyId,
-        seededBotIds: ["bot_1"],
-      },
+      success: { machineId: MACHINE_ID, ownerUserId: OWNER_ID, rootKeyId: root.keyId, seededBotIds: ["bot_1"] },
     });
 
     // 1b. Install --bot-cert via trust-owner re-run
     const daemonDir = daemonDirById(baseDir, MACHINE_ID);
-    const store = new OwnerTrustStore({ daemonDir, machineId: MACHINE_ID });
-    const ma = store.ensureMachineAuthKey()!;
+    const ma = new OwnerTrustStore({ daemonDir, machineId: MACHINE_ID }).ensureMachineAuthKey()!;
     const botCert = makeDeviceCert({
-      root,
-      device: { keyId: ma.keyId, pubKey: ma.pubKey } as never,
-      ownerUserId: OWNER_ID,
-      allowedScopes: ["bot:message"],
-      issuedAt: Date.now(),
-      expiresAt: Date.now() + 86_400_000,
+      root, device: ma, ownerUserId: OWNER_ID, allowedScopes: ["bot:message"],
+      issuedAt: Date.now(), expiresAt: Date.now() + 86_400_000,
     });
     const trustCertOk = await runCli([
-      "daemon",
-      "trust-owner",
-      root.pubKey,
-      "--id",
-      MACHINE_ID,
-      "--bot-cert",
-      JSON.stringify(botCert),
-      "--base-dir",
-      baseDir,
+      "daemon", "trust-owner", root.pubKey, "--id", MACHINE_ID,
+      "--bot-cert", JSON.stringify(botCert), "--base-dir", baseDir,
     ]);
     expect(trustCertOk.error).toBeUndefined();
     expect(JSON.parse(trustCertOk.stdout)).toMatchObject({
@@ -111,63 +72,33 @@ describe("cli-daemon-commands owner security subcommands coverage", () => {
     });
 
     // 2. daemon trust-owner invalid pubKey -> throws CliError
-    const trustErr = await runCli(["daemon", "trust-owner", "bad-key", "--base-dir", baseDir]);
-    expect(trustErr.error).toBeDefined();
+    expect((await runCli(["daemon", "trust-owner", "bad-key", "--base-dir", baseDir])).error).toBeDefined();
 
     // 3. daemon status includes ownerSecurity summary when pinned
     const statusOk = await runCli(["daemon", "status", "--base-dir", baseDir]);
     expect(statusOk.error).toBeUndefined();
     expect(JSON.parse(statusOk.stdout)).toMatchObject({
-      success: {
-        ownerSecurity: { machineId: MACHINE_ID, pinned: true, rootKeyId: root.keyId },
-      },
+      success: { ownerSecurity: { machineId: MACHINE_ID, pinned: true, rootKeyId: root.keyId } },
     });
 
     // 4. daemon revoke-owner-device success & invalid JSON error
     const crl = makeRevocationList({
-      root,
-      ownerUserId: OWNER_ID,
-      rev: 2,
-      revokedKeyIds: [],
-      issuedAt: Date.now(),
-      expiresAt: Date.now() + OWNER_REVOCATION_MAX_TTL_MS,
+      root, ownerUserId: OWNER_ID, rev: 2, revokedKeyIds: [],
+      issuedAt: Date.now(), expiresAt: Date.now() + OWNER_REVOCATION_MAX_TTL_MS,
     });
     const revOk = await runCli([
-      "daemon",
-      "revoke-owner-device",
-      "--json",
-      JSON.stringify(crl),
-      "--base-dir",
-      baseDir,
+      "daemon", "revoke-owner-device", "--json", JSON.stringify(crl), "--base-dir", baseDir,
     ]);
     expect(revOk.error).toBeUndefined();
-    expect(JSON.parse(revOk.stdout)).toMatchObject({
-      success: { machineId: MACHINE_ID, revocationRev: 2 },
-    });
-
-    const revErr = await runCli([
-      "daemon",
-      "revoke-owner-device",
-      "--json",
-      "{bad",
-      "--base-dir",
-      baseDir,
-    ]);
-    expect(revErr.error).toBeDefined();
+    expect(JSON.parse(revOk.stdout)).toMatchObject({ success: { machineId: MACHINE_ID, revocationRev: 2 } });
+    expect((await runCli(["daemon", "revoke-owner-device", "--json", "{bad", "--base-dir", baseDir])).error)
+      .toBeDefined();
 
     // 5. daemon pair-bots error path (missing saved machine in empty dir -> throws CliError cleanly)
     const emptyDir = tmp.mkDir();
-    const pairErr = await runCli([
-      "daemon",
-      "pair-bots",
-      "--ws-url",
-      "ws://127.0.0.1:0",
-      "--token",
-      "tok_1",
-      "--base-dir",
-      emptyDir,
-    ]);
-    expect(pairErr.error).toBeDefined();
+    expect((await runCli([
+      "daemon", "pair-bots", "--ws-url", "ws://127.0.0.1:0", "--token", "tok_1", "--base-dir", emptyDir,
+    ])).error).toBeDefined();
   });
 });
 

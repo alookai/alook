@@ -8,6 +8,45 @@ import type { OwnerSignSpec } from "@/lib/owner-auth/egress-stub"
 
 const asStr = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined)
 
+export function asImProvider(provider: string | undefined): "wechat" | "gmail" | null {
+  return provider === "wechat" || provider === "gmail" ? provider : null
+}
+
+export function buildImQrSignSpec(
+  botId: string,
+  triggerId: string,
+  machineId: string | undefined,
+): OwnerSignSpec | null {
+  if (!machineId) return null
+  return {
+    kind: "control",
+    scope: "im:qr_start",
+    machineId,
+    payload: { type: "im:qr_start", botId, triggerId, provider: "wechat" },
+  }
+}
+
+export function buildEmailConnectSignSpec(
+  botId: string,
+  triggerId: string,
+  machineId: string | undefined,
+  accountEmail: string,
+): OwnerSignSpec | null {
+  if (!machineId) return null
+  return {
+    kind: "control",
+    scope: "email:connect",
+    machineId,
+    payload: {
+      type: "email:connect",
+      botId,
+      triggerId,
+      provider: "gmail",
+      accountEmail: accountEmail.trim().toLowerCase(),
+    },
+  }
+}
+
 const IM_MERGE_KEYS = [
   "name", "enabled", "accessPolicy", "allowedSenders", "instruction",
   "accountEmail", "folderOrLabel", "outboundPolicy", "readScope",

@@ -258,6 +258,14 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
       });
     });
 
+  const runOwnerCliAction = async (fn: () => Promise<unknown> | unknown): Promise<void> => {
+    try {
+      printEnvelope({ success: await fn() });
+    } catch (err) {
+      throw new CliError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   silentCommand(daemon, "trust-owner", "pin or rebind this machine's trusted Ed25519 owner root public key")
     .argument("<pubKey>", "43-char base64url Ed25519 owner root public key")
     .option("--id <machineId>", "daemon machine id (omit if only one saved machine exists)")
@@ -273,8 +281,11 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
     .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
     .action(async function (this: Command, pubKey: string) {
       const localOpts = this.opts();
-      const { daemonTrustOwner } = await import("../auth/owner-trust-cli.js");
-      try {
+      await runOwnerCliAction(async () => {
+        const [{ daemonTrustOwner }, { toMachineBotWireFields }] = await Promise.all([
+          import("../auth/owner-trust-cli.js"),
+          import("../auth/owner-trust-store.js"),
+        ]);
         const seedBotIds = Array.isArray(localOpts.seedBotId) ? (localOpts.seedBotId as string[]) : [];
         const { machineId, trust, machineAuth, seededBotIds, seededImTriggerCount } = await daemonTrustOwner({
           pubKey,
@@ -285,28 +296,16 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
           ...(seedBotIds.length > 0 ? { seedBotIds } : {}),
           baseDir: localOpts.baseDir as string | undefined,
         });
-        printEnvelope({
-          success: {
-            machineId,
-            ownerUserId: trust.ownerUserId,
-            rootKeyId: trust.rootKeyId,
-            pinnedAt: trust.pinnedAt,
-            ...(seededBotIds.length > 0 ? { seededBotIds } : {}),
-            seededImTriggerCount,
-            ...(machineAuth
-              ? {
-                  machineBotKeyId: machineAuth.keyId,
-                  machineBotPubKey: machineAuth.pubKey,
-                  ...(machineAuth.certExpiresAt !== undefined
-                    ? { machineBotCertExpiresAt: machineAuth.certExpiresAt }
-                    : {}),
-                }
-              : {}),
-          },
-        });
-      } catch (err) {
-        throw new CliError(err instanceof Error ? err.message : String(err));
-      }
+        return {
+          machineId,
+          ownerUserId: trust.ownerUserId,
+          rootKeyId: trust.rootKeyId,
+          pinnedAt: trust.pinnedAt,
+          ...(seededBotIds.length > 0 ? { seededBotIds } : {}),
+          seededImTriggerCount,
+          ...toMachineBotWireFields(machineAuth),
+        };
+      });
     });
 
   silentCommand(daemon, "pair-bots", "pair this machine's bot signing key via desktop approval")
@@ -319,19 +318,16 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
       const localOpts = this.opts();
       const authToken = (localOpts.token as string | undefined)
         ?? consumeEnvVarCaseInsensitive("ALOOK_WS_TOKEN");
-      const { daemonPairBots } = await import("../auth/owner-trust-cli.js");
-      try {
-        const res = await daemonPairBots({
+      await runOwnerCliAction(async () => {
+        const { daemonPairBots } = await import("../auth/owner-trust-cli.js");
+        return daemonPairBots({
           wsUrl: localOpts.wsUrl as string,
           ...(authToken ? { authToken } : {}),
           label: localOpts.label as string | undefined,
           id: localOpts.id as string | undefined,
           baseDir: localOpts.baseDir as string | undefined,
         });
-        printEnvelope({ success: res });
-      } catch (err) {
-        throw new CliError(err instanceof Error ? err.message : String(err));
-      }
+      });
     });
 
   silentCommand(daemon, "revoke-owner-device", "apply a root-signed owner device revocation list locally")
@@ -341,24 +337,16 @@ export function registerDaemonCommands(program: Command, stdin?: CliInputStream)
     .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
     .action(async function (this: Command) {
       const localOpts = this.opts();
-      const { daemonRevokeOwnerDevice } = await import("../auth/owner-trust-cli.js");
-      try {
+      await runOwnerCliAction(async () => {
+        const { daemonRevokeOwnerDevice } = await import("../auth/owner-trust-cli.js");
         const { machineId, trust } = daemonRevokeOwnerDevice({
           filePath: localOpts.file as string | undefined,
           rawJson: localOpts.json as string | undefined,
           id: localOpts.id as string | undefined,
           baseDir: localOpts.baseDir as string | undefined,
         });
-        printEnvelope({
-          success: {
-            machineId,
-            revocationRev: trust.revocationRev,
-            revokedKeyIds: trust.revokedKeyIds,
-          },
-        });
-      } catch (err) {
-        throw new CliError(err instanceof Error ? err.message : String(err));
-      }
+        return { machineId, revocationRev: trust.revocationRev, revokedKeyIds: trust.revokedKeyIds };
+      });
     });
 
   silentCommand(daemon, "probe", "probe local AI agent backends the same way the daemon does")

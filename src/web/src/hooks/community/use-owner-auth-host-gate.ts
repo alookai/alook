@@ -15,6 +15,24 @@ import {
 } from "@/lib/owner-auth/egress-stub"
 import { communityKeys } from "@/lib/query-keys"
 
+export function ownerSecurityServerQueryOptions<
+  T = { inventory?: { rootKeyId?: string | null } },
+>(viewerId?: string | null) {
+  const cleanId = viewerId?.trim() || ""
+  return {
+    queryKey: [...communityKeys.ownerSecurityInventory(), "server", cleanId] as const,
+    queryFn: async () => {
+      const res = await webInternalTransport.getOwnerSecurityInventory<T>()
+      const inv = res && typeof res === "object" && "inventory" in res
+        ? (res as { inventory?: { rootKeyId?: string | null } | null }).inventory
+        : null
+      setAccountProtectionEnabled(viewerId, Boolean(inv?.rootKeyId))
+      return res
+    },
+    staleTime: 60_000,
+  }
+}
+
 async function ensureWebDevicePairedOnProtectedBoot(
   viewerId: string,
   isActive: () => boolean,
@@ -25,14 +43,7 @@ async function ensureWebDevicePairedOnProtectedBoot(
   if (!isActive()) return
   const local = await deviceAuthMod?.getStoredDeviceAuth(viewerId).catch(() => null)
   if (!isActive()) return
-  const nowMs = Date.now()
-  const hasValidCert = Boolean(
-    local?.cert
-    && local.ownerRootPubKey
-    && local.cert.expiresAt > nowMs
-    && local.cert.maxLifetimeExp > nowMs,
-  )
-  if (hasValidCert) {
+  if (deviceAuthMod?.isStoredDeviceCertUnexpired(local)) {
     setDeviceCertHint(viewerId, true)
     onHydratedCert()
     return
@@ -70,17 +81,7 @@ export function useOwnerAuthHostGate(
       return () => { active = false }
     }
     if (!onlineAccount) return () => { active = false }
-    void qc.query<{ inventory?: { rootKeyId?: string | null } }>({
-      queryKey: [...communityKeys.ownerSecurityInventory(), "server", viewerId.trim()],
-      queryFn: async () => {
-        const res = await webInternalTransport.getOwnerSecurityInventory<{
-          inventory?: { rootKeyId?: string | null }
-        }>()
-        setAccountProtectionEnabled(viewerId, Boolean(res?.inventory?.rootKeyId))
-        return res
-      },
-      staleTime: 60_000,
-    }).then((res) => {
+    void qc.query(ownerSecurityServerQueryOptions(viewerId)).then((res) => {
       if (!active || !res || typeof res !== "object") return
       const enabled = Boolean(res.inventory?.rootKeyId)
       setAccountProtectionEnabled(viewerId, enabled)

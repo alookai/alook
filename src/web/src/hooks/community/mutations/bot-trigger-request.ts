@@ -24,8 +24,15 @@ import {
 import { completeCommunityPublication, publishCommunityMessageFields } from "@/lib/community-db/sync"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
-import { isOwnerSigningActive, withOwnerSign, type OwnerSignSpec } from "@/lib/owner-auth/sign-context"
-import { buildImPolicyControlSpec, buildImPolicyUpdateSpec, isToggleOnlyImPatch } from "../im-policy-sign"
+import { isOwnerSigningActive, withOwnerSign, type OwnerSignSpec } from "@/lib/owner-auth/egress-stub"
+import {
+  asImProvider,
+  buildEmailConnectSignSpec,
+  buildImPolicyControlSpec,
+  buildImPolicyUpdateSpec,
+  buildImQrSignSpec,
+  isToggleOnlyImPatch,
+} from "../im-policy-sign"
 import { resolveBotForOwnerSign, resolveBotWebhookForOwnerSign } from "../resolve-bot-sign-meta"
 import { useCommunityCommandMutation } from "../use-community-command-mutation"
 import { useCommunityMutationOrigin } from "../community-origin"
@@ -56,30 +63,31 @@ function buildTriggerDecisionSignSpec(
   machineId: string | undefined,
   existing?: BotWebhookSummary,
 ): OwnerSignSpec | null {
-  if (decision !== "approve" || !req || !machineId || (req.provider !== "wechat" && req.provider !== "gmail")) {
+  const provider = asImProvider(req?.provider)
+  if (decision !== "approve" || !req || !machineId || !provider) {
     return null
   }
   if (req.action === "delete") {
     return buildImPolicyControlSpec({
       botId: req.requesterId, triggerId: req.targetTriggerId ?? undefined,
-      machineId, provider: req.provider, action: "delete",
+      machineId, provider, action: "delete",
     })
   }
   if (req.action === "allow_sender" && req.allowSender?.senderId) {
     return buildImPolicyControlSpec({
       botId: req.requesterId, triggerId: req.targetTriggerId ?? undefined,
-      machineId, provider: req.provider, action: "allow_sender", senderId: req.allowSender.senderId,
+      machineId, provider, action: "allow_sender", senderId: req.allowSender.senderId,
     })
   }
   if (req.action === "update") {
     return buildImPolicyUpdateSpec({
       botId: req.requesterId, triggerId: req.targetTriggerId ?? undefined,
-      machineId, provider: req.provider, existing, patch: (req.update as Record<string, unknown> | undefined) ?? {},
+      machineId, provider, existing, patch: (req.update as Record<string, unknown> | undefined) ?? {},
     })
   }
   return buildImPolicyControlSpec({
     botId: req.requesterId, triggerId: req.targetTriggerId ?? undefined,
-    machineId, provider: req.provider, action: "upsert",
+    machineId, provider, action: "upsert",
     fields: (req.create as Record<string, unknown> | undefined) ?? {},
   })
 }
@@ -117,21 +125,21 @@ export function useBotTriggerDecision() {
         ...(feishuEncryptKey !== undefined ? { feishuEncryptKey } : {}),
       })
       let existingTrigger: BotWebhookSummary | undefined
-      const needsSign = decision === "approve"
-        && triggerRequest
-        && (triggerRequest.provider === "wechat" || triggerRequest.provider === "gmail")
-      const triggerMachineId = needsSign
-        ? (await resolveBotForOwnerSign(client, triggerRequest.requesterId))?.machineId
+      const signReq = decision === "approve" && triggerRequest && asImProvider(triggerRequest.provider)
+        ? triggerRequest
+        : null
+      const triggerMachineId = signReq
+        ? (await resolveBotForOwnerSign(client, signReq.requesterId))?.machineId
         : undefined
       origin.assert(original)
-      if (needsSign && triggerMachineId && triggerRequest.action === "update" && triggerRequest.targetTriggerId) {
-        const isToggleOnly = isToggleOnlyImPatch(triggerRequest.update as Record<string, unknown> | undefined)
+      if (signReq && triggerMachineId && signReq.action === "update" && signReq.targetTriggerId) {
+        const isToggleOnly = isToggleOnlyImPatch(signReq.update as Record<string, unknown> | undefined)
         if (!isToggleOnly) {
           existingTrigger = await resolveBotWebhookForOwnerSign(
             client,
-            triggerRequest.requesterId,
-            triggerRequest.targetTriggerId,
-            () => origin.runWith(original, (options) => webSdk.bots.listWebhooks(triggerRequest.requesterId, options)),
+            signReq.requesterId,
+            signReq.targetTriggerId,
+            () => origin.runWith(original, (options) => webSdk.bots.listWebhooks(signReq.requesterId, options)),
           )
           origin.assert(original)
           if (!existingTrigger && isOwnerSigningActive()) {
@@ -239,12 +247,7 @@ export function useBotTriggerStartImQr(botId: string) {
     mutationFn: async ({ triggerId, original }) => {
       const machineId = (await resolveBotForOwnerSign(client, botId))?.machineId
       origin.assert(original)
-      const spec: OwnerSignSpec | null = machineId
-        ? {
-          kind: "control", scope: "im:qr_start", machineId,
-          payload: { type: "im:qr_start", botId, triggerId, provider: "wechat" },
-        }
-        : null
+      const spec = buildImQrSignSpec(botId, triggerId, machineId)
       const raw = await origin.runWith(
         original,
         (options) => webSdk.bots.startImQr(botId, triggerId, withOwnerSign(options, spec)),
@@ -289,15 +292,7 @@ export function useBotTriggerConnectEmail(botId: string) {
     mutationFn: async ({ triggerId, accountEmail, appPassword, original }) => {
       const machineId = (await resolveBotForOwnerSign(client, botId))?.machineId
       origin.assert(original)
-      const spec: OwnerSignSpec | null = machineId
-        ? {
-          kind: "control", scope: "email:connect", machineId,
-          payload: {
-            type: "email:connect", botId, triggerId, provider: "gmail",
-            accountEmail: accountEmail.trim().toLowerCase(),
-          },
-        }
-        : null
+      const spec = buildEmailConnectSignSpec(botId, triggerId, machineId, accountEmail)
       const raw = await origin.runWith(
         original,
         (options) => webSdk.bots.connectEmailTrigger(

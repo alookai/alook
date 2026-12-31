@@ -2,7 +2,7 @@
 //! Zero external curve crates — pure `[u64; 4]` NIST P-256 + `sha2` + `ring::hmac` + `subtle`.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use ring::hmac;
+use ring::{hkdf, hmac};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -164,25 +164,24 @@ fn jac_neg(p: JacPoint) -> JacPoint {
     if is_zero(&p.z) { JAC_INF } else { JacPoint { x: p.x, y: sub_mod(&ZERO, &p.y, &P), z: p.z } }
 }
 
+fn mul4_and_8_p(v: &U256) -> (U256, U256) {
+    let v2 = add_mod(v, v, &P);
+    let v4 = add_mod(&v2, &v2, &P);
+    (v4, add_mod(&v4, &v4, &P))
+}
+
 fn jac_double(p: JacPoint) -> JacPoint {
     if is_zero(&p.z) || is_zero(&p.y) { return JAC_INF; }
     let delta = mul_mod(&p.z, &p.z, &P);
     let gamma = mul_mod(&p.y, &p.y, &P);
     let beta = mul_mod(&p.x, &gamma, &P);
-    let x_sub = sub_mod(&p.x, &delta, &P);
-    let x_add = add_mod(&p.x, &delta, &P);
-    let prod = mul_mod(&x_sub, &x_add, &P);
+    let prod = mul_mod(&sub_mod(&p.x, &delta, &P), &add_mod(&p.x, &delta, &P), &P);
     let alpha = add_mod(&add_mod(&prod, &prod, &P), &prod, &P); // 3 * (X - Z^2) * (X + Z^2)
-    let beta2 = add_mod(&beta, &beta, &P);
-    let beta4 = add_mod(&beta2, &beta2, &P);
-    let beta8 = add_mod(&beta4, &beta4, &P);
+    let (beta4, beta8) = mul4_and_8_p(&beta);
     let x3 = sub_mod(&mul_mod(&alpha, &alpha, &P), &beta8, &P);
     let yz = add_mod(&p.y, &p.z, &P);
     let z3 = sub_mod(&sub_mod(&mul_mod(&yz, &yz, &P), &gamma, &P), &delta, &P);
-    let gg = mul_mod(&gamma, &gamma, &P);
-    let gg2 = add_mod(&gg, &gg, &P);
-    let gg4 = add_mod(&gg2, &gg2, &P);
-    let gg8 = add_mod(&gg4, &gg4, &P);
+    let (_, gg8) = mul4_and_8_p(&mul_mod(&gamma, &gamma, &P));
     let y3 = sub_mod(&mul_mod(&alpha, &sub_mod(&beta4, &x3, &P), &P), &gg8, &P);
     JacPoint { x: x3, y: y3, z: z3 }
 }
@@ -240,14 +239,14 @@ fn jac_to_uncompressed(pt: JacPoint) -> Result<[u8; 65], String> {
     Ok(out)
 }
 
-fn is_on_curve(x: &U256, y: &U256) -> bool {
-    if ge(x, &P) || ge(y, &P) { return false; }
-    let lhs = mul_mod(y, y, &P);
-    let x2 = mul_mod(x, x, &P);
-    let x3 = mul_mod(&x2, x, &P);
+fn curve_rhs(x: &U256) -> U256 {
+    let x3 = mul_mod(&mul_mod(x, x, &P), x, &P);
     let three_x = add_mod(&add_mod(x, x, &P), x, &P);
-    let rhs = add_mod(&sub_mod(&x3, &three_x, &P), &B_COEFF, &P);
-    lhs == rhs
+    add_mod(&sub_mod(&x3, &three_x, &P), &B_COEFF, &P)
+}
+
+fn is_on_curve(x: &U256, y: &U256) -> bool {
+    !ge(x, &P) && !ge(y, &P) && mul_mod(y, y, &P) == curve_rhs(x)
 }
 
 fn decode_uncompressed_point(bytes: &[u8]) -> Result<JacPoint, String> {
@@ -264,11 +263,7 @@ fn decode_uncompressed_point(bytes: &[u8]) -> Result<JacPoint, String> {
 
 fn decompress_point(x_be: &[u8; 32], odd: bool) -> JacPoint {
     let x = from_be_bytes_exact(x_be);
-    let x2 = mul_mod(&x, &x, &P);
-    let x3 = mul_mod(&x2, &x, &P);
-    let three_x = add_mod(&add_mod(&x, &x, &P), &x, &P);
-    let rhs = add_mod(&sub_mod(&x3, &three_x, &P), &B_COEFF, &P);
-    let y = pow_mod(&rhs, &P_PLUS_1_DIV_4, &P);
+    let y = pow_mod(&curve_rhs(&x), &P_PLUS_1_DIV_4, &P);
     let chosen_y = if ((y[0] & 1) == 1) == odd { y } else { sub_mod(&ZERO, &y, &P) };
     affine_to_jac(x, chosen_y)
 }
@@ -279,24 +274,15 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
     tag.as_ref().try_into().expect("32-byte HMAC-SHA256")
 }
 
+struct HkdfLen(usize);
+impl hkdf::KeyType for HkdfLen {
+    fn len(&self) -> usize { self.0 }
+}
+
 fn hkdf_sha256(salt: &[u8], ikm: &[u8], info: &[u8], out_len: usize) -> Vec<u8> {
-    let zero_salt = [0u8; 32];
-    let eff_salt = if salt.is_empty() { &zero_salt[..] } else { salt };
-    let prk = hmac_sha256(eff_salt, ikm);
-    let mut okm = Vec::with_capacity(out_len + 32);
-    let mut prev: Vec<u8> = Vec::new();
-    let mut counter: u8 = 1;
-    while okm.len() < out_len {
-        let mut msg = Vec::with_capacity(prev.len() + info.len() + 1);
-        msg.extend_from_slice(&prev);
-        msg.extend_from_slice(info);
-        msg.push(counter);
-        let block = hmac_sha256(&prk, &msg);
-        okm.extend_from_slice(&block);
-        prev = block.to_vec();
-        counter = counter.wrapping_add(1);
-    }
-    okm.truncate(out_len);
+    let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, salt).extract(ikm);
+    let mut okm = vec![0u8; out_len];
+    prk.expand(&[info], HkdfLen(out_len)).expect("HKDF expand").fill(&mut okm).expect("HKDF fill");
     okm
 }
 
@@ -344,20 +330,19 @@ pub(crate) fn generate_six_digit_code() -> Result<String, String> {
     }
 }
 
+fn scalar_from_wide_be(bytes: &[u8]) -> [u8; 32] {
+    to_be_bytes(&add_raw(&reduce_be_bytes_mod(bytes, &N_MINUS_1), &ONE).0)
+}
+
 fn random_scalar() -> Result<[u8; 32], String> {
     let mut buf = [0u8; 40];
     getrandom::fill(&mut buf).map_err(|e| format!("CSPRNG failed: {e}"))?;
-    let reduced = reduce_be_bytes_mod(&buf, &N_MINUS_1);
-    let k = add_raw(&reduced, &ONE).0;
-    Ok(to_be_bytes(&k))
+    Ok(scalar_from_wide_be(&buf))
 }
 
 pub(crate) fn derive_spake2_password_scalar(code: &str, request_id: &str, owner_user_id: &str) -> [u8; 32] {
     let salt = format!("alook-spake2-w-v1:{request_id}:{owner_user_id}");
-    let okm = hkdf_sha256(salt.as_bytes(), code.as_bytes(), b"alook-spake2-p256-w", 40);
-    let reduced = reduce_be_bytes_mod(&okm, &N_MINUS_1);
-    let w = add_raw(&reduced, &ONE).0;
-    to_be_bytes(&w)
+    scalar_from_wide_be(&hkdf_sha256(salt.as_bytes(), code.as_bytes(), b"alook-spake2-p256-w", 40))
 }
 
 pub(crate) fn build_pairing_context(

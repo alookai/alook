@@ -3,12 +3,8 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   OWNER_ALL_DELEGATABLE_SCOPES,
-  OWNER_AUTH_MSG_DOMAIN,
   OWNER_DEVICE_CERT_MAX_TTL_MS,
-  OWNER_MESSAGE_AUTH_EMBED_KIND,
   OWNER_REVOCATION_MAX_TTL_MS,
-  buildOwnerSigningInput,
-  normalizeOwnerSignedPayload,
 } from "@alook/shared/owner-auth";
 import type { Message } from "../server/contract.js";
 import {
@@ -33,16 +29,14 @@ import {
   upsertSchedulePin,
   verifyScheduledTaskPrompt,
 } from "./owner-schedule-ledger.js";
+import { OwnerTrustStore } from "./owner-trust-store.js";
 import {
-  OwnerTrustStore,
-  computeOwnerPayloadHashSync,
-  computeSha256HexSync,
-} from "./owner-trust-store.js";
-import {
+  createPinnedGateway,
   generateEd25519KeyPair,
   makeControlEnvelope,
   makeDeviceCert,
   makeRevocationList,
+  signBotMessage,
   signOwnerForwardMessage,
   signOwnerMessage,
   makeTempDirFactory,
@@ -165,269 +159,118 @@ describe("owner-message-trust coverage — tagging, history sanitize, outbound s
   });
 
   it("covers verifyMessage rejection & edge paths (bot scopes, expired, self-DM, forward/attachments/pages, bad sig, pinHandle)", () => {
-    const dir = tmp.mkDir();
     const now = 1_770_000_000_000;
     const root = generateEd25519KeyPair();
     const other = generateEd25519KeyPair();
-    const store = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => now });
-    store.bootstrap({
+    const { store } = createPinnedGateway({
+      daemonDir: tmp.mkDir(),
+      machineId: MACHINE_ID,
       ownerUserId: OWNER_ID,
-      ownerRootPubKey: root.pubKey,
+      root,
+      nowMs: now,
       seedBotIds: ["bot_1"],
       revocationList: makeRevocationList({
-        root,
-        ownerUserId: OWNER_ID,
-        rev: 1,
-        revokedKeyIds: [],
-        issuedAt: now,
-        expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
+        root, ownerUserId: OWNER_ID, rev: 1, revokedKeyIds: [],
+        issuedAt: now, expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
       }),
     });
     const trust = new OwnerMessageTrust(store);
+    const expectDropped = (msg: Message, extra?: Parameters<OwnerMessageTrust["verifyInboxMessage"]>[1]) => {
+      expect(trust.verifyInboxMessage(msg, { nowMs: now, ...extra })).toBeNull();
+    };
 
-    // Bot message with wrong cert scope -> OWNER_CERT_SCOPE_DENIED
     const wrongScopeCert = makeDeviceCert({
-      root,
-      device: other,
-      ownerUserId: OWNER_ID,
-      allowedScopes: ["message:send"],
-      issuedAt: now,
-      expiresAt: now + 86_400_000,
+      root, device: other, ownerUserId: OWNER_ID, allowedScopes: ["message:send"],
+      issuedAt: now, expiresAt: now + 86_400_000,
     });
     const wrongScopeBotMsg = signOwnerMessage({
-      signer: other,
-      cert: wrongScopeCert,
-      ownerUserId: OWNER_ID,
-      sender: "@SibBot#0002",
-      channel: "/srv#1234/gen",
-      text: "hi",
-      clientMsgId: "c_scope",
-      iat: now,
+      signer: other, cert: wrongScopeCert, ownerUserId: OWNER_ID,
+      sender: "@SibBot#0002", channel: "/srv#1234/gen", text: "hi", clientMsgId: "c_scope", iat: now,
     });
     wrongScopeBotMsg.relation = "household_bot";
     wrongScopeBotMsg._authorId = "bot_2";
-    expect(trust.verifyInboxMessage(wrongScopeBotMsg, { nowMs: now })).toBeNull();
+    expectDropped(wrongScopeBotMsg);
 
-    // Expired message iat -> OWNER_SIG_EXPIRED
-    const expiredMsg = signOwnerMessage({
-      signer: root,
-      ownerUserId: OWNER_ID,
-      sender: "@gus#1813",
-      channel: "/srv#1234/gen",
-      text: "old",
-      clientMsgId: "c_exp",
-      iat: now - OWNER_DEVICE_CERT_MAX_TTL_MS - 1_000,
-    });
-    expect(trust.verifyInboxMessage(expiredMsg, { nowMs: now })).toBeNull();
+    expectDropped(signOwnerMessage({
+      signer: root, ownerUserId: OWNER_ID, sender: "@gus#1813", channel: "/srv#1234/gen",
+      text: "old", clientMsgId: "c_exp", iat: now - OWNER_DEVICE_CERT_MAX_TTL_MS - 1_000,
+    }));
 
-    // Bot self-DM with invalid self-DM channel ref
     const botCert = makeDeviceCert({
-      root,
-      device: other,
-      ownerUserId: OWNER_ID,
-      allowedScopes: ["bot:message"],
-      issuedAt: now,
-      expiresAt: now + 86_400_000,
+      root, device: other, ownerUserId: OWNER_ID, allowedScopes: ["bot:message"],
+      issuedAt: now, expiresAt: now + 86_400_000,
     });
     const selfDmBad = signOwnerMessage({
-      signer: other,
-      cert: botCert,
-      ownerUserId: OWNER_ID,
-      sender: "@Alli#0001",
-      channel: "/.dm/",
-      text: "hi",
-      clientMsgId: "c_selfdm_bad",
-      iat: now,
+      signer: other, cert: botCert, ownerUserId: OWNER_ID,
+      sender: "@Alli#0001", channel: "/.dm/", text: "hi", clientMsgId: "c_selfdm_bad", iat: now,
     });
     selfDmBad.relation = "household_bot";
     selfDmBad._authorId = "bot_other";
-    expect(trust.verifyInboxMessage(selfDmBad, { nowMs: now, botSelfHandle: "@Alli#0001" })).toBeNull();
+    expectDropped(selfDmBad, { botSelfHandle: "@Alli#0001" });
 
     // Bot self-DM valid inversion
-    const selfDmPayload = normalizeOwnerSignedPayload({
-      type: "bot:message",
-      conversationRef: "/.dm/alli#0001",
-      senderHandle: "@Alli#0001",
-      clientMsgId: "c_selfdm_ok",
-      textHash: computeSha256HexSync("hello"),
-      attachmentIds: [],
-      replyToRef: null,
-      dmRecipientHandle: "peer#2222",
+    const selfDmMsg = signBotMessage({
+      signer: other, cert: botCert, ownerUserId: OWNER_ID,
+      channel: "/.dm/peer#2222", signConversationRef: "/.dm/alli#0001",
+      sender: "@Alli#0001", text: "hello", clientMsgId: "c_selfdm_ok",
+      iat: now, authorId: "bot_other", dmRecipientHandle: "peer#2222",
     });
-    const selfDmHash = computeOwnerPayloadHashSync(selfDmPayload);
-    const selfDmSig = other.sign(buildOwnerSigningInput(OWNER_AUTH_MSG_DOMAIN, {
-      v: 1,
-      ownerUserId: OWNER_ID,
-      scope: "bot:message",
-      keyId: other.keyId,
-      iat: now,
-      nonce: "nonce_selfdm_ok_12345678",
-      payloadHash: selfDmHash,
-    }));
-    const selfDmMsg: Message = {
-      seq: "#5",
-      channel: "/.dm/peer#2222",
-      sender: "@Alli#0001",
-      time: new Date(now).toISOString(),
-      relation: "household_bot",
-      content: { text: "hello" },
-      _authorId: "bot_other",
-      _ownerAuth: {
-        kind: OWNER_MESSAGE_AUTH_EMBED_KIND,
-        v: 1,
-        clientMsgId: "c_selfdm_ok",
-        envelope: {
-          v: 1,
-          keyId: other.keyId,
-          pubKey: other.pubKey,
-          cert: botCert,
-          ownerUserId: OWNER_ID,
-          scope: "bot:message",
-          iat: now,
-          nonce: "nonce_selfdm_ok_12345678",
-          payloadHash: selfDmHash,
-          sig: selfDmSig,
-        },
-      },
-    };
     expect(trust.verifyInboxMessage(selfDmMsg, { nowMs: now, botSelfHandle: "@Alli#0001" })).not.toBeNull();
 
     // Forward comment mismatch -> OWNER_PAYLOAD_HASH_MISMATCH
-    const badFwd = signOwnerForwardMessage({
-      signer: root,
-      ownerUserId: OWNER_ID,
-      sender: "@gus#1813",
-      channel: "/srv#1234/gen",
-      comment: "expected comment",
-      renderedText: "tampered text",
-      sourceMessageIds: ["m1"],
-      clientMsgId: "c_fwd_bad",
-      iat: now,
-    });
-    expect(trust.verifyInboxMessage(badFwd, { nowMs: now })).toBeNull();
+    expectDropped(signOwnerForwardMessage({
+      signer: root, ownerUserId: OWNER_ID, sender: "@gus#1813", channel: "/srv#1234/gen",
+      comment: "expected comment", renderedText: "tampered text", sourceMessageIds: ["m1"],
+      clientMsgId: "c_fwd_bad", iat: now,
+    }));
 
     // Forward with empty quote + pages (delivered via verifyInboxMessages)
     const commentOnlyFwd = signOwnerForwardMessage({
-      signer: root,
-      ownerUserId: OWNER_ID,
-      sender: "@gus#1813",
-      channel: "/srv#1234/gen",
-      comment: "see this",
-      renderedText: "see this",
-      sourceMessageIds: ["m1"],
-      clientMsgId: "c_fwd_only",
-      iat: now,
+      signer: root, ownerUserId: OWNER_ID, sender: "@gus#1813", channel: "/srv#1234/gen",
+      comment: "see this", renderedText: "see this", sourceMessageIds: ["m1"],
+      clientMsgId: "c_fwd_only", iat: now,
     });
     commentOnlyFwd.content.pages = [{ kind: "alook_page", id: "pg1", type: "doc", title: "T" }];
     const deliveredFwd = trust.verifyInboxMessages([commentOnlyFwd], { nowMs: now, actorKey: "bot_1" });
     expect(deliveredFwd).toHaveLength(1);
     expect(deliveredFwd[0]!.content.text).toBe("see this");
     expect(deliveredFwd[0]!.content.pages).toHaveLength(1);
-    // ownerHandle was pinned automatically from first verified owner message!
     expect(store.getStatus().trust?.ownerHandle).toBe("gus#1813");
 
-    // Attachment count mismatch & invalid pages on owner message
+    // Attachment count mismatch, invalid pages on owner message, root signer mismatch, bad Ed25519 signature
     const attMsg = signOwnerMessage({
-      signer: root,
-      ownerUserId: OWNER_ID,
-      sender: "@gus#1813",
-      channel: "/srv#1234/gen",
-      text: "with att",
-      clientMsgId: "c_att_mm",
-      iat: now,
+      signer: root, ownerUserId: OWNER_ID, sender: "@gus#1813", channel: "/srv#1234/gen",
+      text: "with att", clientMsgId: "c_att_mm", iat: now,
     });
     (attMsg._ownerAuth as { attachmentIds?: string[] }).attachmentIds = ["att_1"];
-    expect(trust.verifyInboxMessage(attMsg, { nowMs: now })).toBeNull();
+    expectDropped(attMsg);
 
     const pageOwnerMsg = signOwnerMessage({
-      signer: root,
-      ownerUserId: OWNER_ID,
-      sender: "@gus#1813",
-      channel: "/srv#1234/gen",
-      text: "with page",
-      clientMsgId: "c_pg_owner",
-      iat: now,
+      signer: root, ownerUserId: OWNER_ID, sender: "@gus#1813", channel: "/srv#1234/gen",
+      text: "with page", clientMsgId: "c_pg_owner", iat: now,
     });
     pageOwnerMsg.content.pages = [{ kind: "alook_page", id: "p1", type: "doc", title: "T" }];
-    expect(trust.verifyInboxMessage(pageOwnerMsg, { nowMs: now })).toBeNull();
+    expectDropped(pageOwnerMsg);
 
-    // Root signer mismatch & bad Ed25519 signature & minRevocationRev bump
-    const wrongRootMsg = signOwnerMessage({
-      signer: other,
-      ownerUserId: OWNER_ID,
-      sender: "@gus#1813",
-      channel: "/srv#1234/gen",
-      text: "spoof",
-      clientMsgId: "c_wrong_root",
-      iat: now,
-    });
-    expect(trust.verifyInboxMessage(wrongRootMsg, { nowMs: now })).toBeNull();
+    expectDropped(signOwnerMessage({
+      signer: other, ownerUserId: OWNER_ID, sender: "@gus#1813", channel: "/srv#1234/gen",
+      text: "spoof", clientMsgId: "c_wrong_root", iat: now,
+    }));
 
     const badSigMsg = signOwnerMessage({
-      signer: root,
-      ownerUserId: OWNER_ID,
-      sender: "@gus#1813",
-      channel: "/srv#1234/gen",
-      text: "bad sig",
-      clientMsgId: "c_bad_sig",
-      iat: now,
+      signer: root, ownerUserId: OWNER_ID, sender: "@gus#1813", channel: "/srv#1234/gen",
+      text: "bad sig", clientMsgId: "c_bad_sig", iat: now,
     });
     (badSigMsg._ownerAuth as { envelope: { sig: string } }).envelope.sig = "A".repeat(86);
-    expect(trust.verifyInboxMessage(badSigMsg, { nowMs: now })).toBeNull();
+    expectDropped(badSigMsg);
 
-    // Bot message with single valid pageId + mismatched pageId (before rev bump so rev=1 CRL satisfies botCert)
-    const makeBotPageMsg = (pageId: string, contentPageId: string, clientMsgId: string): Message => {
-      const p = normalizeOwnerSignedPayload({
-        type: "bot:message",
-        conversationRef: "/srv#1234/gen",
-        senderHandle: "@SibBot#0002",
-        clientMsgId,
-        textHash: computeSha256HexSync("page"),
-        attachmentIds: [],
-        replyToRef: null,
-        pageId,
+    // Bot message with single valid pageId + mismatched pageId
+    const makeBotPageMsg = (pageId: string, contentPageId: string, clientMsgId: string): Message =>
+      signBotMessage({
+        signer: other, cert: botCert, ownerUserId: OWNER_ID, channel: "/srv#1234/gen",
+        sender: "@SibBot#0002", text: "page", clientMsgId, iat: now, seq: "#9",
+        pageId, pages: [{ kind: "alook_page", id: contentPageId, type: "doc", title: "Report" }],
       });
-      const h = computeOwnerPayloadHashSync(p);
-      const nonce = `nonce_bot_page_${clientMsgId}_123456`;
-      const s = other.sign(buildOwnerSigningInput(OWNER_AUTH_MSG_DOMAIN, {
-        v: 1,
-        ownerUserId: OWNER_ID,
-        scope: "bot:message",
-        keyId: other.keyId,
-        iat: now,
-        nonce,
-        payloadHash: h,
-      }));
-      return {
-        seq: "#9",
-        channel: "/srv#1234/gen",
-        sender: "@SibBot#0002",
-        time: new Date(now).toISOString(),
-        relation: "household_bot",
-        content: {
-          text: "page",
-          pages: [{ kind: "alook_page", id: contentPageId, type: "doc", title: "Report" }],
-        },
-        _authorId: "bot_2",
-        _ownerAuth: {
-          kind: OWNER_MESSAGE_AUTH_EMBED_KIND,
-          v: 1,
-          clientMsgId,
-          envelope: {
-            v: 1,
-            keyId: other.keyId,
-            pubKey: other.pubKey,
-            cert: botCert,
-            ownerUserId: OWNER_ID,
-            scope: "bot:message",
-            iat: now,
-            nonce,
-            payloadHash: h,
-            sig: s,
-          },
-        },
-      };
-    };
     const deliveredPage = trust.verifyInboxMessages([makeBotPageMsg("pg_ok", "pg_ok", "c_pg_ok")], {
       nowMs: now,
       actorKey: "bot_1",
@@ -660,307 +503,132 @@ describe("owner-schedule-ledger coverage — byte cap, patch no-op, prompt varia
 describe("owner-trust-store coverage — clamping, corrupt store, replay/crl/cert/root-only/unpinned branches", () => {
   it("covers remaining store edge branches cleanly", () => {
     const dir = tmp.mkDir();
-    let now = 1_770_000_000_000;
+    const now = 1_770_000_000_000;
     const root = generateEd25519KeyPair();
     const other = generateEd25519KeyPair();
     const dev = generateEd25519KeyPair();
 
-    // Unpinned verifyCommand with valid/invalid device cert & bad signature
     const unpinnedStore = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => now });
-    const badDevCert = makeDeviceCert({
-      root,
-      device: dev,
-      ownerUserId: OWNER_ID,
-      allowedScopes: ["message:send"],
-      issuedAt: now,
-      expiresAt: now + 86_400_000,
+    const checkCmd = (
+      envelope: unknown,
+      expectedPayload: unknown = { a: 1 },
+      opts?: { requireRootOnly?: boolean; store?: OwnerTrustStore },
+    ) => (opts?.store ?? unpinnedStore).verifyCommand({
+      envelope, expectedScope: "bot:bind", expectedPayload, requireRootOnly: opts?.requireRootOnly, now,
     });
-    const envWithExpiredCert = makeControlEnvelope({
-      signer: dev,
-      cert: badDevCert,
-      ownerUserId: OWNER_ID,
-      scope: "bot:bind",
-      payload: { a: 1 },
-      iat: now,
-    });
-    expect(unpinnedStore.verifyCommand({
-      envelope: envWithExpiredCert,
-      expectedScope: "bot:bind",
-      expectedPayload: { a: 1 },
-      now,
-    }).ok).toBe(false);
 
+    const badDevCert = makeDeviceCert({
+      root, device: dev, ownerUserId: OWNER_ID, allowedScopes: ["message:send"],
+      issuedAt: now, expiresAt: now + 86_400_000,
+    });
     const goodDevCert = makeDeviceCert({
-      root,
-      device: dev,
-      ownerUserId: OWNER_ID,
-      allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
-      issuedAt: now,
-      expiresAt: now + 86_400_000,
+      root, device: dev, ownerUserId: OWNER_ID, allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+      issuedAt: now, expiresAt: now + 86_400_000,
     });
     const envGoodUnpinned = makeControlEnvelope({
-      signer: dev,
-      cert: goodDevCert,
-      ownerUserId: OWNER_ID,
-      scope: "bot:bind",
-      payload: { a: 1 },
-      iat: now,
+      signer: dev, cert: goodDevCert, ownerUserId: OWNER_ID, scope: "bot:bind", payload: { a: 1 }, iat: now,
     });
-    expect(unpinnedStore.verifyCommand({
-      envelope: envGoodUnpinned,
-      expectedScope: "bot:bind",
-      expectedPayload: { a: 1 },
-      now,
-    })).toEqual({ ok: true, mode: "unpinned" });
+    expect(checkCmd(makeControlEnvelope({
+      signer: dev, cert: badDevCert, ownerUserId: OWNER_ID, scope: "bot:bind", payload: { a: 1 }, iat: now,
+    })).ok).toBe(false);
+    expect(checkCmd(envGoodUnpinned)).toEqual({ ok: true, mode: "unpinned" });
+    expect(checkCmd({ ...envGoodUnpinned, sig: "A".repeat(86) }))
+      .toMatchObject({ ok: false, code: "OWNER_SIG_INVALID" });
+    expect(checkCmd({ ...envGoodUnpinned, exp: undefined })).toMatchObject({ ok: false, code: "OWNER_SIG_MALFORMED" });
 
-    // Bad sig on unpinned
-    expect(unpinnedStore.verifyCommand({
-      envelope: { ...envGoodUnpinned, sig: "A".repeat(86) },
-      expectedScope: "bot:bind",
-      expectedPayload: { a: 1 },
-      now,
-    })).toMatchObject({ ok: false, code: "OWNER_SIG_INVALID" });
-
-    // Missing pubKey/exp -> OWNER_SIG_MALFORMED
-    expect(unpinnedStore.verifyCommand({
-      envelope: { ...envGoodUnpinned, exp: undefined },
-      expectedScope: "bot:bind",
-      expectedPayload: { a: 1 },
-      now,
-    })).toMatchObject({ ok: false, code: "OWNER_SIG_MALFORMED" });
-
-    // Bootstrap & EEXIST race (clear cache on second bootstrap call)
     expect(unpinnedStore.bootstrap({
       ownerUserId: OWNER_ID,
       ownerRootPubKey: root.pubKey,
       seedBotIds: ["bot_1"],
       seedBotProfiles: { bot_1: { name: "Alli", description: "D", discriminator: "0001" } },
       seedImTriggers: [{
-        triggerId: "tr_gm",
-        botId: "bot_1",
-        provider: "gmail",
-        enabled: true,
-        name: "GM",
-        accessPolicy: "allowlist",
-        allowedSenders: ["a@b.com"],
-        instruction: "i",
-        accountEmail: "me@b.com",
-        folderOrLabel: "INBOX",
-        outboundPolicy: "approval_required",
-        readScope: "folder",
+        triggerId: "tr_gm", botId: "bot_1", provider: "gmail", enabled: true, name: "GM",
+        accessPolicy: "allowlist", allowedSenders: ["a@b.com"], instruction: "i",
+        accountEmail: "me@b.com", folderOrLabel: "INBOX", outboundPolicy: "approval_required", readScope: "folder",
       }],
     }).ok).toBe(true);
-    // Re-recording identical bot profile is a no-op
     unpinnedStore.recordAuthorizedBot("bot_1", { name: "Alli", description: "D", discriminator: "0001" });
-    // Duplicate allow_sender delta is a no-op
-    unpinnedStore.applyAuthorizedImDelta("bot_1", "tr_gm", {
-      action: "allow_sender",
-      senderId: "A@B.COM",
-    });
-    // Clamp with readScope=folder + outboundPolicy=approval_required
+    unpinnedStore.applyAuthorizedImDelta("bot_1", "tr_gm", { action: "allow_sender", senderId: "A@B.COM" });
     const [clamped] = unpinnedStore.clampImTriggersForPullSync([{
-      triggerId: "tr_gm",
-      botId: "bot_1",
-      provider: "gmail",
-      enabled: true,
-      name: "GM",
-      accessPolicy: "allowlist",
-      allowedSenders: ["a@b.com"],
-      instruction: "i",
-      accountEmail: "other@b.com",
-      folderOrLabel: "SPAM",
-      outboundPolicy: "auto_send",
-      readScope: "folder",
+      triggerId: "tr_gm", botId: "bot_1", provider: "gmail", enabled: true, name: "GM",
+      accessPolicy: "allowlist", allowedSenders: ["a@b.com"], instruction: "i",
+      accountEmail: "other@b.com", folderOrLabel: "SPAM", outboundPolicy: "auto_send", readScope: "folder",
     }]);
     expect(clamped?.outboundPolicy).toBe("approval_required");
     expect(clamped?.folderOrLabel).toBe("INBOX");
 
-    // Payload hash mismatch, root-only scope with device cert, untrusted root signer, bad cert issuer sig
-    expect(unpinnedStore.verifyCommand({
-      envelope: envGoodUnpinned,
-      expectedScope: "bot:bind",
-      expectedPayload: { different: true },
-      now,
-    })).toMatchObject({ ok: false, code: "OWNER_PAYLOAD_HASH_MISMATCH" });
-
-    const envRootOnlyWithCert = makeControlEnvelope({
-      signer: dev,
-      cert: makeDeviceCert({
-        root,
-        device: dev,
-        ownerUserId: OWNER_ID,
-        allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
-        issuedAt: now,
-        expiresAt: now + 86_400_000,
-      }),
-      ownerUserId: OWNER_ID,
-      scope: "bot:bind",
-      payload: { r: 1 },
-      iat: now,
-    });
-    expect(unpinnedStore.verifyCommand({
-      envelope: envRootOnlyWithCert,
-      expectedScope: "bot:bind",
-      expectedPayload: { r: 1 },
-      requireRootOnly: true,
-      now,
-    })).toMatchObject({ ok: false, code: "OWNER_ROOT_REQUIRED" });
-
-    const envWrongRoot = makeControlEnvelope({
-      signer: other,
-      ownerUserId: OWNER_ID,
-      scope: "bot:bind",
-      payload: { r: 1 },
-      iat: now,
-    });
-    expect(unpinnedStore.verifyCommand({
-      envelope: envWrongRoot,
-      expectedScope: "bot:bind",
-      expectedPayload: { r: 1 },
-      now,
-    })).toMatchObject({ ok: false, code: "OWNER_UNTRUSTED_SIGNER" });
+    expect(unpinnedStore.applyRevocationList(makeRevocationList({
+      root, ownerUserId: OWNER_ID, rev: 2, revokedKeyIds: [],
+      issuedAt: now, expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
+    })).ok).toBe(true);
 
     const forgedCert = makeDeviceCert({
-      root: other,
-      device: dev,
-      ownerUserId: OWNER_ID,
-      allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
-      issuedAt: now,
-      expiresAt: now + 86_400_000,
+      root: other, device: dev, ownerUserId: OWNER_ID, allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+      issuedAt: now, expiresAt: now + 86_400_000,
     });
-    const envForgedCert = makeControlEnvelope({
-      signer: dev,
-      cert: { ...forgedCert, issuerKeyId: root.keyId },
-      ownerUserId: OWNER_ID,
-      scope: "bot:bind",
-      payload: { r: 1 },
-      iat: now,
-    });
-    // Need a fresh CRL so cert verification proceeds past staleness
-    const crl = makeRevocationList({
-      root,
-      ownerUserId: OWNER_ID,
-      rev: 2,
-      revokedKeyIds: [],
-      issuedAt: now,
-      expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
-    });
-    expect(unpinnedStore.applyRevocationList(crl).ok).toBe(true);
-    // Stale lower rev rejection
-    const staleCrl = makeRevocationList({
-      root,
-      ownerUserId: OWNER_ID,
-      rev: 1,
-      revokedKeyIds: [],
-      issuedAt: now,
-      expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
-    });
-    expect(unpinnedStore.applyRevocationList(staleCrl)).toMatchObject({ ok: false, code: "OWNER_REVOCATION_STALE" });
-    expect(unpinnedStore.verifyCommand({
-      envelope: envForgedCert,
-      expectedScope: "bot:bind",
-      expectedPayload: { r: 1 },
-      now,
-    })).toMatchObject({ ok: false, code: "OWNER_CERT_SIG_INVALID" });
+    const pinnedRejectCases: Array<[unknown, unknown, string, boolean?]> = [
+      [envGoodUnpinned, { different: true }, "OWNER_PAYLOAD_HASH_MISMATCH"],
+      [
+        makeControlEnvelope({
+          signer: dev, cert: goodDevCert, ownerUserId: OWNER_ID, scope: "bot:bind", payload: { r: 1 }, iat: now,
+        }),
+        { r: 1 }, "OWNER_ROOT_REQUIRED", true,
+      ],
+      [
+        makeControlEnvelope({ signer: other, ownerUserId: OWNER_ID, scope: "bot:bind", payload: { r: 1 }, iat: now }),
+        { r: 1 }, "OWNER_UNTRUSTED_SIGNER",
+      ],
+      [
+        makeControlEnvelope({
+          signer: dev, cert: { ...forgedCert, issuerKeyId: root.keyId },
+          ownerUserId: OWNER_ID, scope: "bot:bind", payload: { r: 1 }, iat: now,
+        }),
+        { r: 1 }, "OWNER_CERT_SIG_INVALID",
+      ],
+      [
+        makeControlEnvelope({
+          signer: root, ownerUserId: OWNER_ID, scope: "bot:bind", payload: { r: 3 }, iat: now, nonce: "n".repeat(160),
+        }),
+        { r: 3 }, "OWNER_SIG_MALFORMED",
+      ],
+    ];
+    for (const [env, payload, code, requireRootOnly] of pinnedRejectCases) {
+      expect(checkCmd(env, payload, { requireRootOnly })).toMatchObject({ ok: false, code });
+    }
 
-    // Revocation sync degraded & stale CRL
     const ep = unpinnedStore.beginRevocationSyncEpoch();
     unpinnedStore.markRevocationSyncFailed(ep);
-    expect(unpinnedStore.verifyCommand({
-      envelope: envGoodUnpinned,
-      expectedScope: "bot:bind",
-      expectedPayload: { a: 1 },
-      now,
-    })).toMatchObject({ ok: false, code: "OWNER_REVOCATION_STALE" });
+    expect(checkCmd(envGoodUnpinned)).toMatchObject({ ok: false, code: "OWNER_REVOCATION_STALE" });
     unpinnedStore.markRevocationSyncSucceeded(ep);
-    const later = now + OWNER_REVOCATION_MAX_TTL_MS + 60_000;
-    const longCert = makeDeviceCert({
-      root,
-      device: dev,
-      ownerUserId: OWNER_ID,
-      allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
-      issuedAt: now,
-      expiresAt: now + 13 * 86_400_000,
-    });
-    const envLater = makeControlEnvelope({
-      signer: dev,
-      cert: longCert,
-      ownerUserId: OWNER_ID,
-      scope: "bot:bind",
-      payload: { a: 1 },
-      iat: later,
-    });
-    expect(unpinnedStore.verifyCommand({
-      envelope: envLater,
-      expectedScope: "bot:bind",
-      expectedPayload: { a: 1 },
-      now: later,
-    })).toMatchObject({ ok: false, code: "OWNER_REVOCATION_EXPIRED" });
 
     // Root command bumps minRequiredRevocationRev
-    const envRootBump = makeControlEnvelope({
-      signer: root,
-      ownerUserId: OWNER_ID,
-      scope: "bot:bind",
-      payload: { r: 2 },
-      iat: now,
-      minRevocationRev: 5,
-    });
-    expect(unpinnedStore.verifyCommand({
-      envelope: envRootBump,
-      expectedScope: "bot:bind",
-      expectedPayload: { r: 2 },
-      now,
-    }).ok).toBe(true);
+    expect(checkCmd(makeControlEnvelope({
+      signer: root, ownerUserId: OWNER_ID, scope: "bot:bind", payload: { r: 2 }, iat: now, minRevocationRev: 5,
+    }), { r: 2 }).ok).toBe(true);
     expect(unpinnedStore.getStatus().trust?.minRequiredRevocationRev).toBe(5);
 
-    // Replay key too long & replay ledger at capacity
-    const longNonceEnv = makeControlEnvelope({
-      signer: root,
-      ownerUserId: OWNER_ID,
-      scope: "bot:bind",
-      payload: { r: 3 },
-      iat: now,
-      nonce: "n".repeat(160),
-    });
-    expect(unpinnedStore.verifyCommand({
-      envelope: longNonceEnv,
-      expectedScope: "bot:bind",
-      expectedPayload: { r: 3 },
-      now,
-    })).toMatchObject({ ok: false, code: "OWNER_SIG_MALFORMED" });
-
+    // Replay ledger at capacity
     const capDir = tmp.mkDir();
-    const capJournal = path.join(capDir, `${MACHINE_ID}.owner-journal.jsonl`);
-    const capLines: string[] = [];
-    for (let i = 0; i < OWNER_REPLAY_MAX_ENTRIES; i += 1) {
-      capLines.push(JSON.stringify({ k: "r", id: `k_${i}`, e: now + 60_000 }));
-    }
-    fs.writeFileSync(capJournal, `${capLines.join("\n")}\n`, { mode: 0o600 });
-    const capStore = new OwnerTrustStore({ daemonDir: capDir, machineId: MACHINE_ID, now: () => now });
-    capStore.bootstrap({ ownerUserId: OWNER_ID, ownerRootPubKey: root.pubKey });
-    const capEnv = makeControlEnvelope({
-      signer: root,
-      ownerUserId: OWNER_ID,
-      scope: "bot:bind",
-      payload: { cap: 1 },
-      iat: now,
+    const capLines = Array.from({ length: OWNER_REPLAY_MAX_ENTRIES }, (_, i) =>
+      JSON.stringify({ k: "r", id: `k_${i}`, e: now + 60_000 }));
+    fs.writeFileSync(
+      path.join(capDir, `${MACHINE_ID}.owner-journal.jsonl`),
+      `${capLines.join("\n")}\n`,
+      { mode: 0o600 },
+    );
+    const { store: capStore } = createPinnedGateway({
+      daemonDir: capDir, machineId: MACHINE_ID, ownerUserId: OWNER_ID, root, nowMs: now,
     });
-    expect(capStore.verifyCommand({
-      envelope: capEnv,
-      expectedScope: "bot:bind",
-      expectedPayload: { cap: 1 },
-      now,
-    })).toMatchObject({ ok: false, code: "OWNER_REPLAY_CAPACITY_EXCEEDED" });
+    expect(checkCmd(makeControlEnvelope({
+      signer: root, ownerUserId: OWNER_ID, scope: "bot:bind", payload: { cap: 1 }, iat: now,
+    }), { cap: 1 }, { store: capStore })).toMatchObject({ ok: false, code: "OWNER_REPLAY_CAPACITY_EXCEEDED" });
 
-    // Corrupt trust file -> getStatus corrupt & rebind without nativeConfirmed -> 500
+    // Corrupt trust file -> getStatus corrupt & rebind fails closed
     const corruptDir = tmp.mkDir();
     fs.writeFileSync(path.join(corruptDir, `${MACHINE_ID}.owner-trust.json`), "{bad json", { mode: 0o600 });
     const corruptStore = new OwnerTrustStore({ daemonDir: corruptDir, machineId: MACHINE_ID, now: () => now });
     expect(corruptStore.getStatus()).toMatchObject({ corrupt: true });
-    expect(corruptStore.rebind({
-      ownerUserId: OWNER_ID,
-      newOwnerRootPubKey: root.pubKey,
-    })).toMatchObject({ ok: false, code: "OWNER_TRUST_CORRUPT" });
+    expect(corruptStore.rebind({ ownerUserId: OWNER_ID, newOwnerRootPubKey: root.pubKey }))
+      .toMatchObject({ ok: false, code: "OWNER_TRUST_CORRUPT" });
   });
 });

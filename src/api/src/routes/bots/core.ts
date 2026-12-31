@@ -16,7 +16,7 @@ import {
   type CommunityMachineRuntime,
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
-import { OptionalOwnerAuthBodySchema, type OwnerAuthEnvelope } from "@alook/shared/owner-auth"
+import { OptionalOwnerAuthBodySchema } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
@@ -50,7 +50,7 @@ import type { AppEnv } from "../../types"
 import {
   makeFanoutDeps,
   parseJsonBody,
-  parseOptionalJsonBody,
+  parseOptionalValidatedJsonBody,
   resolveOwnedBotPrimary,
   runBoundedTasks,
   tryGetExecutionCtx,
@@ -494,18 +494,15 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     })
   })
   .delete("/:id", requireHumanAuth(), async (c) => {
-    let ownerAuth: OwnerAuthEnvelope | undefined
-    let remoteTeardownOwnerAuth: OwnerAuthEnvelope | undefined
-    if (c.req.header("content-type")?.includes("application/json")) {
-      const [parsedJson, bodyErr] = await parseOptionalJsonBody<unknown>(c.req.raw)
-      if (bodyErr) return bodyErr
-      if (parsedJson !== undefined) {
-        const parsedBody = OptionalOwnerAuthBodySchema.safeParse(parsedJson)
-        if (!parsedBody.success) return c.json({ error: "invalid request body" }, 400)
-        ownerAuth = parsedBody.data.ownerAuth
-        remoteTeardownOwnerAuth = parsedBody.data.remoteTeardownOwnerAuth
-      }
-    }
+    const [parsedBody, bodyErr] = await parseOptionalValidatedJsonBody(
+      c.req.raw,
+      OptionalOwnerAuthBodySchema,
+      "invalid request body",
+      { requireJsonContentType: true },
+    )
+    if (bodyErr) return bodyErr
+    const ownerAuth = parsedBody?.ownerAuth
+    const remoteTeardownOwnerAuth = parsedBody?.remoteTeardownOwnerAuth
     const [ctx, err] = await resolveOwnedBotPrimary(c)
     if (err) return err
     const { bot: before, botId: id, db } = ctx

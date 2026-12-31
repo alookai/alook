@@ -28,12 +28,13 @@ import {
   type ForwardedMessageItem,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
-import { OWNER_MESSAGE_AUTH_EMBED_KIND, type OwnerMessageAuthInput } from "@alook/shared/owner-auth"
+import { type OwnerMessageAuthInput } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { flattenError } from "zod"
 import { requireCommunityActor } from "../../middleware/auth"
 import { ATTACHMENT_REUPLOAD_HINT } from "../../services/attachment-upload"
 import { getPrimaryDb } from "../../services/db"
+import { appendOwnerMessageAuthEmbed } from "../../services/message-payload"
 import { sendBotForwardedMessage, sendHumanForwardedMessage } from "../../services/message-send"
 import { checkRateLimit } from "../../services/rate-limit"
 import { resolveMessageTarget, type ApiDoorTarget } from "../../services/resolve-ref"
@@ -579,18 +580,10 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
     if (actor.kind === "bot") {
       const localMachineId = parseLocalMachineIdHeader(c.req.raw.headers)
       const trimmedBotComment = comment?.trim() ?? ""
-      const botForwardEmbeds: unknown[] = ownerMessageAuth
-        ? [
-            forwardEmbed,
-            {
-              kind: OWNER_MESSAGE_AUTH_EMBED_KIND,
-              v: 1,
-              ...ownerMessageAuth,
-              forwardSourceMessageRefs: botDeliveryMeta!.sourceRefs,
-              forwardComment: trimmedBotComment,
-            },
-          ]
-        : [forwardEmbed]
+      const botForwardEmbeds = appendOwnerMessageAuthEmbed([forwardEmbed], ownerMessageAuth, {
+        forwardSourceMessageRefs: botDeliveryMeta!.sourceRefs,
+        forwardComment: trimmedBotComment,
+      })!
       return sendBotForwardedMessage(
         sendDeps,
         actor.userId,
@@ -598,7 +591,7 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
           resolvedTarget: targetResolved.value,
           targetRef: botDeliveryMeta!.targetRef,
           content: trimmedBotComment,
-          embeds: JSON.stringify(botForwardEmbeds),
+          embeds: botForwardEmbeds,
           attachmentIds:
             assets.reusedAttachmentIds.length > 0 ? assets.reusedAttachmentIds : undefined,
           extraStatementsForMessage,
@@ -619,25 +612,17 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
     }
 
     const trimmedComment = comment?.trim() ?? ""
-    const humanForwardEmbeds: unknown[] = ownerMessageAuth
-      ? [
-          forwardEmbed,
-          {
-            kind: OWNER_MESSAGE_AUTH_EMBED_KIND,
-            v: 1,
-            ...ownerMessageAuth,
-            ...(humanForwardSourceIds && humanForwardSourceIds.length > 0
-              ? { forwardSourceMessageIds: humanForwardSourceIds }
-              : {}),
-            forwardComment: trimmedComment,
-          },
-        ]
-      : [forwardEmbed]
+    const humanForwardEmbeds = appendOwnerMessageAuthEmbed([forwardEmbed], ownerMessageAuth, {
+      ...(humanForwardSourceIds && humanForwardSourceIds.length > 0
+        ? { forwardSourceMessageIds: humanForwardSourceIds }
+        : {}),
+      forwardComment: trimmedComment,
+    })!
     return sendHumanForwardedMessage(sendDeps, {
       authorId: actor.userId,
       target: targetResolved.value.target,
       content: trimmedComment,
-      embeds: JSON.stringify(humanForwardEmbeds),
+      embeds: humanForwardEmbeds,
       attachmentIds: assets.reusedAttachmentIds.length > 0 ? assets.reusedAttachmentIds : undefined,
       extraStatementsForMessage,
       clientNonce: nonce,

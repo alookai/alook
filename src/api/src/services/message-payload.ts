@@ -20,7 +20,7 @@ import {
   type ServerSetupPayload,
 } from "@alook/shared"
 import { queries, type Database, type MessageAuthorRole } from "@alook/shared/db"
-import { OWNER_MESSAGE_AUTH_EMBED_KIND } from "@alook/shared/owner-auth"
+import { OWNER_MESSAGE_AUTH_EMBED_KIND, type OwnerMessageAuthInput } from "@alook/shared/owner-auth"
 import { groupAttachments, groupReactions, projectMessageWireType } from "./member-dto"
 
 export type ApiReactionSummary = NonNullable<CommunityMessageResource["reactions"]>[number]
@@ -366,24 +366,37 @@ export function mapMessageForWs(
   )
 }
 
-function isViewerHiddenEmbed(item: unknown, stripTriggerRequest: boolean): boolean {
-  if (!item || typeof item !== "object") return false
-  const kind = (item as { kind?: unknown }).kind
-  return (
-    kind === "pii_redactions"
-    || kind === OWNER_MESSAGE_AUTH_EMBED_KIND
-    || (stripTriggerRequest && kind === "bot_trigger_request")
-  )
+export function appendOwnerMessageAuthEmbed(
+  baseEmbeds: unknown[] | string | undefined,
+  auth: OwnerMessageAuthInput | undefined,
+  extra?: Record<string, unknown>,
+): string | undefined {
+  if (!auth) return Array.isArray(baseEmbeds) ? JSON.stringify(baseEmbeds) : baseEmbeds
+  const authEmbed = { kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1 as const, ...auth, ...extra }
+  if (Array.isArray(baseEmbeds)) return JSON.stringify([...baseEmbeds, authEmbed])
+  if (baseEmbeds) {
+    try {
+      const parsed = JSON.parse(baseEmbeds)
+      if (Array.isArray(parsed)) return JSON.stringify([...parsed, authEmbed])
+    } catch { /* fall through */ }
+  }
+  return JSON.stringify([authEmbed])
 }
 
 export function stripViewerHiddenEmbeds(embeds: unknown[], stripTriggerRequest: boolean): unknown[] {
   let out: unknown[] | null = null
   for (let i = 0; i < embeds.length; i += 1) {
-    if (isViewerHiddenEmbed(embeds[i], stripTriggerRequest)) {
+    const item = embeds[i]
+    const kind = item && typeof item === "object" ? (item as { kind?: unknown }).kind : undefined
+    if (
+      kind === "pii_redactions"
+      || kind === OWNER_MESSAGE_AUTH_EMBED_KIND
+      || (stripTriggerRequest && kind === "bot_trigger_request")
+    ) {
       if (out === null) out = embeds.slice(0, i)
       continue
     }
-    if (out !== null) out.push(embeds[i])
+    if (out !== null) out.push(item)
   }
   return out ?? embeds
 }

@@ -361,6 +361,27 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     return { ownerName: fallbackName, ownerDiscriminator: fallbackDiscriminator };
   }
 
+  function resolveEffectiveBotIdentity(
+    botId: string,
+    incoming: {
+      name: string;
+      discriminator: string;
+      description?: string;
+      ownerName?: string;
+      ownerDiscriminator?: string;
+    },
+    fallback?: Omit<DaemonBot, "id">,
+  ) {
+    const pinnedProfile = deps.ownerIngress?.getAuthorizedBotProfile(botId);
+    const src = fallback ?? incoming;
+    return {
+      name: pinnedProfile?.name ?? src.name,
+      discriminator: pinnedProfile?.discriminator ?? src.discriminator,
+      description: pinnedProfile ? pinnedProfile.description : src.description,
+      ...resolvePinnedOwnerParts(src.ownerName, src.ownerDiscriminator),
+    };
+  }
+
   function applyBotCacheSnapshot(
     bots: DaemonBot[],
     options?: {
@@ -393,11 +414,6 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
           || (b.runtimeConfigRevision ?? 0) >= (liveEntry.runtimeConfigRevision ?? 0)
         ),
       );
-      const pinnedProfile = deps.ownerIngress?.getAuthorizedBotProfile(b.id);
-      const ownerParts = resolvePinnedOwnerParts(
-        liveEntry ? liveEntry.ownerName : b.ownerName,
-        liveEntry ? liveEntry.ownerDiscriminator : b.ownerDiscriminator,
-      );
       botsById.set(b.id, {
         runtime: useFetchedRuntime ? b.runtime : (liveEntry?.runtime ?? b.runtime),
         modelName: useFetchedRuntime ? b.modelName : (liveEntry?.modelName ?? b.modelName),
@@ -407,11 +423,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         runtimeConfigRevision: useFetchedRuntime
           ? b.runtimeConfigRevision
           : (liveEntry?.runtimeConfigRevision ?? b.runtimeConfigRevision),
-        name: pinnedProfile?.name ?? (liveEntry ? liveEntry.name : b.name),
-        discriminator: pinnedProfile?.discriminator ?? (liveEntry ? liveEntry.discriminator : b.discriminator),
-        description: pinnedProfile ? pinnedProfile.description : (liveEntry ? liveEntry.description : b.description),
-        ownerName: ownerParts.ownerName,
-        ownerDiscriminator: ownerParts.ownerDiscriminator,
+        ...resolveEffectiveBotIdentity(b.id, b, liveEntry),
       });
       restorePendingIdleResetEvents(b.id);
     }
@@ -743,11 +755,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
             discriminator: cmd.discriminator,
           });
         }
-        const pinnedProfile = deps.ownerIngress?.getAuthorizedBotProfile(cmd.botId);
-        const effectiveName = pinnedProfile?.name ?? cmd.name;
-        const effectiveDisc = pinnedProfile?.discriminator ?? cmd.discriminator;
-        const effectiveDesc = pinnedProfile ? pinnedProfile.description : cmd.description;
-        const ownerParts = resolvePinnedOwnerParts(cmd.ownerName, cmd.ownerDiscriminator);
+        const effectiveIdentity = resolveEffectiveBotIdentity(cmd.botId, cmd);
         botsById.set(cmd.botId, {
           ...(prev?.runtime ? { runtime: prev.runtime } : {}),
           ...(prev?.modelName !== undefined ? { modelName: prev.modelName } : {}),
@@ -755,15 +763,11 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
           ...(prev?.runtimeConfigRevision !== undefined
             ? { runtimeConfigRevision: prev.runtimeConfigRevision }
             : {}),
-          name: effectiveName,
-          discriminator: effectiveDisc,
-          description: effectiveDesc,
-          ownerName: ownerParts.ownerName,
-          ownerDiscriminator: ownerParts.ownerDiscriminator,
+          ...effectiveIdentity,
         });
-        const nameChanged = prev && prev.name !== effectiveName;
-        const discriminatorChanged = prev && prev.discriminator !== effectiveDisc;
-        const descChanged = prev && (prev.description ?? "") !== (effectiveDesc ?? "");
+        const nameChanged = prev && prev.name !== effectiveIdentity.name;
+        const discriminatorChanged = prev && prev.discriminator !== effectiveIdentity.discriminator;
+        const descChanged = prev && (prev.description ?? "") !== (effectiveIdentity.description ?? "");
         log.debug("bot:updated", { botId: cmd.botId, name: cmd.name });
         if (!prev?.runtime) {
           void hydrateAddedBot(cmd.botId, updatedEpoch).catch(() => {});

@@ -6,7 +6,7 @@ import { useCreateStore, useSelector } from "@tanstack/react-store"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { webSdk } from "@/lib/alook-sdk"
-import { isOwnerSignCancelled, withOwnerSign, type OwnerSignSpec } from "@/lib/owner-auth/sign-context"
+import { isOwnerSignCancelled, withOwnerSign, type OwnerSignSpec } from "@/lib/owner-auth/egress-stub"
 import { resolveBotForOwnerSign } from "./resolve-bot-sign-meta"
 
 import { ApiError } from "@/lib/errors"

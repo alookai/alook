@@ -10,34 +10,39 @@ import { wsDoFetch } from "../../services/ws-do-client"
 import type { AppEnv } from "../../types"
 import { parseJsonBody } from "../route-helpers"
 
+export async function fetchUserOwnerSecurity<T>(
+  env: AppEnv["Bindings"],
+  userId: string,
+  kind: "inventory" | "revocations",
+): Promise<{ ok: true; data: T } | { ok: false; response: Response }> {
+  const err = kind === "inventory"
+    ? { error: "owner security inventory unavailable", code: "OWNER_INVENTORY_UNAVAILABLE" }
+    : { error: "owner revocations temporarily unavailable", code: "OWNER_REVOCATION_UNAVAILABLE" }
+  const res = await wsDoFetch(
+    env,
+    `/user/${encodeURIComponent(userId)}/owner-security/${kind}`,
+    { method: "GET", signal: AbortSignal.timeout(4_000) },
+  ).catch(() => null)
+  if (!res || !res.ok) {
+    if (res) await res.body?.cancel().catch(() => undefined)
+    return { ok: false, response: Response.json(err, { status: 503 }) }
+  }
+  const data = (await res.json().catch(() => null)) as T | null
+  return data ? { ok: true, data } : { ok: false, response: Response.json(err, { status: 503 }) }
+}
+
 export const ownerSecurityRoutes = new Hono<AppEnv>()
   .get("/inventory", requireHumanAuth(), async (c) => {
     const authUser = c.get("humanAuth")!
-    const doRes = await wsDoFetch(
+    const fetched = await fetchUserOwnerSecurity<{ inventory?: unknown; revocationList?: unknown }>(
       c.env,
-      `/user/${encodeURIComponent(authUser.userId)}/owner-security/inventory`,
-      { method: "GET", signal: AbortSignal.timeout(4_000) },
-    ).catch(() => null)
-    if (!doRes || !doRes.ok) {
-      if (doRes) await doRes.body?.cancel().catch(() => undefined)
-      return c.json(
-        { error: "owner security inventory unavailable", code: "OWNER_INVENTORY_UNAVAILABLE" },
-        503,
-      )
-    }
-    const doData = (await doRes.json().catch(() => null)) as {
-      inventory?: unknown
-      revocationList?: unknown
-    } | null
-    if (!doData) {
-      return c.json(
-        { error: "owner security inventory unavailable", code: "OWNER_INVENTORY_UNAVAILABLE" },
-        503,
-      )
-    }
+      authUser.userId,
+      "inventory",
+    )
+    if (!fetched.ok) return fetched.response
     return c.json({
-      inventory: doData.inventory ?? { revocationRev: 0, trustedDevices: [] },
-      revocationList: doData.revocationList ?? null,
+      inventory: fetched.data.inventory ?? { revocationRev: 0, trustedDevices: [] },
+      revocationList: fetched.data.revocationList ?? null,
     })
   })
   .put("/inventory", requireHumanAuth(), async (c) => {

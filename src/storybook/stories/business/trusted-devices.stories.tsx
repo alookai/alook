@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { useState } from "react"
+import { useState, type ComponentProps } from "react"
 import { Button } from "@/components/ui/button"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import {
@@ -50,32 +50,59 @@ function TrustedDevicesDemo({ viewerRole }: { viewerRole: TrustedDevicesViewerRo
   )
 }
 
-export const TrustedDevicesOptInDesktop: Story = {
-  render: () => (
+type OptInProps = {
+  deviceLabel: string
+  current: boolean
+  viewerRole: TrustedDevicesViewerRole
+  onEnableProtection?: () => void
+}
+
+function renderOptIn({ deviceLabel, current, viewerRole, onEnableProtection }: OptInProps) {
+  return (
     <div className="mx-auto max-w-3xl p-4 sm:p-6">
       <TrustedDevicesSection
         protectionEnabled={false}
-        primaryDevice={{ deviceLabel: "MacBook Pro", current: true }}
+        primaryDevice={{ deviceLabel, current }}
         trustedDevices={[]}
-        viewerRole="main_computer"
-        onEnableProtection={() => {}}
+        viewerRole={viewerRole}
+        onEnableProtection={onEnableProtection}
       />
     </div>
-  ),
+  )
+}
+
+type ApprovalOverrides = Partial<ComponentProps<typeof DeviceApprovalRequestDialog>> &
+  Pick<ComponentProps<typeof DeviceApprovalRequestDialog>, "phase">
+
+function renderApprovalDialog(overrides: ApprovalOverrides) {
+  return (
+    <DeviceApprovalRequestDialog
+      open
+      deviceName="Safari on iPhone"
+      deviceKind="phone"
+      mainComputerName="MacBook Pro"
+      onSignOut={() => {}}
+      {...overrides}
+    />
+  )
+}
+
+export const TrustedDevicesOptInDesktop: Story = {
+  render: () => renderOptIn({
+    deviceLabel: "MacBook Pro",
+    current: true,
+    viewerRole: "main_computer",
+    onEnableProtection: () => {},
+  }),
 }
 
 export const TrustedDevicesOptInMobile: Story = {
   parameters: { viewport: { defaultViewport: "mobile1" } },
-  render: () => (
-    <div className="mx-auto max-w-3xl p-4 sm:p-6">
-      <TrustedDevicesSection
-        protectionEnabled={false}
-        primaryDevice={{ deviceLabel: "Your main computer", current: false }}
-        trustedDevices={[]}
-        viewerRole="mobile_or_web"
-      />
-    </div>
-  ),
+  render: () => renderOptIn({
+    deviceLabel: "Your main computer",
+    current: false,
+    viewerRole: "mobile_or_web",
+  }),
 }
 
 export const TrustedDevicesMainComputer: Story = {
@@ -93,63 +120,30 @@ export const TrustedDevicesMobile: Story = {
 
 export const MobileWaiting: Story = {
   parameters: { viewport: { defaultViewport: "mobile1" } },
-  render: () => (
-    <DeviceApprovalRequestDialog
-      open
-      phase="waiting"
-      deviceName="Safari on iPhone"
-      deviceKind="phone"
-      mainComputerName="MacBook Pro"
-      onSignOut={() => {}}
-    />
-  ),
+  render: () => renderApprovalDialog({ phase: "waiting" }),
 }
 
 export const MobileEnterCode: Story = {
   parameters: { viewport: { defaultViewport: "mobile1" } },
-  render: () => (
-    <DeviceApprovalRequestDialog
-      open
-      phase="enter_code"
-      deviceName="Safari on iPhone"
-      deviceKind="phone"
-      mainComputerName="MacBook Pro"
-      onSubmitCode={() => {}}
-      onSignOut={() => {}}
-    />
-  ),
+  render: () => renderApprovalDialog({ phase: "enter_code", onSubmitCode: () => {} }),
 }
 
 export const MobileEnterCodeError: Story = {
   parameters: { viewport: { defaultViewport: "mobile1" } },
-  render: () => (
-    <DeviceApprovalRequestDialog
-      open
-      phase="enter_code"
-      deviceName="Safari on iPhone"
-      deviceKind="phone"
-      mainComputerName="MacBook Pro"
-      codeError="Incorrect code. 2 tries left."
-      onSubmitCode={() => {}}
-      onSignOut={() => {}}
-    />
-  ),
+  render: () => renderApprovalDialog({
+    phase: "enter_code",
+    codeError: "Incorrect code. 2 tries left.",
+    onSubmitCode: () => {},
+  }),
 }
 
 export const MobileCodeFailed: Story = {
   parameters: { viewport: { defaultViewport: "mobile1" } },
-  render: () => (
-    <DeviceApprovalRequestDialog
-      open
-      phase="code_failed"
-      failureReason="too_many_attempts"
-      deviceName="Safari on iPhone"
-      deviceKind="phone"
-      mainComputerName="MacBook Pro"
-      onRetry={() => {}}
-      onSignOut={() => {}}
-    />
-  ),
+  render: () => renderApprovalDialog({
+    phase: "code_failed",
+    failureReason: "too_many_attempts",
+    onRetry: () => {},
+  }),
 }
 
 export const DesktopShowCode: Story = {
@@ -165,64 +159,37 @@ export const DesktopShowCode: Story = {
 
 export const MobileDesktopOffline: Story = {
   parameters: { viewport: { defaultViewport: "mobile1" } },
-  render: () => (
-    <DeviceApprovalRequestDialog
-      open
-      phase="desktop_offline"
-      deviceName="Safari on iPhone"
-      deviceKind="phone"
-      mainComputerName="MacBook Pro"
-      onRetry={() => {}}
-      onSignOut={() => {}}
-    />
-  ),
+  render: () => renderApprovalDialog({ phase: "desktop_offline", onRetry: () => {} }),
 }
 
 export const DesktopSecondaryBlocking: Story = {
-  render: () => (
-    <DeviceApprovalRequestDialog
-      open
-      phase="confirm"
-      deviceName="Mac"
-      deviceKind="computer"
-      mainComputerName="MacBook Pro"
-      onRequestApproval={() => {}}
-      onSignOut={() => {}}
-      onSwitchToThisComputer={() => {}}
-    />
-  ),
+  render: () => renderApprovalDialog({
+    phase: "confirm",
+    deviceName: "Mac",
+    deviceKind: "computer",
+    onRequestApproval: () => {},
+    onSwitchToThisComputer: () => {},
+  }),
 }
 
 export const DesktopReplaceMainComputerConfirm: Story = {
-  render: () => (
-    <DeviceApprovalRequestDialog
-      open
-      phase="confirm"
-      deviceName="Mac"
-      deviceKind="computer"
-      mainComputerName="MacBook Pro"
-      defaultConfirmingReplace
-      onRequestApproval={() => {}}
-      onSignOut={() => {}}
-      onSwitchToThisComputer={() => {}}
-    />
-  ),
+  render: () => renderApprovalDialog({
+    phase: "confirm",
+    deviceName: "Mac",
+    deviceKind: "computer",
+    defaultConfirmingReplace: true,
+    onRequestApproval: () => {},
+    onSwitchToThisComputer: () => {},
+  }),
 }
 
 export const MobileLostMainComputer: Story = {
   parameters: { viewport: { defaultViewport: "mobile1" } },
-  render: () => (
-    <DeviceApprovalRequestDialog
-      open
-      phase="confirm"
-      deviceName="Safari on iPhone"
-      deviceKind="phone"
-      mainComputerName="MacBook Pro"
-      defaultConfirmingReplace
-      onRequestApproval={() => {}}
-      onSignOut={() => {}}
-    />
-  ),
+  render: () => renderApprovalDialog({
+    phase: "confirm",
+    defaultConfirmingReplace: true,
+    onRequestApproval: () => {},
+  }),
 }
 
 function HelpDialogPreview() {

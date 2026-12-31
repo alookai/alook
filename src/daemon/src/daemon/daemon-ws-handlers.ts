@@ -8,6 +8,7 @@ import {
 import type { MachineAccountsService } from "../accounts/account-service.js";
 import type { DaemonGateway } from "../auth/daemon-gateway.js";
 import { createScheduleSeedController } from "../auth/owner-schedule-ledger.js";
+import { applyImDeltaToCeiling, pickImCeilingFields, type ImPolicyDelta } from "../auth/owner-trust-store.js";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
 import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
@@ -564,39 +565,17 @@ export function registerDaemonWsHandlers(
       && !imConnectorManager.hasTrigger?.(command.botId, command.triggerId);
     imCommandGeneration += 1;
     if (command.type === "im:config_sync" && (command.action === "allow_sender" || command.action === "set_enabled")) {
-      const merged = command.action === "allow_sender" && command.senderId
-        ? deps.ownerIngress?.applyAuthorizedImDelta(command.botId, command.triggerId, {
-          action: "allow_sender",
-          senderId: command.senderId,
-        })
+      const delta: ImPolicyDelta | null = command.action === "allow_sender" && command.senderId
+        ? { action: "allow_sender", senderId: command.senderId }
         : command.action === "set_enabled" && typeof command.enabled === "boolean"
-          ? deps.ownerIngress?.applyAuthorizedImDelta(command.botId, command.triggerId, {
-            action: "set_enabled",
-            enabled: command.enabled,
-          })
+          ? { action: "set_enabled", enabled: command.enabled }
           : null;
+      const merged = delta ? deps.ownerIngress?.applyAuthorizedImDelta(command.botId, command.triggerId, delta) : null;
       const base = merged ?? imConnectorManager.getTriggerConfig?.(command.botId, command.triggerId);
       if (base) {
-        const nextAllowed = command.action === "allow_sender" && command.senderId && !merged
-          ? [...new Set([...base.allowedSenders, command.senderId])]
-          : base.allowedSenders;
-        const nextEnabled = command.action === "set_enabled" && typeof command.enabled === "boolean"
-          ? command.enabled
-          : base.enabled;
-        const nextConfig = {
-          botId: command.botId,
-          triggerId: command.triggerId,
-          provider: base.provider,
-          enabled: nextEnabled,
-          name: base.name,
-          accessPolicy: base.accessPolicy,
-          allowedSenders: nextAllowed,
-          instruction: base.instruction,
-          ...(base.accountEmail !== undefined ? { accountEmail: base.accountEmail } : {}),
-          ...(base.folderOrLabel !== undefined ? { folderOrLabel: base.folderOrLabel } : {}),
-          ...(base.outboundPolicy !== undefined ? { outboundPolicy: base.outboundPolicy } : {}),
-          ...(base.readScope !== undefined ? { readScope: base.readScope } : {}),
-        };
+        const baseCeiling = pickImCeilingFields(base);
+        const ceiling = merged ?? (delta ? applyImDeltaToCeiling(baseCeiling, delta) : baseCeiling);
+        const nextConfig = { botId: command.botId, triggerId: command.triggerId, ...ceiling };
         void imConnectorManager.handleCommand({ type: "im:config_sync", action: "upsert", ...nextConfig })
           .then(() => {
             if (!merged && deps.ownerIngress?.isPinned()) deps.ownerIngress.recordAuthorizedImPolicy(nextConfig);

@@ -2,16 +2,18 @@ import type { QueryClient } from "@tanstack/react-query"
 import { BotWebhookListResponseSchema, type BotWebhookSummary } from "@alook/shared"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
-import { webInternalTransport, webSdk } from "@/lib/alook-sdk"
+import { webSdk } from "@/lib/alook-sdk"
 import { botsOptions, type BotsResourceResponse } from "@/lib/community/bots/bots"
-import { OwnerEgressDeniedError, isOwnerSigningActive } from "@/lib/owner-auth/sign-context"
 import {
+  OwnerEgressDeniedError,
   getAccountProtectionEnabled,
   getActiveOwnerUserId,
   hasAuthorizedDeviceCertHint,
+  isOwnerSigningActive,
   setAccountProtectionEnabled,
 } from "@/lib/owner-auth/egress-stub"
 import { communityKeys } from "@/lib/query-keys"
+import { ownerSecurityServerQueryOptions } from "./use-owner-auth-host-gate"
 
 type CachedBotResource = BotsResourceResponse["bots"][number]
 
@@ -40,17 +42,7 @@ export async function resolveColdProtectionRequired(client: QueryClient): Promis
   const ownerId = getActiveOwnerUserId()
   if (!ownerId && !(isTauri() && isDesktop())) return false
   try {
-    const res = await client.query<{ inventory?: { rootKeyId?: string | null } }>({
-      queryKey: [...communityKeys.ownerSecurityInventory(), "server", ownerId?.trim() || ""],
-      queryFn: async () => {
-        const loaded = await webInternalTransport.getOwnerSecurityInventory<{
-          inventory?: { rootKeyId?: string | null }
-        }>()
-        setAccountProtectionEnabled(ownerId, Boolean(loaded?.inventory?.rootKeyId))
-        return loaded
-      },
-      staleTime: 60_000,
-    })
+    const res = await client.query(ownerSecurityServerQueryOptions(ownerId))
     if (!res || typeof res !== "object" || !("inventory" in res)) {
       throw new OwnerEgressDeniedError(
         "OWNER_PROTECTION_CHECK_FAILED",
@@ -70,30 +62,46 @@ export async function resolveColdProtectionRequired(client: QueryClient): Promis
   }
 }
 
+async function resolveEntityForOwnerSign<T>(
+  client: QueryClient,
+  target: "bot" | "webhook",
+  findCached: () => { hit: T | undefined; hasCache: boolean },
+  fetchFresh: (hasCache: boolean) => Promise<T | undefined>,
+): Promise<T | undefined> {
+  const { hit, hasCache } = findCached()
+  if (hit) return hit
+  if (!(await resolveColdProtectionRequired(client))) return undefined
+  try {
+    const found = await fetchFresh(hasCache)
+    if (!found) throwSignMetaUnavailable(target)
+    return found
+  } catch (err) {
+    if (err instanceof OwnerEgressDeniedError) throw err
+    throwSignMetaUnavailable(target)
+  }
+}
+
 /**
  * Resolves a bot resource for owner-auth signing: synchronous cache hit when warm;
  * when cold AND owner signing/protection is active (probing /inventory if unknown for an active owner),
  * fetches via TanStack Query and fails closed on error.
  */
-export async function resolveBotForOwnerSign(
+export function resolveBotForOwnerSign(
   client: QueryClient,
   botId: string,
 ): Promise<CachedBotResource | undefined> {
-  const cached = client.getQueryData<BotsResourceResponse>(communityKeys.bots())
-  const hit = cached?.bots.find((item) => item.id === botId)
-  if (hit) return hit
-  const mustFailClosed = await resolveColdProtectionRequired(client)
-  if (!mustFailClosed) return undefined
-  try {
-    const loaded = await client.query({ ...botsOptions(), staleTime: cached ? 0 : "static" })
-    const found = loaded?.bots.find((item) => item.id === botId)
-    if (!found && mustFailClosed) throwSignMetaUnavailable("bot")
-    return found
-  } catch (err) {
-    if (err instanceof OwnerEgressDeniedError) throw err
-    if (mustFailClosed) throwSignMetaUnavailable("bot")
-    return undefined
-  }
+  return resolveEntityForOwnerSign(
+    client,
+    "bot",
+    () => {
+      const cached = client.getQueryData<BotsResourceResponse>(communityKeys.bots())
+      return { hit: cached?.bots.find((item) => item.id === botId), hasCache: Boolean(cached) }
+    },
+    async (hasCache) => {
+      const loaded = await client.query({ ...botsOptions(), staleTime: hasCache ? 0 : "static" })
+      return loaded?.bots.find((item) => item.id === botId)
+    },
+  )
 }
 
 /**
@@ -101,33 +109,30 @@ export async function resolveBotForOwnerSign(
  * when cold/missed AND owner signing/protection is active (probing /inventory if unknown for an active owner),
  * fetches via TanStack Query and fails closed on error.
  */
-export async function resolveBotWebhookForOwnerSign(
+export function resolveBotWebhookForOwnerSign(
   client: QueryClient,
   botId: string,
   webhookId: string,
   fetchList?: () => Promise<unknown>,
 ): Promise<BotWebhookSummary | undefined> {
   const queryKey = communityKeys.botWebhooks(botId)
-  const cached = client.getQueryData<{ webhooks: BotWebhookSummary[] }>(queryKey)
-  const hit = cached?.webhooks.find((item) => item.id === webhookId)
-  if (hit) return hit
-  const mustFailClosed = await resolveColdProtectionRequired(client)
-  if (!mustFailClosed) return undefined
-  try {
-    const loaded = await client.query<{ webhooks: BotWebhookSummary[] }>({
-      queryKey,
-      queryFn: async ({ signal }) => {
-        const raw = fetchList ? await fetchList() : await webSdk.bots.listWebhooks(botId, { signal })
-        return BotWebhookListResponseSchema.parse(raw)
-      },
-      staleTime: cached ? 0 : "static",
-    })
-    const found = loaded?.webhooks.find((item) => item.id === webhookId)
-    if (!found && mustFailClosed) throwSignMetaUnavailable("webhook")
-    return found
-  } catch (err) {
-    if (err instanceof OwnerEgressDeniedError) throw err
-    if (mustFailClosed) throwSignMetaUnavailable("webhook")
-    return undefined
-  }
+  return resolveEntityForOwnerSign(
+    client,
+    "webhook",
+    () => {
+      const cached = client.getQueryData<{ webhooks: BotWebhookSummary[] }>(queryKey)
+      return { hit: cached?.webhooks.find((item) => item.id === webhookId), hasCache: Boolean(cached) }
+    },
+    async (hasCache) => {
+      const loaded = await client.query<{ webhooks: BotWebhookSummary[] }>({
+        queryKey,
+        queryFn: async ({ signal }) => {
+          const raw = fetchList ? await fetchList() : await webSdk.bots.listWebhooks(botId, { signal })
+          return BotWebhookListResponseSchema.parse(raw)
+        },
+        staleTime: hasCache ? 0 : "static",
+      })
+      return loaded?.webhooks.find((item) => item.id === webhookId)
+    },
+  )
 }

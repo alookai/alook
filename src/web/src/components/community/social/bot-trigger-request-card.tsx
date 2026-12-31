@@ -53,7 +53,7 @@ import {
 import { getErrorMessage } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
-import { isOwnerSignCancelled } from "@/lib/owner-auth/sign-context"
+import { isOwnerSignCancelled } from "@/lib/owner-auth/egress-stub"
 import { BotTriggerProposalDetails } from "./bot-trigger-proposal-details"
 
 function actionEyebrow(request: BotTriggerRequestPayload, providerLabel: string): string {

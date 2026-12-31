@@ -7,35 +7,34 @@ import {
 } from "@alook/shared/owner-auth"
 import type { AlookRequestOptions } from "@alook/sdk/transport"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
-import { authClient } from "@/lib/auth-session"
+import { readSessionOwnerHandle } from "@/lib/community/messages/owner-message-sign-context"
 import { isOutdatedNativeError } from "@/lib/community/native-error"
 import {
-  OwnerEgressDeniedError, isOwnerSigningActive, isPlainRecord, normalizeOwnerAuthPath,
-  readOwnerSignContext, stripOwnerSignContext,
-} from "./sign-context"
-import {
-  emitOwnerAuthRequired, gateUserWsOutboundFrame, getAccountProtectionEnabled,
-  getActiveOwnerUserId, getActiveOwnerWsSender, getDesktopRole, getOwnerAccountEpoch,
-  hasAuthorizedDeviceCertHint, registerIncomingOwnerDeviceDispatcher, registerOwnerCacheClearer,
-  rememberActiveOwnerUserId, setAccountProtectionEnabled, setDesktopRole, setDeviceCertHint,
+  CHANNEL_MSG_RE, FORWARD_MSG_RE, OwnerEgressDeniedError, emitOwnerAuthRequired,
+  gateUserWsOutboundFrame, getAccountProtectionEnabled, getActiveOwnerUserId,
+  getActiveOwnerWsSender, getDesktopRole, getOwnerAccountEpoch, hasAuthorizedDeviceCertHint,
+  isOwnerSigningActive, isPlainRecord, normalizeOwnerAuthPath, readOwnerSignContext,
+  registerIncomingOwnerDeviceDispatcher, registerOwnerCacheClearer, rememberActiveOwnerUserId,
+  setAccountProtectionEnabled, setDesktopRole, setDeviceCertHint, stripOwnerSignContext,
 } from "./egress-stub"
 import {
   getStoredDeviceAuth, handleOwnerDeviceWsFrame, randomBase64Url, signEnvelopeWithDeviceCert,
 } from "./device-auth"
 
 type RejectFrame = Extract<OwnerDeviceWsFrame, { type: "owner_device:reject" }>
-type RequestFrame = Extract<OwnerDeviceWsFrame, { type: "owner_device:request" }>
-type SubmitFrame = Extract<OwnerDeviceWsFrame, { type: "owner_device:submit" }>
+type ResponderFrame = Extract<
+  OwnerDeviceWsFrame,
+  { type: "owner_device:request" | "owner_device:submit" | "owner_device:reject" }
+>
 
-export type OwnerPublicKeyInfo = { ownerUserId: string; keyId: string; pubKey: string }
-export type OwnerTrustBootstrapResult = {
+type OwnerTrustBootstrapResult = {
   status: "bootstrapped" | "already_pinned" | "rebound"; pubKey?: string; keyId?: string
 }
-export type OwnerTrustRebindResult = {
+type OwnerTrustRebindResult = {
   status: "rebound" | "bootstrapped" | "already_pinned" | "ready" | "cancelled"
   pubKey?: string; keyId?: string; state?: DesktopOwnerStateSnapshot; daemonSynced?: boolean
 }
-export type DesktopTrustedDeviceRecord = {
+type DesktopTrustedDeviceRecord = {
   deviceKeyId: string; devicePubKey: string; deviceLabel: string; allowedScopes: OwnerCertAllowedScopes
   issuedAt: number; approvedAt: number; enrolledAt: number; maxLifetimeExp: number
   expiresAt: number; lastRenewedAt: number; lastActiveAt: number
@@ -46,23 +45,21 @@ export type DesktopOwnerStateSnapshot = {
   trustedDevices: DesktopTrustedDeviceRecord[]; revocationList: OwnerRevocationList
   signedInventory?: OwnerAuthEnvelope
 }
-export type DesktopStartPairingResult =
+type DesktopStartPairingResult =
   | {
     status: "started"; requestId: string; code: string; pakeA: string
     ownerRootPubKey: string; rootKeyId: string; desktopLabel?: string
   }
   | { status: "cancelled" }
-export type DesktopFinishPairingResult =
+type DesktopFinishPairingResult =
   | { status: "approved"; cert: OwnerDeviceCert; minRevocationRev: number; confirmA: string }
   | { status: "wrong_code" | "too_many_attempts"; attemptsLeft: number }
-export type DesktopRenewDeviceCertResult = { cert: OwnerDeviceCert; minRevocationRev: number }
-export type DesktopRevokeDeviceResult = {
+type DesktopRenewDeviceCertResult = { cert: OwnerDeviceCert; minRevocationRev: number }
+type DesktopRevokeDeviceResult = {
   status: "revoked" | "cancelled"; revocationList?: OwnerRevocationList
   trustedDevices?: DesktopTrustedDeviceRecord[]; revocationRev?: number; daemonSynced?: boolean
 }
 
-const CHANNEL_MSG_RE = /^\/api\/community\/channels\/([^/]+)\/messages$/
-const FORWARD_MSG_RE = /^\/api\/community\/messages\/forward$/
 const BRACKET_CODE_RE = /^\[([a-z0-9_]+)\]/
 const IPC_ERROR_CODES = new Set([
   "keychain_locked", "keychain_unavailable", "devices_store_corrupt", "outdated_native",
@@ -79,46 +76,35 @@ registerOwnerCacheClearer(() => {
   protectionProbeInFlight.clear()
   serverRootKeyIdByOwner.clear()
 })
-const listeners = {
-  request: new Set<(frame: RequestFrame) => void>(),
-  submit: new Set<(frame: SubmitFrame) => void>(),
-  reject: new Set<(frame: RejectFrame) => void>(),
-}
+const responderFrameListeners = new Set<(frame: ResponderFrame) => void>()
 
 const asStr = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined)
 const normHandle = (raw?: string | null): string | undefined => {
   const t = raw?.trim()
   return t ? (t.startsWith("@") ? t : `@${t}`) : undefined
 }
-const fanOut = <T>(set: Set<(item: T) => void>, item: T): void => {
-  for (const fn of set) {
-    try { fn(item) } catch { /* isolate */ }
-  }
-}
-const sub = <T>(set: Set<(item: T) => void>, fn: (item: T) => void): (() => void) => {
-  set.add(fn)
-  return () => { set.delete(fn) }
-}
 
-function classifyDesktopIpcError(error: unknown, cmd: string): string {
-  if (isOutdatedNativeError(error)) return "outdated_native"
-  const raw = error instanceof Error ? error.message : String(error ?? "")
-  const tagged = BRACKET_CODE_RE.exec(raw.trim())?.[1]
-  if (tagged && IPC_ERROR_CODES.has(tagged)) return tagged
-  if (cmd === "owner_auth_sign") return "sign_failed"
-  if (cmd === "owner_auth_sync_local_daemon") return "bridge_bootstrap_failed"
-  return "ipc_failed"
+function handleDesktopIpcError(error: unknown, cmd: string): string {
+  let errorCode = cmd === "owner_auth_sign"
+    ? "sign_failed"
+    : cmd === "owner_auth_sync_local_daemon"
+      ? "bridge_bootstrap_failed"
+      : "ipc_failed"
+  if (isOutdatedNativeError(error)) {
+    errorCode = "outdated_native"
+  } else {
+    const raw = error instanceof Error ? error.message : String(error ?? "")
+    const tagged = BRACKET_CODE_RE.exec(raw.trim())?.[1]
+    if (tagged && IPC_ERROR_CODES.has(tagged)) errorCode = tagged
+  }
+  trackAnalyticsEvent({ kind: "operation", name: "owner_auth.desktop_ipc", outcome: "error", errorCode })
+  if (errorCode === "outdated_native") outdatedBinary = true
+  return errorCode
 }
 
 export function resolveCurrentOwnerHandle(accountId?: string | null): string | undefined {
-  try {
-    const u = authClient.$store.atoms.session.get().data?.user as
-      | { id?: string; name?: string; discriminator?: string } | undefined
-    if (u && (!accountId || u.id === accountId) && u.name?.trim() && u.discriminator?.trim()) {
-      return `@${u.name.trim().replace(/^@/, "")}#${u.discriminator.trim().replace(/^#/, "")}`
-    }
-  } catch { /* session atom unavailable in unit tests */ }
-  return undefined
+  const h = readSessionOwnerHandle(accountId)
+  return h ? `@${h}` : undefined
 }
 
 export const isDesktopOwnerAuthAvailable = (): boolean => isTauri() && isDesktop() && !outdatedBinary
@@ -132,12 +118,8 @@ async function invokeOwnerAuth<T>(
     const raw = args ? await tauriInvoke<T>(cmd, args) : await tauriInvoke<T>(cmd)
     return isPlainRecord(raw) && (!check || check(raw)) ? (raw as T) : null
   } catch (error) {
-    const errorCode = classifyDesktopIpcError(error, cmd)
-    trackAnalyticsEvent({ kind: "operation", name: "owner_auth.desktop_ipc", outcome: "error", errorCode })
-    if (errorCode === "outdated_native") {
-      outdatedBinary = true
-      return null
-    }
+    const errorCode = handleDesktopIpcError(error, cmd)
+    if (errorCode === "outdated_native") return null
     if (rethrow) throw error
     return null
   }
@@ -157,11 +139,6 @@ export async function getDesktopOwnerState(primaryDeviceLabel?: string): Promise
   )
   if (state) rememberActiveOwnerUserId(state.ownerUserId)
   return state
-}
-
-export async function getDesktopOwnerPublicKey(): Promise<OwnerPublicKeyInfo | null> {
-  const s = await getDesktopOwnerState()
-  return s ? { ownerUserId: s.ownerUserId, keyId: s.rootKeyId, pubKey: s.rootPubKey } : null
 }
 
 export const startDevicePairingOnDesktop = (input: {
@@ -219,29 +196,32 @@ export async function bootstrapLocalDaemonOwnerTrust(ownerHandle?: string): Prom
   return (bootstrapInFlight = run)
 }
 
-export const prepareEnableProtectionOnDesktop = (primaryDeviceLabel: string) =>
-  syncLocalDaemon<OwnerTrustRebindResult>("enable", { primaryDeviceLabel }, true, ["ready", "cancelled"])
-
-export const prepareRebindPrimaryOnDesktop = (primaryDeviceLabel: string) =>
-  syncLocalDaemon<OwnerTrustRebindResult>("rebind", { primaryDeviceLabel }, true, ["ready", "cancelled"])
+export const prepareDesktopPrimarySetup = (mode: "enable" | "rebind", primaryDeviceLabel: string) =>
+  syncLocalDaemon<OwnerTrustRebindResult>(mode, { primaryDeviceLabel }, true, ["ready", "cancelled"])
 
 export const commitPrimaryOnDesktop = (ownerHandle?: string) =>
   syncLocalDaemon<OwnerTrustRebindResult>(
     "commit_primary", { ownerHandle }, true, ["rebound", "bootstrapped", "already_pinned"],
   )
 
-export const subscribeOwnerDeviceRequests = (fn: (f: RequestFrame) => void) => sub(listeners.request, fn)
-export const subscribeOwnerDeviceSubmits = (fn: (f: SubmitFrame) => void) => sub(listeners.submit, fn)
-export const subscribeOwnerDeviceRejects = (fn: (f: RejectFrame) => void) => sub(listeners.reject, fn)
+export function subscribeOwnerDeviceFrames(fn: (frame: ResponderFrame) => void): () => void {
+  responderFrameListeners.add(fn)
+  return () => { responderFrameListeners.delete(fn) }
+}
 
 export function handleIncomingOwnerDeviceFrame(msg: unknown): void {
   const parsed = OwnerDeviceWsFrameSchema.safeParse(msg)
   if (!parsed.success) return
-  if (parsed.data.type === "owner_device:request") fanOut(listeners.request, parsed.data)
-  else if (parsed.data.type === "owner_device:submit") fanOut(listeners.submit, parsed.data)
-  else {
-    if (parsed.data.type === "owner_device:reject") fanOut(listeners.reject, parsed.data)
-    void handleOwnerDeviceWsFrame(parsed.data).catch(() => {})
+  const frame = parsed.data
+  if (
+    frame.type === "owner_device:request"
+    || frame.type === "owner_device:submit"
+    || frame.type === "owner_device:reject"
+  ) {
+    for (const fn of responderFrameListeners) { try { fn(frame) } catch { /* isolate */ } }
+  }
+  if (frame.type !== "owner_device:request" && frame.type !== "owner_device:submit") {
+    void handleOwnerDeviceWsFrame(frame).catch(() => {})
   }
 }
 registerIncomingOwnerDeviceDispatcher(handleIncomingOwnerDeviceFrame)
@@ -267,13 +247,9 @@ export const sendDeviceReject = (p: {
   requestId: string; reason?: RejectFrame["reason"]; attemptsLeft?: number
 }): boolean => sendResponderFrame({ type: "owner_device:reject", ...p })
 
-export type OwnerProtectionProbe = () => Promise<{ inventory?: { rootKeyId?: string | null } } | null | undefined>
+type OwnerProtectionProbe = () => Promise<{ inventory?: { rootKeyId?: string | null } } | null | undefined>
 
-async function probeOwnerInventory(
-  ownerId: string,
-  probe: OwnerProtectionProbe,
-  failClosedOnError: boolean,
-): Promise<boolean> {
+async function probeOwnerInventory(ownerId: string, probe: OwnerProtectionProbe): Promise<boolean> {
   const existing = protectionProbeInFlight.get(ownerId)
   if (existing) return existing
   const epoch = getOwnerAccountEpoch()
@@ -294,13 +270,10 @@ async function probeOwnerInventory(
     })
     .catch((err) => {
       if (err && typeof err === "object" && (err as { name?: unknown }).name === "AbortError") throw err
-      if (failClosedOnError) {
-        throw new OwnerEgressDeniedError(
-          "OWNER_PROTECTION_CHECK_FAILED",
-          err instanceof Error ? err.message : "Unable to confirm device protection status.",
-        )
-      }
-      return false
+      throw new OwnerEgressDeniedError(
+        "OWNER_PROTECTION_CHECK_FAILED",
+        err instanceof Error ? err.message : "Unable to confirm device protection status.",
+      )
     })
     .finally(() => {
       if (protectionProbeInFlight.get(ownerId) === run) protectionProbeInFlight.delete(ownerId)
@@ -309,23 +282,13 @@ async function probeOwnerInventory(
   return run
 }
 
-async function resolveAccountProtection(
-  ownerId: string,
-  probe?: OwnerProtectionProbe,
-  failClosedOnError = false,
-): Promise<boolean> {
+async function resolveAccountProtection(ownerId: string, probe?: OwnerProtectionProbe): Promise<boolean> {
   const cached = getAccountProtectionEnabled(ownerId)
   if (cached !== undefined) return cached
   if (!probe) {
-    if (failClosedOnError) {
-      throw new OwnerEgressDeniedError(
-        "OWNER_PROTECTION_CHECK_FAILED",
-        "Unable to confirm device protection status.",
-      )
-    }
-    return false
+    throw new OwnerEgressDeniedError("OWNER_PROTECTION_CHECK_FAILED", "Unable to confirm device protection status.")
   }
-  return probeOwnerInventory(ownerId, probe, failClosedOnError)
+  return probeOwnerInventory(ownerId, probe)
 }
 
 async function resolveDesktopSigningRole(
@@ -345,15 +308,12 @@ async function resolveDesktopSigningRole(
     return "main_computer"
   }
   if (!serverRootKeyIdByOwner.has(ownerId)) {
-    await probeOwnerInventory(ownerId, probe, true)
+    await probeOwnerInventory(ownerId, probe)
   }
   const serverRootId = serverRootKeyIdByOwner.get(ownerId)
-  if (serverRootId && state.rootKeyId === serverRootId) {
-    setDesktopRole(ownerId, "main_computer")
-    return "main_computer"
-  }
-  setDesktopRole(ownerId, "secondary_desktop")
-  return "secondary_desktop"
+  const role = serverRootId && state.rootKeyId === serverRootId ? "main_computer" : "secondary_desktop"
+  setDesktopRole(ownerId, role)
+  return role
 }
 
 async function signOwnerPayload(input: {
@@ -368,12 +328,16 @@ async function signOwnerPayload(input: {
     if (ownerId) {
       const cached = getAccountProtectionEnabled(ownerId)
       if (cached === false) return null
-      if (cached === undefined && input.probeProtection) {
-        const enabled = await resolveAccountProtection(ownerId, input.probeProtection, true)
-        if (!enabled) return null
+      if (
+        cached === undefined
+        && input.probeProtection
+        && !(await resolveAccountProtection(ownerId, input.probeProtection))
+      ) {
+        return null
       }
-      const role = await resolveDesktopSigningRole(ownerId, input.probeProtection)
-      if (role === "secondary_desktop") useDesktopKeychain = false
+      if ((await resolveDesktopSigningRole(ownerId, input.probeProtection)) === "secondary_desktop") {
+        useDesktopKeychain = false
+      }
     }
     if (useDesktopKeychain) {
       const request = input.kind === "message"
@@ -394,12 +358,8 @@ async function signOwnerPayload(input: {
         return raw as OwnerAuthEnvelope
       } catch (error) {
         if (error instanceof OwnerEgressDeniedError) throw error
-        const errorCode = classifyDesktopIpcError(error, "owner_auth_sign")
-        trackAnalyticsEvent({ kind: "operation", name: "owner_auth.desktop_ipc", outcome: "error", errorCode })
-        if (errorCode === "outdated_native") {
-          outdatedBinary = true
-          return null
-        }
+        const errorCode = handleDesktopIpcError(error, "owner_auth_sign")
+        if (errorCode === "outdated_native") return null
         throw new OwnerEgressDeniedError("OWNER_SIGN_FAILED", `Desktop signing failed (${errorCode})`)
       }
     }
@@ -415,8 +375,7 @@ async function signOwnerPayload(input: {
     return signed
   }
   if (hadHint) setDeviceCertHint(ownerId, false)
-  const protectedAccount = await resolveAccountProtection(ownerId, input.probeProtection, true)
-  if (!protectedAccount) return null
+  if (!(await resolveAccountProtection(ownerId, input.probeProtection))) return null
   emitOwnerAuthRequired({ kind: input.kind, scope: input.scope, pathname: input.pathname ?? "" })
   if (input.enforce !== false) {
     throw new OwnerEgressDeniedError("OWNER_AUTH_REQUIRED", `Owner signature required for ${input.scope}`)
@@ -430,7 +389,7 @@ async function resolveSenderUserId(options: AlookRequestOptions): Promise<string
     || getActiveOwnerUserId()
   if (direct) return direct
   return isDesktopOwnerAuthAvailable()
-    ? (await getDesktopOwnerPublicKey())?.ownerUserId ?? null
+    ? (await getDesktopOwnerState())?.ownerUserId ?? null
     : (await getStoredDeviceAuth())?.ownerUserId ?? null
 }
 
@@ -475,48 +434,40 @@ export async function prepareSignedHttpRequest(
     }
     if (!senderUserId) return options
     const clientMsgId = asStr(parsedBody.nonce)?.trim() || `msg_${randomBase64Url(16)}`
-
+    let payload: OwnerSignedPayload
+    let attachmentIds: string[] = []
     if (FORWARD_MSG_RE.test(pathname)) {
       const ids = Array.isArray(parsedBody.messageIds)
         ? [...new Set(parsedBody.messageIds.filter((x): x is string => typeof x === "string" && x.trim().length > 0))]
         : []
       if (ids.length === 0) return options
-      qualify?.()
-      const envelope = await signOwnerPayload({
-        kind: "message", scope: "message:send", ownerUserId: senderUserId, pathname,
-        enforce: msgSpec?.enforce, probeProtection,
-        payload: {
-          type: "message:forward", conversationRef, ...(dmRecipientHandle ? { dmRecipientHandle } : {}),
-          senderUserId, clientMsgId, commentHash: await computeSha256Hex((asStr(parsedBody.comment) ?? "").trim()),
-          sourceMessageIds: ids,
-        },
-      })
-      qualify?.()
-      if (!envelope) return options
-      const ownerMessageAuth: OwnerMessageAuthInput = { envelope, clientMsgId }
-      return { ...options, body: JSON.stringify({ ...parsedBody, nonce: clientMsgId, ownerMessageAuth }) }
-    }
-
-    if (parsedBody.replyToId !== undefined && parsedBody.replyToId !== null && msgSpec?.replyToRef === undefined) {
-      if (signingActive) {
-        throw new OwnerEgressDeniedError("OWNER_SIGN_META_UNAVAILABLE", "Missing reply target seq for signed message")
+      payload = {
+        type: "message:forward", conversationRef, ...(dmRecipientHandle ? { dmRecipientHandle } : {}),
+        senderUserId, clientMsgId, commentHash: await computeSha256Hex((asStr(parsedBody.comment) ?? "").trim()),
+        sourceMessageIds: ids,
       }
-      return options
-    }
-    const attachmentIds = Array.isArray(parsedBody.attachments)
-      ? parsedBody.attachments
-        .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
-        .map((x) => x.trim())
-      : []
-    qualify?.()
-    const envelope = await signOwnerPayload({
-      kind: "message", scope: "message:send", ownerUserId: senderUserId, pathname,
-      enforce: msgSpec?.enforce, probeProtection,
-      payload: {
+    } else {
+      if (parsedBody.replyToId !== undefined && parsedBody.replyToId !== null && msgSpec?.replyToRef === undefined) {
+        if (signingActive) {
+          throw new OwnerEgressDeniedError("OWNER_SIGN_META_UNAVAILABLE", "Missing reply target seq for signed message")
+        }
+        return options
+      }
+      attachmentIds = Array.isArray(parsedBody.attachments)
+        ? parsedBody.attachments
+          .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+          .map((x) => x.trim())
+        : []
+      payload = {
         type: "message:send", conversationRef, ...(dmRecipientHandle ? { dmRecipientHandle } : {}),
         senderUserId, clientMsgId, textHash: await computeSha256Hex(asStr(parsedBody.content) ?? ""),
         attachmentIds, replyToRef: msgSpec?.replyToRef ?? null,
-      },
+      }
+    }
+    qualify?.()
+    const envelope = await signOwnerPayload({
+      kind: "message", scope: "message:send", ownerUserId: senderUserId, pathname,
+      enforce: msgSpec?.enforce, probeProtection, payload,
     })
     qualify?.()
     if (!envelope) return options

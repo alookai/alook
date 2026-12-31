@@ -10,6 +10,7 @@ import {
   makeHumanSession,
   makeMockDbServices,
   makeRunnerKeyAuth,
+  makeSampleOwnerAuth,
   mockSharedDbQueries,
 } from "../route-test-helpers"
 
@@ -205,57 +206,21 @@ describe("community bots creation-requests and trigger-requests routes", () => {
     }))
 
     // R3-P1-1: Multi-bot creation-request approval forwards distinct ownerAuthByBotId[botId] on bot:added
-    const mkAuth = (nonce: string) => ({
-      v: 1 as const,
-      alg: "ed25519" as const,
-      keyId: "B".repeat(22),
-      pubKey: "A".repeat(43),
-      ownerUserId: "owner-1",
+    const authA = makeSampleOwnerAuth({ scope: "bot:bind", nonce: "A".repeat(24) })
+    const authB = makeSampleOwnerAuth({ scope: "bot:bind", nonce: "B".repeat(24) })
+    const makeCreatedBot = (description: string, id: string, name: string, discriminator: string) => ({
+      description,
       machineId: "mach-1",
-      scope: "bot:bind" as const,
-      nonce,
-      iat: 1_700_000_000_000,
-      exp: 1_700_000_060_000,
-      payloadHash: "a".repeat(64),
-      sig: "C".repeat(86),
+      createdBot: {
+        id, name, discriminator, runtime: "claude",
+        modelName: null, reasoningEffort: null, runtimeConfigRevision: 0,
+      },
     })
-    const authA = mkAuth("A".repeat(24))
-    const authB = mkAuth("B".repeat(24))
     q.communityBotCreation.decideCreationRequest.mockResolvedValueOnce({
       changed: true,
       row: {
-        id: "cr-multi",
-        status: "approved",
-        channelId: "dm-owner",
-        messageId: "msg-multi",
-        bots: [
-          {
-            description: "First",
-            machineId: "mach-1",
-            createdBot: {
-              id: "bot-a",
-              name: "Alpha",
-              discriminator: "1111",
-              runtime: "claude",
-              modelName: null,
-              reasoningEffort: null,
-              runtimeConfigRevision: 0,
-            },
-          },
-          {
-            description: "Second",
-            machineId: "mach-1",
-            createdBot: {
-              id: "bot-b",
-              name: "Beta",
-              discriminator: "2222",
-              runtime: "claude",
-              modelName: null,
-              reasoningEffort: null,
-              runtimeConfigRevision: 0,
-            },
-          },
-        ],
+        id: "cr-multi", status: "approved", channelId: "dm-owner", messageId: "msg-multi",
+        bots: [makeCreatedBot("First", "bot-a", "Alpha", "1111"), makeCreatedBot("Second", "bot-b", "Beta", "2222")],
       },
     })
     q.communityBotCreation.projectCreationRequest.mockReturnValueOnce({ id: "cr-multi", status: "approved" })

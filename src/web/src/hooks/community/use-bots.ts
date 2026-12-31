@@ -19,7 +19,7 @@ import {
   OwnerEgressDeniedError,
   withOwnerSign,
   type OwnerSignSpec,
-} from "@/lib/owner-auth/sign-context"
+} from "@/lib/owner-auth/egress-stub"
 import { resolveBotForOwnerSign, resolveColdProtectionRequired } from "./resolve-bot-sign-meta"
 
 
@@ -29,6 +29,32 @@ import { useCommunityMutationOrigin as useBotMutationOrigin } from "./community-
 export type { BotUsageDay, BotTokenUsage, BotSummary, BotCapacitySummary, BotsResourceResponse } from "@/lib/community/bots/bots"
 
 type BotViewInput = { assertActive?: ActiveViewGuard }
+
+async function assertBotNameForSign(
+  context: Pick<BotCommandContext, "client" | "assert">,
+  machineId: string | undefined,
+  botName: string,
+): Promise<void> {
+  if (!machineId || botName) return
+  const requireSignMeta = await resolveColdProtectionRequired(context.client)
+  context.assert()
+  if (requireSignMeta) {
+    throw new OwnerEgressDeniedError("OWNER_SIGN_META_UNAVAILABLE", "Missing bot profile metadata for signing")
+  }
+}
+
+const remoteTeardownSecondary = (agentId: string) => ({
+  field: "remoteTeardownOwnerAuth" as const,
+  scope: "local_clones:teardown_remote" as const,
+  payload: { type: "local_clones:teardown_remote", agentId },
+})
+
+const remoteTeardownSpec = (agentId: string): OwnerSignSpec => ({
+  kind: "control",
+  scope: "local_clones:teardown_remote",
+  bodyField: "remoteTeardownOwnerAuth",
+  payload: { type: "local_clones:teardown_remote", agentId },
+})
 
 export function useBots(options?: { refetchInterval?: number | false; enabled?: boolean }): UseQueryResult<BotsResourceResponse> & { bots: BotSummary[]; profilesPending: boolean } {
   const query = useQuery({ ...botsOptions(), ...options })
@@ -162,25 +188,16 @@ export function useSetBotActive() {
     const cachedBot = await resolveBotForOwnerSign(context.client, id)
     context.assert()
     const profile = context.registry?.collections.profiles.get(id)
-    const botName = profile?.name?.trim()
+    const botName = (profile?.name ?? "").trim()
     const botDesc = profile?.aboutMe?.trim()
-    if (active && cachedBot?.machineId && !botName) {
-      const requireSignMeta = await resolveColdProtectionRequired(context.client)
-      context.assert()
-      if (requireSignMeta) {
-        throw new OwnerEgressDeniedError("OWNER_SIGN_META_UNAVAILABLE", "Missing bot profile metadata for signing")
-      }
-    }
+    if (active) await assertBotNameForSign(context, cachedBot?.machineId, botName)
     const spec: OwnerSignSpec | null = active && cachedBot?.machineId && botName
       ? {
         kind: "control", scope: "bot:bind", machineId: cachedBot.machineId,
         payload: { type: "bot:added", botId: id, name: botName, ...(botDesc ? { description: botDesc } : {}) },
       }
       : !active && cachedBot?.allowRemoteMachines === true
-        ? {
-          kind: "control", scope: "local_clones:teardown_remote", bodyField: "remoteTeardownOwnerAuth",
-          payload: { type: "local_clones:teardown_remote", agentId: id },
-        }
+        ? remoteTeardownSpec(id)
         : null
     const data = await context.run((options) =>
       webSdk.bots.setActive<SetBotActiveResponse>(id, active, withOwnerSign(options, spec)),
@@ -236,16 +253,9 @@ export function useUpdateBot() {
     const nextName = (input.name !== undefined ? input.name : (profile?.name ?? "")).trim()
     const nextDesc = (input.description !== undefined ? input.description : (profile?.aboutMe ?? "")).trim()
     const profileChanged = input.name !== undefined || input.description !== undefined
-    if (profileChanged && cachedBot?.machineId && !nextName) {
-      const requireSignMeta = await resolveColdProtectionRequired(context.client)
-      context.assert()
-      if (requireSignMeta) {
-        throw new OwnerEgressDeniedError("OWNER_SIGN_META_UNAVAILABLE", "Missing bot profile metadata for signing")
-      }
-    }
+    if (profileChanged) await assertBotNameForSign(context, cachedBot?.machineId, nextName)
     const nextInput = input.description !== undefined ? { ...input, description: nextDesc } : input
     const teardownRemote = input.allowRemoteMachines === false
-    const teardownPayload = { type: "local_clones:teardown_remote", agentId: id }
     const spec: OwnerSignSpec | null = profileChanged && cachedBot?.machineId && nextName
       ? {
         kind: "control", scope: "bot:bind", machineId: cachedBot.machineId,
@@ -253,19 +263,10 @@ export function useUpdateBot() {
           type: "bot:updated", botId: id, name: nextName,
           ...(input.description !== undefined ? { description: nextDesc } : nextDesc ? { description: nextDesc } : {}),
         },
-        ...(teardownRemote
-          ? {
-            secondaryControl: {
-              field: "remoteTeardownOwnerAuth", scope: "local_clones:teardown_remote", payload: teardownPayload,
-            },
-          }
-          : {}),
+        ...(teardownRemote ? { secondaryControl: remoteTeardownSecondary(id) } : {}),
       }
       : teardownRemote
-        ? {
-          kind: "control", scope: "local_clones:teardown_remote",
-          bodyField: "remoteTeardownOwnerAuth", payload: teardownPayload,
-        }
+        ? remoteTeardownSpec(id)
         : null
     const data = await context.run((options) =>
       webSdk.bots.update<UpdateBotResponse>(id, nextInput, withOwnerSign(options, spec)),
@@ -328,15 +329,7 @@ export function useDeleteBot() {
         kind: "control", scope: "bot:delete",
         ...(cached?.machineId ? { machineId: cached.machineId } : {}),
         payload: { type: "bot:delete", botId: id },
-        ...(cached?.allowRemoteMachines === true
-          ? {
-            secondaryControl: {
-              field: "remoteTeardownOwnerAuth",
-              scope: "local_clones:teardown_remote",
-              payload: { type: "local_clones:teardown_remote", agentId: id },
-            },
-          }
-          : {}),
+        ...(cached?.allowRemoteMachines === true ? { secondaryControl: remoteTeardownSecondary(id) } : {}),
       }
       await context.run((options) => webSdk.bots.delete(id, withOwnerSign(options, spec)))
       await context.removeProfile(id)

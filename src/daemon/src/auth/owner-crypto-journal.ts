@@ -2,9 +2,12 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  OWNER_AUTH_CLOCK_SKEW_MS,
   OWNER_ED25519_PUBKEY_RE,
   OWNER_ED25519_SIG_RE,
   canonicalizeOwnerAuthJson,
+  type OwnerAuthEnvelope,
+  type OwnerAuthErrorCode,
 } from "@alook/shared/owner-auth";
 import { readPrivateRegularFile, writePrivateTextAtomic } from "../cli/private-json-file.js";
 
@@ -45,18 +48,13 @@ function putLru<K, V>(map: Map<K, V>, key: K, val: V, max: number): void {
   }
 }
 
-function touchLru<K, V>(map: Map<K, V>, key: K): V | undefined {
-  const val = map.get(key);
-  if (val !== undefined) {
-    map.delete(key);
-    map.set(key, val);
-  }
-  return val;
-}
-
 export function importEd25519PubKey(pubKeyB64Url: string): { key: crypto.KeyObject; raw: Buffer } | null {
-  const cached = touchLru(pubKeyCache, pubKeyB64Url);
-  if (cached) return cached;
+  const cached = pubKeyCache.get(pubKeyB64Url);
+  if (cached) {
+    pubKeyCache.delete(pubKeyB64Url);
+    pubKeyCache.set(pubKeyB64Url, cached);
+    return cached;
+  }
   if (!OWNER_ED25519_PUBKEY_RE.test(pubKeyB64Url)) return null;
   const raw = Buffer.from(pubKeyB64Url, "base64url");
   if (raw.length !== 32) return null;
@@ -107,13 +105,13 @@ export function importEd25519PrivateKeySync(privKeyPkcs8Base64Url: string): cryp
   }
 }
 
-export type JournalEntry =
+type JournalEntry =
   | { k: "r"; id: string; e: number }
   | { k: "m"; id: string; d: string; t: number; a?: 1 }
   | { k: "c"; a: string; s: number }
   | { k: "w"; t: number };
 
-export interface JournalState {
+interface JournalState {
   replayNonces: Map<string, number>;
   seenMsgs: Map<string, { deliveryKey: string; iat: number; acked?: boolean }>;
   ackedWatermarks: Map<string, number>;
@@ -124,31 +122,32 @@ export interface JournalState {
 
 const isNonNegInt = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 const isPosInt = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
-const utf8Len = (s: string): number => Buffer.byteLength(s, "utf8");
+const isBoundedStr = (v: unknown, max: number): v is string =>
+  typeof v === "string" && v.length > 0 && Buffer.byteLength(v, "utf8") <= max;
 
 function parseJournalEntry(raw: unknown): JournalEntry | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
-  const keys = Object.keys(o);
-  if (o.k === "r" && keys.length === 3 && typeof o.id === "string" && o.id.length > 0
-    && utf8Len(o.id) <= OWNER_REPLAY_KEY_MAX_BYTES && isNonNegInt(o.e)) {
-    return { k: "r", id: o.id, e: o.e };
+  const n = Object.keys(o).length;
+  switch (o.k) {
+    case "r":
+      return n === 3 && isBoundedStr(o.id, OWNER_REPLAY_KEY_MAX_BYTES) && isNonNegInt(o.e)
+        ? { k: "r", id: o.id, e: o.e } : null;
+    case "m":
+      return (n === 4 || (n === 5 && o.a === 1))
+        && isBoundedStr(o.id, OWNER_SEEN_KEY_MAX_BYTES)
+        && isBoundedStr(o.d, OWNER_DELIVERY_KEY_MAX_BYTES)
+        && isNonNegInt(o.t)
+        ? (o.a === 1 ? { k: "m", id: o.id, d: o.d, t: o.t, a: 1 } : { k: "m", id: o.id, d: o.d, t: o.t })
+        : null;
+    case "c":
+      return n === 3 && isBoundedStr(o.a, OWNER_DELIVERY_KEY_MAX_BYTES) && isPosInt(o.s)
+        ? { k: "c", a: o.a, s: o.s } : null;
+    case "w":
+      return n === 2 && isNonNegInt(o.t) ? { k: "w", t: o.t } : null;
+    default:
+      return null;
   }
-  if (
-    o.k === "m"
-    && (keys.length === 4 || (keys.length === 5 && o.a === 1))
-    && typeof o.id === "string" && o.id.length > 0 && utf8Len(o.id) <= OWNER_SEEN_KEY_MAX_BYTES
-    && typeof o.d === "string" && o.d.length > 0 && utf8Len(o.d) <= OWNER_DELIVERY_KEY_MAX_BYTES
-    && isNonNegInt(o.t)
-  ) {
-    return o.a === 1 ? { k: "m", id: o.id, d: o.d, t: o.t, a: 1 } : { k: "m", id: o.id, d: o.d, t: o.t };
-  }
-  if (o.k === "c" && keys.length === 3 && typeof o.a === "string" && o.a.length > 0
-    && utf8Len(o.a) <= OWNER_DELIVERY_KEY_MAX_BYTES && isPosInt(o.s)) {
-    return { k: "c", a: o.a, s: o.s };
-  }
-  if (o.k === "w" && keys.length === 2 && isNonNegInt(o.t)) return { k: "w", t: o.t };
-  return null;
 }
 
 export class CompactOwnerJournal {
@@ -216,7 +215,93 @@ export class CompactOwnerJournal {
 
   queue(entry: JournalEntry): void { this.pending.push(JSON.stringify(entry)); }
 
-  setAckWatermark(st: JournalState, key: string, seq: number): boolean {
+  consumeReplayNonce(
+    env: Pick<OwnerAuthEnvelope, "scope" | "keyId" | "nonce" | "exp">,
+    nowMs: number,
+  ): { ok: false; code: OwnerAuthErrorCode; error: string } | null {
+    const st = this.load();
+    if (st === "corrupt") return { ok: false, code: "OWNER_REPLAY_CORRUPT", error: "Owner replay ledger is corrupt." };
+    for (const [k, exp] of st.replayNonces) if (exp <= nowMs) st.replayNonces.delete(k);
+    const replayKey = `${env.scope}\0${env.keyId}\0${env.nonce}`;
+    if (Buffer.byteLength(replayKey, "utf8") > OWNER_REPLAY_KEY_MAX_BYTES) {
+      return { ok: false, code: "OWNER_SIG_MALFORMED", error: "Owner signature replay key exceeds limit." };
+    }
+    if (st.replayNonces.has(replayKey)) {
+      return { ok: false, code: "OWNER_SIG_REPLAYED", error: "Owner signature nonce already used." };
+    }
+    if (st.replayNonces.size >= OWNER_REPLAY_MAX_ENTRIES) {
+      return { ok: false, code: "OWNER_REPLAY_CAPACITY_EXCEEDED", error: "Owner replay ledger is at capacity." };
+    }
+    const expUntil = (env.exp ?? nowMs) + OWNER_AUTH_CLOCK_SKEW_MS;
+    st.replayNonces.set(replayKey, expUntil);
+    this.queue({ k: "r", id: replayKey, e: expUntil });
+    this.flush(nowMs);
+    return null;
+  }
+
+  checkAndRecordInboxSeen(
+    actorKey: string,
+    clientMsgId: string,
+    channel: string,
+    seq: string,
+    iatMs: number,
+    opts?: { deferFlush?: boolean },
+  ): { ok: true } | { ok: false; code: "OWNER_SIG_REPLAYED" | "OWNER_REPLAY_CORRUPT" } {
+    const chLower = channel.trim().toLowerCase();
+    const seenKey = `${actorKey}:${clientMsgId}`;
+    const deliveryKey = `${actorKey}:${chLower}:${seq}`;
+    const watermarkKey = `${actorKey}\0${chLower}`;
+    if (
+      !clientMsgId
+      || !isBoundedStr(seenKey, OWNER_SEEN_KEY_MAX_BYTES)
+      || !chLower
+      || !isBoundedStr(deliveryKey, OWNER_DELIVERY_KEY_MAX_BYTES)
+      || !isBoundedStr(watermarkKey, OWNER_DELIVERY_KEY_MAX_BYTES)
+    ) {
+      return { ok: false, code: "OWNER_REPLAY_CORRUPT" };
+    }
+    const seqNum = /^#[1-9]\d{0,11}$/.test(seq) ? Number.parseInt(seq.slice(1), 10) : Number.NaN;
+    if (!Number.isSafeInteger(seqNum) || seqNum <= 0) return { ok: false, code: "OWNER_REPLAY_CORRUPT" };
+    const st = this.load();
+    if (st === "corrupt") return { ok: false, code: "OWNER_REPLAY_CORRUPT" };
+    if ((st.ackedWatermarks.get(watermarkKey) ?? 0) >= seqNum) return { ok: false, code: "OWNER_SIG_REPLAYED" };
+    const existing = st.seenMsgs.get(seenKey);
+    if (existing !== undefined) {
+      return existing.acked || existing.deliveryKey !== deliveryKey
+        ? { ok: false, code: "OWNER_SIG_REPLAYED" }
+        : { ok: true };
+    }
+    if (iatMs <= st.evictedBeforeIat) return { ok: false, code: "OWNER_SIG_REPLAYED" };
+    st.seenMsgs.set(seenKey, { deliveryKey, iat: iatMs });
+    this.queue({ k: "m", id: seenKey, d: deliveryKey, t: iatMs });
+    this.evictSeenIfFull(st);
+    if (!opts?.deferFlush) this.flush();
+    return { ok: true };
+  }
+
+  recordAckedCursors(
+    actorKey: string,
+    cursors: ReadonlyArray<{ channel: string; seq: number }>,
+    nowMs = this.nowFn(),
+  ): void {
+    const st = this.load();
+    if (st === "corrupt") return;
+    const maxByChannel = new Map<string, number>();
+    for (const c of cursors) {
+      const ch = c.channel.trim().toLowerCase();
+      if (ch && Number.isSafeInteger(c.seq) && c.seq > 0) {
+        maxByChannel.set(ch, Math.max(maxByChannel.get(ch) ?? 0, c.seq));
+      }
+    }
+    let queued = false;
+    for (const [ch, seq] of maxByChannel) {
+      const key = `${actorKey}\0${ch}`;
+      if (isBoundedStr(key, OWNER_DELIVERY_KEY_MAX_BYTES) && this.setAckWatermark(st, key, seq)) queued = true;
+    }
+    if (queued) this.flush(nowMs);
+  }
+
+  private setAckWatermark(st: JournalState, key: string, seq: number): boolean {
     const prev = st.ackedWatermarks.get(key) ?? 0;
     const sep = key.indexOf("\0");
     if (sep >= 0) {

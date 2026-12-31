@@ -26,7 +26,7 @@ import { formatAttachmentSize } from "@/lib/community/media/attachment-presentat
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
-import { isOwnerSignCancelled } from "@/lib/owner-auth/sign-context"
+import { isOwnerSignCancelled } from "@/lib/owner-auth/egress-stub"
 
 function EnvelopeRecipientRow({ label, addresses }: { label: string; addresses?: readonly string[] }) {
   if (!addresses?.length) return null

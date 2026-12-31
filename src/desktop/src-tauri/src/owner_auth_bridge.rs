@@ -1,6 +1,5 @@
 use serde_json::{json, Value};
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,44 +9,6 @@ use super::{issue_local_machine_bot_cert_in, mark_primary_in, native_rebind_secr
 
 const BRIDGE_TRUST_TIMEOUT: Duration = Duration::from_millis(2_500);
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
-
-pub(super) fn read_regular_file_nofollow(path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>, String> {
-    let err = |m: &str| format!("[devices_store_corrupt] {m}");
-    #[cfg(unix)]
-    let file = {
-        use std::os::unix::fs::OpenOptionsExt;
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        const O_NOFOLLOW: i32 = 0x0100;
-        #[cfg(all(any(target_os = "android", target_os = "linux"), any(target_arch = "aarch64", target_arch = "arm")))]
-        const O_NOFOLLOW: i32 = 0o0100000;
-        #[cfg(all(
-            any(target_os = "android", target_os = "linux"),
-            not(any(target_arch = "aarch64", target_arch = "arm"))
-        ))]
-        const O_NOFOLLOW: i32 = 0o0400000;
-        match std::fs::OpenOptions::new().read(true).custom_flags(O_NOFOLLOW).open(path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(err(&format!("failed opening devices store: {e}"))),
-        }
-    };
-    #[cfg(not(unix))]
-    let file = {
-        match std::fs::symlink_metadata(path) {
-            Ok(m) if m.file_type().is_file() => {}
-            Ok(_) => return Err(err("invalid owner devices store")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(err(&format!("failed inspecting devices store: {e}"))),
-        }
-        std::fs::File::open(path).map_err(|e| err(&format!("failed opening devices store: {e}")))?
-    };
-    let meta = file.metadata().map_err(|e| err(&format!("failed stat on devices store: {e}")))?;
-    if !meta.file_type().is_file() || meta.len() > max_bytes { return Err(err("invalid owner devices store")); }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(max_bytes + 1).read_to_end(&mut bytes).map_err(|e| err(&format!("failed reading devices store: {e}")))?;
-    if bytes.len() as u64 > max_bytes { return Err(err("owner devices store exceeds size limit")); }
-    Ok(Some(bytes))
-}
 
 pub(super) async fn send_bridge_request(
     target: &crate::local_bridge::ResolvedBridgeTarget,

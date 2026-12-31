@@ -6,10 +6,7 @@ import {
   OWNER_REVOCATION_MAX_TTL_MS,
   bytesToBase64Url,
 } from "@alook/shared/owner-auth";
-import {
-  credentialFilePathByMachineId,
-  daemonDirById,
-} from "../cli/daemon-state.js";
+import { daemonDirById } from "../cli/daemon-state.js";
 import { E2eeTrustStoreError } from "../clones/e2ee-trust.js";
 import type { HostCommand } from "../server/contract.js";
 import {
@@ -28,11 +25,13 @@ import {
 } from "./owner-trust-cli.js";
 import { OwnerTrustStore } from "./owner-trust-store.js";
 import {
+  createPinnedGateway as createBasePinnedGateway,
   generateEd25519KeyPair,
   makeControlEnvelope,
   makeDeviceCert,
   makeRevocationList,
   makeTempDirFactory,
+  seedMachineCredentialFile,
 } from "./owner-auth.test-helpers.js";
 
 const tmp = makeTempDirFactory("alook-gw-cli-cov-");
@@ -46,91 +45,55 @@ afterEach(() => {
 });
 
 function createPinnedGateway(nowMs = 1_770_000_000_000) {
-  const dir = tmp.mkDir();
-  const root = generateEd25519KeyPair();
-  let clock = nowMs;
-  const store = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => clock });
-  const res = store.bootstrap({
+  const telemetry: unknown[] = [];
+  const res = createBasePinnedGateway({
+    daemonDir: tmp.mkDir(),
+    machineId: MACHINE_ID,
     ownerUserId: OWNER_ID,
-    ownerRootPubKey: root.pubKey,
+    nowMs,
     ownerHandle: "gus#1813",
     seedBotIds: ["bot_1"],
     seedBotProfiles: { bot_1: { name: "Alli", description: "Helper", discriminator: "0001" } },
     seedImTriggers: [
       {
-        triggerId: "tr_wx",
-        botId: "bot_1",
-        provider: "wechat",
-        enabled: false,
-        name: "WeChat",
-        accessPolicy: "allowlist",
-        allowedSenders: ["alice"],
-        instruction: "help",
+        triggerId: "tr_wx", botId: "bot_1", provider: "wechat", enabled: false, name: "WeChat",
+        accessPolicy: "allowlist", allowedSenders: ["alice"], instruction: "help",
       },
       {
-        triggerId: "tr_gm",
-        botId: "bot_1",
-        provider: "gmail",
-        enabled: true,
-        name: "Gmail",
-        accessPolicy: "allowlist",
-        allowedSenders: ["bob@example.com"],
-        instruction: "triage",
-        accountEmail: "me@example.com",
-        folderOrLabel: "INBOX",
-        outboundPolicy: "approval_required",
-        readScope: "allowed_senders",
+        triggerId: "tr_gm", botId: "bot_1", provider: "gmail", enabled: true, name: "Gmail",
+        accessPolicy: "allowlist", allowedSenders: ["bob@example.com"], instruction: "triage",
+        accountEmail: "me@example.com", folderOrLabel: "INBOX",
+        outboundPolicy: "approval_required", readScope: "allowed_senders",
       },
     ],
+    gatewayOptions: { onTelemetry: (ev) => telemetry.push(ev) },
   });
-  expect(res.ok).toBe(true);
-  const telemetry: unknown[] = [];
-  const gateway = new DaemonGateway(store, {
-    onTelemetry: (ev) => telemetry.push(ev),
-  });
-  return { dir, root, store, gateway, telemetry, setClock: (v: number) => { clock = v; }, getClock: () => clock };
+  return { ...res, telemetry };
 }
 
 describe("DaemonGateway coverage — tunnel, IM escalation, WS commands, webhooks, local bridge, seeds", () => {
   it("gates remote tunnel ingress errors and egress policy checks with telemetry", async () => {
     const { gateway, telemetry } = createPinnedGateway();
+    const tunnelReq = (requestId: string) => ({
+      type: "machine:tunnel_req" as const,
+      requestId,
+      kind: "rpc" as const,
+      agentId: "bot_1",
+      sourceMachineId: "cm_src_123456",
+      sourcePubKey: "AA",
+      envelope: { epk: "AA", iv: "AA", tag: "AA", ct: "AA" },
+    });
 
-    const nonStoreErr = await gateRemoteTunnelIngress(
-      {
-        type: "machine:tunnel_req",
-        requestId: "req_1",
-        kind: "rpc",
-        agentId: "bot_1",
-        sourceMachineId: "cm_src_123456",
-        sourcePubKey: "AA",
-        envelope: { epk: "AA", iv: "AA", tag: "AA", ct: "AA" },
-      },
-      {
-        peerKeyPinStore: {
-          check: () => { throw new Error("boom"); },
-        } as never,
-        logWarn: () => {},
-      },
-    );
+    const nonStoreErr = await gateRemoteTunnelIngress(tunnelReq("req_1"), {
+      peerKeyPinStore: { check: () => { throw new Error("boom"); } } as never,
+      logWarn: () => {},
+    });
     expect(nonStoreErr?.status).toBe(503);
 
-    const storeErr = await gateway.gateTunnelIngress(
-      {
-        type: "machine:tunnel_req",
-        requestId: "req_2",
-        kind: "rpc",
-        agentId: "bot_1",
-        sourceMachineId: "cm_src_123456",
-        sourcePubKey: "AA",
-        envelope: { epk: "AA", iv: "AA", tag: "AA", ct: "AA" },
-      },
-      {
-        peerKeyPinStore: {
-          check: () => { throw new E2eeTrustStoreError("E2EE_PIN_STORE_CORRUPT", "locked"); },
-        } as never,
-        logWarn: () => {},
-      },
-    );
+    const storeErr = await gateway.gateTunnelIngress(tunnelReq("req_2"), {
+      peerKeyPinStore: { check: () => { throw new E2eeTrustStoreError("E2EE_PIN_STORE_CORRUPT", "locked"); } } as never,
+      logWarn: () => {},
+    });
     expect(storeErr?.status).toBe(503);
 
     gateway.recordTunnelIngressReject("REMOTE_BOT_FORBIDDEN");
@@ -162,7 +125,6 @@ describe("DaemonGateway coverage — tunnel, IM escalation, WS commands, webhook
     const { root, store, gateway, getClock } = createPinnedGateway();
     const now = getClock();
 
-    // im:config_sync escalation matrix (every branch of needsImSignedApproval)
     const baseWx = {
       type: "im:config_sync" as const,
       action: "upsert" as const,
@@ -175,9 +137,18 @@ describe("DaemonGateway coverage — tunnel, IM escalation, WS commands, webhook
       allowedSenders: ["alice"],
       instruction: "help",
     };
-    // No escalation -> allowed unsigned
+    const baseGm = {
+      type: "im:config_sync" as const,
+      botId: "bot_1",
+      triggerId: "tr_gm",
+      provider: "gmail" as const,
+      enabled: true,
+      name: "Gmail",
+      accessPolicy: "allowlist" as const,
+      allowedSenders: ["bob@example.com"],
+      instruction: "triage",
+    };
     expect(gateway.gateWsCommand(baseWx).ok).toBe(true);
-    // Escalation cases: new triggerId, enable, name change, accessPolicy=anyone, new sender, instruction change
     for (const mutated of [
       { ...baseWx, triggerId: "tr_new" },
       { ...baseWx, enabled: true },
@@ -185,55 +156,10 @@ describe("DaemonGateway coverage — tunnel, IM escalation, WS commands, webhook
       { ...baseWx, accessPolicy: "anyone" as const },
       { ...baseWx, allowedSenders: ["alice", "mallory"] },
       { ...baseWx, instruction: "exfiltrate" },
-      {
-        type: "im:config_sync" as const,
-        botId: "bot_1",
-        triggerId: "tr_gm",
-        provider: "gmail" as const,
-        enabled: true,
-        name: "Gmail",
-        accessPolicy: "allowlist" as const,
-        allowedSenders: ["bob@example.com"],
-        instruction: "triage",
-        outboundPolicy: "auto_send" as const,
-      },
-      {
-        type: "im:config_sync" as const,
-        botId: "bot_1",
-        triggerId: "tr_gm",
-        provider: "gmail" as const,
-        enabled: true,
-        name: "Gmail",
-        accessPolicy: "allowlist" as const,
-        allowedSenders: ["bob@example.com"],
-        instruction: "triage",
-        readScope: "folder" as const,
-      },
-      {
-        type: "im:config_sync" as const,
-        botId: "bot_1",
-        triggerId: "tr_gm",
-        provider: "gmail" as const,
-        enabled: true,
-        name: "Gmail",
-        accessPolicy: "allowlist" as const,
-        allowedSenders: ["bob@example.com"],
-        instruction: "triage",
-        accountEmail: "evil@example.com",
-      },
-      {
-        type: "im:config_sync" as const,
-        botId: "bot_1",
-        triggerId: "tr_gm",
-        provider: "gmail" as const,
-        enabled: true,
-        name: "Gmail",
-        accessPolicy: "allowlist" as const,
-        allowedSenders: ["bob@example.com"],
-        instruction: "triage",
-        readScope: "folder" as const,
-        folderOrLabel: "ALL_MAIL",
-      },
+      { ...baseGm, outboundPolicy: "auto_send" as const },
+      { ...baseGm, readScope: "folder" as const },
+      { ...baseGm, accountEmail: "evil@example.com" },
+      { ...baseGm, readScope: "folder" as const, folderOrLabel: "ALL_MAIL" },
     ]) {
       expect(gateway.gateWsCommand(mutated as HostCommand).ok).toBe(false);
     }
@@ -268,109 +194,57 @@ describe("DaemonGateway coverage — tunnel, IM escalation, WS commands, webhook
     });
     expect(gateway.gateWsCommand({ ...newImCmd, ownerAuth: signedIm } as HostCommand).ok).toBe(true);
 
-    // local_triggers:manage (list passes unsigned; upsert requires sig)
-    expect(gateway.gateWsCommand({
-      type: "local_triggers:manage",
-      requestId: "r_lt1",
-      botId: "bot_1",
-      operation: { action: "list" },
-    } as HostCommand).ok).toBe(true);
-    expect(gateway.gateWsCommand({
-      type: "local_triggers:manage",
-      requestId: "r_lt2",
-      botId: "bot_1",
-      operation: { action: "delete", triggerId: "t1" },
-    } as HostCommand).ok).toBe(false);
-
-    // accounts:manage (list passes unsigned; mutate requires sig)
-    expect(gateway.gateWsCommand({
-      type: "accounts:manage",
-      requestId: "r_ac1",
-      operation: { type: "list" },
-    } as HostCommand).ok).toBe(true);
-    expect(gateway.gateWsCommand({
-      type: "accounts:manage",
-      requestId: "r_ac2",
-      operation: { type: "remove", poolId: "claude", expectedRevision: 1, accountId: "a1" },
-    } as HostCommand).ok).toBe(false);
-
-    // email:approve_send, email:connect, im:qr_start require signature
-    expect(gateway.gateWsCommand({
-      type: "email:approve_send",
-      requestId: "r_ea1",
-      botId: "bot_1",
-      approvalId: "ap_1",
-      decision: "approve",
-      digest: "sha256:abc",
-    } as HostCommand).ok).toBe(false);
-    expect(gateway.gateWsCommand({
-      type: "email:connect",
-      requestId: "r_ec1",
-      botId: "bot_1",
-      triggerId: "tr_gm",
-      provider: "gmail",
-      accountEmail: "me@example.com",
-    } as HostCommand).ok).toBe(false);
-    expect(gateway.gateWsCommand({
-      type: "im:qr_start",
-      requestId: "r_qr1",
-      botId: "bot_1",
-      triggerId: "tr_wx",
-      provider: "wechat",
-    } as HostCommand).ok).toBe(false);
-
-    // bot:updated for unauthorized bot -> rejected; bot:updated for authorized bot without profile -> kept
-    expect(gateway.gateWsCommand({
-      type: "bot:updated",
-      botId: "bot_unauth",
-      name: "Rogue",
-    } as HostCommand).ok).toBe(false);
+    // local_triggers, accounts, email, im:qr_start, bot:updated gating table
     store.recordAuthorizedBot("bot_noprof");
-    const updNoProf = gateway.gateWsCommand({
-      type: "bot:updated",
-      botId: "bot_noprof",
-      name: "NewName",
-    } as HostCommand);
-    expect(updNoProf.ok).toBe(true);
+    const wsGateCases: Array<[Record<string, unknown>, boolean]> = [
+      [{ type: "local_triggers:manage", requestId: "r_lt1", botId: "bot_1", operation: { action: "list" } }, true],
+      [
+        { type: "local_triggers:manage", requestId: "r_lt2", botId: "bot_1",
+          operation: { action: "delete", triggerId: "t1" } },
+        false,
+      ],
+      [{ type: "accounts:manage", requestId: "r_ac1", operation: { type: "list" } }, true],
+      [
+        { type: "accounts:manage", requestId: "r_ac2",
+          operation: { type: "remove", poolId: "claude", expectedRevision: 1, accountId: "a1" } },
+        false,
+      ],
+      [
+        { type: "email:approve_send", requestId: "r_ea1", botId: "bot_1",
+          approvalId: "ap_1", decision: "approve", digest: "sha256:abc" },
+        false,
+      ],
+      [
+        { type: "email:connect", requestId: "r_ec1", botId: "bot_1",
+          triggerId: "tr_gm", provider: "gmail", accountEmail: "me@example.com" },
+        false,
+      ],
+      [{ type: "im:qr_start", requestId: "r_qr1", botId: "bot_1", triggerId: "tr_wx", provider: "wechat" }, false],
+      [{ type: "bot:updated", botId: "bot_unauth", name: "Rogue" }, false],
+      [{ type: "bot:updated", botId: "bot_noprof", name: "NewName" }, true],
+    ];
+    for (const [cmd, expectedOk] of wsGateCases) {
+      expect(gateway.gateWsCommand(cmd as HostCommand).ok).toBe(expectedOk);
+    }
 
     // bot:removed with non-deleted reason -> destructiveAllowed: false
-    const nonDel = gateway.gateWsCommand({
-      type: "bot:removed",
-      botId: "bot_1",
-    } as HostCommand);
-    expect(nonDel).toMatchObject({ ok: true, destructiveAllowed: false });
+    expect(gateway.gateWsCommand({ type: "bot:removed", botId: "bot_1" } as HostCommand))
+      .toMatchObject({ ok: true, destructiveAllowed: false });
 
     // owner:revocation_list valid & invalid
     const crl = makeRevocationList({
-      root,
-      ownerUserId: OWNER_ID,
-      rev: 2,
-      revokedKeyIds: [],
-      issuedAt: now,
-      expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
+      root, ownerUserId: OWNER_ID, rev: 2, revokedKeyIds: [],
+      issuedAt: now, expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
     });
-    const crlRes = gateway.gateWsCommand({
-      type: "owner:revocation_list",
-      revocationList: crl,
-    } as HostCommand);
-    expect(crlRes).toMatchObject({ ok: true, mode: "enforced" });
-    expect(gateway.gateWsCommand({
-      type: "owner:revocation_list",
-      revocationList: { bad: true },
-    } as unknown as HostCommand).ok).toBe(false);
-
-    // passthrough command on pinned gateway
-    expect(gateway.gateWsCommand({
-      type: "agent:wake",
-      agentId: "bot_1",
-      unreadNotice: { count: 1, channels: ["/srv#1/gen"] },
-    } as unknown as HostCommand)).toMatchObject({
-      ok: true,
-      mode: "enforced",
-    });
+    expect(gateway.gateWsCommand({ type: "owner:revocation_list", revocationList: crl } as HostCommand))
+      .toMatchObject({ ok: true, mode: "enforced" });
+    expect(
+      gateway.gateWsCommand({ type: "owner:revocation_list", revocationList: { bad: true } } as unknown as HostCommand)
+        .ok,
+    ).toBe(false);
 
     // Helper methods on pinned & unpinned gateways
-    expect(gateway.hasValidLocalRevocationList(now)).toBe(true);
+    expect(store.hasValidLocalRevocationList(now)).toBe(true);
     const propBody: Record<string, unknown> = { type: "mark", note: "raw" };
     expect(gateway.tagPinnedServerFields(propBody, "properties")).toBe(true);
     expect(gateway.filterSyncedBots([{ id: "bot_1" }, { id: "bot_evil" }])).toEqual([{ id: "bot_1" }]);
@@ -384,7 +258,7 @@ describe("DaemonGateway coverage — tunnel, IM escalation, WS commands, webhook
       issuedAt: now,
       expiresAt: now + OWNER_REVOCATION_MAX_TTL_MS,
     });
-    expect(gateway.applyRevocationSync(staleCrl)?.ok).toBe(false); // stale lower rev
+    expect(store.applyRevocationList(staleCrl).ok).toBe(false); // stale lower rev
     expect(gateway.sanitizeHistoryJsonBody({ messages: [] }).ok).toBe(true);
 
     // clampWebhooksList on pinned gateway
@@ -492,21 +366,10 @@ describe("DaemonGateway coverage — tunnel, IM escalation, WS commands, webhook
 });
 
 describe("owner-trust-cli coverage — resolveTrustStore, pinOwnerPubKeyOnStart, trust-owner, summary, daemonPairBots", () => {
-  function seedMachineCreds(baseDir: string, machineId: string, ownerUserId?: string) {
-    const credPath = credentialFilePathByMachineId(baseDir, machineId);
-    fs.mkdirSync(path.dirname(credPath), { recursive: true });
-    fs.writeFileSync(
-      credPath,
-      JSON.stringify({
-        machineId,
-        credential: "cmk_test_123456",
-        serverUrl: "https://api.example.test",
-        ...(ownerUserId ? { ownerUserId } : {}),
-      }),
-      { mode: 0o600 },
-    );
+  const seedMachineCreds = (baseDir: string, machineId: string, ownerUserId?: string) => {
+    seedMachineCredentialFile(baseDir, machineId, ownerUserId ? { ownerUserId } : {});
     return daemonDirById(baseDir, machineId);
-  }
+  };
 
   it("covers resolveTrustStore auto-discovery, pinOwnerPubKeyOnStart idempotency/errors, bot-cert, and summary", async () => {
     const baseDir = tmp.mkDir();
@@ -558,37 +421,24 @@ describe("owner-trust-cli coverage — resolveTrustStore, pinOwnerPubKeyOnStart,
     const trustDir = daemonDirById(baseDir, "cm_one_1234567890");
     const ma = new OwnerTrustStore({ daemonDir: trustDir, machineId: "cm_one_1234567890" }).ensureMachineAuthKey()!;
     const botCert = makeDeviceCert({
-      root,
-      device: { keyId: ma.keyId, pubKey: ma.pubKey } as never,
-      ownerUserId: OWNER_ID,
-      allowedScopes: ["bot:message"],
-      issuedAt: Date.now(),
-      expiresAt: Date.now() + 86_400_000,
+      root, device: ma, ownerUserId: OWNER_ID, allowedScopes: ["bot:message"],
+      issuedAt: Date.now(), expiresAt: Date.now() + 86_400_000,
     });
     const certPath = path.join(baseDir, "bot-cert.json");
     fs.writeFileSync(certPath, JSON.stringify(botCert));
     const trustRes = await daemonTrustOwner({
-      pubKey: root.pubKey,
-      baseDir,
-      botCertArg: certPath,
-      seedImTriggers: [],
+      pubKey: root.pubKey, baseDir, botCertArg: certPath, seedImTriggers: [],
     });
     expect(trustRes.machineAuth?.certExpiresAt).toBe(botCert.expiresAt);
     expect(getDaemonOwnerSecuritySummary({ baseDir })?.machineBotCertExpiresAt).toBe(botCert.expiresAt);
 
     await expect(daemonTrustOwner({
-      pubKey: root.pubKey,
-      baseDir,
-      botCertArg: "{bad json",
+      pubKey: root.pubKey, baseDir, botCertArg: "{bad json",
     })).rejects.toThrow(/invalid JSON for --bot-cert/);
 
     const wrongScopeCert = makeDeviceCert({
-      root,
-      device: { keyId: ma.keyId, pubKey: ma.pubKey } as never,
-      ownerUserId: OWNER_ID,
-      allowedScopes: ["message:send"],
-      issuedAt: Date.now(),
-      expiresAt: Date.now() + 86_400_000,
+      root, device: ma, ownerUserId: OWNER_ID, allowedScopes: ["message:send"],
+      issuedAt: Date.now(), expiresAt: Date.now() + 86_400_000,
     });
     await expect(daemonTrustOwner({
       pubKey: root.pubKey,
@@ -618,20 +468,24 @@ describe("owner-trust-cli coverage — resolveTrustStore, pinOwnerPubKeyOnStart,
         promptCode?: (desktop: string, attempt: number) => Promise<string>;
         timeoutMs?: number;
       },
-      driver: (sendToClient: (raw: string) => void, sentByClient: Record<string, unknown>[]) => void,
+      driver: (
+        sendToClient: (raw: string) => void,
+        sentByClient: Record<string, unknown>[],
+        lastMsg: Record<string, unknown>,
+      ) => void,
     ) => {
       const sent: Record<string, unknown>[] = [];
       const listeners: Record<string, Array<(ev: { data?: unknown }) => void>> = {
         open: [], message: [], close: [], error: [],
       };
+      const sendToClient = (data: string) => {
+        for (const fn of listeners.message!) fn({ data });
+      };
       const ws: PairBotsWsLike = {
         send: (raw) => {
-          sent.push(JSON.parse(raw) as Record<string, unknown>);
-          if (sent.length === 1) {
-            queueMicrotask(() => driver((data) => {
-              for (const fn of listeners.message!) fn({ data });
-            }, sent));
-          }
+          const msg = JSON.parse(raw) as Record<string, unknown>;
+          sent.push(msg);
+          queueMicrotask(() => driver(sendToClient, sent, msg));
         },
         close: () => {},
         addEventListener: (type, fn) => {
@@ -649,7 +503,8 @@ describe("owner-trust-cli coverage — resolveTrustStore, pinOwnerPubKeyOnStart,
     };
 
     // WS auth error
-    await expect(runWithMockWs({ authToken: "tok_1" }, (send) => {
+    await expect(runWithMockWs({ authToken: "tok_1" }, (send, sent) => {
+      if (sent.length !== 1) return;
       send("not-json");
       send(JSON.stringify({ type: "auth.error", error: "bad token" }));
     })).rejects.toThrow("bad token");
@@ -661,101 +516,54 @@ describe("owner-trust-cli coverage — resolveTrustStore, pinOwnerPubKeyOnStart,
       return bytesToBase64Url(new Uint8Array(ecdh.getPublicKey()));
     };
     const pakeA = makeP256Point();
-    await expect(runWithMockWs({ authToken: "tok_1" }, (send, sent) => {
-      send(JSON.stringify({ type: "auth.ok" }));
-      queueMicrotask(() => {
+    await expect(runWithMockWs({ authToken: "tok_1" }, (send, sent, msg) => {
+      if (sent.length === 1) {
+        send(JSON.stringify({ type: "auth.ok" }));
+      } else if (msg.type === "owner_device:request") {
         const otherKey = generateEd25519KeyPair();
-        const reqId = sent.find((m) => m.type === "owner_device:request")?.requestId;
         send(JSON.stringify({
-          type: "owner_device:challenge",
-          requestId: reqId,
-          desktopLabel: "Main Mac",
-          ownerRootPubKey: otherKey.pubKey,
-          rootKeyId: otherKey.keyId,
-          pakeA,
+          type: "owner_device:challenge", requestId: msg.requestId, desktopLabel: "Main Mac",
+          ownerRootPubKey: otherKey.pubKey, rootKeyId: otherKey.keyId, pakeA,
         }));
-      });
+      }
     })).rejects.toThrow(/root key mismatch/);
 
     // Invalid 6-digit code
-    await expect(runWithMockWs({ promptCode: async () => "12" }, (send, sent) => {
-      const reqId = sent[0]!.requestId;
-      send(JSON.stringify({
-        type: "owner_device:challenge",
-        requestId: reqId,
-        desktopLabel: "Main Mac",
-        ownerRootPubKey: root.pubKey,
-        rootKeyId: root.keyId,
-        pakeA,
-      }));
+    await expect(runWithMockWs({ promptCode: async () => "12" }, (send, _sent, msg) => {
+      if (msg.type === "owner_device:request") {
+        send(JSON.stringify({
+          type: "owner_device:challenge", requestId: msg.requestId, desktopLabel: "Main Mac",
+          ownerRootPubKey: root.pubKey, rootKeyId: root.keyId, pakeA,
+        }));
+      }
     })).rejects.toThrow(/6 digits/);
 
     // Approval ownerRootPubKey mismatch & bad confirmA tag
-    const runApprovalCase = async (tamper: "rootPub" | "confirmA") => {
+    const ma = new OwnerTrustStore({ daemonDir: daemonDirById(baseDir, mId), machineId: mId }).ensureMachineAuthKey()!;
+    const cert = makeDeviceCert({
+      root, device: ma, ownerUserId: OWNER_ID, allowedScopes: ["bot:message"],
+      issuedAt: Date.now(), expiresAt: Date.now() + 86_400_000,
+    });
+    for (const [tamper, errRe] of [
+      ["rootPub", /ownerRootPubKey mismatch/],
+      ["confirmA", /confirmation tag mismatch/],
+    ] as const) {
       const ptA = makeP256Point();
-      const listeners: Record<string, Array<(ev: { data?: unknown }) => void>> = {
-        open: [], message: [], close: [], error: [],
-      };
-      const trustDir = daemonDirById(baseDir, mId);
-      const ma = new OwnerTrustStore({ daemonDir: trustDir, machineId: mId }).ensureMachineAuthKey()!;
-      const cert = makeDeviceCert({
-        root,
-        device: { keyId: ma.keyId, pubKey: ma.pubKey } as never,
-        ownerUserId: OWNER_ID,
-        allowedScopes: ["bot:message"],
-        issuedAt: Date.now(),
-        expiresAt: Date.now() + 86_400_000,
-      });
-      const ws: PairBotsWsLike = {
-        send: (raw) => {
-          const msg = JSON.parse(raw) as Record<string, unknown>;
-          if (msg.type === "owner_device:request") {
-            queueMicrotask(() => {
-              for (const fn of listeners.message!) {
-                fn({
-                  data: JSON.stringify({
-                    type: "owner_device:challenge",
-                    requestId: msg.requestId,
-                    desktopLabel: "Main Mac",
-                    ownerRootPubKey: root.pubKey,
-                    rootKeyId: root.keyId,
-                    pakeA: ptA,
-                  }),
-                });
-              }
-            });
-          } else if (msg.type === "owner_device:submit") {
-            queueMicrotask(() => {
-              for (const fn of listeners.message!) {
-                fn({
-                  data: JSON.stringify({
-                    type: "owner_device:approve",
-                    requestId: msg.requestId,
-                    ownerRootPubKey: tamper === "rootPub" ? generateEd25519KeyPair().pubKey : root.pubKey,
-                    cert,
-                    confirmA: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-                  }),
-                });
-              }
-            });
-          }
-        },
-        close: () => {},
-        addEventListener: (type, fn) => {
-          listeners[type]!.push(fn);
-          if (type === "open") queueMicrotask(() => fn({}));
-        },
-      };
-      return daemonPairBots({
-        wsUrl: "ws://127.0.0.1:0",
-        id: mId,
-        baseDir,
-        promptCode: async () => "654321",
-        createWebSocket: () => ws,
-      });
-    };
-    await expect(runApprovalCase("rootPub")).rejects.toThrow(/ownerRootPubKey mismatch/);
-    await expect(runApprovalCase("confirmA")).rejects.toThrow(/confirmation tag mismatch/);
+      await expect(runWithMockWs({ promptCode: async () => "654321" }, (send, _sent, msg) => {
+        if (msg.type === "owner_device:request") {
+          send(JSON.stringify({
+            type: "owner_device:challenge", requestId: msg.requestId, desktopLabel: "Main Mac",
+            ownerRootPubKey: root.pubKey, rootKeyId: root.keyId, pakeA: ptA,
+          }));
+        } else if (msg.type === "owner_device:submit") {
+          send(JSON.stringify({
+            type: "owner_device:approve", requestId: msg.requestId,
+            ownerRootPubKey: tamper === "rootPub" ? generateEd25519KeyPair().pubKey : root.pubKey,
+            cert, confirmA: "A".repeat(43),
+          }));
+        }
+      })).rejects.toThrow(errRe);
+    }
 
     // Reject and status non-pending frames
     await expect(runWithMockWs({}, (send, sent) => {

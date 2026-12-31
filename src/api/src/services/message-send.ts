@@ -17,7 +17,7 @@ import {
   type CommunityResourceProfile,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
-import { OWNER_MESSAGE_AUTH_EMBED_KIND, OwnerMessageAuthInputSchema } from "@alook/shared/owner-auth"
+import { OwnerMessageAuthInputSchema } from "@alook/shared/owner-auth"
 import { createMessageWithThread } from "./create-channels"
 import { fanOutToChannel } from "./fanout"
 import {
@@ -33,6 +33,7 @@ import {
   scheduleDeferredBroadcast,
 } from "./message-dispatcher"
 import {
+  appendOwnerMessageAuthEmbed,
   mapPostedMessageForApi,
   readCommunityMessageProfiles,
 } from "./message-payload"
@@ -160,9 +161,7 @@ export async function handleHumanSend(
     if (!parsedAuth.success) {
       return Response.json({ error: "invalid ownerMessageAuth" }, { status: 400 })
     }
-    parsedOwnerMessageAuthEmbed = JSON.stringify([
-      { kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1, ...parsedAuth.data },
-    ])
+    parsedOwnerMessageAuthEmbed = appendOwnerMessageAuthEmbed(undefined, parsedAuth.data)
   }
   const isDirectChannelId = descriptor.ref === undefined
   const canParallelizeTargetResolve =
