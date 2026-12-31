@@ -1,8 +1,8 @@
 import { common_filter_all } from "#paraglide/messages/common_filter_all"
-import { common_label_new } from "#paraglide/messages/common_label_new"
 import { community_social_friends_all_loading } from "#paraglide/messages/community_social_friends_all_loading"
 import { community_social_friends_blocked_loading } from "#paraglide/messages/community_social_friends_blocked_loading"
 import { community_social_friends_loading } from "#paraglide/messages/community_social_friends_loading"
+import { community_social_friends_new_tab } from "#paraglide/messages/community_social_friends_new_tab"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
@@ -29,7 +29,9 @@ export function FriendsPageSkeleton({
           )}
           <div aria-hidden className="inline-flex h-9 items-center gap-1 text-muted-foreground">
             <span className="inline-flex h-full items-center px-3.5 text-sm font-medium">{common_filter_all()}</span>
-            <span className="inline-flex h-full items-center px-3.5 text-sm font-medium">{common_label_new()}</span>
+            <span className="inline-flex h-full items-center px-3.5 text-sm font-medium">
+              {community_social_friends_new_tab()}
+            </span>
           </div>
         </header>
       </div>

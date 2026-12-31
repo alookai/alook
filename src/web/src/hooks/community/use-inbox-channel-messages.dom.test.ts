@@ -3,7 +3,7 @@ import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/share
 import { onlineManager } from "@tanstack/react-query"
 import { createElement, type PropsWithChildren } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, renderHook, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, renderHook, waitFor, within } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { channelResourceFixture, fullResourceBundleFixture, messageReadPageFixture, messageResourceFixture, resourceBundleFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
@@ -14,6 +14,8 @@ import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { messageWindowOptions } from "@/lib/community/messages/message-window"
 import { communityKeys } from "@/lib/query-keys"
 import { InboxUnreadMessages } from "@/components/community/shell/inbox/inbox-unread-messages"
+import { InboxDeckCardScrollPreview } from "@/components/community/shell/inbox/inbox-unread-indicator"
+import { InboxUnreadsSkeleton } from "@/components/community/shell/inbox/inbox-deck-placeholders"
 import { ApiError } from "@/lib/errors"
 import { tid } from "@/lib/community/testids"
 import { useInboxChannelMessages, useMarkInboxChannelRead } from "./use-inbox-channel-messages"
@@ -347,6 +349,81 @@ describe("read-only Inbox channel messages", () => {
       expect(textView.container.querySelector('[data-slot="community-forum-post-skeleton"]')).toBeNull()
     } finally {
       textView.unmount()
+    }
+  })
+
+  it("aligns DM, channel, initial deck, and rear preview message skeletons to shared geometry", async () => {
+    const owner = await setup()
+    mocks.api.mockReturnValue(new Promise(() => {}))
+
+    const snapshotRows = (root: Element, barSelector: string) =>
+      Array.from(root.querySelectorAll<HTMLElement>("[data-row-index]")).map((row) => {
+        const avatar = row.firstElementChild as HTMLElement | null
+        const linesColumn = row.children[1] as HTMLElement | undefined
+        const bars = Array.from(linesColumn?.querySelectorAll<HTMLElement>(barSelector) ?? [])
+        return {
+          rowIndex: row.getAttribute("data-row-index"),
+          rowGap: row.className.includes("gap-2"),
+          opacity: row.style.opacity,
+          avatarCircular: Boolean(
+            avatar?.className.includes("size-8") && avatar.className.includes("rounded-full"),
+          ),
+          barCount: bars.length,
+          barWidths: bars.map((bar) => bar.style.width),
+          allPillBars: bars.every((bar) => bar.className.includes("h-3") && bar.className.includes("rounded-full")),
+        }
+      })
+
+    const rearView = render(
+      createElement(
+        InboxDeckCardScrollPreview,
+        { isActive: false, isPreviewOnly: true, contentClassName: "px-3.5 py-1.5" },
+        null,
+      ),
+    )
+    const dmView = render(
+      createElement(InboxUnreadMessages, {
+        channelId: "dm",
+        channelType: "dm",
+        throughSeq: 3,
+        mentions: [],
+        continuation: true,
+      }),
+      { wrapper: owner.wrapper },
+    )
+    const channelView = render(
+      createElement(InboxUnreadMessages, {
+        channelId: "parent",
+        channelType: "text",
+        throughSeq: 3,
+        mentions: [],
+        continuation: false,
+      }),
+      { wrapper: owner.wrapper },
+    )
+    const deckSkeletonView = render(createElement(InboxUnreadsSkeleton))
+
+    try {
+      const rearPreview = rearView.container.querySelector('[data-slot="inbox-card-preview"]')!
+      expect(rearPreview.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0)
+      const rearRows = snapshotRows(rearPreview, "span")
+      expect(rearRows).toHaveLength(5)
+      const expectedTopThree = rearRows.slice(0, 3)
+
+      const dmStatus = within(dmView.container).getByRole("status", { name: "Loading unread messages" })
+      const channelStatus = within(channelView.container).getByRole("status", { name: "Loading unread messages" })
+
+      expect(dmStatus.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(11)
+      expect(channelStatus.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(11)
+      expect(snapshotRows(dmStatus, '[data-slot="skeleton"]')).toEqual(expectedTopThree)
+      expect(snapshotRows(channelStatus, '[data-slot="skeleton"]')).toEqual(expectedTopThree)
+      expect(snapshotRows(deckSkeletonView.container, '[data-slot="skeleton"]')).toEqual(expectedTopThree)
+      expect(expectedTopThree.every((row) => row.rowGap && row.avatarCircular && row.allPillBars)).toBe(true)
+    } finally {
+      rearView.unmount()
+      dmView.unmount()
+      channelView.unmount()
+      deckSkeletonView.unmount()
     }
   })
 

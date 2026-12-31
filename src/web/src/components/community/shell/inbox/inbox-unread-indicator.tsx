@@ -29,6 +29,7 @@ import { ServerIcon } from "../../server-icon"
 import { CommunityNavigationLink } from "../community-navigation-link"
 import styles from "./inbox-unread-indicator.module.css"
 import popoverStyles from "./community-inbox-popover.module.css"
+import { INBOX_MESSAGE_SKELETON_ROWS } from "./inbox-deck-placeholders"
 
 const INBOX_IDENTITY_ACTION_CLASS_NAME = "group/inbox-identity inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
 const INBOX_IDENTITY_STICKER_STYLE = { rotate: "-1deg" } as const
@@ -133,14 +134,6 @@ export function InboxIdentityBadge({
   )
 }
 
-const REAR_PREVIEW_SILHOUETTES = [
-  { opacity: 0.94, toneVar: "var(--r-w)", nameWidth: "34%", lines: ["94%", "78%"] },
-  { opacity: 0.8, toneVar: "var(--r-c)", nameWidth: "28%", lines: ["90%", "96%", "66%"] },
-  { opacity: 0.64, toneVar: "var(--r-s)", nameWidth: "38%", lines: ["92%", "82%"] },
-  { opacity: 0.44, toneVar: "var(--r-w)", nameWidth: "30%", lines: ["88%", "72%"] },
-  { opacity: 0.24, toneVar: "var(--r-c)", nameWidth: "36%", lines: ["94%", "60%"] },
-] as const
-
 export function InboxDeckCardScrollPreview({
   isActive,
   isPreviewOnly,
@@ -154,7 +147,7 @@ export function InboxDeckCardScrollPreview({
   viewportRef?: Ref<HTMLDivElement>
   onScroll?: ComponentProps<"div">["onScroll"]
   contentClassName: string
-  children: ReactNode
+  children?: ReactNode
 }) {
   if (isPreviewOnly) {
     return (
@@ -165,11 +158,11 @@ export function InboxDeckCardScrollPreview({
         className={cn("min-h-0 flex-1 overflow-hidden px-3.5 pt-2.5", popoverStyles.deckCardFrostedBody)}
       >
         <div className="flex flex-col gap-4">
-          {REAR_PREVIEW_SILHOUETTES.map((row, index) => (
+          {INBOX_MESSAGE_SKELETON_ROWS.map((row, index) => (
             <div
-              key={index}
+              key={row.key}
               data-row-index={index}
-              className="flex items-start gap-2.5"
+              className="flex items-start gap-2"
               style={{ opacity: row.opacity }}
             >
               <span
@@ -181,9 +174,9 @@ export function InboxDeckCardScrollPreview({
                   className={cn("block h-3 rounded-full", popoverStyles.rearSilhouetteBar)}
                   style={{ width: row.nameWidth, "--r-bi": "var(--r-i)" } as CSSProperties}
                 />
-                {row.lines.map((width, lineIndex) => (
+                {row.lines.map((width) => (
                   <span
-                    key={lineIndex}
+                    key={width}
                     className={cn("block h-3 rounded-full", popoverStyles.rearSilhouetteBar)}
                     style={{ width }}
                   />

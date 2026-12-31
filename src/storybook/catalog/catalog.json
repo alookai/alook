@@ -8048,7 +8048,7 @@
       "application": "Web",
       "candidates": [
         "InboxCardHeaderSkeleton",
-        "InboxCardMessageRowsSkeleton",
+        "InboxMessageRowsSkeleton",
         "InboxUnreadsSkeleton"
       ],
       "kind": "composition",

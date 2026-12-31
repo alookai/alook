@@ -60,12 +60,12 @@ async function pendingFriends() {
 describe("friends route initial mobile back ownership", () => {
   it("changes the real New tab to All before route delivery through the latest navigation owner", async () => {
     const page = await pendingFriends()
-    expect(page.view.getByRole("tab", {name: "Requests"})).toHaveAttribute("aria-selected", "true")
+    expect(page.view.getByRole("tab", {name: "New"})).toHaveAttribute("aria-selected", "true")
     const original = page.navigation.captureIntent()
-    fireEvent.click(page.view.getByRole("tab", {name: "Friends"}))
+    fireEvent.click(page.view.getByRole("tab", {name: "All"}))
     expect(page.navigation.pendingHref).toBe("/c/me/friends")
     expect(original()).toBe(false)
-    expect(page.view.getByRole("tab", {name: "Friends"})).toHaveAttribute("aria-selected", "true")
+    expect(page.view.getByRole("tab", {name: "All"})).toHaveAttribute("aria-selected", "true")
     expect(mocks.pathname).toBe("/c/channels/source/channel")
   })
 
@@ -75,10 +75,10 @@ describe("friends route initial mobile back ownership", () => {
     page.publish("/c/me/friends?tab=new")
     expect(page.navigation.navigationPending).toBe(true)
     expect(page.navigation.pendingHref).toBe("/c/me/friends")
-    expect(page.view.getByRole("tab", {name: "Friends"})).toHaveAttribute("aria-selected", "true")
+    expect(page.view.getByRole("tab", {name: "All"})).toHaveAttribute("aria-selected", "true")
     page.publish("/c/me/friends")
     expect(page.navigation.navigationPending).toBe(false)
-    expect(page.view.getByRole("tab", {name: "Friends"})).toHaveAttribute("aria-selected", "true")
+    expect(page.view.getByRole("tab", {name: "All"})).toHaveAttribute("aria-selected", "true")
   })
 
   it("uses pending target tab parameters while Next still publishes the old search", () => {

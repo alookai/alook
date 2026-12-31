@@ -524,10 +524,10 @@ export function FriendsPage({
             </Button>
           )}
           <TabsList>
-            <TabsTrigger value="all" className="px-3.5">{msg.community_social_friends_tab()}</TabsTrigger>
+            <TabsTrigger value="all" className="px-3.5">{msg.common_filter_all()}</TabsTrigger>
             <TabsTrigger value="new" className="px-3.5">
               <span className="inline-flex items-center gap-1.5">
-                <span>{msg.community_social_friends_requests_tab()}</span>
+                <span>{msg.community_social_friends_new_tab()}</span>
                 {incomingCount && (
                   <TabsCount data-testid={tid.friendsNewBadge}>
                     {incomingCount}
