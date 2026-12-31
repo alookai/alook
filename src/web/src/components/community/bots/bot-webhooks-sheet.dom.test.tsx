@@ -1620,4 +1620,49 @@ describe("BotWebhooksSheet", () => {
 
     expect(view.getByRole("status", { name: "Loading triggers" })).toBeInTheDocument()
   })
+
+  it("surfaces QR generation failure and expired QR state in WeChatQrPanel", async () => {
+    mocks.webhooks = [
+      imItem({
+        id: "wh_wc_err",
+        name: "WeChat Ops",
+        provider: "wechat",
+        transport: "daemon_poll",
+        connectionStatus: "scan_required",
+        hasSigningSecret: false,
+        hasOutboundCredentials: false,
+        requireMentionInGroups: false,
+        botUsername: null,
+        botAccountLabel: null,
+        machineName: "Studio Mac",
+        machineOnline: true,
+      }),
+    ]
+    mocks.qrState = {
+      triggerId: "wh_wc_err",
+      connectionStatus: "scan_required",
+      qrStatus: "expired",
+      sessionId: "qr_exp_1",
+      qrUrl: null,
+      expiresAt: null,
+      botAccountLabel: null,
+      error: null,
+    }
+    mocks.startImQr.mockRejectedValueOnce(new Error("QR service busy"))
+
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_7", name: "Maia", image: null }} open onOpenChange={() => {}} />,
+    )
+    fireEvent.click(view.getByTestId(tid.botImRescan("wh_wc_err")))
+    expect(await view.findByTestId(tid.botImQrPanel)).toBeInTheDocument()
+    expect(
+      view.getByText("QR code expired. Generate a new code to link WeChat."),
+    ).toBeInTheDocument()
+    fireEvent.click(view.getByTestId(tid.botImQrGenerate))
+    await waitFor(() => {
+      expect(view.getByTestId(tid.botImQrStatus)).toHaveTextContent(
+        "Could not generate a WeChat QR code. Try again.",
+      )
+    })
+  })
 })

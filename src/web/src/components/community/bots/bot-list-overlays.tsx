@@ -1,8 +1,18 @@
 import { isPresenceOnline } from "@alook/shared"
 import { community_bots_delete_confirm_desc } from "#paraglide/messages/community_bots_delete_confirm_desc"
+import { community_bots_list_restart_all } from "#paraglide/messages/community_bots_list_restart_all"
 import { community_bots_list_restart_all_desc } from "#paraglide/messages/community_bots_list_restart_all_desc"
+import { community_bots_list_restart_all_title } from "#paraglide/messages/community_bots_list_restart_all_title"
 import { community_bots_list_restart_desc } from "#paraglide/messages/community_bots_list_restart_desc"
 import { community_bots_list_restart_title } from "#paraglide/messages/community_bots_list_restart_title"
+import {
+  community_bots_local_triggers_delete_action,
+} from "#paraglide/messages/community_bots_local_triggers_delete_action"
+import {
+  community_bots_local_triggers_delete_title,
+} from "#paraglide/messages/community_bots_local_triggers_delete_title"
+import { community_machines_action_restart } from "#paraglide/messages/community_machines_action_restart"
+import { community_machines_this_computer } from "#paraglide/messages/community_machines_this_computer"
 import { overlayLoad } from "@/lib/overlay-load"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -121,9 +131,11 @@ export function renderBotListOverlaySlots(
         alert
         open={!!controller.confirmDelete}
         onOpenChange={(open) => !open && controller.setConfirmDelete(null)}
-        title={`Delete ${controller.confirmDelete?.name}?`}
+        title={community_bots_local_triggers_delete_title({
+          name: controller.confirmDelete?.name ?? "",
+        })}
         description={community_bots_delete_confirm_desc()}
-        confirmLabel="Delete"
+        confirmLabel={community_bots_local_triggers_delete_action()}
         onConfirm={controller.deleteConfirmedBot}
       />
     ),
@@ -134,7 +146,7 @@ export function renderBotListOverlaySlots(
         onOpenChange={(open) => !open && controller.setConfirmReset(null)}
         title={community_bots_list_restart_title()}
         description={community_bots_list_restart_desc()}
-        confirmLabel="Restart"
+        confirmLabel={community_machines_action_restart()}
         confirmTestId="bot-reset-confirm"
         onConfirm={controller.resetConfirmedBot}
       />
@@ -144,9 +156,13 @@ export function renderBotListOverlaySlots(
         alert
         open={!!controller.confirmResetMachine}
         onOpenChange={(open) => !open && controller.setConfirmResetMachine(null)}
-        title={`Restart all bots on ${controller.confirmResetMachine ? controller.machineName(controller.confirmResetMachine) : "this machine"}?`}
+        title={community_bots_list_restart_all_title({
+          machine: controller.confirmResetMachine
+            ? controller.machineName(controller.confirmResetMachine)
+            : community_machines_this_computer(),
+        })}
         description={community_bots_list_restart_all_desc()}
-        confirmLabel="Restart all"
+        confirmLabel={community_bots_list_restart_all()}
         confirmTestId="machine-reset-all-confirm"
         onConfirm={controller.resetConfirmedMachine}
       />

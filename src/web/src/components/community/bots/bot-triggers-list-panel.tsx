@@ -1,19 +1,59 @@
 "use client"
 
+import { agents_detail_cta_connect } from "#paraglide/messages/agents_detail_cta_connect"
+import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { common_email } from "#paraglide/messages/common_email"
+import {
+  community_bots_local_triggers_delete_action,
+} from "#paraglide/messages/community_bots_local_triggers_delete_action"
+import {
+  community_bots_local_triggers_status_paused,
+} from "#paraglide/messages/community_bots_local_triggers_status_paused"
+import { community_bots_trigger_add_key } from "#paraglide/messages/community_bots_trigger_add_key"
+import { community_bots_trigger_allow } from "#paraglide/messages/community_bots_trigger_allow"
+import { community_bots_trigger_allowing } from "#paraglide/messages/community_bots_trigger_allowing"
 import { community_bots_trigger_categories_label } from "#paraglide/messages/community_bots_trigger_categories_label"
+import { community_bots_trigger_connect_app } from "#paraglide/messages/community_bots_trigger_connect_app"
+import { community_bots_trigger_connect_email } from "#paraglide/messages/community_bots_trigger_connect_email"
+import { community_bots_trigger_connect_im } from "#paraglide/messages/community_bots_trigger_connect_im"
 import { community_bots_trigger_connected } from "#paraglide/messages/community_bots_trigger_connected"
 import { community_bots_trigger_connection_error } from "#paraglide/messages/community_bots_trigger_connection_error"
+import { community_bots_trigger_empty_email } from "#paraglide/messages/community_bots_trigger_empty_email"
+import { community_bots_trigger_empty_im } from "#paraglide/messages/community_bots_trigger_empty_im"
+import { community_bots_trigger_empty_webhook } from "#paraglide/messages/community_bots_trigger_empty_webhook"
+import { community_bots_trigger_enable_aria } from "#paraglide/messages/community_bots_trigger_enable_aria"
 import { community_bots_trigger_history } from "#paraglide/messages/community_bots_trigger_history"
 import { community_bots_trigger_history_error } from "#paraglide/messages/community_bots_trigger_history_error"
 import { community_bots_trigger_history_loading } from "#paraglide/messages/community_bots_trigger_history_loading"
+import { community_bots_trigger_limit_reached } from "#paraglide/messages/community_bots_trigger_limit_reached"
+import { community_bots_trigger_pause_aria } from "#paraglide/messages/community_bots_trigger_pause_aria"
+import { community_bots_trigger_qr_rescan } from "#paraglide/messages/community_bots_trigger_qr_rescan"
+import { community_bots_trigger_recent_emails } from "#paraglide/messages/community_bots_trigger_recent_emails"
+import { community_bots_trigger_recent_messages } from "#paraglide/messages/community_bots_trigger_recent_messages"
+import { community_bots_trigger_recent_triggers } from "#paraglide/messages/community_bots_trigger_recent_triggers"
+import { community_bots_trigger_refresh_history } from "#paraglide/messages/community_bots_trigger_refresh_history"
+import { community_bots_trigger_reset_link } from "#paraglide/messages/community_bots_trigger_reset_link"
+import { community_bots_trigger_scan_qr } from "#paraglide/messages/community_bots_trigger_scan_qr"
+import { community_bots_trigger_send_test } from "#paraglide/messages/community_bots_trigger_send_test"
 import { community_bots_trigger_sender_allowed } from "#paraglide/messages/community_bots_trigger_sender_allowed"
+import { community_bots_trigger_status_expired } from "#paraglide/messages/community_bots_trigger_status_expired"
+import {
+  community_bots_trigger_status_finish_setup,
+} from "#paraglide/messages/community_bots_trigger_status_finish_setup"
+import { community_bots_trigger_status_offline } from "#paraglide/messages/community_bots_trigger_status_offline"
+import {
+  community_bots_trigger_status_pair_account,
+} from "#paraglide/messages/community_bots_trigger_status_pair_account"
+import { community_bots_trigger_status_scan } from "#paraglide/messages/community_bots_trigger_status_scan"
 import { community_bots_triggers_apps_desc } from "#paraglide/messages/community_bots_triggers_apps_desc"
 import { community_bots_triggers_email_desc } from "#paraglide/messages/community_bots_triggers_email_desc"
 import { community_bots_triggers_im_desc } from "#paraglide/messages/community_bots_triggers_im_desc"
 import { community_bots_triggers_tab_apps } from "#paraglide/messages/community_bots_triggers_tab_apps"
 import { community_bots_triggers_tab_messaging } from "#paraglide/messages/community_bots_triggers_tab_messaging"
+import { community_machines_action_reconnect } from "#paraglide/messages/community_machines_action_reconnect"
+import { home_demo_edit } from "#paraglide/messages/home_demo_edit"
+import { tools_audit_error } from "#paraglide/messages/tools_audit_error"
 import type { ReactNode } from "react"
 import {
   BOT_WEBHOOK_MAX_PER_BOT,
@@ -83,15 +123,15 @@ const STATUS_DOT_CLASS: Record<BotWebhookDelivery["status"], string> = {
 
 const CONNECTION_STATUS_BADGE: Record<
   Exclude<BotWebhookSummary["connectionStatus"], "connected">,
-  { label: string; tone?: "warning" | "destructive" }
+  { readonly label: string; tone?: "warning" | "destructive" }
 > = {
-  paused: { label: "Paused" },
-  setup_required: { label: "Finish setup" },
-  pairing_required: { label: "Pair account" },
-  scan_required: { label: "Scan to connect" },
-  session_expired: { label: "Sign-in expired", tone: "warning" },
-  machine_offline: { label: "Machine offline", tone: "warning" },
-  error: { label: "Error", tone: "destructive" },
+  paused: { get label() { return community_bots_local_triggers_status_paused() } },
+  setup_required: { get label() { return community_bots_trigger_status_finish_setup() } },
+  pairing_required: { get label() { return community_bots_trigger_status_pair_account() } },
+  scan_required: { get label() { return community_bots_trigger_status_scan() } },
+  session_expired: { get label() { return community_bots_trigger_status_expired() }, tone: "warning" },
+  machine_offline: { get label() { return community_bots_trigger_status_offline() }, tone: "warning" },
+  error: { get label() { return tools_audit_error() }, tone: "destructive" },
 }
 
 export function formatDeliveryError(error: string | null): string | null {
@@ -240,14 +280,18 @@ export function BotTriggerHistoryList<T extends BotTriggerDisplayItem = BotWebho
     <div className="space-y-3 rounded-lg bg-muted/40 p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-muted-foreground">
-          {isIm ? "Recent messages" : isEmail ? "Recent emails" : "Recent triggers"}
+          {isIm
+            ? community_bots_trigger_recent_messages()
+            : isEmail
+              ? community_bots_trigger_recent_emails()
+              : community_bots_trigger_recent_triggers()}
         </span>
         <IconButton
           type="button"
           variant="ghost"
           size="icon-sm"
           className="size-8 text-muted-foreground hover:text-foreground"
-          tooltip="Refresh history"
+          tooltip={community_bots_trigger_refresh_history()}
           disabled={isRefreshing}
           onClick={() => { onRefresh?.() }}
         >
@@ -269,10 +313,10 @@ export function BotTriggerHistoryList<T extends BotTriggerDisplayItem = BotWebho
       ) : deliveries.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           {isIm
-            ? `No messages yet. Message your bot in ${meta.label} to verify the connection.`
+            ? community_bots_trigger_empty_im({ provider: meta.label })
             : isEmail
-              ? "No emails yet. New messages from allowed senders will appear here."
-              : "No triggers yet. Click Send test to verify it works."}
+              ? community_bots_trigger_empty_email()
+              : community_bots_trigger_empty_webhook()}
         </p>
       ) : (
         <ul className="flex flex-col gap-4">
@@ -344,7 +388,7 @@ export function BotTriggerHistoryList<T extends BotTriggerDisplayItem = BotWebho
                         onClick={() => { void onAllowSender?.(webhook, senderId) }}
                       >
                         <UserPlus className="size-3.5" aria-hidden />
-                        {allowingThis ? "Allowing…" : "Allow"}
+                        <span>{allowingThis ? community_bots_trigger_allowing() : community_bots_trigger_allow()}</span>
                       </Button>
                     ) : alreadyAllowed ? (
                       <span className="shrink-0 text-xs text-status-online">
@@ -488,17 +532,19 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
               disabled={atLimit && activeTab !== "webhook"}
               title={
                 atLimit && activeTab !== "webhook"
-                  ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.`
+                  ? community_bots_trigger_limit_reached({ max: BOT_WEBHOOK_MAX_PER_BOT })
                   : undefined
               }
               onClick={() => actions?.onOpenCreate?.(activeTab)}
             >
               <Plus className="size-4" aria-hidden />
-              {activeTab === "im"
-                ? "Connect messaging"
-                : activeTab === "email"
-                  ? "Connect email"
-                  : "Connect an app"}
+              <span>
+                {activeTab === "im"
+                  ? community_bots_trigger_connect_im()
+                  : activeTab === "email"
+                    ? community_bots_trigger_connect_email()
+                    : community_bots_trigger_connect_app()}
+              </span>
             </Button>
           </div>
 
@@ -516,9 +562,22 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                   webhook.connectionStatus === "session_expired" ||
                   webhook.connectionStatus === "error")
               const primaryAction = needsQr
-                ? { icon: Smartphone, label: webhook.connectionStatus === "scan_required" ? "Scan QR" : "Re-scan QR", testId: tid.botImRescan(webhook.id), onClick: () => actions?.onOpenQr?.(webhook) }
+                ? {
+                    icon: Smartphone,
+                    label:
+                      webhook.connectionStatus === "scan_required"
+                        ? community_bots_trigger_scan_qr()
+                        : community_bots_trigger_qr_rescan(),
+                    testId: tid.botImRescan(webhook.id),
+                    onClick: () => actions?.onOpenQr?.(webhook),
+                  }
                 : isIm && !isWeChat && webhook.connectionStatus === "pairing_required"
-                  ? { icon: KeyRound, label: "Pair account", testId: tid.botImPairOpen(webhook.id), onClick: () => actions?.onOpenPair?.(webhook) }
+                  ? {
+                      icon: KeyRound,
+                      label: community_bots_trigger_status_pair_account(),
+                      testId: tid.botImPairOpen(webhook.id),
+                      onClick: () => actions?.onOpenPair?.(webhook),
+                    }
                   : isEmail &&
                     (webhook.connectionStatus === "setup_required" ||
                       webhook.connectionStatus === "session_expired" ||
@@ -527,13 +586,22 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                         icon: KeyRound,
                         label:
                           webhook.connectionStatus === "setup_required"
-                            ? `Connect ${BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)].label}`
-                            : "Reconnect",
+                            ? agents_detail_cta_connect({
+                                name: BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)].label,
+                              })
+                            : community_machines_action_reconnect(),
                         testId: undefined,
                         onClick: () => actions?.onEdit?.(webhook),
                       }
                     : webhook.connectionStatus === "setup_required"
-                      ? { icon: KeyRound, label: isIm ? "Finish setup" : "Add key", testId: undefined, onClick: () => actions?.onEdit?.(webhook) }
+                      ? {
+                          icon: KeyRound,
+                          label: isIm
+                            ? community_bots_trigger_status_finish_setup()
+                            : community_bots_trigger_add_key(),
+                          testId: undefined,
+                          onClick: () => actions?.onEdit?.(webhook),
+                        }
                       : null
 
               return (
@@ -557,7 +625,11 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                       data-testid={tid.botWebhookToggle(webhook.id)}
                       checked={webhook.enabled}
                       disabled={togglingWebhookId === webhook.id}
-                      aria-label={webhook.enabled ? `Pause ${webhook.name}` : `Enable ${webhook.name}`}
+                      aria-label={
+                        webhook.enabled
+                          ? community_bots_trigger_pause_aria({ name: webhook.name })
+                          : community_bots_trigger_enable_aria({ name: webhook.name })
+                      }
                       onCheckedChange={(checked) => { void actions?.onToggleEnabled?.(webhook, checked) }}
                     />
                   </div>
@@ -572,7 +644,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                     {!isIm && !isEmail ? (
                       <Button type="button" variant="ghost" size="sm" className={cn(ACTION_BTN_CLASS, "text-muted-foreground hover:text-foreground")} data-testid={tid.botWebhookTest(webhook.id)} disabled={testingThis} onClick={() => { void actions?.onSendTest?.(webhook) }}>
                         <Play className="size-3.5" aria-hidden />
-                        {testingThis ? "Sending…" : "Send test"}
+                        <span>{testingThis ? auth_state_sending() : community_bots_trigger_send_test()}</span>
                       </Button>
                     ) : null}
                     <Button
@@ -591,13 +663,37 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                       <span>{community_bots_trigger_history()}</span>
                     </Button>
                     <div className="ml-auto flex shrink-0 items-center gap-0.5">
-                      <TriggerRowIconAction tooltip="Edit" ariaLabel={`Edit ${webhook.name}`} testId={tid.botWebhookEdit(webhook.id)} icon={Pencil} onClick={() => actions?.onEdit?.(webhook)} />
+                      <TriggerRowIconAction
+                        tooltip={home_demo_edit()}
+                        ariaLabel={`Edit ${webhook.name}`}
+                        testId={tid.botWebhookEdit(webhook.id)}
+                        icon={Pencil}
+                        onClick={() => actions?.onEdit?.(webhook)}
+                      />
                       {isWeChat && !needsQr ? (
-                        <TriggerRowIconAction tooltip="Re-scan QR" ariaLabel={`Re-scan QR for ${webhook.name}`} icon={Smartphone} onClick={() => actions?.onOpenQr?.(webhook)} />
+                        <TriggerRowIconAction
+                          tooltip={community_bots_trigger_qr_rescan()}
+                          ariaLabel={`Re-scan QR for ${webhook.name}`}
+                          icon={Smartphone}
+                          onClick={() => actions?.onOpenQr?.(webhook)}
+                        />
                       ) : canRotateLink ? (
-                        <TriggerRowIconAction tooltip="Reset link" ariaLabel={`Reset link for ${webhook.name}`} testId={tid.botWebhookRotate(webhook.id)} icon={RotateCcw} onClick={() => actions?.onRotate?.(webhook)} />
+                        <TriggerRowIconAction
+                          tooltip={community_bots_trigger_reset_link()}
+                          ariaLabel={`Reset link for ${webhook.name}`}
+                          testId={tid.botWebhookRotate(webhook.id)}
+                          icon={RotateCcw}
+                          onClick={() => actions?.onRotate?.(webhook)}
+                        />
                       ) : null}
-                      <TriggerRowIconAction tooltip="Delete" ariaLabel={`Delete ${webhook.name}`} testId={tid.botWebhookDelete(webhook.id)} icon={Trash2} destructive onClick={() => actions?.onDelete?.(webhook)} />
+                      <TriggerRowIconAction
+                        tooltip={community_bots_local_triggers_delete_action()}
+                        ariaLabel={`Delete ${webhook.name}`}
+                        testId={tid.botWebhookDelete(webhook.id)}
+                        icon={Trash2}
+                        destructive
+                        onClick={() => actions?.onDelete?.(webhook)}
+                      />
                     </div>
                   </div>
 

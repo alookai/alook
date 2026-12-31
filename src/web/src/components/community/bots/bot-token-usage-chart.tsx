@@ -1,7 +1,21 @@
 "use client"
 
 import { common_action_next } from "#paraglide/messages/common_action_next"
+import { community_bots_token_usage_active_time } from "#paraglide/messages/community_bots_token_usage_active_time"
+import { community_bots_token_usage_by_agent } from "#paraglide/messages/community_bots_token_usage_by_agent"
+import { community_bots_token_usage_by_bot } from "#paraglide/messages/community_bots_token_usage_by_bot"
+import { community_bots_token_usage_by_machine } from "#paraglide/messages/community_bots_token_usage_by_machine"
+import { community_bots_token_usage_by_model } from "#paraglide/messages/community_bots_token_usage_by_model"
+import { community_bots_token_usage_empty_active } from "#paraglide/messages/community_bots_token_usage_empty_active"
+import {
+  community_bots_token_usage_empty_active_desc,
+} from "#paraglide/messages/community_bots_token_usage_empty_active_desc"
+import { community_bots_token_usage_empty_agent } from "#paraglide/messages/community_bots_token_usage_empty_agent"
 import { community_bots_token_usage_empty_body } from "#paraglide/messages/community_bots_token_usage_empty_body"
+import {
+  community_bots_token_usage_empty_breakdown_desc,
+} from "#paraglide/messages/community_bots_token_usage_empty_breakdown_desc"
+import { community_bots_token_usage_empty_model } from "#paraglide/messages/community_bots_token_usage_empty_model"
 import { community_bots_token_usage_empty_title } from "#paraglide/messages/community_bots_token_usage_empty_title"
 import { community_bots_token_usage_page } from "#paraglide/messages/community_bots_token_usage_page"
 import { community_bots_token_usage_prev } from "#paraglide/messages/community_bots_token_usage_prev"
@@ -11,6 +25,7 @@ import { community_bots_token_usage_total_title } from "#paraglide/messages/comm
 import { community_bots_token_usage_unattributed } from "#paraglide/messages/community_bots_token_usage_unattributed"
 import { tools_cost_usage_col_rank } from "#paraglide/messages/tools_cost_usage_col_rank"
 import { tools_cost_usage_col_share } from "#paraglide/messages/tools_cost_usage_col_share"
+import { tools_cost_usage_col_tokens } from "#paraglide/messages/tools_cost_usage_col_tokens"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useMemo } from "react"
 import { isPresenceOnline } from "@alook/shared"
@@ -48,15 +63,39 @@ type BoardTab = "bot" | "machine" | "agent" | "model"
 
 const BOARD_TABS: ReadonlyArray<{
   value: BoardTab
-  label: string
+  readonly label: string
   columnLabel: string
   countUnit: string
   icon: typeof BotIcon
 }> = [
-  { value: "bot", label: "By bot", columnLabel: "Bot", countUnit: "bots", icon: BotIcon },
-  { value: "machine", label: "By machine", columnLabel: "Machine", countUnit: "machines", icon: Monitor },
-  { value: "agent", label: "By AI agent", columnLabel: "AI agent", countUnit: "AI agents", icon: Terminal },
-  { value: "model", label: "By model", columnLabel: "Model", countUnit: "models", icon: Brain },
+  {
+    value: "bot",
+    get label() { return community_bots_token_usage_by_bot() },
+    columnLabel: "Bot",
+    countUnit: "bots",
+    icon: BotIcon,
+  },
+  {
+    value: "machine",
+    get label() { return community_bots_token_usage_by_machine() },
+    columnLabel: "Machine",
+    countUnit: "machines",
+    icon: Monitor,
+  },
+  {
+    value: "agent",
+    get label() { return community_bots_token_usage_by_agent() },
+    columnLabel: "AI agent",
+    countUnit: "AI agents",
+    icon: Terminal,
+  },
+  {
+    value: "model",
+    get label() { return community_bots_token_usage_by_model() },
+    columnLabel: "Model",
+    countUnit: "models",
+    icon: Brain,
+  },
 ]
 
 export { BotTokenUsageSkeleton } from "./bot-token-usage-skeleton"
@@ -251,15 +290,15 @@ export function BotTokenUsagePanel({
             </span>
             <p className="text-sm font-medium text-foreground">
               {boardTab === "bot"
-                ? "No active time recorded yet"
+                ? community_bots_token_usage_empty_active()
                 : boardTab === "agent"
-                  ? "No AI agent breakdown recorded yet"
-                  : "No model breakdown recorded yet"}
+                  ? community_bots_token_usage_empty_agent()
+                  : community_bots_token_usage_empty_model()}
             </p>
             <p className="max-w-sm text-xs text-muted-foreground">
               {boardTab === "bot"
-                ? "Active time counts work across your bots and their background tasks."
-                : "Update your machines on the Machines page to see usage by AI agent and model."}
+                ? community_bots_token_usage_empty_active_desc()
+                : community_bots_token_usage_empty_breakdown_desc()}
             </p>
           </div>
         ) : (
@@ -268,7 +307,9 @@ export function BotTokenUsagePanel({
             <span>{tools_cost_usage_col_rank()}</span>
             <span>{activeBoardMeta.columnLabel}</span>
             <span className="hidden text-right sm:block">{tools_cost_usage_col_share()}</span>
-            <span className="text-right">{isBotActiveTimeBoard ? "Active time" : "Tokens"}</span>
+            <span className="text-right">
+              {isBotActiveTimeBoard ? community_bots_token_usage_active_time() : tools_cost_usage_col_tokens()}
+            </span>
           </div>
 
           <div className="-mx-2 flex flex-col gap-1">

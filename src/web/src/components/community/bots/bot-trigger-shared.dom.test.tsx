@@ -8,6 +8,7 @@ import {
   DisclosureToggle,
   ExternalSecretSaveForm,
   ImPairingCodeWell,
+  ImProviderCredentialFields,
   TriggerProposalFilterDetails,
 } from "./bot-trigger-shared"
 import {
@@ -376,5 +377,296 @@ describe("BotTriggersListPanel mobile readability", () => {
     )
     expect(ui.getByRole("status", { name: "Loading trigger history" })).toBeInTheDocument()
     ui.unmount()
+  })
+
+  it("renders expired pairing copy, match-mode headers, and provider credential labels across modes", () => {
+    const expired = render(
+      <ImPairingCodeWell
+        sourceKey="tg-exp"
+        provider="telegram"
+        code={null}
+        isExpired={true}
+        botUsername="@alook_helper_bot"
+        refreshing={false}
+        refreshError={null}
+        onRefresh={vi.fn()}
+        codeTestId="pair-code"
+        refreshTestId="pair-refresh"
+      />,
+    )
+    expect(
+      expired.getByText("This pairing code expired. Generate a fresh 6-digit code to finish verifying."),
+    ).toBeInTheDocument()
+    expired.unmount()
+
+    const anyRules = render(
+      <TriggerProposalFilterDetails
+        mode="create"
+        payloadFilter={{ match: "any", rules: [{ path: "action", op: "eq", value: "opened" }] }}
+      />,
+    )
+    expect(anyRules.getByText("Match rules · Any")).toBeInTheDocument()
+    anyRules.rerender(
+      <TriggerProposalFilterDetails
+        mode="create"
+        payloadFilter={{ match: "all", rules: [{ path: "action", op: "eq", value: "opened" }] }}
+      />,
+    )
+    expect(anyRules.getByText("Match rules · All")).toBeInTheDocument()
+    anyRules.unmount()
+
+    const testIds = {
+      botToken: "tok",
+      signingSecret: "sig",
+      feishuAppId: "fid",
+      feishuAppSecret: "fsec",
+      feishuVerificationToken: "fver",
+      feishuEncryptKey: "fenc",
+    }
+    const values = {
+      botToken: "",
+      signingSecret: "",
+      feishuAppId: "",
+      feishuAppSecret: "",
+      feishuVerificationToken: "",
+      feishuEncryptKey: "",
+    }
+    const creds = render(
+      <ImProviderCredentialFields
+        provider="telegram"
+        mode="card"
+        isEdit={false}
+        disabled={false}
+        idPrefix="t1"
+        testIds={testIds}
+        values={values}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(creds.getByLabelText("Bot Token")).toBeInTheDocument()
+    creds.rerender(
+      <ImProviderCredentialFields
+        provider="telegram"
+        mode="card"
+        isEdit={true}
+        disabled={false}
+        idPrefix="t1"
+        testIds={testIds}
+        values={values}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(creds.getByLabelText("New Bot Token")).toBeInTheDocument()
+    creds.rerender(
+      <ImProviderCredentialFields
+        provider="telegram"
+        mode="sheet"
+        isEdit={true}
+        disabled={false}
+        idPrefix="t1"
+        hasOutboundCredentials={true}
+        testIds={testIds}
+        values={values}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(creds.getByLabelText("Replace Bot Token (optional)")).toHaveAttribute(
+      "placeholder",
+      "Leave blank to keep current token",
+    )
+    creds.rerender(
+      <ImProviderCredentialFields
+        provider="feishu"
+        mode="card"
+        isEdit={false}
+        disabled={false}
+        idPrefix="f1"
+        testIds={testIds}
+        values={values}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(creds.getByLabelText("App Secret")).toBeInTheDocument()
+    creds.rerender(
+      <ImProviderCredentialFields
+        provider="feishu"
+        mode="card"
+        isEdit={true}
+        disabled={false}
+        idPrefix="f1"
+        testIds={testIds}
+        values={values}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(creds.getByLabelText("App ID (optional)")).toBeInTheDocument()
+    expect(creds.getByLabelText("New App Secret (optional)")).toBeInTheDocument()
+    creds.rerender(
+      <ImProviderCredentialFields
+        provider="feishu"
+        mode="sheet"
+        isEdit={true}
+        disabled={false}
+        idPrefix="f1"
+        hasOutboundCredentials={true}
+        testIds={testIds}
+        values={values}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(creds.getByLabelText("Replace App Secret (optional)")).toHaveAttribute(
+      "placeholder",
+      "Leave blank to keep current secret",
+    )
+    creds.rerender(
+      <ImProviderCredentialFields
+        provider="slack"
+        mode="card"
+        isEdit={false}
+        disabled={false}
+        idPrefix="s1"
+        testIds={testIds}
+        values={values}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(creds.getByLabelText("Signing Secret")).toBeInTheDocument()
+    expect(creds.getByLabelText("Bot User OAuth Token (xoxb-...)")).toBeInTheDocument()
+    creds.rerender(
+      <ImProviderCredentialFields
+        provider="slack"
+        mode="card"
+        isEdit={true}
+        disabled={false}
+        idPrefix="s1"
+        testIds={testIds}
+        values={values}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(creds.getByLabelText("New Signing Secret (optional)")).toBeInTheDocument()
+    expect(creds.getByLabelText("New Bot Token (xoxb-..., optional)")).toBeInTheDocument()
+    creds.rerender(
+      <ImProviderCredentialFields
+        provider="slack"
+        mode="sheet"
+        isEdit={true}
+        disabled={false}
+        idPrefix="s1"
+        hasSigningSecret={true}
+        hasOutboundCredentials={true}
+        testIds={testIds}
+        values={values}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(creds.getByLabelText("Replace Signing Secret (optional)")).toHaveAttribute(
+      "placeholder",
+      "Leave blank to keep current secret",
+    )
+    expect(creds.getByLabelText("Replace Bot User OAuth Token (optional)")).toHaveAttribute(
+      "placeholder",
+      "Leave blank to keep current token",
+    )
+    creds.unmount()
+  })
+
+  it("renders status badges, empty histories, and primary actions across trigger categories", () => {
+    const onEdit = vi.fn()
+    const onOpenQr = vi.fn()
+    const imList = render(
+      <BotTriggersListPanel
+        botName="Maia"
+        activeTab="im"
+        imTriggers={[
+          { ...sampleItem("im-paused", "im"), enabled: false, connectionStatus: "paused" },
+          { ...sampleItem("im-setup", "im"), connectionStatus: "setup_required" },
+          { ...sampleItem("wc-scan", "im"), provider: "wechat", connectionStatus: "scan_required" },
+          {
+            ...sampleItem("wc-ok", "im"),
+            name: "WeChat Connected",
+            provider: "wechat",
+            connectionStatus: "connected",
+          },
+          {
+            ...sampleItem("wc-off", "im"),
+            name: "WeChat Offline",
+            provider: "wechat",
+            connectionStatus: "machine_offline",
+          },
+        ]}
+        emailTriggers={[
+          { ...sampleItem("em-setup", "email"), connectionStatus: "setup_required" },
+        ]}
+        webhookTriggers={[
+          { ...sampleItem("wh-setup", "webhook"), connectionStatus: "setup_required" },
+        ]}
+        actions={{ onEdit, onOpenQr }}
+      />,
+    )
+    expect(imList.getByText("Paused")).toBeInTheDocument()
+    expect(imList.getByText("Scan to connect")).toBeInTheDocument()
+    expect(imList.getByText("Machine offline")).toBeInTheDocument()
+    expect(imList.getByRole("switch", { name: "Enable im trigger" })).toBeInTheDocument()
+    fireEvent.click(imList.getByRole("button", { name: "Finish setup" }))
+    fireEvent.click(imList.getByRole("button", { name: "Scan QR" }))
+    fireEvent.click(imList.getByRole("button", { name: "Re-scan QR for WeChat Connected" }))
+    expect(onEdit).toHaveBeenCalledTimes(1)
+    expect(onOpenQr).toHaveBeenCalledTimes(2)
+
+    imList.rerender(
+      <BotTriggersListPanel
+        botName="Maia"
+        activeTab="email"
+        imTriggers={[]}
+        emailTriggers={[
+          { ...sampleItem("em-setup", "email"), connectionStatus: "setup_required" },
+        ]}
+        webhookTriggers={[]}
+        actions={{ onEdit }}
+      />,
+    )
+    expect(imList.getByRole("button", { name: "Connect Gmail" })).toBeInTheDocument()
+
+    imList.rerender(
+      <BotTriggersListPanel
+        botName="Maia"
+        activeTab="webhook"
+        imTriggers={[]}
+        emailTriggers={[]}
+        webhookTriggers={[
+          { ...sampleItem("wh-setup", "webhook"), connectionStatus: "setup_required" },
+        ]}
+        actions={{ onEdit }}
+      />,
+    )
+    expect(imList.getByRole("button", { name: "Add key" })).toBeInTheDocument()
+    imList.unmount()
+
+    const emptyIm = render(
+      <BotTriggerHistoryList
+        webhook={sampleItem("im-empty", "im")}
+        deliveries={[]}
+        isLoading={false}
+        isError={false}
+      />,
+    )
+    expect(emptyIm.getByText("Recent messages")).toBeInTheDocument()
+    expect(
+      emptyIm.getByText("No messages yet. Message your bot in Telegram to verify the connection."),
+    ).toBeInTheDocument()
+    emptyIm.rerender(
+      <BotTriggerHistoryList
+        webhook={sampleItem("em-empty", "email")}
+        deliveries={[]}
+        isLoading={false}
+        isError={false}
+      />,
+    )
+    expect(emptyIm.getByText("Recent emails")).toBeInTheDocument()
+    expect(
+      emptyIm.getByText("No emails yet. New messages from allowed senders will appear here."),
+    ).toBeInTheDocument()
+    emptyIm.unmount()
   })
 })

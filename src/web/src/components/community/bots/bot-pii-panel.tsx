@@ -7,6 +7,7 @@ import {
 import { community_bots_pii_filters_desc } from "#paraglide/messages/community_bots_pii_filters_desc"
 import { community_bots_pii_filters_heading } from "#paraglide/messages/community_bots_pii_filters_heading"
 import { community_bots_pii_info_title } from "#paraglide/messages/community_bots_pii_info_title"
+import { community_bots_pii_local_filters } from "#paraglide/messages/community_bots_pii_local_filters"
 import { community_bots_pii_playground_desc } from "#paraglide/messages/community_bots_pii_playground_desc"
 import { community_bots_pii_playground_heading } from "#paraglide/messages/community_bots_pii_playground_heading"
 import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
@@ -128,8 +129,8 @@ export function buildPiiPrivacyShellConfig(): PrivacyPanelShellConfig {
         title={community_bots_pii_info_title()}
         flowLabel="Bot to local filters to Alook"
         steps={[
-          { icon: Bot, label: "Bot" },
-          { icon: Shield, label: "Local filters", emphasized: true },
+          { icon: Bot, label: community_bots_privacy_bot_label() },
+          { icon: Shield, label: community_bots_pii_local_filters(), emphasized: true },
           { icon: MessageSquare, label: "Alook" },
         ]}
         bullets={[

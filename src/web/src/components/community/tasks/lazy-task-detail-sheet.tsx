@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useContext } from "react"
+import { community_bots_tasks_detail_title } from "#paraglide/messages/community_bots_tasks_detail_title"
 import { QueryClientContext } from "@tanstack/react-query"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { useDesktopPaneItem, useDesktopPaneRequest, useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
@@ -41,7 +42,7 @@ export function LazyTaskDetailSheet() {
     key: `task:${messageId}`,
     title: cachedTask
       ? formatTaskPlainText(cachedTask.title, cachedTask.participants.map((p) => p.botName))
-      : "Task",
+      : community_bots_tasks_detail_title(),
     icon: "tasks",
     ...(cachedTask ? {
       scope: {

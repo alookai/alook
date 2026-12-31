@@ -1,4 +1,8 @@
 import type { ReactNode } from "react"
+import { community_billing_upgrade_view_plan } from "#paraglide/messages/community_billing_upgrade_view_plan"
+import { community_bots_summary_aria } from "#paraglide/messages/community_bots_summary_aria"
+import { community_bots_summary_loading_aria } from "#paraglide/messages/community_bots_summary_loading_aria"
+import { community_shell_rail_bots } from "#paraglide/messages/community_shell_rail_bots"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ArrowRight } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -73,8 +77,13 @@ export function BotActiveSummary({ summary, isFounder = false, onViewPlan }: { s
             disabled={!summary}
             aria-label={
               summary
-                ? `Bots: ${total} of ${summary.limit} used, ${active} active, ${planName} plan`
-                : "Bots loading"
+                ? community_bots_summary_aria({
+                    total,
+                    limit: summary.limit,
+                    active,
+                    planName: planName ?? "",
+                  })
+                : community_bots_summary_loading_aria()
             }
             className={CAPACITY_USAGE_TRIGGER_CLASS}
           >
@@ -83,20 +92,30 @@ export function BotActiveSummary({ summary, isFounder = false, onViewPlan }: { s
               summary={summary}
               inUse={active}
               isFounder={isFounder}
-              loadingLabel="Bots"
+              loadingLabel={community_shell_rail_bots()}
             />
           </button>
         }
       />
       <PopoverContent className="w-64 overflow-hidden p-0" side="bottom" align="start">
         <CapacityUsagePopoverBody
-          heading="Bots"
+          heading={community_shell_rail_bots()}
           planName={planName}
           inUse={total}
           limit={limit}
           inUseAriaLabel={`${total} of ${limit} bot slots used`}
           ownedLabel={`${active} active · ${total} ${total === 1 ? "bot" : "bots"} owned`}
-          footer={onViewPlan && <PopoverClose onClick={onViewPlan} render={<Button variant="ghost" size="sm" className="-mx-2 min-h-11 justify-between sm:min-h-8" />}>View plan<ArrowRight className="size-3.5" /></PopoverClose>}
+          footer={onViewPlan && (
+            <PopoverClose
+              onClick={onViewPlan}
+              render={
+                <Button variant="ghost" size="sm" className="-mx-2 min-h-11 justify-between sm:min-h-8" />
+              }
+            >
+              <span>{community_billing_upgrade_view_plan()}</span>
+              <ArrowRight className="size-3.5" />
+            </PopoverClose>
+          )}
         />
       </PopoverContent>
     </Popover>

@@ -7,21 +7,43 @@ import {
 import { community_bots_webhook_cooldown_badge } from "#paraglide/messages/community_bots_webhook_cooldown_badge"
 import { community_bots_webhook_cooldown_disabled } from "#paraglide/messages/community_bots_webhook_cooldown_disabled"
 import { community_bots_webhook_cooldown_label } from "#paraglide/messages/community_bots_webhook_cooldown_label"
+import {
+  community_bots_webhook_cooldown_range_error,
+} from "#paraglide/messages/community_bots_webhook_cooldown_range_error"
 import { community_bots_webhook_duplicates_hint } from "#paraglide/messages/community_bots_webhook_duplicates_hint"
+import {
+  community_bots_webhook_events_default_hint,
+} from "#paraglide/messages/community_bots_webhook_events_default_hint"
+import {
+  community_bots_webhook_events_default_ph,
+} from "#paraglide/messages/community_bots_webhook_events_default_ph"
 import { community_bots_webhook_events_label } from "#paraglide/messages/community_bots_webhook_events_label"
 import {
   community_bots_webhook_events_placeholder,
 } from "#paraglide/messages/community_bots_webhook_events_placeholder"
+import { community_bots_webhook_exists_false } from "#paraglide/messages/community_bots_webhook_exists_false"
+import { community_bots_webhook_exists_true } from "#paraglide/messages/community_bots_webhook_exists_true"
 import { community_bots_webhook_field_name } from "#paraglide/messages/community_bots_webhook_field_name"
 import { community_bots_webhook_group_by_label } from "#paraglide/messages/community_bots_webhook_group_by_label"
 import { community_bots_webhook_limit_duplicates } from "#paraglide/messages/community_bots_webhook_limit_duplicates"
 import { community_bots_webhook_match_all } from "#paraglide/messages/community_bots_webhook_match_all"
 import { community_bots_webhook_match_any } from "#paraglide/messages/community_bots_webhook_match_any"
 import { community_bots_webhook_match_mode_label } from "#paraglide/messages/community_bots_webhook_match_mode_label"
+import { community_bots_webhook_match_rule_many } from "#paraglide/messages/community_bots_webhook_match_rule_many"
+import { community_bots_webhook_match_rule_one } from "#paraglide/messages/community_bots_webhook_match_rule_one"
 import { community_bots_webhook_match_rules_hint } from "#paraglide/messages/community_bots_webhook_match_rules_hint"
 import {
   community_bots_webhook_match_rules_label,
 } from "#paraglide/messages/community_bots_webhook_match_rules_label"
+import { community_bots_webhook_op_in } from "#paraglide/messages/community_bots_webhook_op_in"
+import { community_bots_webhook_op_neq } from "#paraglide/messages/community_bots_webhook_op_neq"
+import { community_bots_webhook_op_not_in } from "#paraglide/messages/community_bots_webhook_op_not_in"
+import { community_bots_webhook_remove_rule } from "#paraglide/messages/community_bots_webhook_remove_rule"
+import { community_bots_webhook_remove_rule_aria } from "#paraglide/messages/community_bots_webhook_remove_rule_aria"
+import { community_bots_webhook_rule_field_aria } from "#paraglide/messages/community_bots_webhook_rule_field_aria"
+import { community_bots_webhook_rule_value_aria } from "#paraglide/messages/community_bots_webhook_rule_value_aria"
+import { community_bots_webhook_rule_value_ph } from "#paraglide/messages/community_bots_webhook_rule_value_ph"
+import { community_bots_webhook_rule_values_aria } from "#paraglide/messages/community_bots_webhook_rule_values_aria"
 import { community_bots_webhook_rules_limit } from "#paraglide/messages/community_bots_webhook_rules_limit"
 import { useId } from "react"
 import {
@@ -53,19 +75,23 @@ import { tid } from "@/lib/community/testids"
 import { BotSelectMenuContent, BotSelectMenuItem } from "./bot-select-menu"
 import { TRIGGER_CONTROL_CLASS as control } from "./bot-trigger-shared"
 
-const OPERATOR_ITEMS: ReadonlyArray<{ value: BotWebhookPayloadFilterOperator; label: string }> = [
-  { value: "eq", label: "equals" },
-  { value: "neq", label: "does not equal" },
-  { value: "in", label: "is one of" },
-  { value: "not_in", label: "is not one of" },
-  { value: "contains", label: "contains" },
-  { value: "exists", label: "exists" },
-]
+function getOperatorItems(): ReadonlyArray<{ value: BotWebhookPayloadFilterOperator; label: string }> {
+  return [
+    { value: "eq", label: "equals" },
+    { value: "neq", label: community_bots_webhook_op_neq() },
+    { value: "in", label: community_bots_webhook_op_in() },
+    { value: "not_in", label: community_bots_webhook_op_not_in() },
+    { value: "contains", label: "contains" },
+    { value: "exists", label: "exists" },
+  ]
+}
 
-const EXISTS_ITEMS = [
-  { value: "true", label: "Exists" },
-  { value: "false", label: "Missing" },
-] as const
+function getExistsItems() {
+  return [
+    { value: "true", label: community_bots_webhook_exists_true() },
+    { value: "false", label: community_bots_webhook_exists_false() },
+  ] as const
+}
 
 const EVENT_PLACEHOLDERS: Partial<Record<BotWebhookProvider, string>> = {
   github: "workflow_run.completed, pull_request.opened",
@@ -241,7 +267,9 @@ export function BotWebhookFilterBadges({
       {events.length > 3 ? <span className="text-xs text-muted-foreground">+{events.length - 3} more</span> : null}
       {ruleCount > 0 ? (
         <Badge variant="secondary" className="max-w-full truncate font-normal">
-          {ruleCount} {ruleCount === 1 ? "match rule" : "match rules"}
+          {ruleCount === 1
+            ? community_bots_webhook_match_rule_one({ count: ruleCount })
+            : community_bots_webhook_match_rule_many({ count: ruleCount })}
         </Badge>
       ) : null}
       {webhook.coalesce ? (
@@ -297,7 +325,7 @@ function PayloadRuleRow({
             {...MONO_FIELD_PROPS}
             id={pathInputId}
             data-testid={tid.botWebhookPayloadFilterPath(index)}
-            aria-label={`Rule ${index + 1} field name`}
+            aria-label={community_bots_webhook_rule_field_aria({ index: index + 1 })}
             aria-invalid={Boolean(pathErr)}
             value={rule.path}
             onChange={(e) => onUpdate({ path: e.target.value })}
@@ -307,8 +335,8 @@ function PayloadRuleRow({
             className={`${control} min-w-0 flex-1 font-mono text-xs`}
           />
           <IconButton
-            type="button" variant="ghost" size="icon-sm" tooltip="Remove rule"
-            aria-label={`Remove rule ${index + 1}`}
+            type="button" variant="ghost" size="icon-sm" tooltip={community_bots_webhook_remove_rule()}
+            aria-label={community_bots_webhook_remove_rule_aria({ index: index + 1 })}
             data-testid={tid.botWebhookPayloadFilterRemove(index)}
             disabled={disabled}
             className="size-11 shrink-0 text-muted-foreground hover:text-destructive sm:size-8"
@@ -322,7 +350,7 @@ function PayloadRuleRow({
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
         <RuleSelect
-          items={OPERATOR_ITEMS} value={rule.op} disabled={disabled}
+          items={getOperatorItems()} value={rule.op} disabled={disabled}
           testId={tid.botWebhookPayloadFilterOp(index)} ariaLabel={`Rule ${index + 1} operator`}
           className={`${RULE_SELECT_CONTROL_CLASS} w-full shrink-0 text-xs sm:w-38`}
           onChange={(op) => onUpdate({ op })}
@@ -330,7 +358,7 @@ function PayloadRuleRow({
         <div className="min-w-0 flex-1">
           {rule.op === "exists" ? (
             <RuleSelect
-              items={EXISTS_ITEMS} value={rule.existsValue ? "true" : "false"} disabled={disabled}
+              items={getExistsItems()} value={rule.existsValue ? "true" : "false"} disabled={disabled}
               testId={tid.botWebhookPayloadFilterValue(index)} ariaLabel={`Rule ${index + 1} existence`}
               className={`${RULE_SELECT_CONTROL_CLASS} w-full text-xs`}
               onChange={(next) => onUpdate({ existsValue: next === "true" })}
@@ -340,7 +368,7 @@ function PayloadRuleRow({
               <Textarea
                 {...MONO_FIELD_PROPS}
                 data-testid={tid.botWebhookPayloadFilterValue(index)}
-                aria-label={`Rule ${index + 1} values`}
+                aria-label={community_bots_webhook_rule_values_aria({ index: index + 1 })}
                 rows={2}
                 value={rule.value}
                 onChange={(e) => onUpdate({ value: e.target.value })}
@@ -356,10 +384,10 @@ function PayloadRuleRow({
             <Input
               {...MONO_FIELD_PROPS}
               data-testid={tid.botWebhookPayloadFilterValue(index)}
-              aria-label={`Rule ${index + 1} value`}
+              aria-label={community_bots_webhook_rule_value_aria({ index: index + 1 })}
               value={rule.value}
               onChange={(e) => onUpdate({ value: e.target.value })}
-              placeholder={rule.op === "contains" ? "deploy" : "Cache Cleanup"}
+              placeholder={rule.op === "contains" ? "deploy" : community_bots_webhook_rule_value_ph()}
               maxLength={BOT_WEBHOOK_PAYLOAD_FILTER_VALUE_MAX_LENGTH}
               disabled={disabled}
               className={`${control} font-mono text-xs`}
@@ -399,13 +427,11 @@ export function BotWebhookFilterFields({
           {...MONO_FIELD_PROPS}
           id="bot-webhook-event-filter" data-testid={tid.botWebhookEventFilterInput} rows={2}
           value={eventFilterText} onChange={(e) => onEventFilterChange(e.target.value)}
-          placeholder={EVENT_PLACEHOLDERS[provider] ?? "deploy.failed, alert"}
+          placeholder={EVENT_PLACEHOLDERS[provider] ?? community_bots_webhook_events_default_ph()}
           disabled={disabled} className="font-mono text-xs"
         />
         <p className="text-xs leading-5 text-muted-foreground">
-          {EVENT_HINTS[provider]
-            ?? "Enter event names separated by commas or new lines (e.g. deploy.failed or deploy). "
-              + "Leave blank to allow all events."}
+          {EVENT_HINTS[provider] ?? community_bots_webhook_events_default_hint()}
         </p>
       </div>
 
@@ -516,7 +542,10 @@ export function BotWebhookFilterFields({
             />
             {windowError || missingWindowForKeyPath ? (
               <p role="alert" className="text-xs leading-4 text-destructive">
-                {windowError ?? `Set ${BOT_WEBHOOK_COALESCE_MIN_WINDOW_SEC}–${BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC}s cooldown`}
+                {windowError ?? community_bots_webhook_cooldown_range_error({
+                  min: BOT_WEBHOOK_COALESCE_MIN_WINDOW_SEC,
+                  max: BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC,
+                })}
               </p>
             ) : null}
           </div>

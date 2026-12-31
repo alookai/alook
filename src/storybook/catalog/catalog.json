@@ -3061,6 +3061,27 @@
       "reason": "Extracted trigger delivery history wrapper rendered inside BotWebhooksSheet when a trigger row expands History."
     },
     {
+      "source": "src/web/src/components/community/bots/bot-trigger-primitives.tsx",
+      "application": "Web",
+      "candidates": [
+        "DisclosureToggle",
+        "MonoInputField",
+        "SetupStepsList"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--bots-models-and-privacy",
+          "region": "Activity and memberships > Triggers"
+        },
+        {
+          "story": "web-business-product-compositions--friends-profiles-and-approvals",
+          "region": "Bot trigger request specimens"
+        }
+      ],
+      "reason": "Leaf trigger form primitives extracted from bot-trigger-shared and reused by BotWebhooksSheet and BotTriggerRequestCard."
+    },
+    {
       "source": "src/web/src/components/community/bots/bot-trigger-provider-chooser.tsx",
       "application": "Web",
       "candidates": [
@@ -3080,12 +3101,9 @@
       "application": "Web",
       "candidates": [
         "CopyableWellField",
-        "DisclosureToggle",
         "ExternalSecretSaveForm",
         "ImPairingCodeWell",
         "ImProviderCredentialFields",
-        "MonoInputField",
-        "SetupStepsList",
         "TriggerProposalFilterDetails",
         "WeChatQrStage"
       ],
@@ -3163,14 +3181,28 @@
       "reason": "The authored story mounts BotWebhookFilterFields and BotWebhookFilterBadges directly with realistic multi-operator rules and coalescing configuration."
     },
     {
+      "source": "src/web/src/components/community/bots/bot-webhooks-reveal-panels.tsx",
+      "application": "Web",
+      "candidates": [
+        "CredentialsReveal",
+        "WeChatQrPanel"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--bots-models-and-privacy",
+          "region": "Activity and memberships > Triggers"
+        }
+      ],
+      "reason": "One-time credential reveal and WeChat QR panels extracted from BotWebhooksSheet."
+    },
+    {
       "source": "src/web/src/components/community/bots/bot-webhooks-sheet.tsx",
       "application": "Web",
       "candidates": [
         "BotWebhooksSheet",
         "BotWebhooksSheetContent",
-        "CredentialsReveal",
-        "TriggerForm",
-        "WeChatQrPanel"
+        "TriggerForm"
       ],
       "kind": "composition",
       "examples": [

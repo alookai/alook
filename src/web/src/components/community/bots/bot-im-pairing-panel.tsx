@@ -1,8 +1,14 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
+import { common_action_done } from "#paraglide/messages/common_action_done"
+import { community_bots_im_pairing_check_desc } from "#paraglide/messages/community_bots_im_pairing_check_desc"
+import { community_bots_im_pairing_linked_desc } from "#paraglide/messages/community_bots_im_pairing_linked_desc"
 import { community_bots_im_pairing_verified_desc } from "#paraglide/messages/community_bots_im_pairing_verified_desc"
 import { community_bots_im_pairing_verified_title } from "#paraglide/messages/community_bots_im_pairing_verified_title"
+import { community_bots_im_pairing_verify_title } from "#paraglide/messages/community_bots_im_pairing_verify_title"
+import { community_bots_trigger_ready_title } from "#paraglide/messages/community_bots_trigger_ready_title"
+import { community_shell_onboarding_skip } from "#paraglide/messages/community_shell_onboarding_skip"
 import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookSummary } from "@alook/shared"
 import { CircleCheck } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -102,13 +108,15 @@ export function ImPairingPanel({
         <div className="flex items-center gap-2">
           <WebhookProviderIcon provider={webhook.provider} className="size-5 shrink-0" />
           <h3 className="text-base font-medium">
-            {isPaired ? `${webhook.name} is ready` : `Verify ${webhook.name}`}
+            {isPaired
+              ? community_bots_trigger_ready_title({ name: webhook.name })
+              : community_bots_im_pairing_verify_title({ name: webhook.name })}
           </h3>
         </div>
         <p className="text-sm leading-6 text-muted-foreground">
           {isPaired
-            ? `Your ${meta.label} account is linked to ${botName}.`
-            : `Complete this quick check so only your messages can wake ${botName}.`}
+            ? community_bots_im_pairing_linked_desc({ platform: meta.label, botName })
+            : community_bots_im_pairing_check_desc({ botName })}
         </p>
       </div>
 
@@ -121,7 +129,7 @@ export function ImPairingPanel({
 
       <div className="flex justify-end gap-2">
         <Button type="button" variant={isPaired ? "default" : "ghost"} className={control} onClick={onDone}>
-          {isPaired ? "Done" : "Skip for now"}
+          {isPaired ? common_action_done() : community_shell_onboarding_skip()}
         </Button>
       </div>
     </section>

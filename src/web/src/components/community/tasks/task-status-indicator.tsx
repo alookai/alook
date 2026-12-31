@@ -1,5 +1,9 @@
 "use client"
 
+import { common_action_done } from "#paraglide/messages/common_action_done"
+import { community_bots_tasks_blocked } from "#paraglide/messages/community_bots_tasks_blocked"
+import { community_bots_tasks_hold } from "#paraglide/messages/community_bots_tasks_hold"
+import { community_bots_tasks_running } from "#paraglide/messages/community_bots_tasks_running"
 import { CircleAlert, CircleCheck, Pause } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
 import { BotTaskSpinner } from "@/components/community/channels/dm/bot-task-spinner"
@@ -8,11 +12,11 @@ import { formatTaskBlockerLabel, formatTaskBlockerTooltip, type BotTaskBlocker, 
 import { cn } from "@/lib/utils"
 import styles from "./message-task-pill.module.css"
 
-export const TASK_STATUS_META: Record<BotTaskStatus, { label: string; toneClass: string }> = {
-  blocked: { label: "Blocked", toneClass: styles.taskGlyphBlocked },
-  running: { label: "Running", toneClass: "text-(--status-online)" },
-  hold: { label: "On hold", toneClass: styles.taskGlyphHold },
-  done: { label: "Done", toneClass: "text-muted-foreground" },
+export const TASK_STATUS_META: Record<BotTaskStatus, { readonly label: string; readonly toneClass: string }> = {
+  blocked: { get label() { return community_bots_tasks_blocked() }, toneClass: styles.taskGlyphBlocked },
+  running: { get label() { return community_bots_tasks_running() }, toneClass: "text-(--status-online)" },
+  hold: { get label() { return community_bots_tasks_hold() }, toneClass: styles.taskGlyphHold },
+  done: { get label() { return common_action_done() }, toneClass: "text-muted-foreground" },
 }
 
 export const TASK_TIMELINE_BLOCKED_DOT_CLASS = styles.taskTimelineDotBlocked

@@ -1,9 +1,13 @@
 "use client"
 
 import { memo, useCallback, useContext, useMemo, useRef, useState } from "react"
+import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
 import {
   community_bots_tasks_detail_progress_aria,
 } from "#paraglide/messages/community_bots_tasks_detail_progress_aria"
+import { community_bots_tasks_load_older } from "#paraglide/messages/community_bots_tasks_load_older"
+import { community_bots_tasks_loading_older } from "#paraglide/messages/community_bots_tasks_loading_older"
+import { community_bots_tasks_reply_placeholder } from "#paraglide/messages/community_bots_tasks_reply_placeholder"
 import {
   community_bots_tasks_reply_unavailable,
 } from "#paraglide/messages/community_bots_tasks_reply_unavailable"
@@ -674,7 +678,9 @@ export function TaskDetailView({
                     {isLoadingOlder && (
                       <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" />
                     )}
-                    <span>{isLoadingOlder ? "Loading older…" : "Load older"}</span>
+                    <span>
+                      {isLoadingOlder ? community_bots_tasks_loading_older() : community_bots_tasks_load_older()}
+                    </span>
                   </Button>
                 </div>
               )}
@@ -754,7 +760,9 @@ export function TaskDetailView({
             onAcceptSend={handleAcceptSend}
             autoFocus={isDesktop}
             preserveFocusOnSend={true}
-            placeholder={`Reply to ${task.participants[0]?.botName ?? "bot"}…`}
+            placeholder={community_bots_tasks_reply_placeholder({
+              name: task.participants[0]?.botName ?? community_bots_privacy_bot_label().toLowerCase(),
+            })}
             outerClassName="relative px-3 pb-3 pt-2"
           />
         </div>

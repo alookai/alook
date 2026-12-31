@@ -1,6 +1,15 @@
 import type { MouseEvent, ReactNode } from "react"
+import { common_status_online } from "#paraglide/messages/common_status_online"
+import { community_bots_card_chat_aria } from "#paraglide/messages/community_bots_card_chat_aria"
 import { community_bots_card_chat_memory } from "#paraglide/messages/community_bots_card_chat_memory"
 import { community_bots_card_chat_memory_aria } from "#paraglide/messages/community_bots_card_chat_memory_aria"
+import { community_bots_card_model_applying_next } from "#paraglide/messages/community_bots_card_model_applying_next"
+import { community_bots_card_model_selected } from "#paraglide/messages/community_bots_card_model_selected"
+import { community_bots_card_model_using } from "#paraglide/messages/community_bots_card_model_using"
+import { community_bots_card_status_unknown } from "#paraglide/messages/community_bots_card_status_unknown"
+import {
+  community_shell_daemon_update_status_offline,
+} from "#paraglide/messages/community_shell_daemon_update_status_offline"
 import {
   currentModelObservation,
   formatModelLabel,
@@ -145,7 +154,7 @@ export function BotCardView({
                   type="button"
                   data-slot="bot-card-primary-action"
                   title={bot.name}
-                  aria-label={`Chat with ${bot.name}`}
+                  aria-label={community_bots_card_chat_aria({ name: bot.name })}
                   onClick={handlePrimaryButtonClick}
                   className={cn(
                     "min-w-0 max-w-full cursor-pointer truncate rounded-sm text-left",
@@ -162,7 +171,19 @@ export function BotCardView({
                   {bot.name}
                 </span>
               )}
-              <PresenceStatus online={online === true} known={statusKnown} label={statusLabel ?? (!statusKnown ? "Status unknown" : online ? "Online" : "Offline")} />
+              <PresenceStatus
+                online={online === true}
+                known={statusKnown}
+                label={
+                  statusLabel ?? (
+                    !statusKnown
+                      ? community_bots_card_status_unknown()
+                      : online
+                        ? common_status_online()
+                        : community_shell_daemon_update_status_offline()
+                  )
+                }
+              />
               {statusAction ? (
                 <span data-bot-card-stop="" className="inline-flex shrink-0 cursor-default">
                   {statusAction}
@@ -195,19 +216,23 @@ export function BotCardView({
                 {different ? (
                   <>
                     <span className="inline-flex max-w-full min-w-0 items-center">
-                      <span className="shrink-0 whitespace-pre">{"Using "}</span>
+                      <span className="shrink-0 whitespace-pre">{`${community_bots_card_model_using()} `}</span>
                       <span className="min-w-0 truncate">{label}</span>
                     </span>
                     <span className="shrink-0 whitespace-pre @max-md:sr-only">{" · "}</span>
                     <span className="inline-flex max-w-full min-w-0 items-center">
-                      <span className="shrink-0 whitespace-pre">{"Selected "}</span>
+                      <span className="shrink-0 whitespace-pre">{`${community_bots_card_model_selected()} `}</span>
                       <span className="min-w-0 truncate">{selected}</span>
                     </span>
                   </>
                 ) : (
                   <>
                     <span className="min-w-0 truncate">{label}</span>
-                    {pending && <span className="shrink-0 whitespace-pre">{" · Applying next"}</span>}
+                    {pending && (
+                      <span className="shrink-0 whitespace-pre">
+                        {` · ${community_bots_card_model_applying_next()}`}
+                      </span>
+                    )}
                   </>
                 )}
               </span>

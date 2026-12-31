@@ -5,7 +5,8 @@ import { RefreshCw } from "@/components/icons/lucide";
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import * as m from "#paraglide/messages"
+import { community_bots_pii_loading_label } from "#paraglide/messages/community_bots_pii_loading_label"
+import { community_bots_pii_reload } from "#paraglide/messages/community_bots_pii_reload"
 import { useBotPii } from "@/hooks/community/use-bot-pii"
 import { Button } from "@/components/ui/button"
 import { BotPiiWorkspace, buildPiiPrivacyShellConfig } from "./bot-pii-panel"
@@ -55,7 +56,21 @@ function BotPipeline({
   return (
     <BotPiiWorkspace
       action={<BotPiiChatAction botId={botId} />}
-      reload={<Button variant="outline" className="gap-2" aria-busy={pii.pending && !pii.previewPending} disabled={pii.pending || !online} onClick={() => { void pii.reload() }}><RefreshCw aria-hidden="true" className={pii.pending && !pii.previewPending ? "animate-spin motion-reduce:animate-none" : undefined} />Reload filters</Button>}
+      reload={(
+        <Button
+          variant="outline"
+          className="gap-2"
+          aria-busy={pii.pending && !pii.previewPending}
+          disabled={pii.pending || !online}
+          onClick={() => { void pii.reload() }}
+        >
+          <RefreshCw
+            aria-hidden="true"
+            className={pii.pending && !pii.previewPending ? "animate-spin motion-reduce:animate-none" : undefined}
+          />
+          <span>{community_bots_pii_reload()}</span>
+        </Button>
+      )}
       playground={<BotPiiPlayground value={input} onValueChange={value => { setInput(value); pii.clearPreview() }}
         result={pii.output} triggeredFilters={pii.triggeredFilters} enabledFilterCount={enabledFilterCount} pending={pii.previewPending} error={pii.previewError ?? pii.unavailable}
         disabled={pii.pending || !pii.snapshot || Boolean(pii.unavailable)} onRun={() => { void pii.preview(input) }} />}
@@ -73,7 +88,7 @@ function BotPipeline({
             action={reconnectAction}
           />
         )
-        : <LocalMachineFetchingState label={m.community_bots_pii_loading_label()} />}
+        : <LocalMachineFetchingState label={community_bots_pii_loading_label()} />}
     </BotPiiWorkspace>
   )
 }

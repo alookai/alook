@@ -1,9 +1,28 @@
 "use client"
 
+import { common_filter_all } from "#paraglide/messages/common_filter_all"
 import { community_bots_activity_empty_desc } from "#paraglide/messages/community_bots_activity_empty_desc"
 import { community_bots_activity_empty_label } from "#paraglide/messages/community_bots_activity_empty_label"
+import { community_bots_activity_filter_aria } from "#paraglide/messages/community_bots_activity_filter_aria"
+import { community_bots_activity_filter_errors } from "#paraglide/messages/community_bots_activity_filter_errors"
+import {
+  community_bots_activity_filter_errors_count,
+} from "#paraglide/messages/community_bots_activity_filter_errors_count"
+import {
+  community_bots_activity_filter_lifecycle,
+} from "#paraglide/messages/community_bots_activity_filter_lifecycle"
 import { community_bots_activity_load_error } from "#paraglide/messages/community_bots_activity_load_error"
+import { community_bots_activity_load_older } from "#paraglide/messages/community_bots_activity_load_older"
+import { community_bots_activity_log_label } from "#paraglide/messages/community_bots_activity_log_label"
 import { community_bots_activity_no_matches } from "#paraglide/messages/community_bots_activity_no_matches"
+import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
+import {
+  community_shell_daemon_update_status_offline,
+} from "#paraglide/messages/community_shell_daemon_update_status_offline"
+import {
+  community_shell_rail_active_sessions_title,
+} from "#paraglide/messages/community_shell_rail_active_sessions_title"
+import { tools_breadcrumb_label } from "#paraglide/messages/tools_breadcrumb_label"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
@@ -173,7 +192,7 @@ export function BotActivityModal({
       open={open}
       onOpenChange={onOpenChange}
       onOpenChangeComplete={onOpenChangeComplete}
-      title={bot?.name ?? "Bot"}
+      title={bot?.name ?? community_bots_privacy_bot_label()}
       headerLeading={(
         <AgentAvatar name={bot?.name ?? ""} avatarUrl={bot?.image ?? null} seed={bot?.id} size={32} />
       )}
@@ -186,24 +205,33 @@ export function BotActivityModal({
             ].join(" ")}
             aria-hidden
           />
-          <span>{online ? "Live" : "Offline"}</span>
+          <span>
+            {online
+              ? community_shell_rail_active_sessions_title()
+              : community_shell_daemon_update_status_offline()}
+          </span>
           <span aria-hidden className="text-muted-foreground/40">·</span>
-          <span>Activity log</span>
+          <span>{community_bots_activity_log_label()}</span>
         </span>
       )}
       headerSubbar={allChronological.length > 0 ? (
         <div
           role="group"
-          aria-label="Filter activity events"
+          aria-label={community_bots_activity_filter_aria()}
           data-slot="bot-activity-filter"
           className="flex shrink-0 flex-wrap items-center gap-1.5 bg-background px-4 py-2"
         >
           {(
             [
-              { id: "all", label: "All" },
-              { id: "errors", label: errorCount > 0 ? `Errors ${errorCount}` : "Errors" },
-              { id: "tools", label: "Tools" },
-              { id: "lifecycle", label: "Starts & changes" },
+              { id: "all", label: common_filter_all() },
+              {
+                id: "errors",
+                label: errorCount > 0
+                  ? community_bots_activity_filter_errors_count({ count: errorCount })
+                  : community_bots_activity_filter_errors(),
+              },
+              { id: "tools", label: tools_breadcrumb_label() },
+              { id: "lifecycle", label: community_bots_activity_filter_lifecycle() },
             ] as const
           ).map((option) => (
             <button
@@ -227,7 +255,7 @@ export function BotActivityModal({
           disabled={isFetching}
           className="min-h-11 rounded-md px-3 py-1 font-mono text-[0.6875rem] uppercase tracking-wider text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-8"
         >
-          Load older activity
+          {community_bots_activity_load_older()}
         </Button>
       ) : undefined}
       contentTestId={tid.botActivityModal}

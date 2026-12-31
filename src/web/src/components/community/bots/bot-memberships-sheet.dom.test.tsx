@@ -228,4 +228,69 @@ describe("bot membership owner restrictions", () => {
       membershipsState.customData = undefined
     }
   })
+
+  it("renders empty memberships state and server / public-channel leave confirmations", async () => {
+    membershipsState.customData = { servers: [], groupDms: [] }
+    try {
+      const emptyView = render(
+        <TooltipProvider delay={0}>
+          <BotMembershipsSheet bot={{ id: "bot", name: "Nova" }} open onOpenChange={() => {}} />
+        </TooltipProvider>,
+      )
+      expect(emptyView.getByText("Nova hasn't joined any servers or group chats.")).toBeTruthy()
+      emptyView.unmount()
+
+      membershipsState.customData = {
+        servers: [
+          {
+            id: "srv-1",
+            name: "Alpha Guild",
+            handle: "Alpha#1234",
+            icon: null,
+            canLeave: true,
+            channels: [
+              {
+                id: "/Alpha#1234/general",
+                channelId: "ch-pub",
+                name: "general",
+                type: "text",
+                visibility: "public",
+                canLeave: true,
+              },
+            ],
+          },
+        ],
+        groupDms: [],
+      }
+      const view = render(
+        <TooltipProvider delay={0}>
+          <BotMembershipsSheet bot={{ id: "bot", name: "Nova" }} open onOpenChange={() => {}} />
+        </TooltipProvider>,
+      )
+      fireEvent.click(view.getByTestId(tid.botMembershipsLeave("srv-1")))
+      await waitFor(() => {
+        expect(view.getByText("Remove Nova from Alpha Guild?")).toBeTruthy()
+        expect(
+          view.getByText(
+            "This bot will leave the server and all its channels and threads. Its past messages will remain.",
+          ),
+        ).toBeTruthy()
+        expect(view.getByTestId(tid.botMembershipsConfirm)).toHaveTextContent("Leave server")
+      })
+      fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+
+      fireEvent.click(view.getByTestId(tid.botMembershipsLeave("/Alpha#1234/general")))
+      await waitFor(() => {
+        expect(view.getByText("Remove Nova from general in Alpha Guild?")).toBeTruthy()
+        expect(
+          view.getByText(
+            "This is a public channel. To leave it, this bot must leave Alpha Guild and all its channels and threads. "
+              + "Its past messages will remain.",
+          ),
+        ).toBeTruthy()
+      })
+    } finally {
+      membershipsState.customData = undefined
+    }
+  })
 })

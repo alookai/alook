@@ -3,6 +3,12 @@
 import {
   community_bots_token_usage_by_agent_model,
 } from "#paraglide/messages/community_bots_token_usage_by_agent_model"
+import { community_bots_token_usage_last_days } from "#paraglide/messages/community_bots_token_usage_last_days"
+import { community_bots_token_usage_payg_rate } from "#paraglide/messages/community_bots_token_usage_payg_rate"
+import {
+  community_bots_token_usage_payg_unavailable,
+} from "#paraglide/messages/community_bots_token_usage_payg_unavailable"
+import { tools_cost_usage_card_title } from "#paraglide/messages/tools_cost_usage_card_title"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useMemo, type ReactNode } from "react"
 import { ChevronRight } from "@/components/icons/lucide"
@@ -298,8 +304,11 @@ function MachineUsageDetailDialog({
     <TokenSeriesDetailDialog
       scopeKey={group.machineId}
       testId={tid.machineTokenUsageDetail(group.machineId)}
-      title={`${machineLabel} · Token usage`}
-      description={`Last ${windowDays} days · ${pluralCount(rollup.supportedBotCount, "bot")}`}
+      title={`${machineLabel} · ${tools_cost_usage_card_title()}`}
+      description={
+        `${community_bots_token_usage_last_days({ days: windowDays })} · `
+        + pluralCount(rollup.supportedBotCount, "bot")
+      }
       windowDays={windowDays}
       series={rollup}
       ariaLabel={`Daily token usage for ${machineLabel} over the last ${windowDays} days`}
@@ -374,8 +383,16 @@ export function BotUsageDetailDialogs({
         scopeKey={agent.backendId}
         testId={tid.botUsageAgentDetail(agent.backendId)}
         titleClassName="flex items-center gap-2"
-        title={<><ProviderBadgeIcon provider={agent.backendId} /><span className="truncate">{agent.label} · Token usage</span></>}
-        description={`Last ${windowDays} days · ${pluralCount(agent.modelCount, "model")} · ${pluralCount(agent.botCount, "bot")}`}
+        title={(
+          <>
+            <ProviderBadgeIcon provider={agent.backendId} />
+            <span className="truncate">{`${agent.label} · ${tools_cost_usage_card_title()}`}</span>
+          </>
+        )}
+        description={
+          `${community_bots_token_usage_last_days({ days: windowDays })} · `
+          + `${pluralCount(agent.modelCount, "model")} · ${pluralCount(agent.botCount, "bot")}`
+        }
         windowDays={windowDays}
         series={agent}
         ariaLabel={`Daily token usage for ${agent.label} over the last ${windowDays} days`}
@@ -402,12 +419,16 @@ export function BotUsageDetailDialogs({
         testId={tid.botUsageModelDetail(model.key)}
         titleClassName="flex items-center gap-2"
         title={<><ProviderBadgeIcon provider={modelLogoProvider(model.model, model.backendId)} /><span className="truncate">{model.label}</span></>}
-        description={`Token usage · ${model.backendLabel} · Last ${windowDays} days · ${pluralCount(model.botCount, "bot")}`}
+        description={
+          `${tools_cost_usage_card_title()} · ${model.backendLabel} · `
+          + `${community_bots_token_usage_last_days({ days: windowDays })} · `
+          + pluralCount(model.botCount, "bot")
+        }
         headerExtra={(
           <p className="font-mono text-xs text-muted-foreground">
             {model.pricing
-              ? `Pay-as-you-go rate: ${formatModelRateLine(model.pricing)}`
-              : "No pay-as-you-go price available for this model"}
+              ? community_bots_token_usage_payg_rate({ rate: formatModelRateLine(model.pricing) })
+              : community_bots_token_usage_payg_unavailable()}
           </p>
         )}
         windowDays={windowDays}

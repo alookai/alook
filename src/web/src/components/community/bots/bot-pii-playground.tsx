@@ -14,6 +14,12 @@ import {
   community_bots_pii_playground_error_title,
 } from "#paraglide/messages/community_bots_pii_playground_error_title"
 import {
+  community_bots_pii_playground_idle_no_filters,
+} from "#paraglide/messages/community_bots_pii_playground_idle_no_filters"
+import {
+  community_bots_pii_playground_idle_ready,
+} from "#paraglide/messages/community_bots_pii_playground_idle_ready"
+import {
   community_bots_pii_playground_input_label,
 } from "#paraglide/messages/community_bots_pii_playground_input_label"
 import { community_bots_pii_playground_matched } from "#paraglide/messages/community_bots_pii_playground_matched"
@@ -21,8 +27,12 @@ import { community_bots_pii_playground_notice } from "#paraglide/messages/commun
 import {
   community_bots_pii_playground_placeholder,
 } from "#paraglide/messages/community_bots_pii_playground_placeholder"
+import { community_bots_pii_playground_run } from "#paraglide/messages/community_bots_pii_playground_run"
 import { community_bots_pii_playground_sample } from "#paraglide/messages/community_bots_pii_playground_sample"
 import { community_bots_pii_playground_too_long } from "#paraglide/messages/community_bots_pii_playground_too_long"
+import {
+  community_settings_computer_use_checking,
+} from "#paraglide/messages/community_settings_computer_use_checking"
 import { PII_TEXT_MAX_BYTES, utf8ByteLength } from "@alook/shared"
 import { Loader2, Play, ShieldAlert } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
@@ -77,8 +87,16 @@ export function BotPiiPlayground({
             >
               {community_bots_pii_playground_sample()}
             </Button>
-            <Button type="submit" variant="outline" size="sm" data-testid="pii-playground-run" disabled={pending || disabled || tooLong || !value.trim()} className="min-h-11 gap-1.5 px-3.5 sm:h-8 sm:min-h-8">
-              <Play aria-hidden="true" className="size-3.5" />{pending ? "Checking…" : "Run test"}
+            <Button
+              type="submit"
+              variant="outline"
+              size="sm"
+              data-testid="pii-playground-run"
+              disabled={pending || disabled || tooLong || !value.trim()}
+              className="min-h-11 gap-1.5 px-3.5 sm:h-8 sm:min-h-8"
+            >
+              <Play aria-hidden="true" className="size-3.5" />
+              <span>{pending ? community_settings_computer_use_checking() : community_bots_pii_playground_run()}</span>
             </Button>
           </div>
         </form>
@@ -144,7 +162,9 @@ export function BotPiiPlayground({
             </output>
           ) : (
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {enabledFilterCount === 0 ? "Turn on a filter to start blocking sensitive info." : "Run a test to see if your filters block this draft."}
+              {enabledFilterCount === 0
+                ? community_bots_pii_playground_idle_no_filters()
+                : community_bots_pii_playground_idle_ready()}
             </p>
           )}
         </div>

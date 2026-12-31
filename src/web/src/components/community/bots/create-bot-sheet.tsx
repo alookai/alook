@@ -1,6 +1,16 @@
 "use client"
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { community_bots_create_ask_bot } from "#paraglide/messages/community_bots_create_ask_bot"
 import { community_bots_create_bot_setup_hint } from "#paraglide/messages/community_bots_create_bot_setup_hint"
+import { community_bots_create_submit } from "#paraglide/messages/community_bots_create_submit"
 import { community_bots_create_title } from "#paraglide/messages/community_bots_create_title"
+import {
+  community_bots_local_trigger_opening_chat,
+} from "#paraglide/messages/community_bots_local_trigger_opening_chat"
+import {
+  community_channels_dm_mention_creating,
+} from "#paraglide/messages/community_channels_dm_mention_creating"
+import { community_social_profile_open_dm } from "#paraglide/messages/community_social_profile_open_dm"
 import { BotMachineField } from "./bot-machine-field"
 import { normalizeRuntimes, firstHealthyRuntimeId, type MachineSummary } from "@/lib/community/bots/machines"
 
@@ -343,7 +353,7 @@ export function CreateBotSheet({
       const dmId = data.dmId
       const openDmAction = dmId
         ? {
-            label: "Open DM",
+            label: community_social_profile_open_dm(),
             onClick: () => {
               uiHandlers.cancelPendingNavigation?.()
               uiHandlers.navigatePath?.(`/c/me/${dmId}`)
@@ -390,7 +400,7 @@ export function CreateBotSheet({
       footer={(requestClose) => (
         <>
           <Button variant="outline" onClick={requestClose}>
-            Cancel
+            {common_action_cancel()}
           </Button>
           <Button
             onClick={submit}
@@ -400,7 +410,7 @@ export function CreateBotSheet({
               || Boolean(liveModelFormatError)
             }
           >
-            {isSubmitting ? "Creating…" : "Create bot"}
+            {isSubmitting ? community_channels_dm_mention_creating() : community_bots_create_submit()}
           </Button>
         </>
       )}
@@ -420,7 +430,7 @@ export function CreateBotSheet({
                 aria-busy={askingBotToCreate}
                 className="h-9 shrink-0 sm:h-7"
               >
-                {askingBotToCreate ? "Opening chat…" : "Ask your bot"}
+                {askingBotToCreate ? community_bots_local_trigger_opening_chat() : community_bots_create_ask_bot()}
               </Button>
             </div>
           ) : null}

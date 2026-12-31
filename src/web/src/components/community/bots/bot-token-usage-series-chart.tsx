@@ -1,7 +1,20 @@
 "use client"
 
+import {
+  community_bots_token_usage_active_day_tooltip,
+} from "#paraglide/messages/community_bots_token_usage_active_day_tooltip"
+import {
+  community_bots_token_usage_active_total_tooltip,
+} from "#paraglide/messages/community_bots_token_usage_active_total_tooltip"
 import { community_bots_token_usage_agent_time } from "#paraglide/messages/community_bots_token_usage_agent_time"
 import { community_bots_token_usage_all_days } from "#paraglide/messages/community_bots_token_usage_all_days"
+import { community_bots_token_usage_avg } from "#paraglide/messages/community_bots_token_usage_avg"
+import {
+  community_bots_token_usage_avg_active_day_tooltip,
+} from "#paraglide/messages/community_bots_token_usage_avg_active_day_tooltip"
+import {
+  community_bots_token_usage_avg_active_days_tooltip,
+} from "#paraglide/messages/community_bots_token_usage_avg_active_days_tooltip"
 import { community_bots_token_usage_last_days } from "#paraglide/messages/community_bots_token_usage_last_days"
 import { home_demo_today } from "#paraglide/messages/home_demo_today"
 import { useMemo } from "react"
@@ -178,10 +191,17 @@ export function InteractiveUsageChart({
               label={community_bots_token_usage_agent_time()}
               value={inlineActiveValue}
               tooltip={selected
-                ? "Total active time for this bot and its background tasks on this day (excludes idle time)."
+                ? community_bots_token_usage_active_day_tooltip()
                 : activePillDisplay === "daily_avg"
-                  ? `Average daily active time across ${Math.max(1, activeTimeDataDays)} ${activeTimeDataDays === 1 ? "day" : "days"} with data (${formatActiveDuration(totalActiveMs)} total, including background tasks). Excludes idle time.`
-                  : "Total active time spent working (excludes idle time)."}
+                  ? activeTimeDataDays <= 1
+                    ? community_bots_token_usage_avg_active_day_tooltip({
+                        total: formatActiveDuration(totalActiveMs),
+                      })
+                    : community_bots_token_usage_avg_active_days_tooltip({
+                        days: activeTimeDataDays,
+                        total: formatActiveDuration(totalActiveMs),
+                      })
+                  : community_bots_token_usage_active_total_tooltip()}
             />
           )}
           <span className="text-xs text-muted-foreground">
@@ -189,7 +209,7 @@ export function InteractiveUsageChart({
               <>
                 <span>
                   {selected.period === "in_progress"
-                    ? `${formatUsageDayLabel(selected.day)} · Today`
+                    ? `${formatUsageDayLabel(selected.day)} · ${home_demo_today()}`
                     : formatUsageDayLabel(selected.day)}
                 </span>
                 {inlineTokensLabel && (
@@ -204,7 +224,11 @@ export function InteractiveUsageChart({
                 {showPeriodLabel && <span>{community_bots_token_usage_last_days({ days: windowDays })}</span>}
                 {hasModeData && (
                   <>
-                    <span>{showPeriodLabel ? " · Avg " : "Avg "}</span>
+                    <span>
+                      {showPeriodLabel
+                        ? ` · ${community_bots_token_usage_avg()} `
+                        : `${community_bots_token_usage_avg()} `}
+                    </span>
                     <span className="font-mono tabular-nums text-foreground">
                       {dailyAvgLabel}
                     </span>
@@ -339,7 +363,9 @@ export function InteractiveUsageChart({
 
         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>{firstDay ? formatUsageDayLabel(firstDay.day) : ""}</span>
-          <span>{lastDay ? (lastDay.period === "in_progress" ? "Today" : formatUsageDayLabel(lastDay.day)) : ""}</span>
+          <span>
+            {lastDay ? (lastDay.period === "in_progress" ? home_demo_today() : formatUsageDayLabel(lastDay.day)) : ""}
+          </span>
         </div>
       </div>
 

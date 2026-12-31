@@ -1,7 +1,9 @@
 "use client"
 
 import type { ReactNode } from "react"
+import { agents_hub_dir_heading_accent } from "#paraglide/messages/agents_hub_dir_heading_accent"
 import { community_bots_activity_details_title } from "#paraglide/messages/community_bots_activity_details_title"
+import { community_bots_activity_text_unavailable } from "#paraglide/messages/community_bots_activity_text_unavailable"
 import { community_bots_activity_triggered_by } from "#paraglide/messages/community_bots_activity_triggered_by"
 import { community_bots_activity_truncated } from "#paraglide/messages/community_bots_activity_truncated"
 import { community_bots_activity_scheduled } from "#paraglide/messages/community_bots_activity_scheduled"
@@ -72,7 +74,9 @@ function kindMeta(kind: AuditKind): { label: string; tone: string } {
   if (kind === "session_reset") return { label: "reset", tone: "text-foreground/70" }
   if (kind === "nap") return { label: "reset", tone: "text-foreground/70" }
   if (kind === "model_changed") return { label: "model", tone: "text-foreground/70" }
-  if (kind === "provider_changed") return { label: "AI agent", tone: "text-foreground/70" }
+  if (kind === "provider_changed") {
+    return { label: agents_hub_dir_heading_accent(), tone: "text-foreground/70" }
+  }
   if (kind === "error") return { label: "error", tone: "text-destructive" }
   return { label: "think", tone: "text-muted-foreground/70" }
 }
@@ -302,7 +306,9 @@ function RowBody({ event }: { event: AuditEvent }) {
   if (event.kind === "text") {
     return (
       <div className="flex min-w-0 items-center gap-2" data-testid="bot-activity-event-text">
-        <TruncatedAuditLog fullText={fullText}>{text || "Text unavailable"}</TruncatedAuditLog>
+        <TruncatedAuditLog fullText={fullText}>
+          {text || community_bots_activity_text_unavailable()}
+        </TruncatedAuditLog>
         {truncated && (
           <span className="shrink-0 text-2xs text-muted-foreground">
             {community_bots_activity_truncated()}

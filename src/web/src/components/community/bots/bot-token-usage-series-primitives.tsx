@@ -1,17 +1,22 @@
 "use client"
 
+import { community_bots_quota_no_data } from "#paraglide/messages/community_bots_quota_no_data"
+import { community_bots_quota_no_usage_day } from "#paraglide/messages/community_bots_quota_no_usage_day"
 import { community_bots_token_usage_agent_time } from "#paraglide/messages/community_bots_token_usage_agent_time"
 import {
   community_bots_token_usage_agent_time_only,
 } from "#paraglide/messages/community_bots_token_usage_agent_time_only"
 import { community_bots_token_usage_est_value } from "#paraglide/messages/community_bots_token_usage_est_value"
+import { community_bots_token_usage_new_input } from "#paraglide/messages/community_bots_token_usage_new_input"
 import {
   community_bots_token_usage_no_agent_time,
 } from "#paraglide/messages/community_bots_token_usage_no_agent_time"
-import { community_bots_quota_no_usage_day } from "#paraglide/messages/community_bots_quota_no_usage_day"
 import { community_bots_token_usage_no_usage } from "#paraglide/messages/community_bots_token_usage_no_usage"
+import { community_bots_token_usage_peak_day } from "#paraglide/messages/community_bots_token_usage_peak_day"
+import { community_bots_token_usage_reused } from "#paraglide/messages/community_bots_token_usage_reused"
 import { home_demo_today } from "#paraglide/messages/home_demo_today"
 import { tools_cost_usage_col_tokens } from "#paraglide/messages/tools_cost_usage_col_tokens"
+import { tools_session_turn_output_label } from "#paraglide/messages/tools_session_turn_output_label"
 import { Badge } from "@/components/ui/badge"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import type { BotUsageDay } from "@/hooks/community/use-bots"
@@ -41,7 +46,7 @@ function buildTokenMixSegments(input: number, output: number, cache: number, raw
   return [
     {
       key: "output",
-      label: "Output",
+      label: tools_session_turn_output_label(),
       value: output,
       display: rawDay ? formatMetricValue(rawDay.metrics.output, "compact") : formatCompactTokens(output),
       isNull: rawDay ? rawDay.metrics.output === null : false,
@@ -49,7 +54,7 @@ function buildTokenMixSegments(input: number, output: number, cache: number, raw
     },
     {
       key: "input",
-      label: "New input",
+      label: community_bots_token_usage_new_input(),
       value: input,
       display: rawDay ? formatMetricValue(rawDay.metrics.input, "compact") : formatCompactTokens(input),
       isNull: rawDay ? rawDay.metrics.input === null : false,
@@ -57,7 +62,7 @@ function buildTokenMixSegments(input: number, output: number, cache: number, raw
     },
     {
       key: "cache",
-      label: "Reused",
+      label: community_bots_token_usage_reused(),
       value: cache,
       display: rawDay ? formatMetricValue(rawDay.metrics.cache, "compact") : formatCompactTokens(cache),
       isNull: rawDay ? rawDay.metrics.cache === null : false,
@@ -223,8 +228,8 @@ export function DayTooltipBody({
       </span>
       <span className="font-mono font-medium tabular-nums">
         {metricMode === "active_time"
-          ? (day.activeUnavailable ? "No data" : formatActiveDuration(day.activeMs))
-          : (day.unavailable ? "No data" : formatSummaryTotal(day.total))}
+          ? (day.activeUnavailable ? community_bots_quota_no_data() : formatActiveDuration(day.activeMs))
+          : (day.unavailable ? community_bots_quota_no_data() : formatSummaryTotal(day.total))}
       </span>
     </div>
   )
@@ -317,9 +322,14 @@ export function ActiveTimeFooterBar({
     ? formatActiveDuration(selected.activeMs)
     : `${countActiveTimeDataDays(days)} / ${days.length}`
   const secondary = selected
-    ? (!selected.unavailable ? { label: "Tokens", value: formatCompactTokens(selected.total) } : null)
+    ? !selected.unavailable
+      ? { label: tools_cost_usage_col_tokens(), value: formatCompactTokens(selected.total) }
+      : null
     : (busiestActiveDay && busiestActiveDay.activeMs > 0
-        ? { label: "Peak day", value: `${formatUsageDayLabel(busiestActiveDay.day)} (${formatActiveDuration(busiestActiveDay.activeMs)})` }
+        ? {
+            label: community_bots_token_usage_peak_day(),
+            value: `${formatUsageDayLabel(busiestActiveDay.day)} (${formatActiveDuration(busiestActiveDay.activeMs)})`,
+          }
         : null)
 
   return (
