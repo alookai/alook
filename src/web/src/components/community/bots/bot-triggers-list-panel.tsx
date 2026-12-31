@@ -1,6 +1,7 @@
 "use client"
 
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_email } from "#paraglide/messages/common_email"
 import { community_bots_trigger_categories_label } from "#paraglide/messages/community_bots_trigger_categories_label"
 import { community_bots_trigger_connected } from "#paraglide/messages/community_bots_trigger_connected"
 import { community_bots_trigger_connection_error } from "#paraglide/messages/community_bots_trigger_connection_error"
@@ -8,6 +9,11 @@ import { community_bots_trigger_history } from "#paraglide/messages/community_bo
 import { community_bots_trigger_history_error } from "#paraglide/messages/community_bots_trigger_history_error"
 import { community_bots_trigger_history_loading } from "#paraglide/messages/community_bots_trigger_history_loading"
 import { community_bots_trigger_sender_allowed } from "#paraglide/messages/community_bots_trigger_sender_allowed"
+import { community_bots_triggers_apps_desc } from "#paraglide/messages/community_bots_triggers_apps_desc"
+import { community_bots_triggers_email_desc } from "#paraglide/messages/community_bots_triggers_email_desc"
+import { community_bots_triggers_im_desc } from "#paraglide/messages/community_bots_triggers_im_desc"
+import { community_bots_triggers_tab_apps } from "#paraglide/messages/community_bots_triggers_tab_apps"
+import { community_bots_triggers_tab_messaging } from "#paraglide/messages/community_bots_triggers_tab_messaging"
 import type { ReactNode } from "react"
 import {
   BOT_WEBHOOK_MAX_PER_BOT,
@@ -432,9 +438,9 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
   const visibleTriggers =
     activeTab === "im" ? imTriggers : activeTab === "email" ? emailTriggers : webhookTriggers
   const categoryTabs: readonly [BotTriggerCategory, string, number, string][] = [
-    ["im", "Messaging", imTriggers.length, "messaging"],
-    ["email", "Email", emailTriggers.length, "email"],
-    ["webhook", "Apps", webhookTriggers.length, "app"],
+    ["im", community_bots_triggers_tab_messaging(), imTriggers.length, "messaging"],
+    ["email", common_email(), emailTriggers.length, "email"],
+    ["webhook", community_bots_triggers_tab_apps(), webhookTriggers.length, "app"],
   ]
 
   return (
@@ -443,14 +449,12 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
         <TabsList
           scrollable
           aria-label={community_bots_trigger_categories_label()}
-          className="min-w-full sm:min-w-0 sm:w-fit max-sm:justify-between max-sm:gap-0"
         >
           {categoryTabs.map(([value, label, count, noun]) => (
             <TabsTrigger
               key={value}
               value={value}
               data-testid={tid.botTriggersTab(value)}
-              className="max-sm:flex-auto max-sm:px-2 max-sm:text-xs"
             >
               <span className="inline-flex items-center gap-1 sm:gap-1.5">
                 {label}
@@ -472,11 +476,10 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
           <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
               {activeTab === "im"
-                ? `Chat with ${botName} from Telegram, Feishu, Slack, or WeChat.`
+                ? community_bots_triggers_im_desc({ botName })
                 : activeTab === "email"
-                  ? `Let ${botName} read selected emails, save drafts, and ask before sending.`
-                  : `Let apps like GitHub or Stripe wake ${botName} in the background `
-                    + "to handle events automatically."}
+                  ? community_bots_triggers_email_desc({ botName })
+                  : community_bots_triggers_apps_desc({ botName })}
             </p>
             <Button
               type="button"

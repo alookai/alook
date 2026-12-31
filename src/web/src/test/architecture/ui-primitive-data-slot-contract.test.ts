@@ -53,7 +53,6 @@ const LEGACY_UI_PRIMITIVE_DATA_SLOT_OVERRIDES = [
   "components/community/shell/rail/gentle-reminders-rail-alert.tsx :: <PopoverContent data-slot=...>",
   "components/community/shell/rail/rail-status-dock.tsx :: <ContextMenuTrigger data-slot=...>",
   "components/community/shell/rail/rail-status-dock.tsx :: <IconButton data-slot=...>",
-  "components/community/shell/rail/rail-status-dock.tsx :: <Separator data-slot=...>",
   "components/community/shell/rail/server-rail.tsx :: <ScrollAreaRoot data-slot=...>",
   "components/community/shell/rail/server-rail.tsx :: <Skeleton data-slot=...>",
   "components/community/social/friends-page-skeleton.tsx :: <Skeleton data-slot=...>",

@@ -47,6 +47,28 @@ const MemoizedTabsIndicator = memo(function MemoizedTabsIndicator() {
   return <TabsPrimitive.Indicator data-slot="tabs-indicator" className="pointer-events-none z-0 hidden" />
 })
 
+function revealActiveTab(node: HTMLDivElement | null) {
+  const listEl = node?.firstElementChild
+  if (!node || !listEl || typeof ResizeObserver === "undefined") return
+  const ro = new ResizeObserver(() => {
+    const maxScroll = node.scrollWidth - node.clientWidth
+    if (maxScroll <= 0) return
+    const active = listEl.querySelector<HTMLElement>("[data-active]")
+    if (!active) return
+    const n = node.getBoundingClientRect()
+    const a = active.getBoundingClientRect()
+    const delta = a.right > n.right - 24
+      ? a.right - n.right + 24
+      : a.left < n.left + 24
+        ? a.left - n.left - 24
+        : 0
+    if (delta) node.scrollLeft = Math.min(maxScroll, Math.max(0, node.scrollLeft + delta))
+  })
+  ro.observe(node)
+  ro.observe(listEl)
+  return () => ro.disconnect()
+}
+
 function TabsList({
   className,
   size = "default",
@@ -84,6 +106,7 @@ function TabsList({
   if (!isScrollable) return list
   return (
     <div
+      ref={revealActiveTab}
       data-slot="tabs-list-scroll"
       className={cn(
         "max-w-full overflow-x-auto overscroll-x-contain scroll-fade-x scroll-fade-4 scrollbar-none py-2 -my-2",

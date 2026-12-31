@@ -180,7 +180,7 @@ export function DpaContent({ className }: { className?: string }) {
 
   return (
     <div className={cn(className)} data-dpa-version={dpa.version} data-dpa-updated={dpa.lastUpdated}>
-      <div className="mb-8 rounded-xl bg-muted/40 p-5 text-sm text-foreground/80 print:break-inside-avoid">
+      <div className="mb-8 max-w-prose rounded-xl bg-muted/40 p-5 text-sm text-foreground/80 print:max-w-none print:break-inside-avoid">
         <DpaFieldList
           className="space-y-1.5"
           rows={[
@@ -192,7 +192,7 @@ export function DpaContent({ className }: { className?: string }) {
           ]}
         />
       </div>
-      <nav aria-label={m.legal_dpa_jump_nav_aria()} className="mb-12 flex flex-wrap gap-2 print:hidden">
+      <nav aria-label={m.legal_dpa_jump_nav_aria()} className="mb-12 flex max-w-prose flex-wrap gap-2 print:hidden">
         {jumpLinks.map(([href, label]) => <a key={href} href={href} className={CHIP}>{label}</a>)}
       </nav>
       <div className={PROSE}>

@@ -4,7 +4,7 @@ import { common_action_back } from "#paraglide/messages/common_action_back"
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { community_settings_account_delete_code_aria } from "#paraglide/messages/community_settings_account_delete_code_aria"
 import { community_settings_account_delete_code_dest } from "#paraglide/messages/community_settings_account_delete_code_dest"
-import { community_settings_account_delete_code_sent_prefix } from "#paraglide/messages/community_settings_account_delete_code_sent_prefix"
+import { community_settings_account_delete_code_sent } from "#paraglide/messages/community_settings_account_delete_code_sent"
 import { community_settings_account_delete_code_title } from "#paraglide/messages/community_settings_account_delete_code_title"
 import { community_settings_account_delete_desc } from "#paraglide/messages/community_settings_account_delete_desc"
 import { community_settings_account_delete_irreversible } from "#paraglide/messages/community_settings_account_delete_irreversible"
@@ -358,8 +358,18 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
               {community_settings_account_delete_code_title()}
             </h2>
             <p className="text-sm leading-6 text-muted-foreground">
-              {community_settings_account_delete_code_sent_prefix()}
-              <span className="font-medium text-foreground">{email}</span>.
+              {(() => {
+                const [before, after = ""] = community_settings_account_delete_code_sent({
+                  email: "\u0000",
+                }).split("\u0000")
+                return (
+                  <>
+                    {before}
+                    <span className="font-medium text-foreground">{email}</span>
+                    {after}
+                  </>
+                )
+              })()}
             </p>
           </div>
           <InputOTP

@@ -168,7 +168,7 @@ async function assertRailVerticalSymmetry(canvasElement: HTMLElement) {
   await waitFor(async () => {
     const nav = canvasElement.querySelector<HTMLElement>('[data-alook="server-rail"]')
     const home = nav?.querySelector<HTMLElement>('[data-testid="community-home-button"]')
-    const divider = nav?.querySelector<HTMLElement>('[data-slot="separator"]')
+    const divider = nav?.querySelector<HTMLElement>('[data-slot="community-server-rail-spacer"]')
     const scrollViewport = nav?.querySelector<HTMLElement>('[data-testid="community-server-rail-scroll"]')
     const serverBoxes = Array.from(
       nav?.querySelectorAll<HTMLElement>('[data-slot="community-server-rail-items"] [data-rail-active-tab-box]') ?? [],

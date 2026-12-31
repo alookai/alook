@@ -561,7 +561,6 @@ export function MemberList({
                 scrollable
                 size="sm"
                 aria-label={community_members_channel_posting_aria()}
-                className="min-w-full"
               >
                 <TabsTrigger
                   value="can_post"

@@ -235,7 +235,7 @@ describe("real public invitation identity boundary", () => {
     await waitFor(() => expect(mocks.push).toHaveBeenCalledExactlyOnceWith("/c/channels/joined-server"))
   })
 
-  it("loads Ma Shan Zheng directly for CJK serverName even when serverIcon is uploaded", async () => {
+  it("loads Zhi Mang Xing directly for CJK serverName even when serverIcon is uploaded", async () => {
     document.getElementById("alook-brand-cjk-font")?.remove()
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const path = String(input)

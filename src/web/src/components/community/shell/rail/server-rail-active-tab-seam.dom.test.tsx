@@ -56,7 +56,7 @@ describe("ServerRail active tab seam ownership", () => {
     const view = render(renderRail("dm"))
     const nav = view.container.querySelector<HTMLElement>('[data-alook="server-rail"]')!
     const homeBtn = view.getByTestId(tid.homeButton)
-    const separator = nav.querySelector<HTMLElement>('[data-slot="separator"]')!
+    const separator = nav.querySelector<HTMLElement>('[data-slot="community-server-rail-spacer"]')!
     expect(view.queryByTestId(tid.serverRailThreads)).toBeNull()
     expect(homeBtn.compareDocumentPosition(separator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(homeBtn).toHaveAttribute("aria-current", "page")

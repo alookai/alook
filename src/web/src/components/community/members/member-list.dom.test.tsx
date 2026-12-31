@@ -605,7 +605,7 @@ describe("MemberList deferred scroll-element attachment", () => {
       </CommunityTestProvider>,
     )
     const tablist = view.getByRole("tablist")
-    expect(tablist).toHaveClass("min-w-full")
+    expect(tablist).not.toHaveClass("min-w-full")
     expect(tablist).not.toHaveClass("grid-cols-3")
     expect(tablist.closest('[data-slot="tabs-list-scroll"]')).not.toBeNull()
     expect(view.container.querySelectorAll(".border-b")).toHaveLength(0)

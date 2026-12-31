@@ -188,7 +188,7 @@ describe("ServerRail one-in-flight structural guard", () => {
     expect(container.querySelectorAll("[data-skeleton]")).toHaveLength(2)
     expect(container.querySelectorAll("button")).toHaveLength(0)
     const homePending = container.querySelector('[data-slot="community-home-logo-pending"]')!
-    const separator = container.querySelector('[data-slot="separator"]')!
+    const separator = container.querySelector('[data-slot="community-server-rail-spacer"]')!
     expect(homePending).not.toBeNull()
     expect(container.querySelector('[data-slot="community-threads-rail-pending"]')).toBeNull()
     expect(homePending.compareDocumentPosition(separator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -376,7 +376,8 @@ describe("ServerRail one-in-flight structural guard", () => {
     })
     const renderer = render(element(true))
     const scroll = renderer.getByTestId(tid.serverRailScroll)
-    const divider = () => renderer.container.querySelector('nav > div:first-child [data-slot="separator"]')
+    const divider = () =>
+      renderer.container.querySelector('nav > div:first-child [data-slot="community-server-rail-spacer"]')
     expect(divider()).not.toBeNull()
     expect(renderer.container.querySelector(`[data-testid="${tid.initialRailPending}"]`)).not.toBeNull()
     expect(renderer.container.querySelector('[data-slot="community-server-rail-add"]')).toBeNull()
@@ -943,7 +944,7 @@ describe("ServerRail one-in-flight structural guard", () => {
     expect(alertWrapper).toHaveAttribute("role", "alert")
     const retryIconCall = mocks.railIconProps.mock.calls
       .map(([props]) => props as { tooltip?: string; disabled?: boolean; onClick?: () => void })
-      .find((props) => props.tooltip === "Couldn’t load servers · Retry")
+      .find((props) => props.tooltip === "Couldn't load servers · Retry")
     expect(retryIconCall).toBeDefined()
     expect(retryIconCall?.disabled).toBe(false)
     retryIconCall?.onClick?.()

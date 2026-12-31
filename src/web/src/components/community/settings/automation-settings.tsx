@@ -20,7 +20,7 @@ import { community_settings_automation_period_hour } from "#paraglide/messages/c
 import { community_settings_automation_permissions_desc } from "#paraglide/messages/community_settings_automation_permissions_desc"
 import { community_settings_automation_request_limits } from "#paraglide/messages/community_settings_automation_request_limits"
 import { community_settings_automation_setup_badge } from "#paraglide/messages/community_settings_automation_setup_badge"
-import { legal_privacy_personal_item_name } from "#paraglide/messages/legal_privacy_personal_item_name"
+import { common_label_name } from "#paraglide/messages/common_label_name"
 import { tools_guardrails_mode_permissions } from "#paraglide/messages/tools_guardrails_mode_permissions"
 import type { CSSProperties } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -159,7 +159,7 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
       <div className="space-y-4">
         <div className="space-y-2">
           <label htmlFor="automation-name" className="text-sm font-medium">
-            {legal_privacy_personal_item_name()}
+            {common_label_name()}
           </label>
           <Input
             id="automation-name"
@@ -454,7 +454,7 @@ export function AutomationSettings({ userId }: { userId: string }) {
     <ConfirmDialog
       open={Boolean(deleting)}
       onOpenChange={(open) => { if (!open && !pending) setDeleting(null) }}
-      title={`Delete “${deleting?.name ?? "access code"}”?`}
+      title={`Delete "${deleting?.name ?? "access code"}"?`}
       description={community_settings_automation_delete_desc()}
       confirmLabel="Delete code"
       loadingLabel="Deleting…"

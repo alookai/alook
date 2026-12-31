@@ -143,7 +143,7 @@ export function BotRuntimeFields({
         {runtimeError ? <p className="text-xs text-destructive">{runtimeError}</p> : null}
       </div>
       {runtime ? (
-        <div data-motion-target={modelMotionTarget} className={cn("flex flex-col gap-4", modelClassName)}>
+        <div data-motion-target={modelMotionTarget} className={cn("mt-5 flex flex-col gap-5", modelClassName)}>
           {machineId ? (
             <MachineModelField key={`${machineId}:${runtime}`} machineId={machineId} runtime={selectedRuntime} value={model} onChange={onModelChange} error={modelError} />
           ) : (

@@ -119,6 +119,10 @@ export const PickerDefaultCollapsed: Story = {
       await expect(partnerToggle).toHaveTextContent("Partner")
       await expect(partnerToggle).toHaveAttribute("aria-expanded", "false")
       await expect(canvas.queryByRole("radio", { name: /^Festive Lights$/i })).toBeNull()
+      const firstRadio = canvas.getByRole("radio", { name: /^Default$/i })
+      const gridLeft = firstRadio.getBoundingClientRect().left
+      await expect(Math.abs(seasonalToggle.getBoundingClientRect().left - gridLeft)).toBeLessThanOrEqual(2)
+      await expect(Math.abs(partnerToggle.getBoundingClientRect().left - gridLeft)).toBeLessThanOrEqual(2)
     })
   },
 }

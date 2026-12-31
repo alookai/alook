@@ -1,10 +1,25 @@
 import { agents_preview_my_bots } from "#paraglide/messages/agents_preview_my_bots"
+import { common_filter_all } from "#paraglide/messages/common_filter_all"
+import { common_status_online } from "#paraglide/messages/common_status_online"
 import { community_bots_browse_roles } from "#paraglide/messages/community_bots_browse_roles"
+import { community_bots_check_machines_error_desc } from "#paraglide/messages/community_bots_check_machines_error_desc"
+import { community_bots_check_machines_error_title } from "#paraglide/messages/community_bots_check_machines_error_title"
+import { community_bots_connect_machine_desc } from "#paraglide/messages/community_bots_connect_machine_desc"
+import { community_bots_connect_machine_first } from "#paraglide/messages/community_bots_connect_machine_first"
+import { community_bots_empty_desc } from "#paraglide/messages/community_bots_empty_desc"
+import { community_bots_empty_title } from "#paraglide/messages/community_bots_empty_title"
 import { community_bots_list_filter_status_aria } from "#paraglide/messages/community_bots_list_filter_status_aria"
 import { community_bots_list_founder_plan } from "#paraglide/messages/community_bots_list_founder_plan"
 import { community_bots_list_help_aria } from "#paraglide/messages/community_bots_list_help_aria"
+import { community_bots_list_no_offline_desc } from "#paraglide/messages/community_bots_list_no_offline_desc"
+import { community_bots_list_no_offline_title } from "#paraglide/messages/community_bots_list_no_offline_title"
+import { community_bots_list_no_online_desc } from "#paraglide/messages/community_bots_list_no_online_desc"
+import { community_bots_list_no_online_title } from "#paraglide/messages/community_bots_list_no_online_title"
 import { community_bots_list_token_usage_error } from "#paraglide/messages/community_bots_list_token_usage_error"
 import { community_bots_needs_agent_title } from "#paraglide/messages/community_bots_needs_agent_title"
+import {
+  community_shell_daemon_update_status_offline,
+} from "#paraglide/messages/community_shell_daemon_update_status_offline"
 import { home_demo_manage } from "#paraglide/messages/home_demo_manage"
 import { home_demo_my_bots_tabs_aria } from "#paraglide/messages/home_demo_my_bots_tabs_aria"
 import { home_demo_usage } from "#paraglide/messages/home_demo_usage"
@@ -105,7 +120,7 @@ export function renderBotListView(
           contentClassName="flex min-h-full flex-col gap-6 px-4 py-4 sm:p-6"
         >
           <div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-1 flex-col gap-6`}>
-            <header className="flex items-center justify-between gap-4">
+            <header className="flex min-w-0 items-center justify-between gap-4">
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <h1
                   className={
@@ -148,18 +163,17 @@ export function renderBotListView(
                 <div className="flex flex-col gap-1">
                   <h2 className="text-lg font-medium text-foreground">
                     {machinesError
-                      ? "Couldn’t check machines"
+                      ? community_bots_check_machines_error_title()
                       : needsMachine
-                        ? "Connect a machine first"
-                        : "No bots yet"}
+                        ? community_bots_connect_machine_first()
+                        : community_bots_empty_title()}
                   </h2>
                   <p className="max-w-md text-sm text-muted-foreground">
                     {machinesError
-                      ? "We couldn’t load your machine status. Try again before creating a bot."
+                      ? community_bots_check_machines_error_desc()
                       : needsMachine
-                        ? "Bots need a connected machine to run. Connect one first, then come back to create your bot."
-                        : "Create a bot and chat with it from anywhere — spin up servers and share it with "
-                          + "family and friends."}
+                        ? community_bots_connect_machine_desc()
+                        : community_bots_empty_desc()}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -353,9 +367,13 @@ export function renderBotListView(
                         <TabsList size="sm" aria-label={community_bots_list_filter_status_aria()}>
                           {(
                             [
-                              { id: "all", label: "All", count: controller.bots.length },
-                              { id: "online", label: "Online", count: onlineBots },
-                              { id: "offline", label: "Offline", count: offlineBots },
+                              { id: "all", label: common_filter_all(), count: controller.bots.length },
+                              { id: "online", label: common_status_online(), count: onlineBots },
+                              {
+                                id: "offline",
+                                label: community_shell_daemon_update_status_offline(),
+                                count: offlineBots,
+                              },
                             ] as const
                           ).map((option) => (
                             <TabsTrigger key={option.id} value={option.id} className="tabular-nums">
@@ -369,12 +387,14 @@ export function renderBotListView(
                     {filteredGroups.length === 0 ? (
                       <Card className="flex flex-col items-center justify-center gap-2 p-8 text-center">
                         <p className="text-sm font-medium text-foreground">
-                          {statusFilter === "online" ? "No online bots" : "No offline bots"}
+                          {statusFilter === "online"
+                            ? community_bots_list_no_online_title()
+                            : community_bots_list_no_offline_title()}
                         </p>
                         <p className="text-xs text-muted-foreground">
                           {statusFilter === "online"
-                            ? "None of your bots are currently connected."
-                            : "All of your bots are currently online."}
+                            ? community_bots_list_no_online_desc()
+                            : community_bots_list_no_offline_desc()}
                         </p>
                       </Card>
                     ) : (

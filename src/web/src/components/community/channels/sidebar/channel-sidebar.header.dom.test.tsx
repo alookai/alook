@@ -239,7 +239,7 @@ it("renders Partner and Official badges in the channel sidebar server header", a
   officialView.unmount()
 })
 
-it("loads Ma Shan Zheng for CJK category headers on an English server without any ServerIcon", async () => {
+it("loads Zhi Mang Xing for CJK category headers on an English server without any ServerIcon", async () => {
   document.getElementById("alook-brand-cjk-font")?.remove()
   const { client, registry } = await createCommunityQueryOwner()
   function Sidebar({ serverName, categoryName }: { serverName: string; categoryName: string }) {

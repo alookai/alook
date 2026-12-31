@@ -127,7 +127,7 @@ describe("renderSlideCoverHtml", () => {
   })
 
   it("uses --font-brand fallback in builtin theme CSS and extracts brand-accent texts only when active", () => {
-    expect(SLIDE_BUILTIN_THEME_CSS).toContain('var(--font-brand,"Caveat","Ma Shan Zheng",cursive)')
+    expect(SLIDE_BUILTIN_THEME_CSS).toContain('var(--font-brand,"Caveat","Zhi Mang Xing",cursive)')
     expect(SLIDE_BUILTIN_THEME_CSS).not.toContain("--font-caveat")
 
     const alookDeck = parseSlidesDeck([

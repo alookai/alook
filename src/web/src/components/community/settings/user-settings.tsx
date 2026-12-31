@@ -3,9 +3,11 @@ import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_clear } from "#paraglide/messages/common_action_clear"
 import { common_notifications_aria } from "#paraglide/messages/common_notifications_aria"
 import { community_bots_avatar_change_photo } from "#paraglide/messages/community_bots_avatar_change_photo"
+import { community_settings_advanced_label } from "#paraglide/messages/community_settings_advanced_label"
 import { community_settings_advanced_sections_aria } from "#paraglide/messages/community_settings_advanced_sections_aria"
 import { community_settings_build_version } from "#paraglide/messages/community_settings_build_version"
 import { community_settings_computer_use_tab } from "#paraglide/messages/community_settings_computer_use_tab"
+import { community_settings_logout } from "#paraglide/messages/community_settings_logout"
 import { community_settings_profile_about_label } from "#paraglide/messages/community_settings_profile_about_label"
 import { community_settings_profile_about_placeholder } from "#paraglide/messages/community_settings_profile_about_placeholder"
 import { community_settings_profile_delete_account_desc } from "#paraglide/messages/community_settings_profile_delete_account_desc"
@@ -14,12 +16,15 @@ import { community_settings_profile_name_placeholder } from "#paraglide/messages
 import { community_settings_profile_status_label } from "#paraglide/messages/community_settings_profile_status_label"
 import { community_settings_save_changes } from "#paraglide/messages/community_settings_save_changes"
 import { community_settings_saved_label } from "#paraglide/messages/community_settings_saved_label"
+import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
 import { community_settings_startup_tab } from "#paraglide/messages/community_settings_startup_tab"
+import { community_settings_storage_calculating } from "#paraglide/messages/community_settings_storage_calculating"
 import { community_settings_storage_clear_images_aria } from "#paraglide/messages/community_settings_storage_clear_images_aria"
 import { community_settings_storage_clear_temp_aria } from "#paraglide/messages/community_settings_storage_clear_temp_aria"
 import { community_settings_storage_clear_temp_desc } from "#paraglide/messages/community_settings_storage_clear_temp_desc"
 import { community_settings_storage_clear_temp_title } from "#paraglide/messages/community_settings_storage_clear_temp_title"
 import { community_settings_storage_clear_theme_assets } from "#paraglide/messages/community_settings_storage_clear_theme_assets"
+import { community_settings_storage_clearing } from "#paraglide/messages/community_settings_storage_clearing"
 import { community_settings_storage_label } from "#paraglide/messages/community_settings_storage_label"
 import { community_settings_storage_saved_images_desc } from "#paraglide/messages/community_settings_storage_saved_images_desc"
 import { community_settings_storage_saved_images_label } from "#paraglide/messages/community_settings_storage_saved_images_label"
@@ -27,9 +32,17 @@ import { community_settings_storage_temp_files_desc } from "#paraglide/messages/
 import { community_settings_storage_temp_files_label } from "#paraglide/messages/community_settings_storage_temp_files_label"
 import { community_settings_storage_theme_assets_desc } from "#paraglide/messages/community_settings_storage_theme_assets_desc"
 import { community_settings_storage_theme_assets_label } from "#paraglide/messages/community_settings_storage_theme_assets_label"
+import { community_settings_tab_appearance } from "#paraglide/messages/community_settings_tab_appearance"
+import { community_settings_tab_billing } from "#paraglide/messages/community_settings_tab_billing"
+import {
+  legal_privacy_delete_step_1_my_profile,
+} from "#paraglide/messages/legal_privacy_delete_step_1_my_profile"
 import {
   legal_privacy_delete_step_1_user_settings,
 } from "#paraglide/messages/legal_privacy_delete_step_1_user_settings"
+import { legal_privacy_title } from "#paraglide/messages/legal_privacy_title"
+import { legal_terms_title } from "#paraglide/messages/legal_terms_title"
+import { pricing_action_unavailable } from "#paraglide/messages/pricing_action_unavailable"
 import { community_settings_web_version } from "#paraglide/messages/community_settings_web_version"
 import { community_social_profile_set_status } from "#paraglide/messages/community_social_profile_set_status"
 import { home_feature_automation_tab } from "#paraglide/messages/home_feature_automation_tab"
@@ -127,18 +140,20 @@ function resolveInitialTabs(
   return { tab: initialTab, advancedSubTab: "storage" }
 }
 
-const USER_SETTINGS_TABS: SettingsShellTab<UserSettingsTab>[] = [
-  { value: "profile", label: "My Profile", icon: User },
-  { value: "billing", label: "Subscription & billing", icon: CreditCard },
-  { value: "appearance", label: "Appearance", icon: Palette },
-  { value: "advanced", label: "Advanced", icon: Database },
-  { value: "privacy", label: "Privacy Policy", icon: Shield },
-  { value: "terms", label: "Terms of Service", icon: FileText },
-]
+function getUserSettingsTabs(): SettingsShellTab<UserSettingsTab>[] {
+  return [
+    { value: "profile", label: legal_privacy_delete_step_1_my_profile(), icon: User },
+    { value: "billing", label: community_settings_tab_billing(), icon: CreditCard },
+    { value: "appearance", label: community_settings_tab_appearance(), icon: Palette },
+    { value: "advanced", label: community_settings_advanced_label(), icon: Database },
+    { value: "privacy", label: legal_privacy_title(), icon: Shield },
+    { value: "terms", label: legal_terms_title(), icon: FileText },
+  ]
+}
 
 function formatStorageSize(state: StorageSizeState): string {
-  if (state === "loading") return "Calculating…"
-  if (state === "unavailable") return "Unavailable"
+  if (state === "loading") return community_settings_storage_calculating()
+  if (state === "unavailable") return pricing_action_unavailable()
   return formatBytes(state)
 }
 
@@ -167,8 +182,8 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
         onOpenChange={(open) => { if (!open) storage.setConfirmTemporaryClearOpen(false) }}
         title={community_settings_storage_clear_temp_title()}
         description={community_settings_storage_clear_temp_desc()}
-        confirmLabel="Clear temporary files"
-        loadingLabel="Clearing…"
+        confirmLabel={community_settings_storage_clear_temp_aria()}
+        loadingLabel={community_settings_storage_clearing()}
         loading={storage.clearingTemporaryFiles}
         onConfirm={storage.clearTemporaryFiles}
       />
@@ -188,7 +203,7 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
               <div className="flex shrink-0 items-center gap-3">
                 <span
                   data-testid={tid.settingsCacheSize}
-                  className="text-sm tabular-nums text-muted-foreground"
+                  className="text-sm font-medium tabular-nums text-foreground"
                 >
                   {formatStorageSize(storage.temporaryFilesSize)}
                 </span>
@@ -216,7 +231,7 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
               <div className="flex shrink-0 items-center gap-3">
                 <span
                   data-testid={tid.settingsMediaCacheSize}
-                  className="text-sm tabular-nums text-muted-foreground"
+                  className="text-sm font-medium tabular-nums text-foreground"
                 >
                   {formatStorageSize(storage.mediaCacheSize)}
                 </span>
@@ -245,7 +260,7 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
               <div className="flex shrink-0 items-center gap-3">
                 <span
                   data-testid={tid.settingsThemeAssetsCacheSize}
-                  className="text-sm tabular-nums text-muted-foreground"
+                  className="text-sm font-medium tabular-nums text-foreground"
                 >
                   {formatStorageSize(storage.themeAssetsSize)}
                 </span>
@@ -342,9 +357,10 @@ export function UserSettings({
   const computerUseEnabled = computerUseEnabledProp ?? isMacosDesktopRuntime()
   const desktopStartupEnabled = desktopStartupEnabledProp ?? isDesktopAutostartRuntime()
   const webNotificationsEnabled = webNotificationsEnabledProp ?? !isTauri()
+  const allTabs = getUserSettingsTabs()
   const tabs = billingEnabled
-    ? USER_SETTINGS_TABS
-    : USER_SETTINGS_TABS.filter((item) => item.value !== "billing")
+    ? allTabs
+    : allTabs.filter((item) => item.value !== "billing")
   const initialResolved = resolveInitialTabs(
     initialTab,
     computerUseEnabled,
@@ -417,14 +433,25 @@ export function UserSettings({
         value={activeTab}
         onValueChange={setTab}
         label={legal_privacy_delete_step_1_user_settings()}
-        title={activeTab === "billing" ? "Subscription & billing" : deletionOpen ? "Delete account" : activeTab === "appearance" ? "Appearance" : activeTab === "advanced" ? "Advanced" : activeTab === "privacy" ? "Privacy Policy" : activeTab === "terms" ? "Terms of Service" : "My Profile"}
+        title={
+          deletionOpen
+            ? legal_privacy_delete_step_delete_account()
+            : (tabs.find((item) => item.value === activeTab)?.label ?? legal_privacy_delete_step_1_my_profile())
+        }
         tabs={tabs}
         onClose={onDirtyChange ? onClose : () => standaloneCloseGuard.requestClose()}
         disabled={deletionOpen}
       navFooter={
         // eslint-disable-next-line alook/require-icon-button-tooltip -- visible text label on desktop (sm:not-sr-only); mobile touch-only icon
-        <Button variant="ghost" className={SETTINGS_LOGOUT_CLASS} size="sm" onClick={onLogout} aria-label="Log out" disabled={deletionOpen}>
-          <LogOut className="size-4" /> <span className="sr-only sm:not-sr-only">Log Out</span>
+        <Button
+          variant="ghost"
+          className={SETTINGS_LOGOUT_CLASS}
+          size="sm"
+          onClick={onLogout}
+          aria-label={community_settings_logout()}
+          disabled={deletionOpen}
+        >
+          <LogOut className="size-4" /> <span className="sr-only sm:not-sr-only">{community_settings_logout()}</span>
         </Button>
       }
     >
@@ -492,7 +519,12 @@ export function UserSettings({
                 <Button variant="ghost" onClick={handleCancel} disabled={!dirty}>
                   {common_action_cancel()}
                 </Button>
-                <Button onClick={handleSave} loading={save.isPending} loadingText="Saving…" disabled={!dirty}>
+                <Button
+                  onClick={handleSave}
+                  loading={save.isPending}
+                  loadingText={community_settings_saving()}
+                  disabled={!dirty}
+                >
                   {saved && !dirty ? (
                     <span className="inline-flex items-center gap-1.5">
                       <Check className="size-4" aria-hidden="true" />

@@ -77,18 +77,20 @@ export function BlogPostByline({
         ) : null}
         <span>{post.author}</span>
       </span>
-      <span className="text-muted-foreground/40">/</span>
+      <span className="text-muted-foreground/40" aria-hidden="true">/</span>
       <time dateTime={post.date}>{formatArticleDate(post.date)}</time>
       {post.dateModified && post.dateModified !== post.date ? (
-        <>
-          <span className="text-muted-foreground/40">/</span>
+        <span className="inline-flex items-center gap-3">
+          <span className="hidden text-muted-foreground/40 sm:inline" aria-hidden="true">/</span>
           <time dateTime={post.dateModified}>
             Updated {formatArticleDate(post.dateModified)}
           </time>
-        </>
+        </span>
       ) : null}
-      <span className="text-muted-foreground/40">/</span>
-      <span>{post.readingTime}</span>
+      <span className="inline-flex items-center gap-3">
+        <span className="hidden text-muted-foreground/40 sm:inline" aria-hidden="true">/</span>
+        <span>{post.readingTime}</span>
+      </span>
     </div>
   );
 }

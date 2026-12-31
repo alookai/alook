@@ -1310,7 +1310,7 @@ describe("useBotListController", () => {
       const view = rtlRender(React.createElement(Harness))
       expect(captured.current?.machinesError).toBe(true)
       expect(captured.current?.retryingMachines).toBe(false)
-      expect(view.getByText("Couldn’t check machines")).toBeVisible()
+      expect(view.getByText("Couldn't check machines")).toBeVisible()
       fireEvent.click(view.getByRole("button", { name: "Retry" }))
       expect(refetchMachines).toHaveBeenCalledWith({ cancelRefetch: false })
 

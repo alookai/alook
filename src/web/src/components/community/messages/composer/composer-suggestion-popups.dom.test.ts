@@ -279,7 +279,7 @@ describe("Composer suggestion popups", () => {
 
     for (const [status, label] of [
       ["empty", "No matching members"],
-      ["error", "Couldn’t load members"],
+      ["error", "Couldn't load members"],
       ["loading-more", "Loading members…"],
     ] as const) {
       renderer.rerender(mentionEl(state, { presentation: { status } }))
@@ -306,7 +306,7 @@ describe("Composer suggestion popups", () => {
 
     for (const [status, label] of [
       ["empty", "No matching channels"],
-      ["error", "Couldn’t load channels"],
+      ["error", "Couldn't load channels"],
     ] as const) {
       renderer.rerender(createElement(ChannelRefList, { state, presentation: { status } }))
       expect(renderer.container.querySelector(`[data-testid="community-channel-ref-status"][data-state="${status}"]`)?.textContent)

@@ -1,11 +1,14 @@
 "use client"
 import { auth_mobile_button_label } from "#paraglide/messages/auth_mobile_button_label"
 import { auth_mobile_dialog_title } from "#paraglide/messages/auth_mobile_dialog_title"
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { community_bots_create_title } from "#paraglide/messages/community_bots_create_title"
 import { agents_hub_cta_download } from "#paraglide/messages/agents_hub_cta_download"
+import { community_machines_disconnect_action } from "#paraglide/messages/community_machines_disconnect_action"
 import {
   community_machines_disconnect_dialog_desc,
 } from "#paraglide/messages/community_machines_disconnect_dialog_desc"
+import { community_machines_disconnect_title } from "#paraglide/messages/community_machines_disconnect_title"
 import { community_machines_load_error_title } from "#paraglide/messages/community_machines_load_error_title"
 import {
   community_machines_mobile_computer_nearby,
@@ -70,6 +73,7 @@ import { isApiErrorCode } from "@/lib/errors"
 import { cn, getAppMode } from "@/lib/utils"
 import { machineName } from "@/lib/community/bots/machine-name"
 import { MachineCard } from "./machine-card"
+import { MachineDeleteDialog } from "./machine-delete-dialog"
 import { MachineListSkeleton } from "./machine-list-skeleton"
 import { MachineRefreshDialog } from "./machine-refresh-dialog"
 import { PairMachineSheet, type PairMachineSheetMode } from "./pair-machine-sheet"
@@ -941,9 +945,12 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         alert
         open={Boolean(confirmStop)}
         onOpenChange={(open) => !open && setStopMachineId(null)}
-        title={`Disconnect ${confirmStop ? machineName(confirmStop) : "this machine"}?`}
+        title={community_machines_disconnect_title({
+          name: confirmStop ? machineName(confirmStop) : "this machine",
+        })}
         description={community_machines_disconnect_dialog_desc()}
-        confirmLabel="Disconnect"
+        cancelLabel={common_action_cancel()}
+        confirmLabel={community_machines_disconnect_action()}
         onConfirm={() => {
           if (!confirmStop) return
           const target = confirmStop
@@ -951,35 +958,19 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
           void dispatchMachineCommand(target, "stop")
         }}
       />
-      <ConfirmDialog
-        alert
-        open={!!confirmDelete}
-        onOpenChange={(o) => !o && setConfirmDelete(null)}
-        title={botsToDelete.length > 0
-          ? `Can't delete ${confirmDelete?.hostname || "machine"}`
-          : `Delete ${confirmDelete?.hostname || "machine"}?`}
-        description={botsToDelete.length > 0
-          ? `This machine still hosts ${
-            botsToDelete.length === 1
-              ? `a bot ("${botsToDelete[0].name}")`
-              : `${botsToDelete.length} bots (${botsToDelete.map((b) => b.name).join(", ")})`
-          }. Delete ${botsToDelete.length === 1 ? "it" : "them"} in My Bots first, then you can delete the machine.`
-          : "Alook on this machine will disconnect right away. "
-            + "You'll need to connect it again if you want to use it later."}
-        cancelLabel={botsToDelete.length > 0 ? "Close" : "Cancel"}
-        confirmLabel={botsToDelete.length > 0 ? "Manage bots" : "Delete"}
-        confirmVariant={botsToDelete.length > 0 ? "default" : "destructive"}
-        onConfirm={() => {
-          if (botsToDelete.length > 0) {
-            const machineId = confirmDelete?.id
-            setConfirmDelete(null)
-            getCommunityRuntime(queryClient).ui.get().uiHandlers.navigatePath?.(
-              machineId
-                ? `/c/me/bots?machineId=${machineId}`
-                : "/c/me/bots",
-            )
-            return
-          }
+      <MachineDeleteDialog
+        open={Boolean(confirmDelete)}
+        hostname={confirmDelete?.hostname || "machine"}
+        blockedBots={botsToDelete}
+        onOpenChange={(open) => !open && setConfirmDelete(null)}
+        onManageBots={() => {
+          const machineId = confirmDelete?.id
+          setConfirmDelete(null)
+          getCommunityRuntime(queryClient).ui.get().uiHandlers.navigatePath?.(
+            machineId ? `/c/me/bots?machineId=${machineId}` : "/c/me/bots",
+          )
+        }}
+        onDelete={() => {
           void onConfirmDelete()
         }}
       />

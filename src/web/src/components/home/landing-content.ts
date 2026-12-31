@@ -1,5 +1,4 @@
 import { common_action_get_started } from "#paraglide/messages/common_action_get_started"
-import { common_and } from "#paraglide/messages/common_and"
 import { common_open_alook } from "#paraglide/messages/common_open_alook"
 import { common_security_self_hosting } from "#paraglide/messages/common_security_self_hosting"
 import { home_action_connect_agent } from "#paraglide/messages/home_action_connect_agent"
@@ -33,7 +32,7 @@ import { home_gallery_spaces } from "#paraglide/messages/home_gallery_spaces"
 import { home_hero_desktop_benefit } from "#paraglide/messages/home_hero_desktop_benefit"
 import { home_hero_download_cta } from "#paraglide/messages/home_hero_download_cta"
 import { home_hero_headline_accent } from "#paraglide/messages/home_hero_headline_accent"
-import { home_hero_headline_lead } from "#paraglide/messages/home_hero_headline_lead"
+import { home_hero_headline_template } from "#paraglide/messages/home_hero_headline_template"
 import { home_hero_open_source } from "#paraglide/messages/home_hero_open_source"
 import { home_hero_subline } from "#paraglide/messages/home_hero_subline"
 import { home_hero_trust_free } from "#paraglide/messages/home_hero_trust_free"
@@ -80,8 +79,7 @@ export const LANDING_SECTION_ORDER = ["hero", "workspace", "use-cases", "testimo
 export const LANDING_HERO = {
   headline: BRAND_SLOGAN,
   headlineAccent: home_hero_headline_accent(),
-  headlineLead: home_hero_headline_lead(),
-  headlineConnector: common_and(),
+  headlineTemplate: home_hero_headline_template({ accent: "\u0001", agent: "\u0002" }),
   subline: home_hero_subline(),
   loggedOutCta: common_action_get_started(),
   loggedInCta: common_open_alook(),

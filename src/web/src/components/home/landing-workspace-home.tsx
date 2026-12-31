@@ -174,7 +174,7 @@ export function WorkspaceHome({ page, onBack, onDm, onOpenProfile, onMachines }:
           {panel === "Create bot" || panel === "Edit bot" ? (
             <>
               <label className="flex flex-col gap-2 text-sm">
-                {m.legal_privacy_personal_item_name()}
+                {m.common_label_name()}
                 <Input value={name} onChange={(event) => setName(event.target.value)} />
               </label>
               <label className="flex flex-col gap-2 text-sm">

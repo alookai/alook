@@ -628,6 +628,29 @@ export const DesktopTasksCardLight: Story = {
     const holdTab = popover.querySelector<HTMLElement>('[data-testid="overview-tab-hold"]')!
     await expect(popover.offsetWidth).toBe(320)
     await expect(header.textContent?.trim()).toBe("Tasks")
+    const indicator = tabsList.querySelector<HTMLElement>('[data-slot="tabs-indicator"]')
+    await expect(indicator).not.toBeNull()
+    const prevHtmlMode = document.documentElement.getAttribute("data-tn-mode")
+    const prevBodyMode = document.body.getAttribute("data-tn-mode")
+    const prevPopoverMode = popover.getAttribute("data-tn-mode")
+    document.documentElement.setAttribute("data-tn-mode", "dark")
+    document.body.setAttribute("data-tn-mode", "dark")
+    popover.setAttribute("data-tn-mode", "light")
+    try {
+      const lightBg = getComputedStyle(indicator!).backgroundImage
+      await expect(lightBg).toContain("rgb(255, 254, 251)")
+      await expect(lightBg).not.toContain("radial-gradient")
+      await expect(lightBg).not.toContain("rgb(37, 39, 46)")
+      await expect(getComputedStyle(tabsList).backgroundColor).toBe("rgb(239, 231, 216)")
+      await expect(getComputedStyle(needsYouTab).color).toBe("rgb(31, 26, 21)")
+    } finally {
+      if (prevHtmlMode === null) document.documentElement.removeAttribute("data-tn-mode")
+      else document.documentElement.setAttribute("data-tn-mode", prevHtmlMode)
+      if (prevBodyMode === null) document.body.removeAttribute("data-tn-mode")
+      else document.body.setAttribute("data-tn-mode", prevBodyMode)
+      if (prevPopoverMode === null) popover.removeAttribute("data-tn-mode")
+      else popover.setAttribute("data-tn-mode", prevPopoverMode)
+    }
     await expect(getComputedStyle(header).borderBottomWidth).toBe("0px")
     await expect(needsYouTab.getAttribute("aria-selected")).toBe("true")
     await expect(tabsList.scrollWidth).toBeLessThanOrEqual(tabsList.clientWidth + 1)
@@ -827,10 +850,42 @@ export const DesktopTasksCardDark: Story = {
   args: { breakpoint: "desktop", themeMode: "dark", initialComboOpen: false, initialTasksOpen: true, initialTaskId: null },
   render: (args) => <TaskBoardScene {...args} />,
   play: async ({ canvasElement }) => {
-    await waitFor(async () => {
-      await expect(document.documentElement.classList.contains("dark") || Boolean(canvasElement.closest('[data-tn-mode="dark"]'))).toBe(true)
-      await expect(document.querySelector('[data-testid="overview-tab-needs_you"]')).not.toBeNull()
+    const popover = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="community-server-rail-tasks-popover"]')
+      if (!el?.querySelector('[data-testid="overview-tab-needs_you"]')) {
+        throw new Error("Waiting for dark Tasks popover")
+      }
+      return el
     })
+    await expect(
+      document.documentElement.classList.contains("dark") || Boolean(canvasElement.closest('[data-tn-mode="dark"]')),
+    ).toBe(true)
+    const tabsList = popover.querySelector<HTMLElement>('[data-testid="overview-status-tabs"]')!
+    const needsYouTab = popover.querySelector<HTMLElement>('[data-testid="overview-tab-needs_you"]')!
+    const indicator = tabsList.querySelector<HTMLElement>('[data-slot="tabs-indicator"]')
+    await expect(indicator).not.toBeNull()
+    const prevHtmlMode = document.documentElement.getAttribute("data-tn-mode")
+    const prevBodyMode = document.body.getAttribute("data-tn-mode")
+    const prevPopoverMode = popover.getAttribute("data-tn-mode")
+    document.documentElement.setAttribute("data-tn-mode", "light")
+    document.body.setAttribute("data-tn-mode", "light")
+    popover.setAttribute("data-tn-mode", "dark")
+    try {
+      const darkBg = getComputedStyle(indicator!).backgroundImage
+      await expect(darkBg).toContain("radial-gradient")
+      await expect(darkBg).toContain("rgba(91, 124, 255,")
+      await expect(darkBg).toContain("rgb(37, 39, 46)")
+      await expect(darkBg).not.toContain("rgb(255, 254, 251)")
+      await expect(getComputedStyle(tabsList).backgroundColor).toBe("rgb(5, 5, 5)")
+      await expect(getComputedStyle(needsYouTab).color).toBe("rgb(237, 237, 237)")
+    } finally {
+      if (prevHtmlMode === null) document.documentElement.removeAttribute("data-tn-mode")
+      else document.documentElement.setAttribute("data-tn-mode", prevHtmlMode)
+      if (prevBodyMode === null) document.body.removeAttribute("data-tn-mode")
+      else document.body.setAttribute("data-tn-mode", prevBodyMode)
+      if (prevPopoverMode === null) popover.removeAttribute("data-tn-mode")
+      else popover.setAttribute("data-tn-mode", prevPopoverMode)
+    }
   },
 }
 export const MobileTasksCardLight: Story = {

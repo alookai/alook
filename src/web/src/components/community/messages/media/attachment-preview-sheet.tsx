@@ -4,7 +4,7 @@ import { community_messages_code_preview_loading } from "#paraglide/messages/com
 import { community_messages_pdf_loading } from "#paraglide/messages/community_messages_pdf_loading"
 import { community_messages_preview_loading } from "#paraglide/messages/community_messages_preview_loading"
 import { community_messages_preview_unavailable } from "#paraglide/messages/community_messages_preview_unavailable"
-import { tools_cost_usage_col_share } from "#paraglide/messages/tools_cost_usage_col_share"
+import { common_action_share } from "#paraglide/messages/common_action_share"
 import { useCallback, useMemo, useState } from "react"
 import { EmptyState } from "../../empty-state"
 import { useQuery } from "@tanstack/react-query"
@@ -158,7 +158,7 @@ function AttachmentPreviewDownload({ attachment }: { attachment: FileAttachment 
           {transfer.busyAction === "share"
             ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
             : <Share2 className="size-3.5" />}
-          <span>{tools_cost_usage_col_share()}</span>
+          <span>{common_action_share()}</span>
         </Button>
       )}
     </div>
@@ -193,11 +193,11 @@ export async function readAttachmentBytes(
   signal?: AbortSignal,
 ): Promise<Uint8Array<ArrayBuffer>> {
   if (!response.ok) {
-    if (response.status === 403) throw new Error("You don’t have access to this file.")
+    if (response.status === 403) throw new Error("You don't have access to this file.")
     if (response.status === 404 || response.status === 410) {
       throw new Error("This file is no longer available.")
     }
-    throw new Error("Couldn’t open this file. Try again or download it instead.")
+    throw new Error("Couldn't open this file. Try again or download it instead.")
   }
   const declaredLength = Number(response.headers.get("content-length"))
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
@@ -294,7 +294,7 @@ export function AttachmentPreviewSheet({
   const selected = (open ? attachment : null) ?? retained
   const presentation = selected ? resolveAttachmentPresentation(selected.name, selected.contentType) : null
   const maxBytes = presentation?.previewKind === "pdf" ? MAX_PDF_ATTACHMENT_PREVIEW_BYTES : MAX_TEXT_ATTACHMENT_PREVIEW_BYTES
-  const unavailable = !presentation?.previewKind ? "This file type can’t be previewed"
+  const unavailable = !presentation?.previewKind ? "This file type can't be previewed"
     : selected?.sizeBytes !== undefined && selected.sizeBytes > maxBytes ? "This file is too large to preview" : null
   const content = useQuery({
     queryKey: applicationKey(owner, "attachment-preview", open ? selected?.url ?? null : null, presentation?.previewKind ?? null, maxBytes),
@@ -330,7 +330,14 @@ export function AttachmentPreviewSheet({
   const preview: PreviewState = !selected ? IDLE_STATE
     : unavailable ? { status: "error", content: null, error: unavailable }
     : !open ? (retainedData ?? IDLE_STATE)
-    : content.isError ? { status: "error", content: null, error: content.error instanceof Error ? content.error.message : "Couldn’t load this attachment" }
+    : content.isError
+      ? {
+          status: "error",
+          content: null,
+          error: content.error instanceof Error
+            ? content.error.message
+            : "Couldn't load this attachment",
+        }
     : content.data ?? { status: "loading", content: null, error: null }
   const previewMatchId = selected ? (selected.id ?? selected.url) : undefined
   useAnalyticsOpenTimer("media_preview.open", open, true, previewMatchId)

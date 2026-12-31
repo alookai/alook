@@ -1,6 +1,10 @@
 "use client"
 
-import * as m from "#paraglide/messages"
+import { home_closing_description } from "#paraglide/messages/home_closing_description"
+import { home_closing_heading_accent } from "#paraglide/messages/home_closing_heading_accent"
+import { home_closing_heading_prefix } from "#paraglide/messages/home_closing_heading_prefix"
+import { home_closing_kicker } from "#paraglide/messages/home_closing_kicker"
+import { home_hero_highlights_aria } from "#paraglide/messages/home_hero_highlights_aria"
 import { buttonVariants } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { DocumentNavigationLink } from "./document-navigation-link"
@@ -107,15 +111,34 @@ export function LandingPageShell({
   const heroTrustPoints = hero ? hero.trustPoints : LANDING_HERO.trustPoints
   const heroHeadline = hero?.headline ?? (
     <>
-      <span className={styles.landingHeroLead}>
-        <HandAccent className={styles.landingHeroAccent}>{LANDING_HERO.headlineAccent}</HandAccent>{" "}
-        <span className={styles.landingHeroHumans}>{LANDING_HERO.headlineLead}</span>
-      </span>{" "}
-      <br />
-      <span className={styles.landingHeroTail}>
-        {LANDING_HERO.headlineConnector}{" "}
-        <LandingHeroBackendBadge />
-      </span>
+      {LANDING_HERO.headlineTemplate.split("\n").map((line, lineIdx) => {
+        const isTail = line.includes("\u0002")
+        const isFirstTail = isTail && lineIdx === 0
+        const tailExtra = isFirstTail
+          ? " flex-wrap justify-center gap-y-1.5 leading-snug lg:justify-start"
+          : ""
+        return (
+          <span key={lineIdx}>
+            {lineIdx > 0 && <>{" "}<br /></>}
+            <span
+              className={isTail ? `${styles.landingHeroTail}${tailExtra}` : styles.landingHeroLead}
+              style={isFirstTail ? { fontSize: "0.76em" } : undefined}
+            >
+              {line.split(/(\u0001|\u0002)/).map((part, i) =>
+                part === "\u0001" ? (
+                  <HandAccent key={i} className={styles.landingHeroAccent}>
+                    {LANDING_HERO.headlineAccent}
+                  </HandAccent>
+                ) : part === "\u0002" ? (
+                  <LandingHeroBackendBadge key={i} />
+                ) : part ? (
+                  <span key={i} className={styles.landingHeroHumans}>{part}</span>
+                ) : null,
+              )}
+            </span>
+          </span>
+        )
+      })}
     </>
   )
   const valueSections = <LandingValueSections isLoggedIn={isLoggedIn} values={values} />
@@ -165,7 +188,7 @@ export function LandingPageShell({
         secondaryCta={null}
         ctaFootnote={heroTrustPoints && heroTrustPoints.length > 0 ? (
           <ul
-            aria-label={m.home_hero_highlights_aria()}
+            aria-label={home_hero_highlights_aria()}
             className="mt-1 flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1.5 lg:justify-start"
           >
             {heroTrustPoints.map((point) => (
@@ -259,16 +282,16 @@ export function LandingPageShell({
       <section className={styles.closingSection} data-testid="landing-closing">
         <div data-slot="landing-closing" className={styles.closingCta}>
           <div className={styles.closingCopy}>
-          <p className={styles.kicker}>{closing?.kicker ?? m.home_closing_kicker()}</p>
+          <p className={styles.kicker}>{closing?.kicker ?? home_closing_kicker()}</p>
           <h2>
             {closing?.heading ?? (
               <>
-                {m.home_closing_heading_prefix()}
-                <HandAccent>{m.home_closing_heading_accent()}</HandAccent>
+                {home_closing_heading_prefix()}
+                <HandAccent>{home_closing_heading_accent()}</HandAccent>
               </>
             )}
           </h2>
-          <p>{closing?.description ?? m.home_closing_description()}</p>
+          <p>{closing?.description ?? home_closing_description()}</p>
           <div className={styles.closingGathering} data-testid="landing-closing-companions">
             {CLOSING_COMPANIONS.map((companion) => (
               <span

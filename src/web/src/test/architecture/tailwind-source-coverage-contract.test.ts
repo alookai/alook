@@ -168,7 +168,7 @@ function expectValidExplicitSources(cssPath: string) {
 }
 
 function expectNoPublicLeakage(cssText: string, label: string) {
-  for (const forbidden of [".tiptap", ".ProseMirror", "ma-shan-zheng"]) {
+  for (const forbidden of [".tiptap", ".ProseMirror", "zhi-mang-xing"]) {
     expect(cssText, `${label} must not leak ${forbidden}`).not.toContain(forbidden)
   }
 }

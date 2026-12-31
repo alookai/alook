@@ -1,11 +1,23 @@
 "use client"
 
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
+import { common_state_opening } from "#paraglide/messages/common_state_opening"
+import { community_settings_computer_use_accessibility_desc } from "#paraglide/messages/community_settings_computer_use_accessibility_desc"
 import { community_settings_computer_use_allow_accessibility } from "#paraglide/messages/community_settings_computer_use_allow_accessibility"
 import { community_settings_computer_use_allow_screen_recording } from "#paraglide/messages/community_settings_computer_use_allow_screen_recording"
+import { community_settings_computer_use_checking } from "#paraglide/messages/community_settings_computer_use_checking"
 import { community_settings_computer_use_granted } from "#paraglide/messages/community_settings_computer_use_granted"
 import { community_settings_computer_use_intro } from "#paraglide/messages/community_settings_computer_use_intro"
+import { community_settings_computer_use_open_settings } from "#paraglide/messages/community_settings_computer_use_open_settings"
+import { community_settings_computer_use_ready_desc } from "#paraglide/messages/community_settings_computer_use_ready_desc"
+import { community_settings_computer_use_ready_title } from "#paraglide/messages/community_settings_computer_use_ready_title"
+import { community_settings_computer_use_refresh } from "#paraglide/messages/community_settings_computer_use_refresh"
 import { community_settings_computer_use_reset_label } from "#paraglide/messages/community_settings_computer_use_reset_label"
 import { community_settings_computer_use_reset_title } from "#paraglide/messages/community_settings_computer_use_reset_title"
+import { community_settings_computer_use_resetting } from "#paraglide/messages/community_settings_computer_use_resetting"
+import { community_settings_computer_use_return_desc } from "#paraglide/messages/community_settings_computer_use_return_desc"
+import { community_settings_computer_use_return_title } from "#paraglide/messages/community_settings_computer_use_return_title"
+import { community_settings_computer_use_screen_desc } from "#paraglide/messages/community_settings_computer_use_screen_desc"
 import { community_settings_computer_use_steps_aria } from "#paraglide/messages/community_settings_computer_use_steps_aria"
 import type { ReactNode } from "react"
 import { ExternalLink, RefreshCw, RotateCcw } from "@/components/icons/lucide"
@@ -78,7 +90,7 @@ function PermissionStepRow({
             disabled={opening || disabled}
             onClick={onOpenSettings}
           >
-            <span>{opening ? "Opening…" : "Open System Settings"}</span>
+            <span>{opening ? common_state_opening() : community_settings_computer_use_open_settings()}</span>
             <ExternalLink className="size-3.5 text-muted-foreground" aria-hidden="true" />
           </Button>
         ) : null}
@@ -125,13 +137,17 @@ export function ComputerUsePermissions({
   const step3State: StepNumberState = allGranted ? "done" : "pending"
 
   const returnHint: ReactNode = allGranted
-    ? "Both macOS permissions are active. Your bot can interact with desktop apps when you ask."
-    : (
-      <>
-        Turn on <span className="font-medium text-foreground">{targetAppName}</span> in System Settings,
-        then switch back here — status updates automatically.
-      </>
-    )
+    ? community_settings_computer_use_ready_desc()
+    : (() => {
+        const [before, after = ""] = community_settings_computer_use_return_desc({ appName: "\u0000" }).split("\u0000")
+        return (
+          <>
+            {before}
+            <span className="font-medium text-foreground">{targetAppName}</span>
+            {after}
+          </>
+        )
+      })()
 
   return (
     <>
@@ -141,9 +157,9 @@ export function ComputerUsePermissions({
         onOpenChange={(open) => { if (!open && !resetting) setResetOpen(false) }}
         title={community_settings_computer_use_reset_title()}
         description={resetDialogDescription}
-        cancelLabel="Cancel"
-        confirmLabel="Reset permissions"
-        loadingLabel="Resetting…"
+        cancelLabel={common_action_cancel()}
+        confirmLabel={community_settings_computer_use_reset_label()}
+        loadingLabel={community_settings_computer_use_resetting()}
         confirmVariant="destructive"
         loading={resetting}
         showLoadingSpinner
@@ -173,12 +189,18 @@ export function ComputerUsePermissions({
               step={1}
               state={step1State}
               title={community_settings_computer_use_allow_accessibility()}
-              description={(
-                <>
-                  Turn on <span className="font-medium text-foreground">{targetAppName}</span> so your
-                  bot can see what&apos;s on screen, click buttons, and type when you ask.
-                </>
-              )}
+              description={(() => {
+                const [before, after = ""] = community_settings_computer_use_accessibility_desc({
+                  appName: "\u0000",
+                }).split("\u0000")
+                return (
+                  <>
+                    {before}
+                    <span className="font-medium text-foreground">{targetAppName}</span>
+                    {after}
+                  </>
+                )
+              })()}
               hint={showAxResetHint && !axGranted ? (
                 <Alert variant="warning" compact className="mt-1.5">
                   Already turned on in System Settings? Click{" "}
@@ -195,12 +217,18 @@ export function ComputerUsePermissions({
               step={2}
               state={step2State}
               title={community_settings_computer_use_allow_screen_recording()}
-              description={(
-                <>
-                  Turn on <span className="font-medium text-foreground">{targetAppName}</span> so your
-                  bot can capture window screenshots to see what is on screen.
-                </>
-              )}
+              description={(() => {
+                const [before, after = ""] = community_settings_computer_use_screen_desc({
+                  appName: "\u0000",
+                }).split("\u0000")
+                return (
+                  <>
+                    {before}
+                    <span className="font-medium text-foreground">{targetAppName}</span>
+                    {after}
+                  </>
+                )
+              })()}
               granted={scGranted}
               opening={openingKey === "screen_recording"}
               disabled={resetting || openingKey !== null}
@@ -212,7 +240,9 @@ export function ComputerUsePermissions({
               </div>
               <div className="min-w-0 flex-1 space-y-1">
                 <h2 className="text-sm font-medium leading-6 text-foreground">
-                  {allGranted ? "Ready to use" : "Return to Alook"}
+                  {allGranted
+                    ? community_settings_computer_use_ready_title()
+                    : community_settings_computer_use_return_title()}
                 </h2>
                 <p className="text-xs leading-5 text-muted-foreground">{returnHint}</p>
               </div>
@@ -233,7 +263,7 @@ export function ComputerUsePermissions({
             type="button"
             variant="ghost"
             size="sm"
-            className="-ml-2 gap-1.5 text-muted-foreground hover:text-foreground"
+            className="gap-1.5 text-muted-foreground hover:text-foreground"
             disabled={refreshing || resetting}
             onClick={() => { void refresh() }}
           >
@@ -241,7 +271,11 @@ export function ComputerUsePermissions({
               className={cn("size-3.5", refreshing && "animate-spin motion-reduce:animate-none")}
               aria-hidden="true"
             />
-            <span>{refreshing ? "Checking…" : "Refresh status"}</span>
+            <span>
+              {refreshing
+                ? community_settings_computer_use_checking()
+                : community_settings_computer_use_refresh()}
+            </span>
           </Button>
 
           <Button

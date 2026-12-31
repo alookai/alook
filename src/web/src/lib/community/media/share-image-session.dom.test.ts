@@ -1702,20 +1702,20 @@ describe("capturePreparedShareImage", () => {
     }
   })
 
-  it("skips Ma Shan Zheng slice fetches on English share cards while embedding only matching unicode-range slices for CJK brand text", async () => {
+  it("skips Zhi Mang Xing slice fetches on English share cards while embedding only matching unicode-range slices for CJK brand text", async () => {
     const styleEl = document.createElement("style")
     styleEl.textContent = [
-      `@font-face { font-family: "Ma Shan Zheng"; font-style: normal; font-weight: 400; }`,
-      `@font-face { font-family: "Ma Shan Zheng"; font-style: normal; font-weight: 400; }`,
+      `@font-face { font-family: "Zhi Mang Xing"; font-style: normal; font-weight: 400; }`,
+      `@font-face { font-family: "Zhi Mang Xing"; font-style: normal; font-weight: 400; }`,
     ].join("\n")
     document.head.appendChild(styleEl)
     const sliceDescriptors = [
       {
-        src: 'url("/fonts/ma-shan-zheng/5.3.2/files/ma-shan-zheng-116-400-normal.woff2") format("woff2")',
+        src: 'url("/fonts/zhi-mang-xing/6.0.1/files/zhi-mang-xing-chinese-simplified-400-normal-4.woff2") format("woff2")',
         unicodeRange: "U+798f",
       },
       {
-        src: 'url("/fonts/ma-shan-zheng/5.3.2/files/ma-shan-zheng-119-400-normal.woff2") format("woff2")',
+        src: 'url("/fonts/zhi-mang-xing/6.0.1/files/zhi-mang-xing-chinese-simplified-400-normal-115.woff2") format("woff2")',
         unicodeRange: "U+4e00",
       },
     ]
@@ -1747,7 +1747,7 @@ describe("capturePreparedShareImage", () => {
 
       const englishSource = sourceCard("<span>Hello English</span>")
       const englishBrand = englishSource.querySelector<HTMLElement>("[data-share-brand]")!
-      englishBrand.style.fontFamily = '"Brand", "Ma Shan Zheng", cursive'
+      englishBrand.style.fontFamily = '"Brand", "Zhi Mang Xing", cursive'
 
       const englishSession = await prepareShareImageSession(englishSource, {
         fetchAsset,
@@ -1756,29 +1756,29 @@ describe("capturePreparedShareImage", () => {
       expect(seenBrandFontDuringExtract).toBe('"Brand", cursive')
       expect(fetchAsset).not.toHaveBeenCalled()
       expect(englishSession.fontEmbedCSS).toBe(FONT_CSS)
-      expect(englishSession.markup).toContain("Ma Shan Zheng")
+      expect(englishSession.markup).toContain("Zhi Mang Xing")
 
-      const cjkSource = sourceCard('<span style=\'font-family:"Brand", "Ma Shan Zheng", cursive\'>\u798f Alook</span>')
+      const cjkSource = sourceCard('<span style=\'font-family:"Brand", "Zhi Mang Xing", cursive\'>\u798f Alook</span>')
       const cjkBrand = cjkSource.querySelector<HTMLElement>("[data-share-brand]")!
-      cjkBrand.style.fontFamily = '"Brand", "Ma Shan Zheng", cursive'
+      cjkBrand.style.fontFamily = '"Brand", "Zhi Mang Xing", cursive'
 
       const cjkSession = await prepareShareImageSession(cjkSource, {
         fetchAsset,
         waitForPaint: async () => undefined,
       })
       expect(fetchAsset).toHaveBeenCalledTimes(1)
-      expect(String(fetchAsset.mock.calls[0]?.[0])).toContain("/fonts/ma-shan-zheng/5.3.2/files/ma-shan-zheng-116-400-normal.woff2")
-      expect(cjkSession.fontEmbedCSS).toContain("Ma Shan Zheng")
+      expect(String(fetchAsset.mock.calls[0]?.[0])).toContain("/fonts/zhi-mang-xing/6.0.1/files/zhi-mang-xing-chinese-simplified-400-normal-4.woff2")
+      expect(cjkSession.fontEmbedCSS).toContain("Zhi Mang Xing")
       expect(cjkSession.fontEmbedCSS).toContain("font-weight:400 700")
       expect(cjkSession.fontEmbedCSS).toContain("data:font/woff2;base64,AQIDBA==")
-      expect(cjkSession.fontEmbedCSS).not.toContain("ma-shan-zheng-119")
+      expect(cjkSession.fontEmbedCSS).not.toContain("zhi-mang-xing-chinese-simplified-400-normal-115")
 
       // Repeat open hits both the base font CSS cache and the bounded .woff2 cache.
       const repeatSource = sourceCard(
-        '<span style=\'font-family:"Brand", "Ma Shan Zheng", cursive\'>\u798f Repeat</span>',
+        '<span style=\'font-family:"Brand", "Zhi Mang Xing", cursive\'>\u798f Repeat</span>',
       )
       const repeatBrand = repeatSource.querySelector<HTMLElement>("[data-share-brand]")!
-      repeatBrand.style.fontFamily = '"Brand", "Ma Shan Zheng", cursive'
+      repeatBrand.style.fontFamily = '"Brand", "Zhi Mang Xing", cursive'
       const repeatSession = await prepareShareImageSession(repeatSource, {
         fetchAsset,
         waitForPaint: async () => undefined,

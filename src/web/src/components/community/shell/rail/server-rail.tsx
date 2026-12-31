@@ -31,7 +31,6 @@ import { useNativeSafeAreaTop } from "@/hooks/use-native-safe-area-top"
 import { tid } from "@/lib/community/testids"
 import { trackDesktopDownloadClicked } from "@/lib/analytics"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
-import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
@@ -145,7 +144,13 @@ function ServerRailFrame({
       {activeTab && <ServerRailActiveTab geometry={activeTab} />}
       <div className="relative z-1 flex w-full shrink-0 flex-col items-center gap-2">
         {home}
-        {items && <Separator className="my-1 bg-border/50 data-horizontal:w-6" />}
+        {items && (
+          <div
+            aria-hidden="true"
+            data-slot="community-server-rail-spacer"
+            className="my-1 h-px w-6 bg-transparent"
+          />
+        )}
       </div>
 
       <ScrollAreaRoot
@@ -645,7 +650,7 @@ function ServerRailContent({
           label={<RefreshCw aria-hidden="true" className={retryingServers ? "size-5 animate-spin motion-reduce:animate-none" : "size-5"} />}
           round
           disabled={retryingServers}
-          tooltip={retryingServers ? "Retrying servers…" : "Couldn’t load servers · Retry"}
+          tooltip={retryingServers ? "Retrying servers…" : "Couldn't load servers · Retry"}
           onClick={onRetryServers}
         />
       </div>

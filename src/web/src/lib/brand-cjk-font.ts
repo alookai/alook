@@ -1,5 +1,5 @@
-export const BRAND_CJK_FONT_FAMILY = "Ma Shan Zheng"
-export const BRAND_CJK_FONT_STYLESHEET_HREF = "/fonts/ma-shan-zheng/5.3.2/400.css"
+export const BRAND_CJK_FONT_FAMILY = "Zhi Mang Xing"
+export const BRAND_CJK_FONT_STYLESHEET_HREF = "/fonts/zhi-mang-xing/6.0.1/400.css"
 export const BRAND_CJK_FONT_LINK_ID = "alook-brand-cjk-font"
 
 export type BrandCjkTextInput = string | null | undefined | Iterable<string | null | undefined>
@@ -20,13 +20,11 @@ export function containsCjkBrandChar(input: BrandCjkTextInput): boolean {
   return false
 }
 
-export function ensureBrandCjkFontLoaded(
-  text?: BrandCjkTextInput,
+export function injectBrandCjkFontStylesheet(
   doc: Pick<Document, "getElementById" | "createElement" | "head"> | undefined = typeof document === "undefined"
     ? undefined
     : document,
 ): boolean {
-  if (text !== undefined && !containsCjkBrandChar(text)) return false
   if (!doc?.head) return false
   if (doc.getElementById(BRAND_CJK_FONT_LINK_ID)) return true
   const link = doc.createElement("link")
@@ -39,6 +37,14 @@ export function ensureBrandCjkFontLoaded(
   }
   doc.head.appendChild(link)
   return true
+}
+
+export function ensureBrandCjkFontLoaded(
+  text?: BrandCjkTextInput,
+  doc?: Pick<Document, "getElementById" | "createElement" | "head">,
+): boolean {
+  if (text !== undefined && !containsCjkBrandChar(text)) return false
+  return injectBrandCjkFontStylesheet(doc)
 }
 
 function parseUnicodeRangeSegment(segment: string): [number, number] | null {

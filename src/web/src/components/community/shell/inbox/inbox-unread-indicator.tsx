@@ -72,7 +72,7 @@ export function InboxIconAction({ children, className, compact, ...props }:
   )
 }
 
-export function entityIconClassName(kind?: EntityKind) {
+function entityIconClassName(kind?: EntityKind) {
   return kind === "forum" || kind === "thread" ? "size-3.5 shrink-0" : "h-3.5 w-auto shrink-0"
 }
 
@@ -341,6 +341,117 @@ export function useInboxCardDirectory(channelIds: readonly string[]) {
 }
 
 export type InboxCardDirectory = ReturnType<typeof useInboxCardDirectory>
+
+export function InboxTodoIdentity({
+  href,
+  onOpen,
+  onIntent,
+  testId,
+  isActive,
+  serverId,
+  serverName,
+  serverIcon,
+  isGroupDm,
+  channelId,
+  channelKind,
+  channelName,
+  authorName,
+  context,
+  timestamp,
+  peerAvatar,
+  peerUserId,
+  memberPreviews,
+}: {
+  href: string
+  onOpen?: () => void
+  onIntent: () => void
+  testId: string
+  isActive: boolean
+  serverId?: string | null
+  serverName: string
+  serverIcon?: string | null
+  isGroupDm: boolean
+  channelId: string
+  channelKind?: EntityKind
+  channelName: string
+  authorName: string
+  context?: string | null
+  timestamp: string
+  peerAvatar?: string | null
+  peerUserId?: string | null
+  memberPreviews?: readonly GroupDmMemberPreview[]
+}) {
+  const badgeClassName = cn(
+    "group/todo-source inline-flex h-auto min-h-10 w-fit max-w-full min-w-8 shrink items-center",
+    "justify-start gap-2 overflow-visible px-2.5 text-left text-sm whitespace-normal sm:min-h-8",
+    "@max-[15rem]/inbox-card:justify-center @max-[15rem]/inbox-card:p-1!",
+    onOpen ? "cursor-pointer py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" : "py-1",
+  )
+  return (
+    <InboxIdentityBadge
+      href={href}
+      onOpen={onOpen}
+      onIntent={onIntent}
+      testId={testId}
+      isActive={isActive}
+      className={badgeClassName}
+    >
+      {serverId ? (
+        <ServerIcon
+          id={serverId}
+          name={serverName}
+          initial={avatarInitial(serverName)}
+          icon={serverIcon}
+          size={32}
+          className="shrink-0 rounded-lg"
+        />
+      ) : isGroupDm ? (
+        <span className="shrink-0">
+          <GroupDmAvatar members={memberPreviews ?? []} size={32} />
+        </span>
+      ) : (
+        <span className="shrink-0">
+          <Avatar label={peerAvatar ?? avatarInitial(channelName)} seed={peerUserId ?? channelId} size={32} />
+        </span>
+      )}
+      <span className="min-w-0 flex-1 overflow-hidden @max-[15rem]/inbox-card:hidden">
+        <span className="flex min-w-0 items-center gap-1 text-sm font-semibold leading-snug text-foreground">
+          {serverId && (
+            <EntityIcon kind={channelKind} className={cn(entityIconClassName(channelKind), "text-muted-foreground")} />
+          )}
+          <span className="truncate" title={channelName}>{channelName}</span>
+          {(serverId || isGroupDm) && authorName && (
+            <>
+              <span aria-hidden="true" className="shrink-0 text-xs font-normal text-muted-foreground">·</span>
+              <span className="truncate text-xs font-normal text-muted-foreground" title={authorName}>
+                {authorName}
+              </span>
+            </>
+          )}
+          {onOpen && (
+            <ArrowUpRight
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/todo-source:translate-x-0.5 group-hover/todo-source:-translate-y-0.5 group-hover/todo-source:text-foreground motion-reduce:transition-none"
+            />
+          )}
+        </span>
+        <span className="flex min-w-0 items-center gap-1 text-xs font-normal leading-snug text-muted-foreground">
+          {context && (
+            <span className={cn("truncate", timestamp && "hidden @[22rem]/inbox-card:inline")} title={context}>
+              {context}
+            </span>
+          )}
+          {timestamp && (
+            <>
+              {context && <span aria-hidden="true" className="hidden shrink-0 @[22rem]/inbox-card:inline">·</span>}
+              <span className="min-w-0 truncate" suppressHydrationWarning>{timestamp}</span>
+            </>
+          )}
+        </span>
+      </span>
+    </InboxIdentityBadge>
+  )
+}
 
 export function InboxUnreadIndicator({ count, fallbackCount = 0, partial = false, open, descriptionId, description, showOverflowCount = false }: {
   count: number

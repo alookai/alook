@@ -2,13 +2,21 @@
 import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_copy } from "#paraglide/messages/common_action_copy"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { common_notifications_aria } from "#paraglide/messages/common_notifications_aria"
 import { community_bots_privacy_bot_label } from "#paraglide/messages/community_bots_privacy_bot_label"
 import { community_bots_tasks_active } from "#paraglide/messages/community_bots_tasks_active"
+import { community_channels_bot_privacy } from "#paraglide/messages/community_channels_bot_privacy"
+import { community_channels_invites } from "#paraglide/messages/community_channels_invites"
+import { community_channels_overview } from "#paraglide/messages/community_channels_overview"
+import { community_channels_trust } from "#paraglide/messages/community_channels_trust"
 import { community_members_loading_more_aria } from "#paraglide/messages/community_members_loading_more_aria"
 import { community_members_search_placeholder } from "#paraglide/messages/community_members_search_placeholder"
 import { community_settings_members_tabs } from "#paraglide/messages/community_settings_members_tabs"
+import { community_settings_nav_group_admin } from "#paraglide/messages/community_settings_nav_group_admin"
+import { community_settings_nav_group_personal } from "#paraglide/messages/community_settings_nav_group_personal"
 import { community_settings_overview_tabs } from "#paraglide/messages/community_settings_overview_tabs"
 import { community_settings_save_changes } from "#paraglide/messages/community_settings_save_changes"
+import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
 import { community_settings_server_ban_confirm_desc } from "#paraglide/messages/community_settings_server_ban_confirm_desc"
 import { community_settings_server_ban_reason_label } from "#paraglide/messages/community_settings_server_ban_reason_label"
 import { community_settings_server_ban_reason_placeholder } from "#paraglide/messages/community_settings_server_ban_reason_placeholder"
@@ -32,9 +40,12 @@ import { community_settings_server_tab_banned } from "#paraglide/messages/commun
 import { community_settings_server_tab_general } from "#paraglide/messages/community_settings_server_tab_general"
 import { community_settings_server_unban_confirm_desc } from "#paraglide/messages/community_settings_server_unban_confirm_desc"
 import { community_settings_server_unban_label } from "#paraglide/messages/community_settings_server_unban_label"
+import { community_settings_tab_appearance } from "#paraglide/messages/community_settings_tab_appearance"
 import { community_settings_theme_label } from "#paraglide/messages/community_settings_theme_label"
+import { community_shell_quick_switcher_filter_channels } from "#paraglide/messages/community_shell_quick_switcher_filter_channels"
 import { download_state_loading } from "#paraglide/messages/download_state_loading"
 import { home_demo_field_description } from "#paraglide/messages/home_demo_field_description"
+import { home_demo_members_title } from "#paraglide/messages/home_demo_members_title"
 import { observeVisibilitySentinel } from "@/lib/observe-visibility-sentinel"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useEffect, useMemo, useRef } from "react"
@@ -139,16 +150,26 @@ export function ServerSettings({
   const nav: SettingsShellTab<SettingsSection>[] = [
     ...(isAdmin
       ? [
-          { value: "overview" as const, label: "Overview", icon: Settings, groupLabel: "Admin" },
-          { value: "trust" as const, label: "Trust", icon: Shield },
-          { value: "members" as const, label: "Members", icon: Users },
-          { value: "channels" as const, label: "Channels", icon: Hash },
-          { value: "invites" as const, label: "Invites", icon: Link2 },
+          {
+            value: "overview" as const,
+            label: community_channels_overview(),
+            icon: Settings,
+            groupLabel: community_settings_nav_group_admin(),
+          },
+          { value: "trust" as const, label: community_channels_trust(), icon: Shield },
+          { value: "members" as const, label: home_demo_members_title(), icon: Users },
+          { value: "channels" as const, label: community_shell_quick_switcher_filter_channels(), icon: Hash },
+          { value: "invites" as const, label: community_channels_invites(), icon: Link2 },
         ]
       : []),
-    { value: "notifications", label: "Notifications", icon: Bell, groupLabel: "Personal" },
-    { value: "bot-privacy", label: "Bot privacy", icon: Bot },
-    { value: "appearance", label: "Appearance", icon: Eye },
+    {
+      value: "notifications",
+      label: common_notifications_aria(),
+      icon: Bell,
+      groupLabel: community_settings_nav_group_personal(),
+    },
+    { value: "bot-privacy", label: community_channels_bot_privacy(), icon: Bot },
+    { value: "appearance", label: community_settings_tab_appearance(), icon: Eye },
   ]
   const visibleTitle = nav.find((tab) => tab.value === visibleSection)?.label ?? visibleSection
   return (
@@ -159,7 +180,7 @@ export function ServerSettings({
           onOpenChange={setConfirmDelete}
           title={`Delete "${serverName}"?`}
           description={community_settings_server_delete_warning()}
-          confirmLabel="Delete Server"
+          confirmLabel={community_settings_server_delete_label()}
           confirmVariant="destructive"
           onConfirm={() => { setConfirmDelete(false); onDeleteServer?.() }}
         />
@@ -363,7 +384,7 @@ function SettingsOverview({
         </TabsList>
 
         <TabsContent value="general" className="w-full space-y-12 outline-none">
-          <section className="space-y-5">
+          <section className="min-w-0 space-y-5 overflow-x-clip">
             {/* Server icon and the shared change-icon action. */}
             <div className="flex flex-col items-center gap-2">
               <span className="block overflow-hidden rounded-2xl ring-1 ring-border/50">
@@ -403,7 +424,7 @@ function SettingsOverview({
               <Button
                 onClick={save}
                 loading={editor.pending}
-                loadingText="Saving…"
+                loadingText={community_settings_saving()}
                 disabled={!dirty || namePreview.invalid}
               >
                 <span>{community_settings_save_changes()}</span>
