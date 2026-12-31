@@ -835,11 +835,6 @@ describe("LocalBridgeServer (real IPC transport)", () => {
             return true;
           },
         }) as never,
-        cancelFollowHydrationRetry: () => {},
-        getFollowMutationGeneration: () => 0,
-        fetchBotFollowsHttp: async () => ({ ok: true, follows: {} }),
-        applyFollowSnapshot: () => {},
-        scheduleFollowHydrationRetry: () => {},
       });
       const restorePromise = recovery.restoreLocalWork();
       await vi.waitFor(() => expect(markedWhileBlocked).toBe(true));

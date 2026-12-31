@@ -481,4 +481,113 @@ describe("ChannelFollowWatchdog", () => {
     expect(delivered[0]).not.toContain("rm -rf");
     watchdog.stop();
   });
+
+  it("rolls back backoffStep and awaitingFollowTurnOutcome when deliver() throws", async () => {
+    const clock = createFakeClock();
+    let shouldThrow = true;
+    const delivered: string[] = [];
+    const watchdog = new ChannelFollowWatchdog({
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+      maxConsecutiveErrors: 1,
+      deliver: async (_agentId, msg) => {
+        if (shouldThrow) throw new Error("transient deliver failure");
+        delivered.push(msg.text);
+        return true;
+      },
+    });
+    watchdog.applyMutation({ agentId: "bot_err", state: "following", channelId: "c1", channel: "/S#1/general" });
+
+    await clock.advanceBy(5 * 60_000);
+    // Backoff step MUST stay at 0 (rolled back) and awaitingFollowTurnOutcome MUST be cleared.
+    expect(watchdog.getBackoffStep("bot_err", { channelId: "c1" })).toBe(0);
+    watchdog.observeTurnOutcome("bot_err", false);
+    expect(watchdog.isPausedByError("bot_err")).toBe(false);
+
+    shouldThrow = false;
+    await clock.advanceBy(5 * 60_000);
+    expect(delivered).toHaveLength(1);
+    expect(watchdog.getBackoffStep("bot_err", { channelId: "c1" })).toBe(1);
+    watchdog.stop();
+  });
+
+  it("guards pre-fire syncAgentFollow against clobbering concurrent local follow mutations", async () => {
+    const clock = createFakeClock();
+    let releaseSync!: (entries: Array<{ channelId: string; channel: string; updatedAt: string }>) => void;
+    const syncGate = new Promise<Array<{ channelId: string; channel: string; updatedAt: string }>>((resolve) => {
+      releaseSync = resolve;
+    });
+    let syncCalls = 0;
+    const delivered: string[] = [];
+    const watchdog = new ChannelFollowWatchdog({
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+      syncAgentFollow: () => {
+        syncCalls += 1;
+        return syncCalls === 1
+          ? syncGate
+          : Promise.resolve([{ channelId: "c_new", channel: "/S#1234/new", updatedAt: "2026-12-31T00:05:00Z" }]);
+      },
+      deliver: (_agentId, msg) => {
+        delivered.push(msg.text);
+        return true;
+      },
+    });
+    watchdog.applyMutation({ agentId: "bot_m", state: "following", channelId: "c_old", channel: "/S#1234/old" });
+
+    const advancePromise = clock.advanceBy(5 * 60_000);
+    // Concurrent local mutation unfollows c_old and follows c_new while pre-fire sync is in flight.
+    watchdog.applyMutation({ agentId: "bot_m", state: "unfollowed", channelId: "c_old", channel: "/S#1234/old" });
+    watchdog.applyMutation({ agentId: "bot_m", state: "following", channelId: "c_new", channel: "/S#1234/new" });
+    // Stale server sync resolves with only c_old -> MUST NOT overwrite c_new or resurrect c_old.
+    releaseSync([{ channelId: "c_old", channel: "/S#1234/old", updatedAt: "2026-12-31T00:00:00Z" }]);
+    await advancePromise;
+
+    expect(delivered).toHaveLength(0);
+    await clock.advanceBy(5 * 60_000);
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toContain("/S#1234/new");
+    expect(delivered[0]).not.toContain("/S#1234/old");
+    watchdog.stop();
+  });
+
+  it(
+    "R2 P1-2: hydrateAll missing-agent eviction bumps mutationGen so stale syncAgentFollow cannot resurrect follows",
+    async () => {
+    const clock = createFakeClock();
+    const delivered: string[] = [];
+    let releaseSync!: (entries: Array<{ channelId: string; channel: string; updatedAt: string }>) => void;
+    const syncGate = new Promise<Array<{ channelId: string; channel: string; updatedAt: string }>>((resolve) => {
+      releaseSync = resolve;
+    });
+
+    const watchdog = new ChannelFollowWatchdog({
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+      scheduleMs: [5 * 60_000],
+      syncAgentFollow: () => syncGate,
+      deliver: (_agentId, msg) => {
+        delivered.push(msg.text);
+        return true;
+      },
+    });
+    watchdog.hydrateAll({
+      bot_evict: [{ channelId: "c1", channel: "/S#1234/evicted", updatedAt: "2026-12-31T00:00:00Z" }],
+    });
+
+    const advancePromise = clock.advanceBy(5 * 60_000);
+    // While pre-fire syncAgentFollow is in flight, hydrateAll({}) evicts bot_evict.
+    watchdog.hydrateAll({});
+    // Stale sync resolves with old channel -> MUST NOT resurrect it or deliver any reminder.
+    releaseSync([{ channelId: "c1", channel: "/S#1234/evicted", updatedAt: "2026-12-31T00:00:00Z" }]);
+    await advancePromise;
+
+    expect(delivered).toHaveLength(0);
+    await clock.advanceBy(5 * 60_000);
+    expect(delivered).toHaveLength(0);
+    watchdog.stop();
+  });
 });

@@ -857,7 +857,8 @@ export class WsControlChannel implements HostControlChannel {
       return;
     }
     this.attempt += 1;
-    const delayMs = clampTimeoutMs(Math.min(max, base * 2 ** (this.attempt - 1)));
+    const baseDelay = Math.min(max, base * 2 ** (this.attempt - 1));
+    const delayMs = clampTimeoutMs(Math.min(max, Math.round(baseDelay * (0.8 + Math.random() * 0.4))));
     this.statusValue = "reconnecting";
     this.log.info("reconnecting", { attempt: this.attempt, delayMs });
     // NOTE: do NOT `t.unref()` — this timer is what keeps the daemon alive

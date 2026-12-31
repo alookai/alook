@@ -47,8 +47,8 @@ import {
   seedBotMemoryIfMissing,
 } from "./agent-workdir.js";
 import { createDaemonBotSync, type DaemonBotSyncController } from "./daemon-bot-sync.js";
-import { createDaemonFollowSync } from "./daemon-follow-sync.js";
 import {
+  createDaemonFollowSync,
   createDaemonLivenessReminder,
   createDaemonManagerOptions,
   createDaemonRouter,
@@ -129,6 +129,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   let localClonesRef: ReturnType<typeof createDaemonLocalCloneRuntime> | null = null;
   let localTriggersRef: LocalTriggerManager | null = null;
   let prepareUnreadDeliveryRef: PrepareUnreadDeliveryController | null = null;
+  let wsHandlersRef: { onOwnerTrustChanged: () => void; onBotsCacheAdded: () => void } | null = null;
 
   const telemetryDir = opts.daemonDir ?? opts.fsmTraceDir ?? workingDirectoryBase;
   const legacyTelemetryDir = resolve(telemetryDir) !== resolve(workingDirectoryBase)
@@ -136,17 +137,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     : undefined;
 
   const accountStore = new AccountStore(resolveDaemonAccountStoreOptions(opts));
-  let localMachineServiceRef: LocalMachineService | null = null;
-  const getLiveRuntime = (id: string) =>
-    localMachineServiceRef?.getRuntime(id) ?? opts.runtimeReport.find((r) => r.id === id);
-  const initialAgy = opts.runtimeReport.find((r) => r.id === "agy");
-  let lastReportedAgyVersion: string | null = initialAgy?.status === "healthy" ? (initialAgy.version ?? null) : null;
-  let cachedAgyVersion: string | null = lastReportedAgyVersion;
+  let accountLoginManagerRef: AccountLoginManager | null = null;
+  let lastReportedAgyVersion: string | null = null;
+  let cachedAgyVersion: string | null = null;
   let cachedAgyCheckedAt = Date.now();
   let agyVersionProbeInFlight = false;
-  let accountLoginManagerRef: AccountLoginManager | null = null;
   const getAgyVersion = (): string | null => {
-    const live = getLiveRuntime("agy");
+    const live = localMachineService.getRuntime("agy");
     if (!live || live.status !== "healthy") return null;
     const reported = live.version ?? null;
     if (reported !== lastReportedAgyVersion) {
@@ -160,8 +157,19 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     }
     return cachedAgyVersion;
   };
+  const resolveAccountEnv = createAccountEnvResolver(accountStore, { getAgyVersion });
+  const localMachineService = new LocalMachineService({
+    machineId: opts.machineId,
+    runtimeReport: opts.runtimeReport,
+    resolveAccountEnv,
+    ...(opts.discoverModels ? { discoverModels: opts.discoverModels } : {}),
+    reportRuntimeModels: (frame) => channelRef?.reportRuntimeModels?.(frame),
+  });
+  const initialAgy = localMachineService.getRuntime("agy");
+  lastReportedAgyVersion = initialAgy?.status === "healthy" ? (initialAgy.version ?? null) : null;
+  cachedAgyVersion = lastReportedAgyVersion;
   const isPoolInstalled = (pool: AccountPool): boolean =>
-    poolToBackends(pool).some((b) => getLiveRuntime(b)?.status === "healthy");
+    poolToBackends(pool).some((b) => localMachineService.isRuntimeHealthy(b));
   const activeAccountIdFor = (
     backendId: string,
     options?: { hasCustomEndpoint?: boolean },
@@ -170,7 +178,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     if (!pool || (pool === "claude" && options?.hasCustomEndpoint)) return null;
     return accountStore.getState(pool).activeAccountId;
   };
-  const resolveAccountEnv = createAccountEnvResolver(accountStore, { getAgyVersion });
   let telemetryRef: ReturnType<typeof createDaemonTelemetry> | null = null;
   let accountsServiceRef: MachineAccountsService | null = null;
   let wakeCooldownRef: ReturnType<typeof createDaemonWakeCooldown> | null = null;
@@ -239,6 +246,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     workingDirectoryBase,
     telemetryDir,
     legacyTelemetryDir,
+    listHealthyRuntimes: () => localMachineService.healthyRuntimeIds(),
     log,
     isStopping: () => stopping,
     getManager: () => managerRef,
@@ -332,14 +340,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     join(opts.daemonDir ?? opts.fsmTraceDir ?? workingDirectoryBase, e2eeKeyFile),
   );
   const hostFingerprint = opts.hostFingerprint ?? opts.deviceFingerprint ?? readHostFingerprint();
-  const localMachineService = new LocalMachineService({
-    machineId: opts.machineId,
-    runtimeReport: opts.runtimeReport,
-    resolveAccountEnv,
-    ...(opts.discoverModels ? { discoverModels: opts.discoverModels } : {}),
-    reportRuntimeModels: (frame) => channelRef?.reportRuntimeModels?.(frame),
-  });
-  localMachineServiceRef = localMachineService;
   const localSelfUploadCache = new LocalSelfUploadCache();
   const invalidateAgentUnreadBoundary = (agentId: string, preservePending = false, dropLaunchId?: string): void => {
     const hasUnackedWork = inboxAckBeacons.hasActiveTurnPending(agentId)
@@ -357,7 +357,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log,
     isStopping: () => stopping,
     hasBot: (agentId) => botSyncRef?.hasBot(agentId) ?? false,
-    getRestoreEpoch: () => recovery.getRestoreEpoch(),
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef?.runtime ?? null,
     canDeliverFollowReminder: (agentId) => wakeCooldownRef?.canRunBackgroundWake(agentId, "follow_watchdog") ?? true,
@@ -386,6 +385,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       deleted ? localTriggersRef?.purgeAgent(botId) : localTriggersRef?.stopForAgent(botId)
     ) ?? Promise.resolve(),
     onBotsReady: (botIds) => localTriggersRef?.resumePersistedAgents(botIds),
+    onBotsAdded: () => wsHandlersRef?.onBotsCacheAdded(),
     ...(ownerIngress ? { ownerIngress } : {}),
     seedBotMemory: (botId, seedMemoryMd) => {
       try {
@@ -421,11 +421,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getLocalClones: () => localClonesRef?.runtime ?? null,
     canDeliverBackgroundWake: (agentId, source) => wakeCooldown.canRunBackgroundWake(agentId, source),
     ...(opts.clockNow ? { now: opts.clockNow } : {}),
-    cancelFollowHydrationRetry: followSync.cancelFollowHydrationRetry,
-    getFollowMutationGeneration: followSync.getMutationGeneration,
-    fetchBotFollowsHttp: () => followSync.fetchBotFollowsHttp(),
-    applyFollowSnapshot: followSync.applyFollowSnapshot,
-    scheduleFollowHydrationRetry: followSync.scheduleFollowHydrationRetry,
+    requestFollowSync: (reason) => followSync.resume(reason),
   });
 
   const voucherDir = join(opts.daemonDir ?? opts.fsmTraceDir ?? workingDirectoryBase, "vouchers");
@@ -638,7 +634,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     ...opts.runtimeReprobe,
   });
 
-  let wsHandlersRef: { onOwnerTrustChanged: () => void } | null = null;
   const installSource = resolveDaemonInstallSource({ explicit: opts.installSource });
   const localServices = createDaemonLocalServices({
     machineId: opts.machineId,
@@ -866,9 +861,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
 
   const cleanupBotRemovedState = (agentId: string, reason?: "deleted"): void => {
-    try {
-      peerKeyPinStore.clear(agentId);
-    } catch (err) {
+    try { peerKeyPinStore.clear(agentId); } catch (err) {
       log.warn("failed to clear peer E2EE pins on bot removal", { agentId, error: String(err) });
     }
     imConnectorManager.stopAndPurgeBot(agentId, reason === "deleted");
@@ -890,25 +883,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   };
 
   wsHandlersRef = registerDaemonWsHandlers({
-    opts,
-    channel,
-    imConnectorManager,
-    runtimeUpdater,
-    accountsService,
-    localPiiStore,
-    localTriggers,
-    inboxAckBeacons,
-    selfMachineId: opts.machineId,
-    e2eeKey,
-    peerKeyPinStore,
-    replayGuard: tunnelReplayGuard,
+    opts, channel, imConnectorManager, runtimeUpdater, accountsService, localPiiStore, localTriggers, inboxAckBeacons,
+    selfMachineId: opts.machineId, e2eeKey, peerKeyPinStore, replayGuard: tunnelReplayGuard,
     ...(ownerIngress ? { ownerIngress, onOpTelemetry: telemetry.recordOpTelemetry } : {}),
-    computerController,
-    selfSleepScheduler,
-    botSync,
-    recovery,
-    stopSignal: stopAbort.signal,
-    log,
+    computerController, selfSleepScheduler, botSync, recovery, stopSignal: stopAbort.signal, log,
     isStopping: () => stopping,
     getFollowWatchdog: () => followSync.getWatchdog(),
     getLivenessReminder: () => livenessReminder,
@@ -920,6 +898,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       memoryReminder.cancelPending(agentId);
     },
     onBotRemoved: cleanupBotRemovedState,
+    onBotAdded: () => followSync.requestSync("bot:added"),
+    onChannelClose: () => followSync.pause(),
     invalidateAgentUnreadBoundary,
     refreshMachineQuotas: telemetry.refreshMachineQuotas,
   });
@@ -927,8 +907,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   telemetry.startQuotaRefreshTimer();
   telemetry.startOpTelemetryTimer();
 
-  channel.connect();
   await router.start();
+  channel.connect();
   selfSleepScheduler?.start();
 
   return {
