@@ -121,7 +121,7 @@ internal object AlookHomeWidgetUpdater {
 
                 val firstRow = state.items.firstOrNull()
                 val stripAmber = attention || firstRow?.kind == "needs_you" || firstRow?.accent == "amber"
-                val stripTitle = firstRow?.title
+                val stripTitle = firstRow?.let { formatLiveStatusRowLine(it) }
                     ?: if (state.liveCount > 0) "${state.liveCount} live" else "Open Tasks"
                 views.setInt(
                     R.id.widget_small_strip,
@@ -297,7 +297,7 @@ internal object AlookHomeWidgetUpdater {
             dotId,
             if (amber) R.drawable.dot_alook_widget_amber else R.drawable.dot_alook_widget_emerald,
         )
-        views.setTextViewText(titleId, row.title)
+        views.setTextViewText(titleId, sanitizeWidgetTitle(row.title).ifEmpty { "Alook" })
         val cleanSub = sanitizeWidgetSubtitle(row.subtitle)
         if (cleanSub.isNotEmpty()) {
             views.setTextViewText(subId, cleanSub)

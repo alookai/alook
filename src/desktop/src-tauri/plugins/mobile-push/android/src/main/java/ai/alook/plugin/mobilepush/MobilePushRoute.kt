@@ -9,6 +9,8 @@ internal const val MOBILE_PUSH_ACTIVATION_TTL_MS = 60_000L
 internal const val MOBILE_PUSH_FLAG_LAUNCHED_FROM_HISTORY = 0x00100000
 internal const val EXTRA_INTENT_SECRET = "alookIntentSecret"
 internal const val MOBILE_PUSH_SYSTEM_TRAY_ACTION = "android.intent.action.MAIN"
+internal const val MOBILE_PUSH_OPEN_TASKS_DEEP_LINK = "/c/me?panel=tasks"
+private val MOBILE_PUSH_ALLOWED_PANEL_IDS = setOf("tasks")
 
 internal data class PendingMobilePushActivation(
     val route: MobilePushRoute,
@@ -65,14 +67,25 @@ internal fun validMobilePushTargetKind(value: String): Boolean =
     value == "dm" || value == "server"
 
 internal fun validMobilePushDeepLinkPath(value: String): Boolean {
-    if (value.isEmpty() || value.length > 300 || value.contains("..") || value.contains("//")) {
+    if (
+        value.isEmpty()
+        || value.length > 300
+        || value.contains("..")
+        || value.contains("//")
+        || value.contains('|')
+        || value.contains('#')
+    ) {
         return false
     }
     if (value.any { it.isWhitespace() || it.isISOControl() }) return false
     val qIdx = value.indexOf('?')
     val path = if (qIdx >= 0) value.substring(0, qIdx) else value
-    if (qIdx >= 0) {
-        val query = value.substring(qIdx + 1)
+    val query = if (qIdx >= 0) value.substring(qIdx + 1) else null
+    if (path == "/c/me") {
+        if (query == null || !query.startsWith("panel=")) return false
+        return query.removePrefix("panel=") in MOBILE_PUSH_ALLOWED_PANEL_IDS
+    }
+    if (query != null) {
         if (!query.startsWith("seq=")) return false
         if (parseMobilePushPositiveSeq(query.removePrefix("seq=")) == null) return false
     }

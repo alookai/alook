@@ -153,10 +153,42 @@ internal fun formatLiveStatusSubText(snapshot: MobileLiveStatusSnapshot): String
     }
 }
 
+private const val LIVE_STATUS_ROW_TITLE_MAX_CHARS = 24
+private const val LIVE_STATUS_ROW_SUBTITLE_MAX_CHARS = 36
+private val LIVE_STATUS_WHITESPACE_REGEX = Regex("\\s+")
+private val LIVE_STATUS_WAITING_FILLER_REGEX = Regex("^waiting on you[.!?]*$", RegexOption.IGNORE_CASE)
+
+internal fun clampLiveStatusCopy(raw: String, maxChars: Int): String {
+    val cleaned = raw.replace(LIVE_STATUS_WHITESPACE_REGEX, " ").trim()
+    if (cleaned.isEmpty()) return ""
+    if (cleaned.length <= maxChars) return cleaned
+    val budget = (maxChars - 1).coerceAtLeast(1)
+    val sliced = cleaned.substring(0, budget)
+    val lastSpace = sliced.lastIndexOf(' ')
+    val clipped = if (lastSpace >= (budget * 55) / 100) sliced.substring(0, lastSpace) else sliced
+    return "${clipped.trimEnd()}…"
+}
+
 internal fun formatLiveStatusRowLine(row: MobileLiveStatusRow): String {
-    val cleanSub = row.subtitle.trim()
-        .takeIf { it.isNotEmpty() && !it.equals("Waiting on you", ignoreCase = true) }
-    return if (cleanSub != null) "${row.title} · $cleanSub" else row.title
+    val cleanTitle = clampLiveStatusCopy(row.title, LIVE_STATUS_ROW_TITLE_MAX_CHARS).ifEmpty { "Alook" }
+    val rawSub = row.subtitle.replace(LIVE_STATUS_WHITESPACE_REGEX, " ").trim()
+    val cleanSub = rawSub
+        .takeIf { it.isNotEmpty() && !LIVE_STATUS_WAITING_FILLER_REGEX.matches(it) }
+        ?.let { clampLiveStatusCopy(it, LIVE_STATUS_ROW_SUBTITLE_MAX_CHARS) }
+        ?.takeIf { it.isNotEmpty() }
+    return if (cleanSub != null) "$cleanTitle · $cleanSub" else cleanTitle
+}
+
+internal fun formatLiveStatusExpandedSummary(
+    snapshot: MobileLiveStatusSnapshot,
+    rowLines: List<String>,
+): String {
+    val primary = rowLines.firstOrNull()
+    val secondary = rowLines.getOrNull(1)
+    if (primary != null && secondary != null) {
+        return "$primary · +${snapshot.items.size - 1} more"
+    }
+    return primary ?: formatLiveStatusSubText(snapshot) ?: formatLiveStatusTitle(snapshot)
 }
 
 internal fun buildLiveStatusProgressSpec(snapshot: MobileLiveStatusSnapshot): LiveStatusProgressSpec {
@@ -239,7 +271,7 @@ internal object MobileLiveStatusNotifier {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
         ensureChannel(context)
         val secret = runCatching { MobilePushStore(context).intentSecret() }.getOrNull() ?: return false
-        val primaryLink = snapshot.items.firstOrNull()?.deepLink ?: "/c/me/bots"
+        val primaryLink = snapshot.items.firstOrNull()?.deepLink ?: MOBILE_PUSH_OPEN_TASKS_DEEP_LINK
         val primaryIntent = deepLinkIntent(context, viewerUserId, primaryLink, secret, LIVE_STATUS_ID)
             ?: return false
 
@@ -250,7 +282,7 @@ internal object MobileLiveStatusNotifier {
         val builder = NotificationCompat.Builder(context, LIVE_STATUS_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_alook_live_status)
             .setContentTitle(title)
-            .setContentText(rowLines.firstOrNull() ?: subText ?: title)
+            .setContentText(formatLiveStatusExpandedSummary(snapshot, rowLines))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -283,7 +315,7 @@ internal object MobileLiveStatusNotifier {
             deepLinkIntent(context, viewerUserId, needsRow.deepLink, secret, LIVE_STATUS_ID + 1)
                 ?.let { builder.addAction(0, "Review", it) }
         }
-        deepLinkIntent(context, viewerUserId, "/c/me/bots", secret, LIVE_STATUS_ID + 2)
+        deepLinkIntent(context, viewerUserId, MOBILE_PUSH_OPEN_TASKS_DEEP_LINK, secret, LIVE_STATUS_ID + 2)
             ?.let { builder.addAction(0, "Open Tasks", it) }
         return notifyIfPermitted(context, LIVE_STATUS_TAG, LIVE_STATUS_ID, builder.build())
     }

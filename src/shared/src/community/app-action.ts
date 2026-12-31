@@ -20,6 +20,8 @@ export type AppActionDialogId = (typeof APP_ACTION_DIALOG_IDS)[number]
 
 export const APP_ACTION_PANEL_IDS = ["tasks"] as const
 export type AppActionPanelId = (typeof APP_ACTION_PANEL_IDS)[number]
+export const APP_ACTION_PANEL_BASE_PATH = "/c/me" as const
+const APP_ACTION_PANEL_QUERY_PARAM = "panel"
 
 export const APP_ACTION_INTERNAL_PATHS = [
   "/c/me", "/c/me/friends", "/c/me/machines", "/c/me/bots",
@@ -81,6 +83,49 @@ export function isValidAppActionInternalPath(value: unknown): value is AppAction
 
 export const isValidAppActionPanelId = (value: unknown): value is AppActionPanelId =>
   typeof value === "string" && PANEL_ID_SET.has(value)
+
+export function openPanelDeepLink(panelId: AppActionPanelId): string {
+  return `${APP_ACTION_PANEL_BASE_PATH}?${APP_ACTION_PANEL_QUERY_PARAM}=${panelId}`
+}
+
+export function appActionToDeepLink(action: AppAction): string | null {
+  if (action.type === "open_panel" && isValidAppActionPanelId(action.panelId)) {
+    return openPanelDeepLink(action.panelId)
+  }
+  if (action.type === "navigate_internal" && isValidAppActionInternalPath(action.path)) {
+    return action.path
+  }
+  return null
+}
+
+export function parseOpenPanelDeepLink(
+  raw: unknown,
+): Extract<AppAction, { type: "open_panel" }> | null {
+  if (
+    typeof raw !== "string"
+    || raw.length === 0
+    || raw.length > 300
+    || CONTROL_CHAR_RE.test(raw)
+    || /\s/.test(raw)
+    || raw.includes("..")
+    || raw.includes("//")
+    || raw.includes("\\")
+    || raw.includes("|")
+    || raw.includes("#")
+  ) {
+    return null
+  }
+  const qIdx = raw.indexOf("?")
+  if (qIdx < 0 || raw.indexOf("?", qIdx + 1) >= 0) return null
+  if (raw.slice(0, qIdx) !== APP_ACTION_PANEL_BASE_PATH) return null
+  const query = raw.slice(qIdx + 1)
+  if (query.includes("&")) return null
+  const prefix = `${APP_ACTION_PANEL_QUERY_PARAM}=`
+  if (!query.startsWith(prefix)) return null
+  const panelId = query.slice(prefix.length)
+  if (!isValidAppActionPanelId(panelId)) return null
+  return { type: "open_panel", panelId }
+}
 
 export function validateAppActionInto(
   raw: unknown,

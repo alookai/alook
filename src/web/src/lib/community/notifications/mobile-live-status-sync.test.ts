@@ -177,22 +177,23 @@ describe("mobile-live-status-sync", () => {
     })
     expect(snapshot.liveBots[2]).toEqual({ id: "bot_3", name: "Bot3" })
 
-    // Zero mixed rows: only task rows, needs_you pinned top, empty subtitle when latestNote is null.
+    // Zero mixed rows: only task rows, needs_you pinned top with Bot attribution + concise progress.
     expect(snapshot.items).toHaveLength(2)
     expect(snapshot.items[0]).toMatchObject({
       kind: "needs_you",
-      title: "Approve production deploy",
-      subtitle: "",
+      title: "Alli",
+      subtitle: "Review ready",
       deepLink: "/c/me/dm_1?seq=5",
       accent: "amber",
     })
     expect(snapshot.items[1]).toMatchObject({
       kind: "task",
-      title: "Await partner API",
+      title: "Alli",
       subtitle: "Rate limited",
       deepLink: "/c/channels/srv_1/ch_1?seq=12",
       accent: "neutral",
     })
+    expect(JSON.stringify(snapshot)).not.toContain("Approve production deploy")
   })
 
   it("keeps liveCount=0 with needsYou>0 active, excludes hold-only tasks from auto-dismiss, and falls back to live_bot rows when tasks=0", () => {
@@ -211,7 +212,8 @@ describe("mobile-live-status-sync", () => {
     expect(needsYouOnly.phase).toBe("active")
     expect(needsYouOnly.liveCount).toBe(0)
     expect(needsYouOnly.needsYouCount).toBe(1)
-    expect(needsYouOnly.items[0]?.subtitle).toBe("")
+    expect(needsYouOnly.items[0]?.title).toBe("Alli")
+    expect(needsYouOnly.items[0]?.subtitle).toBe("Review ready")
 
     const holdOnly = projectForegroundLiveStatusSnapshot({
       viewerUserId: "viewer_1",

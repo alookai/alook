@@ -83,9 +83,25 @@ class MobileLiveStatusNotifierTest {
         assertEquals("2 live · Alli, Cecilia", formatLiveStatusTitle(snap))
         assertEquals("1 needs you", formatLiveStatusSubText(snap))
 
-        // Row formatting never emits synthetic filler text or in-row status pills.
+        // Row formatting clamps long N-1 strings and never emits "Waiting on you" filler.
         assertEquals("Approve deploy", formatLiveStatusRowLine(snap.items[0]))
         assertEquals("Run nightly suite · Running checks", formatLiveStatusRowLine(snap.items[1]))
+        assertEquals(
+            "Approve deploy · +1 more",
+            formatLiveStatusExpandedSummary(snap, snap.items.map(::formatLiveStatusRowLine)),
+        )
+
+        val longRow = MobileLiveStatusRow(
+            kind = "task",
+            title = "A very long raw chat message that should be clamped cleanly",
+            subtitle = "A very long progress subtitle that should also clamp cleanly without overflowing",
+            deepLink = "/c/me?panel=tasks",
+            accent = "green",
+            updatedAtMs = 1_767_000_000_000L,
+        )
+        val clamped = formatLiveStatusRowLine(longRow)
+        assertTrue(clamped.contains("…"))
+        assertTrue(clamped.length <= 64)
 
         val fillerSnap = parseMobileLiveStatusSnapshot(activeSnapshotJson(subtitle = "Waiting on you"))!!
         assertEquals("Approve deploy", formatLiveStatusRowLine(fillerSnap.items[0]))

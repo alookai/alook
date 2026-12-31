@@ -87,17 +87,26 @@ export function useActiveSessionsMeterInteraction({
   persistWhenPinned,
   initialOpen,
   closeSignal = 0,
+  externalOpen = false,
   onOpen,
+  onExternalClose,
 }: {
   total: number
   enableHover: boolean
   persistWhenPinned: boolean
   initialOpen: boolean
   closeSignal?: number
+  externalOpen?: boolean
   onOpen?: () => void
+  onExternalClose?: () => void
 }) {
-  const [mode, setMode] = useState<"closed" | "hover" | "pinned">(() => (initialOpen ? "pinned" : "closed"))
+  const [mode, setMode] = useState<"closed" | "hover" | "pinned">(
+    () => (initialOpen || externalOpen ? "pinned" : "closed"),
+  )
   const [prevCloseSignal, setPrevCloseSignal] = useState(closeSignal)
+  const [prevExternalOpen, setPrevExternalOpen] = useState(externalOpen)
+  const prevExternalNotifiedRef = useRef(false)
+  const prevCloseSignalNotifiedRef = useRef(closeSignal)
   const [transition, setTransition] = useState<ActiveSessionsDigitTransition | null>(null)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const prevTotalRef = useRef(total)
@@ -107,6 +116,26 @@ export function useActiveSessionsMeterInteraction({
     setPrevCloseSignal(closeSignal)
     if (mode !== "closed") setMode("closed")
   }
+
+  if (externalOpen !== prevExternalOpen) {
+    setPrevExternalOpen(externalOpen)
+    if (externalOpen && mode !== "pinned") setMode("pinned")
+    else if (!externalOpen && mode === "pinned") setMode("closed")
+  }
+
+  useEffect(() => {
+    const prev = prevExternalNotifiedRef.current
+    prevExternalNotifiedRef.current = externalOpen
+    if (externalOpen && !prev) onOpen?.()
+  }, [externalOpen, onOpen])
+
+  useEffect(() => {
+    const prev = prevCloseSignalNotifiedRef.current
+    prevCloseSignalNotifiedRef.current = closeSignal
+    if (closeSignal !== prev && externalOpen) {
+      onExternalClose?.()
+    }
+  }, [closeSignal, externalOpen, onExternalClose])
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null) { clearTimeout(closeTimerRef.current); closeTimerRef.current = null }
@@ -141,7 +170,11 @@ export function useActiveSessionsMeterInteraction({
     closeTimerRef.current = setTimeout(() => { closeTimerRef.current = null; setMode((m) => (m === "hover" ? "closed" : m)) }, 120)
   }, [clearCloseTimer, enableHover])
 
-  const close = useCallback(() => { clearCloseTimer(); setMode("closed") }, [clearCloseTimer])
+  const close = useCallback(() => {
+    clearCloseTimer()
+    setMode("closed")
+    onExternalClose?.()
+  }, [clearCloseTimer, onExternalClose])
 
   const handleOpenChange = useCallback((nextOpen: boolean, details?: { reason?: string; cancel?: () => void }) => {
     if (details?.reason === "trigger-press") {
@@ -149,14 +182,31 @@ export function useActiveSessionsMeterInteraction({
       if (mode === "hover") { details.cancel?.(); onOpen?.(); setMode("pinned"); return }
       const nextMode = mode === "pinned" ? "closed" : "pinned"
       if (nextMode === "pinned") onOpen?.()
+      else onExternalClose?.()
       setMode(nextMode)
       return
     }
     if (!nextOpen && persistWhenPinned && mode === "pinned") { details?.cancel?.(); return }
     clearCloseTimer()
     if (nextOpen) onOpen?.()
+    else onExternalClose?.()
     setMode(nextOpen ? "pinned" : "closed")
-  }, [clearCloseTimer, mode, onOpen, persistWhenPinned])
+  }, [clearCloseTimer, mode, onExternalClose, onOpen, persistWhenPinned])
 
   return { open: mode !== "closed", pinned: mode === "pinned", transition, close, handlePointerEnter, handlePointerLeave, handleOpenChange }
+}
+
+export function useCloseTasksPanelOnOwnershipDrop(
+  ownsPopover: boolean,
+  tasksPanelOpen: boolean,
+  onClose: () => void,
+): void {
+  const prevOwnedOpenRef = useRef(false)
+  useEffect(() => {
+    const currentlyOwnedOpen = ownsPopover && tasksPanelOpen
+    if (prevOwnedOpenRef.current && !ownsPopover && tasksPanelOpen) {
+      onClose()
+    }
+    prevOwnedOpenRef.current = currentlyOwnedOpen
+  }, [ownsPopover, tasksPanelOpen, onClose])
 }

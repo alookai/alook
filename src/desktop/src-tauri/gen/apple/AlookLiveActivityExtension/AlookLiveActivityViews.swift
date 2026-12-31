@@ -289,7 +289,7 @@ struct AlookLiveActivityWidget: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: AlookLiveStatusAttributes.self) { context in
       AlookLockScreenLiveView(state: context.state)
-        .widgetURL(alookLiveStatusDeepLinkURL(context.state.items.first?.deepLink ?? "/c/me/bots"))
+        .widgetURL(alookLiveStatusDeepLinkURL(context.state.items.first?.deepLink ?? alookOpenTasksPanelDeepLink))
     } dynamicIsland: { context in
       let state = context.state
       let isAttention = state.needsYouCount > 0
@@ -317,7 +317,7 @@ struct AlookLiveActivityWidget: Widget {
       } minimal: {
         DotMatrixLedView(count: state.liveCount, isAttention: isAttention, dotSize: 1.35)
       }
-      .widgetURL(alookLiveStatusDeepLinkURL(state.items.first?.deepLink ?? "/c/me/bots"))
+      .widgetURL(alookLiveStatusDeepLinkURL(state.items.first?.deepLink ?? alookOpenTasksPanelDeepLink))
       .keylineTint(isAttention ? LivePalette.amber : LivePalette.emerald)
     }
   }

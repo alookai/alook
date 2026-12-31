@@ -25,7 +25,7 @@ import { useCommunityWsSelector } from "@/stores/community/ws-store"
 
 const EMPTY_TASKS: readonly BotTask[] = Object.freeze([])
 
-export function useBotTasks({ enabled }: { enabled: boolean }) {
+export function useBotTasks({ enabled, eager = false }: { enabled: boolean; eager?: boolean }) {
   const queryClient = useQueryClient()
   const ws = useOptionalCommunityDbRegistry()?.runtime.ws
   const botRuntimeHydrated = useCommunityWsSelector(ws, (s) => s.botRuntimeHydrated, { enabled })
@@ -52,7 +52,11 @@ export function useBotTasks({ enabled }: { enabled: boolean }) {
   }, [confirmedNoOwnedActiveBots, queryClient])
 
   const query = useQuery<BotTasksResponse>({
-    enabled: Boolean(enabled && hasOwnedActiveBots && botRuntimeHydrated && hasBotTasks),
+    enabled: Boolean(
+      enabled
+      && hasOwnedActiveBots
+      && (eager || (botRuntimeHydrated && hasBotTasks)),
+    ),
     queryKey: communityKeys.botTasks(),
     queryFn: async ({ signal }) =>
       (await webSdk.bots.listTasks<BotTasksResponse>({ signal })) ?? { tasks: [] },
@@ -63,7 +67,7 @@ export function useBotTasks({ enabled }: { enabled: boolean }) {
 
   return {
     tasks: confirmedNoOwnedActiveBots ? EMPTY_TASKS : (query.data?.tasks ?? EMPTY_TASKS),
-    isLoading: query.isLoading,
+    isLoading: query.isLoading || (eager && botsQuery.isLoading),
     hasData: query.data !== undefined,
   }
 }

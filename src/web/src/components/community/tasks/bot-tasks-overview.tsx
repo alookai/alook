@@ -443,14 +443,12 @@ export function BotTasksOverview({
       </header>
 
       {openCount === 0 ? (
-        renderScrollBody(
-          <div
-            data-slot="bot-tasks-overview-empty"
-            className="flex flex-1 flex-col"
-          >
-            <EmptyState compact icon={ClipboardCheck} label={m.community_bots_tasks_empty()} />
-          </div>,
-        )
+        <div
+          data-slot="bot-tasks-overview-empty"
+          className="flex min-h-0 flex-1 flex-col px-3 pt-1 pb-3"
+        >
+          <EmptyState compact icon={ClipboardCheck} label={m.community_bots_tasks_empty()} />
+        </div>
       ) : (
         <Tabs
           value={activeTab}

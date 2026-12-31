@@ -62,7 +62,10 @@ class MobileHomeWidgetTest {
 
         assertNull(store.read())
         assertEquals(MobileWidgetDisplayMode.SignedOut, resolveMobileWidgetDisplayMode(store.read()))
-        assertEquals("/c/me/bots", resolveMobileWidgetPrimaryDeepLink(MobileWidgetDisplayMode.SignedOut))
+        assertEquals(
+            MOBILE_PUSH_OPEN_TASKS_DEEP_LINK,
+            resolveMobileWidgetPrimaryDeepLink(MobileWidgetDisplayMode.SignedOut),
+        )
 
         val active = sampleSnapshot()
         assertTrue(store.write("user_1", active))
@@ -85,7 +88,10 @@ class MobileHomeWidgetTest {
         val ended = sampleSnapshot(revision = 4L, liveCount = 0, tasksCount = 0, needsYouCount = 0, phase = "ended")
         assertTrue(store.write("user_2", ended))
         assertEquals(MobileWidgetDisplayMode.Empty, resolveMobileWidgetDisplayMode(store.read()))
-        assertEquals("/c/me/bots", resolveMobileWidgetPrimaryDeepLink(MobileWidgetDisplayMode.Empty))
+        assertEquals(
+            MOBILE_PUSH_OPEN_TASKS_DEEP_LINK,
+            resolveMobileWidgetPrimaryDeepLink(MobileWidgetDisplayMode.Empty),
+        )
 
         // Empty viewer or clear() wipes cached snapshot -> SignedOut.
         assertTrue(store.write("", active))

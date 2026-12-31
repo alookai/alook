@@ -464,6 +464,11 @@ mod tests {
         );
         let bots = url::Url::parse("ai.alook://live?path=%2Fc%2Fme%2Fbots").unwrap();
         assert_eq!(parse_live_deep_link_url(&bots).as_deref(), Some("/c/me/bots"));
+        let panel = url::Url::parse("ai.alook://live?path=%2Fc%2Fme%3Fpanel%3Dtasks").unwrap();
+        assert_eq!(
+            parse_live_deep_link_url(&panel).as_deref(),
+            Some("/c/me?panel=tasks")
+        );
 
         for raw in [
             "https://alook.ai/live?path=%2Fc%2Fme%2Fbots",
@@ -474,6 +479,10 @@ mod tests {
             "ai.alook://live?path=%2Fc%2Fme%2Fbots&x=1",
             "ai.alook://live?path=%2F%2Fevil.example%2Fc%2Fme%2Fbots",
             "ai.alook://live?path=%2Fc%2Fme%2F..%2Fadmin",
+            "ai.alook://live?path=%2Fc%2Fme",
+            "ai.alook://live?path=%2Fc%2Fme%3Fpanel%3Dunknown",
+            "ai.alook://live?path=%2Fc%2Fme%3Fpanel%3Dtasks%26x%3D1",
+            "ai.alook://live?path=%2Fc%2Fme%3Fpanel%3Dtasks%7Cpipe",
         ] {
             let parsed = url::Url::parse(raw).unwrap();
             assert_eq!(parse_live_deep_link_url(&parsed), None, "expected reject: {raw}");

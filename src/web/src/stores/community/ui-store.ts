@@ -129,6 +129,9 @@ type CommunityStoreState = {
   // Currently opened Bot Task detail (by source messageId); hosted in DesktopChatPane or CommunitySheet.
   activeTaskMessageId: string | null
 
+  // Shell-level Bot Tasks overview panel open state (adaptive Desktop popover/dialog & Mobile sheet).
+  tasksPanelOpen: boolean
+
   secondaryChannelOwner: symbol | null
 
   // What the WS handler should treat as "focused" for setQueryData vs
@@ -149,6 +152,9 @@ type CommunityStoreState = {
   setAcceptedMachinePairing: (receipt: { tokenId: string; machineId: string } | null) => void
   setPendingReply: (reply: PendingReply | null) => void
   setActiveTaskMessageId: (messageId: string | null) => void
+  setTasksPanelOpen: (open: boolean) => void
+  openTasksPanel: () => void
+  closeTasksPanel: () => void
   registerUiHandlers: (handlers: CommunityUiHandlers) => void
   reset: () => void
 }
@@ -165,6 +171,7 @@ const initialState = (): Pick<
   | "acceptedMachinePairing"
   | "pendingReply"
   | "activeTaskMessageId"
+  | "tasksPanelOpen"
   | "secondaryChannelOwner"
   | "subscription"
   | "uiHandlers"
@@ -177,13 +184,34 @@ const initialState = (): Pick<
   acceptedMachinePairing: null,
   pendingReply: null,
   activeTaskMessageId: null,
+  tasksPanelOpen: false,
   secondaryChannelOwner: null,
   subscription: {},
   uiHandlers: {},
 })
 
+type CommunityStoreActions = Pick<
+  CommunityStoreState,
+  | "setCurrentServerId"
+  | "setCurrentChannelId"
+  | "subscribe"
+  | "claimSecondaryChannel"
+  | "releaseSecondaryChannel"
+  | "unsubscribe"
+  | "setAcceptedMachinePairing"
+  | "setPendingReply"
+  | "setActiveTaskMessageId"
+  | "setTasksPanelOpen"
+  | "openTasksPanel"
+  | "closeTasksPanel"
+  | "registerUiHandlers"
+  | "reset"
+>
+
 export function createCommunityStore() {
-  return createStore<ReturnType<typeof initialState>, Pick<CommunityStoreState, "setCurrentServerId" | "setCurrentChannelId" | "subscribe" | "claimSecondaryChannel" | "releaseSecondaryChannel" | "unsubscribe" | "setAcceptedMachinePairing" | "setPendingReply" | "setActiveTaskMessageId" | "registerUiHandlers" | "reset">>(initialState(), ({ setState, get }) => ({
+  return createStore<ReturnType<typeof initialState>, CommunityStoreActions>(
+    initialState(),
+    ({ setState, get }) => ({
 
   setCurrentServerId: (id) => {
     if (get().currentServerId === id) return
@@ -260,6 +288,21 @@ export function createCommunityStore() {
     if (get().activeTaskMessageId === messageId) return
     if (messageId) startTaskDetailOpen(messageId)
     setState((state) => ({ ...state, activeTaskMessageId: messageId }))
+  },
+
+  setTasksPanelOpen: (open) => {
+    if (get().tasksPanelOpen === open) return
+    setState((state) => ({ ...state, tasksPanelOpen: open }))
+  },
+
+  openTasksPanel: () => {
+    if (get().tasksPanelOpen) return
+    setState((state) => ({ ...state, tasksPanelOpen: true }))
+  },
+
+  closeTasksPanel: () => {
+    if (!get().tasksPanelOpen) return
+    setState((state) => ({ ...state, tasksPanelOpen: false }))
   },
 
   registerUiHandlers: (handlers) => {

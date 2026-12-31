@@ -422,10 +422,12 @@ export function ShellFrameView({
       <MainComputerSetupBanner />
       <RailStatusDock
         closeSignal={railDockCloseSignal}
+        railVisible={breakpoint === "desktop" || surface === "list"}
         onPopoverOpen={collapseDaemonUpdate}
       />
     </>
   ), [
+    breakpoint,
     collapseDaemonUpdate,
     daemonUpdate.update,
     daemonUpdateMachines,
@@ -435,6 +437,7 @@ export function ShellFrameView({
     rail.onOpenHref,
     rail.onOpenMachines,
     railDockCloseSignal,
+    surface,
   ])
   const sidebarKind = checkpoint.sidebar.kind
   const sidebarSkeletonServerId = checkpoint.sidebar.kind === "server-skeleton"

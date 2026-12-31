@@ -105,16 +105,25 @@ fn valid_capability_flag(value: &str) -> bool {
     )
 }
 
+const ALLOWED_PANEL_IDS: &[&str] = &["tasks"];
+
 pub fn valid_deep_link_path(value: &str) -> bool {
     if value.is_empty()
         || value.len() > 300
         || value.contains("..")
         || value.contains("//")
+        || value.contains('|')
+        || value.contains('#')
         || value.chars().any(|ch| ch.is_whitespace() || ch.is_control())
     {
         return false;
     }
     let (path, query) = value.split_once('?').map_or((value, None), |(p, q)| (p, Some(q)));
+    if path == "/c/me" {
+        return query
+            .and_then(|q| q.strip_prefix("panel="))
+            .is_some_and(|panel| ALLOWED_PANEL_IDS.contains(&panel));
+    }
     if let Some(q) = query {
         let valid_seq = q
             .strip_prefix("seq=")
@@ -485,10 +494,26 @@ mod tests {
         };
         assert!(validate_activation(Some(invalid_seq)).is_err());
 
+        assert!(validate_activation(Some(Activation {
+            deep_link_path: Some("/c/me?panel=tasks".to_string()),
+            ..legacy.clone()
+        }))
+        .is_ok());
+        assert!(validate_activation(Some(Activation {
+            deep_link_path: Some("/c/me/bots".to_string()),
+            ..legacy.clone()
+        }))
+        .is_ok());
+
         for bad_link in [
             "//evil.example/c/me/bots",
             "https://evil.example/c/me/bots",
             "/c/me/../admin",
+            "/c/me",
+            "/c/me?panel=unknown",
+            "/c/me?panel=tasks&extra=1",
+            "/c/me?panel=tasks#frag",
+            "/c/me?panel=tasks|pipe",
             "/c/me/bots?foo=1",
             "/c/me/bots?seq=0",
         ] {

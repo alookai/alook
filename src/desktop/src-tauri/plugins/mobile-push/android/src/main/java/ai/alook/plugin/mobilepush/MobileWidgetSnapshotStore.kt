@@ -44,7 +44,7 @@ internal fun resolveMobileWidgetPrimaryDeepLink(mode: MobileWidgetDisplayMode): 
         val first = mode.state.items.firstOrNull()?.deepLink
         if (first != null && validMobilePushDeepLinkPath(first)) return first
     }
-    return "/c/me/bots"
+    return MOBILE_PUSH_OPEN_TASKS_DEEP_LINK
 }
 
 internal interface WidgetKeyValueStorage {
