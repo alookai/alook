@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { ImConnectorManager } from "../im/im-connector-manager.js";
+import { createDaemonBotSync } from "./daemon-bot-sync.js";
 import {
   createDaemonManagerOptions,
   createDaemonRouter,
@@ -73,7 +74,7 @@ function makeWsHandlersHarness(
   const log = makeLog();
   const { channel: channelOverrides, ...rest } = overrides;
 
-  registerDaemonWsHandlers({
+  const handlers = registerDaemonWsHandlers({
     opts: { serverUrl: "https://alook.test", machineKey: "cmk_test" },
     channel: {
       onCommand: (fn: (cmd: unknown) => unknown) => commandHandlers.push(fn),
@@ -112,6 +113,7 @@ function makeWsHandlersHarness(
 
   return {
     log,
+    handlers,
     reportMachineTunnelRes,
     fire: (cmd: unknown) => {
       for (const fn of commandHandlers) fn(cmd);
@@ -1378,5 +1380,246 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     // 4. Genuine error while fence is still ok rethrows cleanly.
     wakeOrCreateSidechatClone.mockRejectedValueOnce(new Error("clone_disk_full"));
     await expect(router(wakeCmd, () => "ok")).rejects.toThrow("clone_disk_full");
+  });
+
+  it("converges IM triggers past 3+ concurrent mutations and filters removed bots", async () => {
+    const syncTriggers = vi.fn();
+    const activeBots = new Set(["bot_keep"]);
+    const gates = [makeDeferred<Response>(), makeDeferred<Response>(), makeDeferred<Response>()];
+    const syncEndpoint = mockImTriggersFetch([
+      () => gates[0]!.promise,
+      () => gates[1]!.promise,
+      () => gates[2]!.promise,
+      () => Response.json({
+        triggers: [
+          {
+            triggerId: "t_keep",
+            botId: "bot_keep",
+            provider: "wechat",
+            name: "Keep",
+            enabled: true,
+            accessPolicy: "allowlist",
+            allowedSenders: ["u1"],
+            instruction: "",
+          },
+          {
+            triggerId: "t_gone",
+            botId: "bot_removed",
+            provider: "wechat",
+            name: "Gone",
+            enabled: true,
+            accessPolicy: "allowlist",
+            allowedSenders: ["u1"],
+            instruction: "",
+          },
+        ],
+      }),
+    ]);
+
+    const ws = makeWsHandlersHarness({
+      imConnectorManager: {
+        handleCommand: vi.fn(async () => {}),
+        hasTrigger: () => false,
+        syncTriggers,
+      } as never,
+      botSync: {
+        hasBot: (id: string) => activeBots.has(id),
+        isBotCacheReady: () => true,
+        getBot: vi.fn(),
+        handleBotFrame: vi.fn(() => true),
+      } as never,
+      imTriggerSyncRetryDelaysMs: [10, 20],
+    });
+
+    // 1. Trigger 3 consecutive generation mutations mid-flight (past old IM_TRIGGER_SYNC_MAX_GEN_RETRIES=2 cliff!).
+    ws.emitOpen();
+    await vi.waitFor(() => expect(syncEndpoint.getCalls()).toBe(1));
+    ws.dispatch({ type: "im:qr_start", requestId: "r1", botId: "bot_keep", triggerId: "t_keep", provider: "wechat" });
+    gates[0]!.resolve(Response.json({ triggers: [] }));
+    await vi.waitFor(() => expect(syncEndpoint.getCalls()).toBe(2));
+
+    ws.dispatch({
+      type: "im:config_sync", botId: "bot_keep", triggerId: "t_other", provider: "gmail", action: "delete",
+    });
+    gates[1]!.resolve(Response.json({ triggers: [] }));
+    await vi.waitFor(() => expect(syncEndpoint.getCalls()).toBe(3));
+
+    ws.dispatch({
+      type: "im:config_sync", botId: "bot_keep", triggerId: "t_other2", provider: "gmail", action: "delete",
+    });
+    gates[2]!.resolve(Response.json({ triggers: [] }));
+    await vi.waitFor(() => expect(syncEndpoint.getCalls()).toBe(4));
+
+    // 2. Converges cleanly AND filters out bot_removed so removed-bot connector cannot resurrect!
+    await vi.waitFor(() => expect(syncTriggers).toHaveBeenCalledTimes(1));
+    expect(syncTriggers).toHaveBeenCalledWith([
+      expect.objectContaining({ triggerId: "t_keep", botId: "bot_keep" }),
+    ]);
+  });
+
+  it(
+    "handles accounts:manage errors, sidechat delete/rename, teardown pin errors, and runtime update errors",
+    async () => {
+    const reportAccountsResult = vi.fn();
+    const deleteClone = vi.fn(async () => { throw new Error("disk_busy"); });
+    const syncOwnerDmThreadTitle = vi.fn();
+    const handleRuntimeUpdate = vi.fn(async () => { throw new Error("update_failed"); });
+
+    const wsNoAccounts = makeWsHandlersHarness({
+      channel: { reportAccountsResult },
+      peerKeyPinStore: { clear: () => { throw new Error("pin_err"); } } as never,
+      getLocalClones: () => ({
+        runtime: {
+          store: {
+            removePendingOwnerDmDelete: vi.fn(),
+            findByOwnerDmChannelId: () => ({ deleted: false, record: { handle: "c1" } }),
+          },
+          deleteClone,
+          syncOwnerDmThreadTitle,
+        },
+      }) as never,
+      opts: { serverUrl: "https://alook.test", machineKey: "cmk_test", handleRuntimeUpdate },
+    });
+
+    wsNoAccounts.dispatch({ type: "accounts:manage", requestId: "req_no_acct", operation: { action: "list" } });
+    wsNoAccounts.dispatch({ type: "local_clones:teardown_remote", agentId: "bot_1" });
+    wsNoAccounts.dispatch({ type: "sidechat:deleted", botId: "bot_1", channelId: "ch_1" });
+    wsNoAccounts.dispatch({ type: "sidechat:renamed", botId: "bot_1", channelId: "ch_1", name: "Renamed" });
+    wsNoAccounts.dispatch({ type: "machine:update_runtime", runtimeId: "claude" });
+    await vi.waitFor(() => expect(reportAccountsResult).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestId: "req_no_acct",
+        error: expect.objectContaining({ code: "ACCOUNTS_UNAVAILABLE" }),
+      }),
+    ));
+    expect(syncOwnerDmThreadTitle).toHaveBeenCalledWith("bot_1", "ch_1", "Renamed");
+    await vi.waitFor(() => expect(wsNoAccounts.log.warn).toHaveBeenCalledWith(
+      "runtime update command failed", expect.objectContaining({ runtimeId: "claude" }),
+    ));
+
+    const reportAccountsErr = vi.fn();
+    const wsErrAccounts = makeWsHandlersHarness({
+      channel: { reportAccountsResult: reportAccountsErr },
+      accountsService: {
+        handleManage: vi.fn(async () => { throw new Error("boom"); }),
+        buildSnapshot: () => ({ revision: 3, pools: [] }),
+        shouldPushInitialSnapshot: () => false,
+      },
+    });
+    wsErrAccounts.dispatch({ type: "accounts:manage", requestId: "req_err", operation: { action: "list" } });
+    await vi.waitFor(() => expect(reportAccountsErr).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId: "req_err", snapshot: { revision: 3, pools: [] } }),
+    ));
+  });
+
+  it(
+    "re-syncs IM triggers for offline-added bots on reconnect when GET /im-triggers resolves before GET /bots",
+    async () => {
+    const origFetch = globalThis.fetch;
+    const stop = new AbortController();
+    const syncTriggers = vi.fn();
+    let botsCall = 0;
+    let imCalls = 0;
+    const reconnectBotsGate = makeDeferred<Response>();
+
+    const makeTrigger = (triggerId: string, botId: string) => ({
+      triggerId,
+      botId,
+      provider: "wechat",
+      name: triggerId,
+      enabled: true,
+      accessPolicy: "allowlist",
+      allowedSenders: ["u1"],
+      instruction: "",
+    });
+    const makeBotRecord = (id: string) => ({
+      id,
+      name: id,
+      discriminator: "0001",
+      runtime: "codex",
+    });
+
+    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/api/community/daemon/bots")) {
+        botsCall += 1;
+        if (botsCall === 1) return Response.json({ bots: [makeBotRecord("bot_existing")] });
+        return reconnectBotsGate.promise;
+      }
+      if (url.endsWith("/api/community/daemon/im-triggers")) {
+        imCalls += 1;
+        return Response.json({
+          triggers: [
+            makeTrigger("t_existing", "bot_existing"),
+            makeTrigger("t_offline", "bot_offline_added"),
+          ],
+        });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      let wsRef: ReturnType<typeof makeWsHandlersHarness> | null = null;
+      const botSync = createDaemonBotSync({
+        serverUrl: "https://alook.test",
+        machineKey: "cmk_test",
+        stopSignal: stop.signal,
+        log: makeLog() as never,
+        timeline: { pendingIdleResetEvents: () => [] } as never,
+        isStopping: () => false,
+        getBroker: () => null,
+        getManager: () => null,
+        getChannel: () => null,
+        invalidateAgentUnreadBoundary: vi.fn(),
+        onBotsAdded: () => wsRef?.handlers.onBotsCacheAdded(),
+      });
+
+      wsRef = makeWsHandlersHarness({
+        stopSignal: stop.signal,
+        botSync,
+        imConnectorManager: {
+          handleCommand: vi.fn(async () => {}),
+          hasTrigger: () => false,
+          syncTriggers,
+        } as never,
+        recovery: {
+          restoreLocalWork: async () => {
+            await botSync.coldStartWarmup();
+          },
+          resyncPendingDiagnostics: async () => {},
+          bumpServerWakeEpoch: vi.fn(),
+          bumpLocalMessageEpoch: vi.fn(),
+          clearInterruptedTurnBestEffort: vi.fn(),
+        } as never,
+      });
+
+      // 1. Initial session populates botCacheReady = true with only bot_existing.
+      await expect(botSync.coldStartWarmup()).resolves.toBe(true);
+      expect(botSync.isBotCacheReady()).toBe(true);
+      expect(botSync.hasBot("bot_offline_added")).toBe(false);
+
+      // 2. Disconnect, then reconnect: GET /im-triggers resolves BEFORE GET /bots finishes.
+      wsRef.emitClose();
+      wsRef.emitOpen();
+      await vi.waitFor(() => expect(imCalls).toBe(1));
+      await vi.waitFor(() => expect(syncTriggers).toHaveBeenCalledTimes(1));
+      expect(syncTriggers).toHaveBeenLastCalledWith([
+        expect.objectContaining({ triggerId: "t_existing", botId: "bot_existing" }),
+      ]);
+
+      // 3. GET /bots now completes with bot_offline_added -> automatically re-syncs IM triggers!
+      reconnectBotsGate.resolve(Response.json({
+        bots: [makeBotRecord("bot_existing"), makeBotRecord("bot_offline_added")],
+      }));
+      await vi.waitFor(() => expect(imCalls).toBe(2));
+      await vi.waitFor(() => expect(syncTriggers).toHaveBeenCalledTimes(2));
+      expect(syncTriggers).toHaveBeenLastCalledWith([
+        expect.objectContaining({ triggerId: "t_existing", botId: "bot_existing" }),
+        expect.objectContaining({ triggerId: "t_offline", botId: "bot_offline_added" }),
+      ]);
+    } finally {
+      stop.abort();
+      globalThis.fetch = origFetch;
+    }
   });
 });

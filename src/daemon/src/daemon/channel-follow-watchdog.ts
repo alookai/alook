@@ -52,6 +52,7 @@ interface AgentFollowState {
   timer: ReturnType<typeof setTimeout> | null;
   scheduledFireAtMs: number | null;
   syncing: boolean;
+  mutationGen: number;
   consecutiveErrors: number;
   pausedByError: boolean;
   awaitingFollowTurnOutcome: boolean;
@@ -218,6 +219,7 @@ export class ChannelFollowWatchdog {
         timer: null,
         scheduledFireAtMs: null,
         syncing: false,
+        mutationGen: 0,
         consecutiveErrors: 0,
         pausedByError: false,
         awaitingFollowTurnOutcome: false,
@@ -405,6 +407,14 @@ export class ChannelFollowWatchdog {
     }
   }
 
+  private rollbackDueItems(dueItems: readonly DueFollowReminderItem[], nowMs: number): void {
+    for (const item of dueItems) {
+      item.slot.backoffStep = item.firedStep;
+      item.slot.nextDueAtMs = nowMs + this.stepDelayMs(item.firedStep);
+      item.slot.remainingMs = null;
+    }
+  }
+
   private async handleTimerFired(agentId: string, scheduledFireAtMs: number): Promise<void> {
     if (this.stopped) return;
     const state = this.agents.get(agentId);
@@ -415,6 +425,7 @@ export class ChannelFollowWatchdog {
     state.syncing = true;
     try {
       if (this.options.syncAgentFollow) {
+        const genBeforeSync = state.mutationGen;
         let refreshed: readonly DaemonFollowedChannelEntry[] | null = null;
         try {
           refreshed = await this.options.syncAgentFollow(agentId);
@@ -425,7 +436,7 @@ export class ChannelFollowWatchdog {
           });
         }
         if (this.stopped || this.agents.get(agentId) !== state) return;
-        if (refreshed !== null) {
+        if (refreshed !== null && state.mutationGen === genBeforeSync) {
           this.applyServerSnapshotToAgent(agentId, state, refreshed, this.now());
         }
       }
@@ -463,29 +474,29 @@ export class ChannelFollowWatchdog {
       }
 
       if (this.options.canDeliver && !this.options.canDeliver(agentId)) {
-        for (const item of dueItems) {
-          item.slot.backoffStep = item.firedStep;
-          item.slot.nextDueAtMs = nowMs + this.stepDelayMs(item.firedStep);
-          item.slot.remainingMs = null;
-        }
+        this.rollbackDueItems(dueItems, nowMs);
         return;
       }
 
       const prompt = buildFollowPrompt(dueItems);
       state.awaitingFollowTurnOutcome = true;
-      const delivered = await this.options.deliver(agentId, {
-        id: `${agentId}:follow:${nowMs}`,
-        text: prompt,
-      });
+      let delivered: unknown;
+      try {
+        delivered = await this.options.deliver(agentId, {
+          id: `${agentId}:follow:${nowMs}`,
+          text: prompt,
+        });
+      } catch (err) {
+        if (this.agents.get(agentId) === state) {
+          state.awaitingFollowTurnOutcome = false;
+          this.rollbackDueItems(dueItems, nowMs);
+        }
+        throw err;
+      }
       if (this.stopped || this.agents.get(agentId) !== state) return;
       if (delivered === false) {
         state.awaitingFollowTurnOutcome = false;
-        for (const item of dueItems) {
-          item.slot.backoffStep = item.firedStep;
-          const retryDelayMs = this.stepDelayMs(item.firedStep);
-          item.slot.nextDueAtMs = nowMs + retryDelayMs;
-          item.slot.remainingMs = null;
-        }
+        this.rollbackDueItems(dueItems, nowMs);
         this.options.onLog?.("info", "follow reminder delivery deferred", {
           agentId,
           channels: dueItems.map((i) => i.entry.channel),
@@ -527,10 +538,12 @@ export class ChannelFollowWatchdog {
     for (const [agentId, entries] of Object.entries(snapshot)) {
       seenAgents.add(agentId);
       const state = this.getOrCreate(agentId);
+      state.mutationGen += 1;
       this.applyServerSnapshotToAgent(agentId, state, entries, nowMs);
     }
     for (const [agentId, state] of this.agents) {
       if (seenAgents.has(agentId)) continue;
+      state.mutationGen += 1;
       state.channels.clear();
       this.cancelTimer(state);
       this.clearErrorPause(state);
@@ -542,6 +555,7 @@ export class ChannelFollowWatchdog {
     const channel = mutation.channel.trim();
     if (!channel) return;
     const state = this.getOrCreate(mutation.agentId);
+    state.mutationGen += 1;
     const nowMs = this.now();
     const existingKey = findMatchingKey(state.channels, {
       channelId: mutation.channelId,
@@ -671,6 +685,7 @@ export class ChannelFollowWatchdog {
       return;
     }
     const slot = state.channels.get(matchedKey)!;
+    state.mutationGen += 1;
     this.resetSlot(slot, state.busy, this.now());
     this.clearErrorPause(state);
     if (!state.busy && !state.syncing) {

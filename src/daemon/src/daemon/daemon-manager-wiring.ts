@@ -1,5 +1,5 @@
 import type { BuiltinBackendId } from "@alook/agent-driver";
-import type { HostAgentActivity } from "@alook/shared";
+import type { DaemonFollowedChannelEntry, DaemonFollowListResponse, HostAgentActivity } from "@alook/shared";
 import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
 import { buildBotHostConfig } from "../clones/runtime.js";
@@ -25,8 +25,19 @@ import type { createTimelineRecorder } from "../timeline/index.js";
 import type { MemoryReminder } from "../memory/size-reminder.js";
 import type { MemoryTurnTracker } from "../memory/turn-diff.js";
 import { writeStatusFile } from "../util/status-file.js";
-import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
+import {
+  ChannelFollowWatchdog,
+  type ChannelFollowMutation,
+  type ChannelFollowWatchdogOptions,
+} from "./channel-follow-watchdog.js";
 import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
+import type { LocalChannelFollowService } from "./local-services.js";
+import {
+  createStateReconciler,
+  DaemonHttpError,
+  fetchDaemonJson,
+  isRetryableDaemonError,
+} from "./state-reconciler.js";
 import type { DiagnosticFsmTrace } from "./daemon-raw-trace.js";
 import type { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import type { DaemonTelemetryController } from "./daemon-telemetry.js";
@@ -38,6 +49,7 @@ import {
 import {
   deliverToRegisteredAgent,
   hasLiveOrStartingSession,
+  isAgentBusy,
   type CreateDaemonOptions,
   type EmitBotAuditEventFn,
 } from "./daemon-types.js";
@@ -611,4 +623,135 @@ export function createDaemonWakeCooldown(args: {
     ...(args.now ? { now: args.now } : {}),
     log: args.log.child("cooldown"),
   });
+}
+
+const FOLLOW_HYDRATION_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000] as const;
+
+export interface DaemonFollowSyncDeps {
+  serverUrl: string;
+  machineKey: string;
+  followHydrationRetryDelaysMs?: readonly number[];
+  channelFollowClock?: Pick<
+    ChannelFollowWatchdogOptions,
+    "now" | "setTimer" | "clearTimer" | "scheduleMs" | "maxConsecutiveErrors"
+  >;
+  stopSignal: AbortSignal;
+  log: Logger;
+  isStopping: () => boolean;
+  hasBot: (agentId: string) => boolean;
+  getManager: () => AgentProcessManager | null;
+  getLocalClones?: () => LocalCloneRuntime | null;
+  canDeliverFollowReminder?: (agentId: string) => boolean;
+  deliverLocalMessage: (agentId: string, message: AgentMsg) => Promise<boolean>;
+}
+
+export function createDaemonFollowSync(deps: DaemonFollowSyncDeps) {
+  let watchdog: ChannelFollowWatchdog | null = null;
+  let mutationGen = 0;
+  const logErr = (err: unknown, botId?: string) => {
+    if (deps.isStopping()) return;
+    const detail = err instanceof DaemonHttpError
+      ? { status: err.status }
+      : { err: err instanceof Error ? err.message : String(err) };
+    deps.log.warn("follow snapshot fetch failed", {
+      ...(botId ? { botId } : {}),
+      ...detail,
+      retryable: isRetryableDaemonError(err),
+    });
+  };
+  const fetchFollows = async (botId?: string, signal?: AbortSignal) => {
+    const json = await fetchDaemonJson<Partial<DaemonFollowListResponse>>({
+      serverUrl: deps.serverUrl,
+      path: `/api/community/daemon/follow${botId ? `?botId=${encodeURIComponent(botId)}` : ""}`,
+      machineKey: deps.machineKey,
+      signal: signal ?? deps.stopSignal,
+      timeoutMs: signal ? 0 : 10_000,
+      label: "follow",
+    });
+    if (!json || typeof json.follows !== "object" || json.follows === null || Array.isArray(json.follows)) {
+      throw Object.assign(new Error("invalid_payload"), { retryable: false });
+    }
+    return json.follows;
+  };
+  const applyFollowSnapshot = (snapshot: Record<string, DaemonFollowedChannelEntry[]>) => {
+    const manager = deps.getManager();
+    if (!manager) return;
+    const filtered: Record<string, DaemonFollowedChannelEntry[]> = {};
+    const agents = manager.snapshot().agents;
+    const clones = deps.getLocalClones?.() ?? null;
+    for (const [id, entries] of Object.entries(snapshot)) {
+      if (!deps.hasBot(id)) continue;
+      filtered[id] = entries;
+      watchdog?.observeAgentActivity(id, isAgentBusy(agents[id]) || Boolean(clones?.hasWorkingClones(id)));
+    }
+    watchdog?.hydrateAll(filtered);
+  };
+  const followReconciler = createStateReconciler({
+    stopSignal: deps.stopSignal,
+    backoffMs: deps.followHydrationRetryDelaysMs ?? FOLLOW_HYDRATION_RETRY_DELAYS_MS,
+    reconcile: async (ctx) => {
+      const startGen = mutationGen;
+      const follows = await fetchFollows(undefined, ctx.signal);
+      if (deps.isStopping()) return;
+      if (mutationGen !== startGen) {
+        followReconciler.request("local_mutation");
+        return;
+      }
+      applyFollowSnapshot(follows);
+      if (ctx.attempt > 0) {
+        deps.log.info("follow snapshot hydration recovered", {
+          bots: Object.keys(follows).length,
+          attempt: ctx.attempt,
+        });
+      }
+    },
+    onError: (err) => logErr(err),
+  });
+  return {
+    localFollowService: {
+      applyMutation: (input: ChannelFollowMutation) => {
+        mutationGen += 1;
+        watchdog?.applyMutation(input);
+      },
+    } satisfies LocalChannelFollowService,
+    getWatchdog: () => watchdog,
+    initWatchdog: () => {
+      watchdog = new ChannelFollowWatchdog({
+        ...(deps.canDeliverFollowReminder ? { canDeliver: deps.canDeliverFollowReminder } : {}),
+        deliver: (agentId, message) => {
+          if (deps.isStopping() || !deps.hasBot(agentId)) return false;
+          const manager = deps.getManager();
+          return manager && hasLiveOrStartingSession(manager, agentId)
+            ? deliverToRegisteredAgent(manager, agentId, message)
+            : deps.deliverLocalMessage(agentId, message);
+        },
+        syncAgentFollow: async (agentId) => {
+          if (deps.isStopping() || !deps.hasBot(agentId)) return [];
+          const startGen = mutationGen;
+          try {
+            const follows = await fetchFollows(agentId);
+            if (deps.isStopping() || !deps.hasBot(agentId)) return [];
+            return mutationGen === startGen ? (follows[agentId] ?? []) : null;
+          } catch (err) {
+            logErr(err, agentId);
+            return null;
+          }
+        },
+        ...deps.channelFollowClock,
+      });
+    },
+    getMutationGeneration: () => mutationGen,
+    clearAgent: (agentId: string) => {
+      mutationGen += 1;
+      watchdog?.clearAgent(agentId);
+    },
+    applyFollowSnapshot,
+    requestSync: (reason: string) => followReconciler.request(reason),
+    pause: () => followReconciler.pause(),
+    resume: (triggerReason?: string) => followReconciler.resume(triggerReason ? { triggerReason } : undefined),
+    stop: () => {
+      followReconciler.stop();
+      watchdog?.stop();
+    },
+  };
 }

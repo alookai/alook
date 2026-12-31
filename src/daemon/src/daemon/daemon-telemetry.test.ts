@@ -1403,4 +1403,57 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     expect(telemetry.activeAgentIds()).toEqual(["bot-main-live", "bot-clone-live"]);
     await telemetry.sealAndDrain();
   });
+
+  it("enforces single-flight quota polling and tracks dynamic runtime health on periodic 5m ticks", async () => {
+    vi.useFakeTimers();
+    const dir = makeTempDir("daemon-telemetry-reconciler-");
+    let healthyRuntimes: string[] = [];
+    const gates: Array<() => void> = [];
+    const calls: string[] = [];
+    const reader = vi.fn(async (backend: BuiltinBackendId) => {
+      calls.push(backend);
+      await new Promise<void>((resolve) => { gates.push(resolve); });
+      return AVAILABLE_QUOTA;
+    });
+    const sendReady = vi.fn();
+    const telemetry = createDaemonTelemetry({
+      opts: { providerQuotaReader: reader, runtimeReport: [] },
+      workingDirectoryBase: dir,
+      listHealthyRuntimes: () => healthyRuntimes,
+      log: createLogger({ header: "test-quota-reconciler" }),
+      isStopping: () => false,
+      getManager: () => null,
+      getChannel: () => ({ sendReady }) as never,
+      getRouter: () => ({ buildReady: () => ({ type: "ready" }) }) as never,
+    });
+
+    try {
+      // Timer starts with 0 healthy runtimes; claude self-heals later and gets polled on next 5m tick.
+      telemetry.startQuotaRefreshTimer();
+      healthyRuntimes = ["claude"];
+      await vi.advanceTimersByTimeAsync(300_000);
+      telemetry.refreshMachineQuota("claude");
+      telemetry.refreshMachineQuota("claude");
+      expect(calls).toEqual(["claude"]);
+      expect(gates).toHaveLength(1);
+
+      // Account switch while poll is in flight triggers 1 dirty follow-up poll once flight #1 finishes.
+      telemetry.applyAccountSwitchedQuota("claude", null);
+      gates[0]!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls).toEqual(["claude", "claude"]);
+      gates[1]!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sendReady).toHaveBeenCalled();
+
+      // When claude becomes unhealthy, subsequent 5m ticks stop polling it!
+      healthyRuntimes = [];
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(calls).toEqual(["claude", "claude"]);
+    } finally {
+      telemetry.stopQuotaRefreshTimer();
+      await telemetry.sealAndDrain();
+      vi.useRealTimers();
+    }
+  });
 });

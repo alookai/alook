@@ -591,11 +591,6 @@ describe("Daemon background-wake cooldown gates", () => {
         }) as never,
         canDeliverBackgroundWake: () => false,
         now: () => nowMs,
-        cancelFollowHydrationRetry: () => {},
-        getFollowMutationGeneration: () => 0,
-        fetchBotFollowsHttp: async () => ({ ok: true as const, follows: {} }),
-        applyFollowSnapshot: () => {},
-        scheduleFollowHydrationRetry: () => {},
       });
       recovery.snapshotInterruptedTurnsForShutdown({
         interruptedTurns: () => [{ agentId: "bot_mem", sessionId: "s_old" }],

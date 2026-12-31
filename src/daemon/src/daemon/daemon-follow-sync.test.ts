@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentProcessManager } from "../manager/index.js";
 import { taggedStubLogger } from "../test-utils/daemon-test-harness.js";
-import { createDaemonFollowSync } from "./daemon-follow-sync.js";
+import { createDaemonFollowSync } from "./daemon-manager-wiring.js";
 
 function makeFollowEntry(channelId: string, channel: string) {
   return {
@@ -32,7 +32,6 @@ describe("daemon-follow-sync A2-P1-5 removal fencing & live-session delivery", (
       log: taggedStubLogger(),
       isStopping: () => false,
       hasBot: (agentId) => activeBots.has(agentId),
-      getRestoreEpoch: () => 1,
       getManager: () => manager,
       deliverLocalMessage: vi.fn(async () => true),
       channelFollowClock: {
@@ -125,7 +124,6 @@ describe("daemon-follow-sync A2-P1-5 removal fencing & live-session delivery", (
       log: taggedStubLogger(),
       isStopping: () => stopping,
       hasBot: (agentId) => activeBots.has(agentId),
-      getRestoreEpoch: () => 1,
       getManager: () => manager,
       deliverLocalMessage,
       channelFollowClock: {
@@ -268,5 +266,63 @@ describe("daemon-follow-sync A2-P1-5 removal fencing & live-session delivery", (
     await Promise.resolve();
     expect(timers).toHaveLength(timersAfterClear);
     wd.stop();
+  });
+
+  it("drops stale syncAgentFollow response after local mutation and hydrates on requestSync('bot:added')", async () => {
+    const activeBots = new Set(["bot_sync"]);
+    let releaseSync!: (res: Response) => void;
+    const syncGate = new Promise<Response>((resolve) => { releaseSync = resolve; });
+    let call = 0;
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      call += 1;
+      if (String(input).includes("botId=bot_sync")) return syncGate;
+      return Response.json({ follows: { bot_sync: [makeFollowEntry("ch_add", "/S#1/added")] } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const manager = {
+      snapshot: () => ({ agents: {} }),
+      hasLiveSession: () => false,
+      deliver: vi.fn(() => true),
+    } as unknown as AgentProcessManager;
+
+    const followSync = createDaemonFollowSync({
+      serverUrl: "http://follow-sync.test",
+      machineKey: "cmk_test",
+      stopSignal: new AbortController().signal,
+      log: taggedStubLogger(),
+      isStopping: () => false,
+      hasBot: (agentId) => activeBots.has(agentId),
+      getManager: () => manager,
+      deliverLocalMessage: vi.fn(async () => true),
+      channelFollowClock: {
+        now: () => 1_000,
+        scheduleMs: [5_000],
+        setTimer: (cb) => setTimeout(cb, 60_000),
+        clearTimer: (t) => clearTimeout(t),
+      },
+    });
+    followSync.initWatchdog();
+
+    // 1. bot:added follow hydration via followReconciler.
+    followSync.requestSync("bot:added");
+    await vi.waitFor(() => expect(followSync.getWatchdog()!.hasFollowedChannels("bot_sync")).toBe(true));
+    expect(call).toBe(1);
+
+    // 2. Concurrent local mutation invalidates in-flight syncAgentFollow -> returns null instead of clobbering.
+    const wd = followSync.getWatchdog() as unknown as {
+      options: { syncAgentFollow: (agentId: string) => Promise<unknown> };
+    };
+    const syncPromise = wd.options.syncAgentFollow("bot_sync");
+    await Promise.resolve();
+    followSync.localFollowService.applyMutation({
+      agentId: "bot_sync",
+      state: "unfollowed",
+      channelId: "ch_add",
+      channel: "/S#1/added",
+    });
+    releaseSync(Response.json({ follows: { bot_sync: [makeFollowEntry("ch_add", "/S#1/added")] } }));
+    expect(await syncPromise).toBeNull();
+    followSync.stop();
   });
 });

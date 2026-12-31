@@ -48,11 +48,15 @@ const botsRes = (bots: DaemonBot[], extra?: Record<string, unknown>, status = 20
 
 type BotSyncOpts = Parameters<typeof createDaemonBotSync>[0];
 
+const activeBotSyncControllers: AbortController[] = [];
+
 function makeBotSync(overrides: Partial<BotSyncOpts> = {}) {
+  const ac = new AbortController();
+  activeBotSyncControllers.push(ac);
   return createDaemonBotSync({
     serverUrl: "http://daemon-bot-sync.test",
     machineKey: "cmk_test",
-    stopSignal: new AbortController().signal,
+    stopSignal: ac.signal,
     log: taggedStubLogger(),
     timeline: { pendingIdleResetEvents: () => [] } as unknown as ReturnType<
       typeof createTimelineRecorder
@@ -299,11 +303,6 @@ function makeTestRecovery(
     botSync,
     isStopping: () => false,
     getManager: () => mgr,
-    cancelFollowHydrationRetry: vi.fn(),
-    getFollowMutationGeneration: () => 0,
-    fetchBotFollowsHttp: async () => ({ ok: true, follows: {} }),
-    applyFollowSnapshot: vi.fn(),
-    scheduleFollowHydrationRetry: vi.fn(),
   });
 }
 
@@ -401,6 +400,7 @@ const waitMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("daemon-bot-sync offline removal teardown & concurrent WS races", () => {
   afterEach(() => {
+    for (const ac of activeBotSyncControllers.splice(0)) ac.abort();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -775,7 +775,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
   });
 
   it(
-    "A2-P1-1: coldStartWarmup enforces warmupEpoch, stopSignal backoff cancel, and shared seq monotonicity",
+    "A2-P1-1: coldStartWarmup enforces single-flight coalescing, backoff retry, and stopSignal/pause cancellation",
     async () => {
     const abort = new AbortController();
     const scheduleStatuses: boolean[] = [];
@@ -783,116 +783,53 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       stopSignal: abort.signal,
       isStopping: () => abort.signal.aborted,
       onSchedulesStatus: (active) => scheduleStatuses.push(active),
+      botSyncBackoffMs: [80, 120],
     });
 
-    // 1. Out-of-order refreshBotCache (seq 1) vs coldStartWarmup (seq 2): stale seq 1 must be dropped.
+    // 1. Concurrent refreshBotCache + coldStartWarmup + refreshBotCache coalesce into ONE single-flight HTTP fetch.
     const seq1Gate = makeDeferred<Response>();
-    const seq2Gate = makeDeferred<Response>();
-    let fetchIdx = 0;
-    const fetchMock = vi.fn(() => {
-      fetchIdx += 1;
-      return fetchIdx === 1 ? seq1Gate.promise : seq2Gate.promise;
-    });
+    const fetchMock = vi.fn(() => seq1Gate.promise);
     vi.stubGlobal("fetch", fetchMock);
 
     const refresh1 = botSync.refreshBotCache();
     await Promise.resolve();
     const warmup2 = botSync.coldStartWarmup();
-    await Promise.resolve();
-    // Refresh coalesces into the active warmup2 fetch instead of firing a 3rd HTTP request.
     const refreshCoalesced = botSync.refreshBotCache();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // Newer seq 2 resolves first with bot_new (and without bot_old) plus schedule status.
-    seq2Gate.resolve(botsRes([makeBot("bot_new")], { hasActiveSchedules: true }));
+    seq1Gate.resolve(botsRes([makeBot("bot_new")], { hasActiveSchedules: true }));
     expect(await warmup2).toBe(true);
-    await refreshCoalesced;
+    await Promise.all([refresh1, refreshCoalesced]);
     expect(botSync.hasBot("bot_new")).toBe(true);
     expect(scheduleStatuses).toEqual([true]);
 
-    // Older seq 1 resolves last with bot_old -> MUST be discarded, never resurrecting bot_old or wiping bot_new.
-    seq1Gate.resolve(botsRes([makeBot("bot_old")]));
-    await refresh1;
-    expect(botSync.hasBot("bot_new")).toBe(true);
-    expect(botSync.hasBot("bot_old")).toBe(false);
-
-    // 1b. refreshBotCache loops across multiple superseding warmups, swallows stale rejections, and falls through
-    //     when a superseded warmup settles without applying.
-    const wGate1 = makeDeferred<Response>();
-    const wGate2 = makeDeferred<Response>();
-    const wGate3 = makeDeferred<Response>();
-    let wIdx = 0;
-    vi.stubGlobal("fetch", vi.fn(() => {
-      wIdx += 1;
-      if (wIdx === 1) return wGate1.promise;
-      if (wIdx === 2) return wGate2.promise;
-      return wGate3.promise;
-    }));
-    const wFirst = botSync.coldStartWarmup();
-    await Promise.resolve();
-    const joinRefresh = botSync.refreshBotCache();
-    const wSecond = botSync.coldStartWarmup();
-    const wThird = botSync.coldStartWarmup();
-    // Stale warmup #1 rejects after #2/#3 already took over -> joinRefresh must NOT fail.
-    wGate1.reject(new Error("stale network drop"));
-    expect(await wFirst).toBe(false);
-    wGate2.resolve(botsRes([makeBot("bot_superseded")]));
-    expect(await wSecond).toBe(false);
-    wGate3.resolve(botsRes([makeBot("bot_winner")]));
-    await Promise.all([wThird, joinRefresh]);
-    expect(botSync.hasBot("bot_winner")).toBe(true);
-    expect(botSync.hasBot("bot_superseded")).toBe(false);
-
-    // 1c. When joined warmup resolves unapplied with no newer inFlight refresh, refreshBotCache runs a fresh fetch.
-    const wUnappliedGate = makeDeferred<Response>();
-    const wStopGate = makeDeferred<Response>();
-    let fIdx = 0;
-    vi.stubGlobal("fetch", vi.fn(() => {
-      fIdx += 1;
-      if (fIdx === 1) return wUnappliedGate.promise;
-      if (fIdx === 2) return wStopGate.promise;
-      return Promise.resolve(botsRes([makeBot("bot_fallthrough")]));
-    }));
-    const wU1 = botSync.coldStartWarmup();
-    await Promise.resolve();
-    const refreshFallthrough = botSync.refreshBotCache();
-    const wU2 = botSync.coldStartWarmup();
-    // Fail wU2 first (enters backoff, clears inFlightBotCacheRefresh), then settle wU1 as superseded (applied=false).
-    wStopGate.reject(new Error("transient 503"));
-    await Promise.resolve();
-    await Promise.resolve();
-    wUnappliedGate.resolve(botsRes([makeBot("bot_stale_u1")]));
-    expect(await wU1).toBe(false);
-    await refreshFallthrough;
-    expect(botSync.hasBot("bot_fallthrough")).toBe(true);
-    expect(botSync.hasBot("bot_stale_u1")).toBe(false);
-    // Cancel wU2's backoff timer via a clean final warmup before next section.
-    vi.stubGlobal("fetch", vi.fn(async () => botsRes([makeBot("bot_fallthrough")])));
-    expect(await botSync.coldStartWarmup()).toBe(true);
-    expect(await wU2).toBe(false);
-
-    // 2. Overlapping coldStartWarmup #2 cancels #1's backoff retry timer immediately and drops #1.
-    const retryGate = makeDeferred<Response>();
+    // 2. Transient 503 during coldStartWarmup retries automatically and converges without stranding.
     let retryCall = 0;
-    vi.stubGlobal("fetch", vi.fn(() => {
+    vi.stubGlobal("fetch", vi.fn(async () => {
       retryCall += 1;
-      if (retryCall === 1) return Promise.resolve(new Response("err", { status: 503 }));
-      return retryGate.promise;
+      if (retryCall < 3) return new Response("err", { status: 503 });
+      return botsRes([makeBot("bot_recovered")]);
     }));
-    const w1 = botSync.coldStartWarmup();
-    await Promise.resolve();
-    await Promise.resolve();
-    const w2 = botSync.coldStartWarmup();
-    expect(await w1).toBe(false);
-    retryGate.resolve(botsRes([makeBot("bot_w2")]));
-    expect(await w2).toBe(true);
-    expect(botSync.hasBot("bot_w2")).toBe(true);
+    expect(await botSync.coldStartWarmup()).toBe(true);
+    expect(retryCall).toBe(3);
+    expect(botSync.hasBot("bot_recovered")).toBe(true);
 
-    // 3. stopSignal abort during warmup backoff exits immediately with false.
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("err", { status: 503 })));
+    // 3. pause() during warmup backoff exits immediately with false and cancels pending retries.
+    let pauseCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      pauseCalls += 1;
+      return new Response("err", { status: 503 });
+    }));
+    const wPause = botSync.coldStartWarmup();
+    await vi.waitFor(() => expect(pauseCalls).toBe(1));
+    botSync.pause?.();
+    expect(await wPause).toBe(false);
+    await waitMs(50);
+    expect(pauseCalls).toBe(1);
+
+    // 4. stopSignal abort during warmup backoff exits immediately with false.
     const wAbort = botSync.coldStartWarmup();
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(pauseCalls).toBe(2));
     abort.abort();
     expect(await wAbort).toBe(false);
   });
@@ -2445,5 +2382,125 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       await expect(botSync.enrollAgent(badId)).rejects.toBeInstanceOf(UnknownBotError);
     }
     expect(fetchMock.mock.calls.length).toBe(fetchesBeforeRejects);
+  });
+
+  it(
+    "fences bot:updated stop/hydration races and retries resync-wakes without re-warming or starving turns",
+    async () => {
+    // 1. bot:updated async manager.stop().then() must NOT emit idle if bot was removed mid-stop.
+    const stopGate = makeDeferred<void>();
+    const recordAgentActivity = vi.fn();
+    const hydrateGate = makeDeferred<Response>();
+    vi.stubGlobal("fetch", vi.fn(() => hydrateGate.promise));
+    const botSync = makeBotSync({
+      getManager: () => ({
+        snapshot: () => ({ agents: {} }),
+        stop: vi.fn(() => stopGate.promise),
+        agentActivity: () => "idle",
+      }) as unknown as AgentProcessManager,
+      getChannel: () => ({ recordAgentActivity }) as never,
+    });
+    emitBotAdded(botSync, "bot_upd", "OldName", "0001");
+    emitBotUpdated(botSync, "bot_upd", { name: "NewName", discriminator: "0001" });
+    emitBotRemoved(botSync, "bot_upd");
+    stopGate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(recordAgentActivity).not.toHaveBeenCalled();
+
+    // 2. P1-3: Non-authoritative bot:added hydration MUST NOT overwrite bot metadata after mid-flight remove + re-add.
+    emitBotAdded(botSync, "bot_race", "OldName", "0001");
+    emitBotRemoved(botSync, "bot_race");
+    emitBotAdded(botSync, "bot_race", "FreshName", "0002");
+    hydrateGate.resolve(Response.json({
+      bots: [{ ...makeBot("bot_race", "OldName"), runtime: "codex", modelName: "stale-model" }],
+    }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(botSync.getBot("bot_race")?.name).toBe("FreshName");
+    expect(botSync.getBot("bot_race")?.runtime).toBeUndefined();
+
+    // 3. P1-4: restoreLocalWork runs warmup + followSync ONCE across /resync-wakes 503 retries,
+    //    recovers interrupted-turns.json immediately on attempt 0, and never double-wakes recovered bots.
+    const order: string[] = [];
+    const warmupGate = makeDeferred<boolean>();
+    let warmupCalls = 0;
+    let resyncAttempts = 0;
+    let diagAttempts = 0;
+    const delivered: Array<{ id: string; text: string }> = [];
+    const followReasons: string[] = [];
+    const resync2Gate = makeDeferred<Response>();
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/resync-wakes")) {
+        order.push("resync-wakes");
+        resyncAttempts += 1;
+        if (resyncAttempts === 1) return new Response("unavailable", { status: 503 });
+        return resync2Gate.promise;
+      }
+      if (url.endsWith("/resync-diagnostics")) {
+        diagAttempts += 1;
+        if (diagAttempts === 1) return new Response("unavailable", { status: 503 });
+        return Response.json({ pending: 1, attempted: 1, ambiguous: 0 });
+      }
+      return Response.json({});
+    }));
+
+    const recoveryStop = new AbortController();
+    const recovery = createDaemonRecovery({
+      serverUrl: "http://recovery-order.test",
+      machineKey: "cmk_test",
+      stopSignal: recoveryStop.signal,
+      log: taggedStubLogger(),
+      botSync: {
+        coldStartWarmup: async () => {
+          warmupCalls += 1;
+          const ok = await warmupGate.promise;
+          order.push("warmup-done");
+          return ok;
+        },
+        hasBot: (id: string) => id === "bot_marked" || id === "bot_interrupted",
+        getBot: (id: string) => makeBot(id),
+        enrollAgent: async (id: string) => `crk_${id}`,
+      } as never,
+      isStopping: () => false,
+      getManager: () => ({
+        snapshot: () => ({ agents: {} }),
+        hasLiveSession: () => false,
+        interruptedTurns: () => [{ agentId: "bot_interrupted", sessionId: "s1" }],
+        register: vi.fn(),
+        deliver: (id: string, msg: { text: string }) => {
+          delivered.push({ id, text: msg.text });
+          return true;
+        },
+      }) as never,
+      requestFollowSync: (r) => followReasons.push(r),
+      recoveryRetryDelaysMs: [10, 20],
+    });
+    recovery.snapshotInterruptedTurnsForShutdown({
+      interruptedTurns: () => [{ agentId: "bot_interrupted", sessionId: "s1" }],
+    } as never);
+
+    const restoreP = recovery.restoreLocalWork({ isInitialConnect: true });
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    warmupGate.resolve(true);
+
+    // Interrupted turn is recovered IMMEDIATELY after attempt 0's 503 while attempt 1 is still blocked on resync2Gate!
+    await vi.waitFor(() => expect(delivered).toHaveLength(1));
+    expect(delivered[0]!.id).toBe("bot_interrupted");
+
+    // Attempt 1 succeeds with BOTH bot_interrupted and bot_marked -> only bot_marked gets marked_reconnect!
+    resync2Gate.resolve(Response.json({ attempted: 1, markedBotIds: ["bot_interrupted", "bot_marked"] }));
+    await restoreP;
+    expect(resyncAttempts).toBe(2);
+    expect(order).toEqual(["warmup-done", "resync-wakes", "resync-wakes"]);
+    expect(warmupCalls).toBe(1);
+    expect(followReasons).toEqual(["ws_open"]);
+    expect(delivered.map((d) => d.id)).toEqual(["bot_interrupted", "bot_marked"]);
+
+    await recovery.resyncPendingDiagnostics();
+    expect(diagAttempts).toBe(2);
+    recoveryStop.abort();
   });
 });

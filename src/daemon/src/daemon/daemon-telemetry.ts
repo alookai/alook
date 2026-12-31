@@ -41,6 +41,7 @@ export interface DaemonTelemetryDeps {
   workingDirectoryBase: string;
   telemetryDir?: string;
   legacyTelemetryDir?: string;
+  listHealthyRuntimes?: () => readonly string[];
   log: Logger;
   isStopping: () => boolean;
   getManager: () => AgentProcessManager | null;
@@ -161,20 +162,13 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     ProviderQuotaSnapshot["agentBackendId"],
     { snapshot: ProviderQuotaSnapshot; readAt: number }
   >();
-  const authFailureBackoffByBackend = new Map<
-    BuiltinBackendId,
-    { failures: number; retryAfterMs: number }
-  >();
+  const authFailureBackoffByBackend = new Map<BuiltinBackendId, { failures: number; retryAfterMs: number }>();
   const authRecoveryGenByBackend = new Map<BuiltinBackendId, number>();
 
-  const clearReaderAuthBackoff = (backend: BuiltinBackendId): void => {
-    const reader = providerQuotaReader as { clearAuthBackoff?: (backend?: BuiltinBackendId) => void };
-    reader.clearAuthBackoff?.(backend);
-  };
   const clearAuthFailureBackoff = (backend: BuiltinBackendId): void => {
     authRecoveryGenByBackend.set(backend, (authRecoveryGenByBackend.get(backend) ?? 0) + 1);
     authFailureBackoffByBackend.delete(backend);
-    clearReaderAuthBackoff(backend);
+    (providerQuotaReader as { clearAuthBackoff?: (b?: BuiltinBackendId) => void }).clearAuthBackoff?.(backend);
   };
   const updateAuthFailureBackoff = (
     backend: BuiltinBackendId,
@@ -182,16 +176,10 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     startedAtGen?: number,
   ): void => {
     if (observation.status === "error" && observation.code === "unauthorized") {
-      if (startedAtGen !== undefined && (authRecoveryGenByBackend.get(backend) ?? 0) !== startedAtGen) {
-        return;
-      }
+      if (startedAtGen !== undefined && (authRecoveryGenByBackend.get(backend) ?? 0) !== startedAtGen) return;
       const failures = (authFailureBackoffByBackend.get(backend)?.failures ?? 0) + 1;
-      const delayIndex = Math.min(failures - 1, UNAUTHORIZED_QUOTA_BACKOFF_MS.length - 1);
-      const delayMs = UNAUTHORIZED_QUOTA_BACKOFF_MS[delayIndex]!;
-      authFailureBackoffByBackend.set(backend, {
-        failures,
-        retryAfterMs: Date.now() + delayMs,
-      });
+      const delayMs = UNAUTHORIZED_QUOTA_BACKOFF_MS[Math.min(failures - 1, UNAUTHORIZED_QUOTA_BACKOFF_MS.length - 1)]!;
+      authFailureBackoffByBackend.set(backend, { failures, retryAfterMs: Date.now() + delayMs });
       return;
     }
     authFailureBackoffByBackend.delete(backend);
@@ -291,45 +279,59 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       const snapshot = providerQuotaSnapshot(backend);
       return snapshot ? [snapshot] : [];
     });
-  const refreshMachineQuota = (backend: string | undefined): void => {
-    if (deps.isStopping() || !supportsBuiltinQuotaPolling(backend)) return;
+  type PollableQuotaBackend = ProviderQuotaSnapshot["agentBackendId"];
+  let quotaRefreshTimer: ReturnType<typeof setInterval> | null = null;
+  const inFlightQuotaPolls = new Map<PollableQuotaBackend, { dirty: boolean }>();
+  const healthyRuntimeIds = (): readonly string[] => (
+    deps.listHealthyRuntimes
+      ? deps.listHealthyRuntimes()
+      : opts.runtimeReport.filter((r) => r.status === "healthy").map((r) => r.id)
+  );
+  const pollBackendQuota = async (backend: PollableQuotaBackend): Promise<void> => {
     const authBackoff = authFailureBackoffByBackend.get(backend);
-    if (authBackoff && Date.now() < authBackoff.retryAfterMs) return;
+    if (deps.isStopping() || (authBackoff && Date.now() < authBackoff.retryAfterMs)) return;
     const startedAtGen = authRecoveryGenByBackend.get(backend) ?? 0;
     const target = deps.accountCoordinator?.resolveActiveQuotaReadTarget(backend);
     if (target?.kind === "blocked") return;
     const readOptions = target?.kind === "active" ? target.readOptions : undefined;
     const observedAccountId = target?.kind === "active" ? target.accountId : undefined;
-    // Best-effort read-only background quota poll: results are discarded once
-    // stopping is true, so never register in telemetryTasks or block stop().
-    const readPromise = (async () => {
-      const proxyOpts = { mirrorSocksToHttp: backend === "agy" };
-      if (readOptions?.env) {
-        await injectSystemProxyEnv(readOptions.env, process.platform, proxyOpts);
-        return providerQuotaReader(backend, readOptions);
-      }
-      const proxyEnv = sanitizeChildEnv(process.env);
-      const injected = await injectSystemProxyEnv(proxyEnv, process.platform, proxyOpts);
-      if (injected.length > 0) {
-        return providerQuotaReader(backend, { ...readOptions, env: proxyEnv });
-      }
-      return readOptions
-        ? providerQuotaReader(backend, readOptions)
-        : providerQuotaReader(backend);
-    })();
-    void readPromise.then((observed) => {
-      if (deps.isStopping() || !observed) return;
-      const tagged = deps.accountCoordinator?.tagObservation(backend, observed, observedAccountId) ?? observed;
-      const stillActive = observedAccountId === undefined
-        || deps.accountCoordinator?.isActiveAccount(backend, observedAccountId) !== false;
-      if (stillActive) {
-        updateAuthFailureBackoff(backend, tagged, startedAtGen);
-        recordProviderQuota(backend, tagged);
-        const snapshot = providerQuotaSnapshot(backend);
-        if (snapshot) requestReadyQuotaResend([snapshot]);
-      }
-      void deps.accountCoordinator?.observeActiveQuota(backend, observed, observedAccountId).catch(() => {});
-    }).catch(() => { log.warn("machine quota read failed", { backend }); });
+    const env = readOptions?.env ?? sanitizeChildEnv(process.env);
+    const injected = await injectSystemProxyEnv(env, process.platform, { mirrorSocksToHttp: backend === "agy" });
+    const finalOpts = readOptions?.env || injected.length > 0 ? { ...readOptions, env } : readOptions;
+    const observed = finalOpts ? await providerQuotaReader(backend, finalOpts) : await providerQuotaReader(backend);
+    if (deps.isStopping() || !observed) return;
+    const tagged = deps.accountCoordinator?.tagObservation(backend, observed, observedAccountId) ?? observed;
+    const stillActive = observedAccountId === undefined
+      || deps.accountCoordinator?.isActiveAccount(backend, observedAccountId) !== false;
+    if (stillActive) {
+      updateAuthFailureBackoff(backend, tagged, startedAtGen);
+      recordProviderQuota(backend, tagged);
+      const snapshot = providerQuotaSnapshot(backend);
+      if (snapshot) requestReadyQuotaResend([snapshot]);
+    }
+    void deps.accountCoordinator?.observeActiveQuota(backend, observed, observedAccountId).catch(() => {});
+  };
+  const runQuotaPoll = (backend: PollableQuotaBackend): void => {
+    const state = { dirty: false };
+    inFlightQuotaPolls.set(backend, state);
+    // Best-effort read-only background quota poll: never register in telemetryTasks or block stop().
+    void pollBackendQuota(backend)
+      .catch(() => { if (!deps.isStopping()) log.warn("machine quota read failed", { backend }); })
+      .finally(() => {
+        inFlightQuotaPolls.delete(backend);
+        if (state.dirty && !deps.isStopping()) runQuotaPoll(backend);
+      });
+  };
+  const refreshMachineQuota = (backend: string | undefined, opts?: { forceDirty?: boolean }): void => {
+    if (deps.isStopping() || !supportsBuiltinQuotaPolling(backend)) return;
+    const authBackoff = authFailureBackoffByBackend.get(backend);
+    if (!opts?.forceDirty && authBackoff && Date.now() < authBackoff.retryAfterMs) return;
+    const active = inFlightQuotaPolls.get(backend);
+    if (active) {
+      if (opts?.forceDirty) active.dirty = true;
+      return;
+    }
+    runQuotaPoll(backend);
   };
   const observeSuccessfulTurn = (backend: string | undefined): void => {
     if (!supportsBuiltinQuotaPolling(backend)) return;
@@ -705,11 +707,8 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
 
   const refreshMachineQuotas = (): void => {
     if (deps.isStopping()) return;
-    for (const runtime of opts.runtimeReport) {
-      if (runtime.status === "healthy") refreshMachineQuota(runtime.id);
-    }
+    for (const id of healthyRuntimeIds()) refreshMachineQuota(id);
   };
-  let quotaRefreshTimer: ReturnType<typeof setInterval> | null = null;
   const activityReassertTimers = new Map<string, ReturnType<typeof setInterval>>();
   const activityReassertMs = Math.max(1, opts.activityReassertMs ?? 30_000);
 
@@ -784,10 +783,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       quotaRefreshTimer.unref?.();
     },
     stopQuotaRefreshTimer: () => {
-      if (quotaRefreshTimer) {
-        clearInterval(quotaRefreshTimer);
-        quotaRefreshTimer = null;
-      }
+      if (!quotaRefreshTimer) return;
+      clearInterval(quotaRefreshTimer);
+      quotaRefreshTimer = null;
     },
     clearTokenUsageAvailability: (agentId) => {
       tokenUsageAvailability.delete(agentId);
@@ -879,7 +877,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         providerQuotaByBackend.delete(backend);
       }
       if (supportsBuiltinQuotaPolling(backend)) {
-        refreshMachineQuota(backend);
+        refreshMachineQuota(backend, { forceDirty: true });
       }
     },
     reportAgentActivity,
