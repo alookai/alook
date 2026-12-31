@@ -224,7 +224,12 @@ export function RemoteSshPairPanel({
         <HostRowCard alias={flow.target.alias} address={flow.target.address} hasProxy={flow.target.hasProxy} />
         <div className="flex flex-col gap-4 rounded-xl bg-muted/40 p-4" role="alert">
           <div className="flex min-w-0 flex-col gap-1.5">
-            <h3 className="flex items-center gap-2 font-heading text-sm font-medium leading-snug tracking-tight text-foreground">
+            <h3
+              className={cn(
+                "flex items-center gap-2 font-heading text-sm font-medium leading-snug",
+                "tracking-tight text-foreground",
+              )}
+            >
               <ErrorIcon aria-hidden="true" className={cn("size-4 shrink-0", iconTone)} />
               <span>{errorTitle()}</span>
             </h3>

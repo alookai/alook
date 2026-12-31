@@ -154,7 +154,9 @@ export function PairMachineSheet({
   onLimitReached?: () => void
 }) {
   const isReconnect = mode.kind === "reconnect"
+  const modeTarget = mode.kind === "reconnect" ? mode.machineId : null
   const tokenTargetRef = useRef<string | null | undefined>(undefined)
+  const needsModeTokenRef = useRef(false)
   const queryClient = useQueryClient()
   const knownMachines = existingMachines
     ?? queryClient.getQueryData<{ machines?: readonly ExistingSshMachineRef[] }>(communityKeys.machines())?.machines
@@ -213,9 +215,8 @@ export function PairMachineSheet({
       assert()
       const result = await mutateGeneration({ token, assert })
       assert()
-      const expected = mode.kind === "reconnect" ? mode.machineId : null
-      tokenTargetRef.current = expected
-      setPendingTokenId(result.tokenId, expected)
+      tokenTargetRef.current = modeTarget
+      setPendingTokenId(result.tokenId, modeTarget)
       return result.tokenId
     } catch (error) {
       try { assert() } catch { return null }
@@ -224,7 +225,13 @@ export function PairMachineSheet({
       }
       return null
     }
-  }, [mutateGeneration, source, origin, mode, setPendingTokenId, onLimitReached])
+  }, [mutateGeneration, source, origin, modeTarget, setPendingTokenId, onLimitReached])
+  const sshDiscovery = useDesktopSshDiscovery(open && desktopNative && source.online)
+  const showRemoteSshTab = desktopNative && sshDiscovery.data?.sshAvailable === true
+  const [tabOverride, setTabOverride] = useState<"agent" | "manual" | "remote-ssh" | null>(null)
+  const [promptCopied, setPromptCopied] = useState(false)
+  const defaultTab: "agent" | "manual" = desktopNative ? "manual" : "agent"
+  const activeTab = tabOverride === "remote-ssh" && !showRemoteSshTab ? defaultTab : (tabOverride ?? defaultTab)
   const generatedForKey = useCreateAtom<{ key: string; signal: AbortSignal } | null>(null)
   useEffect(() => {
     if (!shouldGenerateToken) {
@@ -232,11 +239,26 @@ export function PairMachineSheet({
       return
     }
     const previous = generatedForKey.get()
-    if (previous?.key === openKey && previous.signal === source.signal) return
-    if (!source.tryCapture()) return
-    generatedForKey.set({ key: openKey, signal: source.signal })
-    void generate()
-  }, [shouldGenerateToken, openKey, source, generatedForKey, generate])
+    if (previous?.key !== openKey || previous.signal !== source.signal) {
+      if (!source.tryCapture()) return
+      generatedForKey.set({ key: openKey, signal: source.signal })
+      needsModeTokenRef.current = false
+      tokenTargetRef.current = modeTarget
+      void generate()
+      return
+    }
+    if (activeTab === "remote-ssh" || connectedHostname || generating || generationError) return
+    const targetMismatch = tokenTargetRef.current !== undefined && tokenTargetRef.current !== modeTarget
+    if ((!pendingTokenId && needsModeTokenRef.current) || targetMismatch) {
+      if (!source.tryCapture()) return
+      needsModeTokenRef.current = false
+      tokenTargetRef.current = modeTarget
+      void generate()
+    }
+  }, [
+    shouldGenerateToken, openKey, source, generatedForKey, generate,
+    activeTab, connectedHostname, generating, generationError, pendingTokenId, modeTarget,
+  ])
   const {
     runtimeCapability,
     ownerPubKey,
@@ -278,24 +300,14 @@ export function PairMachineSheet({
     catch (error) { try { assert() } catch { return }; if (!(error instanceof DOMException && error.name === "AbortError")) toast.error("Copy failed") }
   }
 
-
-  const sshDiscovery = useDesktopSshDiscovery(open && desktopNative && source.online)
-  const showRemoteSshTab = desktopNative && sshDiscovery.data?.sshAvailable === true
   const handleResetSshPairing = useCallback(() => {
     tokenTargetRef.current = undefined
+    needsModeTokenRef.current = true
     if (onResetPairing) onResetPairing()
     else setPendingTokenId(null, null)
   }, [onResetPairing, setPendingTokenId])
   const ensureTokenForSsh = useCallback(async (targetMachineId?: string): Promise<string | null> => {
     const expected = targetMachineId ?? null
-    const currentTarget = tokenTargetRef.current !== undefined
-      ? tokenTargetRef.current
-      : mode.kind === "reconnect" ? mode.machineId : null
-    if (pendingTokenId && !connectedHostname && currentTarget === expected) {
-      tokenTargetRef.current = expected
-      setPendingTokenId(pendingTokenId, expected)
-      return pendingTokenId
-    }
     const assert = source.tryCapture()
     if (!assert) return null
     try {
@@ -307,6 +319,7 @@ export function PairMachineSheet({
         { signal: assert.signal, assertActive: assert },
       )
       assert()
+      needsModeTokenRef.current = false
       tokenTargetRef.current = expected
       setPendingTokenId(res.tokenId, expected)
       return res.tokenId
@@ -315,11 +328,7 @@ export function PairMachineSheet({
       if (isApiErrorCode(error, "MACHINE_LIMIT_REACHED") && onLimitReached) onLimitReached()
       return null
     }
-  }, [connectedHostname, mode, onLimitReached, origin, pendingTokenId, setPendingTokenId, source])
-  const [tabOverride, setTabOverride] = useState<"agent" | "manual" | "remote-ssh" | null>(null)
-  const [promptCopied, setPromptCopied] = useState(false)
-  const defaultTab: "agent" | "manual" = desktopNative ? "manual" : "agent"
-  const activeTab = tabOverride === "remote-ssh" && !showRemoteSshTab ? defaultTab : (tabOverride ?? defaultTab)
+  }, [onLimitReached, origin, setPendingTokenId, source])
   const agentPrompt = command ? buildPairMachineAgentPrompt(command, isReconnect) : ""
 
   const copyAgentPrompt = async () => {
@@ -361,6 +370,7 @@ export function PairMachineSheet({
       onOpenChange={(nextOpen) => {
         if (!nextOpen) {
           tokenTargetRef.current = undefined
+          needsModeTokenRef.current = false
           setTabOverride(null)
           setPromptCopied(false)
           setMobileComputerOpen(false)

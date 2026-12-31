@@ -78,7 +78,8 @@ function RemoteSshPreview({ scenario, locale = "en", textScale = 100, expandManu
     const findEl = <T extends HTMLElement>(sel: string, fn: (t: string) => boolean) =>
       [...document.querySelectorAll<T>(sel)].find((el) => fn(el.textContent?.trim() ?? ""))
     const timer = setInterval(() => {
-      const tab = findEl<HTMLElement>('[role="tab"]', (t) => t === (locale === "zh-CN" ? "远程 SSH" : "Remote SSH")) // cjk-fixture
+      const tabLabel = locale === "zh-CN" ? "远程 SSH" : "Remote SSH" // cjk-fixture
+      const tab = findEl<HTMLElement>('[role="tab"]', (t) => t === tabLabel)
       if (!tab) return
       if (tab.getAttribute("data-active") === null && tab.getAttribute("aria-selected") !== "true") return tab.click()
       if (scenario === "hosts") {

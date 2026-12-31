@@ -716,6 +716,84 @@ describe("PairMachineSheet desktop daemon integration", () => {
     expect(sshView.getByTestId(tid.machinePairStatus)).toHaveTextContent("staging-b")
     expect(sshView.getByTestId(tid.machinePairStatus)).toHaveTextContent("Online")
   })
+
+  it("regenerates a valid mode token when leaving Remote SSH after reset or offline reconnect failure", async () => {
+    const user = setupUser()
+    let qc!: QueryClient
+    const CaptureQc = () => {
+      qc = useQueryClient()
+      return React.createElement(MachineList)
+    }
+    let rows = [machineRow("cm_B", "staging-b", "offline")]
+    const capacity = {
+      plan: { id: "pro", displayName: "Pro" }, isFounder: false, limit: 5, ownedCount: 1, onlineCount: 0,
+    }
+    let pairSeq = 0
+    let failActivate = false
+    mocks.apiFetch.mockImplementation(async (path: string) => {
+      if (path.includes("view=observations")) return { machineCapacity: capacity, quotas: [] }
+      if (path.startsWith("/api/community/machines/pair")) return { tokenId: `cmt_pair_${++pairSeq}` }
+      if (path.endsWith("/cm_B/reconnect")) return { tokenId: "cmt_reconn_B" }
+      if (path.startsWith("/api/community/machines")) return { machines: rows, complete: true }
+      return path.startsWith("/api/community/bots") ? { bots: [] } : {}
+    })
+    const sshHosts = [sshHost("gpu-1", "10.0.1.41"), sshHost("staging-b", "10.0.1.43", "deploy")]
+    mocks.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "daemon_runtime_capability") return { available: true, reason: null, nodeVersion: "22.14.0" }
+      if (cmd === "ssh_discover_hosts") return { sshAvailable: true, hosts: sshHosts }
+      if (cmd === "daemon_local_find_machine" || cmd === "daemon_status") return null
+      if (cmd === "ssh_remote_pair_prepare" && args?.target === "auth-host") {
+        return { ok: false, runId: args?.runId, errorCode: "auth_required" }
+      }
+      if (cmd === "ssh_remote_pair_activate" && failActivate) {
+        return { ok: false, runId: args?.runId, errorCode: "activation_failed" }
+      }
+      return { ok: true, runId: args?.runId }
+    })
+
+    const view = render(React.createElement(CaptureQc))
+    await waitFor(() => expect(view.getByTestId(tid.machinePairOpen)).toBeInTheDocument())
+    await user.click(view.getByTestId(tid.machinePairOpen))
+    await user.click(await view.findByRole("tab", { name: "Remote SSH" }))
+    const rowEl = (alias: string) => view.container.querySelector(`[data-ssh-host="${alias}"]`) as HTMLElement | null
+    await waitFor(() => expect(rowEl("gpu-1")).not.toBeNull())
+
+    // P1-1: Computer #1 online -> Connect another -> auth_required -> Use Manual setup renders fresh command.
+    await user.click(within(rowEl("gpu-1")!).getByRole("button", { name: "Connect" }))
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith(
+      "ssh_remote_pair_activate", expect.objectContaining({ machineKey: `cmt_pair_${pairSeq}` }),
+    ))
+    const tok1 = `cmt_pair_${pairSeq}`
+    rows = [...rows, machineRow("cm_1", "gpu-1", "online")]
+    await act(async () => {
+      qc.setQueryData(
+        communityKeys.machines(), { machines: rows, machineCapacity: capacity, complete: true, observed: true },
+      )
+      getCommunityRuntime(qc).ui.actions.setAcceptedMachinePairing({ tokenId: tok1, machineId: "cm_1" })
+    })
+    await user.click(await view.findByRole("button", { name: "Connect another computer" }))
+    await user.click(view.getByRole("button", { name: "Connect by address" }))
+    const input = view.getByRole("textbox", { name: "SSH address" })
+    await user.type(input, "auth-host")
+    fireEvent.submit(input.closest("form")!)
+    const pairBeforeP1 = pairSeq
+    await user.click(await view.findByRole("button", { name: "Use Manual setup" }))
+    await waitFor(() => expect(pairSeq).toBe(pairBeforeP1 + 1))
+    expect(await view.findByTestId(tid.machinePairCommand)).toHaveTextContent(`--machine-key cmt_pair_${pairSeq}`)
+
+    // P1-2: In pair mode, failed offline SSH reconnect (cmt_reconn_B) -> Manual setup mints fresh pair token.
+    failActivate = true
+    await user.click(view.getByRole("tab", { name: "Remote SSH" }))
+    await waitFor(() => expect(rowEl("staging-b")).not.toBeNull())
+    await user.click(within(rowEl("staging-b")!).getByRole("button", { name: "Reconnect" }))
+    await waitFor(() => expect(view.container.querySelector('[data-ssh-error="activation_failed"]')).not.toBeNull())
+    const pairBeforeP2 = pairSeq
+    await user.click(view.getByRole("tab", { name: "Manual setup" }))
+    await waitFor(() => expect(pairSeq).toBe(pairBeforeP2 + 1))
+    const cmdText = (await view.findByTestId(tid.machinePairCommand)).textContent ?? ""
+    expect(cmdText).toContain(`--machine-key cmt_pair_${pairSeq}`)
+    expect(cmdText).not.toContain("cmt_reconn_B")
+  })
 })
 
 
