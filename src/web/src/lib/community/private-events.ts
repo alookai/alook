@@ -1,4 +1,6 @@
+import * as msg from "#paraglide/messages"
 import { BOT_WEBHOOK_PROVIDER_META, parseNameAndTag, type BotMemoryUpdateEmbed, type BotWebhookProvider } from "@alook/shared"
+import { getWebhookProviderLabel } from "@/lib/community/bots/webhook-provider-copy"
 import type { AuditEvent } from "@/lib/community/models/audit"
 import type { Msg } from "@/lib/community/models/message"
 
@@ -105,7 +107,7 @@ export function formatImSenderLabel(raw: string): string {
 function formatProviderSource(provider: string | undefined, fallbackName: string | undefined, defaultLabel: string): string {
   const key = provider?.trim().toLowerCase()
   if (key && key !== "custom" && isKnownProvider(key)) {
-    return BOT_WEBHOOK_PROVIDER_META[key].label
+    return getWebhookProviderLabel(key)
   }
   return cleanText(fallbackName, 48) || cleanText(provider, 48) || defaultLabel
 }
@@ -118,11 +120,11 @@ export function privateEventFromAuditEvent(event: AuditEvent): PrivateEventItem 
   const reason = payload.reason
 
   if (reason === "schedule") {
-    const title = cleanText(payload.title, 180) || "Scheduled task"
+    const title = cleanText(payload.title, 180) || msg.community_schedule_default_title()
     return {
       id: event.id,
       eventKind: "schedule",
-      source: "Schedule",
+      source: msg.community_schedule_heading(),
       summary: title,
       createdAt: event.createdAt,
     }
@@ -130,8 +132,14 @@ export function privateEventFromAuditEvent(event: AuditEvent): PrivateEventItem 
 
   if (reason === "webhook") {
     const provider = cleanText(payload.provider, 40) || undefined
-    const source = formatProviderSource(provider, cleanText(payload.triggerName, 48), "App trigger")
-    const summary = cleanText(payload.summary, 180) || cleanText(payload.eventType, 120) || "Trigger ran"
+    const source = formatProviderSource(
+      provider,
+      cleanText(payload.triggerName, 48),
+      msg.community_bots_private_event_app_trigger(),
+    )
+    const summary = cleanText(payload.summary, 180)
+      || cleanText(payload.eventType, 120)
+      || msg.community_bots_private_event_trigger_ran()
     return {
       id: event.id,
       eventKind: "webhook",
@@ -144,13 +152,17 @@ export function privateEventFromAuditEvent(event: AuditEvent): PrivateEventItem 
 
   if (reason === "im") {
     const platform = cleanText(payload.platform, 40) || undefined
-    const source = formatProviderSource(platform, cleanText(payload.triggerName, 48), "Messaging")
+    const source = formatProviderSource(
+      platform,
+      cleanText(payload.triggerName, 48),
+      msg.community_bots_triggers_tab_messaging(),
+    )
     const rawSender = cleanText(payload.senderLabel, 120)
     const sender = formatImSenderLabel(rawSender)
     const body = cleanText(payload.summary, 160)
     const summary = sender && body
       ? `${sender}: ${body}`.slice(0, 180)
-      : body || sender || cleanText(payload.triggerName, 120) || "Message received"
+      : body || sender || cleanText(payload.triggerName, 120) || msg.community_bots_private_event_message_received()
     const summaryTitle = rawSender !== sender
       ? (rawSender && body ? `${rawSender}: ${body}`.slice(0, 220) : rawSender || undefined)
       : undefined
@@ -192,8 +204,8 @@ export function mutedSystemEventFromMessage(
     const rawActor = cleanText(m.authorName, 60)
     const source = rawActor && rawActor.toLowerCase() !== "unknown" ? rawActor : ""
     const summary = m.botMemoryUpdate.memoryChanged
-      ? "Updated memory"
-      : "Updated notes"
+      ? msg.community_bots_private_event_updated_memory()
+      : msg.community_bots_private_event_updated_notes()
     return {
       id: m.id,
       eventKind: "system",

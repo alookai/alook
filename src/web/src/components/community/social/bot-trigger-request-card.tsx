@@ -1,53 +1,6 @@
 "use client"
 
-import { agents_detail_cta_connect } from "#paraglide/messages/agents_detail_cta_connect"
-import { community_machines_state_connecting } from "#paraglide/messages/community_machines_state_connecting"
-import {
-  community_social_bot_trigger_changes_applied,
-} from "#paraglide/messages/community_social_bot_trigger_changes_applied"
-import {
-  community_social_bot_trigger_connection_ready,
-} from "#paraglide/messages/community_social_bot_trigger_connection_ready"
-import {
-  community_social_bot_trigger_approve_reconnect,
-} from "#paraglide/messages/community_social_bot_trigger_approve_reconnect"
-import {
-  community_social_bot_trigger_approve_rotate,
-} from "#paraglide/messages/community_social_bot_trigger_approve_rotate"
-import { community_social_bot_trigger_removed } from "#paraglide/messages/community_social_bot_trigger_removed"
-import { community_social_bot_trigger_rotating } from "#paraglide/messages/community_social_bot_trigger_rotating"
-import {
-  community_social_bot_trigger_retry_connect,
-} from "#paraglide/messages/community_social_bot_trigger_retry_connect"
-import {
-  community_social_bot_trigger_security_key_optional,
-} from "#paraglide/messages/community_social_bot_trigger_security_key_optional"
-import {
-  community_social_bot_trigger_sender_added,
-} from "#paraglide/messages/community_social_bot_trigger_sender_added"
-import {
-  community_social_bot_trigger_sender_already_allowed,
-} from "#paraglide/messages/community_social_bot_trigger_sender_already_allowed"
-import { community_social_bot_trigger_setup_steps } from "#paraglide/messages/community_social_bot_trigger_setup_steps"
-import {
-  community_social_bot_trigger_wechat_connected,
-} from "#paraglide/messages/community_social_bot_trigger_wechat_connected"
-import {
-  community_social_bot_trigger_wechat_finish_phone,
-} from "#paraglide/messages/community_social_bot_trigger_wechat_finish_phone"
-import { community_social_email_status_declined } from "#paraglide/messages/community_social_email_status_declined"
-import { community_social_request_approved } from "#paraglide/messages/community_social_request_approved"
-import { community_social_request_decline } from "#paraglide/messages/community_social_request_decline"
-import { community_social_request_declining } from "#paraglide/messages/community_social_request_declining"
-import { community_bots_webhook_security_key_label } from "#paraglide/messages/community_bots_webhook_security_key_label"
-import { community_social_bot_trigger_approve_first_hint } from "#paraglide/messages/community_social_bot_trigger_approve_first_hint"
-import { community_social_bot_trigger_copy_once_hint } from "#paraglide/messages/community_social_bot_trigger_copy_once_hint"
-import { community_social_bot_trigger_finish_on_computer } from "#paraglide/messages/community_social_bot_trigger_finish_on_computer"
-import { community_social_bot_trigger_request_aria } from "#paraglide/messages/community_social_bot_trigger_request_aria"
-import { community_social_bot_trigger_wechat_dms_only } from "#paraglide/messages/community_social_bot_trigger_wechat_dms_only"
-import { community_social_bot_trigger_wechat_qr_heading } from "#paraglide/messages/community_social_bot_trigger_wechat_qr_heading"
-import { community_social_bot_trigger_wechat_scan_qr } from "#paraglide/messages/community_social_bot_trigger_wechat_scan_qr"
-import { community_social_waiting_bot_owner_approval } from "#paraglide/messages/community_social_waiting_bot_owner_approval"
+import * as m from "#paraglide/messages"
 import { useId, useState } from "react"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import {
@@ -90,31 +43,53 @@ import {
   type BotTriggerDecisionResponse,
 } from "@/hooks/community/mutations/bot-trigger-request"
 import { getErrorMessage } from "@/lib/api/client"
+import { getWebhookProviderCopy } from "@/lib/community/bots/webhook-provider-copy"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
 import { isOwnerSignCancelled } from "@/lib/owner-auth/egress-stub"
 import { BotTriggerProposalDetails } from "./bot-trigger-proposal-details"
 
-function actionEyebrow(request: BotTriggerRequestPayload, providerLabel: string): string {
+function actionEyebrow(request: BotTriggerRequestPayload, provider: string): string {
   const pending = request.status === "pending"
-  const isIm = request.category === "im"
-  const isEmail = request.category === "email"
-  const kindLabel = isEmail ? "email connection" : isIm ? "chat connection" : "app connection"
+  const isDirect = request.category === "email" || request.category === "im"
+  const p = { provider }
   switch (request.action) {
     case "create":
+      if (request.category === "email") {
+        return pending
+          ? m.community_social_bot_trigger_eyebrow_new_email(p)
+          : m.community_social_bot_trigger_eyebrow_email(p)
+      }
+      if (request.category === "im") {
+        return pending
+          ? m.community_social_bot_trigger_eyebrow_new_im(p)
+          : m.community_social_bot_trigger_eyebrow_im(p)
+      }
       return pending
-        ? `New ${providerLabel} ${kindLabel}`
-        : `${providerLabel} ${kindLabel}`
+        ? m.community_social_bot_trigger_eyebrow_new_app(p)
+        : m.community_social_bot_trigger_eyebrow_app(p)
     case "update":
-      return pending
-        ? `Update ${providerLabel} ${isEmail || isIm ? "connection" : "app connection"}`
-        : `${providerLabel} ${isEmail || isIm ? "connection" : "app connection"} update`
+      if (pending) {
+        return isDirect
+          ? m.community_social_bot_trigger_eyebrow_update_conn(p)
+          : m.community_social_bot_trigger_eyebrow_update_app(p)
+      }
+      return isDirect
+        ? m.community_social_bot_trigger_eyebrow_conn_update(p)
+        : m.community_social_bot_trigger_eyebrow_app_update(p)
     case "allow_sender":
-      return pending ? `Allow ${providerLabel} sender` : `${providerLabel} sender access`
-    case "delete":
       return pending
-        ? `Delete ${providerLabel} ${isEmail || isIm ? "connection" : "app connection"}`
-        : `${providerLabel} ${isEmail || isIm ? "connection" : "app connection"} removal`
+        ? m.community_social_bot_trigger_eyebrow_allow_sender(p)
+        : m.community_social_bot_trigger_eyebrow_sender_access(p)
+    case "delete":
+      if (pending) {
+        return isDirect
+          ? m.community_social_bot_trigger_eyebrow_delete_conn(p)
+          : m.community_social_bot_trigger_eyebrow_delete_app(p)
+      }
+      return isDirect
+        ? m.community_social_bot_trigger_eyebrow_conn_removal(p)
+        : m.community_social_bot_trigger_eyebrow_app_removal(p)
   }
 }
 
@@ -126,33 +101,41 @@ function approveButtonLabel(
     request.category === "email" &&
     (request.action === "create" || (request.action === "update" && Boolean(request.update?.updateCredentials)))
   ) {
-    return pending ? "Connecting…" : "Approve & connect"
+    return pending
+      ? m.community_machines_state_connecting()
+      : m.community_social_bot_trigger_approve_connect()
   }
   if (request.action === "update") {
     const meta = BOT_WEBHOOK_PROVIDER_META[request.provider]
     if (request.provider === "wechat" && Boolean(request.update?.updateCredentials)) {
       return pending
-        ? community_machines_state_connecting()
-        : community_social_bot_trigger_approve_reconnect()
+        ? m.community_machines_state_connecting()
+        : m.community_social_bot_trigger_approve_reconnect()
     }
     if (
       Boolean(request.update?.rotateCredentials) ||
       (Boolean(request.update?.updateCredentials) && meta.secretMode === "generated")
     ) {
       return pending
-        ? community_social_bot_trigger_rotating()
-        : community_social_bot_trigger_approve_rotate()
+        ? m.community_social_bot_trigger_rotating()
+        : m.community_social_bot_trigger_approve_rotate()
     }
   }
   switch (request.action) {
     case "create":
-      return pending ? "Creating…" : "Approve & create"
+      return pending
+        ? m.community_channels_dm_mention_creating()
+        : m.community_social_bot_trigger_approve_create()
     case "update":
-      return pending ? "Updating…" : "Approve changes"
+      return pending ? m.errors_updating() : m.community_social_bot_trigger_approve_changes()
     case "allow_sender":
-      return pending ? "Allowing…" : "Allow sender"
+      return pending
+        ? m.community_bots_trigger_allowing()
+        : m.community_social_bot_trigger_allow_sender()
     case "delete":
-      return pending ? "Removing…" : "Remove connection"
+      return pending
+        ? m.community_members_removing()
+        : m.community_social_bot_trigger_remove_connection()
   }
 }
 
@@ -248,6 +231,7 @@ export function BotTriggerRequestCard({
   const effectiveRequest =
     request.status !== "pending" ? request : (matchedDecision?.botTrigger ?? request)
   const meta = BOT_WEBHOOK_PROVIDER_META[effectiveRequest.provider]
+  const providerCopy = getWebhookProviderCopy(effectiveRequest.provider)
   const pending = effectiveRequest.status === "pending"
   const isOwner = viewerUserId === effectiveRequest.ownerUserId
   const actionable = pending && isOwner
@@ -306,7 +290,7 @@ export function BotTriggerRequestCard({
       await startImQr.mutateAsync({ triggerId: targetTriggerId })
     } catch (cause) {
       if (!isAbortError(cause)) {
-        setQrStartError(getErrorMessage(cause, "Could not generate a WeChat QR code. Try again."))
+        setQrStartError(getErrorMessage(cause, m.community_bots_webhook_err_wechat_qr()))
       }
     }
   }
@@ -351,28 +335,34 @@ export function BotTriggerRequestCard({
 
     if (effectiveRequest.action === "create") {
       if (effectiveRequest.provider === "telegram" && !trimmedBotToken) {
-        setValidationError("Telegram Bot Token is required.")
+        setValidationError(m.community_social_bot_trigger_err_telegram_token())
         return
       }
       if (isFeishuFamilyProvider(effectiveRequest.provider)) {
         if (!trimmedFeishuAppId) {
-          setValidationError(`${meta.label} App ID is required.`)
+          setValidationError(
+            m.community_social_bot_trigger_err_app_id({ provider: providerCopy.label }),
+          )
           return
         }
         if (!trimmedFeishuAppSecret) {
-          setValidationError(`${meta.label} App Secret is required.`)
+          setValidationError(
+            m.community_social_bot_trigger_err_app_secret({ provider: providerCopy.label }),
+          )
           return
         }
       }
       if (effectiveRequest.provider === "slack") {
         if (trimmedSigningSecret.length < BOT_WEBHOOK_SECRET_MIN_LENGTH) {
           setValidationError(
-            `Slack Signing Secret must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters.`,
+            m.community_social_bot_trigger_err_slack_secret_min({
+              min: BOT_WEBHOOK_SECRET_MIN_LENGTH,
+            }),
           )
           return
         }
         if (!trimmedBotToken) {
-          setValidationError("Enter your Slack Bot Token (starts with xoxb-).")
+          setValidationError(m.community_social_bot_trigger_err_slack_token_prefix())
           return
         }
       }
@@ -383,7 +373,9 @@ export function BotTriggerRequestCard({
         trimmedSigningSecret.length < BOT_WEBHOOK_SECRET_MIN_LENGTH
       ) {
         setValidationError(
-          `Security key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters.`,
+          m.community_social_bot_trigger_err_security_key_min({
+            min: BOT_WEBHOOK_SECRET_MIN_LENGTH,
+          }),
         )
         return
       }
@@ -393,7 +385,9 @@ export function BotTriggerRequestCard({
         trimmedSigningSecret.length < BOT_WEBHOOK_SECRET_MIN_LENGTH
       ) {
         setValidationError(
-          `Security key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters.`,
+          m.community_social_bot_trigger_err_security_key_min({
+            min: BOT_WEBHOOK_SECRET_MIN_LENGTH,
+          }),
         )
         return
       }
@@ -402,7 +396,7 @@ export function BotTriggerRequestCard({
         trimmedBotToken.length > 0 &&
         !trimmedBotToken.startsWith("xoxb-")
       ) {
-        setValidationError("Enter your Slack Bot Token (starts with xoxb-).")
+        setValidationError(m.community_social_bot_trigger_err_slack_token_prefix())
         return
       }
       const anyCredentialProvided = Boolean(
@@ -422,7 +416,7 @@ export function BotTriggerRequestCard({
         effectiveRequest.update &&
         !hasOtherUpdateFields(effectiveRequest.update)
       ) {
-        setValidationError("Fill in at least one updated field before approving.")
+        setValidationError(m.community_social_bot_trigger_err_fill_one_field())
         return
       }
     }
@@ -443,7 +437,7 @@ export function BotTriggerRequestCard({
 
     const parsedBody = BotTriggerDecisionSchema.safeParse(decisionBody)
     if (!parsedBody.success) {
-      setValidationError("Check the details you entered and try again.")
+      setValidationError(m.community_social_bot_trigger_err_check_details())
       return
     }
 
@@ -465,7 +459,7 @@ export function BotTriggerRequestCard({
           (id, input) => connectEmail.mutateAsync({ triggerId: id, ...input }),
           createdTriggerId,
           validatedEmailConnect,
-          "Approved, but could not verify your Google App Password. Retry below.",
+          m.community_social_bot_trigger_err_approved_verify_gmail(),
         )
         if (!outcome.ok) {
           if (!outcome.aborted && outcome.error) setPostEmailConnectError(outcome.error)
@@ -503,7 +497,7 @@ export function BotTriggerRequestCard({
     } catch (cause) {
       if (!isAbortError(cause)) {
         setPairingRefreshError(
-          getErrorMessage(cause, "Could not generate a new pairing code. Try again."),
+          getErrorMessage(cause, m.community_bots_trigger_err_refresh_code()),
         )
       }
     }
@@ -521,7 +515,7 @@ export function BotTriggerRequestCard({
       (id, input) => connectEmail.mutateAsync({ triggerId: id, ...input }),
       triggerId,
       checked.credentials,
-      "Could not connect Gmail. Make sure your computer is online and try again.",
+      m.community_social_bot_trigger_err_connect_gmail(),
     )
     if (!outcome.ok) {
       if (!outcome.aborted && outcome.error) setPostEmailConnectError(outcome.error)
@@ -555,7 +549,7 @@ export function BotTriggerRequestCard({
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-xs font-medium text-muted-foreground">
-              {actionEyebrow(effectiveRequest, meta.label)}
+              {actionEyebrow(effectiveRequest, providerCopy.label)}
             </span>
             {!pending ? (
               <Badge
@@ -573,8 +567,8 @@ export function BotTriggerRequestCard({
                 )}
                 <span>
                   {effectiveRequest.status === "approved"
-                    ? community_social_request_approved()
-                    : community_social_email_status_declined()}
+                    ? m.community_social_request_approved()
+                    : m.community_social_email_status_declined()}
                 </span>
               </Badge>
             ) : null}
@@ -590,7 +584,10 @@ export function BotTriggerRequestCard({
 
       <OverlayScrollArea
         className="flex min-h-0 flex-col"
-        viewportProps={{ tabIndex: 0, "aria-label": `${displayName} reason` }}
+        viewportProps={{
+          tabIndex: 0,
+          "aria-label": m.community_social_bot_trigger_reason_aria({ name: displayName }),
+        }}
         viewportClassName={
           "max-h-20 overscroll-y-contain rounded-sm pr-1 outline-none " +
           "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -659,20 +656,20 @@ export function BotTriggerRequestCard({
                 id={`${idPrefix}-webhook-secret`}
                 label={
                   isUpdateCredentials
-                    ? community_bots_webhook_security_key_label()
-                    : community_social_bot_trigger_security_key_optional()
+                    ? m.community_bots_webhook_security_key_label()
+                    : m.community_social_bot_trigger_security_key_optional()
                 }
                 testId={tid.botTriggerSigningSecretInput}
                 value={signingSecret}
                 onChange={setSigningSecret}
                 maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
-                placeholder={meta.secretPlaceholder}
+                placeholder={providerCopy.secretPlaceholder}
                 disabled={decide.isPending}
                 compact
               />
               {!isUpdateCredentials ? (
                 <p className="text-xs leading-5 text-muted-foreground">
-                  {community_social_bot_trigger_approve_first_hint({ provider: meta.label })}
+                  {m.community_social_bot_trigger_approve_first_hint({ provider: providerCopy.label })}
                 </p>
               ) : null}
             </>
@@ -687,7 +684,7 @@ export function BotTriggerRequestCard({
         >
           {revealedUrl || revealedSecret ? (
             <p className="text-xs leading-5 text-muted-foreground">
-              {community_social_bot_trigger_copy_once_hint({ provider: meta.label })}
+              {m.community_social_bot_trigger_copy_once_hint({ provider: providerCopy.label })}
             </p>
           ) : null}
 
@@ -704,7 +701,7 @@ export function BotTriggerRequestCard({
           {revealedSecret ? (
             <CopyableWellField
               id={`${idPrefix}-revealed-secret`}
-              label={community_bots_webhook_security_key_label()}
+              label={m.community_bots_webhook_security_key_label()}
               value={revealedSecret}
               testId={tid.botTriggerSecretValue}
               compact
@@ -730,16 +727,16 @@ export function BotTriggerRequestCard({
             />
           ) : null}
 
-          {meta.setupSteps.length > 0 ? (
+          {providerCopy.setupSteps.length > 0 ? (
             <div className="flex flex-col gap-1.5">
               <DisclosureToggle
                 open={postSetupStepsOpen}
                 onToggle={() => setPostSetupStepsOpen((open) => !open)}
-                label={community_social_bot_trigger_setup_steps({ provider: meta.label })}
+                label={m.community_social_bot_trigger_setup_steps({ provider: providerCopy.label })}
                 compact
               />
               {postSetupStepsOpen ? (
-                <SetupStepsList label={meta.label} steps={meta.setupSteps} boxed />
+                <SetupStepsList label={providerCopy.label} steps={providerCopy.setupSteps} boxed />
               ) : null}
             </div>
           ) : null}
@@ -775,8 +772,12 @@ export function BotTriggerRequestCard({
             className="space-y-3 pt-1"
           >
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium text-foreground">{community_social_bot_trigger_wechat_qr_heading()}</p>
-              <span className="text-xs text-muted-foreground">{community_social_bot_trigger_wechat_dms_only()}</span>
+              <p className="text-xs font-medium text-foreground">
+                {m.community_social_bot_trigger_wechat_qr_heading()}
+              </p>
+              <span className="text-xs text-muted-foreground">
+                {m.community_social_bot_trigger_wechat_dms_only()}
+              </span>
             </div>
             <WeChatQrStage
               botId={effectiveRequest.requesterId}
@@ -798,8 +799,8 @@ export function BotTriggerRequestCard({
           <div className="flex items-center justify-between gap-2 pt-1">
             <span className="text-xs text-muted-foreground">
               {effectiveRequest.result?.connectionStatus === "connected"
-                ? community_social_bot_trigger_wechat_connected()
-                : community_social_bot_trigger_wechat_finish_phone()}
+                ? m.community_social_bot_trigger_wechat_connected()
+                : m.community_social_bot_trigger_wechat_finish_phone()}
             </span>
             <Button
               type="button"
@@ -812,7 +813,7 @@ export function BotTriggerRequestCard({
               }}
             >
               <Smartphone aria-hidden className="size-3.5" />
-              {community_social_bot_trigger_wechat_scan_qr()}
+              {m.community_social_bot_trigger_wechat_scan_qr()}
             </Button>
           </div>
         )
@@ -829,7 +830,9 @@ export function BotTriggerRequestCard({
             <div className="flex items-start gap-2 pt-1 text-xs">
               <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-status-online" />
               <div className="min-w-0 flex-1 space-y-0.5">
-                <p className="font-medium text-foreground">{meta.label} connected</p>
+                <p className="font-medium text-foreground">
+                  {m.community_bots_webhook_toast_connected_name({ name: providerCopy.label })}
+                </p>
                 <p className="wrap-break-word leading-5 text-muted-foreground">
                   {[
                     connectedEmailAddress ??
@@ -837,7 +840,12 @@ export function BotTriggerRequestCard({
                       effectiveRequest.result?.accountEmail ??
                       effectiveRequest.create?.accountEmail,
                     (matchedDecision?.webhook?.machineName ?? effectiveRequest.result?.machineName)
-                      ? `via ${matchedDecision?.webhook?.machineName ?? effectiveRequest.result?.machineName}`
+                      ? m.community_bots_trigger_subtitle_via_machine({
+                          machine:
+                            matchedDecision?.webhook?.machineName ??
+                            effectiveRequest.result?.machineName ??
+                            "",
+                        })
                       : null,
                     formatEmailOutboundPolicyLabel(
                       matchedDecision?.webhook?.outboundPolicy ??
@@ -882,28 +890,28 @@ export function BotTriggerRequestCard({
                 }}
               >
                 {connectEmail.isPending
-                  ? community_machines_state_connecting()
+                  ? m.community_machines_state_connecting()
                   : postEmailConnectError
-                    ? community_social_bot_trigger_retry_connect({ provider: meta.label })
-                    : agents_detail_cta_connect({ name: meta.label })}
+                    ? m.community_social_bot_trigger_retry_connect({ provider: providerCopy.label })
+                    : m.agents_detail_cta_connect({ name: providerCopy.label })}
               </Button>
             </div>
           ) : (
             <div className="pt-1 text-xs text-muted-foreground">
-              {community_social_bot_trigger_finish_on_computer({ provider: meta.label })}
+              {m.community_social_bot_trigger_finish_on_computer({ provider: providerCopy.label })}
             </div>
           )
         ) : (
           <div className="pt-1 text-xs text-muted-foreground">
             {effectiveRequest.action === "delete"
-              ? community_social_bot_trigger_removed()
+              ? m.community_social_bot_trigger_removed()
               : effectiveRequest.action === "allow_sender"
                 ? effectiveRequest.result?.added === false
-                  ? community_social_bot_trigger_sender_already_allowed()
-                  : community_social_bot_trigger_sender_added()
+                  ? m.community_social_bot_trigger_sender_already_allowed()
+                  : m.community_social_bot_trigger_sender_added()
                 : effectiveRequest.action === "update"
-                  ? community_social_bot_trigger_changes_applied()
-                  : community_social_bot_trigger_connection_ready()}
+                  ? m.community_social_bot_trigger_changes_applied()
+                  : m.community_social_bot_trigger_connection_ready()}
           </div>
         )
       ) : null}
@@ -913,7 +921,7 @@ export function BotTriggerRequestCard({
   return (
     <section
       className="flex w-full max-w-100 min-w-0 flex-col gap-2"
-      aria-label={community_social_bot_trigger_request_aria()}
+      aria-label={m.community_social_bot_trigger_request_aria()}
       data-testid={tid.botTriggerRequestCard}
       data-message-interactive-surface=""
       data-request-status={effectiveRequest.status}
@@ -958,8 +966,8 @@ export function BotTriggerRequestCard({
               }}
             >
               {decide.isPending && decide.variables?.decision === "decline"
-                ? community_social_request_declining()
-                : community_social_request_decline()}
+                ? m.community_social_request_declining()
+                : m.community_social_request_decline()}
             </Button>
           </div>
         </form>
@@ -968,7 +976,7 @@ export function BotTriggerRequestCard({
           {cardBody}
           {pending ? (
             <p role="status" className="text-xs font-medium text-muted-foreground">
-              {community_social_waiting_bot_owner_approval()}
+              {m.community_social_waiting_bot_owner_approval()}
             </p>
           ) : null}
         </>

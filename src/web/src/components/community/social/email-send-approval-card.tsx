@@ -28,8 +28,25 @@ import { community_social_email_status_sent } from "#paraglide/messages/communit
 import {
   community_social_waiting_bot_owner_approval,
 } from "#paraglide/messages/community_social_waiting_bot_owner_approval"
+import {
+  community_social_email_approval_err_decline,
+} from "#paraglide/messages/community_social_email_approval_err_decline"
+import { community_social_email_approval_err_send } from "#paraglide/messages/community_social_email_approval_err_send"
+import {
+  community_social_email_approval_no_preview,
+} from "#paraglide/messages/community_social_email_approval_no_preview"
+import {
+  community_social_email_approval_no_subject,
+} from "#paraglide/messages/community_social_email_approval_no_subject"
+import {
+  community_social_email_approval_preview_aria,
+} from "#paraglide/messages/community_social_email_approval_preview_aria"
+import {
+  community_social_email_approval_reply_via,
+} from "#paraglide/messages/community_social_email_approval_reply_via"
+import { getLocale } from "#paraglide/runtime"
 import { useState } from "react"
-import { BOT_WEBHOOK_PROVIDER_META, type EmailSendApprovalEmbed } from "@alook/shared"
+import type { EmailSendApprovalEmbed } from "@alook/shared"
 import { Check, CircleCheck, FileText, TriangleAlertIcon, X } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -37,6 +54,7 @@ import { ScrollArea as OverlayScrollArea } from "@/components/ui/scroll-area"
 import { DisclosureToggle } from "@/components/community/bots/bot-trigger-shared"
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
 import { useEmailSendApprovalDecision } from "@/hooks/community/mutations/bot-trigger-request"
+import { getWebhookProviderLabel } from "@/lib/community/bots/webhook-provider-copy"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { formatAttachmentSize } from "@/lib/community/media/attachment-presentation"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
@@ -77,13 +95,15 @@ export function EmailSendApprovalCard({
   const detailsOpen = expandedApprovalId === embed.approvalId
 
   const { summary, status } = embed
-  const providerLabel = BOT_WEBHOOK_PROVIDER_META.gmail.label
+  const providerLabel = getWebhookProviderLabel("gmail")
   const pending = status === "pending"
   const actionable = pending && canDecide
-  const subjectTitle = summary.subject.trim() || "(No subject)"
-  const eyebrow = /^re:/i.test(subjectTitle) ? `Reply via ${providerLabel}` : "Send email approval"
+  const subjectTitle = summary.subject.trim() || community_social_email_approval_no_subject()
+  const eyebrow = /^re:/i.test(subjectTitle)
+    ? community_social_email_approval_reply_via({ provider: providerLabel })
+    : community_social_email_approval_aria()
   const resolvedLabel = embed.decidedAt ? formatRelativeTime(embed.decidedAt) : null
-  const previewText = summary.snippet?.trim() || "(No preview text)"
+  const previewText = summary.snippet?.trim() || community_social_email_approval_no_preview()
   const attachmentSummaryLabel =
     summary.attachmentCount === 1
       ? community_social_email_attachment_one()
@@ -105,8 +125,8 @@ export function EmailSendApprovalCard({
           cause instanceof Error && cause.message
             ? cause.message
             : decision === "approve"
-              ? "Could not send this email. Try again."
-              : "Could not decline this request. Try again.",
+              ? community_social_email_approval_err_send()
+              : community_social_email_approval_err_decline(),
         )
       }
     } finally {
@@ -212,7 +232,10 @@ export function EmailSendApprovalCard({
 
             <OverlayScrollArea
               className="flex min-h-0 flex-col"
-              viewportProps={{ tabIndex: 0, "aria-label": "Email message preview" }}
+              viewportProps={{
+                tabIndex: 0,
+                "aria-label": community_social_email_approval_preview_aria(),
+              }}
               viewportClassName={
                 "max-h-28 overscroll-y-contain rounded-sm pr-1 outline-none " +
                 "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -234,7 +257,7 @@ export function EmailSendApprovalCard({
                 <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
                 <span>
                   {community_social_email_preview_truncated({
-                    count: summary.bodyCharLength.toLocaleString(),
+                    count: summary.bodyCharLength.toLocaleString(getLocale()),
                   })}
                 </span>
               </div>

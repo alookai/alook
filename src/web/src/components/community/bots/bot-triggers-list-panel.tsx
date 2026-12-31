@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { agents_detail_cta_connect } from "#paraglide/messages/agents_detail_cta_connect"
 import { auth_state_sending } from "#paraglide/messages/auth_state_sending"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
@@ -57,7 +58,6 @@ import { tools_audit_error } from "#paraglide/messages/tools_audit_error"
 import type { ReactNode } from "react"
 import {
   BOT_WEBHOOK_MAX_PER_BOT,
-  BOT_WEBHOOK_PROVIDER_META,
   type BotTriggerCategory,
   type BotWebhookDelivery,
   type BotWebhookProvider,
@@ -81,6 +81,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { getWebhookProviderLabel } from "@/lib/community/bots/webhook-provider-copy"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -97,20 +98,20 @@ const SILENT_DELIVERY_ERRORS = new Set([
   "mention_required",
 ])
 
-const DELIVERY_ERROR_LABELS: ReadonlyMap<string, string> = new Map([
-  ["machine_offline", "Machine offline — queued until reconnect"],
-  ["bot_inactive", "Bot is inactive"],
-  ["bot_unbound", "Bot has no machine assigned"],
-  ["pairing_code_expired", "Pairing code expired — refresh code to pair"],
-  ["session_expired", "Sign-in expired — reconnect to resume"],
-  ["invalid_credentials", "Sign-in failed — update your connection details to reconnect"],
+const DELIVERY_ERROR_GETTERS: ReadonlyMap<string, () => string> = new Map([
+  ["machine_offline", () => m.community_bots_trigger_err_machine_offline()],
+  ["bot_inactive", () => m.community_bots_trigger_err_bot_inactive()],
+  ["bot_unbound", () => m.community_bots_trigger_err_bot_unbound()],
+  ["pairing_code_expired", () => m.community_bots_trigger_err_pairing_expired()],
+  ["session_expired", () => m.community_bots_trigger_err_session_expired()],
+  ["invalid_credentials", () => m.community_bots_trigger_err_invalid_creds()],
 ])
 
-const IGNORED_STATE_NOTES: ReadonlyMap<string, string> = new Map([
-  ["mention_required", "Ignored · no @mention"],
-  ["payload_filtered", "Skipped · didn't match filter"],
-  ["coalesced", "Grouped"],
-  ["event_filtered", "Filtered"],
+const IGNORED_STATE_NOTE_GETTERS: ReadonlyMap<string, () => string> = new Map([
+  ["mention_required", () => m.community_bots_trigger_note_mention_required()],
+  ["payload_filtered", () => m.community_bots_trigger_note_payload_filtered()],
+  ["coalesced", () => m.community_bots_trigger_note_coalesced()],
+  ["event_filtered", () => m.community_bots_trigger_note_event_filtered()],
 ])
 
 const STATUS_DOT_CLASS: Record<BotWebhookDelivery["status"], string> = {
@@ -136,10 +137,8 @@ const CONNECTION_STATUS_BADGE: Record<
 
 export function formatDeliveryError(error: string | null): string | null {
   if (!error || SILENT_DELIVERY_ERRORS.has(error)) return null
-  return (
-    DELIVERY_ERROR_LABELS.get(error) ??
-    "Couldn't deliver this event. Check the connection and try again."
-  )
+  const getter = DELIVERY_ERROR_GETTERS.get(error)
+  return getter ? getter() : m.community_bots_trigger_err_delivery_generic()
 }
 
 function isConnectionHandshake(delivery: Pick<BotWebhookDelivery, "status" | "eventType">): boolean {
@@ -152,19 +151,28 @@ function triggerStateNote(
 ): string | null {
   if (delivery.direction === "outbound") {
     if (category === "email") {
-      if (delivery.status === "pending") return "Waiting for approval"
-      return delivery.status === "failed" ? "Send failed" : "Sent"
+      if (delivery.status === "pending") return m.community_bots_trigger_state_waiting_approval()
+      return delivery.status === "failed"
+        ? m.community_bots_trigger_state_send_failed()
+        : m.community_social_email_status_sent()
     }
-    return delivery.status === "failed" ? "Reply failed" : "Replied"
+    return delivery.status === "failed"
+      ? m.community_bots_trigger_state_reply_failed()
+      : m.community_bots_trigger_state_replied()
   }
-  if (isConnectionHandshake(delivery)) return "Connected"
+  if (isConnectionHandshake(delivery)) return community_bots_trigger_connected()
   if (delivery.status === "dispatched") return null
-  if (delivery.status === "pending") return delivery.lastError === "machine_offline" ? "Queued · offline" : "Pending"
-  if (delivery.status === "blocked") return "Blocked · not allowed"
-  if (delivery.status === "ignored") {
-    return (delivery.lastError && IGNORED_STATE_NOTES.get(delivery.lastError)) || "Skipped"
+  if (delivery.status === "pending") {
+    return delivery.lastError === "machine_offline"
+      ? m.community_bots_trigger_state_queued_offline()
+      : m.community_bots_trigger_state_queued()
   }
-  return "Failed"
+  if (delivery.status === "blocked") return m.community_bots_trigger_state_blocked()
+  if (delivery.status === "ignored") {
+    const noteGetter = delivery.lastError ? IGNORED_STATE_NOTE_GETTERS.get(delivery.lastError) : undefined
+    return noteGetter ? noteGetter() : m.community_bots_trigger_state_skipped()
+  }
+  return m.community_shell_daemon_update_status_failed()
 }
 
 function triggerDotClass(delivery: Pick<BotWebhookDelivery, "direction" | "status" | "eventType">): string {
@@ -203,31 +211,42 @@ export function effectiveWebhookProvider(webhook: Pick<BotTriggerDisplayItem, "p
 }
 
 function triggerSubtitle(webhook: BotTriggerDisplayItem): string {
-  const parts: string[] = [BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)].label]
+  const parts: string[] = [getWebhookProviderLabel(effectiveWebhookProvider(webhook))]
   if (webhook.category === "im") {
     if (webhook.provider === "telegram" && webhook.botUsername) parts.push(`@${webhook.botUsername.replace(/^@/, "")}`)
     if (webhook.provider === "wechat") {
-      parts.push("1:1 DM only")
+      parts.push(m.community_bots_trigger_subtitle_wechat_dm())
       if (webhook.botAccountLabel) parts.push(webhook.botAccountLabel)
-      if (webhook.machineName) parts.push(`via ${webhook.machineName}`)
+      if (webhook.machineName) {
+        parts.push(m.community_bots_trigger_subtitle_via_machine({ machine: webhook.machineName }))
+      }
     } else {
-      parts.push(webhook.requireMentionInGroups ? "DM & @mentions" : "DM & groups")
+      parts.push(
+        webhook.requireMentionInGroups
+          ? m.community_bots_trigger_subtitle_dm_mentions()
+          : m.community_bots_trigger_subtitle_dm_groups(),
+      )
     }
   } else if (webhook.category === "email") {
     if (webhook.accountEmail) parts.push(webhook.accountEmail)
-    if (webhook.machineName) parts.push(`via ${webhook.machineName}`)
+    if (webhook.machineName) parts.push(m.community_bots_trigger_subtitle_via_machine({ machine: webhook.machineName }))
     if (webhook.outboundPolicy) {
-      parts.push(webhook.outboundPolicy === "auto_send" ? "Send automatically" : "Ask before sending")
+      parts.push(
+        webhook.outboundPolicy === "auto_send"
+          ? m.community_bots_email_outbound_auto_label()
+          : m.community_bots_email_trigger_outbound_ask(),
+      )
     }
   }
   if (webhook.lastTriggeredAt) {
-    const label =
+    const time = formatRelativeTime(webhook.lastTriggeredAt)
+    parts.push(
       webhook.category === "im"
-        ? "Last message"
+        ? m.community_bots_trigger_last_message({ time })
         : webhook.category === "email"
-          ? "Last email"
-          : "Last triggered"
-    parts.push(`${label} ${formatRelativeTime(webhook.lastTriggeredAt)}`)
+          ? m.community_bots_trigger_last_email({ time })
+          : m.community_bots_trigger_last_triggered({ time }),
+    )
   }
   return parts.join(" · ")
 }
@@ -272,7 +291,7 @@ export function BotTriggerHistoryList<T extends BotTriggerDisplayItem = BotWebho
   onRefresh?: () => void
   onAllowSender?: (webhook: T, senderId: string) => void | Promise<void>
 }) {
-  const meta = BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)]
+  const providerLabel = getWebhookProviderLabel(effectiveWebhookProvider(webhook))
   const isIm = webhook.category === "im"
   const isEmail = webhook.category === "email"
 
@@ -313,7 +332,7 @@ export function BotTriggerHistoryList<T extends BotTriggerDisplayItem = BotWebho
       ) : deliveries.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           {isIm
-            ? community_bots_trigger_empty_im({ provider: meta.label })
+            ? community_bots_trigger_empty_im({ provider: providerLabel })
             : isEmail
               ? community_bots_trigger_empty_email()
               : community_bots_trigger_empty_webhook()}
@@ -388,7 +407,9 @@ export function BotTriggerHistoryList<T extends BotTriggerDisplayItem = BotWebho
                         onClick={() => { void onAllowSender?.(webhook, senderId) }}
                       >
                         <UserPlus className="size-3.5" aria-hidden />
-                        <span>{allowingThis ? community_bots_trigger_allowing() : community_bots_trigger_allow()}</span>
+                        <span>
+                          {allowingThis ? community_bots_trigger_allowing() : community_bots_trigger_allow()}
+                        </span>
                       </Button>
                     ) : alreadyAllowed ? (
                       <span className="shrink-0 text-xs text-status-online">
@@ -482,9 +503,30 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
   const visibleTriggers =
     activeTab === "im" ? imTriggers : activeTab === "email" ? emailTriggers : webhookTriggers
   const categoryTabs: readonly [BotTriggerCategory, string, number, string][] = [
-    ["im", community_bots_triggers_tab_messaging(), imTriggers.length, "messaging"],
-    ["email", common_email(), emailTriggers.length, "email"],
-    ["webhook", community_bots_triggers_tab_apps(), webhookTriggers.length, "app"],
+    [
+      "im",
+      community_bots_triggers_tab_messaging(),
+      imTriggers.length,
+      imTriggers.length === 1
+        ? m.community_bots_trigger_tab_count_im_one({ count: imTriggers.length })
+        : m.community_bots_trigger_tab_count_im_other({ count: imTriggers.length }),
+    ],
+    [
+      "email",
+      common_email(),
+      emailTriggers.length,
+      emailTriggers.length === 1
+        ? m.community_bots_trigger_tab_count_email_one({ count: emailTriggers.length })
+        : m.community_bots_trigger_tab_count_email_other({ count: emailTriggers.length }),
+    ],
+    [
+      "webhook",
+      community_bots_triggers_tab_apps(),
+      webhookTriggers.length,
+      webhookTriggers.length === 1
+        ? m.community_bots_trigger_tab_count_app_one({ count: webhookTriggers.length })
+        : m.community_bots_trigger_tab_count_app_other({ count: webhookTriggers.length }),
+    ],
   ]
 
   return (
@@ -494,7 +536,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
           scrollable
           aria-label={community_bots_trigger_categories_label()}
         >
-          {categoryTabs.map(([value, label, count, noun]) => (
+          {categoryTabs.map(([value, label, count, countAria]) => (
             <TabsTrigger
               key={value}
               value={value}
@@ -503,7 +545,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
               <span className="inline-flex items-center gap-1 sm:gap-1.5">
                 {label}
                 {count > 0 ? (
-                  <TabsCount aria-label={`${count} ${noun} ${count === 1 ? "trigger" : "triggers"}`}>
+                  <TabsCount aria-label={countAria}>
                     {count}
                   </TabsCount>
                 ) : null}
@@ -587,7 +629,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                         label:
                           webhook.connectionStatus === "setup_required"
                             ? agents_detail_cta_connect({
-                                name: BOT_WEBHOOK_PROVIDER_META[effectiveWebhookProvider(webhook)].label,
+                                name: getWebhookProviderLabel(effectiveWebhookProvider(webhook)),
                               })
                             : community_machines_action_reconnect(),
                         testId: undefined,
@@ -665,7 +707,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                     <div className="ml-auto flex shrink-0 items-center gap-0.5">
                       <TriggerRowIconAction
                         tooltip={home_demo_edit()}
-                        ariaLabel={`Edit ${webhook.name}`}
+                        ariaLabel={m.community_bots_edit_title({ name: webhook.name })}
                         testId={tid.botWebhookEdit(webhook.id)}
                         icon={Pencil}
                         onClick={() => actions?.onEdit?.(webhook)}
@@ -673,14 +715,14 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                       {isWeChat && !needsQr ? (
                         <TriggerRowIconAction
                           tooltip={community_bots_trigger_qr_rescan()}
-                          ariaLabel={`Re-scan QR for ${webhook.name}`}
+                          ariaLabel={m.community_bots_trigger_rescan_qr_aria({ name: webhook.name })}
                           icon={Smartphone}
                           onClick={() => actions?.onOpenQr?.(webhook)}
                         />
                       ) : canRotateLink ? (
                         <TriggerRowIconAction
                           tooltip={community_bots_trigger_reset_link()}
-                          ariaLabel={`Reset link for ${webhook.name}`}
+                          ariaLabel={m.community_bots_trigger_reset_link_aria({ name: webhook.name })}
                           testId={tid.botWebhookRotate(webhook.id)}
                           icon={RotateCcw}
                           onClick={() => actions?.onRotate?.(webhook)}
@@ -688,7 +730,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                       ) : null}
                       <TriggerRowIconAction
                         tooltip={community_bots_local_triggers_delete_action()}
-                        ariaLabel={`Delete ${webhook.name}`}
+                        ariaLabel={m.community_settings_automation_delete_aria({ name: webhook.name })}
                         testId={tid.botWebhookDelete(webhook.id)}
                         icon={Trash2}
                         destructive

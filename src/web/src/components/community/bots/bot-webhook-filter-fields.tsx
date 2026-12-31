@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { community_bots_webhook_add_rule } from "#paraglide/messages/community_bots_webhook_add_rule"
 import {
   community_bots_webhook_comma_newline_hint,
@@ -77,12 +78,12 @@ import { TRIGGER_CONTROL_CLASS as control } from "./bot-trigger-shared"
 
 function getOperatorItems(): ReadonlyArray<{ value: BotWebhookPayloadFilterOperator; label: string }> {
   return [
-    { value: "eq", label: "equals" },
+    { value: "eq", label: m.community_bots_webhook_op_eq() },
     { value: "neq", label: community_bots_webhook_op_neq() },
     { value: "in", label: community_bots_webhook_op_in() },
     { value: "not_in", label: community_bots_webhook_op_not_in() },
-    { value: "contains", label: "contains" },
-    { value: "exists", label: "exists" },
+    { value: "contains", label: m.community_bots_webhook_op_contains() },
+    { value: "exists", label: m.community_bots_webhook_op_exists() },
   ]
 }
 
@@ -106,13 +107,16 @@ const EVENT_PLACEHOLDERS: Partial<Record<BotWebhookProvider, string>> = {
   polar: "order.created, subscription.canceled",
 }
 
-const EVENT_HINTS: Partial<Record<BotWebhookProvider, string>> = {
-  github:
-    "Enter event names separated by commas or new lines (e.g. workflow_run.completed or workflow_run). "
-    + "Leave blank to allow all events.",
-  stripe:
-    "Enter event names separated by commas or new lines (e.g. invoice.payment_failed or invoice). "
-    + "Leave blank to allow all events.",
+const EVENT_HINT_EXAMPLES: Partial<Record<BotWebhookProvider, string>> = {
+  github: "workflow_run.completed or workflow_run",
+  stripe: "invoice.payment_failed or invoice",
+}
+
+function getEventHint(provider: BotWebhookProvider): string {
+  const examples = EVENT_HINT_EXAMPLES[provider]
+  return examples
+    ? m.community_bots_webhook_events_hint_examples({ examples })
+    : community_bots_webhook_events_default_hint()
 }
 
 const MONO_FIELD_PROPS = { autoComplete: "off", spellCheck: false } as const
@@ -145,18 +149,24 @@ export function parseEventFilterInput(raw: string): string[] | null {
 
 function pathValidationError(raw: string): string | null {
   const parsed = BotWebhookPayloadPathSchema.safeParse(raw)
-  return parsed.success ? null : (parsed.error.issues[0]?.message ?? "Invalid field path")
+  return parsed.success ? null : (parsed.error.issues[0]?.message ?? m.community_bots_webhook_err_invalid_path())
 }
 
 function coalesceWindowError(raw: string): string | null {
   const trimmed = raw.trim()
   if (!trimmed) return null
   if (!/^\d+$/.test(trimmed)) {
-    return `Enter a whole number (${BOT_WEBHOOK_COALESCE_MIN_WINDOW_SEC}–${BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC})`
+    return m.community_bots_webhook_err_whole_number({
+      min: BOT_WEBHOOK_COALESCE_MIN_WINDOW_SEC,
+      max: BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC,
+    })
   }
   return BotWebhookCoalesceSchema.shape.windowSec.safeParse(Number(trimmed)).success
     ? null
-    : `Cooldown must be ${BOT_WEBHOOK_COALESCE_MIN_WINDOW_SEC}–${BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC} seconds`
+    : m.community_bots_webhook_err_cooldown_seconds({
+        min: BOT_WEBHOOK_COALESCE_MIN_WINDOW_SEC,
+        max: BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC,
+      })
 }
 
 function ruleToDraft(rule: BotWebhookPayloadFilterRule, index: number): PayloadFilterRuleDraft {
@@ -210,21 +220,32 @@ export function serializeWebhookFilterDraft(
       const row = draft.payloadRules[i]!
       const path = row.path.trim()
       const pathErr = pathValidationError(path)
-      if (pathErr) return { ok: false, error: `Rule ${i + 1}: ${pathErr}.` }
+      if (pathErr) {
+        return { ok: false, error: m.community_bots_webhook_err_rule_detail({ index: i + 1, error: pathErr }) }
+      }
       if (row.op === "exists") {
         rules.push({ path, op: "exists", value: row.existsValue })
       } else if (row.op === "in" || row.op === "not_in") {
         const items = parseList(row.value)
-        if (items.length === 0) return { ok: false, error: `Rule ${i + 1}: Enter at least one value.` }
+        if (items.length === 0) {
+          return { ok: false, error: m.community_bots_webhook_err_rule_at_least_one({ index: i + 1 }) }
+        }
         rules.push({ path, op: row.op, value: items })
       } else {
         const value = row.value.trim()
-        if (!value) return { ok: false, error: `Rule ${i + 1}: Value is required.` }
+        if (!value) {
+          return { ok: false, error: m.community_bots_webhook_err_rule_value_required({ index: i + 1 }) }
+        }
         rules.push({ path, op: row.op, value })
       }
     }
     const parsed = BotWebhookPayloadFilterSchema.safeParse({ match: draft.payloadMatch, rules })
-    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the match rules and try again." }
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? m.community_bots_webhook_err_check_rules(),
+      }
+    }
     payloadFilter = parsed.data
   }
 
@@ -233,16 +254,27 @@ export function serializeWebhookFilterDraft(
   const trimmedKeyPath = draft.coalesceKeyPath.trim()
   if (validateCoalesce && (trimmedWindow || trimmedKeyPath)) {
     if (!trimmedWindow) {
-      return { ok: false, error: `Enter a cooldown (${BOT_WEBHOOK_COALESCE_MIN_WINDOW_SEC}–${BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC}s) to group duplicates.` }
+      return {
+        ok: false,
+        error: m.community_bots_webhook_err_cooldown_required({
+          min: BOT_WEBHOOK_COALESCE_MIN_WINDOW_SEC,
+          max: BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC,
+        }),
+      }
     }
     const winErr = coalesceWindowError(trimmedWindow)
     if (winErr) return { ok: false, error: winErr }
     if (trimmedKeyPath) {
       const keyErr = pathValidationError(trimmedKeyPath)
-      if (keyErr) return { ok: false, error: `Group by field: ${keyErr}.` }
+      if (keyErr) return { ok: false, error: m.community_bots_webhook_err_group_by_field({ error: keyErr }) }
     }
     const parsed = BotWebhookCoalesceSchema.safeParse({ windowSec: Number(trimmedWindow), keyPath: trimmedKeyPath || null })
-    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the duplicate alert settings." }
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? m.community_bots_webhook_err_duplicate_settings(),
+      }
+    }
     coalesce = parsed.data
   }
 
@@ -264,7 +296,11 @@ export function BotWebhookFilterBadges({
       {events.slice(0, 3).map((eventName) => (
         <Badge key={eventName} variant="secondary" className="max-w-full truncate font-mono font-normal">{eventName}</Badge>
       ))}
-      {events.length > 3 ? <span className="text-xs text-muted-foreground">+{events.length - 3} more</span> : null}
+      {events.length > 3 ? (
+        <span className="text-xs text-muted-foreground">
+          {m.home_release_extra_highlights({ count: events.length - 3 })}
+        </span>
+      ) : null}
       {ruleCount > 0 ? (
         <Badge variant="secondary" className="max-w-full truncate font-normal">
           {ruleCount === 1
@@ -351,7 +387,8 @@ function PayloadRuleRow({
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
         <RuleSelect
           items={getOperatorItems()} value={rule.op} disabled={disabled}
-          testId={tid.botWebhookPayloadFilterOp(index)} ariaLabel={`Rule ${index + 1} operator`}
+          testId={tid.botWebhookPayloadFilterOp(index)}
+          ariaLabel={m.community_bots_webhook_rule_operator_aria({ index: index + 1 })}
           className={`${RULE_SELECT_CONTROL_CLASS} w-full shrink-0 text-xs sm:w-38`}
           onChange={(op) => onUpdate({ op })}
         />
@@ -359,7 +396,8 @@ function PayloadRuleRow({
           {rule.op === "exists" ? (
             <RuleSelect
               items={getExistsItems()} value={rule.existsValue ? "true" : "false"} disabled={disabled}
-              testId={tid.botWebhookPayloadFilterValue(index)} ariaLabel={`Rule ${index + 1} existence`}
+              testId={tid.botWebhookPayloadFilterValue(index)}
+              ariaLabel={m.community_bots_webhook_rule_existence_aria({ index: index + 1 })}
               className={`${RULE_SELECT_CONTROL_CLASS} w-full text-xs`}
               onChange={(next) => onUpdate({ existsValue: next === "true" })}
             />
@@ -431,7 +469,7 @@ export function BotWebhookFilterFields({
           disabled={disabled} className="font-mono text-xs"
         />
         <p className="text-xs leading-5 text-muted-foreground">
-          {EVENT_HINTS[provider] ?? community_bots_webhook_events_default_hint()}
+          {getEventHint(provider)}
         </p>
       </div>
 

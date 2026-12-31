@@ -14,7 +14,7 @@ import { isCommunityRoutePath } from "@/lib/native-app-routes"
 
 export const EXTERNAL_LINK_OPEN_ERROR = "Couldn't open link in your browser"
 
-export function getExternalLinkOpenError(): string {
+function getExternalLinkOpenError(): string {
   return community_shell_link_open_failed()
 }
 

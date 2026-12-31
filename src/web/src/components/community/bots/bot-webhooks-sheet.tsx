@@ -1,92 +1,6 @@
 "use client"
 
-import { agents_detail_cta_connect } from "#paraglide/messages/agents_detail_cta_connect"
-import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
-import { common_label_name } from "#paraglide/messages/common_label_name"
-import { community_bots_edit_title } from "#paraglide/messages/community_bots_edit_title"
-import {
-  community_bots_local_trigger_back_tooltip,
-} from "#paraglide/messages/community_bots_local_trigger_back_tooltip"
-import {
-  community_bots_local_triggers_delete_confirm,
-} from "#paraglide/messages/community_bots_local_triggers_delete_confirm"
-import {
-  community_bots_local_triggers_delete_loading,
-} from "#paraglide/messages/community_bots_local_triggers_delete_loading"
-import {
-  community_bots_trigger_allowed_senders_only,
-} from "#paraglide/messages/community_bots_trigger_allowed_senders_only"
-import { community_bots_trigger_ready_title } from "#paraglide/messages/community_bots_trigger_ready_title"
-import { community_bots_trigger_reset_link } from "#paraglide/messages/community_bots_trigger_reset_link"
-import {
-  community_bots_webhook_allow_accounts_toggle,
-} from "#paraglide/messages/community_bots_webhook_allow_accounts_toggle"
-import {
-  community_bots_webhook_allowed_sender_ids,
-} from "#paraglide/messages/community_bots_webhook_allowed_sender_ids"
-import {
-  community_bots_webhook_allowed_sender_ids_hint,
-} from "#paraglide/messages/community_bots_webhook_allowed_sender_ids_hint"
-import {
-  community_bots_webhook_allowed_sender_ids_placeholder,
-} from "#paraglide/messages/community_bots_webhook_allowed_sender_ids_placeholder"
-import { community_bots_webhook_allowlist_desc } from "#paraglide/messages/community_bots_webhook_allowlist_desc"
-import { community_bots_webhook_anyone } from "#paraglide/messages/community_bots_webhook_anyone"
-import { community_bots_webhook_anyone_desc } from "#paraglide/messages/community_bots_webhook_anyone_desc"
-import { community_bots_webhook_continue_qr } from "#paraglide/messages/community_bots_webhook_continue_qr"
-import { community_bots_webhook_create_trigger } from "#paraglide/messages/community_bots_webhook_create_trigger"
-import { community_bots_webhook_default_name } from "#paraglide/messages/community_bots_webhook_default_name"
-import {
-  community_bots_webhook_delete_quoted_title,
-} from "#paraglide/messages/community_bots_webhook_delete_quoted_title"
-import { community_bots_webhook_email_desc } from "#paraglide/messages/community_bots_webhook_email_desc"
-import { community_bots_webhook_filters_toggle } from "#paraglide/messages/community_bots_webhook_filters_toggle"
-import { community_bots_webhook_key_created } from "#paraglide/messages/community_bots_webhook_key_created"
-import { community_bots_webhook_key_keep_ph } from "#paraglide/messages/community_bots_webhook_key_keep_ph"
-import {
-  community_bots_webhook_key_required_hint,
-} from "#paraglide/messages/community_bots_webhook_key_required_hint"
-import {
-  community_bots_webhook_link_only_edit_hint,
-} from "#paraglide/messages/community_bots_webhook_link_only_edit_hint"
-import {
-  community_bots_webhook_link_only_new_hint,
-} from "#paraglide/messages/community_bots_webhook_link_only_new_hint"
-import { community_bots_webhook_link_reset } from "#paraglide/messages/community_bots_webhook_link_reset"
-import { community_bots_webhook_load_error } from "#paraglide/messages/community_bots_webhook_load_error"
-import { community_bots_webhook_loading_triggers } from "#paraglide/messages/community_bots_webhook_loading_triggers"
-import { community_bots_webhook_new_provider } from "#paraglide/messages/community_bots_webhook_new_provider"
-import {
-  community_bots_webhook_next_external_hint,
-} from "#paraglide/messages/community_bots_webhook_next_external_hint"
-import {
-  community_bots_webhook_next_generated_hint,
-} from "#paraglide/messages/community_bots_webhook_next_generated_hint"
-import { community_bots_webhook_protect_with_key } from "#paraglide/messages/community_bots_webhook_protect_with_key"
-import { community_bots_webhook_refresh_error } from "#paraglide/messages/community_bots_webhook_refresh_error"
-import {
-  community_bots_webhook_replace_key_label,
-} from "#paraglide/messages/community_bots_webhook_replace_key_label"
-import { community_bots_webhook_require_mention } from "#paraglide/messages/community_bots_webhook_require_mention"
-import { community_bots_webhook_reset_link_title } from "#paraglide/messages/community_bots_webhook_reset_link_title"
-import { community_bots_webhook_scanned_account } from "#paraglide/messages/community_bots_webhook_scanned_account"
-import {
-  community_bots_webhook_scanned_account_desc,
-} from "#paraglide/messages/community_bots_webhook_scanned_account_desc"
-import {
-  community_bots_webhook_security_key_label,
-} from "#paraglide/messages/community_bots_webhook_security_key_label"
-import { community_bots_webhook_wechat_desc } from "#paraglide/messages/community_bots_webhook_wechat_desc"
-import { community_bots_webhook_who_can_reach } from "#paraglide/messages/community_bots_webhook_who_can_reach"
-import {
-  community_bots_webhooks_rotate_external_desc,
-} from "#paraglide/messages/community_bots_webhooks_rotate_external_desc"
-import {
-  community_settings_computer_use_resetting,
-} from "#paraglide/messages/community_settings_computer_use_resetting"
-import { community_settings_save_changes } from "#paraglide/messages/community_settings_save_changes"
-import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
-import { home_demo_triggers } from "#paraglide/messages/home_demo_triggers"
+import * as m from "#paraglide/messages"
 import { useMemo, type ComponentProps } from "react"
 import type { z } from "zod"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -114,6 +28,7 @@ import { useBotWebhooks } from "@/hooks/community/use-bot-webhooks"
 import { useSyncUnsavedDirty, useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { getErrorMessage } from "@/lib/api/client"
+import { getWebhookProviderCopy } from "@/lib/community/bots/webhook-provider-copy"
 import { tid } from "@/lib/community/testids"
 import { ApiError, isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
@@ -169,13 +84,13 @@ type ConfirmWebhookActionState = {
 type ImCredsState = ComponentProps<typeof ImProviderCredentialFields>["values"]
 
 function validateNewImCreds(provider: BotWebhookProvider, creds: ImCredsState): string | null {
-  if (provider === "telegram" && !creds.botToken) return "Bot Token is required."
+  if (provider === "telegram" && !creds.botToken) return m.community_bots_webhook_err_bot_token_req()
   if (isFeishuFamilyProvider(provider) && (!creds.feishuAppId || !creds.feishuAppSecret)) {
-    return "App ID and App Secret are required."
+    return m.community_bots_webhook_err_feishu_creds_req()
   }
   if (provider === "slack") {
-    if (!creds.signingSecret) return "Slack Signing Secret is required."
-    if (!creds.botToken) return "Slack Bot User OAuth Token (xoxb-...) is required."
+    if (!creds.signingSecret) return m.community_bots_webhook_err_slack_secret_req()
+    if (!creds.botToken) return m.community_bots_webhook_err_slack_token_req()
   }
   return null
 }
@@ -186,22 +101,22 @@ function describeWebhookConfirmAction(
   botName: string,
 ): string {
   if (kind === "delete") {
-    if (target?.category === "im") return `Messages from this app will stop reaching ${botName} right away.`
-    if (target?.category === "email") return `Emails from this account will stop reaching ${botName} right away.`
-    return "This trigger link will stop working right away and its history will be removed."
+    if (target?.category === "im") return m.community_bots_webhook_delete_im_desc({ botName })
+    if (target?.category === "email") return m.community_bots_webhook_delete_email_desc({ botName })
+    return m.community_bots_webhook_delete_link_desc()
   }
   if (!target) return ""
   if (target.provider === "telegram") {
-    return "Alook will create a new private link and reconnect Telegram automatically."
+    return m.community_bots_webhook_rotate_telegram_desc()
   }
   const meta = BOT_WEBHOOK_PROVIDER_META[target.provider]
   if (meta.secretMode === "generated" || (meta.secretMode === "optional" && target.hasSigningSecret)) {
-    return "The current link and security key will stop working right away. Update the other app with the new details."
+    return m.community_bots_webhook_rotate_both_desc()
   }
   if ((meta.secretMode === "external" || target.category === "im") && target.hasSigningSecret) {
-    return community_bots_webhooks_rotate_external_desc()
+    return m.community_bots_webhooks_rotate_external_desc()
   }
-  return "The current link will stop working right away. Update the other app with the new link."
+  return m.community_bots_webhook_rotate_link_desc()
 }
 
 type TriggerFormSubmitProps =
@@ -229,11 +144,12 @@ function TriggerForm({
   const { webhook } = submitProps
   const effectiveProvider = webhook ? effectiveWebhookProvider(webhook) : provider
   const meta = BOT_WEBHOOK_PROVIDER_META[effectiveProvider]
+  const providerCopy = getWebhookProviderCopy(effectiveProvider)
   const isIm = meta.category === "im"
   const isEmail = meta.category === "email"
   const isWebhook = meta.category === "webhook"
   const isFeishuFamily = isFeishuFamilyProvider(effectiveProvider)
-  const defaultName = webhook ? webhook.name : provider === "generic" ? "" : meta.label
+  const defaultName = webhook ? webhook.name : provider === "generic" ? "" : providerCopy.label
   const initialRequireSecret = webhook?.hasSigningSecret ?? false
   const initialImCreds: ImCredsState = {
     botToken: "",
@@ -373,7 +289,7 @@ function TriggerForm({
           ) {
             const parsed = schema.safeParse(payload)
             if (!parsed.success) {
-              setError(parsed.error.issues[0]?.message ?? "Check the fields and try again.")
+              setError(parsed.error.issues[0]?.message ?? m.community_bots_webhook_err_check_fields())
               return
             }
             try {
@@ -399,7 +315,7 @@ function TriggerForm({
                 ...(isFeishuFamily && creds.feishuAppSecret ? { feishuAppSecret: creds.feishuAppSecret } : {}),
               },
               (data) => onSubmitUpdate(editWebhook.id, data, emailConnect),
-              "Could not update this trigger. Try again.",
+              m.community_bots_webhook_err_update_trigger(),
             )
             return
           }
@@ -419,7 +335,7 @@ function TriggerForm({
               ...(isFeishuFamily ? { feishuAppId: creds.feishuAppId, feishuAppSecret: creds.feishuAppSecret } : {}),
             },
             (data) => onSubmitCreate(data, emailConnect),
-            "Could not create this trigger. Try again.",
+            m.community_bots_webhook_err_create_trigger(),
           )
         }}
       >
@@ -431,7 +347,7 @@ function TriggerForm({
               variant="ghost"
               size="icon-sm"
               data-testid={tid.botWebhookChangeProvider}
-              tooltip={community_bots_local_trigger_back_tooltip()}
+              tooltip={m.community_bots_local_trigger_back_tooltip()}
               className="-ml-1.5 size-11 text-muted-foreground hover:text-foreground sm:size-7"
               onClick={() => requestLeave("change-provider")}
               disabled={pending}
@@ -442,23 +358,23 @@ function TriggerForm({
           <WebhookProviderIcon provider={provider} className="size-5 shrink-0" />
           <h3 className="text-base font-medium">
             {webhook
-              ? community_bots_edit_title({ name: meta.label })
+              ? m.community_bots_edit_title({ name: providerCopy.label })
               : isIm || isEmail
-                ? agents_detail_cta_connect({ name: meta.label })
-                : community_bots_webhook_new_provider({ provider: meta.label })}
+                ? m.agents_detail_cta_connect({ name: providerCopy.label })
+                : m.community_bots_webhook_new_provider({ provider: providerCopy.label })}
           </h3>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
           {provider === "wechat"
-            ? community_bots_webhook_wechat_desc()
+            ? m.community_bots_webhook_wechat_desc()
             : isEmail
-              ? community_bots_webhook_email_desc()
-              : meta.shortDescription}
+              ? m.community_bots_webhook_email_desc()
+              : providerCopy.shortDescription}
         </p>
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="bot-webhook-name">{common_label_name()}</Label>
+        <Label htmlFor="bot-webhook-name">{m.common_label_name()}</Label>
         <Input
           id="bot-webhook-name"
           data-testid={tid.botWebhookNameInput}
@@ -466,7 +382,7 @@ function TriggerForm({
           value={name}
           onChange={(event) => setName(event.target.value)}
           maxLength={BOT_WEBHOOK_NAME_MAX_LENGTH}
-          placeholder={meta.defaultNamePlaceholder}
+          placeholder={providerCopy.defaultNamePlaceholder}
           autoComplete="off"
           required
           disabled={pending}
@@ -507,7 +423,7 @@ function TriggerForm({
       ) : meta.secretMode === "optional" ? (
         <div className="space-y-2">
           <Label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 sm:min-h-8">
-            <span>{community_bots_webhook_protect_with_key()}</span>
+            <span>{m.community_bots_webhook_protect_with_key()}</span>
             <Switch
               data-testid={tid.botWebhookRequireSecret}
               checked={requireSecret}
@@ -517,10 +433,10 @@ function TriggerForm({
           </Label>
           <p className="text-xs leading-5 text-muted-foreground">
             {requireSecret
-              ? community_bots_webhook_key_required_hint()
+              ? m.community_bots_webhook_key_required_hint()
               : webhook
-                ? community_bots_webhook_link_only_edit_hint()
-                : community_bots_webhook_link_only_new_hint()}
+                ? m.community_bots_webhook_link_only_edit_hint()
+                : m.community_bots_webhook_link_only_new_hint()}
           </p>
         </div>
       ) : meta.secretMode === "external" && webhook ? (
@@ -529,25 +445,27 @@ function TriggerForm({
             id="bot-webhook-edit-secret"
             label={
               webhook.hasSigningSecret
-                ? community_bots_webhook_replace_key_label()
-                : community_bots_webhook_security_key_label()
+                ? m.community_bots_webhook_replace_key_label()
+                : m.community_bots_webhook_security_key_label()
             }
             testId={tid.botWebhookExternalSecretInput}
             value={imCreds.signingSecret}
             onChange={(value) => updateImCred("signingSecret", value)}
             maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
             placeholder={
-              webhook.hasSigningSecret ? community_bots_webhook_key_keep_ph() : meta.secretPlaceholder
+              webhook.hasSigningSecret
+                ? m.community_bots_webhook_key_keep_ph()
+                : providerCopy.secretPlaceholder
             }
             disabled={pending}
           />
-          <SetupStepsList label={meta.label} steps={meta.setupSteps} />
+          <SetupStepsList label={providerCopy.label} steps={providerCopy.setupSteps} />
         </div>
       ) : !webhook ? (
         <p className="text-xs leading-5 text-muted-foreground">
           {meta.secretMode === "generated"
-            ? community_bots_webhook_next_generated_hint({ provider: meta.label })
-            : community_bots_webhook_next_external_hint({ provider: meta.label })}
+            ? m.community_bots_webhook_next_generated_hint({ provider: providerCopy.label })
+            : m.community_bots_webhook_next_external_hint({ provider: providerCopy.label })}
         </p>
       ) : null}
 
@@ -556,7 +474,7 @@ function TriggerForm({
           <DisclosureToggle
             open={eventFilterOpen}
             onToggle={() => setEventFilterOpen((open) => !open)}
-            label={community_bots_webhook_filters_toggle()}
+            label={m.community_bots_webhook_filters_toggle()}
             testId={tid.botWebhookEventFilterToggle}
           />
           {eventFilterOpen ? (
@@ -575,11 +493,11 @@ function TriggerForm({
       {isIm ? (
         <div className="space-y-4 pt-2">
           <div className="space-y-2">
-            <Label>{community_bots_webhook_who_can_reach({ botName })}</Label>
+            <Label>{m.community_bots_webhook_who_can_reach({ botName })}</Label>
             <RadioGroup
               value={accessPolicy}
               name="im-access-policy"
-              aria-label={community_bots_webhook_who_can_reach({ botName })}
+              aria-label={m.community_bots_webhook_who_can_reach({ botName })}
               onValueChange={(value) => setAccessPolicy(value as BotImAccessPolicy)}
               className="flex flex-col gap-1.5"
             >
@@ -587,19 +505,19 @@ function TriggerForm({
                 [
                   {
                     value: "allowlist",
-                    label: community_bots_trigger_allowed_senders_only(),
-                    description: community_bots_webhook_allowlist_desc(),
+                    label: m.community_bots_trigger_allowed_senders_only(),
+                    description: m.community_bots_webhook_allowlist_desc(),
                   },
                   {
                     value: "anyone",
                     label:
                       provider === "wechat"
-                        ? community_bots_webhook_scanned_account()
-                        : community_bots_webhook_anyone(),
+                        ? m.community_bots_webhook_scanned_account()
+                        : m.community_bots_webhook_anyone(),
                     description:
                       provider === "wechat"
-                        ? community_bots_webhook_scanned_account_desc()
-                        : community_bots_webhook_anyone_desc(),
+                        ? m.community_bots_webhook_scanned_account_desc()
+                        : m.community_bots_webhook_anyone_desc(),
                   },
                 ] as const
               ).map((option) => {
@@ -638,12 +556,12 @@ function TriggerForm({
                 <DisclosureToggle
                   open={allowedSendersOpen}
                   onToggle={() => setAllowedSendersOpen((open) => !open)}
-                  label={community_bots_webhook_allow_accounts_toggle()}
+                  label={m.community_bots_webhook_allow_accounts_toggle()}
                 />
                 {allowedSendersOpen ? (
                   <div className="space-y-1.5 pt-1">
                     <Label htmlFor="bot-im-allowed-senders" className="text-xs text-muted-foreground">
-                      {community_bots_webhook_allowed_sender_ids()}
+                      {m.community_bots_webhook_allowed_sender_ids()}
                     </Label>
                     <Textarea
                       id="bot-im-allowed-senders"
@@ -651,12 +569,12 @@ function TriggerForm({
                       rows={2}
                       value={allowedSendersText}
                       onChange={(event) => setAllowedSendersText(event.target.value)}
-                      placeholder={community_bots_webhook_allowed_sender_ids_placeholder()}
+                      placeholder={m.community_bots_webhook_allowed_sender_ids_placeholder()}
                       disabled={pending}
                       className="font-mono text-xs"
                     />
                     <p className="text-xs leading-5 text-muted-foreground">
-                      {community_bots_webhook_allowed_sender_ids_hint()}
+                      {m.community_bots_webhook_allowed_sender_ids_hint()}
                     </p>
                   </div>
                 ) : null}
@@ -666,7 +584,7 @@ function TriggerForm({
 
           {meta.supportsGroups ? (
             <Label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 sm:min-h-8">
-              <span>{community_bots_webhook_require_mention()}</span>
+              <span>{m.community_bots_webhook_require_mention()}</span>
               <Switch
                 data-testid={tid.botImRequireMention}
                 checked={requireMentionInGroups}
@@ -686,7 +604,7 @@ function TriggerForm({
 
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" className={control} onClick={() => requestLeave("cancel")} disabled={pending}>
-          {common_action_cancel()}
+          {m.common_action_cancel()}
         </Button>
         <Button
           type="submit"
@@ -695,14 +613,14 @@ function TriggerForm({
           disabled={pending || (Boolean(webhook) && !dirty)}
         >
           {pending
-            ? community_settings_saving()
+            ? m.community_settings_saving()
             : webhook
-              ? community_settings_save_changes()
+              ? m.community_settings_save_changes()
               : provider === "wechat"
-                ? community_bots_webhook_continue_qr()
+                ? m.community_bots_webhook_continue_qr()
                 : isIm || isEmail
-                  ? agents_detail_cta_connect({ name: meta.label })
-                  : community_bots_webhook_create_trigger()}
+                  ? m.agents_detail_cta_connect({ name: providerCopy.label })
+                  : m.community_bots_webhook_create_trigger()}
         </Button>
       </div>
       </form>
@@ -822,7 +740,7 @@ function BotWebhooksSheetContent({
       canGoBack={canGoBack}
       disabled={atLimit}
       disabledReason={
-        atLimit ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.` : undefined
+        atLimit ? m.community_bots_trigger_limit_reached({ max: BOT_WEBHOOK_MAX_PER_BOT }) : undefined
       }
       onSelect={(provider) => openView({ kind: "create", provider })}
       onSelectLocalTrigger={category === "webhook" ? openLocalTrigger : undefined}
@@ -844,22 +762,24 @@ function BotWebhooksSheetContent({
   }
 
   const handleSendTest = (webhook: BotWebhookSummary) =>
-    runWebhookAction("Could not send a test notification. Try again.", async () => {
+    runWebhookAction(m.community_bots_webhook_err_send_test(), async () => {
       const { delivery } = await webhooksApi.testWebhook(webhook.id)
       if (delivery.status === "dispatched") {
-        toast.success(`Test sent to ${bot.name}`)
+        toast.success(m.community_bots_webhook_toast_test_sent({ name: bot.name }))
       } else if (delivery.status === "pending") {
-        toast.success(`Test queued — ${bot.name}'s machine is offline`)
+        toast.success(m.community_bots_webhook_toast_test_queued({ name: bot.name }))
       } else {
-        toast.error(formatDeliveryError(delivery.lastError) ?? "Could not wake this bot")
+        toast.error(
+          formatDeliveryError(delivery.lastError) ?? m.community_bots_webhook_toast_wake_failed(),
+        )
       }
       setExpandedDeliveriesId(webhook.id)
     })
 
   const handleAllowSender = (webhook: BotWebhookSummary, senderId: string) =>
-    runWebhookAction("Could not allow this sender. Try again.", async () => {
+    runWebhookAction(m.community_bots_webhook_err_allow_sender(), async () => {
       await webhooksApi.allowSender(webhook.id, senderId)
-      toast.success("Sender allowed")
+      toast.success(m.community_bots_webhook_toast_sender_allowed())
     })
 
   const findLiveWebhook = (id: string, fallback: BotWebhookSummary) =>
@@ -889,7 +809,7 @@ function BotWebhooksSheetContent({
           }
           onOpenChange(next)
         }}
-        title={home_demo_triggers()}
+        title={m.home_demo_triggers()}
         description={
           <span className="flex min-w-0 items-center gap-2">
             <AgentAvatar name={bot.name} avatarUrl={bot.image} seed={bot.id} size={24} />
@@ -913,7 +833,7 @@ function BotWebhooksSheetContent({
             onSaveExternalSecret={async (webhookId, signingSecret) => {
               const updated = await webhooksApi.updateWebhook(webhookId, { signingSecret })
               updateRevealedWebhook(webhookId, updated.webhook)
-              toast.success("Security key saved")
+              toast.success(m.community_bots_webhook_toast_key_saved())
             }}
             onRefreshPairingCode={handleRefreshPairingCode}
             onSendTest={handleSendTest}
@@ -974,7 +894,7 @@ function BotWebhooksSheetContent({
                     webhooksApi.connectEmail,
                     created.webhook.id,
                     emailConnect,
-                    "Saved trigger, but could not verify your Google App Password. Try again.",
+                    m.community_bots_webhook_err_saved_verify_gmail(),
                   )
                   if (!res.ok) {
                     if (!res.aborted) {
@@ -984,7 +904,7 @@ function BotWebhooksSheetContent({
                   }
                 }
                 setView({ kind: "list" })
-                toast.success(`${created.webhook.name} connected`)
+                toast.success(m.community_bots_webhook_toast_connected_name({ name: created.webhook.name }))
                 return
               }
               if (created.webhook.provider === "wechat") {
@@ -1007,18 +927,18 @@ function BotWebhooksSheetContent({
                 const handle = created.webhook.botUsername
                   ? `@${created.webhook.botUsername.replace(/^@/, "")}`
                   : created.webhook.name
-                toast.success(`Connected as ${handle}`)
+                toast.success(m.community_bots_webhook_toast_connected_as({ handle }))
               } else if (created.webhookUrl || created.signingSecret) {
                 setView({ kind: "list" })
                 setRevealed({
-                  heading: community_bots_trigger_ready_title({ name: created.webhook.name }),
+                  heading: m.community_bots_trigger_ready_title({ name: created.webhook.name }),
                   webhook: created.webhook,
                   webhookUrl: created.webhookUrl,
                   signingSecret: created.signingSecret,
                 })
               } else {
                 setView({ kind: "list" })
-                toast.success(`${created.webhook.name} connected`)
+                toast.success(m.community_bots_webhook_toast_connected_name({ name: created.webhook.name }))
               }
             }}
           />
@@ -1035,7 +955,7 @@ function BotWebhooksSheetContent({
             onSubmitUpdate={async (webhookId, input, emailConnect) => {
               const updated = await webhooksApi.updateWebhook(webhookId, input)
               if (emailConnect) {
-                const fallback = "Could not verify your Google App Password. Try again."
+                const fallback = m.community_bots_email_trigger_err_verify_password()
                 const res = await runEmailConnectSafely(
                   webhooksApi.connectEmail,
                   webhookId, emailConnect,
@@ -1049,13 +969,13 @@ function BotWebhooksSheetContent({
               setView({ kind: "list" })
               if (updated.webhook.provider !== "telegram" && (updated.webhookUrl || updated.signingSecret)) {
                 setRevealed({
-                  heading: community_bots_webhook_key_created(),
+                  heading: m.community_bots_webhook_key_created(),
                   webhook: updated.webhook,
                   webhookUrl: updated.webhookUrl,
                   signingSecret: updated.signingSecret ?? null,
                 })
               } else {
-                toast.success("Trigger updated")
+                toast.success(m.community_bots_webhook_toast_updated())
               }
             }}
           />
@@ -1068,8 +988,8 @@ function BotWebhooksSheetContent({
                 error={webhooksApi.error}
                 title={
                   webhooksApi.data
-                    ? community_bots_webhook_refresh_error()
-                    : community_bots_webhook_load_error()
+                    ? m.community_bots_webhook_refresh_error()
+                    : m.community_bots_webhook_load_error()
                 }
                 retrying={webhooksApi.isFetching}
                 onRetry={() => { void webhooksApi.refetch() }}
@@ -1077,7 +997,7 @@ function BotWebhooksSheetContent({
             ) : null}
 
             {webhooksApi.isPending && !webhooksApi.data ? (
-              <div className="space-y-4" aria-label={community_bots_webhook_loading_triggers()} role="status">
+              <div className="space-y-4" aria-label={m.community_bots_webhook_loading_triggers()} role="status">
                 {[0, 1].map((index) => (
                   <div key={index} className="space-y-2 py-3">
                     <Skeleton className="h-5 w-40" />
@@ -1114,9 +1034,13 @@ function BotWebhooksSheetContent({
                   },
                   onOpenCreate: (category) => openView({ kind: "choose", category }),
                   onToggleEnabled: (webhook, checked) =>
-                    runWebhookAction("Could not update trigger status. Try again.", async () => {
+                    runWebhookAction(m.community_bots_webhook_err_toggle_status(), async () => {
                       await webhooksApi.updateWebhook(webhook.id, { enabled: checked })
-                      toast.success(checked ? `${webhook.name} enabled` : `${webhook.name} paused`)
+                      toast.success(
+                        checked
+                          ? m.community_bots_webhook_toast_enabled({ name: webhook.name })
+                          : m.community_bots_webhook_toast_paused({ name: webhook.name }),
+                      )
                     }),
                   onSendTest: handleSendTest,
                   onToggleDeliveries: (webhookId) => setExpandedDeliveriesId((current) => (current === webhookId ? null : webhookId)),
@@ -1161,23 +1085,23 @@ function BotWebhooksSheetContent({
         }}
         title={
           confirmAction.kind === "rotate"
-            ? community_bots_webhook_reset_link_title({
-                name: confirmAction.webhook?.name ?? community_bots_webhook_default_name(),
+            ? m.community_bots_webhook_reset_link_title({
+                name: confirmAction.webhook?.name ?? m.community_bots_webhook_default_name(),
               })
-            : community_bots_webhook_delete_quoted_title({
-                name: confirmAction.webhook?.name ?? community_bots_webhook_default_name(),
+            : m.community_bots_webhook_delete_quoted_title({
+                name: confirmAction.webhook?.name ?? m.community_bots_webhook_default_name(),
               })
         }
         description={describeWebhookConfirmAction(confirmAction.kind, confirmAction.webhook, bot.name)}
         confirmLabel={
           confirmAction.kind === "rotate"
-            ? community_bots_trigger_reset_link()
-            : community_bots_local_triggers_delete_confirm()
+            ? m.community_bots_trigger_reset_link()
+            : m.community_bots_local_triggers_delete_confirm()
         }
         loadingLabel={
           confirmAction.kind === "rotate"
-            ? community_settings_computer_use_resetting()
-            : community_bots_local_triggers_delete_loading()
+            ? m.community_settings_computer_use_resetting()
+            : m.community_bots_local_triggers_delete_loading()
         }
         confirmVariant="destructive"
         loading={confirmLoading}
@@ -1186,16 +1110,18 @@ function BotWebhooksSheetContent({
           if (!target || confirmLoading) return
           const isRotate = confirmAction.kind === "rotate"
           await runWebhookAction(
-            isRotate ? "Could not reset link. Try again." : "Could not delete this trigger. Try again.",
+            isRotate
+              ? m.community_bots_webhook_err_reset_link()
+              : m.community_bots_webhook_err_delete_trigger(),
             async () => {
               if (isRotate) {
                 const rotated = await webhooksApi.updateWebhook(target.id, { rotateCredentials: true })
                 closeConfirmDialog()
                 if (rotated.webhook.provider === "telegram") {
-                  toast.success("Telegram link reset and re-registered")
+                  toast.success(m.community_bots_webhook_toast_telegram_reset())
                 } else {
                   setRevealed({
-                    heading: community_bots_webhook_link_reset(),
+                    heading: m.community_bots_webhook_link_reset(),
                     webhook: rotated.webhook,
                     webhookUrl: rotated.webhookUrl,
                     signingSecret: rotated.signingSecret ?? null,
@@ -1206,7 +1132,7 @@ function BotWebhooksSheetContent({
               await webhooksApi.deleteWebhook(target.id)
               if (expandedDeliveriesId === target.id) setExpandedDeliveriesId(null)
               closeConfirmDialog()
-              toast.success(`Deleted ${target.name}`)
+              toast.success(m.community_bots_webhook_toast_deleted({ name: target.name }))
             },
             closeConfirmDialog,
           )

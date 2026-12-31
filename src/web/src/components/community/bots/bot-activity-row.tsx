@@ -1,12 +1,8 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { agents_hub_dir_heading_accent } from "#paraglide/messages/agents_hub_dir_heading_accent"
-import { community_bots_activity_details_title } from "#paraglide/messages/community_bots_activity_details_title"
-import { community_bots_activity_text_unavailable } from "#paraglide/messages/community_bots_activity_text_unavailable"
-import { community_bots_activity_triggered_by } from "#paraglide/messages/community_bots_activity_triggered_by"
-import { community_bots_activity_truncated } from "#paraglide/messages/community_bots_activity_truncated"
-import { community_bots_activity_scheduled } from "#paraglide/messages/community_bots_activity_scheduled"
+import * as m from "#paraglide/messages"
+import { getLocale } from "#paraglide/runtime"
 import {
   BOT_WEBHOOK_PROVIDER_META,
   formatCanonicalMessageRef,
@@ -15,6 +11,7 @@ import {
 } from "@alook/shared"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import { getWebhookProviderLabel } from "@/lib/community/bots/webhook-provider-copy"
 import { parseDisplayRefParts } from "@/lib/community/messages/channel-ref"
 import { tid } from "@/lib/community/testids"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -40,7 +37,7 @@ export function BotActivityRow({ event }: { event: AuditEvent }) {
     >
       <time
         dateTime={event.createdAt}
-        title={new Date(event.createdAt).toLocaleString()}
+        title={new Date(event.createdAt).toLocaleString(getLocale())}
         className="font-mono text-2xs tabular-nums text-muted-foreground/70"
       >
         {formatClock(event.createdAt)}
@@ -66,25 +63,41 @@ function KindTag({ kind }: { kind: AuditKind }) {
 }
 
 function kindMeta(kind: AuditKind): { label: string; tone: string } {
-  if (kind === "cli_invocation") return { label: "action", tone: "text-foreground/70" }
-  if (kind === "tool_call") return { label: "tool", tone: "text-muted-foreground" }
-  if (kind === "text") return { label: "text", tone: "text-foreground/70" }
-  if (kind === "turn_interrupt") return { label: "stop", tone: "text-foreground/70" }
-  if (kind === "wake_trigger") return { label: "event", tone: "text-foreground/70" }
-  if (kind === "session_reset") return { label: "reset", tone: "text-foreground/70" }
-  if (kind === "nap") return { label: "reset", tone: "text-foreground/70" }
-  if (kind === "model_changed") return { label: "model", tone: "text-foreground/70" }
+  if (kind === "cli_invocation") return { label: m.community_bots_activity_kind_action(), tone: "text-foreground/70" }
+  if (kind === "tool_call") return { label: m.community_bots_activity_kind_tool(), tone: "text-muted-foreground" }
+  if (kind === "text") return { label: m.community_bots_activity_kind_text(), tone: "text-foreground/70" }
+  if (kind === "turn_interrupt") return { label: m.community_bots_activity_kind_stop(), tone: "text-foreground/70" }
+  if (kind === "wake_trigger") return { label: m.community_bots_activity_kind_event(), tone: "text-foreground/70" }
+  if (kind === "session_reset") return { label: m.community_bots_activity_kind_reset(), tone: "text-foreground/70" }
+  if (kind === "nap") return { label: m.community_bots_activity_kind_reset(), tone: "text-foreground/70" }
+  if (kind === "model_changed") return { label: m.community_bots_activity_kind_model(), tone: "text-foreground/70" }
   if (kind === "provider_changed") {
-    return { label: agents_hub_dir_heading_accent(), tone: "text-foreground/70" }
+    return { label: m.agents_hub_dir_heading_accent(), tone: "text-foreground/70" }
   }
-  if (kind === "error") return { label: "error", tone: "text-destructive" }
-  return { label: "think", tone: "text-muted-foreground/70" }
+  if (kind === "error") return { label: m.community_bots_activity_kind_error(), tone: "text-destructive" }
+  return { label: m.community_bots_activity_kind_think(), tone: "text-muted-foreground/70" }
 }
 
-const lifecycleText: Partial<Record<AuditKind, { lead: string; detail: string }>> = {
-  turn_interrupt: { lead: "Stopping", detail: "— waiting for the current reply to finish." },
-  session_reset: { lead: "Fresh chat requested", detail: "— the bot will start clean on its next message." },
-  nap: { lead: "Started a fresh chat", detail: "— will begin clean on the next message." },
+function getLifecycleText(kind: AuditKind): { lead: string; detail: string } | null {
+  if (kind === "turn_interrupt") {
+    return {
+      lead: m.community_bots_activity_stopping_lead(),
+      detail: m.community_bots_activity_stopping_detail(),
+    }
+  }
+  if (kind === "session_reset") {
+    return {
+      lead: m.community_bots_activity_fresh_requested_lead(),
+      detail: m.community_bots_activity_fresh_requested_detail(),
+    }
+  }
+  if (kind === "nap") {
+    return {
+      lead: m.community_bots_activity_fresh_started_lead(),
+      detail: m.community_bots_activity_fresh_started_detail(),
+    }
+  }
+  return null
 }
 
 function formatWakeChannelRef(rawChannel: string, seq?: number | null): string {
@@ -121,7 +134,7 @@ function RowBody({ event }: { event: AuditEvent }) {
     }
     return <TruncatedAuditLog fullText={name}>{name}</TruncatedAuditLog>
   }
-  const lifecycle = lifecycleText[event.kind]
+  const lifecycle = getLifecycleText(event.kind)
   if (lifecycle) {
     return (
       <TruncatedAuditLog fullText={`${lifecycle.lead} ${lifecycle.detail}`} data-testid={`bot-activity-event-${event.kind}`}>
@@ -164,7 +177,7 @@ function RowBody({ event }: { event: AuditEvent }) {
       message?: string
       model?: string | null
     } | null
-    const message = p?.message || "Something went wrong"
+    const message = p?.message || m.errors_global_title()
     const codeLabel = p?.code ? lookupKnownBotErrorTitle(p.code) : undefined
     const detail = [codeLabel, p?.model].filter(Boolean).join(" · ")
     return (
@@ -200,10 +213,10 @@ function RowBody({ event }: { event: AuditEvent }) {
     if (p?.reason === "im") {
       const platformLabel =
         p.platform && Object.hasOwn(BOT_WEBHOOK_PROVIDER_META, p.platform)
-          ? BOT_WEBHOOK_PROVIDER_META[p.platform as BotWebhookProvider].label
-          : p.triggerName?.trim() || "Messaging"
+          ? getWebhookProviderLabel(p.platform as BotWebhookProvider)
+          : p.triggerName?.trim() || m.community_bots_triggers_tab_messaging()
       const chatLabel = p.chatLabel?.trim() || null
-      const senderLabel = p.senderLabel?.trim() || "Unknown sender"
+      const senderLabel = p.senderLabel?.trim() || m.community_bots_activity_unknown_sender()
       const displaySenderLabel = formatImSenderLabel(senderLabel) || senderLabel
       const summary = p.summary?.trim() || ""
       const header = chatLabel
@@ -234,18 +247,20 @@ function RowBody({ event }: { event: AuditEvent }) {
         p.provider &&
         p.provider !== "generic" &&
         Object.hasOwn(BOT_WEBHOOK_PROVIDER_META, p.provider)
-          ? BOT_WEBHOOK_PROVIDER_META[p.provider as BotWebhookProvider].label
+          ? getWebhookProviderLabel(p.provider as BotWebhookProvider)
           : null
-      const triggerName = p.triggerName?.trim() || "Trigger"
+      const triggerName = p.triggerName?.trim() || m.community_bots_activity_trigger_fallback()
       const showProvider = Boolean(
         providerLabel && providerLabel.toLowerCase() !== triggerName.toLowerCase(),
       )
       const source = showProvider ? `${providerLabel} · ${triggerName}` : triggerName
       const summary = p.summary?.trim() || ""
-      const detail = summary ? `Triggered by ${source} — ${summary}` : `Triggered by ${source}`
+      const detail = summary
+        ? m.community_bots_activity_triggered_by_summary({ source, summary })
+        : m.community_bots_activity_triggered_by_source({ source })
       return (
         <TruncatedAuditLog fullText={detail} data-testid="bot-activity-event-wake_trigger">
-          <span className="text-muted-foreground">{community_bots_activity_triggered_by()}</span>{" "}
+          <span className="text-muted-foreground">{m.community_bots_activity_triggered_by()}</span>{" "}
           {showProvider ? (
             <>
               {providerLabel} <span className="text-muted-foreground/60">·</span> {triggerName}
@@ -264,34 +279,39 @@ function RowBody({ event }: { event: AuditEvent }) {
       )
     }
     if (p?.reason === "schedule") {
-      const title = p.title?.trim() || "Scheduled task"
+      const title = p.title?.trim() || m.community_schedule_default_title()
       const rawChannel = p.channel?.trim() || null
       const channelLabel = rawChannel ? formatWakeChannelRef(rawChannel, p.seq) : null
       const detail = channelLabel
-        ? `Scheduled · ${title} in ${channelLabel}`
-        : `Scheduled · ${title}`
+        ? m.community_bots_activity_scheduled_in_detail({ title, channel: channelLabel })
+        : m.community_bots_activity_scheduled_detail({ title })
       return (
         <TruncatedAuditLog fullText={detail} data-testid="bot-activity-event-wake_trigger">
-          <span className="text-muted-foreground">{community_bots_activity_scheduled()}</span>{" "}
+          <span className="text-muted-foreground">{m.community_bots_activity_scheduled()}</span>{" "}
           <span className="text-muted-foreground/60">·</span> {title}
           {channelLabel ? (
             <>
               {" "}
-              <span className="text-muted-foreground">in</span> {channelLabel}
+              <span className="text-muted-foreground">{m.community_bots_activity_in_prep()}</span> {channelLabel}
             </>
           ) : null}
         </TruncatedAuditLog>
       )
     }
-    const sender = p?.senderHandle ?? "Sender unavailable"
+    const sender = p?.senderHandle ?? m.community_bots_activity_sender_unavailable()
     const rawChannel = p?.channel?.trim() || null
-    const channelLabel = rawChannel ? formatWakeChannelRef(rawChannel, p?.seq) : "Conversation unavailable"
-    const verb = p?.reason === "mention" ? "Mentioned by" : "Woken by"
-    const detail = `${verb} ${sender} in ${channelLabel}`
+    const channelLabel = rawChannel
+      ? formatWakeChannelRef(rawChannel, p?.seq)
+      : m.community_bots_activity_conversation_unavailable()
+    const verb =
+      p?.reason === "mention"
+        ? m.community_bots_activity_mentioned_by()
+        : m.community_bots_activity_woken_by()
+    const detail = m.community_bots_activity_wake_detail({ verb, sender, channel: channelLabel })
     return (
       <TruncatedAuditLog fullText={detail} data-testid="bot-activity-event-wake_trigger">
         <span className="text-muted-foreground">{verb}</span> {sender}{" "}
-        <span className="text-muted-foreground">in</span> {channelLabel}
+        <span className="text-muted-foreground">{m.community_bots_activity_in_prep()}</span> {channelLabel}
       </TruncatedAuditLog>
     )
   }
@@ -300,18 +320,20 @@ function RowBody({ event }: { event: AuditEvent }) {
   const truncated = p?.truncated ?? false
   const chars = p?.chars ?? countCodepoints(text)
   const omittedChars = truncated ? Math.max(0, chars - countCodepoints(text)) : 0
-  const fullText = omittedChars > 0
-    ? `${text}\n… ${omittedChars} character${omittedChars === 1 ? "" : "s"} not retained in the activity log`
-    : text
+  const omittedNote =
+    omittedChars === 1
+      ? m.community_bots_activity_omitted_char_one({ count: omittedChars })
+      : m.community_bots_activity_omitted_char_other({ count: omittedChars })
+  const fullText = omittedChars > 0 ? `${text}\n${omittedNote}` : text
   if (event.kind === "text") {
     return (
       <div className="flex min-w-0 items-center gap-2" data-testid="bot-activity-event-text">
         <TruncatedAuditLog fullText={fullText}>
-          {text || community_bots_activity_text_unavailable()}
+          {text || m.community_bots_activity_text_unavailable()}
         </TruncatedAuditLog>
         {truncated && (
           <span className="shrink-0 text-2xs text-muted-foreground">
-            {community_bots_activity_truncated()}
+            {m.community_bots_activity_truncated()}
           </span>
         )}
       </div>
@@ -357,7 +379,7 @@ function TruncatedAuditLog({
     <Dialog>
       <DialogTrigger render={trigger} />
       <DialogContent>
-        <DialogTitle className="pr-11">{community_bots_activity_details_title()}</DialogTitle>
+        <DialogTitle className="pr-11">{m.community_bots_activity_details_title()}</DialogTitle>
         <ScrollArea
           className="rounded-none"
           viewportProps={{ "data-testid": tid.botActivityDetail }}
