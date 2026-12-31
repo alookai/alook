@@ -421,7 +421,11 @@ async fn run_process(
     timeout: Duration,
     timeout_message: String,
 ) -> Result<DaemonOutput, String> {
-    run_process_with_stdin(command, None, timeout, timeout_message, None).await
+    tauri::async_runtime::spawn_blocking(move || {
+        run_process_with_timeout(command, timeout, timeout_message)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[cfg(desktop)]
