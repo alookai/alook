@@ -5,12 +5,34 @@ import { isOutdatedNativeError } from "../native-error"
 const HEALTHY_TTL_MS = 15_000
 const UNAVAILABLE_TTL_MS = 5_000
 
+const LOCAL_BRIDGE_UNAVAILABLE_REASONS = [
+  "no_active_account",
+  "no_data_dir",
+  "pipe_not_found",
+  "socket_not_found",
+  "account_changed",
+  "ipc_error",
+] as const
+
+export type LocalBridgeUnavailableReason = (typeof LOCAL_BRIDGE_UNAVAILABLE_REASONS)[number]
+
+const LOCAL_BRIDGE_UNAVAILABLE_REASON_SET = new Set<string>(LOCAL_BRIDGE_UNAVAILABLE_REASONS)
+
+function parseUnavailableReason(raw: unknown): LocalBridgeUnavailableReason | undefined {
+  if (typeof raw !== "string") return undefined
+  const trimmed = raw.trim()
+  return LOCAL_BRIDGE_UNAVAILABLE_REASON_SET.has(trimmed)
+    ? (trimmed as LocalBridgeUnavailableReason)
+    : undefined
+}
+
 export type LocalBridgeStatus = {
   available: boolean
   machineId: string | null
   protocolVersion?: number
   ownerUserId?: string | null
   installSource?: string | null
+  unavailableReason?: LocalBridgeUnavailableReason
 }
 
 export type LocalBridgeRefreshError = "ipc_error"
@@ -64,7 +86,11 @@ let handleWindowWake: (() => void) | null = null
 const statusListeners = new Set<() => void>()
 
 function toPublicStatus(entry: LocalBridgeStatus): LocalBridgeStatus {
-  if (!entry.available || !entry.machineId) return UNAVAILABLE_STATUS
+  if (!entry.available || !entry.machineId) {
+    return entry.unavailableReason
+      ? { available: false, machineId: null, unavailableReason: entry.unavailableReason }
+      : UNAVAILABLE_STATUS
+  }
   return {
     available: true,
     machineId: entry.machineId,
@@ -81,6 +107,7 @@ function statusesEqual(a: LocalBridgeStatus, b: LocalBridgeStatus): boolean {
     && a.protocolVersion === b.protocolVersion
     && a.ownerUserId === b.ownerUserId
     && a.installSource === b.installSource
+    && a.unavailableReason === b.unavailableReason
   )
 }
 
@@ -133,6 +160,7 @@ export async function refreshLocalBridgeStatus(): Promise<LocalBridgeStatus> {
         machineId?: unknown
         ownerUserId?: unknown
         installSource?: unknown
+        unavailableReason?: unknown
       }>("daemon_local_bridge_status")
       const machineId = typeof result?.machineId === "string" && result.machineId.trim().length > 0
         ? result.machineId.trim()
@@ -149,6 +177,7 @@ export async function refreshLocalBridgeStatus(): Promise<LocalBridgeStatus> {
         ? result.installSource.trim()
         : undefined
       const available = result?.available === true && machineId !== null
+      const unavailableReason = !available ? parseUnavailableReason(result?.unavailableReason) : undefined
       lastRefreshError = null
       return commitCachedStatus({
         available,
@@ -156,6 +185,7 @@ export async function refreshLocalBridgeStatus(): Promise<LocalBridgeStatus> {
         ...(available && protocolVersion !== undefined ? { protocolVersion } : {}),
         ...(available && ownerUserId !== undefined ? { ownerUserId } : {}),
         ...(available && installSource !== undefined ? { installSource } : {}),
+        ...(unavailableReason ? { unavailableReason } : {}),
         checkedAt: Date.now(),
       })
     } catch (error) {

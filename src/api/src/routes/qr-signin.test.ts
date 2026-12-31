@@ -9,10 +9,13 @@ import type { ApiEnv } from "../types"
 import { pkceChallenge } from "../services/native-oauth"
 import { makeHumanSession, makeSignedSessionCookie } from "./route-test-helpers"
 
-const migrationSql = readFileSync(
-  resolve(import.meta.dirname, "../../../web/migrations/0189_qr_signin_session.sql"),
-  "utf8",
-)
+const migrationSql = [
+  readFileSync(resolve(import.meta.dirname, "../../../web/migrations/0189_qr_signin_session.sql"), "utf8"),
+  readFileSync(
+    resolve(import.meta.dirname, "../../../web/migrations/0190_qr_signin_timeout_reported_at.sql"),
+    "utf8",
+  ),
+].join("\n")
 
 const mockGetAuth = vi.fn()
 const mockCheckRateLimit = vi.fn()
@@ -519,5 +522,92 @@ describe("POST /api/auth/qr-signin/* routes", () => {
       expect(await statusOf(route, payload, { headers, env: { ...testEnv, BETTER_AUTH_SECRET: "" } })).toBe(503)
       expect(await statusOf(route, payload, { headers, env: { ...testEnv, DB: brokenD1 } })).toBe(503)
     }
+  })
+
+  it("emits qr_auth.exchange timeout at most once across sequential, concurrent, and race-expired /poll calls", async () => {
+    vi.useFakeTimers()
+    const start = 1_790_000_000_000
+    vi.setSystemTime(start)
+    mockOttSuccess("ott_timeout_dedupe_secret_0123456789")
+
+    // 1. Sequential repeated /poll calls on expired pending session -> 200 expired every time, exactly 1 timeout WAE event.
+    const c1 = (await (
+      await postQr("create", { pkceChallenge: await pkceChallenge(VERIFIER), clientType: "web" })
+    ).json()) as { sessionId: string }
+    vi.setSystemTime(start + 90_000)
+    analyticsPoints = []
+    const claimSpy = vi.spyOn(queries.crossDeviceQrAuth, "claimQrSigninExpiredTimeout")
+    for (let i = 0; i < 3; i += 1) {
+      const res = await postQr("poll", { sessionId: c1.sessionId, pkceVerifier: VERIFIER })
+      expect(res.status).toBe(200)
+      await expect(res.json()).resolves.toEqual({ status: "expired" })
+    }
+    // Repeat polls short-circuit on timeoutReportedAt !== null (0 extra D1 writes).
+    expect(claimSpy).toHaveBeenCalledTimes(1)
+    claimSpy.mockRestore()
+    const pendingTimeouts = analyticsPoints.filter(
+      (p) => p.blobs[1] === "qr_auth.exchange" && p.blobs[8] === "timeout",
+    )
+    expect(pendingTimeouts).toHaveLength(1)
+    expect(pendingTimeouts[0]?.blobs[9]).toBe("session_expired_before_scan")
+    expect(JSON.stringify(pendingTimeouts)).not.toContain(VERIFIER)
+    expect(JSON.stringify(pendingTimeouts)).not.toContain(c1.sessionId)
+
+    // 2. Concurrent Promise.all /poll calls on expired scanned session -> all 200 expired, exactly 1 timeout WAE event.
+    const r2 = await createAndScan({ createCf: SAME_CF, scanCf: SAME_CF })
+    vi.setSystemTime(start + 90_000 + 120_000)
+    analyticsPoints = []
+    const concurrent = await Promise.all(
+      Array.from({ length: 5 }, () => postQr("poll", { sessionId: r2.created.sessionId, pkceVerifier: VERIFIER })),
+    )
+    for (const res of concurrent) {
+      expect(res.status).toBe(200)
+      await expect(res.json()).resolves.toEqual({ status: "expired" })
+    }
+    const scannedTimeouts = analyticsPoints.filter(
+      (p) => p.blobs[1] === "qr_auth.exchange" && p.blobs[8] === "timeout",
+    )
+    expect(scannedTimeouts).toHaveLength(1)
+    expect(scannedTimeouts[0]?.blobs[9]).toBe("session_expired_before_confirm")
+    expect(JSON.stringify(scannedTimeouts)).not.toContain("human_1")
+    expect(JSON.stringify(scannedTimeouts)).not.toContain("alice@example.com")
+
+    // 3. Exchange race-loser observing expiry emits timeout once; subsequent poll emits 0 more.
+    const r3 = await createAndScan({ createCf: SAME_CF, scanCf: SAME_CF })
+    await postQr("decision", { sessionId: r3.created.sessionId, action: "approve" }, { headers: mobileCookie() })
+    analyticsPoints = []
+    const raceClaimSpy = vi
+      .spyOn(queries.crossDeviceQrAuth, "claimQrSigninExchange")
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 120_000)
+        return null
+      })
+    const raceExpired = await postQr("poll", { sessionId: r3.created.sessionId, pkceVerifier: VERIFIER })
+    raceClaimSpy.mockRestore()
+    expect(raceExpired.status).toBe(200)
+    await expect(raceExpired.json()).resolves.toEqual({ status: "expired" })
+    const afterRace = await postQr("poll", { sessionId: r3.created.sessionId, pkceVerifier: VERIFIER })
+    expect(afterRace.status).toBe(200)
+    await expect(afterRace.json()).resolves.toEqual({ status: "expired" })
+    expect(
+      analyticsPoints.filter((p) => p.blobs[1] === "qr_auth.exchange" && p.blobs[8] === "timeout"),
+    ).toHaveLength(1)
+
+    // 4. DB failure during claim fails closed on metric emission while preserving 200 expired.
+    const c4 = (await (
+      await postQr("create", { pkceChallenge: await pkceChallenge(VERIFIER), clientType: "desktop" })
+    ).json()) as { sessionId: string }
+    vi.setSystemTime(Date.now() + 90_000)
+    analyticsPoints = []
+    const failLatchSpy = vi
+      .spyOn(queries.crossDeviceQrAuth, "claimQrSigninExpiredTimeout")
+      .mockRejectedValueOnce(new Error("d1 write hiccup"))
+    const errRes = await postQr("poll", { sessionId: c4.sessionId, pkceVerifier: VERIFIER })
+    failLatchSpy.mockRestore()
+    expect(errRes.status).toBe(200)
+    await expect(errRes.json()).resolves.toEqual({ status: "expired" })
+    expect(
+      analyticsPoints.filter((p) => p.blobs[1] === "qr_auth.exchange" && p.blobs[8] === "timeout"),
+    ).toHaveLength(0)
   })
 })

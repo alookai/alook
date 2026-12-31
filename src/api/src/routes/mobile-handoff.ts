@@ -144,7 +144,10 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
       return rateLimited(rate.retryAfterSec)
     }
     const cfg = getAuthConfig(c.env)
-    if (!cfg) return errJson("temporarily_unavailable", 503)
+    if (!cfg) {
+      recordQrAuthError(c.env, "qr_auth.create", "mobile_handoff", "qr", "config_missing")
+      return errJson("temporarily_unavailable", 503)
+    }
     return createWithRetry(
       c.env,
       getPrimaryDb(c.env.DB),
@@ -157,12 +160,18 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
   })
   .post("/status", requireCookieHumanAuth(), async (c) => {
     const cfg = getAuthConfig(c.env)
-    if (!cfg) return errJson("temporarily_unavailable", 503)
+    if (!cfg) {
+      recordQrAuthError(c.env, "qr_auth.status", "mobile_handoff_status", "forward", "config_missing")
+      return errJson("temporarily_unavailable", 503)
+    }
     const parsed = await parseNativeOauthJson(c.req.raw, cfg.baseUrl, mobileHandoffStatusRequestSchema)
     if (!parsed.ok) return parsed.response
     const auth = c.get("humanAuth")!
     const rate = await checkRateLimit(c.env, "auth:mobileHandoffDesktopPoll", auth.userId)
-    if (!rate.allowed) return rateLimited(rate.retryAfterSec)
+    if (!rate.allowed) {
+      recordQrAuthError(c.env, "qr_auth.status", "mobile_handoff_status", "forward", "rate_limited")
+      return rateLimited(rate.retryAfterSec)
+    }
 
     const rowRes = await runDb("status", () =>
       queries.mobileHandoff.getDesktopHandoff(getPrimaryDb(c.env.DB), {
@@ -170,7 +179,10 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
         userId: auth.userId,
       }),
     )
-    if (!rowRes.ok) return rowRes.response
+    if (!rowRes.ok) {
+      recordQrAuthError(c.env, "qr_auth.status", "mobile_handoff_status", "forward", "db_unavailable")
+      return rowRes.response
+    }
     const row = rowRes.value
     if (!row) return errJson("not_found", 404)
     return nativeOauthJson({
@@ -182,12 +194,19 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
   })
   .post("/claim", async (c) => {
     const cfg = getAuthConfig(c.env)
-    if (!cfg) return errJson("temporarily_unavailable", 503)
+    if (!cfg) {
+      recordQrAuthError(c.env, "qr_auth.scan", "mobile_handoff", "forward_claim", "config_missing")
+      return errJson("temporarily_unavailable", 503)
+    }
     const parsed = await parseNativeOauthJson(c.req.raw, cfg.baseUrl, mobileHandoffClaimRequestSchema)
     if (!parsed.ok) return parsed.response
+    const scanSurf = "qrToken" in parsed.data ? "mobile_handoff_qr" : "mobile_handoff_code"
     const ipKey = await resolveRateLimitIpKey(c.req.raw, isProductionMode(c.env))
     const claimRate = await checkRateLimit(c.env, "auth:mobileHandoffClaimIp", ipKey)
-    if (!claimRate.allowed) return rateLimited(claimRate.retryAfterSec)
+    if (!claimRate.allowed) {
+      recordQrAuthError(c.env, "qr_auth.scan", scanSurf, "forward_claim", "rate_limited")
+      return rateLimited(claimRate.retryAfterSec)
+    }
     if ("code" in parsed.data) {
       const codeRate = await checkRateLimit(c.env, "auth:mobileHandoffCodeIp", ipKey)
       if (!codeRate.allowed) {
@@ -214,9 +233,11 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
         ...(parsed.data.sessionId ? { sessionId: parsed.data.sessionId } : {}),
       })
     })
-    if (!claimedRes.ok) return claimedRes.response
+    if (!claimedRes.ok) {
+      recordQrAuthError(c.env, "qr_auth.scan", scanSurf, "forward_claim", "db_unavailable")
+      return claimedRes.response
+    }
     const claimed = claimedRes.value
-    const scanSurf = "qrToken" in parsed.data ? "mobile_handoff_qr" : "mobile_handoff_code"
     if (!claimed) {
       if (parsed.data.sessionId) {
         await bestEffort("failed attempt counter", () =>
@@ -238,33 +259,60 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
   })
   .post("/decision", requireCookieHumanAuth(), async (c) => {
     const cfg = getAuthConfig(c.env)
-    if (!cfg) return errJson("temporarily_unavailable", 503)
+    if (!cfg) {
+      recordQrAuthError(c.env, "qr_auth.decision", "mobile_handoff", "direct_confirm", "config_missing")
+      return errJson("temporarily_unavailable", 503)
+    }
     const parsed = await parseNativeOauthJson(c.req.raw, cfg.baseUrl, mobileHandoffDecisionRequestSchema)
     if (!parsed.ok) return parsed.response
     const auth = c.get("humanAuth")!
+    const surface = parsed.data.action === "approve" ? "mobile_handoff_approve" : "mobile_handoff_reject"
     const rate = await checkRateLimit(c.env, "auth:mobileHandoffDecision", auth.userId)
-    if (!rate.allowed) return rateLimited(rate.retryAfterSec)
+    if (!rate.allowed) {
+      recordQrAuthError(c.env, "qr_auth.decision", surface, "direct_confirm", "rate_limited")
+      return rateLimited(rate.retryAfterSec)
+    }
 
     const db = getPrimaryDb(c.env.DB)
     if (parsed.data.action === "reject") {
       const res = await runDb("reject", () =>
         queries.mobileHandoff.rejectHandoff(db, { sessionId: parsed.data.sessionId, userId: auth.userId }),
       )
-      if (!res.ok) return res.response
-      return res.value ? nativeOauthJson({ status: "rejected" as const }) : errJson("invalid_state", 409)
+      if (!res.ok) {
+        recordQrAuthError(c.env, "qr_auth.decision", surface, "direct_confirm", "db_unavailable")
+        return res.response
+      }
+      if (!res.value) {
+        recordQrAuthError(c.env, "qr_auth.decision", surface, "direct_confirm", "invalid_state")
+        return errJson("invalid_state", 409)
+      }
+      recordQrAuthMetric(c.env, {
+        kind: "operation", name: "qr_auth.decision", surface, target: "direct_confirm",
+        outcome: "cancelled",
+        durationMs: Math.max(0, Date.now() - (res.value.scannedAt ?? res.value.createdAt)),
+      })
+      return nativeOauthJson({ status: "rejected" as const })
     }
 
     const currentRes = await runDb("lookup", () =>
       queries.mobileHandoff.getDesktopHandoff(db, { sessionId: parsed.data.sessionId, userId: auth.userId }),
     )
-    if (!currentRes.ok) return currentRes.response
+    if (!currentRes.ok) {
+      recordQrAuthError(c.env, "qr_auth.decision", surface, "direct_confirm", "db_unavailable")
+      return currentRes.response
+    }
     const current = currentRes.value
+    const effective = current ? computeEffectiveHandoffStatus(current) : null
     if (
       !current
       || current.status !== "scanned"
       || !current.claimChallenge
-      || computeEffectiveHandoffStatus(current) !== "scanned"
+      || effective !== "scanned"
     ) {
+      recordQrAuthError(
+        c.env, "qr_auth.decision", surface, "direct_confirm",
+        effective === "expired" ? "confirm_expired" : "invalid_state",
+      )
       return errJson("invalid_state", 409)
     }
 
@@ -278,7 +326,7 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
     })
     if (!sealed) {
       handoffLog.warn("mobile handoff token generation failed")
-      recordQrAuthError(c.env, "qr_auth.decision", "mobile_handoff_approve", "direct_confirm", "ott_generate_failed")
+      recordQrAuthError(c.env, "qr_auth.decision", surface, "direct_confirm", "ott_generate_failed")
       return errJson("temporarily_unavailable", 503)
     }
 
@@ -291,8 +339,14 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
         ottHash: sealed.ottHash,
       }),
     )
-    if (!approvedRes.ok) return approvedRes.response
-    if (!approvedRes.value) return errJson("invalid_state", 409)
+    if (!approvedRes.ok) {
+      recordQrAuthError(c.env, "qr_auth.decision", surface, "direct_confirm", "db_unavailable")
+      return approvedRes.response
+    }
+    if (!approvedRes.value) {
+      recordQrAuthError(c.env, "qr_auth.decision", surface, "direct_confirm", "invalid_state")
+      return errJson("invalid_state", 409)
+    }
     recordQrAuthMetric(c.env, {
       kind: "operation", name: "qr_auth.decision", surface: "mobile_handoff_approve", target: "direct_confirm",
       outcome: "ok",
@@ -305,25 +359,38 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
   })
   .post("/exchange", async (c) => {
     const cfg = getAuthConfig(c.env)
-    if (!cfg) return errJson("temporarily_unavailable", 503)
+    if (!cfg) {
+      recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", "config_missing")
+      return errJson("temporarily_unavailable", 503)
+    }
     const parsed = await parseNativeOauthJson(c.req.raw, cfg.baseUrl, mobileHandoffExchangeRequestSchema)
     if (!parsed.ok) return parsed.response
     const ipKey = await resolveRateLimitIpKey(c.req.raw, isProductionMode(c.env))
     const rate = await checkRateLimit(c.env, "auth:mobileHandoffExchangeIp", ipKey)
-    if (!rate.allowed) return rateLimited(rate.retryAfterSec)
+    if (!rate.allowed) {
+      recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", "rate_limited")
+      return rateLimited(rate.retryAfterSec)
+    }
 
     const db = getPrimaryDb(c.env.DB)
     const claimChallenge = await pkceChallenge(parsed.data.claimVerifier)
     const candidateRes = await runDb("exchange lookup", () =>
       queries.mobileHandoff.getExchangeCandidate(db, parsed.data.claimId),
     )
-    if (!candidateRes.ok) return candidateRes.response
+    if (!candidateRes.ok) {
+      recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", "db_unavailable")
+      return candidateRes.response
+    }
     const candidate = candidateRes.value
-    if (!candidate || !candidate.claimChallenge) return errJson("invalid_handoff", 400)
+    if (!candidate || !candidate.claimChallenge) {
+      recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", "invalid_handoff")
+      return errJson("invalid_handoff", 400)
+    }
     if (!constantTimeStringEqual(candidate.claimChallenge, claimChallenge)) {
       await bestEffort("exchange attempt counter", () =>
         queries.mobileHandoff.recordFailedAttempt(db, candidate.id),
       )
+      recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", "pkce_mismatch")
       return errJson("invalid_handoff", 400)
     }
 
@@ -343,18 +410,31 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
     ) {
       return nativeOauthJson({ status: "rejected" as const })
     }
-    if (effective !== "approved") return errJson("invalid_handoff", 400)
+    if (effective !== "approved") {
+      recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", "invalid_state")
+      return errJson("invalid_handoff", 400)
+    }
 
     const claimedRes = await runDb("exchange lock", () =>
       queries.mobileHandoff.claimExchange(db, { claimId: candidate.id, claimChallenge }),
     )
-    if (!claimedRes.ok) return claimedRes.response
+    if (!claimedRes.ok) {
+      recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", "db_unavailable")
+      return claimedRes.response
+    }
     const claimed = claimedRes.value
-    if (!claimed || !claimed.ottCiphertext || !claimed.ottHash) return errJson("invalid_handoff", 400)
+    if (!claimed || !claimed.ottCiphertext || !claimed.ottHash) {
+      recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", "invalid_state")
+      return errJson("invalid_handoff", 400)
+    }
 
     const aad = buildMobileHandoffOttAad(claimed.id, claimed.userId, claimChallenge)
     const ott = await decryptMobileHandoffOtt(claimed.ottCiphertext, cfg.secret, aad)
     if (!ott || !constantTimeStringEqual(await sha256Hex(ott), claimed.ottHash)) {
+      recordQrAuthError(
+        c.env, "qr_auth.exchange", "mobile_handoff", "forward",
+        ott ? "ott_hash_mismatch" : "ott_decrypt_failed",
+      )
       return failExchangeAndRespond(db, claimed.id)
     }
 
@@ -372,8 +452,14 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
     const consumedRes = await runDb("exchange finalize", () =>
       queries.mobileHandoff.finalizeExchange(db, claimed.id, "consumed"),
     )
-    if (!consumedRes.ok) return consumedRes.response
-    if (!consumedRes.value) return errJson("invalid_handoff", 409)
+    if (!consumedRes.ok) {
+      recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", "db_unavailable")
+      return consumedRes.response
+    }
+    if (!consumedRes.value) {
+      recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", "invalid_state")
+      return errJson("invalid_handoff", 409)
+    }
 
     recordQrAuthMetric(c.env, {
       kind: "operation", name: "qr_auth.exchange", surface: "mobile_handoff", target: "forward",

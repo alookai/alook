@@ -20,6 +20,7 @@ import {
   refreshLocalBridgeStatus,
   type LocalBridgeRefreshError,
   type LocalBridgeStatus,
+  type LocalBridgeUnavailableReason,
 } from "./notifications/desktop-local-bridge"
 
 const OFFLINE_BOOT_ERROR_MESSAGE = "You’re offline. Reconnect and try again."
@@ -67,6 +68,12 @@ export const DESKTOP_BOOT_PROBE_REASON_MAP = {
   account_unsynced: "account_unsynced",
   account_mismatch: "account_mismatch",
   bridge_unavailable: "bridge_unavailable",
+  bridge_no_active_account: "bridge_no_active_account",
+  bridge_no_data_dir: "bridge_no_data_dir",
+  bridge_pipe_not_found: "bridge_pipe_not_found",
+  bridge_socket_not_found: "bridge_socket_not_found",
+  bridge_account_changed: "bridge_account_changed",
+  bridge_ipc_error: "bridge_ipc_error",
   bridge_refresh_error: "bridge_refresh_error",
   bridge_owner_mismatch: "bridge_owner_mismatch",
   bridge_machine_mismatch: "bridge_machine_mismatch",
@@ -288,9 +295,22 @@ export function makeInitialLocalBootStage(desktop: boolean): LocalBootStage {
     : { kind: "no_local_needed", reason: "signed_out_or_non_desktop" }
 }
 
+const BRIDGE_UNAVAILABLE_REASON_TO_PROBE_REASON = {
+  no_active_account: "bridge_no_active_account",
+  no_data_dir: "bridge_no_data_dir",
+  pipe_not_found: "bridge_pipe_not_found",
+  socket_not_found: "bridge_socket_not_found",
+  account_changed: "bridge_account_changed",
+  ipc_error: "bridge_ipc_error",
+} as const satisfies Record<LocalBridgeUnavailableReason, DesktopBootProbeReason>
+
+type BridgeUnavailableSubReason =
+  (typeof BRIDGE_UNAVAILABLE_REASON_TO_PROBE_REASON)[LocalBridgeUnavailableReason]
+
 type BridgeVerifyFailureReason =
   | "bridge_refresh_error"
   | "bridge_unavailable"
+  | BridgeUnavailableSubReason
   | "bridge_owner_mismatch"
   | "bridge_machine_mismatch"
 
@@ -316,7 +336,13 @@ export function isBridgeVerifiedForMachine(
 
 export function classifyBridgeVerifyFailure(params: {
   bridge:
-    | { available?: boolean; ownerUserId?: string | null; machineId?: string | null; installSource?: string | null }
+    | {
+        available?: boolean
+        ownerUserId?: string | null
+        machineId?: string | null
+        installSource?: string | null
+        unavailableReason?: LocalBridgeUnavailableReason | string | null
+      }
     | null
     | undefined
   accountId: string
@@ -330,7 +356,14 @@ export function classifyBridgeVerifyFailure(params: {
     return { kind: "verified", bridge: params.bridge }
   }
   if (!params.bridge?.available) {
-    return { kind: "failed", reason: "bridge_unavailable", retryable: true }
+    const rawReason = typeof params.bridge?.unavailableReason === "string"
+      ? params.bridge.unavailableReason.trim()
+      : ""
+    const reason: "bridge_unavailable" | BridgeUnavailableSubReason =
+      rawReason && Object.hasOwn(BRIDGE_UNAVAILABLE_REASON_TO_PROBE_REASON, rawReason)
+        ? BRIDGE_UNAVAILABLE_REASON_TO_PROBE_REASON[rawReason as LocalBridgeUnavailableReason]
+        : "bridge_unavailable"
+    return { kind: "failed", reason, retryable: true }
   }
   if (params.bridge.ownerUserId !== params.accountId) {
     return { kind: "failed", reason: "bridge_owner_mismatch", retryable: false }

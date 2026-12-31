@@ -430,4 +430,71 @@ describe("desktop-local-bridge", () => {
     expect(isLocalBridgeOutdated()).toBe(true)
     expect(getLastLocalBridgeRefreshError()).toBeNull()
   })
+
+  it(
+    "Desktop: allowlist-parses unavailableReason with N-1 omission parity and clears on reset",
+    async () => {
+    runtime.tauri = true
+    runtime.desktop = true
+
+    const validReasons = [
+      "no_active_account",
+      "no_data_dir",
+      "pipe_not_found",
+      "socket_not_found",
+      "account_changed",
+      "ipc_error",
+    ] as const
+
+    for (const reason of validReasons) {
+      runtime.tauriInvoke.mockResolvedValueOnce({
+        available: false,
+        machineId: null,
+        unavailableReason: reason,
+      })
+      const status = await refreshLocalBridgeStatus()
+      expect(status).toEqual({
+        available: false,
+        machineId: null,
+        unavailableReason: reason,
+      })
+      expect(getCachedLocalBridgeStatus()).toEqual(status)
+    }
+
+    // Unknown or path-containing raw values are dropped to N-1 exact unavailable shape.
+    runtime.tauriInvoke.mockResolvedValueOnce({
+      available: false,
+      machineId: null,
+      unavailableReason: "/tmp/unexpected-reason",
+    })
+    expect(await refreshLocalBridgeStatus()).toEqual({ available: false, machineId: null })
+
+    // Healthy status ignores any stray unavailableReason.
+    runtime.tauriInvoke.mockResolvedValueOnce({
+      available: true,
+      machineId: "cm_healthy_1",
+      ownerUserId: "u_alice",
+      unavailableReason: "socket_not_found",
+    })
+    expect(await refreshLocalBridgeStatus()).toEqual({
+      available: true,
+      machineId: "cm_healthy_1",
+      ownerUserId: "u_alice",
+    })
+
+    // Account switch clears any cached unavailableReason.
+    runtime.tauriInvoke.mockResolvedValueOnce({
+      available: false,
+      machineId: null,
+      unavailableReason: "pipe_not_found",
+    })
+    expect(await refreshLocalBridgeStatus()).toEqual({
+      available: false,
+      machineId: null,
+      unavailableReason: "pipe_not_found",
+    })
+    runtime.tauriInvoke.mockResolvedValueOnce(7)
+    await syncDesktopActiveAccount("u_carol")
+    expect(getCachedLocalBridgeStatus()).toEqual({ available: false, machineId: null })
+  })
 })
