@@ -636,4 +636,116 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       owner.client.clear()
     }
   })
+
+  it("does not emit a duplicate PUT /read during pre-onlineAccount warm reload before entry=1 starts fetching", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    const posts = [
+      { threadId: "thread-2", openerId: "opener-2", seq: 2, authorId: "peer", title: "Second post" },
+      { threadId: "thread-1", openerId: "opener-1", seq: 1, authorId: "peer", title: "First post" },
+    ]
+    const stalePacket = makeForumEntryWithPosts(posts, 0, null)
+    stalePacket.readStateRevision = 0
+    await seedConversationEntry(owner.client, stalePacket, { channelId: "forum-1", serverId: "s1", tag: null })
+    owner.client.removeQueries({ queryKey: communityKeys.conversationEntries("forum-1") })
+    // Simulate warm IDB restore before session/onlineAccount confirms: entry=1 is disabled (isFetching=false, resource=undefined).
+    owner.registry.bindAuthentication(() => undefined, () => Promise.resolve())
+
+    const freshPacket = makeForumEntryWithPosts(posts, 2, "opener-2")
+    freshPacket.readStateRevision = 1
+    const { readCalls, resolveEntry } = mockForumReadApi(freshPacket, {
+      deferEntry: true,
+      changed: false,
+      revision: 1,
+      targetSeq: 2,
+    })
+
+    const view = render(
+      <CommunityTestProvider {...owner}>
+        <ForumSurface serverId="s1" forumChannelId="forum-1" routeTag="" members={[]} onOpenPost={() => {}} />
+      </CommunityTestProvider>,
+    )
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await flushResize()
+
+      const root = view.getByTestId("community-forum-post-list")
+      const card = root.querySelector<HTMLElement>('[data-msg-id="opener-2"]')
+      expect(card).not.toBeNull()
+
+      // Before onlineAccount activates, isFetching=false and resource=undefined must still stay pending.
+      await intersectAndFlushRead(card!, 100)
+      expect(readCalls).toEqual([])
+
+      // Once onlineAccount activates and entry=1 resolves with lastReadSeq=2, PUT /read remains suppressed.
+      await act(async () => {
+        owner.registry.bindAuthentication(() => "viewer", () => Promise.resolve())
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      await act(async () => {
+        resolveEntry(freshPacket)
+        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 100)
+      })
+      await intersectAndFlushRead(card!, 100)
+      expect(readCalls).toEqual([])
+    } finally {
+      view.unmount()
+      owner.client.clear()
+    }
+  })
+
+  it("does not emit a duplicate PUT /read while stale cached resource is actively refetching entry=1", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    const posts = [
+      { threadId: "thread-2", openerId: "opener-2", seq: 2, authorId: "peer", title: "Second post" },
+      { threadId: "thread-1", openerId: "opener-1", seq: 1, authorId: "peer", title: "First post" },
+    ]
+    const stalePacket = makeForumEntryWithPosts(posts, 0, null)
+    stalePacket.readStateRevision = 0
+    const seeded = await seedConversationEntry(owner.client, stalePacket, {
+      channelId: "forum-1",
+      serverId: "s1",
+      tag: null,
+    })
+    // Keep resource populated in cache but expired so readState.resource is truthy AND readState.isFetching is true.
+    owner.client.setQueryData(seeded.queryKey, seeded.resource, {
+      updatedAt: Date.now() - (CONVERSATION_ENTRY_WS_LIVE_STALE_TIME_MS + 1_000),
+    })
+
+    const freshPacket = makeForumEntryWithPosts(posts, 2, "opener-2")
+    freshPacket.readStateRevision = 1
+    const { readCalls, resolveEntry } = mockForumReadApi(freshPacket, {
+      deferEntry: true,
+      changed: false,
+      revision: 1,
+      targetSeq: 2,
+    })
+
+    const view = render(
+      <CommunityTestProvider {...owner}>
+        <ForumSurface serverId="s1" forumChannelId="forum-1" routeTag="" members={[]} onOpenPost={() => {}} />
+      </CommunityTestProvider>,
+    )
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      await flushResize()
+
+      const root = view.getByTestId("community-forum-post-list")
+      const card = root.querySelector<HTMLElement>('[data-msg-id="opener-2"]')
+      expect(card).not.toBeNull()
+
+      // While stale resource is refetching entry=1, isFetching=true must hold snapshotStatus pending.
+      await intersectAndFlushRead(card!, 100)
+      expect(readCalls).toEqual([])
+
+      await act(async () => {
+        resolveEntry(freshPacket)
+        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 100)
+      })
+      await intersectAndFlushRead(card!, 100)
+      expect(readCalls).toEqual([])
+    } finally {
+      view.unmount()
+      owner.client.clear()
+    }
+  })
 })

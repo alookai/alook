@@ -16,13 +16,38 @@ export const RICH_PREVIEW_SKELETON_SELECTOR =
 export const RICH_PREVIEW_FRAME_SELECTOR =
   '[data-html-preview][data-html-preview-status="ready"], iframe[data-testid^="community-html-preview-frame-"]'
 
+function roundStageMs(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null
+  return Math.round(value * 100) / 100
+}
+
+export function formatColdChannelSwitchStages(stages) {
+  if (!stages) return ''
+  const { clickToFetchStartMs, messagesApiMs, fetchEndToPaintMs } = stages
+  if (clickToFetchStartMs == null && messagesApiMs == null && fetchEndToPaintMs == null) return ''
+  return (
+    `click->fetch=${clickToFetchStartMs ?? 'n/a'}ms, ` +
+    `api=${messagesApiMs ?? 'n/a'}ms, ` +
+    `fetch->paint=${fetchEndToPaintMs ?? 'n/a'}ms`
+  )
+}
+
 export function analyzeColdChannelSwitchFloor({
   scenario = 'cold_channel_switch',
   clickToPaintMs = 0,
+  clickToFetchStartMs = null,
+  messagesApiMs = null,
+  fetchEndToPaintMs = null,
   budget = COLD_CHANNEL_SWITCH_BUDGET,
 }) {
   const roundedMs = Math.round(Number(clickToPaintMs ?? 0) * 100) / 100
   const maxClickToPaintMs = Number(budget?.maxClickToPaintMs ?? COLD_CHANNEL_SWITCH_BUDGET.maxClickToPaintMs)
+  const stages = {
+    clickToFetchStartMs: roundStageMs(clickToFetchStartMs),
+    messagesApiMs: roundStageMs(messagesApiMs),
+    fetchEndToPaintMs: roundStageMs(fetchEndToPaintMs),
+  }
+  const stageText = formatColdChannelSwitchStages(stages)
   const hazards = []
   if (roundedMs > maxClickToPaintMs) {
     hazards.push({
@@ -32,14 +57,16 @@ export function analyzeColdChannelSwitchFloor({
       scenario,
       clickToPaintMs: roundedMs,
       maxClickToPaintMs,
+      stages,
       reason:
         `Cold channel switch "${scenario}" took ${roundedMs}ms click-to-paint ` +
-        `(budget: <= ${maxClickToPaintMs}ms).`,
+        `(budget: <= ${maxClickToPaintMs}ms${stageText ? `; ${stageText}` : ''}).`,
     })
   }
   return {
     scenario,
     clickToPaintMs: roundedMs,
+    stages,
     budget: { maxClickToPaintMs },
     hazards,
   }

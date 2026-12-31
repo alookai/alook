@@ -86,19 +86,57 @@ export async function runBootAndScalingProbes({
   let coldSwitchRequests = []
   const runColdSwitch = async () => {
     let clickToPaintMs = 0
-    coldSwitchRequests = await collectApiRequestsDuring(
-      page,
-      baseOrigin,
-      async () => {
-        const startMs = nowFn()
-        await page.locator(`[data-testid="community-channel-row-${dataset.serverA.largeCh}"]`).click()
-        await waitForPaintedFn(page, dataset.serverA.largeCh, 5)
-        clickToPaintMs = Math.max(0, nowFn() - startMs)
-        await settleFramesFn(page, 4)
-      },
-      { slicePreviousEntries: true },
-    )
-    return analyzeColdChannelSwitchFloor({ scenario: 'cold_channel_switch', clickToPaintMs })
+    let startMs = 0
+    let paintEndMs = 0
+    let fetchStartMs = null
+    let fetchEndMs = null
+    const targetMessagesPath = `/api/community/channels/${dataset.serverA.largeCh}/messages`
+    const isTargetMessagesRequest = req => {
+      try {
+        const parsed = new URL(req.url())
+        return req.method() === 'GET' && parsed.origin === baseOrigin && parsed.pathname === targetMessagesPath
+      } catch {
+        return false
+      }
+    }
+    const onColdRequest = req => {
+      if (fetchStartMs === null && isTargetMessagesRequest(req)) fetchStartMs = nowFn()
+    }
+    const onColdRequestDone = req => {
+      if (fetchStartMs !== null && fetchEndMs === null && isTargetMessagesRequest(req)) fetchEndMs = nowFn()
+    }
+    page.on('request', onColdRequest)
+    page.on('requestfinished', onColdRequestDone)
+    page.on('requestfailed', onColdRequestDone)
+    try {
+      coldSwitchRequests = await collectApiRequestsDuring(
+        page,
+        baseOrigin,
+        async () => {
+          startMs = nowFn()
+          await page.locator(`[data-testid="community-channel-row-${dataset.serverA.largeCh}"]`).click()
+          await waitForPaintedFn(page, dataset.serverA.largeCh, 5)
+          paintEndMs = nowFn()
+          clickToPaintMs = Math.max(0, paintEndMs - startMs)
+          await settleFramesFn(page, 4)
+        },
+        { slicePreviousEntries: true },
+      )
+    } finally {
+      page.off('request', onColdRequest)
+      page.off('requestfinished', onColdRequestDone)
+      page.off('requestfailed', onColdRequestDone)
+    }
+    const clickToFetchStartMs = fetchStartMs !== null ? fetchStartMs - startMs : null
+    const messagesApiMs = fetchStartMs !== null && fetchEndMs !== null ? fetchEndMs - fetchStartMs : null
+    const fetchEndToPaintMs = fetchEndMs !== null ? paintEndMs - fetchEndMs : null
+    return analyzeColdChannelSwitchFloor({
+      scenario: 'cold_channel_switch',
+      clickToPaintMs,
+      clickToFetchStartMs,
+      messagesApiMs,
+      fetchEndToPaintMs,
+    })
   }
   if (cdp && Array.isArray(scenarioTraces)) {
     coveredSurfaces.add('cold_channel_switch')

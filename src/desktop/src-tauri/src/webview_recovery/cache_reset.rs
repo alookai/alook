@@ -42,6 +42,10 @@ const UNLOAD_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 static CACHE_RESET_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static STAMP_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+thread_local! {
+    static THREAD_STAMP_WRITES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
 struct ResetGuard<'a> {
     flag: &'a AtomicBool,
@@ -180,6 +184,8 @@ fn persist_install_stamp(path: &Path, stamp: &str) -> bool {
         }
     }
     let seq = STAMP_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    THREAD_STAMP_WRITES.with(|count| count.set(count.get() + 1));
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -943,9 +949,9 @@ mod tests {
         assert_eq!(install_stamp_state(&stamp_path, &stamp_v1), InstallStampState::Completed);
 
         // 2. Already-completed stamp skips redundant write; newer build stamp is never clobbered.
-        let writes_before = STAMP_TMP_COUNTER.load(Ordering::Relaxed);
+        let writes_before = THREAD_STAMP_WRITES.with(|count| count.get());
         assert!(rec.record_late_ok());
-        assert_eq!(STAMP_TMP_COUNTER.load(Ordering::Relaxed), writes_before);
+        assert_eq!(THREAD_STAMP_WRITES.with(|count| count.get()), writes_before);
         assert!(persist_install_stamp(&stamp_path, &next_stamp_payload(&stamp_v2, 0, Err(()))));
         assert!(!rec.record_late_ok());
         assert_eq!(install_stamp_state(&stamp_path, &stamp_v2), InstallStampState::NeedsClear { prior_attempts: 1 });
