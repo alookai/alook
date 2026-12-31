@@ -81,7 +81,6 @@ import { LazyAlookSlidesSheetSurface } from "@/components/community/pages/alook-
 import { LazyAlookDashboardSheetSurface } from "@/components/community/pages/alook-dashboard-sheet-lazy"
 import { usePageInteractiveBridge } from "@/hooks/community/use-page-interactive-bridge"
 import { PageSharePopover } from "./page-share-popover"
-import { PageShareToChatDialog } from "./page-share-to-chat-dialog"
 
 const DEFAULT_ARTIFACT_SHEET_WIDTH = 760
 const MIN_ARTIFACT_SHEET_WIDTH = 420
@@ -369,7 +368,6 @@ function OpenArtifactSheetSurface({
   const owner = useApplicationOwner()
   const { mode: scopedMode } = useThemeScope()
   const [retryNonce, setRetryNonce] = useState(0)
-  const [roomInviteOpen, setRoomInviteOpen] = useState(false)
   const iframeRef = useRef<HTMLIFrameElement>(null)
 
   const themeScheme: OpenArtifactThemeScheme = scopedMode === "dark" ? "dark" : "light"
@@ -477,9 +475,6 @@ function OpenArtifactSheetSurface({
   const botName = tokenQuery.data?.botName ?? null
   const artifactBlocked = Boolean(verifiedEmbed && !verifiedEmbed.ok)
   useTrackEmptyStateShown("pages", "artifact_blocked", artifactBlocked)
-  const handleRoomInvite = useCallback(() => {
-    setRoomInviteOpen(true)
-  }, [])
   const { pendingSend, sending, confirmSend, cancelSend } = usePageInteractiveBridge({
     iframeRef,
     allowedOrigin: verifiedEmbed?.ok ? verifiedEmbed.origin : null,
@@ -491,9 +486,7 @@ function OpenArtifactSheetSurface({
     enabled: open && Boolean(themedFrameUrl && page),
     isLive: tokenQuery.data?.isLive,
     liveTicket: tokenQuery.data?.liveTicket,
-    defaultRoomCode: tokenQuery.data?.defaultRoomCode,
     viewer: tokenQuery.data?.viewer,
-    onRoomInvite: page ? handleRoomInvite : undefined,
   })
 
   return (
@@ -516,14 +509,6 @@ function OpenArtifactSheetSurface({
           />
         ) : undefined}
       />
-
-      {page && roomInviteOpen && (
-        <PageShareToChatDialog
-          open={roomInviteOpen}
-          onOpenChange={setRoomInviteOpen}
-          page={page}
-        />
-      )}
 
       <div className="relative flex min-h-0 flex-1 flex-col bg-background">
         {(tokenQuery.isPending || tokenQuery.isFetching) && (

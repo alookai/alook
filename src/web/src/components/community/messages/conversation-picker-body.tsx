@@ -139,10 +139,7 @@ export function ConversationPickerBody({
   searchTestId,
   searchPlaceholder,
   searchAriaLabel,
-  targetTestId,
-  quickPickTestId,
-  railDmsTestId,
-  railServerTestId,
+  targetTestId = (id) => `${slotPrefix}-target-${id}`,
   emptySearchText,
   emptyDmsText,
   emptyChannelsText,
@@ -160,15 +157,15 @@ export function ConversationPickerBody({
   searchTestId: string
   searchPlaceholder: string
   searchAriaLabel: string
-  targetTestId: (id: string) => string
-  quickPickTestId: (id: string) => string
-  railDmsTestId: string
-  railServerTestId: (id: string) => string
+  targetTestId?: (id: string) => string
   emptySearchText: string
   emptyDmsText: string
-  emptyChannelsText: string
+  emptyChannelsText: string | ((activeServerName: string | undefined) => string)
 }) {
   const activeTabKey = activeScope === "dms" ? "home" : activeScope
+  const resolvedEmptyChannelsText = typeof emptyChannelsText === "function"
+    ? emptyChannelsText(picker.activeServer?.name)
+    : emptyChannelsText
   useBrandCjkFont(picker.activeChannelGroups.map((group) => group.name))
   const orderedDms = useMemo(() => {
     const pinned = picker.dmTargets.filter((dm) => Boolean(dm.pinnedAt))
@@ -226,7 +223,7 @@ export function ConversationPickerBody({
                   target={target}
                   selected={isSelected(target.id)}
                   disabled={disabled}
-                  testId={quickPickTestId(target.id)}
+                  testId={`${slotPrefix}-quick-pick-${target.id}`}
                   onSelect={onSelect}
                 />
               ))}
@@ -243,7 +240,7 @@ export function ConversationPickerBody({
         railLabel="Destination servers"
         railSlot={`${slotPrefix}-server-rail`}
         serverSlot={`${slotPrefix}-rail-server`}
-        serverTestId={railServerTestId}
+        serverTestId={(id) => `${slotPrefix}-rail-server-${id}`}
         layoutSeed={`${open ? "1" : "0"}:${picker.isSearching ? "s" : "b"}`}
         className="mx-4"
         topSlot={(
@@ -260,7 +257,7 @@ export function ConversationPickerBody({
                       type="button"
                       aria-label={community_messages_picker_direct_messages()}
                       aria-pressed={activeScope === "dms"}
-                      data-testid={railDmsTestId}
+                      data-testid={`${slotPrefix}-rail-dms`}
                       onClick={() => onActiveScopeChange("dms")}
                       className={[
                         "group/alook grid size-10 shrink-0 cursor-pointer place-items-center rounded-xl",
@@ -368,7 +365,7 @@ export function ConversationPickerBody({
             </SkeletonGroup>
           ) : picker.activeChannelGroups.length === 0 ? (
             <div className="py-10 text-center text-sm text-muted-foreground">
-              <span>{emptyChannelsText}</span>
+              <span>{resolvedEmptyChannelsText}</span>
             </div>
           ) : (
             <div className="flex flex-col gap-3">

@@ -154,6 +154,7 @@ const OVERLAY_SYMBOL_PREFIXES = [
   'SwipePopup',
   'CommunitySheet',
   'CreateDialogShell',
+  'ConversationPickerDialogShell',
   'UserBarPopover',
   'UserBarExtensionDrawer',
   'RailMeterPopover',
@@ -313,6 +314,7 @@ export const alookConfig = defineUiPerfCheckConfig({
     ]),
     wrapperModuleRules: [
       { pattern: /(?:^|\/)create-dialog-shell$/, kind: 'Dialog' },
+      { pattern: /(?:^|\/)conversation-picker-dialog-shell$/, kind: 'Dialog' },
       { pattern: /(?:^|\/)(?:community-sheet|desktop-pane-sheet)$/, kind: 'Sheet' },
       { pattern: /(?:^|\/)user-bar-popover$/, kind: 'Popover' },
       { pattern: /(?:^|\/)user-bar-extension-drawer$/, kind: 'Drawer' },

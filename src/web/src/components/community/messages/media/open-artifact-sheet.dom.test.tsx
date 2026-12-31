@@ -1208,42 +1208,4 @@ describe("OpenArtifactSheet", () => {
     expect(banner.className).not.toContain("border-b")
     bannerView.unmount()
   })
-
-  it("opens PageShareToChatDialog when the interactive iframe posts room.invite", async () => {
-    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce(
-      viewerTokenFixture("sig-invite", { canManageShare: false }),
-    )
-
-    renderCommunity(
-      <CurrentUserProvider initialUser={{ id: "user_1", email: "gus@example.com" }}>
-        <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />
-      </CurrentUserProvider>,
-    )
-
-    const frame = (await waitFor(() => screen.getByTestId(tid.openArtifactFrame))) as HTMLIFrameElement
-    const postMessage = vi.fn()
-    const contentWindow = { postMessage } as unknown as Window
-    Object.defineProperty(frame, "contentWindow", { configurable: true, value: contentWindow })
-
-    act(() => {
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          origin: "https://art-launch.alook.page",
-          source: contentWindow,
-          data: { channel: "alook-page-v1", id: "inv_sheet_1", method: "room.invite" },
-        }),
-      )
-    })
-
-    const dialog = await waitFor(() => {
-      const el = document.querySelector<HTMLElement>("[data-page-share-dialog]")
-      expect(el).not.toBeNull()
-      return el!
-    })
-    expect(dialog.textContent).toContain("Q4 Product Brief")
-    expect(postMessage).toHaveBeenCalledWith(
-      { channel: "alook-page-v1", id: "inv_sheet_1", ok: true, result: { opened: true } },
-      "https://art-launch.alook.page",
-    )
-  })
 })
