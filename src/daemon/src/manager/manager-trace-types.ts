@@ -6,6 +6,7 @@ import type {
   ManagerEvent,
   NativeActivityKind,
   RuntimePhase,
+  TurnSilencePolicy,
 } from "./manager-policy.js";
 import type {
   AgentEvent,
@@ -26,6 +27,7 @@ import type { ResumeSessionResolution } from "../timeline/timeline.js";
 import type { SystemEntryType } from "../timeline/types.js";
 import type { TimelineTurnOwner } from "../timeline/recorder.js";
 import type { Message } from "../server/contract.js";
+import type { ActiveSessionScopeForFn } from "../accounts/account-env.js";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 
 export const SESSION_STOP_GRACE_MS = 2_000;
@@ -35,6 +37,7 @@ export const ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS = 1_000;
 export interface RolloverBackendSessionsOptions {
   readonly immediate?: boolean;
   readonly graceMs?: number;
+  readonly workloadKind?: "main" | "clone";
 }
 
 export interface RolloverBackendSessionsResult {
@@ -112,7 +115,13 @@ export interface ActiveSpawnState {
   pendingFactory?: Promise<void>;
   pendingStop?: Promise<void>;
   sessionInstanceId: string | null;
+  preopened?: boolean;
+  wasPreopened?: boolean;
+  started?: boolean;
+  launchMsg?: AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> };
+  revokeLaunchVoucher?: () => void;
   hasEstablished: boolean;
+  resumedSessionId: string | null;
   hasReportedSpawnFailure: boolean;
   suppressExitLog: boolean;
   handshakeTimer: ReturnType<typeof setTimeout> | null;
@@ -122,11 +131,18 @@ export interface ActiveSpawnState {
   stalledSessionIdAtLaunch: string | null;
   accountId: string | null;
   sessionScope?: string;
+  hasCustomEndpoint?: boolean;
+  userEnv?: Readonly<Record<string, string | undefined>>;
+  configuredModel?: string | null;
+  observedModel?: string | null;
+  workingSince?: string | null;
   spawnFailureReason: string | null;
   terminationSemantics: string | null;
   hadActiveTurnAtInterrupt: boolean;
+  pendingInterruptedSwitch?: boolean;
   stallAuditEmitted: boolean;
   commandFailed: boolean;
+  driverCommandFailed?: boolean;
   turnHasTokenUsage: boolean;
   turnUsageUnavailable: boolean;
   turnEndRecorded: boolean;
@@ -267,12 +283,98 @@ export type SessionFactory = (args: {
   prepareDeliveryBatch?: DeliveryBatchPreparer;
 }) => DaemonAgentSession | Promise<DaemonAgentSession>;
 
+interface WorkloadCallbacks {
+  readonly onActivityChange?: (
+    working: boolean,
+    info: {
+      backendId: BuiltinBackendId | null;
+      model: string | null;
+    },
+  ) => void;
+  readonly onModelObserved?: (model: string) => void;
+  readonly onSessionStarted?: (info: {
+    sessionId: string;
+    backendId: BuiltinBackendId;
+    accountId: string | null;
+    sessionScope?: string;
+  }) => void;
+  readonly onTurnFailed?: (info: {
+    backendId: BuiltinBackendId | null;
+    code: string;
+    reason: string;
+    resetsAt?: string;
+    beforeStart: boolean;
+    hasCustomEndpoint: boolean;
+  }) => void;
+  readonly onTokenMilestone?: (usage: TokenUsageDelta, identity?: TokenUsageIdentity) => void;
+  readonly onSpawnFailed?: (reason: string, message?: string) => void;
+  readonly onSessionClosed?: (info: {
+    requested: boolean;
+    abnormal: boolean;
+    stalled: boolean;
+    commandFailed?: boolean;
+    reason: string;
+  }) => void;
+  readonly onIdleSettled?: () => void;
+}
+
+type BaseContextResult = Omit<HostLaunchContext, "prompt" | "config" | "standingPrompt"> & {
+  standingPrompt?: string;
+  config?: HostLaunchContext["config"];
+};
+
+export interface WorkloadSpec {
+  readonly kind: "main" | "clone";
+  readonly workloadId: string;
+  readonly ownerAgentId: string;
+  readonly cloneHandle?: string;
+  readonly formatUsageIdentity?: (identity: TokenUsageIdentity) => TokenUsageIdentity;
+  readonly idleTimeoutMs?: number;
+  readonly dailyMemoryReset?: boolean;
+  readonly turnSilenceOverride?: TurnSilencePolicy;
+  readonly driverFor?: (runtimeConfig?: RuntimeConfig) => { readonly id: BuiltinBackendId };
+  readonly baseContextFor?: () => BaseContextResult;
+  readonly sessionFactory?: SessionFactory;
+  readonly sessionSupportsBatchPreparation?: boolean;
+  readonly resolveResumeSession?: (provider: string | null) => {
+    sessionId: string | null;
+    accountId?: string | null;
+    sessionScope?: string;
+  };
+  readonly clearResumeSession?: () => void;
+  readonly hasPendingUnread?: () => boolean;
+  readonly prepareUnreadDelivery?: (msg: AgentMsg, context?: UnreadDeliveryContext) => Promise<PreparedUnreadDelivery>;
+  readonly callbacks?: WorkloadCallbacks;
+}
+
+export interface WorkloadActivityMeta {
+  readonly workloadId: string;
+  readonly state: AgentActivityState;
+  readonly backendId: BuiltinBackendId | null;
+  readonly model: string | null;
+}
+
+export interface EffectiveActivityEntry {
+  readonly state: AgentActivityState;
+  readonly mainState: AgentActivityState;
+}
+
+export interface WorkloadLiveSnapshot {
+  readonly live: boolean;
+  readonly hasPendingLifecycle: boolean;
+  readonly status?: AgentStatus;
+  readonly pendingResumeHandshake?: boolean;
+  readonly midTurnDelivery?: string;
+  readonly working: boolean;
+  readonly workingSince: string | null;
+  readonly backendId: BuiltinBackendId | null;
+  readonly configuredModel: string | null;
+  readonly observedModel: string | null;
+}
+
 export interface ManagerRuntimeOpts {
   driverFor: (agentId: string, runtimeConfig?: RuntimeConfig) => { readonly id: BuiltinBackendId };
-  baseContextFor: (agentId: string) => Omit<HostLaunchContext, "prompt" | "config" | "standingPrompt"> & {
-    standingPrompt?: string;
-    config?: HostLaunchContext["config"];
-  };
+  baseContextFor: (agentId: string) => BaseContextResult;
   sessionFactory?: SessionFactory;
   credentialProxy?: HostLaunchContext["credentialProxy"];
   isOwnerPinned?: () => boolean;
@@ -297,10 +399,18 @@ export interface ManagerRuntimeOpts {
     sessionId?: string | null;
     launchId?: string | null;
   }) => void;
-  onTurnEnded?: (info: { agentId: string; endReason: TurnEndReason }) => void;
+  onTurnEnded?: (info: {
+    agentId: string;
+    cloneHandle?: string;
+    backendId?: BuiltinBackendId | null;
+    endReason: TurnEndReason;
+    errorCode?: string;
+    durationMs?: number;
+  }) => void;
   onTokenUsageStatus?: (info: { agentId: string; backendId: BuiltinBackendId; status: "available" | "unavailable" }) => void;
   onTokenUsage?: (info: {
     agentId: string;
+    cloneHandle?: string;
     backendId: BuiltinBackendId;
     usage: TokenUsageDelta;
     model?: string | null;
@@ -317,7 +427,23 @@ export interface ManagerRuntimeOpts {
     backendId: BuiltinBackendId,
     options?: { hasCustomEndpoint?: boolean },
   ) => string | null;
-  onProviderQuota?: (info: { agentId: string; backendId: BuiltinBackendId; quota: ProviderQuotaObservation; accountId?: string | null }) => void;
+  activeSessionScopeFor?: ActiveSessionScopeForFn;
+  onWorkloadActivity?: (info: WorkloadActivityMeta & {
+    ownerAgentId: string;
+    kind: "main" | "clone";
+    effectiveState: AgentActivityState;
+    mainState: AgentActivityState;
+    stateChanged: boolean;
+    mainStateChanged: boolean;
+    effectiveSuppressed?: boolean;
+  }) => void;
+  onProviderQuota?: (info: {
+    agentId: string;
+    cloneHandle?: string;
+    backendId: BuiltinBackendId;
+    quota: ProviderQuotaObservation;
+    accountId?: string | null;
+  }) => void;
   onRuntimeError?: (info: {
     agentId: string;
     backendId: BuiltinBackendId;
@@ -389,43 +515,22 @@ export interface ManagerRuntimeOpts {
   logger?: Logger;
 }
 
-type OptionalRuntimeOptKeys =
-  | "sessionFactory"
-  | "now"
-  | "credentialProxy"
-  | "isOwnerPinned"
-  | "onAgentSession"
-  | "onAgentActivity"
-  | "onTurnStarted"
-  | "onTurnCompleted"
-  | "onTurnEnded"
-  | "onTokenUsageStatus"
-  | "onTokenUsage"
-  | "onContextUsage"
-  | "activeAccountIdFor"
-  | "onProviderQuota"
-  | "onRuntimeError"
-  | "canRunBackgroundWake"
-  | "onBotAuditEvent"
-  | "onAgentLocallyStopped"
-  | "onOpTelemetry"
-  | "onRuntimeRawLine"
-  | "onFsmTransition"
-  | "timeline"
-  | "wakePromptFooter"
-  | "prepareUnreadDelivery"
-  | "onUnreadDropped"
-  | "onSessionBoundaryReset"
-  | "onAgentTeardown"
-  | "onAgentIdleSettled"
-  | "sessionSupportsBatchPreparation"
-  | "onRuntimeSpawnFailed"
-  | "onRuntimeSessionEstablished"
-  | "logger";
+type RequiredRuntimeOptKeys =
+  | "driverFor"
+  | "baseContextFor"
+  | "staleThresholdMs"
+  | "idleTimeoutMs"
+  | "idleResetTimeoutMs"
+  | "resetStuckThresholdMs"
+  | "stoppingStuckThresholdMs"
+  | "handshakeTimeoutMs"
+  | "accountRolloverGraceMs"
+  | "tickIntervalMs"
+  | "stampWakePromptTime";
 
 export type ResolvedManagerRuntimeOpts =
-  Required<Omit<ManagerRuntimeOpts, OptionalRuntimeOptKeys>> &
-  Pick<ManagerRuntimeOpts, OptionalRuntimeOptKeys>;
+  Omit<ManagerRuntimeOpts, RequiredRuntimeOptKeys> &
+  Required<Pick<ManagerRuntimeOpts, RequiredRuntimeOptKeys>>;
 
 export interface TimelineRecorder {
   barrierGeneration(agentId: string): number;

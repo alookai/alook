@@ -1,5 +1,5 @@
 import type { BuiltinBackendId } from "@alook/agent-driver";
-import type { DaemonFollowedChannelEntry, DaemonFollowListResponse, HostAgentActivity } from "@alook/shared";
+import type { DaemonFollowedChannelEntry, DaemonFollowListResponse } from "@alook/shared";
 import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
 import { applyCloneLifecycleTeardown } from "../clones/daemon-runtime.js";
 import type { LocalCloneRuntime } from "../clones/runtime.js";
@@ -66,6 +66,7 @@ export interface DaemonManagerOptionsDeps {
     | "agentCliPath"
     | "handshakeTimeoutMs"
     | "tickIntervalMs"
+    | "cloneIdleTimeoutMs"
   >;
   resolvedCliPath: string | null | undefined;
   workdirFor: (agentId: string) => string;
@@ -82,12 +83,12 @@ export interface DaemonManagerOptionsDeps {
   telemetry: DaemonTelemetryController;
   botSync: DaemonBotSyncController;
   localClones?: LocalCloneRuntime;
-  syncEffectiveActivity: (agentId: string, parentStateOverride?: HostAgentActivity["state"]) => void;
   selfSleepScheduler: DaemonSelfSleepScheduler | null;
   diagnosticTrace: DiagnosticFsmTrace;
   onRuntimeRawLine?: (agentId: string, line: string) => void;
   resolveAccountEnv?: ResolveAccountEnvFn;
   activeAccountIdFor?: ManagerRuntimeOpts["activeAccountIdFor"];
+  activeSessionScopeFor?: ManagerRuntimeOpts["activeSessionScopeFor"];
   onRuntimeError?: ManagerRuntimeOpts["onRuntimeError"];
   wakeCooldown?: WakeCooldownController;
   sessionFactory: SessionFactory;
@@ -104,87 +105,7 @@ export interface DaemonManagerOptionsDeps {
   getManager: () => AgentProcessManager | null;
   getRouter: () => AgentRouter | null;
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
-}
-
-export type EffectiveActivitySync = ((
-  agentId: string,
-  source: "parent" | "clone",
-  parentStateOverride?: HostAgentActivity["state"],
-  backendIdOverride?: BuiltinBackendId | null,
-) => boolean) & {
-  clearAgent: (agentId: string) => void;
-};
-
-export function createEffectiveActivitySync(deps: {
-  isStopping: () => boolean;
-  telemetry: DaemonTelemetryController;
-  getManager: () => AgentProcessManager | null;
-  getRouter: () => AgentRouter | null;
-  getFollowWatchdog: () => ChannelFollowWatchdog | null;
   getLivenessReminder?: () => Pick<RunningLivenessReminder, "observeActivity" | "clearAgent"> | null;
-  getLocalClones: () => LocalCloneRuntime | null;
-}): EffectiveActivitySync {
-  const lastEffectiveState = new Map<string, HostAgentActivity["state"]>();
-  const lastMainState = new Map<string, HostAgentActivity["state"]>();
-
-  const sync = (
-    agentId: string,
-    source: "parent" | "clone",
-    parentStateOverride?: HostAgentActivity["state"],
-    backendIdOverride?: BuiltinBackendId | null,
-  ): boolean => {
-    if (deps.isStopping()) return false;
-    const manager = deps.getManager();
-    const localClones = deps.getLocalClones();
-    const hasWorkingClones = localClones?.hasWorkingClones(agentId) ?? false;
-    const parentState = parentStateOverride ?? manager?.agentActivity(agentId) ?? null;
-    const nextMainState: HostAgentActivity["state"] = parentState ?? "idle";
-    const nextState: HostAgentActivity["state"] = hasWorkingClones
-      ? "running"
-      : nextMainState;
-    const prevState = lastEffectiveState.get(agentId);
-    const prevMainState = lastMainState.get(agentId);
-    if (prevState === nextState) {
-      if (nextState === "running") deps.getLivenessReminder?.()?.observeActivity(agentId, true);
-      if (prevMainState === nextMainState) return false;
-      lastMainState.set(agentId, nextMainState);
-      deps.telemetry.reportAgentActivity({ agentId, state: nextState, mainState: nextMainState });
-      return true;
-    }
-    if (source === "clone" && prevState === undefined && nextState === "idle") return false;
-    lastEffectiveState.set(agentId, nextState);
-    lastMainState.set(agentId, nextMainState);
-
-    deps.getFollowWatchdog()?.observeAgentActivity(agentId, nextState !== "idle");
-    deps.getLivenessReminder?.()?.observeActivity(agentId, nextState === "running");
-    const backendId =
-      manager?.agentBackendId(agentId)
-      ?? localClones?.activeBackendId(agentId)
-      ?? backendIdOverride
-      ?? null;
-    deps.telemetry.reportAgentActivity({ agentId, state: nextState, mainState: nextMainState });
-    if (nextState === "idle") {
-      deps.telemetry.refreshMachineQuota(backendId ?? undefined);
-      deps.telemetry.stopActivityReassert(agentId);
-      if (manager && !manager.hasLiveSession(agentId)) {
-        deps.getRouter()?.markLocallyStopped(agentId);
-      }
-    } else if (nextState === "starting" || nextState === "running") {
-      deps.getRouter()?.markLocallyStarted(agentId);
-      deps.telemetry.startActivityReassert(agentId);
-    } else {
-      deps.telemetry.stopActivityReassert(agentId);
-    }
-    return true;
-  };
-
-  return Object.assign(sync, {
-    clearAgent(agentId: string): void {
-      lastEffectiveState.delete(agentId);
-      lastMainState.delete(agentId);
-      deps.getLivenessReminder?.()?.clearAgent(agentId);
-    },
-  });
 }
 
 export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): ManagerRuntimeOpts {
@@ -241,7 +162,10 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     ...(opts.handshakeTimeoutMs !== undefined
       ? { handshakeTimeoutMs: opts.handshakeTimeoutMs }
       : {}),
-    tickIntervalMs: opts.tickIntervalMs ?? 2000,
+    tickIntervalMs: opts.tickIntervalMs
+      ?? (opts.cloneIdleTimeoutMs && opts.cloneIdleTimeoutMs > 0 && opts.cloneIdleTimeoutMs < 2_000
+        ? Math.max(10, Math.floor(opts.cloneIdleTimeoutMs / 4))
+        : 2000),
     onAgentSession: (info) => {
       if (deps.isStopping() || !deps.botSync.hasBot(info.agentId)) return;
       telemetry.clearTokenUsageAvailability(info.agentId);
@@ -249,31 +173,62 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       deps.memoryReminder?.observeMainSession(info.agentId, info.sessionId);
       void channel.reportAgentSession(info);
     },
-    onAgentActivity: (info) => {
+    onWorkloadActivity: ({
+      workloadId, ownerAgentId, kind, state, effectiveState, mainState,
+      stateChanged, mainStateChanged, effectiveSuppressed, backendId, model,
+    }) => {
       if (deps.isStopping()) return;
-      selfSleepScheduler?.observeAgentActivity(info.agentId, info.state === "running");
-      if (info.state === "idle") {
-        inboxAckBeacons.clearActiveTurn(info.agentId);
-      }
       const manager = deps.getManager();
-      const hasBot = deps.botSync.hasBot(info.agentId);
-      if (info.state !== "running" || hasBot) {
-        void telemetry.activeRuntimeTracker.observeActivity(info.agentId, info.state, {
-          backendId: manager?.agentBackendId(info.agentId) ?? null,
-          model: manager?.agentCurrentModel(info.agentId) ?? null,
-        });
+      const hasBot = deps.botSync.hasBot(ownerAgentId);
+      selfSleepScheduler?.observeWorkloadActivity(workloadId, state === "running");
+      if (kind === "main" && state === "idle") {
+        inboxAckBeacons.clearActiveTurn(ownerAgentId);
+        if (!manager?.hasWorkingClones(ownerAgentId)) channel.recordAgentActivity(ownerAgentId, "idle");
       }
-      channel.recordAgentActivity(info.agentId, info.state);
+      if (state !== "running" || hasBot) {
+        void telemetry.activeRuntimeTracker.observeActivity(
+          ownerAgentId, state, { backendId, model }, kind === "clone" ? workloadId : undefined,
+        );
+      }
       if (!hasBot) return;
-      deps.syncEffectiveActivity(info.agentId, info.state);
+      if (kind === "clone" && state === "idle") {
+        telemetry.syncDailyUsage?.(ownerAgentId);
+        if (backendId && (effectiveState !== "idle" || effectiveSuppressed || !stateChanged)) {
+          telemetry.refreshMachineQuota(backendId);
+        }
+      }
+      if (effectiveSuppressed) return;
+      if (!stateChanged) {
+        if (effectiveState === "running") deps.getLivenessReminder?.()?.observeActivity(ownerAgentId, true);
+        if (mainStateChanged) {
+          telemetry.reportAgentActivity({ agentId: ownerAgentId, state: effectiveState, mainState });
+        } else if (kind === "clone") {
+          telemetry.reportClonesSnapshot?.(ownerAgentId);
+        }
+        return;
+      }
+      deps.getFollowWatchdog()?.observeAgentActivity(ownerAgentId, effectiveState !== "idle");
+      deps.getLivenessReminder?.()?.observeActivity(ownerAgentId, effectiveState === "running");
+      telemetry.reportAgentActivity({ agentId: ownerAgentId, state: effectiveState, mainState });
+      channel.recordAgentActivity(ownerAgentId, effectiveState);
+      if (effectiveState === "idle") {
+        telemetry.refreshMachineQuota(backendId ?? undefined);
+        telemetry.stopActivityReassert(ownerAgentId);
+        if (manager && !manager.hasLiveSession(ownerAgentId)) deps.getRouter()?.markLocallyStopped(ownerAgentId);
+      } else if (effectiveState === "starting" || effectiveState === "running") {
+        deps.getRouter()?.markLocallyStarted(ownerAgentId);
+        telemetry.startActivityReassert(ownerAgentId);
+      } else {
+        telemetry.stopActivityReassert(ownerAgentId);
+      }
     },
     onAgentIdleSettled: (agentId) => {
       if (deps.isStopping()) return;
       inboxAckBeacons.clearActiveTurn(agentId);
-      if (!deps.localClones?.hasWorkingClones(agentId)) {
+      if (!deps.getManager()?.hasWorkingClones(agentId)) {
         telemetry.stopActivityReassert(agentId);
+        channel.recordAgentActivity(agentId, "idle");
       }
-      channel.recordAgentActivity(agentId, "idle");
     },
     onTurnStarted: ({ agentId }) => {
       if (!deps.isStopping() && deps.botSync.hasBot(agentId)) {
@@ -315,7 +270,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     onTokenUsage: (info) => {
       if (!deps.botSync.hasBot(info.agentId)) return;
       telemetry.recordTokenUsage(info);
-      if (!deps.isStopping()) {
+      if (!deps.isStopping() && !info.cloneHandle) {
         deps.memoryReminder?.observeTokenUsage(info.agentId, info.usage, info.identity);
       }
     },
@@ -327,6 +282,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     onProviderQuota: telemetry.handleProviderQuota,
     onOpTelemetry: telemetry.recordOpTelemetry,
     ...(deps.activeAccountIdFor ? { activeAccountIdFor: deps.activeAccountIdFor } : {}),
+    ...(deps.activeSessionScopeFor ? { activeSessionScopeFor: deps.activeSessionScopeFor } : {}),
     ...(deps.onRuntimeError || deps.wakeCooldown
       ? {
           onRuntimeError: (info) => {
@@ -354,7 +310,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     },
     onAgentLocallyStopped: (info) => {
       deps.memoryTurnTracker?.clearAgent(info.agentId);
-      if (!deps.localClones?.hasWorkingClones(info.agentId)) {
+      if (!deps.getManager()?.hasWorkingClones(info.agentId)) {
         deps.getRouter()?.markLocallyStopped(info.agentId);
       }
     },
@@ -389,29 +345,19 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
 export function startDaemonStatusWriter(args: {
   statusFilePath?: string;
   botSync: Pick<DaemonBotSyncController, "isBotCacheReady" | "botCount">;
-  manager: Pick<AgentProcessManager, "runningAgentCount" | "statusProjection" | "hasLiveSession">;
-  localClones?: Pick<LocalCloneRuntime, "hasWorkingClones" | "workingCloneAgentIds">;
+  manager: Pick<AgentProcessManager, "runningAgentCount" | "statusProjection">;
 }): ReturnType<typeof setInterval> | null {
   if (!args.statusFilePath) return null;
   const statusPath = args.statusFilePath;
   const writeStatus = () => {
     const nowMs = Date.now();
-    const agents = args.manager.statusProjection(nowMs).map((row) => (
-      args.localClones?.hasWorkingClones(row.agentId)
-        ? { ...row, derivedActivity: "running" as const, turnActive: true }
-        : row
-    ));
-    let cloneOnlyRunning = 0;
-    for (const agentId of args.localClones?.workingCloneAgentIds() ?? []) {
-      if (!args.manager.hasLiveSession(agentId)) cloneOnlyRunning += 1;
-    }
     writeStatusFile(statusPath, {
       writtenAt: nowMs,
       agentSummary: {
         total: args.botSync.isBotCacheReady() ? args.botSync.botCount() : null,
-        running: args.manager.runningAgentCount() + cloneOnlyRunning,
+        running: args.manager.runningAgentCount(),
       },
-      agents,
+      agents: args.manager.statusProjection(nowMs),
     });
   };
   writeStatus();

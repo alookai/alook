@@ -379,7 +379,7 @@ export function createBuiltinDaemonSessionFactory(
   onRuntimeStderr?: (agentId: string, text: string) => void,
   resolveAccountEnv?: ResolveAccountEnvFn,
 ): SessionFactory {
-  return async ({ ctx, runtimeConfig, prepareDeliveryBatch }) => {
+  return async ({ agentId, ctx, runtimeConfig, prepareDeliveryBatch }) => {
     if (!ctx.credentialProxy?.preMintedVoucher?.clone) {
       syncWorkspaceGuides(ctx.workingDirectory);
     }
@@ -390,8 +390,8 @@ export function createBuiltinDaemonSessionFactory(
     const sdk = createBuiltinAgentDriverSdk({
       host: createDaemonAgentDriverHost(
         launchCtx,
-        onRuntimeRawLine?.bind(null, ctx.agentId),
-        onRuntimeStderr?.bind(null, ctx.agentId),
+        onRuntimeRawLine?.bind(null, agentId),
+        onRuntimeStderr?.bind(null, agentId),
         prepareDeliveryBatch,
       ),
     });

@@ -873,9 +873,17 @@ export function selectLocalUnreadBatch(params: {
     candidates.push(entry);
     rawBytes += entry.length;
   }
-  const candidateMessages = readEntriesFromFile(params.filePath, candidates).map((row) =>
-    toWireMessage(row, params.channelBase),
+  const rowsBySeq = new Map(
+    readEntriesFromFile(params.filePath, candidates).map((row) => [row.seq, row] as const),
   );
+  const alignedEntries: MsgIndexEntry[] = [];
+  const alignedMessages: Message[] = [];
+  for (const entry of candidates) {
+    const row = rowsBySeq.get(entry.seq);
+    if (!row) continue;
+    alignedEntries.push(entry);
+    alignedMessages.push(toWireMessage(row, params.channelBase));
+  }
   const cloudMsg: Message | undefined = params.cloudNotice
     ? {
         seq: `#${params.cloudNotice.seq}`,
@@ -889,7 +897,7 @@ export function selectLocalUnreadBatch(params: {
         },
       }
     : undefined;
-  const selected = selectInlinedUnreadBatch(candidates, candidateMessages, params.maxBytes, cloudMsg);
+  const selected = selectInlinedUnreadBatch(alignedEntries, alignedMessages, params.maxBytes, cloudMsg);
   return {
     batch: selected.batch,
     messages: selected.messages,

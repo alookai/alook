@@ -5,6 +5,7 @@ import {
   DEFAULT_IDLE_RESET_TIMEOUT_MS,
   DEFAULT_IDLE_TIMEOUT_MS,
   DEFAULT_STOPPING_STUCK_THRESHOLD_MS,
+  interruptedTurnMessage,
   type AgentMsg,
   type AgentStatus,
   type ManagerEffect,
@@ -23,6 +24,7 @@ import {
   type ActiveSpawnState,
   type ActiveTurnSpan,
   type DaemonAgentSession,
+  type EffectiveActivityEntry,
   type ManagedEvent,
   type ManagedSessionLifecycle,
   type ManagerRuntimeOpts,
@@ -32,7 +34,9 @@ import {
   type RuntimeConfigUpdateResult,
   type TraceAbortCause,
   type TraceTerminationCause,
-  type UnreadDeliveryContext,
+  type WorkloadActivityMeta,
+  type WorkloadLiveSnapshot,
+  type WorkloadSpec,
 } from "./manager-trace-types.js";
 import { isActivelyWorking } from "./policy-state-helpers.js";
 import * as trace from "./manager-trace-recorder.js";
@@ -40,7 +44,7 @@ import * as configOps from "./manager-runtime-config.js";
 import { executeSessionReset, forgetAgentSessionState } from "./manager-session-reset.js";
 import * as delivery from "./manager-delivery-pipeline.js";
 import { applyManagerEffect, dispatchManagerEvent } from "./manager-effects.js";
-import { spawnAgentSession } from "./manager-session-spawner.js";
+import { preopenWorkloadSession, spawnAgentSession } from "./manager-session-spawner.js";
 import { handleAgentEvent } from "./manager-agent-event-handler.js";
 
 export type {
@@ -55,6 +59,8 @@ export type {
   SessionFactory,
   TimelineRecorder,
   UnreadDeliveryContext,
+  WorkloadLiveSnapshot,
+  WorkloadSpec,
 } from "./manager-trace-types.js";
 export {
   canonicalToolName,
@@ -89,6 +95,8 @@ export class AgentProcessManager {
   private shuttingDown = false;
   private shutdownPromise?: Promise<void>;
   private readonly publishedAgentActivity = new Map<string, AgentActivityState>();
+  private readonly workloads = new Map<string, WorkloadSpec>();
+  private readonly effectiveActivities = new Map<string, EffectiveActivityEntry>();
   private readonly traceProcessNonce = randomUUID();
   private nextSpawnOrdinal = 1;
   private nextDaemonTurnOrdinal = 1;
@@ -143,6 +151,8 @@ export class AgentProcessManager {
       pendingSpawns: this.pendingSpawns,
       deliveryPreparationTails: this.deliveryPreparationTails,
       publishedAgentActivity: this.publishedAgentActivity,
+      workloads: this.workloads,
+      effectiveActivities: this.effectiveActivities,
       nonCleanEndMarker: this.nonCleanEndMarker,
       traceProcessNonce: this.traceProcessNonce,
       opts: this.opts,
@@ -150,77 +160,52 @@ export class AgentProcessManager {
       log: this.log,
       nextSpawnOrdinal: () => this.nextSpawnOrdinal++,
       nextDaemonTurnOrdinal: () => this.nextDaemonTurnOrdinal++,
-      dispatch: (event: ManagerEvent, capturedOwner?: ActiveSpawnState) => this.dispatch(event, capturedOwner),
-      applyEffect: (effect: ManagerEffect) => this.applyEffect(effect),
-      traceOwnerFor: (agentId: string, captured?: ActiveSpawnState) => this.traceOwnerFor(agentId, captured),
-      openTurn: (owner: ActiveSpawnState) => this.openTurn(owner),
-      closeTurn: (
-        owner: ActiveSpawnState,
-        expectedSpan: ActiveTurnSpan | null,
-        close:
-          | { event: "turn_end"; outcome: "clean" | "errored"; terminationCause?: TraceTerminationCause }
-          | { event: "turn_abort"; abortCause: TraceAbortCause },
-      ) => this.closeTurn(owner, expectedSpan, close),
-      abortCurrentTurn: (agentId: string, cause: TraceAbortCause) => this.abortCurrentTurn(agentId, cause),
-      emitFsmTransitionTrace: (event: ManagerEvent, effects: ManagerEffect[], capturedOwner?: ActiveSpawnState) =>
+      emitEffectiveActivity: (ownerAgentId, source, parentStateOverride, workload) =>
+        this.emitEffectiveActivity(ownerAgentId, source, parentStateOverride, workload),
+      dispatch: (event, capturedOwner) => this.dispatch(event, capturedOwner),
+      applyEffect: (effect) => this.applyEffect(effect),
+      traceOwnerFor: (agentId, captured) => this.traceOwnerFor(agentId, captured),
+      openTurn: (owner) => this.openTurn(owner),
+      closeTurn: (owner, expectedSpan, close) => this.closeTurn(owner, expectedSpan, close),
+      abortCurrentTurn: (agentId, cause) => this.abortCurrentTurn(agentId, cause),
+      emitFsmTransitionTrace: (event, effects, capturedOwner) =>
         trace.emitFsmTransitionTrace(this.host, event, effects, capturedOwner),
-      logSessionEnded: (agentId: string, reason: "turn_end" | "stopped" | "terminate_stalled" | "exit", sessionId?: string) =>
-        trace.logSessionEnded(this.host, agentId, reason, sessionId),
-      emitErrorAudit: (
-        agentId: string,
-        scope: "spawn" | "runtime" | "exit" | "handshake_timeout" | "model_switch" | "reset",
-        code: string,
-        rawMessage: string,
-      ) => this.emitErrorAudit(agentId, scope, code, rawMessage),
-      withFooter: (text: string, includeWakeFooter?: boolean) => delivery.withFooter(this.host, text, includeWakeFooter),
-      prepareDelivery: (message: AgentMsg) => delivery.prepareDelivery(this.host, message),
-      canSend: (agentId: string) => delivery.canSend(this.host, agentId),
-      beginPendingDelivery: (
-        owner: ActiveSpawnState, commandId: string, message: AgentMsg, mode: "busy" | "idle", span: ActiveTurnSpan | null, requeueOnFailure?: boolean,
-      ) => this.beginPendingDelivery(owner, commandId, message, mode, span, requeueOnFailure),
+      logSessionEnded: (agentId, reason, sessionId) => trace.logSessionEnded(this.host, agentId, reason, sessionId),
+      emitErrorAudit: (agentId, scope, code, rawMessage) => this.emitErrorAudit(agentId, scope, code, rawMessage),
+      withFooter: (text, includeWakeFooter) => delivery.withFooter(this.host, text, includeWakeFooter),
+      prepareDelivery: (message, agentId) => delivery.prepareDelivery(this.host, message, agentId),
+      canSend: (agentId) => delivery.canSend(this.host, agentId),
+      beginPendingDelivery: (...args) => this.beginPendingDelivery(...args),
       markPendingDeliveryObserved: delivery.markPendingDeliveryObserved,
-      acknowledgePendingDelivery: (owner: ActiveSpawnState, commandId: string) => delivery.acknowledgePendingDelivery(this.host, owner, commandId),
-      settlePendingDelivery: (owner: ActiveSpawnState, commandId: string, outcome?: "accepted" | "failed" | "rejected" | "skipped") =>
-        delivery.settlePendingDelivery(this.host, owner, commandId, outcome),
+      acknowledgePendingDelivery: (...args) => delivery.acknowledgePendingDelivery(this.host, ...args),
+      settlePendingDelivery: (...args) => delivery.settlePendingDelivery(this.host, ...args),
       clearCommandHooks: delivery.clearCommandHooks,
-      notifyUnreadDropped: (agentId: string, launchId?: string, retryable?: boolean) =>
+      notifyUnreadDropped: (agentId, launchId, retryable) =>
         delivery.notifyUnreadDropped(this.host, agentId, launchId, retryable),
-      dropPendingUnreadForState: (agentId: string, state: ActiveSpawnState) =>
-        delivery.dropPendingUnreadForState(this.host, agentId, state),
-      takeUnreadRejecter: (agentId: string, owner: ActiveSpawnState, commandId: string) =>
-        delivery.takeUnreadRejecter(this.host, agentId, owner, commandId),
-      runUnreadPreparation: (agentId: string, message: AgentMsg, context?: UnreadDeliveryContext) =>
-        delivery.runUnreadPreparation(this.host, agentId, message, context),
-      skipPendingDelivery: (owner: ActiveSpawnState, commandId: string) => delivery.skipPendingDelivery(this.host, owner, commandId),
+      dropPendingUnreadForState: (agentId, state) => delivery.dropPendingUnreadForState(this.host, agentId, state),
+      takeUnreadRejecter: (...args) => delivery.takeUnreadRejecter(this.host, ...args),
+      runUnreadPreparation: (...args) => delivery.runUnreadPreparation(this.host, ...args),
+      skipPendingDelivery: (owner, commandId) => delivery.skipPendingDelivery(this.host, owner, commandId),
       registerPreparedUnreadHooks: delivery.registerPreparedUnreadHooks,
-      handleFailedCommand: (failedOpts: FailedCommandOpts) => this.handleFailedCommand(failedOpts),
-      submitSessionSend: (...args: Parameters<ManagerRuntimeHost["submitSessionSend"]>) =>
-        delivery.submitSessionSend(this.host, ...args),
-      enqueueDeliveryStep: (agentId: string, step: () => Promise<void>) => delivery.enqueueDeliveryStep(this.host, agentId, step),
-      notifyCommandAccepted: (agentId: string, owner: ActiveSpawnState, commandId: string) =>
+      handleFailedCommand: (failedOpts) => this.handleFailedCommand(failedOpts),
+      submitSessionSend: (...args) => delivery.submitSessionSend(this.host, ...args),
+      enqueueDeliveryStep: (agentId, step) => delivery.enqueueDeliveryStep(this.host, agentId, step),
+      notifyCommandAccepted: (agentId, owner, commandId) =>
         delivery.notifyCommandAccepted(this.host, agentId, owner, commandId),
       canConvergeRuntimeConfigNow: configOps.canConvergeRuntimeConfigNow,
-      convergeRuntimeConfig: (agentId: string, restartOnFailure?: boolean) => this.convergeRuntimeConfig(agentId, restartOnFailure),
-      restartForRuntimeConfig: (agentId: string, session: DaemonAgentSession, options?: { forgetSession?: boolean }) =>
+      convergeRuntimeConfig: (agentId, restartOnFailure) => this.convergeRuntimeConfig(agentId, restartOnFailure),
+      restartForRuntimeConfig: (agentId, session, options) =>
         configOps.restartForRuntimeConfig(this.host, agentId, session, options),
-      register: (agentId: string, launch?: Parameters<AgentProcessManager["register"]>[1]) => this.register(agentId, launch),
-      deliver: (agentId: string, message: AgentMsg) => this.deliver(agentId, message),
-      forgetSessionSources: (...args: Parameters<ManagerRuntimeHost["forgetSessionSources"]>) => this.forgetSessionSources(...args),
-      enqueueRewake: (agentId: string, message: AgentMsg) => this.enqueueRewake(agentId, message),
-      markResetting: (agentId: string) => this.markResetting(agentId),
-      resetSession: (agentId: string, resetOpts: Parameters<AgentProcessManager["resetSession"]>[1]) => this.resetSession(agentId, resetOpts),
-      stop: (
-        agentId: string,
-        opts?: {
-          expectedSession?: DaemonAgentSession;
-          skipTeardown?: boolean;
-          terminationSemantics?: "owner_request" | "idle_stop";
-        },
-      ) => configOps.stopAgent(this.host, agentId, opts),
-      stopManagedSession: (lifecycle: ManagedSessionLifecycle) => this.stopManagedSession(lifecycle),
-      doSpawn: (agentId: string, messages: AgentMsg[], resumeSessionId: string | null) => this.doSpawn(agentId, messages, resumeSessionId),
-      onAgentEvent: (agentId: string, event: ManagedEvent, runtimeId: BuiltinBackendId, owner: ActiveSpawnState) =>
-        this.onAgentEvent(agentId, event, runtimeId, owner),
+      register: (agentId, launch) => this.register(agentId, launch),
+      deliver: (agentId, message) => this.deliver(agentId, message),
+      forgetSessionSources: (...args) => this.forgetSessionSources(...args),
+      enqueueRewake: (agentId, message) => this.enqueueRewake(agentId, message),
+      markResetting: (agentId) => this.markResetting(agentId),
+      resetSession: (agentId, resetOpts) => this.resetSession(agentId, resetOpts),
+      stop: (agentId, stopOpts) => configOps.stopAgent(this.host, agentId, stopOpts),
+      stopManagedSession: (lifecycle) => this.stopManagedSession(lifecycle),
+      doSpawn: (agentId, messages, resumeSessionId) => this.doSpawn(agentId, messages, resumeSessionId),
+      onAgentEvent: (agentId, event, runtimeId, owner) => this.onAgentEvent(agentId, event, runtimeId, owner),
     };
     this.host = Object.defineProperties(hostBase, {
       state: { get: () => this.state, set: (next: ManagerState) => { this.state = next; }, enumerable: true },
@@ -240,7 +225,12 @@ export class AgentProcessManager {
       : undefined;
     if (launch?.sessionId) this.resumeSessions.set(agentId, launch.sessionId);
     if (launch?.launchId) this.launchIds.set(agentId, launch.launchId);
-    this.dispatch({ type: "register", agentId });
+    const w = this.workloads.get(agentId);
+    this.dispatch({
+      type: "register", agentId,
+      ...(w?.idleTimeoutMs !== undefined ? { idleTimeoutMs: w.idleTimeoutMs } : {}),
+      ...(w?.dailyMemoryReset !== undefined ? { dailyMemoryReset: w.dailyMemoryReset } : {}),
+    });
     const registered = this.state.agents[agentId];
     if (
       launch?.applyRuntimeConfig !== false
@@ -249,10 +239,137 @@ export class AgentProcessManager {
         || configOps.hasPendingBoundaryUpdate(this.host, agentId)
       )
       && this.sessions.has(agentId)
-      && configOps.canConvergeRuntimeConfigNow(registered)
+      && configOps.canConvergeRuntimeConfigNow(registered, this.activeSpawnState.get(agentId))
     ) {
-      void this.convergeRuntimeConfig(agentId);
+      void configOps.convergeRuntimeConfig(this.host, agentId);
     }
+  }
+
+  registerWorkload(
+    spec: WorkloadSpec,
+    launch?: {
+      runtimeConfig?: RuntimeConfig;
+      sessionId?: string;
+      launchId?: string;
+    },
+  ): void {
+    this.workloads.set(spec.workloadId, spec);
+    this.register(spec.workloadId, launch);
+  }
+
+  preopenWorkload(workloadId: string): Promise<void> {
+    return preopenWorkloadSession(this.host, workloadId);
+  }
+
+  isCloneWorkload(workloadId: string): boolean {
+    return this.workloads.get(workloadId)?.kind === "clone";
+  }
+
+  clearEffectiveActivity(ownerAgentId: string): void {
+    this.effectiveActivities.delete(ownerAgentId);
+  }
+
+  unregisterWorkload(workloadId: string): void {
+    const owner = this.activeSpawnState.get(workloadId);
+    if (owner) {
+      owner.superseded = owner.discardEvents = owner.torndown = true;
+      configOps.releaseSpawnOwnerResources(this.host, workloadId, owner, {
+        clearAllMaps: false,
+        dropPendingUnread: false,
+      });
+    }
+    this.workloads.delete(workloadId);
+    configOps.clearAgentStateInHost(this.host, workloadId);
+  }
+
+  workloadSnapshot(workloadId: string): WorkloadLiveSnapshot | null {
+    const owner = this.activeSpawnState.get(workloadId);
+    const session = this.sessions.get(workloadId);
+    const agent = this.state.agents[workloadId];
+    const hasLifecycle = [...this.sessionLifecycles.values()].some((l) => l.agentId === workloadId);
+    const hasPendingSpawns = (this.pendingSpawns.get(workloadId)?.size ?? 0) > 0;
+    if (!this.workloads.has(workloadId) && !agent && !owner && !hasLifecycle && !hasPendingSpawns) return null;
+    const live = Boolean(session && owner?.session === session && !owner.torndown && !owner.superseded);
+    const hasPendingLifecycle = Boolean(
+      (!live && owner && !owner.torndown && !owner.superseded)
+      || (!live && hasLifecycle)
+      || hasPendingSpawns,
+    );
+    const working = Boolean(live && agent && trace.deriveActivity(agent) === "running");
+    return {
+      live,
+      hasPendingLifecycle,
+      status: agent?.status,
+      working,
+      pendingResumeHandshake: Boolean(live && owner && !owner.hasEstablished && owner.resumedSessionId !== null),
+      ...(live ? { midTurnDelivery: session?.capabilities?.midTurnDelivery } : {}),
+      workingSince: working ? (owner?.workingSince ?? null) : null,
+      backendId: live ? (this.liveBackendIds.get(workloadId) ?? null) : null,
+      configuredModel: live ? (owner?.configuredModel ?? null) : null,
+      observedModel: live ? (owner?.observedModel ?? session?.snapshot().observedModel?.model ?? null) : null,
+    };
+  }
+
+  hasWorkingClones(ownerAgentId: string): boolean {
+    return this.workingCloneOwnerIds().includes(ownerAgentId);
+  }
+
+  workingCloneOwnerIds(): string[] {
+    const ids = new Set<string>();
+    for (const [wid, spec] of this.workloads) {
+      const agent = spec.kind === "clone" ? this.state.agents[wid] : undefined;
+      if (agent && trace.deriveActivity(agent) === "running") ids.add(spec.ownerAgentId);
+    }
+    return [...ids];
+  }
+
+  private activeCloneField<T>(ownerAgentId: string, pick: (snap: WorkloadLiveSnapshot) => T | null): T | null {
+    let fallback: T | null = null;
+    for (const [wid, spec] of this.workloads) {
+      if (spec.kind !== "clone" || spec.ownerAgentId !== ownerAgentId) continue;
+      const snap = this.workloadSnapshot(wid);
+      const val = snap?.live ? pick(snap) : null;
+      if (val === null) continue;
+      if (snap!.working) return val;
+      fallback ??= val;
+    }
+    return fallback;
+  }
+
+  activeCloneBackendId(ownerAgentId: string): BuiltinBackendId | null {
+    return this.activeCloneField(ownerAgentId, (s) => s.backendId);
+  }
+  activeCloneModel(ownerAgentId: string): string | null {
+    return this.activeCloneField(ownerAgentId, (s) => s.observedModel ?? s.configuredModel);
+  }
+
+  emitEffectiveActivity(
+    ownerAgentId: string,
+    source: "parent" | "clone",
+    parentStateOverride?: AgentActivityState,
+    workload?: WorkloadActivityMeta,
+  ): boolean {
+    if (this.shuttingDown || !this.opts.onWorkloadActivity) return false;
+    const mainState = parentStateOverride ?? this.agentActivity(ownerAgentId) ?? "idle";
+    const effectiveState: AgentActivityState = this.hasWorkingClones(ownerAgentId) ? "running" : mainState;
+    const prev = this.effectiveActivities.get(ownerAgentId);
+    const stateChanged = !prev || prev.state !== effectiveState;
+    const mainStateChanged = !prev || prev.mainState !== mainState;
+    const effectiveSuppressed = (source === "clone" && !prev && effectiveState === "idle")
+      || (!stateChanged && !mainStateChanged && effectiveState !== "running");
+    if (effectiveSuppressed && !workload) return false;
+    if (!effectiveSuppressed && (stateChanged || mainStateChanged)) {
+      this.effectiveActivities.set(ownerAgentId, { state: effectiveState, mainState });
+    }
+    this.opts.onWorkloadActivity({
+      workloadId: workload?.workloadId ?? ownerAgentId, ownerAgentId,
+      kind: source === "clone" ? "clone" : "main", state: workload?.state ?? effectiveState,
+      effectiveState, mainState, stateChanged, mainStateChanged,
+      ...(effectiveSuppressed ? { effectiveSuppressed: true } : {}),
+      backendId: workload?.backendId ?? this.agentBackendId(ownerAgentId) ?? this.activeCloneBackendId(ownerAgentId),
+      model: workload?.model ?? this.agentCurrentModel(ownerAgentId) ?? this.activeCloneModel(ownerAgentId),
+    });
+    return !effectiveSuppressed && (stateChanged || mainStateChanged);
   }
 
   updateRuntimeConfig(agentId: string, config: RuntimeConfig): Promise<RuntimeConfigUpdateResult> {
@@ -270,9 +387,16 @@ export class AgentProcessManager {
     const restarts: Promise<void>[] = [];
     let immediate = 0;
     let deferred = 0;
+    const matchesKind = (agentId: string) => {
+      if (!options?.workloadKind) return true;
+      const isClone = this.workloads.get(agentId)?.kind === "clone";
+      return options.workloadKind === "clone" ? isClone : !isClone;
+    };
     for (const [agentId, session] of this.sessions) {
-      if (!usesManagedAccountPool(this.liveBackendIds.get(agentId), targets, cfgFor(agentId))) continue;
+      if (!matchesKind(agentId)) continue;
       const owner = this.activeSpawnState.get(agentId);
+      const backendId = this.liveBackendIds.get(agentId);
+      if (!usesManagedAccountPool(backendId, targets, cfgFor(agentId), owner?.hasCustomEndpoint)) continue;
       const agent = this.state.agents[agentId];
       if (
         agent?.resetting
@@ -283,8 +407,22 @@ export class AgentProcessManager {
         || owner.terminationSemantics !== null
       ) continue;
       if (
+        this.workloads.get(agentId)?.kind === "clone"
+        && configOps.isCloneBackOnActiveAccount(this.host, agentId, owner)
+      ) {
+        const hadPending = this.pendingAccountRollover.delete(agentId);
+        configOps.clearAccountRolloverTimer(this.host, agentId);
+        if (hadPending && owner.pendingInterruptedSwitch) {
+          owner.pendingInterruptedSwitch = false;
+          if (!this.workloads.get(agentId)?.hasPendingUnread?.()) {
+            this.deliver(agentId, interruptedTurnMessage(agentId, "account_switch", this.now()));
+          }
+        }
+        continue;
+      }
+      if (
         !this.runtimeConfigApplyRunning.has(agentId)
-        && configOps.canConvergeRuntimeConfigNow(agent)
+        && (agent?.status === "idle" || configOps.canConvergeRuntimeConfigNow(agent, owner))
       ) {
         this.pendingAccountRollover.delete(agentId);
         configOps.clearAccountRolloverTimer(this.host, agentId);
@@ -299,7 +437,7 @@ export class AgentProcessManager {
       }
     }
     for (const [agentId, owner] of this.activeSpawnState) {
-      if (this.sessions.has(agentId)) continue;
+      if (!matchesKind(agentId) || this.sessions.has(agentId)) continue;
       if (
         this.state.agents[agentId]?.resetting
         || owner.torndown
@@ -307,7 +445,7 @@ export class AgentProcessManager {
         || owner.terminationSemantics !== null
       ) continue;
       const backendId = this.liveBackendIds.get(agentId) ?? this.runtimeConfigs.get(agentId)?.runtime;
-      if (usesManagedAccountPool(backendId, targets, cfgFor(agentId))) {
+      if (usesManagedAccountPool(backendId, targets, cfgFor(agentId), owner.hasCustomEndpoint)) {
         this.pendingAccountRollover.add(agentId);
         deferred += 1;
       }
@@ -320,7 +458,7 @@ export class AgentProcessManager {
       ...this.runtimeConfigs.keys(),
     ]);
     for (const agentId of inactiveCandidates) {
-      if (this.sessions.has(agentId) || this.activeSpawnState.has(agentId)) continue;
+      if (!matchesKind(agentId) || this.sessions.has(agentId) || this.activeSpawnState.has(agentId)) continue;
       const backendId = this.liveBackendIds.get(agentId) ?? cfgFor(agentId)?.runtime;
       if (usesManagedAccountPool(backendId, targets, cfgFor(agentId))) {
         void executeSessionReset(this.host, { kind: "account_rollover", agentId });
@@ -342,7 +480,9 @@ export class AgentProcessManager {
         };
     if (this.sessions.has(agentId) && configOps.hasPendingBoundaryUpdate(this.host, agentId)) {
       this.dispatch({ type: "runtime_config_queued", agentId, message: normalized });
-      if (configOps.canConvergeRuntimeConfigNow(this.state.agents[agentId])) void this.convergeRuntimeConfig(agentId);
+      if (configOps.canConvergeRuntimeConfigNow(this.state.agents[agentId], this.activeSpawnState.get(agentId))) {
+        void configOps.convergeRuntimeConfig(this.host, agentId);
+      }
       return this.state.agents[agentId] !== undefined;
     }
     const effects = this.dispatch({ type: "wake", agentId, message: normalized, nowMs: this.now() });
@@ -416,6 +556,12 @@ export class AgentProcessManager {
     this.tickTimer.unref?.();
   }
 
+  stopTick(): void {
+    if (!this.tickTimer) return;
+    clearInterval(this.tickTimer);
+    this.tickTimer = null;
+  }
+
   beginShutdown(): void {
     // Fence router continuations before WS/proxy cleanup starts awaiting I/O.
     this.shuttingDown = true;
@@ -428,7 +574,13 @@ export class AgentProcessManager {
 
   stop(
     agentId: string,
-    opts?: { awaitPendingSpawn?: boolean; throwOnStopFailure?: boolean; clearAgentConfig?: boolean },
+    opts?: {
+      awaitPendingSpawn?: boolean;
+      throwOnStopFailure?: boolean;
+      clearAgentConfig?: boolean;
+      skipTeardown?: boolean;
+      terminationSemantics?: "owner_request" | "idle_stop" | "lifecycle_reset";
+    },
   ): Promise<void> {
     return configOps.stopAgent(this.host, agentId, opts);
   }
@@ -445,10 +597,21 @@ export class AgentProcessManager {
     return this.shutdownPromise;
   }
 
-  private stopManagedSession(lifecycle: ManagedSessionLifecycle): Promise<void> { return configOps.stopManagedSession(lifecycle); }
   snapshot(): ManagerState { return this.state; }
   interruptedTurns(): Array<{ agentId: string; sessionId: string | null }> { return trace.getInterruptedTurns(this.host); }
-  runningAgentCount(): number { return this.sessions.size; }
+  runningAgentCount(): number {
+    const owners = new Set<string>();
+    for (const id of this.sessions.keys()) {
+      const spec = this.workloads.get(id);
+      if (spec?.kind === "clone") {
+        const agent = this.state.agents[id];
+        if (agent && trace.deriveActivity(agent) === "running") owners.add(spec.ownerAgentId);
+      } else {
+        owners.add(id);
+      }
+    }
+    return owners.size;
+  }
   hasLiveSession(agentId: string): boolean { return this.sessions.has(agentId); }
   canDeliverToLiveSession(agentId: string, opts?: { idleOnly?: boolean }): boolean {
     if (
@@ -467,14 +630,18 @@ export class AgentProcessManager {
     return { sessionId: this.liveSessions.get(agentId) ?? null, launchId: this.launchIds.get(agentId) ?? null };
   }
   timelineTurnOwner(agentId: string): TimelineTurnOwner | null {
-    const owner = this.traceOwnerFor(agentId);
+    const owner = trace.traceOwnerFor(this.host, agentId);
     return owner?.timelineTurnOwner ? { ...owner.timelineTurnOwner } : null;
   }
   liveSessionReports(): Array<{ agentId: string; sessionId: string; launchId: string }> {
-    return [...this.liveSessions.entries()].map(([agentId, sessionId]) => ({ agentId, sessionId, launchId: this.launchIds.get(agentId) ?? "" }));
+    return [...this.liveSessions.entries()]
+      .filter(([agentId]) => !this.isCloneWorkload(agentId))
+      .map(([agentId, sessionId]) => ({ agentId, sessionId, launchId: this.launchIds.get(agentId) ?? "" }));
   }
   liveAgentActivities(): Array<{ agentId: string; state: AgentActivityState }> {
-    return Object.entries(trace.deriveActivitySnapshot(this.state)).map(([agentId, state]) => ({ agentId, state }));
+    return Object.entries(trace.deriveActivitySnapshot(this.state))
+      .filter(([agentId]) => !this.isCloneWorkload(agentId))
+      .map(([agentId, state]) => ({ agentId, state }));
   }
   agentActivity(agentId: string): AgentActivityState | null {
     const agent = this.state.agents[agentId];
@@ -497,39 +664,49 @@ export class AgentProcessManager {
     return trace.buildStatusProjection(this.host, nowMs);
   }
 
-  private traceOwnerFor(agentId: string, captured?: ActiveSpawnState): ActiveSpawnState | undefined {
+  private dispatch(event: ManagerEvent, capturedOwner?: ActiveSpawnState): ManagerEffect[] {
+    return dispatchManagerEvent(this.host, event, capturedOwner);
+  }
+  private stopManagedSession(lifecycle: ManagedSessionLifecycle) { return configOps.stopManagedSession(lifecycle); }
+  private traceOwnerFor(agentId: string, captured?: ActiveSpawnState) {
     return trace.traceOwnerFor(this.host, agentId, captured);
   }
   private openTurn(owner: ActiveSpawnState): ActiveTurnSpan { return trace.openTurn(this.host, owner); }
   private closeTurn(
-    owner: ActiveSpawnState, expectedSpan: ActiveTurnSpan | null,
-    close: { event: "turn_end"; outcome: "clean" | "errored"; terminationCause?: TraceTerminationCause } | { event: "turn_abort"; abortCause: TraceAbortCause },
+    owner: ActiveSpawnState,
+    expectedSpan: ActiveTurnSpan | null,
+    close:
+      | { event: "turn_end"; outcome: "clean" | "errored"; terminationCause?: TraceTerminationCause }
+      | { event: "turn_abort"; abortCause: TraceAbortCause },
   ): boolean {
     return trace.closeTurn(this.host, owner, expectedSpan, close);
   }
-  private abortCurrentTurn(agentId: string, cause: TraceAbortCause): void { trace.abortCurrentTurn(this.host, agentId, cause); }
-  private dispatch(event: ManagerEvent, capturedOwner?: ActiveSpawnState): ManagerEffect[] {
-    return dispatchManagerEvent(this.host, event, capturedOwner);
+  private abortCurrentTurn(agentId: string, cause: TraceAbortCause) {
+    trace.abortCurrentTurn(this.host, agentId, cause);
   }
-  private applyEffect(effect: ManagerEffect): void { applyManagerEffect(this.host, effect); }
+  private applyEffect(effect: ManagerEffect) { applyManagerEffect(this.host, effect); }
   private convergeRuntimeConfig(agentId: string, restartOnFailure = true): Promise<RuntimeConfigUpdateResult> {
     return configOps.convergeRuntimeConfig(this.host, agentId, restartOnFailure);
   }
   private beginPendingDelivery(
-    owner: ActiveSpawnState, commandId: string, message: AgentMsg, mode: "busy" | "idle", span: ActiveTurnSpan | null, requeueOnFailure = true,
-  ): boolean {
+    owner: ActiveSpawnState, commandId: string, message: AgentMsg,
+    mode: "busy" | "idle", span: ActiveTurnSpan | null, requeueOnFailure = true,
+  ) {
     return delivery.beginPendingDelivery(this.host, owner, commandId, message, mode, span, requeueOnFailure);
   }
-  private handleFailedCommand(opts: FailedCommandOpts): void { delivery.handleFailedCommand(this.host, opts); }
-  private doSpawn(agentId: string, messages: AgentMsg[], resumeSessionId: string | null): void {
-    spawnAgentSession(this.host, agentId, messages, resumeSessionId);
+  private handleFailedCommand(opts: FailedCommandOpts) { delivery.handleFailedCommand(this.host, opts); }
+  private doSpawn(agentId: string, messages: AgentMsg[], resumeSessionId: string | null) {
+    void spawnAgentSession(this.host, agentId, messages, resumeSessionId);
   }
   private emitErrorAudit(
-    agentId: string, scope: "spawn" | "runtime" | "exit" | "handshake_timeout" | "model_switch" | "reset", code: string, rawMessage: string,
-  ): void {
+    agentId: string,
+    scope: "spawn" | "runtime" | "exit" | "handshake_timeout" | "model_switch" | "reset",
+    code: string,
+    rawMessage: string,
+  ) {
     trace.emitErrorAudit(this.host, agentId, scope, code, rawMessage);
   }
-  private onAgentEvent(agentId: string, event: ManagedEvent, runtimeId: BuiltinBackendId, owner: ActiveSpawnState): void {
+  private onAgentEvent(agentId: string, event: ManagedEvent, runtimeId: BuiltinBackendId, owner: ActiveSpawnState) {
     handleAgentEvent(this.host, agentId, event, runtimeId, owner);
   }
 }

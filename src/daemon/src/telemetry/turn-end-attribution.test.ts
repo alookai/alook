@@ -9,18 +9,8 @@ import { createDaemonTelemetry } from "../daemon/daemon-telemetry.js";
 import { createLogger } from "../logger.js";
 import { OpTelemetryBuffer, type DaemonOpEvent } from "./op-telemetry-buffer.js";
 import { AgentProcessManager } from "../manager/index.js";
-import {
-  adaptDaemonSessionForClone,
-  type CloneSessionEvent,
-  type CloneTurnEndedEvent,
-} from "../clones/workspace.js";
-import {
-  flushCloneEntry,
-  handleCloneSessionEvent,
-  type ActiveCloneEntry,
-  type CloneEventHost,
-} from "../clones/runtime-events.js";
-import { teardownCloneEntry, type CloneLifecycleHost } from "../clones/runtime-lifecycle.js";
+import type { CloneTurnEndedEvent } from "../clones/runtime.js";
+import { createSimpleCloneRuntime, FakeCloneDaemonSession } from "../test-utils/clone-test-session.js";
 
 const tempRoots: string[] = [];
 
@@ -499,158 +489,108 @@ describe("AgentProcessManager turn-end classification & WAE endReason (D2 + D4)"
 
 describe("Local clones turn-end attribution to parent botId (D2 + D4)", () => {
   it("maps token_usage_status and interrupted outcome in adaptDaemonSessionForClone and emits CloneTurnEndedEvent across all paths", async () => {
-    vi.useFakeTimers();
-    const fake = makeFakeSession("agy");
-    const adapted = adaptDaemonSessionForClone(fake.session as never, { backendId: "agy" });
-    const seenEvents: CloneSessionEvent[] = [];
-    const unsub = adapted.onEvent((ev) => seenEvents.push(ev));
-
-    fake.push({ type: "token_usage_status", source: "agy.acp", status: "unavailable" });
-    fake.push({ type: "turn_completed", turnId: "t1", commandIds: [], result: { outcome: "interrupted" } });
-    await vi.advanceTimersByTimeAsync(10);
-    expect(seenEvents).toContainEqual({ type: "token_usage_status", backendId: "agy", status: "unavailable" });
-    expect(seenEvents).toContainEqual({ type: "turn_completed", interrupted: true });
-    unsub();
-    fake.end();
-
-    // Exercise handleCloneSessionEvent & teardownCloneEntry across completed, usage_unavailable, completed_no_usage, interrupted, errored, stall_timeout, abnormal_exit, lifecycle_reset.
+    const dir = mkdtempSync(join(tmpdir(), "turn-end-attr-"));
     const ended: CloneTurnEndedEvent[] = [];
-    const host: CloneEventHost = {
-      store: {
-        issueUnreadBatch: () => ({
-          messages: [{
-            seq: "#1",
-            channel: "/.local/clones",
-            sender: "@Main#0001",
-            text: "work",
-            time: "2026-12-29T00:00:00Z",
-          } as never],
-          hasMore: false,
-          ackBeaconId: null,
-          commitDelivery: () => {},
-          revertDelivery: () => {},
-        }),
-        setCloneExternalSessionId: () => {},
-      } as never,
-      idleTimeoutMs: 60_000,
-      stuckTurnTimeoutMs: 5_000,
-      sendRetryBaseMs: 100,
-      maxConsecutiveSendFailures: 2,
-      isClosing: () => false,
-      resolveMainHandle: () => "Main#0001",
-      setCloneWorking: () => {},
-      wakeMainBot: () => {},
-      hibernateEntry: async () => {},
-      onCloneIdle: () => {},
-      fallbackFromStaleResume: () => {},
-      terminateCloneWithNotice: async () => {},
-      postCloneNoticeAndWake: async () => {},
+    let nextBackend: BuiltinBackendId = "agy";
+    const { runtime, sessions } = createSimpleCloneRuntime(dir, {
+      idleTimeoutMs: 60_000, stuckTurnTimeoutMs: 50,
+      resolveMainAgent: () => ({
+        handle: "Main#0001", name: "Main", runnerKey: "rk", workingDirectory: dir, online: true, backendId: nextBackend,
+      }),
+      openSession: async () => {
+        const s = new FakeCloneDaemonSession({ backend: nextBackend });
+        sessions.push(s);
+        return s.asDaemonSession();
+      },
       onCloneTurnEnded: (ev) => ended.push(ev),
-    };
-
-    const makeEntry = (backendId: BuiltinBackendId): ActiveCloneEntry => ({
-      agentId: "bot-parent",
-      handle: "Clone#1",
-      pinned: false,
-      voucher: "v1",
-      session: { send: async () => ({ delivered: true }), close: async () => {}, onEvent: () => () => {} },
-      backendId,
-      accountId: null,
-      configuredModel: null,
-      observedModel: null,
-      ephemeralWorkDir: "/tmp",
-      resumedFromSessionId: null,
-      sessionEstablished: true,
-      unsubscribe: () => {},
-      busy: false,
-      sessionActivity: null,
-      steeringInFlight: false,
-      steerReturnedWhileInFlight: false,
-      inFlightReturnedSteerIds: new Set(),
-      committedSteerReverts: [],
-      workingReported: false,
-      workingSince: null,
-      turnStartedForCurrentSend: false,
-      dirty: false,
-      stopping: false,
-      flushGen: 0,
-      consecutiveSendFailures: 0,
-      retryTimer: null,
-      idleTimer: null,
-      stuckTurnTimer: null,
-      pendingCommit: null,
     });
-
-    const entry = makeEntry("agy");
-    await flushCloneEntry(host, entry);
-    handleCloneSessionEvent(host, entry, { type: "token_usage", usage: { input: 5, output: 2, cache: 0 } });
-    handleCloneSessionEvent(host, entry, { type: "turn_completed" });
-
-    await flushCloneEntry(host, entry);
-    handleCloneSessionEvent(host, entry, { type: "token_usage_status", status: "unavailable" });
-    handleCloneSessionEvent(host, entry, { type: "turn_completed" });
-
-    await flushCloneEntry(host, entry);
-    handleCloneSessionEvent(host, entry, { type: "turn_completed" });
-
-    await flushCloneEntry(host, entry);
-    handleCloneSessionEvent(host, entry, { type: "turn_completed", interrupted: true });
-
-    await flushCloneEntry(host, entry);
-    handleCloneSessionEvent(host, entry, { type: "turn_started" });
-    handleCloneSessionEvent(host, entry, { type: "turn_failed", reason: "boom" });
-
-    // Stuck-turn timeout -> stall_timeout
-    await flushCloneEntry(host, entry);
-    vi.advanceTimersByTime(5_100);
-
-    // Unexpected session_closed while busy -> abnormal_exit
-    const crashEntry = makeEntry("claude");
-    await flushCloneEntry(host, crashEntry);
-    handleCloneSessionEvent(host, crashEntry, { type: "session_closed", reason: "crashed" });
-
-    // Teardown while busy -> lifecycle_reset
-    const teardownEntry = makeEntry("claude");
-    await flushCloneEntry(host, teardownEntry);
-    const lifecycleHost: CloneLifecycleHost = {
-      store: { setCloneStatus: () => {}, getClone: () => null } as never,
-      broker: { revoke: () => {} } as never,
-      workspaceRootDir: "/tmp",
-      entries: new Map(),
-      inFlightStarts: new Map(),
-      inFlightHibernations: new Map(),
-      inFlightStops: new Map(),
-      gcTimers: new Map(),
-      clearEpochs: new Map(),
-      inactivityDeleteMs: 60_000,
-      maxLifetimeMs: 60_000,
-      eventHost: host,
-      isClosing: () => false,
-      entryKey: (a, h) => `${a}::${h}`,
-      resolveMainAgent: () => null,
-      openSession: async () => teardownEntry.session,
-      clearGcTimer: () => {},
-      wakeMainBot: () => {},
-      postCloneNoticeAndWake: async () => {},
-      wakeClone: async () => {},
-      recoverClone: async () => ({} as never),
-      deleteClone: async () => ({} as never),
-      hardDeleteClone: async () => ({} as never),
-      drainPendingOwnerDmDeletes: async () => {},
+    const sendAligned = (handle: string, text: string) => {
+      runtime.pullInbox("bot-parent", { isMain: true });
+      runtime.sendMessage("bot-parent", { isMain: true }, {
+        threadSeq: null,
+        text: `@${handle} ${text}`,
+      });
     };
-    await teardownCloneEntry(lifecycleHost, teardownEntry, { mode: "hibernate" });
+    try {
+      const c1 = await runtime.createClone("bot-parent", "paths");
+      const s1 = sessions[0]!;
+      // 1. completed (with token_usage)
+      sendAligned(c1.handle, "t1");
+      await vi.waitFor(() => expect(s1.sent).toHaveLength(1));
+      s1.emit({ type: "turn_started" });
+      s1.emit({ type: "token_usage", usage: { input: 5, output: 2, cache: 0 } });
+      s1.emit({ type: "turn_completed" });
+      await vi.waitFor(() => expect(ended).toHaveLength(1));
 
-    expect(ended.map((e) => e.endReason)).toEqual([
-      "completed",
-      "usage_unavailable",
-      "completed_no_usage",
-      "interrupted",
-      "errored",
-      "stall_timeout",
-      "abnormal_exit",
-      "lifecycle_reset",
-    ]);
-    expect(ended.every((e) => e.agentId === "bot-parent")).toBe(true);
+      // 2. usage_unavailable
+      sendAligned(c1.handle, "t2");
+      await vi.waitFor(() => expect(s1.sent).toHaveLength(2));
+      s1.emit({ type: "turn_started" });
+      s1.emit({ type: "token_usage_status", status: "unavailable" });
+      s1.emit({ type: "turn_completed" });
+      await vi.waitFor(() => expect(ended).toHaveLength(2));
+
+      // 3. completed_no_usage
+      sendAligned(c1.handle, "t3");
+      await vi.waitFor(() => expect(s1.sent).toHaveLength(3));
+      s1.emit({ type: "turn_started" });
+      s1.emit({ type: "turn_completed" });
+      await vi.waitFor(() => expect(ended).toHaveLength(3));
+
+      // 4. interrupted
+      sendAligned(c1.handle, "t4");
+      await vi.waitFor(() => expect(s1.sent).toHaveLength(4));
+      s1.emit({ type: "turn_started" });
+      s1.emit({ type: "turn_completed", interrupted: true });
+      await vi.waitFor(() => expect(ended).toHaveLength(4));
+
+      // 5. errored
+      sendAligned(c1.handle, "t5");
+      await vi.waitFor(() => expect(s1.sent).toHaveLength(5));
+      s1.emit({ type: "turn_started" });
+      s1.emit({ type: "turn_failed", reason: "boom" });
+      await vi.waitFor(() => expect(ended).toHaveLength(5));
+
+      // 6. stall_timeout
+      sendAligned(c1.handle, "t6");
+      await vi.waitFor(() => expect(s1.sent).toHaveLength(6));
+      s1.emit({ type: "turn_started" });
+      await vi.waitFor(() => expect(ended).toHaveLength(6));
+
+      // 7. abnormal_exit while busy
+      nextBackend = "claude";
+      const c2 = await runtime.createClone("bot-parent", "crash");
+      const s2 = sessions[1]!;
+      sendAligned(c2.handle, "t7");
+      await vi.waitFor(() => expect(s2.sent).toHaveLength(1));
+      s2.emit({ type: "turn_started" });
+      s2.emit({ type: "session_closed", reason: "crashed" });
+      await vi.waitFor(() => expect(ended).toHaveLength(7));
+
+      // 8. teardown while busy -> lifecycle_reset (or interrupted)
+      const c3 = await runtime.createClone("bot-parent", "teardown");
+      const s3 = sessions[2]!;
+      sendAligned(c3.handle, "t8");
+      await vi.waitFor(() => expect(s3.sent).toHaveLength(1));
+      s3.emit({ type: "turn_started" });
+      await runtime.hibernateAgentClones("bot-parent");
+      await vi.waitFor(() => expect(ended).toHaveLength(8));
+
+      expect(ended.map((e) => e.endReason)).toEqual([
+        "completed",
+        "usage_unavailable",
+        "completed_no_usage",
+        "interrupted",
+        "errored",
+        "stall_timeout",
+        "abnormal_exit",
+        "lifecycle_reset",
+      ]);
+      expect(ended.every((e) => e.agentId === "bot-parent")).toBe(true);
+    } finally {
+      await runtime.closeAll();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

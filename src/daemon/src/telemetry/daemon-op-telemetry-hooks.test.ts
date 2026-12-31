@@ -15,7 +15,7 @@ import { executeComputerPayload, type ComputerProxyController } from "../credent
 import { CredentialBroker } from "../credentials/credential-broker.js";
 import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
 import { PeerKeyPinStore } from "../clones/e2ee-trust.js";
-import { LocalCloneRuntime, adaptDaemonSessionForClone } from "../clones/runtime.js";
+import { LocalCloneRuntime } from "../clones/runtime.js";
 import { AgentProcessManager } from "../manager/manager-runtime.js";
 import { emitBotSteer, emitBotTtft, type DaemonOpEvent } from "./op-telemetry-buffer.js";
 
@@ -689,7 +689,6 @@ describe("Track 3 daemon op telemetry hooks", () => {
         stateDir: join(dir, "clones"),
         broker,
         idleTimeoutMs: 600_000,
-        sendRetryBaseMs: 500,
         ownerDmHttp: { fetchImpl: async () => new Response(null, { status: 404 }) },
         resolveMainAgent: () => ({
           handle: "Maia#6751",
@@ -705,21 +704,15 @@ describe("Track 3 daemon op telemetry hooks", () => {
         openSession: async () => {
           vi.advanceTimersByTime(120);
           const fakeClone = makeFakeSession("claude");
-          fakeClone.session.send = vi.fn(async (msg: { id?: string; delivery?: string }) => {
-            if (msg?.delivery === "steer_only") {
-              if (msg.id) lastSteerIds.push(msg.id);
-              vi.advanceTimersByTime(25);
-              if (steerMode === "refused") return { status: "rejected" as const, reason: "busy" };
-              if (steerMode === "throw") throw Object.assign(new Error("429"), { code: "429" });
-              return { status: steerMode };
-            }
-            return { status: "accepted" as const };
+          fakeClone.session.send = vi.fn(async (msg: { id?: string }) => {
+            if (msg?.id) lastSteerIds.push(msg.id);
+            vi.advanceTimersByTime(25);
+            if (steerMode === "refused") return { status: "rejected" as const, reason: "busy" };
+            if (steerMode === "throw") throw Object.assign(new Error("429"), { code: "429" });
+            return { status: steerMode };
           }) as never;
           cloneFakes.push(fakeClone);
-          return adaptDaemonSessionForClone(
-            { ...fakeClone.session, capabilities: { midTurnDelivery: "steer" } } as never,
-            { backendId: "claude" },
-          );
+          return fakeClone.session as never;
         },
         deliverToMain: () => true,
         onCloneTurnEnded: (ev) => cloneTurnEnds.push({ endReason: ev.endReason, durationMs: ev.durationMs }),
@@ -769,6 +762,7 @@ describe("Track 3 daemon op telemetry hooks", () => {
       steerMode = "throw";
       runtime.sendMessage("bot_j23", { isMain: true }, { threadSeq: null, text: `@${created.handle} steer 4` });
       await vi.advanceTimersByTimeAsync(30);
+      steerMode = "accepted";
 
       // Complete turn 1 -> dirty steer messages launch turn 2 (warm TTFT).
       fakeClone.push({ type: "turn_completed", turnId: "ct1", commandIds: ["c1"], result: { outcome: "completed" } });
@@ -793,7 +787,7 @@ describe("Track 3 daemon op telemetry hooks", () => {
       coldClone.push({ type: "turn_completed", turnId: "ct3", commandIds: ["c3"], result: { outcome: "completed" } });
       await vi.advanceTimersByTimeAsync(10);
 
-      // Hibernate again -> cold wake fails before output -> retry after backoff must NOT re-bill spawn + backoff.
+      // Hibernate again -> cold wake fails before output -> next turn on warm session must NOT re-bill spawn.
       await runtime.hibernateAgentClones("bot_j23");
       runtime.sendMessage("bot_j23", { isMain: true }, { threadSeq: null, text: `@${created.handle} fail then ok` });
       await vi.advanceTimersByTimeAsync(150);
@@ -802,9 +796,16 @@ describe("Track 3 daemon op telemetry hooks", () => {
       retryClone.push({
         type: "turn_completed",
         turnId: "ct4",
-        result: { outcome: "failed", error: { message: "err" } },
+        commandIds: [],
+        result: { outcome: "failed", error: { code: "runtime_error", message: "err", retryable: false } },
       });
-      await vi.advanceTimersByTimeAsync(600);
+      await vi.advanceTimersByTimeAsync(10);
+      runtime.pullInbox("bot_j23", { isMain: true });
+      runtime.sendMessage("bot_j23", { isMain: true }, {
+        threadSeq: null,
+        text: `@${created.handle} retry ok`,
+      });
+      await vi.advanceTimersByTimeAsync(20);
       retryClone.push({ type: "turn_started", turnId: "ct5", commandIds: ["c5"] });
       await vi.advanceTimersByTimeAsync(35);
       retryClone.push({ type: "assistant_message_delta", turnId: "ct5", text: "recovered" });
@@ -826,11 +827,9 @@ describe("Track 3 daemon op telemetry hooks", () => {
       expect(cloneEvents.filter((e) => e.name === BOT_STEER_EVENT).map((e) => [
         e.surface, e.target, e.outcome, e.errorCode ?? "",
       ])).toEqual([
-        ["local_clone", "mid_turn", "ok", ""],
         ["local_clone", "mid_turn", "cancelled", "steer_returned"],
-        ["local_clone", "mid_turn", "ok", ""],
-        ["local_clone", "mid_turn", "cancelled", "steer_returned"],
-        ["local_clone", "mid_turn", "cancelled", "steer_refused"],
+        ["local_clone", "mid_turn", "error", "steer_dropped"],
+        ["local_clone", "mid_turn", "error", "busy"],
         ["local_clone", "mid_turn", "error", "send_failed"],
       ]);
 

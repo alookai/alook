@@ -12,42 +12,85 @@ import {
   type SessionFactory,
 } from "./manager-trace-types.js";
 import { createSessionLifecycleHandlers } from "./manager-session-teardown.js";
+import { notifyMainSessionBoundary } from "./manager-trace-recorder.js";
 import { abortUnreadForAccountRollover } from "./manager-delivery-pipeline.js";
 import {
   hasCustomEndpointProvider,
   isSessionAccountMismatch,
   pinLaunchAccountEnv,
   tryActiveAccountId,
+  tryActiveSessionScope,
 } from "../accounts/account-env.js";
 import { runtimeModelName, type RuntimeConfig } from "../runtime-config.js";
 import { buildCliSystemPrompt } from "../drivers/system-prompt.js";
 
+const preopenedStarters = new WeakMap<
+  ActiveSpawnState,
+  (first: AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> }, pending?: AgentMsg[]) => void
+>();
+
+export function preopenWorkloadSession(host: ManagerRuntimeHost, agentId: string): Promise<void> {
+  if (host.shuttingDown) return Promise.reject(new Error("Agent manager is shutting down"));
+  try {
+    return Promise.resolve(spawnAgentSession(host, agentId, [], null, true));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
 export function spawnAgentSession(
-  host: ManagerRuntimeHost,
-  agentId: string,
-  messages: AgentMsg[],
-  resumeSessionId: string | null,
-): void {
+  host: ManagerRuntimeHost, agentId: string, messages: AgentMsg[], resumeSessionId: string | null, preopen = false,
+): Promise<void> | void {
   if (host.shuttingDown) return;
   const [initial, ...pending] = messages;
-  if (!initial) throw new Error(`AgentProcessManager: spawn for ${agentId} has no command`);
+  if (!preopen && !initial) throw new Error(`AgentProcessManager: spawn for ${agentId} has no command`);
+  const first = initial ? host.prepareDelivery(initial, agentId) : null;
+  if (!preopen && first) {
+    const existing = host.activeSpawnState.get(agentId);
+    const starter = existing?.preopened && !existing.started && existing.session
+      && !existing.torndown && !existing.superseded && host.sessions.get(agentId) === existing.session
+      ? preopenedStarters.get(existing) : undefined;
+    if (starter && existing?.session) {
+      preopenedStarters.delete(existing);
+      existing.launchMsg = first;
+      existing.initialUnreadLaunchId = first.includeWakeFooter && first.unreadLaunchId ? first.unreadLaunchId : null;
+      existing.spawnStartedAtMs = host.now();
+      host.dispatch({
+        type: "attach_session", agentId, sessionInstanceId: existing.session.sessionInstanceId, nowMs: host.now(),
+        turnSilence: host.workloads.get(agentId)?.turnSilenceOverride
+          ?? existing.session.snapshot().diagnostics?.turnSilence,
+      }, existing);
+      starter(first, pending);
+      return;
+    }
+  }
+  const workload = host.workloads.get(agentId);
+  const isClone = workload?.kind === "clone";
+  const hasUnreadPrep = Boolean(workload?.prepareUnreadDelivery ?? host.opts.prepareUnreadDelivery);
+  const supportsBatch = workload?.sessionSupportsBatchPreparation ?? host.opts.sessionSupportsBatchPreparation;
+  let driver: ReturnType<ManagerRuntimeOpts["driverFor"]>;
+  let base: ReturnType<ManagerRuntimeOpts["baseContextFor"]> | undefined;
   const abortSyncSpawn = (err: unknown): never => {
+    const voucher = base?.credentialProxy?.preMintedVoucher?.voucher;
+    if (voucher) {
+      try {
+        base?.credentialProxy?.broker.revoke(voucher);
+      } catch {}
+    }
     host.liveBackendIds.delete(agentId);
     for (const msg of messages) {
       if (msg.includeWakeFooter) host.notifyUnreadDropped(agentId, msg.unreadLaunchId);
     }
-    host.dispatch({ type: "exit", agentId, spawnFailureReason: "spawn_threw", stripInboxUnread: true });
+    if (!preopen) host.dispatch({ type: "exit", agentId, spawnFailureReason: "spawn_threw", stripInboxUnread: true });
     throw err;
   };
-  const first = host.prepareDelivery(initial);
-  const prompt = host.withFooter(first.text, first.includeWakeFooter);
-  let driver: ReturnType<ManagerRuntimeOpts["driverFor"]>;
-  let base: ReturnType<ManagerRuntimeOpts["baseContextFor"]>;
-  const sessionFactory = host.opts.sessionFactory;
+  const prompt = first ? host.withFooter(first.text, first.includeWakeFooter) : "";
+  const sessionFactory = workload?.sessionFactory ?? host.opts.sessionFactory;
   try {
-    driver = host.opts.driverFor(agentId, host.runtimeConfigs.get(agentId));
+    const requestedCfg = host.runtimeConfigs.get(agentId);
+    driver = workload?.driverFor ? workload.driverFor(requestedCfg) : host.opts.driverFor(agentId, requestedCfg);
     host.liveBackendIds.set(agentId, driver.id);
-    base = host.opts.baseContextFor(agentId);
+    base = workload?.baseContextFor ? workload.baseContextFor() : host.opts.baseContextFor(agentId);
     if (!sessionFactory) {
       throw new Error("AgentProcessManager: a public AgentSession factory is required");
     }
@@ -67,17 +110,23 @@ export function spawnAgentSession(
     mode: { kind: "default" },
   } as RuntimeConfig);
   const provider = runtimeConfig.runtime;
-  const timelineResolution = host.opts.timeline?.resolveResumeSession?.(agentId, provider);
-  const timelineSessionId = timelineResolution?.kind === "session"
-    ? timelineResolution.sessionId
-    : timelineResolution === undefined
-      ? host.opts.timeline?.resumeSessionId(agentId, provider)
-      : null;
-  const candidateSessionId =
-    resumeSessionId ??
-    host.resumeSessions.get(agentId) ??
-    timelineSessionId ??
-    base.config?.sessionId;
+  const cloneResume = workload?.resolveResumeSession?.(provider);
+  const timelineResolution = !isClone ? host.opts.timeline?.resolveResumeSession?.(agentId, provider) : undefined;
+  const timelineSessionId = !isClone
+    ? (timelineResolution?.kind === "session"
+      ? timelineResolution.sessionId
+      : timelineResolution === undefined
+        ? host.opts.timeline?.resumeSessionId(agentId, provider)
+        : null)
+    : (cloneResume?.sessionId ?? null);
+  const candidateSessionId = isClone && cloneResume !== undefined
+    ? (cloneResume.sessionId ?? undefined)
+    : (
+        resumeSessionId ??
+        host.resumeSessions.get(agentId) ??
+        timelineSessionId ??
+        base.config?.sessionId
+      );
   const blockedByBarrier = timelineResolution?.kind === "barrier"
     && (
       timelineResolution.type !== "stall_recovery"
@@ -100,15 +149,33 @@ export function spawnAgentSession(
     throw abortSyncSpawn(err);
   }
   const { accountId: launchAccountId, sessionScope: launchSessionScope, hasError: hasAccountError } = pinnedAccount;
-  const blockedByAccountMismatch = timelineResolution !== undefined
+  const preLaunchScopeRes = !hasAccountError && launchSessionScope === undefined
+    ? tryActiveSessionScope(host.opts.activeSessionScopeFor, driver.id, {
+        hasCustomEndpoint,
+        ...(runtimeConfig.envVars ? { userEnv: runtimeConfig.envVars } : {}),
+      })
+    : { ok: true as const, scope: launchSessionScope };
+  const effectiveSessionScope = launchSessionScope ?? (preLaunchScopeRes.ok ? preLaunchScopeRes.scope : undefined);
+  const recordedOwner = isClone && cloneResume
+    ? {
+        sessionId: cloneResume.sessionId ?? undefined,
+        accountId: cloneResume.accountId,
+        sessionScope: cloneResume.sessionScope,
+      }
+    : timelineResolution?.sessionOwner;
+  const blockedByAccountMismatch = !hasAccountError
+    && (timelineResolution !== undefined || cloneResume !== undefined)
     && candidateSessionId !== undefined
     && isSessionAccountMismatch(
-      timelineResolution.sessionOwner,
+      recordedOwner,
       candidateSessionId,
       launchAccountId,
-      launchSessionScope,
+      effectiveSessionScope,
     );
-  if (blockedByAccountMismatch) host.resumeSessions.delete(agentId);
+  if (blockedByAccountMismatch) {
+    host.resumeSessions.delete(agentId);
+    if (isClone) workload.clearResumeSession?.();
+  }
   const sessionId = blockedByBarrier || blockedByExactFence || blockedByAccountMismatch
     ? undefined
     : candidateSessionId;
@@ -145,7 +212,19 @@ export function spawnAgentSession(
     agentId,
     session: null,
     sessionInstanceId: null,
+    preopened: preopen,
+    wasPreopened: preopen,
+    started: false,
+    ...(first ? { launchMsg: first } : {}),
+    ...(ctx.credentialProxy?.preMintedVoucher
+      ? {
+          revokeLaunchVoucher: () => {
+            ctx.credentialProxy!.broker.revoke(ctx.credentialProxy!.preMintedVoucher!.voucher);
+          },
+        }
+      : {}),
     hasEstablished: false,
+    resumedSessionId: sessionId ?? null,
     hasReportedSpawnFailure: false,
     suppressExitLog: false,
     handshakeTimer: null,
@@ -154,7 +233,12 @@ export function spawnAgentSession(
     discardEvents: false,
     stalledSessionIdAtLaunch,
     accountId: launchAccountId,
-    ...(launchSessionScope !== undefined ? { sessionScope: launchSessionScope } : {}),
+    ...(effectiveSessionScope !== undefined ? { sessionScope: effectiveSessionScope } : {}),
+    hasCustomEndpoint,
+    ...(runtimeConfig.envVars ? { userEnv: runtimeConfig.envVars } : {}),
+    configuredModel: runtimeModelName(runtimeConfig) ?? null,
+    observedModel: null,
+    workingSince: null,
     spawnFailureReason: null,
     terminationSemantics: null,
     hadActiveTurnAtInterrupt: false,
@@ -172,7 +256,7 @@ export function spawnAgentSession(
     turnWarmStartedAtMs: null,
     turnTtftRecorded: false,
     launchIdSnapshot: typeof ctx.launchId === "string" && ctx.launchId.length > 0 ? ctx.launchId : null,
-    initialUnreadLaunchId: first.includeWakeFooter && first.unreadLaunchId ? first.unreadLaunchId : null,
+    initialUnreadLaunchId: first?.includeWakeFooter && first.unreadLaunchId ? first.unreadLaunchId : null,
     nextTurnOrdinal: 1,
     activeSpan: null,
     timelineTurnOwner: null,
@@ -197,10 +281,14 @@ export function spawnAgentSession(
       agentId,
       driverId: driver.id,
       state,
-      first,
+      first: first ?? undefined,
       resumeSessionId: sessionId,
       canRecoverResetRequired: sessionId !== undefined
-        && (host.opts.timeline?.resolveResumeSession !== undefined || base.config?.sessionId !== sessionId),
+        && (
+          isClone
+          || host.opts.timeline?.resolveResumeSession !== undefined
+          || base.config?.sessionId !== sessionId
+        ),
     });
 
   const attach = (session: DaemonAgentSession) => {
@@ -256,10 +344,16 @@ export function spawnAgentSession(
     host.sessions.set(agentId, session);
     if (!hasAccountError) {
       const currentAccountId = tryActiveAccountId(host.opts.activeAccountIdFor, driver.id, hasCustomEndpoint);
-      if (currentAccountId !== undefined) {
-        if (currentAccountId === state.accountId) host.pendingAccountRollover.delete(agentId);
-        else host.pendingAccountRollover.add(agentId);
-      }
+      const postOpenScopeRes = tryActiveSessionScope(host.opts.activeSessionScopeFor, driver.id, {
+        hasCustomEndpoint,
+        ...(runtimeConfig.envVars ? { userEnv: runtimeConfig.envVars } : {}),
+      });
+      const accountSwitched = currentAccountId !== undefined && currentAccountId !== state.accountId;
+      const scopeSwitched = postOpenScopeRes.ok
+        && preLaunchScopeRes.ok
+        && postOpenScopeRes.scope !== state.sessionScope;
+      if (accountSwitched || scopeSwitched) host.pendingAccountRollover.add(agentId);
+      else if (currentAccountId !== undefined || postOpenScopeRes.ok) host.pendingAccountRollover.delete(agentId);
     }
     host.appliedRuntimeConfigs.set(agentId, runtimeConfig);
     const latestRuntimeConfig = host.runtimeConfigs.get(agentId);
@@ -279,22 +373,15 @@ export function spawnAgentSession(
       agentId,
       sessionInstanceId: session.sessionInstanceId,
       nowMs: host.now(),
-      turnSilence: session.snapshot().diagnostics?.turnSilence,
+      turnSilence: workload?.turnSilenceOverride ?? session.snapshot().diagnostics?.turnSilence,
     }, state);
     previousOwner?.pendingDeliverySpans.clear();
-    if (!hasAccountError && host.pendingAccountRollover.delete(agentId)) {
-      if (first.includeWakeFooter) {
-        abortUnreadForAccountRollover(host, agentId, session, first.unreadLaunchId);
-      } else {
-        if (!first.ephemeral) host.dispatch({ type: "queue_delivery", agentId, messages: [first] });
-        void host.restartForRuntimeConfig(agentId, session, { forgetSession: true });
-      }
-      return;
-    }
     const startAttachedSession = (
       launchMsg: AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> },
       deferOpenTurn = false,
     ) => {
+      state.started = true;
+      state.preopened = false;
       const startedSpan = deferOpenTurn ? null : host.openTurn(state);
       const commandId = launchMsg.id!;
       host.beginPendingDelivery(state, commandId, launchMsg, "idle", startedSpan, false);
@@ -317,13 +404,13 @@ export function spawnAgentSession(
           state.terminationSemantics = "idle_stop";
           state.suppressExitLog = true;
           state.hasReportedSpawnFailure = true;
-          host.opts.onAgentLocallyStopped?.({ agentId, reason: "stop" });
+          void notifyMainSessionBoundary(host, agentId, { locallyStopped: "stop" });
           void host.stopManagedSession(lifecycle);
           return;
         }
         if (receipt?.status === "rejected") {
           const reason = receipt.error?.code ?? receipt.reason;
-          if (tryArmResetRequiredRecovery(reason)) {
+          if (tryArmResetRequiredRecovery(reason, receipt.error?.message)) {
             void host.stopManagedSession(lifecycle);
             return;
           }
@@ -359,76 +446,101 @@ export function spawnAgentSession(
       }).catch((error: unknown) => {
         if (host.sessions.get(agentId) !== session || state.torndown || state.superseded
           || host.activeSpawnState.get(agentId) !== state) return;
+        const code = (error as { code?: string } | undefined)?.code ?? "spawn_threw";
+        const message = error instanceof Error ? error.message : String(error);
+        if (tryArmResetRequiredRecovery(String(code), message)) {
+          void host.stopManagedSession(lifecycle);
+          return;
+        }
         const rejectUnread = host.takeUnreadRejecter(agentId, state, commandId);
         host.settlePendingDelivery(state, commandId);
         host.closeTurn(state, startedSpan ?? state.activeSpan, { event: "turn_abort", abortCause: "start_rejected" });
         rejectUnread?.(false);
-        const code = (error as { code?: string } | undefined)?.code ?? "spawn_threw";
-        reportSpawnFailure(String(code), { message: String(error) });
+        const resetsAt = typeof (error as { resetsAt?: unknown } | undefined)?.resetsAt === "string"
+          ? (error as { resetsAt: string }).resetsAt
+          : undefined;
+        reportSpawnFailure(String(code), { message, ...(resetsAt ? { details: { resetsAt } } : {}) });
         void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
       });
     };
-    if (host.opts.prepareUnreadDelivery && first.includeWakeFooter) {
-      if (host.opts.sessionSupportsBatchPreparation) {
-        state.pendingUnreadMessages.set(first.id!, first);
-        startAttachedSession(first, true);
+    const abortIfBlocked = (
+      initialMsg: AgentMsg,
+      prepared?: Awaited<ReturnType<typeof host.runUnreadPreparation>>,
+    ) => {
+      if (state.torndown || state.superseded || host.activeSpawnState.get(agentId) !== state
+        || host.sessions.get(agentId) !== session || host.shuttingDown) {
+        if (prepared?.kind === "deliver") {
+          try {
+            (prepared.onRejected ?? prepared.onReturned)?.(false);
+          } catch {}
+        }
+        host.notifyUnreadDropped(agentId, initialMsg.unreadLaunchId);
+        void host.stopManagedSession(lifecycle);
+        return true;
+      }
+      if (!hasAccountError && host.pendingAccountRollover.delete(agentId)) {
+        abortUnreadForAccountRollover(host, agentId, session, initialMsg.unreadLaunchId, prepared);
+        return true;
+      }
+      return false;
+    };
+    const launchInitial = (
+      initialMsg: AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> }, extraPending?: AgentMsg[],
+    ) => {
+      state.launchMsg = initialMsg;
+      if (extraPending?.length) host.dispatch({ type: "queue_delivery", agentId, messages: extraPending });
+      if (!hasAccountError && host.pendingAccountRollover.delete(agentId)) {
+        if (initialMsg.includeWakeFooter) {
+          abortUnreadForAccountRollover(host, agentId, session, initialMsg.unreadLaunchId);
+        } else {
+          if (!initialMsg.ephemeral) host.dispatch({ type: "queue_delivery", agentId, messages: [initialMsg] });
+          void host.restartForRuntimeConfig(agentId, session, { forgetSession: true });
+        }
+        return;
+      }
+      if (!hasUnreadPrep || !initialMsg.includeWakeFooter) {
+        startAttachedSession(initialMsg);
+        return;
+      }
+      if (supportsBatch) {
+        state.pendingUnreadMessages.set(initialMsg.id!, initialMsg);
+        startAttachedSession(initialMsg, true);
         return;
       }
       host.enqueueDeliveryStep(agentId, async () => {
-        const isStaleOrClosed = () => (
-          state.torndown
-          || state.superseded
-          || host.activeSpawnState.get(agentId) !== state
-          || host.sessions.get(agentId) !== session
-          || host.shuttingDown
-        );
-        if (isStaleOrClosed()) {
-          host.notifyUnreadDropped(agentId, first.unreadLaunchId);
-          void host.stopManagedSession(lifecycle);
-          return;
-        }
-        if (!hasAccountError && host.pendingAccountRollover.delete(agentId)) {
-          abortUnreadForAccountRollover(host, agentId, session, first.unreadLaunchId);
-          return;
-        }
-        const prepared = await host.runUnreadPreparation(agentId, first, { delivery: "prompt" });
-        if (isStaleOrClosed()) {
-          host.notifyUnreadDropped(agentId, first.unreadLaunchId);
-          void host.stopManagedSession(lifecycle);
-          return;
-        }
-        if (!hasAccountError && host.pendingAccountRollover.delete(agentId)) {
-          abortUnreadForAccountRollover(host, agentId, session, first.unreadLaunchId, prepared);
-          return;
-        }
+        if (abortIfBlocked(initialMsg)) return;
+        const prepared = await host.runUnreadPreparation(agentId, initialMsg, { delivery: "prompt" });
+        if (abortIfBlocked(initialMsg, prepared)) return;
         if (prepared.kind === "skip") {
           state.terminationSemantics = "idle_stop";
           state.suppressExitLog = true;
           state.hasReportedSpawnFailure = true;
-          host.opts.onAgentLocallyStopped?.({ agentId, reason: "stop" });
+          void notifyMainSessionBoundary(host, agentId, { locallyStopped: "stop" });
           void host.stopManagedSession(lifecycle);
           try { prepared.onSkipped?.(); } catch {}
           return;
         }
         const finalFirst = host.prepareDelivery({
-          ...first,
-          id: first.id!,
-          text: prepared.text,
-          includeWakeFooter: prepared.includeWakeFooter,
-          preparedInput: undefined,
-        });
+          ...initialMsg, id: initialMsg.id!, text: prepared.text,
+          includeWakeFooter: prepared.includeWakeFooter, preparedInput: undefined,
+        }, agentId);
         try {
-          host.registerPreparedUnreadHooks(state, first.id!, first.unreadLaunchId, prepared);
+          host.registerPreparedUnreadHooks(state, initialMsg.id!, initialMsg.unreadLaunchId, prepared);
           startAttachedSession(finalFirst);
         } catch (error) {
-          const code = (error as { code?: string } | undefined)?.code ?? "spawn_threw";
-          reportSpawnFailure(String(code), { message: String(error) });
+          reportSpawnFailure(
+            String((error as { code?: string } | undefined)?.code ?? "spawn_threw"),
+            { message: String(error) },
+          );
           void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
         }
       });
+    };
+    if (preopen) {
+      preopenedStarters.set(state, launchInitial);
       return;
     }
-    startAttachedSession(first);
+    launchInitial(first!);
   };
 
   let created: ReturnType<SessionFactory>;
@@ -445,33 +557,46 @@ export function spawnAgentSession(
   }
   if (pending.length > 0) host.dispatch({ type: "queue_delivery", agentId, messages: pending });
   if (created && typeof (created as Promise<DaemonAgentSession>).then === "function") {
-    const factory = Promise.resolve(created).then(attach).catch((error) => {
-      failedOpen(error);
-      throw error;
-    });
-    const pendingFactory = factory.then(() => state.pendingStop, () => undefined);
-    state.pendingFactory = pendingFactory;
     let agentSpawns = host.pendingSpawns.get(agentId);
     if (!agentSpawns) {
       agentSpawns = new Set();
       host.pendingSpawns.set(agentId, agentSpawns);
     }
+    const spawnSlot: { pending?: Promise<void> } = {};
+    const clearPendingSpawn = () => {
+      if (!spawnSlot.pending) return;
+      agentSpawns.delete(spawnSlot.pending);
+      if (agentSpawns.size === 0 && host.pendingSpawns.get(agentId) === agentSpawns) {
+        host.pendingSpawns.delete(agentId);
+      }
+    };
+    const factory = Promise.resolve(created).then(attach).catch((error) => {
+      clearPendingSpawn();
+      failedOpen(error);
+      if (!isClone || preopen) throw error;
+    });
+    const pendingFactory = factory.then(() => state.pendingStop, () => undefined);
+    spawnSlot.pending = pendingFactory;
+    state.pendingFactory = pendingFactory;
     agentSpawns.add(pendingFactory);
     void pendingFactory
-      .finally(() => {
-        agentSpawns.delete(pendingFactory);
-        if (agentSpawns.size === 0 && host.pendingSpawns.get(agentId) === agentSpawns) {
-          host.pendingSpawns.delete(agentId);
-        }
-      })
+      .finally(clearPendingSpawn)
       .catch(() => {});
     host.sessionFactories.add(factory);
-    void factory.then(() => host.sessionFactories.delete(factory), () => {});
+    void factory.then(
+      () => host.sessionFactories.delete(factory),
+      () => {
+        if (isClone && !host.shuttingDown) host.sessionFactories.delete(factory);
+      },
+    );
+    if (!preopen) void factory.catch(() => {});
+    return factory;
   } else {
     try {
       attach(created as DaemonAgentSession);
     } catch (error) {
       failedOpen(error);
+      if (preopen) throw error;
     }
   }
 }

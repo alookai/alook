@@ -7,8 +7,8 @@ import { createDaemonBotSync } from "./daemon-bot-sync.js";
 import {
   createDaemonManagerOptions,
   createDaemonRouter,
-  createEffectiveActivitySync,
 } from "./daemon-manager-wiring.js";
+import { AgentProcessManager } from "../manager/manager-runtime.js";
 import { deliverToRegisteredAgent } from "./daemon-types.js";
 import { createDaemonCredentialProxyOptions, createDaemonLocalServices } from "./daemon-unread-wiring.js";
 import { registerDaemonWsHandlers } from "./daemon-ws-handlers.js";
@@ -184,20 +184,35 @@ function makeSyncHarness(options?: {
     livenessClear: vi.fn(),
   };
 
-  const rawSync = createEffectiveActivitySync({
-    isStopping: () => false,
+  let managerRef: AgentProcessManager | null = null;
+  const managerOpts = createDaemonManagerOptions({
+    opts: { driverFor: () => ({ id: "codex-cli" }) as never } as never,
+    resolvedCliPath: undefined,
+    workdirFor: () => "/tmp",
+    broker: {} as never,
+    proxyUrl: "http://127.0.0.1:0",
+    channel: { recordAgentActivity: vi.fn(), clearWaitingForPull: vi.fn() } as never,
+    inboxAckBeacons: { clearActiveTurn: vi.fn() } as never,
+    timeline: {} as never,
     telemetry: {
+      activeRuntimeTracker: { observeActivity: vi.fn(), checkpointWorker: vi.fn() },
       reportAgentActivity: spies.reportAgentActivity,
       refreshMachineQuota: spies.refreshMachineQuota,
       startActivityReassert: spies.startActivityReassert,
       stopActivityReassert: spies.stopActivityReassert,
+      handleProviderQuota: vi.fn(),
+      recordOpTelemetry: vi.fn(),
     } as never,
-    getManager: () => ({
-      agentActivity: () => parentActivity,
-      agentBackendId: () => "codex-cli",
-      agentCurrentModel: () => "gpt-5",
-      hasLiveSession: () => hasLiveSession,
-    } as never),
+    botSync: { hasBot: () => true } as never,
+    selfSleepScheduler: null,
+    diagnosticTrace: {} as never,
+    sessionFactory: vi.fn() as never,
+    prepareUnreadDelivery: vi.fn(),
+    emitBotAuditEvent: vi.fn(),
+    invalidateAgentUnreadBoundary: vi.fn(),
+    log: { child: () => ({}) } as never,
+    isStopping: () => false,
+    getManager: () => managerRef,
     getRouter: () => ({
       markLocallyStarted: spies.markLocallyStarted,
       markLocallyStopped: spies.markLocallyStopped,
@@ -207,26 +222,32 @@ function makeSyncHarness(options?: {
       observeActivity: spies.livenessObserve,
       clearAgent: spies.livenessClear,
     }),
-    getLocalClones: () => ({
-      hasWorkingClones: () => hasWorkingClones,
-      activeBackendId: () => null,
-      activeModel: () => null,
-    } as never),
   });
+  const manager = new AgentProcessManager(managerOpts);
+  managerRef = manager;
+  vi.spyOn(manager, "hasWorkingClones").mockImplementation(() => hasWorkingClones);
+  vi.spyOn(manager, "agentActivity").mockImplementation(() => parentActivity);
+  vi.spyOn(manager, "agentBackendId").mockImplementation(() => "codex-cli");
+  vi.spyOn(manager, "agentCurrentModel").mockImplementation(() => "gpt-5");
+  vi.spyOn(manager, "hasLiveSession").mockImplementation(() => hasLiveSession);
 
   const sync = Object.assign(
     (
       agentId: string,
       source: "parent" | "clone",
       parentStateOverride?: "idle" | "starting" | "running" | "stopping",
-      backendIdOverride?: never,
     ) => {
       if (source === "parent" && parentStateOverride !== undefined) {
         parentActivity = parentStateOverride;
       }
-      return rawSync(agentId, source, parentStateOverride, backendIdOverride);
+      return manager.emitEffectiveActivity(agentId, source, parentStateOverride);
     },
-    { clearAgent: rawSync.clearAgent },
+    {
+      clearAgent: (agentId: string) => {
+        manager.clearEffectiveActivity(agentId);
+        spies.livenessClear(agentId);
+      },
+    },
   );
 
   return {
@@ -912,7 +933,6 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       getRouter: () => null,
       getFollowWatchdog: () => null,
       workdirFor: () => "/tmp",
-      syncEffectiveActivity: vi.fn(),
       emitBotAuditEvent: vi.fn(),
       invalidateAgentUnreadBoundary: vi.fn(),
       prepareUnreadDelivery: vi.fn(),
@@ -1056,7 +1076,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     const setTokenUsageAvailability = vi.fn();
     const recordTokenUsage = vi.fn();
     const observeSuccessfulTurn = vi.fn();
-    const syncEffectiveActivity = vi.fn();
+    const reportAgentActivity = vi.fn();
     const observeTurnOutcome = vi.fn();
     const clearWaitingForPull = vi.fn();
     const recordAgentActivity = vi.fn();
@@ -1071,6 +1091,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       timeline: {} as never,
       telemetry: {
         activeRuntimeTracker: { observeActivity, checkpointWorker },
+        reportAgentActivity,
         syncDailyUsage,
         setTokenUsageAvailability,
         recordTokenUsage,
@@ -1086,7 +1107,6 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       getRouter: () => null,
       getFollowWatchdog: () => ({ observeTurnOutcome }) as never,
       workdirFor: () => "/tmp",
-      syncEffectiveActivity,
       emitBotAuditEvent: vi.fn(),
       invalidateAgentUnreadBoundary: vi.fn(),
       prepareUnreadDelivery: vi.fn(),
@@ -1095,14 +1115,22 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       sessionFactory: vi.fn() as never,
     });
 
-    managerOpts.onAgentActivity?.({ agentId: "bot-rm", state: "running" });
+    managerOpts.onWorkloadActivity?.({
+      workloadId: "bot-rm", ownerAgentId: "bot-rm", kind: "main", state: "running",
+      effectiveState: "running", mainState: "running", stateChanged: true, mainStateChanged: true,
+      backendId: null, model: null,
+    });
     expect(observeActivity).not.toHaveBeenCalled();
-    expect(syncEffectiveActivity).not.toHaveBeenCalled();
+    expect(reportAgentActivity).not.toHaveBeenCalled();
 
-    managerOpts.onAgentActivity?.({ agentId: "bot-rm", state: "idle" });
+    managerOpts.onWorkloadActivity?.({
+      workloadId: "bot-rm", ownerAgentId: "bot-rm", kind: "main", state: "idle",
+      effectiveState: "idle", mainState: "idle", stateChanged: true, mainStateChanged: true,
+      backendId: null, model: null,
+    });
     expect(clearActiveTurn).toHaveBeenCalledWith("bot-rm");
-    expect(observeActivity).toHaveBeenCalledWith("bot-rm", "idle", { backendId: null, model: null });
-    expect(syncEffectiveActivity).not.toHaveBeenCalled();
+    expect(observeActivity).toHaveBeenCalledWith("bot-rm", "idle", { backendId: null, model: null }, undefined);
+    expect(reportAgentActivity).not.toHaveBeenCalled();
 
     managerOpts.onTurnCompleted?.({
       agentId: "bot-rm",
@@ -1175,7 +1203,6 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       getRouter: () => null,
       getFollowWatchdog: () => ({ observeTurnOutcome }) as never,
       workdirFor: () => "/tmp",
-      syncEffectiveActivity: vi.fn(),
       emitBotAuditEvent,
       invalidateAgentUnreadBoundary: vi.fn(),
       prepareUnreadDelivery: vi.fn(),
@@ -1280,9 +1307,10 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     const clearActiveTurn = vi.fn();
     const observeRuntimeActivity = vi.fn();
     const recordAgentActivity = vi.fn();
-    const syncEffectiveActivity = vi.fn();
+    const reportAgentActivity = vi.fn();
     const clearMemoryTurn = vi.fn();
     const markLocallyStopped = vi.fn();
+    const observeWorkloadActivity = vi.fn();
 
     const managerOpts = createDaemonManagerOptions({
       opts: { driverFor: vi.fn() } as never,
@@ -1294,6 +1322,7 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       memoryTurnTracker: { clearAgent: clearMemoryTurn } as never,
       telemetry: {
         activeRuntimeTracker: { observeActivity: observeRuntimeActivity },
+        reportAgentActivity,
         handleProviderQuota: vi.fn(),
         recordOpTelemetry: vi.fn(),
       } as never,
@@ -1305,23 +1334,26 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       getRouter: () => ({ markLocallyStopped }) as never,
       getFollowWatchdog: () => null,
       workdirFor: () => "/tmp",
-      syncEffectiveActivity,
       emitBotAuditEvent: vi.fn(),
       invalidateAgentUnreadBoundary: vi.fn(),
       prepareUnreadDelivery: vi.fn(),
       resolvedCliPath: undefined,
-      selfSleepScheduler: { observeAgentActivity } as never,
+      selfSleepScheduler: { observeAgentActivity, observeWorkloadActivity } as never,
       sessionFactory: vi.fn() as never,
     });
 
-    managerOpts.onAgentActivity?.({ agentId: "bot-rm", state: "idle" });
+    managerOpts.onWorkloadActivity?.({
+      workloadId: "bot-rm", ownerAgentId: "bot-rm", kind: "main", state: "idle",
+      effectiveState: "idle", mainState: "idle", stateChanged: true, mainStateChanged: true,
+      backendId: null, model: null,
+    });
     managerOpts.onAgentLocallyStopped?.({ agentId: "bot-rm", reason: "stop" });
 
-    expect(observeAgentActivity).toHaveBeenCalledExactlyOnceWith("bot-rm", false);
+    expect(observeWorkloadActivity).toHaveBeenCalledExactlyOnceWith("bot-rm", false);
     expect(clearActiveTurn).toHaveBeenCalledExactlyOnceWith("bot-rm");
     expect(observeRuntimeActivity).toHaveBeenCalledTimes(1);
     expect(recordAgentActivity).toHaveBeenCalledExactlyOnceWith("bot-rm", "idle");
-    expect(syncEffectiveActivity).not.toHaveBeenCalled();
+    expect(reportAgentActivity).not.toHaveBeenCalled();
     expect(clearMemoryTurn).toHaveBeenCalledExactlyOnceWith("bot-rm");
     expect(markLocallyStopped).toHaveBeenCalledExactlyOnceWith("bot-rm");
   });
@@ -1681,6 +1713,9 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
         clearTokenUsageAvailability: vi.fn(),
         observeMainSession: vi.fn(),
         activeRuntimeTracker: { observeActivity: vi.fn(), checkpointWorker: vi.fn() },
+        reportAgentActivity: vi.fn(),
+        refreshMachineQuota: vi.fn(),
+        startActivityReassert: vi.fn(),
         stopActivityReassert: vi.fn(),
         observeSuccessfulTurn: vi.fn(),
         recordTurnEndReason: vi.fn(),
@@ -1699,7 +1734,6 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
         getEnrolledKey: () => "rk",
       } as never,
       localClones: { hibernateAgentClones, hasWorkingClones: () => false } as never,
-      syncEffectiveActivity: vi.fn(),
       selfSleepScheduler: null,
       diagnosticTrace: { source: null },
       emitBotAuditEvent: vi.fn(),

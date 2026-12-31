@@ -1,5 +1,7 @@
+import type { BuiltinBackendId } from "@alook/agent-driver";
 import { scrubAgentDriverDiagnosticText } from "@alook/agent-driver/host";
-import type { AgentActivityState, AgentModelReport } from "@alook/shared";
+import type { AgentActivityState, AgentModelReport, TurnEndReason } from "@alook/shared";
+import { hasCustomEndpointProvider } from "../accounts/account-env.js";
 import {
   isActivelyWorking,
   type AgentState,
@@ -300,6 +302,45 @@ export function logSessionEnded(
   host.log.info("agent session ended", { agentId, sessionId, reason });
 }
 
+export const isCloneWorkload = (host: ManagerRuntimeHost, agentId: string): boolean =>
+  host.workloads.get(agentId)?.kind === "clone";
+
+export function emitMainBotAuditEvent(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  event: Parameters<NonNullable<ManagerRuntimeHost["opts"]["onBotAuditEvent"]>>[1],
+  debugLabel: string,
+): void {
+  if (!host.opts.onBotAuditEvent || isCloneWorkload(host, agentId)) return;
+  try {
+    host.opts.onBotAuditEvent(agentId, event, {
+      sessionId: host.liveSessions.get(agentId) ?? null,
+      launchId: host.launchIds.get(agentId) ?? null,
+    });
+  } catch (err) {
+    host.log.debug(`audit emit failed (${debugLabel})`, { agentId, err: String(err) });
+  }
+}
+
+export function notifyMainSessionBoundary(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  opts: {
+    fenceTimeline?: boolean;
+    boundary?: Parameters<NonNullable<ManagerRuntimeHost["opts"]["onSessionBoundaryReset"]>>[1];
+    locallyStopped?: Parameters<NonNullable<ManagerRuntimeHost["opts"]["onAgentLocallyStopped"]>>[0]["reason"];
+    teardown?: Parameters<NonNullable<ManagerRuntimeHost["opts"]["onAgentTeardown"]>>[1];
+  },
+): Promise<void> {
+  if (isCloneWorkload(host, agentId)) return Promise.resolve();
+  if (opts.fenceTimeline) host.opts.timeline?.fenceSession(agentId);
+  if (opts.boundary) host.opts.onSessionBoundaryReset?.(agentId, opts.boundary);
+  if (opts.locallyStopped) host.opts.onAgentLocallyStopped?.({ agentId, reason: opts.locallyStopped });
+  return opts.teardown && host.opts.onAgentTeardown
+    ? Promise.resolve(host.opts.onAgentTeardown(agentId, opts.teardown)).catch(() => {})
+    : Promise.resolve();
+}
+
 export function emitErrorAudit(
   host: ManagerRuntimeHost,
   agentId: string,
@@ -307,25 +348,18 @@ export function emitErrorAudit(
   code: string,
   rawMessage: string,
 ): void {
-  if (!host.opts.onBotAuditEvent) return;
+  if (!host.opts.onBotAuditEvent || isCloneWorkload(host, agentId)) return;
   const stableCode = /^[A-Za-z0-9_.-]{1,100}$/.test(code) ? code : "runtime_error";
   const message = scrubAgentDriverDiagnosticText(rawMessage).slice(0, AUDIT_ERROR_MESSAGE_MAX_LEN);
-  const model = runtimeModelName(host.runtimeConfigs.get(agentId)) ?? null;
-  try {
-    host.opts.onBotAuditEvent(agentId, {
-      kind: "error",
-      payload: { scope, code: stableCode, message, model },
-    }, {
-      sessionId: host.liveSessions.get(agentId) ?? null,
-      launchId: host.launchIds.get(agentId) ?? null,
-    });
-  } catch (err) {
-    host.log.debug("audit emit failed (error)", { agentId, err: String(err) });
-  }
+  emitMainBotAuditEvent(host, agentId, {
+    kind: "error",
+    payload: { scope, code: stableCode, message, model: runtimeModelName(host.runtimeConfigs.get(agentId)) ?? null },
+  }, "error");
 }
 
 export function getInterruptedTurns(host: ManagerRuntimeHost): Array<{ agentId: string; sessionId: string | null }> {
   return Object.values(host.state.agents).filter((agent) => {
+    if (host.workloads.get(agent.agentId)?.kind === "clone") return false;
     const owner = host.activeSpawnState.get(agent.agentId);
     return agent.turnActive && !agent.recoveryAttempted && !agent.resetting && !owner?.discardEvents
       && !["owner_request", "idle_stop", "force_exit"].includes(owner?.terminationSemantics ?? "");
@@ -357,6 +391,108 @@ export function buildModelReport(host: ManagerRuntimeHost, agentId: string): Age
   };
 }
 
+export function emitWorkloadRuntimeError(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  owner: ActiveSpawnState,
+  info: {
+    backendId: BuiltinBackendId;
+    code: string;
+    message: string;
+    resetsAt?: string;
+    spawnStage?: string;
+    errno?: string;
+    notifyTurnFailed?: { beforeStart: boolean };
+  },
+): void {
+  const workload = host.workloads.get(agentId);
+  const cfg = host.appliedRuntimeConfigs.get(agentId) ?? host.runtimeConfigs.get(agentId);
+  const hasCustomEndpoint = owner.hasCustomEndpoint ?? hasCustomEndpointProvider(cfg);
+  try {
+    host.opts.onRuntimeError?.({
+      agentId: workload?.ownerAgentId ?? agentId, backendId: info.backendId,
+      code: info.code, message: info.message, accountId: owner.accountId, hasCustomEndpoint,
+      ...(info.resetsAt ? { resetsAt: info.resetsAt } : {}),
+      ...(info.spawnStage ? { spawnStage: info.spawnStage } : {}),
+      ...(info.errno ? { errno: info.errno } : {}),
+    });
+    if (info.notifyTurnFailed) {
+      workload?.callbacks?.onTurnFailed?.({
+        backendId: info.backendId, code: info.code, reason: info.message,
+        ...(info.resetsAt ? { resetsAt: info.resetsAt } : {}),
+        beforeStart: info.notifyTurnFailed.beforeStart, hasCustomEndpoint,
+      });
+    }
+  } catch {}
+}
+
+export function emitWorkloadTurnEnded(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  info: {
+    backendId: BuiltinBackendId | null;
+    endReason: TurnEndReason;
+    errorCode?: string;
+    durationMs: number;
+    emitTurnEnded?: boolean;
+    op?: { outcome: "ok" | "error" | "timeout" | "cancelled"; spawn?: boolean; errorCode?: string };
+  },
+): void {
+  const workload = host.workloads.get(agentId);
+  const isClone = workload?.kind === "clone";
+  if (info.emitTurnEnded !== false) {
+    try {
+      host.opts.onTurnEnded?.(
+        workload?.cloneHandle
+          ? {
+              agentId: workload.ownerAgentId, cloneHandle: workload.cloneHandle,
+              backendId: info.backendId, endReason: info.endReason, durationMs: info.durationMs,
+              ...(info.errorCode ? { errorCode: info.errorCode } : {}),
+            }
+          : { agentId, endReason: info.endReason },
+      );
+    } catch {}
+  }
+  if (!info.op) return;
+  const opErrorCode = info.op.errorCode ?? info.errorCode;
+  try {
+    host.opts.onOpTelemetry?.({
+      kind: "operation", name: "daemon.agent_turn", surface: info.backendId ?? "unknown",
+      target: info.op.spawn ? (isClone ? "clone_spawn" : "spawn") : (isClone ? "clone_turn" : "bot_turn"),
+      outcome: info.op.outcome, endReason: info.endReason, durationMs: info.durationMs,
+      ...(opErrorCode ? { errorCode: opErrorCode } : {}),
+    });
+  } catch {}
+}
+
+export function publishWorkloadActivity(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  prevActivity: AgentActivityState | undefined,
+  nextActivity: AgentActivityState,
+  opts: {
+    backendId?: BuiltinBackendId | null;
+    model?: string | null;
+    emitIdleSettled?: boolean;
+  } = {},
+): void {
+  const workload = host.workloads.get(agentId);
+  const isClone = workload?.kind === "clone";
+  const owner = host.activeSpawnState.get(agentId);
+  const backendId = opts.backendId !== undefined ? opts.backendId : (host.liveBackendIds.get(agentId) ?? null);
+  const model = opts.model !== undefined ? opts.model : (owner?.observedModel ?? owner?.configuredModel ?? null);
+  host.emitEffectiveActivity(workload?.ownerAgentId ?? agentId, isClone ? "clone" : "parent",
+    isClone ? undefined : nextActivity, { workloadId: agentId, state: nextActivity, backendId, model });
+  if (isClone) {
+    if ((prevActivity === "running") !== (nextActivity === "running")) {
+      workload.callbacks?.onActivityChange?.(nextActivity === "running", { backendId, model });
+    }
+    if (opts.emitIdleSettled && nextActivity === "idle") workload.callbacks?.onIdleSettled?.();
+  } else {
+    host.opts.onAgentActivity?.({ agentId, state: nextActivity });
+  }
+}
+
 export function buildStatusProjection(host: ManagerRuntimeHost, nowMs: number): Array<{
   agentId: string;
   status: AgentStatus;
@@ -366,13 +502,32 @@ export function buildStatusProjection(host: ManagerRuntimeHost, nowMs: number): 
   sinceProgressMs: number;
   stoppingSince: number | null;
 }> {
-  return Object.values(host.state.agents).map((a) => ({
-    agentId: a.agentId,
-    status: a.status,
-    derivedActivity: deriveActivity(a),
-    turnActive: a.turnActive,
-    inbox: a.inbox.length,
-    sinceProgressMs: nowMs - a.lastProgressAt,
-    stoppingSince: a.stoppingSince,
-  }));
+  const workingOwners = new Set<string>();
+  for (const [wid, spec] of host.workloads) {
+    if (spec.kind === "clone" && host.state.agents[wid] && deriveActivity(host.state.agents[wid]!) === "running") {
+      workingOwners.add(spec.ownerAgentId);
+    }
+  }
+  const out = Object.values(host.state.agents)
+    .filter((a) => host.workloads.get(a.agentId)?.kind !== "clone")
+    .map((a) => {
+      const hasWorkingClone = workingOwners.has(a.agentId);
+      return {
+        agentId: a.agentId,
+        status: a.status,
+        derivedActivity: hasWorkingClone ? "running" : deriveActivity(a),
+        turnActive: hasWorkingClone || a.turnActive,
+        inbox: a.inbox.length,
+        sinceProgressMs: nowMs - a.lastProgressAt,
+        stoppingSince: a.stoppingSince,
+      };
+    });
+  for (const ownerId of workingOwners) {
+    if (out.some((entry) => entry.agentId === ownerId)) continue;
+    out.push({
+      agentId: ownerId, status: "running", derivedActivity: "running",
+      turnActive: true, inbox: 0, sinceProgressMs: 0, stoppingSince: null,
+    });
+  }
+  return out;
 }

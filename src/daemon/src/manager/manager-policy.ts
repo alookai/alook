@@ -47,7 +47,20 @@ export function reduceManager(state: ManagerState, event: ManagerEvent): ReduceR
       return onSessionActivity(state, event);
 
     case "register":
-      return withAgent(state, event.agentId, (a) => a ?? freshAgent(event.agentId), []);
+      return withAgent(
+        state,
+        event.agentId,
+        (a) => {
+          const base = a ?? freshAgent(event.agentId);
+          if (event.idleTimeoutMs === undefined && event.dailyMemoryReset === undefined) return base;
+          return {
+            ...base,
+            ...(event.idleTimeoutMs !== undefined ? { idleTimeoutMs: event.idleTimeoutMs } : {}),
+            ...(event.dailyMemoryReset !== undefined ? { dailyMemoryReset: event.dailyMemoryReset } : {}),
+          };
+        },
+        [],
+      );
 
     case "wake":
       return onWake(state, event.agentId, event.message);
