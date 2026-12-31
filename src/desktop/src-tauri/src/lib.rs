@@ -98,6 +98,8 @@ mod windows_startup_state;
 
 #[cfg(desktop)]
 mod updater;
+#[cfg(desktop)]
+mod updater_error;
 
 #[cfg(desktop)]
 mod zoom;
