@@ -45,6 +45,33 @@ export type BotTelemetrySurface = (typeof BOT_TELEMETRY_SURFACES)[number]
 export type BotTtftTarget = (typeof BOT_TTFT_TARGETS)[number]
 export type BotSteerTarget = (typeof BOT_STEER_TARGETS)[number]
 
+export const MACHINE_SSH_ENROLL_EVENT = "machine.ssh_enroll" as const
+export const MACHINE_SSH_ENROLL_SURFACES = ["pair_sheet"] as const
+export const MACHINE_SSH_ENROLL_TARGETS = ["ssh_config", "known_hosts", "manual"] as const
+export const MACHINE_SSH_ENROLL_ERROR_CODES = [
+  "",
+  "busy",
+  "cancelled",
+  "ssh_unavailable",
+  "invalid_target",
+  "unknown_host_key",
+  "host_key_changed",
+  "auth_required",
+  "connection_failed",
+  "unsupported_platform",
+  "download_failed",
+  "install_failed",
+  "manifest_failed",
+  "run_not_found",
+  "activation_failed",
+  "untrusted_server_url",
+  "token_failed",
+  "unknown",
+] as const
+export type MachineSshEnrollSurface = (typeof MACHINE_SSH_ENROLL_SURFACES)[number]
+export type MachineSshEnrollTarget = (typeof MACHINE_SSH_ENROLL_TARGETS)[number]
+export type MachineSshEnrollErrorCode = (typeof MACHINE_SSH_ENROLL_ERROR_CODES)[number]
+
 export type AnalyticsEventKind = (typeof ANALYTICS_EVENT_KINDS)[number]
 export type AnalyticsEventOutcome = (typeof ANALYTICS_EVENT_OUTCOMES)[number]
 export type AnalyticsClientType = (typeof ANALYTICS_CLIENT_TYPES)[number]
@@ -267,6 +294,16 @@ export function parseAnalyticsEvent(
       || !(BOT_TELEMETRY_SURFACES as readonly string[]).includes(surface)
       || !(BOT_STEER_TARGETS as readonly string[]).includes(target)
       || outcome === ""
+    ) {
+      return null
+    }
+  } else if (r.name === MACHINE_SSH_ENROLL_EVENT) {
+    if (
+      r.kind !== "operation"
+      || !(MACHINE_SSH_ENROLL_SURFACES as readonly string[]).includes(surface)
+      || !(MACHINE_SSH_ENROLL_TARGETS as readonly string[]).includes(target)
+      || outcome === ""
+      || !(MACHINE_SSH_ENROLL_ERROR_CODES as readonly string[]).includes(errorCode)
     ) {
       return null
     }

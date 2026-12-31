@@ -266,4 +266,31 @@ describe("unified analytics contract", () => {
       expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
     }
   })
+
+  it("enforces strict 0-PII allowlist for machine.ssh_enroll events", () => {
+    const defaults = {
+      actorId: "u_123",
+      clientType: "desktop" as const,
+      platform: "macos" as const,
+      appVersion: "0.1.125",
+    }
+    const base = { kind: "operation", name: "machine.ssh_enroll", surface: "pair_sheet" }
+    const valid = [
+      { ...base, target: "ssh_config", outcome: "ok", durationMs: 1420 },
+      { ...base, target: "known_hosts", outcome: "error", errorCode: "host_key_changed", durationMs: 310 },
+      { ...base, target: "manual", outcome: "error", errorCode: "untrusted_server_url", durationMs: 50 },
+      { ...base, target: "ssh_config", outcome: "error", errorCode: "busy", durationMs: 12 },
+    ]
+    for (const ev of valid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).not.toBeNull()
+
+    const invalid = [
+      { ...base, target: "prod-gpu-01", outcome: "ok" },
+      { ...base, target: "10.0.1.42", outcome: "ok" },
+      { ...base, surface: "other_surface", target: "manual", outcome: "ok" },
+      { ...base, target: "manual", outcome: "error", errorCode: "permission_denied_ubuntu" },
+      { ...base, kind: "interaction", target: "ssh_config", outcome: "ok" },
+      { ...base, target: "ssh_config" },
+    ]
+    for (const ev of invalid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).toBeNull()
+  })
 })

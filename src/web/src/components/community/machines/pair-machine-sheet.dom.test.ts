@@ -97,6 +97,7 @@ import {
   PairMachineSheet,
   PairMachineSteps,
 } from "./pair-machine-sheet"
+import { resetDesktopSshSupportForTest } from "@/lib/community/desktop-ssh-remote"
 import * as analyticsFoundation from "@/lib/analytics-foundation"
 import { tid } from "@/lib/community/testids"
 
@@ -115,6 +116,7 @@ const renderSheet = (overrides: Partial<React.ComponentProps<typeof PairMachineS
 describe("PairMachineSheet desktop daemon integration", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    resetDesktopSshSupportForTest()
     vi.stubGlobal("location", { origin: "https://alook.ai" })
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === "(prefers-reduced-motion: reduce)", media: query,
@@ -730,5 +732,57 @@ describe("portable pairing commands", () => {
     await act(async () => { await Promise.resolve() })
     expect(renderer.getByTestId(tid.machinePairMobileGuide)).toBeInTheDocument()
     expect(mocks.apiFetch).not.toHaveBeenCalled()
+  })
+
+  it("silently hides Remote SSH on N-1 shells and reconnects offline SSH hosts with machineId", async () => {
+    resetDesktopSshSupportForTest()
+    mocks.isTauri.mockReturnValue(true)
+    mocks.isDesktop.mockReturnValue(true)
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "ssh_discover_hosts") throw new Error("Command ssh_discover_hosts not found")
+      return { available: true, reason: null, nodeVersion: "22.14.0" }
+    })
+
+    const outdated = renderSheet({ pendingTokenId: "cmt_existing" })
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("ssh_discover_hosts"))
+    expect(outdated.queryByRole("tab", { name: "Remote SSH" })).toBeNull()
+    expect(mocks.toastError).not.toHaveBeenCalled()
+    outdated.unmount()
+
+    resetDesktopSshSupportForTest()
+    const user = setupUser()
+    mocks.apiFetch.mockImplementation(async (path: string) => ({
+      tokenId: path.endsWith("/reconnect") ? "cmt_reconnected_0123456789abcdef" : "cmt_pair_0123456789abcdef01234567",
+    }))
+    mocks.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "daemon_runtime_capability") return { available: true, reason: null, nodeVersion: "22.14.0" }
+      if (cmd === "ssh_discover_hosts") {
+        const host = {
+          alias: "prod-gpu-01", hostname: "10.0.1.42", user: "ubuntu",
+          port: 22, source: "ssh_config", hasProxy: false,
+        }
+        return { sshAvailable: true, hosts: [host] }
+      }
+      return { ok: true, runId: args?.runId }
+    })
+
+    const renderer = renderSheet({
+      pendingTokenId: "cmt_pair_existing",
+      existingMachines: [{ id: "cm_off_gpu", hostname: "prod-gpu-01", displayName: "Prod GPU", status: "offline" }],
+    })
+    await user.click(await renderer.findByRole("tab", { name: "Remote SSH" }))
+    await user.click(await renderer.findByRole("button", { name: "Reconnect" }))
+
+    await waitFor(() => {
+      expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/machines/cm_off_gpu/reconnect", expect.anything())
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        "ssh_remote_pair_prepare",
+        expect.objectContaining({ target: "prod-gpu-01", machineId: "cm_off_gpu" }),
+      )
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        "ssh_remote_pair_activate",
+        expect.objectContaining({ machineKey: "cmt_reconnected_0123456789abcdef", machineId: "cm_off_gpu" }),
+      )
+    })
   })
 })

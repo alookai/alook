@@ -1,80 +1,9 @@
 "use client"
 
-import * as msg from "#paraglide/messages"
-import { common_action_done } from "#paraglide/messages/common_action_done"
-import { common_or } from "#paraglide/messages/common_or"
-import { common_status_online } from "#paraglide/messages/common_status_online"
-import { community_bots_trigger_connected } from "#paraglide/messages/community_bots_trigger_connected"
-import {
-  community_machines_mobile_computer_nearby,
-} from "#paraglide/messages/community_machines_mobile_computer_nearby"
-import {
-  community_machines_pair_agent_step_title,
-} from "#paraglide/messages/community_machines_pair_agent_step_title"
-import {
-  community_machines_pair_any_local_agent,
-} from "#paraglide/messages/community_machines_pair_any_local_agent"
-import {
-  community_machines_pair_auto_connect_desc,
-} from "#paraglide/messages/community_machines_pair_auto_connect_desc"
-import {
-  community_machines_pair_connected_ready,
-} from "#paraglide/messages/community_machines_pair_connected_ready"
-import { community_machines_pair_help_intro } from "#paraglide/messages/community_machines_pair_help_intro"
-import {
-  community_machines_pair_help_privacy_desc,
-} from "#paraglide/messages/community_machines_pair_help_privacy_desc"
-import {
-  community_machines_pair_help_privacy_title,
-} from "#paraglide/messages/community_machines_pair_help_privacy_title"
-import { community_machines_pair_method_aria } from "#paraglide/messages/community_machines_pair_method_aria"
-import {
-  community_machines_pair_mobile_install_desc,
-} from "#paraglide/messages/community_machines_pair_mobile_install_desc"
-import {
-  community_machines_pair_node_requirement,
-} from "#paraglide/messages/community_machines_pair_node_requirement"
-import { community_machines_pair_paste_into } from "#paraglide/messages/community_machines_pair_paste_into"
-import { community_machines_pair_platforms } from "#paraglide/messages/community_machines_pair_platforms"
-import {
-  community_machines_pair_preparing_command,
-} from "#paraglide/messages/community_machines_pair_preparing_command"
-import {
-  community_machines_pair_preparing_prompt,
-} from "#paraglide/messages/community_machines_pair_preparing_prompt"
-import { community_machines_pair_prompt_label } from "#paraglide/messages/community_machines_pair_prompt_label"
-import { community_machines_pair_tab_agent } from "#paraglide/messages/community_machines_pair_tab_agent"
-import { community_machines_pair_tab_manual } from "#paraglide/messages/community_machines_pair_tab_manual"
-import { community_machines_pair_terminal_app } from "#paraglide/messages/community_machines_pair_terminal_app"
-import { community_machines_pair_terminal_dot } from "#paraglide/messages/community_machines_pair_terminal_dot"
-import {
-  community_machines_pair_terminal_enter_suffix,
-} from "#paraglide/messages/community_machines_pair_terminal_enter_suffix"
-import {
-  community_machines_pair_terminal_help_trigger,
-} from "#paraglide/messages/community_machines_pair_terminal_help_trigger"
-import {
-  community_machines_pair_terminal_key_type,
-} from "#paraglide/messages/community_machines_pair_terminal_key_type"
-import { download_platform_linux } from "#paraglide/messages/download_platform_linux"
-import { download_platform_macos } from "#paraglide/messages/download_platform_macos"
-import {
-  community_machines_pair_terminal_powershell_app,
-} from "#paraglide/messages/community_machines_pair_terminal_powershell_app"
-import { community_machines_pair_terminal_press } from "#paraglide/messages/community_machines_pair_terminal_press"
-import {
-  community_machines_pair_terminal_press_the,
-} from "#paraglide/messages/community_machines_pair_terminal_press_the"
-import {
-  community_machines_pair_terminal_return_suffix,
-} from "#paraglide/messages/community_machines_pair_terminal_return_suffix"
-import {
-  community_machines_pair_terminal_type_comma,
-} from "#paraglide/messages/community_machines_pair_terminal_type_comma"
-import { download_platform_windows } from "#paraglide/messages/download_platform_windows"
+import * as m from "#paraglide/messages"
 import { PresenceStatus } from "../presence-status"
 import { useCreateAtom } from "@tanstack/react-store";
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useState } from "react"
@@ -127,10 +56,13 @@ import { tid } from "@/lib/community/testids"
 import { OWNER_ED25519_PUBKEY_RE } from "@alook/shared/owner-auth"
 import { isLocalServiceEnvironment, WS_DO_PORT_DEFAULT } from "@/lib/utils"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { communityKeys } from "@/lib/query-keys"
 import { websocketUrl } from "@/lib/websocket-url"
+import { useDesktopSshDiscovery, type ExistingSshMachineRef } from "@/lib/community/desktop-ssh-remote"
+import { RemoteSshPairPanelLazy } from "./remote-ssh-pair-panel-lazy"
 
 const MachinePairMessageDiagram = createPreloadableLazy(
-  () => import("./machine-pair-message-diagram").then((m) => m.MachinePairMessageDiagram),
+  () => import("./machine-pair-message-diagram").then((mod) => mod.MachinePairMessageDiagram),
   () => <div aria-hidden className="rounded-lg bg-muted/50 p-4"><div className="aspect-360/184" /></div>, { silent: true },
 ).Component
 
@@ -206,6 +138,7 @@ export function PairMachineSheet({
   connectedHostname,
   mode = { kind: "pair" },
   daemonVersion = null,
+  existingMachines,
   onLimitReached,
 }: {
   open: boolean
@@ -215,9 +148,13 @@ export function PairMachineSheet({
   connectedHostname: string | null
   mode?: PairMachineSheetMode
   daemonVersion?: string | null
+  existingMachines?: readonly ExistingSshMachineRef[]
   onLimitReached?: () => void
 }) {
   const isReconnect = mode.kind === "reconnect"
+  const queryClient = useQueryClient()
+  const knownMachines = existingMachines
+    ?? queryClient.getQueryData<{ machines?: readonly ExistingSshMachineRef[] }>(communityKeys.machines())?.machines
   const origin = useCommunityMutationOrigin()
   const openKey = mode.kind === "reconnect" ? `reconnect:${mode.machineId}` : "pair"
   const source = useCommunityViewSource(`machine-pair:${openKey}`, open)
@@ -264,9 +201,9 @@ export function PairMachineSheet({
       ? getErrorMessage(generation.error, "Couldn't generate a key.")
       : null
   const mutateGeneration = generation.mutateAsync
-  const generate = useCallback(async () => {
+  const generate = useCallback(async (): Promise<string | null> => {
     const assert = source.tryCapture()
-    if (!assert) return
+    if (!assert) return null
     setPendingTokenId(null)
     try {
       const token = origin.begin().token
@@ -274,11 +211,13 @@ export function PairMachineSheet({
       const result = await mutateGeneration({ token, assert })
       assert()
       setPendingTokenId(result.tokenId)
+      return result.tokenId
     } catch (error) {
-      try { assert() } catch { return }
+      try { assert() } catch { return null }
       if (isApiErrorCode(error, "MACHINE_LIMIT_REACHED") && onLimitReached) {
         onLimitReached()
       }
+      return null
     }
   }, [mutateGeneration, source, origin, setPendingTokenId, onLimitReached])
   const generatedForKey = useCreateAtom<{ key: string; signal: AbortSignal } | null>(null)
@@ -335,10 +274,29 @@ export function PairMachineSheet({
   }
 
 
-  const [tabOverride, setTabOverride] = useState<"agent" | "manual" | null>(null)
+  const sshDiscovery = useDesktopSshDiscovery(open && desktopNative && source.online)
+  const showRemoteSshTab = desktopNative && sshDiscovery.data?.sshAvailable === true
+  const ensureTokenForSsh = useCallback(async (targetMachineId?: string): Promise<string | null> => {
+    if (!targetMachineId) return pendingTokenId ?? (await generate())
+    if (mode.kind === "reconnect" && mode.machineId === targetMachineId && pendingTokenId) return pendingTokenId
+    const assert = source.tryCapture()
+    if (!assert) return null
+    try {
+      const token = origin.begin().token
+      assert()
+      const res = await origin.runWith(
+        token,
+        (opts) => webSdk.machines.reconnect(targetMachineId, opts),
+        { signal: assert.signal, assertActive: assert },
+      )
+      assert()
+      return res.tokenId
+    } catch { return null }
+  }, [generate, mode, origin, pendingTokenId, source])
+  const [tabOverride, setTabOverride] = useState<"agent" | "manual" | "remote-ssh" | null>(null)
   const [promptCopied, setPromptCopied] = useState(false)
   const defaultTab: "agent" | "manual" = desktopNative ? "manual" : "agent"
-  const activeTab = tabOverride ?? defaultTab
+  const activeTab = tabOverride === "remote-ssh" && !showRemoteSshTab ? defaultTab : (tabOverride ?? defaultTab)
   const agentPrompt = command ? buildPairMachineAgentPrompt(command, isReconnect) : ""
 
   const copyAgentPrompt = async () => {
@@ -387,18 +345,18 @@ export function PairMachineSheet({
       }}
       title={isReconnect
         ? mode.hostname
-          ? msg.community_machines_pair_reconnect_named({ hostname: mode.hostname })
-          : msg.community_bots_privacy_reconnect_machine()
-        : msg.community_bots_connect_machine()}
+          ? m.community_machines_pair_reconnect_named({ hostname: mode.hostname })
+          : m.community_bots_privacy_reconnect_machine()
+        : m.community_bots_connect_machine()}
       description={isReconnect
-        ? msg.community_machines_pair_reconnect_desc()
+        ? m.community_machines_pair_reconnect_desc()
         : isMobilePairGate && !mobileComputerOpen
-          ? msg.community_machines_run_bots_tagline()
-          : msg.community_machines_pair_link_desc()}
+          ? m.community_machines_run_bots_tagline()
+          : m.community_machines_pair_link_desc()}
       bodyClassName="flex flex-col gap-6"
       footer={(requestClose) => (
         <Button variant="secondary" onClick={requestClose}>
-          {common_action_done()}
+          {m.common_action_done()}
         </Button>
       )}
     >
@@ -406,7 +364,7 @@ export function PairMachineSheet({
         <div data-testid={tid.machinePairMobileGuide} className="flex flex-col gap-4">
           <div className="flex flex-col gap-2.5">
             <p className="text-sm text-muted-foreground">
-              {community_machines_pair_mobile_install_desc()}
+              {m.community_machines_pair_mobile_install_desc()}
             </p>
             <Button
               type="button"
@@ -423,16 +381,16 @@ export function PairMachineSheet({
               )}
               <span>
                 {shareFeedback === "shared"
-                  ? msg.community_machines_link_shared()
+                  ? m.community_machines_link_shared()
                   : shareFeedback === "copied"
-                    ? msg.tools_shell_link_copied()
+                    ? m.tools_shell_link_copied()
                     : canShareDesktopLink
-                      ? msg.community_machines_pair_share_desktop_link()
-                      : msg.community_machines_copy_desktop_link()}
+                      ? m.community_machines_pair_share_desktop_link()
+                      : m.community_machines_copy_desktop_link()}
               </span>
             </Button>
             <p className="text-center text-xs text-muted-foreground">
-              {community_machines_pair_platforms()}
+              {m.community_machines_pair_platforms()}
             </p>
           </div>
 
@@ -448,7 +406,7 @@ export function PairMachineSheet({
           >
             <span className="inline-flex items-center gap-2">
               <TerminalIcon aria-hidden="true" className="size-4 text-muted-foreground" />
-              <span>{community_machines_mobile_computer_nearby()}</span>
+              <span>{m.community_machines_mobile_computer_nearby()}</span>
             </span>
             <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground" />
           </Button>
@@ -457,13 +415,16 @@ export function PairMachineSheet({
         <Tabs
           value={activeTab}
           onValueChange={(value) => {
-            if (value === "agent" || value === "manual") setTabOverride(value)
+            if (value === "agent" || value === "manual" || value === "remote-ssh") setTabOverride(value)
           }}
           className="flex flex-col gap-6"
         >
-        <TabsList aria-label={community_machines_pair_method_aria()} className="w-fit">
-          <TabsTrigger value="agent">{community_machines_pair_tab_agent()}</TabsTrigger>
-          <TabsTrigger value="manual">{community_machines_pair_tab_manual()}</TabsTrigger>
+        <TabsList scrollable aria-label={m.community_machines_pair_method_aria()}>
+          <TabsTrigger value="agent">{m.community_machines_pair_tab_agent()}</TabsTrigger>
+          <TabsTrigger value="manual">{m.community_machines_pair_tab_manual()}</TabsTrigger>
+          {showRemoteSshTab ? (
+            <TabsTrigger value="remote-ssh">{m.community_machines_pair_tab_remote_ssh()}</TabsTrigger>
+          ) : null}
         </TabsList>
 
         <TabsContent value="agent" className="flex flex-col gap-6">
@@ -471,7 +432,7 @@ export function PairMachineSheet({
             <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <Marker n={1} done={!generating && !generationError && Boolean(command)} />
               <h3 className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
-                {community_machines_pair_agent_step_title()}
+                {m.community_machines_pair_agent_step_title()}
               </h3>
               <MachinePairHelpPopover
                 triggerLabel="Is this safe?"
@@ -491,7 +452,7 @@ export function PairMachineSheet({
                 </Badge>
               ))}
               <span className="text-xs text-muted-foreground">
-                {community_machines_pair_any_local_agent()}
+                {m.community_machines_pair_any_local_agent()}
               </span>
             </div>
             {generationError ? (
@@ -503,11 +464,11 @@ export function PairMachineSheet({
               <SkeletonGroup
                 role="status"
                 aria-busy="true"
-                aria-label={community_machines_pair_preparing_prompt()}
+                aria-label={m.community_machines_pair_preparing_prompt()}
                 data-slot="pair-prompt-skeleton"
                 className="flex flex-col gap-2.5 rounded-lg border bg-muted/30 p-3"
               >
-                <span className="sr-only">{community_machines_pair_preparing_prompt()}</span>
+                <span className="sr-only">{m.community_machines_pair_preparing_prompt()}</span>
                 <div className="flex items-center justify-between gap-2">
                   <Skeleton className="h-4 w-36" />
                   <Skeleton className="h-7 w-16 rounded-md" />
@@ -519,7 +480,7 @@ export function PairMachineSheet({
             ) : (
               <PromptCopyPreview
                 value={agentPrompt}
-                label={community_machines_pair_prompt_label()}
+                label={m.community_machines_pair_prompt_label()}
                 copied={promptCopied}
                 onCopy={copyAgentPrompt}
                 onManualCopy={() => setPromptCopied(true)}
@@ -552,6 +513,20 @@ export function PairMachineSheet({
             connectedHostname={connectedHostname}
           />
         </TabsContent>
+
+        {showRemoteSshTab ? (
+          <TabsContent value="remote-ssh" className="flex flex-col gap-6">
+            <RemoteSshPairPanelLazy
+              hosts={sshDiscovery.data?.hosts ?? []}
+              existingMachines={knownMachines}
+              loadingHosts={sshDiscovery.isPending}
+              machineId={mode.kind === "reconnect" ? mode.machineId : undefined}
+              connectedHostname={connectedHostname}
+              onEnsureToken={ensureTokenForSsh}
+              onSwitchToManual={() => setTabOverride("manual")}
+            />
+          </TabsContent>
+        ) : null}
       </Tabs>
       )}
     </CommunitySheet>
@@ -657,7 +632,7 @@ function GenerationErrorBanner({
           className="shrink-0"
         >
           <RefreshCw aria-hidden className="size-3.5" />
-          <span>{msg.common_action_try_again()}</span>
+          <span>{m.common_action_try_again()}</span>
         </Button>
       ) : undefined}
     >
@@ -700,16 +675,16 @@ function MachinePairHelpPopover({
           <div className="flex flex-col gap-2">
             <PopoverTitle className="text-lg leading-tight tracking-tight">{title}</PopoverTitle>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              {community_machines_pair_help_intro()}
+              {m.community_machines_pair_help_intro()}
             </p>
           </div>
           <MachinePairMessageDiagram />
           <div className="flex flex-col gap-2">
             <h4 className="text-base font-semibold leading-tight">
-              {community_machines_pair_help_privacy_title()}
+              {m.community_machines_pair_help_privacy_title()}
             </h4>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              {community_machines_pair_help_privacy_desc()}
+              {m.community_machines_pair_help_privacy_desc()}
             </p>
           </div>
         </ScrollArea>
@@ -759,10 +734,10 @@ function Step1({
         <Marker n={1} done={!generating && !generationError && Boolean(command)} />
         <Heading className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
           {showDesktopAutoConnect
-            ? msg.community_machines_pair_connect_this_computer()
+            ? m.community_machines_pair_connect_this_computer()
             : concise
-              ? msg.community_machines_pair_run_one_command()
-              : msg.community_machines_pair_run_in_terminal()}
+              ? m.community_machines_pair_run_one_command()
+              : m.community_machines_pair_run_in_terminal()}
         </Heading>
         <MachinePairHelpPopover
           triggerLabel={concise ? "Why do I need to run this command?" : "Why run this?"}
@@ -771,16 +746,16 @@ function Step1({
       </header>
       {showDesktopAutoConnect ? (
         <p className="text-sm text-muted-foreground">
-          {community_machines_pair_auto_connect_desc()}
+          {m.community_machines_pair_auto_connect_desc()}
         </p>
       ) : (
         <p className="text-sm text-muted-foreground">
-          {community_machines_pair_paste_into()}{" "}
+          {m.community_machines_pair_paste_into()}{" "}
           <span className="inline-flex items-center gap-1 align-middle text-foreground">
             <TerminalIcon aria-hidden className="size-3.5" />
-            {community_machines_pair_terminal_dot()}
+            {m.community_machines_pair_terminal_dot()}
           </span>{" "}
-          {community_machines_pair_node_requirement()}
+          {m.community_machines_pair_node_requirement()}
         </p>
       )}
       {generationError ? (
@@ -792,11 +767,11 @@ function Step1({
         <SkeletonGroup
           role="status"
           aria-busy="true"
-          aria-label={community_machines_pair_preparing_command()}
+          aria-label={m.community_machines_pair_preparing_command()}
           data-slot="pair-command-skeleton"
           className="flex items-center gap-2 rounded-lg border bg-muted/30 p-3"
         >
-          <span className="sr-only">{community_machines_pair_preparing_command()}</span>
+          <span className="sr-only">{m.community_machines_pair_preparing_command()}</span>
           <Skeleton className="h-4 flex-1" />
           <Skeleton className="size-6 shrink-0 rounded-md" />
         </SkeletonGroup>
@@ -809,16 +784,16 @@ function Step1({
                   data-testid={tid.machinePairDesktopConnect}
                   onClick={onConnectDesktop}
                   loading={connecting}
-                  loadingText={msg.community_machines_state_connecting()}
+                  loadingText={m.community_machines_state_connecting()}
                   disabled={started && !connectTimedOut}
                   className="w-full"
                 >
                   <span>
                     {connectTimedOut
-                      ? msg.community_machines_pair_retry_connection()
+                      ? m.community_machines_pair_retry_connection()
                       : started
-                        ? msg.community_machines_state_connecting()
-                        : msg.community_machines_pair_connect_this_computer()}
+                        ? m.community_machines_state_connecting()
+                        : m.community_machines_pair_connect_this_computer()}
                   </span>
                 </Button>
               )}
@@ -829,13 +804,13 @@ function Step1({
                   className="wrap-break-word text-sm text-muted-foreground"
                 >
                   {launchError
-                    ? msg.community_machines_pair_launch_error_fallback({ error: launchError })
+                    ? m.community_machines_pair_launch_error_fallback({ error: launchError })
                     : connectTimedOut
-                      ? msg.community_machines_pair_connect_timed_out()
+                      ? m.community_machines_pair_connect_timed_out()
                       : checkingRuntime
-                        ? msg.community_machines_pair_checking_auto()
+                        ? m.community_machines_pair_checking_auto()
                         : runtimeCapability?.reason
-                          ?? msg.community_machines_pair_auto_unavailable()}
+                          ?? m.community_machines_pair_auto_unavailable()}
                 </p>
               )}
             </div>
@@ -851,7 +826,7 @@ function Step1({
               data-testid={tid.machinePairCopy}
               onClick={onCopy}
               className="shrink-0 text-muted-foreground hover:text-foreground"
-              tooltip={msg.community_machines_pair_copy_command_tooltip()}
+              tooltip={m.community_machines_pair_copy_command_tooltip()}
             >
               <Copy className="size-3.5" />
             </IconButton>
@@ -869,39 +844,39 @@ function Step1({
                 aria-hidden
                 className={`size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${terminalHelpOpen ? "rotate-0" : "-rotate-90"}`}
               />
-              {community_machines_pair_terminal_help_trigger()}
+              {m.community_machines_pair_terminal_help_trigger()}
             </Button>
             {terminalHelpOpen ? (
               <ul className="space-y-1 pl-4 list-disc text-xs leading-relaxed text-muted-foreground">
                 <li>
                   <span className="font-medium text-foreground">
-                    {`${download_platform_macos()}:`}
+                    {`${m.download_platform_macos()}:`}
                   </span>{" "}
-                  {community_machines_pair_terminal_press()}{" "}
+                  {m.community_machines_pair_terminal_press()}{" "}
                   <kbd className="font-mono text-xs">⌘ + Space</kbd>
-                  {community_machines_pair_terminal_type_comma()}{" "}
-                  <span className="font-mono text-xs">{community_machines_pair_terminal_app()}</span>
-                  {community_machines_pair_terminal_return_suffix()}
+                  {m.community_machines_pair_terminal_type_comma()}{" "}
+                  <span className="font-mono text-xs">{m.community_machines_pair_terminal_app()}</span>
+                  {m.community_machines_pair_terminal_return_suffix()}
                 </li>
                 <li>
                   <span className="font-medium text-foreground">
-                    {`${download_platform_windows()}:`}
+                    {`${m.download_platform_windows()}:`}
                   </span>{" "}
-                  {community_machines_pair_terminal_press_the()}{" "}
+                  {m.community_machines_pair_terminal_press_the()}{" "}
                   <kbd className="font-mono text-xs">Win</kbd>{" "}
-                  {community_machines_pair_terminal_key_type()}{" "}
-                  <span className="font-mono text-xs">{community_machines_pair_terminal_app()}</span>{" "}
-                  {common_or()}{" "}
+                  {m.community_machines_pair_terminal_key_type()}{" "}
+                  <span className="font-mono text-xs">{m.community_machines_pair_terminal_app()}</span>{" "}
+                  {m.common_or()}{" "}
                   <span className="font-mono text-xs">
-                    {community_machines_pair_terminal_powershell_app()}
+                    {m.community_machines_pair_terminal_powershell_app()}
                   </span>
-                  {community_machines_pair_terminal_enter_suffix()}
+                  {m.community_machines_pair_terminal_enter_suffix()}
                 </li>
                 <li>
                   <span className="font-medium text-foreground">
-                    {`${download_platform_linux()}:`}
+                    {`${m.download_platform_linux()}:`}
                   </span>{" "}
-                  {community_machines_pair_terminal_press()}{" "}
+                  {m.community_machines_pair_terminal_press()}{" "}
                   <kbd className="font-mono text-xs">Ctrl + Alt + T</kbd>.
                 </li>
               </ul>
@@ -930,15 +905,15 @@ function Step2({
         <header className="flex items-center gap-2">
           <Marker n={2} done />
           <Heading className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
-            {community_bots_trigger_connected()}
+            {m.community_bots_trigger_connected()}
           </Heading>
         </header>
         <div className="flex flex-col gap-1 text-sm">
           <span className="flex items-center gap-2">
             <span className="text-base font-medium text-foreground">{connectedHostname}</span>
-            <PresenceStatus online label={common_status_online()} />
+            <PresenceStatus online label={m.common_status_online()} />
           </span>
-          <span className="text-muted-foreground">{community_machines_pair_connected_ready()}</span>
+          <span className="text-muted-foreground">{m.community_machines_pair_connected_ready()}</span>
         </div>
       </section>
     )
@@ -956,8 +931,8 @@ function Step2({
         >
           <span>
             {blocked
-              ? msg.community_machines_pair_connect_your_computer()
-              : msg.community_machines_pair_waiting_for_computer()}
+              ? m.community_machines_pair_connect_your_computer()
+              : m.community_machines_pair_waiting_for_computer()}
           </span>
         </Heading>
       </header>
