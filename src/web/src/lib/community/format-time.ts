@@ -1,8 +1,53 @@
 
 
-const TIME_FMT = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })
-const DATE_FMT = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" })
-const FULL_FMT = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })
+import { common_time_awake_days } from "#paraglide/messages/common_time_awake_days"
+import { common_time_awake_hours } from "#paraglide/messages/common_time_awake_hours"
+import { common_time_awake_less_than_min } from "#paraglide/messages/common_time_awake_less_than_min"
+import { common_time_awake_minutes } from "#paraglide/messages/common_time_awake_minutes"
+import { common_time_days_ago_nbsp } from "#paraglide/messages/common_time_days_ago_nbsp"
+import { common_time_expired } from "#paraglide/messages/common_time_expired"
+import { common_time_expires_when } from "#paraglide/messages/common_time_expires_when"
+import { common_time_hours_ago_nbsp } from "#paraglide/messages/common_time_hours_ago_nbsp"
+import { common_time_in_days } from "#paraglide/messages/common_time_in_days"
+import { common_time_in_hours } from "#paraglide/messages/common_time_in_hours"
+import { common_time_in_less_than_min } from "#paraglide/messages/common_time_in_less_than_min"
+import { common_time_in_minutes } from "#paraglide/messages/common_time_in_minutes"
+import { common_time_minutes_ago_nbsp } from "#paraglide/messages/common_time_minutes_ago_nbsp"
+import { common_time_never_expires } from "#paraglide/messages/common_time_never_expires"
+import { common_time_now } from "#paraglide/messages/common_time_now"
+import { common_time_on_date } from "#paraglide/messages/common_time_on_date"
+import { common_time_yesterday } from "#paraglide/messages/common_time_yesterday"
+import { common_time_yesterday_at } from "#paraglide/messages/common_time_yesterday_at"
+import { home_demo_today } from "#paraglide/messages/home_demo_today"
+import { getLocale } from "#paraglide/runtime"
+
+const TIME_FMT_CACHE = new Map<string, Intl.DateTimeFormat>()
+const DATE_FMT_CACHE = new Map<string, Intl.DateTimeFormat>()
+const FULL_FMT_CACHE = new Map<string, Intl.DateTimeFormat>()
+
+function getCachedFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const locale = getLocale()
+  let fmt = cache.get(locale)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, options)
+    cache.set(locale, fmt)
+  }
+  return fmt
+}
+
+const getTimeFmt = () => getCachedFormatter(TIME_FMT_CACHE, { hour: "numeric", minute: "2-digit" })
+const getDateFmt = () => getCachedFormatter(DATE_FMT_CACHE, { month: "short", day: "numeric", year: "numeric" })
+const getFullFmt = () =>
+  getCachedFormatter(FULL_FMT_CACHE, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  })
 
 function isToday(d: Date) {
   const now = new Date()
@@ -19,17 +64,17 @@ export function formatMessageTime(iso: string | undefined): string {
   if (!iso) return ""
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  if (isToday(d)) return TIME_FMT.format(d)
-  if (isYesterday(d)) return `Yesterday ${TIME_FMT.format(d)}`
-  return FULL_FMT.format(d)
+  if (isToday(d)) return getTimeFmt().format(d)
+  if (isYesterday(d)) return common_time_yesterday_at({ time: getTimeFmt().format(d) })
+  return getFullFmt().format(d)
 }
 
 export function formatDateLabel(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  if (isToday(d)) return "Today"
-  if (isYesterday(d)) return "Yesterday"
-  return DATE_FMT.format(d)
+  if (isToday(d)) return home_demo_today()
+  if (isYesterday(d)) return common_time_yesterday()
+  return getDateFmt().format(d)
 }
 
 export function formatRelativeTime(iso: string, nowMs = Date.now()): string {
@@ -37,13 +82,13 @@ export function formatRelativeTime(iso: string, nowMs = Date.now()): string {
   if (Number.isNaN(d.getTime())) return iso
   const diffMs = nowMs - d.getTime()
   const mins = Math.floor(diffMs / 60_000)
-  if (mins < 1) return "now"
-  if (mins < 60) return `${mins}m\u00A0ago`
+  if (mins < 1) return common_time_now()
+  if (mins < 60) return common_time_minutes_ago_nbsp({ count: String(mins) })
   const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h\u00A0ago`
+  if (hours < 24) return common_time_hours_ago_nbsp({ count: String(hours) })
   const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d\u00A0ago`
-  return DATE_FMT.format(d)
+  if (days < 7) return common_time_days_ago_nbsp({ count: String(days) })
+  return getDateFmt().format(d)
 }
 
 /**
@@ -55,23 +100,26 @@ export function formatExpiryTime(iso: string, nowMs = Date.now()): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   const diffMs = d.getTime() - nowMs
-  if (diffMs <= 0) return "expired"
+  if (diffMs <= 0) return common_time_expired()
   const mins = Math.ceil(diffMs / 60_000)
-  if (mins < 60) return mins <= 1 ? "in\u00A0<1m" : `in\u00A0${mins}m`
+  if (mins < 60) return mins <= 1 ? common_time_in_less_than_min() : common_time_in_minutes({ count: String(mins) })
   const hours = Math.round(diffMs / 3_600_000)
-  if (hours < 24) return `in\u00A0${hours}h`
+  if (hours < 24) return common_time_in_hours({ count: String(hours) })
   const days = Math.round(diffMs / 86_400_000)
-  if (days <= 30) return `in\u00A0${days}d`
-  return `on ${DATE_FMT.format(d)}`
+  if (days <= 30) return common_time_in_days({ count: String(days) })
+  return common_time_on_date({ date: getDateFmt().format(d) })
 }
 
 export function formatInviteExpiry(
   expiresAt: string | null | undefined,
   nowMs?: number,
 ): string {
-  if (!expiresAt) return "never expires"
-  const label = formatExpiryTime(expiresAt, nowMs)
-  return label === "expired" ? "expired" : `expires ${label}`
+  if (!expiresAt) return common_time_never_expires()
+  const d = new Date(expiresAt)
+  if (!Number.isNaN(d.getTime()) && d.getTime() - (nowMs ?? Date.now()) <= 0) {
+    return common_time_expired()
+  }
+  return common_time_expires_when({ when: formatExpiryTime(expiresAt, nowMs) })
 }
 
 // How long the agent has been awake since it last refreshed its context (nap /
@@ -83,12 +131,12 @@ export function formatAwakeDuration(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ""
   const mins = Math.floor((Date.now() - d.getTime()) / 60_000)
-  if (mins < 1) return "Awake\u00A0<1m"
-  if (mins < 60) return `Awake\u00A0${mins}m`
+  if (mins < 1) return common_time_awake_less_than_min()
+  if (mins < 60) return common_time_awake_minutes({ count: String(mins) })
   const hours = Math.floor(mins / 60)
-  if (hours < 24) return `Awake\u00A0${hours}h`
+  if (hours < 24) return common_time_awake_hours({ count: String(hours) })
   const days = Math.floor(hours / 24)
-  return `Awake\u00A0${days}d`
+  return common_time_awake_days({ count: String(days) })
 }
 
 export function dateKey(iso: string | undefined): string {

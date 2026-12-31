@@ -1,6 +1,8 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { common_action_cancel } from "#paraglide/messages/common_action_cancel";
+import { common_action_remove } from "#paraglide/messages/common_action_remove";
 import { common_discard } from "#paraglide/messages/common_discard";
 import { common_discard_unsaved_desc } from "#paraglide/messages/common_discard_unsaved_desc";
 import { common_discard_unsaved_title } from "#paraglide/messages/common_discard_unsaved_title";
@@ -53,8 +55,8 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
-  cancelLabel = "Cancel",
-  confirmLabel = "Remove",
+  cancelLabel = common_action_cancel(),
+  confirmLabel = common_action_remove(),
   loadingLabel,
   confirmVariant = "destructive",
   loading = false,

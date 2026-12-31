@@ -1,3 +1,5 @@
+import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
@@ -238,5 +240,15 @@ describe("CommunitySheet contracts", () => {
     expect(srTitle).toHaveTextContent("Task")
     expect(srTitle?.parentElement?.className).toContain("sr-only")
     expect(renderer.getByRole("button", { name: "Close" })).toBeTruthy()
+  })
+
+  it("localizes default Close button label dynamically across locales", () => {
+    try {
+      setLocale("zh-CN")
+      const { renderer } = renderSheet({ title: "Task" })
+      expect(renderer.getByRole("button", { name: community_bots_tasks_close_tooltip() })).toBeTruthy()
+    } finally {
+      setLocale("en")
+    }
   })
 })

@@ -1,3 +1,9 @@
+import { common_time_now } from "#paraglide/messages/common_time_now"
+import { community_onboarding_agent_memory_body } from "#paraglide/messages/community_onboarding_agent_memory_body"
+import { community_onboarding_machine_connect_body } from "#paraglide/messages/community_onboarding_machine_connect_body"
+import { community_onboarding_privacy_hide_body } from "#paraglide/messages/community_onboarding_privacy_hide_body"
+import { community_settings_bot_privacy_hide_label } from "#paraglide/messages/community_settings_bot_privacy_hide_label"
+import { setLocale } from "#paraglide/runtime"
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render } from "@/test/react-dom-harness"
@@ -185,5 +191,20 @@ describe("Concept help galleries", () => {
     expect(svg).toHaveAttribute("role", "img")
     expect(view.container.querySelector("#test-create-face-b")).not.toBeNull()
     view.unmount()
+  })
+
+  it("evaluates all 3 help galleries and CreateTile dynamically across locale switches", () => {
+    try {
+      setLocale("zh-CN")
+      expect(BOT_PRIVACY_HELP_SLIDES[0]!.title).toBe(community_settings_bot_privacy_hide_label())
+      expect(BOT_PRIVACY_HELP_SLIDES[0]!.body).toBe(community_onboarding_privacy_hide_body())
+      expect(AGENT_HELP_SLIDES[0]!.body).toBe(community_onboarding_agent_memory_body())
+      expect(MACHINE_HELP_SLIDES[0]!.body).toBe(community_onboarding_machine_connect_body())
+      const tile = render(<CreateTile idPrefix="test-create-zh" />)
+      expect(tile.container.textContent).toContain(common_time_now())
+      tile.unmount()
+    } finally {
+      setLocale("en")
+    }
   })
 })

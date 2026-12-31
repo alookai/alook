@@ -1,7 +1,11 @@
 "use client"
 
+import { common_action_hide } from "#paraglide/messages/common_action_hide"
 import { common_action_retry } from "#paraglide/messages/common_action_retry"
+import { community_billing_cap_unit_bot_one } from "#paraglide/messages/community_billing_cap_unit_bot_one"
+import { community_billing_cap_unit_bot_other } from "#paraglide/messages/community_billing_cap_unit_bot_other"
 import { community_bots_privacy_loading_bots } from "#paraglide/messages/community_bots_privacy_loading_bots"
+import { community_members_perm_read_only } from "#paraglide/messages/community_members_perm_read_only"
 import {
   community_onboarding_privacy_gallery_title,
 } from "#paraglide/messages/community_onboarding_privacy_gallery_title"
@@ -10,9 +14,21 @@ import {
 } from "#paraglide/messages/community_onboarding_privacy_private_pill"
 import { community_settings_bot_privacy_empty } from "#paraglide/messages/community_settings_bot_privacy_empty"
 import { community_settings_bot_privacy_enable_all } from "#paraglide/messages/community_settings_bot_privacy_enable_all"
+import {
+  community_settings_bot_privacy_hide_bot_aria,
+} from "#paraglide/messages/community_settings_bot_privacy_hide_bot_aria"
 import { community_settings_bot_privacy_hide_desc } from "#paraglide/messages/community_settings_bot_privacy_hide_desc"
 import { community_settings_bot_privacy_hide_label } from "#paraglide/messages/community_settings_bot_privacy_hide_label"
 import { community_settings_bot_privacy_load_error } from "#paraglide/messages/community_settings_bot_privacy_load_error"
+import {
+  community_settings_bot_privacy_mixed_allowed,
+} from "#paraglide/messages/community_settings_bot_privacy_mixed_allowed"
+import {
+  community_settings_bot_privacy_mixed_hidden,
+} from "#paraglide/messages/community_settings_bot_privacy_mixed_hidden"
+import {
+  community_settings_bot_privacy_mixed_readonly,
+} from "#paraglide/messages/community_settings_bot_privacy_mixed_readonly"
 import {
   community_settings_bot_privacy_partial_many,
 } from "#paraglide/messages/community_settings_bot_privacy_partial_many"
@@ -20,8 +36,14 @@ import {
   community_settings_bot_privacy_partial_one,
 } from "#paraglide/messages/community_settings_bot_privacy_partial_one"
 import {
+  community_settings_bot_privacy_private_bot_aria,
+} from "#paraglide/messages/community_settings_bot_privacy_private_bot_aria"
+import {
   community_settings_bot_privacy_private_desc,
 } from "#paraglide/messages/community_settings_bot_privacy_private_desc"
+import {
+  community_settings_bot_privacy_readonly_bot_aria,
+} from "#paraglide/messages/community_settings_bot_privacy_readonly_bot_aria"
 import {
   community_settings_bot_privacy_readonly_desc,
 } from "#paraglide/messages/community_settings_bot_privacy_readonly_desc"
@@ -78,11 +100,12 @@ const BOT_SERVER_PERMISSIONS = [
     key: "hideMyBots",
     getLabel: () => community_settings_bot_privacy_hide_label(),
     getDescription: () => community_settings_bot_privacy_hide_desc(),
-    shortLabel: "Hide",
-    mixedNoun: "hidden",
+    getShortLabel: () => common_action_hide(),
+    getMixedBadge: (count: number, total: number) =>
+      community_settings_bot_privacy_mixed_hidden({ count: String(count), total: String(total) }),
     serverTestId: tid.serverHideMyBotsSwitch,
     botTestId: tid.serverBotHideSwitch,
-    botAriaLabel: (name: string) => `Hide ${name}`,
+    botAriaLabel: (name: string) => community_settings_bot_privacy_hide_bot_aria({ name }),
     telemetry: "hide_my_bots",
     read: (s: BotServerPermissionState) => s.hideMyBots,
     toPatch: (checked: boolean): ServerPrivacyPatch => ({ hideMyBots: checked }),
@@ -91,11 +114,12 @@ const BOT_SERVER_PERMISSIONS = [
     key: "allowBotInPrivateWithoutOwner",
     getLabel: () => community_onboarding_privacy_private_pill(),
     getDescription: () => community_settings_bot_privacy_private_desc(),
-    shortLabel: "Private channels",
-    mixedNoun: "allowed",
+    getShortLabel: () => community_onboarding_privacy_private_pill(),
+    getMixedBadge: (count: number, total: number) =>
+      community_settings_bot_privacy_mixed_allowed({ count: String(count), total: String(total) }),
     serverTestId: tid.serverBotPrivacySwitch,
     botTestId: tid.serverBotPrivateSwitch,
-    botAriaLabel: (name: string) => `Allow ${name} in private channels`,
+    botAriaLabel: (name: string) => community_settings_bot_privacy_private_bot_aria({ name }),
     telemetry: "allow_private_without_owner",
     read: (s: BotServerPermissionState) => s.allowBotInPrivateWithoutOwner,
     toPatch: (checked: boolean): ServerPrivacyPatch => ({ allowBotInPrivateWithoutOwner: checked }),
@@ -104,11 +128,12 @@ const BOT_SERVER_PERMISSIONS = [
     key: "readOnly",
     getLabel: () => community_settings_bot_privacy_readonly_label(),
     getDescription: () => community_settings_bot_privacy_readonly_desc(),
-    shortLabel: "Read-only",
-    mixedNoun: "read-only",
+    getShortLabel: () => community_members_perm_read_only(),
+    getMixedBadge: (count: number, total: number) =>
+      community_settings_bot_privacy_mixed_readonly({ count: String(count), total: String(total) }),
     serverTestId: tid.serverReadOnlyBotsSwitch,
     botTestId: tid.serverBotReadOnlySwitch,
-    botAriaLabel: (name: string) => `Read-only mode for ${name}`,
+    botAriaLabel: (name: string) => community_settings_bot_privacy_readonly_bot_aria({ name }),
     telemetry: "read_only",
     read: (s: BotServerPermissionState) => (s.botAccessMode ?? "read_write") === "read_only",
     toPatch: (checked: boolean): ServerPrivacyPatch => ({ botAccessMode: checked ? "read_only" : "read_write" }),
@@ -327,7 +352,7 @@ export function ServerBotPrivacyView({
                 key={perm.key}
                 label={perm.getLabel()}
                 description={perm.getDescription()}
-                mixedBadge={isMixed ? `${activeCount} of ${bots.length} ${perm.mixedNoun}` : null}
+                mixedBadge={isMixed ? perm.getMixedBadge(activeCount, bots.length) : null}
                 testId={perm.serverTestId}
                 checked={checked}
                 disabled={serverControlsDisabled}
@@ -345,7 +370,9 @@ export function ServerBotPrivacyView({
           </h3>
           {totalBots > 0 ? (
             <span className="text-2xs text-muted-foreground/80 tabular-nums">
-              {totalBots} {totalBots === 1 ? "bot" : "bots"}
+              {totalBots === 1
+                ? community_billing_cap_unit_bot_one()
+                : community_billing_cap_unit_bot_other({ count: String(totalBots) })}
             </span>
           ) : null}
         </div>
@@ -408,7 +435,7 @@ export function ServerBotPrivacyView({
                     {BOT_SERVER_PERMISSIONS.map((perm) => (
                       <CompactRadioCheck
                         key={perm.key}
-                        label={perm.shortLabel}
+                        label={perm.getShortLabel()}
                         ariaLabel={perm.botAriaLabel(bot.name)}
                         testId={perm.botTestId(bot.id)}
                         checked={perm.read(bot)}

@@ -4,6 +4,10 @@ import { useState } from "react"
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import type { AlookServerBotPreference, BotAccessMode } from "@alook/sdk"
 import { toast } from "sonner"
+import {
+  community_settings_bot_privacy_update_failed,
+} from "#paraglide/messages/community_settings_bot_privacy_update_failed"
+import { community_settings_bot_privacy_updated } from "#paraglide/messages/community_settings_bot_privacy_updated"
 import { webSdk } from "@/lib/alook-sdk"
 import { toastApiError } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
@@ -171,11 +175,11 @@ export function useServerPrivacyMutation() {
     return updatePrefs
       .mutateAsync(input)
       .then((res) => {
-        toast("Bot privacy updated")
+        toast(community_settings_bot_privacy_updated())
         return res
       })
       .catch((error) => {
-        toastApiError(error, "Failed to update bot privacy")
+        toastApiError(error, community_settings_bot_privacy_update_failed())
         return undefined
       })
       .finally(() => {

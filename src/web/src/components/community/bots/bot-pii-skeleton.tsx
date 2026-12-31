@@ -1,5 +1,6 @@
 "use client"
 
+import { community_bots_pii_loading_privacy } from "#paraglide/messages/community_bots_pii_loading_privacy"
 import { community_bots_privacy_heading } from "#paraglide/messages/community_bots_privacy_heading"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -10,7 +11,7 @@ import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 export function BotPiiSkeleton({
   reserveBackSlot = false,
   includeHeader = true,
-  label = "Loading privacy",
+  label = community_bots_pii_loading_privacy(),
 }: {
   reserveBackSlot?: boolean
   includeHeader?: boolean

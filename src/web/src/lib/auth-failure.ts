@@ -1,4 +1,13 @@
-import * as m from "#paraglide/messages"
+import { auth_error_account_deleted } from "#paraglide/messages/auth_error_account_deleted"
+import { auth_oauth_callback_access_denied } from "#paraglide/messages/auth_oauth_callback_access_denied"
+import { auth_oauth_callback_account_not_linked } from "#paraglide/messages/auth_oauth_callback_account_not_linked"
+import { auth_oauth_callback_disposable_email } from "#paraglide/messages/auth_oauth_callback_disposable_email"
+import { auth_oauth_callback_email_not_found } from "#paraglide/messages/auth_oauth_callback_email_not_found"
+import { auth_oauth_callback_email_not_verified } from "#paraglide/messages/auth_oauth_callback_email_not_verified"
+import { auth_oauth_callback_generic } from "#paraglide/messages/auth_oauth_callback_generic"
+import { auth_oauth_callback_invalid_domain } from "#paraglide/messages/auth_oauth_callback_invalid_domain"
+import { auth_oauth_callback_signup_disabled } from "#paraglide/messages/auth_oauth_callback_signup_disabled"
+import { auth_oauth_error_expired } from "#paraglide/messages/auth_oauth_error_expired"
 
 const reasons: Record<string, string> = {
   PROVIDER_NOT_FOUND: "Provider not found",
@@ -64,22 +73,22 @@ const callbackCodeAliases: Record<string, string> = {
   internal_server_error: "INTERNAL_SERVER_ERROR",
 }
 
-const callbackMessages: Record<string, string> = {
-  ACCESS_DENIED: m.auth_oauth_callback_access_denied(),
-  STATE_MISMATCH: m.auth_oauth_error_expired(),
-  USER_EMAIL_NOT_FOUND: m.auth_oauth_callback_email_not_found(),
-  EMAIL_NOT_VERIFIED: m.auth_oauth_callback_email_not_verified(),
-  ACCOUNT_NOT_LINKED: m.auth_oauth_callback_account_not_linked(),
-  SIGNUP_DISABLED: m.auth_oauth_callback_signup_disabled(),
-  DISPOSABLE_EMAIL_NOT_ALLOWED: m.auth_oauth_callback_disposable_email(),
-  INVALID_EMAIL_DOMAIN: m.auth_oauth_callback_invalid_domain(),
-  ACCOUNT_DELETED: m.auth_error_account_deleted(),
+const callbackMessageGetters: Record<string, () => string> = {
+  ACCESS_DENIED: auth_oauth_callback_access_denied,
+  STATE_MISMATCH: auth_oauth_error_expired,
+  USER_EMAIL_NOT_FOUND: auth_oauth_callback_email_not_found,
+  EMAIL_NOT_VERIFIED: auth_oauth_callback_email_not_verified,
+  ACCOUNT_NOT_LINKED: auth_oauth_callback_account_not_linked,
+  SIGNUP_DISABLED: auth_oauth_callback_signup_disabled,
+  DISPOSABLE_EMAIL_NOT_ALLOWED: auth_oauth_callback_disposable_email,
+  INVALID_EMAIL_DOMAIN: auth_oauth_callback_invalid_domain,
+  ACCOUNT_DELETED: auth_error_account_deleted,
 }
 
 export function oauthCallbackErrorMessage(errorCode: string): string {
-  return Object.hasOwn(callbackMessages, errorCode)
-    ? callbackMessages[errorCode]
-    : m.auth_oauth_callback_generic()
+  return Object.hasOwn(callbackMessageGetters, errorCode)
+    ? callbackMessageGetters[errorCode]()
+    : auth_oauth_callback_generic()
 }
 
 export function authFailureParams(error: unknown): Record<string, string> {

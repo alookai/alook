@@ -1,7 +1,10 @@
 "use client"
 
 import { useId, useState, type ReactNode } from "react"
-import * as m from "#paraglide/messages"
+import { download_for_linux } from "#paraglide/messages/download_for_linux"
+import { download_for_mac } from "#paraglide/messages/download_for_mac"
+import { download_for_windows } from "#paraglide/messages/download_for_windows"
+import { home_hero_download_cta } from "#paraglide/messages/home_hero_download_cta"
 import { ArrowDown } from "lucide-react"
 import { SiAndroid, SiApple, SiLinux } from "@icons-pack/react-simple-icons"
 import { Badge } from "@/components/ui/badge"
@@ -29,17 +32,17 @@ export { ESTIMATED_DESKTOP_INSTALLER_SIZE }
 
 const DESKTOP_PLATFORM_CTA = {
   macos: {
-    label: m.download_for_mac(),
+    get label() { return download_for_mac() },
     fallbackHref: "/download#macos",
     estimatedSize: ESTIMATED_DESKTOP_INSTALLER_SIZE.macos,
   },
   windows: {
-    label: m.download_for_windows(),
+    get label() { return download_for_windows() },
     fallbackHref: "/download#windows",
     estimatedSize: ESTIMATED_DESKTOP_INSTALLER_SIZE.windows,
   },
   linux: {
-    label: m.download_for_linux(),
+    get label() { return download_for_linux() },
     fallbackHref: "/download#linux",
     estimatedSize: ESTIMATED_DESKTOP_INSTALLER_SIZE.linux,
   },
@@ -174,7 +177,7 @@ export function resolveHeroDownloadAction(
 }
 
 export function HeroDownloadCta({
-  fallbackLabel = m.home_hero_download_cta(),
+  fallbackLabel = home_hero_download_cta(),
   surface = "hero",
   size,
   testId = "hero-download-cta",

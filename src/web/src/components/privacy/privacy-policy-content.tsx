@@ -110,9 +110,9 @@ import { cn } from "@/lib/utils"
 import { AnalyticsPreferenceControl } from "@/components/runtime/analytics-consent"
 
 export const PRIVACY_POLICY = {
-  title: legal_privacy_title(),
-  description: legal_privacy_short_description(),
-  lastUpdated: legal_dpa_last_updated(),
+  get title() { return legal_privacy_title() },
+  get description() { return legal_privacy_short_description() },
+  get lastUpdated() { return legal_dpa_last_updated() },
 } as const
 
 const linkClass = LEGAL_LINK_CLASS

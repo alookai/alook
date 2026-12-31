@@ -2,16 +2,22 @@
 
 import type { ComponentType } from "react"
 import { community_bots_pii_preset_cards_desc } from "#paraglide/messages/community_bots_pii_preset_cards_desc"
+import { community_bots_pii_preset_cards_prompt } from "#paraglide/messages/community_bots_pii_preset_cards_prompt"
 import { community_bots_pii_preset_cards_title } from "#paraglide/messages/community_bots_pii_preset_cards_title"
 import { community_bots_pii_preset_keys_desc } from "#paraglide/messages/community_bots_pii_preset_keys_desc"
+import { community_bots_pii_preset_keys_prompt } from "#paraglide/messages/community_bots_pii_preset_keys_prompt"
 import { community_bots_pii_preset_keys_title } from "#paraglide/messages/community_bots_pii_preset_keys_title"
 import {
   community_bots_pii_preset_passwords_desc,
 } from "#paraglide/messages/community_bots_pii_preset_passwords_desc"
 import {
+  community_bots_pii_preset_passwords_prompt,
+} from "#paraglide/messages/community_bots_pii_preset_passwords_prompt"
+import {
   community_bots_pii_preset_passwords_title,
 } from "#paraglide/messages/community_bots_pii_preset_passwords_title"
 import { community_bots_pii_preset_phone_desc } from "#paraglide/messages/community_bots_pii_preset_phone_desc"
+import { community_bots_pii_preset_phone_prompt } from "#paraglide/messages/community_bots_pii_preset_phone_prompt"
 import { community_bots_pii_preset_phone_title } from "#paraglide/messages/community_bots_pii_preset_phone_title"
 import { community_bots_pii_presets_empty_desc } from "#paraglide/messages/community_bots_pii_presets_empty_desc"
 import { community_bots_pii_presets_empty_title } from "#paraglide/messages/community_bots_pii_presets_empty_title"
@@ -36,36 +42,28 @@ function getPiiStarterPresets(): readonly PrivacyStarterPreset[] {
       title: community_bots_pii_preset_phone_title(),
       description: community_bots_pii_preset_phone_desc(),
       icon: Mail,
-      prompt:
-        "Add a privacy filter that blocks phone numbers and email addresses before anything leaves my computer. "
-        + "Let me know once it's turned on.",
+      prompt: community_bots_pii_preset_phone_prompt(),
     },
     {
       id: "api-keys-tokens",
       title: community_bots_pii_preset_keys_title(),
       description: community_bots_pii_preset_keys_desc(),
       icon: KeyRound,
-      prompt:
-        "Add a privacy filter that blocks secret app keys and login tokens before anything leaves my computer. "
-        + "Let me know once it's turned on.",
+      prompt: community_bots_pii_preset_keys_prompt(),
     },
     {
       id: "card-id-numbers",
       title: community_bots_pii_preset_cards_title(),
       description: community_bots_pii_preset_cards_desc(),
       icon: CreditCard,
-      prompt:
-        "Add a privacy filter that blocks bank card numbers and government ID numbers "
-        + "before anything leaves my computer. Let me know once it's turned on.",
+      prompt: community_bots_pii_preset_cards_prompt(),
     },
     {
       id: "passwords-private-keys",
       title: community_bots_pii_preset_passwords_title(),
       description: community_bots_pii_preset_passwords_desc(),
       icon: LockKeyhole,
-      prompt:
-        "Add a privacy filter that blocks passwords and private security keys before anything leaves my computer. "
-        + "Let me know once it's turned on.",
+      prompt: community_bots_pii_preset_passwords_prompt(),
     },
   ]
 }

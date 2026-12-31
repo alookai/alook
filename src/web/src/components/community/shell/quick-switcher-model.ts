@@ -1,3 +1,37 @@
+import { agents_detail_badge_group_chat } from "#paraglide/messages/agents_detail_badge_group_chat"
+import { agents_preview_my_bots } from "#paraglide/messages/agents_preview_my_bots"
+import { community_bots_privacy_heading } from "#paraglide/messages/community_bots_privacy_heading"
+import {
+  community_onboarding_privacy_channel_label,
+} from "#paraglide/messages/community_onboarding_privacy_channel_label"
+import { community_schedule_heading } from "#paraglide/messages/community_schedule_heading"
+import { community_settings_channel_type_forum } from "#paraglide/messages/community_settings_channel_type_forum"
+import {
+  community_shell_quick_switcher_group_members,
+} from "#paraglide/messages/community_shell_quick_switcher_group_members"
+import { community_shell_quick_switcher_kind_dm } from "#paraglide/messages/community_shell_quick_switcher_kind_dm"
+import {
+  community_shell_quick_switcher_kind_group,
+} from "#paraglide/messages/community_shell_quick_switcher_kind_group"
+import { community_shell_quick_switcher_kw_bots } from "#paraglide/messages/community_shell_quick_switcher_kw_bots"
+import {
+  community_shell_quick_switcher_kw_friends,
+} from "#paraglide/messages/community_shell_quick_switcher_kw_friends"
+import {
+  community_shell_quick_switcher_kw_machines,
+} from "#paraglide/messages/community_shell_quick_switcher_kw_machines"
+import {
+  community_shell_quick_switcher_kw_privacy,
+} from "#paraglide/messages/community_shell_quick_switcher_kw_privacy"
+import {
+  community_shell_quick_switcher_kw_schedule,
+} from "#paraglide/messages/community_shell_quick_switcher_kw_schedule"
+import { community_social_friends_tab } from "#paraglide/messages/community_social_friends_tab"
+import { home_demo_thread_title } from "#paraglide/messages/home_demo_thread_title"
+import { home_preview_machines_heading } from "#paraglide/messages/home_preview_machines_heading"
+import { seo_home_breadcrumb } from "#paraglide/messages/seo_home_breadcrumb"
+import { tools_mcp_server_trigger } from "#paraglide/messages/tools_mcp_server_trigger"
+import { getLocale } from "#paraglide/runtime"
 import type { GroupDmMemberPreview } from "@/lib/community/models/people"
 import { canonicalCommunityLeafPathname } from "@/lib/community/navigation/last-community-route"
 
@@ -30,22 +64,64 @@ export type QuickSwitcherItem = {
   visitedRank?: number
 }
 
-export const HOME_ITEMS: readonly QuickSwitcherItem[] = [
-  { id: "home:friends", kind: "home", label: "Friends", href: "/c/me", keywords: "home contacts people" },
-  { id: "home:machines", kind: "home", label: "Machines", href: "/c/me/machines", keywords: "home devices connectors hosts" },
-  { id: "home:bots", kind: "home", label: "My Bots", href: "/c/me/bots", keywords: "home agents automation" },
-  { id: "home:schedule", kind: "home", label: "Schedule", href: "/c/me/schedule", keywords: "home cron reminders timers" },
-  { id: "home:privacy", kind: "home", label: "Privacy", href: "/c/me/privacy", keywords: "home filters pii security" },
-]
+export function getHomeItems(): QuickSwitcherItem[] {
+  return [
+    {
+      id: "home:friends",
+      kind: "home",
+      label: community_social_friends_tab(),
+      href: "/c/me",
+      keywords: community_shell_quick_switcher_kw_friends(),
+    },
+    {
+      id: "home:machines",
+      kind: "home",
+      label: home_preview_machines_heading(),
+      href: "/c/me/machines",
+      keywords: community_shell_quick_switcher_kw_machines(),
+    },
+    {
+      id: "home:bots",
+      kind: "home",
+      label: agents_preview_my_bots(),
+      href: "/c/me/bots",
+      keywords: community_shell_quick_switcher_kw_bots(),
+    },
+    {
+      id: "home:schedule",
+      kind: "home",
+      label: community_schedule_heading(),
+      href: "/c/me/schedule",
+      keywords: community_shell_quick_switcher_kw_schedule(),
+    },
+    {
+      id: "home:privacy",
+      kind: "home",
+      label: community_bots_privacy_heading(),
+      href: "/c/me/privacy",
+      keywords: community_shell_quick_switcher_kw_privacy(),
+    },
+  ]
+}
 
-export const KIND_LABELS: Record<QuickSwitcherItemKind, string> = {
-  channel: "Channel",
-  forum: "Forum",
-  thread: "Thread",
-  dm: "DM",
-  group_dm: "Group",
-  server: "Server",
-  home: "Home",
+const KIND_LABEL_GETTERS: Readonly<Record<QuickSwitcherItemKind, () => string>> = {
+  channel: community_onboarding_privacy_channel_label,
+  forum: community_settings_channel_type_forum,
+  thread: home_demo_thread_title,
+  dm: community_shell_quick_switcher_kind_dm,
+  group_dm: community_shell_quick_switcher_kind_group,
+  server: tools_mcp_server_trigger,
+  home: seo_home_breadcrumb,
+}
+
+export function getKindLabel(kind: QuickSwitcherItemKind): string {
+  return KIND_LABEL_GETTERS[kind]()
+}
+
+export function formatQuickSwitcherGroupMeta(memberCount?: number): string {
+  return memberCount && memberCount > 0
+    ? community_shell_quick_switcher_group_members({ count: String(memberCount) })
+    : agents_detail_badge_group_chat()
 }
 
 const FALLBACK_KIND_PRIORITY: Record<QuickSwitcherItemKind, number> = {
@@ -106,6 +182,7 @@ export type FuzzyMatchResult = {
 }
 
 type PreparedQuickSwitcherItem = {
+  readonly locale: string
   readonly labelLower: string
   readonly subtitleLower: string
   readonly parentLower: string
@@ -115,9 +192,11 @@ type PreparedQuickSwitcherItem = {
 const preparedItemCache = new WeakMap<QuickSwitcherItem, PreparedQuickSwitcherItem>()
 
 function getPreparedItem(item: QuickSwitcherItem): PreparedQuickSwitcherItem {
+  const locale = getLocale()
   const cached = preparedItemCache.get(item)
-  if (cached) return cached
+  if (cached && cached.locale === locale) return cached
   const prepared: PreparedQuickSwitcherItem = {
+    locale,
     labelLower: item.label.toLowerCase(),
     subtitleLower: item.subtitle ? item.subtitle.toLowerCase() : "",
     parentLower: item.parentChannelName ? item.parentChannelName.toLowerCase() : "",

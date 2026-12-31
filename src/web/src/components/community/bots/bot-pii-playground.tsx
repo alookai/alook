@@ -29,6 +29,9 @@ import {
 } from "#paraglide/messages/community_bots_pii_playground_placeholder"
 import { community_bots_pii_playground_run } from "#paraglide/messages/community_bots_pii_playground_run"
 import { community_bots_pii_playground_sample } from "#paraglide/messages/community_bots_pii_playground_sample"
+import {
+  community_bots_pii_playground_sample_message,
+} from "#paraglide/messages/community_bots_pii_playground_sample_message"
 import { community_bots_pii_playground_too_long } from "#paraglide/messages/community_bots_pii_playground_too_long"
 import {
   community_settings_computer_use_checking,
@@ -42,7 +45,6 @@ import { cn } from "@/lib/utils"
 import styles from "./bot-pii-playground.module.css"
 
 const SAMPLE_PII_EMAIL = ["alex", "example.com"].join("@")
-const SAMPLE_PII_MESSAGE = `Contact Alex at ${SAMPLE_PII_EMAIL} or 415-555-0199. Demo token: DEMO_API_TOKEN_PLACEHOLDER_0000.`
 
 export function BotPiiPlayground({
   value, onValueChange, result, triggeredFilters, enabledFilterCount, pending, error, disabled, onRun,
@@ -83,7 +85,9 @@ export function BotPiiPlayground({
               disabled={pending}
               data-testid="pii-playground-sample"
               className="-ml-2 min-h-11 px-2 text-xs text-muted-foreground/85 hover:text-foreground sm:h-8 sm:min-h-8"
-              onClick={() => onValueChange(SAMPLE_PII_MESSAGE)}
+              onClick={() => onValueChange(
+                community_bots_pii_playground_sample_message({ email: SAMPLE_PII_EMAIL }),
+              )}
             >
               {community_bots_pii_playground_sample()}
             </Button>

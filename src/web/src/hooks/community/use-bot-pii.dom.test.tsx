@@ -1,3 +1,16 @@
+import {
+  community_bots_pii_preview_failed_named,
+} from "#paraglide/messages/community_bots_pii_preview_failed_named"
+import {
+  community_bots_pii_preview_invalid_result_generic,
+} from "#paraglide/messages/community_bots_pii_preview_invalid_result_generic"
+import {
+  community_bots_pii_preview_invalid_source_generic,
+} from "#paraglide/messages/community_bots_pii_preview_invalid_source_generic"
+import {
+  community_bots_pii_preview_timeout_generic,
+} from "#paraglide/messages/community_bots_pii_preview_timeout_generic"
+import { setLocale } from "#paraglide/runtime"
 import { createElement, type PropsWithChildren } from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -163,6 +176,40 @@ describe("PII playground", () => {
     })
     await waitFor(() => expect(h.result.current.previewError).toBe(expected))
     expect(h.result.current.unavailable).toBeUndefined()
+  })
+
+  it("covers generic and named preview error branches across locales", async () => {
+    try {
+      setLocale("zh-CN")
+      const cases = [
+        ["PII_INVALID_RESULT", undefined, community_bots_pii_preview_invalid_result_generic()],
+        ["PII_PLUGIN_TIMEOUT", undefined, community_bots_pii_preview_timeout_generic()],
+        ["PII_INVALID_SOURCE", undefined, community_bots_pii_preview_invalid_source_generic()],
+        ["PII_PLUGIN_FAILED", "email", community_bots_pii_preview_failed_named({ name: "Email" })],
+      ] as const
+      for (const [code, pluginId, expected] of cases) {
+        const h = mount()
+        await h.reply(h.state()!.requestId)
+        await waitFor(() => expect(h.result.current.snapshot).toEqual(snapshot))
+        act(() => { void h.result.current.preview("sample") })
+        await waitFor(() => expect(h.state()?.operation).toBe("preview"))
+        await act(async () => {
+          handleBotPii(
+            {
+              botId: "b1",
+              machineId: "m1",
+              requestId: h.state()!.requestId,
+              result: { status: "error", code, pluginId },
+            },
+            { queryClient: h.client },
+          )
+        })
+        await waitFor(() => expect(h.result.current.previewError).toBe(expected))
+        h.unmount()
+      }
+    } finally {
+      setLocale("en")
+    }
   })
 
   it("rejects oversize UTF-8 input and discards a cleared pending result", async () => {

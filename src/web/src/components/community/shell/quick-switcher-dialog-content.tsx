@@ -90,8 +90,8 @@ import { readNavigationMemory, subscribeNavigationMemory } from "@/lib/community
 import { cn } from "@/lib/utils"
 import {
   computeHighlightSegments, createWhatsNewQuickSwitcherItem, filterQuickSwitcherItems,
-  footprintPathnameForItem, HOME_ITEMS, KIND_LABELS, parseQuickSwitcherQuery,
-  WHATS_NEW_QUICK_SWITCHER_ID, type QuickSwitcherItem,
+  footprintPathnameForItem, formatQuickSwitcherGroupMeta, getHomeItems, getKindLabel,
+  parseQuickSwitcherQuery, WHATS_NEW_QUICK_SWITCHER_ID, type QuickSwitcherItem,
 } from "./quick-switcher-model"
 import styles from "./quick-switcher-dialog.module.css"
 
@@ -195,9 +195,7 @@ function QuickSwitcherRowMeta({ item }: { item: QuickSwitcherItem }) {
     )
   }
   if (item.kind === "group_dm") {
-    const label = item.memberCount && item.memberCount > 0
-      ? `Group · ${item.memberCount} members`
-      : "Group chat"
+    const label = formatQuickSwitcherGroupMeta(item.memberCount)
     return <span className="truncate text-xs text-muted-foreground">{label}</span>
   }
   if (item.kind === "server") {
@@ -294,7 +292,7 @@ const QuickSwitcherOptionRow = memo(function QuickSwitcherOptionRow({
           data-slot="quick-switcher-kind-tag"
           className={cn(styles.kindTag, "shrink-0")}
         >
-          {KIND_LABELS[item.kind]}
+          {getKindLabel(item.kind)}
         </span>
       </button>
     </div>
@@ -864,7 +862,7 @@ function ConnectedQuickSwitcherBody({
       })
     }
 
-    out.push(...HOME_ITEMS)
+    out.push(...getHomeItems())
     if (latestSpotlight) {
       out.push(createWhatsNewQuickSwitcherItem(
         latestSpotlight.releaseVersion,

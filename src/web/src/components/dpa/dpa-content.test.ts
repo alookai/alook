@@ -1,10 +1,13 @@
+import { legal_dpa_a3_cf_location } from "#paraglide/messages/legal_dpa_a3_cf_location"
+import { legal_dpa_heading } from "#paraglide/messages/legal_dpa_heading"
+import { legal_dpa_title } from "#paraglide/messages/legal_dpa_title"
 import { setLocale } from "#paraglide/runtime"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import DpaLayout from "@/app/dpa/layout"
 import DpaPage, { metadata } from "@/app/dpa/page"
-import { DATA_PROCESSING_ADDENDUM } from "@/lib/dpa"
+import { AUTHORIZED_SUB_PROCESSORS, DATA_PROCESSING_ADDENDUM } from "@/lib/dpa"
 import { DpaContent } from "./dpa-content"
 import { DpaRichText } from "./dpa-annexes"
 
@@ -122,6 +125,9 @@ describe("Alook Data Processing Addendum (DPA)", () => {
 
     setLocale("zh-CN", { reload: false })
     try {
+      expect(DATA_PROCESSING_ADDENDUM.title).toBe(legal_dpa_title())
+      expect(DATA_PROCESSING_ADDENDUM.heading).toBe(legal_dpa_heading())
+      expect(AUTHORIZED_SUB_PROCESSORS[0]!.location).toBe(legal_dpa_a3_cf_location())
       const zhBody = renderToStaticMarkup(createElement(DpaContent))
       expect(zhBody).toContain("\u540d\u79f0\uff1a")
       expect(zhBody).toContain("\u89d2\u8272\uff1a")

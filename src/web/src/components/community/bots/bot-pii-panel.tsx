@@ -4,9 +4,14 @@ import type { ComponentType, ReactNode } from "react"
 import {
   community_bots_local_triggers_info_local_only,
 } from "#paraglide/messages/community_bots_local_triggers_info_local_only"
+import { community_bots_pii_empty_no_bots } from "#paraglide/messages/community_bots_pii_empty_no_bots"
 import { community_bots_pii_filters_desc } from "#paraglide/messages/community_bots_pii_filters_desc"
 import { community_bots_pii_filters_heading } from "#paraglide/messages/community_bots_pii_filters_heading"
+import { community_bots_pii_info_bullet_1 } from "#paraglide/messages/community_bots_pii_info_bullet_1"
+import { community_bots_pii_info_bullet_2 } from "#paraglide/messages/community_bots_pii_info_bullet_2"
+import { community_bots_pii_info_flow_label } from "#paraglide/messages/community_bots_pii_info_flow_label"
 import { community_bots_pii_info_title } from "#paraglide/messages/community_bots_pii_info_title"
+import { community_bots_pii_intro } from "#paraglide/messages/community_bots_pii_intro"
 import { community_bots_pii_local_filters } from "#paraglide/messages/community_bots_pii_local_filters"
 import { community_bots_pii_playground_desc } from "#paraglide/messages/community_bots_pii_playground_desc"
 import { community_bots_pii_playground_heading } from "#paraglide/messages/community_bots_pii_playground_heading"
@@ -121,25 +126,25 @@ export function PrivacyLocalInfoPopover({
 
 export function buildPiiPrivacyShellConfig(): PrivacyPanelShellConfig {
   return {
-    intro: "Checks outgoing messages, files, and images on your computer and blocks anything that matches.",
+    intro: community_bots_pii_intro(),
     infoPopover: (
       <PrivacyLocalInfoPopover
         icon={Shield}
         label={community_bots_local_triggers_info_local_only()}
         title={community_bots_pii_info_title()}
-        flowLabel="Bot to local filters to Alook"
+        flowLabel={community_bots_pii_info_flow_label()}
         steps={[
           { icon: Bot, label: community_bots_privacy_bot_label() },
           { icon: Shield, label: community_bots_pii_local_filters(), emphasized: true },
           { icon: MessageSquare, label: "Alook" },
         ]}
         bullets={[
-          "Runs on your computer — Alook servers never see your rules.",
-          "Checks outgoing messages, files, and images, and stops the send if a filter matches.",
+          community_bots_pii_info_bullet_1(),
+          community_bots_pii_info_bullet_2(),
         ]}
       />
     ),
-    emptyDescription: "Filters belong to a bot. Create one in My Bots, then manage its filters here.",
+    emptyDescription: community_bots_pii_empty_no_bots(),
     headingId: "pii-heading",
     botLabelId: "pii-bot-label",
     selectTestId: "pii-bot-select",

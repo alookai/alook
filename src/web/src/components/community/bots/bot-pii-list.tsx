@@ -17,6 +17,7 @@ import { community_bots_pii_actions_tooltip } from "#paraglide/messages/communit
 import { community_bots_pii_delete_confirm } from "#paraglide/messages/community_bots_pii_delete_confirm"
 import { community_bots_pii_delete_desc } from "#paraglide/messages/community_bots_pii_delete_desc"
 import { community_bots_pii_execution_order_aria } from "#paraglide/messages/community_bots_pii_execution_order_aria"
+import { community_bots_pii_filter_switch_aria } from "#paraglide/messages/community_bots_pii_filter_switch_aria"
 import { community_bots_pii_status_off } from "#paraglide/messages/community_bots_pii_status_off"
 import { community_bots_tasks_active } from "#paraglide/messages/community_bots_tasks_active"
 import type { PiiPlugin } from "@alook/shared"
@@ -132,7 +133,7 @@ export function BotPiiList({
                         if (activeHighlightId) onDismissHighlight?.()
                         onSetEnabled(plugin.id, enabled)
                       }}
-                      aria-label={`${plugin.name} filter`}
+                      aria-label={community_bots_pii_filter_switch_aria({ name: plugin.name })}
                       aria-describedby={`pii-description-${plugin.id}`}
                       data-testid={`pii-plugin-${plugin.id}-switch`}
                     />

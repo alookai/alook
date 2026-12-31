@@ -3,6 +3,27 @@
 import { useCallback, useEffect, useMemo } from "react"
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
 import { PII_TEXT_MAX_BYTES, utf8ByteLength, type PiiOperation, type PiiSnapshot } from "@alook/shared"
+import { community_bots_pii_error_confirm } from "#paraglide/messages/community_bots_pii_error_confirm"
+import { community_bots_pii_error_load } from "#paraglide/messages/community_bots_pii_error_load"
+import {
+  community_bots_pii_error_offline_reload,
+} from "#paraglide/messages/community_bots_pii_error_offline_reload"
+import {
+  community_bots_pii_error_preview_failed,
+} from "#paraglide/messages/community_bots_pii_error_preview_failed"
+import {
+  community_bots_pii_error_preview_timeout,
+} from "#paraglide/messages/community_bots_pii_error_preview_timeout"
+import { community_bots_pii_error_upgrade } from "#paraglide/messages/community_bots_pii_error_upgrade"
+import {
+  community_bots_pii_unavailable_disconnected,
+} from "#paraglide/messages/community_bots_pii_unavailable_disconnected"
+import {
+  community_bots_pii_unavailable_offline,
+} from "#paraglide/messages/community_bots_pii_unavailable_offline"
+import {
+  community_bots_pii_unavailable_uncertain,
+} from "#paraglide/messages/community_bots_pii_unavailable_uncertain"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useMachineCommandRpc } from "./use-machine-command-rpc"
@@ -22,16 +43,16 @@ export type BotPiiState = {
 }
 
 function piiFailureMessage(action: PiiOperation["action"], reason: "timeout" | "request", code?: string): string {
-  if (reason === "request" && code === "UPGRADE_REQUIRED") return "Update Alook on this machine to manage privacy filters."
-  if (reason === "request" && code === "MACHINE_OFFLINE") return "This machine is offline. Reconnect and reload filters."
+  if (reason === "request" && code === "UPGRADE_REQUIRED") return community_bots_pii_error_upgrade()
+  if (reason === "request" && code === "MACHINE_OFFLINE") return community_bots_pii_error_offline_reload()
   if (action === "preview") {
     return reason === "timeout"
-      ? "The test timed out. Run it again when your machine is online."
-      : "Could not run the test. Try again."
+      ? community_bots_pii_error_preview_timeout()
+      : community_bots_pii_error_preview_failed()
   }
   return action === "list"
-    ? "Could not load filters. Reload to try again."
-    : "Could not confirm the change. Reload filters before making another change."
+    ? community_bots_pii_error_load()
+    : community_bots_pii_error_confirm()
 }
 
 export function useBotPii(botId: string, machineId: string, online: boolean) {
@@ -105,9 +126,9 @@ export function useBotPii(botId: string, machineId: string, online: boolean) {
     clearPreview,
     preview: (text: string) => data?.snapshot && !data.uncertain && text.trim() && utf8ByteLength(text) <= PII_TEXT_MAX_BYTES
       ? run({ action: "preview", text, expectedRevision: data.snapshot.revision }) : Promise.resolve(false),
-    unavailable: !online ? "This machine is offline. Reconnect to manage filters."
-      : !connected ? "Connection lost. Reconnect to manage filters."
-      : data?.uncertain ? "Reload filters to check the current state." : undefined,
+    unavailable: !online ? community_bots_pii_unavailable_offline()
+      : !connected ? community_bots_pii_unavailable_disconnected()
+      : data?.uncertain ? community_bots_pii_unavailable_uncertain() : undefined,
     machineOffline: !online || data?.errorCode === "MACHINE_OFFLINE",
     reload: () => run({ action: "list" }),
     setEnabled: (pluginId: string, enabled: boolean) => data?.snapshot && !data.uncertain

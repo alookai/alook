@@ -1,7 +1,15 @@
-import { describe, expect, it } from "vitest"
+import { agents_detail_badge_group_chat } from "#paraglide/messages/agents_detail_badge_group_chat"
+import { community_shell_quick_switcher_group_members } from "#paraglide/messages/community_shell_quick_switcher_group_members"
+import { community_shell_quick_switcher_kind_dm } from "#paraglide/messages/community_shell_quick_switcher_kind_dm"
+import { community_social_friends_tab } from "#paraglide/messages/community_social_friends_tab"
+import { setLocale } from "#paraglide/runtime"
+import { afterEach, describe, expect, it } from "vitest"
 import {
   filterQuickSwitcherItems,
+  formatQuickSwitcherGroupMeta,
   fuzzyMatchField,
+  getHomeItems,
+  getKindLabel,
   type QuickSwitcherItem,
 } from "./quick-switcher-model"
 
@@ -94,5 +102,31 @@ describe("quick-switcher-model", () => {
     expect(fuzzyMatchField("design-review", "drev")?.indices).toEqual([0, 7, 8, 9])
     expect(fuzzyMatchField("abcdefghij", "beh")).toBeNull()
     expect(fuzzyMatchField("general", "xyz")).toBeNull()
+  })
+
+  it("localizes home items, kind labels, group meta, and cache invalidation across locales", () => {
+    expect(getHomeItems().map((item) => item.label)).toContain("Friends")
+    expect(getKindLabel("dm")).toBe("DM")
+    expect(formatQuickSwitcherGroupMeta(4)).toBe("Group · 4 members")
+    expect(formatQuickSwitcherGroupMeta(0)).toBe("Group chat")
+
+    const dynamicItem: QuickSwitcherItem = {
+      id: "home:friends",
+      kind: "home",
+      get label() { return community_social_friends_tab() },
+      href: "/c/me",
+    }
+    expect(filterQuickSwitcherItems([dynamicItem], "friends")).toHaveLength(1)
+
+    setLocale("zh-CN")
+    expect(getHomeItems().find((item) => item.id === "home:friends")?.label).toBe(community_social_friends_tab())
+    expect(getKindLabel("dm")).toBe(community_shell_quick_switcher_kind_dm())
+    expect(formatQuickSwitcherGroupMeta(4)).toBe(community_shell_quick_switcher_group_members({ count: "4" }))
+    expect(formatQuickSwitcherGroupMeta(undefined)).toBe(agents_detail_badge_group_chat())
+    expect(filterQuickSwitcherItems([dynamicItem], community_social_friends_tab())).toHaveLength(1)
+  })
+
+  afterEach(() => {
+    setLocale("en")
   })
 })

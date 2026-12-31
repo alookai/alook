@@ -1,7 +1,10 @@
+import { legal_terms_last_updated } from "#paraglide/messages/legal_terms_last_updated"
+import { legal_terms_title } from "#paraglide/messages/legal_terms_title"
+import { setLocale } from "#paraglide/runtime"
 import rawContractInput0 from "../community/settings/user-settings.tsx?raw"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import TermsPage, { metadata } from "@/app/terms/page"
 import { TERMS_OF_SERVICE } from "@/lib/terms"
 import { TermsContent } from "./terms-content"
@@ -33,5 +36,16 @@ describe("Terms of Service", () => {
     expect(settings).toContain("<PrivacyPolicyContent />")
     expect(metadata.alternates).toMatchObject({ canonical: "https://alook.ai/terms" })
     expect(metadata.openGraph).toMatchObject({ url: "https://alook.ai/terms", title: `${TERMS_OF_SERVICE.title} — Alook` })
+  })
+
+  it("evaluates TERMS_OF_SERVICE fields dynamically without freezing on initial locale", () => {
+    setLocale("zh-CN")
+    expect(TERMS_OF_SERVICE.title).toBe(legal_terms_title())
+    expect(TERMS_OF_SERVICE.lastUpdated).toBe(legal_terms_last_updated())
+    expect(TERMS_OF_SERVICE.title).not.toBe("Terms of Service")
+  })
+
+  afterEach(() => {
+    setLocale("en")
   })
 })
