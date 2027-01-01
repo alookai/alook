@@ -198,6 +198,9 @@ export const BOT_WAKE_SITE_ALLOWLIST: Readonly<Record<string, BotWakeAllowlistEn
   "src/api/src/services/owner-approval.ts#wakeBotWithPrompt#pushBotEventToMachine": s([
     "call:getBotWakeContext", "cmp:state=ready",
   ]),
+  "src/api/src/services/task-reply-auto-unblock.ts#autoUnblockTaskMarksOnHumanReply#pushBotEventToMachine": s([
+    "call:getTaskAutoUnblockContext", "call:getBotWakeContexts", "cmp:state=ready",
+  ]),
   "src/api/src/services/wake-delivery-transport.ts#sendDirectMachineWakes#sendWakeBatchToMachine": s([]),
   ...sites("src/api/src/services/webhooks/bot-webhook-ingest.ts", {
     "recordWebhookDelivery#createBotWebhookDelivery": s(["read:ownerUserId"]),

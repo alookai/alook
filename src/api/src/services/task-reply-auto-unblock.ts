@@ -7,10 +7,6 @@ import {
   type BotTaskEventKind,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
-import {
-  deriveBotTaskMutation,
-  resolveUserHandleMap,
-} from "../routes/messages/mark-blocked-by"
 import { recordAnalyticsEvent } from "./analytics"
 import { pushBotEventToMachine } from "./bot-push"
 import {
@@ -22,6 +18,103 @@ import { generateApiId } from "./member-dto"
 import type { ApiMessageSendDeps } from "./message-send-bot-helpers"
 
 const log = createLogger({ service: "api-task-reply-auto-unblock" })
+
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i])
+}
+
+export async function resolveUserHandleMap(
+  db: Database,
+  ids: readonly string[],
+): Promise<Map<string, string>> {
+  const unique = [...new Set(ids)]
+  if (unique.length === 0 || !queries.user?.getUsersByIdsInternal) return new Map()
+  const users = await withD1Retry(
+    () => queries.user.getUsersByIdsInternal(db, unique),
+    { route: "community/messages/properties:blocked-by-handles" },
+  )
+  return new Map(
+    users
+      .filter((u) => u.deletedAt == null && typeof u.discriminator === "string" && u.discriminator.length > 0)
+      .map((u) => [u.id, `@${formatHandle(u.name, u.discriminator)}`]),
+  )
+}
+
+export function normalizeMarkNote(note: string | null | undefined): string | null {
+  if (typeof note !== "string") return null
+  const trimmed = note.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+type BotTaskMutationDerived = {
+  kind: BotTaskEventKind | null
+  broadcast: boolean
+  state: "running" | "blocked"
+  note: string | null
+  blockedBy: readonly string[] | null
+}
+
+export function deriveBotTaskMutation(
+  prevMark: {
+    blocked?: boolean
+    blockedBy?: readonly string[]
+    hold?: boolean
+    holdBy?: readonly string[]
+    note?: string | null
+  } | null,
+  effectiveBlocked: boolean | undefined,
+  effectiveHold: boolean | undefined,
+  hasNote: boolean,
+  normalizedNoteArg: string | null | undefined,
+  nextBlockedByArg?: readonly string[] | null,
+  nextHoldByArg?: readonly string[] | null,
+): BotTaskMutationDerived {
+  const prevBlocked = Boolean(prevMark?.blocked)
+  const prevHold = Boolean(prevMark?.hold)
+  const nextBlocked = effectiveBlocked !== undefined ? effectiveBlocked : prevBlocked
+  const nextHold = effectiveHold !== undefined ? effectiveHold : prevHold
+  const prevNote = normalizeMarkNote(prevMark?.note)
+  const nextNote = hasNote ? normalizeMarkNote(normalizedNoteArg) : prevNote
+  const noteChanged = hasNote && nextNote !== prevNote
+  const prevBlockedBy = prevMark?.blockedBy ?? []
+  const nextBlockedBy = !nextBlocked
+    ? []
+    : nextBlockedByArg !== undefined
+      ? (nextBlockedByArg ?? [])
+      : prevBlockedBy
+  const prevHoldBy = prevMark?.holdBy ?? []
+  const nextHoldBy = !nextHold
+    ? []
+    : nextHoldByArg !== undefined
+      ? (nextHoldByArg ?? [])
+      : prevHoldBy
+  const blockedByChanged = nextBlocked && prevBlocked && !sameStringList(prevBlockedBy, nextBlockedBy)
+  const holdByChanged = nextHold && prevHold && !sameStringList(prevHoldBy, nextHoldBy)
+  const kind: BotTaskEventKind | null = !prevMark
+    ? (nextBlocked ? "blocked" : nextHold ? "hold" : "marked")
+    : !prevHold && nextHold
+      ? "hold"
+      : !prevBlocked && nextBlocked
+        ? "blocked"
+        : (prevBlocked || prevHold) && !nextBlocked && !nextHold
+          ? "resumed"
+          : blockedByChanged
+            ? "blocked"
+            : holdByChanged
+              ? "hold"
+              : noteChanged && nextNote !== null
+                ? "progress"
+                : null
+  return {
+    kind,
+    broadcast: kind !== null || noteChanged,
+    // Keep WS enum within locked ("running" | "blocked" | "done" | "sync") to avoid BUSINESS_SCHEMA_VERSION bump;
+    // web clients refetch authoritative HTTP /api/community/bots/tasks on any non-"sync" frame.
+    state: nextBlocked ? "blocked" : "running",
+    note: nextNote,
+    blockedBy: kind === "blocked" ? nextBlockedBy : kind === "hold" ? nextHoldBy : null,
+  }
+}
 
 export type PersistAndBroadcastBotTaskUpdateInput = {
   ownerUserId: string
