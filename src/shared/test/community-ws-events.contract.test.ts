@@ -70,8 +70,8 @@ describe("Community browser event runtime contract", () => {
   const fixtures = Object.values(communityWsEventFixtures)
   const names = Object.values(WS_EVENTS).sort()
 
-  it("locks the exact 64-event inventory", () => {
-    expect(names).toHaveLength(64)
+  it("locks the exact 67-event inventory", () => {
+    expect(names).toHaveLength(67)
     expect(Object.keys(communityWsEventFixtures).sort()).toEqual(names)
     expect(Object.keys(requiredFixturePaths).sort()).toEqual(names)
   })
@@ -352,10 +352,12 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // optional email lives on non-strict MachineAccountSummarySchema (stripped by N-1 v26 browsers),
 // optional emailSendApproval on community:message.updated had zero N-1 emitter,
 // the 6 additive managed-slot DAEMON_UPDATE_STATUS_CODES deploy ws-do + web before daemon,
-// and retired community:page.state_updated has zero producer once PUT /:id/state is removed.
+// retired community:page.state_updated has zero producer once PUT /:id/state is removed,
+// and standalone owner-only community:owner.security_blocks_{snapshot,cleared} + community:owner.security_block
+// are purely additive under v26 (zero N-1 producer, harmlessly dropped by unrefreshed v26 browser tabs).
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "71fe65358d404b402c1fc1ee169ec4cab87e80d36c7e3b822f7f72bf47f7db61",
+  fingerprint: "4d92a5c3a145fcb3212682f17a0c79209ed288f97b90391e0272e51760d8bb94",
 } as const
 
 function assertCommunityWsContractLock(
@@ -624,4 +626,24 @@ it("tolerates and strips legacy v0.1.121 runningWorkThreads and m.authorRole und
     expect("authorRole" in legacyMsgEvent.event.message).toBe(false)
     expect("futureAdditiveField" in legacyMsgEvent.event.message).toBe(false)
   }
+})
+
+it("keeps standalone owner security block events N<->N+1 rolling-safe under v26 without altering existing schemas", () => {
+  expect(BUSINESS_SCHEMA_VERSION).toBe(26)
+  for (const type of [
+    WS_EVENTS.OWNER_SECURITY_BLOCKS_SNAPSHOT,
+    WS_EVENTS.OWNER_SECURITY_BLOCK,
+    WS_EVENTS.OWNER_SECURITY_BLOCKS_CLEARED,
+  ] as const) {
+    const fixture = communityWsEventFixtures[type]
+    const encoded = encodeCommunityBrowserEvent(fixture)
+    expect(encoded.ok).toBe(true)
+    if (!encoded.ok) continue
+    expect(JSON.parse(encoded.body)).toMatchObject({ type, schemaVersion: 26 })
+    expect(decodeCommunityBrowserEvent(encoded.envelope)).toEqual({ ok: true, event: fixture })
+    expect(decodeCommunityBrowserEvent({ ...fixture, schemaVersion: 25 }).ok).toBe(false)
+    expect(validateCommunityWsEvent({ ...fixture, unexpectedExtraField: true }).ok).toBe(false)
+  }
+  const emptySnapshot = { type: WS_EVENTS.OWNER_SECURITY_BLOCKS_SNAPSHOT, items: [] }
+  expect(validateCommunityWsEvent(emptySnapshot)).toEqual({ ok: true, event: emptySnapshot })
 })

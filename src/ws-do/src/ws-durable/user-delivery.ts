@@ -27,6 +27,7 @@ import {
   projectSdkBotRuntimeUpdate,
 } from "./owned-bot-runtime"
 import { handleOwnerSecurityInternalFetch } from "./owner-device-pairing"
+import { handleOwnerSecurityBlocksInternalFetch } from "./owner-security-blocks"
 import { evictRevokedFocusForControlEvents } from "./presence-typing"
 import { deactivateUserSocket, isCurrentBusinessSocket } from "./user-auth"
 import { handleUserBroadcastBatch } from "./user-broadcast-batch"
@@ -381,7 +382,9 @@ export async function handleUserFetch(
     return deliverCommunityBundle(context, bundle, targetUserId)
   }
 
-  if (url.pathname.startsWith("/internal/owner-security/")) {
+  if (url.pathname.startsWith("/internal/owner-security/") || url.pathname === "/owner-security/blocks/clear") {
+    const blocksRes = await handleOwnerSecurityBlocksInternalFetch(context, request, url)
+    if (blocksRes) return blocksRes
     return handleOwnerSecurityInternalFetch(context, request, url)
   }
 

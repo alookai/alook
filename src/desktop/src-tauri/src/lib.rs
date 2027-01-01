@@ -350,6 +350,8 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         local_bridge::daemon_local_bridge_status,
         local_bridge::daemon_local_bridge_push_wakes,
         local_bridge::daemon_local_bridge_reprobe_runtimes,
+        local_bridge::owner_security_blocks_list,
+        local_bridge::owner_security_blocks_clear,
         owner_auth::owner_auth_get_state,
         owner_auth::owner_auth_sign,
         owner_auth::owner_auth_pairing,

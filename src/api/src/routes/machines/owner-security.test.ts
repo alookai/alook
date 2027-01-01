@@ -175,6 +175,9 @@ describe("owner-security API routes, ownerAuth route coverage & message-plane vi
       if (url.pathname.endsWith("/owner-security/revocations")) {
         return Response.json({ revocationList: SAMPLE_REV_LIST });
       }
+      if (url.pathname.endsWith("/owner-security/blocks/clear") && init?.method === "POST") {
+        return Response.json({ clearedBefore: 1_760_000_123_456, sent: 2 });
+      }
       if (url.pathname.endsWith("/forward-owner-revocation-list")) {
         return Response.json({ sent: 1, unsupported: 0 });
       }
@@ -309,6 +312,24 @@ describe("owner-security API routes, ownerAuth route coverage & message-plane vi
     // Dead routes -> 404
     expect((await req.human("POST", "/api/community/owner-security/revocations", { body: {} })).status).toBe(404);
     expect((await req.human("POST", "/api/community/owner-security/rebind", { body: {} })).status).toBe(404);
+
+    // POST /blocks/clear: human auth only, rate-limited, forwards to User DO and returns { clearedBefore }
+    expect((await req.raw("POST", "/api/community/owner-security/blocks/clear", {
+      headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+    })).status).toBe(401);
+    expect((await req.raw("POST", "/api/community/owner-security/blocks/clear", {
+      headers: {
+        authorization: `Bearer aac_${"a".repeat(64)}`,
+        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+      },
+    })).status).toBe(403);
+    const clearOk = await req.human("POST", "/api/community/owner-security/blocks/clear");
+    expect(clearOk.status).toBe(200);
+    expect(await clearOk.json()).toEqual({ clearedBefore: 1_760_000_123_456 });
+    m.checkRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 10 });
+    expect((await req.human("POST", "/api/community/owner-security/blocks/clear")).status).toBe(429);
+    wsFetch.mockResolvedValueOnce(Response.json({ error: "boom" }, { status: 502 }));
+    expect((await req.human("POST", "/api/community/owner-security/blocks/clear")).status).toBe(500);
 
     // DELETE /machines/:id: invalid body (400), DO failures (503), missing/bad sig (403), valid sig (200)
     expect((await req.human("DELETE", "/api/community/machines/cm_protected", {

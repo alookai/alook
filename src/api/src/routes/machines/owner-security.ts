@@ -73,3 +73,32 @@ export const ownerSecurityRoutes = new Hono<AppEnv>()
     }
     return c.json(data, status)
   })
+  .post("/blocks/clear", requireHumanAuth(), async (c) => {
+    const authUser = c.get("humanAuth")!
+    const rate = await checkRateLimit(c.env, "community:ownerSecurityWrite", authUser.userId)
+    if (!rate.allowed) {
+      return c.json(
+        { error: "Too many security updates, please try again shortly" },
+        429,
+        rate.retryAfterSec ? { "Retry-After": String(rate.retryAfterSec) } : undefined,
+      )
+    }
+    const doRes = await wsDoFetch(
+      c.env,
+      `/user/${encodeURIComponent(authUser.userId)}/owner-security/blocks/clear`,
+      {
+        method: "POST",
+        signal: AbortSignal.timeout(4_000),
+      },
+    )
+    const data = (await doRes.json().catch(() => ({ error: "failed to clear security blocks" }))) as Record<
+      string,
+      unknown
+    >
+    const status: 200 | 400 | 403 | 500 =
+      doRes.status === 200 || doRes.status === 400 || doRes.status === 403 ? doRes.status : 500
+    if (status === 200 && typeof data.clearedBefore === "number") {
+      return c.json({ clearedBefore: data.clearedBefore }, 200)
+    }
+    return c.json(data, status)
+  })

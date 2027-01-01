@@ -424,6 +424,42 @@ export const communityWsEventFixtures = {
     eventId: "sch_1",
     reason: "created",
   },
+  "community:owner.security_blocks_snapshot": {
+    type: "community:owner.security_blocks_snapshot",
+    items: [
+      {
+        eventId: "blk_evt_1",
+        occurredAt: 1_760_000_000_000,
+        machineId: "cm_1",
+        machineLabel: "MacBook Pro",
+        category: "message",
+        hint: "device_reapproval",
+        count: 1,
+        referenceId: "blk_abc12345",
+        channelRef: "/.dm/owner#1234",
+        messageSeq: 12,
+      },
+    ],
+    clearedBefore: 1_759_999_000_000,
+  },
+  "community:owner.security_block": {
+    type: "community:owner.security_block",
+    item: {
+      eventId: "blk_evt_2",
+      occurredAt: 1_760_000_005_000,
+      machineId: "cm_1",
+      machineLabel: "MacBook Pro",
+      category: "bot_settings",
+      hint: "unexpected",
+      count: 2,
+      referenceId: "blk_def67890",
+      targetLabel: "Helper Bot",
+    },
+  },
+  "community:owner.security_blocks_cleared": {
+    type: "community:owner.security_blocks_cleared",
+    clearedBefore: 1_760_000_010_000,
+  },
   "community:channel_pin.changed": {
     type: "community:channel_pin.changed",
     channelId: "dm-1",
@@ -507,6 +543,9 @@ export const requiredFixturePaths = {
   "community:bot.runtime_update": ["bots"],
   "community:bot.context_usage": ["bots"],
   "community:schedule.changed": ["eventId"],
+  "community:owner.security_blocks_snapshot": ["items"],
+  "community:owner.security_block": ["item"],
+  "community:owner.security_blocks_cleared": ["clearedBefore"],
   "community:channel_pin.changed": ["channelId"],
   "community:message_mark.changed": ["messageId"],
 } satisfies Record<CommunityWsEvent["type"], readonly [] | readonly [string, ...string[]]>

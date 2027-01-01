@@ -570,6 +570,23 @@ export async function startLocalBridgeServer(
         return;
       }
 
+      if (pathname === "/v1/owner-security/blocks" || pathname === "/v1/owner-security/blocks/clear") {
+        req.resume();
+        if (!localServices.ownerIngress) {
+          if (method === "GET" && pathname === "/v1/owner-security/blocks") {
+            writeJson(res, 200, { items: [], clearedBefore: 0 });
+          } else if (method === "POST" && pathname === "/v1/owner-security/blocks/clear") {
+            writeJson(res, 200, { clearedBefore: Date.now() });
+          } else {
+            writeJson(res, 404, { error: "not found" });
+          }
+          return;
+        }
+        const result = localServices.ownerIngress.handleLocalSecurityBlocksRequest(method, pathname);
+        writeJson(res, result.status, result.body);
+        return;
+      }
+
       if (pathname.startsWith("/v1/owner-trust/")) {
         if (!localServices.ownerIngress) {
           req.resume();

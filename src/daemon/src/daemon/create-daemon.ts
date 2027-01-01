@@ -336,6 +336,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     ownerTrustStore: opts.ownerTrustStore,
     daemonDir: opts.daemonDir ?? opts.fsmTraceDir ?? workingDirectoryBase,
     machineId: opts.machineId,
+    machineLabel: opts.hostname,
     clockNow: opts.clockNow,
     nativeRebindSecret: opts.nativeRebindSecret,
     getPrevImConfig: (botId, triggerId) => imConnectorManager.getTriggerConfig(botId, triggerId),
@@ -689,6 +690,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     logger: log.child("ws"),
   });
   channelRef = channel;
+  ownerIngress?.setSecurityBlockEmitter((item) => {
+    channel.reportOwnerSecurityBlock({ type: "owner:security_block", item });
+  });
 
   const diagnosticTrace = createDiagnosticFsmTrace(opts.fsmTraceDir);
   const prepareUnreadDelivery = createPrepareUnreadDelivery({

@@ -149,6 +149,9 @@ export const communityWsRegistry = {
   "community:bot.runtime_update": { handler: handleBotRuntimeUpdate, reconnectPolicies: ["status-overlay"] },
   "community:bot.context_usage": { handler: handleBotContextUsage, reconnectPolicies: ["status-overlay"] },
   "community:schedule.changed": { handler: handleScheduleChanged, reconnectPolicies: ["schedule"] },
+  "community:owner.security_blocks_snapshot": { reconnectPolicies: ["status-overlay"] },
+  "community:owner.security_block": { reconnectPolicies: ["status-overlay"] },
+  "community:owner.security_blocks_cleared": { reconnectPolicies: ["status-overlay"] },
   "community:bot_task.update": { handler: handleBotTaskUpdate, reconnectPolicies: ["bot-tasks"] },
 } satisfies CommunityWsRegistry
 
