@@ -174,7 +174,8 @@ export interface AgentRouterOpts {
     config: Extract<HostCommand, { type: "agent:event" }>["config"],
   ) => Promise<string>;
   canDeliverScheduledEvent?: (agentId: string, launchId: string) => boolean;
-  onAgentConfigOrReset?: (agentId: string) => void;
+  deferAmbientWakeIfCooledDown?: (cmd: Extract<HostCommand, { type: "agent:wake" }>) => boolean;
+  onAgentConfigOrReset?: (agentId: string, options?: { dropDeferred?: boolean }) => void;
   /**
    * Format the bodiless `UnreadNotice` into the prompt text the agent
    * actually sees. The default is a generic unread-message line because one
@@ -674,6 +675,17 @@ export class AgentRouter {
             return true;
           };
           if (!(await checkWakeFence(false))) return;
+          const immediate = isImmediateUnreadNotice(cmd.unreadNotice)
+            || Boolean(cmd.unreadNotice.taskAutoUnblocked);
+          if (!immediate && this.opts.deferAmbientWakeIfCooledDown?.(cmd)) {
+            this.opts.channel.releaseInFlight?.(cmd.agentId, cmd.launchId, false);
+            await this.opts.channel.reportWakeAck?.({
+              agentId: cmd.agentId,
+              launchId: cmd.launchId,
+              status: "ok",
+            });
+            return;
+          }
           const agentSnapshot = this.opts.manager.snapshot?.().agents?.[cmd.agentId];
           const beforeStatus = agentSnapshot?.status ?? "unregistered";
           await this.opts.onBeforeAgent?.(cmd.agentId);
@@ -683,8 +695,10 @@ export class AgentRouter {
             if (!(await checkWakeFence())) return;
           }
           const isDoorbellReplay = cmd.launchId.startsWith("doorbell-");
+          const hasSavedConfig = agentSnapshot !== undefined
+            || this.opts.manager.agentRuntimeConfig?.(cmd.agentId) != null;
           this.opts.manager.register(cmd.agentId, {
-            ...(isDoorbellReplay && agentSnapshot !== undefined
+            ...(isDoorbellReplay && hasSavedConfig
               ? {}
               : { runtimeConfig: sanitizeRemoteRuntimeConfig(cmd.config), sessionId: cmd.sessionId }),
             launchId: cmd.launchId,
@@ -696,7 +710,6 @@ export class AgentRouter {
           );
           const baseText = (this.opts.formatUnreadNoticeText ?? defaultFormatUnreadNoticeText)(cmd.unreadNotice);
           const text = systemNotice ? `${baseText}\n\n${systemNotice}` : baseText;
-          const immediate = isImmediateUnreadNotice(cmd.unreadNotice);
           // The manager (not this router) decides spawn vs. in-process notify
           // vs. coalesce — see managerPolicy's `onWake`.
           const producedEffect = this.opts.manager.deliver(cmd.agentId, {
@@ -756,7 +769,7 @@ export class AgentRouter {
         await this.enqueueAgentEvent(cmd);
         break;
       case "agent:reset":
-        this.opts.onAgentConfigOrReset?.(cmd.agentId);
+        this.opts.onAgentConfigOrReset?.(cmd.agentId, { dropDeferred: true });
         await this.runRestartCommand(cmd.agentId, cmd.launchId, "agent:reset", () =>
           this.opts.manager.resetSession(cmd.agentId, {
             runtimeConfig: sanitizeRemoteRuntimeConfig(cmd.config),
@@ -768,7 +781,7 @@ export class AgentRouter {
         const fences = cmd.resets.map((r) => this.captureCommandFence(r.agentId));
         for (let i = 0; i < cmd.resets.length; i += 1) {
           const r = cmd.resets[i]!;
-          this.opts.onAgentConfigOrReset?.(r.agentId);
+          this.opts.onAgentConfigOrReset?.(r.agentId, { dropDeferred: true });
           await this.runRestartCommand(r.agentId, r.launchId, "agent:reset", () =>
             this.opts.manager.resetSession(r.agentId, {
               runtimeConfig: sanitizeRemoteRuntimeConfig(r.config),
@@ -785,7 +798,6 @@ export class AgentRouter {
         });
         break;
       case "agent:model_switch":
-        this.opts.onAgentConfigOrReset?.(cmd.agentId);
         // `switchModel` preserves the session (no forget, no barrier); onBeforeAgent
         // (enroll) still runs first via runRestartCommand — the only writer of
         // `enrolledKeys`, without which the respawn's `baseContextFor` would throw.
@@ -795,9 +807,9 @@ export class AgentRouter {
             launchId: cmd.launchId,
             rewakePrompt: MODEL_SWITCH_REWAKE_PROMPT,
           }), cmd.config?.runtime);
+        this.opts.onAgentConfigOrReset?.(cmd.agentId);
         break;
       case "agent:runtime_config_update": {
-        this.opts.onAgentConfigOrReset?.(cmd.agentId);
         const sanitizedConfig = sanitizeRemoteRuntimeConfig(cmd.config);
         this.log.info("agent:runtime_config_update received", {
           agentId: cmd.agentId,
@@ -805,6 +817,9 @@ export class AgentRouter {
         });
         try {
           const result = await this.opts.manager.updateRuntimeConfig(cmd.agentId, sanitizedConfig);
+          if (result !== "stale" && result !== "idempotent") {
+            this.opts.onAgentConfigOrReset?.(cmd.agentId);
+          }
           this.log.info("agent:runtime_config_update accepted", {
             agentId: cmd.agentId,
             revision: sanitizedConfig.runtimeConfigRevision ?? 0,

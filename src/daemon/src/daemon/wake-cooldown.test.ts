@@ -991,4 +991,658 @@ describe("Daemon background-wake cooldown gates", () => {
       await mgr.stopAll().catch(() => {});
     }
   });
+
+  it("defers ambient agent:wake during cooldown, replays on expiry/clear, bypasses DM/@mention", async () => {
+    let nowMs = 1_000_000;
+    const replayed: Array<{ agentId: string; channel: string; latestSeq: number }> = [];
+    const timers: Array<{ id: number; atMs: number; cb: () => void; cleared: boolean }> = [];
+    let nextTimerId = 1;
+
+    const cooldown = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "codex-cli", accountId: "acct_1", hasCustomEndpoint: false }),
+      now: () => nowMs,
+      setTimer: (cb, delayMs) => {
+        const entry = { id: nextTimerId++, atMs: nowMs + delayMs, cb, cleared: false };
+        timers.push(entry);
+        return entry as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimer: (timer) => {
+        (timer as unknown as { cleared: boolean }).cleared = true;
+      },
+      onReplayDeferredWake: (cmd) => {
+        replayed.push({
+          agentId: cmd.agentId,
+          channel: cmd.unreadNotice.channel,
+          latestSeq: cmd.unreadNotice.latestSeq,
+        });
+      },
+    });
+
+    const onBeforeAgent = vi.fn().mockResolvedValue(undefined);
+    const deliver = vi.fn(() => true);
+    const manager = {
+      register: vi.fn(),
+      deliver,
+      resetSession: vi.fn().mockResolvedValue(undefined),
+      switchModel: vi.fn().mockResolvedValue(undefined),
+      updateRuntimeConfig: vi.fn().mockResolvedValue("applied"),
+      stop: vi.fn().mockResolvedValue(undefined),
+      interrupt: vi.fn().mockResolvedValue(undefined),
+      hasLiveSession: vi.fn().mockReturnValue(false),
+    };
+    let onCmd!: (cmd: unknown) => void | Promise<void>;
+    const reportWakeAck = vi.fn().mockResolvedValue(undefined);
+    const releaseInFlight = vi.fn();
+    const channel = {
+      onCommand: (cb: (cmd: unknown) => void | Promise<void>) => { onCmd = cb; },
+      onOpen: () => {},
+      onReconnect: () => {},
+      sendReady: () => {},
+      reportReady: vi.fn().mockResolvedValue(undefined),
+      reportWakeAck,
+      releaseInFlight,
+    };
+    const router = new AgentRouter({
+      manager: manager as never,
+      channel: channel as never,
+      runtimeReport: [{ id: "codex-cli", status: "healthy", version: "1.0.0" }],
+      machineService: new LocalMachineService({
+        runtimeReport: [{ id: "codex-cli", status: "healthy", version: "1.0.0" }],
+      }),
+      onBeforeAgent,
+      deferAmbientWakeIfCooledDown: (cmd) => cooldown.deferAmbientWake(cmd),
+      onAgentConfigOrReset: (agentId) => cooldown.clearAgent(agentId),
+      scheduleReadyResend: (fn) => fn(),
+    });
+    await router.start();
+
+    const baseConfig = { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: "default" };
+    cooldown.observeRuntimeError({
+      agentId: "bot_codex",
+      backendId: "codex-cli",
+      code: "codex.usage_limit_exceeded",
+      message: "Usage limit exceeded",
+    });
+
+    // 1. Ambient non-mention channel wakes during cooldown are deferred with 0 enroll/deliver calls.
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_codex",
+      launchId: "amb_1",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 10, direct: false },
+    });
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_codex",
+      launchId: "amb_2",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 11, direct: false },
+    });
+    expect(onBeforeAgent).not.toHaveBeenCalled();
+    expect(deliver).not.toHaveBeenCalled();
+    expect(reportWakeAck).toHaveBeenCalledTimes(2);
+    expect(releaseInFlight).toHaveBeenCalledWith("bot_codex", "amb_1", false);
+    expect(releaseInFlight).toHaveBeenCalledWith("bot_codex", "amb_2", false);
+    // Older timer was cleared when superseded by seq 11.
+    expect(timers[0]!.cleared).toBe(true);
+    expect(timers[1]!.cleared).toBe(false);
+
+    // 2. Direct DM (even with direct: false) and explicit @mention (direct: true) bypass cooldown immediately.
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_codex",
+      launchId: "dm_1",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/.dm/alice#1234", latestSeq: 3, direct: false },
+    });
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_codex",
+      launchId: "mention_1",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 12, direct: true },
+    });
+    expect(deliver).toHaveBeenCalledTimes(2);
+
+    // 3. If cooldown is extended before the timer fires, the timer reschedules instead of replaying early.
+    cooldown.observeRuntimeError({
+      agentId: "bot_codex",
+      backendId: "codex-cli",
+      code: "codex.usage_limit_exceeded",
+      message: "Still limited",
+    });
+    nowMs = timers[1]!.atMs;
+    timers[1]!.cb();
+    expect(replayed).toEqual([]);
+    expect(timers).toHaveLength(3);
+
+    // 4. Once extended cooldown expires, the timer replays the latest deferred ambient wake (seq 11).
+    nowMs = timers[2]!.atMs;
+    timers[2]!.cb();
+    expect(replayed).toEqual([{ agentId: "bot_codex", channel: "/srv#1/general", latestSeq: 11 }]);
+
+    // 5. Pool clear / turn success replays deferred sibling wakes; dropDeferred & dispose suppress replay.
+    cooldown.observeRuntimeError({
+      agentId: "bot_codex",
+      backendId: "codex-cli",
+      code: "codex.usage_limit_exceeded",
+      message: "Limited again",
+    });
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_sibling",
+      launchId: "sib_1",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 20, direct: false },
+    });
+    cooldown.observeTurnSuccess("bot_codex");
+    expect(replayed).toHaveLength(2);
+    expect(replayed[1]).toEqual({ agentId: "bot_sibling", channel: "/srv#1/general", latestSeq: 20 });
+
+    cooldown.observeRuntimeError({
+      agentId: "bot_codex",
+      backendId: "codex-cli",
+      code: "codex.usage_limit_exceeded",
+      message: "Limited 3",
+    });
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_codex",
+      launchId: "amb_drop",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 30, direct: false },
+    });
+    cooldown.clearAgent("bot_codex", { dropDeferred: true });
+    expect(replayed).toHaveLength(2);
+    cooldown.observeRuntimeError({
+      agentId: "bot_codex",
+      backendId: "codex-cli",
+      code: "codex.usage_limit_exceeded",
+      message: "Limited 4",
+    });
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_codex",
+      launchId: "amb_dispose",
+      config: baseConfig,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 31, direct: false },
+    });
+    cooldown.dispose();
+    expect(timers.at(-1)!.cleared).toBe(true);
+    expect(cooldown.deferAmbientWake({
+      type: "agent:wake",
+      agentId: "bot_codex",
+      launchId: "amb_after_dispose",
+      config: baseConfig as never,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 32, direct: false },
+    })).toBe(false);
+
+    // 6. Without onReplayDeferredWake configured, deferAmbientWake refuses to swallow wakes.
+    const noReplay = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "codex-cli", accountId: null, hasCustomEndpoint: false }),
+    });
+    noReplay.observeRuntimeError({
+      agentId: "bot_nr",
+      backendId: "codex-cli",
+      code: "codex.usage_limit_exceeded",
+      message: "Limit",
+    });
+    expect(noReplay.deferAmbientWake({
+      type: "agent:wake",
+      agentId: "bot_nr",
+      launchId: "nr_1",
+      config: baseConfig as never,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 1, direct: false },
+    })).toBe(false);
+
+    // 7. A throwing onReplayDeferredWake callback is caught and logged cleanly.
+    const warn = vi.fn();
+    const throwing = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "codex-cli", accountId: null, hasCustomEndpoint: false }),
+      onReplayDeferredWake: () => { throw new Error("boom"); },
+      log: { info: vi.fn(), warn, debug: vi.fn() },
+    });
+    throwing.observeRuntimeError({
+      agentId: "bot_err",
+      backendId: "codex-cli",
+      code: "codex.usage_limit_exceeded",
+      message: "Limit",
+    });
+    expect(throwing.deferAmbientWake({
+      type: "agent:wake",
+      agentId: "bot_err",
+      launchId: "err_1",
+      config: baseConfig as never,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 1, direct: false },
+    })).toBe(true);
+    expect(() => throwing.observeTurnSuccess("bot_err")).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(
+      "deferred ambient wake replay failed",
+      expect.objectContaining({ agentId: "bot_err", error: "boom" }),
+    );
+    throwing.dispose();
+  });
+
+  it("releases inFlight before reportWakeAck, replays after runtime_config_update, drops on reset", async () => {
+    let runtime: BuiltinBackendId = "claude";
+    const order: string[] = [];
+    const replayed: string[] = [];
+    const savedConfigs = new Map<string, unknown>();
+    const cooldown = new WakeCooldownController({
+      resolveScope: () => ({ backendId: runtime, accountId: null, hasCustomEndpoint: false }),
+      onReplayDeferredWake: (cmd) => { replayed.push(`${cmd.agentId}:${cmd.unreadNotice.latestSeq}`); },
+    });
+    cooldown.observeRuntimeError({
+      agentId: "bot_sw",
+      backendId: "claude",
+      code: "claude.unauthorized",
+      message: "Please run /login",
+    });
+
+    const register = vi.fn();
+    const manager = {
+      register,
+      deliver: vi.fn(() => true),
+      agentRuntimeConfig: (id: string) => savedConfigs.get(id),
+      resetSession: vi.fn().mockResolvedValue(undefined),
+      switchModel: vi.fn().mockResolvedValue(undefined),
+      updateRuntimeConfig: vi.fn(async (id: string, cfg: { runtime: BuiltinBackendId }) => {
+        runtime = cfg.runtime;
+        savedConfigs.set(id, cfg);
+        return "saved_for_start";
+      }),
+      stop: vi.fn().mockResolvedValue(undefined),
+      interrupt: vi.fn().mockResolvedValue(undefined),
+      hasLiveSession: vi.fn().mockReturnValue(false),
+    };
+    let onCmd!: (cmd: unknown) => void | Promise<void>;
+    const router = new AgentRouter({
+      manager: manager as never,
+      channel: {
+        onCommand: (cb: (cmd: unknown) => void | Promise<void>) => { onCmd = cb; },
+        onOpen: () => {},
+        onReconnect: () => {},
+        sendReady: () => {},
+        reportReady: vi.fn().mockResolvedValue(undefined),
+        releaseInFlight: () => { order.push("releaseInFlight"); },
+        reportWakeAck: async () => { order.push("reportWakeAck"); },
+      } as never,
+      runtimeReport: [
+        { id: "claude", status: "healthy", version: "2.1.0" },
+        { id: "codex-cli", status: "healthy", version: "1.0.0" },
+      ],
+      machineService: new LocalMachineService({
+        runtimeReport: [
+          { id: "claude", status: "healthy", version: "2.1.0" },
+          { id: "codex-cli", status: "healthy", version: "1.0.0" },
+        ],
+      }),
+      deferAmbientWakeIfCooledDown: (cmd) => cooldown.deferAmbientWake(cmd),
+      onAgentConfigOrReset: (id, opts) => cooldown.clearAgent(id, opts),
+      scheduleReadyResend: (fn) => fn(),
+    });
+    await router.start();
+
+    const claudeCfg = { version: 1, runtime: "claude", model: { kind: "default" }, mode: "default" };
+    const codexCfg = { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: "default" };
+
+    // P1-2: releaseInFlight must run synchronously before reportWakeAck resolves.
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_sw",
+      launchId: "amb_sw_1",
+      config: claudeCfg,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/gen", latestSeq: 5, direct: false },
+    });
+    expect(order).toEqual(["releaseInFlight", "reportWakeAck"]);
+
+    // P1-3: switching runtime via agent:runtime_config_update applies config BEFORE clearing/replaying.
+    await onCmd({ type: "agent:runtime_config_update", agentId: "bot_sw", config: codexCfg });
+    expect(replayed).toEqual(["bot_sw:5"]);
+
+    // P2-4: doorbell replay for a never-registered bot with saved_for_start config preserves saved config.
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_sw",
+      launchId: "doorbell-replay-1",
+      config: claudeCfg,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/gen", latestSeq: 5, direct: false },
+    });
+    expect(register).toHaveBeenCalledWith("bot_sw", { launchId: "doorbell-replay-1" });
+
+    // P1-3: agent:reset drops deferred wake (REWAKE_PROMPT already pulls inbox).
+    cooldown.observeRuntimeError({
+      agentId: "bot_sw",
+      backendId: "codex-cli",
+      code: "codex.usage_limit_exceeded",
+      message: "Limit",
+    });
+    await onCmd({
+      type: "agent:wake",
+      agentId: "bot_sw",
+      launchId: "amb_reset_1",
+      config: codexCfg,
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/gen", latestSeq: 6, direct: false },
+    });
+    await onCmd({ type: "agent:reset", agentId: "bot_sw", launchId: "rst_1", config: codexCfg });
+    expect(replayed).toEqual(["bot_sw:5"]);
+    cooldown.dispose();
+  });
+
+  it("replays cold unregistered bot wake with real AgentProcessManager and prefers cfg.runtime", async () => {
+    const started: Array<{ agentId: string; runtime: string }> = [];
+    const replayed: Array<Parameters<WakeCooldownController["deferAmbientWake"]>[0]> = [];
+    let mgr!: AgentProcessManager;
+    const cooldown = createDaemonWakeCooldown({
+      botSync: { getBot: () => ({ runtime: "codex-cli" }) as never },
+      accountCoordinator: { getCachedQuota: () => null },
+      getManager: () => mgr,
+      activeAccountIdFor: () => "acct_1",
+      onReplayDeferredWake: (cmd) => { replayed.push(cmd); },
+      log: {
+        info: vi.fn(), warn: vi.fn(), debug: vi.fn(),
+        child: () => ({ info: vi.fn(), warn: vi.fn(), debug: vi.fn() }),
+      } as never,
+    });
+    mgr = new AgentProcessManager({
+      driverFor: (_agentId, cfg) => {
+        if (!cfg?.runtime) throw new Error("missing runtimeConfig on cold doorbell replay");
+        return { id: cfg.runtime } as never;
+      },
+      baseContextFor: (agentId) => ({ agentId, workingDirectory: tmpdir() }),
+      sessionFactory: ({ agentId, runtimeConfig }) => {
+        started.push({ agentId, runtime: runtimeConfig.runtime });
+        const closedResult = {
+          outcome: "stopped" as const,
+          requested: true as const,
+          cleanup: { status: "clean" as const },
+        };
+        const instId = `inst_${agentId}_${started.length}`;
+        let resolveStop!: () => void;
+        const gate = new Promise<void>((resolve) => { resolveStop = resolve; });
+        return {
+          backend: runtimeConfig.runtime,
+          sessionInstanceId: instId,
+          events: (async function* () {
+            yield { type: "session_started", sessionInstanceId: instId, backendSessionId: `s_${agentId}` };
+            yield { type: "turn_started", sessionInstanceId: instId, turnId: "t1", commandIds: [] };
+            yield {
+              type: "turn_completed",
+              sessionInstanceId: instId,
+              turnId: "t1",
+              commandIds: [],
+              result: { outcome: "success", backendSessionId: `s_${agentId}` },
+            };
+            await gate;
+            yield { type: "session_closed", result: closedResult };
+          })() as never,
+          closed: gate.then(() => closedResult),
+          start: async () => ({ status: "accepted" as const }),
+          send: async () => ({ status: "accepted" as const }),
+          interrupt: async () => ({ status: "accepted" as const }),
+          stop: async () => {
+            resolveStop();
+            return { status: "accepted" as const, result: closedResult };
+          },
+          snapshot: () => ({ state: "idle", diagnostics: {} }) as never,
+        } as unknown as DaemonAgentSession;
+      },
+      logger: {
+        info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(),
+        child: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
+      } as never,
+    });
+    let onCmd!: (cmd: unknown) => void | Promise<void>;
+    const router = new AgentRouter({
+      manager: mgr,
+      channel: {
+        onCommand: (cb: (cmd: unknown) => void | Promise<void>) => { onCmd = cb; },
+        onOpen: () => {},
+        onReconnect: () => {},
+        sendReady: () => {},
+        reportReady: vi.fn().mockResolvedValue(undefined),
+        reportWakeAck: vi.fn().mockResolvedValue(undefined),
+        releaseInFlight: vi.fn(),
+      } as never,
+      runtimeReport: [
+        { id: "codex-cli", status: "healthy", version: "1.0.0" },
+        { id: "claude", status: "healthy", version: "2.1.0" },
+      ],
+      machineService: new LocalMachineService({
+        runtimeReport: [
+          { id: "codex-cli", status: "healthy", version: "1.0.0" },
+          { id: "claude", status: "healthy", version: "2.1.0" },
+        ],
+      }),
+      deferAmbientWakeIfCooledDown: (cmd) => cooldown.deferAmbientWake(cmd),
+      onAgentConfigOrReset: (id, opts) => cooldown.clearAgent(id, opts),
+      scheduleReadyResend: (fn) => fn(),
+    });
+    await router.start();
+    try {
+      const codexCfg = { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: "default" };
+      const claudeCfg = {
+        version: 1,
+        runtime: "claude",
+        model: { kind: "default" },
+        mode: "default",
+        runtimeConfigRevision: 1,
+      };
+      // Arm codex pool cooldown from another bot.
+      cooldown.observeRuntimeError({
+        agentId: "bot_other",
+        backendId: "codex-cli",
+        code: "codex.usage_limit_exceeded",
+        message: "Limit",
+      });
+      // Cold unregistered sibling bot gets ambient wake -> deferred; agentRuntimeConfig("bot_cold") is null.
+      expect(mgr.agentRuntimeConfig("bot_cold")).toBeNull();
+      await onCmd({
+        type: "agent:wake",
+        agentId: "bot_cold",
+        launchId: "amb_cold_1",
+        config: codexCfg,
+        unreadNotice: { kind: "unread_notice", channel: "/srv#1/gen", latestSeq: 9, direct: false },
+      });
+      expect(started).toHaveLength(0);
+      // Clearing pool replays as doorbell-*; router must pass cmd.config when agentRuntimeConfig is null!
+      cooldown.clearPool("codex");
+      expect(replayed).toHaveLength(1);
+      await onCmd({ ...replayed[0]!, launchId: "doorbell-cold-1" });
+      await vi.waitFor(() => expect(started).toEqual([{ agentId: "bot_cold", runtime: "codex-cli" }]));
+
+      // Live idle bot on codex-cli deferred under codex pool cooldown -> switching to claude must replay immediately
+      // even while liveBackendIds still transiently holds codex-cli.
+      cooldown.observeRuntimeError({
+        agentId: "bot_cold",
+        backendId: "codex-cli",
+        code: "codex.usage_limit_exceeded",
+        message: "Limit again",
+      });
+      await onCmd({
+        type: "agent:wake",
+        agentId: "bot_cold",
+        launchId: "amb_live_switch",
+        config: codexCfg,
+        unreadNotice: { kind: "unread_notice", channel: "/srv#1/gen", latestSeq: 10, direct: false },
+      });
+      await onCmd({ type: "agent:runtime_config_update", agentId: "bot_cold", config: claudeCfg });
+      expect(replayed).toHaveLength(2);
+      expect(replayed[1]!.unreadNotice.latestSeq).toBe(10);
+    } finally {
+      cooldown.dispose();
+      await mgr.stopAll().catch(() => {});
+    }
+  });
+
+  it("arms rapid spawn_failure cooldown for runtime_exit/pre_handshake_exit/handshake_timeout", () => {
+    let nowMs = 5_000_000;
+    const ops: Array<{ name: string; surface?: string; target?: string; errorCode?: string }> = [];
+    const cooldown = new WakeCooldownController({
+      resolveScope: () => ({ backendId: "codex-cli", accountId: null, hasCustomEndpoint: false }),
+      onOpTelemetry: (e) => { ops.push(e); },
+      now: () => nowMs,
+    });
+
+    for (const code of ["runtime_exit", "pre_handshake_exit", "handshake_timeout"] as const) {
+      const agentId = `bot_${code}`;
+      expect(cooldown.observeRuntimeError({
+        agentId,
+        backendId: "codex-cli",
+        code,
+        message: `failed (${code})`,
+      })).toBeNull();
+      nowMs += code === "handshake_timeout" ? 65_000 : 5_000;
+      const armed = cooldown.observeRuntimeError({
+        agentId,
+        backendId: "codex-cli",
+        code,
+        message: `failed again (${code})`,
+      });
+      expect(armed?.kind).toBe("spawn_failure");
+      expect(armed?.code).toBe(code);
+      expect(cooldown.canRunBackgroundWake(agentId, "follow_watchdog")).toBe(false);
+    }
+    expect(ops.filter((e) => e.name === "daemon.wake_cooldown")).toHaveLength(3);
+  });
+
+  it("suppresses duplicate bot_turn session_closed op on spawn failure and uses timeout on stall", async () => {
+    const ops: Array<{ name: string; target?: string; outcome?: string; errorCode?: string }> = [];
+    const cfg = {
+      version: 1 as const,
+      runtime: "codex-cli",
+      model: { kind: "default" as const },
+      mode: { kind: "default" as const },
+    };
+    let mode: "spawn_crash" | "stalled" = "spawn_crash";
+    let resolveStallTurn!: () => void;
+
+    const mgr = new AgentProcessManager({
+      driverFor: () => ({ id: "codex-cli" }) as never,
+      baseContextFor: (agentId) => ({ agentId, workingDirectory: tmpdir() }),
+      onOpTelemetry: (event) => { ops.push(event); },
+      sessionFactory: () => {
+        if (mode === "spawn_crash") {
+          const closedResult = {
+            outcome: "crashed" as const,
+            requested: false as const,
+            exitCode: 1,
+            signal: null,
+            error: {
+              category: "process" as const,
+              code: "runtime_exit",
+              message: "Runtime exited unexpectedly",
+              retryable: true,
+            },
+            cleanup: { status: "clean" as const },
+          };
+          return {
+            backend: "codex-cli",
+            sessionInstanceId: "inst_crash",
+            events: (async function* () {
+              yield {
+                type: "session_failed",
+                sessionInstanceId: "inst_crash",
+                error: closedResult.error,
+              };
+              yield {
+                type: "turn_completed",
+                sessionInstanceId: "inst_crash",
+                turnId: "t_crash",
+                commandIds: ["cmd_crash"],
+                result: {
+                  outcome: "failed",
+                  error: { category: "process", code: "session_closed", message: "Session closed", retryable: true },
+                },
+              };
+              yield { type: "session_closed", result: closedResult };
+            })() as never,
+            closed: Promise.resolve(closedResult),
+            start: async () => ({ status: "accepted" as const }),
+            send: async () => ({ status: "rejected" as const, reason: "closed" as const }),
+            interrupt: async () => ({ status: "closed" as const }),
+            stop: async () => ({ status: "closed" as const, result: closedResult }),
+            snapshot: () => ({ state: "closed", diagnostics: {} }) as never,
+          } as unknown as DaemonAgentSession;
+        }
+        const closedResult = {
+          outcome: "stopped" as const,
+          requested: true as const,
+          backendSessionId: "sess_stall",
+          cleanup: { status: "clean" as const },
+        };
+        const gate = new Promise<void>((resolve) => { resolveStallTurn = resolve; });
+        return {
+          backend: "codex-cli",
+          sessionInstanceId: "inst_stall",
+          events: (async function* () {
+            yield { type: "session_started", sessionInstanceId: "inst_stall", backendSessionId: "sess_stall" };
+            yield {
+              type: "turn_started",
+              sessionInstanceId: "inst_stall",
+              turnId: "t_stall",
+              commandIds: ["cmd_stall"],
+            };
+            await gate;
+            yield {
+              type: "turn_completed",
+              sessionInstanceId: "inst_stall",
+              turnId: "t_stall",
+              commandIds: ["cmd_stall"],
+              result: { outcome: "interrupted", backendSessionId: "sess_stall" },
+            };
+            yield { type: "session_closed", result: closedResult };
+          })() as never,
+          closed: gate.then(() => closedResult),
+          start: async () => ({ status: "accepted" as const }),
+          send: async () => ({ status: "accepted" as const }),
+          interrupt: async () => ({ status: "accepted" as const }),
+          stop: async () => {
+            resolveStallTurn();
+            return { status: "accepted" as const, result: closedResult };
+          },
+          snapshot: () => ({ state: "running", diagnostics: {} }) as never,
+        } as unknown as DaemonAgentSession;
+      },
+      logger: {
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+        debug: vi.fn(),
+        child: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
+      } as never,
+    });
+
+    try {
+      mgr.register("bot_crash", { runtimeConfig: cfg });
+      mgr.deliver("bot_crash", { id: "cmd_crash", text: "hi" });
+      await vi.waitFor(() => {
+        expect(ops.some((e) => e.name === "daemon.agent_turn" && e.target === "spawn")).toBe(true);
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      const crashTurns = ops.filter((e) => e.name === "daemon.agent_turn");
+      expect(crashTurns).toEqual([
+        expect.objectContaining({ target: "spawn", outcome: "error", errorCode: "runtime_exit" }),
+      ]);
+
+      mode = "stalled";
+      mgr.register("bot_stall", { runtimeConfig: cfg });
+      mgr.deliver("bot_stall", { id: "cmd_stall", text: "work" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.bot_stall?.turnActive).toBe(true));
+      (mgr as unknown as { nonCleanEndMarker: Map<string, { cause: "killed_stalled" }> })
+        .nonCleanEndMarker.set("bot_stall", { cause: "killed_stalled" });
+      resolveStallTurn();
+      await vi.waitFor(() => {
+        expect(ops.some((e) => e.name === "daemon.agent_turn" && e.errorCode === "killed_stalled")).toBe(true);
+      });
+      expect(ops.find((e) => e.errorCode === "killed_stalled")).toMatchObject({
+        target: "bot_turn",
+        outcome: "timeout",
+        errorCode: "killed_stalled",
+      });
+    } finally {
+      await mgr.stopAll().catch(() => {});
+    }
+  });
 });

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { homedir } from "os";
 import { join, resolve } from "node:path";
 import { createBuiltinAgentDriverSdk, scrubAgentDriverDiagnosticText } from "@alook/agent-driver/host";
@@ -186,11 +187,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     isPoolInstalled,
     onAccountSwitched: async ({ pool, previousAccountId, nextAccountId, reason, cachedObservation }) => {
       if (stopping) return;
-      wakeCooldownRef?.clearPool(pool);
       const backends = poolToBackends(pool);
       for (const b of backends) telemetryRef?.applyAccountSwitchedQuota(b, cachedObservation);
       const rolloverOpts = { immediate: reason === "auto_rate_limit" };
       const bots = await managerRef?.rolloverBackendSessions(backends, rolloverOpts);
+      if (stopping) return;
+      wakeCooldownRef?.clearPool(pool);
       const recoveredClones = localClonesRef?.runtime.recoverPendingRateLimitClones(backends) ?? 0;
       log.info("account_switched", {
         pool, reason, immediateBots: bots?.immediate ?? 0,
@@ -419,6 +421,15 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     activeAccountIdFor,
     onOpTelemetry: telemetry.recordOpTelemetry,
+    onReplayDeferredWake: (cmd) => {
+      if (botSync.writeFence.check(
+        botSync.writeFence.capture(cmd.agentId),
+        { requireCached: true, requireNotStopped: true },
+      ) !== "ok") return;
+      const replay = { ...cmd, launchId: `doorbell-${randomUUID()}` };
+      delete replay.sessionId;
+      void channelRef?.ingestLocalWake(replay);
+    },
     ...(opts.clockNow ? { now: opts.clockNow } : {}),
     log,
   });
@@ -808,7 +819,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     managerRef?.clearEffectiveActivity(agentId);
     livenessReminder.clearAgent(agentId);
     followSync.clearAgent(agentId);
-    wakeCooldown.clearAgent(agentId);
+    wakeCooldown.clearAgent(agentId, { dropDeferred: true });
   };
   onBotCacheRemovedRef = (agentId) => {
     cleanupBotRemovedState(agentId);
@@ -837,6 +848,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef,
     onBotStopped: (agentId) => {
+      wakeCooldown.dropDeferredWake(agentId);
       void localTriggers.stopForAgent(agentId);
       memoryTurnTracker.fenceReminder(agentId);
       memoryReminder.cancelPending(agentId);
@@ -930,6 +942,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       followSync.stop();
       livenessReminder.stop();
       memoryReminder.stop();
+      wakeCooldown.dispose();
       telemetry.stopAllActivityReasserts();
       if (statusTimer) clearInterval(statusTimer);
       clearInterval(timelineSweepTimer);

@@ -505,9 +505,10 @@ export function handleAgentEvent(
     const marker = host.nonCleanEndMarker.get(agentId);
     const interrupted = event.result.outcome === "interrupted" && marker === undefined;
     const ok = event.result.outcome !== "failed" && marker === undefined;
-    const turnOutcome = interrupted ? "cancelled" : ok ? "ok" : "error";
+    const stalled = !ok && marker?.cause === "killed_stalled";
+    const turnOutcome = interrupted ? "cancelled" : ok ? "ok" : stalled ? "timeout" : "error";
     const endReason: TurnEndReason = !ok
-      ? (marker?.cause === "killed_stalled" ? "stall_timeout" : "errored")
+      ? (stalled ? "stall_timeout" : "errored")
       : interrupted
         ? "interrupted"
         : owner.turnHasTokenUsage
@@ -522,20 +523,21 @@ export function handleAgentEvent(
     const turnDurationMs = owner.turnStartedAtMs !== null ? Math.max(0, host.now() - owner.turnStartedAtMs) : 0;
     owner.turnStartedAtMs = null;
     owner.turnTtftRecorded = false;
-    const turnErrorCode = turnOutcome === "error"
-      ? (marker?.cause === "killed_stalled"
+    const turnErrorCode = !ok
+      ? (stalled
         ? (isClone ? "stuck_turn" : "killed_stalled")
         : isClone
           ? sanitizeCloneErrorCode(runtimeError?.code ?? marker?.cause, "errored")
           : (runtimeError?.code ?? marker?.cause ?? "turn_failed"))
       : undefined;
+    const suppressSpawnDuplicateOp = !ok && owner.hasReportedSpawnFailure && !owner.hasEstablished;
     emitWorkloadTurnEnded(host, agentId, {
       backendId: runtimeId,
       endReason,
       ...(turnErrorCode ? { errorCode: turnErrorCode } : {}),
       durationMs: turnDurationMs,
       emitTurnEnded: isClone,
-      op: { outcome: turnOutcome },
+      ...(suppressSpawnDuplicateOp ? {} : { op: { outcome: turnOutcome } }),
     });
     const sessionState = owner.session?.snapshot().state;
     const sessionClosing = sessionState === "stopping" || sessionState === "closed"

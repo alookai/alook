@@ -1,10 +1,12 @@
 import { PRESERVED_SPAWN_ERROR_CODES, type BuiltinBackendId } from "@alook/agent-driver";
 import { classifyClaudeError, classifyDevinRateLimitError } from "@alook/agent-driver/host";
+import type { HostCommand } from "@alook/shared";
 import { hasCustomEndpointProvider } from "../accounts/account-env.js";
 import { backendToAccountPool, type AccountPool } from "../accounts/account-store.js";
 import type { Logger } from "../logger.js";
 import type { RuntimeConfig } from "../runtime-config.js";
 import { emitOpError, sanitizeAnalyticsSlug, type DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
+import { clampTimeoutMs } from "../util/security.js";
 
 export const WAKE_COOLDOWN_BACKOFF_MS = [
   5 * 60_000,
@@ -24,6 +26,15 @@ export const RESET_HINT_BUFFER_MS = 10_000;
 const MIN_COOLDOWN_MS = 30_000;
 const MAX_COOLDOWN_MS = 7 * 24 * 60 * 60_000;
 const DEFINITIVE_SPAWN_ERRNOS = new Set(["EPERM", "EACCES", "ENOENT", "EISDIR", "ENOTDIR"]);
+const COOLDOWN_SPAWN_ERROR_CODES = new Set([
+  ...PRESERVED_SPAWN_ERROR_CODES,
+  "failed_to_start",
+  "runtime_exit",
+  "pre_handshake_exit",
+  "handshake_timeout",
+]);
+
+export type DeferredAmbientWake = Extract<HostCommand, { type: "agent:wake" }>;
 
 const RATE_LIMIT_MESSAGE_RE = new RegExp(
   [
@@ -92,6 +103,9 @@ export interface WakeCooldownOptions {
   readonly resolveScope: (agentId: string) => BotCooldownScope;
   readonly getCachedQuotaResetAt?: (pool: AccountPool, accountId: string | null) => string | undefined;
   readonly onOpTelemetry?: (event: DaemonOpEvent) => void;
+  readonly onReplayDeferredWake?: (command: DeferredAmbientWake) => void;
+  readonly setTimer?: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
+  readonly clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
   readonly now?: () => number;
   readonly log?: Pick<Logger, "info" | "warn" | "debug">;
 }
@@ -131,10 +145,23 @@ function agentScopeKey(agentId: string): string {
 export class WakeCooldownController {
   private readonly entries = new Map<string, WakeCooldownEntry>();
   private readonly rapidSpawnFailures = new Map<string, { count: number; lastAtMs: number }>();
+  private readonly deferredWakes = new Map<string, {
+    command: DeferredAmbientWake;
+    timer: ReturnType<typeof setTimeout>;
+  }>();
   private readonly now: () => number;
+  private readonly setTimer: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
+  private readonly clearTimer: (timer: ReturnType<typeof setTimeout>) => void;
+  private disposed = false;
 
   constructor(private readonly opts: WakeCooldownOptions) {
     this.now = opts.now ?? Date.now;
+    this.setTimer = opts.setTimer ?? ((cb, delayMs) => {
+      const timer = setTimeout(cb, clampTimeoutMs(delayMs));
+      timer.unref?.();
+      return timer;
+    });
+    this.clearTimer = opts.clearTimer ?? ((timer) => clearTimeout(timer));
   }
 
   private scopeKeyForError(info: WakeCooldownRuntimeError): string {
@@ -173,11 +200,14 @@ export class WakeCooldownController {
       ?? (RATE_LIMIT_MESSAGE_RE.test(info.message) ? "rate_limit" : null);
 
     if (!auth && !rateOrUsageKind) {
-      if (info.code !== "failed_to_start" && !PRESERVED_SPAWN_ERROR_CODES.has(info.code)) return null;
+      if (!COOLDOWN_SPAWN_ERROR_CODES.has(info.code)) return null;
       const key = agentScopeKey(info.agentId);
       const errno = info.errno?.trim().toUpperCase();
       const prevRapid = this.rapidSpawnFailures.get(key);
-      const rapidCount = prevRapid && nowMs - prevRapid.lastAtMs <= SPAWN_RAPID_FAILURE_WINDOW_MS
+      const rapidWindowMs = info.code === "handshake_timeout"
+        ? 3 * SPAWN_RAPID_FAILURE_WINDOW_MS
+        : SPAWN_RAPID_FAILURE_WINDOW_MS;
+      const rapidCount = prevRapid && nowMs - prevRapid.lastAtMs <= rapidWindowMs
         ? prevRapid.count + 1
         : 1;
       this.rapidSpawnFailures.set(key, { count: rapidCount, lastAtMs: nowMs });
@@ -285,6 +315,62 @@ export class WakeCooldownController {
     return false;
   }
 
+  deferAmbientWake(command: DeferredAmbientWake): boolean {
+    if (this.disposed || !this.opts.onReplayDeferredWake) return false;
+    const active = this.getActiveCooldown(command.agentId);
+    if (!active) return false;
+    this.dropDeferredWake(command.agentId);
+    const delayMs = Math.max(0, active.untilMs - this.now());
+    this.deferredWakes.set(command.agentId, {
+      command,
+      timer: this.setTimer(() => this.flushDeferredAgent(command.agentId), delayMs),
+    });
+    this.opts.log?.info("ambient wake deferred during cooldown", {
+      agentId: command.agentId,
+      code: active.code,
+      kind: active.kind,
+      remainingMs: delayMs,
+    });
+    return true;
+  }
+
+  private flushDeferredAgent(agentId: string): void {
+    const pending = this.deferredWakes.get(agentId);
+    if (this.disposed || !pending) return;
+    const active = this.getActiveCooldown(agentId);
+    if (active) {
+      this.clearTimer(pending.timer);
+      pending.timer = this.setTimer(
+        () => this.flushDeferredAgent(agentId),
+        Math.max(0, active.untilMs - this.now()),
+      );
+      return;
+    }
+    this.dropDeferredWake(agentId);
+    try {
+      this.opts.onReplayDeferredWake?.(pending.command);
+    } catch (err) {
+      this.opts.log?.warn("deferred ambient wake replay failed", {
+        agentId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  private flushEligibleDeferredWakes(): void {
+    if (this.disposed || this.deferredWakes.size === 0) return;
+    for (const agentId of [...this.deferredWakes.keys()]) {
+      if (!this.getActiveCooldown(agentId)) this.flushDeferredAgent(agentId);
+    }
+  }
+
+  dropDeferredWake(agentId: string): void {
+    const pending = this.deferredWakes.get(agentId);
+    if (!pending) return;
+    this.deferredWakes.delete(agentId);
+    this.clearTimer(pending.timer);
+  }
+
   observeTurnSuccess(agentId: string): void {
     const directKey = agentScopeKey(agentId);
     this.entries.delete(directKey);
@@ -294,23 +380,35 @@ export class WakeCooldownController {
     if (pool && !scope.hasCustomEndpoint) {
       this.entries.delete(poolScopeKey(pool, scope.accountId));
     }
+    this.flushEligibleDeferredWakes();
   }
 
   clearPool(pool: AccountPool, accountId?: string | null): void {
     if (accountId !== undefined) {
       this.entries.delete(poolScopeKey(pool, accountId));
-      return;
+    } else {
+      const prefix = `pool:${pool}:`;
+      for (const key of [...this.entries.keys()]) {
+        if (key.startsWith(prefix)) this.entries.delete(key);
+      }
     }
-    const prefix = `pool:${pool}:`;
-    for (const key of [...this.entries.keys()]) {
-      if (key.startsWith(prefix)) this.entries.delete(key);
-    }
+    this.flushEligibleDeferredWakes();
   }
 
-  clearAgent(agentId: string): void {
+  clearAgent(agentId: string, options?: { dropDeferred?: boolean }): void {
     const key = agentScopeKey(agentId);
     this.entries.delete(key);
     this.rapidSpawnFailures.delete(key);
+    if (options?.dropDeferred) {
+      this.dropDeferredWake(agentId);
+      return;
+    }
+    this.flushEligibleDeferredWakes();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    for (const agentId of [...this.deferredWakes.keys()]) this.dropDeferredWake(agentId);
   }
 }
 

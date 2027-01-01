@@ -451,10 +451,23 @@ describe("Antigravity CLI native ACP", () => {
       await vi.waitFor(() => expect(endings(f2.events)).toHaveLength(1));
       expect(f2.events.filter(event => event.kind === "error")).toEqual([{
         kind: "error",
-        code: "agy.prompt_failed",
+        code: "agy.rate_limited",
         message: "ACP rate limit exceeded",
       }]);
     } finally { await f2.lane.stop(); }
+
+    const f2Auth = fixture();
+    vi.mocked(NativeExecutionReader.prototype.terminal).mockResolvedValue({ outcome: "failed" });
+    try {
+      await f2Auth.lane.start({ text: "first" });
+      f2Auth.fail(f2Auth.prompts[0]!, -32001, "HTTP 401 unauthorized");
+      await vi.waitFor(() => expect(endings(f2Auth.events)).toHaveLength(1));
+      expect(f2Auth.events.filter(event => event.kind === "error")).toEqual([{
+        kind: "error",
+        code: "agy.unauthorized",
+        message: "HTTP 401 unauthorized",
+      }]);
+    } finally { await f2Auth.lane.stop(); }
 
     const f3 = fixture();
     vi.mocked(NativeExecutionReader.prototype.terminal).mockResolvedValue({ outcome: "failed" });

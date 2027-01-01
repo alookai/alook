@@ -449,8 +449,10 @@ export function createDaemonRouter(args: {
       ? {
           canDeliverScheduledEvent: (agentId) =>
             args.wakeCooldown!.canRunBackgroundWake(agentId, "cloud_schedule"),
-          onAgentConfigOrReset: (agentId) => {
-            args.wakeCooldown!.clearAgent(agentId);
+          deferAmbientWakeIfCooledDown: (cmd) =>
+            args.wakeCooldown!.deferAmbientWake(cmd),
+          onAgentConfigOrReset: (agentId, options) => {
+            args.wakeCooldown!.clearAgent(agentId, options);
           },
         }
       : {}),
@@ -511,6 +513,7 @@ export function createDaemonWakeCooldown(args: {
   getManager: () => AgentProcessManager | null;
   activeAccountIdFor: (backendId: string, options?: { hasCustomEndpoint?: boolean }) => string | null;
   onOpTelemetry?: (event: import("../telemetry/op-telemetry-buffer.js").DaemonOpEvent) => void;
+  onReplayDeferredWake?: (cmd: import("./wake-cooldown.js").DeferredAmbientWake) => void;
   now?: () => number;
   log: Logger;
 }): WakeCooldownController {
@@ -518,8 +521,8 @@ export function createDaemonWakeCooldown(args: {
     resolveScope: (agentId) => {
       const manager = args.getManager();
       const cfg = manager?.agentRuntimeConfig(agentId);
-      const rawBackend = manager?.agentBackendId(agentId)
-        ?? cfg?.runtime
+      const rawBackend = cfg?.runtime
+        ?? manager?.agentBackendId(agentId)
         ?? args.botSync.getBot(agentId)?.runtime
         ?? null;
       const backendId = rawBackend ? (rawBackend as BuiltinBackendId) : null;
@@ -532,6 +535,7 @@ export function createDaemonWakeCooldown(args: {
     getCachedQuotaResetAt: (pool, accountId) =>
       args.accountCoordinator.getCachedQuota(pool, accountId)?.earliestResetAt ?? undefined,
     ...(args.onOpTelemetry ? { onOpTelemetry: args.onOpTelemetry } : {}),
+    ...(args.onReplayDeferredWake ? { onReplayDeferredWake: args.onReplayDeferredWake } : {}),
     ...(args.now ? { now: args.now } : {}),
     log: args.log.child("cooldown"),
   });
