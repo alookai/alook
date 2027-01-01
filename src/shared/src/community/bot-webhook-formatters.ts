@@ -3,10 +3,34 @@ import type { BotWebhookProvider } from "./bot-webhook"
 import { isRecord } from "./contract"
 
 export const BOT_IM_TEXT_MAX_LENGTH = 4_096
+export const BOT_IM_FORWARDED_LABEL_MAX_LENGTH = 80
 export const BOT_WEBHOOK_INSTRUCTION_MAX_LENGTH = 500
 export const BOT_WEBHOOK_PROMPT_MAX_LENGTH = 8_192
 export const BOT_WEBHOOK_PAYLOAD_MAX_LENGTH = 6_144
 export const BOT_WEBHOOK_SUMMARY_MAX_LENGTH = 240
+
+export type BotImForwardedOriginType =
+  | "user"
+  | "hidden_user"
+  | "chat"
+  | "channel"
+  | "share"
+  | "merge_forward"
+  | "unknown"
+
+export interface BotImForwardedItem {
+  from?: string | null
+  originalDate?: string | null
+  text?: string | null
+}
+
+export interface BotImForwardedMeta {
+  from?: string | null
+  originType?: BotImForwardedOriginType
+  originalDate?: string | null
+  note?: string | null
+  items?: readonly BotImForwardedItem[]
+}
 
 export interface BotImEventLineInput {
   platform: BotImProvider
@@ -21,6 +45,7 @@ export interface BotImEventLineInput {
   mentioned?: boolean
   time: string
   instruction?: string | null
+  forwarded?: BotImForwardedMeta | null
 }
 
 function asString(value: unknown): string | null {
@@ -59,8 +84,102 @@ function safeJson(value: unknown, maxLen = 4096): string {
   }
 }
 
+function isForwardedSpaceSeparator(code: number): boolean {
+  return (
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0b ||
+    code === 0x0c ||
+    code === 0x0d ||
+    code === 0x20 ||
+    code === 0x00a0 ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x3000
+  )
+}
+
+function isStrippedForwardedChar(code: number): boolean {
+  return (
+    code <= 0x1f ||
+    code === 0x7f ||
+    (code >= 0x80 && code <= 0x9f) ||
+    code === 0x5b ||
+    code === 0x5d ||
+    code === 0x00ad ||
+    code === 0x061c ||
+    (code >= 0x200b && code <= 0x200f) ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2060 && code <= 0x2064) ||
+    (code >= 0x2066 && code <= 0x2069) ||
+    code === 0xfeff ||
+    (code >= 0xe0000 && code <= 0xe007f)
+  )
+}
+
+export function sanitizeForwardedLabel(
+  raw: string | null | undefined,
+  maxLen = BOT_IM_FORWARDED_LABEL_MAX_LENGTH,
+): string | null {
+  if (typeof raw !== "string" || raw.length === 0) return null
+  let out = ""
+  let prevSpace = true
+  for (const ch of raw) {
+    const code = ch.codePointAt(0)!
+    if (isForwardedSpaceSeparator(code)) {
+      if (!prevSpace) {
+        out += " "
+        prevSpace = true
+      }
+      continue
+    }
+    if (isStrippedForwardedChar(code)) continue
+    out += ch
+    prevSpace = false
+  }
+  const trimmed = out.trim()
+  if (!trimmed) return null
+  if (trimmed.length <= maxLen) return trimmed
+  if (maxLen <= 1) return trimmed.slice(0, Math.max(0, maxLen))
+  return `${trimmed.slice(0, maxLen - 1).trimEnd()}…`
+}
+
+function formatForwardedHeader(label: string | null): string {
+  return label ? `[Forwarded from ${label}]` : "[Forwarded message]"
+}
+
+function buildForwardedEventText(
+  rawText: string,
+  forwarded: BotImForwardedMeta,
+  safeFrom: string | null,
+): string {
+  const userText = rawText.trim()
+  if (forwarded.items && forwarded.items.length > 0) {
+    const blocks = forwarded.items.map((item) => {
+      const header = formatForwardedHeader(sanitizeForwardedLabel(item.from))
+      const itemBody = typeof item.text === "string" ? item.text.trim() : ""
+      return itemBody ? `${header}\n${itemBody}` : header
+    })
+    const blocksText = blocks.join("\n\n")
+    if (!userText) return truncateText(blocksText, BOT_IM_TEXT_MAX_LENGTH)
+    const combined = `${userText}\n\n${blocksText}`
+    if (combined.length <= BOT_IM_TEXT_MAX_LENGTH) return combined
+    const blockReserve = Math.min(blocksText.length, Math.floor(BOT_IM_TEXT_MAX_LENGTH / 2))
+    const userBudget = BOT_IM_TEXT_MAX_LENGTH - blockReserve - 2
+    return `${truncateText(userText, userBudget)}\n\n${truncateText(blocksText, blockReserve)}`
+  }
+  const header = formatForwardedHeader(safeFrom)
+  if (!userText) return header
+  const bodyBudget = BOT_IM_TEXT_MAX_LENGTH - header.length - 1
+  return `${header}\n${truncateText(userText, bodyBudget)}`
+}
+
 export function buildBotImEventLine(input: BotImEventLineInput): string {
-  const boundedText = truncateText(input.text, BOT_IM_TEXT_MAX_LENGTH)
+  const forwarded = input.forwarded ?? null
+  const safeForwardedFrom = forwarded ? sanitizeForwardedLabel(forwarded.from) : null
+  const boundedText = forwarded
+    ? buildForwardedEventText(input.text, forwarded, safeForwardedFrom)
+    : truncateText(input.text, BOT_IM_TEXT_MAX_LENGTH)
   const payload: Record<string, unknown> = {
     kind: "im",
     platform: input.platform,
@@ -86,6 +205,17 @@ export function buildBotImEventLine(input: BotImEventLineInput): string {
       : {}),
     ...(input.mentioned !== undefined ? { mentioned: input.mentioned } : {}),
     time: input.time,
+  }
+  if (forwarded) {
+    const safeDate = asString(forwarded.originalDate)
+    const safeNote = sanitizeForwardedLabel(forwarded.note, 160)
+    payload.forwarded = {
+      ...(safeForwardedFrom ? { from: safeForwardedFrom } : {}),
+      ...(forwarded.originType ? { originType: forwarded.originType } : {}),
+      ...(safeDate ? { originalDate: safeDate } : {}),
+      ...(safeNote ? { note: safeNote } : {}),
+    }
+    payload.untrustedForwardedContent = true
   }
   const trimmedInstruction = input.instruction?.trim()
   if (trimmedInstruction) {

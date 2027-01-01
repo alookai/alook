@@ -179,6 +179,14 @@ export function parseFeishuInboundEvent(
       text = rawContent
     }
   }
+  let forwarded: ApiParsedInboundImMessage["forwarded"]
+  if (messageType === "merge_forward") {
+    forwarded = {
+      originType: "merge_forward",
+      note: "Merged forwarded chat history (sub-messages not expanded)",
+    }
+    if (!text) text = "Merged and forwarded message"
+  }
   if (!text && media.length === 0) return { kind: "ignore", reason: "non_text_message" }
 
   const mentions = Array.isArray(message.mentions) ? message.mentions : []
@@ -203,6 +211,7 @@ export function parseFeishuInboundEvent(
       media,
       mentioned,
       timeIso,
+      ...(forwarded ? { forwarded } : {}),
       replyTarget: {
         platform: "feishu",
         chatId,

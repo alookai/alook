@@ -3,6 +3,7 @@ import {
   IM_REPLY_REF_PREFIX,
   isRecord,
   type BotImConfig,
+  type BotImForwardedMeta,
   type BotImProvider,
 } from "@alook/shared"
 import type { ApiCloudImReplyTarget } from "../bot-external-send"
@@ -49,6 +50,7 @@ export interface ApiParsedInboundImMessage {
   media: ApiParsedInboundImMedia[]
   mentioned: boolean
   timeIso: string
+  forwarded?: BotImForwardedMeta
   replyTarget: ApiCloudImReplyTarget
 }
 

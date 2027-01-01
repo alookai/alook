@@ -320,6 +320,7 @@ async function handleCloudImInbound(
 
   const expectedPairingCode = webhook.config.pairingCode ?? null
   if (
+    !msg.forwarded &&
     webhook.config.accessPolicy === "allowlist" &&
     expectedPairingCode &&
     matchesImPairingCode(msg.text, expectedPairingCode)
@@ -420,6 +421,7 @@ async function handleCloudImInbound(
     mentioned: msg.mentioned,
     time: msg.timeIso,
     instruction: webhook.instruction,
+    ...(msg.forwarded ? { forwarded: msg.forwarded } : {}),
   })
 
   const deliveryId = `whd_${nanoid(16)}`
@@ -438,6 +440,16 @@ async function handleCloudImInbound(
   }
 
   if (inserted) {
+    if (msg.forwarded) {
+      recordAnalyticsEvent(env, {
+        kind: "operation",
+        name: "im.inbound_forwarded",
+        actorId: webhook.ownerUserId,
+        surface: msg.platform,
+        target: msg.forwarded.originType ?? "unknown",
+        outcome: "ok",
+      })
+    }
     await queries.communityBotWebhook.upsertBotImReplyRef(db, {
       botUserId: webhook.botUserId,
       ref,
