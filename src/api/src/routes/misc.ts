@@ -22,6 +22,7 @@ import {
   requireHumanAuth,
 } from "../middleware/auth"
 import { getDb, getPrimaryDb } from "../services/db"
+import { apiErrorResponse } from "../services/api-error"
 import {
   allowedExternalAvatarUrl,
   fetchExternalAvatarImage,
@@ -384,9 +385,10 @@ async function parseFeedbackReplyIdBody(
   if (!raw.ok) {
     return {
       ok: false,
-      response: Response.json(
-        { error: "Invalid feedback reply id" },
-        { status: raw.reason === "oversized" ? 413 : 400 },
+      response: apiErrorResponse(
+        raw.reason === "oversized" ? 413 : 400,
+        raw.reason === "oversized" ? "payload_too_large" : "invalid_request",
+        "Invalid feedback reply id",
       ),
     }
   }
@@ -394,7 +396,7 @@ async function parseFeedbackReplyIdBody(
   if (!parsed.success) {
     return {
       ok: false,
-      response: Response.json({ error: "Invalid feedback reply id" }, { status: 400 }),
+      response: apiErrorResponse(400, "invalid_request", "Invalid feedback reply id"),
     }
   }
   return { ok: true, id: parsed.data.id }

@@ -116,8 +116,8 @@ export function FeedbackRailTriggerView({
                           ? "rounded-2xl border border-border bg-accent text-foreground"
                           : hasUnreadReply
                             ? [
-                              "rounded-full border border-primary/35 bg-primary/6 text-foreground",
-                              "hover:rounded-2xl hover:border-primary/50 hover:bg-accent",
+                              "rounded-full border border-primary/35 bg-primary/5 text-foreground",
+                              "hover:rounded-2xl hover:border-foreground/30 hover:bg-accent",
                             ]
                             : [
                               "rounded-full border border-dashed border-foreground/15 text-muted-foreground",
@@ -133,7 +133,7 @@ export function FeedbackRailTriggerView({
                   <span
                     aria-hidden="true"
                     data-slot="feedback-unread-dot"
-                    className="pointer-events-none absolute top-0.5 right-0.5 z-2 size-2.5 rounded-full bg-primary ring-2 ring-(--app-frame)"
+                    className="pointer-events-none absolute top-0.5 right-0.5 z-2 h-2.5 w-2.5 rounded-full bg-primary ring-2 ring-(--app-frame)"
                   />
                 )}
               </div>

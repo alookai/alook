@@ -442,6 +442,15 @@ export const previewNetworkHandlers = [
   http.post("*/api/community/users/me/spotlights/:spotlightId/dismiss", () =>
     communityJson({ ok: true }),
   ),
+  http.get("*/api/community/platform/user-feedback/latest-reply", () =>
+    communityJson({ reply: null }),
+  ),
+  http.post("*/api/community/platform/user-feedback/reply-read", () =>
+    communityJson({ ok: true, updated: true }),
+  ),
+  http.post("*/api/community/platform/user-feedback/reply-dismiss", () =>
+    communityJson({ ok: true, updated: true }),
+  ),
   ...readHandlers,
   http.all("*", ({ request }) => {
     const path = new URL(request.url).pathname

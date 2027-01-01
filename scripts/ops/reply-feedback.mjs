@@ -16,8 +16,10 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === "--list") opts.list = true
-    else if (arg === "--unreplied") { opts.list = true; opts.unreplied = true }
-    else if (arg === "--limit" && argv[i + 1]) { opts.limit = Number(argv[++i]) || 20 }
+    else if (arg === "--unreplied") {
+      opts.list = true
+      opts.unreplied = true
+    } else if (arg === "--limit" && argv[i + 1]) { opts.limit = Number(argv[++i]) || 20 }
     else if (arg === "--reply" && argv[i + 1]) { opts.replyId = argv[++i] }
     else if (arg === "--text" && argv[i + 1]) { opts.text = argv[++i] }
     else if (arg === "-h" || arg === "--help") {
