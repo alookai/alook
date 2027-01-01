@@ -82,7 +82,7 @@ vi.mock("@/hooks/community/use-bot-webhooks", () => ({
     pending: false,
     capture: () => Object.assign(() => {}, { signal: new AbortController().signal }),
   }),
-  useGmailOAuthReturnHandoff: () => ({ connecting: false }),
+  useGmailOAuthSheetSync: () => {},
   useBotWebhookDeliveries: () => ({
     data: { deliveries: [] },
     deliveries: [],

@@ -379,11 +379,7 @@ export function sanitizeEmailTransportError(
   if (code === "timeout" || upper === "ETIMEDOUT" || upper === "ESOCKETTIMEDOUT") {
     return getEmailConnectErrorMessage("timeout", authType);
   }
-  if (code === "proxy_error") {
-    return authType === "oauth"
-      ? "Couldn't connect to Gmail over HTTPS through your system proxy. Check your proxy or VPN settings."
-      : "Couldn't connect to Gmail through your system proxy (ports 993/465). Check your proxy or VPN settings.";
-  }
+  if (code === "proxy_error") return getEmailConnectErrorMessage("proxy_error", authType);
   const msg = err instanceof Error ? err.message.toLowerCase() : "";
   if (msg.includes("535") || msg.includes("authenticationfailed") || msg.includes("invalid credentials")) {
     return getEmailConnectErrorMessage("invalid_credentials", authType);

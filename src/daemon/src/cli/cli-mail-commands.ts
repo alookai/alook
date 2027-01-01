@@ -218,18 +218,30 @@ export function registerMailCommands(program: Command, stdin: CliInputStream): v
       "\nOutbound policy, approval lifecycle & PII:",
       '  - `outboundPolicy: "approval_required"` (default): `mail send` & `message send --external-ref` send a DM confirmation card to the owner and return `{"state":"approval_pending","approvalId":"...","approvalRef?":"...","expiresAt":"<ISO>","digest":"<sha256>","summary":{"to":["..."],"cc":["..."],"bcc":["..."],"subject":"...","attachmentCount":0,"attachments":[{"filename":"...","contentType":"...","size":0}],"snippet?":"...","bodyTruncated":false,"bodyCharLength":0},"triggerId":"..."}`.',
       "    Do NOT retry `mail send` or report sent — tell the owner a confirmation card is waiting in DM (`approvalRef` = DM card ref; `digest` = audit hash). When approved, it sends automatically from the owner's computer; no automatic wakeup/reply is sent back to the bot on approve, decline, expiry, or post-approval send failure (outcome stays on the owner's DM card and `alook platform trigger --deliveries --id <triggerId>`).",
-      '  - `outboundPolicy: "auto_send"`: returns `{"state":"sent","messageId":"...","threadId?":"...","accountEmail":"...","triggerId":"..."}`.',
-      '  - `mail draft`: always returns `{"state":"draft_created","draftId":"...","draftUrl?":"...","accountEmail":"...","triggerId":"..."}`.',
+      '  - `replyMode`: `"ask_first"` (default) follows `outboundPolicy`; `"draft_only"` allows `mail draft`'
+        + ' and blocks `mail send` / `--external-ref` (403 `email_draft_only`); `"read_only"` blocks both'
+        + " `mail draft` and `mail send` / `--external-ref` (403 `email_read_only`).",
+      '  - `outboundPolicy: "auto_send"`: returns `{"state":"sent","messageId":"...","threadId?":"...",'
+        + '"accountEmail":"...","triggerId":"..."}`.',
+      '  - `mail draft`: returns `{"state":"draft_created","draftId":"...","draftUrl?":"...",'
+        + '"accountEmail":"...","triggerId":"..."}` (403 `email_read_only` under `replyMode: "read_only"`).',
       "  - Local PII filters check subject, body, recipients, and attachments on BOTH `mail draft` and `mail send` / `--external-ref` and always block with an error on match or filter error (`alook pii list`).",
       '\nRecovery: no accounts -> `platform trigger --create`; multiple accounts -> `--account`; `auth_required`/`session_expired` -> ask owner to reconnect in Triggers or run `alook platform trigger --update --id <triggerId> --json \'{"updateCredentials":true,"reason":"..."}\'`; `machine_offline` -> ask owner to bring their computer online; hidden sender (`readScope: "allowed_senders"`) -> ask owner, then run `platform trigger --allow-sender <email> --id <triggerId> --reason "..."`.',
     ].join("\n"),
   );
 
-  silentCommand(mail, "accounts", "list connected owner email accounts, status, outboundPolicy, folderOrLabel, and readScope")
+  silentCommand(
+    mail, "accounts",
+    "list connected owner email accounts, status, authType, replyMode, outboundPolicy, folderOrLabel, and readScope",
+  )
     .addHelpText(
       "after",
       [
-        '\nReturns: {"accounts":[{"triggerId":"...","name":"...","provider":"gmail","accountEmail":"...|null","status":"connected|setup_required|auth_required|session_expired|machine_offline|paused|error","outboundPolicy":"approval_required|auto_send","folderOrLabel":"INBOX","readScope":"allowed_senders|folder"}]}',
+        '\nReturns: {"accounts":[{"triggerId":"...","name":"...","provider":"gmail","authType":"oauth|app_password",'
+          + '"accountEmail":"...|null","status":"connected|setup_required|auth_required|session_expired|'
+          + 'machine_offline|paused|error","replyMode":"ask_first|draft_only|read_only",'
+          + '"outboundPolicy":"approval_required|auto_send",'
+          + '"folderOrLabel":"INBOX","readScope":"allowed_senders|folder"}]}',
         `Notes: \`accountEmail\` is \`null\` until connected. If \`accounts\` is empty: ${SETUP_POINTER}`,
       ].join("\n"),
     )
@@ -237,7 +249,11 @@ export function registerMailCommands(program: Command, stdin: CliInputStream): v
 
   silentCommand(mail, "list", `list or search recent emails newest-first (default limit ${EMAIL_MESSAGE_LIST_DEFAULT_LIMIT}, max ${EMAIL_MESSAGE_LIST_MAX_LIMIT})`)
     .option("--account <id>", "account email or triggerId (optional with one account)")
-    .option("--query <q>", "plain case-insensitive substring filter on sender, recipients, and subject (header-only; not Gmail search operators)")
+    .option(
+      "--query <q>",
+      "search query (Gmail search syntax on OAuth accounts;"
+        + " case-insensitive sender/recipient/subject substring on App Password)",
+    )
     .option("--unread", "return only unread emails")
     .option("--limit <n>", `max emails (1-${EMAIL_MESSAGE_LIST_MAX_LIMIT}, default ${EMAIL_MESSAGE_LIST_DEFAULT_LIMIT})`)
     .option("--cursor <token>", "pagination cursor from previous `nextCursor`")
@@ -275,7 +291,12 @@ export function registerMailCommands(program: Command, stdin: CliInputStream): v
     .addHelpText(
       "after",
       [
-        '\nBehavior: saves to owner\'s Drafts folder without sending (bot cannot send an existing draft by `draftId`). `--to`, `--reply-ref`, and `--subject` are all optional (omitting `--subject` defaults to `""` or `"Re: <original>"` with `--reply-ref`). Local PII filters check subject, body, recipients, and attachments and block on match/error (`alook pii list`). Upload attachments first via `alook message attachment upload --file <path>` (max 10, 18 MiB cumulative raw bytes).',
+        "\nBehavior: saves to owner's Drafts folder without sending (bot cannot send an existing draft by"
+          + ' `draftId`; blocked with 403 `email_read_only` under `replyMode: "read_only"`).'
+          + ' `--to`, `--reply-ref`, and `--subject` are all optional (omitting `--subject` defaults to `""`'
+          + ' or `"Re: <original>"` with `--reply-ref`). Local PII filters check subject, body, recipients,'
+          + " and attachments and block on match/error (`alook pii list`). Upload attachments first via"
+          + " `alook message attachment upload --file <path>` (max 10, 18 MiB cumulative raw bytes).",
         'Returns: {"state":"draft_created","draftId":"...","draftUrl?":"https://...","accountEmail":"you@gmail.com","triggerId":"..."}',
         'Example: alook mail draft --to alice@example.com --subject "Q2 recap" --stdin <<\'EOF\'\nHi Alice, draft attached.\nEOF',
       ].join("\n"),
@@ -289,7 +310,15 @@ export function registerMailCommands(program: Command, stdin: CliInputStream): v
     .addHelpText(
       "after",
       [
-        '\nBehavior: requires `--reply-ref` or `--to` (`--subject` is optional — defaults to `""` for new emails or `"Re: <original>"` with `--reply-ref`, recommended for new emails). Local PII filters check subject, body, recipients, and attachments and block on match/error (`alook pii list`). On `state: "approval_pending"`, a confirmation card was sent to owner DM (`approvalRef` = DM card ref; `digest` = audit hash) — Do NOT retry; tell owner to approve in DM. Once approved, it sends automatically; no automatic wakeup/reply is sent back to the bot on approve, decline, expiry, or post-approval send failure (check `alook platform trigger --deliveries --id <triggerId>` if needed).',
+        '\nBehavior: requires `--reply-ref` or `--to` (`--subject` is optional — defaults to `""` for new'
+          + ' emails or `"Re: <original>"` with `--reply-ref`, recommended for new emails). Blocked with'
+          + ' 403 `email_read_only` / `email_draft_only` under `replyMode: "read_only"` or `"draft_only"`.'
+          + " Local PII filters check subject, body, recipients, and attachments and block on match/error"
+          + ' (`alook pii list`). On `state: "approval_pending"`, a confirmation card was sent to owner DM'
+          + " (`approvalRef` = DM card ref; `digest` = audit hash) — Do NOT retry; tell owner to approve in"
+          + " DM. Once approved, it sends automatically; no automatic wakeup/reply is sent back to the bot"
+          + " on approve, decline, expiry, or post-approval send failure (check"
+          + " `alook platform trigger --deliveries --id <triggerId>` if needed).",
         "Returns (check `state`!):",
         '  sent (outboundPolicy: "auto_send"):                 {"state":"sent","messageId":"...","threadId?":"...","accountEmail":"you@gmail.com","triggerId":"..."}',
         '  approval_pending (outboundPolicy: "approval_required"): {"state":"approval_pending","approvalId":"...","approvalRef?":"...","expiresAt":"<ISO>","digest":"<sha256>","summary":{"to":["..."],"cc":["..."],"bcc":["..."],"subject":"...","attachmentCount":0,"attachments":[{"filename":"...","contentType":"...","size":0}],"snippet?":"...","bodyTruncated":false,"bodyCharLength":0},"triggerId":"..."}',

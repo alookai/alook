@@ -3,10 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as m from "#paraglide/messages"
 import { setLocale } from "#paraglide/runtime"
 import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
-import {
-  resetGmailOAuthHandoffForTests,
-  useGmailOAuthBootHandoff,
-} from "@/hooks/community/use-bot-webhooks"
 import { privacyHref } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
 import {
@@ -2206,21 +2202,24 @@ describe("BotWebhooksSheet", () => {
     })
     mocks.webhooks = [placeholder]
     view.unmount()
-    const onGmailGoogleAuth = vi.fn()
+    mocks.createWebhook.mockClear()
     const editView = render(
       <BotWebhooksSheet
         bot={{ id: "bot_1", name: "Evan", image: null }}
         open
         onOpenChange={() => {}}
         initialView={{ kind: "edit", webhook: placeholder }}
-        onGmailGoogleAuth={onGmailGoogleAuth}
       />,
     )
     const continueBtn = editView.getByRole("button", { name: /Continue with Google/i })
     expect(continueBtn).toBeInTheDocument()
     expect(editView.queryByRole("button", { name: /Reconnect with Google/i })).toBeNull()
     fireEvent.click(continueBtn)
-    expect(onGmailGoogleAuth).toHaveBeenCalledWith("connect", placeholder)
+    // Editing an existing placeholder reuses it (no createWebhook) and tracks gmail_oauth_start
+    expect(mocks.createWebhook).not.toHaveBeenCalled()
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "bot_triggers.gmail_oauth_start", target: "connect",
+    }))
     editView.unmount()
   })
 
@@ -2467,10 +2466,15 @@ describe("BotWebhooksSheet", () => {
         initialView={{ kind: "edit", webhook: liveOAuth }}
       />,
     )
-    expect(liveView.getByRole("button", { name: /Reconnect with Google/i })).toBeInTheDocument()
+    const reconnectBtn = liveView.getByRole("button", { name: /Reconnect with Google/i })
+    expect(reconnectBtn).toBeInTheDocument()
+    mocks.trackAnalyticsEvent.mockClear()
+    fireEvent.click(reconnectBtn)
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "bot_triggers.gmail_oauth_start", target: "reconnect",
+    }))
     liveView.unmount()
 
-    resetGmailOAuthHandoffForTests()
     mocks.webhooks = [imItem({ id: "im_only_1" })]
     window.history.replaceState(null, "", "/c/me/bots#gmail_oauth_error=token_exchange_failed")
     const errTabView = renderSheet()
@@ -2663,7 +2667,6 @@ describe("BotWebhooksSheet", () => {
   })
 
   it("handles OAuth hash handoff success, connecting indicator, error rejection, and bad hashes", async () => {
-    resetGmailOAuthHandoffForTests()
     mocks.gmailOAuthEnabled = true
     mocks.webhooks = [
       webhookItem({
@@ -2679,6 +2682,7 @@ describe("BotWebhooksSheet", () => {
       handoffToken: "tok_ok_1", botId: "bot_1", webhookId: "em_ho_1", accountEmail: "handoff@gmail.com",
     }))
     window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${payload}`)
+    mocks.trackAnalyticsEvent.mockClear()
     const okView = renderSheet()
     expect(okView.getByRole("status")).toHaveTextContent(m.community_machines_state_connecting())
     await waitFor(() =>
@@ -2691,12 +2695,15 @@ describe("BotWebhooksSheet", () => {
         m.community_bots_webhook_toast_connected_name({ name: "handoff@gmail.com" }),
       ),
     )
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "bot_triggers.gmail_oauth_complete", outcome: "ok",
+    }))
     okView.unmount()
     mocks.connectingEmail = false
 
-    // Rejected connectEmail promise surfaces fallback error alert
-    resetGmailOAuthHandoffForTests()
+    // Rejected connectEmail promise surfaces fallback error alert + error analytics
     mocks.connectEmail.mockRejectedValueOnce(new Error("Daemon unreachable"))
+    mocks.trackAnalyticsEvent.mockClear()
     const errPayload = encodeURIComponent(JSON.stringify({
       handoffToken: "tok_err_2", botId: "bot_1", webhookId: "em_ho_1", accountEmail: "handoff@gmail.com",
     }))
@@ -2705,11 +2712,13 @@ describe("BotWebhooksSheet", () => {
     await waitFor(() =>
       expect(rejView.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_saved_verify_gmail()),
     )
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "bot_triggers.gmail_oauth_complete", outcome: "error",
+    }))
     rejView.unmount()
 
     // Malformed URI in #gmail_oauth_error and invalid JSON in #gmail_oauth fall back cleanly
     for (const badHash of ["#gmail_oauth_error=%E0%A4%A", "#gmail_oauth=not-json"]) {
-      resetGmailOAuthHandoffForTests()
       window.history.replaceState(null, "", `/c/me/bots${badHash}`)
       const badView = renderSheet()
       await waitFor(() =>
@@ -2717,5 +2726,76 @@ describe("BotWebhooksSheet", () => {
       )
       badView.unmount()
     }
+  })
+
+  it("fixes Tauri web origin, surfaces legacy auto_send honestly, and reuses orphan Gmail placeholders", async () => {
+    // P1-2: Tauri origins (tauri://localhost and http://tauri.localhost) fall back to https://alook.ai/c/me/bots
+    const origLocation = window.location
+    mocks.isTauri = true
+    mocks.webhooks = []
+    for (const fakeOrigin of [
+      { protocol: "tauri:", hostname: "localhost", origin: "tauri://localhost" },
+      { protocol: "http:", hostname: "tauri.localhost", origin: "http://tauri.localhost" },
+    ]) {
+      mocks.openExternalLink.mockClear()
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: { ...origLocation, ...fakeOrigin, pathname: "/c/me/bots", search: "", hash: "" },
+      })
+      const v = render(
+        <BotWebhooksSheet
+          bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "create", provider: "gmail" }}
+        />,
+      )
+      fireEvent.click(v.getByRole("button", { name: /Continue with Google/i }))
+      expect(mocks.openExternalLink).toHaveBeenCalledWith("https://alook.ai/c/me/bots")
+      v.unmount()
+    }
+    Object.defineProperty(window, "location", { configurable: true, value: origLocation })
+    mocks.isTauri = false
+
+    // P1-3: legacy outboundPolicy="auto_send" selects "Send automatically" (never "Ask me first")
+    // and switching to "Ask me first" explicitly saves outboundPolicy="approval_required"
+    const autoSendHook = webhookItem({
+      id: "em_legacy_auto", name: "Auto Gmail", provider: "gmail", category: "email",
+      transport: "daemon_poll", connectionStatus: "connected", authType: "app_password",
+      accountEmail: "auto@gmail.com", outboundPolicy: "auto_send", replyMode: "ask_first",
+    })
+    mocks.webhooks = [autoSendHook]
+    mocks.updateWebhook.mockResolvedValueOnce({
+      webhook: { ...autoSendHook, outboundPolicy: "approval_required", replyMode: "ask_first" },
+    })
+    const autoView = render(
+      <BotWebhooksSheet
+        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: autoSendHook }}
+      />,
+    )
+    expect(autoView.getByTestId(tid.botEmailOutboundPolicy("auto_send"))).toHaveAttribute("data-selected", "true")
+    expect(autoView.getByTestId(tid.botEmailReplyMode("ask_first"))).not.toHaveAttribute("data-selected")
+    fireEvent.click(autoView.getByTestId(tid.botEmailReplyMode("ask_first")))
+    fireEvent.click(autoView.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() =>
+      expect(mocks.updateWebhook).toHaveBeenCalledWith(
+        "em_legacy_auto",
+        expect.objectContaining({ outboundPolicy: "approval_required" }),
+      ),
+    )
+    autoView.unmount()
+
+    // P2-2: creating Gmail via Google OAuth reuses an existing unconnected enabled placeholder (no duplicate orphans!)
+    const existingPlaceholder = webhookItem({
+      id: "em_orphan_reuse", name: "Gmail", provider: "gmail", category: "email",
+      transport: "daemon_poll", connectionStatus: "setup_required", enabled: true, accountEmail: null,
+    })
+    mocks.webhooks = [existingPlaceholder]
+    mocks.createWebhook.mockClear()
+    const reuseView = render(
+      <BotWebhooksSheet
+        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "create", provider: "gmail" }}
+      />,
+    )
+    fireEvent.click(reuseView.getByRole("button", { name: /Continue with Google/i }))
+    expect(mocks.createWebhook).not.toHaveBeenCalled()
+    reuseView.unmount()
   })
 })

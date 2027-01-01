@@ -38,7 +38,7 @@ import {
   type BotsResourceResponse,
 } from "@/hooks/community/use-bots"
 import { useCreateOrGetDm } from "@/hooks/community/mutations"
-import { useGmailOAuthBootHandoff } from "@/hooks/community/use-bot-webhooks"
+import { useGmailOAuthHandoff } from "@/hooks/community/use-bot-webhooks"
 import { useUiHandlers } from "@/stores/community"
 import { resolveOwnedBotOnlineState } from "@/lib/community/bots/bot-activity-status"
 import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -131,7 +131,7 @@ export function useBotListController(): BotListController {
     setWebhooksGeneration((generation) => generation + 1)
     setWebhooksOpen(true)
   }
-  useGmailOAuthBootHandoff({
+  const { pendingHandoff: pendingGmailOAuth, consumeHandoff: consumeGmailOAuth } = useGmailOAuthHandoff({
     bots,
     botsResolved,
     openWebhooks,
@@ -677,6 +677,8 @@ export function useBotListController(): BotListController {
     setWebhooksOpen,
     webhooksGeneration,
     openWebhooks,
+    pendingGmailOAuth,
+    consumeGmailOAuth,
     activityBot,
     activityOpen,
     activityGeneration,

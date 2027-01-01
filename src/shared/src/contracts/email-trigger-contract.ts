@@ -82,6 +82,12 @@ export const EMAIL_CONNECT_ERROR_MESSAGES: Record<EmailConnectErrorCode, string>
     "Couldn't reach Gmail (ports 993/465) from this computer. Check your network, VPN, firewall, or proxy settings.",
 };
 
+const PROXY_CONNECT_ERROR_MESSAGES: Record<EmailAuthType, string> = {
+  app_password:
+    "Couldn't connect to Gmail through your system proxy (ports 993/465). Check your proxy or VPN settings.",
+  oauth: "Couldn't connect to Gmail over HTTPS through your system proxy. Check your proxy or VPN settings.",
+};
+
 const OAUTH_CONNECT_ERROR_OVERRIDES: Partial<Record<EmailConnectErrorCode, string>> = {
   invalid_credentials: "Google rejected the Gmail connection. Please reconnect with Google.",
   timeout: "Timed out connecting to Gmail over HTTPS. Check your network, VPN, or proxy settings.",
@@ -89,8 +95,13 @@ const OAUTH_CONNECT_ERROR_OVERRIDES: Partial<Record<EmailConnectErrorCode, strin
     "Couldn't reach Gmail over HTTPS from this computer. Check your network, VPN, or proxy settings.",
 };
 
-export const getEmailConnectErrorMessage = (code: EmailConnectErrorCode, authType?: EmailAuthType): string =>
-  (authType === "oauth" ? OAUTH_CONNECT_ERROR_OVERRIDES[code] : undefined) ?? EMAIL_CONNECT_ERROR_MESSAGES[code];
+export const getEmailConnectErrorMessage = (
+  code: EmailConnectErrorCode | "proxy_error",
+  authType?: EmailAuthType,
+): string => {
+  if (code === "proxy_error") return PROXY_CONNECT_ERROR_MESSAGES[authType === "oauth" ? "oauth" : "app_password"];
+  return (authType === "oauth" ? OAUTH_CONNECT_ERROR_OVERRIDES[code] : undefined) ?? EMAIL_CONNECT_ERROR_MESSAGES[code];
+};
 
 export const EmailApproveSendErrorCodeSchema = z.enum([
   "not_found", "expired", "already_consumed", "digest_mismatch", "pii_blocked",
@@ -493,6 +504,7 @@ export const EmailWakeupPayloadSchema = z.strictObject({
   text: z.string().max(EMAIL_WAKEUP_TEXT_MAX_LENGTH),
   attachments: z.array(EmailAttachmentMetadataSchema).max(EMAIL_MAX_ATTACHMENTS),
   outboundPolicy: EmailOutboundPolicySchema,
+  replyMode: EmailReplyModeSchema.optional(),
   time: z.iso.datetime(),
   untrustedExternalContent: z.literal(true).optional(),
   instruction: z.string().trim().max(500).optional(),

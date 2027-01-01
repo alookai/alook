@@ -35,7 +35,7 @@ import {
 import {
   BotEmailTriggerFields, PolicyRadioGroup, TriggerStatusHeader, createEmailTriggerDraft,
   isEmailTriggerDraftDirty, parseAllowedSendersInput, triggerStatusCardClass, validateEmailTriggerDraft,
-  type EmailConnectionAuthType, type EmailConnectionState, type EmailGoogleAuthIntent,
+  type EmailGoogleAuthIntent,
 } from "./bot-email-trigger-fields"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
@@ -78,16 +78,14 @@ type TriggerFormSubmitProps =
     }
 
 export function BotTriggerForm({
-  botName, provider, initialError = null, gmailOAuthEnabled = true, emailConnectionAuthType,
-  emailConnectionState, defaultEmailFiltersOpen = false, liveStatus, onGmailGoogleAuth,
+  botName, provider, initialError = null, gmailOAuthEnabled = true,
+  defaultEmailFiltersOpen = false, liveStatus, onGmailGoogleAuth,
   pending, onDirtyChange, onChangeProvider, onCancel, ...submitProps
 }: {
   botName: string
   provider: BotWebhookProvider
   initialError?: string | null
   gmailOAuthEnabled?: boolean
-  emailConnectionAuthType?: EmailConnectionAuthType
-  emailConnectionState?: EmailConnectionState
   defaultEmailFiltersOpen?: boolean
   liveStatus?: { connectionStatus: BotWebhookSummary["connectionStatus"]; enabled: boolean }
   onGmailGoogleAuth?: (intent: EmailGoogleAuthIntent, webhook?: BotWebhookSummary) => void
@@ -127,7 +125,7 @@ export function BotTriggerForm({
 
   const [form, setForm] = useAtom(useCreateAtom(initial))
   const [ui, setUi] = useAtom(useCreateAtom({
-    useEmailAppPassword: emailConnectionAuthType === "app_password",
+    useEmailAppPassword: false,
     editCredsOpen: needsCreds,
     moreOptionsOpen: false,
     error: initialError as string | null,
@@ -169,8 +167,7 @@ export function BotTriggerForm({
     leaveGuard.requestClose()
   }
 
-  const resolvedEmailAuthType: EmailConnectionAuthType =
-    emailConnectionAuthType ?? (webhook?.authType === "oauth" ? "google" : "app_password")
+  const isEmailOAuth = webhook?.authType === "oauth"
   const isUnconnectedEmailPlaceholder = Boolean(webhook && !webhook.accountEmail?.trim())
   const isEmailFirstConnect = isEmail && (!webhook || isUnconnectedEmailPlaceholder)
   const useAppPasswordFirstConnect = !gmailOAuthEnabled || ui.useEmailAppPassword
@@ -292,9 +289,7 @@ export function BotTriggerForm({
           const emailValidation = isEmail ? validateEmailTriggerDraft(form.emailDraft, {
             isEdit: Boolean(webhook),
             alreadyConnected: isEmailAlreadyConnected,
-            isAppPasswordMode: isEmailFirstConnect
-              ? useAppPasswordFirstConnect
-              : resolvedEmailAuthType === "app_password",
+            isAppPasswordMode: isEmailFirstConnect ? useAppPasswordFirstConnect : !isEmailOAuth,
             existingReplyMode: webhook?.replyMode ?? undefined,
           }) : null
           if (emailValidation && !emailValidation.ok) return patchUi("error", emailValidation.error)
@@ -407,9 +402,8 @@ export function BotTriggerForm({
             isEdit={Boolean(webhook)} alreadyConnected={isEmailAlreadyConnected}
             isUnconnectedPlaceholder={isUnconnectedEmailPlaceholder}
             disabled={pending} gmailOAuthEnabled={gmailOAuthEnabled}
-            connectionAuthType={resolvedEmailAuthType}
+            isOAuth={isEmailOAuth} showLegacyAutoSend={webhook?.outboundPolicy === "auto_send"}
             connectionStatus={activeConnectionStatus} enabled={activeEnabled}
-            connectionState={emailConnectionState}
             useAppPasswordCreate={useAppPasswordFirstConnect}
             onUseAppPasswordCreateChange={(v) => patchUi("useEmailAppPassword", v)}
             defaultFiltersOpen={defaultEmailFiltersOpen} nameField={displayNameField}

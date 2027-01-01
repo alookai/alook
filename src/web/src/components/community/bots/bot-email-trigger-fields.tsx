@@ -41,8 +41,8 @@ import { getTriggerStatusBadge, type TriggerStatusTone } from "./bot-triggers-li
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
 export type { EmailGoogleAuthIntent }
-export type EmailConnectionAuthType = "google" | "app_password"
-export type EmailConnectionState = "not_connected" | "connected" | "expired" | "legacy_connected"
+type EmailConnectionState = "not_connected" | "connected" | "expired" | "legacy_connected"
+type EmailReplyControlValue = EmailReplyMode | "auto_send"
 
 interface EmailTriggerDraft {
   accountEmail: string
@@ -203,10 +203,10 @@ type PolicyOption<T extends string> = {
   label: string
   isDefault?: boolean
   warnWhenSelected?: boolean
-  description: string
+  description?: string
 }
 
-const getReplyModeOptions = (): readonly PolicyOption<EmailReplyMode>[] => [
+const getReplyModeOptions = (showLegacyAutoSend: boolean): readonly PolicyOption<EmailReplyControlValue>[] => [
   {
     value: "ask_first",
     label: m.community_bots_email_reply_ask_label(),
@@ -223,6 +223,13 @@ const getReplyModeOptions = (): readonly PolicyOption<EmailReplyMode>[] => [
     label: m.community_bots_email_reply_readonly_label(),
     description: m.community_bots_email_reply_readonly_desc(),
   },
+  ...(showLegacyAutoSend
+    ? [{
+        value: "auto_send" as const,
+        label: m.community_bots_email_outbound_auto_label(),
+        warnWhenSelected: true,
+      }]
+    : []),
 ]
 
 const getReadScopeOptions = (): readonly PolicyOption<EmailReadScope>[] => [
@@ -289,14 +296,16 @@ export function PolicyRadioGroup<T extends string>({
                     </Badge>
                   ) : null}
                 </span>
-                <span
-                  className={cn(
-                    "block text-xs leading-relaxed",
-                    option.warnWhenSelected && selected ? "text-warning" : "text-muted-foreground",
-                  )}
-                >
-                  {option.description}
-                </span>
+                {option.description ? (
+                  <span
+                    className={cn(
+                      "block text-xs leading-relaxed",
+                      option.warnWhenSelected && selected ? "text-warning" : "text-muted-foreground",
+                    )}
+                  >
+                    {option.description}
+                  </span>
+                ) : null}
               </span>
             </FieldLabel>
           )
@@ -544,7 +553,7 @@ function ConnectedAccountCard({
 
 export function BotEmailTriggerFields({
   botName, draft, onChange, isEdit, alreadyConnected, isUnconnectedPlaceholder = false, disabled,
-  gmailOAuthEnabled = true, connectionAuthType = "google", connectionStatus, enabled, connectionState,
+  gmailOAuthEnabled = true, isOAuth = false, showLegacyAutoSend = false, connectionStatus, enabled,
   useAppPasswordCreate, onUseAppPasswordCreateChange, defaultFiltersOpen = false,
   nameField, onConnectGoogle, onReconnectGoogle, onSwitchToGoogle,
 }: {
@@ -556,10 +565,10 @@ export function BotEmailTriggerFields({
   isUnconnectedPlaceholder?: boolean
   disabled: boolean
   gmailOAuthEnabled?: boolean
-  connectionAuthType?: EmailConnectionAuthType
+  isOAuth?: boolean
+  showLegacyAutoSend?: boolean
   connectionStatus: BotWebhookSummary["connectionStatus"]
   enabled: boolean
-  connectionState?: EmailConnectionState
   useAppPasswordCreate?: boolean
   onUseAppPasswordCreateChange?: (next: boolean) => void
   defaultFiltersOpen?: boolean
@@ -574,11 +583,10 @@ export function BotEmailTriggerFields({
   const setUseAppPassword = onUseAppPasswordCreateChange ?? setInternalUseAppPassword
 
   const isExpiredStatus = connectionStatus === "session_expired" || connectionStatus === "error"
-  const resolvedState: EmailConnectionState = connectionState ?? (
-    !isEdit || isUnconnectedPlaceholder ? "not_connected"
-      : connectionAuthType === "app_password" ? "legacy_connected"
-        : isExpiredStatus || !alreadyConnected ? "expired" : "connected"
-  )
+  const resolvedState: EmailConnectionState = !isEdit || isUnconnectedPlaceholder
+    ? "not_connected"
+    : !isOAuth ? "legacy_connected"
+      : isExpiredStatus || !alreadyConnected ? "expired" : "connected"
 
   if (resolvedState === "not_connected") {
     const modeSwitchButton = (next: boolean, label: string) => (
@@ -614,6 +622,9 @@ export function BotEmailTriggerFields({
   }
 
   const replyMode = draft.replyMode ?? DEFAULT_EMAIL_REPLY_MODE
+  const replyControlValue: EmailReplyControlValue =
+    showLegacyAutoSend && replyMode === "ask_first" && draft.outboundPolicy === "auto_send"
+      ? "auto_send" : replyMode
   const accountEmail = draft.accountEmail.trim() || m.community_bots_email_address_placeholder()
 
   return (
@@ -626,17 +637,19 @@ export function BotEmailTriggerFields({
         onSwitchToGoogle={onSwitchToGoogle ?? onConnectGoogle}
       />
 
-      <PolicyRadioGroup
+      <PolicyRadioGroup<EmailReplyControlValue>
         label={m.community_bots_email_replies_label({ botName })}
         name="email-reply-mode"
-        value={replyMode}
-        options={getReplyModeOptions()}
+        value={replyControlValue}
+        options={getReplyModeOptions(showLegacyAutoSend)}
         disabled={disabled}
-        testIdFor={tid.botEmailReplyMode}
+        testIdFor={(opt) =>
+          (opt === "auto_send" ? tid.botEmailOutboundPolicy("auto_send") : tid.botEmailReplyMode(opt))
+        }
         onChange={(nextMode) => onChange({
           ...draft,
-          replyMode: nextMode,
-          outboundPolicy: mapReplyModeToOutboundPolicy(nextMode, draft.outboundPolicy),
+          replyMode: nextMode === "auto_send" ? "ask_first" : nextMode,
+          outboundPolicy: nextMode === "auto_send" ? "auto_send" : "approval_required",
         })}
       />
 

@@ -2,6 +2,7 @@
 import type { Atom } from "@tanstack/react-store"
 import type { BillingOffer, BotContextUsage, OwnedBotRuntimeEntry } from "@alook/shared"
 import type { BotCapacitySummary, BotSummary } from "@/hooks/community/use-bots"
+import type { PendingGmailOAuthHandoff } from "@/hooks/community/use-bot-webhooks"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import type { BotRoleTemplateId } from "@/lib/community/bots/bot-role-templates"
@@ -74,6 +75,8 @@ export type BotListController = {
   setWebhooksOpen: (open: boolean) => void
   webhooksGeneration: number
   openWebhooks: (bot: BotSummary) => void
+  pendingGmailOAuth?: PendingGmailOAuthHandoff | null
+  consumeGmailOAuth?: () => void
   activityBot: BotSummary | null
   activityOpen: boolean
   activityGeneration: number

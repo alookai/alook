@@ -104,6 +104,8 @@ export function renderBotListOverlaySlots(
         bot={controller.webhooksBot}
         open={controller.webhooksOpen}
         onOpenChange={controller.setWebhooksOpen}
+        pendingGmailOAuth={controller.pendingGmailOAuth}
+        onConsumeGmailOAuth={controller.consumeGmailOAuth}
       />
     ) : null,
     activity: (

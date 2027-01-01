@@ -12,6 +12,7 @@ import type { PiiProxy } from "../../../pii/proxy.js";
 import type { DaemonImTriggerConfig, ImStatusFrame } from "../../../server/contract.js";
 import { createDaemonImConnectorManager } from "../../../daemon/daemon-ws-handlers.js";
 import { createLogger } from "../../../logger.js";
+import { classifyImError } from "../../../telemetry/native-analytics.js";
 import { ImConnectorManager } from "../../im-connector-manager.js";
 import { sanitizeEmailTransportError } from "../email-protocol.js";
 import { EmailStore } from "../email-store.js";
@@ -725,11 +726,15 @@ describe("Gmail OAuth REST API (HTTPS 443) local E2E prototype", () => {
 
       mode = "expired";
       const exp = await refresh({ botId: "bot_1", triggerId: "tr_1", refreshToken: "1//ref" });
-      expect(exp).toEqual({ ok: false, code: "token_expired", error: "Revoked by Google" });
+      expect(exp).toEqual({
+        ok: false, code: "token_expired", error: "Revoked by Google", httpStatus: 401,
+      });
 
       mode = "err";
       const fail = await refresh({ botId: "bot_1", triggerId: "tr_1", refreshToken: "1//ref" });
-      expect(fail).toEqual({ ok: false, code: "connection_failed", error: "Token refresh failed (HTTP 502)" });
+      expect(fail).toEqual({
+        ok: false, code: "connection_failed", error: "Token refresh failed (HTTP 502)", httpStatus: 502,
+      });
     } finally {
       apiSrv.closeAllConnections?.();
       await new Promise<void>((r) => apiSrv.close(() => r()));
@@ -737,5 +742,142 @@ describe("Gmail OAuth REST API (HTTPS 443) local E2E prototype", () => {
     const netErr = await refresh({ botId: "bot_1", triggerId: "tr_1", refreshToken: "1//ref" });
     expect(netErr).toMatchObject({ ok: false, code: "connection_failed" });
     mgr.stopAll();
+  });
+
+  it("clears inFlightRefresh, emits telemetry, skips bad list msgs, and re-anchors history", async () => {
+    // P0-1: 2 sequential expirations call refreshAccessToken TWICE, and transient refresh failure recovers
+    let tokenSeq = 0;
+    let transientFail = false;
+    const apiSrv = http.createServer((req, res) => {
+      const auth = req.headers.authorization;
+      const expected = `Bearer ya29.seq_${tokenSeq}`;
+      if (auth !== expected) {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { code: 401, message: "expired" } }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ emailAddress: "owner@gmail.com", historyId: String(100 + tokenSeq) }));
+    });
+    const apiPort = await new Promise<number>((r) =>
+      apiSrv.listen(0, "127.0.0.1", () => r((apiSrv.address() as net.AddressInfo).port)),
+    );
+    let refreshCalls = 0;
+    const client = new GmailRestClient({
+      botId: "bot_p0", triggerId: "tr_p0", refreshToken: "1//ref_p0",
+      apiBaseUrl: `http://127.0.0.1:${apiPort}`,
+      refreshAccessToken: async () => {
+        refreshCalls += 1;
+        if (transientFail) {
+          return { ok: false, code: "connection_failed", error: "Upstream 502", httpStatus: 502 };
+        }
+        tokenSeq += 1;
+        return { ok: true, accessToken: `ya29.seq_${tokenSeq}`, expiresAtMs: Date.now() + 1_000 };
+      },
+    });
+    try {
+      // First refresh succeeds (expiresAtMs within 60s skew window -> next call must refresh again!)
+      const p1 = await client.getProfile();
+      expect(p1.historyId).toBe("101");
+      expect(refreshCalls).toBe(1);
+
+      // Second sequential expiration MUST call refreshAccessToken a 2nd time (P0-1 regression!)
+      const p2 = await client.getProfile();
+      expect(p2.historyId).toBe("102");
+      expect(refreshCalls).toBe(2);
+
+      // Transient refresh failure rejects with preserved httpStatus=502, and does NOT poison next call!
+      transientFail = true;
+      let caughtErr: (Error & { status?: number }) | null = null;
+      try {
+        await client.getProfile();
+      } catch (e) {
+        caughtErr = e as Error & { status?: number };
+      }
+      expect(caughtErr?.status).toBe(502);
+      expect(classifyImError(caughtErr, { protocol: "http", httpStatus: caughtErr?.status })).toEqual({
+        outcome: "error", errorCode: "http_5xx",
+      });
+      transientFail = false;
+      const p3 = await client.getProfile();
+      expect(p3.historyId).toBe("103");
+      expect(refreshCalls).toBe(4);
+    } finally {
+      apiSrv.closeAllConnections?.();
+      await new Promise<void>((r) => apiSrv.close(() => r()));
+    }
+
+    // P1-5: classifyImError classifies token_expired as auth_failed & handleTokenExpired emits daemon.im telemetry
+    expect(classifyImError(new GmailTokenExpiredError())).toEqual({ outcome: "error", errorCode: "auth_failed" });
+
+    // P1-6 + P1-4 + P2-4: listMessages skips oversized/malformed messages, OAuth->AP->OAuth re-anchors cursor,
+    // wakeup payload includes replyMode, and OAuth getMessageDetail + blocked raw sender + telemetry work!
+    const opEvents: Array<{ errorCode?: string; target?: string }> = [];
+    const wakeups: Array<{ payload: { replyMode?: string } }> = [];
+    const blockedSenders: string[] = [];
+    const cfg = baseConfig({
+      replyMode: "draft_only",
+      readScope: "allowed_senders", allowedSenders: ["boss@acme.com"],
+    });
+    const connector = new GmailConnector(tmpDir, cfg, {
+      gmailApiBaseUrl: mock.baseUrl,
+      refreshGmailOAuth: makeRefreshFn(),
+      onOpTelemetry: (ev) => { opEvents.push({ errorCode: ev.errorCode, target: ev.target }); },
+      onInboundEmail: async (ev) => { wakeups.push({ payload: ev.payload }); },
+      onBlockedEmail: async (ev) => { blockedSenders.push(ev.senderAddress); },
+      disableBackgroundLoop: true,
+    });
+    const c1 = await connector.connectWithOAuth("owner@gmail.com", {
+      refreshToken: state.validRefreshToken, accessToken: state.validAccessToken, expiresAtMs: Date.now() + 3_600_000,
+    });
+    expect(c1.ok).toBe(true);
+    expect(connector.store.loadHistoryCursor()?.historyId).toBe(state.historyId);
+
+    // Simulate switching OAuth -> App Password -> OAuth with same email: cursor MUST re-anchor to new historyId!
+    connector.store.saveCredentials("owner@gmail.com", "abcdefghijklmnop");
+    state.historyId = "2500";
+    const c2 = await connector.connectWithOAuth("owner@gmail.com", {
+      refreshToken: state.validRefreshToken, accessToken: state.validAccessToken, expiresAtMs: Date.now() + 3_600_000,
+    });
+    expect(c2.ok).toBe(true);
+    expect(connector.store.loadHistoryCursor()?.historyId).toBe("2500");
+
+    // P1-4: inbound OAuth wakeup includes replyMode ("draft_only") + P2-4 getMessageDetail returns detail
+    const goodRaw = [
+      "From: Boss <boss@acme.com>", "To: owner@gmail.com", "Subject: Status",
+      "Date: Tue, 01 Jan 2027 10:00:00 +0000", "Message-ID: <good@acme.com>",
+      "Authentication-Results: mx.google.com; dkim=pass header.d=acme.com", "", "Hello team",
+    ].join("\r\n");
+    state.messages.set("gm_good", { id: "gm_good", threadId: "th_good", labelIds: ["INBOX", "UNREAD"], raw: goodRaw });
+    // Malformed-header message (no From) & oversized message in listMessages MUST be skipped, not crash 502!
+    state.messages.set("gm_bad_hdr", {
+      id: "gm_bad_hdr", threadId: "th_bad", labelIds: ["INBOX"],
+      raw: "From: not-an-email\r\nSubject: Broken\r\n\r\nbad",
+    });
+    state.messages.set("gm_huge_meta", {
+      id: "gm_huge_meta", threadId: "th_huge", labelIds: ["INBOX"], raw: "From: boss@acme.com\r\n\r\nx",
+    });
+    state.oversizedMessageId = "gm_huge_meta";
+
+    const listed = await connector.listMessages({ limit: 5 });
+    expect(listed.messages.map((m) => m.subject)).toEqual(["Status"]);
+    const detail = await connector.getMessageDetail(listed.messages[0]!.mailRef);
+    expect(detail?.text).toContain("Hello team");
+
+    // P1-4: pollOnce delivers wakeup with replyMode="draft_only"
+    state.oversizedMessageId = undefined;
+    state.historyAddedIds.push("gm_good");
+    state.historyId = "2501";
+    const polled = await connector.pollOnce();
+    expect(polled).toEqual({ reanchored: false, delivered: 1, blocked: 0 });
+    expect(wakeups[0]?.payload.replyMode).toBe("draft_only");
+
+    // P1-5: handleTokenExpired on poll emits daemon.im auth_failed telemetry
+    state.validAccessToken = "ya29.stale";
+    state.refreshRevoked = true;
+    await connector.pollOnce();
+    expect(opEvents.some((e) => e.errorCode === "auth_failed" && e.target === "poll")).toBe(true);
+    expect(blockedSenders).toEqual([]);
+    connector.stop();
   });
 });

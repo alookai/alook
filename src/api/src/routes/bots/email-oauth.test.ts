@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import http from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
@@ -48,12 +49,16 @@ describe("Stateless Gmail OAuth API broker", () => {
   let mockBaseUrl: string;
   let refreshFailureBody: { status: number; error: string } | null = null;
   let returnedScope = GMAIL_OAUTH_SCOPES.join(" ");
+  let lastAuthCodeVerifier: string | null = null;
+  let authCodeExchangeCount = 0;
   const claimedJtis = new Set<string>();
 
   beforeEach(async () => {
     refreshFailureBody = null;
     mockHumanAuthenticated = true;
     returnedScope = GMAIL_OAUTH_SCOPES.join(" ");
+    lastAuthCodeVerifier = null;
+    authCodeExchangeCount = 0;
     claimedJtis.clear();
     mockCheckRateLimit.mockImplementation(async (_env: unknown, name: string, key: string) => {
       if (name === "email:oauthJti") {
@@ -78,6 +83,8 @@ describe("Stateless Gmail OAuth API broker", () => {
       if (url.pathname === "/token") {
         const form = new URLSearchParams(body);
         if (form.get("grant_type") === "authorization_code") {
+          authCodeExchangeCount += 1;
+          lastAuthCodeVerifier = form.get("code_verifier");
           return json(200, {
             access_token: "ya29.cb-access",
             refresh_token: "1//cb-refresh-secret",
@@ -128,10 +135,15 @@ describe("Stateless Gmail OAuth API broker", () => {
       }),
     );
 
-  it("blocks open redirects and hash fragments in returnTo", () => {
+  it("blocks open redirects, non-/c/ paths, and hash fragments in returnTo", () => {
     expect(sanitizeRelativeReturnTo("https://evil.com")).toBe("/c/me/bots");
     expect(sanitizeRelativeReturnTo("//evil.com/phish")).toBe("/c/me/bots");
     expect(sanitizeRelativeReturnTo("/c/me#injected=1")).toBe("/c/me/bots");
+    expect(sanitizeRelativeReturnTo("/p/secret-page")).toBe("/c/me/bots");
+    expect(sanitizeRelativeReturnTo("/blog/post")).toBe("/c/me/bots");
+    expect(sanitizeRelativeReturnTo("/api/community/bots")).toBe("/c/me/bots");
+    expect(sanitizeRelativeReturnTo("/cc/me")).toBe("/c/me/bots");
+    expect(sanitizeRelativeReturnTo("/c")).toBe("/c");
     expect(sanitizeRelativeReturnTo("/c/me/bots?open=1")).toBe("/c/me/bots?open=1");
   });
 
@@ -185,9 +197,27 @@ describe("Stateless Gmail OAuth API broker", () => {
     expect(location.searchParams.get("scope")).toBe(GMAIL_OAUTH_SCOPES.join(" "));
     expect(location.searchParams.get("access_type")).toBe("offline");
     expect(location.searchParams.get("prompt")).toBe("consent");
+    expect(location.searchParams.get("code_challenge_method")).toBe("S256");
+    const codeChallenge = location.searchParams.get("code_challenge")!;
+    expect(codeChallenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const state = location.searchParams.get("state")!;
     const bindCookie = (startRes.headers.get("set-cookie") ?? "").split(";")[0]!;
     expect(bindCookie).toMatch(/^alook_gmail_oauth_bind=[0-9a-f]{32}$/);
+
+    // P1-1: /callback re-verifies owned & enabled trigger BEFORE calling Google token exchange
+    mockGetBotWebhookById.mockResolvedValueOnce({
+      id: "wh_gm_1", category: "email", provider: "gmail", enabled: false,
+    });
+    const disabledCb = await app.fetch(
+      new Request(
+        `https://alook.ai/api/community/email/oauth/callback?state=${encodeURIComponent(state)}&code=auth-code-1`,
+        { headers: { Cookie: bindCookie } },
+      ),
+      env,
+    );
+    expect(disabledCb.status).toBe(302);
+    expect(disabledCb.headers.get("location")).toBe("/c/me#gmail_oauth_error=trigger_not_found");
+    expect(authCodeExchangeCount).toBe(0);
 
     // State ciphertext cannot be replayed as handoff token (AAD separation P2-1)
     const crossAad = await consumeEmailOAuthHandoff(env, state, {
@@ -376,5 +406,27 @@ describe("Stateless Gmail OAuth API broker", () => {
       userId: "user_owner_1", botId: "bot_1", triggerId: "wh_gm_1", accountEmail: "owner@gmail.com",
     });
     expect(badHandoff.ok).toBe(false);
+
+    // P1-1 PKCE verifier matched S256 challenge; P2-4 cross-trigger mismatch fails closed
+    expect(lastAuthCodeVerifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const expectedChallenge = crypto
+      .createHash("sha256")
+      .update(lastAuthCodeVerifier!)
+      .digest("base64url");
+    expect(expectedChallenge).toBe(codeChallenge);
+
+    const cbForMismatch = await app.fetch(
+      new Request(
+        `https://alook.ai/api/community/email/oauth/callback?state=${encodeURIComponent(state)}&code=auth-code-2`,
+        { headers: { Cookie: bindCookie } },
+      ),
+      env,
+    );
+    const mismatchHash = decodeURIComponent(cbForMismatch.headers.get("location")!.split("#gmail_oauth=")[1]!);
+    const mismatchTok = (JSON.parse(mismatchHash) as { handoffToken: string }).handoffToken;
+    const mismatchRes = await consumeEmailOAuthHandoff(env, mismatchTok, {
+      userId: "user_owner_1", botId: "bot_1", triggerId: "wh_other", accountEmail: "gus@gmail.com",
+    });
+    expect(mismatchRes).toEqual({ ok: false, error: "Gmail authorization does not match this trigger." });
   });
 });

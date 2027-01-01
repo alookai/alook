@@ -4,12 +4,11 @@ import { QueryClient } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import {
-  resetGmailOAuthHandoffForTests,
+  parseGmailOAuthHash,
   useBotImQrStatus,
   useBotWebhookDeliveries,
   useBotWebhooks,
-  useGmailOAuthBootHandoff,
-  useGmailOAuthReturnHandoff,
+  useGmailOAuthHandoff,
 } from "./use-bot-webhooks"
 import { useBotTriggerStartImQr } from "./mutations/bot-trigger-request"
 import { communityKeys } from "@/lib/query-keys"
@@ -342,60 +341,39 @@ describe("useBotWebhookDeliveries", () => {
 describe("Gmail OAuth handoff hooks (P0-1 StrictMode + P1-2 botsResolved)", () => {
   beforeEach(() => {
     apiFetch.mockReset()
-    resetGmailOAuthHandoffForTests()
     window.history.replaceState(null, "", "/c/me/bots")
   })
   afterEach(() => {
-    resetGmailOAuthHandoffForTests()
     window.history.replaceState(null, "", "/c/me/bots")
   })
 
-  it("completes unmocked useBotWebhooks OAuth connect cleanly under React StrictMode double-mount (P0-1)", async () => {
-    let connectCalls = 0
-    apiFetch.mockImplementation((path: string, options: RequestInit = {}) => {
-      if (path === "/api/community/bots" && !options.method) {
-        return Promise.resolve({ bots: [{ id: "bot_1", name: "Evan", machineId: null }] })
-      }
-      if (path === "/api/community/bots/bot_1/webhooks?emailMeta=1" && !options.method) {
-        return Promise.resolve({ webhooks: [] })
-      }
-      if (path === "/api/community/bots/bot_1/triggers/em_1/email/connect" && options.method === "POST") {
-        connectCalls += 1
-        return new Promise((resolve) =>
-          setTimeout(
-            () => resolve({ ok: true, accountEmail: "owner@gmail.com", status: "connected", authType: "oauth" }),
-            15,
-          ),
-        )
-      }
-      return Promise.reject(new Error(`Unexpected request: ${options.method ?? "GET"} ${path}`))
-    })
+  it("opens bot webhooks and exposes pendingHandoff cleanly without module globals", async () => {
     const frag = encodeURIComponent(JSON.stringify({
       handoffToken: "tok_strict_real_hook", botId: "bot_1", webhookId: "em_1",
       intent: "connect", accountEmail: "owner@gmail.com",
     }))
     window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${frag}`)
 
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 60_000 } } })
-    const wrapper = ({ children }: PropsWithChildren) =>
-      createElement(StrictMode, null, createElement(CommunityTestProvider, { client }, children))
-    const onConnected = vi.fn()
+    const openWebhooks = vi.fn()
     const onError = vi.fn()
-
-    renderHook(
-      () => {
-        const api = useBotWebhooks("bot_1", true)
-        useGmailOAuthReturnHandoff({
-          botId: "bot_1", enabled: true, onConnect: api.connectEmail, onConnected, onError,
-        })
-      },
-      { wrapper },
+    const view = renderHook(
+      () => useGmailOAuthHandoff({
+        bots: [{ id: "bot_1", name: "Evan" }],
+        botsResolved: true,
+        openWebhooks,
+        onError,
+      }),
     )
 
-    await waitFor(() => expect(onConnected).toHaveBeenCalledWith("owner@gmail.com"))
-    expect(connectCalls).toBe(1)
+    await waitFor(() => expect(openWebhooks).toHaveBeenCalledWith({ id: "bot_1", name: "Evan" }))
+    expect(view.result.current.pendingHandoff).toMatchObject({
+      handoffToken: "tok_strict_real_hook", botId: "bot_1", webhookId: "em_1", accountEmail: "owner@gmail.com",
+    })
     expect(onError).not.toHaveBeenCalled()
     expect(window.location.hash).toBe("")
+    act(() => { view.result.current.consumeHandoff() })
+    expect(view.result.current.pendingHandoff).toBeNull()
+    expect(parseGmailOAuthHash()).toBeNull()
   })
 
   it("clears pendingGmailOAuth and shows error when botsResolved is true and bot is missing", async () => {
@@ -409,7 +387,7 @@ describe("Gmail OAuth handoff hooks (P0-1 StrictMode + P1-2 botsResolved)", () =
 
     const view = renderHook(
       ({ bots, botsResolved }: { bots: Array<{ id: string }>; botsResolved: boolean }) =>
-        useGmailOAuthBootHandoff({ bots, botsResolved, openWebhooks, onError }),
+        useGmailOAuthHandoff({ bots, botsResolved, openWebhooks, onError }),
       { initialProps: { bots: [] as Array<{ id: string }>, botsResolved: false } },
     )
     expect(onError).not.toHaveBeenCalled()
@@ -418,6 +396,7 @@ describe("Gmail OAuth handoff hooks (P0-1 StrictMode + P1-2 botsResolved)", () =
     view.rerender({ bots: [{ id: "bot_other" }], botsResolved: true })
     await waitFor(() => expect(onError).toHaveBeenCalledTimes(1))
     expect(openWebhooks).not.toHaveBeenCalled()
+    expect(view.result.current.pendingHandoff).toBeNull()
 
     // Re-rendering with the deleted bot ID later must not re-open stale cleared handoff
     view.rerender({ bots: [{ id: "bot_gone" }], botsResolved: true })

@@ -247,10 +247,11 @@ export class GmailConnector {
     return client;
   }
 
-  private handleTokenExpired(err: GmailTokenExpiredError): void {
+  private handleTokenExpired(err: GmailTokenExpiredError, target: "connect" | "poll" | "send" = "poll"): void {
     this.tokenExpired = true;
     this.lastError = err.message;
     this.clearTimer();
+    this.recordError(target, err, "http");
     this.opts.onStatus?.({
       type: "im_status", botId: this.config.botId, triggerId: this.config.triggerId,
       provider: "gmail", status: "session_expired",
@@ -339,7 +340,7 @@ export class GmailConnector {
         : await client.sendRawMessage(raw, reqOpts);
       return { id: res.id, messageId };
     } catch (err) {
-      if (err instanceof GmailTokenExpiredError) this.handleTokenExpired(err);
+      if (err instanceof GmailTokenExpiredError) this.handleTokenExpired(err, "send");
       else this.recordError("send", err, "http");
       throw err;
     }
@@ -466,11 +467,11 @@ export class GmailConnector {
     if (profile.emailAddress !== email) {
       return { ok: false, code: "invalid_credentials", error: "Connected Google account does not match email." };
     }
-    const prevEmail = this.store.loadCredentials()?.accountEmail;
+    const prevCreds = this.store.loadCredentials();
     this.store.saveOAuthCredentials(email, oauth.refreshToken, oauth.scopes ?? []);
     this.restClientCache = { refreshToken: oauth.refreshToken, client };
     this.deliveredOAuthIds.clear();
-    if (!this.store.loadHistoryCursor() || (prevEmail && prevEmail !== email)) {
+    if (!this.store.loadHistoryCursor() || prevCreds?.authType !== "oauth" || prevCreds.accountEmail !== email) {
       this.store.saveHistoryCursor(profile.historyId);
     }
     return this.finishConnect(email);
@@ -484,7 +485,8 @@ export class GmailConnector {
       ref: replyRef.ref, threadId: replyRef.threadId, from: parsed.from, to: parsed.to, cc: parsed.cc,
       subject: parsed.subject, snippet: parsed.snippet.slice(0, EMAIL_SNIPPET_MAX_LENGTH),
       text: parsed.text.slice(0, EMAIL_WAKEUP_TEXT_MAX_LENGTH), attachments: parsed.attachments,
-      outboundPolicy: this.outboundPolicy, time: parsed.dateIso, untrustedExternalContent: true,
+      outboundPolicy: this.outboundPolicy, replyMode: this.replyMode,
+      time: parsed.dateIso, untrustedExternalContent: true,
       ...(this.config.instruction.trim() ? { instruction: this.config.instruction.trim() } : {}),
     };
     return { trigger: this.config, wakeupLine: buildEmailWakeupLine(payload), payload, externalDeliveryId };
@@ -654,9 +656,14 @@ export class GmailConnector {
             pageToken = listed.nextPageToken;
             for (const msgId of listed.messageIds) {
               if (this.stopped) return { messages: [] };
-              const meta = await client.getMessageMetadata(msgId);
+              const meta = await this.fetchRestOrSkipOversized(() => client.getMessageMetadata(msgId));
               if (!meta) continue;
-              const parsed = parseEmailHeaderBlock(meta.rawHeaders);
+              let parsed: ParsedEmailHeaders;
+              try {
+                parsed = parseEmailHeaderBlock(meta.rawHeaders);
+              } catch {
+                continue;
+              }
               const allowed = isAuthenticatedAllowedSender(parsed, this.config.allowedSenders, creds.accountEmail);
               if (!folderScope && !allowed) continue;
               const ref = this.upsertReplyRef(parsed, 0, 0, meta.threadId, true, msgId);

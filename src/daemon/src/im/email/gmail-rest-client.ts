@@ -15,7 +15,13 @@ const METADATA_HEADERS = [
 type GmailTokenRefreshInput = { botId: string; triggerId: string; refreshToken: string };
 type GmailTokenRefreshResult =
   | { ok: true; accessToken: string; expiresAtMs: number }
-  | { ok: false; code: "token_expired" | "connection_failed"; error: string };
+  | {
+      ok: false;
+      code: "token_expired" | "connection_failed";
+      error: string;
+      httpStatus?: number;
+      errorCode?: string;
+    };
 export type GmailTokenRefreshFn = (input: GmailTokenRefreshInput) => Promise<GmailTokenRefreshResult>;
 
 export class GmailTokenExpiredError extends Error {
@@ -161,16 +167,23 @@ export class GmailRestClient {
         this.accessToken = null;
         this.expiresAtMs = 0;
         if (res.code === "token_expired") throw new GmailTokenExpiredError(res.error);
-        throw new Error(res.error || "Failed to refresh Gmail access token");
+        const err = new Error(res.error || "Failed to refresh Gmail access token") as Error & {
+          status?: number;
+          code?: string;
+        };
+        if (res.httpStatus !== undefined) err.status = res.httpStatus;
+        if (res.errorCode) err.code = res.errorCode;
+        throw err;
       }
       this.accessToken = res.accessToken;
       this.expiresAtMs = res.expiresAtMs;
       return res.accessToken;
     })();
-    this.inFlightRefresh = task.finally(() => {
-      if (this.inFlightRefresh === task) this.inFlightRefresh = null;
+    const wrapped = task.finally(() => {
+      if (this.inFlightRefresh === wrapped) this.inFlightRefresh = null;
     });
-    return this.inFlightRefresh;
+    this.inFlightRefresh = wrapped;
+    return wrapped;
   }
 
   private async requestJson<T>(apiPath: string, init: RequestJsonInit): Promise<{ status: number; data: T | null }> {

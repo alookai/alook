@@ -320,35 +320,24 @@ export const GmailState1FirstConnect: Story = {
 }
 export const GmailState2Connected: Story = {
   render: () => (
-    <InteractiveEmailSheetDemo
-      initialView={{ kind: "edit", webhook: GMAIL_ALEX_CONNECTED, emailConnectionState: "connected" }}
-    />
+    <InteractiveEmailSheetDemo initialView={{ kind: "edit", webhook: GMAIL_ALEX_CONNECTED }} />
   ),
 }
 export const GmailState2ConnectedExpandedFilters: Story = {
   render: () => (
     <InteractiveEmailSheetDemo
-      initialView={{
-        kind: "edit",
-        webhook: GMAIL_ALEX_CONNECTED,
-        emailConnectionState: "connected",
-        defaultFiltersOpen: true,
-      }}
+      initialView={{ kind: "edit", webhook: GMAIL_ALEX_CONNECTED, defaultFiltersOpen: true }}
     />
   ),
 }
 export const GmailState3SignInExpired: Story = {
   render: () => (
-    <InteractiveEmailSheetDemo
-      initialView={{ kind: "edit", webhook: GMAIL_ALEX_EXPIRED, emailConnectionState: "expired" }}
-    />
+    <InteractiveEmailSheetDemo initialView={{ kind: "edit", webhook: GMAIL_ALEX_EXPIRED }} />
   ),
 }
 export const GmailState4LegacyAppPassword: Story = {
   render: () => (
-    <InteractiveEmailSheetDemo
-      initialView={{ kind: "edit", webhook: GMAIL_ALEX_LEGACY, emailConnectionState: "legacy_connected" }}
-    />
+    <InteractiveEmailSheetDemo initialView={{ kind: "edit", webhook: GMAIL_ALEX_LEGACY }} />
   ),
 }
 export const GmailEditConnected: Story = {

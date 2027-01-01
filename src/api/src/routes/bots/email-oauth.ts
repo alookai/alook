@@ -37,9 +37,11 @@ const NO_STORE = {
 
 const IdStr = z.string().min(1).max(128)
 const Hex32 = z.string().regex(/^[0-9a-f]{32}$/)
+const PkceVerifier = z.string().regex(/^[A-Za-z0-9_-]{43,128}$/)
 const StateSchema = z.strictObject({
   userId: IdStr, botId: IdStr, webhookId: IdStr, intent: EmailGoogleAuthIntentSchema,
-  returnTo: z.string().min(1).max(512), nonce: Hex32, expMs: z.number().int().positive(),
+  returnTo: z.string().min(1).max(512), nonce: Hex32, codeVerifier: PkceVerifier,
+  expMs: z.number().int().positive(),
 })
 const HandoffSchema = z.strictObject({
   jti: Hex32, userId: IdStr, botId: IdStr, triggerId: IdStr, accountEmail: StrictEmailAddressSchema,
@@ -54,6 +56,10 @@ const RefreshBodySchema = z.strictObject({
 const noStoreJson = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE })
 const failJson = (code: string, error: string, status: number) => noStoreJson({ ok: false, code, error }, status)
 const randHex16 = () => bytesToHex(crypto.getRandomValues(new Uint8Array(16)))
+const bytesToBase64Url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+const createPkceChallenge = async (verifier: string) =>
+  bytesToBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))))
 const originOf = (env: ApiEnv, reqUrl: string) => new URL(env.BETTER_AUTH_URL?.trim() || reqUrl).origin
 const nonEmptyStr = (v: unknown) => (typeof v === "string" ? v.trim() : "")
 const resolveClientCreds = (env: ApiEnv) => {
@@ -71,7 +77,9 @@ export function sanitizeRelativeReturnTo(raw: string | undefined): string {
   }
   try {
     const p = new URL(t, "https://alook.invalid")
-    return p.origin === "https://alook.invalid" && !p.hash ? `${p.pathname}${p.search}` : DEFAULT_RETURN_TO
+    return p.origin === "https://alook.invalid" && !p.hash && /^\/c(?:\/|$)/.test(p.pathname)
+      ? `${p.pathname}${p.search}`
+      : DEFAULT_RETURN_TO
   } catch {
     return DEFAULT_RETURN_TO
   }
@@ -177,14 +185,16 @@ export function createEmailOAuthRoutes(opts?: { urls?: GmailOAuthUrls }) {
       }
       const base = originOf(c.env, c.req.url)
       const nonce = randHex16()
+      const codeVerifier = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+      const codeChallenge = await createPkceChallenge(codeVerifier)
       const state = await encryptBotWebhookSecret(c.env, JSON.stringify({
-        userId, botId, webhookId, intent: intent.data, returnTo, nonce, expMs: Date.now() + 600_000,
+        userId, botId, webhookId, intent: intent.data, returnTo, nonce, codeVerifier, expMs: Date.now() + 600_000,
       }), "gmail-oauth:state:v1")
       const authUrl = new URL(authBase)
       authUrl.search = new URLSearchParams({
         client_id: creds.clientId, redirect_uri: `${base}${CALLBACK_PATH}`, response_type: "code",
         scope: GMAIL_OAUTH_SCOPES.join(" "), access_type: "offline", prompt: "consent",
-        include_granted_scopes: "false", state,
+        include_granted_scopes: "false", code_challenge: codeChallenge, code_challenge_method: "S256", state,
       }).toString()
       return redirectNoStore(authUrl.toString(), bindCookie(nonce, base.startsWith("https://"), 600))
     })
@@ -212,8 +222,15 @@ export function createEmailOAuthRoutes(opts?: { urls?: GmailOAuthUrls }) {
       const code = c.req.query("code")?.trim()
       if (!code) return errTo(state.returnTo, "missing_code")
 
+      const owned = await verifyOwnedGmailTrigger(getDb(c.env.DB), {
+        userId, botId: state.botId, triggerId: state.webhookId, activeOnly: true,
+      })
+      if (owned !== "ok") {
+        return errTo(state.returnTo, owned === "bot_missing" ? "bot_not_found" : "trigger_not_found")
+      }
+
       const tokenRes = await postGoogleToken(tokenUrl, {
-        code, client_id: creds.clientId, client_secret: creds.clientSecret,
+        code, code_verifier: state.codeVerifier, client_id: creds.clientId, client_secret: creds.clientSecret,
         redirect_uri: `${base}${CALLBACK_PATH}`, grant_type: "authorization_code",
       })
       const accessToken = nonEmptyStr(tokenRes?.body.access_token)

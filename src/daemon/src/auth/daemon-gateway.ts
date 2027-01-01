@@ -310,24 +310,11 @@ const CONTROL_SPECS: Readonly<
     const withName = name !== undefined ? { ...base, name } : base;
     const normSync = (obj: Record<string, unknown>) =>
       normalizeOwnerSignedPayload({ type: "im:config_sync", ...obj } as ImConfigSyncCommand);
-    const withoutDefaultReply = (obj: Record<string, unknown>) => {
-      if (obj.replyMode !== "ask_first") return [];
-      const { replyMode: _r, ...rest } = obj;
-      return [normSync(rest)];
-    };
-    const rawCandidates = [
-      ...(name !== undefined ? [{ ...base, triggerId }] : []),
-      ...(!prev ? [withName, ...(name !== undefined ? [base] : [])] : []),
-    ];
     const alts = [
-      ...withoutDefaultReply({ ...withName, triggerId }),
-      ...rawCandidates.flatMap((cand) => [normSync(cand), ...withoutDefaultReply(cand)]),
+      ...(name !== undefined ? [normSync({ ...base, triggerId })] : []),
+      ...(!prev ? [normSync(withName), ...(name !== undefined ? [normSync(base)] : [])] : []),
     ];
-    return ctrl(
-      "im:policy",
-      normalizeOwnerSignedPayload({ type: "im:config_sync", ...withName, triggerId }),
-      alts.length > 0 ? { alts } : undefined,
-    );
+    return ctrl("im:policy", normSync({ ...withName, triggerId }), alts.length > 0 ? { alts } : undefined);
   },
 };
 
