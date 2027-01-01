@@ -123,30 +123,48 @@ describe("iOS Live Activity redesign contract", () => {
     expect(liveActivitySection).toContain(".font(.custom(alookLiveActivityBrandFontName,")
     expect(liveActivitySection).toContain("alookLiveActivityBlockedByYouItems(")
 
-    // Combo LED avoids per-dot drawLayer offscreen allocations inside WidgetKit memory cap
+    // Combo LED avoids per-dot drawLayer offscreen allocations and any bright glow/box well
     const comboLedBody = extractSwiftStructBody(views, "AlookComboLedView")
     expect(comboLedBody).not.toContain("drawLayer")
+    expect(views).not.toMatch(/\b(glowColor|glowHex|glowAlpha|wellBg)\b/)
 
-    // Option B left monolith is strictly pure centered LED numeral (no text, no mascot, non-greedy)
+    // Left combo monolith renders direct LED directly on the card (no well box, no RadialGradient)
     const monolithBody = extractSwiftStructBody(views, "AlookComboMonolithView")
     expect(monolithBody).toContain("AlookComboLedView(")
-    expect(monolithBody).toContain(".background {")
+    expect(monolithBody).not.toContain("RadialGradient(")
+    expect(monolithBody).not.toContain("RoundedRectangle(")
+    expect(monolithBody).not.toContain(".background")
     expect(monolithBody).not.toContain("Text(")
     expect(monolithBody).not.toContain("AlookMascotView(")
 
-    // Minimal B3 empty-blocked ticker bar has zero status dots
-    const tickerBody = extractSwiftStructBody(views, "AlookRunningTickerBarView")
-    expect(tickerBody).toContain("AlookMascotView(")
-    expect(tickerBody).toContain("alookLiveActivityRunningWord(revision: revision)")
-    expect(tickerBody).not.toContain("Circle()")
-
-    // Lock Screen uses intrinsic-height background (no greedy root ZStack) and vertical fixedSize
+    // Lock Screen uses unified steady skeleton: left LED + top-right mascot overlay + intrinsic height
     const lockScreenBody = extractSwiftStructBody(views, "AlookLockScreenLiveView")
+    expect(lockScreenBody).toContain("AlookComboMonolithView(")
+    expect(lockScreenBody).toContain("alookLiveActivityRunningWord(revision: state.revision)")
+    expect(lockScreenBody).toContain(".overlay(alignment: .topTrailing)")
+    expect(lockScreenBody).toContain("AlookMascotView(")
+    expect(lockScreenBody).toContain("state.liveCount <= 0")
     expect(lockScreenBody).toContain(".background {")
     expect(lockScreenBody).toContain(".fixedSize(horizontal: false, vertical: true)")
-    expect(lockScreenBody).not.toContain("ZStack {")
+    expect(lockScreenBody).not.toContain("ZStack")
+    expect(lockScreenBody).not.toContain("Circle()")
 
-    // Dynamic Island Compact, Minimal, and Expanded trailing count parity
+    // Dynamic Island Expanded: single top-right mascot (zero duplicates), left LED in bottom, <= 0 idle
+    const expandedMatch = liveActivitySection.match(
+      /return DynamicIsland\s*\{([\s\S]*?)\}\s*compactLeading:/,
+    )
+    expect(expandedMatch).not.toBeNull()
+    const expandedBody = expandedMatch![1]
+    expect(expandedBody.match(/AlookMascotView\(/g)?.length).toBe(1)
+    expect(expandedBody).toMatch(
+      /DynamicIslandExpandedRegion\(\.trailing\)\s*\{[\s\S]*?AlookMascotView\(/,
+    )
+    expect(expandedBody).toContain("AlookComboMonolithView(")
+    expect(expandedBody).toContain("alookLiveActivityRunningWord(revision: state.revision)")
+    expect(expandedBody).not.toContain("RadialGradient(")
+    expect(liveActivitySection).toContain("let isWorkingIdle = state.liveCount <= 0")
+
+    // Dynamic Island Compact, Minimal, and Expanded header count parity
     expect(liveActivitySection).toMatch(
       /compactTrailing:\s*\{[\s\S]*?DotMatrixLedView\([\s\S]*?count:\s*state\.liveCount[\s\S]*?isIdle:\s*isWorkingIdle/,
     )

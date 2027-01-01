@@ -280,32 +280,24 @@ private extension Color {
 }
 
 private extension AlookLiveActivityComboBand {
-  private func palette(isDark: Bool) -> (stops: [UInt32], glowHex: UInt32, glowAlpha: Double) {
-    switch (isDark, self) {
-    case (true, .calm): ([0xD8E4FF, 0x93B4FF], 0x93B4FF, 0.18)
-    case (true, .charged): ([0x5B7CFF, 0x7D98FF, 0xA5BEFF], 0x5B7CFF, 0.28)
-    case (true, .ignition): ([0xF59E0B, 0xFB923C, 0x6D78FF, 0x60A5FA], 0xFB923C, 0.28)
-    case (true, .solar): ([0xFB923C, 0xFBBF24, 0xA78BFA, 0x38BDF8], 0xA78BFA, 0.30)
-    case (true, .surge): ([0xFDE047, 0xFB923C, 0xF472B6, 0xC084FC, 0x22D3EE], 0xF472B6, 0.32)
-    case (true, .supercharge): ([0xFEF08A, 0xFB923C, 0xE879F9, 0xA78BFA, 0x67E8F9], 0xE879F9, 0.34)
-    case (true, .liftoff): ([0xFFF7CC, 0xFB923C, 0xF472B6, 0xA78BFA, 0x67E8F9], 0x67E8F9, 0.36)
-    case (false, .calm): ([0x2A241E, 0x3D67A8], 0x3D67A8, 0.09)
-    case (false, .charged): ([0x34588F, 0x3D67A8, 0x5A83C6], 0x3D67A8, 0.14)
-    case (false, .ignition): ([0xC2410C, 0xD97706, 0x4358B8, 0x2563EB], 0xD97706, 0.14)
-    case (false, .solar): ([0xC2410C, 0xD97706, 0x7C3AED, 0x0284C7], 0x7C3AED, 0.13)
-    case (false, .surge): ([0xB45309, 0xEA580C, 0xDB2777, 0x7C3AED, 0x0369A1], 0xDB2777, 0.13)
-    case (false, .supercharge): ([0xB45309, 0xDC4508, 0xBE185D, 0x6D28D9, 0x0284C7], 0xBE185D, 0.14)
-    case (false, .liftoff): ([0xC2570A, 0xDC2626, 0xA21CAF, 0x4F46E5, 0x0369A1], 0x4F46E5, 0.15)
-    }
-  }
-
   func stops(isDark: Bool) -> [Color] {
-    palette(isDark: isDark).stops.map { Color(hex: $0) }
-  }
-
-  func glowColor(isDark: Bool) -> Color {
-    let spec = palette(isDark: isDark)
-    return Color(hex: spec.glowHex, alpha: spec.glowAlpha)
+    let hexes: [UInt32] = switch (isDark, self) {
+    case (true, .calm): [0xD8E4FF, 0x93B4FF]
+    case (true, .charged): [0x5B7CFF, 0x7D98FF, 0xA5BEFF]
+    case (true, .ignition): [0xF59E0B, 0xFB923C, 0x6D78FF, 0x60A5FA]
+    case (true, .solar): [0xFB923C, 0xFBBF24, 0xA78BFA, 0x38BDF8]
+    case (true, .surge): [0xFDE047, 0xFB923C, 0xF472B6, 0xC084FC, 0x22D3EE]
+    case (true, .supercharge): [0xFEF08A, 0xFB923C, 0xE879F9, 0xA78BFA, 0x67E8F9]
+    case (true, .liftoff): [0xFFF7CC, 0xFB923C, 0xF472B6, 0xA78BFA, 0x67E8F9]
+    case (false, .calm): [0x2A241E, 0x3D67A8]
+    case (false, .charged): [0x34588F, 0x3D67A8, 0x5A83C6]
+    case (false, .ignition): [0xC2410C, 0xD97706, 0x4358B8, 0x2563EB]
+    case (false, .solar): [0xC2410C, 0xD97706, 0x7C3AED, 0x0284C7]
+    case (false, .surge): [0xB45309, 0xEA580C, 0xDB2777, 0x7C3AED, 0x0369A1]
+    case (false, .supercharge): [0xB45309, 0xDC4508, 0xBE185D, 0x6D28D9, 0x0284C7]
+    case (false, .liftoff): [0xC2570A, 0xDC2626, 0xA21CAF, 0x4F46E5, 0x0369A1]
+    }
+    return hexes.map { Color(hex: $0) }
   }
 }
 
@@ -314,7 +306,6 @@ private struct AlookLiveTheme {
   var cardBg: Color { isDark ? .black : LivePalette.lightCardBg }
   var fg: Color { Color(hex: isDark ? 0xEDEDED : 0x1F1A15) }
   var muted: Color { Color(hex: isDark ? 0x9E9E9E : 0x5A5041) }
-  var wellBg: Color { Color(hex: isDark ? 0x111216 : 0xEFE7D8) }
   var amberFg: Color { isDark ? LivePalette.amber : Color(hex: 0x92400E) }
   var amberWash: Color { Color(hex: isDark ? 0xFBBF24 : 0xF59E0B, alpha: 0.11) }
 }
@@ -503,64 +494,20 @@ private struct AlookDotGridBackground: View {
 private struct AlookComboMonolithView: View {
   let liveCount: Int
   let theme: AlookLiveTheme
-  var width: CGFloat = 82
+  var width: CGFloat = 74
   var compact: Bool = false
 
   var body: some View {
-    let glow = liveCount > 0 ? alookLiveActivityComboBand(for: liveCount).glowColor(isDark: theme.isDark) : .clear
     let dotSize: CGFloat = compact
       ? (liveCount >= 10 ? 3.05 : 3.45)
       : (liveCount >= 10 ? 3.35 : 3.85)
-    let radius: CGFloat = compact ? 15 : 16
 
     AlookComboLedView(count: liveCount, dotSize: dotSize, isDark: theme.isDark)
-      .padding(.horizontal, 6)
-      .padding(.vertical, 10)
+      .padding(.horizontal, 4)
+      .padding(.vertical, 4)
       .frame(width: width)
       .frame(maxHeight: .infinity)
-      .background {
-        RoundedRectangle(cornerRadius: radius, style: .continuous).fill(theme.wellBg)
-        RadialGradient(colors: [glow, .clear], center: .center, startRadius: 0, endRadius: compact ? 40 : 48)
-      }
-      .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
       .privacySensitive()
-  }
-}
-
-private struct AlookRunningTickerBarView: View {
-  let liveCount: Int
-  let revision: Int64
-  let theme: AlookLiveTheme
-  var compact: Bool = false
-
-  var body: some View {
-    let glow = liveCount > 0 ? alookLiveActivityComboBand(for: liveCount).glowColor(isDark: theme.isDark) : .clear
-    let isIdle = liveCount == 0
-    let title = isIdle ? "Alook" : alookLiveActivityRunningWord(revision: revision)
-
-    HStack(spacing: 12) {
-      HStack(spacing: compact ? 10 : 11) {
-        AlookMascotView(size: compact ? 23 : 26)
-        Text(title)
-          .font(.custom(alookLiveActivityBrandFontName, size: compact ? 23 : 25))
-          .foregroundStyle(isIdle ? theme.muted : theme.fg)
-          .lineLimit(1)
-          .padding(.bottom, 1)
-      }
-
-      Spacer(minLength: 4)
-
-      AlookComboLedView(count: liveCount, dotSize: compact ? 2.85 : 3.15, isDark: theme.isDark)
-        .padding(.horizontal, compact ? 14 : 15)
-        .padding(.vertical, compact ? 6 : 7)
-        .frame(minWidth: compact ? 66 : 72)
-        .background {
-          RoundedRectangle(cornerRadius: 14, style: .continuous).fill(theme.wellBg)
-          RadialGradient(colors: [glow, .clear], center: .center, startRadius: 0, endRadius: 38)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .privacySensitive()
-    }
   }
 }
 
@@ -639,41 +586,51 @@ private struct AlookLockScreenLiveView: View {
     let theme = AlookLiveTheme(isDark: colorScheme == .dark)
     let blockedItems = alookLiveActivityBlockedByYouItems(state)
     let hasBlocked = state.needsYouCount > 0 || !blockedItems.isEmpty
+    let isIdle = state.liveCount <= 0
 
-    Group {
+    HStack(alignment: .center, spacing: 12) {
+      AlookComboMonolithView(liveCount: state.liveCount, theme: theme)
+
       if !hasBlocked {
-        AlookRunningTickerBarView(liveCount: state.liveCount, revision: state.revision, theme: theme)
-          .padding(.horizontal, 14)
-          .padding(.vertical, 10)
+        let title = isIdle ? "Alook" : alookLiveActivityRunningWord(revision: state.revision)
+        Text(title)
+          .font(.custom(alookLiveActivityBrandFontName, size: 26))
+          .foregroundStyle(isIdle ? theme.muted : theme.fg)
+          .lineLimit(1)
+          .padding(.leading, 2)
+          .padding(.trailing, 30)
+          .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
       } else {
         let needsCount = max(state.needsYouCount, blockedItems.count)
         let eyebrow = needsCount > 1 ? "Needs you · \(needsCount)" : "Needs you"
 
-        HStack(alignment: .center, spacing: 12) {
-          AlookComboMonolithView(liveCount: state.liveCount, theme: theme)
-
-          VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-              AlookBlockedLedGlyphView(size: 14, isDark: theme.isDark)
-              Text(eyebrow)
-                .font(.custom(alookLiveActivityBrandFontName, size: 19.5))
-                .foregroundStyle(theme.amberFg)
-                .lineLimit(1)
-                .padding(.bottom, 1)
-            }
-            .padding(.leading, 2)
-
-            AlookBlockedEventRowsView(items: blockedItems, needsYouCount: needsCount, theme: theme)
-              .privacySensitive()
+        VStack(alignment: .leading, spacing: 5) {
+          HStack(spacing: 6) {
+            AlookBlockedLedGlyphView(size: 14, isDark: theme.isDark)
+            Text(eyebrow)
+              .font(.custom(alookLiveActivityBrandFontName, size: 19.5))
+              .foregroundStyle(theme.amberFg)
+              .lineLimit(1)
+              .padding(.bottom, 1)
           }
-          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.leading, 2)
+          .padding(.trailing, 28)
+
+          AlookBlockedEventRowsView(items: blockedItems, needsYouCount: needsCount, theme: theme)
+            .privacySensitive()
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
+    .fixedSize(horizontal: false, vertical: true)
+    .padding(.horizontal, 14)
+    .padding(.vertical, 12)
     .frame(maxWidth: .infinity)
+    .overlay(alignment: .topTrailing) {
+      AlookMascotView(size: 20)
+        .padding(.top, 12)
+        .padding(.trailing, 14)
+    }
     .dynamicTypeSize(...DynamicTypeSize.large)
     .background {
       theme.cardBg
@@ -693,7 +650,7 @@ struct AlookLiveActivityWidget: Widget {
     } dynamicIsland: { context in
       let state = context.state
       let isAttention = state.needsYouCount > 0
-      let isWorkingIdle = state.liveCount == 0
+      let isWorkingIdle = state.liveCount <= 0
       let blockedItems = alookLiveActivityBlockedByYouItems(state)
       let hasBlocked = isAttention || !blockedItems.isEmpty
       let needsCount = max(state.needsYouCount, blockedItems.count)
@@ -703,19 +660,6 @@ struct AlookLiveActivityWidget: Widget {
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
           if hasBlocked {
-            HStack(spacing: 6) {
-              AlookMascotView(size: 18)
-              Text("Alook")
-                .font(.custom(alookLiveActivityBrandFontName, size: 18))
-                .foregroundStyle(darkTheme.muted)
-                .lineLimit(1)
-            }
-            .dynamicTypeSize(...DynamicTypeSize.large)
-            .padding(.leading, 4)
-          }
-        }
-        DynamicIslandExpandedRegion(.trailing) {
-          if hasBlocked {
             HStack(spacing: 5) {
               AlookBlockedLedGlyphView(size: 13, isDark: true)
               Text(needsTitle)
@@ -724,18 +668,22 @@ struct AlookLiveActivityWidget: Widget {
                 .lineLimit(1)
             }
             .dynamicTypeSize(...DynamicTypeSize.large)
-            .padding(.trailing, 4)
+            .padding(.leading, 4)
           }
         }
+        DynamicIslandExpandedRegion(.trailing) {
+          AlookMascotView(size: 19)
+            .padding(.trailing, 4)
+        }
         DynamicIslandExpandedRegion(.bottom) {
-          if hasBlocked {
-            HStack(alignment: .center, spacing: 10) {
-              AlookComboMonolithView(
-                liveCount: state.liveCount,
-                theme: darkTheme,
-                width: 76,
-                compact: true
-              )
+          HStack(alignment: .center, spacing: 10) {
+            AlookComboMonolithView(
+              liveCount: state.liveCount,
+              theme: darkTheme,
+              width: 66,
+              compact: true
+            )
+            if hasBlocked {
               AlookBlockedEventRowsView(
                 items: blockedItems,
                 needsYouCount: needsCount,
@@ -743,21 +691,18 @@ struct AlookLiveActivityWidget: Widget {
                 compact: true
               )
               .privacySensitive()
+            } else {
+              let title = isWorkingIdle ? "Alook" : alookLiveActivityRunningWord(revision: state.revision)
+              Text(title)
+                .font(.custom(alookLiveActivityBrandFontName, size: 24))
+                .foregroundStyle(isWorkingIdle ? darkTheme.muted : darkTheme.fg)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .dynamicTypeSize(...DynamicTypeSize.large)
-            .padding(.top, 4)
-          } else {
-            AlookRunningTickerBarView(
-              liveCount: state.liveCount,
-              revision: state.revision,
-              theme: darkTheme,
-              compact: true
-            )
-            .dynamicTypeSize(...DynamicTypeSize.large)
-            .padding(.horizontal, 4)
-            .padding(.top, 2)
           }
+          .fixedSize(horizontal: false, vertical: true)
+          .dynamicTypeSize(...DynamicTypeSize.large)
+          .padding(.top, 4)
         }
       } compactLeading: {
         AlookMascotView(size: 16)
