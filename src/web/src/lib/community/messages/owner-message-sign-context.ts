@@ -42,6 +42,20 @@ function dmPeerHandle(
   return null
 }
 
+export async function preloadCanonicalMessageSignContext(
+  registry: CommunityDbRegistry | null | undefined,
+): Promise<void> {
+  await registry?.ready
+  if (!registry) return
+  await Promise.all([
+    registry.collections.channels.preload(),
+    registry.collections.servers.preload(),
+    registry.collections.profiles.preload(),
+    registry.collections.channelMemberships.preload(),
+    registry.collections.messages.preload(),
+  ])
+}
+
 export function resolveCanonicalMessageSignSpec(
   registry: CommunityDbRegistry | null | undefined,
   channelId: string,

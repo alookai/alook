@@ -358,13 +358,15 @@ export function InboxUnreadMessages({
                   : undefined}
                 viewerUserId={viewerUserId}
                 onSubmitDecisionCard={onSubmitDecisionCard
-                  ? (messageId, content, nonce) => onSubmitDecisionCard(channelId, messageId, content, nonce)
+                  ? (messageId, content, nonce) =>
+                    onSubmitDecisionCard(channelId, messageId, content, nonce, item.m.seq)
                   : undefined}
                 onToggleReaction={onToggleReaction ? (emoji) => onToggleReaction(item.m.id, emoji) : undefined}
                 onReact={onReact ? (emoji) => onReact(item.m.id, emoji) : undefined}
                 onCopy={onCopyMessage ? (selectedText) => onCopyMessage(item.m, selectedText) : undefined}
                 onReply={onReplyMessage ? () => onReplyMessage({
                   id: item.m.id,
+                  ...(item.m.seq != null ? { seq: item.m.seq } : {}),
                   ...(item.m.authorId ? { authorId: item.m.authorId } : {}),
                   authorName: resolvedAuthorName,
                   text: messagePreviewText(item.m),

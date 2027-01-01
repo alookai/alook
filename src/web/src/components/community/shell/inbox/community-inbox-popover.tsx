@@ -41,8 +41,9 @@ import { DecisionCard } from "../../messages/decision-card"
 import { MessageOverlayHostProvider } from "../../messages/message-overlay-host"
 import type { OpenProfile } from "../../social/profile-types"
 import type {
-  InboxChannelReplyOptions, InboxFriendRequest, InboxMessageReplyTarget, InboxPinnedDm, InboxReplyJumpTarget,
-  InboxTodo, InboxUnreadMessagesInput, Marked, Mention, UnreadChannel, UnreadChild, UnreadDm, UnreadServer,
+  InboxChannelReplyOptions, InboxDecisionCardSubmitHandler, InboxFriendRequest, InboxMessageReplyTarget,
+  InboxPinnedDm, InboxReplyJumpTarget, InboxTodo, InboxUnreadMessagesInput,
+  Marked, Mention, UnreadChannel, UnreadChild, UnreadDm, UnreadServer,
 } from "@/lib/community/models/inbox"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
@@ -106,7 +107,7 @@ type InboxUnreadSharedProps = {
   mentions: Mention[]
   viewerUserId?: string | null
   onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
-  onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onSubmitDecisionCard?: InboxDecisionCardSubmitHandler
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
@@ -442,16 +443,15 @@ function UnreadsTab({
                     ?? msg.community_shell_inbox_unknown_user()
                   return <InboxMessagePreview key={mention?.id ?? item.key} message={item.m}
                     scopeServerId={input.serverId ?? null} continuation={input.continuation}
-                    first={index === 0}
-                    viewerUserId={input.viewerUserId}
+                    first={index === 0} viewerUserId={input.viewerUserId}
                     onSubmitDecisionCard={input.onSubmitDecisionCard
-                      ? (messageId, content, nonce) => input.onSubmitDecisionCard!(input.channelId, messageId, content, nonce)
+                      ? (id, text, nonce) => input.onSubmitDecisionCard!(input.channelId, id, text, nonce, item.m.seq)
                       : undefined}
                     onToggleReaction={input.onToggleReaction ? (emoji) => input.onToggleReaction!(item.m.id, emoji) : undefined}
                     onReact={input.onReact ? (emoji) => input.onReact!(item.m.id, emoji) : undefined}
                     onCopy={input.onCopyMessage ? (selectedText) => input.onCopyMessage!(item.m, selectedText) : undefined}
                     onReply={input.onReplyMessage ? () => input.onReplyMessage!({
-                      id: item.m.id,
+                      id: item.m.id, ...(item.m.seq != null ? { seq: item.m.seq } : {}),
                       ...(item.m.authorId ? { authorId: item.m.authorId } : {}),
                       authorName: resolvedAuthorName,
                       text: messagePreviewText(item.m),

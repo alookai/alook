@@ -22,7 +22,10 @@ import { useMutation, useQueryClient, type QueryClient, type UseMutationResult }
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
-import { resolveCanonicalMessageSignSpec } from "@/lib/community/messages/owner-message-sign-context"
+import {
+  preloadCanonicalMessageSignContext,
+  resolveCanonicalMessageSignSpec,
+} from "@/lib/community/messages/owner-message-sign-context"
 import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { ApiError, isAbortError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
@@ -369,6 +372,7 @@ export function useSendDmMessage() {
 export type SubmitInboxDecisionCardArgs = {
   channelId: string
   messageId: string
+  replyToSeq?: number
   content: string
   nonce: string
   toastMessage?: string
@@ -389,10 +393,14 @@ export function useSubmitInboxDecisionCard() {
     { input: SubmitInboxDecisionCardArgs; original: Original },
     Context
   >({
-    mutationFn: ({ input: { channelId, messageId, content, nonce }, original }) => runWithAutoReloadBlocker(async () => {
+    mutationFn: ({ input, original }) => runWithAutoReloadBlocker(async () => {
+      const { channelId, messageId, replyToSeq, content, nonce } = input
+      origin.assert(original)
+      await preloadCanonicalMessageSignContext(origin.registry)
       origin.assert(original)
       const signSpec = resolveCanonicalMessageSignSpec(origin.registry, channelId, original.viewerId, {
         replyToId: messageId,
+        replyToSeq,
       })
       const result = await measureAnalyticsOperation(
         "decision_card.respond",
@@ -478,6 +486,7 @@ export type ReplyInboxChannelArgs = {
   content: string
   nonce: string
   replyToId?: string
+  replyToSeq?: number
   mentionType?: MentionType
   attachments?: SendAttachment[]
 }
@@ -496,7 +505,8 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
     { input: ReplyInboxChannelArgs; original: Original },
     Context
   >({
-    mutationFn: ({ input: { channelId, content, nonce, replyToId, mentionType, attachments }, original }) => runWithAutoReloadBlocker(async () => {
+    mutationFn: ({ input, original }) => runWithAutoReloadBlocker(async () => {
+      const { channelId, content, nonce, replyToId, replyToSeq, mentionType, attachments } = input
       origin.assert(original)
       return runScopedSendFifo(queryClient, channelId, undefined, async () => {
         origin.assert(original)
@@ -526,8 +536,11 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
           origin.assert(original)
           uploadedIds = uploads.map((upload) => upload.id)
         }
+        await preloadCanonicalMessageSignContext(origin.registry)
+        origin.assert(original)
         const signSpec = resolveCanonicalMessageSignSpec(origin.registry, channelId, original.viewerId, {
           replyToId,
+          replyToSeq,
         })
         const result = await measureAnalyticsOperation(
           "message.send",

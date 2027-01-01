@@ -156,7 +156,8 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
               ('cm-gdm-th-botro', 'ch-gdm-thread', 'bot-ro', 'notify', 'added', ?, 0)`,
     ).run(oldIso, oldIso, oldIso, oldIso)
     h.sqlite.prepare(
-      `INSERT OR REPLACE INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
+      `INSERT OR REPLACE INTO account_channel_cursor
+         (account_id, channel_id, participating, floor_seq, read_seq, read_message_id, read_at, has_unread, updated_rev)
        VALUES ('bot-ro', 'ch-forum', 0, 0, 2, 'msg-fpost-2', ?, 0, 0),
               ('bot-ro', 'ch-forum-post', 1, 0, 1, 'msg-fpost-reply-1', ?, 0, 0),
               ('bot-ro', 'ch-side-thread', 1, 0, 1, 'msg-side-1', ?, 0, 0),
@@ -183,7 +184,8 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
 
   const seedAttachment = (id: string, uploaderId: string, uploadScope: "bot" | "human", filename = "note.txt") => {
     h.sqlite.prepare(
-      `INSERT INTO community_attachment (id, uploader_id, filename, content_type, size, r2_key, upload_scope, created_at)
+      `INSERT INTO community_attachment
+         (id, uploader_id, filename, content_type, size, r2_key, upload_scope, created_at)
        VALUES (?, ?, ?, 'text/plain', 12, ?, ?, ?)`,
     ).run(id, uploaderId, filename, `r2/${id}`, uploadScope, new Date(nowMs - 10_000).toISOString())
   }
@@ -193,7 +195,8 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
     const archAttId = `arch_${id}`
     seedAttachment(archAttId, botId ?? ownerUserId, botId ? "bot" : "human", `${id}.md`)
     h.sqlite.prepare(
-      `INSERT INTO community_page (id, artifact_id, archive_attachment_id, owner_user_id, bot_id, type, title, created_at)
+      `INSERT INTO community_page
+         (id, artifact_id, archive_attachment_id, owner_user_id, bot_id, type, title, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(id, `art_${id}`, archAttId, ownerUserId, botId, type, title, iso)
   }
@@ -242,7 +245,7 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
     return { raw: data.messages, verified, drops }
   }
 
-  it("verifies household_bot across all 5 surfaces & all shapes (text, replyTo, attachments, ui, page, forward, --ask, forum attachment)", async () => {
+  it("verifies household_bot across all 5 surfaces and all 7 shapes", async () => {
     seedAttachment("att_bot_1", "bot-rw", "bot", "report.txt")
     seedAttachment("att_bot_ui", "bot-rw", "bot", "card.jsx")
     seedAttachment("att_bot_forum", "bot-rw", "bot", "spec.md")
@@ -378,9 +381,10 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
     expect(dmMsg?.content.text).toBe("Private bot sync")
   })
 
-  it("verifies owner messages across all 5 surfaces & shapes (text, replyTo, attachments, page share, forward, DM, forum)", async () => {
+  it("verifies owner messages across all 5 surfaces and shapes (incl. HTML page & deleted reply)", async () => {
     seedAttachment("att_owner_1", "alice", "human", "photo.txt")
     seedPage("page_owner_1", "alice", null, "docs", "Owner Roadmap")
+    seedPage("page_owner_html", "alice", null, "page", "Owner HTML App")
 
     const postOwner = async (
       channelId: string,
@@ -421,11 +425,16 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
       expect(res.status).toBe(201)
     }
 
-    // 1. Server channel: page share (previously dropped with OWNER_PAYLOAD_HASH_MISMATCH)
+    // 1. Server channel: page shares (both "docs" and HTML "page" types)
     await postOwner("ch-pub", "/Kernel#0001/general", {
       content: "Please review this page",
       page: { id: "page_owner_1" },
       nonce: "o_pg_1",
+    })
+    await postOwner("ch-pub", "/Kernel#0001/general", {
+      content: "Please open this HTML page",
+      page: { id: "page_owner_html" },
+      nonce: "o_pg_html",
     })
 
     // 2. Server channel: replyTo + attachment + lowercased conversationRef tolerance
@@ -479,7 +488,7 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
       nonce: "o_forum_1",
     })
 
-    // 7. Signed owner forum opener carrying attachments must fail 400
+    // 7. Signed owner forum opener carrying attachments or replyToId must fail 400
     const badOwnerForumAuth = signOwnerWireAuth(root, {
       type: "message:send",
       conversationRef: "/Kernel#0001/ideas",
@@ -501,14 +510,44 @@ describe("Real wire roundtrip: signer -> API send/forward -> toAgentMessages -> 
     })
     expect(badOwnerForumRes.status).toBe(400)
 
+    const badOwnerForumReplyAuth = signOwnerWireAuth(root, {
+      type: "message:send",
+      conversationRef: "/Kernel#0001/ideas",
+      senderUserId: "alice",
+      clientMsgId: "o_forum_bad_reply",
+      textHash: computeSha256HexSync("Bad signed forum reply"),
+      attachmentIds: [],
+      replyToRef: "#1",
+    }, nowMs)
+    const badOwnerForumReplyRes = await h.callApi("/api/community/channels/ch-forum/messages", {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+      body: JSON.stringify({
+        content: "Bad signed forum reply",
+        replyToId: "msg-fpost-1",
+        nonce: "o_forum_bad_reply",
+        ownerMessageAuth: badOwnerForumReplyAuth,
+      }),
+    })
+    expect(badOwnerForumReplyRes.status).toBe(400)
+
+    // Soft-delete replied-to msg-pub-root (#1) before inbox/pull — reply must still verify (P1-4)
+    h.sqlite.prepare("UPDATE community_message SET deleted_at = ? WHERE id = 'msg-pub-root'")
+      .run(new Date(nowMs).toISOString())
+
     const pulled = await pullAndVerify(h.tokens.botRwBearer, "bot-rw", "BotRW#1001")
     expect(pulled.drops).toEqual([])
-    expect(pulled.verified).toHaveLength(6)
+    expect(pulled.verified).toHaveLength(7)
     expect(pulled.verified.every((m) => m.relation === "owner")).toBe(true)
 
-    const ownerPage = pulled.verified.find((m) => m.content.pages?.length)
-    expect(ownerPage?.content.pages?.[0]?.id).toBe("page_owner_1")
-    expect(ownerPage?.content.pages?.[0]?.type).toBe("docs")
+    const ownerDocPage = pulled.verified.find((m) => m.content.pages?.[0]?.id === "page_owner_1")
+    expect(ownerDocPage?.content.pages?.[0]?.type).toBe("docs")
+
+    const ownerHtmlPage = pulled.verified.find((m) => m.content.pages?.[0]?.id === "page_owner_html")
+    expect(ownerHtmlPage?.content.pages?.[0]?.type).toBe("page")
+
+    const deletedParentReply = pulled.verified.find((m) => m.content.text === "With file and reply")
+    expect(deletedParentReply?.content.replyTo).toEqual({ seq: "#1", sender: "" })
 
     const ownerDm = pulled.verified.find((m) => m.channel === "/.dm/Alice#0001")
     expect(ownerDm?.content.text).toBe("Direct task for BotRW")

@@ -1492,7 +1492,7 @@ describe("InboxPopover inline reply in Unreads", () => {
     fireEvent.click(renderer.getByRole("button", { name: "Send answer" }))
 
     await waitFor(() => expect(onSubmitDecisionCard).toHaveBeenCalledTimes(1))
-    expect(onSubmitDecisionCard).toHaveBeenCalledWith("ch_1", "m_dc_1", "Merge PR #1405?: Merge", expect.any(String))
+    expect(onSubmitDecisionCard).toHaveBeenCalledWith("ch_1", "m_dc_1", "Merge PR #1405?: Merge", expect.any(String), 2)
     expect(onOpenChannel).not.toHaveBeenCalled()
   })
 
@@ -1686,6 +1686,36 @@ describe("InboxPopover inline reply in Unreads", () => {
 
     view.rerender(tree({ marked: [] }))
     expect(view.getByText("No marked messages")).toBeInTheDocument()
+  })
+
+  it("forwards mk.m.seq when submitting a Marked Decision Card", async () => {
+    const card = makeDecisionCard("Ship fix?", "Deploy now?", [
+      { id: "yes", label: "Yes", recommended: true },
+      { id: "no", label: "No" },
+    ], undefined, { id: "ship" })
+    const onSubmitDecisionCard = vi.fn(async () => ({ replyToId: "m_mk_dc" }))
+    const tree = createQueryTree({
+      todos: [],
+      activeTab: "marked",
+      onSubmitDecisionCard,
+      viewerUserId: "u_gus",
+      surface: "extension",
+    })
+    const view = render(tree({
+      marked: [makeMarked("mk-dc", "c1", {
+        id: "m_mk_dc",
+        type: "question",
+        seq: 6,
+        authorId: "bot_evan",
+        authorName: "Evan",
+        content: "Ship fix?",
+        decisionCard: card,
+      })],
+    }))
+    fireEvent.click(view.getByText("Yes"))
+    fireEvent.click(view.getByRole("button", { name: "Send answer" }))
+    await waitFor(() => expect(onSubmitDecisionCard).toHaveBeenCalledTimes(1))
+    expect(onSubmitDecisionCard).toHaveBeenCalledWith("c1", "m_mk_dc", "Ship fix?: Yes", expect.any(String), 6)
   })
 
   it("virtualizes large Marked and Unreads lists while sharing a single sticky-header ResizeObserver", () => {

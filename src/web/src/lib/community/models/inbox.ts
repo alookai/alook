@@ -26,6 +26,7 @@ export type Mention = {
 
 export type InboxMessageReplyTarget = {
   id: string
+  seq?: number
   authorId?: string
   authorName: string
   text: string
@@ -39,9 +40,18 @@ export type InboxReplyJumpTarget = {
 
 export type InboxChannelReplyOptions = {
   replyToId?: string
+  replyToSeq?: number
   mentionType?: MentionType
   attachments?: SendAttachment[]
 }
+
+export type InboxDecisionCardSubmitHandler = (
+  channelId: string,
+  messageId: string,
+  content: string,
+  nonce: string,
+  replyToSeq?: number,
+) => Promise<{ replyToId: string | null }>
 
 export type InboxUnreadMessagesInput = {
   channelId: string
@@ -60,12 +70,7 @@ export type InboxUnreadMessagesInput = {
   }) => void
   continuation?: boolean
   viewerUserId?: string | null
-  onSubmitDecisionCard?: (
-    channelId: string,
-    messageId: string,
-    content: string,
-    nonce: string,
-  ) => Promise<{ replyToId: string | null }>
+  onSubmitDecisionCard?: InboxDecisionCardSubmitHandler
   onToggleReaction?: (messageId: string, emoji: string) => void
   onReact?: (messageId: string, emoji: string) => void
   onCopyMessage?: (message: RenderMsg, selectedText?: string) => void

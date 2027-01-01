@@ -268,6 +268,15 @@ export async function handleHumanSend(
         { status: 400 },
       )
     }
+    const rawReplyToId = (raw as { replyToId?: unknown })?.replyToId
+    if (parsedOwnerMessageAuth && typeof rawReplyToId === "string" && rawReplyToId.trim().length > 0) {
+      const rateLimited = await ensureRateLimitAllowed()
+      if (rateLimited) return rateLimited
+      return Response.json(
+        { error: "forum openers cannot reply to another message" },
+        { status: 400 },
+      )
+    }
     const forumBody = raw as { content?: unknown; mentionType?: unknown; initialReply?: unknown }
     const content = typeof forumBody.content === "string" ? forumBody.content : ""
     if (!content.trim()) {

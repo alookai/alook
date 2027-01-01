@@ -689,12 +689,6 @@ async function executeBotMessageDelivery(
         { status: 400 },
       )
     }
-    if (body.question !== undefined) {
-      return Response.json(
-        { error: "forum openers cannot include decision cards; post them inside the forum thread" },
-        { status: 400 },
-      )
-    }
     if (body.ownerMessageAuth && body.attachments.length > 0) {
       return Response.json(
         { error: "forum openers cannot include attachments; attach files inside the forum thread" },

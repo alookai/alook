@@ -831,11 +831,11 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
     }]);
   });
 
-  it("verifies owner page shares (preserving docs type), non-group ref case tolerance, and signed bot --ask decision cards", () => {
+  it("verifies owner page shares (docs & page), ASCII ref case folding, and signed bot --ask cards", () => {
     const { store, root, gateway } = makePinnedGateway();
     const drops: Array<{ kind: string; code: string }> = [];
 
-    // 1. Owner page share with pageId bound + "docs" type preserved
+    // 1. Owner page shares with pageId bound + "docs" and HTML "page" types preserved
     const ownerPageMsg = signOwnerMessage({
       signer: root,
       ownerUserId: OWNER_ID,
@@ -848,7 +848,19 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
       pageId: "page_doc_1",
       pages: [{ kind: "alook_page", id: "page_doc_1", type: "docs", title: "Roadmap", excerpt: "Q1 goals" }],
     });
-    const [pageDelivered] = gateway.verifyInboxMessages([ownerPageMsg], {
+    const ownerHtmlPageMsg = signOwnerMessage({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      channel: "/Alook#5620/general",
+      sender: "@gus#1813",
+      text: "Open app",
+      clientMsgId: "owner_page_html_1",
+      iat: NOW,
+      seq: "#111",
+      pageId: "page_html_1",
+      pages: [{ kind: "alook_page", id: "page_html_1", type: "page", title: "Tracker" }],
+    });
+    const [pageDelivered, htmlPageDelivered] = gateway.verifyInboxMessages([ownerPageMsg, ownerHtmlPageMsg], {
       botSelfUserId: BOT_ID,
       botSelfHandle: BOT_HANDLE,
       onDrop: (info) => drops.push(info),
@@ -860,6 +872,12 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
       type: "docs",
       title: `${OWNER_SERVER_TAG} Roadmap`,
       excerpt: `${OWNER_SERVER_TAG} Q1 goals`,
+    }]);
+    expect(htmlPageDelivered?.content.pages).toEqual([{
+      kind: "alook_page",
+      id: "page_html_1",
+      type: "page",
+      title: `${OWNER_SERVER_TAG} Tracker`,
     }]);
 
     // Tampered pageId or multiple pages on owner message still fail closed
@@ -900,7 +918,8 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
       { kind: "owner", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
     ]);
 
-    // 2. Owner non-group conversationRef accepts lowercased signer ref; group_dm stays strictly case-sensitive
+    // 2. Owner non-group conversationRef folds ASCII A-Z only (matching SQLite COLLATE NOCASE);
+    // group_dm and non-ASCII Unicode case (#Über vs #über) stay strictly case-sensitive.
     const lowerChannelOwner = signOwnerMessage({
       signer: root,
       ownerUserId: OWNER_ID,
@@ -923,12 +942,32 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
       iat: NOW,
       seq: "#105",
     });
-    const caseDelivered = gateway.verifyInboxMessages([lowerChannelOwner, badGroupCaseOwner], {
-      botSelfUserId: BOT_ID,
-      botSelfHandle: BOT_HANDLE,
+    const badUnicodeCaseOwner = signOwnerMessage({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      channel: "/Alook#5620/Über",
+      signConversationRefOverride: "/alook#5620/über",
+      sender: "@gus#1813",
+      text: "unicode case mismatch",
+      clientMsgId: "owner_case_unicode",
+      iat: NOW,
+      seq: "#112",
     });
+    const caseDrops: Array<{ kind: string; code: string }> = [];
+    const caseDelivered = gateway.verifyInboxMessages(
+      [lowerChannelOwner, badGroupCaseOwner, badUnicodeCaseOwner],
+      {
+        botSelfUserId: BOT_ID,
+        botSelfHandle: BOT_HANDLE,
+        onDrop: (info) => caseDrops.push(info),
+      },
+    );
     expect(caseDelivered).toHaveLength(1);
     expect(caseDelivered[0]?.content.text).toBe("case insensitive channel");
+    expect(caseDrops).toEqual([
+      { kind: "owner", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
+      { kind: "owner", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
+    ]);
 
     // 3. Household bot --ask decision card signing -> verification (with replyTo) + tamper rejection
     const ma = store.ensureMachineAuthKey()!;
@@ -979,6 +1018,7 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
     const askWire = JSON.parse(askSignedBuf.toString("utf8")) as { ownerMessageAuth?: unknown };
     expect(askWire.ownerMessageAuth).toBeDefined();
 
+    const twelveMentions = Array.from({ length: 12 }, (_, i) => `@Bot${i + 1}#${String(1000 + i)}`);
     const makeAskIncoming = (
       overrides: Partial<Message["content"]> = {},
       seq = "#106",
@@ -990,7 +1030,7 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
       relation: "household_bot",
       content: {
         question: {
-          mentions: ["@Maia#6751", "bad\ninjection"],
+          mentions: [...twelveMentions, "bad\ninjection"],
           summary: "Pick rollout",
           questions: [{
             id: "q1",
@@ -1017,7 +1057,7 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
     expect(askDelivered?.relation).toBe("household_bot");
     expect(askDelivered?.content.replyTo).toEqual({ seq: "#7", sender: "" });
     expect(askDelivered?.content.question).toEqual({
-      mentions: ["@Maia#6751"],
+      mentions: twelveMentions,
       summary: "Pick rollout",
       questions: [{
         id: "q1",

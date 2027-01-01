@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import { parseRef } from "@alook/shared";
+import { DECISION_CARD_MAX_MENTIONS, parseRef } from "@alook/shared";
 import {
   OWNER_AUTH_CLOCK_SKEW_MS, OWNER_AUTH_MSG_DOMAIN, OWNER_DEVICE_CERT_MAX_TTL_MS,
   OWNER_UNVERIFIED_TAG, OwnerMessageAuthEmbedSchema, buildOwnerSigningInput,
@@ -36,7 +36,9 @@ const TAG_FENCE_RE = /\[(\s*\/?\s*(?:server|unverified)\s*)\]/gi;
 const SAFE_ATTACHMENT_MIME_RE =
   /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}(?:;[ \t]*charset=[a-z0-9._-]+)?$/i;
 const FORUM_HINT_RE = /^This is a forum post, please reply in (\/[^\r\n\t\x00-\x1f]{1,180})\.$/;
-const VALID_PAGE_TYPES = new Set(["docs", "doc", "slides", "dashboard", "html"]);
+const VALID_PAGE_TYPES = new Set(["docs", "doc", "slides", "dashboard", "page", "html"]);
+const foldAsciiLower = (value: string): string =>
+  value.replace(/[A-Z]/g, (c) => c.toLowerCase());
 const ALLOWED_HISTORY_OUTER_KEYS = new Set([
   "items", "messages", "marked", "marks", "message",
   "hasMore", "nextCursor", "prevCursor", "total", "count",
@@ -99,8 +101,8 @@ function sanitizeTopLevelHint(msg: Pick<Message, "channel" | "seq" | "hint">): s
   return undefined;
 }
 
-const sanitizeHandleList = (raw: unknown): string[] | undefined =>
-  Array.isArray(raw) ? raw.filter(isSafeAlookHandle).slice(0, 10) : undefined;
+const sanitizeHandleList = (raw: unknown, max = 10): string[] | undefined =>
+  Array.isArray(raw) ? raw.filter(isSafeAlookHandle).slice(0, max) : undefined;
 const tagOptionalNote = (raw: unknown, tagNotes: boolean): string | null | undefined =>
   typeof raw === "string" ? (tagNotes && raw.length > 0 ? tagServerText(raw) : raw) : raw === null ? null : undefined;
 const sanitizeIsoOrNull = (v: unknown): string | null | undefined =>
@@ -595,10 +597,10 @@ export class OwnerMessageTrust {
 
     let hashMatched = computeOwnerPayloadHashSync(primary) === env.payloadHash;
     if (!hashMatched && kind === "owner") {
-      // Server/channel/DM refs are COLLATE NOCASE in D1 (group IDs remain case-sensitive).
-      const lowerConvRef = expectedConvRef.trim().toLowerCase();
-      if (!lowerConvRef.startsWith("/.group/") && lowerConvRef !== primary.conversationRef) {
-        hashMatched = computeOwnerPayloadHashSync({ ...primary, conversationRef: lowerConvRef }) === env.payloadHash;
+      // Server/channel/DM refs use SQLite ASCII-only COLLATE NOCASE (group IDs stay case-sensitive).
+      const foldedConvRef = foldAsciiLower(expectedConvRef.trim());
+      if (!foldedConvRef.startsWith("/.group/") && foldedConvRef !== primary.conversationRef) {
+        hashMatched = computeOwnerPayloadHashSync({ ...primary, conversationRef: foldedConvRef }) === env.payloadHash;
       }
     }
     if (!hashMatched) {
@@ -656,7 +658,8 @@ export class OwnerMessageTrust {
         .filter((p): p is NonNullable<MessageContent["pages"]>[number] => p !== null);
       if (fwdPages.length > 0) nextContent.pages = fwdPages;
     } else if (verdict.verifiedQuestion) {
-      const rawMentions = isObj(msg.content.question) ? sanitizeHandleList(msg.content.question.mentions) : undefined;
+      // `mentions` is server-derived/normalized (e.g. DM auto-assignee); prompt/options are bound by questionHash.
+      const rawMentions = sanitizeHandleList(msg.content.question?.mentions, DECISION_CARD_MAX_MENTIONS);
       nextContent.question = {
         ...(rawMentions && rawMentions.length > 0 ? { mentions: rawMentions } : {}),
         ...verdict.verifiedQuestion,

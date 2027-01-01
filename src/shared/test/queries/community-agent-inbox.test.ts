@@ -569,6 +569,25 @@ describe("toAgentMessages", () => {
     expect(msg!.content).not.toHaveProperty("replyTo");
   });
 
+  it("read/soft-deleted target: preserves seq with blank sender so signed replyToRef verifies", async () => {
+    const db = createMessageHydrationDb({
+      replies: [{
+        id: "m_soft_del",
+        channelId: "ch_1",
+        seq: 37,
+        authorName: "Ana",
+        discriminator: "0012",
+        deletedAt: "2026-10-28T01:00:00Z",
+      }],
+    });
+    const [msg] = await agentInbox.toAgentMessages(
+      db,
+      [rawMsg({ replyToId: "m_soft_del" })],
+      "viewer_1"
+    );
+    expect(msg!.content.replyTo).toEqual({ seq: formatSeq(37), sender: "" });
+  });
+
   it("read/out-of-scope target: scope-first query returns nothing → replyTo absent", async () => {
     // getMessagesByIdsInScope scopes on the ROW's own channel; a target that
     // lives in another channel simply doesn't come back in the batch.
