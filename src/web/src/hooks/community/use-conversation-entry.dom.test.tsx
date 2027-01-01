@@ -1445,7 +1445,7 @@ describe("conversation entry return during accepted reading", () => {
   )
 
   it("reads a qualified covering window when the accepted target survives only as a canonical entity", async () => {
-    await withReadingOwner(async (owner, onCleanup) => {
+    await withReadingOwner(async owner => {
       const originalKey = communityKeys.channelMessagesWindow("c1", { mode: "anchor", anchor: "m30" })
       const expectedRequest = "/api/community/channels/c1/messages?entry=1&window=tail&newAfterSeq=30&includeRefs=1"
       const { entryRead, entryUrls } = interceptEntryRead(expectedRequest)

@@ -1493,7 +1493,8 @@ describe("WebSocketDurableObject", () => {
         model: "claude-sonnet-4-5-20250929",
       })
 
-      const firstClone = ((await expectCount({ clones: [legacyClone] }, 1, false))[0]!.body.clones as Obj[])[0]!
+      const firstCalls = await expectCount({ clones: [legacyClone] }, 1, false)
+      const firstClone = (firstCalls[0]!.body.clones as Obj[])[0]!
       expect(firstClone).not.toHaveProperty("backend")
       expect(firstClone.model).toBe("claude-sonnet-4-5-20250929")
 

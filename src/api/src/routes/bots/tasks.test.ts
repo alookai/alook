@@ -132,18 +132,18 @@ type TaskDetailBody = {
 }
 
 const ts = (hms: string, d = "2026-12-22") => `${d}T${hms}.000Z`
-const mkH = (id: string, name: string, discriminator: string, ownerUserId: string | null = null) =>
+const makeHandle = (id: string, name: string, discriminator: string, ownerUserId: string | null = null) =>
   ({ id, name, discriminator, ownerUserId })
-const mkU = (id: string, name: string, discriminator: string, extra: Obj = {}) =>
+const makeUser = (id: string, name: string, discriminator: string, extra: Obj = {}) =>
   ({ id, name, discriminator, image: null, avatarVersion: 0, isBot: false, deletedAt: null, ...extra })
 
-const GUS_H = mkH("u_gus", "gus", "1813")
-const GUS_U = mkU("u_gus", "gus", "1813")
-const OWNER_H = mkH("owner_1", "gus", "1813")
-const OWNER_U = mkU("owner_1", "Gus", "1813")
-const JORDAN_H = mkH("u_jordan", "jordan", "2002")
-const JORDAN_U = mkU("u_jordan", "jordan", "2002")
-const TEAMMATE_H = mkH("u_teammate", "teammate", "2001")
+const GUS_H = makeHandle("u_gus", "gus", "1813")
+const GUS_U = makeUser("u_gus", "gus", "1813")
+const OWNER_H = makeHandle("owner_1", "gus", "1813")
+const OWNER_U = makeUser("owner_1", "Gus", "1813")
+const JORDAN_H = makeHandle("u_jordan", "jordan", "2002")
+const JORDAN_U = makeUser("u_jordan", "jordan", "2002")
+const TEAMMATE_H = makeHandle("u_teammate", "teammate", "2001")
 
 const createWsEnv = (onlyBotTaskUpdate = false) => {
   const wsPayloads: Obj[] = []
@@ -188,7 +188,7 @@ const expectMark = async <T = Obj>(
   return (await res.json()) as T
 }
 
-const prevMk = (
+const makePrevMark = (
   note: string,
   state: MarkState = "running",
   byIds: string[] = [],
@@ -199,7 +199,7 @@ const prevMk = (
   blockedBy: state === "blocked" ? byIds : [], holdBy: state === "hold" ? byIds : [], updatedAt, ...extra,
 })
 
-const resMk = (
+const makeMarkResult = (
   note: string | null,
   state: MarkState = "running",
   byIds?: string[],
@@ -212,11 +212,11 @@ const resMk = (
   note, updatedAt, ...extra,
 })
 
-const followMk = (blockedByIds?: string[]) => ({
+const makeFollowMark = (blockedByIds?: string[]) => ({
   messageId: "msg_1", channelId: "ch_1", seq: 1, createdAt: ts("00:58:00"),
   ...(blockedByIds ? { blocked: true, blockedByIds } : {}),
 })
-const peerBotMk = (note: string, updatedAt: string) =>
+const makePeerBotMarks = (note: string, updatedAt: string) =>
   new Map([["msg_1", [{ handle: "@Peer#0002", note, blocked: true, blockedBy: ["@gus#1813"], updatedAt }]]])
 
 const stepMark = (prev: Obj | null, next: Obj, opts?: StepOpts) => {
@@ -232,7 +232,7 @@ const stepMark = (prev: Obj | null, next: Obj, opts?: StepOpts) => {
   if (opts?.otherMarks) q.communityMessageMark.listOtherBotMarks.mockResolvedValueOnce(opts.otherMarks)
 }
 
-const expectTaskEv = (match: Obj) =>
+const expectTaskEvent = (match: Obj) =>
   expect(q.communityBotTask.appendBotTaskEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining(match))
 const expectMarkCall = (matcher: unknown) =>
   expect(q.communityMessageMark.markMessage).toHaveBeenCalledWith(expect.anything(), matcher)
@@ -253,17 +253,23 @@ const BASE_TASK_ROW = {
   botId: "bot_1", channelId: "ch_1", messageAuthorIsVisibleBot: 0, messageCreatedAt: ts("00:55:00"),
   channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
 }
-const listMk = (messageId: string, messageSeq: number, messageContent: string, extra: Obj = {}) => ({
+const makeListMark = (messageId: string, messageSeq: number, messageContent: string, extra: Obj = {}) => ({
   ...BASE_TASK_ROW, messageId, note: null, blocked: 0, hold: 0,
   createdAt: ts("01:00:00"), updatedAt: ts("01:05:00"), messageContent, messageSeq, ...extra,
 })
-const doneEv = (messageId: string, messageSeq: number, note: string, extra: Obj = {}) => ({
+const makeDoneEvent = (messageId: string, messageSeq: number, note: string, extra: Obj = {}) => ({
   ...BASE_TASK_ROW, messageId, note, createdAt: ts("00:40:00"), messageContent: "Task", messageSeq, ...extra,
 })
-const actMk = (botId: string, note: string, extra: Obj = {}) =>
+const makeActiveMark = (botId: string, note: string, extra: Obj = {}) =>
   ({ botId, note, blocked: 0, createdAt: ts("01:00:00"), updatedAt: ts("01:05:00"), ...extra })
-const tEv = (id: string, botId: string, kind: string, note: string, createdAt: string, blockedBy?: string | null) =>
-  ({ id, botId, kind, note, ...(blockedBy !== undefined ? { blockedBy } : {}), createdAt })
+const makeTaskEvent = (
+  id: string,
+  botId: string,
+  kind: string,
+  note: string,
+  createdAt: string,
+  blockedBy?: string | null,
+) => ({ id, botId, kind, note, ...(blockedBy !== undefined ? { blockedBy } : {}), createdAt })
 
 const BASE_MSG = {
   channelId: "ch_1", authorId: "owner_1", authorName: "Owner", authorImage: null,
@@ -294,7 +300,7 @@ const mockDetail = (
     },
   })
   q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
-    activeMarks: [actMk("bot_1", "Working")], doneEvents: [], events: [], hasMoreEvents: false,
+    activeMarks: [makeActiveMark("bot_1", "Working")], doneEvents: [], events: [], hasMoreEvents: false,
     directReplies: [], threadReplies: [], hasMoreThreadReplies: false,
     threadChannelId: null, threadArchived: false, sourceHasAttachments: false, ...opts.detail,
   })
@@ -383,13 +389,13 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
 
     // P1-1: blockedBy on an existing non-blocked mark -> 400 BEFORE any blockedBy DB lookup
     q.user.getUsersByHandlesInternal.mockClear()
-    q.communityMessageMark.getMessageMark.mockResolvedValueOnce(prevMk("Running", "running", [], ts("00:58:00")))
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce(makePrevMark("Running", "running", [], ts("00:58:00")))
     expect((await sendMark(env, { blockedBy: ["@gus#1813"] })).status).toBe(400)
     expect(q.user.getUsersByHandlesInternal).not.toHaveBeenCalled()
 
     // P2-2: self-blocking rejected with 400 + self-correcting hint
     q.communityMessageMark.getMessageMark.mockResolvedValueOnce(null)
-    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([mkH("bot_1", "Alli", "6011", "owner_1")])
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([makeHandle("bot_1", "Alli", "6011", "owner_1")])
     expect(await expectMark(env, { blocked: true, blockedBy: ["@Alli#6011"] }, 400)).toMatchObject({
       error: "blockedBy cannot include your own handle",
       hint: expect.stringContaining("blockedBy"),
@@ -404,7 +410,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(unknownBody.error).toBe("unknown or unavailable blockedBy handle(s): @ghost#9999")
 
     q.communityMessageMark.getMessageMark.mockResolvedValueOnce(null)
-    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([mkH("u_stranger", "stranger", "7777")])
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([makeHandle("u_stranger", "stranger", "7777")])
     q.communityChannel.filterChannelVisibleUserIds.mockResolvedValueOnce(new Set())
     q.communityFriendship.checkFriendshipRelationsBatch.mockResolvedValueOnce({
       acceptedTargetIds: new Set(), blockedTargetIds: new Set(), usersById: new Map(),
@@ -419,18 +425,22 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
 
     // P0-1 positive paths: owner + sibling bot (0 scope DB calls), accepted friend, same-server member
     q.communityChannel.filterChannelVisibleUserIds.mockClear()
-    const famNext = resMk("Waiting on family", "blocked", ["owner_1", "bot_sibling"], ts("00:57:00"), { following: 0 })
+    const famNext = makeMarkResult(
+      "Waiting on family", "blocked", ["owner_1", "bot_sibling"], ts("00:57:00"), { following: 0 },
+    )
     stepMark(null, famNext, {
-      handles: [mkH("owner_1", "owner", "1001"), mkH("bot_sibling", "Sibling", "6012", "owner_1")],
+      handles: [makeHandle("owner_1", "owner", "1001"), makeHandle("bot_sibling", "Sibling", "6012", "owner_1")],
     })
     const famProp = { blocked: true, blockedBy: ["@owner#1001", "@Sibling#6012"], note: "Waiting on family" }
     expect((await sendMark(env, famProp)).status).toBe(200)
     expect(q.communityChannel.filterChannelVisibleUserIds).not.toHaveBeenCalled()
 
-    const peerNext = resMk(
+    const peerNext = makeMarkResult(
       "Waiting on peers", "blocked", ["u_friend", "u_servermate"], ts("00:57:30"), { following: 0 },
     )
-    stepMark(null, peerNext, { handles: [mkH("u_friend", "friend", "3001"), mkH("u_servermate", "mate", "3002")] })
+    stepMark(null, peerNext, {
+      handles: [makeHandle("u_friend", "friend", "3001"), makeHandle("u_servermate", "mate", "3002")],
+    })
     q.communityChannel.filterChannelVisibleUserIds.mockResolvedValueOnce(new Set())
     q.communityFriendship.checkFriendshipRelationsBatch.mockResolvedValueOnce({
       acceptedTargetIds: new Set(["u_friend"]), blockedTargetIds: new Set(), usersById: new Map(),
@@ -442,23 +452,23 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     q.communityBotTask.appendBotTaskEvent.mockClear()
 
     // 1. Initial create -> 'marked' + running
-    stepMark(null, resMk("Starting", "running", undefined, ts("00:58:00")))
+    stepMark(null, makeMarkResult("Starting", "running", undefined, ts("00:58:00")))
     expect((await sendMark(env, { note: "  Starting  " })).status).toBe(200)
-    expectTaskEv({ kind: "marked", note: "Starting" })
+    expectTaskEvent({ kind: "marked", note: "Starting" })
 
     // 2. Note update -> 'progress'
-    const prevStart = prevMk("Starting", "running", [], ts("00:58:00"))
-    stepMark(prevStart, resMk("Halfway", "running", undefined, ts("01:00:00")))
+    const prevStart = makePrevMark("Starting", "running", [], ts("00:58:00"))
+    stepMark(prevStart, makeMarkResult("Halfway", "running", undefined, ts("01:00:00")))
     expect((await sendMark(env, { note: "Halfway" })).status).toBe(200)
-    expectTaskEv({ kind: "progress", note: "Halfway" })
+    expectTaskEvent({ kind: "progress", note: "Halfway" })
 
     // 3. blocked:true + blockedBy keeps following:true (even if legacy follow:false) + clears hold + WS
-    const prevHalf = prevMk("Halfway", "running", [], ts("01:00:00"))
-    stepMark(prevHalf, resMk("Need decision", "blocked", ["u_gus"]), {
+    const prevHalf = makePrevMark("Halfway", "running", [], ts("01:00:00"))
+    stepMark(prevHalf, makeMarkResult("Need decision", "blocked", ["u_gus"]), {
       handles: [GUS_H],
-      following: [followMk(["u_gus"])],
+      following: [makeFollowMark(["u_gus"])],
       users: [GUS_U],
-      otherMarks: peerBotMk("Waiting too", ts("01:04:00")),
+      otherMarks: makePeerBotMarks("Waiting too", ts("01:04:00")),
     })
     const blkProp = { blocked: true, blockedBy: ["@gus#1813", "gus#1813"], follow: false, note: "Need decision" }
     expectMarkState(await expectMark(env, blkProp), "blocked", ["@gus#1813"], {
@@ -470,7 +480,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       },
     })
     expectMarkCall(expect.objectContaining({ blocked: true, hold: false, following: true, blockedBy: ["u_gus"] }))
-    expectTaskEv({ kind: "blocked", note: "Need decision", blockedBy: ["u_gus"] })
+    expectTaskEvent({ kind: "blocked", note: "Need decision", blockedBy: ["u_gus"] })
     await vi.waitFor(() => {
       expect(wsPayloads.some((p) => {
         const ev = (p.event ?? p) as Obj
@@ -495,10 +505,10 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       error: "blocked and hold cannot both be true",
     })
     expect(await expectMark(env, { hold: true }, 400)).toMatchObject({ error: "holdBy is required when hold is true" })
-    q.communityMessageMark.getMessageMark.mockResolvedValueOnce(prevMk("Running"))
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce(makePrevMark("Running"))
     expect((await sendMark(env, { holdBy: ["@gus#1813"] })).status).toBe(400)
-    q.communityMessageMark.getMessageMark.mockResolvedValueOnce(prevMk("Running"))
-    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([mkH("bot_1", "Alli", "0001", "owner_1")])
+    q.communityMessageMark.getMessageMark.mockResolvedValueOnce(makePrevMark("Running"))
+    q.user.getUsersByHandlesInternal.mockResolvedValueOnce([makeHandle("bot_1", "Alli", "0001", "owner_1")])
     expect(await expectMark(env, { hold: true, holdBy: ["@Alli#0001"] }, 400)).toMatchObject({
       error: "holdBy cannot include your own handle",
     })
@@ -506,8 +516,8 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     // blocked -> hold: requires holdBy, auto-clears blocked/blockedBy, sets following:false, unfollows channel
     const wsBeforeHold = wsPayloads.length
     stepMark(
-      prevMk("Need decision", "blocked", ["u_gus"]),
-      resMk("Deferred to next week", "hold", ["u_gus"], ts("01:05:10")),
+      makePrevMark("Need decision", "blocked", ["u_gus"]),
+      makeMarkResult("Deferred to next week", "hold", ["u_gus"], ts("01:05:10")),
       { clear: true, handles: [GUS_H], following: [] },
     )
     const holdBody = await expectMark(env, { hold: true, holdBy: ["@gus#1813"], note: "Deferred to next week" })
@@ -516,60 +526,60 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expectMarkCall(expect.objectContaining({
       hold: true, holdBy: ["u_gus"], blocked: false, blockedBy: null, following: false, note: "Deferred to next week",
     }))
-    expectTaskEv({ kind: "hold", note: "Deferred to next week", blockedBy: ["u_gus"] })
+    expectTaskEvent({ kind: "hold", note: "Deferred to next week", blockedBy: ["u_gus"] })
     await vi.waitFor(() => expect(wsPayloads.length).toBeGreaterThan(wsBeforeHold))
 
     // Note-only update on held mark preserves hold:true, holdBy, and following:false
     stepMark(
-      prevMk("Deferred to next week", "hold", ["u_gus"], ts("01:05:10")),
-      resMk("Deferred until Q2", "hold", ["u_gus"], ts("01:05:12")),
+      makePrevMark("Deferred to next week", "hold", ["u_gus"], ts("01:05:10")),
+      makeMarkResult("Deferred until Q2", "hold", ["u_gus"], ts("01:05:12")),
       { clear: true, users: [GUS_U], following: [] },
     )
     expectMarkState(await expectMark(env, { note: "Deferred until Q2" }), "hold", ["@gus#1813"])
     expectMarkCall(expect.not.objectContaining({
       following: expect.anything(), hold: expect.anything(), holdBy: expect.anything(), blocked: expect.anything(),
     }))
-    expectTaskEv({ kind: "progress", note: "Deferred until Q2" })
+    expectTaskEvent({ kind: "progress", note: "Deferred until Q2" })
 
     // Updating holdBy alone while already on hold keeps hold:true + following:false and appends 'hold' event
     stepMark(
-      prevMk("Deferred until Q2", "hold", ["u_gus"], ts("01:05:12")),
-      resMk("Deferred until Q2", "hold", ["u_jordan"], ts("01:05:13")),
+      makePrevMark("Deferred until Q2", "hold", ["u_gus"], ts("01:05:12")),
+      makeMarkResult("Deferred until Q2", "hold", ["u_jordan"], ts("01:05:13")),
       { clear: true, handles: [JORDAN_H], following: [] },
     )
     expectMarkState(await expectMark(env, { holdBy: ["@jordan#2002"] }), "hold", ["@jordan#2002"])
     expectMarkCall(expect.objectContaining({ holdBy: ["u_jordan"] }))
-    expectTaskEv({ kind: "hold", blockedBy: ["u_jordan"] })
+    expectTaskEvent({ kind: "hold", blockedBy: ["u_jordan"] })
 
     // hold:false -> resumes running (following:true, clears holdBy:null, resets backoff, appends 'resumed')
-    const prevHeldJordan = prevMk("Deferred until Q2", "hold", ["u_jordan"], ts("01:05:13"))
-    stepMark(prevHeldJordan, resMk("Back on it", "running", undefined, ts("01:05:14")), {
-      clear: true, following: [followMk()],
+    const prevHeldJordan = makePrevMark("Deferred until Q2", "hold", ["u_jordan"], ts("01:05:13"))
+    stepMark(prevHeldJordan, makeMarkResult("Back on it", "running", undefined, ts("01:05:14")), {
+      clear: true, following: [makeFollowMark()],
     })
     const unholdBody = await expectMark(env, { hold: false, note: "Back on it" })
     expectMarkState(unholdBody, "running", undefined, { follow: followReset() })
     expect("holdBy" in unholdBody).toBe(false)
     expectMarkCall(expect.objectContaining({ hold: false, holdBy: null, following: true }))
-    expectTaskEv({ kind: "resumed", note: "Back on it" })
+    expectTaskEvent({ kind: "resumed", note: "Back on it" })
 
     // hold -> blocked: clears hold:false & holdBy:null, sets blocked:true + following:true, resets backoff
     stepMark(
       prevHeldJordan,
-      resMk("Need confirmation to restart", "blocked", ["u_gus"], ts("01:05:16")),
-      { clear: true, handles: [GUS_H], following: [followMk(["u_gus"])], users: [GUS_U] },
+      makeMarkResult("Need confirmation to restart", "blocked", ["u_gus"], ts("01:05:16")),
+      { clear: true, handles: [GUS_H], following: [makeFollowMark(["u_gus"])], users: [GUS_U] },
     )
     const h2bProp = { blocked: true, blockedBy: ["@gus#1813"], note: "Need confirmation to restart" }
     expectMarkState(await expectMark(env, h2bProp), "blocked", ["@gus#1813"], { follow: followReset(["@gus#1813"]) })
     expectMarkCall(expect.objectContaining({
       hold: false, holdBy: null, blocked: true, blockedBy: ["u_gus"], following: true,
     }))
-    expectTaskEv({ kind: "blocked", blockedBy: ["u_gus"] })
+    expectTaskEvent({ kind: "blocked", blockedBy: ["u_gus"] })
 
     // 3b. Note-only update on already-blocked mark preserves existing blockedBy
     q.communityMessageMark.markMessage.mockClear()
     stepMark(
-      prevMk("Need decision", "blocked", ["u_gus"], ts("01:05:00"), { following: false }),
-      resMk("Need decision ASAP", "blocked", ["u_gus"], ts("01:05:20"), { following: 0 }),
+      makePrevMark("Need decision", "blocked", ["u_gus"], ts("01:05:00"), { following: false }),
+      makeMarkResult("Need decision ASAP", "blocked", ["u_gus"], ts("01:05:20"), { following: 0 }),
       { users: [GUS_U] },
     )
     expect(await expectMark(env, { note: "Need decision ASAP" })).toMatchObject({
@@ -580,23 +590,23 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
 
     // 3c. Updating blockedBy while already blocked heals legacy following:false -> following:true + resetBackoff
     stepMark(
-      prevMk("Need decision ASAP", "blocked", ["u_gus"], ts("01:05:20"), { following: false }),
-      resMk("Need decision ASAP", "blocked", ["u_jordan"], ts("01:05:40")),
-      { clear: true, handles: [JORDAN_H], following: [followMk(["u_jordan"])], users: [JORDAN_U] },
+      makePrevMark("Need decision ASAP", "blocked", ["u_gus"], ts("01:05:20"), { following: false }),
+      makeMarkResult("Need decision ASAP", "blocked", ["u_jordan"], ts("01:05:40")),
+      { clear: true, handles: [JORDAN_H], following: [makeFollowMark(["u_jordan"])], users: [JORDAN_U] },
     )
     expectMarkState(await expectMark(env, { blockedBy: ["@jordan#2002"] }), "blocked", ["@jordan#2002"], {
       follow: followReset(["@jordan#2002"]),
     })
     expectMarkCall(expect.objectContaining({ following: true, blockedBy: ["u_jordan"] }))
-    expectTaskEv({ kind: "blocked", blockedBy: ["u_jordan"] })
+    expectTaskEvent({ kind: "blocked", blockedBy: ["u_jordan"] })
 
     // 3d. GET /messages/resolve/properties uses single-wave getMessageMarkWithBlockedByHandles (0 extra user wave)
     q.user.getUsersByIdsInternal.mockClear()
-    const mkWithBlk = prevMk("Need decision ASAP", "blocked", ["u_jordan"], ts("01:05:40"), { following: false })
+    const mkWithBlk = makePrevMark("Need decision ASAP", "blocked", ["u_jordan"], ts("01:05:40"), { following: false })
     q.communityMessageMark.getMessageMarkWithBlockedByHandles.mockResolvedValueOnce({
       ...mkWithBlk, blockedByHandles: ["@jordan#2002"],
     })
-    q.communityMessageMark.listOtherBotMarks.mockResolvedValueOnce(peerBotMk("Blocked", ts("01:05:00")))
+    q.communityMessageMark.listOtherBotMarks.mockResolvedValueOnce(makePeerBotMarks("Blocked", ts("01:05:00")))
     const expectGetMarkProp = async (expected: Obj) => {
       const res = await getProps(env)
       expect(res.status).toBe(200)
@@ -610,21 +620,23 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       otherBotMarks: [{ handle: "@Peer#0002", blocked: true, blockedBy: ["@gus#1813"] }],
     })
     q.communityMessageMark.getMessageMarkWithBlockedByHandles.mockResolvedValueOnce({
-      ...prevMk("Deferred", "hold", ["u_gus"], ts("01:05:45")), blockedByHandles: [], holdByHandles: ["@gus#1813"],
+      ...makePrevMark("Deferred", "hold", ["u_gus"], ts("01:05:45")),
+      blockedByHandles: [],
+      holdByHandles: ["@gus#1813"],
     })
     q.communityMessageMark.listOtherBotMarks.mockResolvedValueOnce(new Map())
     await expectGetMarkProp({ hold: true, holdBy: ["@gus#1813"] })
 
     // 4. blocked:false with omitted follow -> resumes following:true, clears blockedBy:null + 'resumed'
-    stepMark(mkWithBlk, resMk("Got answer", "running", undefined, ts("01:06:00")))
+    stepMark(mkWithBlk, makeMarkResult("Got answer", "running", undefined, ts("01:06:00")))
     const resumedBody = await expectMark(env, { blocked: false, note: "Got answer" })
     expect(resumedBody.blocked).toBe(false)
     expect("blockedBy" in resumedBody).toBe(false)
     expectMarkCall(expect.objectContaining({ blocked: false, following: true, blockedBy: null }))
-    expectTaskEv({ kind: "resumed", note: "Got answer", blockedBy: null })
+    expectTaskEvent({ kind: "resumed", note: "Got answer", blockedBy: null })
 
     // 5. legacy follow-only payload -> silently tolerated (N->N+1), ignored (no following mutation), 0 task events
-    const prevGot = prevMk("Got answer", "running", [], ts("01:06:00"))
+    const prevGot = makePrevMark("Got answer", "running", [], ts("01:06:00"))
     stepMark(prevGot, { following: 1, blocked: false, note: "Got answer", updatedAt: ts("01:07:00") }, { clear: true })
     expect((await sendMark(env, { follow: false })).status).toBe(200)
     expectMarkCall(expect.not.objectContaining({ following: expect.anything() }))
@@ -632,7 +644,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
 
     // 5b. note: null clear -> broadcasts WS_EVENTS.BOT_TASK_UPDATE without appending a progress event (P2-3)
     const wsBeforeClear = wsPayloads.length
-    stepMark(prevGot, resMk(null, "running", undefined, ts("01:07:30")), { clear: true })
+    stepMark(prevGot, makeMarkResult(null, "running", undefined, ts("01:07:30")), { clear: true })
     expect((await sendMark(env, { note: null })).status).toBe(200)
     expect(q.communityBotTask.appendBotTaskEvent).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(wsPayloads.length).toBeGreaterThan(wsBeforeClear))
@@ -640,7 +652,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     // 6. remove -> appends 'done' with preserved note
     q.communityMessageMark.unmarkMessage.mockResolvedValueOnce({ following: 1, note: "Got answer" })
     expect((await sendMark(env, {}, "DELETE")).status).toBe(200)
-    expectTaskEv({ kind: "done", note: "Got answer" })
+    expectTaskEvent({ kind: "done", note: "Got answer" })
   })
 
   it("serves GET /tasks (empty, blocked, running, done + clipping) and GET /tasks/:messageId (hydrated, canReply, archived, 403/404)", async () => {
@@ -665,39 +677,43 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     ].join("\n")
     q.communityBotTask.listOwnerBotTaskData.mockResolvedValue({
       activeMarks: [
-        listMk("msg_1", 41, `${longLine}\nDetails`, {
+        makeListMark("msg_1", 41, `${longLine}\nDetails`, {
           note: longLine, blocked: 1, blockedBy: '["owner_1"]', updatedAt: ts("01:10:00"),
           authorId: "owner_1", authorName: "Gus", authorImage: "avatar:beam:Gus", authorAvatarVersion: 0,
         }),
-        listMk("msg_2", 42, "   ", {
+        makeListMark("msg_2", 42, "   ", {
           botId: "bot_2", createdAt: ts("01:02:00"), updatedAt: null, messageCreatedAt: ts("01:00:00"),
         }),
-        listMk("msg_hold", 43, holdContent, {
+        makeListMark("msg_hold", 43, holdContent, {
           note: "Deferred to Q2", hold: 1, holdBy: '["owner_1"]', createdAt: ts("01:01:00"), updatedAt: ts("01:09:00"),
           messageCreatedAt: ts("00:59:00"), authorId: "u_nina",
           authorName: null, authorImage: null, authorAvatarVersion: null,
         }),
-        listMk("msg_bot_blk_owner", 44, "Bot message needing owner", {
+        makeListMark("msg_bot_blk_owner", 44, "Bot message needing owner", {
           messageAuthorIsVisibleBot: 1, note: "Need owner OK", blocked: 1, blockedBy: '["owner_1"]',
           createdAt: ts("01:00:30"), updatedAt: ts("01:09:30"), messageCreatedAt: ts("00:58:00"),
           authorId: "bot_2", authorName: "Sam", authorImage: null, authorAvatarVersion: 0,
         }),
-        listMk("msg_bot_run", 45, "Should be excluded", {
+        makeListMark("msg_bot_run", 45, "Should be excluded", {
           messageAuthorIsVisibleBot: 1, note: "Bot running",
           createdAt: ts("01:03:00"), updatedAt: ts("01:08:00"), messageCreatedAt: ts("00:57:00"),
         }),
-        listMk("msg_bot_blk_other", 46, "Prefix mismatch must be excluded", {
+        makeListMark("msg_bot_blk_other", 46, "Prefix mismatch must be excluded", {
           messageAuthorIsVisibleBot: 1, note: "Blocked by other", blocked: 1, blockedBy: '["owner_1_extra"]',
           createdAt: ts("01:03:30"), updatedAt: ts("01:08:30"), messageCreatedAt: ts("00:57:30"),
         }),
-        listMk("msg_1", 41, "Human task", {
+        makeListMark("msg_1", 41, "Human task", {
           botId: "bot_foreign_peer", note: "Foreign peer", createdAt: ts("01:03:00"), updatedAt: ts("01:07:00"),
         }),
       ],
       recentDoneEvents: [
-        doneEv("msg_1", 41, "QA complete", { botId: "bot_2", createdAt: ts("01:08:00"), messageContent: "Owner task" }),
-        doneEv("msg_3", 39, "Shipped", { messageContent: "Completed human task", messageCreatedAt: ts("00:10:00") }),
-        doneEv("msg_bot_done", 47, "Visible-bot done excluded", {
+        makeDoneEvent("msg_1", 41, "QA complete", {
+          botId: "bot_2", createdAt: ts("01:08:00"), messageContent: "Owner task",
+        }),
+        makeDoneEvent("msg_3", 39, "Shipped", {
+          messageContent: "Completed human task", messageCreatedAt: ts("00:10:00"),
+        }),
+        makeDoneEvent("msg_bot_done", 47, "Visible-bot done excluded", {
           messageAuthorIsVisibleBot: 1, createdAt: ts("00:45:00"),
           messageContent: "Bot done", messageCreatedAt: ts("00:15:00"),
         }),
@@ -755,8 +771,8 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       msg: { authorId: "bot_2", authorIsVisibleBot: 1, authorName: "Sam", createdAt: ts("00:00:00") },
       detail: {
         activeMarks: [
-          actMk("bot_1", "Running", { hold: 0, blockedBy: null }),
-          actMk("bot_2", "Blocked by someone else", { blocked: 1, hold: 0, blockedBy: '["u_other"]' }),
+          makeActiveMark("bot_1", "Running", { hold: 0, blockedBy: null }),
+          makeActiveMark("bot_2", "Blocked by someone else", { blocked: 1, hold: 0, blockedBy: '["u_other"]' }),
         ],
         doneEvents: [{ id: "e_d", botId: "bot_1", note: "Done", createdAt: ts("01:06:00") }],
       },
@@ -769,7 +785,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     // Other human teammate (or hidden foreign bot) message marked running by owned bot -> 200 on detail!
     mockDetail("msg_teammate_human", "Teammate human request", 4, {
       msg: { authorId: "u_other", authorIsVisibleBot: 0, authorName: "Teammate", createdAt: ts("00:00:00") },
-      detail: { activeMarks: [actMk("bot_1", "Helping teammate", { hold: 0, blockedBy: null })] },
+      detail: { activeMarks: [makeActiveMark("bot_1", "Helping teammate", { hold: 0, blockedBy: null })] },
     })
     expect((await getTask(env, "msg_teammate_human")).status).toBe(200)
     expect(q.communityBotTask.getOwnerBotTaskDetailData).toHaveBeenLastCalledWith(
@@ -779,17 +795,20 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     // P1-4: 404 when only non-'done' orphan events exist without active marks (never fabricates 'done')
     mockDetail("msg_orphan", "hello", 2, {
       msg: { createdAt: ts("00:00:00") },
-      detail: { activeMarks: [], events: [tEv("e_orphan", "bot_1", "progress", "Stale progress", ts("00:50:00"))] },
+      detail: {
+        activeMarks: [],
+        events: [makeTaskEvent("e_orphan", "bot_1", "progress", "Stale progress", ts("00:50:00"))],
+      },
     })
     expect((await getTask(env, "msg_orphan")).status).toBe(404)
 
     // Detail: 200 hydrated with owned-bot participants only, replies, events, blockedBy/holdBy, 0 authorIsBot leak
     q.user.getUsersByIdsInternal.mockClear()
     q.communityAttachment.listByMessageIds.mockClear()
-    const peerAct = actMk("bot_foreign_peer", "Peer work", {
+    const peerAct = makeActiveMark("bot_foreign_peer", "Peer work", {
       hold: 1, blockedBy: null, holdBy: '["u_secret"]', createdAt: ts("01:02:00"), updatedAt: ts("01:07:00"),
     })
-    const b1Act = actMk("bot_1", "Need input", {
+    const b1Act = makeActiveMark("bot_1", "Need input", {
       blocked: 1, blockedBy: '["owner_1","u_teammate"]', updatedAt: ts("01:10:00"),
     })
     mockDetail("msg_1", "Ship Phase 2", 41, {
@@ -798,9 +817,9 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
         activeMarks: [b1Act, peerAct],
         doneEvents: [{ id: "e1", botId: "bot_2", note: "QA done", createdAt: ts("01:08:00") }],
         events: [
-          tEv("e1", "bot_2", "done", "QA done", ts("01:08:00"), null),
-          tEv("e_peer", "bot_foreign_peer", "hold", "Foreign hold", ts("01:09:00"), '["u_secret"]'),
-          tEv("e2", "bot_1", "blocked", "Need input", ts("01:10:00"), '["owner_1"]'),
+          makeTaskEvent("e1", "bot_2", "done", "QA done", ts("01:08:00"), null),
+          makeTaskEvent("e_peer", "bot_foreign_peer", "hold", "Foreign hold", ts("01:09:00"), '["u_secret"]'),
+          makeTaskEvent("e2", "bot_1", "blocked", "Need input", ts("01:10:00"), '["owner_1"]'),
         ],
         directReplies: [
           replyRow("r1", "Go with A", 42, { authorName: "Gus", replyToId: "msg_1", createdAt: ts("01:09:00") }),
@@ -813,7 +832,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
         threadArchived: true,
       },
     })
-    q.user.getUsersByIdsInternal.mockResolvedValueOnce([mkU("u_teammate", "Maya", "2222")])
+    q.user.getUsersByIdsInternal.mockResolvedValueOnce([makeUser("u_teammate", "Maya", "2222")])
 
     const detailBody = await expectTask(env, "msg_1")
     expect(q.user.getUsersByIdsInternal).toHaveBeenCalledTimes(1)
@@ -854,8 +873,8 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       },
       ch: forumCh,
       detail: {
-        activeMarks: [actMk("bot_1", "Drafting")],
-        events: [tEv("ev_1", "bot_1", "marked", "Started", ts("01:00:00"))],
+        activeMarks: [makeActiveMark("bot_1", "Drafting")],
+        events: [makeTaskEvent("ev_1", "bot_1", "marked", "Started", ts("01:00:00"))],
         threadReplies: [
           replyRow("tr_1", "First post reply", 1, { channelId: "th_post", clientNonce: "n_owner_reply", embeds: null }),
           replyRow("tr_2", "Second post reply", 2, {
@@ -925,7 +944,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       mockDetail("msg_same_ms", "Same ms", 0, {
         msg: { createdAt: ts("00:00:00") },
         detail: {
-          activeMarks: [actMk("bot_1", "Working", { createdAt: ts("00:01:00"), updatedAt: ts("00:05:00") })],
+          activeMarks: [makeActiveMark("bot_1", "Working", { createdAt: ts("00:01:00"), updatedAt: ts("00:05:00") })],
           directReplies: sameMsReplies,
         },
       })
@@ -944,8 +963,8 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       msg: { channelId: "ch_forum" },
       ch: forumCh,
       detail: {
-        activeMarks: [actMk("bot_1", "Drafting")],
-        events: [tEv("ev_1", "bot_1", "marked", "Started", ts("01:00:00"))],
+        activeMarks: [makeActiveMark("bot_1", "Drafting")],
+        events: [makeTaskEvent("ev_1", "bot_1", "marked", "Started", ts("01:00:00"))],
         threadChannelId: "th_post",
       },
     })
@@ -956,7 +975,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
 
     // Reject 404 when no owned bot exists in marks or doneEvents (only foreign peer)
     mockDetail("msg_unbound_only", "Unbound bot task", 25, {
-      detail: { activeMarks: [actMk("peer_visible", "Peer working")] },
+      detail: { activeMarks: [makeActiveMark("peer_visible", "Peer working")] },
     })
     expect((await getTask(env, "msg_unbound_only")).status).toBe(404)
 
@@ -973,7 +992,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
         authorImage: "/api/community/bots/bot_hidden_src/avatar?v=2", authorAvatarVersion: 2, createdAt: ts("02:00:00"),
       },
       detail: {
-        activeMarks: [actMk("bot_1", "Need owner OK", {
+        activeMarks: [makeActiveMark("bot_1", "Need owner OK", {
           blocked: 1, blockedBy: '["owner_1"]', createdAt: ts("02:01:00"), updatedAt: ts("02:01:00"),
         })],
         directReplies: [replyRow("r_hid", "Hidden reply", 51, {
@@ -1003,13 +1022,13 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     q.user.getUsersByIdsInternal.mockClear()
     q.communityAgentInbox.listAccessVisibleAnchorScopeForUser.mockResolvedValueOnce({ anchorChannelIds: ["ch_1"] })
     q.communityBotTask.listOwnerBotTaskData.mockResolvedValueOnce({
-      activeMarks: [listMk("msg_hmb", 60, "Hide my bots blocker test", {
+      activeMarks: [makeListMark("msg_hmb", 60, "Hide my bots blocker test", {
         note: "Waiting on hidden bot", blocked: 1,
         blockedBy: '["bot_hidden_blocker"]', messageCreatedAt: ts("00:50:00"),
       })],
       recentDoneEvents: [],
     })
-    q.user.getUsersByIdsInternal.mockResolvedValueOnce([mkU("bot_hidden_blocker", "GhostBot", "8888", {
+    q.user.getUsersByIdsInternal.mockResolvedValueOnce([makeUser("bot_hidden_blocker", "GhostBot", "8888", {
       image: "/api/community/bots/bot_hidden_blocker/avatar?v=3", avatarVersion: 3, isBot: true, ownerUserId: "u_other",
     })])
     const hmbListRes = await req.human("GET", "/api/community/bots/tasks", { env })
@@ -1026,10 +1045,10 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     q.user.getUsersByIdsInternal.mockClear()
     mockDetail("msg_hmb", "Hide my bots blocker test", 60, {
       detail: {
-        activeMarks: [actMk("bot_1", "Running", { blockedBy: null, updatedAt: ts("01:10:00") })],
+        activeMarks: [makeActiveMark("bot_1", "Running", { blockedBy: null, updatedAt: ts("01:10:00") })],
         events: [
-          tEv("ev_old_blocked", "bot_1", "blocked", "Old block", ts("01:01:00"), '["u_offpage_blocker"]'),
-          tEv("ev_new_resumed", "bot_1", "resumed", "Resumed", ts("01:10:00"), null),
+          makeTaskEvent("ev_old_blocked", "bot_1", "blocked", "Old block", ts("01:01:00"), '["u_offpage_blocker"]'),
+          makeTaskEvent("ev_new_resumed", "bot_1", "resumed", "Resumed", ts("01:10:00"), null),
         ],
       },
     })
@@ -1040,10 +1059,18 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
   it("gates appendBotTaskEvent and BOT_TASK_UPDATE WS on bot-authored messages while keeping all human-authored messages (owner + teammates)", async () => {
     const { env, wsPayloads: wsEvents } = createWsEnv(true)
     const prevBot = (note: string, state: MarkState = "running", by: string[] = [], at = ts("02:00:00")) =>
-      prevMk(note, state, by, at, { id: "mk_o" })
+      makePrevMark(note, state, by, at, { id: "mk_o" })
     type GateCase = {
-      seq?: number; prop?: Obj; prev?: Obj | null; next?: Obj; unmark?: Obj
-      handles?: Obj[]; users?: Obj[]; clear?: boolean; event?: Obj | null; ws?: [number, string?, string?]
+      seq?: number
+      prop?: Obj
+      prev?: Obj | null
+      next?: Obj
+      unmark?: Obj
+      handles?: Obj[]
+      users?: Obj[]
+      clear?: boolean
+      event?: Obj | null
+      ws?: { count: number; messageId?: string; state?: string }
     }
     const runGate = async (c: GateCase) => {
       if (c.clear) q.communityBotTask.appendBotTaskEvent.mockClear()
@@ -1054,15 +1081,15 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
         stepMark(c.prev ?? null, c.next!, { handles: c.handles, users: c.users, clear: c.clear })
         expect((await sendMark(env, c.prop ?? {}, "PUT", c.seq ?? 9)).status).toBe(200)
       }
-      if (c.event) expectTaskEv(c.event)
+      if (c.event) expectTaskEvent(c.event)
       else if (c.event === null) expect(q.communityBotTask.appendBotTaskEvent).not.toHaveBeenCalled()
-      if (c.ws?.[0] === 0) {
+      if (c.ws?.count === 0) {
         expect(wsEvents).toEqual([])
       } else if (c.ws) {
-        const [len, messageId, state] = c.ws
-        await vi.waitFor(() => expect(wsEvents).toHaveLength(len))
+        const { count, messageId, state } = c.ws
+        await vi.waitFor(() => expect(wsEvents).toHaveLength(count))
         if (messageId && state) {
-          expect(wsEvents[len - 1]).toMatchObject({ type: "community:bot_task.update", messageId, state })
+          expect(wsEvents[count - 1]).toMatchObject({ type: "community:bot_task.update", messageId, state })
         }
       }
     }
@@ -1071,8 +1098,11 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     // (2) Other human teammate (or hidden-as-human bot) message -> writes task events AND emits BOT_TASK_UPDATE
     mockResolveMessageRefForBot.mockResolvedValueOnce(teammateRef)
     await runGate({
-      seq: 8, prop: { note: "Helping teammate" }, next: resMk("Helping teammate", "running", undefined, ts("01:59:00")),
-      event: { messageId: "msg_teammate", kind: "marked" }, ws: [1, "msg_teammate", "running"],
+      seq: 8,
+      prop: { note: "Helping teammate" },
+      next: makeMarkResult("Helping teammate", "running", undefined, ts("01:59:00")),
+      event: { messageId: "msg_teammate", kind: "marked" },
+      ws: { count: 1, messageId: "msg_teammate", state: "running" },
     })
     expect(mockResolveMessageRefForBot).toHaveBeenLastCalledWith(
       expect.anything(), "bot_1", expect.anything(),
@@ -1080,8 +1110,11 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     )
     mockResolveMessageRefForBot.mockResolvedValueOnce(teammateRef)
     await runGate({
-      seq: 8, clear: true, unmark: { following: 1, blocked: 0, blockedBy: null, note: "Done for teammate" },
-      event: { messageId: "msg_teammate", kind: "done" }, ws: [2],
+      seq: 8,
+      clear: true,
+      unmark: { following: 1, blocked: 0, blockedBy: null, note: "Done for teammate" },
+      event: { messageId: "msg_teammate", kind: "done" },
+      ws: { count: 2 },
     })
     wsEvents.length = 0
     q.communityBotTask.appendBotTaskEvent.mockClear()
@@ -1090,57 +1123,102 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       resolvedRef({ messageId: "msg_bot", authorId: "bot_2", authorIsVisibleBot: true }),
     )
 
-    // (3a..3d) Visible bot-authored non-owner-blocked transitions -> 0 appendBotTaskEvent, 0 BOT_TASK_UPDATE WS
-    // (4a..4g) Visible bot-authored message entering/staying/exiting blockedBy:[owner_1] + TOCTOU guard
     const prevOwnerBlk = prevBot("Need owner decision", "blocked", ["owner_1"], ts("02:02:00"))
     const botCases: GateCase[] = [
-      { prop: { note: "Working" }, next: resMk("Working", "running", undefined, ts("02:00:00")), event: null, ws: [0] },
+      // (3a) Visible bot-authored message marked running -> 0 appendBotTaskEvent, 0 BOT_TASK_UPDATE WS
       {
-        prop: { hold: true, holdBy: ["@gus#1813"], note: "Deferred" }, prev: prevBot("Working"),
-        next: resMk("Deferred", "hold", ["owner_1"], ts("02:00:30")), handles: [OWNER_H], event: null, ws: [0],
+        prop: { note: "Working" },
+        next: makeMarkResult("Working", "running", undefined, ts("02:00:00")),
+        event: null,
+        ws: { count: 0 },
       },
+      // (3b) Visible bot-authored message marked hold: true, holdBy: [@gus#1813] -> 0 event, 0 WS
       {
-        prop: { blocked: true, blockedBy: ["@teammate#2001"], note: "Waiting on teammate" }, prev: prevBot("Working"),
-        next: resMk("Waiting on teammate", "blocked", ["u_teammate"], ts("02:01:00")),
-        handles: [TEAMMATE_H], event: null, ws: [0],
+        prop: { hold: true, holdBy: ["@gus#1813"], note: "Deferred" },
+        prev: prevBot("Working"),
+        next: makeMarkResult("Deferred", "hold", ["owner_1"], ts("02:00:30")),
+        handles: [OWNER_H],
+        event: null,
+        ws: { count: 0 },
       },
+      // (3c) Visible bot-authored message marked blockedBy someone else -> 0 event, 0 WS
+      {
+        prop: { blocked: true, blockedBy: ["@teammate#2001"], note: "Waiting on teammate" },
+        prev: prevBot("Working"),
+        next: makeMarkResult("Waiting on teammate", "blocked", ["u_teammate"], ts("02:01:00")),
+        handles: [TEAMMATE_H],
+        event: null,
+        ws: { count: 0 },
+      },
+      // (3d) Visible bot-authored message unmarked while NOT blockedBy owner -> 0 event, 0 WS
       {
         unmark: { following: 1, blocked: 1, blockedBy: '["u_teammate"]', note: "Waiting on teammate" },
-        event: null, ws: [0],
+        event: null,
+        ws: { count: 0 },
       },
+      // (4a) Visible bot-authored message ENTERING blockedBy: [owner_1] -> 'blocked' event + WS
       {
         prop: { blocked: true, blockedBy: ["@gus#1813"], note: "Need owner decision" },
-        next: resMk("Need owner decision", "blocked", ["owner_1"], ts("02:02:00")),
-        handles: [OWNER_H], event: { kind: "blocked", blockedBy: ["owner_1"] }, ws: [1, "msg_bot", "blocked"],
+        next: makeMarkResult("Need owner decision", "blocked", ["owner_1"], ts("02:02:00")),
+        handles: [OWNER_H],
+        event: { kind: "blocked", blockedBy: ["owner_1"] },
+        ws: { count: 1, messageId: "msg_bot", state: "blocked" },
       },
+      // (4b) Note progress update while STAYING blockedBy: [owner_1] -> 'progress' event + WS blocked
       {
-        clear: true, prop: { note: "Still waiting after retry" }, prev: prevOwnerBlk,
-        next: resMk("Still waiting after retry", "blocked", ["owner_1"], ts("02:02:30")),
-        users: [OWNER_U], event: { kind: "progress", note: "Still waiting after retry" }, ws: [2, "msg_bot", "blocked"],
+        clear: true,
+        prop: { note: "Still waiting after retry" },
+        prev: prevOwnerBlk,
+        next: makeMarkResult("Still waiting after retry", "blocked", ["owner_1"], ts("02:02:30")),
+        users: [OWNER_U],
+        event: { kind: "progress", note: "Still waiting after retry" },
+        ws: { count: 2, messageId: "msg_bot", state: "blocked" },
       },
+      // (4c) Exiting blockedBy: [owner_1] via blocked: false -> skips event, emits WS done
       {
-        clear: true, prop: { blocked: false, note: "Unblocked" }, prev: prevOwnerBlk,
-        next: resMk("Unblocked", "running", undefined, ts("02:03:00")), event: null, ws: [3, "msg_bot", "done"],
+        clear: true,
+        prop: { blocked: false, note: "Unblocked" },
+        prev: prevOwnerBlk,
+        next: makeMarkResult("Unblocked", "running", undefined, ts("02:03:00")),
+        event: null,
+        ws: { count: 3, messageId: "msg_bot", state: "done" },
       },
+      // (4d) Exiting blockedBy: [owner_1] via hold: true -> skips event, emits WS done
       {
-        clear: true, prop: { hold: true, holdBy: ["@gus#1813"], note: "Deferred" }, prev: prevOwnerBlk,
-        next: resMk("Deferred", "hold", ["owner_1"], ts("02:03:30")),
-        handles: [OWNER_H], event: null, ws: [4, "msg_bot", "done"],
+        clear: true,
+        prop: { hold: true, holdBy: ["@gus#1813"], note: "Deferred" },
+        prev: prevOwnerBlk,
+        next: makeMarkResult("Deferred", "hold", ["owner_1"], ts("02:03:30")),
+        handles: [OWNER_H],
+        event: null,
+        ws: { count: 4, messageId: "msg_bot", state: "done" },
       },
+      // (4e) Exiting blockedBy via partial removal [owner_1, u_teammate] -> [u_teammate] -> skips event, WS done
       {
-        clear: true, prop: { blockedBy: ["@teammate#2001"], note: "Only waiting on teammate now" },
+        clear: true,
+        prop: { blockedBy: ["@teammate#2001"], note: "Only waiting on teammate now" },
         prev: prevBot("Waiting on both", "blocked", ["owner_1", "u_teammate"], ts("02:02:00")),
-        next: resMk("Only waiting on teammate now", "blocked", ["u_teammate"], ts("02:04:00")),
-        handles: [TEAMMATE_H], event: null, ws: [5, "msg_bot", "done"],
+        next: makeMarkResult("Only waiting on teammate now", "blocked", ["u_teammate"], ts("02:04:00")),
+        handles: [TEAMMATE_H],
+        event: null,
+        ws: { count: 5, messageId: "msg_bot", state: "done" },
       },
+      // (4f) Exiting blockedBy: [owner_1] via DELETE unmark -> skips event, emits WS done
       {
-        clear: true, unmark: { following: 1, blocked: 1, blockedBy: '["owner_1"]', note: "Resolved" },
-        event: null, ws: [6, "msg_bot", "done"],
+        clear: true,
+        unmark: { following: 1, blocked: 1, blockedBy: '["owner_1"]', note: "Resolved" },
+        event: null,
+        ws: { count: 6, messageId: "msg_bot", state: "done" },
       },
+      // (4g) P2-1 TOCTOU guard: committed returnedMark overrides stale prevMark when concurrent writer set owner_1
       {
-        clear: true, prop: { note: "Fresh note" }, prev: prevBot("Old note", "running", [], ts("02:04:10")),
-        next: resMk("Fresh note", "blocked", ["owner_1"], ts("02:04:20")),
-        users: [OWNER_U], event: { kind: "progress", note: "Fresh note" }, ws: [7],
+        clear: true,
+        prop: { note: "Fresh note" },
+        prev: prevBot("Old note", "running", [], ts("02:04:10")),
+        next: makeMarkResult("Fresh note", "blocked", ["owner_1"], ts("02:04:20")),
+        users: [OWNER_U],
+        event: { kind: "progress", note: "Fresh note" },
+        ws: { count: 7 },
       },
     ]
     for (const c of botCases) await runGate(c)
@@ -1150,7 +1228,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     const env = makeApiEnv(SECRET)
     const ownedBots = [{ id: "bot_1", name: "Alli", image: null, avatarVersion: 0 }]
     const holdDetail = {
-      activeMarks: [actMk("bot_1", "Waiting on input", {
+      activeMarks: [makeActiveMark("bot_1", "Waiting on input", {
         blockedBy: null, hold: 1, holdBy: '["owner_1"]',
         createdAt: ts("01:00:00", "2026-12-29"), updatedAt: ts("01:00:00", "2026-12-29"),
       })],
@@ -1226,11 +1304,13 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       ch: { name: "general" },
       detail: {
         ownerUser: { id: "owner_1", name: "Gus", image: null, avatarVersion: 0 },
-        activeMarks: [actMk("bot_1", "Waiting on Gus", {
+        activeMarks: [makeActiveMark("bot_1", "Waiting on Gus", {
           blocked: 1, hold: 0, blockedBy: '["owner_1"]', holdBy: null,
           createdAt: ts("01:01:00", "2026-12-30"), updatedAt: ts("01:02:00", "2026-12-30"),
         })],
-        events: [tEv("ev_1", "bot_1", "blocked", "Waiting on Gus", ts("01:02:00", "2026-12-30"), '["owner_1"]')],
+        events: [
+          makeTaskEvent("ev_1", "bot_1", "blocked", "Waiting on Gus", ts("01:02:00", "2026-12-30"), '["owner_1"]'),
+        ],
         sourceAttachments: [], sourceReplyTo: null,
       },
     })
@@ -1276,7 +1356,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       },
       ch: { id: "ch_pub", name: "general", parentMessageId: null, archived: 0 },
       detail: {
-        activeMarks: [actMk("bot_1", "Working", {
+        activeMarks: [makeActiveMark("bot_1", "Working", {
           blockedBy: null, hold: 0, holdBy: null,
           createdAt: ts("01:00:00", "2026-12-30"), updatedAt: ts("01:01:00", "2026-12-30"),
         })],

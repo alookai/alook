@@ -121,7 +121,10 @@ class ManualDaemonSession {
   }
 
   snapshot() {
-    const state = this.isClosed ? "closed" : this.init.autoComplete ? "running" : this.activeTurn ? "working" : "idle";
+    let state: "closed" | "running" | "working" | "idle" = "idle";
+    if (this.isClosed) state = "closed";
+    else if (this.init.autoComplete) state = "running";
+    else if (this.activeTurn) state = "working";
     return { sessionInstanceId: this.sessionInstanceId, state, diagnostics: { deliveryPhase: "idle" } };
   }
 
@@ -290,6 +293,7 @@ function createFakeSessionFactory(opts: {
   onCreated?: (info: {
     session: ManualDaemonSession;
     isClone: boolean;
+    agentId: string;
     handle?: string;
     runtimeConfig?: ReturnType<typeof makeRuntimeConfig>;
   }) => void;
@@ -337,7 +341,13 @@ function createFakeSessionFactory(opts: {
       });
       return session as unknown as DaemonAgentSession;
     }
-    opts.onCreated?.({ session, isClone, handle: preMinted?.clone?.cloneHandle, runtimeConfig: activeCfg });
+    opts.onCreated?.({
+      session,
+      isClone,
+      agentId: ctx.agentId,
+      handle: preMinted?.clone?.cloneHandle,
+      runtimeConfig: activeCfg,
+    });
     return session as unknown as DaemonAgentSession;
   };
 }
@@ -820,7 +830,7 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     );
     const jsonlPath = path.join(tmpDir, "state", "local-clones", "bot-e2e.jsonl");
     const clonesJsonPath = path.join(tmpDir, "state", "local-clones", "bot-e2e.clones.json");
-    const expectStatePresisted = () => {
+    const expectStatePersisted = () => {
       expect(fs.existsSync(jsonlPath)).toBe(true);
       expect(fs.existsSync(clonesJsonPath)).toBe(true);
       expect(fs.readFileSync(cloneAlookMarker, "utf8")).toBe("clone-1-state");
@@ -849,7 +859,7 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     await commitReset("memory reviewed");
     await expectStopped(mainSession);
     expect(cloneSession.stopped).toBe(false);
-    expectStatePresisted();
+    expectStatePersisted();
 
     // 2. Re-wake main bot and run `agent:reset` -> live clone STILL untouched!
     pushWake({ launchId: "launch-main-2", config: namedCfg("codex", "gpt-5"), latestSeq: 2 });
@@ -917,7 +927,7 @@ describe("createDaemon local clones E2E + simplified parent lifecycle", () => {
     // 4. `agent:stop` hibernates live clones (stops CLI sessions, preserves handles, .clones.json, .alook/)
     pushFrame("agent:stop");
     await expectStopped(resumedAfterConfigUpdate);
-    expectStatePresisted();
+    expectStatePersisted();
 
     // Re-wake main bot after pause: both handles remain in members, and messaging clone1 lazy-resumes its session!
     pushWake({ launchId: "launch-main-5", config: namedCfg("claude", "claude-opus-4-6", 4), latestSeq: 3 });
@@ -1912,8 +1922,8 @@ describe("createDaemon — merge local clones working status and token usage int
       daemonSessionFactory: createFakeSessionFactory({
         autoComplete: true,
         prefixFor: () => "direct",
-        onCreated: ({ runtimeConfig }) => {
-          opened.push(`bot-direct:${runtimeConfig?.runtime ?? "none"}`);
+        onCreated: ({ agentId, runtimeConfig }) => {
+          opened.push(`${agentId}:${runtimeConfig?.runtime ?? "none"}`);
         },
       }),
       getBot: () => makeBot({

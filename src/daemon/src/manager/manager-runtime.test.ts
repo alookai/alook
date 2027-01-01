@@ -575,28 +575,29 @@ describe("AgentProcessManager returned input responsibility", () => {
   it(
     "requeues a proven-unsent input ahead of unsent work, keeps its identity, and ignores an old attempt",
     async () => {
-    const { mgr, session, send, stop } = await bootRootTurn({ id: "A", seq: 1, text: "root" });
-    mgr.deliver("a1", { id: "B", seq: 2, text: "extra" });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-    const original = send.mock.calls[0]![0];
-    const returned = makeReturnedEvent(original, { commandId: "B" });
-    await session.pushAgentEvent(returned);
-    expect(stop).not.toHaveBeenCalled();
-    expect(mgr.snapshot().agents.a1.turnActive).toBe(true);
-    mgr.deliver("a1", { id: "C", seq: 3, text: "later" });
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(mgr.snapshot().agents.a1.inbox.map((input) => input.id)).toEqual(["B", "C"]);
-    await completeTurn(session, { commandIds: ["A"] });
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
-    const retried = send.mock.calls[1]![0];
-    expect(retried).toMatchObject({ id: "B", text: original.text, sequence: 2 });
-    expect(retried.attemptId).not.toBe(returned.input.attemptId);
-    expect(send.mock.calls[2]![0].id).toBe("C");
-    await session.pushAgentEvent(returned);
-    expect(mgr.snapshot().agents.a1.inbox).toEqual([]);
-    expect(send).toHaveBeenCalledTimes(3);
-    await mgr.stopAll();
-  });
+      const { mgr, session, send, stop } = await bootRootTurn({ id: "A", seq: 1, text: "root" });
+      mgr.deliver("a1", { id: "B", seq: 2, text: "extra" });
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      const original = send.mock.calls[0]![0];
+      const returned = makeReturnedEvent(original, { commandId: "B" });
+      await session.pushAgentEvent(returned);
+      expect(stop).not.toHaveBeenCalled();
+      expect(mgr.snapshot().agents.a1.turnActive).toBe(true);
+      mgr.deliver("a1", { id: "C", seq: 3, text: "later" });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(mgr.snapshot().agents.a1.inbox.map((input) => input.id)).toEqual(["B", "C"]);
+      await completeTurn(session, { commandIds: ["A"] });
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+      const retried = send.mock.calls[1]![0];
+      expect(retried).toMatchObject({ id: "B", text: original.text, sequence: 2 });
+      expect(retried.attemptId).not.toBe(returned.input.attemptId);
+      expect(send.mock.calls[2]![0].id).toBe("C");
+      await session.pushAgentEvent(returned);
+      expect(mgr.snapshot().agents.a1.inbox).toEqual([]);
+      expect(send).toHaveBeenCalledTimes(3);
+      await mgr.stopAll();
+    },
+  );
 
   it("does not replay or reorder C that was already admitted before B returned", async () => {
     const { mgr, session, send } = await bootRootTurn();
@@ -840,58 +841,59 @@ describe("AgentProcessManager — idle memory maintenance", () => {
   it.each([false, true])(
     "forgets old session and wakes a fresh session with concise prompt (hibernated=%s), clearing dirty only on commit",
     async (hibernated) => {
-    let forgotten = false;
-    const forgetSession = vi.fn(() => {
-      forgotten = true;
-      return true;
-    });
-    const { mgr, first, fresh, factory, stopFirst, sendFirst, tick, startFresh } = await bootMaintenancePair(
-      "maintenance",
-      {
-        sessionId: "saved-session",
-        msg: { id: "first", text: "original" },
-        hibernated,
-        timeline: timelineStub({
-          setSession: () => true,
-          forgetSession,
-          resumeSessionId: () => (forgotten ? null : "saved-session"),
-        }),
-      },
-    );
-    tick(1_000);
-    tick(1_001);
-    expect(forgetSession).toHaveBeenCalledWith("a1", "reset_session", "saved-session");
-    expect(sendFirst).not.toHaveBeenCalled();
-    expect(mgr.snapshot().agents.a1).toMatchObject({
-      sessionId: null,
-      memoryMaintenanceDirty: true,
-      memoryMaintenanceInFlight: true,
-    });
-    if (!hibernated) {
-      await vi.waitFor(() => expect(stopFirst).toHaveBeenCalledOnce());
-      await fireExit(first);
-    }
-    expect(factory).toHaveBeenCalledTimes(2);
-    // Brand-new empty session: NEVER resumes old expired-cache sessionId.
-    expect(factory.mock.calls[1][0].ctx.config.sessionId).toBeUndefined();
-    expectMaintPrompt(factory.mock.calls[1][0].ctx.prompt);
-    await startFresh("fresh-session");
-    // Before commit, dirty and inFlight remain true.
-    expect(mgr.snapshot().agents.a1).toMatchObject({
-      sessionId: "fresh-session",
-      memoryMaintenanceDirty: true,
-      memoryMaintenanceInFlight: true,
-    });
-    // Bot runs `commit --no-reset`: clears dirty & inFlight and stays awake in fresh-session.
-    mgr.notifyMemoryCommitted("a1");
-    await fireTurnEnd(fresh, "fresh-session");
-    expect(mgr.snapshot().agents.a1).toMatchObject({
-      sessionId: "fresh-session",
-      memoryMaintenanceDirty: false,
-      memoryMaintenanceInFlight: false,
-      memoryMaintenanceBlocked: false,
-    });
-  });
+      let forgotten = false;
+      const forgetSession = vi.fn(() => {
+        forgotten = true;
+        return true;
+      });
+      const { mgr, first, fresh, factory, stopFirst, sendFirst, tick, startFresh } = await bootMaintenancePair(
+        "maintenance",
+        {
+          sessionId: "saved-session",
+          msg: { id: "first", text: "original" },
+          hibernated,
+          timeline: timelineStub({
+            setSession: () => true,
+            forgetSession,
+            resumeSessionId: () => (forgotten ? null : "saved-session"),
+          }),
+        },
+      );
+      tick(1_000);
+      tick(1_001);
+      expect(forgetSession).toHaveBeenCalledWith("a1", "reset_session", "saved-session");
+      expect(sendFirst).not.toHaveBeenCalled();
+      expect(mgr.snapshot().agents.a1).toMatchObject({
+        sessionId: null,
+        memoryMaintenanceDirty: true,
+        memoryMaintenanceInFlight: true,
+      });
+      if (!hibernated) {
+        await vi.waitFor(() => expect(stopFirst).toHaveBeenCalledOnce());
+        await fireExit(first);
+      }
+      expect(factory).toHaveBeenCalledTimes(2);
+      // Brand-new empty session: NEVER resumes old expired-cache sessionId.
+      expect(factory.mock.calls[1][0].ctx.config.sessionId).toBeUndefined();
+      expectMaintPrompt(factory.mock.calls[1][0].ctx.prompt);
+      await startFresh("fresh-session");
+      // Before commit, dirty and inFlight remain true.
+      expect(mgr.snapshot().agents.a1).toMatchObject({
+        sessionId: "fresh-session",
+        memoryMaintenanceDirty: true,
+        memoryMaintenanceInFlight: true,
+      });
+      // Bot runs `commit --no-reset`: clears dirty & inFlight and stays awake in fresh-session.
+      mgr.notifyMemoryCommitted("a1");
+      await fireTurnEnd(fresh, "fresh-session");
+      expect(mgr.snapshot().agents.a1).toMatchObject({
+        sessionId: "fresh-session",
+        memoryMaintenanceDirty: false,
+        memoryMaintenanceInFlight: false,
+        memoryMaintenanceBlocked: false,
+      });
+    },
+  );
 
   it("blocks maintenance without infinite loop when fresh maintenance turn finishes without calling commit", async () => {
     const { mgr, fresh, factory, tick, startFresh } = await bootMaintenancePair("maint-no-commit", {
@@ -1066,8 +1068,12 @@ describe("AgentProcessManager runtime config revisions", () => {
     const oldStop = vi.spyOn(oldSession, "stop");
     const oldSend = vi.spyOn(oldSession, "send");
     const replacementStart = vi.spyOn(replacementSession, "start");
-    const expectFallbackRestart = async (expectedMsg: { id: string; text: string }) => {
-      await vi.waitFor(() => expect(oldStop).toHaveBeenCalledTimes(1));
+    const expectFallbackRestart = async (
+      expectedMsg: { id: string; text: string },
+      opts: { syncStop?: boolean } = {},
+    ) => {
+      if (opts.syncStop) expect(oldStop).toHaveBeenCalledTimes(1);
+      else await vi.waitFor(() => expect(oldStop).toHaveBeenCalledTimes(1));
       expect(oldSend).not.toHaveBeenCalled();
       await fireExit(oldSession, { reason: "requested", code: 0, signal: null });
       await vi.waitFor(() => expect(factory).toHaveBeenCalledTimes(2));
@@ -1222,7 +1228,7 @@ describe("AgentProcessManager runtime config revisions", () => {
 
     pendingUpdate.reject(new Error("idle settings exploded"));
     await expect(updating).resolves.toBe("saved_for_start");
-    await expectFallbackRestart({ id: "queued-idle-throw", text: "must survive" });
+    await expectFallbackRestart({ id: "queued-idle-throw", text: "must survive" }, { syncStop: true });
   });
 
   it("keeps queued work behind the revision barrier when a live apply throws", async () => {
@@ -3770,7 +3776,7 @@ describe("AgentProcessManager — stopped delivery and original inputs", () => {
       expect(mgr.snapshot().agents.a1).toMatchObject(
         { turnActive: true, inbox: [], execution: { sessionInstanceId: "throw-old" } },
       );
-    expectAuditError(onBotAuditEvent, "send_failed");
+      expectAuditError(onBotAuditEvent, "send_failed");
       mgr.deliver("a1", { id: "newer", seq: 4, text: "newer" });
       expect(first.send).toHaveBeenCalledTimes(3);
       await first.fire("runtime_event", { kind: "turn_end" });
@@ -4657,26 +4663,27 @@ describe("B1 red gate — exact-once terminal matrix", () => {
   it(
     "does not expire a driver-acknowledged queued admission while the active root keeps making progress",
     () => withFakeTimers(async () => {
-    const { mgr, session, rows, clock } = await bootStallB1();
-    makeQueuedSend(session, "runtime_busy", { emitEvent: true });
+      const { mgr, session, rows, clock } = await bootStallB1();
+      makeQueuedSend(session, "runtime_busy", { emitEvent: true });
 
-    clock.set(10);
-    mgr.deliver("a1", { id: "next", seq: 2, text: "next" });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
+      clock.set(10);
+      mgr.deliver("a1", { id: "next", seq: 2, text: "next" });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
 
-    clock.set(55);
-    await session.pushAgentEvent({ type: "internal_progress", turnId: "root-turn", source: "codex" });
-    await clock.advance(70);
+      clock.set(55);
+      await session.pushAgentEvent({ type: "internal_progress", turnId: "root-turn", source: "codex" });
+      await clock.advance(70);
 
-    expect(mgr.snapshot().agents.a1.status).toBe("running");
-    expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
-    expect(session.stop).not.toHaveBeenCalled();
-    expect(hasEffectRow(rows, "expire_admission")).toBe(false);
+      expect(mgr.snapshot().agents.a1.status).toBe("running");
+      expect(mgr.snapshot().agents.a1.pendingAdmissions).toHaveLength(1);
+      expect(session.stop).not.toHaveBeenCalled();
+      expect(hasEffectRow(rows, "expire_admission")).toBe(false);
 
-    await mgr.stopAll();
-  }));
+      await mgr.stopAll();
+    }),
+  );
 
   it("does not terminate a long tool wait hidden by a next-turn queue, but resumes ordinary stall detection", () => withFakeTimers(async () => {
     let deliveryPhase: "working" | "tool_wait" | "next_turn_queued" = "working";
@@ -5153,7 +5160,10 @@ describe("native background session activity", () => {
 describe("JIT pre-delivery unread preparation", () => {
   const jitManagers: AgentProcessManager[] = [];
   afterEach(async () => {
-    while (jitManagers.length > 0) await jitManagers.pop()!.stopAll();
+    const pending = jitManagers.splice(0);
+    const results = await Promise.allSettled(pending.map((m) => m.stopAll()));
+    const rejected = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (rejected) throw rejected.reason;
   });
   const trackJit = <T extends AgentProcessManager>(mgr: T): T => {
     jitManagers.push(mgr);
@@ -5293,7 +5303,10 @@ describe("JIT pre-delivery unread preparation", () => {
     const { mgr } = b1Manager({
       launchId: null,
       sessionFactory: () => Object.assign({}, session, {
-        start: () => (mode === "throw" ? (() => { throw error; })() : Promise.reject(error)),
+        start: () => {
+          if (mode === "throw") throw error;
+          return Promise.reject(error);
+        },
       }),
       onUnreadDropped: (_id, lid) => { if (lid) dropped.push(lid); },
       ...managerOpts,
