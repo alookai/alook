@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   startImQr: vi.fn(),
   connectEmail: vi.fn(),
   startingQrTriggerId: null as string | null,
+  updating: false,
   qrState: null as BotImQrStatusResponse | null,
   imQrStatusCalls: [] as Array<[string, string | null, boolean]>,
   deliveries: [] as BotWebhookDelivery[],
@@ -64,7 +65,7 @@ vi.mock("@/hooks/community/use-bot-webhooks", () => ({
     startImQr: mocks.startImQr,
     connectEmail: mocks.connectEmail,
     creating: false,
-    updating: false,
+    updating: mocks.updating,
     deleting: false,
     testing: false,
     connectingEmail: false,
@@ -296,6 +297,7 @@ describe("BotWebhooksSheet", () => {
     mocks.isError = false
     mocks.isFetching = false
     mocks.startingQrTriggerId = null
+    mocks.updating = false
     mocks.qrState = null
     mocks.imQrStatusCalls = []
     mocks.deliveries = []
@@ -367,6 +369,9 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(view.getByRole("button", { name: "Copy Trigger link" }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://alook.ai/api/webhooks/bot/tok_secret_123"))
 
+    fireEvent.click(view.getByRole("button", { name: "Done" }))
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+    expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument()
     fireEvent.click(view.getByRole("button", { name: "Done" }))
     fireEvent.click(view.getByRole("button", { name: "I've saved them" }))
     expect(view.queryByTestId(tid.botWebhookCredentialsPanel)).not.toBeInTheDocument()
@@ -786,6 +791,9 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByTestId(tid.botWebhookUrlValue)).toHaveValue("https://alook.ai/api/webhooks/bot/tok_rotated_456")
 
     fireEvent.click(view.getByRole("button", { name: "Done" }))
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+    expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "Done" }))
     fireEvent.click(view.getByRole("button", { name: "I've saved them" }))
 
     fireEvent.click(view.getByTestId(tid.botWebhookDelete("wh_1")))
@@ -895,6 +903,9 @@ describe("BotWebhooksSheet", () => {
     })
 
     // Dismiss reveal and verify card displays configured filter badges (with +N overflow)
+    fireEvent.click(view.getByRole("button", { name: "Done" }))
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+    expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument()
     fireEvent.click(view.getByRole("button", { name: "Done" }))
     fireEvent.click(view.getByRole("button", { name: "I've saved them" }))
     mocks.webhooks = [
@@ -1023,6 +1034,9 @@ describe("BotWebhooksSheet", () => {
       coalesce: { windowSec: 60, keyPath: "workflow_run.name" },
     })
 
+    fireEvent.click(view.getByRole("button", { name: "Done" }))
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+    expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument()
     fireEvent.click(view.getByRole("button", { name: "Done" }))
     fireEvent.click(view.getByRole("button", { name: "I've saved them" }))
 
@@ -1940,5 +1954,185 @@ describe("BotWebhooksSheet", () => {
     await waitFor(() =>
       expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_email_trigger_err_verify_password()),
     )
+  })
+
+  it("R2 P1-1/P1-2/P1-3/P1-5/P1-6/P2-2: i18n keys, scope summary, status tones, Lark edit, live snapshot", () => {
+    // 1. P1-1 & P2-2 in zh-CN: dedicated trigger keys (never invite people / chat feed / running task)
+    setLocale("zh-CN", { reload: false })
+    const zhHook = webhookItem({
+      id: "wh_zh_1",
+      name: "GitHub Alerts",
+      provider: "github",
+      eventFilter: ["push", "release.published"],
+    })
+    mocks.webhooks = [zhHook]
+    const zhView = renderSheet()
+    fireEvent.click(zhView.getByTestId(tid.botWebhooksCreateOpen))
+    const moreAppsExpected = m.community_bots_trigger_more_apps_count({ count: 10 })
+    const inviteMorePeople = m.community_social_invite_more_count({ count: 10 })
+    expect(moreAppsExpected).not.toBe(inviteMorePeople)
+    const moreBtn = zhView.getByRole("button", { name: new RegExp(m.community_bots_trigger_more_apps()) })
+    expect(moreBtn).toHaveTextContent(moreAppsExpected)
+    expect(moreBtn).not.toHaveTextContent(inviteMorePeople)
+    fireEvent.click(zhView.getByRole("button", { name: m.home_demo_triggers() }))
+
+    fireEvent.click(zhView.getByTestId(tid.botWebhookEdit("wh_zh_1")))
+    const statusCard = zhView.container.querySelector('[data-slot="trigger-status-card"]')!
+    const enabledStatus = m.community_bots_trigger_status_enabled()
+    const runningTaskStatus = m.community_bots_tasks_active()
+    expect(enabledStatus).not.toBe(runningTaskStatus)
+    expect(statusCard).toHaveTextContent(enabledStatus)
+    expect(statusCard).not.toHaveTextContent(runningTaskStatus)
+    expect(statusCard.querySelector('[data-status-tone="online"]')).not.toBeNull()
+    const filterBtn = zhView.getByTestId(tid.botWebhookEventFilterToggle)
+    const eventsSummary = m.community_bots_trigger_summary_events_count({ count: 2 })
+    const chatActivitySummary = m.community_messages_fold_event_show_many({ count: 2 })
+    expect(eventsSummary).not.toBe(chatActivitySummary)
+    expect(filterBtn).toHaveTextContent(eventsSummary)
+    expect(filterBtn).not.toHaveTextContent(chatActivitySummary)
+    fireEvent.click(filterBtn)
+    expect(zhView.getByLabelText(m.common_label_name())).toBeInTheDocument()
+    zhView.unmount()
+    setLocale("en", { reload: false })
+
+    // 2. P1-2: default Gmail create & empty-allowlist edit never say "All senders"
+    mocks.webhooks = []
+    const scopeView = renderSheet()
+    fireEvent.click(scopeView.getByTestId(tid.botTriggersTab("email")))
+    fireEvent.click(scopeView.getByTestId(tid.botWebhookProviderSelect("gmail")))
+    const createFiltersBtn = scopeView.getByRole("button", { name: /Mail filters & name/i })
+    expect(createFiltersBtn).toHaveTextContent(m.community_bots_trigger_allowed_senders_only())
+    expect(createFiltersBtn).not.toHaveTextContent(m.community_bots_email_summary_all_senders())
+    fireEvent.click(createFiltersBtn)
+    fireEvent.click(scopeView.getByTestId(tid.botEmailReadScope("folder")))
+    expect(createFiltersBtn).toHaveTextContent(m.community_bots_email_summary_all_senders())
+    scopeView.unmount()
+
+    // 3. P1-3: canonical status tones & auto-expanded creds across Webhook/IM/Gmail
+    const cases: Array<{
+      item: BotWebhookSummary
+      expectedLabel: string
+      expectedTone: "muted" | "warning" | "destructive"
+      autoExpandsCreds?: boolean
+    }> = [
+      {
+        item: webhookItem({ id: "wh_p", name: "Paused Hook", connectionStatus: "paused", enabled: false }),
+        expectedLabel: m.community_bots_local_triggers_status_paused(),
+        expectedTone: "muted",
+      },
+      {
+        item: webhookItem({ id: "wh_off", name: "Offline Hook", connectionStatus: "machine_offline" }),
+        expectedLabel: m.community_bots_trigger_status_offline(),
+        expectedTone: "warning",
+      },
+      {
+        item: webhookItem({
+          id: "wh_sr", name: "Stripe Setup", provider: "stripe",
+          hasSigningSecret: false, connectionStatus: "setup_required",
+        }),
+        expectedLabel: m.community_bots_trigger_status_finish_setup(),
+        expectedTone: "warning",
+        autoExpandsCreds: true,
+      },
+      {
+        item: webhookItem({
+          id: "wh_er", name: "Stripe Error", provider: "stripe",
+          hasSigningSecret: true, connectionStatus: "error",
+        }),
+        expectedLabel: m.tools_audit_error(),
+        expectedTone: "destructive",
+        autoExpandsCreds: true,
+      },
+      {
+        item: webhookItem({
+          id: "em_p", name: "Gmail Paused", provider: "gmail", category: "email",
+          transport: "daemon_poll", connectionStatus: "paused", enabled: false, accountEmail: "p@gmail.com",
+        }),
+        expectedLabel: m.community_bots_local_triggers_status_paused(),
+        expectedTone: "muted",
+      },
+      {
+        item: webhookItem({
+          id: "em_off", name: "Gmail Offline", provider: "gmail", category: "email",
+          transport: "daemon_poll", connectionStatus: "machine_offline", accountEmail: "o@gmail.com",
+        }),
+        expectedLabel: m.community_bots_trigger_status_offline(),
+        expectedTone: "warning",
+      },
+      {
+        item: webhookItem({
+          id: "em_er", name: "Gmail Error", provider: "gmail", category: "email",
+          transport: "daemon_poll", connectionStatus: "error", accountEmail: "e@gmail.com",
+        }),
+        expectedLabel: m.tools_audit_error(),
+        expectedTone: "destructive",
+      },
+    ]
+    for (const entry of cases) {
+      mocks.webhooks = [entry.item]
+      const v = render(
+        <BotWebhooksSheet
+          bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: entry.item }}
+        />,
+      )
+      const toneEl = v.container.querySelector(`[data-status-tone="${entry.expectedTone}"]`)
+      expect(toneEl).not.toBeNull()
+      expect(toneEl).toHaveTextContent(entry.expectedLabel)
+      if (entry.autoExpandsCreds) {
+        expect(v.getByTestId(tid.botWebhookExternalSecretInput)).toBeInTheDocument()
+      }
+      v.unmount()
+    }
+
+    // 4. P1-5: Editing a Lark trigger (provider: "feishu", region: "global") uses Lark copy
+    const larkTrigger = imItem({
+      id: "im_lark_edit",
+      name: "Lark Alerts",
+      provider: "feishu",
+      region: "global",
+      feishuAppId: "cli_lark_99",
+    })
+    mocks.webhooks = [larkTrigger]
+    const larkView = render(
+      <BotWebhooksSheet
+        bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "edit", webhook: larkTrigger }}
+      />,
+    )
+    expect(larkView.getByRole("heading", { name: "Edit Lark" })).toBeInTheDocument()
+    fireEvent.click(larkView.getByRole("button", { name: m.community_bots_trigger_update_credentials() }))
+    expect(larkView.getByPlaceholderText("Paste Lark App Secret")).toBeInTheDocument()
+    expect(larkView.queryByPlaceholderText("Paste Feishu App Secret")).toBeNull()
+    larkView.unmount()
+
+    // 5. P1-6 & P2-3: Background webhook refresh updates live status without falsely dirtying untouched edit form,
+    //    and pending=true shows Saving… on submit button.
+    const liveInitial = webhookItem({ id: "wh_live", name: "Live CI", connectionStatus: "connected" })
+    mocks.webhooks = [liveInitial]
+    const liveView = renderSheet()
+    fireEvent.click(liveView.getByTestId(tid.botWebhookEdit("wh_live")))
+    expect(liveView.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
+    expect(liveView.container.querySelector('[data-status-tone="online"]')).not.toBeNull()
+
+    mocks.webhooks = [{
+      ...liveInitial,
+      name: "Renamed Remotely",
+      connectionStatus: "machine_offline",
+      lastTriggeredAt: "2027-01-01T00:00:00.000Z",
+    }]
+    liveView.rerenderSheet()
+    expect(liveView.container.querySelector('[data-status-tone="warning"]')).toHaveTextContent(
+      m.community_bots_trigger_status_offline(),
+    )
+    expect(liveView.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
+    mocks.updating = true
+    liveView.rerenderSheet()
+    expect(liveView.getByTestId(tid.botWebhookSubmit)).toHaveTextContent(m.community_settings_saving())
+    mocks.updating = false
+    liveView.rerenderSheet()
+
+    fireEvent.click(liveView.getByRole("button", { name: "Cancel" }))
+    expect(liveView.queryByText("Discard unsaved changes?")).toBeNull()
+    expect(liveView.queryByTestId(tid.botWebhookSubmit)).toBeNull()
+    liveView.unmount()
   })
 })

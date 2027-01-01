@@ -60,6 +60,8 @@ describe("shared Privacy policy", () => {
     expect(html).toContain("Limited Use requirements")
     expect(html).toContain("train generalized AI or machine learning models")
     expect(html).toContain("stored encrypted exclusively on Your own device")
+    expect(html).toContain("Full email bodies stay on Your machine")
+    expect(html).toContain("bounded trigger delivery metadata, truncated send-approval previews")
   })
 
   it("places analytics preferences after the policy content only when enabled", () => {

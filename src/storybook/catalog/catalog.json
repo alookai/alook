@@ -13998,6 +13998,18 @@
       "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
     },
     {
+      "id": "web-business-bot-email-triggers--gmail-edit-mobile",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Gmail Edit Mobile",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--webhook-create-git-hub-mobile",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Webhook Create Git Hub Mobile",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
       "id": "web-business-boterrorcard--with-model-and-scope",
       "title": "Web/Business/BotErrorCard",
       "name": "With Model And Scope",

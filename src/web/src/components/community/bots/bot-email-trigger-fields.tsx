@@ -31,6 +31,7 @@ import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 import { DisclosureToggle, SetupStepsList, TRIGGER_CONTROL_CLASS as control } from "./bot-trigger-shared"
+import { getTriggerStatusBadge, type TriggerStatusTone } from "./bot-triggers-list-panel"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
 interface EmailTriggerDraft {
@@ -213,9 +214,11 @@ const getReadScopeOptions = (): readonly PolicyOption<EmailReadScope>[] => [
 function formatMailFiltersSummary(draft: EmailTriggerDraft): string {
   const folder = formatEmailFolderLabel(draft.folderOrLabel)
   const senders = parseAllowedSendersInput(draft.allowedSendersText)
-  const senderSummary = draft.readScope === "folder" || senders.length === 0
+  const senderSummary = draft.readScope === "folder"
     ? m.community_bots_email_summary_all_senders()
-    : m.community_bots_email_summary_senders_count({ count: senders.length })
+    : senders.length > 0
+      ? m.community_bots_email_summary_senders_count({ count: senders.length })
+      : m.community_bots_trigger_allowed_senders_only()
   return `${folder} · ${m.community_bots_email_summary_new_mail()} · ${senderSummary}`
 }
 
@@ -355,15 +358,25 @@ export function EmailAccountCredentialInputs({
   )
 }
 
+const STATUS_TONE_CLASS: Record<TriggerStatusTone, { text: string; dot: string; card: string }> = {
+  online: { text: "text-approval-pass", dot: "bg-status-online", card: "bg-muted/40" },
+  warning: { text: "text-warning", dot: "bg-warning", card: "bg-warning/10" },
+  destructive: { text: "text-destructive", dot: "bg-destructive", card: "bg-destructive/10" },
+  muted: { text: "text-muted-foreground", dot: "bg-muted-foreground/45", card: "bg-muted/40" },
+}
+
+export const triggerStatusCardClass = (tone: TriggerStatusTone): string => STATUS_TONE_CLASS[tone].card
+
 export function TriggerStatusHeader({
-  provider, title, meta, statusLabel, warning = false,
+  provider, title, meta, statusLabel, tone,
 }: {
   provider: BotWebhookProvider
   title: string
   meta?: ReactNode
   statusLabel: string
-  warning?: boolean
+  tone: TriggerStatusTone
 }) {
+  const styles = STATUS_TONE_CLASS[tone]
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -372,15 +385,10 @@ export function TriggerStatusHeader({
         {meta}
       </div>
       <span
-        className={cn(
-          "inline-flex shrink-0 items-center gap-1.5 text-xs leading-snug font-medium",
-          warning ? "text-warning" : "text-approval-pass",
-        )}
+        data-status-tone={tone}
+        className={cn("inline-flex shrink-0 items-center gap-1.5 text-xs leading-snug font-medium", styles.text)}
       >
-        <span
-          aria-hidden="true"
-          className={cn("size-1.5 shrink-0 rounded-full", warning ? "bg-warning" : "bg-status-online")}
-        />
+        <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", styles.dot)} />
         <span>{statusLabel}</span>
       </span>
     </div>
@@ -388,10 +396,11 @@ export function TriggerStatusHeader({
 }
 
 function ConnectedAppPasswordCard({
-  accountEmail, connectionStatus, alreadyConnected, draft, onChange, disabled,
+  accountEmail, connectionStatus, enabled, alreadyConnected, draft, onChange, disabled,
 }: {
   accountEmail: string
-  connectionStatus?: BotWebhookSummary["connectionStatus"]
+  connectionStatus: BotWebhookSummary["connectionStatus"]
+  enabled: boolean
   alreadyConnected: boolean
   draft: EmailTriggerDraft
   onChange: (next: EmailTriggerDraft) => void
@@ -400,13 +409,7 @@ function ConnectedAppPasswordCard({
   const needsCreds =
     connectionStatus === "error" || connectionStatus === "setup_required" || connectionStatus === "session_expired"
   const [updatePasswordOpen, setUpdatePasswordOpen] = useState(needsCreds)
-  const statusLabel = connectionStatus === "error"
-    ? m.tools_audit_error()
-    : connectionStatus === "session_expired"
-      ? m.community_bots_trigger_status_expired()
-      : needsCreds
-        ? m.community_bots_trigger_status_finish_setup()
-        : m.community_bots_trigger_connected()
+  const badge = getTriggerStatusBadge({ category: "email", enabled, connectionStatus })
   const pillClass = [
     "inline-flex shrink-0 items-center rounded-full bg-background/85 px-2 py-0.5",
     "text-xs leading-snug font-normal text-muted-foreground",
@@ -415,10 +418,10 @@ function ConnectedAppPasswordCard({
   return (
     <div
       data-slot="gmail-account-card"
-      className={cn("rounded-xl px-3.5 py-3", needsCreds ? "bg-warning/10" : "bg-muted/40")}
+      className={cn("rounded-xl px-3.5 py-3", triggerStatusCardClass(badge.tone))}
     >
       <TriggerStatusHeader
-        provider="gmail" title={accountEmail} warning={needsCreds} statusLabel={statusLabel}
+        provider="gmail" title={accountEmail} tone={badge.tone} statusLabel={badge.label}
         meta={<span className={pillClass}>{m.community_bots_webhook_provider_secret_app_password()}</span>}
       />
       <div className="mt-1.5 flex flex-col gap-2">
@@ -443,7 +446,7 @@ function ConnectedAppPasswordCard({
 
 export function BotEmailTriggerFields({
   botName, draft, onChange, isEdit, alreadyConnected, disabled,
-  connectionStatus, defaultFiltersOpen = false, nameField,
+  connectionStatus, enabled, defaultFiltersOpen = false, nameField,
 }: {
   botName: string
   draft: EmailTriggerDraft
@@ -451,7 +454,8 @@ export function BotEmailTriggerFields({
   isEdit: boolean
   alreadyConnected: boolean
   disabled: boolean
-  connectionStatus?: BotWebhookSummary["connectionStatus"]
+  connectionStatus: BotWebhookSummary["connectionStatus"]
+  enabled: boolean
   defaultFiltersOpen?: boolean
   nameField?: ReactNode
 }) {
@@ -462,7 +466,7 @@ export function BotEmailTriggerFields({
     <div className="space-y-6">
       {isEdit ? (
         <ConnectedAppPasswordCard
-          accountEmail={accountEmail} connectionStatus={connectionStatus}
+          accountEmail={accountEmail} connectionStatus={connectionStatus} enabled={enabled}
           alreadyConnected={alreadyConnected} draft={draft} onChange={onChange} disabled={disabled}
         />
       ) : (

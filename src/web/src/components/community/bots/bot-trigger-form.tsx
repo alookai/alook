@@ -23,17 +23,18 @@ import { getErrorMessage } from "@/lib/api/client"
 import { getWebhookProviderCopy } from "@/lib/community/bots/webhook-provider-copy"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
+import { cn } from "@/lib/utils"
 import {
   DisclosureToggle, ImProviderCredentialFields, MonoInputField, SetupStepsList, TRIGGER_CONTROL_CLASS,
 } from "./bot-trigger-shared"
-import { effectiveWebhookProvider } from "./bot-triggers-list-panel"
+import { effectiveWebhookProvider, getTriggerStatusBadge } from "./bot-triggers-list-panel"
 import {
   BotWebhookFilterFields, createWebhookFilterDraft, isCoalesceDraftDirty,
   isPayloadFilterDraftDirty, isWebhookFilterDraftDirty, parseEventFilterInput, serializeWebhookFilterDraft,
 } from "./bot-webhook-filter-fields"
 import {
   BotEmailTriggerFields, PolicyRadioGroup, TriggerStatusHeader, createEmailTriggerDraft,
-  isEmailTriggerDraftDirty, parseAllowedSendersInput, validateEmailTriggerDraft,
+  isEmailTriggerDraftDirty, parseAllowedSendersInput, triggerStatusCardClass, validateEmailTriggerDraft,
 } from "./bot-email-trigger-fields"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
@@ -76,13 +77,14 @@ type TriggerFormSubmitProps =
     }
 
 export function BotTriggerForm({
-  botName, provider, initialError = null, defaultEmailFiltersOpen = false,
+  botName, provider, initialError = null, defaultEmailFiltersOpen = false, liveStatus,
   pending, onDirtyChange, onChangeProvider, onCancel, ...submitProps
 }: {
   botName: string
   provider: BotWebhookProvider
   initialError?: string | null
   defaultEmailFiltersOpen?: boolean
+  liveStatus?: { connectionStatus: BotWebhookSummary["connectionStatus"]; enabled: boolean }
   pending: boolean
   onDirtyChange?: (dirty: boolean) => void
   onChangeProvider?: () => void
@@ -96,6 +98,11 @@ export function BotTriggerForm({
   const isEmail = meta.category === "email"
   const isWebhook = meta.category === "webhook"
   const isFeishuFamily = isFeishuFamilyProvider(effectiveProvider)
+  const activeConnectionStatus = liveStatus?.connectionStatus ?? webhook?.connectionStatus ?? "connected"
+  const activeEnabled = liveStatus?.enabled ?? webhook?.enabled ?? true
+  const needsCreds = Boolean(
+    webhook && ["error", "setup_required", "session_expired"].includes(activeConnectionStatus),
+  )
 
   const initial = useMemo(() => ({
     name: webhook ? webhook.name : providerCopy.label,
@@ -104,17 +111,17 @@ export function BotTriggerForm({
       botToken: "", signingSecret: "", feishuAppId: webhook?.feishuAppId ?? "",
       feishuAppSecret: "", feishuVerificationToken: "", feishuEncryptKey: "",
     } as ImCredsState,
-    accessPolicy: (webhook?.accessPolicy ?? defaultBotImAccessPolicy(provider)) as BotImAccessPolicy,
+    accessPolicy: (webhook?.accessPolicy ?? defaultBotImAccessPolicy(effectiveProvider)) as BotImAccessPolicy,
     allowedSendersText: (webhook?.allowedSenders ?? []).join("\n"),
     requireMentionInGroups: webhook?.requireMentionInGroups ?? true,
     eventFilterText: (webhook?.eventFilter ?? []).join(", "),
     filterDraft: createWebhookFilterDraft(webhook),
     emailDraft: createEmailTriggerDraft(webhook),
-  }), [provider, providerCopy.label, webhook])
+  }), [effectiveProvider, providerCopy.label, webhook])
 
   const [form, setForm] = useAtom(useCreateAtom(initial))
   const [ui, setUi] = useAtom(useCreateAtom({
-    editCredsOpen: false,
+    editCredsOpen: needsCreds,
     moreOptionsOpen: false,
     error: initialError as string | null,
     pendingLeaveAction: null as "cancel" | "change-provider" | null,
@@ -157,12 +164,12 @@ export function BotTriggerForm({
 
   const isEmailAlreadyConnected = Boolean(
     webhook && webhook.accountEmail?.trim()
-    && !["setup_required", "error", "session_expired"].includes(webhook.connectionStatus),
+    && !["setup_required", "error", "session_expired"].includes(activeConnectionStatus),
   )
 
   const displayNameField = (
     <div className="space-y-1.5">
-      <Label htmlFor="bot-webhook-name">{m.community_settings_profile_name_aria()}</Label>
+      <Label htmlFor="bot-webhook-name">{m.common_label_name()}</Label>
       <Input
         id="bot-webhook-name" data-testid={tid.botWebhookNameInput} className={control}
         value={form.name} onChange={(event) => patchForm("name", event.target.value)}
@@ -185,11 +192,11 @@ export function BotTriggerForm({
         },
         {
           value: "anyone",
-          warnWhenSelected: provider !== "wechat",
-          label: provider === "wechat"
+          warnWhenSelected: effectiveProvider !== "wechat",
+          label: effectiveProvider === "wechat"
             ? m.community_bots_webhook_scanned_account()
             : m.community_bots_webhook_anyone(),
-          description: provider === "wechat"
+          description: effectiveProvider === "wechat"
             ? m.community_bots_webhook_scanned_account_desc()
             : m.community_bots_webhook_anyone_desc(),
         },
@@ -199,14 +206,16 @@ export function BotTriggerForm({
 
   const imSendersCount = parseAllowedSendersInput(form.allowedSendersText).length
   const imSummary = form.accessPolicy === "anyone"
-    ? (provider === "wechat" ? m.community_bots_webhook_scanned_account() : m.community_bots_webhook_anyone())
+    ? (effectiveProvider === "wechat"
+        ? m.community_bots_webhook_scanned_account()
+        : m.community_bots_webhook_anyone())
     : imSendersCount > 0 ? m.community_bots_email_summary_senders_count({ count: imSendersCount })
       : m.community_bots_trigger_allowed_senders_only()
 
   const webhookEventCount = parseEventFilterInput(form.eventFilterText)?.length ?? 0
   const webhookRuleCount = form.filterDraft.payloadRules.length
   const webhookSummary = [
-    webhookEventCount > 0 ? m.community_messages_fold_event_show_many({ count: webhookEventCount })
+    webhookEventCount > 0 ? m.community_bots_trigger_summary_events_count({ count: webhookEventCount })
       : m.community_bots_trigger_summary_all_events(),
     ...(webhookRuleCount > 0
       ? [webhookRuleCount === 1
@@ -215,12 +224,13 @@ export function BotTriggerForm({
       : []),
   ].join(" · ")
 
-  const hasImCredInputs = provider === "telegram" || isFeishuFamilyProvider(provider) || provider === "slack"
+  const hasImCredInputs =
+    effectiveProvider === "telegram" || isFeishuFamily || effectiveProvider === "slack"
   const hasWebhookSecurityEdit =
     Boolean(webhook) && (meta.secretMode === "optional" || meta.secretMode === "external")
   const imCredFields = hasImCredInputs ? (
     <ImProviderCredentialFields
-      provider={provider as "telegram" | "feishu" | "lark" | "slack"}
+      provider={effectiveProvider as "telegram" | "feishu" | "lark" | "slack"}
       mode={webhook ? "card" : "sheet"} isEdit={Boolean(webhook)} disabled={pending} idPrefix="bot-im"
       hasOutboundCredentials={webhook?.hasOutboundCredentials} hasSigningSecret={webhook?.hasSigningSecret}
       testIds={IM_CRED_TEST_IDS} values={form.imCreds} onChange={updateImCred}
@@ -275,15 +285,17 @@ export function BotTriggerForm({
           const emailConnect = emailValidation?.ok ? emailValidation.connect : undefined
 
           if (!webhook && isIm) {
-            const credError = validateNewImCreds(provider, creds)
+            const credError = validateNewImCreds(effectiveProvider, creds)
             if (credError) return patchUi("error", credError)
           }
 
           const credPatch: Record<string, string> = {}
-          if ((meta.secretMode === "external" || provider === "slack") && creds.signingSecret) {
+          if ((meta.secretMode === "external" || effectiveProvider === "slack") && creds.signingSecret) {
             credPatch.signingSecret = creds.signingSecret
           }
-          if ((provider === "telegram" || provider === "slack") && creds.botToken) credPatch.botToken = creds.botToken
+          if ((effectiveProvider === "telegram" || effectiveProvider === "slack") && creds.botToken) {
+            credPatch.botToken = creds.botToken
+          }
           if (isFeishuFamily) {
             for (const k of FEISHU_CRED_KEYS) {
               if (creds[k]) credPatch[k] = creds[k]
@@ -349,7 +361,7 @@ export function BotTriggerForm({
                 <ChevronLeft className="size-4" aria-hidden />
               </IconButton>
             ) : null}
-            <WebhookProviderIcon provider={provider} className="size-5 shrink-0" />
+            <WebhookProviderIcon provider={effectiveProvider} className="size-5 shrink-0" />
             <h3 className="text-base leading-snug font-medium text-foreground">
               {webhook
                 ? m.community_bots_edit_title({ name: providerCopy.label })
@@ -358,7 +370,7 @@ export function BotTriggerForm({
                   : m.community_bots_webhook_new_provider({ provider: providerCopy.label })}
             </h3>
           </div>
-          {!webhook && provider === "wechat" ? (
+          {!webhook && effectiveProvider === "wechat" ? (
             <p className="text-xs leading-relaxed text-muted-foreground">{m.community_bots_webhook_wechat_desc()}</p>
           ) : null}
         </div>
@@ -367,55 +379,63 @@ export function BotTriggerForm({
           <BotEmailTriggerFields
             botName={botName} draft={form.emailDraft} onChange={(next) => patchForm("emailDraft", next)}
             isEdit={Boolean(webhook)} alreadyConnected={isEmailAlreadyConnected} disabled={pending}
-            connectionStatus={webhook?.connectionStatus}
+            connectionStatus={activeConnectionStatus} enabled={activeEnabled}
             defaultFiltersOpen={defaultEmailFiltersOpen} nameField={displayNameField}
           />
-        ) : webhook ? (
-          <div data-slot="trigger-status-card" className="rounded-xl bg-muted/40 px-3.5 py-3">
-            <TriggerStatusHeader
-              provider={effectiveProvider} title={webhook.name}
-              statusLabel={isIm ? m.community_bots_trigger_connected() : m.community_bots_tasks_active()}
-              meta={webhook.provider === "telegram" && webhook.botUsername ? (
-                <span className="text-xs leading-snug text-muted-foreground">
-                  @{webhook.botUsername.replace(/^@/, "")}
-                </span>
-              ) : undefined}
-            />
-            {hasImCredInputs || hasWebhookSecurityEdit ? (
-              <div className="mt-1.5 flex flex-col gap-2">
-                <DisclosureToggle
-                  open={ui.editCredsOpen} onToggle={() => patchUi("editCredsOpen", !ui.editCredsOpen)}
-                  label={hasImCredInputs
-                    ? m.community_bots_trigger_update_credentials()
-                    : m.community_bots_trigger_connection_security()}
-                  compact
-                />
-                {ui.editCredsOpen ? (
-                  <div className={hasImCredInputs ? "space-y-3 pt-1" : "space-y-4 pt-1"}>
-                    {hasImCredInputs ? imCredFields : meta.secretMode === "optional" ? webhookOptionalSecretField : (
-                      <>
-                        <MonoInputField
-                          id="bot-webhook-edit-secret"
-                          label={webhook.hasSigningSecret
-                            ? m.community_bots_webhook_replace_key_label()
-                            : m.community_bots_webhook_security_key_label()}
-                          testId={tid.botWebhookExternalSecretInput} value={form.imCreds.signingSecret}
-                          onChange={(value) => updateImCred("signingSecret", value)}
-                          maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
-                          placeholder={webhook.hasSigningSecret
-                            ? m.community_bots_webhook_key_keep_ph() : providerCopy.secretPlaceholder}
-                          disabled={pending} compact
-                        />
-                        <SetupStepsList label={providerCopy.label} steps={providerCopy.setupSteps} boxed />
-                      </>
-                    )}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        ) : hasImCredInputs ? (
-          <div className={provider === "telegram" ? "space-y-3" : "space-y-4"}>{imCredFields}</div>
+        ) : webhook ? (() => {
+          const statusBadge = getTriggerStatusBadge({
+            category: meta.category, enabled: activeEnabled, connectionStatus: activeConnectionStatus,
+          })
+          return (
+            <div
+              data-slot="trigger-status-card"
+              className={cn("rounded-xl px-3.5 py-3", triggerStatusCardClass(statusBadge.tone))}
+            >
+              <TriggerStatusHeader
+                provider={effectiveProvider} title={webhook.name}
+                statusLabel={statusBadge.label} tone={statusBadge.tone}
+                meta={webhook.provider === "telegram" && webhook.botUsername ? (
+                  <span className="text-xs leading-snug text-muted-foreground">
+                    @{webhook.botUsername.replace(/^@/, "")}
+                  </span>
+                ) : undefined}
+              />
+              {hasImCredInputs || hasWebhookSecurityEdit ? (
+                <div className="mt-1.5 flex flex-col gap-2">
+                  <DisclosureToggle
+                    open={ui.editCredsOpen} onToggle={() => patchUi("editCredsOpen", !ui.editCredsOpen)}
+                    label={hasImCredInputs
+                      ? m.community_bots_trigger_update_credentials()
+                      : m.community_bots_trigger_connection_security()}
+                    compact
+                  />
+                  {ui.editCredsOpen ? (
+                    <div className={hasImCredInputs ? "space-y-3 pt-1" : "space-y-4 pt-1"}>
+                      {hasImCredInputs ? imCredFields : meta.secretMode === "optional" ? webhookOptionalSecretField : (
+                        <>
+                          <MonoInputField
+                            id="bot-webhook-edit-secret"
+                            label={webhook.hasSigningSecret
+                              ? m.community_bots_webhook_replace_key_label()
+                              : m.community_bots_webhook_security_key_label()}
+                            testId={tid.botWebhookExternalSecretInput} value={form.imCreds.signingSecret}
+                            onChange={(value) => updateImCred("signingSecret", value)}
+                            maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
+                            placeholder={webhook.hasSigningSecret
+                              ? m.community_bots_webhook_key_keep_ph() : providerCopy.secretPlaceholder}
+                            disabled={pending} compact
+                          />
+                          <SetupStepsList label={providerCopy.label} steps={providerCopy.setupSteps} boxed />
+                        </>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          )
+        })() : hasImCredInputs ? (
+          <div className={effectiveProvider === "telegram" ? "space-y-3" : "space-y-4"}>{imCredFields}</div>
         ) : meta.secretMode === "optional" ? (
           webhookOptionalSecretField
         ) : isWebhook ? (
@@ -442,7 +462,7 @@ export function BotTriggerForm({
                 {displayNameField}
                 {isWebhook ? (
                   <BotWebhookFilterFields
-                    provider={provider} eventFilterText={form.eventFilterText}
+                    provider={effectiveProvider} eventFilterText={form.eventFilterText}
                     onEventFilterChange={(v) => patchForm("eventFilterText", v)}
                     draft={form.filterDraft} onChange={(v) => patchForm("filterDraft", v)} disabled={pending}
                   />
@@ -497,7 +517,7 @@ export function BotTriggerForm({
           >
             {pending ? m.community_settings_saving()
               : webhook ? m.community_settings_save_changes()
-                : provider === "wechat" ? m.community_bots_webhook_continue_qr()
+                : effectiveProvider === "wechat" ? m.community_bots_webhook_continue_qr()
                   : isIm || isEmail ? m.agents_detail_cta_connect({ name: providerCopy.label })
                     : m.community_bots_trigger_create_link_cta()}
           </Button>

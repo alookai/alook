@@ -19,7 +19,9 @@ import {
   community_bots_trigger_connect_im_heading,
 } from "#paraglide/messages/community_bots_trigger_connect_im_heading"
 import { community_bots_trigger_more_apps } from "#paraglide/messages/community_bots_trigger_more_apps"
-import { community_social_invite_more_count } from "#paraglide/messages/community_social_invite_more_count"
+import {
+  community_bots_trigger_more_apps_count,
+} from "#paraglide/messages/community_bots_trigger_more_apps_count"
 import {
   community_bots_trigger_outlook_coming_soon_title,
 } from "#paraglide/messages/community_bots_trigger_outlook_coming_soon_title"
@@ -181,19 +183,17 @@ export function BotTriggerProviderChooser({
       {header}
       <div className="space-y-2">
         {FEATURED_WEBHOOK_PROVIDERS.map(renderProviderRow)}
-        {EXTRA_WEBHOOK_PROVIDERS.length > 0 ? (
-          <div className="flex flex-col gap-2 pt-0.5">
-            <DisclosureToggle
-              open={moreAppsOpen}
-              onToggle={() => setMoreAppsOpen((open) => !open)}
-              label={community_bots_trigger_more_apps()}
-              summary={community_social_invite_more_count({ count: EXTRA_WEBHOOK_PROVIDERS.length })}
-            />
-            {moreAppsOpen ? (
-              <div className="space-y-2">{EXTRA_WEBHOOK_PROVIDERS.map(renderProviderRow)}</div>
-            ) : null}
-          </div>
-        ) : null}
+        <div className="flex flex-col gap-2 pt-0.5">
+          <DisclosureToggle
+            open={moreAppsOpen}
+            onToggle={() => setMoreAppsOpen((open) => !open)}
+            label={community_bots_trigger_more_apps()}
+            summary={community_bots_trigger_more_apps_count({ count: EXTRA_WEBHOOK_PROVIDERS.length })}
+          />
+          {moreAppsOpen ? (
+            <div className="space-y-2">{EXTRA_WEBHOOK_PROVIDERS.map(renderProviderRow)}</div>
+          ) : null}
+        </div>
       </div>
 
       <div className="space-y-2">

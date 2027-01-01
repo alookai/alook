@@ -3,18 +3,11 @@ import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { expect, waitFor } from "storybook/test"
 import { http } from "msw"
 import type { BotTriggerCategory, BotTriggerRequestPayload, BotWebhookDelivery, BotWebhookSummary, EmailSendApprovalEmbed } from "@alook/shared"
-import { ChevronLeft } from "@/components/icons/lucide"
 import { AgentAvatar } from "@/components/avatar"
-import { Button } from "@/components/ui/button"
-import { IconButton } from "@/components/ui/icon-button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { BotEmailTriggerFields, createEmailTriggerDraft } from "@/components/community/bots/bot-email-trigger-fields"
+import { BotTriggerForm } from "@/components/community/bots/bot-trigger-form"
 import { BotTriggerProviderChooser } from "@/components/community/bots/bot-trigger-provider-chooser"
 import { BotTriggerHistoryList, BotTriggersListPanel } from "@/components/community/bots/bot-triggers-list-panel"
-import { TRIGGER_CONTROL_CLASS as control } from "@/components/community/bots/bot-trigger-shared"
 import { BotWebhooksSheet, type BotWebhooksSheetInitialView } from "@/components/community/bots/bot-webhooks-sheet"
-import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
 import { Message } from "@/components/community/messages/message"
 import { EmailSendApprovalCard } from "@/components/community/social/email-send-approval-card"
 import type { Msg } from "@/lib/community/models/message"
@@ -117,36 +110,19 @@ function TriggersAndChooserShowcase() {
 }
 
 function ConnectGmailFormShowcase() {
-  const [name, setName] = useState("Work Gmail")
-  const [draft, setDraft] = useState(() => ({
-    ...createEmailTriggerDraft(), accountEmail: "gus@gmail.com", appPassword: "abcd efgh ijkl mnop", allowedSendersText: "gus@gmail.com",
-  }))
   return (
     <Fixtures accountId="demo-gus">
       <div className="min-h-screen bg-background p-4 text-foreground sm:p-6">
         <div className="mx-auto w-full max-w-115">
           <SheetFrame>
-            <div className="space-y-5">
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5">
-                  <IconButton type="button" variant="ghost" size="icon-sm" tooltip="Choose another source" className="-ml-1.5 size-11 text-muted-foreground hover:text-foreground sm:size-7">
-                    <ChevronLeft className="size-4" aria-hidden />
-                  </IconButton>
-                  <WebhookProviderIcon provider="gmail" className="size-5 shrink-0" />
-                  <h3 className="text-base font-medium">Connect Gmail</h3>
-                </div>
-                <p className="text-xs leading-5 text-muted-foreground">Connects from your computer so your bot can read selected emails and save drafts.</p>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="story-email-name">Name</Label>
-                <Input id="story-email-name" className={control} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Work Gmail" />
-              </div>
-              <BotEmailTriggerFields botName={BOT.name} draft={draft} onChange={setDraft} isEdit={false} alreadyConnected={false} disabled={false} />
-              <div className="flex justify-end gap-2">
-                <Button type="button" variant="ghost" className={control}>Cancel</Button>
-                <Button type="button" className={control}>Connect Gmail</Button>
-              </div>
-            </div>
+            <BotTriggerForm
+              botName={BOT.name}
+              provider="gmail"
+              pending={false}
+              onChangeProvider={() => {}}
+              onCancel={() => {}}
+              onSubmitCreate={async () => {}}
+            />
           </SheetFrame>
         </div>
       </div>
@@ -338,4 +314,18 @@ export const WebhookCreateGitHub: Story = {
 }
 export const WebhookEditStripe: Story = {
   render: () => <InteractiveEmailSheetDemo initialView={{ kind: "edit", webhook: STRIPE_TRIGGER }} />,
+}
+export const GmailEditMobile: Story = {
+  globals: { viewport: { value: "mobile1" } },
+  render: () => <InteractiveEmailSheetDemo initialView={{ kind: "edit", webhook: GMAIL_TRIGGER }} />,
+  play: async () => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+  },
+}
+export const WebhookCreateGitHubMobile: Story = {
+  globals: { viewport: { value: "mobile1" } },
+  render: () => <InteractiveEmailSheetDemo initialView={{ kind: "create", provider: "github" }} />,
+  play: async () => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+  },
 }

@@ -52,7 +52,6 @@ function describeWebhookConfirmAction(
         : m.community_bots_webhook_delete_link_desc()
   }
   if (!target) return ""
-  if (target.provider === "telegram") return m.community_bots_webhook_rotate_telegram_desc()
   const { secretMode } = BOT_WEBHOOK_PROVIDER_META[target.provider]
   if (secretMode === "generated" || (secretMode === "optional" && target.hasSigningSecret)) {
     return m.community_bots_webhook_rotate_both_desc()
@@ -303,8 +302,9 @@ function BotWebhooksSheetContent({ bot, open, onOpenChange, initialView }: BotWe
           />
         ) : view.kind === "edit" && liveEditWebhook ? (
           <BotTriggerForm
-            key={`edit:${liveEditWebhook.id}`} botName={bot.name} provider={liveEditWebhook.provider}
-            webhook={liveEditWebhook} initialError={view.initialError ?? null}
+            key={`edit:${view.webhook.id}`} botName={bot.name} provider={view.webhook.provider}
+            webhook={view.webhook} initialError={view.initialError ?? null}
+            liveStatus={{ connectionStatus: liveEditWebhook.connectionStatus, enabled: liveEditWebhook.enabled }}
             defaultEmailFiltersOpen={view.defaultFiltersOpen}
             pending={webhooksApi.updating || webhooksApi.connectingEmail}
             onDirtyChange={handleFormDirtyChange} onCancel={toList}
@@ -424,12 +424,7 @@ function BotWebhooksSheetContent({ bot, open, onOpenChange, initialView }: BotWe
           await runWebhookAction(fb, async () => {
             if (isRotate) {
               const rotated = await webhooksApi.updateWebhook(target.id, { rotateCredentials: true })
-              if (rotated.webhook.provider === "telegram") {
-                closeConfirmDialog()
-                toast.success(m.community_bots_webhook_toast_telegram_reset())
-              } else {
-                revealSecrets(m.community_bots_webhook_link_reset(), rotated)
-              }
+              revealSecrets(m.community_bots_webhook_link_reset(), rotated)
               return
             }
             await webhooksApi.deleteWebhook(target.id)

@@ -47,10 +47,15 @@ const ENGLISH_HOMOGRAPH_ALLOWLIST: ReadonlySet<string> = new Set([
   "pricing_limit_agents_suffix",
   "community_pages_doc_editor_hint_prefix", // verb "Type" vs noun channel type
   "community_settings_channel_type_label",
-  "community_bots_tasks_active", // running tasks vs active members / enabled filter / selected account
+  "community_bots_tasks_active", // running tasks vs active members / enabled filter / trigger / account
+  "community_bots_trigger_status_enabled",
   "community_settings_server_tab_active_members",
   "community_bots_pii_status_on",
   "community_machines_accounts_badge_active",
+  "home_release_extra_highlights", // release highlights "+{count} more" vs trigger extra apps "+{count} more"
+  "community_bots_trigger_more_apps_count",
+  "community_messages_fold_event_show_many", // chat activity "{count} events" vs webhook filter "{count} events"
+  "community_bots_trigger_summary_events_count",
   "community_shell_rail_active_sessions_title", // active sessions vs real-time quota reset
   "community_bots_quota_live_button",
   "common_label_to", // chat forward target vs email recipient header
