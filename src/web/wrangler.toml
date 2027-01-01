@@ -102,6 +102,9 @@ run_worker_first = [
   "!/contact/*.jpeg",
   "!/contact/*.png",
   "!/contact/*.webp",
+  "!/download/*.png",
+  "!/download/*.svg",
+  "!/download/*.webp",
   "!/tools/*.png",
   "!/tools/*.webp",
 ]
@@ -219,6 +222,9 @@ run_worker_first = [
   "!/contact/*.jpeg",
   "!/contact/*.png",
   "!/contact/*.webp",
+  "!/download/*.png",
+  "!/download/*.svg",
+  "!/download/*.webp",
   "!/tools/*.png",
   "!/tools/*.webp",
 ]
