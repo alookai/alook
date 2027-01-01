@@ -114,12 +114,14 @@ function CommunityDbRuntime({
         })
         disposeReadCoordinator(queryClient)
         disposeAccountReadStateReconciliation(queryClient)
-        void registry.cleanup().finally(() => queryClient.clear()).catch((error: unknown) => {
+        const cleanupPromise = registry.cleanup()
+        onRestoreComplete()
+        void cleanupPromise.finally(() => queryClient.clear()).catch((error: unknown) => {
           if (!isAbortError(error)) console.error("Community collection cleanup failed", error)
         })
       }, 0)
     }
-  }, [queryClient, registry])
+  }, [onRestoreComplete, queryClient, registry])
 
   useLayoutEffect(() => {
     if (isRestoring) return
