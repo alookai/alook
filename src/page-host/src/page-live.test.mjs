@@ -558,15 +558,37 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     expect((await join("?room=duel&maxPlayers=16", mH)).status).toBe(101);
     const wsQuotaBefore = h.db.prepare("SELECT n FROM quota WHERE k = 'member:ws'").get()?.n ?? 0;
     const duelFull = await join("?room=duel", mH);
-    expect(duelFull.status).toBe(429);
-    expect(duelFull.headers.get("x-alook-live-code")).toBe("room_full");
+    expect([duelFull.status, duelFull.headers.get("x-alook-live-code")]).toEqual([101, "room_full"]);
+    expect(duelFull.webSocket.closed).toEqual({ code: 4005, reason: "Room is full" });
+    expect(JSON.parse(duelFull.webSocket.peer.sent[0])).toEqual({
+      t: "error", code: "ROOM_FULL", message: "Room is full",
+    });
     expect(h.db.prepare("SELECT n FROM quota WHERE k = 'member:ws'").get()?.n ?? 0).toBe(wsQuotaBefore);
     // Later joiner passing maxPlayers=2 cannot shrink an existing 8-player room cap (room-lockout griefing DoS)
     expect((await join("?room=party&maxPlayers=8", mH)).status).toBe(101);
     expect((await join("?room=party&maxPlayers=2", mH)).status).toBe(101);
     expect((await join("?room=party", mH)).status).toBe(101);
     for (let i = 0; i < 5; i += 1) expect((await join(`?room=r${i}`, mH)).status).toBe(101);
-    expect((await join("?room=r_overflow", mH)).status).toBe(429);
+    const roomLim = await join("?room=r_overflow", mH);
+    expect([roomLim.status, roomLim.headers.get("x-alook-live-code")]).toEqual([101, "room_limit"]);
+    expect(roomLim.webSocket.closed).toEqual({ code: 4006, reason: "Active room limit (8)" });
+    expect(JSON.parse(roomLim.webSocket.peer.sent[0])).toEqual({
+      t: "error", code: "ROOM_LIMIT", message: "Active room limit (8)",
+    });
+
+    // P1-1: setState enforces daily write quota without dropping socket or blocking cheap in-memory room.send
+    const day = new Date().toISOString().slice(0, 10);
+    h.db.prepare("INSERT OR REPLACE INTO quota (day, k, n) VALUES (?, 'member:writes', 2000)").run(day);
+    const duelSocks = [...h.sockets.keys()].filter((s) => h.sockets.get(s)?.has("room:duel"));
+    const stateRowsBefore = h.db.prepare("SELECT state FROM rooms WHERE room_id = 'duel'").get();
+    live.webSocketMessage(duelSocks[0], JSON.stringify({ t: "setState", patch: { blocked: true } }));
+    expect(JSON.parse(duelSocks[0].sent.at(-1))).toEqual({
+      t: "error", code: "QUOTA_EXCEEDED", message: "Daily write quota exceeded",
+    });
+    expect(duelSocks[0].closed).toBeNull();
+    expect(h.db.prepare("SELECT state FROM rooms WHERE room_id = 'duel'").get()).toEqual(stateRowsBefore);
+    live.webSocketMessage(duelSocks[0], JSON.stringify({ t: "send", type: "still_alive", payload: 1 }));
+    expect(JSON.parse(duelSocks[1].sent.at(-1))).toMatchObject({ t: "msg", type: "still_alive", payload: 1 });
 
     // Purge closes all sockets (4004) and wipes rooms + scores tables
     expect((await live.fetch(new Request("https://internal/purge", { method: "POST" }))).status).toBe(200);
@@ -764,7 +786,19 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     const keys = db.prepare("SELECT player_key FROM scores").all().map((r) => r.player_key);
     expect(keys.every((k) => !k.includes("u_alice_secret") && !k.includes("vid_public_reload_123"))).toBe(true);
 
-    // Bounds validation & 500-row cap
+    // Public score POST with missing or invalid x-alook-vid falls back to random key (live-routes.mjs:150)
+    const pNoVid = { authorization: `Bearer ${pub.liveTicket}`, origin, "content-type": "application/json" };
+    expect((await req("/_alook/live/scores", {
+      method: "POST", headers: pNoVid, body: JSON.stringify({ board: "fb", score: 11, name: "Anon1" }),
+    })).status).toBe(200);
+    expect((await req("/_alook/live/scores", {
+      method: "POST", headers: { ...pNoVid, "x-alook-vid": "bad!" },
+      body: JSON.stringify({ board: "fb", score: 12, name: "Anon2" }),
+    })).status).toBe(200);
+    expect((await (await req("/_alook/live/scores?board=fb", { headers: mHdr })).json()).entries).toHaveLength(2);
+    db.exec("DELETE FROM scores WHERE board = 'fb'");
+
+    // Bounds validation & P1-2 per-board cap (<=100 rows/board, <=5 boards, min-score eviction)
     const postScore = (headers, payload) => req("/_alook/live/scores", {
       method: "POST", headers, body: JSON.stringify(payload),
     });
@@ -775,16 +809,31 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
       (await req("/_alook/live/scores?board=__proto__", { headers: mHdr })).status,
     ]).toEqual([400, 400, 413, 400]);
     const ins = db.prepare(
-      "INSERT INTO scores (board, player_key, name, score, updated_at) VALUES ('b', ?, 'P', 1, 1)",
+      "INSERT INTO scores (board, player_key, name, score, updated_at) VALUES (?, ?, ?, ?, ?)",
     );
-    for (let i = 0; i < 498; i += 1) ins.run(`pk_${i}`);
-    expect((await req("/_alook/live/scores", {
-      method: "POST", headers: { ...pHdr, "x-alook-vid": "brand_new_vid_501" }, body: JSON.stringify({ score: 9 }),
-    })).status).toBe(409);
-    // Existing player still updates at 500 rows
-    expect((await req("/_alook/live/scores", {
-      method: "POST", headers: mHdr, body: JSON.stringify({ score: 200, name: "Alice" }),
-    })).status).toBe(200);
+    // Fill "default" to exactly 100 rows (scores 10..107, existing GuestPro=150 & Alice=100)
+    for (let i = 0; i < 98; i += 1) ins.run("default", `pk_${i}`, `P${i}`, 10 + i, 1000 + i);
+    // Lower/equal spam score does NOT evict real entries and returns improved: false
+    const spamLow = await (await postScore(
+      { ...pHdr, "x-alook-vid": "spam_vid_low_0001" }, { score: 10, name: "Spam", meta: { s: 1 } },
+    )).json();
+    expect(spamLow).toMatchObject({ board: "default", name: "Spam", score: 10, meta: { s: 1 }, improved: false });
+    expect(db.prepare("SELECT COUNT(*) AS c FROM scores WHERE board = 'default'").get().c).toBe(100);
+    expect(db.prepare("SELECT 1 FROM scores WHERE player_key = 'pk_0'").get()).toBeTruthy();
+    // Strictly higher score evicts the lowest entry (pk_0 with score 10) atomically, keeping 100 rows
+    const highWin = await (await postScore(
+      { ...pHdr, "x-alook-vid": "champ_vid_hi_0002" }, { score: 250, name: "Champ" },
+    )).json();
+    expect(highWin).toMatchObject({ board: "default", name: "Champ", score: 250, improved: true });
+    expect(db.prepare("SELECT COUNT(*) AS c FROM scores WHERE board = 'default'").get().c).toBe(100);
+    expect(db.prepare("SELECT 1 FROM scores WHERE player_key = 'pk_0'").get()).toBeUndefined();
+    // 5 distinct boards cap out at 409 SCORE_LIMIT on a 6th board without starving "default"
+    for (const b of ["b1", "b2", "b3", "b4"]) ins.run(b, "seed", "Seed", 1, 1);
+    const sixthBoard = await postScore(mHdr, { board: "b5_overflow", score: 999 });
+    expect(sixthBoard.status).toBe(409);
+    expect(await sixthBoard.json()).toMatchObject({ code: "SCORE_LIMIT" });
+    // Existing player on full "default" board still updates personal best
+    expect((await postScore(mHdr, { score: 200, name: "Alice" })).status).toBe(200);
 
     // Staged import + manifest commit preserves type: "game"
     const stagedGame = await (await api(`/alook/import/${aid}`, {
@@ -808,21 +857,21 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     const rFull = await req(`/_alook/live/room/ws?ticket=${mem1.liveTicket}&room=g1&name=Bob`, {
       headers: { origin, upgrade: "websocket" },
     });
-    expect(rFull.status).toBe(429);
-    expect(rFull.headers.get("x-alook-live-code")).toBeNull();
+    expect([rFull.status, rFull.headers.get("x-alook-live-code"), rFull.webSocket.closed.code])
+      .toEqual([101, null, 4005]);
     expect(wae.map((p) => p.blobs[1])).toEqual(
       expect.arrayContaining(["page_host.live_room", "page_host.live_scores"]),
     );
     expect(wae.some((p) => p.blobs[1] === "page_host.quota_hit")).toBe(false);
 
-    // Public shell persists vid in localStorage & gracefully falls back in-memory, keeping HTML < 16 KiB
-    const shellHtml = await renderPublicSharePageResponse({
-      token, title: "Space Duel", contentOrigin: origin,
-      directUrl: `${origin}/_pub/v1/sig/index.html`, isLive: true, liveTicket: "t_pub",
-    }).text();
-    expect(Buffer.byteLength(shellHtml, "utf8")).toBeLessThan(16_384);
-    const runShellVid = (store, uuid) => {
-      const script = [...shellHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)][1][1];
+    // P1-3: Public shell scopes vid per token ('alook_vid:' + token), reuses on reload, < 16 KiB
+    const runShellVid = async (tok, store, uuid) => {
+      const html = await renderPublicSharePageResponse({
+        token: tok, title: "Space Duel", contentOrigin: origin,
+        directUrl: `${origin}/_pub/v1/sig/index.html`, isLive: true, liveTicket: "t_pub",
+      }).text();
+      expect(Buffer.byteLength(html, "utf8")).toBeLessThan(16_384);
+      const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][1][1];
       const posted = [], listeners = [], noop = () => {}, fw = { postMessage: (m) => posted.push(m) };
       const els = {
         "alook-public-frame": { contentWindow: fw, dataset: {}, addEventListener: noop, removeAttribute: noop },
@@ -842,19 +891,24 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     };
     const memStore = new Map();
     const ls = { getItem: (k) => memStore.get(k) ?? null, setItem: (k, v) => memStore.set(k, v) };
-    const vid1 = runShellVid(ls, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    const vid1 = await runShellVid(token, ls, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
     expect(vid1).toBe("aaaaaaaabbbbccccddddeeeeeeeeeeee");
-    expect(runShellVid(ls)).toBe(vid1);
-    memStore.set("alook_vid", "bad<vid>");
-    const vidReplaced = runShellVid(ls);
+    expect(await runShellVid(token, ls)).toBe(vid1);
+    const otherToken = "H".repeat(43);
+    const vidOther = await runShellVid(otherToken, ls, "ffffffff-1111-2222-3333-444444444444");
+    expect(vidOther).toBe("ffffffff111122223333444444444444");
+    expect(vidOther).not.toBe(vid1);
+    expect(memStore.has("alook_vid")).toBe(false);
+    memStore.set(`alook_vid:${token}`, "bad<vid>");
+    const vidReplaced = await runShellVid(token, ls);
     expect(vidReplaced).toMatch(/^[A-Za-z0-9_-]{12,64}$/);
-    expect(memStore.get("alook_vid")).toBe(vidReplaced);
+    expect(memStore.get(`alook_vid:${token}`)).toBe(vidReplaced);
     const blockedLs = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } };
-    expect(runShellVid(blockedLs)).toMatch(/^[A-Za-z0-9_-]{12,64}$/);
+    expect(await runShellVid(token, blockedLs)).toMatch(/^[A-Za-z0-9_-]{12,64}$/);
 
-    // SDK room + scores behavior (forwards vid, refreshes expired ticket on 1006, cancels on leave, emits closed)
+    // SDK room + scores behavior (strips vid from ready(), forwards vid, handles 4005/4006 without retry)
     const sdkSrc = await (await run(new Request(`${origin}/_alook/sdk.js`))).text();
-    let onMsg, ticketSeq = 0, failFirstWs = true, deferTicket = null;
+    let onMsg, ticketSeq = 0, nextClose = { code: 1006, reason: "" }, deferTicket = null;
     const seenHeaders = [], sdkSockets = [], roomEvents = [];
     const win = {
       location: { protocol: "https:", host: "art-gameapp1234.alook.page" },
@@ -877,9 +931,11 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
         this.url = url;
         sdkSockets.push(this);
         queueMicrotask(() => {
-          if (failFirstWs) {
-            failFirstWs = false;
-            this.emit("close", { code: 1006, reason: "" });
+          if (nextClose) {
+            const nc = nextClose;
+            nextClose = null;
+            if (nc.frame) this.emit("message", { data: JSON.stringify(nc.frame) });
+            this.emit("close", { code: nc.code, reason: nc.reason });
             return;
           }
           this.emit("open", {});
@@ -906,6 +962,9 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
         };
       },
     });
+    const readyInfo = await win.alook.ready();
+    expect(readyInfo).toMatchObject({ isLive: true });
+    expect(readyInfo).not.toHaveProperty("vid");
     const unsub = win.alook.room.onEvent((e) => roomEvents.push(e));
     // First WS fails with 1006 (expired ticket) -> refreshes via live.ticket once and resolves!
     const joined = await win.alook.room.join({ room: "r1", name: "A", maxPlayers: 4 });
@@ -921,6 +980,19 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     // Permanent disconnect (4003) emits { type: "closed", code, reason }
     sdkSockets[1].emit("close", { code: 4003, reason: "Public sharing revoked" });
     expect(roomEvents.at(-1)).toEqual({ type: "closed", code: 4003, reason: "Public sharing revoked" });
+    // P2-1: ROOM_FULL (4005) & ROOM_LIMIT (4006) reject cleanly with 0 live.ticket refresh retries
+    const ticketsBeforeCap = ticketSeq;
+    nextClose = {
+      code: 4005, reason: "Room is full", frame: { t: "error", code: "ROOM_FULL", message: "Room is full" },
+    };
+    await expect(win.alook.room.join({ room: "full" })).rejects.toMatchObject({
+      code: "ROOM_FULL", message: "Room is full",
+    });
+    nextClose = { code: 4006, reason: "Active room limit (8)" };
+    await expect(win.alook.room.join({ room: "over" })).rejects.toMatchObject({
+      code: "ROOM_LIMIT", message: "Active room limit (8)",
+    });
+    expect(ticketSeq).toBe(ticketsBeforeCap);
     // Concurrent join() + leave() while ticket is pending opens 0 new sockets
     deferTicket = true;
     const beforeSockCount = sdkSockets.length;

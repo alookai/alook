@@ -378,6 +378,20 @@ describe("CLI page upload --dashboard", () => {
         "page", "preview", "--dir", gameDir, "--out", join(gameDir, "out.png"), "--players", "3",
       ]);
       expect(String(badPlayers.error)).toContain("--players must be 1 or 2");
+
+      // Missing pageUpdate on API client fails cleanly
+      setApiForTesting({ attachmentUpload, pageCreate } as unknown as ServerApi);
+      expect(String((await runCliJson(["page", "write", "--id", "page_game_1", "--dir", gameDir])).error))
+        .toContain("not supported by current API client");
+
+      // End-to-end page preview --players 2 CLI command when local browser is available
+      const { findLocalBrowser } = await import("./page-local-preview");
+      if (findLocalBrowser()) {
+        await fsp.writeFile(join(gameDir, "index.html"), "<!doctype html><body><h1>Duel</h1></body>", "utf8");
+        const outPng = join(gameDir, "preview-2p.png");
+        const prev = await runCliJson(["page", "preview", "--dir", gameDir, "--out", outPng, "--players", "2"]);
+        expect(prev).toMatchObject({ success: { path: outPng, width: 1280, height: 800 } });
+      }
     } finally {
       setLocalPageCoverCapturerForTesting(null);
       await fsp.rm(gameDir, { recursive: true, force: true });

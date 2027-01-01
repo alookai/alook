@@ -1201,13 +1201,15 @@ describe("GET /p/:token public share route", () => {
       isLive: boolean,
       msgs: Array<[string, string]>,
       opts?: {
+        token?: string
         store?: { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void }
         uuid?: string
       },
     ) => {
+      const shareToken = opts?.token ?? validToken
       mocks.byToken.mockResolvedValueOnce({
         id: "page_live_self", artifactId: "art_liveself1234", ownerUserId: "owner",
-        publicShareToken: validToken, type: "page", title: "Self Hosted", createdAt: "2026-12-31T00:00:00.000Z",
+        publicShareToken: shareToken, type: "page", title: "Self Hosted", createdAt: "2026-12-31T00:00:00.000Z",
       })
       const env = makeEnv({
         ALOOK_PUBLIC_SHARE_ORIGIN: undefined,
@@ -1219,7 +1221,7 @@ describe("GET /p/:token public share route", () => {
           })),
         } as unknown as Fetcher,
       })
-      const res = await app.request(`https://alook.local/p/${validToken}`, {}, env)
+      const res = await app.request(`https://alook.local/p/${shareToken}`, {}, env)
       expect(res.status).toBe(200)
       const html = await res.text()
       const script = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)![1]!
@@ -1257,14 +1259,20 @@ describe("GET /p/:token public share route", () => {
       mode: "public", isLive: true, liveTicket: "live.init.sig", vid: "11111111222233334444555555555555",
     })
     expect(live.byId("i2")?.result).toEqual({ liveTicket: "live.refreshed", isLive: true })
-    // Reload reuses valid persisted alook_vid; invalid cached value is rejected & regenerated
+    // Reload reuses token-scoped vid; different share token gets a distinct vid (no cross-page leak)
     const liveReload = await runShell(true, [["r1", "init"]], { store: ls })
     expect((liveReload.byId("r1")?.result as { vid?: string }).vid).toBe("11111111222233334444555555555555")
-    mem.set("alook_vid", "bad!")
+    const otherToken = "B".repeat(43)
+    const liveOther = await runShell(
+      true, [["o1", "init"]], { token: otherToken, store: ls, uuid: "99999999-8888-7777-6666-555555555555" },
+    )
+    expect((liveOther.byId("o1")?.result as { vid?: string }).vid).toBe("99999999888877776666555555555555")
+    expect(mem.has("alook_vid")).toBe(false)
+    mem.set(`alook_vid:${validToken}`, "bad!")
     const liveReplaced = await runShell(true, [["r2", "init"]], { store: ls })
     const replacedVid = (liveReplaced.byId("r2")?.result as { vid?: string }).vid ?? ""
     expect(replacedVid).toMatch(/^[A-Za-z0-9_-]{12,64}$/)
-    expect(mem.get("alook_vid")).toBe(replacedVid)
+    expect(mem.get(`alook_vid:${validToken}`)).toBe(replacedVid)
     const blockedLs = { getItem() { throw new Error("blocked") }, setItem() { throw new Error("blocked") } }
     const liveFallback = await runShell(true, [["r3", "init"]], { store: blockedLs })
     expect((liveFallback.byId("r3")?.result as { vid?: string }).vid).toMatch(/^[A-Za-z0-9_-]{12,64}$/)

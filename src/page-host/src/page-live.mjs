@@ -5,7 +5,7 @@ import { errJson, isLiveAuthorizedInR2, readBodyJson, safeClose, safeSend } from
 const LIM = {
   keys: 500, val: 4096, total: 256 * 1024, obs: 200, delta: 1e12,
   rooms: 8, roomPlayers: 16, roomSend: 4096, roomState: 32 * 1024, roomRate: 30,
-  scores: 500, scoreName: 32, scoreMeta: 256, maxRoomsSql: 32,
+  scoreBoards: 5, scoresPerBoard: 100, scoreName: 32, scoreMeta: 256, maxRoomsSql: 32,
 };
 const QUOTA = { "pub:writes": 200, "member:writes": 2_000, "pub:ws": 2_000, "member:ws": 10_000 };
 const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -78,16 +78,21 @@ export class PageLiveObject {
     if (scope === "pub" && this.pubEpoch !== startPub) return errJson("Public revoked", 403, "PUBLIC_REVOKED");
     return ok ? null : errJson("Live disabled", 403, scope === "pub" ? "PUBLIC_REVOKED" : "NOT_LIVE");
   }
+  rejectWs(message, closeCode, liveCode, frame) {
+    const [client, server] = Object.values(new WebSocketPair());
+    server.accept?.();
+    safeSend(server, frame);
+    safeClose(server, closeCode, message);
+    return new Response(null, { status: 101, webSocket: client, headers: { "x-alook-live-code": liveCode } });
+  }
   chargeWsQuota(scope) {
     this.ensureSchema();
     const q = this.consumeQuota(scope, "ws");
     if (q.allowed) return null;
     if (typeof WebSocketPair === "undefined") return quotaResp(q);
-    const [client, server] = Object.values(new WebSocketPair());
-    server.accept?.();
-    safeSend(server, { t: "quota", code: "QUOTA_EXCEEDED", opensAt: q.opensAt, retryAfterSec: q.retryAfterSec });
-    safeClose(server, 4002, q.opensAt);
-    return new Response(null, { status: 101, webSocket: client, headers: { "x-alook-live-code": "quota_exceeded" } });
+    return this.rejectWs(q.opensAt, 4002, "quota_exceeded", {
+      t: "quota", code: "QUOTA_EXCEEDED", opensAt: q.opensAt, retryAfterSec: q.retryAfterSec,
+    });
   }
   async guardWrite(request, maxBytes, scope, startPurge, startPub) {
     const hadSchema = this.schemaReady;
@@ -215,12 +220,20 @@ export class PageLiveObject {
     const denied = await this.fenceLive(request, scope, startPurge, startPub);
     if (denied) return denied;
     const active = new Set(this.sockets("room").map((w) => w.deserializeAttachment?.()?.roomId).filter(Boolean));
-    if (!active.has(roomId) && active.size >= LIM.rooms) return errJson("Active room limit (8)", 429, "ROOM_LIMIT");
+    if (!active.has(roomId) && active.size >= LIM.rooms) {
+      return this.rejectWs("Active room limit (8)", 4006, "room_limit", {
+        t: "error", code: "ROOM_LIMIT", message: "Active room limit (8)",
+      });
+    }
     const roomTag = `room:${roomId}`, existing = this.sockets(roomTag);
     const reqMax = clamp(sp.get("maxPlayers"), 1, LIM.roomPlayers, LIM.roomPlayers);
     const caps = existing.map((w) => w.deserializeAttachment?.()?.maxPlayers || LIM.roomPlayers);
     const roomCap = existing.length ? Math.min(...caps) : reqMax;
-    if (existing.length >= roomCap) return errJson("Room is full", 429, "ROOM_FULL");
+    if (existing.length >= roomCap) {
+      return this.rejectWs("Room is full", 4005, "room_full", {
+        t: "error", code: "ROOM_FULL", message: "Room is full",
+      });
+    }
     const blocked = this.chargeWsQuota(scope);
     if (blocked) return blocked;
     const [client, server] = Object.values(new WebSocketPair());
@@ -247,15 +260,33 @@ export class PageLiveObject {
     if (metaJson && byteLen(metaJson) > LIM.scoreMeta) return errJson("Score meta > 256 B", 413, "META_TOO_LARGE");
     const pk = request.headers.get("x-alook-player-key") || "anon";
     const existing = this.sql("SELECT score FROM scores WHERE board = ? AND player_key = ?", board, pk)[0];
-    const count = this.sql("SELECT COUNT(*) AS c FROM scores")[0]?.c ?? 0;
-    if (!existing && count >= LIM.scores) return errJson("Scoreboard limit (500)", 409, "SCORE_LIMIT");
+    const now = Date.now(), name = rawName || "Player";
+    if (!existing) {
+      const boardCount = this.sql("SELECT COUNT(*) AS c FROM scores WHERE board = ?", board)[0]?.c ?? 0;
+      if (boardCount === 0) {
+        const boards = this.sql("SELECT COUNT(DISTINCT board) AS c FROM scores")[0]?.c ?? 0;
+        if (boards >= LIM.scoreBoards) return errJson("Board limit (5)", 409, "SCORE_LIMIT");
+      } else if (boardCount >= LIM.scoresPerBoard) {
+        const lowest = this.sql(
+          "SELECT player_key, score FROM scores WHERE board = ? ORDER BY score ASC, updated_at DESC LIMIT 1",
+          board,
+        )[0];
+        if (lowest && body.score <= lowest.score) {
+          return Response.json({
+            board, name, score: body.score,
+            ...(metaJson ? { meta: safeParse(metaJson) } : {}), updatedAt: now, improved: false,
+          });
+        }
+        if (lowest) this.sql("DELETE FROM scores WHERE board = ? AND player_key = ?", board, lowest.player_key);
+      }
+    }
     this.sql(
       "INSERT INTO scores (board, player_key, name, score, meta, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
       + " ON CONFLICT(board, player_key) DO UPDATE SET score = MAX(scores.score, excluded.score),"
       + " name = CASE WHEN excluded.score >= scores.score THEN excluded.name ELSE scores.name END,"
       + " meta = CASE WHEN excluded.score >= scores.score THEN excluded.meta ELSE scores.meta END,"
       + " updated_at = CASE WHEN excluded.score > scores.score THEN excluded.updated_at ELSE scores.updated_at END",
-      board, pk, rawName || "Player", body.score, metaJson, Date.now(),
+      board, pk, name, body.score, metaJson, now,
     );
     const s = this.sql("SELECT name, score, meta, updated_at FROM scores WHERE board = ? AND player_key = ?",
       board, pk)[0];
@@ -332,6 +363,10 @@ export class PageLiveObject {
     if (f.t === "setState") {
       if (!isObj(f.patch)) return this.dropWs(ws, 1008, "Invalid patch");
       this.ensureSchema();
+      const q = this.consumeQuota(att.scope, "writes");
+      if (!q.allowed) {
+        return safeSend(ws, { t: "error", code: "QUOTA_EXCEEDED", message: "Daily write quota exceeded" });
+      }
       const next = { ...this.readRoomState(att.roomId), ...f.patch }, nextJson = JSON.stringify(next);
       if (byteLen(nextJson) > LIM.roomState) return this.dropWs(ws, 1009, "State > 32 KiB");
       this.sql(

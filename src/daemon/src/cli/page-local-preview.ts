@@ -752,7 +752,7 @@ async function captureStaticPageDirectory(
   height: number,
   timeoutMs: number,
   settleMs: number,
-  players: 1 | 2 = 1,
+  players: 1 | 2,
 ): Promise<Uint8Array> {
   const { port, close } = await startLocalLivePreview(absDir, players);
   try {

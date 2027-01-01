@@ -39,6 +39,7 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
     return readyP || (readyP = call("init", {}).then(function(r) {
       if (r && typeof r.liveTicket === "string") ticket = r.liveTicket;
       if (r && typeof r.vid === "string" && r.vid) vid = r.vid;
+      if (r && typeof r === "object") { var out = Object.assign({}, r); delete out.vid; return out; }
       return r;
     }).catch(function(e) { readyP = null; throw e; }));
   }
@@ -98,7 +99,8 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
         if (ws === sock) ws = null;
         var c = ev && typeof ev.code === "number" ? ev.code : 1006;
         if (o.onClose && o.onClose(c, ev) === false) { closed = true; return; }
-        var stop = closed || c === 4002 || c === 4003 || c === 4004 || c === 1008 || c === 1009 || attempt >= 8;
+        var stop = closed || c === 4002 || c === 4003 || c === 4004 || c === 4005 || c === 4006
+          || c === 1008 || c === 1009 || attempt >= 8;
         if (stop || (o.alive && !o.alive())) { closed = true; o.onDrop && o.onDrop(c, ev); return; }
         retryT = setTimeout(function() {
           retryT = null;
@@ -167,13 +169,14 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
     return getTicket(force).then(function(t) {
       if (gen !== roomGen) throw makeErr({ code: "ROOM_CANCELLED", message: "Room join cancelled" });
       return new Promise(function(resolve, reject) {
-        var settled = false, conn;
+        var settled = false, lastErr = null, conn;
         conn = openLiveWs(ROOM, q ? "&" + q : "", {
           token: t,
           onMsg: function(m) {
             var p = m.t === "msg"
               ? { type: "msg", roomId: m.roomId, from: m.from, event: m.type, payload: m.payload }
               : Object.assign({ type: m.t }, m);
+            if (m.t === "error" && !settled) lastErr = m;
             if (m.t === "welcome" && !settled) {
               settled = true;
               resolve({ roomId: m.roomId, playerId: m.playerId, hostId: m.hostId, players: m.players, state: m.state });
@@ -188,8 +191,10 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
               connectRoom(q, gen, true, true).then(resolve, reject);
               return false;
             }
-            var msg = (ev && ev.reason) || ("Closed " + c);
-            reject(makeErr({ code: c === 4002 ? "QUOTA_EXCEEDED" : "ROOM_CLOSED", message: msg }));
+            var code = (lastErr && lastErr.code)
+              || (c === 4002 ? "QUOTA_EXCEEDED" : c === 4005 ? "ROOM_FULL" : c === 4006 ? "ROOM_LIMIT" : "ROOM_CLOSED");
+            var msg = (lastErr && lastErr.message) || (ev && ev.reason) || ("Closed " + c);
+            reject(makeErr({ code: code, message: msg }));
             return false;
           },
           onDrop: function(c, ev) {

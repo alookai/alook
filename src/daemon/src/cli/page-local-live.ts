@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 
-type RoomMeta = { playerId: string; name: string; joinedAt: number };
+type RoomMeta = { playerId: string; name: string; joinedAt: number; maxPlayers: number };
 type ScoreRow = { name: string; score: number; meta?: unknown; updatedAt: number };
 const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const stripProto = (k: string, v: unknown) => (BAD_KEYS.has(k) ? undefined : v);
@@ -17,12 +17,13 @@ iframe{flex:1;width:100%;border:0;background:#fff}</style><main>${players === 2
   ? `<section><header>Player 1</header><iframe id="p1" src="/?player=1"></iframe></section>`
     + `<section><header>Player 2</header><iframe id="p2" src="/?player=2"></iframe></section>`
   : `<section><iframe id="p1" src="/"></iframe></section>`}</main><script>
-addEventListener("message",function(e){var m=e.data,f2=document.getElementById("p2");
-if(!m||m.channel!=="alook-page-v1"||typeof m.id!=="string"||!e.source)return;
+addEventListener("message",function(e){var m=e.data,f1=document.getElementById("p1"),f2=document.getElementById("p2");
+if(e.origin!==location.origin||!m||m.channel!=="alook-page-v1"||typeof m.id!=="string")return;
+if(e.source!==(f1&&f1.contentWindow)&&e.source!==(f2&&f2.contentWindow))return;
 var v=f2&&e.source===f2.contentWindow?"local_player_2":"local_player_1";
 var r=m.method==="init"?{mode:"preview",isLive:true,liveTicket:"local",vid:v}
 :m.method==="live.ticket"?{isLive:true,liveTicket:"local"}:null;
-e.source.postMessage({channel:"alook-page-v1",id:m.id,ok:!!r,result:r},"*");});</script>`;
+e.source.postMessage({channel:"alook-page-v1",id:m.id,ok:!!r,result:r},location.origin);});</script>`;
 let cachedSdkJs: string | null = null;
 async function loadSdk(): Promise<string> {
   if (cachedSdkJs !== null) return cachedSdkJs;
@@ -78,12 +79,14 @@ export async function startLocalLivePageServer(
 ): Promise<{ server: Server; port: number; close: () => Promise<void> }> {
   const kv = new Map<string, unknown>(), kvSocks = new Set<WebSocket>();
   const rooms = new Map<string, Map<WebSocket, RoomMeta>>(), states = new Map<string, Record<string, unknown>>();
-  const scores = new Map<string, Map<string, ScoreRow>>(), wss = new WebSocketServer({ noServer: true });
+  const scores = new Map<string, Map<string, ScoreRow>>();
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   const sdkJs = await loadSdk(), players: 1 | 2 = options.players === 2 ? 2 : 1;
   let port = 0;
   const roster = (rid: string) => {
     const list = [...(rooms.get(rid)?.values() ?? [])]
-      .sort((a, b) => (a.joinedAt - b.joinedAt) || a.playerId.localeCompare(b.playerId));
+      .sort((a, b) => (a.joinedAt - b.joinedAt) || a.playerId.localeCompare(b.playerId))
+      .map(({ playerId, name, joinedAt }) => ({ playerId, name, joinedAt }));
     return { hostId: list[0]?.playerId ?? null, players: list };
   };
   const server = createServer((req, res) => void (async () => {
@@ -135,15 +138,35 @@ export async function startLocalLivePageServer(
         const b = parsed.value;
         if (typeof b.score !== "number" || !Number.isFinite(b.score)) return json(400, { error: "Invalid score" });
         const board = typeof b.board === "string" && b.board ? b.board : "default";
-        const pk = String(req.headers["x-alook-vid"] || "local"), map = getMap(scores, board), prev = map.get(pk);
-        const name = String(b.name || "Player").slice(0, 32);
-        const improved = !prev || b.score > prev.score;
+        const pk = String(req.headers["x-alook-vid"] || "local");
+        const existingBoard = scores.get(board), prev = existingBoard?.get(pk);
+        const name = String(b.name || "Player").slice(0, 32), now = Date.now();
         const metaField = b.meta !== undefined && b.meta !== null ? { meta: b.meta } : {};
+        if (!prev) {
+          if (!existingBoard || existingBoard.size === 0) {
+            const activeBoards = [...scores.values()].filter((x) => x.size > 0).length;
+            if (activeBoards >= 5) return json(409, { error: "Board limit (5)", code: "SCORE_LIMIT" });
+          } else if (existingBoard.size >= 100) {
+            let lowKey: string | null = null, lowRow: ScoreRow | null = null;
+            for (const [k, r] of existingBoard) {
+              if (!lowRow || r.score < lowRow.score || (r.score === lowRow.score && r.updatedAt > lowRow.updatedAt)) {
+                lowKey = k;
+                lowRow = r;
+              }
+            }
+            if (lowRow && b.score <= lowRow.score) {
+              return json(200, { board, name, score: b.score, ...metaField, updatedAt: now, improved: false });
+            }
+            if (lowKey !== null) existingBoard.delete(lowKey);
+          }
+        }
+        const map = getMap(scores, board);
+        const improved = !prev || b.score > prev.score;
         const row: ScoreRow = improved || b.score === prev.score
           ? {
             name,
             score: improved ? b.score : prev.score,
-            updatedAt: improved ? Date.now() : prev.updatedAt,
+            updatedAt: improved ? now : prev.updatedAt,
             ...metaField,
           }
           : prev;
@@ -154,7 +177,13 @@ export async function startLocalLivePageServer(
         res.setHeader("Allow", "GET, HEAD");
         return send(res, 405, "text/plain", "Method Not Allowed");
       }
-      const r = await readStatic(decodeURIComponent(p));
+      let decodedPath: string;
+      try {
+        decodedPath = decodeURIComponent(p);
+      } catch {
+        return send(res, 400, "text/plain", "Bad Request");
+      }
+      const r = await readStatic(decodedPath);
       send(res, r.status, r.contentType ?? "application/octet-stream", m === "HEAD" ? undefined : r.body);
     } catch { send(res, 500, "text/plain", "Internal Server Error"); }
   })());
@@ -180,8 +209,17 @@ export async function startLocalLivePageServer(
         return void ws.on("close", () => kvSocks.delete(ws));
       }
       const rid = url.searchParams.get("room") || "main", map = getMap(rooms, rid);
+      const rawMp = url.searchParams.get("maxPlayers");
+      const reqMax = rawMp && /^-?\d+$/.test(rawMp) ? Math.min(16, Math.max(1, +rawMp)) : 16;
+      const roomCap = map.size ? Math.min(...[...map.values()].map((m) => m.maxPlayers)) : reqMax;
+      if (map.size >= roomCap) {
+        ws.send(JSON.stringify({ t: "error", code: "ROOM_FULL", message: "Room is full" }));
+        return void ws.close(4005, "Room is full");
+      }
       const name = (url.searchParams.get("name") || "Player").slice(0, 32);
-      const meta: RoomMeta = { playerId: `p_${randomBytes(6).toString("hex")}`, name, joinedAt: Date.now() };
+      const meta: RoomMeta = {
+        playerId: `p_${randomBytes(6).toString("hex")}`, name, joinedAt: Date.now(), maxPlayers: roomCap,
+      };
       map.set(ws, meta);
       const r = roster(rid), state = states.get(rid) ?? {};
       ws.send(JSON.stringify({ t: "welcome", roomId: rid, playerId: meta.playerId, ...r, state }));

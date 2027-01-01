@@ -158,12 +158,12 @@ export function renderPublicPageResponse(input: ApiPublicPageHtmlInput): Respons
     ...(isLive ? { isLive: true, liveTicket: input.liveTicket || null } : {}),
   })
   const vidJs = isLive
-    ? "var vid='';var vRe=/^[A-Za-z0-9_-]{12,64}$/;var mkVid=function(){"
+    ? "var vid='';var vk='alook_vid:'+cfg.token;var vRe=/^[A-Za-z0-9_-]{12,64}$/;var mkVid=function(){"
       + "var u=typeof crypto!=='undefined'&&crypto&&crypto.randomUUID?crypto.randomUUID().replace(/-/g,''):'';"
       + "return vRe.test(u)?u:Math.random().toString(36).slice(2,10)"
       + "+Math.random().toString(36).slice(2,10)+Date.now().toString(36);};"
-      + "try{var s=localStorage.getItem('alook_vid')||'';"
-      + "vid=vRe.test(s)?s:mkVid();if(vid!==s)localStorage.setItem('alook_vid',vid);}"
+      + "try{var s=localStorage.getItem(vk)||'';"
+      + "vid=vRe.test(s)?s:mkVid();if(vid!==s)localStorage.setItem(vk,vid);}"
       + "catch(_){vid=vRe.test(vid)?vid:mkVid();}"
     : ""
   const initReplyJs = isLive

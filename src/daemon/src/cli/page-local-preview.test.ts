@@ -706,7 +706,8 @@ describe("captureLocalSlidesPreview", () => {
       };
       expect(top.entries.map((e) => [e.name, e.score])).toEqual([["P2", 90], ["P1-Tie", 50]]);
 
-      // P1-2: POST /kv & /scores reject foreign Origin (403) and oversized bodies (>16 KiB -> 413)
+      // P1-2 & P2-2: POST /kv & /scores reject foreign Origin (403), oversized/chunked (>16 KiB -> 413),
+      // malformed JSON (400), malformed percent-encoding (400), and enforce per-board 100 / 5-board cap
       for (const path of ["/_alook/live/kv", "/_alook/live/scores"]) {
         const badOrigin = await fetch(`${base}${path}`, {
           method: "POST",
@@ -721,6 +722,81 @@ describe("captureLocalSlidesPreview", () => {
         });
         expect(tooBig.status, path).toBe(413);
       }
+      // Chunked >16 KiB POST without Content-Length returns 413; invalid JSON/array returns 400
+      const httpMod = await import("node:http");
+      const chunkedStatus = await new Promise<number>((resolve, reject) => {
+        const r = httpMod.request({
+          host: "127.0.0.1", port: live.port, path: "/_alook/live/kv", method: "POST",
+          headers: { "content-type": "application/json", "transfer-encoding": "chunked", origin: base },
+        }, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        });
+        r.on("error", reject);
+        r.write('{"op":"set","key":"k","value":"');
+        r.write("x".repeat(17_000));
+        r.end('"}');
+      });
+      expect(chunkedStatus).toBe(413);
+      expect((await fetch(`${base}/_alook/live/kv`, { method: "POST", body: "{bad" })).status).toBe(400);
+      expect((await fetch(`${base}/_alook/live/scores`, { method: "POST", body: "[]" })).status).toBe(400);
+      expect((await fetch(`${base}/%E0%A4%A`)).status).toBe(400);
+
+      // Local preview mirrors P1-2: 100/board min-score eviction + 5 distinct boards cap
+      for (let i = 0; i < 100; i += 1) {
+        const res = await fetch(`${base}/_alook/live/scores`, {
+          method: "POST", headers: { "content-type": "application/json", "x-alook-vid": `v_${i}` },
+          body: JSON.stringify({ board: "cap", score: 10 + i, name: `U${i}` }),
+        });
+        expect(res.status).toBe(200);
+      }
+      const capLow = await (await fetch(`${base}/_alook/live/scores`, {
+        method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "v_low" },
+        body: JSON.stringify({ board: "cap", score: 10, name: "Low" }),
+      })).json() as { improved: boolean };
+      expect(capLow.improved).toBe(false);
+      const capHi = await (await fetch(`${base}/_alook/live/scores`, {
+        method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "v_hi" },
+        body: JSON.stringify({ board: "cap", score: 999, name: "Hi" }),
+      })).json() as { improved: boolean };
+      expect(capHi.improved).toBe(true);
+      for (const b of ["b2", "b3", "b4"]) {
+        expect((await fetch(`${base}/_alook/live/scores`, {
+          method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "s" },
+          body: JSON.stringify({ board: b, score: 1 }),
+        })).status).toBe(200);
+      }
+      expect((await fetch(`${base}/_alook/live/scores`, {
+        method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "s" },
+        body: JSON.stringify({ board: "b5_over", score: 1 }),
+      })).status).toBe(409);
+
+      // Local preview enforces maxPlayers cap with ROOM_FULL (4005)
+      const capP1 = await openWs("/_alook/live/room/ws?room=solo&maxPlayers=1");
+      await vi.waitFor(() => expect(capP1.msgs.length).toBeGreaterThanOrEqual(1));
+      const fullClose = await new Promise<{ code: number; msg: Record<string, unknown> | null }>((resolve) => {
+        const ws = new WsClient(`${wsBase}/_alook/live/room/ws?room=solo`);
+        let firstMsg: Record<string, unknown> | null = null;
+        ws.on("message", (d) => { firstMsg = JSON.parse(String(d)) as Record<string, unknown>; });
+        ws.once("close", (code) => resolve({ code, msg: firstMsg }));
+      });
+      expect(fullClose).toEqual({
+        code: 4005, msg: { t: "error", code: "ROOM_FULL", message: "Room is full" },
+      });
+      capP1.ws.close();
+
+      // Server 500 catch guard when readStatic throws unexpectedly
+      const { startLocalLivePageServer } = await import("./page-local-live");
+      const errSrv = await startLocalLivePageServer(
+        async () => { throw new Error("boom"); },
+        { cspBase: "default-src 'self'" },
+      );
+      try {
+        expect((await fetch(`http://127.0.0.1:${errSrv.port}/`)).status).toBe(500);
+      } finally {
+        await errSrv.close();
+      }
+
       // Malformed WS upgrade URL destroys socket cleanly without crashing server
       const netMod = await import("node:net");
       await new Promise<void>((resolve) => {
@@ -758,13 +834,15 @@ describe("captureLocalSlidesPreview", () => {
       });
       goodOrigin.close();
 
-      // P1-4: 1-player live preview serves /__alook_host single-iframe shell with alook-page-v1 shim
+      // P1-4 & P2-2: 1-player live preview serves /__alook_host with strict origin + source check
       const live1p = await startLocalLivePreview(dir, 1);
       try {
         const h1 = await (await fetch(`http://127.0.0.1:${live1p.port}/__alook_host`)).text();
         expect(h1).toContain('<iframe id="p1" src="/"></iframe>');
         expect(h1).not.toContain('id="p2"');
-        expect(h1).toContain('channel:"alook-page-v1"');
+        expect(h1).toContain("e.origin!==location.origin");
+        expect(h1).toContain(",location.origin)");
+        expect(h1).not.toContain(',"*"');
       } finally {
         await live1p.close();
       }

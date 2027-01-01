@@ -996,5 +996,24 @@ describe("registerPageArchive", () => {
     expect(updPage).toMatchObject({ ok: true, page: { type: "page" } });
     expect(importedHeaders[3]?.["x-alook-type"]).toBe("page");
     expect(committedBodies[1]).toMatchObject({ type: "page" });
+
+    // Non-static type returned by page-host on import is rejected with 503
+    vi.spyOn(queries.communityPage, "getReadableResource").mockResolvedValueOnce(null as never);
+    vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockResolvedValueOnce({
+      id: "att_game_1", r2Key: "att/g1.zip", filename: "game.zip",
+      contentType: "application/zip", size: 2, uploadScope: "bot",
+    } as never);
+    vi.spyOn(queries.productPlan, "getPageCapacitySummary")
+      .mockResolvedValueOnce({ ownedCount: 0, limit: 10, isFounder: false, plan: "free" } as never);
+    const badHostEnv = {
+      ...env,
+      ALOOK_PAGE_HOST: {
+        fetch: async (req: Request) => Response.json({
+          artifactId: new URL(req.url).pathname.split("/").at(-1), type: "docs", title: "Bad", ver: "abcd1234",
+        }),
+      },
+    };
+    expect(await registerPageArchive(fakeDb, badHostEnv, "owner_1", "bot_1", "att_game_1"))
+      .toMatchObject({ ok: false, status: 503, error: "Invalid Page host response" });
   });
 });
