@@ -2,7 +2,7 @@ import React, { StrictMode, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as m from "#paraglide/messages"
 import { setLocale } from "#paraglide/runtime"
-import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { privacyHref } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
 import {
@@ -219,6 +219,7 @@ vi.mock("@/components/ui/confirm-dialog", () => ({
     ) : null,
 }))
 
+import { useGmailOAuthHandoff } from "@/hooks/community/use-bot-webhooks"
 import { BotTriggerProviderChooser } from "./bot-trigger-provider-chooser"
 import { BotWebhooksSheet } from "./bot-webhooks-sheet"
 
@@ -2488,10 +2489,13 @@ describe("BotWebhooksSheet", () => {
   it("omits default ask_first replyMode, reuses bfcache placeholders, and guards paused Gmail OAuth", async () => {
     mocks.webhooks = []
     mocks.createWebhook.mockReset()
-    mocks.createWebhook.mockResolvedValue({
-      webhook: webhookItem({
-        id: "em_oa_ph", provider: "gmail", category: "email", connectionStatus: "setup_required",
-      }),
+    const createdPlaceholder = webhookItem({
+      id: "em_oa_ph", name: "Gmail", provider: "gmail", category: "email",
+      connectionStatus: "setup_required", enabled: true, accountEmail: null, instruction: "",
+    })
+    mocks.createWebhook.mockImplementation(async () => {
+      mocks.webhooks = [createdPlaceholder]
+      return { webhook: createdPlaceholder }
     })
     const createOAuthView = renderSheet()
     fireEvent.click(createOAuthView.getByTestId(tid.botTriggersTab("email")))
@@ -2500,6 +2504,7 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(googleStartBtn)
     await waitFor(() => expect(mocks.createWebhook).toHaveBeenCalledTimes(1))
     expect("replyMode" in (mocks.createWebhook.mock.calls[0]?.[0] as Record<string, unknown>)).toBe(false)
+    createOAuthView.rerender(<BotWebhooksSheet bot={EVAN_BOT} open onOpenChange={() => {}} />)
 
     window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }))
     await waitFor(() => expect(googleStartBtn).toBeEnabled())
@@ -2782,10 +2787,10 @@ describe("BotWebhooksSheet", () => {
     )
     autoView.unmount()
 
-    // P2-2: creating Gmail via Google OAuth reuses an existing unconnected enabled placeholder (no duplicate orphans!)
+    // P2-2: creating Gmail via Google OAuth reuses an existing default unconnected placeholder
     const existingPlaceholder = webhookItem({
       id: "em_orphan_reuse", name: "Gmail", provider: "gmail", category: "email",
-      transport: "daemon_poll", connectionStatus: "setup_required", enabled: true, accountEmail: null,
+      transport: "daemon_poll", connectionStatus: "setup_required", enabled: true, accountEmail: null, instruction: "",
     })
     mocks.webhooks = [existingPlaceholder]
     mocks.createWebhook.mockClear()
@@ -2797,5 +2802,122 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(reuseView.getByRole("button", { name: /Continue with Google/i }))
     expect(mocks.createWebhook).not.toHaveBeenCalled()
     reuseView.unmount()
+
+    // P2-2 negative: custom-named or custom-instruction unconnected Gmail triggers must NOT be hijacked
+    for (const customHook of [
+      webhookItem({
+        id: "em_custom_name", name: "Work Gmail", provider: "gmail", category: "email",
+        transport: "daemon_poll", connectionStatus: "setup_required", enabled: true, accountEmail: null,
+        instruction: "",
+      }),
+      webhookItem({
+        id: "em_custom_instr", name: "Gmail", provider: "gmail", category: "email",
+        transport: "daemon_poll", connectionStatus: "setup_required", enabled: true, accountEmail: null,
+        instruction: "Triage urgent mail",
+      }),
+    ]) {
+      mocks.webhooks = [customHook]
+      mocks.createWebhook.mockReset()
+      mocks.createWebhook.mockResolvedValueOnce({
+        webhook: webhookItem({
+          id: "em_fresh_ph", name: "Gmail", provider: "gmail", category: "email",
+          connectionStatus: "setup_required", enabled: true, accountEmail: null, instruction: "",
+        }),
+      })
+      const customView = render(
+        <BotWebhooksSheet
+          bot={EVAN_BOT} open onOpenChange={() => {}} initialView={{ kind: "create", provider: "gmail" }}
+        />,
+      )
+      fireEvent.click(customView.getByRole("button", { name: /Continue with Google/i }))
+      await waitFor(() => expect(mocks.createWebhook).toHaveBeenCalledTimes(1))
+      customView.unmount()
+    }
+  })
+
+  it("completes StrictMode handoff success & error after consumeHandoff clears pendingGmailOAuth", async () => {
+    mocks.gmailOAuthEnabled = true
+    mocks.webhooks = [
+      imItem({ id: "im_first_1" }),
+      webhookItem({
+        id: "em_strict_1", name: "Gmail", provider: "gmail", category: "email",
+        transport: "daemon_poll", connectionStatus: "setup_required", accountEmail: null,
+      }),
+    ]
+
+    function IntegratedOAuthHost() {
+      const [sheetOpen, setSheetOpen] = useState(false)
+      const handoff = useGmailOAuthHandoff({
+        bots: [EVAN_BOT],
+        botsResolved: true,
+        openWebhooks: () => setSheetOpen(true),
+        onError: (msg) => mocks.toastError(msg),
+      })
+      return (
+        <BotWebhooksSheet
+          bot={EVAN_BOT}
+          open={sheetOpen}
+          onOpenChange={setSheetOpen}
+          pendingGmailOAuth={handoff.pendingHandoff}
+          onConsumeGmailOAuth={handoff.consumeHandoff}
+        />
+      )
+    }
+
+    // Success path under StrictMode with async connectEmail settling AFTER consumeHandoff
+    let resolveOk!: (res: { ok: true; accountEmail: string; status: "connected"; authType: "oauth" }) => void
+    mocks.connectEmail.mockReset()
+    mocks.connectEmail.mockImplementationOnce(
+      () => new Promise((r) => { resolveOk = r }),
+    )
+    mocks.toastSuccess.mockClear()
+    mocks.trackAnalyticsEvent.mockClear()
+    const okFrag = encodeURIComponent(JSON.stringify({
+      handoffToken: "tok_sheet_strict_ok", botId: "bot_1", webhookId: "em_strict_1",
+      accountEmail: "strict@gmail.com",
+    }))
+    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${okFrag}`)
+    const okHost = render(<StrictMode><IntegratedOAuthHost /></StrictMode>)
+    await waitFor(() => expect(mocks.connectEmail).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      resolveOk({ ok: true, accountEmail: "strict@gmail.com", status: "connected", authType: "oauth" })
+      await Promise.resolve()
+    })
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        m.community_bots_webhook_toast_connected_name({ name: "strict@gmail.com" }),
+      ),
+    )
+    expect(okHost.getByTestId(tid.botTriggersTab("email"))).toHaveAttribute("aria-selected", "true")
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "bot_triggers.gmail_oauth_complete", outcome: "ok",
+    }))
+    okHost.unmount()
+
+    // Error path under StrictMode with async connectEmail settling AFTER consumeHandoff
+    let resolveErr!: (res: { ok: false; code: "token_expired"; error: string }) => void
+    mocks.connectEmail.mockReset()
+    mocks.connectEmail.mockImplementationOnce(
+      () => new Promise((r) => { resolveErr = r }),
+    )
+    mocks.toastError.mockClear()
+    mocks.trackAnalyticsEvent.mockClear()
+    const errFrag = encodeURIComponent(JSON.stringify({
+      handoffToken: "tok_sheet_strict_err", botId: "bot_1", webhookId: "em_strict_1",
+      accountEmail: "strict@gmail.com",
+    }))
+    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${errFrag}`)
+    const errHost = render(<StrictMode><IntegratedOAuthHost /></StrictMode>)
+    await waitFor(() => expect(mocks.connectEmail).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      resolveErr({ ok: false, code: "token_expired", error: "OAuth grant expired" })
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(errHost.getByRole("alert")).toHaveTextContent("OAuth grant expired"))
+    expect(mocks.toastError).toHaveBeenCalledWith("OAuth grant expired")
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "bot_triggers.gmail_oauth_complete", outcome: "error",
+    }))
+    errHost.unmount()
   })
 })

@@ -403,19 +403,19 @@ export type PendingGmailOAuthHandoff = {
   handoffToken: string; botId: string; webhookId: string; accountEmail: string
 }
 type GmailOAuthHashResult = ({ kind: "handoff" } & PendingGmailOAuthHandoff) | { kind: "error"; code: string }
+const GMAIL_OAUTH_PREFIX = "#gmail_oauth="
+const GMAIL_OAUTH_ERR_PREFIX = "#gmail_oauth_error="
 
-export function parseGmailOAuthHash(): GmailOAuthHashResult | null {
+function readGmailOAuthHash(): GmailOAuthHashResult | null {
   if (typeof window === "undefined") return null
-  const hash = window.location.hash
-  const isErr = hash.startsWith("#gmail_oauth_error=")
-  if (!isErr && !hash.startsWith("#gmail_oauth=")) return null
-  window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`)
-  if (isErr) {
-    try { return { kind: "error", code: decodeURIComponent(hash.slice(19)) || "failed" } }
+  const h = window.location.hash
+  if (h.startsWith(GMAIL_OAUTH_ERR_PREFIX)) {
+    try { return { kind: "error", code: decodeURIComponent(h.slice(GMAIL_OAUTH_ERR_PREFIX.length)) || "failed" } }
     catch { return { kind: "error", code: "failed" } }
   }
+  if (!h.startsWith(GMAIL_OAUTH_PREFIX)) return null
   try {
-    const p = JSON.parse(decodeURIComponent(hash.slice(13))) as Partial<PendingGmailOAuthHandoff>
+    const p = JSON.parse(decodeURIComponent(h.slice(GMAIL_OAUTH_PREFIX.length))) as Partial<PendingGmailOAuthHandoff>
     if (p?.handoffToken && p.botId && p.webhookId && p.accountEmail) {
       return {
         kind: "handoff", handoffToken: p.handoffToken, botId: p.botId,
@@ -426,11 +426,23 @@ export function parseGmailOAuthHash(): GmailOAuthHashResult | null {
   return { kind: "error", code: "invalid_handoff" }
 }
 
+function clearGmailOAuthHash(): void {
+  if (typeof window === "undefined") return
+  const h = window.location.hash
+  if (h.startsWith(GMAIL_OAUTH_PREFIX) || h.startsWith(GMAIL_OAUTH_ERR_PREFIX)) {
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`)
+  }
+}
+
+const reportOAuthHashErr = (code: string, onError: (msg: string) => void) => {
+  if (code !== "cancelled") onError(m.community_bots_webhook_err_saved_verify_gmail())
+}
+
 export function useGmailOAuthHandoff<T extends { id: string }>(opts: {
   bots: readonly T[]; botsResolved?: boolean
   openWebhooks: (bot: T) => void; onError: (message: string) => void
 }): { pendingHandoff: PendingGmailOAuthHandoff | null; consumeHandoff: () => void } {
-  const [hashState, setHashState] = useState<GmailOAuthHashResult | null>(() => parseGmailOAuthHash())
+  const [hashState, setHashState] = useState<GmailOAuthHashResult | null>(readGmailOAuthHash)
   const handledRef = useRef<string | null>(null)
   const optsRef = useRef(opts)
   useEffect(() => { optsRef.current = opts }, [opts])
@@ -441,11 +453,12 @@ export function useGmailOAuthHandoff<T extends { id: string }>(opts: {
 
   useEffect(() => {
     if (!hashState) return
+    clearGmailOAuthHash()
     const key = hashState.kind === "error" ? `err:${hashState.code}` : hashState.handoffToken
     if (handledRef.current === key) return
     if (hashState.kind === "error") {
       handledRef.current = key
-      if (hashState.code !== "cancelled") optsRef.current.onError(m.community_bots_webhook_err_saved_verify_gmail())
+      reportOAuthHashErr(hashState.code, optsRef.current.onError)
     } else if (matchedBot) {
       handledRef.current = key
       optsRef.current.openWebhooks(matchedBot)
@@ -464,46 +477,44 @@ export function useGmailOAuthSheetSync(opts: {
   onConnect: (triggerId: string, input: EmailConnectRequest) => Promise<EmailConnectResult>
   onConnected: (accountEmail: string) => void; onError: (message: string) => void; onBfcacheRestore: () => void
 }): void {
+  const mountedRef = useRef(true)
   const handledTokenRef = useRef<string | null>(null)
   const optsRef = useRef(opts)
   useEffect(() => { optsRef.current = opts }, [opts])
-
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false } }, [])
   useEffect(() => {
     if (!opts.open || typeof window === "undefined") return
     const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) optsRef.current.onBfcacheRestore() }
     window.addEventListener("pageshow", onPageShow)
     return () => window.removeEventListener("pageshow", onPageShow)
   }, [opts.open])
-
   useEffect(() => {
     if (!opts.open) return
-    const fallbackErr = m.community_bots_webhook_err_saved_verify_gmail()
     let handoff = opts.pendingHandoff?.botId === opts.botId ? opts.pendingHandoff : null
     if (!handoff) {
-      const parsed = parseGmailOAuthHash()
+      const parsed = readGmailOAuthHash()
       if (!parsed) return
-      if (parsed.kind === "error") {
-        if (parsed.code !== "cancelled") optsRef.current.onError(fallbackErr)
-        return
-      }
+      clearGmailOAuthHash()
+      if (parsed.kind === "error") { reportOAuthHashErr(parsed.code, optsRef.current.onError); return }
       if (parsed.botId !== opts.botId) return
       handoff = parsed
     }
     if (handledTokenRef.current === handoff.handoffToken) return
     handledTokenRef.current = handoff.handoffToken
     optsRef.current.onConsumeHandoff?.()
-    let active = true
+    const fallbackErr = m.community_bots_webhook_err_saved_verify_gmail()
     void optsRef.current.onConnect(handoff.webhookId, {
       authType: "oauth", accountEmail: handoff.accountEmail, handoffToken: handoff.handoffToken,
     }).then(
       (res) => {
-        if (!active) return
+        if (!mountedRef.current) return
         if (res.ok) optsRef.current.onConnected(res.accountEmail)
         else optsRef.current.onError(res.error || fallbackErr)
       },
-      (err) => { if (active && !isAbortError(err)) optsRef.current.onError(getErrorMessage(err, fallbackErr)) },
+      (err) => {
+        if (mountedRef.current && !isAbortError(err)) optsRef.current.onError(getErrorMessage(err, fallbackErr))
+      },
     )
-    return () => { active = false }
   }, [opts.botId, opts.open, opts.pendingHandoff])
 }
 

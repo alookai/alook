@@ -407,9 +407,7 @@ export function BotTriggerForm({
             useAppPasswordCreate={useAppPasswordFirstConnect}
             onUseAppPasswordCreateChange={(v) => patchUi("useEmailAppPassword", v)}
             defaultFiltersOpen={defaultEmailFiltersOpen} nameField={displayNameField}
-            onConnectGoogle={onGmailGoogleAuth ? () => onGmailGoogleAuth("connect", webhook) : undefined}
-            onReconnectGoogle={onGmailGoogleAuth ? () => onGmailGoogleAuth("reconnect", webhook) : undefined}
-            onSwitchToGoogle={onGmailGoogleAuth ? () => onGmailGoogleAuth("upgrade", webhook) : undefined}
+            onGoogleAuth={onGmailGoogleAuth ? (intent) => onGmailGoogleAuth(intent, webhook) : undefined}
           />
         ) : webhook ? (() => {
           const statusBadge = getTriggerStatusBadge({

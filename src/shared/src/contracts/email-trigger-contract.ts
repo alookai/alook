@@ -12,16 +12,11 @@ export const EMAIL_OUTBOUND_POLICIES = ["approval_required", "auto_send"] as con
 export const EmailOutboundPolicySchema = z.enum(EMAIL_OUTBOUND_POLICIES);
 export type EmailOutboundPolicy = z.infer<typeof EmailOutboundPolicySchema>;
 
-const EMAIL_AUTH_TYPES = ["oauth", "app_password"] as const;
-export const EmailAuthTypeSchema = z.enum(EMAIL_AUTH_TYPES);
+export const EmailAuthTypeSchema = z.enum(["oauth", "app_password"]);
 export type EmailAuthType = z.infer<typeof EmailAuthTypeSchema>;
-
-const EMAIL_REPLY_MODES = ["ask_first", "draft_only", "read_only"] as const;
-export const EmailReplyModeSchema = z.enum(EMAIL_REPLY_MODES);
+export const EmailReplyModeSchema = z.enum(["ask_first", "draft_only", "read_only"]);
 export type EmailReplyMode = z.infer<typeof EmailReplyModeSchema>;
-
-const EMAIL_GOOGLE_AUTH_INTENTS = ["connect", "reconnect", "upgrade"] as const;
-export const EmailGoogleAuthIntentSchema = z.enum(EMAIL_GOOGLE_AUTH_INTENTS);
+export const EmailGoogleAuthIntentSchema = z.enum(["connect", "reconnect", "upgrade"]);
 export type EmailGoogleAuthIntent = z.infer<typeof EmailGoogleAuthIntentSchema>;
 
 export const EMAIL_READ_SCOPES = ["allowed_senders", "folder"] as const;
@@ -71,36 +66,33 @@ export const EmailConnectErrorCodeSchema = z.enum([
 ]);
 export type EmailConnectErrorCode = z.infer<typeof EmailConnectErrorCodeSchema>;
 
-export const EMAIL_CONNECT_ERROR_MESSAGES: Record<EmailConnectErrorCode, string> = {
-  invalid_credentials: "Gmail rejected the email address or App Password.",
+type EmailTransportErrorCode = EmailConnectErrorCode | "proxy_error";
+const EMAIL_TRANSPORT_ERROR_MESSAGES: Record<EmailTransportErrorCode, string | readonly [string, string]> = {
+  invalid_credentials: [
+    "Gmail rejected the email address or App Password.",
+    "Google rejected the Gmail connection. Please reconnect with Google.",
+  ],
   token_expired: "Gmail sign-in expired. Please reconnect with Google.",
   machine_offline: "This computer is offline.",
   unsupported: "Update Alook on this computer to connect Gmail.",
-  timeout: "Timed out connecting to Gmail (ports 993/465). Check if a VPN, firewall, or proxy is blocking mail ports.",
   invalid_request: "Invalid Gmail connection request.",
-  connection_failed:
+  timeout: [
+    "Timed out connecting to Gmail (ports 993/465). Check if a VPN, firewall, or proxy is blocking mail ports.",
+    "Timed out connecting to Gmail over HTTPS. Check your network, VPN, or proxy settings.",
+  ],
+  connection_failed: [
     "Couldn't reach Gmail (ports 993/465) from this computer. Check your network, VPN, firewall, or proxy settings.",
-};
-
-const PROXY_CONNECT_ERROR_MESSAGES: Record<EmailAuthType, string> = {
-  app_password:
-    "Couldn't connect to Gmail through your system proxy (ports 993/465). Check your proxy or VPN settings.",
-  oauth: "Couldn't connect to Gmail over HTTPS through your system proxy. Check your proxy or VPN settings.",
-};
-
-const OAUTH_CONNECT_ERROR_OVERRIDES: Partial<Record<EmailConnectErrorCode, string>> = {
-  invalid_credentials: "Google rejected the Gmail connection. Please reconnect with Google.",
-  timeout: "Timed out connecting to Gmail over HTTPS. Check your network, VPN, or proxy settings.",
-  connection_failed:
     "Couldn't reach Gmail over HTTPS from this computer. Check your network, VPN, or proxy settings.",
+  ],
+  proxy_error: [
+    "Couldn't connect to Gmail through your system proxy (ports 993/465). Check your proxy or VPN settings.",
+    "Couldn't connect to Gmail over HTTPS through your system proxy. Check your proxy or VPN settings.",
+  ],
 };
 
-export const getEmailConnectErrorMessage = (
-  code: EmailConnectErrorCode | "proxy_error",
-  authType?: EmailAuthType,
-): string => {
-  if (code === "proxy_error") return PROXY_CONNECT_ERROR_MESSAGES[authType === "oauth" ? "oauth" : "app_password"];
-  return (authType === "oauth" ? OAUTH_CONNECT_ERROR_OVERRIDES[code] : undefined) ?? EMAIL_CONNECT_ERROR_MESSAGES[code];
+export const getEmailConnectErrorMessage = (code: EmailTransportErrorCode, authType?: EmailAuthType): string => {
+  const entry = EMAIL_TRANSPORT_ERROR_MESSAGES[code];
+  return typeof entry === "string" ? entry : entry[authType === "oauth" ? 1 : 0];
 };
 
 export const EmailApproveSendErrorCodeSchema = z.enum([
@@ -229,38 +221,29 @@ export const EmailConnectCommandSchema = z
   });
 export type EmailConnectCommand = z.output<typeof EmailConnectCommandSchema>;
 
+const ConnectOkFields = {
+  ok: z.literal(true),
+  accountEmail: StrictEmailAddressSchema,
+  status: z.literal("connected"),
+  authType: EmailAuthTypeSchema.optional(),
+};
+const ConnectErrFields = {
+  ok: z.literal(false),
+  code: EmailConnectErrorCodeSchema,
+  error: z.string().min(1).max(512),
+};
 export const EmailConnectResultSchema = z.discriminatedUnion("ok", [
-  z.strictObject({
-    ok: z.literal(true),
-    accountEmail: StrictEmailAddressSchema,
-    status: z.literal("connected"),
-    authType: EmailAuthTypeSchema.optional(),
-  }),
-  z.strictObject({ ok: z.literal(false), code: EmailConnectErrorCodeSchema, error: z.string().min(1).max(512) }),
+  z.strictObject(ConnectOkFields),
+  z.strictObject(ConnectErrFields),
 ]);
 
 const ConnectFrameBase = {
   type: z.literal(EMAIL_CONNECT_RESULT_FRAME_TYPE),
-  requestId: IdStr,
-  botId: IdStr,
-  triggerId: IdStr,
-  provider: BotEmailProviderSchema,
+  requestId: IdStr, botId: IdStr, triggerId: IdStr, provider: BotEmailProviderSchema,
 };
 export const EmailConnectResultFrameSchema = z.discriminatedUnion("ok", [
-  z.strictObject({
-    ...ConnectFrameBase,
-    ok: z.literal(true),
-    accountEmail: StrictEmailAddressSchema,
-    status: z.literal("connected"),
-    authType: EmailAuthTypeSchema.optional(),
-  }),
-  z.strictObject({
-    ...ConnectFrameBase,
-    ok: z.literal(false),
-    code: EmailConnectErrorCodeSchema,
-    error: z.string().min(1).max(512),
-    authType: EmailAuthTypeSchema.optional(),
-  }),
+  z.strictObject({ ...ConnectFrameBase, ...ConnectOkFields }),
+  z.strictObject({ ...ConnectFrameBase, ...ConnectErrFields, authType: EmailAuthTypeSchema.optional() }),
 ]);
 export type EmailConnectResultFrame = z.infer<typeof EmailConnectResultFrameSchema>;
 

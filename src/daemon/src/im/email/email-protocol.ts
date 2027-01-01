@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { ParsedEmailHeaders } from "./mime-parser.js";
 import {
   EMAIL_ATTACHMENT_FILENAME_MAX_LENGTH,
-  EMAIL_CONNECT_ERROR_MESSAGES,
   EMAIL_HEADER_VALUE_MAX_LENGTH,
   EMAIL_REFERENCES_MAX_LENGTH,
   containsForbiddenHeaderChars,
@@ -374,7 +373,7 @@ export function sanitizeEmailTransportError(
   const rawCode = (err as { code?: unknown } | null)?.code;
   const code = typeof rawCode === "string" ? rawCode : "";
   const upper = code.toUpperCase();
-  if (code === "token_expired") return EMAIL_CONNECT_ERROR_MESSAGES.token_expired;
+  if (code === "token_expired") return getEmailConnectErrorMessage("token_expired", authType);
   if (code === "invalid_credentials") return getEmailConnectErrorMessage("invalid_credentials", authType);
   if (code === "timeout" || upper === "ETIMEDOUT" || upper === "ESOCKETTIMEDOUT") {
     return getEmailConnectErrorMessage("timeout", authType);

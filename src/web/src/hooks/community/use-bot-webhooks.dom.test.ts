@@ -4,11 +4,11 @@ import { QueryClient } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import {
-  parseGmailOAuthHash,
   useBotImQrStatus,
   useBotWebhookDeliveries,
   useBotWebhooks,
   useGmailOAuthHandoff,
+  useGmailOAuthSheetSync,
 } from "./use-bot-webhooks"
 import { useBotTriggerStartImQr } from "./mutations/bot-trigger-request"
 import { communityKeys } from "@/lib/query-keys"
@@ -347,33 +347,107 @@ describe("Gmail OAuth handoff hooks (P0-1 StrictMode + P1-2 botsResolved)", () =
     window.history.replaceState(null, "", "/c/me/bots")
   })
 
-  it("opens bot webhooks and exposes pendingHandoff cleanly without module globals", async () => {
+  it("survives StrictMode + consumeHandoff through async onConnect (success & error)", async () => {
+    const strictWrapper = ({ children }: PropsWithChildren) => createElement(StrictMode, null, children)
     const frag = encodeURIComponent(JSON.stringify({
       handoffToken: "tok_strict_real_hook", botId: "bot_1", webhookId: "em_1",
       intent: "connect", accountEmail: "owner@gmail.com",
     }))
     window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${frag}`)
 
+    let resolveConnect!: (res: { ok: true; accountEmail: string; status: "connected" }) => void
+    const onConnect = vi.fn(
+      () => new Promise<{ ok: true; accountEmail: string; status: "connected" }>((r) => { resolveConnect = r }),
+    )
     const openWebhooks = vi.fn()
-    const onError = vi.fn()
+    const onBootError = vi.fn()
+    const onConnected = vi.fn()
+    const onSheetError = vi.fn()
+
     const view = renderHook(
-      () => useGmailOAuthHandoff({
-        bots: [{ id: "bot_1", name: "Evan" }],
-        botsResolved: true,
-        openWebhooks,
-        onError,
-      }),
+      () => {
+        const handoff = useGmailOAuthHandoff({
+          bots: [{ id: "bot_1", name: "Evan" }],
+          botsResolved: true,
+          openWebhooks,
+          onError: onBootError,
+        })
+        useGmailOAuthSheetSync({
+          botId: "bot_1",
+          open: Boolean(openWebhooks.mock.calls.length > 0 || handoff.pendingHandoff),
+          pendingHandoff: handoff.pendingHandoff,
+          onConsumeHandoff: handoff.consumeHandoff,
+          onConnect,
+          onConnected,
+          onError: onSheetError,
+          onBfcacheRestore: () => {},
+        })
+        return handoff
+      },
+      { wrapper: strictWrapper },
     )
 
-    await waitFor(() => expect(openWebhooks).toHaveBeenCalledWith({ id: "bot_1", name: "Evan" }))
-    expect(view.result.current.pendingHandoff).toMatchObject({
-      handoffToken: "tok_strict_real_hook", botId: "bot_1", webhookId: "em_1", accountEmail: "owner@gmail.com",
-    })
-    expect(onError).not.toHaveBeenCalled()
+    await waitFor(() => expect(onConnect).toHaveBeenCalledTimes(1))
+    expect(openWebhooks).toHaveBeenCalledTimes(1)
+    expect(openWebhooks).toHaveBeenCalledWith({ id: "bot_1", name: "Evan" })
     expect(window.location.hash).toBe("")
-    act(() => { view.result.current.consumeHandoff() })
-    expect(view.result.current.pendingHandoff).toBeNull()
-    expect(parseGmailOAuthHash()).toBeNull()
+    // consumeHandoff already cleared pendingHandoff while onConnect is still in flight
+    await waitFor(() => expect(view.result.current.pendingHandoff).toBeNull())
+
+    await act(async () => {
+      resolveConnect({ ok: true, accountEmail: "owner@gmail.com", status: "connected" })
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(onConnected).toHaveBeenCalledWith("owner@gmail.com"))
+    expect(onConnected).toHaveBeenCalledTimes(1)
+    expect(onBootError).not.toHaveBeenCalled()
+    expect(onSheetError).not.toHaveBeenCalled()
+    view.unmount()
+
+    // Error path under StrictMode: { ok: false } survives consumeHandoff
+    const errFrag = encodeURIComponent(JSON.stringify({
+      handoffToken: "tok_strict_err", botId: "bot_1", webhookId: "em_1",
+      intent: "connect", accountEmail: "owner@gmail.com",
+    }))
+    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${errFrag}`)
+    let resolveErr!: (res: { ok: false; code: "token_expired"; error: string }) => void
+    const onConnectErr = vi.fn(
+      () => new Promise<{ ok: false; code: "token_expired"; error: string }>((r) => {
+        resolveErr = r
+      }),
+    )
+    const onSheetErr2 = vi.fn()
+    const errView = renderHook(
+      () => {
+        const handoff = useGmailOAuthHandoff({
+          bots: [{ id: "bot_1", name: "Evan" }],
+          botsResolved: true,
+          openWebhooks: () => {},
+          onError: onBootError,
+        })
+        useGmailOAuthSheetSync({
+          botId: "bot_1",
+          open: true,
+          pendingHandoff: handoff.pendingHandoff,
+          onConsumeHandoff: handoff.consumeHandoff,
+          onConnect: onConnectErr,
+          onConnected,
+          onError: onSheetErr2,
+          onBfcacheRestore: () => {},
+        })
+        return handoff
+      },
+      { wrapper: strictWrapper },
+    )
+    await waitFor(() => expect(onConnectErr).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(errView.result.current.pendingHandoff).toBeNull())
+    await act(async () => {
+      resolveErr({ ok: false, code: "token_expired", error: "Token expired" })
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(onSheetErr2).toHaveBeenCalledWith("Token expired"))
+    expect(onSheetErr2).toHaveBeenCalledTimes(1)
+    errView.unmount()
   })
 
   it("clears pendingGmailOAuth and shows error when botsResolved is true and bot is missing", async () => {

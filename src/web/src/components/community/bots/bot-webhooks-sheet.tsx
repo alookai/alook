@@ -79,6 +79,12 @@ function resolveWebOrigin(): string {
   return FALLBACK_WEB_ORIGIN
 }
 
+const findReusableGmailPlaceholder = (webhooks: readonly BotWebhookSummary[]) =>
+  webhooks.find(
+    (item) => item.provider === "gmail" && item.enabled && !item.accountEmail?.trim()
+      && item.name === "Gmail" && !item.instruction?.trim(),
+  )
+
 const buildGmailOAuthStartUrl = (
   botId: string, webhookId: string, intent: EmailGoogleAuthIntent, returnTo: string,
 ) => `/api/community/email/oauth/start?${new URLSearchParams({ botId, webhookId, intent, returnTo })}`
@@ -112,7 +118,6 @@ function BotWebhooksSheetContent({
     formDirty: false,
   }))
   const oauthStartingRef = useRef(false)
-  const oauthPlaceholderIdRef = useRef<string | null>(null)
   const patch = <K extends keyof typeof state>(key: K, value: (typeof state)[K]) =>
     setState((cur) => (Object.is(cur[key], value) ? cur : { ...cur, [key]: value }))
   const handleFormDirtyChange = useCallback(
@@ -134,7 +139,6 @@ function BotWebhooksSheetContent({
     botId: bot.id, open, pendingHandoff: pendingGmailOAuth, onConsumeHandoff: onConsumeGmailOAuth,
     onConnect: webhooksApi.connectEmail,
     onConnected: (accountEmail) => {
-      oauthPlaceholderIdRef.current = null
       trackAnalyticsEvent({
         kind: "operation", name: "bot_triggers.gmail_oauth_complete",
         surface: "bot_triggers_sheet", target: "oauth", outcome: "ok",
@@ -200,16 +204,8 @@ function BotWebhooksSheetContent({
     patch("oauthStarting", true)
     void runWebhookAction(m.community_bots_webhook_err_create_trigger(), async () => {
       try {
-        const reusablePlaceholderId = !webhook?.id
-          ? (oauthPlaceholderIdRef.current
-            ?? webhooksApi.webhooks.find(
-              (item) => item.provider === "gmail" && item.enabled && !item.accountEmail?.trim(),
-            )?.id)
-          : undefined
-        const targetId = webhook?.id ?? reusablePlaceholderId ?? (await webhooksApi.createWebhook({
-          name: "Gmail", provider: "gmail", instruction: "",
-        })).webhook.id
-        if (!webhook?.id) oauthPlaceholderIdRef.current = targetId
+        const targetId = webhook?.id ?? findReusableGmailPlaceholder(webhooksApi.webhooks)?.id
+          ?? (await webhooksApi.createWebhook({ name: "Gmail", provider: "gmail", instruction: "" })).webhook.id
         const returnTo = typeof window !== "undefined"
           ? `${window.location.pathname}${window.location.search}` : "/c/me/bots"
         if (typeof window !== "undefined") {
@@ -223,14 +219,9 @@ function BotWebhooksSheetContent({
     })
   }
 
-  const openView = (next: SheetView) => {
-    oauthPlaceholderIdRef.current = null
+  const openView = (next: SheetView) =>
     setState((cur) => ({ ...cur, actionError: null, tauriOAuthNotice: false, view: next }))
-  }
-  const toList = () => {
-    oauthPlaceholderIdRef.current = null
-    setState((cur) => ({ ...cur, tauriOAuthNotice: false, view: { kind: "list" } }))
-  }
+  const toList = () => setState((cur) => ({ ...cur, tauriOAuthNotice: false, view: { kind: "list" } }))
   const openLocalTrigger = () => {
     trackAnalyticsEvent({
       kind: "interaction", name: "bot_triggers.local_option_open",
@@ -374,12 +365,12 @@ function BotWebhooksSheetContent({
             onChangeProvider={() => returnToChooser(BOT_WEBHOOK_PROVIDER_META[view.provider].category)}
             onCancel={toList}
             onSubmitCreate={async (input, emailConnect) => {
-              const placeholderId = input.provider === "gmail" ? oauthPlaceholderIdRef.current : null
+              const placeholderId =
+                input.provider === "gmail" ? findReusableGmailPlaceholder(webhooksApi.webhooks)?.id : undefined
               const { provider: _provider, ...updateInput } = input
               const created = placeholderId
                 ? await webhooksApi.updateWebhook(placeholderId, updateInput)
                 : await webhooksApi.createWebhook(input)
-              if (placeholderId) oauthPlaceholderIdRef.current = null
               const w = created.webhook
               patch("selectedTab", w.category)
               if (w.category === "email") {
