@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { waitFor } from "storybook/test"
 import { encodeDashboardCardExcerpt, type DashboardContent, type DashboardMetricWidget } from "@alook/shared/dashboard"
 import { AlookDashboardView } from "@/components/community/pages/alook-dashboard-view"
 import { OpenArtifactCard } from "@/components/community/messages/media/open-artifact-card"
@@ -90,8 +91,74 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+const EXEC_MERMAID_NOTE_MARKDOWN = [
+  "### Pipeline Topology",
+  "",
+  "Traffic flows through edge routing into regional workers before landing in the quarterly rollup.",
+  "",
+  "```mermaid",
+  "flowchart LR",
+  "  Edge[Cloudflare Edge] --> Router[Regional Router]",
+  "  Router --> NA[North America]",
+  "  Router --> EU[Europe]",
+  "  NA --> Rollup[MRR Rollup]",
+  "  EU --> Rollup",
+  "```",
+].join("\n")
+
+const EXEC_INVALID_MERMAID_MARKDOWN = [
+  "Draft diagram awaiting syntax fix from the analytics bot:",
+  "",
+  "```mermaid",
+  "flowchart LR",
+  "  Metrics --> [broken syntax",
+  "```",
+].join("\n")
+
+const Q4_MERMAID_PULSE: DashboardContent = {
+  ...Q4_PRODUCT_PULSE,
+  widgets: [
+    kpi("kpi-mrr", "Total MRR", "mrr"),
+    kpi("kpi-teams", "Active Teams", "teams"),
+    kpi("kpi-churn", "Monthly Churn", "churn", { aggregate: "avg", higherIsBetter: false }),
+    {
+      id: "chart-rev",
+      type: "bar",
+      title: "Revenue",
+      dataset: "quarterly",
+      x: "quarter",
+      y: ["recurring", "mrr"],
+      stacked: true,
+    },
+    { id: "note-arch", type: "text", title: "Pipeline Architecture", text: EXEC_MERMAID_NOTE_MARKDOWN },
+    { id: "note-invalid", type: "text", title: "Syntax Validation", text: EXEC_INVALID_MERMAID_MARKDOWN },
+  ],
+}
+
 export const ProductPulse: Story = {
   render: () => <AlookDashboardView title="Q4 Product Pulse" content={Q4_PRODUCT_PULSE} updatedLabel="Dec 26, 13:15 UTC" />,
+}
+
+export const ProductPulseMermaid: Story = {
+  render: () => (
+    <AlookDashboardView
+      title="Q4 Product Pulse"
+      content={Q4_MERMAID_PULSE}
+      updatedLabel="Dec 26, 13:15 UTC"
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    await waitFor(
+      () => {
+        const svgs = canvasElement.querySelectorAll('[data-streamdown="mermaid"] [role="img"] svg')
+        const alerts = canvasElement.querySelectorAll('[data-streamdown="mermaid"] [role="alert"]')
+        if (svgs.length < 1 || alerts.length < 1) {
+          throw new Error(`Waiting for dashboard mermaid diagrams (${svgs.length} svgs, ${alerts.length} alerts)`)
+        }
+      },
+      { timeout: 10000 },
+    )
+  },
 }
 export const ChatKpiCardLightAndDark: Story = {
   parameters: { isolatedThemeSurface: true },

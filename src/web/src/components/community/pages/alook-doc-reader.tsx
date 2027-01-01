@@ -10,6 +10,7 @@ import { community_pages_doc_copy_code_aria } from "#paraglide/messages/communit
 import { community_pages_doc_empty } from "#paraglide/messages/community_pages_doc_empty"
 import { Fragment, useCallback, useMemo, useState } from "react"
 import { Check, Copy } from "@/components/icons/lucide"
+import { LazyMermaidDiagramBlock } from "@/components/community/messages/markdown/mermaid-diagram-block-lazy"
 import { MessageExternalLink } from "@/components/community/messages/markdown/message-external-link"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
@@ -169,6 +170,9 @@ function renderDocBlocks(
       case "codeBlock": {
         const language = typeof node.attrs?.language === "string" ? node.attrs.language.trim() : ""
         const code = extractPlainText(node)
+        if (language.toLowerCase() === "mermaid" && code.trim().length > 0) {
+          return <LazyMermaidDiagramBlock key={key} chart={code} surface="doc" showActions />
+        }
         return <CodeBlockView key={key} language={language} code={code} />
       }
       case "horizontalRule":

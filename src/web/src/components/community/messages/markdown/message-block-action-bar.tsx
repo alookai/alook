@@ -59,6 +59,7 @@ const MessageBlockActionBarStyleContext = createContext<{
 export function MessageBlockActionBar({
   ariaLabel,
   visible = false,
+  forceEnabled = false,
   placement = "overlay",
   tone = "default",
   leading,
@@ -68,6 +69,7 @@ export function MessageBlockActionBar({
 }: {
   ariaLabel: string
   visible?: boolean
+  forceEnabled?: boolean
   placement?: MessageBlockActionBarPlacement
   tone?: MessageBlockActionBarTone
   leading?: ReactNode
@@ -77,7 +79,7 @@ export function MessageBlockActionBar({
 }) {
   const { enabled: actionsEnabled } = useMessageBlockActions()
   const shareMode = useIsShareImage()
-  if (!actionsEnabled || shareMode) return null
+  if ((!actionsEnabled && !forceEnabled) || shareMode) return null
 
   const styleValue = { placement, tone }
 

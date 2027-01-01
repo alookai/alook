@@ -26,7 +26,7 @@ import { community_pages_dashboard_total } from "#paraglide/messages/community_p
 import { community_pages_dashboard_updated } from "#paraglide/messages/community_pages_dashboard_updated"
 import { community_pages_opening_dashboard } from "#paraglide/messages/community_pages_opening_dashboard"
 import { useMemo, useState } from "react"
-import type { Element as HastElement } from "hast"
+import type { Element as HastElement, ElementContent as HastElementContent } from "hast"
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize"
 import remarkGfm from "remark-gfm"
 import type { Components as StreamdownComponents } from "streamdown/core"
@@ -34,6 +34,7 @@ import type { PluggableList } from "unified"
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Label, Line, LineChart, Pie, PieChart, XAxis, YAxis } from "recharts"
 import { ChevronDown, ChevronUpIcon, ListChevronsUpDown, MinusIcon, Search, TrendingDown, TrendingUp } from "@/components/icons/lucide"
 import tn from "@/components/brand/technostalgia-community"
+import { LazyMermaidDiagramBlock } from "@/components/community/messages/markdown/mermaid-diagram-block-lazy"
 import { MessageExternalLink } from "@/components/community/messages/markdown/message-external-link"
 import { CachedStaticMarkdownBlock } from "@/components/community/messages/markdown/static-markdown-cache"
 import { ArtifactErrorState, PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
@@ -136,6 +137,23 @@ function extractCodeLanguage(node?: HastElement): string {
   return langClass ? langClass.slice("language-".length).trim() : ""
 }
 
+function extractHastText(nodes: readonly HastElementContent[] | undefined): string {
+  if (!nodes || nodes.length === 0) return ""
+  let out = ""
+  for (const child of nodes) {
+    if (child.type === "text") out += child.value
+    else if (child.type === "element") out += extractHastText(child.children)
+  }
+  return out
+}
+
+function extractCodeBlockText(node?: HastElement): string {
+  const codeChild = node?.children?.find(
+    (child): child is HastElement => child.type === "element" && child.tagName === "code",
+  )
+  return extractHastText(codeChild?.children ?? node?.children)
+}
+
 const DASHBOARD_MD_COMPONENTS: StreamdownComponents = {
   a: ({ href, children }) => {
     const trimmed = typeof href === "string" ? href.trim() : ""
@@ -172,6 +190,12 @@ const DASHBOARD_MD_COMPONENTS: StreamdownComponents = {
   hr: () => <Separator className="my-3.5" />,
   pre: ({ node, children }) => {
     const language = extractCodeLanguage(node)
+    if (language.toLowerCase() === "mermaid") {
+      const code = extractCodeBlockText(node)
+      if (code.trim().length > 0) {
+        return <LazyMermaidDiagramBlock chart={code} surface="dashboard" showActions compact />
+      }
+    }
     return (
       <div className={docStyles.codeBlock}>
         {language ? <div className={docStyles.compactCodeLang}>{language}</div> : null}

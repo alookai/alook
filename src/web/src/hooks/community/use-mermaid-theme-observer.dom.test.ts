@@ -11,6 +11,7 @@ describe("useMermaidDiagram shared theme MutationObserver", () => {
     document.documentElement.classList.remove("dark")
     document.documentElement.removeAttribute("data-color-mode")
     document.documentElement.removeAttribute("data-theme")
+    document.documentElement.removeAttribute("data-alook-theme")
     clearMermaidSvgCache()
     vi.stubGlobal(
       "MutationObserver",
@@ -84,12 +85,54 @@ describe("useMermaidDiagram shared theme MutationObserver", () => {
       expect(h3.result.current.svg).toContain('data-dark="true"')
     })
 
+    // Switching data-alook-theme also notifies all mounted diagrams
+    const callsBeforeThemePack = renderCalls.length
+    document.documentElement.setAttribute("data-alook-theme", "nordic")
+    act(() => {
+      observers[0]!.cb([], {} as MutationObserver)
+    })
+    await waitFor(() => {
+      expect(renderCalls.length).toBeGreaterThan(callsBeforeThemePack)
+    })
+
     h1.unmount()
     h2.unmount()
     expect(observers[0]!.disconnected).toBe(false)
 
     h3.unmount()
     expect(observers[0]!.disconnected).toBe(true)
+  })
+
+  it("clears stale SVG when chart changes from valid to invalid while preserving SVG on same-chart theme changes", async () => {
+    const plugin: DiagramPlugin = {
+      name: "mermaid",
+      type: "diagram",
+      language: "mermaid",
+      getMermaid: () => ({
+        initialize: vi.fn(),
+        render: vi.fn(async (_id: string, chart: string) => {
+          if (chart.includes("INVALID")) throw new Error("parse error")
+          const theme = document.documentElement.getAttribute("data-alook-theme") ?? "default"
+          return { svg: `<svg data-theme="${theme}">${chart}</svg>` }
+        }),
+      }),
+    }
+
+    const hook = renderHook(
+      ({ chart }) => useMermaidDiagram(plugin, chart),
+      { initialProps: { chart: "graph TD; A-->B" } },
+    )
+    await waitFor(() => {
+      expect(hook.result.current.svg).toContain("graph TD; A--")
+    })
+
+    // Changing chart to invalid must clear stale SVG and expose error
+    hook.rerender({ chart: "graph INVALID >>>" })
+    await waitFor(() => {
+      expect(hook.result.current.error).toBeTruthy()
+    })
+    expect(hook.result.current.svg).toBeNull()
+    hook.unmount()
   })
 
   it("reconciles theme changes cleanly and stays safe when MutationObserver is unavailable", async () => {

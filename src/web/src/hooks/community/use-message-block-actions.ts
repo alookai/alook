@@ -14,6 +14,7 @@ import {
 } from "react"
 import type { DiagramPlugin } from "streamdown/core"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
+import { analyticsNowMs, trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { copyRichTextToClipboard, copyTextToClipboard } from "@/lib/clipboard"
 import {
   isAlookDefaultMermaidPlugin,
@@ -402,7 +403,11 @@ let lastObservedThemeSignature: string | null = null
 function readThemeSignature(): string {
   if (typeof document === "undefined") return "light"
   const el = document.documentElement
-  return `${el.classList.contains("dark") ? "dark" : "light"}:${el.getAttribute("data-color-mode") ?? ""}:${el.getAttribute("data-theme") ?? ""}`
+  const mode = el.classList.contains("dark") ? "dark" : "light"
+  const colorMode = el.getAttribute("data-color-mode") ?? ""
+  const theme = el.getAttribute("data-theme") ?? ""
+  const alookTheme = el.getAttribute("data-alook-theme") ?? ""
+  return `${mode}:${colorMode}:${theme}:${alookTheme}`
 }
 
 function subscribeThemeSignature(listener: (signature: string) => void): () => void {
@@ -420,7 +425,7 @@ function subscribeThemeSignature(listener: (signature: string) => void): () => v
     })
     sharedThemeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["class", "data-color-mode", "data-theme"],
+      attributeFilter: ["class", "data-color-mode", "data-theme", "data-alook-theme"],
     })
   }
   return () => {
@@ -433,20 +438,34 @@ function subscribeThemeSignature(listener: (signature: string) => void): () => v
   }
 }
 
+export type MermaidTelemetrySurface = "chat" | "doc" | "dashboard"
+
 export function useMermaidDiagram(
   plugin: DiagramPlugin | undefined,
   chart: string,
   shareMode = false,
+  options?: {
+    telemetrySurface?: MermaidTelemetrySurface
+    pluginPending?: boolean
+  },
 ) {
+  const telemetrySurface = options?.telemetrySurface
+  const pluginPending = Boolean(options?.pluginPending)
   const [attempt, setAttempt] = useState(0)
   const [themeSignature, setThemeSignature] = useState(readThemeSignature)
   const cacheKey = `${shareMode ? "share" : "live"}\0${themeSignature}\0${chart}`
   const renderKey = `${attempt}\0${cacheKey}`
   const cachedSvg = plugin && attempt === 0 ? mermaidSvgCache.get(cacheKey) ?? null : null
-  const [result, setResult] = useState<{ key: string | null; svg: string | null; error: string | null }>(() => (
+  const [result, setResult] = useState<{
+    key: string | null
+    chart: string
+    attempt: number
+    svg: string | null
+    error: string | null
+  }>(() => (
     cachedSvg
-      ? { key: renderKey, svg: cachedSvg, error: null }
-      : { key: null, svg: null, error: null }
+      ? { key: renderKey, chart, attempt, svg: cachedSvg, error: null }
+      : { key: null, chart, attempt, svg: null, error: null }
   ))
 
   useEffect(() => {
@@ -456,11 +475,24 @@ export function useMermaidDiagram(
   }, [])
 
   useEffect(() => {
-    if (!plugin) return
+    if (!plugin) {
+      if (!pluginPending && telemetrySurface) {
+        trackAnalyticsEvent({
+          kind: "operation",
+          name: "diagram.render",
+          surface: telemetrySurface,
+          target: "mermaid",
+          outcome: "error",
+          errorCode: "plugin_unavailable",
+        })
+      }
+      return
+    }
     if (attempt === 0 && mermaidSvgCache.has(cacheKey)) {
       return
     }
     let cancelled = false
+    const startedAt = analyticsNowMs()
 
     const id = `alook-mermaid-${++mermaidRenderCounter}`
     const isDefaultPlugin = isAlookDefaultMermaidPlugin(plugin)
@@ -477,22 +509,60 @@ export function useMermaidDiagram(
       .then((rendered) => {
         if (cancelled) return
         const sanitizedSvg = isDefaultPlugin ? rendered.svg : sanitizeMermaidSvg(rendered.svg)
+        const durationMs = Math.max(0, Math.round(analyticsNowMs() - startedAt))
         if (!sanitizedSvg) {
+          if (telemetrySurface) {
+            trackAnalyticsEvent({
+              kind: "operation",
+              name: "diagram.render",
+              surface: telemetrySurface,
+              target: "mermaid",
+              outcome: "error",
+              errorCode: "empty_svg_sanitized",
+              durationMs,
+            })
+          }
           setResult((prev) => ({
             key: renderKey,
-            svg: prev.svg,
+            chart,
+            attempt,
+            svg: prev.chart === chart ? prev.svg : null,
             error: m.community_messages_markdown_diagram_display_error(),
           }))
           return
         }
         writeMermaidSvgCache(cacheKey, sanitizedSvg)
-        setResult({ key: renderKey, svg: sanitizedSvg, error: null })
+        if (telemetrySurface) {
+          trackAnalyticsEvent({
+            kind: "operation",
+            name: "diagram.render",
+            surface: telemetrySurface,
+            target: "mermaid",
+            outcome: "ok",
+            durationMs,
+          })
+        }
+        setResult({ key: renderKey, chart, attempt, svg: sanitizedSvg, error: null })
       })
       .catch(() => {
         if (cancelled) return
+        const durationMs = Math.max(0, Math.round(analyticsNowMs() - startedAt))
+        if (telemetrySurface) {
+          trackAnalyticsEvent({
+            kind: "operation",
+            name: "diagram.render",
+            surface: telemetrySurface,
+            target: "mermaid",
+            outcome: "error",
+            errorCode: "render_error",
+            durationMs,
+          })
+        }
         setResult((prev) => ({
           key: renderKey,
-          svg: prev.svg,
+          chart,
+          attempt,
+          svg: prev.chart === chart ? prev.svg : null,
           error: m.community_messages_markdown_diagram_display_error(),
         }))
       })
@@ -500,20 +570,25 @@ export function useMermaidDiagram(
     return () => {
       cancelled = true
     }
-  }, [plugin, chart, cacheKey, renderKey, attempt, shareMode])
+  }, [plugin, pluginPending, telemetrySurface, chart, cacheKey, renderKey, attempt, shareMode])
 
   const retry = useCallback(() => {
     setAttempt((prev) => prev + 1)
   }, [])
 
-  const resolvedSvg = result.key === renderKey ? result.svg : cachedSvg ?? result.svg
-  const resolved = result.key === renderKey || cachedSvg !== null
-  const loading = Boolean(plugin) && !resolved
-  const error = !plugin
-    ? m.community_messages_markdown_diagrams_unavailable()
-    : result.key === renderKey
-      ? result.error
-      : null
+  const sameChart = result.chart === chart
+  const sameChartPrevSvg = sameChart ? result.svg : null
+  const sameChartPrevError = sameChart && result.attempt === attempt ? result.error : null
+  const resolvedSvg = result.key === renderKey ? result.svg : cachedSvg ?? sameChartPrevSvg
+  const resolved = result.key === renderKey || cachedSvg !== null || sameChartPrevError !== null
+  const loading = pluginPending || (Boolean(plugin) && !resolved)
+  const error = pluginPending
+    ? null
+    : !plugin
+      ? m.community_messages_markdown_diagrams_unavailable()
+      : result.key === renderKey
+        ? result.error
+        : sameChartPrevError
 
   return { svg: resolvedSvg, error, loading, retry }
 }

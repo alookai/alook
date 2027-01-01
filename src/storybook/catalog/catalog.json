@@ -5548,6 +5548,57 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/messages/markdown/mermaid-diagram-block-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyMermaidDiagramBlock",
+        "MermaidDiagramLoadingFallback"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--doc-reader-mermaid",
+          "region": "Lazy Mermaid diagram loader wrapper inside AlookDocReader."
+        },
+        {
+          "story": "web-business-live-dashboard--product-pulse-mermaid",
+          "region": "Lazy Mermaid diagram loader wrapper inside Dashboard text widgets."
+        },
+        {
+          "story": "web-business-embedded-message-blocks--mermaid",
+          "region": "Lazy Mermaid diagram loader wrapper inside chat MessageBody."
+        }
+      ],
+      "reason": "Preloadable lazy boundary wrapping MermaidDiagramBlock with a diagram-shaped loading skeleton; avoids eagerly pulling mermaid into initial bundles."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/mermaid-diagram-block.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyMermaidFullscreenModal",
+        "MermaidDiagramBlock",
+        "MermaidFullscreenCanvas",
+        "MermaidPaneView",
+        "MermaidZoomCanvas"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--doc-reader-mermaid",
+          "region": "Rendered Mermaid diagrams and calm error fallback inside AlookDocReader."
+        },
+        {
+          "story": "web-business-live-dashboard--product-pulse-mermaid",
+          "region": "Compact Mermaid diagram card and calm error fallback inside AlookDashboardView text widgets."
+        },
+        {
+          "story": "web-business-embedded-message-blocks--mermaid",
+          "region": "Chat Mermaid diagram with Copy, overflow Expand, and fullscreen modal with zoom bar."
+        }
+      ],
+      "reason": "Shared lazy-loaded Mermaid diagram surface with Light/Dark sync, Copy, fullscreen zoom modal, and calm error fallback across Chat, Doc, and Dashboard."
+    },
+    {
       "source": "src/web/src/components/community/messages/markdown/message-block-action-bar.tsx",
       "application": "Web",
       "candidates": [
@@ -5587,8 +5638,7 @@
       "candidates": [
         "LazyCommunityInviteCard",
         "LazyGenUiAttachmentPreview",
-        "LazyHtmlAttachmentPreview",
-        "LazyMessageBlockFullscreenModal"
+        "LazyHtmlAttachmentPreview"
       ],
       "kind": "composition",
       "examples": [
@@ -5669,15 +5719,12 @@
       "application": "Web",
       "candidates": [
         "ChannelRefMarkdownBlockquote",
+        "ChatMermaidBlock",
         "MarkdownBlockquote",
         "MarkdownBlockquoteView",
         "MarkdownCodeBlock",
         "MarkdownCodeOrMermaidBlock",
-        "MarkdownMermaidBlock",
         "MarkdownTableBlock",
-        "MermaidFullscreenCanvas",
-        "MermaidPaneView",
-        "MermaidZoomCanvas",
         "MessageMarkdownContext",
         "MessageMarkdownPluginsProvider"
       ],
@@ -13650,6 +13697,12 @@
       "source": "src/storybook/stories/business/alook-dashboard.stories.tsx"
     },
     {
+      "id": "web-business-live-dashboard--product-pulse-mermaid",
+      "title": "Web/Business/Live Dashboard",
+      "name": "Product Pulse Mermaid",
+      "source": "src/storybook/stories/business/alook-dashboard.stories.tsx"
+    },
+    {
       "id": "web-business-live-dashboard--chat-kpi-card-light-and-dark",
       "title": "Web/Business/Live Dashboard",
       "name": "Chat Kpi Card Light And Dark",
@@ -15813,6 +15866,12 @@
       "id": "web-business-open-artifact--doc-reader",
       "title": "Web/Business/Open Artifact",
       "name": "Doc Reader",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--doc-reader-mermaid",
+      "title": "Web/Business/Open Artifact",
+      "name": "Doc Reader Mermaid",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {

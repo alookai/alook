@@ -768,8 +768,11 @@ describe("Per-block unified actions and fullscreen modals", () => {
 
     // Fullscreen modal includes Mermaid zoom bar + Close
     fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
-    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="mermaid"]')!
-    expect(modal).not.toBeNull()
+    const modal = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-message-block-fullscreen="mermaid"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
     expect(modal.querySelector<HTMLElement>('[role="img"]')?.className).not.toContain("bg-background")
     const modalToolbar = modal.querySelector('[role="toolbar"]')!
     expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual([

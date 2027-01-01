@@ -16,13 +16,10 @@ import {
 } from "streamdown/core"
 import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
 import { Check, Copy, Maximize2 } from "@/components/icons/lucide"
-import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
-import { IconButton } from "@/components/ui/icon-button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   hashBlockContent, useBlockVerticalOverflow, useCopyFeedback,
-  useDiagramZoom, useMermaidDiagram, usePersistedBlockExpanded,
+  usePersistedBlockExpanded,
 } from "@/hooks/community/use-message-block-actions"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { useChannelRefTarget } from "@/hooks/community/use-channel-ref-target"
@@ -37,9 +34,9 @@ import { useUiHandlers } from "@/stores/community"
 import { ChannelRefPill } from "./channel-ref-pill"
 import { LazyCodeBlockSheet as CodeBlockSheet, LazyTableBlockSheet as TableBlockSheet } from "../media/markdown-block-sheets-lazy"
 import { classifyInlineTableOneLineColumns } from "../media/table-block-layout"
-import { LazyMessageBlockFullscreenModal } from "./message-body-extras-lazy"
+import { LazyMermaidDiagramBlock } from "./mermaid-diagram-block-lazy"
 import {
-  MessageBlockActionBar, MessageBlockActionButton, renderMermaidZoomButtons, useMessageBlockActions,
+  MessageBlockActionBar, MessageBlockActionButton, useMessageBlockActions,
 } from "./message-block-action-bar"
 import { useMessagePaneNavigation } from "../message-pane-navigation"
 
@@ -473,7 +470,6 @@ export function MarkdownBlockquote({
 }
 
 const TABLE_COLLAPSED_MAX_HEIGHT_PX = 300
-const MERMAID_COLLAPSED_MAX_HEIGHT_PX = 384
 
 export function MarkdownTableBlock({
   children,
@@ -723,221 +719,41 @@ function MarkdownCodeBlock({
   )
 }
 
-function MermaidZoomCanvas({ svg, zoom, onBackdropClick }: { svg: string; zoom: ReturnType<typeof useDiagramZoom>; onBackdropClick?: () => void }) {
-  const markup = useMemo(() => ({ __html: svg }), [svg])
-  return (
-    <div
-      role="region" tabIndex={0} draggable={false} data-zoom-scale={zoom.view.scale} data-dragging={zoom.isDragging ? "true" : undefined}
-      aria-label={m.community_messages_diagram_canvas_aria()}
-      className="relative flex size-full min-h-0 flex-1 cursor-grab items-center justify-center overflow-hidden p-6 select-none active:cursor-grabbing"
-      style={{ touchAction: "none" }}
-      onDragStart={(event) => event.preventDefault()}
-      onClick={onBackdropClick ? (event) => {
-        if (zoom.consumeDragSuppression()) return
-        if (event.target === event.currentTarget) { zoom.reset(); onBackdropClick() }
-      } : undefined}
-      {...zoom.handlers}
-    >
-      <div
-        role="img"
-        aria-label={m.community_messages_diagram_label()}
-        draggable={false}
-        onDragStart={(event) => event.preventDefault()}
-        className={cn(
-          "flex max-h-full max-w-full items-center justify-center motion-reduce:transition-none [&_svg]:pointer-events-none [&_svg]:max-h-full [&_svg]:max-w-full [&_svg]:select-none [-webkit-user-drag:none]",
-          zoom.isDragging ? "transition-none" : "transition-transform duration-100 ease-out",
-        )}
-        style={{ transform: `translate3d(${zoom.view.x}px, ${zoom.view.y}px, 0) scale(${zoom.view.scale})` }}
-        dangerouslySetInnerHTML={markup}
-      />
-    </div>
-  )
-}
-
-function MermaidPaneView({ svg }: { svg: string }) {
-  const zoom = useDiagramZoom()
-  const [fullscreenOpen, setFullscreenOpen] = useState(false)
-  return (
-    <div data-streamdown="mermaid-side-panel" className="relative flex size-full min-h-0 flex-1 flex-col bg-background">
-      <div
-        role="toolbar"
-        aria-label={m.community_messages_diagram_controls_aria()}
-        className="absolute top-3 right-3 z-20 flex items-center gap-0.5 rounded-full border border-border bg-card p-1 text-foreground shadow-sm"
-      >
-        {renderMermaidZoomButtons({ zoom, size: "icon-sm", className: "size-8", iconClassName: "size-4" })}
-        <IconButton
-          variant="ghost" size="icon-sm" className="size-8"
-          tooltip={m.community_messages_block_expand_fullscreen()} onClick={() => setFullscreenOpen(true)}
-        >
-          <Maximize2 className="size-4" />
-        </IconButton>
-      </div>
-      <MermaidZoomCanvas svg={svg} zoom={zoom} />
-      {fullscreenOpen && <MermaidFullscreenCanvas svg={svg} open onOpenChange={setFullscreenOpen} />}
-    </div>
-  )
-}
-
-function MermaidFullscreenCanvas({ svg, onOpenChange, open }: { svg: string; open: boolean; onOpenChange: (open: boolean) => void }) {
-  const zoom = useDiagramZoom()
-  return (
-    <LazyMessageBlockFullscreenModal
-      loadControl={{ active: open }}
-      open={open}
-      onOpenChange={(nextOpen) => { if (!nextOpen) zoom.reset(); onOpenChange(nextOpen) }}
-      title={m.community_messages_diagram_label()}
-      blockKind="mermaid"
-      toolbarLabel={m.community_messages_diagram_controls_aria()}
-      data-streamdown="mermaid-fullscreen"
-      toolbarControls={renderMermaidZoomButtons({ zoom, size: "icon", className: "size-10 sm:size-8" })}
-    >
-      <MermaidZoomCanvas svg={svg} zoom={zoom} onBackdropClick={() => onOpenChange(false)} />
-    </LazyMessageBlockFullscreenModal>
-  )
-}
-
-function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
+function ChatMermaidBlock({
+  chart,
+  restoredChart,
+  plugin,
+  storageKey,
+}: {
   chart: string
   restoredChart: string
   plugin: DiagramPlugin
   storageKey: string | null
 }) {
-  const viewportRef = useRef<HTMLDivElement | null>(null)
   const actions = useMessageBlockActions()
   const openPane = useOpenDesktopPane()
-  const shareMode = useIsShareImage()
-  const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey, { defaultExpanded: true })
-  const effectiveExpanded = expanded || shareMode
-  const [fullscreenOpen, setFullscreenOpen] = useState(false)
-  const { copied, copyText } = useCopyFeedback()
-  const { svg, error, loading, retry } = useMermaidDiagram(plugin, chart, shareMode)
-  const hasOverflow = useBlockVerticalOverflow(viewportRef, effectiveExpanded, undefined, svg ?? restoredChart, MERMAID_COLLAPSED_MAX_HEIGHT_PX)
-  const markup = useMemo(() => (svg ? { __html: svg } : null), [svg])
-
   return (
-    <div
-      data-streamdown="mermaid-block"
-      data-expanded={effectiveExpanded ? "true" : undefined}
-      className="group/block relative my-2 flex w-full flex-col overflow-clip rounded-md border border-border bg-background"
-    >
-      <MessageBlockActionBar
-        placement="header"
-        leading={<span className="font-mono">{m.community_messages_diagram_label()}</span>}
-        ariaLabel={m.community_messages_markdown_diagram_actions_aria()}
-        data-streamdown="mermaid-block-actions"
-        visible={copied}
-        className="border-b border-border/60 bg-muted/35 px-3 pb-0"
-      >
-        {actions.onQuoteBlock && (
-          <MessageBlockActionButton
-            label={m.community_messages_quote_block()}
-            onClick={() => {
-              const payload = buildMermaidBlockQuote(restoredChart)
-              if (payload) actions.onQuoteBlock?.(payload)
-            }}
-          >
-            <Quote />
-          </MessageBlockActionButton>
-        )}
-        <MessageBlockActionButton
-          label={copied ? m.common_state_copied() : m.community_messages_block_copy_diagram()}
-          onClick={() => void copyText(restoredChart)}
-        >
-          {copied ? <Check /> : <Copy />}
-        </MessageBlockActionButton>
-        {hasOverflow && (
-          <MessageBlockActionButton
-            label={
-              expanded
-                ? m.community_messages_block_collapse_diagram()
-                : m.community_messages_block_expand_diagram()
-            }
-            pressed={expanded}
-            onClick={() => setExpanded((prev) => !prev)}
-          >
-            {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
-          </MessageBlockActionButton>
-        )}
-        <MessageBlockActionButton
-          label={paneActionLabel(Boolean(openPane))}
-          disabled={!svg}
-          onClick={() => openPane && svg ? openPane({
-            key: `block:mermaid:${storageKey ?? restoredChart.slice(0, 80)}`,
-            title: m.community_messages_diagram_label(),
-            icon: "diagram",
-            quoteSource: buildBlockPaneQuoteSource(actions, viewportRef.current),
-            body: <MermaidPaneView svg={svg} />,
-          }) : setFullscreenOpen(true)}
-        >
-          <Maximize2 />
-        </MessageBlockActionButton>
-      </MessageBlockActionBar>
-
-      <ScrollArea
-        orientation="both"
-        viewportRef={viewportRef}
-        viewportProps={{ "data-streamdown": "mermaid" }}
-        viewportClassName={cn("w-full p-4", expanded || shareMode ? "max-h-none" : "max-h-96")}
-        contentClassName="w-full"
-      >
-        {loading && !markup && (
-          <div
-            role="status"
-            aria-label={m.community_messages_diagram_loading()}
-            aria-busy="true"
-            data-share-pending="true"
-            className="flex flex-col items-center justify-center py-6"
-          >
-            <span className="sr-only">{m.community_messages_diagram_loading()}</span>
-            <div aria-hidden="true" className="flex w-full max-w-sm flex-col items-center gap-3">
-              <Skeleton className="h-9 w-36 rounded-lg" />
-              <Skeleton className="h-4 w-0.5 rounded-full" />
-              <div className="flex w-full items-center justify-center gap-4">
-                <Skeleton className="h-10 w-28 rounded-lg" />
-                <Skeleton className="h-10 w-28 rounded-lg" />
-              </div>
-              <Skeleton className="h-4 w-0.5 rounded-full" />
-              <Skeleton className="h-9 w-40 rounded-lg" />
-            </div>
-          </div>
-        )}
-        {error && !markup && (
-          <div role="alert" className="flex flex-col gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs">{m.community_messages_diagram_load_error()}</span>
-              <Button type="button" variant="outline" size="sm" onClick={retry}>
-                {m.common_action_retry()}
-              </Button>
-            </div>
-            <ScrollArea
-              orientation="horizontal"
-              className="rounded bg-muted"
-              contentClassName="w-max min-w-full p-2"
-            >
-              <pre className="font-mono text-xs text-foreground">
-                {restoredChart}
-              </pre>
-            </ScrollArea>
-          </div>
-        )}
-        {markup && (
-          <div
-            role="img"
-            aria-label={m.community_messages_diagram_label()}
-            className="flex justify-center [&_svg]:h-auto [&_svg]:max-w-full"
-            dangerouslySetInnerHTML={markup}
-          />
-        )}
-      </ScrollArea>
-
-      {svg && (
-        <MermaidFullscreenCanvas
-          svg={svg}
-          open={fullscreenOpen}
-          onOpenChange={setFullscreenOpen}
-        />
-      )}
-    </div>
+    <LazyMermaidDiagramBlock
+      chart={chart}
+      restoredChart={restoredChart}
+      plugin={plugin}
+      storageKey={storageKey}
+      surface="chat"
+      onQuoteBlock={actions.onQuoteBlock ? () => {
+        const payload = buildMermaidBlockQuote(restoredChart)
+        if (payload) actions.onQuoteBlock?.(payload)
+      } : undefined}
+      canOpenSidePane={Boolean(openPane)}
+      onOpenSidePane={openPane ? (paneBody, anchorEl) => {
+        openPane({
+          key: `block:mermaid:${storageKey ?? restoredChart.slice(0, 80)}`,
+          title: m.community_messages_diagram_label(),
+          icon: "diagram",
+          quoteSource: buildBlockPaneQuoteSource(actions, anchorEl),
+          body: paneBody,
+        })
+      } : undefined}
+    />
   )
 }
 
@@ -967,9 +783,9 @@ export function MarkdownCodeOrMermaidBlock({
   const language = languageMatch?.[1] ?? ""
   const code = extractCodeText(children)
 
-  if (language === "mermaid" && plugins?.mermaid) {
+  if (language.toLowerCase() === "mermaid" && plugins?.mermaid) {
     const storageKey = resolveBlockStorageKey(messageId, "mermaid", node, code)
-    return <MarkdownMermaidBlock chart={code} restoredChart={code} plugin={plugins.mermaid} storageKey={storageKey} />
+    return <ChatMermaidBlock chart={code} restoredChart={code} plugin={plugins.mermaid} storageKey={storageKey} />
   }
 
   const metastring = typeof node?.properties?.metastring === "string"
