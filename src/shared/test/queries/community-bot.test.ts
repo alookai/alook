@@ -1298,4 +1298,97 @@ describe("native model observations", () => {
       })
     } finally { sqlite.close() }
   })
+
+  it("projects needsProfileOwnerAuthBackfill, enforces atomic persistBotProfileOwnerAuthIfMissing, and never clears profile_owner_auth", async () => {
+    const { sqlite, db } = createMigratedDatabase()
+    try {
+      const proof1 = {
+        v: 1 as const,
+        alg: "ed25519" as const,
+        keyId: "A".repeat(22),
+        pubKey: "B".repeat(43),
+        ownerUserId: "owner_1",
+        machineId: "machine_1",
+        scope: "bot:bind" as const,
+        nonce: "n".repeat(22),
+        iat: 1_750_000_000_000,
+        exp: 1_750_000_120_000,
+        payloadHash: "a".repeat(64),
+        sig: "S".repeat(86),
+      }
+      const proof2 = { ...proof1, iat: 1_750_000_020_000, payloadHash: "c".repeat(64) }
+
+      await q.createBot(db, {
+        botId: "bot_enf_null_active",
+        ownerId: "owner_1",
+        name: "EnfNullActive",
+        machineId: "machine_1",
+        runtime: "codex",
+      })
+      await q.createBot(db, {
+        botId: "bot_enf_null_inactive",
+        ownerId: "owner_1",
+        name: "EnfNullInactive",
+        machineId: "machine_1",
+        runtime: "codex",
+      })
+      await q.setBotActive(db, "bot_enf_null_inactive", "owner_1", false)
+      await q.createBot(db, {
+        botId: "bot_enf_populated",
+        ownerId: "owner_1",
+        name: "EnfPopulated",
+        machineId: "machine_1",
+        runtime: "codex",
+        profileOwnerAuth: proof1,
+      })
+
+      // Unpinned machine (ownerSigEnforced: false) -> never flags needsProfileOwnerAuthBackfill
+      sqlite.prepare("UPDATE community_machine SET metadata = ? WHERE id = 'machine_1'").run(
+        JSON.stringify({ ownerSecurity: { ownerSig: true, ownerSigEnforced: false, ownerMsgSig: true } }),
+      )
+      for (const row of await q.listBotsForOwner(db, "owner_1")) {
+        expect(row.needsProfileOwnerAuthBackfill).toBeUndefined()
+      }
+
+      // Enforced machine -> flags active & inactive NULL-proof bots only, never leaks metadata/proof
+      sqlite.prepare("UPDATE community_machine SET metadata = ? WHERE id = 'machine_1'").run(
+        JSON.stringify({ ownerSecurity: { ownerSig: true, ownerSigEnforced: true, ownerMsgSig: true } }),
+      )
+      const listed = await q.listBotsForOwner(db, "owner_1")
+      const byId = new Map(listed.map((b) => [b.id, b]))
+      expect(byId.get("bot_enf_null_active")?.needsProfileOwnerAuthBackfill).toBe(true)
+      expect(byId.get("bot_enf_null_inactive")?.needsProfileOwnerAuthBackfill).toBe(true)
+      expect(byId.get("bot_enf_populated")?.needsProfileOwnerAuthBackfill).toBeUndefined()
+      for (const row of listed) {
+        expect("machineMetadata" in row).toBe(false)
+        expect("hasProfileOwnerAuth" in row).toBe(false)
+        expect("profileOwnerAuth" in row).toBe(false)
+      }
+
+      expect((await q.getBotOwnedBy(db, "bot_enf_null_active", "owner_1"))?.hasProfileOwnerAuth).toBeUndefined()
+      expect((await q.getBotOwnedBy(db, "bot_enf_populated", "owner_1"))?.hasProfileOwnerAuth).toBe(true)
+
+      // Atomic persistBotProfileOwnerAuthIfMissing: cross-owner rejected, first owner succeeds, second is no-op
+      expect(await q.persistBotProfileOwnerAuthIfMissing(db, "bot_enf_null_active", "owner_other", proof1)).toBe(false)
+      expect(await q.persistBotProfileOwnerAuthIfMissing(db, "bot_enf_null_active", "owner_1", proof1)).toBe(true)
+      expect(await q.persistBotProfileOwnerAuthIfMissing(db, "bot_enf_null_active", "owner_1", proof2)).toBe(false)
+
+      const afterBackfill = await q.listBotsForOwner(db, "owner_1")
+      expect(afterBackfill.find((b) => b.id === "bot_enf_null_active")?.needsProfileOwnerAuthBackfill).toBeUndefined()
+      expect((await q.getBotOwnedBy(db, "bot_enf_null_active", "owner_1"))?.hasProfileOwnerAuth).toBe(true)
+
+      // Non-clearable invariant: unrelated mutations must never clear profile_owner_auth back to NULL
+      await q.updateBot(db, "bot_enf_null_active", "owner_1", { description: "Bio untouched proof" })
+      await q.setBotActive(db, "bot_enf_null_active", "owner_1", false)
+      await q.setBotActive(db, "bot_enf_null_active", "owner_1", true)
+      await q.updateBotRuntimeConfig(db, "bot_enf_null_active", "owner_1", {
+        runtime: "codex",
+        modelName: "gpt-5",
+        reasoningEffort: "high",
+      })
+      await q.updateBotAllowRemoteMachines(db, "bot_enf_null_active", "owner_1", false)
+      const syncedAfter = await q.listBotsForMachine(db, "machine_1")
+      expect(syncedAfter.find((b) => b.id === "bot_enf_null_active")?.profileOwnerAuth).toEqual(proof1)
+    } finally { sqlite.close() }
+  })
 })

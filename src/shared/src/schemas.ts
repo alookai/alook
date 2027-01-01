@@ -449,6 +449,7 @@ export const CommunityBotPatchRequestSchema = z
     runtime: z.string().trim().min(1).max(COMMUNITY_RUNTIME_ID_MAX).optional(),
     reasoningEffort: ReasoningEffortSchema.nullable().optional(),
     allowRemoteMachines: z.boolean().optional(),
+    profileOwnerAuthBackfill: z.boolean().optional(),
     ownerAuth: OwnerAuthEnvelopeSchema.optional(),
     remoteTeardownOwnerAuth: OwnerAuthEnvelopeSchema.optional(),
   })

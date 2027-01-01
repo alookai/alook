@@ -12,6 +12,7 @@ import {
   makeExecutionCtx,
   makeHumanSession,
   makeMockDbServices,
+  makeRunnerKeyAuth,
   mockSharedDbQueries,
 } from "../route-test-helpers"
 
@@ -33,6 +34,7 @@ const q = vi.hoisted(() => ({
     getMachineForOwner: vi.fn(),
     createBot: vi.fn(),
     updateBot: vi.fn(),
+    persistBotProfileOwnerAuthIfMissing: vi.fn(),
     updateBotRuntimeConfig: vi.fn(),
     updateBotAllowRemoteMachines: vi.fn(),
     softDeleteBot: vi.fn(),
@@ -463,5 +465,242 @@ describe("bot owner-auth fail-closed pre-write verify & durable profile_owner_au
       expect.anything(),
       expect.not.objectContaining({ profileOwnerAuth: expect.anything() }),
     )
+  })
+
+  it("GET /bots exposes explicit needsProfileOwnerAuthBackfill boolean for humans and omits it for bot actors", async () => {
+    const baseBot = {
+      id: BOT_ID,
+      name: "OldName",
+      discriminator: "1234",
+      description: "Pinned bio",
+      image: null,
+      avatarVersion: 1,
+      ownerUserId: OWNER_ID,
+      machineId: MACHINE_ID,
+      runtime: "claude",
+      modelName: "claude-sonnet-4-6",
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
+      isActive: true,
+      allowRemoteMachines: true,
+      presence: "online" as const,
+      statusEmoji: null,
+      statusText: null,
+      tokenUsageTimeZone: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      lastRefreshContextAt: null,
+    }
+    q.communityBot.listBotsForOwner.mockResolvedValue([
+      { ...baseBot, id: "bot_needs", needsProfileOwnerAuthBackfill: true },
+      { ...baseBot, id: "bot_done" },
+    ])
+    q.productPlan.resolveBotsMaxForUser.mockResolvedValue({
+      plan: { id: "free", displayName: "Free" },
+      isFounder: false,
+      value: 3,
+    })
+
+    const humanRes = await req.human("GET", BOTS_PATH)
+    expect(humanRes.status).toBe(200)
+    const humanBody = (await humanRes.json()) as {
+      bots: Array<{ id: string; needsProfileOwnerAuthBackfill?: boolean }>
+    }
+    expect(humanBody.bots.find((b) => b.id === "bot_needs")?.needsProfileOwnerAuthBackfill).toBe(true)
+    expect(humanBody.bots.find((b) => b.id === "bot_done")?.needsProfileOwnerAuthBackfill).toBe(false)
+
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(
+      makeRunnerKeyAuth({ agentId: "bot_needs", userId: OWNER_ID, machineId: MACHINE_ID }),
+    )
+    q.user.getUserInternal.mockResolvedValue({
+      id: "bot_needs",
+      isBot: true,
+      ownerUserId: OWNER_ID,
+      deletedAt: null,
+    })
+    q.communityBot.getBotBinding.mockResolvedValue({
+      botUserId: "bot_needs",
+      machineId: MACHINE_ID,
+      isActive: true,
+    })
+    const botRes = await req.bot("GET", BOTS_PATH, { bearer: "crk_test_runner" })
+    expect(botRes.status).toBe(200)
+    const botBody = (await botRes.json()) as { bots: Array<Record<string, unknown>> }
+    expect("needsProfileOwnerAuthBackfill" in (botBody.bots[0] ?? {})).toBe(false)
+  })
+
+  it("PATCH /bots/:id profileOwnerAuthBackfill persists atomically with 2A guardrail and never mutates name/bio", async () => {
+    const { env, wsCalls, analyticsEvents } = makeEnvWithSecurity({
+      inventory: { rootKeyId: root.keyId, rootPubKey: root.pubKey, revocationRev: 0, trustedDevices: [] },
+    })
+
+    // 1. Fresh heal with hydrated name + description -> persists proof, skips updateBot, pushes WS w/ description
+    q.communityBot.persistBotProfileOwnerAuthIfMissing.mockResolvedValueOnce(true)
+    const fullAuth = signControl(root, {
+      type: "bot:updated",
+      botId: BOT_ID,
+      name: "OldName",
+      description: "Pinned bio",
+    })
+    const rFresh = await req.human("PATCH", `${BOTS_PATH}/${BOT_ID}`, {
+      body: { name: "OldName", description: "Pinned bio", profileOwnerAuthBackfill: true, ownerAuth: fullAuth },
+      env,
+    })
+    expect(rFresh.status).toBe(200)
+    expect(await rFresh.json()).toMatchObject({ applied: true, deliveryError: false, application: "unchanged" })
+    expect(q.communityBot.persistBotProfileOwnerAuthIfMissing).toHaveBeenCalledWith(
+      expect.anything(),
+      BOT_ID,
+      OWNER_ID,
+      fullAuth,
+    )
+    expect(q.communityBot.updateBot).not.toHaveBeenCalled()
+    expect(wsCalls.at(-1)?.body).toMatchObject({
+      type: "bot:updated",
+      botId: BOT_ID,
+      name: "OldName",
+      description: "Pinned bio",
+      ownerAuth: fullAuth,
+    })
+    expect(analyticsEvents.some((e) => (e.blobs as string[]).includes("bot_patch_backfill"))).toBe(true)
+
+    // 2. Name-only heal (oversized bio fallback) -> omits description on WS frame
+    wsCalls.length = 0
+    q.communityBot.persistBotProfileOwnerAuthIfMissing.mockResolvedValueOnce(true)
+    const nameOnlyAuth = signControl(root, { type: "bot:updated", botId: BOT_ID, name: "OldName" })
+    const rNameOnly = await req.human("PATCH", `${BOTS_PATH}/${BOT_ID}`, {
+      body: { name: "OldName", profileOwnerAuthBackfill: true, ownerAuth: nameOnlyAuth },
+      env,
+    })
+    expect(rNameOnly.status).toBe(200)
+    expect(await rNameOnly.json()).toMatchObject({ applied: true })
+    expect("description" in (wsCalls.at(-1)?.body ?? {})).toBe(false)
+
+    // 3. Already backfilled -> 200 idempotent no-op, 0 DB write, 0 WS push
+    wsCalls.length = 0
+    q.communityBot.persistBotProfileOwnerAuthIfMissing.mockClear()
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({
+      id: BOT_ID,
+      ownerUserId: OWNER_ID,
+      name: "OldName",
+      discriminator: "1234",
+      description: "Pinned bio",
+      image: null,
+      avatarVersion: 1,
+      avatarObjectKey: null,
+      machineId: MACHINE_ID,
+      runtime: "claude",
+      modelName: "claude-sonnet-4-6",
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
+      isActive: true,
+      allowRemoteMachines: true,
+      hasProfileOwnerAuth: true,
+    })
+    const rAlready = await req.human("PATCH", `${BOTS_PATH}/${BOT_ID}`, {
+      body: { name: "OldName", description: "Pinned bio", profileOwnerAuthBackfill: true, ownerAuth: fullAuth },
+      env,
+    })
+    expect(rAlready.status).toBe(200)
+    expect(await rAlready.json()).toMatchObject({ applied: false })
+    expect(q.communityBot.persistBotProfileOwnerAuthIfMissing).not.toHaveBeenCalled()
+    expect(wsCalls).toHaveLength(0)
+
+    // 4. Concurrent rename / bio mismatch -> 200 idempotent no-op, never reverts name/bio
+    const staleNameAuth = signControl(root, { type: "bot:updated", botId: BOT_ID, name: "StaleName" })
+    const rRenameRace = await req.human("PATCH", `${BOTS_PATH}/${BOT_ID}`, {
+      body: { name: "StaleName", profileOwnerAuthBackfill: true, ownerAuth: staleNameAuth },
+      env,
+    })
+    expect(rRenameRace.status).toBe(200)
+    expect(await rRenameRace.json()).toMatchObject({ applied: false })
+    expect(q.communityBot.persistBotProfileOwnerAuthIfMissing).not.toHaveBeenCalled()
+    expect(q.communityBot.updateBot).not.toHaveBeenCalled()
+    expect(wsCalls).toHaveLength(0)
+
+    const staleBioAuth = signControl(root, {
+      type: "bot:updated",
+      botId: BOT_ID,
+      name: "OldName",
+      description: "Stale bio",
+    })
+    const rBioRace = await req.human("PATCH", `${BOTS_PATH}/${BOT_ID}`, {
+      body: { name: "OldName", description: "Stale bio", profileOwnerAuthBackfill: true, ownerAuth: staleBioAuth },
+      env,
+    })
+    expect(rBioRace.status).toBe(200)
+    expect(await rBioRace.json()).toMatchObject({ applied: false })
+    expect(q.communityBot.persistBotProfileOwnerAuthIfMissing).not.toHaveBeenCalled()
+
+    // 5. Multi-tab race (persist returns false) -> 200 idempotent no-op, 0 WS push
+    q.communityBot.persistBotProfileOwnerAuthIfMissing.mockResolvedValueOnce(false)
+    const rTabRace = await req.human("PATCH", `${BOTS_PATH}/${BOT_ID}`, {
+      body: { name: "OldName", description: "Pinned bio", profileOwnerAuthBackfill: true, ownerAuth: fullAuth },
+      env,
+    })
+    expect(rTabRace.status).toBe(200)
+    expect(await rTabRace.json()).toMatchObject({ applied: false })
+    expect(wsCalls).toHaveLength(0)
+
+    // 6. Inactive bot -> persists proof, 0 WS push
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce({
+      id: BOT_ID,
+      ownerUserId: OWNER_ID,
+      name: "OldName",
+      discriminator: "1234",
+      description: "Pinned bio",
+      image: null,
+      avatarVersion: 1,
+      avatarObjectKey: null,
+      machineId: MACHINE_ID,
+      runtime: "claude",
+      modelName: "claude-sonnet-4-6",
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
+      isActive: false,
+      allowRemoteMachines: true,
+    })
+    q.communityBot.persistBotProfileOwnerAuthIfMissing.mockResolvedValueOnce(true)
+    const rInactive = await req.human("PATCH", `${BOTS_PATH}/${BOT_ID}`, {
+      body: { name: "OldName", description: "Pinned bio", profileOwnerAuthBackfill: true, ownerAuth: fullAuth },
+      env,
+    })
+    expect(rInactive.status).toBe(200)
+    expect(await rInactive.json()).toMatchObject({ applied: true })
+    expect(wsCalls).toHaveLength(0)
+
+    // 7. Invalid / missing ownerAuth on enforced machine -> 403, 0 DB write
+    const badAuth = signControl(other, { type: "bot:updated", botId: BOT_ID, name: "OldName" })
+    const rInvalid = await req.human("PATCH", `${BOTS_PATH}/${BOT_ID}`, {
+      body: { name: "OldName", profileOwnerAuthBackfill: true, ownerAuth: badAuth },
+      env,
+    })
+    expect(rInvalid.status).toBe(403)
+    const rUnsigned = await req.human("PATCH", `${BOTS_PATH}/${BOT_ID}`, {
+      body: { name: "OldName", profileOwnerAuthBackfill: true },
+      env,
+    })
+    expect(rUnsigned.status).toBe(403)
+
+    // 8. Unpinned machine without ownerAuth or missing name/machineId -> 200 no-op
+    q.communityBot.getMachineForOwner.mockResolvedValueOnce({
+      id: MACHINE_ID,
+      status: "online",
+      availableRuntimes: [{ id: "claude", status: "healthy" }],
+      ownerSecurity: { ownerSig: true, ownerSigEnforced: false, ownerMsgSig: true },
+    })
+    const rUnpinned = await req.human("PATCH", `${BOTS_PATH}/${BOT_ID}`, {
+      body: { name: "OldName", profileOwnerAuthBackfill: true },
+      env,
+    })
+    expect(rUnpinned.status).toBe(200)
+    expect(await rUnpinned.json()).toMatchObject({ applied: false })
+
+    const rNoName = await req.human("PATCH", `${BOTS_PATH}/${BOT_ID}`, {
+      body: { description: "Pinned bio", profileOwnerAuthBackfill: true },
+      env,
+    })
+    expect(rNoName.status).toBe(200)
+    expect(await rNoName.json()).toMatchObject({ applied: false })
   })
 })

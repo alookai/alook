@@ -41,6 +41,7 @@ export type BotSummary = {
   runtimeConfigRevision: number
   allowRemoteMachines?: boolean
   isActive?: boolean
+  needsProfileOwnerAuthBackfill?: boolean
   presence?: "online" | "offline"
   statusEmoji?: string | null
   statusText?: string | null

@@ -73,7 +73,9 @@ export function setDesktopRole(
   role: "main_computer" | "secondary_desktop",
 ): void {
   const clean = resolveOwnerKey(ownerUserId, true)
-  if (clean) desktopRoleByOwner.set(clean, role)
+  if (!clean || desktopRoleByOwner.get(clean) === role) return
+  desktopRoleByOwner.set(clean, role)
+  notifyProtectionListeners()
 }
 
 export function getDesktopRole(ownerUserId?: string | null): "main_computer" | "secondary_desktop" | undefined {
@@ -107,6 +109,7 @@ export function rememberActiveOwnerUserId(userId: string | null | undefined): vo
 export function setDeviceCertHint(ownerUserId: string | undefined, present: boolean): void {
   const clean = ownerUserId?.trim()
   if (!clean) return
+  const prev = hasAuthorizedDeviceCertHint(clean)
   certHintOverrides.set(clean, present)
   try {
     if (typeof localStorage !== "undefined") {
@@ -114,6 +117,7 @@ export function setDeviceCertHint(ownerUserId: string | undefined, present: bool
       else localStorage.removeItem(`${OWNER_DEVICE_CERT_HINT_PREFIX}${clean}`)
     }
   } catch { /* storage unavailable */ }
+  if (prev !== present) notifyProtectionListeners()
 }
 
 export function hasAuthorizedDeviceCertHint(ownerUserId?: string | null): boolean {
