@@ -88,7 +88,11 @@ fn valid_hex_live_activity_token(value: &str) -> bool {
 fn valid_capability_flag(value: &str) -> bool {
     matches!(
         value,
-        "rich_ios" | "direct_reply_android" | "live_activity_ios" | "live_updates_android"
+        "rich_ios"
+            | "direct_reply_android"
+            | "direct_reply_signed_android"
+            | "live_activity_ios"
+            | "live_updates_android"
     )
 }
 
@@ -232,7 +236,7 @@ pub fn validate_snapshot(
             .as_deref()
             .is_some_and(|version| version.is_empty() || version.len() > 128)
         || snapshot.capabilities.as_ref().is_some_and(|caps| {
-            caps.len() > 4 || caps.iter().any(|flag| !valid_capability_flag(flag))
+            caps.len() > 5 || caps.iter().any(|flag| !valid_capability_flag(flag))
         })
         || snapshot
             .live_activity_start_token

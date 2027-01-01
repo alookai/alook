@@ -24,6 +24,10 @@ private class InMemoryStorage : KeyValueStorage {
         map.remove(key)
         return true
     }
+    override fun clearAll(): Boolean {
+        map.clear()
+        return true
+    }
 }
 
 private class TestAesGcmCipher : DirectReplyCipherBridge {
@@ -214,6 +218,137 @@ class DirectReplyTest {
             ),
         )
         assertNull(store.read())
+    }
+
+    @Test
+    fun processorSignsProtectedBotDmWithNativeKeystoreAndFailsClosedWithoutCert() {
+        val tokenStorage = InMemoryStorage()
+        val tokenStore = makeStore(tokenStorage)
+        tokenStore.save(
+            DirectReplyRecord(
+                token = validToken,
+                ownerUserId = "viewer_1",
+                installationId = installId,
+                apiBaseUrl = "https://alook.ai",
+            ),
+        )
+        val authStorage = InMemoryStorage()
+        val authStore = OwnerDeviceAuthStore(
+            storage = authStorage,
+            cipher = TestAesGcmCipher(),
+            base64Encode = { Base64.getEncoder().encodeToString(it) },
+            base64Decode = { Base64.getDecoder().decode(it) },
+            base64UrlEncode = { Base64.getUrlEncoder().withoutPadding().encodeToString(it) },
+            base64UrlDecode = { Base64.getUrlDecoder().decode(it) },
+        )
+        var capturedBody: String? = null
+        val processor = DirectReplyProcessor(
+            tokenStore = tokenStore,
+            expectedSecretProvider = { "secret-xyz" },
+            ownerDeviceAuthStore = authStore,
+            postReply = { _, _, _, body ->
+                capturedBody = body
+                DirectReplyHttpResult(statusCode = 201, seq = 77L)
+            },
+        )
+        val signTarget = DirectReplySignTarget(
+            conversationKind = "dm",
+            conversationRef = null,
+            dmRecipientHandle = "elwira#8700",
+            threadRootSeq = null,
+            displayedSenderName = "Elwira",
+            displayedTitle = "Elwira",
+        )
+        // Without a native cert, requiresOwnerSig=true fails closed to AppRequired with zero HTTP call.
+        assertEquals(
+            DirectReplyOutcome.AppRequired,
+            processor.process(
+                DirectReplyRequestInput(
+                    notificationId = notifId,
+                    targetId = "ch_dm_bot",
+                    viewerUserId = "viewer_1",
+                    replyText = "hello bot",
+                    providedSecret = "secret-xyz",
+                    requiresOwnerSig = true,
+                    signTarget = signTarget,
+                ),
+            ),
+        )
+        assertNull(capturedBody)
+
+        // Pair device key + cert with ownerHandle, then DirectReply attaches ownerMessageAuth!
+        val created = authStore.loadOrCreate("viewer_1", "Pixel 9", "gus#1813", create = true)!!
+        val rootPub = "A".repeat(43)
+        val certJson = """{"v":1,"ownerUserId":"viewer_1","deviceKeyId":"${created.deviceKeyId}","devicePubKey":"${created.devicePubKey}","deviceLabel":"Pixel 9","allowedScopes":"all_delegatable","issuedAt":1700000000000,"enrolledAt":1700000000000,"maxLifetimeExp":4102444800000,"expiresAt":4102444800000,"issuerKeyId":"${"B".repeat(22)}","issuerSig":"${"C".repeat(86)}"}"""
+        assertTrue(authStore.saveCert("viewer_1", rootPub, certJson, 2L, "Pixel 9", "gus#1813"))
+
+        val outcome = processor.process(
+            DirectReplyRequestInput(
+                notificationId = notifId,
+                targetId = "ch_dm_bot",
+                viewerUserId = "viewer_1",
+                replyText = "run status check",
+                providedSecret = "secret-xyz",
+                requiresOwnerSig = true,
+                signTarget = signTarget,
+            ),
+        )
+        assertEquals(DirectReplyOutcome.Sent(77L), outcome)
+        assertNotNull(capturedBody)
+        assertTrue(capturedBody!!.contains("\"ownerMessageAuth\":{"))
+        assertTrue(capturedBody.contains("\"scope\":\"message:send\""))
+        assertTrue(capturedBody.contains("\"minRevocationRev\":2"))
+    }
+
+    @Test
+    fun unauthorizedReplyClearsTokenOnlyWhenStoredOwnerMatchesViewer() {
+        val storage = InMemoryStorage()
+        val tokenStore = makeStore(storage)
+        val tokenA = "adr_${"1".repeat(64)}"
+        val tokenB = "adr_${"2".repeat(64)}"
+        assertTrue(tokenStore.save(DirectReplyRecord(tokenA, "viewer_a", installId, "https://alook.ai")))
+
+        // Simulate account switch to viewer_b AFTER viewer_a's HTTP request was already dispatched.
+        val processor = DirectReplyProcessor(
+            tokenStore = tokenStore,
+            expectedSecretProvider = { "secret-xyz" },
+            postReply = { _, _, _, _ ->
+                assertTrue(tokenStore.save(DirectReplyRecord(tokenB, "viewer_b", installId, "https://alook.ai")))
+                DirectReplyHttpResult(401)
+            },
+        )
+        val staleOutcome = processor.process(
+            DirectReplyRequestInput(
+                notificationId = notifId,
+                targetId = "ch_1",
+                viewerUserId = "viewer_a",
+                replyText = "stale reply",
+                providedSecret = "secret-xyz",
+            ),
+        )
+        assertEquals(DirectReplyOutcome.Unauthorized, staleOutcome)
+        // viewer_b's newly saved token MUST survive viewer_a's stale 401!
+        assertEquals(tokenB, tokenStore.readForViewer("viewer_b")?.token)
+
+        // When viewer_b itself receives 401, viewer_b's token IS cleared.
+        val activeProcessor = DirectReplyProcessor(
+            tokenStore = tokenStore,
+            expectedSecretProvider = { "secret-xyz" },
+            postReply = { _, _, _, _ -> DirectReplyHttpResult(401) },
+        )
+        assertEquals(
+            DirectReplyOutcome.Unauthorized,
+            activeProcessor.process(
+                DirectReplyRequestInput(
+                    notificationId = notifId,
+                    targetId = "ch_1",
+                    viewerUserId = "viewer_b",
+                    replyText = "active reply",
+                    providedSecret = "secret-xyz",
+                ),
+            ),
+        )
+        assertNull(tokenStore.read())
     }
 
     @Test

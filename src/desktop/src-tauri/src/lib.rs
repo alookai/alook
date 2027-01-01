@@ -56,6 +56,8 @@ mod mobile_handoff_link_runtime;
 #[cfg(any(mobile, test))]
 mod mobile_haptics;
 #[cfg(any(mobile, test))]
+mod mobile_owner_auth_runtime;
+#[cfg(any(mobile, test))]
 mod mobile_share_image;
 #[cfg(mobile)]
 mod mobile_share_image_runtime;
@@ -232,6 +234,7 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
         mobile_system_notification_runtime::mobile_system_notification_unlisten,
         mobile_system_notification_runtime::mobile_direct_reply_set_token,
         mobile_system_notification_runtime::mobile_direct_reply_clear_token,
+        mobile_owner_auth_runtime::mobile_owner_auth,
         mobile_system_notification_runtime::mobile_live_status_sync,
         mobile_system_notification_runtime::mobile_live_status_cache_avatar,
         mobile_system_notification_runtime::mobile_live_status_open_settings,

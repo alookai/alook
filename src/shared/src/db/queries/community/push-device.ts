@@ -12,23 +12,27 @@ export const PUSH_CAPABILITY_RICH_IOS = 1 << 0;
 export const PUSH_CAPABILITY_DIRECT_REPLY_ANDROID = 1 << 1;
 export const PUSH_CAPABILITY_LIVE_ACTIVITY_IOS = 1 << 2;
 export const PUSH_CAPABILITY_LIVE_UPDATES_ANDROID = 1 << 3;
+export const PUSH_CAPABILITY_DIRECT_REPLY_SIGNED_ANDROID = 1 << 4;
 export const PUSH_CAPABILITY_ALL_MASK =
   PUSH_CAPABILITY_RICH_IOS
   | PUSH_CAPABILITY_DIRECT_REPLY_ANDROID
   | PUSH_CAPABILITY_LIVE_ACTIVITY_IOS
-  | PUSH_CAPABILITY_LIVE_UPDATES_ANDROID;
+  | PUSH_CAPABILITY_LIVE_UPDATES_ANDROID
+  | PUSH_CAPABILITY_DIRECT_REPLY_SIGNED_ANDROID;
 
 export type PushDeviceCapabilityFlag =
   | "rich_ios"
   | "direct_reply_android"
   | "live_activity_ios"
-  | "live_updates_android";
+  | "live_updates_android"
+  | "direct_reply_signed_android";
 
 const CAPABILITY_FLAG_BITS: ReadonlyArray<readonly [PushDeviceCapabilityFlag, number]> = [
   ["rich_ios", PUSH_CAPABILITY_RICH_IOS],
   ["direct_reply_android", PUSH_CAPABILITY_DIRECT_REPLY_ANDROID],
   ["live_activity_ios", PUSH_CAPABILITY_LIVE_ACTIVITY_IOS],
   ["live_updates_android", PUSH_CAPABILITY_LIVE_UPDATES_ANDROID],
+  ["direct_reply_signed_android", PUSH_CAPABILITY_DIRECT_REPLY_SIGNED_ANDROID],
 ];
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;

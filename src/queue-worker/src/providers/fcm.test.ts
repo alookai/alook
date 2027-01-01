@@ -653,6 +653,36 @@ describe("FCM HTTP v1 adapter", () => {
         collapse_key: payload.notificationId,
       },
     })
+
+    await expect(sendFcmNotification({
+      providerToken: "provider-token",
+      accessToken: "access-token",
+      payload: {
+        ...richPayload,
+        rich: {
+          ...richPayload.rich,
+          requiresOwnerSig: true,
+          directReplySignTarget: {
+            conversationKind: "dm_thread",
+            dmRecipientHandle: "elwira#8700",
+            threadRootSeq: 42,
+          },
+        },
+      },
+      directReply: true,
+      config: { projectId: "test-project" },
+    }, fetchMock as typeof fetch)).resolves.toEqual({ outcome: "sent" })
+
+    const [, signedInit] = fetchMock.mock.calls[1]!
+    const signedBody = JSON.parse(String(signedInit?.body)) as {
+      message: { data: Record<string, string> }
+    }
+    expect(signedBody.message.data).toMatchObject({
+      requiresOwnerSig: "true",
+      conversationKind: "dm_thread",
+      dmRecipientHandle: "elwira#8700",
+      threadRootSeq: "42",
+    })
   })
 
   it("sends data-only FCM live_status payloads with collapse_key and priority under 4 KiB", async () => {

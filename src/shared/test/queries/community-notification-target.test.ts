@@ -84,6 +84,10 @@ describe("community notification target query", () => {
       authorId: "author-1",
       authorName: "Alice",
       canDirectReply: true,
+      directReplySignTarget: {
+        conversationKind: "dm",
+        dmRecipientHandle: "alice#0001",
+      },
       content: "**hello**",
       conversationKind: "dm",
       serverName: null,
@@ -103,6 +107,10 @@ describe("community notification target query", () => {
       authorId: "author-1",
       authorName: "Alice",
       canDirectReply: true,
+      directReplySignTarget: {
+        conversationKind: "channel",
+        conversationRef: "/Studio#0001/general",
+      },
       content: "**hello**",
       conversationKind: "channel",
       serverName: "Studio",
@@ -522,5 +530,24 @@ describe("community notification target query", () => {
     ).run();
     expect(await isOwnedBotDmChannel(db, "gdm-mixed-foreign-bot", "owner-1")).toBe(false);
     expect(await isOwnedBotDmChannel(db, "gdm-mixed-orphan-bot", "owner-1")).toBe(false);
+
+    // Server channel & server thread directReplySignTarget canonical ref derivation.
+    sqlite.prepare(
+      "UPDATE community_server SET discriminator = '5620' WHERE id = 'server-1'",
+    ).run();
+    sqlite.prepare(
+      "UPDATE community_channel SET parent_message_id = 'message-channel' WHERE id = 'thread-1'",
+    ).run();
+    const srvChanTarget = await getPushNotificationTarget(db, "message-channel");
+    expect(srvChanTarget?.directReplySignTarget).toEqual({
+      conversationKind: "channel",
+      conversationRef: "/Studio#5620/general",
+    });
+    const srvThreadTarget = await getPushNotificationTarget(db, "message-thread");
+    expect(srvThreadTarget?.directReplySignTarget).toEqual({
+      conversationKind: "thread",
+      conversationRef: "/Studio#5620/general/#12",
+      threadRootSeq: 12,
+    });
   });
 });

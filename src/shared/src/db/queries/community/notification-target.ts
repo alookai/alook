@@ -13,7 +13,9 @@ import { communityBotCreationRequest } from "../../bot-creation-schema";
 import { communityServerSetupRequest } from "../../server-setup-schema";
 import { communityBotTriggerRequest } from "../../bot-trigger-request-schema";
 import { canonicalCommunityUserImage } from "../../../community/actor-egress";
+import { formatCanonicalRef } from "../../../community/cli-contract";
 import { parseRawEmbedsArray } from "../../../community/decision-card";
+import { formatHandle } from "../../../lib/discriminator";
 import {
   PUSH_MEDIA_MAX_BYTES,
   SAFE_THUMBNAIL_MEDIA_EDGE_TYPES,
@@ -42,6 +44,15 @@ export interface PushNotificationMediaThumb {
   sizeBytes: number | null;
 }
 
+export type SignableDirectReplyConversationKind = "dm" | "dm_thread" | "channel" | "thread";
+
+export interface DirectReplySignTargetMeta {
+  conversationKind: SignableDirectReplyConversationKind;
+  conversationRef?: string;
+  dmRecipientHandle?: string;
+  threadRootSeq?: number;
+}
+
 export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attachments" | "approval" | "botCreation" | "serverSetup" | "botTrigger" | "systemKind" | "embeds"> {
   messageId: string;
   channelId: string;
@@ -53,6 +64,7 @@ export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attac
   authorAvatarUrl?: string;
   firstMediaThumb?: PushNotificationMediaThumb;
   canDirectReply?: boolean;
+  directReplySignTarget?: DirectReplySignTargetMeta;
   /** Set only when the author is a bot with an owner; never serialized to third parties. */
   directReplyProtectedOwnerId?: string;
   content: string;
@@ -74,6 +86,7 @@ function buildPushNotificationTargetMessageSelect(
       seq: communityMessage.seq,
       authorId: communityMessage.authorId,
       authorName: sql<string>`${user.name}`.as("author_name"),
+      authorDiscriminator: user.discriminator,
       authorImage: sql<string | null>`${user.image}`.as("author_image"),
       authorAvatarVersion: sql<number>`${user.avatarVersion}`.as("author_avatar_version"),
       authorIsBot: user.isBot,
@@ -107,7 +120,11 @@ function buildPushNotificationTargetMessageSelect(
       parentChannelId: communityChannel.parentChannelId,
       parentChannelType: sql<string | null>`${parentChannel.type}`.as("parent_channel_type"),
       parentChannelName: sql<string | null>`${parentChannel.name}`.as("parent_channel_name"),
+      parentMessageSeq: sql<number | null>`(
+        select pm.seq from community_message pm where pm.id = ${communityChannel.parentMessageId} limit 1
+      )`.as("parent_message_seq"),
       serverName: sql<string | null>`${communityServer.name}`.as("server_name"),
+      serverDiscriminator: sql<string | null>`${communityServer.discriminator}`.as("server_discriminator"),
     })
     .from(communityMessage)
     .innerJoin(user, eq(user.id, communityMessage.authorId))
@@ -193,6 +210,38 @@ function pickFirstPushMediaThumb(
   return undefined;
 }
 
+function buildDirectReplySignTarget(
+  message: TargetMessageRow,
+  kind: CommunityNotificationConversationKind,
+): DirectReplySignTargetMeta | undefined {
+  // Opaque `group_dm` / `group_dm_thread` IDs cannot be visually bound on Android lock-screen replies.
+  if (kind === "group_dm" || kind === "group_dm_thread") return undefined;
+  const seq = typeof message.parentMessageSeq === "number"
+    && Number.isSafeInteger(message.parentMessageSeq) && message.parentMessageSeq > 0
+    ? message.parentMessageSeq : undefined;
+  if (kind === "dm" || kind === "dm_thread") {
+    const name = message.authorName.trim().replace(/^@+/, "");
+    const disc = message.authorDiscriminator?.trim().replace(/^#+/, "");
+    return name && disc && (kind !== "dm_thread" || seq)
+      ? {
+          conversationKind: kind, dmRecipientHandle: formatHandle(name, disc).toLowerCase(),
+          ...(seq ? { threadRootSeq: seq } : {}),
+        }
+      : undefined;
+  }
+  const srvName = message.serverName?.trim();
+  const srvDisc = message.serverDiscriminator?.trim();
+  const chName = (kind === "thread" ? message.parentChannelName : message.channelName)?.trim();
+  if (!srvName || !srvDisc || !chName || (kind === "thread" && !seq)) return undefined;
+  const serverHandle = formatHandle(srvName, srvDisc);
+  const conversationRef = kind === "thread"
+    ? formatCanonicalRef({ type: "thread", serverHandle, parentName: chName, rootSeq: seq })
+    : formatCanonicalRef({ type: "text", serverHandle, name: chName });
+  return conversationRef
+    ? { conversationKind: kind, conversationRef, ...(seq ? { threadRootSeq: seq } : {}) }
+    : undefined;
+}
+
 function mapPushNotificationTarget(
   message: TargetMessageRow | undefined,
   attachments: TargetAttachmentRow[],
@@ -213,6 +262,12 @@ function mapPushNotificationTarget(
     && !message.requestId
     && !message.serverSetupRequestId
     && !message.botTriggerRequestId;
+  const conversationKind: CommunityNotificationConversationKind = message.channelType === "dm" ? "dm"
+    : message.channelType === "group_dm" ? "group_dm"
+      : !message.parentChannelId ? "channel"
+        : message.channelServerId ? "thread"
+          : message.parentChannelType === "dm" ? "dm_thread" : "group_dm_thread";
+  const directReplySignTarget = canDirectReply ? buildDirectReplySignTarget(message, conversationKind) : undefined;
   const directReplyProtectedOwnerId =
     message.authorIsBot && message.authorOwnerUserId ? message.authorOwnerUserId : undefined;
   return {
@@ -226,21 +281,10 @@ function mapPushNotificationTarget(
     ...(authorAvatarUrl ? { authorAvatarUrl } : {}),
     ...(firstMediaThumb ? { firstMediaThumb } : {}),
     canDirectReply,
+    ...(directReplySignTarget ? { directReplySignTarget } : {}),
     ...(directReplyProtectedOwnerId ? { directReplyProtectedOwnerId } : {}),
     content: message.content,
-    conversationKind: message.channelType === "dm"
-      ? "dm"
-      : message.channelType === "group_dm"
-        ? "group_dm"
-        : message.parentChannelId
-          ? (
-              message.channelServerId
-                ? "thread"
-                : message.parentChannelType === "dm"
-                  ? "dm_thread"
-                  : "group_dm_thread"
-            )
-          : "channel",
+    conversationKind,
     serverName: message.serverName,
     channelName: message.channelName,
     parentChannelName: message.parentChannelName,

@@ -98,4 +98,8 @@ impl<R: Runtime> MobilePush<R> {
     pub async fn open_live_status_settings(&self) -> Result<(), Error> {
         Err(Error::unavailable("Mobile push is unavailable"))
     }
+
+    pub async fn owner_device_auth(&self, _req: serde_json::Value) -> Result<serde_json::Value, Error> {
+        Err(Error::unavailable("Mobile push is unavailable"))
+    }
 }

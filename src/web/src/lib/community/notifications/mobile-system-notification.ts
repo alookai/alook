@@ -14,6 +14,7 @@ export type MobileSystemNotificationPermission = "granted" | "denied" | "prompt"
 type MobilePushCapabilityFlag =
   | "rich_ios"
   | "direct_reply_android"
+  | "direct_reply_signed_android"
   | "live_activity_ios"
   | "live_updates_android"
 
@@ -56,6 +57,7 @@ const DIRECT_REPLY_TOKEN_RE = /^adr_[0-9a-f]{64}$/
 const MOBILE_PUSH_CAPABILITIES = new Set<MobilePushCapabilityFlag>([
   "rich_ios",
   "direct_reply_android",
+  "direct_reply_signed_android",
   "live_activity_ios",
   "live_updates_android",
 ])
