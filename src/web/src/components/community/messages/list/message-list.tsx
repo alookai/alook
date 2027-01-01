@@ -242,7 +242,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     return map
   }, [visibleMessages])
   const registry = useOptionalCommunityDbRegistry()
-  const { resolveMessageSecurityBlockNotice, securityBlockDialogElement } = useMessageListSecurityBlockAlerts({
+  const resolveMessageSecurityBlockNotice = useMessageListSecurityBlockAlerts({
     channelId: props.channelId,
     viewerId: props.viewerUserId ?? props.positionScope?.proof.viewerId ?? null,
     registry,
@@ -372,7 +372,6 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
           </MessageSelectionQuoteHostContext.Provider>
         </MessageUpdateMotionContext.Provider>
       ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState, suppressSkeleton, streamRowRef, timelineSlot)}
-      {securityBlockDialogElement}
     </MessageOverlayHostProvider>
   )
 }

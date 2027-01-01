@@ -5,7 +5,6 @@ import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
 import { PrivacyPageShell } from "../../../web/src/components/community/bots/me-privacy-route"
 import {
   OwnerMessageBlockedNotice,
-  SecurityBlockDetailsDialog,
   type OwnerSecurityBlockItem,
 } from "../../../web/src/components/community/machines/owner-security-block-alerts"
 import { TrustedDevicesSection } from "../../../web/src/components/community/machines/trusted-devices-section"
@@ -77,7 +76,6 @@ const CHAT_MESSAGES: readonly RenderMsg[] = [
 ]
 
 function ChatSurfacePreview() {
-  const [detailItem, setDetailItem] = useState<OwnerSecurityBlockItem | null>(null)
   return (
     <Fixtures>
       <CommunityPreviewNavigation value={true}>
@@ -87,23 +85,16 @@ function ChatSurfacePreview() {
             <Message
               m={CHAT_MESSAGES[1]} readOnly viewerUserId="user-alex"
               securityBlockNotice={
-                <OwnerMessageBlockedNotice item={BLOCK_UNEXPECTED} onRetry={fn()} onViewDetails={setDetailItem} />
+                <OwnerMessageBlockedNotice item={BLOCK_UNEXPECTED} onRetry={fn()} onViewLog={fn()} />
               }
             />
             <Message
               m={CHAT_MESSAGES[2]} readOnly viewerUserId="user-alex"
               securityBlockNotice={
-                <OwnerMessageBlockedNotice
-                  item={BLOCK_REAPPROVAL} onApproveDevice={fn()} onViewDetails={setDetailItem}
-                />
+                <OwnerMessageBlockedNotice item={BLOCK_REAPPROVAL} onApproveDevice={fn()} onViewLog={fn()} />
               }
             />
           </div>
-          <SecurityBlockDetailsDialog
-            open={Boolean(detailItem)} onOpenChange={(open) => { if (!open) setDetailItem(null) }}
-            item={detailItem} defaultLogExpanded
-            onOpenTrustedDevices={fn()} onRetrySending={fn()} onApproveDevice={fn()}
-          />
         </div>
       </CommunityPreviewNavigation>
     </Fixtures>
@@ -114,7 +105,6 @@ function PrivacyTrustedDevicesPreview() {
   const [tab, setTab] = useState<PrivacyTab>("devices")
   const [devices, setDevices] = useState(SAMPLE_DEVICES)
   const [blocks, setBlocks] = useState<readonly OwnerSecurityBlockItem[]>(RECENT_BLOCKS)
-  const [detailItem, setDetailItem] = useState<OwnerSecurityBlockItem | null>(null)
 
   return (
     <div data-alook="security-trusted-devices-preview" className="flex min-h-screen w-full flex-col bg-background">
@@ -130,28 +120,9 @@ function PrivacyTrustedDevicesPreview() {
             onRemoveDevice={(id) => setDevices((prev) => prev.filter((d) => d.deviceKeyId !== id))}
             securityBlocks={blocks} defaultExpandedSecurityBlockId="blk-rec-01"
             onClearSecurityBlocks={() => setBlocks([])}
-            onJumpToSecurityBlock={fn()} onApproveSecurityBlockDevice={fn()}
-            onViewSecurityBlockDetails={setDetailItem}
+            onApproveSecurityBlockDevice={fn()}
           />
         }
-      />
-      <SecurityBlockDetailsDialog
-        open={Boolean(detailItem)} onOpenChange={(open) => { if (!open) setDetailItem(null) }}
-        item={detailItem} defaultLogExpanded
-        onOpenTrustedDevices={fn()} onRetrySending={fn()} onApproveDevice={fn()}
-      />
-    </div>
-  )
-}
-
-function DetailsDialogPreview() {
-  const [open, setOpen] = useState(true)
-  return (
-    <div data-alook="security-details-dialog-preview" className="flex min-h-screen w-full flex-col bg-background">
-      <SecurityBlockDetailsDialog
-        open={open} onOpenChange={setOpen}
-        item={{ ...BLOCK_UNEXPECTED, machineLabel: "Alex’s MacBook Pro" }}
-        defaultLogExpanded onOpenTrustedDevices={fn()} onRetrySending={fn()} onApproveDevice={fn()}
       />
     </div>
   )
@@ -207,28 +178,6 @@ export const TrustedDevicesMobile: Story = {
       const rowActions = [...canvasElement.querySelectorAll('[data-slot="security-block-actions"]')]
       await expect(rowActions.length).toBe(3)
       for (const box of rowActions) await expect(box.querySelectorAll("button").length).toBe(1)
-      await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth)
-    })
-  },
-}
-
-export const DetailsDialogLight: Story = {
-  globals: { theme: "light" },
-  render: () => <DetailsDialogPreview />,
-}
-
-export const DetailsDialogDark: Story = {
-  globals: { theme: "dark" },
-  render: () => <DetailsDialogPreview />,
-}
-
-export const DetailsDialogMobile: Story = {
-  globals: { theme: "light", viewport: { value: "mobile1" } },
-  render: () => <DetailsDialogPreview />,
-  play: async () => {
-    await expect(window.innerWidth).toBeLessThanOrEqual(420)
-    await waitFor(async () => {
-      await expect(document.querySelector('[data-testid="security-block-details-dialog"]')).not.toBeNull()
       await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth)
     })
   },

@@ -7,7 +7,6 @@ import { LEAK_PROBE_STEADY_BUDGET } from '../config.mjs'
 import { communityHeaders, CURRENT_DAEMON_VERSION, HttpClient, OWNER_EMAIL } from './dataset-seeder.mjs'
 import { runMobileInboxDrawerProbe } from './inbox-popover-probe.mjs'
 import { analyzeThemeSwitchFloor } from './journey-floor-analyzers.mjs'
-import { runPrivacyTabProbes } from './security-block-dialog-probe.mjs'
 import { waitForPainted, withAlookCdpTrace } from './shell-and-channel-probes.mjs'
 
 export const HOME_MODULE_ROUTE_PATHS = [
@@ -842,7 +841,7 @@ export async function runMobileViewportNavigation({
 }
 
 export async function runHomeModuleRoutesProbe({
-  page, cdp, baseUrl = null, coveredSurfaces, scenarioTraces,
+  page, cdp, coveredSurfaces, scenarioTraces,
   settleFramesFn = settleFrames, withCdpTraceFn = withAlookCdpTrace,
 }) {
   const presentLinks = []
@@ -961,15 +960,35 @@ export async function runHomeModuleRoutesProbe({
     if (routed && typeof page.unroute === 'function') await page.unroute(isEmptyBotsOverrideUrl, emptyBotsHandler)
   }
 
-  await runPrivacyTabProbes({
-    page,
-    cdp,
-    baseUrl,
-    coveredSurfaces,
-    scenarioTraces,
-    exerciseDialog,
-    createLiveBotFixtureFn: createLiveBotFixture,
-    settleFramesFn,
-    withCdpTraceFn,
-  })
+  const devicesTab = page.locator('[data-testid="privacy-tab-devices"]:visible').first()
+  if ((await devicesTab.count()) > 0) {
+    await devicesTab.click()
+    await settleFramesFn(page, 2)
+    const helpTriggerSel = 'button[aria-label="How device protection works"]:visible'
+    const helpDialogSel = '[data-testid="device-protection-help-dialog"]'
+    if ((await page.locator(helpTriggerSel).first().count()) > 0) {
+      await exerciseDialog(helpTriggerSel, helpDialogSel)
+      coveredSurfaces.add('device_protection_help_dialog')
+      const { analysis: helpAnalysis } = await withCdpTraceFn(cdp, page, 'device_protection_help_dialog', () =>
+        exerciseDialog(helpTriggerSel, helpDialogSel),
+      )
+      scenarioTraces.push(helpAnalysis)
+    }
+  }
+
+  const triggersTab = page.locator('[data-testid="privacy-tab-triggers"]:visible').first()
+  if ((await triggersTab.count()) > 0) {
+    await triggersTab.click()
+    await settleFramesFn(page, 2)
+    const triggerSel = '[data-testid="local-triggers-info-trigger"]:visible'
+    const popoverSel = '[data-testid="local-triggers-info-popover"]'
+    if ((await page.locator(triggerSel).first().count()) > 0) {
+      await exerciseDialog(triggerSel, popoverSel)
+      coveredSurfaces.add('local_triggers_info_popover')
+      const { analysis: popoverAnalysis } = await withCdpTraceFn(cdp, page, 'local_triggers_info_popover', () =>
+        exerciseDialog(triggerSel, popoverSel),
+      )
+      scenarioTraces.push(popoverAnalysis)
+    }
+  }
 }

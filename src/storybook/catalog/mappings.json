@@ -1790,13 +1790,9 @@
       {
         "story": "web-business-owner-security-block-alerts--trusted-devices-after",
         "region": "RecentSecurityBlocksSection inside PrivacyPageShell with expandable structured log panel"
-      },
-      {
-        "story": "web-business-owner-security-block-alerts--details-dialog-light",
-        "region": "SecurityBlockDetailsDialog with plain-language summary and expandable security log"
       }
     ],
-    "reason": "The authored stories mount OwnerMessageBlockedNotice, RecentSecurityBlocksSection, and SecurityBlockDetailsDialog across light and dark themes."
+    "reason": "The authored stories mount OwnerMessageBlockedNotice and RecentSecurityBlocksSection across desktop light/dark and mobile viewports."
   },
   "src/web/src/components/community/machines/trusted-devices-dialogs.tsx": {
     "kind": "composition",

@@ -821,28 +821,22 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
       </QueryClientProvider>,
     )
 
-    const rowTriggers = await view.findAllByTestId("security-block-row-trigger")
-    fireEvent.click(rowTriggers[0]!)
-    const dialog = await view.findByTestId("security-block-details-dialog")
+    const viewLogBtns = await view.findAllByRole("button", { name: "View log" })
+    fireEvent.click(viewLogBtns[0]!)
     fireEvent.click(view.getByRole("button", { name: "Approve device" }))
     expect(mocks.emitOwnerAuthRequired).toHaveBeenCalledWith({
       kind: "control",
       scope: "security_block_reapproval",
       pathname: "/api/community/owner-security/blocks/clear",
     })
-    await waitFor(() => expect(dialog.isConnected).toBe(false))
-
-    const viewLogBtns = view.getAllByRole("button", { name: "View log" })
-    fireEvent.click(viewLogBtns[1]!)
-    fireEvent.click(view.getByRole("button", { name: "Go to message" }))
 
     fireEvent.click(view.getByRole("button", { name: "Clear" }))
     await waitFor(() => {
-      expect(view.queryByTestId("security-block-row-trigger")).toBeNull()
+      expect(view.queryByRole("button", { name: "View log" })).toBeNull()
     })
     view.unmount()
 
-    // P1-3: Main Computer Desktop hides self-request "Approve device" CTA on device_reapproval blocks
+    // P1-1/P1-3: Desktop fails closed while unresolved and hides Approve device on main_computer
     mocks.isTauri = true
     mocks.isDesktop = true
     mocks.desktopAvailable = true
@@ -889,11 +883,8 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
         <TrustedDevicesTab enabled />
       </QueryClientProvider>,
     )
-    const mainTrigger = await mainView.findByTestId("security-block-row-trigger")
-    fireEvent.click(mainView.getByRole("button", { name: "View log" }))
-    expect(mainView.queryByRole("button", { name: "Approve device" })).toBeNull()
-    fireEvent.click(mainTrigger)
-    await mainView.findByTestId("security-block-details-dialog")
+    const mainViewLog = await mainView.findByRole("button", { name: "View log" })
+    fireEvent.click(mainViewLog)
     expect(mainView.queryByRole("button", { name: "Approve device" })).toBeNull()
     mainView.unmount()
     resetOwnerSecurityBlocks()

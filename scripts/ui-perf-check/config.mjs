@@ -33,7 +33,6 @@ export const ALL_DECLARED_SURFACES = [
   'member_profile_card',
   'home_module_routes',
   'device_protection_help_dialog',
-  'security_block_details_dialog',
   'local_triggers_info_popover',
   'mobile_viewport',
 ]
@@ -397,7 +396,6 @@ export const alookConfig = defineUiPerfCheckConfig({
       'docs_sheet_open_50kb',
       'home_module_routes',
       'device_protection_help_dialog',
-      'security_block_details_dialog',
       'local_triggers_info_popover',
       'mobile_viewport_navigation',
       'mobile_inbox_drawer_open',

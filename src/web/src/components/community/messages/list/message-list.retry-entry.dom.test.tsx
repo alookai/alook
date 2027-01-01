@@ -385,14 +385,6 @@ describe("MessageList inline owner security block notice & details dialog", () =
       expect(onResendMessageText).toHaveBeenCalledWith("Deploy the release notes")
 
       fireEvent.click(view.getByRole("button", { name: "View log" }))
-      const dialog = view.getByTestId("security-block-details-dialog")
-      expect(dialog).toBeTruthy()
-      fireEvent.click(view.getByRole("button", { name: "Retry sending" }))
-      expect(onResendMessageText).toHaveBeenCalledTimes(2)
-      expect(view.queryByTestId("security-block-details-dialog")).toBeNull()
-
-      fireEvent.click(view.getByRole("button", { name: "View log" }))
-      fireEvent.click(view.getByRole("button", { name: "Trusted Devices" }))
       expect(navigatePath).toHaveBeenCalledWith("/c/me/privacy?tab=devices")
 
       act(() => {

@@ -4700,14 +4700,9 @@
       "application": "Web",
       "candidates": [
         "CopyLogButton",
-        "KeyValueRows",
-        "LogToggleButton",
         "OwnerMessageBlockedNotice",
         "RecentSecurityBlocksSection",
-        "SecurityBlockDetailsBody",
-        "SecurityBlockDetailsDialog",
-        "SecurityBlockListRow",
-        "SecurityBlockLogPanel"
+        "SecurityBlockListRow"
       ],
       "kind": "composition",
       "examples": [
@@ -4718,13 +4713,9 @@
         {
           "story": "web-business-owner-security-block-alerts--trusted-devices-after",
           "region": "RecentSecurityBlocksSection inside PrivacyPageShell with expandable structured log panel"
-        },
-        {
-          "story": "web-business-owner-security-block-alerts--details-dialog-light",
-          "region": "SecurityBlockDetailsDialog with plain-language summary and expandable security log"
         }
       ],
-      "reason": "The authored stories mount OwnerMessageBlockedNotice, RecentSecurityBlocksSection, and SecurityBlockDetailsDialog across light and dark themes."
+      "reason": "The authored stories mount OwnerMessageBlockedNotice and RecentSecurityBlocksSection across desktop light/dark and mobile viewports."
     },
     {
       "source": "src/web/src/components/community/machines/pair-machine-sheet.tsx",
@@ -16190,24 +16181,6 @@
       "id": "web-business-owner-security-block-alerts--trusted-devices-mobile",
       "title": "Web/Business/Owner Security Block Alerts",
       "name": "Trusted Devices Mobile",
-      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
-    },
-    {
-      "id": "web-business-owner-security-block-alerts--details-dialog-light",
-      "title": "Web/Business/Owner Security Block Alerts",
-      "name": "Details Dialog Light",
-      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
-    },
-    {
-      "id": "web-business-owner-security-block-alerts--details-dialog-dark",
-      "title": "Web/Business/Owner Security Block Alerts",
-      "name": "Details Dialog Dark",
-      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
-    },
-    {
-      "id": "web-business-owner-security-block-alerts--details-dialog-mobile",
-      "title": "Web/Business/Owner Security Block Alerts",
-      "name": "Details Dialog Mobile",
       "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
     },
     {

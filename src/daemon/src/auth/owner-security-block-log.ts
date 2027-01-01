@@ -15,7 +15,7 @@ import { isSafeAlookHandle, isSafeRefSegment } from "./owner-crypto-journal.js";
 export const OWNER_SECURITY_BLOCKS_FILENAME = "owner-security-blocks.json";
 const MAX_DISK_BYTES = 64 * 1024;
 const CTRL_RE = /[\x00-\x1f\x7f]/g;
-const UNSAFE_REF_RE = /[\s\x00-\x1f\x7f]/;
+const UNSAFE_REF_RE = /[\r\n\t\v\f\x00-\x1f\x7f]/;
 const TRIGGER_CMDS = new Set([
   "im:config_sync",
   "im:qr_start",
@@ -179,7 +179,10 @@ export class OwnerSecurityBlockLog {
 
 /** Wires security block emission to WS control channel with bounded offline replay on reconnect. */
 export function attachOwnerSecurityBlockReplay(
-  ingress: { setSecurityBlockEmitter: (fn: ((item: OwnerSecurityBlockEvent) => void) | undefined) => void },
+  ingress: {
+    setSecurityBlockEmitter: (fn: ((item: OwnerSecurityBlockEvent) => void) | undefined) => void;
+    listSecurityBlocks?: () => { clearedBefore: number };
+  },
   channel: {
     reportOwnerSecurityBlock: (frame: OwnerSecurityBlockFrame) => boolean;
     onOpen: (cb: () => void) => void;
@@ -195,7 +198,12 @@ export function attachOwnerSecurityBlockReplay(
     pending.set(item.eventId, item);
   });
   channel.onOpen(() => {
+    const clearedBefore = ingress.listSecurityBlocks?.().clearedBefore ?? 0;
     for (const [id, item] of [...pending]) {
+      if (clearedBefore > 0 && item.occurredAt <= clearedBefore) {
+        pending.delete(id);
+        continue;
+      }
       if (channel.reportOwnerSecurityBlock({ type: "owner:security_block", item })) pending.delete(id);
     }
   });

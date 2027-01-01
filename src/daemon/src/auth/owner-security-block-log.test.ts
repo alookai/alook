@@ -397,7 +397,7 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
         );
         expect(gw.listSecurityBlocks().items[0]?.channelRef).toBeUndefined();
       }
-      // Valid canonical server channel ref is preserved
+      // Valid canonical server channel ref (incl. single ASCII space) and single-space DM handles are preserved
       now += OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000;
       gw.verifyInboxMessages(
         [{
@@ -411,6 +411,38 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
         { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" },
       );
       expect(gw.listSecurityBlocks().items[0]?.channelRef).toBe("/Alook#5620/general");
+
+      // R3 P2-3: single ASCII space in server/DM handle is preserved while multi-space remains rejected
+      now += OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000;
+      gw.verifyInboxMessages(
+        [{
+          seq: "#100",
+          channel: "/.dm/Evan You#6524/#5",
+          sender: "@gus#1813",
+          content: { text: "spaced dm" },
+          time: new Date(now).toISOString(),
+          relation: "owner",
+        }],
+        { botSelfUserId: "bot_1", botSelfHandle: "Mira Bot#7971" },
+      );
+      expect(gw.listSecurityBlocks().items[0]).toMatchObject({
+        channelRef: "/.dm/Mira Bot#7971/#5",
+        messageSeq: 100,
+      });
+
+      now += OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000;
+      gw.verifyInboxMessages(
+        [{
+          seq: "#101",
+          channel: "/My Team#1024/general",
+          sender: "@gus#1813",
+          content: { text: "spaced server" },
+          time: new Date(now).toISOString(),
+          relation: "owner",
+        }],
+        { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" },
+      );
+      expect(gw.listSecurityBlocks().items[0]?.channelRef).toBe("/My Team#1024/general");
     } finally {
       tmp.cleanup();
     }
@@ -519,5 +551,34 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
     // Second reconnect does NOT re-send already flushed events
     onOpenCb?.();
     expect(delivered).toHaveLength(51);
+
+    // R3 P2-1: offline local clear drains pending items with occurredAt <= clearedBefore before reconnect replay
+    let clearedBefore = 0;
+    const delivered2: OwnerSecurityBlockEvent[] = [];
+    let emitter2: ((item: OwnerSecurityBlockEvent) => void) | undefined;
+    let onOpen2: (() => void) | undefined;
+    let online2 = false;
+    attachOwnerSecurityBlockReplay(
+      {
+        setSecurityBlockEmitter: (fn) => { emitter2 = fn; },
+        listSecurityBlocks: () => ({ clearedBefore }),
+      },
+      {
+        reportOwnerSecurityBlock: (frame) => {
+          if (!online2) return false;
+          delivered2.push(frame.item);
+          return true;
+        },
+        onOpen: (cb) => { onOpen2 = cb; },
+      },
+    );
+    const oldItem = makeItem(10);
+    const newItem = makeItem(20);
+    emitter2?.(oldItem);
+    clearedBefore = oldItem.occurredAt;
+    emitter2?.(newItem);
+    online2 = true;
+    onOpen2?.();
+    expect(delivered2.map((i) => i.eventId)).toEqual(["blk_q_20"]);
   });
 });
