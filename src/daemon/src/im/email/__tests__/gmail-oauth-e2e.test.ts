@@ -711,7 +711,7 @@ describe("Gmail OAuth REST API (HTTPS 443) local E2E prototype", () => {
       serverUrl: `http://127.0.0.1:${apiPort}///`,
       machineKey: "cmk_test_key",
       stopSignal: ac.signal,
-      log: createLogger("silent"),
+      log: createLogger({ level: "error", out: () => {}, err: () => {} }),
       isStopping: () => false,
       getChannel: () => null,
       getManager: () => null,
