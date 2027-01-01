@@ -4,6 +4,7 @@ import type { ApiEnv } from "../types"
 import {
   makeFakeR2Bucket,
   makeMockDbServices,
+  makeRunnerKeyAuth,
   makeSignedSessionCookie,
   mockSharedDbQueries,
 } from "./route-test-helpers"
@@ -16,6 +17,11 @@ const q = vi.hoisted(() => ({
   },
   communityInvite: {
     getInviteByToken: vi.fn(),
+    useInvite: vi.fn(),
+    revokeInvite: vi.fn(),
+  },
+  communityMachine: {
+    findActiveAgentRunnerKeyByBearer: vi.fn(),
   },
   communityBan: {
     findBannedUserIdInServer: vi.fn(),
@@ -26,6 +32,7 @@ const q = vi.hoisted(() => ({
   communityMember: {
     countMembers: vi.fn(),
     listMembers: vi.fn(),
+    getMember: vi.fn(),
   },
   user: {
     getUsersByIds: vi.fn(),
@@ -40,6 +47,7 @@ const q = vi.hoisted(() => ({
   },
   communityBot: {
     getLiveBotAvatar: vi.fn(),
+    getBotBinding: vi.fn(),
   },
 }))
 
@@ -660,5 +668,151 @@ describe("community invite public media routes", () => {
         retryable: false,
       },
     })
+  })
+
+  it("emits canonical error codes across invite join and revoke failure branches", async () => {
+    const { env } = makeEnv()
+    const botHeaders = { Authorization: "Bearer crk_bot_tok" }
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(
+      makeRunnerKeyAuth({ botUserId: "bot_1", userId: "owner_1" }),
+    )
+    q.communityBot.getBotBinding.mockResolvedValue({ machineId: "m_1", isActive: true })
+
+    const humanHeaders = { ...CONTRACT, Cookie: makeCookie() }
+    const expectCode = async (res: Response, status: number, code: string) => {
+      expect(res.status).toBe(status)
+      const body = (await res.json()) as {
+        code?: string
+        hint?: string
+        error?: { domainCode?: string }
+      }
+      expect(body.error?.domainCode ?? body.code).toBe(code)
+      return body
+    }
+
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce(null)
+    await expectCode(
+      await app.request(
+        "https://alook.ai/api/community/invites/missing/join",
+        { method: "POST", headers: humanHeaders },
+        env,
+      ),
+      400,
+      "invite_invalid_or_expired",
+    )
+
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce({ ...ACTIVE_INVITE, createdBy: null })
+    await expectCode(
+      await app.request(
+        "https://alook.ai/api/community/invites/tok123/join",
+        { method: "POST", headers: botHeaders },
+        env,
+      ),
+      400,
+      "invite_invalid_or_expired",
+    )
+
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce({ ...ACTIVE_INVITE, createdBy: "other_user" })
+    const foreignBody = await expectCode(
+      await app.request(
+        "https://alook.ai/api/community/invites/tok123/join",
+        { method: "POST", headers: botHeaders },
+        env,
+      ),
+      403,
+      "invite_not_created_by_owner",
+    )
+    expect(foreignBody.hint).toBeTruthy()
+
+    q.communityInvite.getInviteByToken.mockResolvedValue({ ...ACTIVE_INVITE, createdBy: "owner_1" })
+    q.communityBan.findBannedUserIdInServer.mockResolvedValueOnce("owner_1")
+    await expectCode(
+      await app.request(
+        "https://alook.ai/api/community/invites/tok123/join",
+        { method: "POST", headers: botHeaders },
+        env,
+      ),
+      403,
+      "owner_server_banned",
+    )
+
+    q.communityBan.findBannedUserIdInServer.mockResolvedValueOnce("bot_1")
+    await expectCode(
+      await app.request(
+        "https://alook.ai/api/community/invites/tok123/join",
+        { method: "POST", headers: botHeaders },
+        env,
+      ),
+      403,
+      "bot_server_banned",
+    )
+
+    q.communityBan.findBannedUserIdInServer.mockResolvedValue(null)
+    q.communityMember.getMember.mockResolvedValueOnce(null)
+    await expectCode(
+      await app.request(
+        "https://alook.ai/api/community/invites/tok123/join",
+        { method: "POST", headers: botHeaders },
+        env,
+      ),
+      403,
+      "owner_not_server_member",
+    )
+
+    q.communityInvite.useInvite.mockResolvedValueOnce(null)
+    await expectCode(
+      await app.request(
+        "https://alook.ai/api/community/invites/tok123/join",
+        { method: "POST", headers: humanHeaders },
+        env,
+      ),
+      400,
+      "invite_invalid_or_expired",
+    )
+
+    q.communityInvite.useInvite.mockResolvedValueOnce({ alreadyMember: true })
+    await expectCode(
+      await app.request(
+        "https://alook.ai/api/community/invites/tok123/join",
+        { method: "POST", headers: humanHeaders },
+        env,
+      ),
+      400,
+      "invite_already_member",
+    )
+
+    q.communityInvite.useInvite.mockRejectedValueOnce(new Error("UNIQUE constraint failed: member"))
+    await expectCode(
+      await app.request(
+        "https://alook.ai/api/community/invites/tok123/join",
+        { method: "POST", headers: humanHeaders },
+        env,
+      ),
+      400,
+      "invite_already_member",
+    )
+
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce(null)
+    await expectCode(
+      await app.request(
+        "https://alook.ai/api/community/invites/missing",
+        { method: "DELETE", headers: humanHeaders },
+        env,
+      ),
+      404,
+      "invite_not_found",
+    )
+
+    q.communityInvite.getInviteByToken.mockResolvedValueOnce({ ...ACTIVE_INVITE, createdBy: "owner_1" })
+    q.communityMember.getMember.mockResolvedValueOnce(null)
+    await expectCode(
+      await app.request(
+        "https://alook.ai/api/community/invites/tok123",
+        { method: "DELETE", headers: humanHeaders },
+        env,
+      ),
+      403,
+      "forbidden",
+    )
   })
 })

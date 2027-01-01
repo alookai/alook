@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import {
   fetchPageShareState,
+  formatPagesError,
   updatePageShareState,
   type PageShareState,
 } from "@/lib/community/media/open-artifact"
@@ -43,7 +44,7 @@ export function usePageSharePopover(pageId: string, options?: { enabled?: boolea
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
-        setError(err instanceof Error && err.message ? err.message : m.community_pages_share_load_error())
+        setError(formatPagesError(err, m.community_pages_share_load_error()))
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
@@ -58,7 +59,7 @@ export function usePageSharePopover(pageId: string, options?: { enabled?: boolea
       setShare(updated)
       toast(nextPublic ? m.community_pages_share_public_enabled() : m.community_pages_share_public_disabled())
     } catch (err) {
-      const message = err instanceof Error && err.message ? err.message : m.community_pages_share_update_error()
+      const message = formatPagesError(err, m.community_pages_share_update_error())
       setError(message)
       toast.error(message)
     } finally {

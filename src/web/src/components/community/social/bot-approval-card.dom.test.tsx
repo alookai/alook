@@ -75,6 +75,7 @@ describe("BotApprovalCard haptics", () => {
   })
 
   it("localizes error fallback and waiting states in English and zh-CN", async () => {
+    const { ApiError } = await import("@/lib/errors")
     setLocale("zh-CN", { reload: false })
     mocks.mutateAsync.mockRejectedValueOnce("opaque-failure")
     const client = new QueryClient()
@@ -87,6 +88,16 @@ describe("BotApprovalCard haptics", () => {
     fireEvent.click(view.getByRole("button", { name: m.auth_mobile_action_approve() }))
     await waitFor(() => {
       expect(mocks.toast).toHaveBeenCalledWith(m.community_social_bot_approval_error())
+    })
+
+    mocks.mutateAsync.mockRejectedValueOnce(
+      new ApiError("already_resolved", 409, undefined, "/api/community/friends/fr_1/owner-decision", {
+        domainCode: "already_resolved",
+      }),
+    )
+    fireEvent.click(view.getByRole("button", { name: m.auth_mobile_action_approve() }))
+    await waitFor(() => {
+      expect(mocks.toast).toHaveBeenCalledWith(m.community_social_err_already_resolved())
     })
 
     view.rerender(

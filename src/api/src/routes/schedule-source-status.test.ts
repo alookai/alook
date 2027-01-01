@@ -389,4 +389,65 @@ describe("Schedule source status 5-branch API contract, precedence & privacy", (
     expect(extBody.event.createdBy.id).toBe("ext_h")
     expect(extBody.event.createdBy.handle).toBe("@External#0002")
   })
+
+  it("emits canonical lower_snake_case codes on schedule validation and source ref errors", async () => {
+    const botHeaders = {
+      authorization: `Bearer ${botABearer}`,
+      "content-type": "application/json",
+    }
+    const badFields = await callApi("/api/community/schedule/events", {
+      method: "POST",
+      headers: botHeaders,
+      body: JSON.stringify({
+        title: "Standup",
+        startAt: "2027-01-02T09:00:00Z",
+        timeZone: "Invalid/Zone",
+        sourceMessageRef: "/Acme#1024/engineering#1",
+      }),
+    })
+    expect(badFields.status).toBe(400)
+    await expect(badFields.json()).resolves.toMatchObject({ code: "invalid_schedule_fields" })
+
+    const badRef = await callApi("/api/community/schedule/events", {
+      method: "POST",
+      headers: botHeaders,
+      body: JSON.stringify({
+        title: "Standup",
+        startAt: "2027-01-02T09:00:00Z",
+        timeZone: "UTC",
+        sourceMessageRef: "not-a-ref",
+      }),
+    })
+    expect(badRef.status).toBe(400)
+    await expect(badRef.json()).resolves.toMatchObject({ code: "invalid_source_message_ref" })
+
+    const missingSource = await callApi("/api/community/schedule/events", {
+      method: "POST",
+      headers: botHeaders,
+      body: JSON.stringify({
+        title: "Standup",
+        startAt: "2027-01-02T09:00:00Z",
+        timeZone: "UTC",
+        sourceMessageRef: "/NoSuchServer#9999/general#1",
+      }),
+    })
+    expect(missingSource.status).toBe(404)
+    await expect(missingSource.json()).resolves.toMatchObject({ code: "schedule_source_not_found" })
+
+    const badPatch = await callApi("/api/community/schedule/events/ev_b2", {
+      method: "PATCH",
+      headers: botHeaders,
+      body: JSON.stringify({ title: "" }),
+    })
+    expect(badPatch.status).toBe(400)
+    await expect(badPatch.json()).resolves.toMatchObject({ code: "invalid_schedule_update" })
+
+    const badPatchRef = await callApi("/api/community/schedule/events/ev_b2", {
+      method: "PATCH",
+      headers: botHeaders,
+      body: JSON.stringify({ sourceMessageRef: "invalid" }),
+    })
+    expect(badPatchRef.status).toBe(400)
+    await expect(badPatchRef.json()).resolves.toMatchObject({ code: "invalid_source_message_ref" })
+  })
 })

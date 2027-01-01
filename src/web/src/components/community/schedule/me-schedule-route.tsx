@@ -6,6 +6,7 @@ import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { useBots } from "@/hooks/community/use-bots"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import {
+  formatScheduleError,
   usePrefetchAdjacentScheduleRanges,
   useScheduleBoundMessage,
   useScheduleEvents,
@@ -153,7 +154,7 @@ export default function MeSchedulePage() {
   }, [handlers, router])
 
   const loadError = scheduleQuery.isError && !scheduleQuery.data
-    ? m.community_schedule_load_error()
+    ? formatScheduleError(scheduleQuery.error, m.community_schedule_load_error())
     : null
 
   return (

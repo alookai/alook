@@ -365,4 +365,264 @@ describe("community/friends routes", () => {
     expect(foreignRemoveUrls.some((url) => url.includes("bot_foreign"))).toBe(true)
     expect(foreignRemoveUrls.some((url) => url.includes("owner_foreign"))).toBe(true)
   })
+
+  it("returns canonical lower_snake_case error codes across friend mutation error branches", async () => {
+    const assertCode = async (res: Response, status: number, code: string) => {
+      expect(res.status).toBe(status)
+      const body = (await res.json()) as { code?: string; error?: { domainCode?: string } }
+      expect(body.error?.domainCode ?? body.code).toBe(code)
+    }
+
+    // Human friend request error branches
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce(null)
+    await assertCode(
+      await req.human("POST", "/api/community/friends/request", { body: { username: "Ghost#9999" } }),
+      404,
+      "user_not_found",
+    )
+    await assertCode(
+      await req.human("POST", "/api/community/friends/request", { body: {} }),
+      400,
+      "friend_target_required",
+    )
+    await assertCode(
+      await req.human("POST", "/api/community/friends/request", { body: { userId: "human_1" } }),
+      400,
+      "cannot_friend_self",
+    )
+    q.user.getUserInternal.mockResolvedValueOnce(null)
+    await assertCode(
+      await req.human("POST", "/api/community/friends/request", { body: { userId: "u_gone" } }),
+      404,
+      "user_not_found",
+    )
+    q.user.getUserInternal.mockResolvedValueOnce({
+      id: "bot_own", isBot: true, ownerUserId: "human_1", deletedAt: null,
+    })
+    await assertCode(
+      await req.human("POST", "/api/community/friends/request", { body: { userId: "bot_own" } }),
+      409,
+      "already_friends",
+    )
+    q.communityFriendship.isBlocked.mockResolvedValueOnce(true)
+    await assertCode(
+      await req.human("POST", "/api/community/friends/request", { body: { userId: "u_peer" } }),
+      403,
+      "blocked",
+    )
+    for (const [msg, status, code] of [
+      ["blocked", 403, "blocked"],
+      ["already friends", 409, "already_friends"],
+      ["friend request already sent", 409, "friend_request_already_sent"],
+    ] as const) {
+      q.communityFriendship.sendRequest.mockRejectedValueOnce(new Error(msg))
+      await assertCode(
+        await req.human("POST", "/api/community/friends/request", { body: { userId: "u_peer" } }),
+        status,
+        code,
+      )
+    }
+
+    // Bot friend request error branches
+    await assertCode(
+      await req.bot("POST", "/api/community/friends/request", { body: { username: "" } }),
+      400,
+      "invalid_payload",
+    )
+    await assertCode(
+      await req.bot("POST", "/api/community/friends/request", { body: { username: "no-tag" } }),
+      400,
+      "invalid_username_format",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce(null)
+    await assertCode(
+      await req.bot("POST", "/api/community/friends/request", { body: { username: "Ghost#0001" } }),
+      404,
+      "user_not_found",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "bot_1", name: "Bot", discriminator: "0001" })
+    await assertCode(
+      await req.bot("POST", "/api/community/friends/request", { body: { username: "Bot#0001" } }),
+      400,
+      "cannot_friend_self",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "human_1", name: "Owner", discriminator: "0001" })
+    await assertCode(
+      await req.bot("POST", "/api/community/friends/request", { body: { username: "Owner#0001" } }),
+      409,
+      "already_friends",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "u_del", name: "Del", discriminator: "0002" })
+    q.user.getUserInternal.mockResolvedValueOnce(null)
+    await assertCode(
+      await req.bot("POST", "/api/community/friends/request", { body: { username: "Del#0002" } }),
+      404,
+      "user_not_found",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "bot_sib", name: "Sib", discriminator: "0003" })
+    q.user.getUserInternal.mockResolvedValueOnce({
+      id: "bot_sib", isBot: true, ownerUserId: "human_1", deletedAt: null,
+    })
+    q.communityFriendship.isBlocked.mockResolvedValueOnce(true)
+    await assertCode(
+      await req.bot("POST", "/api/community/friends/request", { body: { username: "Sib#0003" } }),
+      403,
+      "blocked",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "bot_sib", name: "Sib", discriminator: "0003" })
+    q.user.getUserInternal.mockResolvedValueOnce({
+      id: "bot_sib", isBot: true, ownerUserId: "human_1", deletedAt: null,
+    })
+    q.communityFriendship.ensureSiblingBotFriendship.mockResolvedValueOnce({ blocked: true, friendshipId: "" })
+    await assertCode(
+      await req.bot("POST", "/api/community/friends/request", { body: { username: "Sib#0003" } }),
+      403,
+      "blocked",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "u_peer", name: "Bob", discriminator: "0002" })
+    q.communityFriendship.isBlocked.mockResolvedValueOnce(true)
+    await assertCode(
+      await req.bot("POST", "/api/community/friends/request", { body: { username: "Bob#0002" } }),
+      403,
+      "blocked",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "u_peer", name: "Bob", discriminator: "0002" })
+    q.communityFriendship.sendRequest.mockRejectedValueOnce(new Error("already friends"))
+    await assertCode(
+      await req.bot("POST", "/api/community/friends/request", { body: { username: "Bob#0002" } }),
+      409,
+      "already_friends",
+    )
+
+    // Bot friend remove error branches
+    await assertCode(await req.bot("DELETE", "/api/community/friends/f_direct"), 403, "bot_remove_requires_username")
+    await assertCode(
+      await req.bot("DELETE", "/api/community/friends/resolve?username=bad"),
+      400,
+      "invalid_username_format",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce(null)
+    await assertCode(
+      await req.bot("DELETE", "/api/community/friends/resolve?username=Ghost%230001"),
+      404,
+      "user_not_found",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "u_del", name: "Del", discriminator: "0002" })
+    q.user.getUserInternal.mockResolvedValueOnce(null)
+    await assertCode(
+      await req.bot("DELETE", "/api/community/friends/resolve?username=Del%230002"),
+      404,
+      "user_not_found",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "bot_1", name: "Bot", discriminator: "0001" })
+    await assertCode(
+      await req.bot("DELETE", "/api/community/friends/resolve?username=Bot%230001"),
+      400,
+      "cannot_remove_self",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "human_1", name: "Owner", discriminator: "0001" })
+    await assertCode(
+      await req.bot("DELETE", "/api/community/friends/resolve?username=Owner%230001"),
+      403,
+      "cannot_remove_owner",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "bot_sib", name: "Sib", discriminator: "0003" })
+    q.user.getUserInternal.mockResolvedValueOnce({
+      id: "bot_sib", isBot: true, ownerUserId: "human_1", deletedAt: null,
+    })
+    await assertCode(
+      await req.bot("DELETE", "/api/community/friends/resolve?username=Sib%230003"),
+      403,
+      "cannot_remove_household_bot",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "u_peer", name: "Bob", discriminator: "0002" })
+    q.communityFriendship.findActive.mockResolvedValueOnce(null)
+    await assertCode(
+      await req.bot("DELETE", "/api/community/friends/resolve?username=Bob%230002"),
+      404,
+      "friendship_not_found",
+    )
+    q.user.getUserByNameAndDiscriminator.mockResolvedValueOnce({ id: "u_peer", name: "Bob", discriminator: "0002" })
+    q.communityFriendship.findActive.mockResolvedValueOnce({
+      id: "f_in", requesterId: "u_peer", addresseeId: "bot_1", status: "pending", needsOwnerApproval: null,
+    })
+    await assertCode(
+      await req.bot("DELETE", "/api/community/friends/resolve?username=Bob%230002"),
+      403,
+      "friend_cancel_forbidden",
+    )
+
+    // Human friend remove, accept, reject, owner-decision error branches
+    q.communityFriendship.getFriendship.mockResolvedValueOnce(null)
+    await assertCode(await req.human("DELETE", "/api/community/friends/f_none"), 404, "friendship_not_found")
+    q.communityFriendship.getFriendship.mockResolvedValueOnce({
+      id: "f_other", requesterId: "u_a", addresseeId: "u_b", status: "accepted", needsOwnerApproval: null,
+    })
+    await assertCode(await req.human("DELETE", "/api/community/friends/f_other"), 403, "friendship_not_participant")
+    q.communityFriendship.getFriendship.mockResolvedValueOnce({
+      id: "f_ownbot", requesterId: "human_1", addresseeId: "bot_own", status: "accepted", needsOwnerApproval: null,
+    })
+    q.user.getUserInternal.mockResolvedValueOnce({
+      id: "bot_own", isBot: true, ownerUserId: "human_1", deletedAt: null,
+    })
+    await assertCode(await req.human("DELETE", "/api/community/friends/f_ownbot"), 403, "cannot_remove_household_bot")
+    q.communityFriendship.getFriendship.mockResolvedValueOnce({
+      id: "f_pend", requesterId: "u_other", addresseeId: "human_1", status: "pending", needsOwnerApproval: null,
+    })
+    await assertCode(await req.human("DELETE", "/api/community/friends/f_pend"), 403, "friend_cancel_forbidden")
+    q.communityFriendship.getFriendship.mockResolvedValueOnce({
+      id: "f_old", requesterId: "human_1", addresseeId: "u_peer", status: "rejected", needsOwnerApproval: null,
+    })
+    await assertCode(await req.human("DELETE", "/api/community/friends/f_old"), 400, "friendship_not_active")
+
+    q.communityFriendship.getFriendship.mockResolvedValueOnce(null)
+    await assertCode(await req.human("POST", "/api/community/friends/f_none/accept"), 404, "friendship_not_found")
+    q.communityFriendship.getFriendship.mockResolvedValueOnce({
+      id: "f_a", requesterId: "human_1", addresseeId: "u_peer", status: "pending", needsOwnerApproval: null,
+    })
+    await assertCode(await req.human("POST", "/api/community/friends/f_a/accept"), 403, "friend_accept_forbidden")
+    q.communityFriendship.getFriendship.mockResolvedValueOnce({
+      id: "f_b", requesterId: "u_peer", addresseeId: "human_1", status: "pending", needsOwnerApproval: null,
+    })
+    q.communityFriendship.acceptRequest.mockResolvedValueOnce({ ok: false })
+    await assertCode(await req.human("POST", "/api/community/friends/f_b/accept"), 400, "friend_request_not_pending")
+
+    q.communityFriendship.getFriendship.mockResolvedValueOnce(null)
+    await assertCode(await req.human("POST", "/api/community/friends/f_none/reject"), 404, "friendship_not_found")
+    q.communityFriendship.getFriendship.mockResolvedValueOnce({
+      id: "f_c", requesterId: "u_a", addresseeId: "u_b", status: "pending", needsOwnerApproval: null,
+    })
+    await assertCode(await req.human("POST", "/api/community/friends/f_c/reject"), 403, "friendship_not_participant")
+    q.communityFriendship.getFriendship.mockResolvedValueOnce({
+      id: "f_d", requesterId: "bot_other", addresseeId: "human_1", status: "pending", needsOwnerApproval: "owner_2",
+    })
+    await assertCode(
+      await req.human("POST", "/api/community/friends/f_d/reject"),
+      403,
+      "friend_owner_approval_required",
+    )
+    q.communityFriendship.getFriendship.mockResolvedValueOnce({
+      id: "f_e", requesterId: "u_peer", addresseeId: "human_1", status: "pending", needsOwnerApproval: null,
+    })
+    q.communityFriendship.rejectRequest.mockResolvedValueOnce({ row: null, broadcasts: [] })
+    await assertCode(await req.human("POST", "/api/community/friends/f_e/reject"), 400, "friend_request_not_pending")
+
+    await assertCode(
+      await req.human("POST", "/api/community/friends/f_x/owner-decision", { body: { decision: "maybe" } }),
+      400,
+      "invalid_owner_decision",
+    )
+    q.communityFriendship.ownerDecideOnRow.mockResolvedValueOnce({ ok: false, reason: "forbidden" })
+    await assertCode(
+      await req.human("POST", "/api/community/friends/f_x/owner-decision", { body: { decision: "approve" } }),
+      403,
+      "forbidden",
+    )
+    q.communityFriendship.ownerDecideOnRow.mockResolvedValueOnce({ ok: false, reason: "already_resolved" })
+    await assertCode(
+      await req.human("POST", "/api/community/friends/f_x/owner-decision", { body: { decision: "deny" } }),
+      409,
+      "already_resolved",
+    )
+  })
 })

@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
 import {
   fetchPageViewerToken,
+  formatPagesError,
   type PageViewerIdentity,
   type PageViewerTokenResponse,
 } from "@/lib/community/media/open-artifact"
@@ -126,7 +127,7 @@ export function usePageInteractiveBridge(opts: {
           },
           (e: unknown) => {
             if (ticketController.signal.aborted || isAbortError(e)) return
-            err(id, "TICKET_FAILED", e instanceof Error ? e.message : m.community_pages_bridge_ticket_refresh_error())
+            err(id, "TICKET_FAILED", formatPagesError(e, m.community_pages_bridge_ticket_refresh_error()))
           },
         )
         return
@@ -183,7 +184,7 @@ export function usePageInteractiveBridge(opts: {
           : m.community_pages_bridge_update_sent(),
       )
     } catch (e) {
-      const message = e instanceof Error ? e.message : m.community_pages_bridge_send_error()
+      const message = formatPagesError(e, m.community_pages_bridge_send_error())
       setPending(null)
       post({ id: cur.reqId, ok: false, error: { code: "SEND_FAILED", message } })
       toast.error(message)

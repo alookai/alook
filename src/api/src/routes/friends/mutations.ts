@@ -1,7 +1,9 @@
 import { CommunityAgentFriendRequestSchema, isBlocked, parseNameAndTag, WS_EVENTS } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { apiErrorResponse } from "../../services/api-error"
 import { fanOutMaskedBotProfileToViewerIfHidden } from "../../services/bot-fanout"
 import type { ApiBroadcastDeps } from "../../services/broadcast"
 import { getPrimaryDb } from "../../services/db"
@@ -20,24 +22,16 @@ function makeBroadcastDeps(c: { env: AppEnv["Bindings"]; executionCtx?: unknown 
   }
 }
 
-function mapSendRequestError(err: unknown, includeCodes: boolean): Response | null {
+function mapSendRequestError(err: unknown): Response | null {
   if (!(err instanceof Error)) return null
   if (isBlocked(err.message)) {
-    return Response.json(includeCodes ? { error: "blocked", code: "blocked" } : { error: "blocked" }, { status: 403 })
+    return apiErrorResponse(403, "blocked", "blocked")
   }
   if (err.message === "already friends") {
-    return Response.json(
-      includeCodes ? { error: "already friends", code: "already_friends" } : { error: "already friends" },
-      { status: 409 },
-    )
+    return apiErrorResponse(409, "already_friends", "already friends")
   }
   if (err.message === "friend request already sent") {
-    return Response.json(
-      includeCodes
-        ? { error: "friend request already sent", code: "friend_request_already_sent" }
-        : { error: "friend request already sent" },
-      { status: 409 },
-    )
+    return apiErrorResponse(409, "friend_request_already_sent", "friend request already sent")
   }
   return null
 }
@@ -57,7 +51,7 @@ async function handleHumanFriendRequest(
   broadcastDeps: ApiBroadcastDeps,
   actor: Extract<ApiCommunityActor, { kind: "human" }>,
 ): Promise<Response> {
-  if (actor.isBot) return Response.json({ error: "forbidden" }, { status: 403 })
+  if (actor.isBot) return apiErrorResponse(403, "forbidden", "forbidden")
 
   const [body, bodyErr] = await parseJsonBody<{ userId?: string; username?: string }>(req)
   if (bodyErr) return bodyErr
@@ -68,27 +62,27 @@ async function handleHumanFriendRequest(
     const targetUser = handle
       ? await queries.user.getUserByNameAndDiscriminator(db, handle.name, handle.discriminator)
       : await queries.user.getUserByNameCaseInsensitive(db, body.username)
-    if (!targetUser) return Response.json({ error: "user not found" }, { status: 404 })
+    if (!targetUser) return apiErrorResponse(404, "user_not_found", "user not found")
     targetUserId = targetUser.id
   }
 
   if (!targetUserId) {
-    return Response.json({ error: "userId or username is required" }, { status: 400 })
+    return apiErrorResponse(400, "friend_target_required", "userId or username is required")
   }
   if (targetUserId === actor.userId) {
-    return Response.json({ error: "cannot send friend request to yourself" }, { status: 400 })
+    return apiErrorResponse(400, "cannot_friend_self", "cannot send friend request to yourself")
   }
 
   const target = await queries.user.getUserInternal(db, targetUserId)
   if (!target || target.deletedAt !== null) {
-    return Response.json({ error: "user not found" }, { status: 404 })
+    return apiErrorResponse(404, "user_not_found", "user not found")
   }
   if (target.isBot === true && target.ownerUserId === actor.userId) {
-    return Response.json({ error: "already friends" }, { status: 409 })
+    return apiErrorResponse(409, "already_friends", "already friends")
   }
 
   const block = await requireNotBlocked(db, actor.userId, targetUserId)
-  if (!block.ok) return Response.json({ error: block.error }, { status: block.status })
+  if (!block.ok) return apiErrorResponse(block.status, "blocked", block.error)
 
   try {
     const result = await queries.communityFriendship.sendRequest(db, {
@@ -104,7 +98,7 @@ async function handleHumanFriendRequest(
       status: result.kind === "auto_accepted" ? 200 : 201,
     })
   } catch (err: unknown) {
-    const mapped = mapSendRequestError(err, false)
+    const mapped = mapSendRequestError(err)
     if (mapped) return mapped
     throw err
   }
@@ -121,46 +115,43 @@ async function handleBotFriendRequest(
   if (jsonErr) return jsonErr
   const parsed = CommunityAgentFriendRequestSchema.safeParse(raw)
   if (!parsed.success) {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
+    return apiErrorResponse(400, "invalid_payload", "invalid payload")
   }
 
   const handle = parseNameAndTag(parsed.data.username)
   if (!handle) {
-    return Response.json({ error: "username must be in name#0042 form" }, { status: 400 })
+    return apiErrorResponse(400, "invalid_username_format", "username must be in name#0042 form")
   }
   const target = await queries.user.getUserByNameAndDiscriminator(
     db,
     handle.name,
     handle.discriminator,
   )
-  if (!target) return Response.json({ error: "user not found" }, { status: 404 })
+  if (!target) return apiErrorResponse(404, "user_not_found", "user not found")
 
   if (target.id === botUserId) {
-    return Response.json({ error: "cannot friend yourself" }, { status: 400 })
+    return apiErrorResponse(400, "cannot_friend_self", "cannot friend yourself")
   }
   if (target.id === ownerUserId) {
-    return Response.json(
-      { error: "already friends", code: "already_friends" },
-      { status: 409 },
-    )
+    return apiErrorResponse(409, "already_friends", "already friends")
   }
 
   const targetInternal = await queries.user.getUserInternal(db, target.id)
   if (!targetInternal || targetInternal.deletedAt !== null) {
-    return Response.json({ error: "user not found" }, { status: 404 })
+    return apiErrorResponse(404, "user_not_found", "user not found")
   }
 
   if (targetInternal.isBot === true && targetInternal.ownerUserId === ownerUserId) {
     const block = await requireNotBlocked(db, botUserId, target.id)
     if (!block.ok) {
-      return Response.json({ error: "blocked", code: "blocked" }, { status: 403 })
+      return apiErrorResponse(403, "blocked", "blocked")
     }
     const result = await queries.communityFriendship.ensureSiblingBotFriendship(db, {
       botA: botUserId,
       botB: target.id,
     })
     if (result.blocked) {
-      return Response.json({ error: "blocked", code: "blocked" }, { status: 403 })
+      return apiErrorResponse(403, "blocked", "blocked")
     }
     return Response.json({
       friendshipId: result.friendshipId,
@@ -171,7 +162,7 @@ async function handleBotFriendRequest(
 
   const block = await requireNotBlocked(db, botUserId, target.id)
   if (!block.ok) {
-    return Response.json({ error: "blocked", code: "blocked" }, { status: 403 })
+    return apiErrorResponse(403, "blocked", "blocked")
   }
 
   let result
@@ -181,7 +172,7 @@ async function handleBotFriendRequest(
       addresseeId: target.id,
     })
   } catch (err: unknown) {
-    const mapped = mapSendRequestError(err, true)
+    const mapped = mapSendRequestError(err)
     if (mapped) return mapped
     throw err
   }
@@ -205,12 +196,12 @@ async function handleBotFriendRemove(
   id: string | undefined,
 ): Promise<Response> {
   if (id !== REF_PLACEHOLDER_ID) {
-    return Response.json({ error: "bots must remove a friend by username" }, { status: 403 })
+    return apiErrorResponse(403, "bot_remove_requires_username", "bots must remove a friend by username")
   }
   const username = new URL(req.url).searchParams.get("username")?.trim() ?? ""
   const handle = parseNameAndTag(username)
   if (!handle) {
-    return Response.json({ error: "username must be in name#0042 form" }, { status: 400 })
+    return apiErrorResponse(400, "invalid_username_format", "username must be in name#0042 form")
   }
 
   const target = await queries.user.getUserByNameAndDiscriminator(
@@ -218,28 +209,32 @@ async function handleBotFriendRemove(
     handle.name,
     handle.discriminator,
   )
-  if (!target) return Response.json({ error: "user not found" }, { status: 404 })
+  if (!target) return apiErrorResponse(404, "user_not_found", "user not found")
   const targetInternal = await queries.user.getUserInternal(db, target.id)
   if (!targetInternal || targetInternal.deletedAt !== null) {
-    return Response.json({ error: "user not found" }, { status: 404 })
+    return apiErrorResponse(404, "user_not_found", "user not found")
   }
 
   if (target.id === bot.userId) {
-    return Response.json({ error: "cannot remove yourself" }, { status: 400 })
+    return apiErrorResponse(400, "cannot_remove_self", "cannot remove yourself")
   }
   if (target.id === bot.ownerUserId) {
-    return Response.json({ error: "cannot remove your owner" }, { status: 403 })
+    return apiErrorResponse(403, "cannot_remove_owner", "cannot remove your owner")
   }
   if (targetInternal.isBot === true && targetInternal.ownerUserId === bot.ownerUserId) {
-    return Response.json({ error: "cannot remove household bot friendship" }, { status: 403 })
+    return apiErrorResponse(
+      403,
+      "cannot_remove_household_bot",
+      "cannot remove household bot friendship",
+    )
   }
 
   const friendship = await queries.communityFriendship.findActive(db, bot.userId, target.id)
   if (!friendship || (friendship.status !== "accepted" && friendship.status !== "pending")) {
-    return Response.json({ error: "friendship not found" }, { status: 404 })
+    return apiErrorResponse(404, "friendship_not_found", "friendship not found")
   }
   if (friendship.status === "pending" && friendship.requesterId !== bot.userId) {
-    return Response.json({ error: "not allowed to cancel this request" }, { status: 403 })
+    return apiErrorResponse(403, "friend_cancel_forbidden", "not allowed to cancel this request")
   }
 
   const previousStatus = friendship.status
@@ -305,11 +300,11 @@ async function handleHumanFriendRemove(
   actor: Extract<ApiCommunityActor, { kind: "human" }>,
   id: string | undefined,
 ): Promise<Response> {
-  if (actor.isBot) return Response.json({ error: "forbidden" }, { status: 403 })
-  if (!id) return Response.json({ error: "friendship id is required" }, { status: 400 })
+  if (actor.isBot) return apiErrorResponse(403, "forbidden", "forbidden")
+  if (!id) return apiErrorResponse(400, "friendship_id_required", "friendship id is required")
 
   const friendship = await queries.communityFriendship.getFriendship(db, id)
-  if (!friendship) return Response.json({ error: "friendship not found" }, { status: 404 })
+  if (!friendship) return apiErrorResponse(404, "friendship_not_found", "friendship not found")
 
   const isParticipant =
     friendship.requesterId === actor.userId || friendship.addresseeId === actor.userId
@@ -317,13 +312,21 @@ async function handleHumanFriendRemove(
   let acceptedPeer: Awaited<ReturnType<typeof queries.user.getUserInternal>> | null = null
   if (friendship.status === "accepted") {
     if (!isParticipant) {
-      return Response.json({ error: "not a participant in this friendship" }, { status: 403 })
+      return apiErrorResponse(
+        403,
+        "friendship_not_participant",
+        "not a participant in this friendship",
+      )
     }
     const otherUserId =
       friendship.requesterId === actor.userId ? friendship.addresseeId : friendship.requesterId
     acceptedPeer = await queries.user.getUserInternal(db, otherUserId)
     if (acceptedPeer?.isBot && acceptedPeer.ownerUserId === actor.userId) {
-      return Response.json({ error: "cannot remove household bot friendship" }, { status: 403 })
+      return apiErrorResponse(
+        403,
+        "cannot_remove_household_bot",
+        "cannot remove household bot friendship",
+      )
     }
   } else if (friendship.status === "pending") {
     let allowed = friendship.requesterId === actor.userId
@@ -332,10 +335,10 @@ async function handleHumanFriendRemove(
       if (requester?.isBot && requester.ownerUserId === actor.userId) allowed = true
     }
     if (!allowed) {
-      return Response.json({ error: "not allowed to cancel this request" }, { status: 403 })
+      return apiErrorResponse(403, "friend_cancel_forbidden", "not allowed to cancel this request")
     }
   } else {
-    return Response.json({ error: "friendship is not active" }, { status: 400 })
+    return apiErrorResponse(400, "friendship_not_active", "friendship is not active")
   }
 
   const removeEvent = {
@@ -386,9 +389,10 @@ export const friendsMutationRoutes = new Hono<AppEnv>()
           return handleBotFriendRequest(c.req.raw, db, broadcastDeps, actor)
         }
         if (actor.kind !== "human") {
-          return Response.json(
-            { error: "forbidden: not available to work threads" },
-            { status: 403 },
+          return apiErrorResponse(
+            403,
+            "work_thread_forbidden",
+            "forbidden: not available to work threads",
           )
         }
         return handleHumanFriendRequest(c.req.raw, db, broadcastDeps, actor)
@@ -404,60 +408,71 @@ export const friendsMutationRoutes = new Hono<AppEnv>()
       return handleBotFriendRemove(c.req.raw, db, broadcastDeps, actor, id)
     }
     if (actor.kind !== "human") {
-      return Response.json(
-        { error: "forbidden: not available to work threads" },
-        { status: 403 },
+      return apiErrorResponse(
+        403,
+        "work_thread_forbidden",
+        "forbidden: not available to work threads",
       )
     }
     return handleHumanFriendRemove(db, broadcastDeps, actor, id)
   })
   .post("/:id/accept", requireHumanAuth(), async (c) => {
     const authUser = c.get("humanAuth")!
-    if (authUser.user.isBot) return c.json({ error: "forbidden" }, 403)
+    if (authUser.user.isBot) return apiError(c, 403, "forbidden", "forbidden")
     const id = c.req.param("id")
-    if (!id) return c.json({ error: "friendship id is required" }, 400)
+    if (!id) return apiError(c, 400, "friendship_id_required", "friendship id is required")
 
     const db = getPrimaryDb(c.env.DB)
     const friendship = await queries.communityFriendship.getFriendship(db, id)
-    if (!friendship) return c.json({ error: "friendship not found" }, 404)
+    if (!friendship) return apiError(c, 404, "friendship_not_found", "friendship not found")
     if (friendship.addresseeId !== authUser.userId) {
-      return c.json({ error: "only the addressee can accept a friend request" }, 403)
+      return apiError(
+        c,
+        403,
+        "friend_accept_forbidden",
+        "only the addressee can accept a friend request",
+      )
     }
     if (friendship.needsOwnerApproval !== null) {
-      return c.json({ error: "owner approval required" }, 403)
+      return apiError(c, 403, "friend_owner_approval_required", "owner approval required")
     }
 
     const result = await queries.communityFriendship.acceptRequest(db, {
       friendshipId: id,
       actorId: authUser.userId,
     })
-    if (!result.ok) return c.json({ error: "request is not pending" }, 400)
+    if (!result.ok) return apiError(c, 400, "friend_request_not_pending", "request is not pending")
 
     await emitFriendshipBroadcasts(makeBroadcastDeps(c), result.broadcasts)
     return c.json(result.friendship, 200)
   })
   .post("/:id/reject", requireHumanAuth(), async (c) => {
     const authUser = c.get("humanAuth")!
-    if (authUser.user.isBot) return c.json({ error: "forbidden" }, 403)
+    if (authUser.user.isBot) return apiError(c, 403, "forbidden", "forbidden")
     const id = c.req.param("id")
-    if (!id) return c.json({ error: "friendship id is required" }, 400)
+    if (!id) return apiError(c, 400, "friendship_id_required", "friendship id is required")
 
     const db = getPrimaryDb(c.env.DB)
     const friendship = await queries.communityFriendship.getFriendship(db, id)
-    if (!friendship) return c.json({ error: "friendship not found" }, 404)
+    if (!friendship) return apiError(c, 404, "friendship_not_found", "friendship not found")
     if (friendship.requesterId !== authUser.userId && friendship.addresseeId !== authUser.userId) {
-      return c.json({ error: "not a participant in this friend request" }, 403)
+      return apiError(
+        c,
+        403,
+        "friendship_not_participant",
+        "not a participant in this friend request",
+      )
     }
     const isRequester = friendship.requesterId === authUser.userId
     if (!isRequester && friendship.needsOwnerApproval !== null) {
-      return c.json({ error: "owner approval required" }, 403)
+      return apiError(c, 403, "friend_owner_approval_required", "owner approval required")
     }
 
     const { row, broadcasts } =
       isRequester && friendship.needsOwnerApproval !== null
         ? await queries.communityFriendship.cancelPendingRequest(db, id)
         : await queries.communityFriendship.rejectRequest(db, id)
-    if (!row) return c.json({ error: "request is not pending" }, 400)
+    if (!row) return apiError(c, 400, "friend_request_not_pending", "request is not pending")
 
     const broadcastDeps = makeBroadcastDeps(c)
     const otherUserId =
@@ -474,14 +489,14 @@ export const friendsMutationRoutes = new Hono<AppEnv>()
   })
   .post("/:id/owner-decision", requireHumanAuth(), async (c) => {
     const authUser = c.get("humanAuth")!
-    if (authUser.user.isBot) return c.json({ error: "forbidden" }, 403)
+    if (authUser.user.isBot) return apiError(c, 403, "forbidden", "forbidden")
     const id = c.req.param("id")
-    if (!id) return c.json({ error: "friendship id is required" }, 400)
+    if (!id) return apiError(c, 400, "friendship_id_required", "friendship id is required")
 
     const [body, bodyErr] = await parseJsonBody<{ decision?: unknown }>(c.req.raw)
     if (bodyErr) return bodyErr
     if (body.decision !== "approve" && body.decision !== "deny") {
-      return c.json({ error: "decision must be 'approve' or 'deny'" }, 400)
+      return apiError(c, 400, "invalid_owner_decision", "decision must be 'approve' or 'deny'")
     }
 
     const db = getPrimaryDb(c.env.DB)
@@ -491,8 +506,8 @@ export const friendsMutationRoutes = new Hono<AppEnv>()
       decision: body.decision,
     })
     if (!result.ok) {
-      if (result.reason === "forbidden") return c.json({ error: "forbidden" }, 403)
-      return c.json({ error: "already_resolved" }, 409)
+      if (result.reason === "forbidden") return apiError(c, 403, "forbidden", "forbidden")
+      return apiError(c, 409, "already_resolved", "already_resolved")
     }
 
     await emitFriendshipBroadcasts(makeBroadcastDeps(c), result.broadcasts)

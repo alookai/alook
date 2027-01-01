@@ -288,7 +288,15 @@ describe("usePageInteractiveBridge", () => {
     }))
     await waitFor(() => {
       expect(postMessage).toHaveBeenCalledWith(
-        { channel: "alook-page-v1", id: "tk3", ok: false, error: { code: "TICKET_FAILED", message: "Network down" } },
+        {
+          channel: "alook-page-v1",
+          id: "tk3",
+          ok: false,
+          error: {
+            code: "TICKET_FAILED",
+            message: m.community_channels_header_something_went_wrong(),
+          },
+        },
         ALLOWED_ORIGIN,
       )
     })

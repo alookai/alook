@@ -45,18 +45,28 @@ type ActiveInvite = NonNullable<Awaited<ReturnType<typeof queries.communityInvit
 async function loadActiveInvite(
   db: ReturnType<typeof getDb>,
   token: string,
-): Promise<{ ok: true; invite: ActiveInvite } | { ok: false; status: 404 | 410; error: string }> {
+): Promise<
+  | { ok: true; invite: ActiveInvite }
+  | { ok: false; status: 404 | 410; code: string; error: string }
+> {
   const invite = await withD1Retry(
     () => queries.communityInvite.getInviteByToken(db, token),
     { route: "community/invites:get" },
   )
-  if (!invite) return { ok: false, status: 404, error: "invite not found or expired" }
+  if (!invite) {
+    return { ok: false, status: 404, code: "invite_not_found", error: "invite not found or expired" }
+  }
   const now = new Date().toISOString()
   if (invite.expiresAt && invite.expiresAt <= now) {
-    return { ok: false, status: 410, error: "invite expired" }
+    return { ok: false, status: 410, code: "invite_expired", error: "invite expired" }
   }
   if (invite.maxUses !== null && (invite.uses ?? 0) >= invite.maxUses) {
-    return { ok: false, status: 410, error: "invite has reached max uses" }
+    return {
+      ok: false,
+      status: 410,
+      code: "invite_max_uses_reached",
+      error: "invite has reached max uses",
+    }
   }
   return { ok: true, invite }
 }
@@ -69,28 +79,30 @@ async function serveInviteMedia(
   const ipKey = await resolveRateLimitIpKey(c.req.raw, isProductionMode(c.env))
   const rate = await checkRateLimit(c.env, "community:inviteMediaIp", ipKey)
   if (!rate.allowed) {
-    return c.json({ error: "Too many requests" }, 429, { "Retry-After": String(rate.retryAfterSec) })
+    return apiError(c, 429, "rate_limited", "Too many requests", undefined, {
+      "Retry-After": String(rate.retryAfterSec),
+    })
   }
 
   const db = getDb(c.env.DB)
   const loaded = await loadActiveInvite(db, token)
-  if (!loaded.ok) return c.json({ error: loaded.error }, loaded.status)
+  if (!loaded.ok) return apiError(c, loaded.status, loaded.code, loaded.error)
 
   const key = await resolveKey(db, loaded.invite)
-  if (!key) return c.json({ error: "not found" }, 404)
+  if (!key) return apiError(c, 404, "invite_media_not_found", "not found")
 
   const response = await getConditionalMediaResponse(c.env.COMMUNITY_MEDIA, key, c.req.raw, {
     cacheControl: INVITE_MEDIA_CACHE_CONTROL,
     defaultContentType: "",
     includeContentTypeOn304: true,
   })
-  if (!response) return c.json({ error: "not found" }, 404)
+  if (!response) return apiError(c, 404, "invite_media_not_found", "not found")
 
   const contentType =
     response.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
   if (!ALLOWED_INVITE_MEDIA_MIME_TYPES.has(contentType)) {
     await response.body?.cancel().catch(() => undefined)
-    return c.json({ error: "not found" }, 404)
+    return apiError(c, 404, "invite_media_not_found", "not found")
   }
 
   response.headers.set("Content-Type", contentType)
@@ -122,11 +134,11 @@ function inviteAvatarUrl(
 export const invitesRoutes = new Hono<AppEnv>()
   .get("/:token/info", optionalHumanAuth(), async (c) => {
     const token = c.req.param("token")
-    if (!token) return c.json({ error: "missing token" }, 400)
+    if (!token) return apiError(c, 400, "invite_token_required", "missing token")
 
     const db = getDb(c.env.DB)
     const loaded = await loadActiveInvite(db, token)
-    if (!loaded.ok) return c.json({ error: loaded.error }, loaded.status)
+    if (!loaded.ok) return apiError(c, loaded.status, loaded.code, loaded.error)
     const { invite } = loaded
 
     const [server, memberCount, inviterRows, members] = await Promise.all([
@@ -137,7 +149,7 @@ export const invitesRoutes = new Hono<AppEnv>()
         : Promise.resolve([]),
       queries.communityMember.listMembers(db, invite.serverId, { limit: MEMBER_PREVIEW_LIMIT }),
     ])
-    if (!server) return c.json({ error: "server not found" }, 404)
+    if (!server) return apiError(c, 404, "server_not_found", "server not found")
 
     const inviter = inviterRows[0] ?? null
     const memberPreview = members.slice(0, MEMBER_PREVIEW_LIMIT).map((m) => ({
@@ -213,7 +225,7 @@ export const invitesRoutes = new Hono<AppEnv>()
   })
   .post("/:token/join", requireCommunityActor(), async (c) => {
     const token = c.req.param("token")
-    if (!token) return c.json({ error: "invite token is required" }, 400)
+    if (!token) return apiError(c, 400, "invite_token_required", "invite token is required")
 
     const db = getPrimaryDb(c.env.DB)
     const actor = c.get("actor")!
@@ -235,26 +247,30 @@ export const invitesRoutes = new Hono<AppEnv>()
         retryAfterSec,
         ...secCtx,
       })
-      return c.json(
-        { error: "Too many invite join attempts. Please try again later." },
+      return apiError(
+        c,
         429,
+        "invite_join_rate_limited",
+        "Too many invite join attempts. Please try again later.",
+        undefined,
         { "Retry-After": String(retryAfterSec) },
       )
     }
 
     const invite = await queries.communityInvite.getInviteByToken(db, token)
     if (!invite) {
-      return c.json({ error: "Invalid or expired invite" }, 400)
+      return apiError(c, 400, "invite_invalid_or_expired", "Invalid or expired invite")
     }
 
     if (actor.kind === "bot") {
       if (invite.createdBy === null) {
-        return c.json({ error: "Invalid or expired invite" }, 400)
+        return apiError(c, 400, "invite_invalid_or_expired", "Invalid or expired invite")
       }
       if (invite.createdBy !== actor.ownerUserId) {
         return c.json(
           {
             error: "This invite was not created by your owner — refusing to join.",
+            code: "invite_not_created_by_owner",
             hint: "Ask your owner to send an invite link they created themselves.",
           },
           403,
@@ -270,10 +286,10 @@ export const invitesRoutes = new Hono<AppEnv>()
     )
     if (bannedUserId) {
       if (actor.kind === "bot" && bannedUserId === actor.ownerUserId) {
-        return c.json({ error: "Your owner is banned from this server" }, 403)
+        return apiError(c, 403, "owner_server_banned", "Your owner is banned from this server")
       }
       if (actor.kind === "bot") {
-        return c.json({ error: "This bot is banned from this server" }, 403)
+        return apiError(c, 403, "bot_server_banned", "This bot is banned from this server")
       }
       return apiError(c, 403, "server_banned", "You are banned from this server")
     }
@@ -285,9 +301,11 @@ export const invitesRoutes = new Hono<AppEnv>()
         actor.ownerUserId,
       )
       if (!ownerMember) {
-        return c.json(
-          { error: "Your owner must be a member of this server before you can join." },
+        return apiError(
+          c,
           403,
+          "owner_not_server_member",
+          "Your owner must be a member of this server before you can join.",
         )
       }
     }
@@ -302,16 +320,16 @@ export const invitesRoutes = new Hono<AppEnv>()
       )
     } catch (err: unknown) {
       if (isUniqueConstraintError(err)) {
-        return c.json({ error: "Already a member" }, 400)
+        return apiError(c, 400, "invite_already_member", "Already a member")
       }
       throw err
     }
 
     if (!result) {
-      return c.json({ error: "Invalid or expired invite" }, 400)
+      return apiError(c, 400, "invite_invalid_or_expired", "Invalid or expired invite")
     }
     if ("alreadyMember" in result) {
-      return c.json({ error: "Already a member" }, 400)
+      return apiError(c, 400, "invite_already_member", "Already a member")
     }
 
     const [online, serverRow] = await Promise.all([
@@ -359,12 +377,12 @@ export const invitesRoutes = new Hono<AppEnv>()
   })
   .delete("/:token", requireHumanAuth(), async (c) => {
     const token = c.req.param("token")
-    if (!token) return c.json({ error: "invite token is required" }, 400)
+    if (!token) return apiError(c, 400, "invite_token_required", "invite token is required")
     const authUser = c.get("humanAuth")!
 
     const db = getPrimaryDb(c.env.DB)
     const invite = await queries.communityInvite.getInviteByToken(db, token)
-    if (!invite) return c.json({ error: "invite not found" }, 404)
+    if (!invite) return apiError(c, 404, "invite_not_found", "invite not found")
 
     const auth = await requireServerCapability(
       db,
@@ -373,7 +391,9 @@ export const invitesRoutes = new Hono<AppEnv>()
       "server.revoke_invite",
       { inviteCreatorId: invite.createdBy },
     )
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    if (!auth.ok) {
+      return apiError(c, auth.status, auth.status === 404 ? "server_not_found" : "forbidden", auth.error)
+    }
 
     await queries.communityInvite.revokeInvite(db, invite.id)
     return new Response(null, { status: 204 })

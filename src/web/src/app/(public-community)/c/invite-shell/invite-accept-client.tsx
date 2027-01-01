@@ -4,7 +4,6 @@ import "@/app/community-utilities.css"
 import { createStore } from "@tanstack/react-store";
 import { useCallback, useEffect, useState } from "react"
 import { community_shell_invite_ask_sender } from "#paraglide/messages/community_shell_invite_ask_sender"
-import { community_shell_invite_err_banned } from "#paraglide/messages/community_shell_invite_err_banned"
 import { community_shell_invite_expired } from "#paraglide/messages/community_shell_invite_expired"
 import { community_shell_invite_join_server } from "#paraglide/messages/community_shell_invite_join_server"
 import { community_social_invite_joining } from "#paraglide/messages/community_social_invite_joining"
@@ -25,7 +24,8 @@ import { webSdk } from "@/lib/alook-sdk"
 import { InviteLoadingSkeleton, InviteShellFrame } from "./invite-shell-frame"
 import { CommunityInviteJoinTargetSchema } from "@alook/shared"
 import { formatApiError, toastApiError } from "@/lib/api/client"
-import { CommunityResourceError, ApiError, type FeatureErrorMap } from "@/lib/errors"
+import { CommunityResourceError, ApiError } from "@/lib/errors"
+import { INVITE_ERROR_MAP } from "@/lib/community/social/social-error-map"
 import { ServerIcon } from "@/components/community/server-icon"
 import { Avatar } from "@/components/community/community-avatar"
 import { captureProductAnalytics } from "@/lib/product-analytics"
@@ -43,10 +43,6 @@ import {
 
 if (typeof window !== "undefined") {
   hydratePartnerThemeTokenCache()
-}
-
-const INVITE_JOIN_ERROR_MAP: FeatureErrorMap = {
-  server_banned: () => community_shell_invite_err_banned(),
 }
 
 const inviteInfoSchema = z.object({
@@ -75,10 +71,6 @@ const inviteInfoSchema = z.object({
 // generic failure.
 function isDeadInvite(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 404 || err.status === 410)
-}
-
-function formatInviteError(err: unknown, fallback: string) {
-  return formatApiError(err, fallback)
 }
 
 /**
@@ -114,9 +106,10 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
   const info = query.data
   const loading = query.isPending
   const formattedLoadError = query.error
-    ? formatInviteError(
+    ? formatApiError(
         query.error,
         m.community_shell_invite_load_failed(),
+        INVITE_ERROR_MAP,
       )
     : null
   const error = formattedLoadError
@@ -192,7 +185,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
       try { original.assert() } catch { return }
       toastApiError(error, m.community_shell_invite_join_failed(), {
         assertActive: original.assert,
-        map: INVITE_JOIN_ERROR_MAP,
+        map: INVITE_ERROR_MAP,
       })
     }
   }, [source, mutateJoin, router, encodedToken, canJoin, autojoinIntent])
