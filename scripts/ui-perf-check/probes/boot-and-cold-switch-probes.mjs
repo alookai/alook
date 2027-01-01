@@ -83,6 +83,9 @@ export async function runBootAndScalingProbes({
   })
   const smallSnap = await collectMessageListScalingSnapshot(page, dataset.serverA.smallCh)
 
+  const largeChannelRowSelector = `[data-testid="community-channel-row-${dataset.serverA.largeCh}"]`
+  await page.locator(largeChannelRowSelector).waitFor({ state: 'visible', timeout: 30000 })
+
   let coldSwitchRequests = []
   const runColdSwitch = async () => {
     let clickToPaintMs = 0
@@ -114,7 +117,7 @@ export async function runBootAndScalingProbes({
         baseOrigin,
         async () => {
           startMs = nowFn()
-          await page.locator(`[data-testid="community-channel-row-${dataset.serverA.largeCh}"]`).click()
+          await page.locator(largeChannelRowSelector).click()
           await waitForPaintedFn(page, dataset.serverA.largeCh, 5)
           paintEndMs = nowFn()
           clickToPaintMs = Math.max(0, paintEndMs - startMs)
