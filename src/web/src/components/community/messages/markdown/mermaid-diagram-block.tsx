@@ -1,5 +1,6 @@
 "use client"
 
+import { errors_lazy_target_diagram_viewer } from "#paraglide/messages/errors_lazy_target_diagram_viewer"
 import * as m from "#paraglide/messages"
 import { useMemo, useRef, useState, type ReactNode } from "react"
 import type { DiagramPlugin } from "streamdown/core"
@@ -33,7 +34,7 @@ const MERMAID_COLLAPSED_MAX_HEIGHT_PX = 384
 const mermaidFullscreenModalLazy = createPreloadableLazy(
   () => import("./message-block-fullscreen-modal").then((mod) => mod.MessageBlockFullscreenModal),
   undefined,
-  { label: "diagram viewer" },
+  { stage: "diagram viewer", displayLabel: errors_lazy_target_diagram_viewer },
 )
 const LazyMermaidFullscreenModal = mermaidFullscreenModalLazy.Component
 

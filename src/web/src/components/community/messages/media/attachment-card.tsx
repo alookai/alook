@@ -4,6 +4,8 @@ import * as m from "#paraglide/messages"
 import { community_messages_media_play_video } from "#paraglide/messages/community_messages_media_play_video"
 import { community_messages_media_play_video_aria } from "#paraglide/messages/community_messages_media_play_video_aria"
 import { community_messages_media_retry_download } from "#paraglide/messages/community_messages_media_retry_download"
+import { errors_lazy_target_attachment } from "#paraglide/messages/errors_lazy_target_attachment"
+import { errors_lazy_target_video } from "#paraglide/messages/errors_lazy_target_video"
 import { canonicalMediaAttachmentUrl, mediaEdgeFallbackUrl } from "@alook/shared/constants/community"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
@@ -48,7 +50,7 @@ import "./video-attachment.css"
 const panePreviewLazy = createPreloadableLazy(
   () => import("./attachment-preview-sheet").then(module => module.AttachmentPreviewSheet),
   undefined,
-  { label: "attachment" },
+  { stage: "attachment", displayLabel: errors_lazy_target_attachment },
 )
 const panePreviewLoader = {
   isLoaded: () => panePreviewLazy.isLoaded(),
@@ -72,7 +74,7 @@ const CATEGORY_ICONS: Record<AttachmentCategory, LucideIcon> = {
 
 const videoAttachmentLazy = createPreloadableLazy(
   () => import("./video-attachment-block").then(module => module.VideoAttachmentBlock),
-  undefined, { label: "video" },
+  undefined, { stage: "video", displayLabel: errors_lazy_target_video },
 )
 const LazyVideoAttachmentBlock = videoAttachmentLazy.Component
 

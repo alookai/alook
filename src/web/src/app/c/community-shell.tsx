@@ -4,6 +4,8 @@ import { common_action_reload } from "#paraglide/messages/common_action_reload"
 import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
 import { community_shell_profile_timeout } from "#paraglide/messages/community_shell_profile_timeout"
 import { errors_profile_load_failed } from "#paraglide/messages/errors_profile_load_failed"
+import { errors_lazy_target_desktop_runtime } from "#paraglide/messages/errors_lazy_target_desktop_runtime"
+import { errors_lazy_target_device_approval } from "#paraglide/messages/errors_lazy_target_device_approval"
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared"
 import {
@@ -67,12 +69,12 @@ import { CommunitySessionPendingFrame } from "@/components/community/shell/commu
 const LazyDesktopRuntimeBootHost = createPreloadableLazy(
   () => import("@/components/community/shell/desktop-runtime-boot-host").then(mod => mod.DesktopRuntimeBootHost),
   undefined,
-  { label: "desktop runtime" },
+  { stage: "desktop runtime", displayLabel: errors_lazy_target_desktop_runtime },
 ).Component
 const LazyOwnerDeviceAuthHost = createPreloadableLazy(
   () => import("@/components/community/shell/owner-device-auth-host").then(m => m.OwnerDeviceAuthHost),
   undefined,
-  { label: "device approval" },
+  { stage: "device approval", displayLabel: errors_lazy_target_device_approval },
 ).Component
 
 const canonicalSelfProfileSchema = CommunitySelfProfileReadSchema.strip()

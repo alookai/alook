@@ -269,7 +269,12 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
 
     const clean = scanHardcodedCopyInSource(
       "src/web/src/components/clean.tsx",
-      `const Panel = createPreloadableLazy(() => import("./panel"), undefined, { label: "Panel" })
+      `import { errors_lazy_target_app } from "#paraglide/messages/errors_lazy_target_app"
+      const Panel = createPreloadableLazy(
+        () => import("./panel"),
+        undefined,
+        { stage: "panel", displayLabel: errors_lazy_target_app },
+      )
       const PALETTES = [
         { id: "cobalt", label: "Cobalt" },
         { id: "terracotta", label: "Terracotta" },
@@ -302,6 +307,36 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
       }`,
     )
     expect(clean).toEqual({ base: 0, blindSpot: 0, total: 0 })
+
+    const lazyAndTemplateLeaks = scanHardcodedCopyInSource(
+      "src/web/src/components/lazy-leaks.tsx",
+      `import * as m from "#paraglide/messages"
+      import { errors_lazy_load_failed } from "#paraglide/messages/errors_lazy_load_failed"
+      const BadA = createPreloadableLazy(() => import("./a"), undefined, { label: "Panel" })
+      const BadB = createPreloadableLazy(() => import("./b"), undefined, { stage: "b", displayLabel: "Panel" })
+      const BadC = createPreloadableLazy(
+        () => import("./c"),
+        undefined,
+        { stage: "c", displayLabel: () => "Panel" },
+      )
+      export function View() {
+        const a = errors_lazy_load_failed({ label: "the app" })
+        const b = m.tools_context_seg_title({ label: "System baseline", tokens: "3.4K" })
+        const okBrand = m.agents_rt_val_remote_anywhere_title({ name: "GitHub" })
+        const okEngine = m.agents_rt_opencode_msg_1({ engine: "SQLite" })
+        const okSentinel = m.community_settings_server_theme_custom_desc({ serverName: "\\u0000S\\u0000" })
+        return (
+          <div>
+            <LazyFeedback control={{}} phase="failed" retry={() => {}} label="inbox" />
+            <LazyRenderBoundary control={{}} displayLabel={() => "settings panel"}>
+              <span>{a}{b}{okBrand}{okEngine}{okSentinel}</span>
+            </LazyRenderBoundary>
+          </div>
+        )
+      }`,
+    )
+    expect(lazyAndTemplateLeaks.blindSpot).toBe(7)
+    expect(lazyAndTemplateLeaks.total).toBe(7)
 
     const retiredRatchetViolations = validateHardcodedCopyRatchet(
       {

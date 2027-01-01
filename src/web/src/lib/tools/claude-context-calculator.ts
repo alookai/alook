@@ -3,6 +3,7 @@ import { buildToolEmbedCode, toolUrl } from "./tools-catalog"
 
 type ContextModelId = "claude-200k" | "claude-1m" | "claude-haiku" | "codex-200k" | "codex-400k" | "gemini-1m"
 export type IgnoreStackId = "node" | "python" | "rust" | "go" | "secrets" | "logs"
+export type ContextWaterfallSegmentId = "system" | "instructions" | "mcp" | "workspace"
 export type ContextModelSpec = { id: ContextModelId; label: string; shortLabel: string; provider: "Anthropic" | "OpenAI" | "Google"; windowTokens: number; systemBaseline: number; compactPct: number; proseCharsPerTok: number; codeCharsPerTok: number; jsonCharsPerTok: number; inputUsdPer1M: number }
 export type ContextCalcConfig = { modelId: ContextModelId; claudeMdText: string; mcpTools: number; loadedSkills: number; workspaceText: string; cacheTurns: number; longPauses: number; ignoreStacks: IgnoreStackId[] }
 
@@ -77,10 +78,30 @@ export function calculateContextWaterfall(config: ContextCalcConfig) {
   return {
     model, claudeStats, workStats, systemBaseline: model.systemBaseline, instructionTokens: claudeStats.tokens, skillTokens, instructionAndSkills, mcpTokens, workspaceTokens: workStats.tokens, fixedOverhead, totalUsed, usedPct, overheadPct, compactThreshold, tokensUntilCompact, isCompactionZone, remainingTurns: Math.floor(tokensUntilCompact / AVG_TOKENS_PER_TURN),
     segments: [
-      { id: "system", label: "System baseline", tokens: model.systemBaseline, pct: pct(model.systemBaseline), barClass: "bg-foreground/35" },
-      { id: "instructions", label: "CLAUDE.md & skills", tokens: instructionAndSkills, pct: pct(instructionAndSkills), barClass: "bg-primary/55" },
-      { id: "mcp", label: "MCP tool schemas", tokens: mcpTokens, pct: pct(mcpTokens), barClass: "bg-warning" },
-      { id: "workspace", label: "Pasted prompt & code", tokens: workStats.tokens, pct: pct(workStats.tokens), barClass: "bg-primary" },
+      {
+        id: "system" as ContextWaterfallSegmentId,
+        tokens: model.systemBaseline,
+        pct: pct(model.systemBaseline),
+        barClass: "bg-foreground/35",
+      },
+      {
+        id: "instructions" as ContextWaterfallSegmentId,
+        tokens: instructionAndSkills,
+        pct: pct(instructionAndSkills),
+        barClass: "bg-primary/55",
+      },
+      {
+        id: "mcp" as ContextWaterfallSegmentId,
+        tokens: mcpTokens,
+        pct: pct(mcpTokens),
+        barClass: "bg-warning",
+      },
+      {
+        id: "workspace" as ContextWaterfallSegmentId,
+        tokens: workStats.tokens,
+        pct: pct(workStats.tokens),
+        barClass: "bg-primary",
+      },
     ],
   }
 }

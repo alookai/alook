@@ -3,6 +3,7 @@
 import { memo, useCallback, useId, useState, type CSSProperties } from "react"
 import * as msg from "#paraglide/messages"
 import { community_bots_tasks_scroll_aria } from "#paraglide/messages/community_bots_tasks_scroll_aria"
+import { errors_lazy_target_bot_tasks } from "#paraglide/messages/errors_lazy_target_bot_tasks"
 import { TASK_RAIL_GLYPH_CLASS } from "@/components/community/tasks/task-status-indicator"
 import taskStyles from "@/components/community/tasks/message-task-pill.module.css"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -136,7 +137,7 @@ function TasksPopoverSkeleton() {
 const LazyBotTasksOverview = createPreloadableLazy(
   () => import("@/components/community/tasks/bot-tasks-overview").then((m) => m.BotTasksOverview),
   () => <TasksPopoverSkeleton />,
-  { label: "bot tasks" },
+  { stage: "bot tasks", displayLabel: errors_lazy_target_bot_tasks },
 )
 
 export const TasksRailGlyph = memo(function TasksRailGlyph({

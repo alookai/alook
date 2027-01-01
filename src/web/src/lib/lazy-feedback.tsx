@@ -35,7 +35,8 @@ type FeedbackProps = {
   recoveryAttempt?: number
   view?: typeof ViewRecovery
   compact?: boolean
-  label?: string
+  stage?: string
+  displayLabel?: () => string
 }
 
 export function LazyFeedback({
@@ -47,19 +48,21 @@ export function LazyFeedback({
   recoveryAttempt,
   view: Recovery,
   compact,
-  label,
+  stage,
+  displayLabel,
 }: FeedbackProps) {
   const { dismiss, wrapStatus } = control
-  const displayLabel = label ?? errors_lazy_this_view()
+  const telemetryLabel = stage ?? "view"
+  const resolvedLabel = displayLabel ? displayLabel() : errors_lazy_this_view()
   const failureState = {
-    stallStage: toLazyStallStage(label),
+    stallStage: toLazyStallStage(stage),
     ...(elapsedMs !== undefined ? { elapsedMs } : {}),
     ...(recoveryAttempt !== undefined ? { recoveryAttempt } : {}),
   }
-  useReportLazyFeedbackFailure(phase, label, error, { elapsedMs, recoveryAttempt })
+  useReportLazyFeedbackFailure(phase, stage, error, { elapsedMs, recoveryAttempt })
   const hasError = error !== undefined && error !== null
   const handleRetry = () => {
-    reportClientError(hasError ? error : `Lazy fallback retry: ${displayLabel}`, {
+    reportClientError(hasError ? error : `Lazy fallback retry: ${telemetryLabel}`, {
       kind: "ui_retry",
       boundary: "lazy_feedback",
       code: "try_again",
@@ -72,10 +75,10 @@ export function LazyFeedback({
   if (Recovery) return <Recovery compact={compact} chunk={phase === "failed"} retry={handleRetry} />
   const message = phase === "render"
     ? errors_lazy_display_failed()
-    : errors_lazy_load_failed({ label: displayLabel })
+    : errors_lazy_load_failed({ label: resolvedLabel })
   if (control.reload) {
     const handleReload = () => {
-      reportClientError(hasError ? error : `Lazy fallback reload: ${displayLabel}`, {
+      reportClientError(hasError ? error : `Lazy fallback reload: ${telemetryLabel}`, {
         kind: "ui_retry",
         boundary: "lazy_feedback",
         code: "reload",
@@ -108,7 +111,14 @@ export function LazyFeedback({
   return wrapStatus ? wrapStatus(status) : status
 }
 
-type RenderBoundaryProps = { children: ReactNode; control: LoadControl; silent?: boolean; placeholder?: ReactNode; label?: string }
+type RenderBoundaryProps = {
+  children: ReactNode
+  control: LoadControl
+  silent?: boolean
+  placeholder?: ReactNode
+  stage?: string
+  displayLabel?: () => string
+}
 type RenderBoundaryState = { failed: boolean; chunk: boolean; prevScope?: string; prevActive?: boolean }
 
 export class LazyRenderBoundary extends Component<RenderBoundaryProps, RenderBoundaryState> {
@@ -143,7 +153,7 @@ export class LazyRenderBoundary extends Component<RenderBoundaryProps, RenderBou
       kind: isChunkLoadError(error) ? "chunk_load" : "react_boundary",
       boundary: "lazy_render_boundary",
       componentStack: errorInfo.componentStack,
-      ...(this.props.label ? { state: { stallStage: toLazyStallStage(this.props.label) } } : {}),
+      ...(this.props.stage ? { state: { stallStage: toLazyStallStage(this.props.stage) } } : {}),
     })
     if (isChunkLoadError(error)) {
       void discoverDocumentUpdate({ reloadIfClean: true, force: true })
@@ -157,7 +167,8 @@ export class LazyRenderBoundary extends Component<RenderBoundaryProps, RenderBou
     return (
       <LazyFeedback
         control={this.props.control}
-        label={this.props.label}
+        stage={this.props.stage}
+        displayLabel={this.props.displayLabel}
         phase={this.state.chunk ? "failed" : "render"}
         error={this.lastError}
         retry={() => {

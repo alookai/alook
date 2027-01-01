@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import * as m from "#paraglide/messages"
+import { setLocale } from "#paraglide/runtime"
 import {
   expectClosedAdvancedDetails,
   expectEmbedModeHiddenChrome,
@@ -115,5 +117,42 @@ describe("ClaudeContextWindowCalculatorPage", () => {
     render(<ClaudeContextWindowCalculatorPage />)
     fireEvent.click(screen.getByRole("tab", { name: "Caching" }))
     expect(screen.getByTestId("cache-winner-badge")).toHaveTextContent("Best fit: No cache")
+  })
+
+  it("localizes context waterfall segment labels and tooltips under zh-CN without English leakage", () => {
+    setLocale("zh-CN", { reload: false })
+    try {
+      const { container } = render(<ClaudeContextWindowCalculatorPage />)
+      const waterfallPanel = screen.getByTestId("context-waterfall-summary").parentElement!
+      const legendText = waterfallPanel.textContent ?? ""
+      const expectedLabels = [
+        m.tools_context_seg_label_system_baseline(),
+        m.tools_context_seg_label_instructions(),
+        m.tools_context_seg_label_mcp_schemas(),
+        m.tools_context_seg_label_pasted_content(),
+      ]
+      for (const expected of expectedLabels) {
+        expect(legendText).toContain(expected)
+      }
+      const progressBar = waterfallPanel.querySelector('[role="progressbar"]')
+      const titles = [...(progressBar?.querySelectorAll("[title]") ?? [])].map(
+        (el) => el.getAttribute("title") ?? "",
+      )
+      expect(titles).toHaveLength(4)
+      for (const expected of expectedLabels) {
+        expect(titles.some((title) => title.includes(expected))).toBe(true)
+      }
+      for (const leaked of [
+        "System baseline",
+        "CLAUDE.md & skills",
+        "MCP tool schemas",
+        "Pasted prompt & code",
+      ]) {
+        expect(legendText).not.toContain(leaked)
+        expect(titles.some((title) => title.includes(leaked))).toBe(false)
+      }
+    } finally {
+      setLocale("en", { reload: false })
+    }
   })
 })

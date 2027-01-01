@@ -36,7 +36,7 @@ type SpotlightActionCta = Exclude<SpotlightCta, { readonly type: "none" }>
 const LazyFeatureSpotlightDialog = createPreloadableLazy(
   () => import("./feature-spotlight-dialog").then((mod) => mod.FeatureSpotlightDialog),
   undefined,
-  { label: "feature spotlight", silent: true },
+  { stage: "feature spotlight", silent: true },
 ).Component
 
 function toAppAction(cta: SpotlightActionCta): AppAction {

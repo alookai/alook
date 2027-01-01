@@ -1,4 +1,10 @@
 import { useState } from "react"
+import { setLocale } from "#paraglide/runtime"
+import { errors_lazy_load_failed } from "#paraglide/messages/errors_lazy_load_failed"
+import { errors_lazy_target_app } from "#paraglide/messages/errors_lazy_target_app"
+import { errors_lazy_target_settings } from "#paraglide/messages/errors_lazy_target_settings"
+import { errors_lazy_this_view } from "#paraglide/messages/errors_lazy_this_view"
+import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
 import { hydrateRoot } from "react-dom/client"
 import { renderToString } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -240,7 +246,7 @@ describe("foreground loading deadlines", () => {
       if (crashRender) throw new Error("render boom")
       return <div>{label}</div>
     }).mockReturnValueOnce(first.promise)
-    const lazy = createPreloadableLazy(loader, undefined, { label: "popover" })
+    const lazy = createPreloadableLazy(loader, undefined, { stage: "popover", displayLabel: () => "popover" })
     const dismiss = vi.fn()
     const onSlow = vi.fn()
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
@@ -378,7 +384,7 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
       const lazy = createPreloadableLazy(
         () => Promise.reject(Object.assign(new Error("Loading chunk 42 failed"), { name: "ChunkLoadError" })),
         () => <div data-testid="inbox-skeleton">Skeleton</div>,
-        { label: "Inbox" },
+        { stage: "Inbox", displayLabel: home_preview_inbox },
       )
       const view = render(<lazy.Component loadControl={{ dismiss: vi.fn() }} />)
       await waitFor(() => expect(env.replace).toHaveBeenCalledOnce())
@@ -402,7 +408,7 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
       const lazy = createPreloadableLazy(
         () => Promise.reject(Object.assign(new Error("Loading chunk 99 failed"), { name: "ChunkLoadError" })),
         undefined,
-        { label: "settings" },
+        { stage: "settings", displayLabel: errors_lazy_target_settings },
       )
       const dismiss = vi.fn()
       const view = render(<lazy.Component loadControl={{ dismiss }} />)
@@ -427,7 +433,7 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
       const lazy = createPreloadableLazy(
         () => Promise.reject(Object.assign(new Error("Failed to fetch dynamically imported module"), { name: "ChunkLoadError" })),
         undefined,
-        { label: "Inbox" },
+        { stage: "Inbox", displayLabel: home_preview_inbox },
       )
       const view = render(<lazy.Component loadControl={{ dismiss: vi.fn() }} />)
       expect(await screen.findByRole("button", { name: "Try again" })).toBeVisible()
@@ -449,7 +455,7 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
         if (attempt <= 2) throw Object.assign(new Error("Loading chunk 7 failed"), { name: "ChunkLoadError" })
         return LoadedPanel
       })
-      const lazy = createPreloadableLazy(loader, undefined, { label: "Inbox" })
+      const lazy = createPreloadableLazy(loader, undefined, { stage: "Inbox", displayLabel: home_preview_inbox })
       const view = render(<lazy.Component label="Inbox Ready" loadControl={{ dismiss: vi.fn() }} />)
 
       await waitFor(() => expect(env.fetchMock).toHaveBeenCalledTimes(1))
@@ -481,7 +487,7 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
       const lazy = createPreloadableLazy(
         () => Promise.reject(Object.assign(new Error("Loading chunk 88 failed"), { name: "ChunkLoadError" })),
         undefined,
-        { label: "Inbox" },
+        { stage: "Inbox", displayLabel: home_preview_inbox },
       )
       const view = render(<lazy.Component loadControl={{ dismiss: vi.fn() }} />)
       await waitFor(() => expect(env.replace).toHaveBeenCalledOnce())
@@ -515,7 +521,7 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
     const lazy = createPreloadableLazy(
       () => Promise.reject(Object.assign(new Error("Loading chunk entry failed"), { name: "ChunkLoadError" })),
       undefined,
-      { label: "the app" },
+      { stage: "the app", displayLabel: errors_lazy_target_app },
     )
     const view = render(<lazy.Component loadControl={{ reload: rawReload }} />)
     expect(await screen.findByRole("button", { name: "Try again" })).toBeVisible()
@@ -547,7 +553,11 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
       view1.unmount()
 
       // 2. Sync throw from loader() fails locally instead of crashing React tree
-      const syncLazy = createPreloadableLazy(() => { throw new Error("sync boom") }, undefined, { label: "widget" })
+      const syncLazy = createPreloadableLazy(
+        () => { throw new Error("sync boom") },
+        undefined,
+        { stage: "widget" },
+      )
       const view2 = render(<syncLazy.Component />)
       await waitFor(() => expect(screen.getByRole("alert")).toBeVisible())
       view2.unmount()
@@ -578,6 +588,34 @@ describe("stale-chunk same-schema rollout recovery (black-box)", () => {
       consoleErr.mockRestore()
       removeBlocker()
       removeProbe()
+    }
+  })
+
+  it(
+    "evaluates displayLabel dynamically at render time across zh-CN, ja, and ko without leaking English stage names",
+    async () => {
+    const lazyApp = createPreloadableLazy(
+      () => Promise.reject(new Error("offline")),
+      undefined,
+      { stage: "the app", displayLabel: errors_lazy_target_app },
+    )
+    const lazyDefault = createPreloadableLazy(() => Promise.reject(new Error("offline")))
+    try {
+      for (const locale of ["zh-CN", "ja", "ko"] as const) {
+        setLocale(locale, { reload: false })
+        const appView = render(<lazyApp.Component />)
+        const appAlert = await screen.findByRole("alert")
+        expect(appAlert.textContent).toBe(errors_lazy_load_failed({ label: errors_lazy_target_app() }))
+        expect(appAlert.textContent).not.toContain("the app")
+        appView.unmount()
+
+        const defaultView = render(<lazyDefault.Component />)
+        const defaultAlert = await screen.findByRole("alert")
+        expect(defaultAlert.textContent).toBe(errors_lazy_load_failed({ label: errors_lazy_this_view() }))
+        defaultView.unmount()
+      }
+    } finally {
+      setLocale("en", { reload: false })
     }
   })
 })

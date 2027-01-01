@@ -1,5 +1,6 @@
 "use client"
 
+import { errors_lazy_target_app } from "#paraglide/messages/errors_lazy_target_app"
 import { stripInternalRedirectQueryParams } from "@alook/shared/safe-redirect"
 import { useEffect, useState } from "react"
 import * as m from "#paraglide/messages"
@@ -30,7 +31,7 @@ import type { PersistedAccountIdentity } from "@/lib/query-persister"
 
 const entry = createPreloadableLazy(
   () => import("./community-authenticated-entry").then(module => module.CommunityAuthenticatedEntry),
-  undefined, { label: "the app" },
+  undefined, { stage: "the app", displayLabel: errors_lazy_target_app },
 )
 
 export function CommunityLayoutClient() {

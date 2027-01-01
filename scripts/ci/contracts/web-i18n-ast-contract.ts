@@ -39,14 +39,16 @@ const EXTENDED_COPY_PROPS = new Set([
   "privateLabel", "tagline", "caption", "helperText", "statusLabel", "actionLabel",
   "triggerLabel", "notice", "buttonLabel", "submitLabel", "backLabel", "nextLabel",
   "badgeLabel", "tooltipText", "emptyHint", "emptyBody", "fallbackLabel", "defaultLabel",
-  "ariaDescription", "loadingMessage", "successMessage",
+  "ariaDescription", "loadingMessage", "successMessage", "displayLabel",
 ])
 const APP_SCOPED_COPY_PROPS = new Set(["intro", "subtitle"])
 const ARRAY_COPY_PROPS = new Set(["bullets", "emptyBullets"])
 const TOAST_METHODS = new Set(["success", "error", "info", "warning", "message", "loading"])
 
 const NON_UI_CALLEE_RE =
-  /^(?:createPreloadableLazy|preloadableLazy|lazyLoad|Error|TypeError|RangeError|console\.\w+|track[A-Z]\w*|capture[A-Z]\w*|report[A-Z]\w*|log[A-Z]\w*)$/
+  /^(?:lazyLoad|Error|TypeError|RangeError|console\.\w+|track[A-Z]\w*|capture[A-Z]\w*|report[A-Z]\w*|log[A-Z]\w*)$/
+const LAZY_FEEDBACK_JSX_TAGS = new Set(["LazyFeedback", "LazyRenderBoundary"])
+const ACRONYM_TECH_TOKEN_RE = /^[A-Z]{2,}[a-z][A-Za-z0-9]*$/
 const CLI_OR_CODE_RE = /^(?:npx|npm|pnpm|yarn|bun|curl|brew|git|ssh|cd|ls|cat|alook)\s+/
 const CSS_FUNC_RE =
   /^(?:rgba?|hsla?|oklch|oklab|color-mix|clamp|calc|var|linear-gradient|radial-gradient|cubic-bezier)\(/i
@@ -153,9 +155,12 @@ function countExprNaturalLanguageStrings(
   node: ts.Node,
   properNouns: ReadonlySet<string>,
   allowArrays = false,
+  skipAcronymTechTokens = false,
 ): number {
   const expr = ts.isExpression(node) ? unwrap(node) : node
   if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
+    const trimmed = expr.text.replace(/\s+/g, " ").trim()
+    if (skipAcronymTechTokens && ACRONYM_TECH_TOKEN_RE.test(trimmed)) return 0
     return isNaturalLanguageCopy(expr.text, properNouns) ? 1 : 0
   }
   if (ts.isTemplateExpression(expr)) {
@@ -163,8 +168,8 @@ function countExprNaturalLanguageStrings(
     return isNaturalLanguageCopy(joined, properNouns) ? 1 : 0
   }
   if (ts.isConditionalExpression(expr)) {
-    return countExprNaturalLanguageStrings(expr.whenTrue, properNouns, allowArrays)
-      + countExprNaturalLanguageStrings(expr.whenFalse, properNouns, allowArrays)
+    return countExprNaturalLanguageStrings(expr.whenTrue, properNouns, allowArrays, skipAcronymTechTokens)
+      + countExprNaturalLanguageStrings(expr.whenFalse, properNouns, allowArrays, skipAcronymTechTokens)
   }
   if (ts.isBinaryExpression(expr)) {
     const op = expr.operatorToken.kind
@@ -173,21 +178,70 @@ function countExprNaturalLanguageStrings(
       || op === ts.SyntaxKind.QuestionQuestionToken
       || op === ts.SyntaxKind.PlusToken
     ) {
-      return countExprNaturalLanguageStrings(expr.left, properNouns, allowArrays)
-        + countExprNaturalLanguageStrings(expr.right, properNouns, allowArrays)
+      return countExprNaturalLanguageStrings(expr.left, properNouns, allowArrays, skipAcronymTechTokens)
+        + countExprNaturalLanguageStrings(expr.right, properNouns, allowArrays, skipAcronymTechTokens)
     }
     if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
-      return countExprNaturalLanguageStrings(expr.right, properNouns, allowArrays)
+      return countExprNaturalLanguageStrings(expr.right, properNouns, allowArrays, skipAcronymTechTokens)
     }
   }
   if (allowArrays && ts.isArrayLiteralExpression(expr)) {
     let total = 0
     for (const element of expr.elements) {
-      total += countExprNaturalLanguageStrings(element, properNouns, false)
+      total += countExprNaturalLanguageStrings(element, properNouns, false, skipAcronymTechTokens)
     }
     return total
   }
   return 0
+}
+
+function countGetterNaturalLanguageStrings(node: ts.Node, properNouns: ReadonlySet<string>): number {
+  const expr = ts.isExpression(node) ? unwrap(node) : node
+  if (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) {
+    if (ts.isBlock(expr.body)) {
+      let total = 0
+      const visitReturn = (child: ts.Node): void => {
+        if (ts.isReturnStatement(child) && child.expression) {
+          total += countExprNaturalLanguageStrings(child.expression, properNouns)
+          return
+        }
+        if (ts.isFunctionLike(child) && child !== expr) return
+        ts.forEachChild(child, visitReturn)
+      }
+      visitReturn(expr.body)
+      return total
+    }
+    return countExprNaturalLanguageStrings(expr.body, properNouns)
+  }
+  return countExprNaturalLanguageStrings(expr, properNouns)
+}
+
+function collectParaglideCallLocals(sf: ts.SourceFile): {
+  nsLocals: Set<string>
+  leafLocals: Set<string>
+} {
+  const nsLocals = new Set<string>()
+  const leafLocals = new Set<string>()
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
+    const spec = stmt.moduleSpecifier.text
+    const clause = stmt.importClause
+    if (!clause || clause.isTypeOnly || !clause.namedBindings) continue
+    if (spec === PARAGLIDE_MESSAGES_SPECIFIER) {
+      if (ts.isNamespaceImport(clause.namedBindings)) {
+        nsLocals.add(clause.namedBindings.name.text)
+      } else if (ts.isNamedImports(clause.namedBindings)) {
+        for (const el of clause.namedBindings.elements) {
+          if (!el.isTypeOnly) leafLocals.add(el.name.text)
+        }
+      }
+    } else if (spec.startsWith(PARAGLIDE_MESSAGE_MODULE_PREFIX) && ts.isNamedImports(clause.namedBindings)) {
+      for (const el of clause.namedBindings.elements) {
+        if (!el.isTypeOnly) leafLocals.add(el.name.text)
+      }
+    }
+  }
+  return { nsLocals, leafLocals }
 }
 
 function hasTranslateNo(opening: ts.JsxOpeningElement | ts.JsxSelfClosingElement, sf: ts.SourceFile): boolean {
@@ -221,13 +275,24 @@ export function scanHardcodedCopyInSourceFile(
   let blindSpot = 0
   const isTsx = file.endsWith(".tsx")
   const inAppScope = isAppRuntimeI18nScope(file)
+  const { nsLocals, leafLocals } = collectParaglideCallLocals(sf)
   const isCopyProp = (name: string): boolean =>
     EXTENDED_COPY_PROPS.has(name) || (inAppScope && APP_SCOPED_COPY_PROPS.has(name))
 
-  function checkAttrs(attrs: ts.JsxAttributes, skipHere: boolean, inPropExpr: boolean, inSvg: boolean): void {
+  function checkAttrs(
+    attrs: ts.JsxAttributes,
+    skipHere: boolean,
+    inPropExpr: boolean,
+    inSvg: boolean,
+    isLazyFeedbackTag: boolean,
+  ): void {
     for (const prop of attrs.properties) {
       if (!ts.isJsxAttribute(prop) || !prop.initializer) continue
       const name = prop.name.getText(sf)
+      if (!skipHere && isLazyFeedbackTag && name === "label") {
+        blindSpot += 1
+        continue
+      }
       if (ts.isStringLiteral(prop.initializer)) {
         if (!skipHere && isCopyProp(name) && isNaturalLanguageCopy(prop.initializer.text, properNouns)) {
           if (!inPropExpr && !inSvg && BASE_COPY_JSX_ATTRS.has(name)) {
@@ -237,7 +302,9 @@ export function scanHardcodedCopyInSourceFile(
           }
         }
       } else if (ts.isJsxExpression(prop.initializer) && prop.initializer.expression) {
-        if (!skipHere && isCopyProp(name)) {
+        if (!skipHere && name === "displayLabel") {
+          blindSpot += countGetterNaturalLanguageStrings(prop.initializer.expression, properNouns)
+        } else if (!skipHere && isCopyProp(name)) {
           blindSpot += countExprNaturalLanguageStrings(
             prop.initializer.expression,
             properNouns,
@@ -254,6 +321,35 @@ export function scanHardcodedCopyInSourceFile(
 
     if (!skip && ts.isCallExpression(node)) {
       const callee = unwrap(node.expression)
+      if (ts.isIdentifier(callee) && (callee.text === "createPreloadableLazy" || callee.text === "preloadableLazy")) {
+        const opts = node.arguments[2]
+        if (opts && ts.isObjectLiteralExpression(opts)) {
+          for (const prop of opts.properties) {
+            if (!ts.isPropertyAssignment(prop)) continue
+            const key = propName(prop.name)
+            if (key === "label") {
+              blindSpot += 1
+            } else if (key === "displayLabel") {
+              blindSpot += countGetterNaturalLanguageStrings(prop.initializer, properNouns)
+            }
+          }
+        }
+        if (node.arguments[1]) visit(node.arguments[1], skip, inPropExpr, inSvg)
+        return
+      }
+      const isParaglideCall = (
+        ts.isPropertyAccessExpression(callee)
+        && ts.isIdentifier(callee.expression)
+        && nsLocals.has(callee.expression.text)
+      ) || (ts.isIdentifier(callee) && leafLocals.has(callee.text))
+      if (isParaglideCall && node.arguments[0] && ts.isObjectLiteralExpression(node.arguments[0])) {
+        for (const prop of node.arguments[0].properties) {
+          if (ts.isPropertyAssignment(prop)) {
+            blindSpot += countExprNaturalLanguageStrings(prop.initializer, properNouns, false, true)
+          }
+        }
+        return
+      }
       let toastArg: ts.Expression | undefined
       if (ts.isIdentifier(callee) && callee.text === "toast") {
         toastArg = node.arguments[0]
@@ -289,18 +385,26 @@ export function scanHardcodedCopyInSourceFile(
     }
 
     if (ts.isJsxSelfClosingElement(node)) {
-      const tag = node.tagName.getText(sf).toLowerCase()
+      const rawTag = node.tagName.getText(sf)
+      const tag = rawTag.toLowerCase()
       const nextSvg = inSvg || tag === "svg"
       const skipHere = skip || SKIPPED_JSX_TAGS.has(tag) || hasTranslateNo(node, sf)
-      checkAttrs(node.attributes, skipHere, inPropExpr, nextSvg)
+      checkAttrs(node.attributes, skipHere, inPropExpr, nextSvg, LAZY_FEEDBACK_JSX_TAGS.has(rawTag))
       return
     }
 
     if (ts.isJsxElement(node)) {
-      const tag = node.openingElement.tagName.getText(sf).toLowerCase()
+      const rawTag = node.openingElement.tagName.getText(sf)
+      const tag = rawTag.toLowerCase()
       const nextSvg = inSvg || tag === "svg"
       const skipHere = skip || SKIPPED_JSX_TAGS.has(tag) || hasTranslateNo(node.openingElement, sf)
-      checkAttrs(node.openingElement.attributes, skipHere, inPropExpr, nextSvg)
+      checkAttrs(
+        node.openingElement.attributes,
+        skipHere,
+        inPropExpr,
+        nextSvg,
+        LAZY_FEEDBACK_JSX_TAGS.has(rawTag),
+      )
       const scanTextHere = !skipHere && (!nextSvg || SVG_COPY_TAGS.has(tag))
       for (const child of node.children) {
         if (ts.isJsxText(child)) {
@@ -322,7 +426,9 @@ export function scanHardcodedCopyInSourceFile(
 
     if (!skip && ts.isPropertyAssignment(node)) {
       const name = propName(node.name)
-      if (name && isCopyProp(name)) {
+      if (name === "displayLabel") {
+        blindSpot += countGetterNaturalLanguageStrings(node.initializer, properNouns)
+      } else if (name && isCopyProp(name)) {
         blindSpot += countExprNaturalLanguageStrings(node.initializer, properNouns, ARRAY_COPY_PROPS.has(name))
       }
     }

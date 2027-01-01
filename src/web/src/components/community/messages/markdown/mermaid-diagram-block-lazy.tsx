@@ -1,6 +1,7 @@
 "use client"
 
 import { community_messages_diagram_loading } from "#paraglide/messages/community_messages_diagram_loading"
+import { errors_lazy_target_diagram } from "#paraglide/messages/errors_lazy_target_diagram"
 import { Skeleton } from "@/components/ui/skeleton"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 
@@ -32,7 +33,7 @@ function MermaidDiagramLoadingFallback() {
 const mermaidDiagramBlockLazy = createPreloadableLazy(
   () => import("./mermaid-diagram-block").then((mod) => mod.MermaidDiagramBlock),
   () => <MermaidDiagramLoadingFallback />,
-  { label: "diagram" },
+  { stage: "diagram", displayLabel: errors_lazy_target_diagram },
 )
 
 export const LazyMermaidDiagramBlock = mermaidDiagramBlockLazy.Component

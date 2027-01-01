@@ -11,6 +11,7 @@ import {
 import { community_shell_rail_usage_low_title } from "#paraglide/messages/community_shell_rail_usage_low_title"
 import { community_shell_rail_usage_low_view } from "#paraglide/messages/community_shell_rail_usage_low_view"
 import { tools_shell_dismiss } from "#paraglide/messages/tools_shell_dismiss"
+import { errors_lazy_target_usage_summary } from "#paraglide/messages/errors_lazy_target_usage_summary"
 import { ArrowRight, Gauge, Monitor } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -28,7 +29,7 @@ import { useCommunityPreviewNavigation } from "../community-preview-navigation"
 const LazyMachineQuotaCard = createPreloadableLazy(
   () => import("../shell-overlays-bundle").then((m) => m.MachineQuotaCard),
   undefined,
-  { label: "usage summary" },
+  { stage: "usage summary", displayLabel: errors_lazy_target_usage_summary },
 ).Component
 
 export function GentleRemindersRailAlert({

@@ -4,6 +4,7 @@ import { common_action_retry } from "#paraglide/messages/common_action_retry"
 import { community_messages_genui_card_label } from "#paraglide/messages/community_messages_genui_card_label"
 import { community_messages_genui_load_error } from "#paraglide/messages/community_messages_genui_load_error"
 import { community_messages_genui_loading_aria } from "#paraglide/messages/community_messages_genui_loading_aria"
+import { errors_lazy_target_interactive_card } from "#paraglide/messages/errors_lazy_target_interactive_card"
 import { useCallback, useRef, useState } from "react"
 import { LayoutGrid } from "lucide-react"
 import { useQuery } from "@tanstack/react-query"
@@ -48,7 +49,7 @@ function GenUiLoadingFallback({ filename }: { filename?: string }) {
 const lazyGenUiRenderer = createPreloadableLazy(
   () => import("./genui-surface-renderer").then((mod) => mod.GenUiSurfaceRenderer),
   () => <GenUiLoadingFallback />,
-  { compact: true, label: "interactive card" },
+  { compact: true, stage: "interactive card", displayLabel: errors_lazy_target_interactive_card },
 )
 const LazyGenUiSurfaceRenderer = lazyGenUiRenderer.Component
 

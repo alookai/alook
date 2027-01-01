@@ -19,6 +19,7 @@ import { community_messages_html_preview_view_source } from "#paraglide/messages
 import { community_messages_preview_loading } from "#paraglide/messages/community_messages_preview_loading"
 import { community_messages_quote_block } from "#paraglide/messages/community_messages_quote_block"
 import { nav_download } from "#paraglide/messages/nav_download"
+import { errors_lazy_target_html_preview } from "#paraglide/messages/errors_lazy_target_html_preview"
 import { useQuery } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { useCallback, useMemo, useRef, useState } from "react"
@@ -570,7 +571,7 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
 const LazyAnnotateSidepanelShell = createPreloadableLazy(
   () => import("./annotate-sidepanel-shell").then((mod) => mod.AnnotateSidepanelShell),
   undefined,
-  { label: "HTML preview" },
+  { stage: "HTML preview", displayLabel: errors_lazy_target_html_preview },
 ).Component
 
 function HtmlPaneDocument({
