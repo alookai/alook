@@ -910,4 +910,16 @@ describe("useMessageChannelController", () => {
     cancelAnalyticsTimer("anchor.jump")
   })
 
+  it("preserves replyTo.seq when inferring a quote reply in acceptMessage", () => {
+    mocks.accept.mockReturnValueOnce(true)
+    rtlRender(React.createElement(Probe, { value: props() }))
+    let accepted = false
+    act(() => {
+      accepted = latest.acceptMessage("quoted", undefined, undefined, { inferredReplyToId: "m1" })
+    })
+    expect(accepted).toBe(true)
+    expect(mocks.accept).toHaveBeenCalledWith(expect.objectContaining({
+      replyTo: { id: "m1", seq: 1, authorId: "viewer", authorName: "Alice", text: "hi" },
+    }))
+  })
 })
