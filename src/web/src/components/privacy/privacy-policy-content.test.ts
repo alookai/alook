@@ -51,6 +51,17 @@ describe("shared Privacy policy", () => {
     expect(html).toContain("Google Analytics still receives signals without analytics cookies")
     expect(html).not.toContain("keeps Google Tag Manager and")
     expect(html).not.toContain("collected only after")
+    expect(html).toContain("Google Workspace and Gmail API Data")
+    expect(html).toContain("Google API Services User Data Policy")
+    expect(html).toContain(
+      "https://developers.google.com/terms/api-services-user-data-policy"
+        + "#additional_requirements_for_specific_api_scopes",
+    )
+    expect(html).toContain("Limited Use requirements")
+    expect(html).toContain("train generalized AI or machine learning models")
+    expect(html).toContain("stored encrypted exclusively on Your own device")
+    expect(html).toContain("Full email bodies stay on Your machine")
+    expect(html).toContain("bounded trigger delivery metadata, truncated send-approval previews")
   })
 
   it("places analytics preferences after the policy content only when enabled", () => {

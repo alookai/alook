@@ -111,12 +111,14 @@ export function DisclosureToggle({
   open,
   onToggle,
   label,
+  summary,
   testId,
   compact = false,
 }: {
   open: boolean
   onToggle: () => void
   label: string
+  summary?: string
   testId?: string
   compact?: boolean
 }) {
@@ -141,7 +143,10 @@ export function DisclosureToggle({
           open ? "rotate-0" : "-rotate-90",
         )}
       />
-      {label}
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className={summary ? "font-medium text-foreground" : undefined}>{label}</span>
+        {summary ? <span className="text-muted-foreground">{summary}</span> : null}
+      </span>
     </Button>
   )
 }

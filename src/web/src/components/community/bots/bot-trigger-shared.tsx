@@ -88,13 +88,7 @@ import {
   community_bots_trigger_err_key_min_length,
 } from "#paraglide/messages/community_bots_trigger_err_key_min_length"
 import { community_bots_trigger_err_save_key } from "#paraglide/messages/community_bots_trigger_err_save_key"
-import {
-  community_bots_trigger_guide_feishu_creds,
-} from "#paraglide/messages/community_bots_trigger_guide_feishu_creds"
-import { community_bots_trigger_guide_slack_creds } from "#paraglide/messages/community_bots_trigger_guide_slack_creds"
-import {
-  community_bots_trigger_guide_telegram_token,
-} from "#paraglide/messages/community_bots_trigger_guide_telegram_token"
+import { community_bots_trigger_where_to_find } from "#paraglide/messages/community_bots_trigger_where_to_find"
 import {
   community_bots_trigger_next_feishu_compact,
 } from "#paraglide/messages/community_bots_trigger_next_feishu_compact"
@@ -735,14 +729,14 @@ export function ImProviderCredentialFields({
   const [feishuSecurityOpen, setFeishuSecurityOpen] = useState(false)
   const copy = getWebhookProviderCopy(provider)
   const compact = mode === "card"
-  const renderStepsDisclosure = (toggleLabel: string, stepsLabel: string, intro?: string) => (
+  const renderStepsDisclosure = (stepsLabel: string, intro?: string) => (
     <div className={intro ? (compact ? "space-y-1.5" : "space-y-2") : "flex flex-col gap-1.5"}>
-      {intro ? <p className="text-xs leading-5 text-muted-foreground">{intro}</p> : null}
+      {intro ? <p className="text-xs leading-relaxed text-muted-foreground">{intro}</p> : null}
       <div className="flex flex-col gap-1.5">
         <DisclosureToggle
           open={setupStepsOpen}
           onToggle={() => setSetupStepsOpen((open) => !open)}
-          label={toggleLabel}
+          label={community_bots_trigger_where_to_find()}
           compact={compact}
         />
         {setupStepsOpen ? <SetupStepsList label={stepsLabel} steps={copy.setupSteps} boxed={compact} /> : null}
@@ -776,7 +770,7 @@ export function ImProviderCredentialFields({
           disabled={disabled}
           compact={compact}
         />
-        {renderStepsDisclosure(community_bots_trigger_guide_telegram_token(), "Telegram")}
+        {renderStepsDisclosure("Telegram")}
       </>
     )
   }
@@ -861,7 +855,6 @@ export function ImProviderCredentialFields({
         </div>
         {!isEdit
           ? renderStepsDisclosure(
-              community_bots_trigger_guide_feishu_creds({ provider: copy.label }),
               copy.label,
               compact
                 ? community_bots_trigger_next_feishu_compact({ provider: copy.label })
@@ -925,7 +918,6 @@ export function ImProviderCredentialFields({
       />
       {!isEdit
         ? renderStepsDisclosure(
-            community_bots_trigger_guide_slack_creds(),
             "Slack",
             compact
               ? community_bots_trigger_next_slack_compact()

@@ -2465,8 +2465,10 @@
       "application": "Web",
       "candidates": [
         "BotEmailTriggerFields",
+        "ConnectedAppPasswordCard",
         "EmailAccountCredentialInputs",
-        "PolicyRadioGroup"
+        "PolicyRadioGroup",
+        "TriggerStatusHeader"
       ],
       "kind": "direct",
       "examples": [
@@ -3046,6 +3048,29 @@
       "reason": "Extracted shared UI primitives composed directly inside BotTokenUsagePanel and BotUsageDetailDialogs."
     },
     {
+      "source": "src/web/src/components/community/bots/bot-trigger-form.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotTriggerForm"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-bot-email-triggers--im-create-telegram",
+          "region": "Triggers sheet > Connect Telegram form"
+        },
+        {
+          "story": "web-business-bot-email-triggers--webhook-create-git-hub",
+          "region": "Triggers sheet > New GitHub trigger form"
+        },
+        {
+          "story": "web-business-bot-email-triggers--gmail-edit-connected",
+          "region": "Triggers sheet > Edit Gmail trigger form"
+        }
+      ],
+      "reason": "Unified trigger creation and edit form extracted from BotWebhooksSheet for IM, Email, and Webhook providers."
+    },
+    {
       "source": "src/web/src/components/community/bots/bot-trigger-history-panel.tsx",
       "application": "Web",
       "candidates": [
@@ -3201,8 +3226,7 @@
       "application": "Web",
       "candidates": [
         "BotWebhooksSheet",
-        "BotWebhooksSheetContent",
-        "TriggerForm"
+        "BotWebhooksSheetContent"
       ],
       "kind": "composition",
       "examples": [
@@ -13930,6 +13954,60 @@
       "id": "web-business-bot-email-triggers--interactive-sheet",
       "title": "Web/Business/Bot Email Triggers",
       "name": "Interactive Sheet",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--gmail-edit-connected",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Gmail Edit Connected",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--gmail-edit-expanded-filters",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Gmail Edit Expanded Filters",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--trigger-chooser-apps",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Trigger Chooser Apps",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--im-create-telegram",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Im Create Telegram",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--im-edit-telegram",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Im Edit Telegram",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--webhook-create-git-hub",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Webhook Create Git Hub",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--webhook-edit-stripe",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Webhook Edit Stripe",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--gmail-edit-mobile",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Gmail Edit Mobile",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--webhook-create-git-hub-mobile",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Webhook Create Git Hub Mobile",
       "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
     },
     {

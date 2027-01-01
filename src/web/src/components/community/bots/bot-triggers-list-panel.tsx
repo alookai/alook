@@ -19,6 +19,7 @@ import { community_bots_trigger_connect_app } from "#paraglide/messages/communit
 import { community_bots_trigger_connect_email } from "#paraglide/messages/community_bots_trigger_connect_email"
 import { community_bots_trigger_connect_im } from "#paraglide/messages/community_bots_trigger_connect_im"
 import { community_bots_trigger_connected } from "#paraglide/messages/community_bots_trigger_connected"
+import { community_bots_trigger_status_enabled } from "#paraglide/messages/community_bots_trigger_status_enabled"
 import { community_bots_trigger_connection_error } from "#paraglide/messages/community_bots_trigger_connection_error"
 import { community_bots_trigger_empty_email } from "#paraglide/messages/community_bots_trigger_empty_email"
 import { community_bots_trigger_empty_im } from "#paraglide/messages/community_bots_trigger_empty_im"
@@ -133,6 +134,32 @@ const CONNECTION_STATUS_BADGE: Record<
   session_expired: { get label() { return community_bots_trigger_status_expired() }, tone: "warning" },
   machine_offline: { get label() { return community_bots_trigger_status_offline() }, tone: "warning" },
   error: { get label() { return tools_audit_error() }, tone: "destructive" },
+}
+
+export type TriggerStatusTone = "online" | "warning" | "destructive" | "muted"
+
+export function getTriggerStatusBadge({
+  category,
+  enabled,
+  connectionStatus,
+}: {
+  category: BotTriggerCategory
+  enabled: boolean
+  connectionStatus: BotWebhookSummary["connectionStatus"]
+}): { label: string; tone: TriggerStatusTone } {
+  if (!enabled || connectionStatus === "paused") {
+    return { label: CONNECTION_STATUS_BADGE.paused.label, tone: "muted" }
+  }
+  if (connectionStatus === "connected") {
+    return {
+      label: category === "webhook"
+        ? community_bots_trigger_status_enabled()
+        : community_bots_trigger_connected(),
+      tone: "online",
+    }
+  }
+  const badge = CONNECTION_STATUS_BADGE[connectionStatus]
+  return { label: badge.label, tone: badge.tone ?? "warning" }
 }
 
 export function formatDeliveryError(error: string | null): string | null {
