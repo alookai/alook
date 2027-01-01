@@ -914,8 +914,18 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
       onDrop: (info) => drops.push(info),
     })).toEqual([]);
     expect(drops).toEqual([
-      { kind: "owner", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
-      { kind: "owner", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
+      {
+        kind: "owner",
+        code: "OWNER_PAYLOAD_HASH_MISMATCH",
+        channelRef: "/Alook#5620/general",
+        messageSeq: 102,
+      },
+      {
+        kind: "owner",
+        code: "OWNER_PAYLOAD_HASH_MISMATCH",
+        channelRef: "/Alook#5620/general",
+        messageSeq: 103,
+      },
     ]);
 
     // 2. Owner non-group conversationRef folds ASCII A-Z only (matching SQLite COLLATE NOCASE);
@@ -965,8 +975,18 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
     expect(caseDelivered).toHaveLength(1);
     expect(caseDelivered[0]?.content.text).toBe("case insensitive channel");
     expect(caseDrops).toEqual([
-      { kind: "owner", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
-      { kind: "owner", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
+      expect.objectContaining({
+        kind: "owner",
+        code: "OWNER_PAYLOAD_HASH_MISMATCH",
+        channelRef: "/.group/AbCdEf12",
+        messageSeq: 105,
+      }),
+      expect.objectContaining({
+        kind: "owner",
+        code: "OWNER_PAYLOAD_HASH_MISMATCH",
+        channelRef: "/Alook#5620/Über",
+        messageSeq: 112,
+      }),
     ]);
 
     // 3. Household bot --ask decision card signing -> verification (with replyTo) + tamper rejection
@@ -1113,7 +1133,7 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
       botSelfHandle: BOT_HANDLE,
       onDrop: (info) => askDrops.push(info),
     })).toEqual([]);
-    expect(askDrops).toEqual([
+    expect(askDrops.map(({ kind, code }) => ({ kind, code }))).toEqual([
       { kind: "household_bot", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
       { kind: "household_bot", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
       { kind: "household_bot", code: "OWNER_PAYLOAD_HASH_MISMATCH" },

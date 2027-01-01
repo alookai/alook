@@ -245,7 +245,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
     })
     docsSheetProbe = forumAndDm.docsSheetProbe
 
-    await runHomeModuleRoutesProbe({ page, cdp, coveredSurfaces, scenarioTraces })
+    await runHomeModuleRoutesProbe({ page, cdp, baseUrl, coveredSurfaces, scenarioTraces })
 
     await runMobileViewportNavigation({
       page,

@@ -485,6 +485,7 @@ export function RecentSecurityBlocksSection({
                         {onViewDetails ? (
                           <button
                             type="button"
+                            data-testid="security-block-row-trigger"
                             onClick={() => onViewDetails(item)}
                             className={cn(
                               "min-w-0 text-left text-sm font-medium leading-snug text-foreground",

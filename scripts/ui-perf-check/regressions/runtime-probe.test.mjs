@@ -359,11 +359,13 @@ test(
 
   assert.equal(coveredSurfaces.has('home_module_routes'), true)
   assert.equal(coveredSurfaces.has('device_protection_help_dialog'), true)
+  assert.equal(coveredSurfaces.has('security_block_details_dialog'), true)
   assert.equal(coveredSurfaces.has('local_triggers_info_popover'), true)
-  assert.equal(scenarioTraces.length, 3)
+  assert.equal(scenarioTraces.length, 4)
   assert.equal(scenarioTraces[0].scenario, 'home_module_routes')
   assert.equal(scenarioTraces[1].scenario, 'device_protection_help_dialog')
-  assert.equal(scenarioTraces[2].scenario, 'local_triggers_info_popover')
+  assert.equal(scenarioTraces[2].scenario, 'security_block_details_dialog')
+  assert.equal(scenarioTraces[3].scenario, 'local_triggers_info_popover')
   assert.equal(typeof registeredMatcher, 'function')
   assert.equal(registeredMatcher(new URL('http://localhost:3000/api/community/bots?view=list')), true)
   assert.equal(registeredMatcher(new URL('http://localhost:3000/api/community/machines?view=list')), true)
@@ -429,6 +431,15 @@ test(
   assert.ok(helpTraced.includes('click:button[aria-label="How device protection works"]:visible'))
   assert.ok(helpTraced.includes('waitFor:[data-testid="device-protection-help-dialog"]:visible'))
   assert.ok(helpTraced.includes('waitFor:[data-testid="device-protection-help-dialog"]:hidden'))
+  const blockStartIdx = events.indexOf('trace:start:security_block_details_dialog')
+  assert.ok(blockStartIdx > 0)
+  const blockTraced = events.slice(
+    blockStartIdx + 1,
+    events.indexOf('trace:end:security_block_details_dialog'),
+  )
+  assert.ok(blockTraced.includes('click:[data-testid="security-block-row-trigger"]:visible'))
+  assert.ok(blockTraced.includes('waitFor:[data-testid="security-block-details-dialog"]:visible'))
+  assert.ok(blockTraced.includes('waitFor:[data-testid="security-block-details-dialog"]:hidden'))
   const popoverStartIdx = events.indexOf('trace:start:local_triggers_info_popover')
   assert.ok(popoverStartIdx > 0)
   const popoverTraced = events.slice(

@@ -1,68 +1,80 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  OWNER_SECURITY_BLOCK_RING_MAX_ITEMS,
+  OWNER_SECURITY_BLOCK_TTL_MS,
+  type OwnerSecurityBlockCategory,
+} from "@alook/shared/owner-security-blocks"
 
-const mocks = vi.hoisted(() => ({
-  toastAdd: vi.fn(),
-  toastUpdate: vi.fn(),
-  clearHttp: vi.fn(async () => ({ clearedBefore: 0 })),
-  resolveRef: vi.fn(async () => ({ target: null })),
+const {
+  toastAddMock,
+  toastUpdateMock,
+  clearBlocksHttpMock,
+  isTauriMock,
+  isDesktopMock,
+  tauriInvokeMock,
+} = vi.hoisted(() => ({
+  toastAddMock: vi.fn(),
+  toastUpdateMock: vi.fn(),
+  clearBlocksHttpMock: vi.fn(async () => ({ clearedBefore: 0 })),
+  isTauriMock: vi.fn(() => false),
+  isDesktopMock: vi.fn(() => false),
+  tauriInvokeMock: vi.fn(),
+}))
+
+vi.mock("@alook/shared/mode", () => ({
+  isTauri: isTauriMock,
+  isDesktop: isDesktopMock,
+  tauriInvoke: tauriInvokeMock,
 }))
 
 vi.mock("@/components/ui/toast", () => ({
   messageNotification: {
-    add: mocks.toastAdd,
-    update: mocks.toastUpdate,
+    add: toastAddMock,
+    update: toastUpdateMock,
   },
 }))
 
 vi.mock("@/lib/alook-sdk", () => ({
   webInternalTransport: {
-    clearOwnerSecurityBlocks: mocks.clearHttp,
+    clearOwnerSecurityBlocks: clearBlocksHttpMock,
   },
   webSdk: {
     channels: {
-      resolveRef: mocks.resolveRef,
+      resolveRef: vi.fn(async () => null),
     },
   },
 }))
 
 import {
-  OWNER_SECURITY_BLOCK_EVENT,
-  OWNER_SECURITY_BLOCK_MAX_ITEMS,
-  OWNER_SECURITY_BLOCK_TTL_MS,
-  OWNER_SECURITY_BLOCKS_CLEARED_EVENT,
-  OWNER_SECURITY_BLOCKS_SNAPSHOT_EVENT,
   buildOwnerSecurityBlockIndex,
   clearOwnerSecurityBlocks,
   dispatchIncomingOwnerSecurityBlockFrame,
   findOwnerSecurityBlockForMessage,
-  mergeOwnerSecurityBlocks,
   normalizeSecurityBlockChannelRef,
   ownerSecurityBlocksStore,
-  pruneOwnerSecurityBlocks,
   refreshOwnerSecurityBlocksFromDesktopBridge,
-  registerDesktopSecurityBlocksBridge,
   registerOwnerSecurityBlockToastHandler,
   resetOwnerSecurityBlocks,
   syncOwnerSecurityBlocksAccount,
-  upsertOwnerSecurityBlock,
-  type OwnerSecurityBlockCategory,
   type OwnerSecurityBlockEvent,
 } from "./security-blocks"
 
-const BASE_TIME = Date.parse("2027-01-01T14:30:00.000Z")
+const NOW = Date.UTC(2026, 3, 18, 12, 0, 0)
 
-function makeEvent(
+function makeBlock(
+  id: string,
   overrides: Partial<OwnerSecurityBlockEvent> = {},
 ): OwnerSecurityBlockEvent {
+  const safeId = id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12) || "000001"
   return {
-    eventId: "ev-1",
-    occurredAt: BASE_TIME,
-    machineId: "cm_macbook_1",
-    machineLabel: "MacBook Pro",
+    eventId: id,
+    occurredAt: NOW - 30_000,
+    machineId: "cm_test_1",
+    machineLabel: "MacBook Pro (Work)",
     category: "message",
     hint: "unexpected",
     count: 1,
-    referenceId: "blk_7f2a01",
+    referenceId: `blk_${safeId.padEnd(6, "0")}`,
     targetLabel: "Chat message · #release-ops",
     channelRef: "/Acme#1024/release-ops",
     messageSeq: 42,
@@ -70,244 +82,202 @@ function makeEvent(
   }
 }
 
-describe("owner security blocks ring buffer, WS dispatch, and isolation", () => {
+describe("owner security blocks store & shared ring", () => {
   beforeEach(() => {
     resetOwnerSecurityBlocks()
-    mocks.toastAdd.mockClear()
-    mocks.toastUpdate.mockClear()
-    mocks.clearHttp.mockReset()
-    mocks.clearHttp.mockResolvedValue({ clearedBefore: BASE_TIME + 5_000 })
-    mocks.resolveRef.mockClear()
+    toastAddMock.mockReset()
+    toastUpdateMock.mockReset()
+    clearBlocksHttpMock.mockReset()
+    clearBlocksHttpMock.mockResolvedValue({ clearedBefore: 0 })
+    isTauriMock.mockReset()
+    isTauriMock.mockReturnValue(false)
+    isDesktopMock.mockReset()
+    isDesktopMock.mockReturnValue(false)
+    tauriInvokeMock.mockReset()
   })
 
-  afterEach(() => {
-    resetOwnerSecurityBlocks()
-  })
-
-  it("enforces 50-item ring cap, 7-day TTL, newest-first sort, and eventId merge", () => {
-    const expired = makeEvent({
-      eventId: "ev-expired",
-      occurredAt: BASE_TIME - OWNER_SECURITY_BLOCK_TTL_MS - 1_000,
+  it("enforces 50-item cap, 7-day TTL, and all 6 category schemas on WS snapshot", () => {
+    const expired = makeBlock("blk_expired", {
+      occurredAt: NOW - OWNER_SECURITY_BLOCK_TTL_MS - 1_000,
     })
-    const batch = Array.from({ length: 60 }, (_, idx) =>
-      makeEvent({
-        eventId: `ev-${idx}`,
-        occurredAt: BASE_TIME - idx * 1_000,
-        messageSeq: idx + 1,
-      }),
-    )
-
-    const merged = mergeOwnerSecurityBlocks([], [expired, ...batch], BASE_TIME)
-    expect(merged).toHaveLength(OWNER_SECURITY_BLOCK_MAX_ITEMS)
-    expect(merged[0]?.eventId).toBe("ev-0")
-    expect(merged.at(-1)?.eventId).toBe("ev-49")
-    expect(merged.some((item) => item.eventId === "ev-expired")).toBe(false)
-
-    const deduped = upsertOwnerSecurityBlock(
-      merged,
-      makeEvent({
-        eventId: "ev-0",
-        count: 3,
-        occurredAt: BASE_TIME + 5_000,
-        channelRef: "/Acme#1024/release-ops",
-        messageSeq: 1,
-      }),
-      BASE_TIME + 5_000,
-    )
-    expect(deduped).toHaveLength(OWNER_SECURITY_BLOCK_MAX_ITEMS)
-    expect(deduped[0]?.count).toBe(3)
-    expect(deduped[0]?.occurredAt).toBe(BASE_TIME + 5_000)
-
-    const pruned = pruneOwnerSecurityBlocks(
-      deduped,
-      BASE_TIME + OWNER_SECURITY_BLOCK_TTL_MS + 10_000,
-    )
-    expect(pruned).toHaveLength(0)
-  })
-
-  it("preserves all 6 exact categories through WS snapshot dispatch without falling back", () => {
     const categories: OwnerSecurityBlockCategory[] = [
-      "message",
-      "bot_settings",
-      "schedule",
-      "trigger",
-      "remote_machine",
-      "security_sync",
+      "message", "bot_settings", "schedule", "trigger", "remote_machine", "security_sync",
     ]
-    const items = categories.map((category, idx) =>
-      makeEvent({
-        eventId: `ev-cat-${category}`,
-        category,
-        occurredAt: BASE_TIME - idx * 1_000,
+    const valid = Array.from({ length: 55 }, (_, i) =>
+      makeBlock(`blk_${String(i).padStart(3, "0")}`, {
+        machineId: `cm_${i}`,
+        occurredAt: NOW - i * 1_000,
+        category: categories[i % categories.length]!,
       }),
     )
 
-    expect(
-      dispatchIncomingOwnerSecurityBlockFrame(
-        { type: OWNER_SECURITY_BLOCKS_SNAPSHOT_EVENT, items, clearedBefore: 0 },
-        BASE_TIME,
-      ),
-    ).toBe(true)
+    expect(dispatchIncomingOwnerSecurityBlockFrame({
+      type: "community:owner.security_blocks_snapshot",
+      items: valid.slice(0, OWNER_SECURITY_BLOCK_RING_MAX_ITEMS),
+    }, NOW)).toBe(true)
+    expect(dispatchIncomingOwnerSecurityBlockFrame({
+      type: "community:owner.security_block",
+      item: expired,
+    }, NOW)).toBe(true)
 
-    expect(ownerSecurityBlocksStore.state.items.map((item) => item.category)).toEqual(categories)
+    const items = ownerSecurityBlocksStore.state.items
+    expect(items).toHaveLength(OWNER_SECURITY_BLOCK_RING_MAX_ITEMS)
+    expect(items.some((item) => item.eventId === "blk_expired")).toBe(false)
+    expect(new Set(items.map((item) => item.category))).toEqual(new Set(categories))
   })
 
-  it("indexes and finds messages in O(1) by normalized (channelRef, messageSeq)", () => {
-    expect(normalizeSecurityBlockChannelRef("/Acme#1024/Release-Ops#42")).toBe(
+  it("builds O(1) lookup by normalized channelRef + messageSeq", () => {
+    const msgBlock = makeBlock("blk_msg", {
+      channelRef: "/Acme#1024/release-ops#42",
+      messageSeq: 42,
+    })
+    const dmBlock = makeBlock("blk_dm", {
+      channelRef: "/.dm/mira#2048",
+      messageSeq: 9,
+    })
+    const index = buildOwnerSecurityBlockIndex([msgBlock, dmBlock])
+
+    expect(normalizeSecurityBlockChannelRef("/Acme#1024/release-ops#42")).toBe(
       "/acme#1024/release-ops",
     )
-    expect(normalizeSecurityBlockChannelRef("/Acme#1024/release-ops/#12")).toBe(
-      "/acme#1024/release-ops/#12",
-    )
-
-    const items = mergeOwnerSecurityBlocks(
-      [],
-      [
-        makeEvent({ eventId: "ev-ch", channelRef: "/Acme#1024/Release-Ops", messageSeq: 42 }),
-        makeEvent({ eventId: "ev-th", channelRef: "/Acme#1024/release-ops/#12", messageSeq: 7 }),
-      ],
-      BASE_TIME,
-    )
-    const index = buildOwnerSecurityBlockIndex(items)
-
     expect(findOwnerSecurityBlockForMessage(index, ["/acme#1024/release-ops"], 42)?.eventId).toBe(
-      "ev-ch",
+      "blk_msg",
     )
-    expect(
-      findOwnerSecurityBlockForMessage(index, ["/acme#1024/release-ops/#12"], 7)?.eventId,
-    ).toBe("ev-th")
-    expect(findOwnerSecurityBlockForMessage(index, ["/acme#1024/release-ops"], 999)).toBeUndefined()
+    expect(findOwnerSecurityBlockForMessage(index, ["/.dm/Mira#2048"], 9)?.eventId).toBe("blk_dm")
+    expect(findOwnerSecurityBlockForMessage(index, ["/acme#1024/release-ops"], 43)).toBeUndefined()
   })
 
-  it("handles the 3 exact WS events, enforces monotonic clearedBefore, and aggregates 10s toasts", () => {
-    const toastHits: string[] = []
-    const unregToast = registerOwnerSecurityBlockToastHandler((item) => {
-      toastHits.push(item.eventId)
-    })
+  it("handles exact WS events, 10s toast aggregation, and monotonic clearedBefore", () => {
+    const onOpen = vi.fn()
+    const unregister = registerOwnerSecurityBlockToastHandler(onOpen)
 
-    expect(
-      dispatchIncomingOwnerSecurityBlockFrame({ type: "community:message.create" }, BASE_TIME),
-    ).toBe(false)
-
-    // Snapshot populates store without triggering a toast storm.
-    expect(
-      dispatchIncomingOwnerSecurityBlockFrame(
-        {
-          type: OWNER_SECURITY_BLOCKS_SNAPSHOT_EVENT,
-          items: [makeEvent({ eventId: "ev-snap-1", occurredAt: BASE_TIME - 60_000 })],
-          clearedBefore: BASE_TIME - 120_000,
-        },
-        BASE_TIME,
-      ),
-    ).toBe(true)
+    const initial = makeBlock("blk_initial", { occurredAt: NOW - 5_000 })
+    expect(dispatchIncomingOwnerSecurityBlockFrame({
+      type: "community:owner.security_blocks_snapshot",
+      items: [initial],
+      clearedBefore: NOW - 10_000,
+    }, NOW)).toBe(true)
     expect(ownerSecurityBlocksStore.state.items).toHaveLength(1)
-    expect(mocks.toastAdd).not.toHaveBeenCalled()
+    expect(toastAddMock).not.toHaveBeenCalled()
 
-    // First live event opens toast; duplicate eventId does not double-toast.
-    expect(
-      dispatchIncomingOwnerSecurityBlockFrame(
-        {
-          type: OWNER_SECURITY_BLOCK_EVENT,
-          item: makeEvent({ eventId: "ev-live-1", occurredAt: BASE_TIME }),
-        },
-        BASE_TIME,
-      ),
-    ).toBe(true)
-    expect(mocks.toastAdd).toHaveBeenCalledTimes(1)
-    expect(mocks.toastUpdate).not.toHaveBeenCalled()
+    const live1 = makeBlock("blk_live_1", {
+      occurredAt: NOW,
+      category: "trigger",
+      hint: "device_reapproval",
+      targetLabel: "External trigger · Gmail inbox",
+    })
+    expect(dispatchIncomingOwnerSecurityBlockFrame({
+      type: "community:owner.security_block",
+      item: live1,
+    }, NOW)).toBe(true)
+    expect(toastAddMock).toHaveBeenCalledTimes(1)
 
-    dispatchIncomingOwnerSecurityBlockFrame(
-      {
-        type: OWNER_SECURITY_BLOCK_EVENT,
-        item: makeEvent({ eventId: "ev-live-1", count: 2, occurredAt: BASE_TIME + 1_000 }),
-      },
-      BASE_TIME + 1_000,
-    )
-    expect(mocks.toastAdd).toHaveBeenCalledTimes(1)
-    expect(mocks.toastUpdate).not.toHaveBeenCalled()
+    const live2 = makeBlock("blk_live_2", {
+      occurredAt: NOW + 2_000,
+      category: "remote_machine",
+      hint: "clock_or_sync",
+      targetLabel: "Remote computer · Mac Studio",
+    })
+    expect(dispatchIncomingOwnerSecurityBlockFrame({
+      type: "community:owner.security_block",
+      item: live2,
+    }, NOW + 2_000)).toBe(true)
+    expect(toastUpdateMock).toHaveBeenCalledTimes(1)
 
-    // Distinct event within 10s aggregates into the same toast.
-    dispatchIncomingOwnerSecurityBlockFrame(
-      {
-        type: OWNER_SECURITY_BLOCK_EVENT,
-        item: makeEvent({
-          eventId: "ev-live-2",
-          category: "trigger",
-          occurredAt: BASE_TIME + 3_000,
-        }),
-      },
-      BASE_TIME + 3_000,
-    )
-    expect(mocks.toastUpdate).toHaveBeenCalledTimes(1)
-    const updatePayload = mocks.toastUpdate.mock.calls[0]?.[1] as {
-      title: string
-      actionProps: { children: string; onClick: () => void }
-    }
-    expect(updatePayload.title).toContain("2")
-    expect(updatePayload.actionProps.children).toBe("View log")
-    updatePayload.actionProps.onClick()
-    expect(toastHits).toEqual(["ev-live-2"])
+    const action = toastUpdateMock.mock.calls[0]?.[1]?.actionProps
+    action?.onClick?.()
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ eventId: "blk_live_2" }))
 
-    // Cleared WS event advances clearedBefore and prevents stale snapshot/event resurrection.
-    expect(
-      dispatchIncomingOwnerSecurityBlockFrame(
-        { type: OWNER_SECURITY_BLOCKS_CLEARED_EVENT, clearedBefore: BASE_TIME + 4_000 },
-        BASE_TIME + 4_000,
-      ),
-    ).toBe(true)
-    expect(ownerSecurityBlocksStore.state.items).toHaveLength(0)
-    expect(ownerSecurityBlocksStore.state.clearedBefore).toBe(BASE_TIME + 4_000)
-
-    dispatchIncomingOwnerSecurityBlockFrame(
-      {
-        type: OWNER_SECURITY_BLOCKS_SNAPSHOT_EVENT,
-        items: [makeEvent({ eventId: "ev-stale", occurredAt: BASE_TIME + 2_000 })],
-        clearedBefore: 0,
-      },
-      BASE_TIME + 5_000,
-    )
+    expect(dispatchIncomingOwnerSecurityBlockFrame({
+      type: "community:owner.security_blocks_cleared",
+      clearedBefore: NOW + 3_000,
+    }, NOW + 3_000)).toBe(true)
     expect(ownerSecurityBlocksStore.state.items).toHaveLength(0)
 
-    dispatchIncomingOwnerSecurityBlockFrame(
-      {
-        type: OWNER_SECURITY_BLOCK_EVENT,
-        item: makeEvent({ eventId: "ev-stale-live", occurredAt: BASE_TIME + 3_000 }),
-      },
-      BASE_TIME + 5_000,
-    )
+    // Stale snapshot/live event older than clearedBefore must not resurrect cleared rows.
+    expect(dispatchIncomingOwnerSecurityBlockFrame({
+      type: "community:owner.security_blocks_snapshot",
+      items: [live2],
+      clearedBefore: 0,
+    }, NOW + 4_000)).toBe(true)
     expect(ownerSecurityBlocksStore.state.items).toHaveLength(0)
 
-    unregToast()
+    // Unrelated or malformed frames are ignored safely.
+    expect(dispatchIncomingOwnerSecurityBlockFrame({ type: "community:ping" }, NOW)).toBe(false)
+    expect(dispatchIncomingOwnerSecurityBlockFrame({
+      type: "community:owner.security_block",
+      item: { invalid: true },
+    }, NOW)).toBe(true)
+
+    unregister()
   })
 
-  it("resets completely on account switch and syncs desktop local-bridge + web clear", async () => {
-    const clearBridge = vi.fn(async () => ({ clearedBefore: BASE_TIME + 6_000 }))
-    const unregBridge = registerDesktopSecurityBlocksBridge({
-      fetchBlocks: async () => ({
-        items: [makeEvent({ eventId: "ev-local-1", occurredAt: BASE_TIME })],
-        clearedBefore: 0,
-      }),
-      clearBlocks: clearBridge,
+  it("invokes real desktop Tauri IPC for list/clear and handles unsupported + errors safely", async () => {
+    // Non-desktop runtime skips Tauri invoke completely.
+    await refreshOwnerSecurityBlocksFromDesktopBridge(NOW)
+    expect(tauriInvokeMock).not.toHaveBeenCalled()
+
+    // Desktop runtime loads from owner_security_blocks_list and merges into store.
+    isTauriMock.mockReturnValue(true)
+    isDesktopMock.mockReturnValue(true)
+    syncOwnerSecurityBlocksAccount("user_a")
+    const bridgeItem = makeBlock("blk_bridge", {
+      category: "security_sync",
+      occurredAt: NOW - 2_000,
     })
+    tauriInvokeMock.mockResolvedValueOnce({
+      items: [bridgeItem],
+      clearedBefore: NOW - 60_000,
+    })
+    await refreshOwnerSecurityBlocksFromDesktopBridge(NOW)
+    expect(tauriInvokeMock).toHaveBeenCalledWith("owner_security_blocks_list")
+    expect(ownerSecurityBlocksStore.state.items.map((i) => i.eventId)).toEqual(["blk_bridge"])
 
-    syncOwnerSecurityBlocksAccount("user-1")
-    await refreshOwnerSecurityBlocksFromDesktopBridge(BASE_TIME)
-    expect(ownerSecurityBlocksStore.state.items.map((item) => item.eventId)).toEqual(["ev-local-1"])
-
-    syncOwnerSecurityBlocksAccount("user-2")
+    // Clear calls both web HTTP (rolling-deploy { unsupported: true }) and desktop Tauri IPC.
+    clearBlocksHttpMock.mockResolvedValueOnce({ clearedBefore: NOW + 500, unsupported: true })
+    tauriInvokeMock.mockResolvedValueOnce({ clearedBefore: NOW + 1_000 })
+    await clearOwnerSecurityBlocks(NOW)
+    expect(clearBlocksHttpMock).toHaveBeenCalledTimes(1)
+    expect(tauriInvokeMock).toHaveBeenCalledWith("owner_security_blocks_clear")
     expect(ownerSecurityBlocksStore.state.items).toHaveLength(0)
-    expect(ownerSecurityBlocksStore.state.clearedBefore).toBe(0)
-    expect(ownerSecurityBlocksStore.state.index.byChannelRefSeq.size).toBe(0)
+    expect(ownerSecurityBlocksStore.state.clearedBefore).toBe(NOW + 1_000)
 
-    await refreshOwnerSecurityBlocksFromDesktopBridge(BASE_TIME)
-    expect(ownerSecurityBlocksStore.state.items).toHaveLength(1)
+    // [bridge_unavailable] and [account_changed] degrade silently without throwing.
+    tauriInvokeMock.mockRejectedValueOnce(new Error("[bridge_unavailable] local daemon offline"))
+    await expect(refreshOwnerSecurityBlocksFromDesktopBridge(NOW + 2_000)).resolves.toBeUndefined()
+    tauriInvokeMock.mockRejectedValueOnce(new Error("[account_changed] active account changed"))
+    await expect(refreshOwnerSecurityBlocksFromDesktopBridge(NOW + 3_000)).resolves.toBeUndefined()
 
-    await clearOwnerSecurityBlocks(BASE_TIME + 1_000)
+    // Rolling-deploy { unsupported: true } on desktop list is handled without errors.
+    tauriInvokeMock.mockResolvedValueOnce({ items: [], clearedBefore: 0, unsupported: true })
+    await expect(refreshOwnerSecurityBlocksFromDesktopBridge(NOW + 4_000)).resolves.toBeUndefined()
+
+    // Outdated native binary disables subsequent IPC calls.
+    tauriInvokeMock.mockRejectedValueOnce(new Error("Command owner_security_blocks_list not found"))
+    await refreshOwnerSecurityBlocksFromDesktopBridge(NOW + 5_000)
+    const callsAfterOutdated = tauriInvokeMock.mock.calls.length
+    await refreshOwnerSecurityBlocksFromDesktopBridge(NOW + 6_000)
+    expect(tauriInvokeMock.mock.calls.length).toBe(callsAfterOutdated)
+  })
+
+  it("isolates accounts on switch and ignores late in-flight desktop bridge responses", async () => {
+    isTauriMock.mockReturnValue(true)
+    isDesktopMock.mockReturnValue(true)
+    syncOwnerSecurityBlocksAccount("user_a")
+
+    let resolveLate!: (value: unknown) => void
+    tauriInvokeMock.mockImplementationOnce(() => new Promise((r) => { resolveLate = r }))
+    const pending = refreshOwnerSecurityBlocksFromDesktopBridge(NOW)
+
+    syncOwnerSecurityBlocksAccount("user_b")
+    expect(ownerSecurityBlocksStore.state.viewerId).toBe("user_b")
     expect(ownerSecurityBlocksStore.state.items).toHaveLength(0)
-    expect(ownerSecurityBlocksStore.state.clearedBefore).toBe(BASE_TIME + 6_000)
-    expect(mocks.clearHttp).toHaveBeenCalledTimes(1)
-    expect(clearBridge).toHaveBeenCalledTimes(1)
 
-    unregBridge()
+    resolveLate({
+      items: [makeBlock("blk_from_user_a", { occurredAt: NOW })],
+      clearedBefore: 0,
+    })
+    await pending
+    expect(ownerSecurityBlocksStore.state.items).toHaveLength(0)
   })
 })

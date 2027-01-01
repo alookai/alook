@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
@@ -123,7 +123,7 @@ describe("owner security block alerts UI, zero-divider contract, and WAE telemet
     )
   })
 
-  it("keeps collapsed rows to 1 button, renders all 6 categories accurately, and wires expanded actions", () => {
+  it("keeps collapsed rows to 1 button, renders all 6 categories accurately, and wires expanded actions", async () => {
     const onClear = vi.fn()
     const onJump = vi.fn()
     const onApprove = vi.fn()
@@ -158,6 +158,9 @@ describe("owner security block alerts UI, zero-divider contract, and WAE telemet
     fireEvent.click(within(logPanel).getByRole("button", { name: "Copy log" }))
     expect(onJump).toHaveBeenCalledWith(CHAT_BLOCK)
     expect(mocks.clipboardWriteText).toHaveBeenCalledWith(expect.stringContaining("blk_7f2a01"))
+    await waitFor(() => {
+      expect(within(logPanel).getByRole("button", { name: "Copied" })).toBeTruthy()
+    })
 
     fireEvent.click(within(rowMains[1] as HTMLElement).getByRole("button", { name: "View log" }))
     fireEvent.click(screen.getByRole("button", { name: "Approve device" }))
