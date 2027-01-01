@@ -438,6 +438,59 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
       replyToRef: "#42",
     }))
 
+    // Owner Page share binds page.id into message:send payloadHash
+    const pageShareRes = await prepareSignedHttpRequest(
+      "/api/community/channels/ch_1/messages",
+      withOwnerSign(
+        {
+          method: "POST",
+          body: JSON.stringify({ content: "review this doc", page: { id: "  page_doc_99  " }, nonce: "pg_nonce_1" }),
+        },
+        { kind: "message", conversationRef: "/Alook#5620/general", replyToRef: null },
+      ),
+    )
+    const pageShareBody = JSON.parse(String(pageShareRes?.body))
+    expect(pageShareBody.ownerMessageAuth.envelope.payloadHash).toBe(await computeOwnerPayloadHash({
+      type: "message:send",
+      conversationRef: "/Alook#5620/general",
+      senderUserId: "u_alice",
+      clientMsgId: "pg_nonce_1",
+      textHash: await computeSha256Hex("review this doc"),
+      attachmentIds: [],
+      replyToRef: null,
+      pageId: "page_doc_99",
+    }))
+
+    // Cold-boot forum opener carrying inline initialReply + attachments strips both when signing activates
+    const coldForumRes = await prepareSignedHttpRequest(
+      "/api/community/channels/ch_forum/messages",
+      withOwnerSign(
+        {
+          method: "POST",
+          body: JSON.stringify({
+            content: "New RFC",
+            attachments: ["att_forum_1"],
+            nonce: "forum_1:opener",
+            initialReply: { content: "Body", attachments: ["att_forum_1"], nonce: "forum_1:reply" },
+          }),
+        },
+        { kind: "message", conversationRef: "/Alook#5620/ideas", replyToRef: null },
+      ),
+    )
+    const coldForumBody = JSON.parse(String(coldForumRes?.body))
+    expect(coldForumBody.initialReply).toBeUndefined()
+    expect(coldForumBody.attachments).toBeUndefined()
+    expect(coldForumBody.ownerMessageAuth.attachmentIds).toBeUndefined()
+    expect(coldForumBody.ownerMessageAuth.envelope.payloadHash).toBe(await computeOwnerPayloadHash({
+      type: "message:send",
+      conversationRef: "/Alook#5620/ideas",
+      senderUserId: "u_alice",
+      clientMsgId: "forum_1:opener",
+      textHash: await computeSha256Hex("New RFC"),
+      attachmentIds: [],
+      replyToRef: null,
+    }))
+
     const badJsonOpts = { method: "POST", body: "{not-json", authenticationAccount: "u_alice" }
     expect(await prepareSignedHttpRequest("/api/community/channels/ch_1/messages", badJsonOpts)).toBe(badJsonOpts)
 
@@ -490,13 +543,28 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
     const unpinnedRes = await prepareSignedHttpRequest(
       "/api/community/channels/ch_1/messages",
       withOwnerSign(
-        { method: "POST", authenticationAccount: "u_unpinned", body: JSON.stringify({ content: "hi" }) },
+        {
+          method: "POST",
+          authenticationAccount: "u_unpinned",
+          body: JSON.stringify({
+            content: "hi",
+            attachments: ["att_unpinned_1"],
+            initialReply: { content: "body", attachments: ["att_unpinned_1"], nonce: "unp:reply" },
+          }),
+        },
         { kind: "message", conversationRef: "/Alook#5620/general", replyToRef: null },
       ),
       undefined,
       async () => ({ inventory: {} }),
     )
-    expect(JSON.parse(String(unpinnedRes?.body)).ownerMessageAuth).toBeUndefined()
+    const unpinnedBody = JSON.parse(String(unpinnedRes?.body))
+    expect(unpinnedBody.ownerMessageAuth).toBeUndefined()
+    expect(unpinnedBody.initialReply).toEqual({
+      content: "body",
+      attachments: ["att_unpinned_1"],
+      nonce: "unp:reply",
+    })
+    expect(unpinnedBody.attachments).toEqual(["att_unpinned_1"])
     expect(events).toEqual([])
     expect(getAccountProtectionEnabled("u_unpinned")).toBe(false)
 

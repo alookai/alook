@@ -349,6 +349,7 @@ export type OwnerSignedPayload =
     attachmentIds: readonly string[];
     replyToRef: string | null;
     dmRecipientHandle?: string;
+    pageId?: string;
   }
   | {
     type: "message:forward";
@@ -369,6 +370,7 @@ export type OwnerSignedPayload =
     replyToRef: string | null;
     dmRecipientHandle?: string;
     pageId?: string;
+    questionHash?: string;
   }
   | {
     type: "bot:forward";
@@ -425,13 +427,84 @@ export function normalizeOwnerSignedPayload<T extends OwnerSignedPayload>(payloa
   else {
     out.attachmentIds = [...payload.attachmentIds].sort(compareAscii);
     out.replyToRef = payload.replyToRef ?? null;
+    const trimmedPageId = payload.pageId?.trim();
+    if (trimmedPageId) out.pageId = trimmedPageId;
+    else delete out.pageId;
     if (payload.type === "bot:message") {
-      const trimmedPageId = payload.pageId?.trim();
-      if (trimmedPageId) out.pageId = trimmedPageId;
-      else delete out.pageId;
+      const trimmedQuestionHash = payload.questionHash?.trim();
+      if (trimmedQuestionHash) out.questionHash = trimmedQuestionHash;
+      else delete out.questionHash;
     }
   }
   return out as unknown as T;
+}
+
+export interface NormalizedSignedDecisionCardOption {
+  id: string;
+  label: string;
+  description?: string;
+  recommended?: true;
+}
+
+export interface NormalizedSignedDecisionCardQuestion {
+  id: string;
+  header?: string;
+  question: string;
+  multiSelect: boolean;
+  allowOther: boolean;
+  options: NormalizedSignedDecisionCardOption[];
+}
+
+export interface NormalizedSignedDecisionCard {
+  summary?: string;
+  questions: NormalizedSignedDecisionCardQuestion[];
+}
+
+/** Deterministic canonical projection shared by bot `--ask` signer and daemon inbox verifier. */
+export function normalizeDecisionCardForHash(raw: unknown): NormalizedSignedDecisionCard | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  if (!Array.isArray(rec.questions) || rec.questions.length === 0 || rec.questions.length > 4) return null;
+  const summary = typeof rec.summary === "string" ? rec.summary.trim() : "";
+  const questions: NormalizedSignedDecisionCardQuestion[] = [];
+  for (let qi = 0; qi < rec.questions.length; qi += 1) {
+    const q = rec.questions[qi];
+    if (!q || typeof q !== "object" || Array.isArray(q)) return null;
+    const qRec = q as Record<string, unknown>;
+    const qText = typeof qRec.question === "string" ? qRec.question.trim() : "";
+    if (!qText || !Array.isArray(qRec.options) || qRec.options.length < 2 || qRec.options.length > 6) return null;
+    const qId = typeof qRec.id === "string" && qRec.id.trim() ? qRec.id.trim() : `q${qi + 1}`;
+    const header = typeof qRec.header === "string" ? qRec.header.trim() : "";
+    const options: NormalizedSignedDecisionCardOption[] = [];
+    for (let oi = 0; oi < qRec.options.length; oi += 1) {
+      const rawOpt = qRec.options[oi];
+      const optObj = typeof rawOpt === "string"
+        ? { label: rawOpt }
+        : (rawOpt && typeof rawOpt === "object" && !Array.isArray(rawOpt)
+            ? (rawOpt as Record<string, unknown>)
+            : null);
+      if (!optObj) return null;
+      const label = typeof optObj.label === "string" ? optObj.label.trim() : "";
+      if (!label) return null;
+      const optId = typeof optObj.id === "string" && optObj.id.trim() ? optObj.id.trim() : `o${oi + 1}`;
+      const desc = typeof optObj.description === "string" ? optObj.description.trim() : "";
+      options.push({
+        id: optId,
+        label,
+        ...(desc ? { description: desc } : {}),
+        ...(optObj.recommended === true ? { recommended: true as const } : {}),
+      });
+    }
+    questions.push({
+      id: qId,
+      ...(header ? { header } : {}),
+      question: qText,
+      multiSelect: qRec.multiSelect === true,
+      allowOther: qRec.allowOther !== false,
+      options,
+    });
+  }
+  return { ...(summary ? { summary } : {}), questions };
 }
 
 export const compareAscii = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);

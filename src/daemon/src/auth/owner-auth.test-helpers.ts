@@ -219,6 +219,8 @@ export function signOwnerMessage(opts: {
   hint?: string;
   replyTo?: { seq: string; sender: string };
   attachments?: TestAttachment[];
+  pageId?: string;
+  pages?: NonNullable<Message["content"]["pages"]>;
   cert?: OwnerDeviceCert;
   minRevocationRev?: number;
   signConversationRefOverride?: string;
@@ -241,6 +243,7 @@ export function signOwnerMessage(opts: {
       attachmentIds,
       replyToRef: opts.replyTo?.seq ?? null,
       ...(opts.dmRecipientHandle ? { dmRecipientHandle: opts.dmRecipientHandle } : {}),
+      ...(opts.pageId ? { pageId: opts.pageId } : {}),
     },
   });
   const mappedAttachments = mapAttachments(opts.attachments, "file.bin");
@@ -255,6 +258,7 @@ export function signOwnerMessage(opts: {
       text: opts.text,
       ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
       ...(mappedAttachments ? { attachments: mappedAttachments } : {}),
+      ...(opts.pages ? { pages: opts.pages } : {}),
     },
     _authorId: opts.ownerUserId,
     _ownerAuth: {

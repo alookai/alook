@@ -75,6 +75,7 @@ import {
   findRawOwnerMessageAuthEmbed,
   isBotMessageCertScopes,
   isScopeAllowedByCert,
+  normalizeDecisionCardForHash,
   normalizeOwnerSignedPayload,
   spake2FinishB,
   validateOwnerCertStructure,
@@ -878,5 +879,120 @@ describe("owner-auth-contract V2", () => {
       profileOwnerAuth: rawEnv,
       seedMemoryMd: "# Seed",
     });
+
+    // message:send pageId + bot:message questionHash normalization & normalizeDecisionCardForHash
+    expect(normalizeOwnerSignedPayload({
+      type: "message:send",
+      conversationRef: "/Alook#5620/general",
+      senderUserId: "u_1",
+      clientMsgId: "m_1",
+      textHash: HASH,
+      attachmentIds: ["b", "a"],
+      replyToRef: null,
+      pageId: "  page_doc_1  ",
+    })).toEqual({
+      type: "message:send",
+      conversationRef: "/Alook#5620/general",
+      senderUserId: "u_1",
+      clientMsgId: "m_1",
+      textHash: HASH,
+      attachmentIds: ["a", "b"],
+      replyToRef: null,
+      pageId: "page_doc_1",
+    });
+    expect("pageId" in normalizeOwnerSignedPayload({
+      type: "message:send",
+      conversationRef: "/Alook#5620/general",
+      senderUserId: "u_1",
+      clientMsgId: "m_2",
+      textHash: HASH,
+      attachmentIds: [],
+      replyToRef: null,
+      pageId: "   ",
+    })).toBe(false);
+    expect(normalizeOwnerSignedPayload({
+      type: "bot:message",
+      conversationRef: "/Alook#5620/General",
+      senderHandle: "@Bot#0001",
+      clientMsgId: "m_q1",
+      textHash: HASH,
+      attachmentIds: [],
+      replyToRef: null,
+      questionHash: ` ${HASH} `,
+    })).toEqual({
+      type: "bot:message",
+      conversationRef: "/alook#5620/general",
+      senderHandle: "bot#0001",
+      clientMsgId: "m_q1",
+      textHash: HASH,
+      attachmentIds: [],
+      replyToRef: null,
+      questionHash: HASH,
+    });
+    expect("questionHash" in normalizeOwnerSignedPayload({
+      type: "bot:message",
+      conversationRef: "/Alook#5620/general",
+      senderHandle: "@Bot#0001",
+      clientMsgId: "m_q2",
+      textHash: HASH,
+      attachmentIds: [],
+      replyToRef: null,
+      questionHash: "   ",
+    })).toBe(false);
+
+    const normFromCli = normalizeDecisionCardForHash({
+      mentions: ["@gus#1813"],
+      summary: "  Ship release?  ",
+      questions: [{
+        header: " Timing ",
+        question: " When should we ship? ",
+        options: [" Today ", { label: " Tomorrow ", description: " After CI ", recommended: true }],
+      }],
+    });
+    const normFromServer = normalizeDecisionCardForHash({
+      mentions: ["@gus#1813"],
+      summary: "Ship release?",
+      questions: [{
+        id: "q1",
+        header: "Timing",
+        question: "When should we ship?",
+        multiSelect: false,
+        allowOther: true,
+        options: [
+          { id: "o1", label: "Today" },
+          { id: "o2", label: "Tomorrow", description: "After CI", recommended: true },
+        ],
+      }],
+    });
+    expect(normFromCli).toEqual(normFromServer);
+    expect(normalizeDecisionCardForHash({
+      questions: [{
+        id: "custom_q",
+        question: "Pick",
+        multiSelect: true,
+        allowOther: false,
+        options: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+      }],
+    })).toEqual({
+      questions: [{
+        id: "custom_q",
+        question: "Pick",
+        multiSelect: true,
+        allowOther: false,
+        options: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+      }],
+    });
+    for (const bad of [
+      null,
+      [],
+      { questions: [] },
+      { questions: [null] },
+      { questions: [{ question: " ", options: ["A", "B"] }] },
+      { questions: [{ question: "Q", options: ["OnlyOne"] }] },
+      { questions: [{ question: "Q", options: [123, "B"] }] },
+      { questions: [{ question: "Q", options: [{ label: " " }, "B"] }] },
+    ]) {
+      expect(normalizeDecisionCardForHash(bad)).toBeNull();
+    }
   });
 });

@@ -3,7 +3,8 @@ import { parseRef } from "@alook/shared";
 import {
   OWNER_AUTH_CLOCK_SKEW_MS, OWNER_AUTH_MSG_DOMAIN, OWNER_DEVICE_CERT_MAX_TTL_MS,
   OWNER_UNVERIFIED_TAG, OwnerMessageAuthEmbedSchema, buildOwnerSigningInput,
-  isBotMessageCertScopes, normalizeOwnerHandle, normalizeOwnerSignedPayload,
+  isBotMessageCertScopes, normalizeDecisionCardForHash, normalizeOwnerHandle,
+  normalizeOwnerSignedPayload, type NormalizedSignedDecisionCard,
   type OwnerAuthErrorCode, type OwnerMessageAuthInput, type OwnerSignedPayload,
 } from "@alook/shared/owner-auth";
 import type { Message, MessageContent } from "../server/contract.js";
@@ -35,7 +36,7 @@ const TAG_FENCE_RE = /\[(\s*\/?\s*(?:server|unverified)\s*)\]/gi;
 const SAFE_ATTACHMENT_MIME_RE =
   /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}(?:;[ \t]*charset=[a-z0-9._-]+)?$/i;
 const FORUM_HINT_RE = /^This is a forum post, please reply in (\/[^\r\n\t\x00-\x1f]{1,180})\.$/;
-const VALID_PAGE_TYPES = new Set(["doc", "slides", "dashboard", "html"]);
+const VALID_PAGE_TYPES = new Set(["docs", "doc", "slides", "dashboard", "html"]);
 const ALLOWED_HISTORY_OUTER_KEYS = new Set([
   "items", "messages", "marked", "marks", "message",
   "hasMore", "nextCursor", "prevCursor", "total", "count",
@@ -189,7 +190,7 @@ function sanitizePageSummary(raw: unknown, expectedId?: string): NonNullable<Mes
   if (!isObj(raw)) return null;
   const id = expectedId ?? (typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : "");
   if (!id || (expectedId && raw.id !== expectedId)) return null;
-  const type = typeof raw.type === "string" && VALID_PAGE_TYPES.has(raw.type) ? raw.type : "doc";
+  const type = typeof raw.type === "string" && VALID_PAGE_TYPES.has(raw.type) ? raw.type : "docs";
   const title = typeof raw.title === "string" && raw.title.length > 0 ? tagServerText(raw.title) : OWNER_SERVER_TAG;
   const excerpt = typeof raw.excerpt === "string" && raw.excerpt.length > 0 ? tagServerText(raw.excerpt) : undefined;
   return { kind: "alook_page", id, type, title, ...(excerpt ? { excerpt } : {}) };
@@ -370,7 +371,15 @@ const buildMsgSigningInput = (fields: {
 }): string => buildOwnerSigningInput(OWNER_AUTH_MSG_DOMAIN, { v: 1, ...fields });
 
 type VerifiedEmbedResult =
-  | { ok: true; iat: number; isForward: boolean; forwardComment?: string; replyToSeq: string | null; pageId?: string }
+  | {
+      ok: true;
+      iat: number;
+      isForward: boolean;
+      forwardComment?: string;
+      replyToSeq: string | null;
+      pageId?: string;
+      verifiedQuestion?: NormalizedSignedDecisionCard;
+    }
   | { ok: false; code: OwnerAuthErrorCode; error: string };
 const failMsg = (code: OwnerAuthErrorCode, error: string): VerifiedEmbedResult => ({ ok: false, code, error });
 
@@ -425,8 +434,15 @@ export function signOutboundBotMessageBuffer(params: {
       ...(dmRecipientHandle ? { dmRecipientHandle } : {}),
     }));
   } else {
-    if (obj.question !== undefined) return body;
-    const text = isObj(obj.content) && typeof obj.content.text === "string" ? obj.content.text : "";
+    let questionHash: string | undefined;
+    if (obj.question !== undefined) {
+      const normQ = normalizeDecisionCardForHash(obj.question);
+      if (!normQ) return body;
+      questionHash = computeOwnerPayloadHashSync(normQ);
+    }
+    const text = obj.question !== undefined
+      ? ""
+      : (isObj(obj.content) && typeof obj.content.text === "string" ? obj.content.text : "");
     if (Array.isArray(obj.attachments)) {
       attachmentIds = [];
       for (const rawId of obj.attachments) {
@@ -441,7 +457,9 @@ export function signOutboundBotMessageBuffer(params: {
     payloadHash = computeOwnerPayloadHashSync(normalizeOwnerSignedPayload({
       type: "bot:message", conversationRef, senderHandle: botSelfHandle, clientMsgId,
       textHash: computeSha256HexSync(text), attachmentIds, replyToRef,
-      ...(dmRecipientHandle ? { dmRecipientHandle } : {}), ...(pageId ? { pageId } : {}),
+      ...(dmRecipientHandle ? { dmRecipientHandle } : {}),
+      ...(pageId ? { pageId } : {}),
+      ...(questionHash ? { questionHash } : {}),
     }));
   }
 
@@ -497,7 +515,7 @@ export class OwnerMessageTrust {
 
     const isDm = msg.channel.trim().toLowerCase().startsWith("/.dm/");
     const selfNorm = normalizeOwnerHandle(opts?.botSelfHandle);
-    let expectedConvRef = msg.channel;
+    let expectedConvRef = msg.channel.trim();
     let dmRecipientHandle = isDm ? selfNorm : undefined;
     if (isDm && !dmRecipientHandle) return failMsg("OWNER_PAYLOAD_HASH_MISMATCH", "DM requires botSelfHandle.");
     if (kind === "bot" && isDm && selfNorm && normHandle(msg.sender) === selfNorm) {
@@ -513,6 +531,7 @@ export class OwnerMessageTrust {
     let forwardComment: string | undefined;
     let replyToSeq: string | null = null;
     let pageId: string | undefined;
+    let verifiedQuestion: NormalizedSignedDecisionCard | undefined;
     let primary: Extract<
       OwnerSignedPayload,
       { type: "message:send" | "message:forward" | "bot:message" | "bot:forward" }
@@ -541,26 +560,48 @@ export class OwnerMessageTrust {
         return failMsg("OWNER_PAYLOAD_HASH_MISMATCH", "Attachment count mismatch on signed message.");
       }
       const pages = Array.isArray(msg.content.pages) ? msg.content.pages : [];
-      if ((kind === "owner" && pages.length > 0) || (kind === "bot" && pages.length > 1)) {
+      if (pages.length > 1) {
         return failMsg("OWNER_PAYLOAD_HASH_MISMATCH", "Invalid pages on signed msg.");
       }
-      pageId = kind === "bot" && pages.length === 1 ? pages[0]!.id : undefined;
-      const textHash = computeSha256HexSync(typeof msg.content.text === "string" ? msg.content.text : "");
+      pageId = pages.length === 1 ? pages[0]!.id : undefined;
+      let questionHash: string | undefined;
+      if (msg.content.question !== undefined) {
+        if (kind !== "bot" || attachmentIds.length > 0 || pageId) {
+          return failMsg("OWNER_PAYLOAD_HASH_MISMATCH", "Invalid question payload on signed msg.");
+        }
+        const normQ = normalizeDecisionCardForHash(msg.content.question);
+        if (!normQ) return failMsg("OWNER_PAYLOAD_HASH_MISMATCH", "Malformed signed question payload.");
+        verifiedQuestion = normQ;
+        questionHash = computeOwnerPayloadHashSync(normQ);
+      }
+      const textHash = computeSha256HexSync(
+        verifiedQuestion ? "" : (typeof msg.content.text === "string" ? msg.content.text : ""),
+      );
       replyToSeq = msg.content.replyTo?.seq ?? null;
       primary = kind === "owner"
         ? normalizeOwnerSignedPayload({
             type: "message:send", conversationRef: expectedConvRef, senderUserId: trust.ownerUserId,
             clientMsgId: embed.clientMsgId, textHash, attachmentIds, replyToRef: replyToSeq,
-            ...(dmRecipientHandle ? { dmRecipientHandle } : {}),
+            ...(dmRecipientHandle ? { dmRecipientHandle } : {}), ...(pageId ? { pageId } : {}),
           })
         : normalizeOwnerSignedPayload({
             type: "bot:message", conversationRef: expectedConvRef, senderHandle: msg.sender,
             clientMsgId: embed.clientMsgId, textHash, attachmentIds, replyToRef: replyToSeq,
-            ...(dmRecipientHandle ? { dmRecipientHandle } : {}), ...(pageId ? { pageId } : {}),
+            ...(dmRecipientHandle ? { dmRecipientHandle } : {}),
+            ...(pageId ? { pageId } : {}),
+            ...(questionHash ? { questionHash } : {}),
           });
     }
 
-    if (computeOwnerPayloadHashSync(primary) !== env.payloadHash) {
+    let hashMatched = computeOwnerPayloadHashSync(primary) === env.payloadHash;
+    if (!hashMatched && kind === "owner") {
+      // Server/channel/DM refs are COLLATE NOCASE in D1 (group IDs remain case-sensitive).
+      const lowerConvRef = expectedConvRef.trim().toLowerCase();
+      if (!lowerConvRef.startsWith("/.group/") && lowerConvRef !== primary.conversationRef) {
+        hashMatched = computeOwnerPayloadHashSync({ ...primary, conversationRef: lowerConvRef }) === env.payloadHash;
+      }
+    }
+    if (!hashMatched) {
       return failMsg("OWNER_PAYLOAD_HASH_MISMATCH", "Message payload hash mismatch.");
     }
     const signingInput = buildMsgSigningInput({
@@ -581,7 +622,10 @@ export class OwnerMessageTrust {
     if (kind === "owner" && !trust.ownerHandle && isSafeAlookHandle(msg.sender)) {
       this.store.pinOwnerHandleIfUnset(msg.sender);
     }
-    return { ok: true, iat: env.iat, isForward, forwardComment, replyToSeq, pageId };
+    return {
+      ok: true, iat: env.iat, isForward, forwardComment, replyToSeq, pageId,
+      ...(verifiedQuestion ? { verifiedQuestion } : {}),
+    };
   }
 
   private buildVerifiedMessage(
@@ -590,7 +634,8 @@ export class OwnerMessageTrust {
     trust: OwnerTrustRecord,
     verdict: Extract<VerifiedEmbedResult, { ok: true }>,
   ): Message | null {
-    if (msg.content.question !== undefined || msg.content.memoryUpdate !== undefined) return null;
+    if (msg.content.memoryUpdate !== undefined) return null;
+    if (msg.content.question !== undefined && (kind !== "bot" || !verdict.verifiedQuestion)) return null;
     if (!verdict.isForward && msg.content.replyTo !== undefined && verdict.replyToSeq === null) return null;
     const safeAtts = sanitizeVerifiedAttachments(msg.content.attachments, true);
     const safeSender = kind === "owner" && trust.ownerHandle
@@ -610,11 +655,18 @@ export class OwnerMessageTrust {
         .map((p) => sanitizePageSummary(p))
         .filter((p): p is NonNullable<MessageContent["pages"]>[number] => p !== null);
       if (fwdPages.length > 0) nextContent.pages = fwdPages;
+    } else if (verdict.verifiedQuestion) {
+      const rawMentions = isObj(msg.content.question) ? sanitizeHandleList(msg.content.question.mentions) : undefined;
+      nextContent.question = {
+        ...(rawMentions && rawMentions.length > 0 ? { mentions: rawMentions } : {}),
+        ...verdict.verifiedQuestion,
+      };
+      if (verdict.replyToSeq !== null) nextContent.replyTo = { seq: verdict.replyToSeq, sender: "" };
     } else {
       if (typeof msg.content.text === "string") nextContent.text = msg.content.text;
       if (safeAtts.length > 0) nextContent.attachments = safeAtts;
       if (verdict.replyToSeq !== null) nextContent.replyTo = { seq: verdict.replyToSeq, sender: "" };
-      if (kind === "bot" && verdict.pageId && msg.content.pages?.length === 1) {
+      if (verdict.pageId && msg.content.pages?.length === 1) {
         const safePage = sanitizePageSummary(msg.content.pages[0], verdict.pageId);
         if (!safePage) return null;
         nextContent.pages = [safePage];

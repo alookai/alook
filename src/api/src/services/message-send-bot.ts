@@ -336,6 +336,7 @@ async function executeBotMessageDelivery(
       parentChannelId: channelId,
       serverId,
       body: { content: body.text },
+      ...(body.attachments.length > 0 ? { attachmentIds: body.attachments } : {}),
       clientNonce: body.nonce,
       ...(skipNoncePrecheck ? { skipNoncePrecheck: true } : {}),
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
@@ -393,6 +394,23 @@ async function executeBotMessageDelivery(
       : undefined
   }
 
+  const toAgentAttachmentRefs = (
+    atts: ReadonlyArray<{
+      id: string
+      filename: string
+      contentType: string | null
+      size: number | null
+      displayMode?: "sticker"
+    }> | undefined,
+  ) =>
+    (atts ?? []).map((a) => ({
+      id: a.id,
+      filename: a.filename,
+      contentType: a.contentType,
+      size: a.size,
+      ...(a.displayMode ? { displayMode: a.displayMode } : {}),
+    }))
+
   const formatReplayResponse = async (
     replay: NonNullable<Awaited<ReturnType<typeof getCommunityMessageReplay>>>,
   ) => {
@@ -400,12 +418,13 @@ async function executeBotMessageDelivery(
     if (target.kind === "forum") {
       const created = await createForumOpener(target.serverId)
       if (!created.ok) return Response.json({ error: created.error }, { status: created.status })
+      const forumReplayAtts = toAgentAttachmentRefs(created.attachments)
       const [message, piggybackAck] = await Promise.all([
         queries.communityAgentInbox.toAgentMessage(
           db,
           created.message,
           botUserId,
-          undefined,
+          forumReplayAtts.length > 0 ? forumReplayAtts : undefined,
           prefetchedChannels,
         ),
         applyPiggybackedAcks(created.message.seq ?? null, created.deduped === true),
@@ -416,13 +435,7 @@ async function executeBotMessageDelivery(
         piggybackAck,
       })
     }
-    const orderedAttachments = replay.attachments.map((a) => ({
-      id: a.id,
-      filename: a.filename,
-      contentType: a.contentType,
-      size: a.size,
-      ...(a.displayMode ? { displayMode: a.displayMode } : {}),
-    }))
+    const orderedAttachments = toAgentAttachmentRefs(replay.attachments)
     const [message, piggybackAck] = await Promise.all([
       queries.communityAgentInbox.toAgentMessage(
         db,
@@ -683,6 +696,12 @@ async function executeBotMessageDelivery(
   }
 
   if (target.kind === "forum") {
+    if (body.replyToSeq !== undefined) {
+      return Response.json(
+        { error: "forum openers cannot reply to another message" },
+        { status: 400 },
+      )
+    }
     const attempt = await retryOrBlockOnSeqConflict(
       await createForumOpener(target.serverId, latestSeq, true),
       (nextSeq) => createForumOpener(target.serverId, nextSeq, true),
@@ -703,12 +722,13 @@ async function executeBotMessageDelivery(
     const forumAgentMsgOpts = buildAgentMessageOpts(
       created.deduped ? undefined : created.authorResourceProfile,
     )
+    const forumAtts = toAgentAttachmentRefs(created.attachments)
     const [message, localWakes, piggybackAck] = await Promise.all([
       queries.communityAgentInbox.toAgentMessage(
         db,
         created.message,
         botUserId,
-        undefined,
+        forumAtts.length > 0 ? forumAtts : undefined,
         prefetchedChannels,
         forumAgentMsgOpts,
       ),
@@ -831,13 +851,7 @@ async function executeBotMessageDelivery(
     )
   }
 
-  const orderedAttachments = (result.attachments ?? []).map((a) => ({
-    id: a.id,
-    filename: a.filename,
-    contentType: a.contentType,
-    size: a.size,
-    ...(a.displayMode ? { displayMode: a.displayMode } : {}),
-  }))
+  const orderedAttachments = toAgentAttachmentRefs(result.attachments)
   const prefetchedReplyRef =
     replyToId
     && prefetchedReplyTarget
