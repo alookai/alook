@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, waitFor } from "@/test/react-dom-harness"
 import { ConversationActivityContext } from "@/contexts/view-activity"
 import { prefillComposerDraft } from "@/lib/community/messages/composer-draft"
+import { schedulePostFrame } from "@/lib/post-frame"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 
 const mocks = vi.hoisted(() => ({
@@ -1076,7 +1077,9 @@ describe("useComposerController", () => {
           autoFocus: true,
         }))
       })
-      expect(focus).toHaveBeenCalledWith("end", { scrollIntoView: false })
+      await waitFor(() => {
+        expect(focus).toHaveBeenCalledWith("end", { scrollIntoView: false })
+      })
     } finally {
       rail.remove()
     }
@@ -1094,7 +1097,9 @@ describe("useComposerController", () => {
         }),
       )
     })
-    expect(focus).toHaveBeenCalledWith("end", { scrollIntoView: false })
+    await waitFor(() => {
+      expect(focus).toHaveBeenCalledWith("end", { scrollIntoView: false })
+    })
     focus.mockClear()
 
     await act(async () => {
@@ -1117,7 +1122,9 @@ describe("useComposerController", () => {
         }),
       )
     })
-    expect(focus).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(focus).toHaveBeenCalledTimes(1)
+    })
     expect(focus).toHaveBeenLastCalledWith("end", { scrollIntoView: false })
 
     focus.mockClear()
@@ -2044,5 +2051,226 @@ describe("useComposerController", () => {
     })
     expect(controllerView.showPlaceholder).toBe(true)
     view.unmount()
+  })
+
+  it("defers autoFocus to rAF + schedulePostFrame, cancels on unmount/channel switch, and skips when guards trip post-paint", async () => {
+    editor.isFocused = false
+    const rafQueue = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++
+      rafQueue.set(id, cb)
+      return id
+    })
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafQueue.delete(id)
+    })
+    const flushNextRaf = () => {
+      const entries = Array.from(rafQueue.entries())
+      rafQueue.clear()
+      for (const [, cb] of entries) cb(16)
+    }
+    const flushPostFrameTick = () => new Promise<void>((resolve) => {
+      schedulePostFrame(resolve)
+    })
+
+    try {
+      // 1. Does not focus synchronously on mount or immediately inside rAF; runs after schedulePostFrame.
+      let renderer!: ReturnType<typeof render>
+      await act(async () => {
+        renderer = render(createElement(Harness, {
+          ...acceptedProps(vi.fn(() => true)),
+          autoFocus: true,
+        }))
+      })
+      expect(focus).not.toHaveBeenCalled()
+      act(() => { flushNextRaf() })
+      expect(focus).not.toHaveBeenCalled()
+      await act(async () => { await flushPostFrameTick() })
+      expect(focus).toHaveBeenCalledTimes(1)
+      expect(focus).toHaveBeenLastCalledWith("end", { scrollIntoView: false })
+      focus.mockClear()
+
+      // 2. Cancels pending rAF on channel switch so only the latest channel focuses once.
+      await act(async () => {
+        renderer.rerender(createElement(Harness, {
+          ...acceptedProps(vi.fn(() => true)),
+          channel: "beta",
+          draftKey: "server/beta",
+          autoFocus: true,
+        }))
+      })
+      expect(rafQueue.size).toBe(1)
+      await act(async () => {
+        renderer.rerender(createElement(Harness, {
+          ...acceptedProps(vi.fn(() => true)),
+          channel: "gamma",
+          draftKey: "server/gamma",
+          autoFocus: true,
+        }))
+      })
+      expect(cancelRafSpy).toHaveBeenCalled()
+      expect(rafQueue.size).toBe(1)
+      act(() => { flushNextRaf() })
+      await act(async () => { await flushPostFrameTick() })
+      expect(focus).toHaveBeenCalledTimes(1)
+      focus.mockClear()
+
+      // 3. Cancels pending post-frame callback on unmount before flushPostFrameQueue runs.
+      await act(async () => {
+        renderer.rerender(createElement(Harness, {
+          ...acceptedProps(vi.fn(() => true)),
+          channel: "delta",
+          draftKey: "server/delta",
+          autoFocus: true,
+        }))
+      })
+      act(() => { flushNextRaf() })
+      renderer.unmount()
+      await act(async () => { await flushPostFrameTick() })
+      expect(focus).not.toHaveBeenCalled()
+
+      // 4. Same-tick sibling schedulePostFrame unmount trips cancelled guard cleanly.
+      await act(async () => {
+        renderer = render(createElement(Harness, {
+          ...acceptedProps(vi.fn(() => true)),
+          channel: "same-tick",
+          autoFocus: true,
+        }))
+      })
+      schedulePostFrame(() => { renderer.unmount() })
+      act(() => { flushNextRaf() })
+      await act(async () => { await flushPostFrameTick() })
+      expect(focus).not.toHaveBeenCalled()
+
+      // 5. Skips focus when rail item, blocking dialog, menu, shouldAutoFocus=false, isDestroyed, isFocused, or inactive trips before post-paint callback.
+      const rail = document.createElement("div")
+      rail.setAttribute("data-testid", "community-server-rail-scroll")
+      const railButton = document.createElement("button")
+      rail.appendChild(railButton)
+      document.body.appendChild(rail)
+      try {
+        await act(async () => {
+          renderer = render(createElement(Harness, {
+            ...acceptedProps(vi.fn(() => true)),
+            channel: "rail-guard",
+            autoFocus: true,
+          }))
+        })
+        railButton.focus()
+        act(() => { flushNextRaf() })
+        await act(async () => { await flushPostFrameTick() })
+        expect(focus).not.toHaveBeenCalled()
+        railButton.blur()
+        renderer.unmount()
+      } finally {
+        rail.remove()
+      }
+
+      const prevDom = editor.view.dom
+      const domNode = document.createElement("div")
+      editor.view.dom = Object.assign(domNode, { blur: vi.fn(), focus: vi.fn() }) as unknown as typeof editor.view.dom
+      const dialog = document.createElement("div")
+      dialog.setAttribute("role", "dialog")
+      document.body.appendChild(dialog)
+      try {
+        await act(async () => {
+          renderer = render(createElement(Harness, {
+            ...acceptedProps(vi.fn(() => true)),
+            channel: "dialog-guard",
+            autoFocus: true,
+          }))
+        })
+        act(() => { flushNextRaf() })
+        await act(async () => { await flushPostFrameTick() })
+        expect(focus).not.toHaveBeenCalled()
+        renderer.unmount()
+      } finally {
+        dialog.remove()
+      }
+
+      const menu = document.createElement("div")
+      menu.setAttribute("role", "menu")
+      const menuItem = document.createElement("button")
+      menu.appendChild(menuItem)
+      document.body.appendChild(menu)
+      try {
+        await act(async () => {
+          renderer = render(createElement(Harness, {
+            ...acceptedProps(vi.fn(() => true)),
+            channel: "menu-guard",
+            autoFocus: true,
+          }))
+        })
+        menuItem.focus()
+        act(() => { flushNextRaf() })
+        await act(async () => { await flushPostFrameTick() })
+        expect(focus).not.toHaveBeenCalled()
+        menuItem.blur()
+        renderer.unmount()
+      } finally {
+        menu.remove()
+        editor.view.dom = prevDom
+      }
+
+      let allowFocus = true
+      await act(async () => {
+        renderer = render(createElement(Harness, {
+          ...acceptedProps(vi.fn(() => true)),
+          channel: "predicate-guard",
+          autoFocus: true,
+          shouldAutoFocus: () => allowFocus,
+        }))
+      })
+      allowFocus = false
+      act(() => { flushNextRaf() })
+      await act(async () => { await flushPostFrameTick() })
+      expect(focus).not.toHaveBeenCalled()
+      renderer.unmount()
+
+      await act(async () => {
+        renderer = render(createElement(Harness, {
+          ...acceptedProps(vi.fn(() => true)),
+          channel: "destroyed-guard",
+          autoFocus: true,
+        }))
+      })
+      editor.isDestroyed = true
+      act(() => { flushNextRaf() })
+      await act(async () => { await flushPostFrameTick() })
+      expect(focus).not.toHaveBeenCalled()
+      editor.isDestroyed = false
+      renderer.unmount()
+
+      await act(async () => {
+        renderer = render(createElement(Harness, {
+          ...acceptedProps(vi.fn(() => true)),
+          channel: "already-focused-guard",
+          autoFocus: true,
+        }))
+      })
+      editor.isFocused = true
+      act(() => { flushNextRaf() })
+      await act(async () => { await flushPostFrameTick() })
+      expect(focus).not.toHaveBeenCalled()
+      editor.isFocused = false
+      renderer.unmount()
+
+      await act(async () => {
+        renderer = render(createElement(Harness, {
+          ...acceptedProps(vi.fn(() => true)),
+          channel: "inactive-protocol-guard",
+          autoFocus: true,
+        }))
+      })
+      editor.on.mock.calls.filter(([event]) => event === "destroy").at(-1)?.[1]?.()
+      act(() => { flushNextRaf() })
+      await act(async () => { await flushPostFrameTick() })
+      expect(focus).not.toHaveBeenCalled()
+      renderer.unmount()
+    } finally {
+      rafSpy.mockRestore()
+      cancelRafSpy.mockRestore()
+    }
   })
 })
