@@ -154,30 +154,87 @@ internal fun parseMobileLiveStatusSnapshot(json: String?): MobileLiveStatusSnaps
     )
 }
 
+internal fun filterLiveStatusNeedsYouRows(
+    snapshot: MobileLiveStatusSnapshot,
+): List<MobileLiveStatusRow> =
+    snapshot.items.filter { it.kind == "needs_you" }.take(2)
+
+internal fun effectiveLiveStatusNeedsYouCount(
+    snapshot: MobileLiveStatusSnapshot,
+): Int = maxOf(snapshot.needsYouCount.coerceAtLeast(0), filterLiveStatusNeedsYouRows(snapshot).size)
+
+internal fun shouldDismissLiveStatusNotification(
+    snapshot: MobileLiveStatusSnapshot,
+): Boolean =
+    snapshot.phase == "ended"
+        || (snapshot.liveCount <= 0
+            && snapshot.needsYouCount <= 0
+            && filterLiveStatusNeedsYouRows(snapshot).isEmpty())
+
+internal fun resolveLiveStatusPrimaryDeepLink(
+    snapshot: MobileLiveStatusSnapshot,
+): String = filterLiveStatusNeedsYouRows(snapshot).firstOrNull()?.deepLink
+    ?: MOBILE_PUSH_OPEN_TASKS_DEEP_LINK
+
+internal enum class LiveStatusApplyAction { IGNORE, DISMISS, POST }
+
+internal data class LiveStatusPrefsState(
+    val lastViewer: String?,
+    val lastRevision: Long,
+)
+
+internal data class LiveStatusTransition(
+    val action: LiveStatusApplyAction,
+    val nextPrefs: LiveStatusPrefsState,
+)
+
 internal fun shouldApplyLiveStatusUpdate(
     lastViewer: String?,
     lastRevision: Long,
     viewerUserId: String?,
     snapshot: MobileLiveStatusSnapshot,
 ): Boolean {
-    if (snapshot.phase == "ended" || lastRevision <= 0L) return true
+    if (shouldDismissLiveStatusNotification(snapshot) || lastRevision <= 0L) return true
     if (!viewerUserId.isNullOrEmpty() && !lastViewer.isNullOrEmpty() && lastViewer != viewerUserId) {
         return true
     }
     return snapshot.revision > lastRevision
 }
 
+internal fun resolveLiveStatusTransition(
+    current: LiveStatusPrefsState,
+    viewerUserId: String?,
+    snapshot: MobileLiveStatusSnapshot,
+): LiveStatusTransition {
+    if (!shouldApplyLiveStatusUpdate(current.lastViewer, current.lastRevision, viewerUserId, snapshot)) {
+        return LiveStatusTransition(LiveStatusApplyAction.IGNORE, current)
+    }
+    if (shouldDismissLiveStatusNotification(snapshot)) {
+        return LiveStatusTransition(
+            LiveStatusApplyAction.DISMISS,
+            LiveStatusPrefsState(lastViewer = null, lastRevision = 0L),
+        )
+    }
+    return LiveStatusTransition(
+        LiveStatusApplyAction.POST,
+        LiveStatusPrefsState(
+            lastViewer = viewerUserId?.takeIf { it.isNotEmpty() } ?: current.lastViewer,
+            lastRevision = snapshot.revision,
+        ),
+    )
+}
+
 internal fun formatLiveStatusChipText(
     snapshot: MobileLiveStatusSnapshot,
     copy: LiveStatusCopyStrings = LiveStatusCopyStrings.ENGLISH,
 ): String {
-    if (snapshot.phase == "ended") return ""
+    if (shouldDismissLiveStatusNotification(snapshot)) return ""
+    val needsCount = effectiveLiveStatusNeedsYouCount(snapshot)
     val raw = when {
-        snapshot.liveCount > 0 -> if (snapshot.liveCount <= 99) copy.chipLive(snapshot.liveCount) else copy.chipLiveOverflow
-        snapshot.needsYouCount > 0 -> {
-            if (snapshot.needsYouCount <= 99) copy.chipNeed(snapshot.needsYouCount) else copy.chipNeedOverflow
-        }
-        snapshot.tasksCount > 0 -> if (snapshot.tasksCount <= 99) copy.chipTask(snapshot.tasksCount) else copy.chipTaskOverflow
+        snapshot.liveCount > 0 ->
+            if (snapshot.liveCount <= 99) copy.chipLive(snapshot.liveCount) else copy.chipLiveOverflow
+        needsCount > 0 ->
+            if (needsCount <= 99) copy.chipNeed(needsCount) else copy.chipNeedOverflow
         else -> ""
     }
     return raw.take(LIVE_STATUS_CHIP_MAX_CHARS)
@@ -197,10 +254,10 @@ internal fun formatLiveStatusTitle(
             "$liveCountLabel · $names"
         }
     }
+    val needsCount = effectiveLiveStatusNeedsYouCount(snapshot)
     val parts = buildList {
         if (snapshot.liveCount > 0) add(copy.countLive(snapshot.liveCount))
-        if (snapshot.needsYouCount > 0) add(copy.countNeedsYou(snapshot.needsYouCount))
-        else if (snapshot.tasksCount > 0) add(copy.countTasks(snapshot.tasksCount))
+        if (needsCount > 0) add(copy.countNeedsYou(needsCount))
     }
     return if (parts.isEmpty()) "Alook" else parts.joinToString(" · ")
 }
@@ -210,11 +267,8 @@ internal fun formatLiveStatusSubText(
     copy: LiveStatusCopyStrings = LiveStatusCopyStrings.ENGLISH,
 ): String? {
     if (snapshot.liveCount <= 0) return null
-    return when {
-        snapshot.needsYouCount > 0 -> copy.countNeedsYou(snapshot.needsYouCount)
-        snapshot.tasksCount > 0 -> copy.countTasks(snapshot.tasksCount)
-        else -> null
-    }
+    val needsCount = effectiveLiveStatusNeedsYouCount(snapshot)
+    return if (needsCount > 0) copy.countNeedsYou(needsCount) else null
 }
 
 private const val LIVE_STATUS_ROW_TITLE_MAX_CHARS = 24
@@ -271,11 +325,20 @@ internal fun formatLiveStatusRowLine(
     return if (cleanSub != null) "$cleanTitle · $cleanSub" else cleanTitle
 }
 
+private fun formatLiveStatusEmptyRowsFallback(
+    snapshot: MobileLiveStatusSnapshot,
+    copy: LiveStatusCopyStrings,
+): String = when {
+    effectiveLiveStatusNeedsYouCount(snapshot) > 0 -> copy.statusReviewReady
+    snapshot.liveCount > 0 -> copy.statusWorking
+    else -> "Alook"
+}
+
 internal fun formatLiveStatusCollapsedText(
     snapshot: MobileLiveStatusSnapshot,
     rowLines: List<String>,
     copy: LiveStatusCopyStrings = LiveStatusCopyStrings.ENGLISH,
-): String = rowLines.firstOrNull() ?: formatLiveStatusSubText(snapshot, copy) ?: formatLiveStatusTitle(snapshot, copy)
+): String = rowLines.firstOrNull() ?: formatLiveStatusEmptyRowsFallback(snapshot, copy)
 
 internal fun formatLiveStatusExpandedSummary(
     snapshot: MobileLiveStatusSnapshot,
@@ -286,11 +349,49 @@ internal fun formatLiveStatusExpandedSummary(
     if (visibleRows.isNotEmpty()) {
         return visibleRows.joinToString("\n")
     }
-    return formatLiveStatusSubText(snapshot, copy) ?: formatLiveStatusTitle(snapshot, copy)
+    return formatLiveStatusEmptyRowsFallback(snapshot, copy)
 }
 
 internal fun resolveLiveStatusAccentColor(snapshot: MobileLiveStatusSnapshot): Int =
-    if (snapshot.needsYouCount > 0) LIVE_STATUS_AMBER_COLOR else LIVE_STATUS_EMERALD_COLOR
+    if (effectiveLiveStatusNeedsYouCount(snapshot) > 0) LIVE_STATUS_AMBER_COLOR else LIVE_STATUS_EMERALD_COLOR
+
+internal data class LiveStatusNotificationPresentation(
+    val title: String,
+    val subText: String?,
+    val collapsedText: String,
+    val expandedText: String,
+    val rowLines: List<String>,
+    val chipText: String,
+    val accentColor: Int,
+    val primaryDeepLink: String,
+    val reviewDeepLink: String?,
+    val useInboxStyleLegacy: Boolean,
+)
+
+internal fun resolveLiveStatusPresentation(
+    snapshot: MobileLiveStatusSnapshot,
+    copy: LiveStatusCopyStrings = LiveStatusCopyStrings.ENGLISH,
+): LiveStatusNotificationPresentation {
+    val needsYouRows = filterLiveStatusNeedsYouRows(snapshot)
+    val rowLines = needsYouRows.map { formatLiveStatusRowLine(it, copy) }
+    val reviewDeepLink = if (effectiveLiveStatusNeedsYouCount(snapshot) > 0) {
+        needsYouRows.firstOrNull()?.deepLink
+    } else {
+        null
+    }
+    return LiveStatusNotificationPresentation(
+        title = formatLiveStatusTitle(snapshot, copy),
+        subText = formatLiveStatusSubText(snapshot, copy),
+        collapsedText = formatLiveStatusCollapsedText(snapshot, rowLines, copy),
+        expandedText = formatLiveStatusExpandedSummary(snapshot, rowLines, copy),
+        rowLines = rowLines,
+        chipText = formatLiveStatusChipText(snapshot, copy),
+        accentColor = resolveLiveStatusAccentColor(snapshot),
+        primaryDeepLink = resolveLiveStatusPrimaryDeepLink(snapshot),
+        reviewDeepLink = reviewDeepLink,
+        useInboxStyleLegacy = rowLines.isNotEmpty(),
+    )
+}
 
 internal fun syncWidgetSnapshotForLiveStatus(
     store: MobileWidgetSnapshotStore,
@@ -367,64 +468,66 @@ internal object MobileLiveStatusNotifier {
         }
         val prefs = context.getSharedPreferences(LIVE_STATUS_PREFS, Context.MODE_PRIVATE)
         synchronized(lock) {
-            val lastViewer = prefs.getString(KEY_LAST_VIEWER, null)
-            val lastRevision = prefs.getLong(KEY_LAST_REVISION, 0L)
-            if (!shouldApplyLiveStatusUpdate(lastViewer, lastRevision, viewerUserId, snapshot)) return false
-            if (snapshot.phase == "ended") {
-                prefs.edit { remove(KEY_LAST_REVISION).remove(KEY_LAST_VIEWER) }
-                NotificationManagerCompat.from(context).cancel(LIVE_STATUS_TAG, LIVE_STATUS_ID)
-                return true
-            }
-            prefs.edit {
-                putLong(KEY_LAST_REVISION, snapshot.revision)
-                if (!viewerUserId.isNullOrEmpty()) putString(KEY_LAST_VIEWER, viewerUserId)
+            val current = LiveStatusPrefsState(
+                lastViewer = prefs.getString(KEY_LAST_VIEWER, null),
+                lastRevision = prefs.getLong(KEY_LAST_REVISION, 0L),
+            )
+            val transition = resolveLiveStatusTransition(current, viewerUserId, snapshot)
+            when (transition.action) {
+                LiveStatusApplyAction.IGNORE -> return false
+                LiveStatusApplyAction.DISMISS -> {
+                    prefs.edit { remove(KEY_LAST_REVISION).remove(KEY_LAST_VIEWER) }
+                    NotificationManagerCompat.from(context).cancel(LIVE_STATUS_TAG, LIVE_STATUS_ID)
+                    return true
+                }
+                LiveStatusApplyAction.POST -> {
+                    prefs.edit {
+                        putLong(KEY_LAST_REVISION, transition.nextPrefs.lastRevision)
+                        if (!transition.nextPrefs.lastViewer.isNullOrEmpty()) {
+                            putString(KEY_LAST_VIEWER, transition.nextPrefs.lastViewer)
+                        }
+                    }
+                }
             }
         }
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
         ensureChannel(context)
         val secret = runCatching { MobilePushStore(context).intentSecret() }.getOrNull() ?: return false
-        val primaryLink = snapshot.items.firstOrNull()?.deepLink ?: MOBILE_PUSH_OPEN_TASKS_DEEP_LINK
-        val primaryIntent = deepLinkIntent(context, viewerUserId, primaryLink, secret, LIVE_STATUS_ID)
-            ?: return false
-
         val copy = LiveStatusCopyStrings.from(context)
-        val title = formatLiveStatusTitle(snapshot, copy)
-        val rowLines = snapshot.items.map { formatLiveStatusRowLine(it, copy) }
-        val subText = formatLiveStatusSubText(snapshot, copy)
-        val collapsedText = formatLiveStatusCollapsedText(snapshot, rowLines, copy)
-        val expandedText = formatLiveStatusExpandedSummary(snapshot, rowLines, copy)
-        val accentColor = resolveLiveStatusAccentColor(snapshot)
+        val presentation = resolveLiveStatusPresentation(snapshot, copy)
+        val primaryIntent = deepLinkIntent(
+            context, viewerUserId, presentation.primaryDeepLink, secret, LIVE_STATUS_ID,
+        ) ?: return false
+
         val builder = NotificationCompat.Builder(context, LIVE_STATUS_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_alook_live_status)
-            .setContentTitle(title)
-            .setContentText(collapsedText)
+            .setContentTitle(presentation.title)
+            .setContentText(presentation.collapsedText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setColor(accentColor)
+            .setColor(presentation.accentColor)
             .setContentIntent(primaryIntent)
-        if (subText != null) builder.setSubText(subText)
+        if (presentation.subText != null) builder.setSubText(presentation.subText)
 
         if (Build.VERSION.SDK_INT >= 36) {
-            val chip = formatLiveStatusChipText(snapshot, copy)
-            if (chip.isNotEmpty()) builder.setShortCriticalText(chip)
+            if (presentation.chipText.isNotEmpty()) builder.setShortCriticalText(presentation.chipText)
             builder.setRequestPromotedOngoing(true)
             val style = NotificationCompat.BigTextStyle()
-                .setBigContentTitle(title)
-                .bigText(expandedText)
-            if (subText != null) style.setSummaryText(subText)
+                .setBigContentTitle(presentation.title)
+                .bigText(presentation.expandedText)
+            if (presentation.subText != null) style.setSummaryText(presentation.subText)
             builder.setStyle(style)
-        } else {
-            val inbox = NotificationCompat.InboxStyle().setBigContentTitle(title)
-            rowLines.take(2).forEach(inbox::addLine)
-            if (subText != null) inbox.setSummaryText(subText)
+        } else if (presentation.useInboxStyleLegacy) {
+            val inbox = NotificationCompat.InboxStyle().setBigContentTitle(presentation.title)
+            presentation.rowLines.take(2).forEach(inbox::addLine)
+            if (presentation.subText != null) inbox.setSummaryText(presentation.subText)
             builder.setStyle(inbox)
         }
 
-        val needsRow = snapshot.items.firstOrNull { it.kind == "needs_you" }
-        if (snapshot.needsYouCount > 0 && needsRow != null) {
-            deepLinkIntent(context, viewerUserId, needsRow.deepLink, secret, LIVE_STATUS_ID + 1)
+        presentation.reviewDeepLink?.let { reviewLink ->
+            deepLinkIntent(context, viewerUserId, reviewLink, secret, LIVE_STATUS_ID + 1)
                 ?.let { builder.addAction(0, copy.actionReview, it) }
         }
         deepLinkIntent(context, viewerUserId, MOBILE_PUSH_OPEN_TASKS_DEEP_LINK, secret, LIVE_STATUS_ID + 2)

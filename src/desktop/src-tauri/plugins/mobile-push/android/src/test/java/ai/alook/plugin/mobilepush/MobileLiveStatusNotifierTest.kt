@@ -84,27 +84,33 @@ class MobileLiveStatusNotifierTest {
         assertEquals("3 need", needsChip)
         assertTrue(needsChip.length <= LIVE_STATUS_CHIP_MAX_CHARS)
 
-        val taskChip = formatLiveStatusChipText(
-            snap.copy(liveCount = 0, needsYouCount = 0, tasksCount = 4),
+        // Ordinary-tasks-only zero-state dismisses Live Updates (empty chip).
+        val ordinaryTasksOnly = snap.copy(
+            liveCount = 0,
+            needsYouCount = 0,
+            tasksCount = 4,
+            items = listOf(snap.items[1]),
         )
-        assertEquals("4 task", taskChip)
-        assertTrue(taskChip.length <= LIVE_STATUS_CHIP_MAX_CHARS)
+        assertTrue(shouldDismissLiveStatusNotification(ordinaryTasksOnly))
+        assertEquals("", formatLiveStatusChipText(ordinaryTasksOnly))
 
         // Header names live bots cleanly; subText carries needs you count.
         assertEquals("2 live · Alli, Cecilia", formatLiveStatusTitle(snap))
         assertEquals("1 needs you", formatLiveStatusSubText(snap))
 
-        // BigTextStyle renders 2 clean full lines with zero "+1 more" truncation.
-        val rowLines = snap.items.map(::formatLiveStatusRowLine)
-        assertEquals("Alli · Review ready", rowLines[0])
-        assertEquals("Cecilia · Running checks", rowLines[1])
-        assertEquals("Alli · Review ready", formatLiveStatusCollapsedText(snap, rowLines))
-        assertEquals(
-            "Alli · Review ready\nCecilia · Running checks",
-            formatLiveStatusExpandedSummary(snap, rowLines),
-        )
-        assertFalse(formatLiveStatusCollapsedText(snap, rowLines).contains("+1 more"))
-        assertFalse(formatLiveStatusExpandedSummary(snap, rowLines).contains("+1 more"))
+        // Presentation filters strictly to needs_you rows (drops task filler row), zero "+1 more".
+        val presentation = resolveLiveStatusPresentation(snap)
+        assertEquals(listOf("Alli · Review ready"), presentation.rowLines)
+        assertEquals("Alli · Review ready", presentation.collapsedText)
+        assertEquals("Alli · Review ready", presentation.expandedText)
+        assertEquals("/c/channels/srv_1/ch_1?seq=12", presentation.primaryDeepLink)
+        assertEquals("/c/channels/srv_1/ch_1?seq=12", presentation.reviewDeepLink)
+        assertTrue(presentation.useInboxStyleLegacy)
+        assertFalse(presentation.collapsedText.contains("Cecilia"))
+        assertFalse(presentation.expandedText.contains("+1 more"))
+
+        // Home Widget still formats all row kinds via shared formatLiveStatusRowLine.
+        assertEquals("Cecilia · Running checks", formatLiveStatusRowLine(snap.items[1]))
 
         // Legacy N-1 long row titles tighten to 16 chars when subtitle is present, preserving the 36-char note.
         val legacyLongRowWithNote = MobileLiveStatusRow(
@@ -145,6 +151,7 @@ class MobileLiveStatusNotifierTest {
         assertEquals(LIVE_STATUS_AMBER_COLOR, resolveLiveStatusAccentColor(needsSnap))
 
         val normalSnap = parseMobileLiveStatusSnapshot(activeSnapshotJson(revision = 6, needsYouCount = 0))!!
+            .let { it.copy(items = it.items.filter { row -> row.kind != "needs_you" }) }
         assertEquals(LIVE_STATUS_EMERALD_COLOR, resolveLiveStatusAccentColor(normalSnap))
 
         // Monotonic revision guard drops stale active snapshots but always applies ended/viewer switches.
@@ -250,6 +257,12 @@ class MobileLiveStatusNotifierTest {
         )
 
         val snap = parseMobileLiveStatusSnapshot(activeSnapshotJson(subtitle = "Review ready"))!!
+        val runningOnly = snap.copy(
+            liveCount = 2,
+            needsYouCount = 0,
+            tasksCount = 3,
+            items = listOf(snap.items[1]),
+        )
         val locales = listOf(LiveStatusCopyStrings.ENGLISH, zhCn, zhTw, ja, ko)
         for (copy in locales) {
             val samples = listOf(
@@ -257,8 +270,6 @@ class MobileLiveStatusNotifierTest {
                 formatLiveStatusChipText(snap.copy(liveCount = 120), copy),
                 formatLiveStatusChipText(snap.copy(liveCount = 0, needsYouCount = 99, tasksCount = 99), copy),
                 formatLiveStatusChipText(snap.copy(liveCount = 0, needsYouCount = 120, tasksCount = 120), copy),
-                formatLiveStatusChipText(snap.copy(liveCount = 0, needsYouCount = 0, tasksCount = 99), copy),
-                formatLiveStatusChipText(snap.copy(liveCount = 0, needsYouCount = 0, tasksCount = 120), copy),
             )
             samples.forEach { chip ->
                 assertTrue("Chip '$chip' must be non-empty", chip.isNotEmpty())
@@ -268,8 +279,14 @@ class MobileLiveStatusNotifierTest {
             assertEquals(copy.chipLiveOverflow, samples[1])
             assertEquals(copy.chipNeed(99), samples[2])
             assertEquals(copy.chipNeedOverflow, samples[3])
-            assertEquals(copy.chipTask(99), samples[4])
-            assertEquals(copy.chipTaskOverflow, samples[5])
+
+            // Running-only drops filler rows and uses localized statusWorking without repeating title.
+            val runningPresentation = resolveLiveStatusPresentation(runningOnly, copy)
+            assertEquals(emptyList<String>(), runningPresentation.rowLines)
+            assertNull(runningPresentation.subText)
+            assertEquals(copy.statusWorking, runningPresentation.collapsedText)
+            assertEquals(copy.statusWorking, runningPresentation.expandedText)
+            assertFalse(runningPresentation.useInboxStyleLegacy)
 
             assertEquals(copy.statusReviewReady, localizeLiveStatusSubtitleToken("Review ready", copy))
             assertEquals(copy.statusBlocked, localizeLiveStatusSubtitleToken("Blocked", copy))
@@ -321,5 +338,199 @@ class MobileLiveStatusNotifierTest {
         assertTrue(syncWidgetSnapshotForLiveStatus(store, null, ended, clearWhenViewerMissing = true))
         assertNull(store.read())
         assertEquals(MobileWidgetDisplayMode.SignedOut, resolveMobileWidgetDisplayMode(store.read()))
+    }
+
+    @Test
+    fun enforcesNeedsYouOnlyRowsRunningOnlyCleanStatusAndSkewFallbacks() {
+        val needsOne = MobileLiveStatusRow(
+            kind = "needs_you",
+            title = "Alli",
+            subtitle = "Approve deploy",
+            deepLink = "/c/channels/srv_1/ch_1?seq=12",
+            accent = "amber",
+            updatedAtMs = 1_767_000_000_000L,
+        )
+        val needsTwo = MobileLiveStatusRow(
+            kind = "needs_you",
+            title = "Cecilia",
+            subtitle = "Confirm release",
+            deepLink = "/c/me/dm_2?seq=9",
+            accent = "amber",
+            updatedAtMs = 1_766_999_950_000L,
+        )
+        val ordinaryTask = MobileLiveStatusRow(
+            kind = "task",
+            title = "Madox",
+            subtitle = "Running checks",
+            deepLink = "/c/me/dm_3?seq=4",
+            accent = "green",
+            updatedAtMs = 1_766_999_900_000L,
+        )
+        val liveBotRow = MobileLiveStatusRow(
+            kind = "live_bot",
+            title = "Alli",
+            subtitle = "2 active",
+            deepLink = "/c/me/bots",
+            accent = "green",
+            updatedAtMs = 1_767_000_000_000L,
+        )
+        val base = MobileLiveStatusSnapshot(
+            version = 1,
+            revision = 10L,
+            updatedAtMs = 1_767_000_000_000L,
+            liveCount = 2,
+            tasksCount = 4,
+            needsYouCount = 3,
+            tasksGlyphState = "blocked_by_you",
+            phase = "active",
+            liveBots = listOf(MobileLiveStatusBot("b1", "Alli"), MobileLiveStatusBot("b2", "Cecilia")),
+            items = listOf(needsOne, needsTwo),
+        )
+
+        // Two needs_you rows with needsYouCount > items.size renders both cleanly with zero "+1 more".
+        val twoNeeds = resolveLiveStatusPresentation(base)
+        assertEquals("2 live · Alli, Cecilia", twoNeeds.title)
+        assertEquals("3 needs you", twoNeeds.subText)
+        assertEquals(listOf("Alli · Approve deploy", "Cecilia · Confirm release"), twoNeeds.rowLines)
+        assertEquals("Alli · Approve deploy\nCecilia · Confirm release", twoNeeds.expandedText)
+        assertEquals("/c/channels/srv_1/ch_1?seq=12", twoNeeds.primaryDeepLink)
+        assertEquals("/c/channels/srv_1/ch_1?seq=12", twoNeeds.reviewDeepLink)
+        assertEquals(LIVE_STATUS_AMBER_COLOR, twoNeeds.accentColor)
+        assertTrue(twoNeeds.useInboxStyleLegacy)
+
+        // Running-only with task/live_bot filler rows drops rows, hides tasksCount, and opens Tasks.
+        val runningWithTask = base.copy(
+            liveCount = 2,
+            tasksCount = 3,
+            needsYouCount = 0,
+            tasksGlyphState = "running",
+            liveBots = emptyList(),
+            items = listOf(ordinaryTask, liveBotRow),
+        )
+        assertFalse(shouldDismissLiveStatusNotification(runningWithTask))
+        val runPres = resolveLiveStatusPresentation(runningWithTask)
+        assertEquals("2 live", runPres.title)
+        assertNull(runPres.subText)
+        assertEquals(emptyList<String>(), runPres.rowLines)
+        assertEquals("Working", runPres.collapsedText)
+        assertEquals("Working", runPres.expandedText)
+        assertEquals("2 live", runPres.chipText)
+        assertEquals(LIVE_STATUS_EMERALD_COLOR, runPres.accentColor)
+        assertEquals(MOBILE_PUSH_OPEN_TASKS_DEEP_LINK, runPres.primaryDeepLink)
+        assertNull(runPres.reviewDeepLink)
+        assertFalse(runPres.useInboxStyleLegacy)
+
+        // Skew: needsYouCount > 0 with empty items stays active with statusReviewReady fallback (no title dup).
+        val needsEmptyItems = base.copy(
+            liveCount = 0,
+            tasksCount = 2,
+            needsYouCount = 2,
+            liveBots = emptyList(),
+            items = emptyList(),
+        )
+        assertFalse(shouldDismissLiveStatusNotification(needsEmptyItems))
+        val emptyItemsPres = resolveLiveStatusPresentation(needsEmptyItems)
+        assertEquals("2 needs you", emptyItemsPres.title)
+        assertNull(emptyItemsPres.subText)
+        assertEquals("Review ready", emptyItemsPres.collapsedText)
+        assertEquals("Review ready", emptyItemsPres.expandedText)
+        assertEquals("2 need", emptyItemsPres.chipText)
+        assertEquals(LIVE_STATUS_AMBER_COLOR, emptyItemsPres.accentColor)
+        assertEquals(MOBILE_PUSH_OPEN_TASKS_DEEP_LINK, emptyItemsPres.primaryDeepLink)
+        assertNull(emptyItemsPres.reviewDeepLink)
+        assertFalse(emptyItemsPres.useInboxStyleLegacy)
+
+        // Reverse skew: needsYouCount == 0 with a needs_you item must NOT falsely dismiss.
+        val reverseSkew = base.copy(
+            liveCount = 0,
+            tasksCount = 1,
+            needsYouCount = 0,
+            liveBots = emptyList(),
+            items = listOf(needsOne),
+        )
+        assertFalse(shouldDismissLiveStatusNotification(reverseSkew))
+        assertEquals(1, effectiveLiveStatusNeedsYouCount(reverseSkew))
+        val skewPres = resolveLiveStatusPresentation(reverseSkew)
+        assertEquals("1 needs you", skewPres.title)
+        assertEquals("1 need", skewPres.chipText)
+        assertEquals(LIVE_STATUS_AMBER_COLOR, skewPres.accentColor)
+        assertEquals("/c/channels/srv_1/ch_1?seq=12", skewPres.primaryDeepLink)
+        assertEquals("/c/channels/srv_1/ch_1?seq=12", skewPres.reviewDeepLink)
+    }
+
+    @Test
+    fun dismissesOrdinaryTasksOnlyBypassesRevisionSplitAllowsReentryAndKeepsWidgetIntact() {
+        val storage = LiveStatusTestWidgetStorage()
+        var now = 1_767_000_000_000L
+        val store = MobileWidgetSnapshotStore(storage) { now }
+        val activeFcm = parseMobileLiveStatusSnapshot(activeSnapshotJson(revision = 50L, subtitle = "Review ready"))!!
+        val ordinaryTasksOnlyFcm = activeFcm.copy(
+            revision = 51L,
+            liveCount = 0,
+            tasksCount = 3,
+            needsYouCount = 0,
+            tasksGlyphState = "running",
+            phase = "active",
+            liveBots = emptyList(),
+            items = listOf(activeFcm.items[1]),
+        )
+        val ordinaryTasksOnlyFg = ordinaryTasksOnlyFcm.copy(revision = 2L)
+        val reentryFg = activeFcm.copy(
+            revision = 1L,
+            liveCount = 1,
+            tasksCount = 1,
+            needsYouCount = 0,
+            tasksGlyphState = "running",
+            phase = "active",
+            items = listOf(activeFcm.items[1]),
+        )
+
+        // 1. Background FCM posts at rev=50 (even with null viewerUserId, never falsely dismisses).
+        assertFalse(shouldDismissLiveStatusNotification(activeFcm))
+        assertTrue(syncWidgetSnapshotForLiveStatus(store, "u1", activeFcm, clearWhenViewerMissing = false))
+        val afterFcm = resolveLiveStatusTransition(LiveStatusPrefsState(null, 0L), null, activeFcm)
+        assertEquals(LiveStatusApplyAction.POST, afterFcm.action)
+        assertEquals(50L, afterFcm.nextPrefs.lastRevision)
+
+        // 2. Background ordinary-tasks-only zero-state at rev=51 updates Home Widget to Active(tasks=3)
+        //    and dismisses Live Updates; foreground zero-state at rev=2 also bypasses FCM rev=50.
+        assertTrue(shouldDismissLiveStatusNotification(ordinaryTasksOnlyFcm))
+        assertTrue(shouldDismissLiveStatusNotification(ordinaryTasksOnlyFg))
+        assertTrue(shouldApplyLiveStatusUpdate("u1", 50L, "u1", ordinaryTasksOnlyFg))
+        now += 1_000L
+        assertTrue(syncWidgetSnapshotForLiveStatus(store, "u1", ordinaryTasksOnlyFcm, clearWhenViewerMissing = false))
+        assertEquals(
+            MobileWidgetDisplayMode.Active(ordinaryTasksOnlyFcm),
+            resolveMobileWidgetDisplayMode(store.read()),
+        )
+
+        val afterDismiss = resolveLiveStatusTransition(
+            LiveStatusPrefsState("u1", 50L),
+            "u1",
+            ordinaryTasksOnlyFg,
+        )
+        assertEquals(LiveStatusApplyAction.DISMISS, afterDismiss.action)
+        assertEquals(0L, afterDismiss.nextPrefs.lastRevision)
+        assertNull(afterDismiss.nextPrefs.lastViewer)
+        // Widget snapshot remains Active (never cleared to SignedOut or Empty on zero-state notification dismiss).
+        assertEquals(
+            MobileWidgetDisplayMode.Active(ordinaryTasksOnlyFcm),
+            resolveMobileWidgetDisplayMode(store.read()),
+        )
+
+        // 3. Subsequent foreground active re-entry at rev=1 is accepted because prefs were cleared.
+        val afterReentry = resolveLiveStatusTransition(afterDismiss.nextPrefs, "u1", reentryFg)
+        assertEquals(LiveStatusApplyAction.POST, afterReentry.action)
+        assertEquals(1L, afterReentry.nextPrefs.lastRevision)
+        assertEquals("u1", afterReentry.nextPrefs.lastViewer)
+
+        // 4. Stale active update while active is still dropped.
+        val staleActive = resolveLiveStatusTransition(
+            LiveStatusPrefsState("u1", 50L),
+            "u1",
+            reentryFg,
+        )
+        assertEquals(LiveStatusApplyAction.IGNORE, staleActive.action)
+        assertEquals(50L, staleActive.nextPrefs.lastRevision)
     }
 }
