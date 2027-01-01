@@ -1,10 +1,11 @@
 use crate::owner_auth::{
-    enforce_device_capacity, is_primary_account, now_unix_ms, runtime, validate_device_label,
-    validate_req_id, with_account_mut_opt, MAX_TRUSTED_DEVICES,
+    enforce_device_capacity, is_primary_account, now_unix_ms, revoke_device_in_acct,
+    validate_device_label, validate_req_id, with_account_mut_opt,
 };
+use crate::owner_auth::owner_auth_bridge::send_bridge_request;
 use crate::owner_auth::owner_auth_crypto::{
     decode_ed25519_pubkey, random_b64url, sign_device_cert, DeviceAllowedScopes,
-    TrustedDeviceRecord, OWNER_DEVICE_MAX_LIFETIME_MS,
+    OwnerRevocationList, TrustedDeviceRecord, OWNER_DEVICE_MAX_LIFETIME_MS,
 };
 use crate::owner_auth::owner_auth_keystore::{default_key_store, OwnerKeyStore};
 use serde_json::{json, Value};
@@ -16,7 +17,7 @@ const STAGED_QR_DEVICE_TTL_MS: u64 = 120_000;
 
 #[derive(Debug, Clone)]
 pub(super) struct StagedQrDevice {
-    pub(super) record: TrustedDeviceRecord,
+    pub(super) device_key_id: String,
     pub(super) expires_at: u64,
 }
 
@@ -77,14 +78,21 @@ pub(crate) fn stage_qr_device_in(
         if acct.devices.revoked_entries.iter().any(|r| r.key == device_key_id) {
             return Err("cannot approve a previously revoked device key".into());
         }
-        let active_count = acct.devices.trusted_devices.iter()
-            .filter(|d| d.expires_at > now_ms && d.device_key_id != device_key_id)
-            .count();
-        if active_count >= MAX_TRUSTED_DEVICES {
-            return Err(
-                "trusted devices capacity exceeded (max 64); remove an existing device first".into(),
-            );
-        }
+        // Cryptographic signing is the point of no return: persist the device to disk before
+        // returning the signed cert so crashes or missed commits can never create a ghost device.
+        let (cert, stage_id) = acct.transact_devices(|acct| {
+            enforce_device_capacity(&mut acct.devices, Some(&device_key_id), now_ms)?;
+            let cert = sign_device_cert(
+                &acct.identity.key_pair, &acct.identity.key_id, &acct.identity.owner_user_id,
+                device_pub_key.trim(), &clean_label, &scopes,
+                now_ms, now_ms.saturating_add(OWNER_DEVICE_MAX_LIFETIME_MS), None, now_ms,
+            )?;
+            let stage_id = random_b64url(16)?;
+            acct.devices.is_primary = true;
+            acct.devices.trusted_devices.push(TrustedDeviceRecord::from_cert(&cert, now_ms, now_ms, 0));
+            acct.save_devices()?;
+            Ok((cert, stage_id))
+        })?;
         acct.staged_qr_devices.retain(|_, s| s.expires_at > now_ms);
         if acct.staged_qr_devices.len() >= MAX_STAGED_QR_DEVICES {
             if let Some(oldest) = acct.staged_qr_devices.iter()
@@ -94,14 +102,8 @@ pub(crate) fn stage_qr_device_in(
                 acct.staged_qr_devices.remove(&oldest);
             }
         }
-        let cert = sign_device_cert(
-            &acct.identity.key_pair, &acct.identity.key_id, &acct.identity.owner_user_id,
-            device_pub_key.trim(), &clean_label, &scopes,
-            now_ms, now_ms.saturating_add(OWNER_DEVICE_MAX_LIFETIME_MS), None, now_ms,
-        )?;
-        let stage_id = random_b64url(16)?;
         acct.staged_qr_devices.insert(stage_id.clone(), StagedQrDevice {
-            record: TrustedDeviceRecord::from_cert(&cert, now_ms, now_ms, 0),
+            device_key_id: cert.device_key_id.clone(),
             expires_at: now_ms.saturating_add(STAGED_QR_DEVICE_TTL_MS),
         });
         Ok(json!({
@@ -120,24 +122,39 @@ pub(crate) fn commit_qr_device_in(
         acct.staged_qr_devices.retain(|_, s| s.expires_at > now_ms);
         let Some(staged) = acct.staged_qr_devices.remove(id) else { return Ok(false); };
         if !is_primary_account(&acct.devices)
-            || acct.devices.revoked_entries.iter().any(|r| r.key == staged.record.device_key_id)
+            || acct.devices.revoked_entries.iter().any(|r| r.key == staged.device_key_id)
         {
             return Ok(false);
         }
-        enforce_device_capacity(&mut acct.devices, Some(&staged.record.device_key_id), now_ms)?;
-        acct.devices.is_primary = true;
-        acct.devices.trusted_devices.push(staged.record);
-        acct.save_devices()?;
-        Ok(true)
+        Ok(acct.devices.trusted_devices.iter().any(|d| d.device_key_id == staged.device_key_id))
     })?.ok_or_else(|| "device protection is not enabled on this computer".to_string())
 }
 
-pub(crate) fn discard_qr_device_in(dir: &Path, owner_user_id: &str, stage_id: &str) -> bool {
+pub(crate) fn discard_qr_device_in(
+    dir: &Path, owner_user_id: &str, stage_id: &str, store: &dyn OwnerKeyStore, now_ms: u64,
+) -> Result<Option<OwnerRevocationList>, String> {
     let id = stage_id.trim();
-    if id.is_empty() { return false; }
-    let mut accounts = runtime().write().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(acct) = accounts.get_mut(&(dir.to_path_buf(), owner_user_id.to_string())) else { return false };
-    acct.staged_qr_devices.remove(id).is_some()
+    if id.is_empty() || id.len() > 128 { return Ok(None); }
+    let Some(res) = with_account_mut_opt(dir, owner_user_id, store, false, |acct| {
+        let Some(device_key_id) = acct.staged_qr_devices.get(id).map(|s| s.device_key_id.clone()) else {
+            acct.staged_qr_devices.retain(|_, s| s.expires_at > now_ms);
+            return Ok(None);
+        };
+        if !is_primary_account(&acct.devices) {
+            acct.staged_qr_devices.remove(id);
+            acct.staged_qr_devices.retain(|_, s| s.expires_at > now_ms);
+            return Ok(None);
+        }
+        // A root-signed cert was already emitted during stage: atomically revoke and persist it
+        // so an intercepted or server-retained cert can never remain an invisible ghost device.
+        let list = revoke_device_in_acct(acct, &device_key_id, now_ms)?;
+        acct.staged_qr_devices.remove(id);
+        acct.staged_qr_devices.retain(|_, s| s.expires_at > now_ms);
+        Ok(Some(list))
+    })? else {
+        return Ok(None);
+    };
+    Ok(res)
 }
 
 #[tauri::command]
@@ -171,6 +188,16 @@ pub async fn owner_auth_commit_qr_device(window: WebviewWindow, stage_id: String
 #[tauri::command]
 pub async fn owner_auth_discard_qr_device(window: WebviewWindow, stage_id: String) -> Result<Value, String> {
     let ctx = CmdCtx::guard(&window)?;
-    let discarded = ctx.run_blocking(move |d, o| Ok(discard_qr_device_in(&d, &o, &stage_id))).await?;
-    Ok(json!({ "discarded": discarded }))
+    let revoked_crl = ctx.run_blocking(move |d, o| {
+        discard_qr_device_in(&d, &o, &stage_id, default_key_store(), now_unix_ms())
+    }).await?;
+    if let Some(list) = revoked_crl {
+        if let Some(t) = crate::local_bridge::resolve_bridge_target(Some(&ctx.owner_id)) {
+            let _ = send_bridge_request(
+                &t, "POST", "/v1/owner-trust/revoke", Some(&json!({ "revocationList": list })), &[],
+            ).await;
+        }
+        return Ok(json!({ "discarded": true }));
+    }
+    Ok(json!({ "discarded": false }))
 }

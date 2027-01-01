@@ -164,12 +164,14 @@ function installMemoryLocalStorage() {
 }
 
 function createDesktopStageSimulator(root: OwnerKeyFixture, ownerUserId: string) {
-  const staged = new Map<string, OwnerDeviceCert>()
+  const staged = new Map<string, string>()
   const committed: OwnerDeviceCert[] = []
+  const revoked = new Set<string>()
+  let revocationRev = 2
   let seq = 0
   const invoke = async (cmd: string, args?: Record<string, unknown>) => {
     if (cmd === "owner_auth_get_state") {
-      const signed = await root.makeSignedInventory("Mac", 2, committed.map((c) => ({
+      const signed = await root.makeSignedInventory("Mac", revocationRev, committed.map((c) => ({
         deviceKeyId: c.deviceKeyId,
         devicePubKey: c.devicePubKey,
         deviceLabel: c.deviceLabel,
@@ -182,43 +184,55 @@ function createDesktopStageSimulator(root: OwnerKeyFixture, ownerUserId: string)
         lastRenewedAt: c.issuedAt,
         lastActiveAt: c.issuedAt,
       })))
-      return { ...signed.desktopState, isPrimary: true }
+      const revocationList = await root.signCrl(revocationRev, [...revoked])
+      return { ...signed.desktopState, revocationList, isPrimary: true }
     }
     if (cmd === "owner_auth_stage_qr_device") {
       const req = args as { devicePubKey: string; deviceLabel: string }
       const rawDev = base64UrlToBytes(req.devicePubKey)!
+      const deviceKeyId = await computeOwnerKeyId(rawDev)
+      if (revoked.has(deviceKeyId)) throw new Error("cannot approve a previously revoked device key")
       const cert = await root.issueCert({
         ownerUserId,
         devicePubKey: req.devicePubKey,
-        deviceKeyId: await computeOwnerKeyId(rawDev),
+        deviceKeyId,
         deviceLabel: req.deviceLabel,
       })
+      const existingIdx = committed.findIndex((c) => c.deviceKeyId === deviceKeyId)
+      if (existingIdx >= 0) committed.splice(existingIdx, 1)
+      committed.push(cert)
       const stageId = `stage_${++seq}_${"a".repeat(16)}`
-      staged.set(stageId, cert)
+      staged.set(stageId, deviceKeyId)
       return {
         status: "staged",
         stageId,
         cert,
         ownerRootPubKey: root.pubKey,
         rootKeyId: root.keyId,
-        minRevocationRev: 2,
+        minRevocationRev: revocationRev,
       }
     }
     if (cmd === "owner_auth_commit_qr_device") {
       const stageId = (args as { stageId: string }).stageId
-      const cert = staged.get(stageId)
+      const keyId = staged.get(stageId)
       staged.delete(stageId)
-      if (cert) committed.push(cert)
-      return { status: "committed", committed: Boolean(cert) }
+      const present = Boolean(keyId && !revoked.has(keyId) && committed.some((c) => c.deviceKeyId === keyId))
+      return { status: "committed", committed: present }
     }
     if (cmd === "owner_auth_discard_qr_device") {
       const stageId = (args as { stageId: string }).stageId
-      const existed = staged.delete(stageId)
-      return { status: "discarded", discarded: existed }
+      const keyId = staged.get(stageId)
+      staged.delete(stageId)
+      if (!keyId) return { status: "discarded", discarded: false }
+      const idx = committed.findIndex((c) => c.deviceKeyId === keyId)
+      if (idx >= 0) committed.splice(idx, 1)
+      revoked.add(keyId)
+      revocationRev += 1
+      return { status: "discarded", discarded: true }
     }
     return null
   }
-  return { invoke, staged, committed }
+  return { invoke, staged, committed, revoked, getRevocationRev: () => revocationRev }
 }
 
 describe("qr-device-cert zero-trust cryptographic loop & red-team boundaries", () => {
@@ -278,8 +292,8 @@ describe("qr-device-cert zero-trust cryptographic loop & red-team boundaries", (
       deviceLabel: fwdClaim!.deviceLabel,
       reqMac: fwdClaim!.reqMac,
       sendDecision: async (bundle) => {
-        // Before /decision finishes, 0 devices committed to disk!
-        expect(sim.committed).toHaveLength(0)
+        // Stage already persisted the trusted device before signing (zero ghost certs on crash).
+        expect(sim.committed).toHaveLength(1)
         transmittedBundle = bundle
         return { ok: true, approved: true }
       },
@@ -581,44 +595,54 @@ describe("qr-device-cert zero-trust cryptographic loop & red-team boundaries", (
     await discardPendingDeviceIdentity(p3!.deviceKeyId)
     expect(storeMap.has(`pending:${p1!.deviceKeyId}`)).toBe(false)
 
-    // P1-2: Decision returns not-ok -> discard called, 0 ghost devices committed!
+    // P1-2: Decision returns not-ok -> discard revokes staged device, 0 ghost devices remain!
     mocks.isTauri.mockReturnValue(true)
     mocks.isDesktop.mockReturnValue(true)
     mocks.tauriInvoke.mockImplementation(sim.invoke)
-    const reqMac = await computeQrCertReqMac(qrSecret, {
-      qrToken,
-      devicePubKey: p1!.devicePubKey,
-      deviceLabel: "Safari on iPhone",
-    })
+    const makeClaimKey = async (label: string) => {
+      const prep = await preparePendingDeviceIdentity(label)
+      await discardPendingDeviceIdentity(prep!.deviceKeyId)
+      const mac = await computeQrCertReqMac(qrSecret, {
+        qrToken,
+        devicePubKey: prep!.devicePubKey,
+        deviceLabel: label,
+      })
+      return { ...prep!, reqMac: mac }
+    }
+    const failKey = await makeClaimKey("Safari on iPhone")
     const failedRes = await approveWithQrDeviceCert({
       qrToken,
       qrSecret,
-      devicePubKey: p1!.devicePubKey,
+      devicePubKey: failKey.devicePubKey,
       deviceLabel: "Safari on iPhone",
-      reqMac,
+      reqMac: failKey.reqMac,
       sendDecision: async () => ({ ok: false, approved: false }),
       isAborted: () => false,
     })
     expect(failedRes).toEqual({ ok: false, approved: false })
     expect(sim.committed).toHaveLength(0)
     expect(sim.staged.size).toBe(0)
+    expect(sim.revoked.has(failKey.deviceKeyId)).toBe(true)
 
-    // Decision throws -> discard called, error propagated, 0 ghost devices
+    // Decision throws -> discard revokes staged device, error propagated, 0 ghost devices
+    const throwKey = await makeClaimKey("Safari on iPhone")
     await expect(
       approveWithQrDeviceCert({
         qrToken,
         qrSecret,
-        devicePubKey: p1!.devicePubKey,
+        devicePubKey: throwKey.devicePubKey,
         deviceLabel: "Safari on iPhone",
-        reqMac,
+        reqMac: throwKey.reqMac,
         sendDecision: async () => { throw new Error("network_boom") },
         isAborted: () => false,
       }),
     ).rejects.toThrow("network_boom")
     expect(sim.committed).toHaveLength(0)
     expect(sim.staged.size).toBe(0)
+    expect(sim.revoked.has(throwKey.deviceKeyId)).toBe(true)
 
-    // Aborted after stage -> discard called, sendDecision never called
+    // Aborted after stage -> discard revokes staged device, sendDecision never called
+    const abortKey = await makeClaimKey("Safari on iPhone")
     let aborted = false
     const sendSpy = vi.fn(async () => ({ ok: true, approved: true }))
     mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
@@ -629,25 +653,27 @@ describe("qr-device-cert zero-trust cryptographic loop & red-team boundaries", (
     expect(await approveWithQrDeviceCert({
       qrToken,
       qrSecret,
-      devicePubKey: p1!.devicePubKey,
+      devicePubKey: abortKey.devicePubKey,
       deviceLabel: "Safari on iPhone",
-      reqMac,
+      reqMac: abortKey.reqMac,
       sendDecision: sendSpy,
       isAborted: () => aborted,
     })).toBeNull()
     expect(sendSpy).not.toHaveBeenCalled()
     expect(sim.committed).toHaveLength(0)
     expect(sim.staged.size).toBe(0)
+    expect(sim.revoked.has(abortKey.deviceKeyId)).toBe(true)
 
     // P1-2: If dialog closes (isAborted -> true) AFTER sendDecision approves, Desktop MUST STILL commit!
+    const okKey = await makeClaimKey("Safari on iPhone")
     mocks.tauriInvoke.mockImplementation(sim.invoke)
     let abortedMidDecision = false
     const midRes = await approveWithQrDeviceCert({
       qrToken,
       qrSecret,
-      devicePubKey: p1!.devicePubKey,
+      devicePubKey: okKey.devicePubKey,
       deviceLabel: "Safari on iPhone",
-      reqMac,
+      reqMac: okKey.reqMac,
       sendDecision: async () => {
         abortedMidDecision = true
         return { ok: true, approved: true }
@@ -666,9 +692,9 @@ describe("qr-device-cert zero-trust cryptographic loop & red-team boundaries", (
     const commitErrRes = await approveWithQrDeviceCert({
       qrToken,
       qrSecret,
-      devicePubKey: p1!.devicePubKey,
+      devicePubKey: okKey.devicePubKey,
       deviceLabel: "Safari on iPhone",
-      reqMac,
+      reqMac: okKey.reqMac,
       sendDecision: async () => ({ ok: true, approved: true }),
       isAborted: () => false,
     })
@@ -688,23 +714,24 @@ describe("qr-device-cert zero-trust cryptographic loop & red-team boundaries", (
     expect(await approveWithQrDeviceCert({
       qrToken,
       qrSecret,
-      devicePubKey: p1!.devicePubKey,
+      devicePubKey: okKey.devicePubKey,
       deviceLabel: "Safari on iPhone",
-      reqMac,
+      reqMac: okKey.reqMac,
       sendDecision: async () => ({ ok: true, approved: true }),
       isAborted: () => false,
     })).toEqual({ ok: true, approved: true })
 
-    // P1-3: 400 temporarily_unavailable on cert-bearing /decision discards staged device & retries once without bundle
+    // P1-3: 400 temporarily_unavailable on cert-bearing /decision revokes staged device & retries once without bundle
     sim.staged.clear()
     mocks.tauriInvoke.mockImplementation(sim.invoke)
+    const fallbackKey = await makeClaimKey("Safari on iPhone")
     const fallbackBundles: unknown[] = []
     const fallbackRes = await approveWithQrDeviceCert({
       qrToken,
       qrSecret,
-      devicePubKey: p1!.devicePubKey,
+      devicePubKey: fallbackKey.devicePubKey,
       deviceLabel: "Safari on iPhone",
-      reqMac,
+      reqMac: fallbackKey.reqMac,
       sendDecision: async (bundle) => {
         fallbackBundles.push(bundle)
         if (bundle) return { ok: false, approved: false, status: 400, code: "temporarily_unavailable" }
@@ -718,6 +745,7 @@ describe("qr-device-cert zero-trust cryptographic loop & red-team boundaries", (
     expect(fallbackBundles[1]).toBeUndefined()
     expect(sim.staged.size).toBe(0)
     expect(sim.committed).toHaveLength(1)
+    expect(sim.revoked.has(fallbackKey.deviceKeyId)).toBe(true)
     expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         name: "owner_auth.qr_cert_issue",
@@ -727,6 +755,7 @@ describe("qr-device-cert zero-trust cryptographic loop & red-team boundaries", (
     )
 
     // P1-3: Bounded single retry stops if aborted before fallback retry
+    const abort400Key = await makeClaimKey("Safari on iPhone")
     let abortedOn400 = false
     const abortedFallbackSpy = vi.fn(async () => {
       abortedOn400 = true
@@ -735,14 +764,15 @@ describe("qr-device-cert zero-trust cryptographic loop & red-team boundaries", (
     expect(await approveWithQrDeviceCert({
       qrToken,
       qrSecret,
-      devicePubKey: p1!.devicePubKey,
+      devicePubKey: abort400Key.devicePubKey,
       deviceLabel: "Safari on iPhone",
-      reqMac,
+      reqMac: abort400Key.reqMac,
       sendDecision: abortedFallbackSpy,
       isAborted: () => abortedOn400,
     })).toBeNull()
     expect(abortedFallbackSpy).toHaveBeenCalledTimes(1)
     expect(sim.staged.size).toBe(0)
+    expect(sim.revoked.has(abort400Key.deviceKeyId)).toBe(true)
   })
 
   it("gracefully degrades for non-primary/cancelled/error/no-secret/IDB and detects labels", async () => {
@@ -953,5 +983,126 @@ describe("qr-device-cert zero-trust cryptographic loop & red-team boundaries", (
       vi.stubGlobal("navigator", { userAgent: c.ua })
       expect(detectQrDeviceLabel()).toBe(c.expected)
     }
+  })
+
+  it("syncs bumped CRL to cloud when discardQrDeviceOnDesktop revokes a failed QR approval", async () => {
+    const ownerUserId = "owner_discard_sync"
+    const root = await createOwnerKeyFixture(ownerUserId)
+    const sim = createDesktopStageSimulator(root, ownerUserId)
+    const qrToken = "D".repeat(43)
+    const qrSecret = "E".repeat(43)
+    mocks.isTauri.mockReturnValue(true)
+    mocks.isDesktop.mockReturnValue(true)
+    mocks.tauriInvoke.mockImplementation(sim.invoke)
+
+    const p400 = await preparePendingDeviceIdentity("iPhone 400")
+    const reqMac400 = await computeQrCertReqMac(qrSecret, {
+      qrToken,
+      devicePubKey: p400!.devicePubKey,
+      deviceLabel: "iPhone 400",
+    })
+    mocks.putOwnerSecurityInventory.mockClear()
+    const fallbackRes = await approveWithQrDeviceCert({
+      qrToken,
+      qrSecret,
+      devicePubKey: p400!.devicePubKey,
+      deviceLabel: "iPhone 400",
+      reqMac: reqMac400,
+      sendDecision: async (bundle) =>
+        bundle
+          ? { ok: false, approved: false, status: 400, code: "temporarily_unavailable" }
+          : { ok: true, approved: true, status: 200 },
+      isAborted: () => false,
+    })
+    expect(fallbackRes).toEqual({ ok: true, approved: true, status: 200 })
+    await vi.waitFor(() => {
+      expect(mocks.putOwnerSecurityInventory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          revocationRev: 3,
+          revocationList: expect.objectContaining({
+            rev: 3,
+            revokedKeyIds: expect.arrayContaining([p400!.deviceKeyId]),
+          }),
+          trustedDevices: [],
+        }),
+      )
+    })
+
+    const p500 = await preparePendingDeviceIdentity("iPhone 500")
+    const reqMac500 = await computeQrCertReqMac(qrSecret, {
+      qrToken,
+      devicePubKey: p500!.devicePubKey,
+      deviceLabel: "iPhone 500",
+    })
+    mocks.putOwnerSecurityInventory.mockClear()
+    const fail500Res = await approveWithQrDeviceCert({
+      qrToken,
+      qrSecret,
+      devicePubKey: p500!.devicePubKey,
+      deviceLabel: "iPhone 500",
+      reqMac: reqMac500,
+      sendDecision: async () => ({ ok: false, approved: false, status: 500 }),
+      isAborted: () => false,
+    })
+    expect(fail500Res).toEqual({ ok: false, approved: false, status: 500 })
+    await vi.waitFor(() => {
+      expect(mocks.putOwnerSecurityInventory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          revocationRev: 4,
+          revocationList: expect.objectContaining({
+            rev: 4,
+            revokedKeyIds: expect.arrayContaining([p400!.deviceKeyId, p500!.deviceKeyId]),
+          }),
+          trustedDevices: [],
+        }),
+      )
+    })
+
+    // When discard returns false (nothing revoked) or rejects, cloud inventory sync is skipped cleanly.
+    const pNoop = await preparePendingDeviceIdentity("iPhone Noop")
+    const reqMacNoop = await computeQrCertReqMac(qrSecret, {
+      qrToken,
+      devicePubKey: pNoop!.devicePubKey,
+      deviceLabel: "iPhone Noop",
+    })
+    mocks.putOwnerSecurityInventory.mockClear()
+    mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "owner_auth_discard_qr_device") return { discarded: false }
+      return sim.invoke(cmd, args)
+    })
+    await approveWithQrDeviceCert({
+      qrToken,
+      qrSecret,
+      devicePubKey: pNoop!.devicePubKey,
+      deviceLabel: "iPhone Noop",
+      reqMac: reqMacNoop,
+      sendDecision: async () => ({ ok: false, approved: false, status: 500 }),
+      isAborted: () => false,
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(mocks.putOwnerSecurityInventory).not.toHaveBeenCalled()
+
+    const pErr = await preparePendingDeviceIdentity("iPhone Discard Err")
+    const reqMacErr = await computeQrCertReqMac(qrSecret, {
+      qrToken,
+      devicePubKey: pErr!.devicePubKey,
+      deviceLabel: "iPhone Discard Err",
+    })
+    mocks.tauriInvoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "owner_auth_discard_qr_device") throw new Error("discard_ipc_boom")
+      return sim.invoke(cmd, args)
+    })
+    mocks.trackAnalyticsEvent.mockImplementationOnce(() => { throw new Error("telemetry_boom") })
+    await approveWithQrDeviceCert({
+      qrToken,
+      qrSecret,
+      devicePubKey: pErr!.devicePubKey,
+      deviceLabel: "iPhone Discard Err",
+      reqMac: reqMacErr,
+      sendDecision: async () => ({ ok: false, approved: false, status: 500 }),
+      isAborted: () => false,
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(mocks.putOwnerSecurityInventory).not.toHaveBeenCalled()
   })
 })

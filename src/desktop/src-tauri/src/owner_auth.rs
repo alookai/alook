@@ -1,5 +1,5 @@
 #[path = "owner_auth_bridge.rs"]
-mod owner_auth_bridge;
+pub(super) mod owner_auth_bridge;
 #[path = "owner_auth_crypto.rs"]
 pub(super) mod owner_auth_crypto;
 #[path = "owner_auth_keystore.rs"]
@@ -105,6 +105,16 @@ impl AccountRuntime {
         let bytes = serde_json::to_vec(&SignedDevicesFile { state: self.devices.clone(), sig })
             .map_err(|e| e.to_string())?;
         crate::managed_runtime::write_private_bytes_atomic(&self.devices_path, &bytes)
+    }
+
+    pub(super) fn transact_devices<T>(
+        &mut self, f: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let prev = self.devices.clone();
+        match f(self) {
+            Ok(out) => Ok(out),
+            Err(err) => { self.devices = prev; Err(err) }
+        }
     }
 }
 
@@ -577,12 +587,10 @@ pub(crate) fn lookup_device_label_in(
     })?.flatten())
 }
 
-pub(crate) fn revoke_device_in(
-    dir: &Path, owner_user_id: &str, device_key_id: &str, store: &dyn OwnerKeyStore, now_ms: u64,
-) -> Result<(OwnerRevocationList, Vec<TrustedDeviceRecord>, u64), String> {
-    let key_id = device_key_id.trim();
-    if !is_valid_b64url(key_id, KEY_ID_B64_LEN, KEY_ID_B64_LEN) { return Err("invalid deviceKeyId".into()); }
-    with_account_mut(dir, owner_user_id, store, |acct| {
+pub(super) fn revoke_device_in_acct(
+    acct: &mut AccountRuntime, key_id: &str, now_ms: u64,
+) -> Result<OwnerRevocationList, String> {
+    acct.transact_devices(|acct| {
         let removed_exp = acct.devices.trusted_devices.iter().find(|d| d.device_key_id == key_id)
             .map(|d| d.expires_at).unwrap_or_else(|| now_ms.saturating_add(OWNER_DEVICE_CERT_MAX_TTL_MS));
         acct.devices.trusted_devices.retain(|d| d.device_key_id != key_id);
@@ -596,11 +604,23 @@ pub(crate) fn revoke_device_in(
         acct.devices.revocation_rev = acct.devices.revocation_rev.checked_add(1).ok_or("revocationRev overflow")?;
         let ids: Vec<String> = acct.devices.revoked_entries.iter().map(|r| r.key.clone()).collect();
         let list = sign_revocation_list(
-            &acct.identity.key_pair, &acct.identity.key_id, owner_user_id, acct.devices.revocation_rev, &ids, now_ms,
+            &acct.identity.key_pair, &acct.identity.key_id, &acct.identity.owner_user_id,
+            acct.devices.revocation_rev, &ids, now_ms,
         ).map_err(|e| tag_err("crl_refresh_failed", e))?;
         acct.devices.is_primary = true;
         acct.devices.cached_revocation_list = Some(list.clone());
         acct.save_devices().map_err(|e| tag_err("crl_refresh_failed", e))?;
+        Ok(list)
+    })
+}
+
+pub(crate) fn revoke_device_in(
+    dir: &Path, owner_user_id: &str, device_key_id: &str, store: &dyn OwnerKeyStore, now_ms: u64,
+) -> Result<(OwnerRevocationList, Vec<TrustedDeviceRecord>, u64), String> {
+    let key_id = device_key_id.trim();
+    if !is_valid_b64url(key_id, KEY_ID_B64_LEN, KEY_ID_B64_LEN) { return Err("invalid deviceKeyId".into()); }
+    with_account_mut(dir, owner_user_id, store, |acct| {
+        let list = revoke_device_in_acct(acct, key_id, now_ms)?;
         Ok((list, acct.devices.trusted_devices.clone(), acct.devices.revocation_rev))
     })
 }

@@ -91,7 +91,7 @@ export async function prepareForwardQrClaimCert(
 export const discardPendingQrDeviceKey = (deviceKeyId: string | undefined): Promise<void> =>
   discardPendingDeviceIdentity(deviceKeyId)
 
-async function syncDesktopInventoryAfterQrCommit(): Promise<void> {
+async function syncDesktopInventoryAfterQrChange(): Promise<void> {
   try {
     const { webInternalTransport } = await import("@/lib/alook-sdk")
     const server = await webInternalTransport
@@ -106,10 +106,19 @@ async function syncDesktopInventoryAfterQrCommit(): Promise<void> {
   }
 }
 
+async function discardAndSyncQrDevice(stageId: string): Promise<void> {
+  try {
+    const discarded = await discardQrDeviceOnDesktop(stageId)
+    if (discarded) await syncDesktopInventoryAfterQrChange()
+  } catch {
+    // Best-effort revocation + CRL sync; local devices store remains authoritative.
+  }
+}
+
 /**
  * Stage -> decision -> commit/discard orchestrator for Forward Mobile Handoff QR approval.
- * Verifies out-of-band `reqMac` before calling Rust, attaches `respMac`, and commits to disk
- * ONLY after the API decision succeeds — guaranteeing zero ghost trusted devices.
+ * Verifies out-of-band `reqMac` before calling Rust, attaches `respMac`, and relies on Rust
+ * persisting the trusted device before signing and revoking + syncing CRL on discard.
  */
 export async function approveWithQrDeviceCert<
   T extends { ok: boolean; approved: boolean; status?: number; code?: string },
@@ -168,7 +177,7 @@ export async function approveWithQrDeviceCert<
       }
     } catch (error) {
       if (stageId) {
-        void discardQrDeviceOnDesktop(stageId).catch(() => {})
+        void discardAndSyncQrDevice(stageId)
         stageId = null
       }
       const code = error instanceof Error && /^[a-z][a-z0-9_]{0,39}$/.test(error.message)
@@ -180,14 +189,14 @@ export async function approveWithQrDeviceCert<
   }
 
   if (isAborted()) {
-    if (stageId) void discardQrDeviceOnDesktop(stageId).catch(() => {})
+    if (stageId) void discardAndSyncQrDevice(stageId)
     return null
   }
   try {
     let result = await sendDecision(bundle)
     if (bundle && !result.ok && result.status === 400 && result.code === "temporarily_unavailable") {
       if (stageId) {
-        void discardQrDeviceOnDesktop(stageId).catch(() => {})
+        void discardAndSyncQrDevice(stageId)
         stageId = null
       }
       trackQrCert("owner_auth.qr_cert_issue", startedAt, "error", "api_schema_fallback")
@@ -202,18 +211,18 @@ export async function approveWithQrDeviceCert<
             trackQrCert("owner_auth.qr_cert_issue", startedAt, "error", "desktop_commit_failed")
           } else {
             trackQrCert("owner_auth.qr_cert_issue", startedAt, "ok")
-            void syncDesktopInventoryAfterQrCommit()
+            void syncDesktopInventoryAfterQrChange()
           }
         } catch {
           trackQrCert("owner_auth.qr_cert_issue", startedAt, "error", "desktop_commit_failed")
         }
       } else {
-        void discardQrDeviceOnDesktop(stageId).catch(() => {})
+        void discardAndSyncQrDevice(stageId)
       }
     }
     return result
   } catch (error) {
-    if (stageId) void discardQrDeviceOnDesktop(stageId).catch(() => {})
+    if (stageId) void discardAndSyncQrDevice(stageId)
     throw error
   }
 }
