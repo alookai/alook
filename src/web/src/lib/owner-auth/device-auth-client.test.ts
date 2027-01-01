@@ -565,6 +565,7 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
       pakeA: "A".repeat(87),
     })).toBe(false)
 
+    const fakeCertNow = Date.now()
     const fakeCert: OwnerDeviceCert = {
       v: 1,
       ownerUserId: "u-1",
@@ -572,10 +573,10 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
       devicePubKey: root.pubKey,
       deviceLabel: "Web 2",
       allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
-      issuedAt: Date.now(),
-      expiresAt: Date.now() + OWNER_DEVICE_CERT_MAX_TTL_MS,
-      enrolledAt: Date.now(),
-      maxLifetimeExp: Date.now() + OWNER_DEVICE_MAX_LIFETIME_MS,
+      issuedAt: fakeCertNow,
+      expiresAt: fakeCertNow + OWNER_DEVICE_CERT_MAX_TTL_MS,
+      enrolledAt: fakeCertNow,
+      maxLifetimeExp: fakeCertNow + OWNER_DEVICE_MAX_LIFETIME_MS,
       issuerKeyId: root.keyId,
       issuerSig: "A".repeat(86),
     }
