@@ -253,7 +253,13 @@ export function DaemonUpdateRailAlert({
       : m.community_shell_rail_machine_update_open()
 
   return (
-    <Popover open={effectiveOpen} onOpenChange={handleOpenChange} modal={false} dismissOutside={isMobile}>
+    <Popover
+      open={effectiveOpen}
+      onOpenChange={handleOpenChange}
+      modal={false}
+      dismissOutside={isMobile}
+      keepOpenOnModalOverlay
+    >
       <Tooltip disabled={effectiveOpen}>
         <TooltipTrigger
           render={(

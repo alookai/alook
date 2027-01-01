@@ -397,8 +397,8 @@ describe("createDynamicPartnerDecorations", () => {
       expect(view.container.querySelector("img")?.getAttribute("src")).toBe(
         "blob:https://alook.ai/theme-dark",
       )
+      expect(mockMediaCache.retainUrl).toHaveBeenCalledWith("blob:https://alook.ai/theme-dark")
     })
-    expect(mockMediaCache.retainUrl).toHaveBeenCalledWith("blob:https://alook.ai/theme-dark")
     expect(releaseDark).not.toHaveBeenCalled()
 
     // Unmount releases dark blob lease

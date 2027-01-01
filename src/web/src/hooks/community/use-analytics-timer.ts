@@ -6,6 +6,7 @@ import {
   analyticsNowMs,
   cancelAnalyticsTimer,
   finishAnalyticsTimer,
+  isAnalyticsTimerFetchReady,
   markAnalyticsTimerPhase,
   peekAnalyticsTimerToken,
   trackAnalyticsEvent,
@@ -78,6 +79,22 @@ export function useFinishAnalyticsTimerOnPaint(
     if (!claimed) return
     return () => cancelAnalyticsTimer(key, token)
   }, [key, ready, depKey, outcome, errorCode, matchId])
+}
+
+export function useFinishFetchReadyAnalyticsTimer(
+  key: string,
+  matchId: string | null | undefined,
+  enabled = true,
+): void {
+  const readyToken = enabled && matchId && isAnalyticsTimerFetchReady(key, matchId)
+    ? peekAnalyticsTimerToken(key, matchId)
+    : 0
+  useFinishAnalyticsTimerOnPaint(
+    key,
+    readyToken > 0,
+    readyToken && matchId ? `${matchId}:${readyToken}` : undefined,
+    { matchId: matchId ?? undefined },
+  )
 }
 
 export function useTrackPaywallHit(open: boolean, surface: "bot_limit" | "machine_limit"): void {

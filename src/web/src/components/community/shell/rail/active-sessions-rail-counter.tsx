@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useId, type CSSProperties, type ReactElement, type ReactNode } from "react"
+import { useCallback, useId, useRef, type CSSProperties, type ReactElement, type ReactNode } from "react"
 import {
   community_shell_rail_active_running_aria,
 } from "#paraglide/messages/community_shell_rail_active_running_aria"
@@ -10,7 +10,12 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
-import { useActiveSessions, useActiveSessionsMeterInteraction, type ActiveSessionsDigitTransition } from "@/hooks/community/use-active-sessions"
+import {
+  useActiveSessions,
+  useActiveSessionsMeterInteraction,
+  useDesktopVirtualAnchor,
+  type ActiveSessionsDigitTransition,
+} from "@/hooks/community/use-active-sessions"
 import { useAnalyticsOpenTimer } from "@/hooks/community/use-analytics-timer"
 import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
@@ -269,6 +274,7 @@ export function RailMeterPopover({
 }) {
   const isMobile = useIsMobile()
   const hoverCapable = useHoverCapable()
+  const triggerWrapRef = useRef<HTMLDivElement | null>(null)
   const {
     open,
     pinned,
@@ -288,6 +294,10 @@ export function RailMeterPopover({
     onExternalClose,
   })
   const effectiveOpen = open && !popoverSuppressed
+  const { desktopAnchor, captureAnchorRect, clearAnchorRect } = useDesktopVirtualAnchor(
+    triggerWrapRef,
+    { enabled: !isMobile, open: effectiveOpen },
+  )
   useAnalyticsOpenTimer(openTimer?.key ?? "", effectiveOpen, Boolean(openTimer))
 
   const startOpenTimer = useCallback(() => {
@@ -303,9 +313,14 @@ export function RailMeterPopover({
       details?.cancel?.()
       return
     }
-    if (nextOpen) startOpenTimer()
+    if (nextOpen) {
+      captureAnchorRect()
+      startOpenTimer()
+    } else {
+      clearAnchorRect()
+    }
     handleOpenChange(nextOpen, details)
-  }, [handleOpenChange, popoverSuppressed, startOpenTimer])
+  }, [captureAnchorRect, clearAnchorRect, handleOpenChange, popoverSuppressed, startOpenTimer])
 
   const state: RailMeterRenderState = {
     open: effectiveOpen,
@@ -319,20 +334,28 @@ export function RailMeterPopover({
   return (
     <Popover open={effectiveOpen} onOpenChange={handlePopoverOpenChange} modal={false} dismissOutside={isMobile}>
       <div
+        ref={triggerWrapRef}
         className="relative flex w-full justify-center"
+        onPointerDown={captureAnchorRect}
         onPointerEnter={(e) => {
           if (!popoverSuppressed && e.pointerType !== "touch") {
+            captureAnchorRect()
             onPreload()
             if (hoverCapable && !isMobile) startOpenTimer()
             handlePointerEnter(e)
           }
         }}
-        onPointerLeave={handlePointerLeave}
+        onPointerLeave={(e) => {
+          if (!effectiveOpen) clearAnchorRect()
+          handlePointerLeave(e)
+        }}
       >
         <PopoverTrigger render={renderTrigger(state)} />
       </div>
 
       <PopoverContent
+        anchor={isMobile ? undefined : desktopAnchor}
+        disableAnchorTracking={!isMobile}
         side={isMobile ? "top" : "right"}
         align={isMobile ? "start" : "end"}
         sideOffset={isMobile ? 8 : 10}

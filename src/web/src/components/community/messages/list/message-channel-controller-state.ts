@@ -483,6 +483,7 @@ export function useMessageChannelController({
     }
     const accepted = acceptChannelMessage({
       runtime: communityRuntime,
+      queryClient: profileQueryClient,
       markdown,
       attachments,
       mentionType,
@@ -498,7 +499,11 @@ export function useMessageChannelController({
       setLocalSubmitVersion((version) => version + 1)
     }
     return accepted
-  }, [captureSendCommand, channelId, communityRuntime, getMessage, hasMoreNewer, messageScope, replyTo, runAcceptedIntent, setLocalSubmitVersion, setReplyTo, viewer.avatar, viewer.id, viewer.name])
+  }, [
+    captureSendCommand, channelId, communityRuntime, getMessage, hasMoreNewer, messageScope,
+    profileQueryClient, replyTo, runAcceptedIntent, setLocalSubmitVersion, setReplyTo,
+    viewer.avatar, viewer.id, viewer.name,
+  ])
 
   const sendDecisionReply = useCallback(async (
     messageId: string,
@@ -518,6 +523,7 @@ export function useMessageChannelController({
     }
     const accepted = acceptChannelMessage({
       runtime: communityRuntime,
+      queryClient: profileQueryClient,
       markdown: content,
       messageScope,
       viewer: { id: viewer.id, name: viewer.name, avatar: viewer.avatar },
@@ -533,7 +539,10 @@ export function useMessageChannelController({
     if (hasMoreNewer) committedFeed.current.jumpToPresent()
     setLocalSubmitVersion((version) => version + 1)
     return { replyToId: messageId, queued: true }
-  }, [captureSendCommand, channelId, communityRuntime, getMessage, hasMoreNewer, messageScope, runAcceptedIntent, setLocalSubmitVersion, viewer.avatar, viewer.id, viewer.name])
+  }, [
+    captureSendCommand, channelId, communityRuntime, getMessage, hasMoreNewer, messageScope,
+    profileQueryClient, runAcceptedIntent, setLocalSubmitVersion, viewer.avatar, viewer.id, viewer.name,
+  ])
 
   const threadActions = useMemo(
     () => ({ ...messageActions, onCreateThread: undefined }),

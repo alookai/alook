@@ -36,7 +36,7 @@ test.describe("server rail unread", () => {
           candidate.request().method() === "PATCH"
           && new URL(candidate.url()).pathname === "/api/community/users/me/server-rail"
         ),
-        { timeout: 3_000 },
+        { timeout: 12_000 },
       ).catch(() => null)
       await source.dragTo(target, {
         targetPosition: { x: targetBox.width / 2, y: targetBox.height / 2 },

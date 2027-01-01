@@ -12,6 +12,12 @@ import { type SendMessageArgs, type SendMessageResult } from "@/lib/community/me
 import type { SendAttachment } from "@/lib/community/models/message"
 import { acceptMessageIntent, prepareMessageIntent, messageSendError } from "@/lib/community/messages/message-send-intent"
 import {
+  cancelBotReplyTtftForNonce,
+  failBotReplyTtftForNonce,
+  startBotReplyTtftForNonce,
+} from "@/lib/community/analytics/bot-interaction-spans"
+import { isAbortError } from "@/lib/errors"
+import {
   useSendDmMessage,
   useUploadFile,
 } from "@/hooks/community/mutations"
@@ -49,7 +55,11 @@ export function useDmMessageSender() {
     try {
       const prepared = await prepareMessageIntent({ runtime: communityRuntime, scope, nonce,
         assertOwner: assert, assertActive, assertCommand, uploadFileAsync, target: { dmId } })
-      if (!prepared.ok) return prepared
+      if (!prepared.ok) {
+        if (isAbortError(prepared.error)) cancelBotReplyTtftForNonce(nonce)
+        else failBotReplyTtftForNonce(nonce, prepared.error)
+        return prepared
+      }
       const { payload, attachments: uploadedAttachments } = prepared
       assert()
       let result: SendMessageResult
@@ -72,6 +82,8 @@ export function useDmMessageSender() {
       }
       return { ok: true, message: result.message }
     } catch (error) {
+      if (isAbortError(error)) cancelBotReplyTtftForNonce(nonce)
+      else failBotReplyTtftForNonce(nonce, error)
       return { ok: false, error: messageSendError(error) }
     }
   }, [communityRuntime, origin, sendDmMessageAsync, uploadFileAsync])
@@ -84,6 +96,11 @@ export function useDmMessageSender() {
     assertCommand()
     const nonce = acceptMessageIntent(communityRuntime, { kind: "dm", id: args.dmId }, args)
     if (nonce === undefined) return { accepted: false }
+    startBotReplyTtftForNonce(queryClient, { kind: "dm", id: args.dmId }, nonce, {
+      content: args.content,
+      authorId: args.author.id,
+      replyToAuthorId: args.replyTo?.authorId,
+    })
     return {
       accepted: true,
       nonce,

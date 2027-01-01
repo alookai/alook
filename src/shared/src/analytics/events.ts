@@ -45,6 +45,24 @@ export type BotTelemetrySurface = (typeof BOT_TELEMETRY_SURFACES)[number]
 export type BotTtftTarget = (typeof BOT_TTFT_TARGETS)[number]
 export type BotSteerTarget = (typeof BOT_STEER_TARGETS)[number]
 
+export const BOT_REPLY_TTFT_EVENT = "bot.reply_ttft" as const
+export const BOT_REPLY_TTFT_SURFACES = ["channel", "dm"] as const
+export const BOT_REPLY_TTFT_TARGETS = ["mention", "direct"] as const
+export type BotReplyTtftSurface = (typeof BOT_REPLY_TTFT_SURFACES)[number]
+export type BotReplyTtftTarget = (typeof BOT_REPLY_TTFT_TARGETS)[number]
+
+export const BOT_STEER_ACK_EVENT = "bot.steer_ack" as const
+export const BOT_STEER_ACK_SURFACES = ["profile_card", "task_detail"] as const
+export const BOT_STEER_ACK_TARGETS = ["stop_turn", "task_reply"] as const
+export type BotSteerAckSurface = (typeof BOT_STEER_ACK_SURFACES)[number]
+export type BotSteerAckTarget = (typeof BOT_STEER_ACK_TARGETS)[number]
+
+export const HISTORY_PAGINATE_OLDER_EVENT = "history.paginate_older" as const
+export const HISTORY_PAGINATE_OLDER_SURFACES = ["channel", "dm"] as const
+export const HISTORY_PAGINATE_OLDER_TARGETS = ["scroll_up", "underfill"] as const
+export type HistoryPaginateOlderSurface = (typeof HISTORY_PAGINATE_OLDER_SURFACES)[number]
+export type HistoryPaginateOlderTarget = (typeof HISTORY_PAGINATE_OLDER_TARGETS)[number]
+
 export const MACHINE_SSH_ENROLL_EVENT = "machine.ssh_enroll" as const
 export const MACHINE_SSH_ENROLL_SURFACES = ["pair_sheet"] as const
 export const MACHINE_SSH_ENROLL_TARGETS = ["ssh_config", "known_hosts", "manual"] as const
@@ -306,6 +324,24 @@ export function parseAnalyticsEvent(
       r.kind !== "operation"
       || !(BOT_TELEMETRY_SURFACES as readonly string[]).includes(surface)
       || !(BOT_STEER_TARGETS as readonly string[]).includes(target)
+      || outcome === ""
+    ) {
+      return null
+    }
+  } else if (
+    r.name === BOT_REPLY_TTFT_EVENT
+    || r.name === BOT_STEER_ACK_EVENT
+    || r.name === HISTORY_PAGINATE_OLDER_EVENT
+  ) {
+    const allowed = r.name === BOT_REPLY_TTFT_EVENT
+      ? [BOT_REPLY_TTFT_SURFACES, BOT_REPLY_TTFT_TARGETS] as const
+      : r.name === BOT_STEER_ACK_EVENT
+        ? [BOT_STEER_ACK_SURFACES, BOT_STEER_ACK_TARGETS] as const
+        : [HISTORY_PAGINATE_OLDER_SURFACES, HISTORY_PAGINATE_OLDER_TARGETS] as const
+    if (
+      r.kind !== "operation"
+      || !(allowed[0] as readonly string[]).includes(surface)
+      || !(allowed[1] as readonly string[]).includes(target)
       || outcome === ""
     ) {
       return null

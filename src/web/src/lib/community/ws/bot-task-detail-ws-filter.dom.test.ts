@@ -1,19 +1,25 @@
 // @vitest-environment jsdom
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query"
 import { render, waitFor } from "@testing-library/react"
 import { createElement } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useBotTaskDetail } from "@/hooks/community/use-bot-task-detail"
+import { ApiError } from "@/lib/errors"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 import { handleMessageCreate, handleMessageDelete, handleMessageUpdated } from "./message-events"
 
 const scheduleRefreshMock = vi.hoisted(() => vi.fn())
+const markNotFoundMock = vi.hoisted(() => vi.fn())
 
 vi.mock("./bot-task-detail-refresh", async () => {
   const actual = await vi.importActual<typeof import("./bot-task-detail-refresh")>("./bot-task-detail-refresh")
-  return { ...actual, scheduleBotTaskDetailNewestRefresh: (...args: unknown[]) => scheduleRefreshMock(...args) }
+  return {
+    ...actual,
+    scheduleBotTaskDetailNewestRefresh: (...args: unknown[]) => scheduleRefreshMock(...args),
+    markBotTaskDetailNotFound: (...args: unknown[]) => markNotFoundMock(...args),
+  }
 })
 
 function makePage(overrides?: Record<string, unknown>) {
@@ -107,6 +113,7 @@ function setupOpenDetail(pageOverrides?: Record<string, unknown>) {
 describe("bot-task-detail WS parent-channel refresh filter", () => {
   beforeEach(() => {
     scheduleRefreshMock.mockReset()
+    markNotFoundMock.mockReset()
   })
 
   it.each([
@@ -210,7 +217,7 @@ describe("bot-task-detail WS parent-channel refresh filter", () => {
     }
   })
 
-  it("invalidates multi-page TaskDetailSheet query when background refresh returns 404 (e.g. blockedBy-owner task exited)", async () => {
+  it("transitions multi-page TaskDetailSheet query directly to terminal 404 without duplicate fetch and stops polling until re-marked", async () => {
     vi.useFakeTimers()
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const key = communityKeys.botTaskDetail("m_blk_exit")
@@ -241,6 +248,21 @@ describe("bot-task-detail WS parent-channel refresh filter", () => {
       const actual = await vi.importActual<typeof import("./bot-task-detail-refresh")>("./bot-task-detail-refresh")
       actual.scheduleBotTaskDetailNewestRefresh(client, "m_blk_exit")
       await vi.advanceTimersByTimeAsync(300)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(invalidateSpy).not.toHaveBeenCalled()
+      expect(query.state.status).toBe("error")
+      expect(actual.isBotTaskDetailQueryNotFound(query)).toBe(true)
+
+      // Subsequent ordinary refreshes (channel messages, done updates, reconnects) must NOT re-poll a terminal 404 task.
+      actual.scheduleBotTaskDetailNewestRefresh(client, "m_blk_exit")
+      actual.scheduleBotTaskDetailNewestRefresh(client, "m_blk_exit", { delayMs: 0 })
+      await vi.advanceTimersByTimeAsync(600)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(invalidateSpy).not.toHaveBeenCalled()
+
+      // Explicit active re-mark recovery (allowNotFoundRecovery: true) is allowed to invalidate once.
+      actual.scheduleBotTaskDetailNewestRefresh(client, "m_blk_exit", { allowNotFoundRecovery: true, delayMs: 0 })
+      await vi.advanceTimersByTimeAsync(10)
       expect(invalidateSpy).toHaveBeenCalledWith(
         { queryKey: key, exact: true, refetchType: "active" },
         { cancelRefetch: false },
@@ -250,6 +272,27 @@ describe("bot-task-detail WS parent-channel refresh filter", () => {
       query.removeObserver(fakeObserver as never)
       fetchSpy.mockRestore()
       vi.useRealTimers()
+    }
+  })
+
+  it("marks deleted task source message as terminal 404 without scheduling a doomed refresh", () => {
+    const h = setupOpenDetail()
+    try {
+      handleMessageDelete(
+        {
+          type: "community:message.delete",
+          channelId: "ch_parent",
+          messageId: "m_root",
+          seq: 1,
+          deletedAt: "2026-12-22T01:35:00.000Z",
+          lastMessageAt: null,
+        } as never,
+        h.ctx as never,
+      )
+      expect(markNotFoundMock).toHaveBeenCalledWith(h.client, "m_root")
+      expect(scheduleRefreshMock.mock.calls.some(([, mid]) => mid === "m_root")).toBe(false)
+    } finally {
+      h.cleanup()
     }
   })
 
@@ -316,6 +359,98 @@ describe("bot-task-detail WS parent-channel refresh filter", () => {
         errSpy.mockRestore()
         retryClient.clear()
       }
+    }
+  })
+
+  it("cancels in-flight fetch on terminal 404, drops armed 404 timers, and clears inactive 404 cache", async () => {
+    const actualRefresh = await vi.importActual<typeof import("./bot-task-detail-refresh")>(
+      "./bot-task-detail-refresh",
+    )
+    vi.useFakeTimers()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const key = communityKeys.botTaskDetail("m_inflight_404")
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise(() => {}))
+    try {
+      // 1. In-flight fetch gets cancelled when marked terminal 404
+      void client.query({
+        queryKey: key,
+        queryFn: ({ signal }) => fetch("/api/community/bots/tasks/m_inflight_404", { signal }),
+      }).catch(() => undefined)
+      await vi.advanceTimersByTimeAsync(0)
+      const q = client.getQueryCache().find({ queryKey: key, exact: true })!
+      expect(q.state.fetchStatus).toBe("fetching")
+      actualRefresh.markBotTaskDetailNotFound(client, "m_inflight_404")
+      expect(q.state.status).toBe("error")
+      expect(q.state.fetchStatus).toBe("idle")
+
+      // 2. Inactive (0-observer) terminal 404 entry is removed on allowNotFoundRecovery
+      expect(q.getObserversCount()).toBe(0)
+      actualRefresh.scheduleBotTaskDetailNewestRefresh(client, "m_inflight_404", {
+        allowNotFoundRecovery: true,
+      })
+      expect(client.getQueryCache().find({ queryKey: key, exact: true })).toBeUndefined()
+
+      // 3. Armed refresh timer whose query becomes terminal 404 before firing aborts cleanly
+      const activeKey = communityKeys.botTaskDetail("m_timer_404")
+      const timerPage = makePage({
+        task: { id: "m_timer_404", messageId: "m_timer_404", channelId: "ch_parent" },
+      })
+      client.setQueryData(activeKey, { pages: [timerPage], pageParams: [null] })
+      const unsub = new QueryObserver(client, { queryKey: activeKey, enabled: false }).subscribe(() => {})
+      try {
+        actualRefresh.scheduleBotTaskDetailNewestRefresh(client, "m_timer_404", { delayMs: 200 })
+        const activeQuery = client.getQueryCache().find({ queryKey: activeKey, exact: true })!
+        activeQuery.setState({
+          ...activeQuery.state,
+          status: "error",
+          error: new ApiError("task not found", 404),
+          fetchStatus: "idle",
+        })
+        fetchSpy.mockClear()
+        await vi.advanceTimersByTimeAsync(300)
+        expect(fetchSpy).not.toHaveBeenCalled()
+      } finally {
+        unsub()
+      }
+
+      // 4. P1-1: Ordinary WS event inside 250ms debounce must NOT cancel an armed allowNotFoundRecovery timer
+      const recoverKey = communityKeys.botTaskDetail("m_recover_race")
+      const recoverPage = makePage({
+        task: { id: "m_recover_race", messageId: "m_recover_race", channelId: "ch_parent" },
+      })
+      client.setQueryData(recoverKey, { pages: [recoverPage], pageParams: [null] })
+      const recoverQueryFn = vi.fn(async () => ({ pages: [recoverPage], pageParams: [null] }))
+      const unsubRecover = new QueryObserver(client, {
+        queryKey: recoverKey,
+        queryFn: recoverQueryFn,
+        staleTime: Infinity,
+      }).subscribe(() => {})
+      try {
+        const recoverQuery = client.getQueryCache().find({ queryKey: recoverKey, exact: true })!
+        recoverQuery.setState({
+          ...recoverQuery.state,
+          status: "error",
+          error: new ApiError("task not found", 404),
+          fetchStatus: "idle",
+        })
+        recoverQueryFn.mockClear()
+        // Active bot_task.update arms 250ms recovery timer
+        actualRefresh.scheduleBotTaskDetailNewestRefresh(client, "m_recover_race", {
+          allowNotFoundRecovery: true,
+        })
+        // Ordinary WS event arrives 50ms later without allowNotFoundRecovery — must NOT abort the recovery timer
+        await vi.advanceTimersByTimeAsync(50)
+        actualRefresh.scheduleBotTaskDetailNewestRefresh(client, "m_recover_race")
+        await vi.advanceTimersByTimeAsync(250)
+        expect(recoverQueryFn).toHaveBeenCalledTimes(1)
+        expect(recoverQuery.state.status).toBe("success")
+      } finally {
+        unsubRecover()
+      }
+    } finally {
+      fetchSpy.mockRestore()
+      client.clear()
+      vi.useRealTimers()
     }
   })
 })

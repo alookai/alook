@@ -42,6 +42,13 @@ function formatConsoleArg(arg: unknown): string {
 const BENIGN_BROWSER_RESIZE_OBSERVER_RE =
   /ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/
 
+export function isBenignBrowserResizeObserverError(error: unknown): boolean {
+  if (typeof error === "string") return BENIGN_BROWSER_RESIZE_OBSERVER_RE.test(error)
+  if (!error || typeof error !== "object" || !("message" in error)) return false
+  const { message } = error as { message?: unknown }
+  return typeof message === "string" && BENIGN_BROWSER_RESIZE_OBSERVER_RE.test(message)
+}
+
 export function createRuntimeHygieneCollector(): RuntimeHygieneCollector {
   const pageErrors: string[] = []
   const unhandledRejections: string[] = []

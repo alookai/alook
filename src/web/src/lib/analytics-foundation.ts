@@ -58,6 +58,10 @@ export type AnalyticsTimerMeta = {
   coldChunk?: boolean
   /** Optional pre-mount elapsed ms anchored at navigationStart (emitted as ui.span.pre_mount on ok). */
   preMountMs?: number
+  /** Optional auto-timeout duration; fires outcome="timeout" if still pending and clears on finish/cancel/reset. */
+  timeoutMs?: number
+  /** Error code emitted when timeoutMs elapses (defaults to "timeout"). */
+  timeoutErrorCode?: string
 }
 export type AnalyticsTimerPhase = "chunk_ready" | "fetch_start" | "fetch_ready" | "runtime_boot_ready"
 type PendingTimer = {
@@ -72,6 +76,7 @@ type PendingTimer = {
   emitPhaseSpans?: boolean
   preMountMs?: number
   detachPointerDown?: () => void
+  timeoutHandle?: ReturnType<typeof setTimeout>
   chunkReadyAt?: number
   fetchStartAt?: number
   fetchReadyAt?: number
@@ -165,8 +170,19 @@ function detachTimerPointerDown(entry: PendingTimer | undefined): void {
   detach()
 }
 
+function clearTimerTimeout(entry: PendingTimer | undefined): void {
+  if (!entry?.timeoutHandle) return
+  clearTimeout(entry.timeoutHandle)
+  entry.timeoutHandle = undefined
+}
+
+function detachTimer(entry: PendingTimer | undefined): void {
+  detachTimerPointerDown(entry)
+  clearTimerTimeout(entry)
+}
+
 function clearPendingTimers(): void {
-  for (const entry of pendingTimers.values()) detachTimerPointerDown(entry)
+  for (const entry of pendingTimers.values()) detachTimer(entry)
   pendingTimers.clear()
   for (const key of [...pendingRafs.keys()]) cancelPendingRaf(key)
 }
@@ -368,6 +384,12 @@ export function peekAnalyticsTimerToken(key: string, matchId?: string): number {
   return entry.token
 }
 
+export function isAnalyticsTimerFetchReady(key: string, matchId?: string): boolean {
+  const entry = pendingTimers.get(key)
+  if (!entry || (entry.matchId && matchId !== entry.matchId)) return false
+  return entry.fetchReadyAt !== undefined
+}
+
 export function claimPointerDownAnalyticsTimer(key: string, matchId?: string): number {
   const entry = pendingTimers.get(key)
   if (!entry || (entry.matchId && matchId !== entry.matchId)) return 0
@@ -386,7 +408,7 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
     const now = analyticsNowMs()
     for (const [k, e] of pendingTimers) {
       if (now - e.startedAt > PENDING_TIMER_TTL_MS) {
-        detachTimerPointerDown(e)
+        detachTimer(e)
         pendingTimers.delete(k)
       }
     }
@@ -417,15 +439,15 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
       return cur.token
     }
     cancelPendingRaf(key)
-    detachTimerPointerDown(cur)
+    detachTimer(cur)
     pendingTimers.delete(key)
     while (pendingTimers.size >= MAX_PENDING_TIMERS) {
       const oldestKey = pendingTimers.keys().next().value!
-      detachTimerPointerDown(pendingTimers.get(oldestKey))
+      detachTimer(pendingTimers.get(oldestKey))
       pendingTimers.delete(oldestKey)
     }
     const token = ++timerSeq
-    pendingTimers.set(key, {
+    const entry: PendingTimer = {
       token,
       name,
       startedAt: now,
@@ -437,7 +459,20 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
       emitPhaseSpans: meta?.emitPhaseSpans,
       coldChunk: meta?.coldChunk,
       preMountMs: meta?.preMountMs,
-    })
+    }
+    if (meta?.timeoutMs && meta.timeoutMs > 0) {
+      entry.timeoutHandle = setTimeout(() => {
+        const active = pendingTimers.get(key)
+        if (active?.token !== token) return
+        active.timeoutHandle = undefined
+        finishAnalyticsTimer(key, {
+          matchId: active.matchId,
+          outcome: "timeout",
+          errorCode: meta.timeoutErrorCode ?? "timeout",
+        })
+      }, meta.timeoutMs)
+    }
+    pendingTimers.set(key, entry)
     return token
   } catch {
     return 0
@@ -470,6 +505,7 @@ export function markAnalyticsTimerPhase(
     entry.runtimeBootReadyAt ??= now
     return
   }
+  clearTimerTimeout(entry)
   if (entry.coldFetch) entry.fetchReadyAt ??= now
 }
 
@@ -481,7 +517,7 @@ export function cancelAnalyticsTimer(key: string, token?: number, matchId?: stri
       ? cur?.matchId === matchId
       : Boolean(cur)
   if (matchesCur) {
-    detachTimerPointerDown(cur)
+    detachTimer(cur)
     pendingTimers.delete(key)
   }
   const raf = pendingRafs.get(key)
@@ -781,7 +817,7 @@ export function finishAnalyticsTimer(
     const entry = pendingTimers.get(key)
     if (!entry) return false
     if (entry.matchId && options?.matchId !== entry.matchId) return false
-    detachTimerPointerDown(entry)
+    detachTimer(entry)
     pendingTimers.delete(key)
     const now = analyticsNowMs()
     const elapsed = now - entry.startedAt

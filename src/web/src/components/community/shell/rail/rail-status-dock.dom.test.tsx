@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { PopoverLayerProvider } from "@/lib/popover-layer"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
@@ -976,5 +978,43 @@ describe("RailStatusDock & RailLowerMenu", () => {
     } finally {
       setLocale("en", { reload: false })
     }
+  })
+
+  it("layers shell dock popovers at z-45, collapses sessions, and keeps tasks open after modal close", async () => {
+    setRailDockPreference({ showCombo: true, showTasks: true }, "viewer-1")
+    mockBotTasks.tasks = [BLOCKED_BY_YOU_TASK]
+    const wrapped = wrapWithProviders(
+      <PopoverLayerProvider value="shell">
+        <RailStatusDock railVisible />
+      </PopoverLayerProvider>,
+      "viewer-1",
+    )
+    const view = render(wrapped.element)
+
+    // Pin ActiveSessions on desktop -> sits at z-index 45 inside shell layer.
+    fireEvent.click(view.getByTestId(tid.serverRailActiveSessions))
+    const activePopover = await waitFor(() => view.getByTestId(tid.serverRailActiveSessionsPopover))
+    expect((activePopover.parentElement as HTMLElement | null)?.style.zIndex).toBe("45")
+
+    // Opening a modal Dialog collapses the pinned ActiveSessions popover.
+    const modal = render(
+      <Dialog open>
+        <DialogContent showCloseButton={false}>
+          <DialogTitle>Spotlight modal</DialogTitle>
+        </DialogContent>
+      </Dialog>,
+    )
+    await waitFor(() => expect(view.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull())
+
+    // Closing the modal and immediately triggering openTasksPanel() (Spotlight CTA) keeps Tasks open at z-index 45.
+    act(() => {
+      modal.unmount()
+      wrapped.registry.runtime.ui.actions.openTasksPanel()
+    })
+    const tasksPopover = await waitFor(() => view.getByTestId(RAIL_DOCK_TID.tasksPopover))
+    expect((tasksPopover.parentElement as HTMLElement | null)?.style.zIndex).toBe("45")
+    expect(wrapped.registry.runtime.ui.get().tasksPanelOpen).toBe(true)
+
+    view.unmount()
   })
 })

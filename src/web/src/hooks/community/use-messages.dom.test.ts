@@ -1,13 +1,16 @@
 import { messageReadPageFixture } from "@/test/community-resource-fixtures"
 import { messageResourceFixture } from "@/test/community-resource-fixtures"
 import { messageWindowOptions } from "@/lib/community/messages/message-window"
-import { conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
+import { conversationEntryFixture, conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
 import { CommunityTestProvider as QueryClientProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { createElement, type PropsWithChildren } from "react"
 import { CancelledError, type InfiniteData } from "@tanstack/react-query"
+import { HISTORY_PAGINATE_OLDER_EVENT } from "@alook/shared/analytics"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
+import { captureAnalyticsBeaconEvents } from "@/test/analytics-test-helpers"
+import { peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CONVERSATION_READ_TIMEOUT_MS, ConversationReadTimeoutError } from "@/lib/community/navigation/conversation-read"
 import { communityKeys } from "@/lib/query-keys"
@@ -464,5 +467,302 @@ describe("bounded messages publication", () => {
     const registry = getCommunityDbRegistry(client)!
     expect(registry.collections.messages.get("late_message")).toBeUndefined()
     expect(registry.collections.profiles.get("late_author")).toBeUndefined()
+  })
+})
+
+describe("J16 history.paginate_older analytics span", () => {
+  it("emits history.paginate_older with fetch/render/paint_gpu spans on ok, error on failure, and cancels on unmount", async () => {
+    const capture = captureAnalyticsBeaconEvents()
+    try {
+      const { useMessages } = await loadHook()
+      const { client, registry } = await createCommunityQueryOwner("viewer")
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client, registry }, children)
+      const baseEntry = conversationEntryFixture()
+      const olderMsg = {
+        ...baseEntry.messages[0]!,
+        id: "m0",
+        seq: 0,
+        content: "older",
+        createdAt: "2026-10-01T00:00:00.000Z",
+      }
+      apiFetchMock.mockResolvedValueOnce(baseEntry)
+
+      const { result, unmount } = renderHook(
+        () => useMessages("c1", { serverId: "s1", viewerUserId: "viewer" }),
+        { wrapper },
+      )
+      await waitFor(() => {
+        expect(result.current.positionDataState).toBe("ready")
+        expect(result.current.messages).toHaveLength(1)
+        expect(result.current.hasMoreOlder).toBe(true)
+      })
+
+      // 1. Successful scroll-up pagination emits ok + fetch/render/paint_gpu spans
+      apiFetchMock.mockResolvedValueOnce(
+        messageReadPageFixture({
+          messages: [olderMsg],
+          hasMoreOlder: true,
+          hasMoreNewer: false,
+          olderCursor: "older_2",
+          latestSeq: 1,
+        }),
+      )
+      let req!: ReturnType<typeof result.current.fetchOlder>
+      await act(async () => {
+        req = result.current.fetchOlder()
+        expect(req.accepted).toBe(true)
+        if (req.accepted) await req.completed
+      })
+      await waitFor(async () => {
+        const events = await capture.flushAndRead()
+        expect(events).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            kind: "operation",
+            name: HISTORY_PAGINATE_OLDER_EVENT,
+            surface: "channel",
+            target: "scroll_up",
+            outcome: "ok",
+          }),
+          expect.objectContaining({
+            kind: "operation",
+            name: "ui.span.fetch",
+            surface: HISTORY_PAGINATE_OLDER_EVENT,
+            target: "fetch",
+            outcome: "ok",
+          }),
+          expect.objectContaining({
+            kind: "operation",
+            name: "ui.span.render",
+            surface: HISTORY_PAGINATE_OLDER_EVENT,
+            target: "render",
+            outcome: "ok",
+          }),
+          expect.objectContaining({
+            kind: "operation",
+            name: "ui.span.paint_gpu",
+            surface: HISTORY_PAGINATE_OLDER_EVENT,
+            target: "paint_gpu",
+            outcome: "ok",
+          }),
+        ]))
+      })
+
+      // 2. Failed scroll-up pagination emits error outcome under the same operation event
+      apiFetchMock.mockRejectedValueOnce(new Error("history unavailable"))
+      await act(async () => {
+        const failed = result.current.fetchOlder()
+        expect(failed.accepted).toBe(true)
+        if (failed.accepted) expect(await failed.completed).toEqual({ status: "error" })
+      })
+      const errorEvents = await capture.flushAndRead()
+      expect(errorEvents).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          kind: "operation",
+          name: HISTORY_PAGINATE_OLDER_EVENT,
+          surface: "channel",
+          target: "scroll_up",
+          outcome: "error",
+        }),
+      ]))
+
+      // 3. Unmounting mid-flight cancels the pending pagination timer without emitting
+      apiFetchMock.mockReturnValueOnce(new Promise(() => {}))
+      act(() => {
+        const inflight = result.current.fetchOlder()
+        expect(inflight.accepted).toBe(true)
+      })
+      expect(peekAnalyticsTimerToken(HISTORY_PAGINATE_OLDER_EVENT, "c1:3")).toBeGreaterThan(0)
+      unmount()
+      expect(peekAnalyticsTimerToken(HISTORY_PAGINATE_OLDER_EVENT, "c1:3")).toBe(0)
+      const retiredEvents = await capture.flushAndRead()
+      expect(retiredEvents.filter((e) => e.name === HISTORY_PAGINATE_OLDER_EVENT)).toEqual([])
+      void client
+    } finally {
+      capture.restore()
+    }
+  })
+
+  it("tracks underfill (fillHistory) cancellation and error under history.paginate_older", async () => {
+    const capture = captureAnalyticsBeaconEvents()
+    try {
+      const { useMessages } = await loadHook()
+      const { client, registry } = await createCommunityQueryOwner("viewer")
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client, registry }, children)
+      const fillEntry = conversationEntryFixture()
+      const row = fillEntry.messages[0]!
+      fillEntry.page = {
+        ...fillEntry.page,
+        olderCursor: `${row.createdAt}|${row.id}`,
+        hasMoreOlder: true,
+      }
+      apiFetchMock.mockResolvedValueOnce(fillEntry)
+      const fillHook = renderHook(
+        () => useMessages("c1", { serverId: "s1", viewerUserId: "viewer" }),
+        { wrapper },
+      )
+      await waitFor(() => expect(fillHook.result.current.fillHistory).toBeDefined())
+
+      apiFetchMock.mockRejectedValueOnce(new CancelledError())
+      await act(async () => {
+        const req = fillHook.result.current.fillHistory!()
+        expect(req.accepted).toBe(true)
+        if (req.accepted) expect(await req.completed).toEqual({ status: "retired" })
+      })
+      const retiredEvents = await capture.flushAndRead()
+      expect(retiredEvents.filter((e) => e.name === HISTORY_PAGINATE_OLDER_EVENT)).toEqual([])
+
+      apiFetchMock.mockRejectedValueOnce(new Error("underfill failed"))
+      await act(async () => {
+        const req = fillHook.result.current.fillHistory!()
+        expect(req.accepted).toBe(true)
+        if (req.accepted) expect(await req.completed).toEqual({ status: "error" })
+      })
+      expect(await capture.flushAndRead()).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          kind: "operation",
+          name: HISTORY_PAGINATE_OLDER_EVENT,
+          surface: "channel",
+          target: "underfill",
+          outcome: "error",
+        }),
+      ]))
+      fillHook.unmount()
+    } finally {
+      capture.restore()
+    }
+  })
+
+  it("P2-2: cancels settled history.paginate_older timer on rapid c1 -> c2 channel switch before paint", async () => {
+    const queuedRafs: FrameRequestCallback[] = []
+    const origRaf = window.requestAnimationFrame
+    const origCancelRaf = window.cancelAnimationFrame
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      queuedRafs.push(cb)
+      return queuedRafs.length
+    }) as typeof window.requestAnimationFrame
+    window.cancelAnimationFrame = ((id: number) => {
+      queuedRafs[id - 1] = () => {}
+    }) as typeof window.cancelAnimationFrame
+    const capture = captureAnalyticsBeaconEvents()
+    try {
+      const { useMessages } = await loadHook()
+      const { client, registry } = await createCommunityQueryOwner("viewer")
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client, registry }, children)
+      const c1Entry = conversationEntryFixture()
+      const row = c1Entry.messages[0]!
+      c1Entry.page = {
+        ...c1Entry.page,
+        olderCursor: `${row.createdAt}|${row.id}`,
+        hasMoreOlder: true,
+      }
+      const c2Entry = conversationEntryFixture()
+      c2Entry.channel = { ...c2Entry.channel, id: "c2" }
+      c2Entry.messages = c2Entry.messages.map((m) => ({ ...m, id: `c2_${m.id}`, channelId: "c2" }))
+
+      apiFetchMock.mockResolvedValueOnce(c1Entry)
+      const hook = renderHook(
+        ({ ch }: { ch: string }) => useMessages(ch, { serverId: "s1", viewerUserId: "viewer" }),
+        { initialProps: { ch: "c1" }, wrapper },
+      )
+      await waitFor(() => expect(hook.result.current.hasMoreOlder).toBe(true))
+
+      const olderRow = messageResourceFixture({
+        id: "m_old_c1",
+        channelId: "c1",
+        seq: 0,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      })
+      apiFetchMock.mockResolvedValueOnce(
+        messageReadPageFixture({
+          messages: [olderRow],
+          hasMoreOlder: false,
+          hasMoreNewer: true,
+          olderCursor: null,
+          latestSeq: 1,
+        }),
+      )
+      apiFetchMock.mockResolvedValueOnce(c2Entry)
+
+      await act(async () => {
+        const req = hook.result.current.fetchOlder()
+        expect(req.accepted).toBe(true)
+        if (req.accepted) expect((await req.completed).status).toBe("success")
+        // Rapidly switch c1 -> c2 before double-rAF paints c1
+        hook.rerender({ ch: "c2" })
+      })
+      for (const cb of queuedRafs.splice(0)) cb(performance.now())
+      for (const cb of queuedRafs.splice(0)) cb(performance.now())
+
+      const events = await capture.flushAndRead()
+      expect(events.filter((e) => e.name === HISTORY_PAGINATE_OLDER_EVENT)).toEqual([])
+      expect(peekAnalyticsTimerToken(HISTORY_PAGINATE_OLDER_EVENT, "c1:1")).toBe(0)
+      hook.unmount()
+    } finally {
+      window.requestAnimationFrame = origRaf
+      window.cancelAnimationFrame = origCancelRaf
+      capture.restore()
+    }
+  })
+
+  it("P1-3: cancels pending J23 bot.reply_ttft on channel switch away and emits nothing on return", async () => {
+    const capture = captureAnalyticsBeaconEvents()
+    try {
+      const { BOT_REPLY_TTFT_EVENT } = await import("@alook/shared/analytics")
+      const {
+        observeBotReplyFirstDelta,
+        startBotReplyTtftForNonce,
+      } = await import("@/lib/community/analytics/bot-interaction-spans")
+      const { useMessages } = await loadHook()
+      const { client, registry } = await createCommunityQueryOwner("viewer")
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client, registry }, children)
+      const c1Entry = conversationEntryFixture()
+      const c2Entry = conversationEntryFixture()
+      c2Entry.channel = { ...c2Entry.channel, id: "c2" }
+      c2Entry.messages = c2Entry.messages.map((m) => ({ ...m, id: `c2_${m.id}`, channelId: "c2" }))
+
+      registry.collections.profiles.utils.writeUpsert({
+        id: "bot_1",
+        name: "Claudette",
+        discriminator: "5211",
+        avatar: null,
+        avatarVersion: 0,
+        kind: "bot",
+      })
+      client.setQueryData(communityKeys.members("s1"), {
+        pages: [{ members: [{ userId: "bot_1", isBot: true }] }],
+        pageParams: [null],
+      })
+
+      apiFetchMock.mockResolvedValueOnce(c1Entry).mockResolvedValueOnce(c2Entry)
+      const hook = renderHook(
+        ({ ch }: { ch: string }) => useMessages(ch, { serverId: "s1", viewerUserId: "viewer" }),
+        { initialProps: { ch: "c1" }, wrapper },
+      )
+      await waitFor(() => expect(hook.result.current.positionDataState).toBe("ready"))
+
+      const token = startBotReplyTtftForNonce(client, { kind: "channel", id: "c1", serverId: "s1" }, "n_away", {
+        content: "hi @Claudette#5211",
+        authorId: "viewer",
+      })
+      expect(token).toBeGreaterThan(0)
+      expect(peekAnalyticsTimerToken(BOT_REPLY_TTFT_EVENT, "c1")).toBe(token)
+
+      // Switch away c1 -> c2: pending bot.reply_ttft must cancel immediately
+      act(() => { hook.rerender({ ch: "c2" }) })
+      expect(peekAnalyticsTimerToken(BOT_REPLY_TTFT_EVENT, "c1")).toBe(0)
+
+      // Bot replies while user is away -> must NOT arm fetch_ready; returning to c1 must emit 0 events
+      expect(observeBotReplyFirstDelta(client, "c1", "bot_1", "viewer", "s1")).toBe(false)
+      act(() => { hook.rerender({ ch: "c1" }) })
+      const events = await capture.flushAndRead()
+      expect(events.filter((e) => e.name === BOT_REPLY_TTFT_EVENT)).toEqual([])
+      hook.unmount()
+    } finally {
+      capture.restore()
+    }
   })
 })
