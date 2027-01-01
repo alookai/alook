@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getFormattedTokens, transform } from "sucrase";
-import { killProcessTree, spawnAgentProcess } from "@alook/agent-driver/host";
+import { applyNonInteractiveGitEnv, killProcessTree, spawnAgentProcess } from "@alook/agent-driver/host";
 import { readPrivateRegularFile, writePrivateTextExclusive } from "../cli/private-json-file.js";
 import { clampTimeoutMs, scrubStrictChildEnv } from "../util/security.js";
 import { isPlainObject, LOCAL_TRIGGER_LIMITS as L, LocalTriggerError } from "./types.js";
@@ -116,8 +116,11 @@ export function compileTriggerSource(source: string): string {
 export function buildTriggerChildEnv(
   baseEnv: Readonly<Record<string, string | undefined>> = process.env,
   extra?: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  return scrubStrictChildEnv(baseEnv, extra);
+  const env = scrubStrictChildEnv(baseEnv, extra);
+  applyNonInteractiveGitEnv(env, platform);
+  return env;
 }
 
 function boundedJson(value: unknown, label: string, maxBytes: number): unknown {

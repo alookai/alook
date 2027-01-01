@@ -77,3 +77,52 @@ export function mergeEnvLayers(base: NodeJS.ProcessEnv, layers: EnvLayer[]): Nod
 
   return env;
 }
+
+const NON_INTERACTIVE_GIT_ENV_DEFAULTS = {
+  GIT_TERMINAL_PROMPT: "0",
+  GCM_INTERACTIVE: "never",
+  GIT_EDITOR: "true",
+  GIT_SEQUENCE_EDITOR: "true",
+} as const;
+
+/**
+ * Apply non-interactive git defaults to `env` without clobbering any explicit
+ * non-blank override, and return only the keys that were defaulted.
+ *
+ * Matches OS env-key semantics: case-insensitive on `win32` (removing blank
+ * mixed-case duplicates before setting the canonical key) and exact-case on
+ * POSIX (where lowercase `git_editor` is ignored by git).
+ */
+export function applyNonInteractiveGitEnv(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
+  const injected: Record<string, string> = {};
+  const isWin = platform === "win32";
+  for (const [key, fallback] of Object.entries(NON_INTERACTIVE_GIT_ENV_DEFAULTS)) {
+    if (isWin) {
+      const upper = key.toUpperCase();
+      let hasNonBlank = false;
+      const blankKeys: string[] = [];
+      for (const existingKey of Object.keys(env)) {
+        if (existingKey.toUpperCase() !== upper) continue;
+        const val = env[existingKey];
+        if (typeof val === "string" && val.trim().length > 0) {
+          hasNonBlank = true;
+        } else {
+          blankKeys.push(existingKey);
+        }
+      }
+      if (hasNonBlank) continue;
+      for (const blankKey of blankKeys) delete env[blankKey];
+      env[key] = fallback;
+      injected[key] = fallback;
+    } else {
+      const val = env[key];
+      if (typeof val === "string" && val.trim().length > 0) continue;
+      env[key] = fallback;
+      injected[key] = fallback;
+    }
+  }
+  return injected;
+}

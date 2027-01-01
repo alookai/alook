@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import * as http from "node:http";
@@ -462,6 +462,10 @@ describe("prepareCliTransport", () => {
       PATH: expectedPosixPath,
       ALOOK_PROXY_URL: "http://127.0.0.1:9/proxy",
       ALOOK_PROXY_TOKEN_FILE: "/tmp/vch_1",
+      GIT_TERMINAL_PROMPT: "0",
+      GCM_INTERACTIVE: "never",
+      GIT_EDITOR: "true",
+      GIT_SEQUENCE_EDITOR: "true",
     });
     expect(injectedEnv).not.toHaveProperty("MY_SECRET_KEY");
     expect(injectedEnv).not.toHaveProperty("USER_SECRET");
@@ -555,5 +559,144 @@ describe("prepareCliTransport", () => {
     expect(both2.aborted).toBe(false);
     d.abort();
     expect(both2.aborted).toBe(true);
+  });
+
+  it("injects non-interactive git defaults into spawnEnv and injectedEnv without touching askpass or ssh", async () => {
+    const wd = mkTmp();
+    const { spawnEnv, injectedEnv } = await prepareCliTransport(baseCtx(wd), {}, undefined, "linux");
+    for (const env of [spawnEnv, injectedEnv]) {
+      expect(env.GIT_TERMINAL_PROMPT).toBe("0");
+      expect(env.GCM_INTERACTIVE).toBe("never");
+      expect(env.GIT_EDITOR).toBe("true");
+      expect(env.GIT_SEQUENCE_EDITOR).toBe("true");
+      expect(env).not.toHaveProperty("GIT_ASKPASS");
+      expect(env).not.toHaveProperty("SSH_ASKPASS");
+      expect(env).not.toHaveProperty("GIT_SSH_COMMAND");
+    }
+  });
+
+  it("preserves explicit overrides with POSIX exact-case and win32 case-insensitive semantics", async () => {
+    const wdPosix = mkTmp();
+    const posixRuntime: ClaudeConfig = {
+      model: { kind: "default" },
+      provider: { kind: "default" },
+      mode: "default",
+      environment: { GIT_EDITOR: "code --wait", GIT_TERMINAL_PROMPT: "   " },
+    };
+    const posixCtx = baseCtx(wdPosix, {
+      config: { runtimeConfig: posixRuntime },
+      prepared: fakePrepared({
+        base: {
+          PATH: "/usr/bin",
+          git_editor: "lowercase-ignored-on-posix",
+          GCM_INTERACTIVE: "",
+          GIT_SEQUENCE_EDITOR: "nano",
+        },
+      }),
+    });
+    const posix = await prepareCliTransport(posixCtx, {}, undefined, "linux");
+    expect(posix.spawnEnv.GIT_EDITOR).toBe("code --wait");
+    expect(posix.spawnEnv.GIT_SEQUENCE_EDITOR).toBe("nano");
+    expect(posix.spawnEnv.GIT_TERMINAL_PROMPT).toBe("0");
+    expect(posix.spawnEnv.GCM_INTERACTIVE).toBe("never");
+    expect(posix.injectedEnv).not.toHaveProperty("GIT_EDITOR");
+    expect(posix.injectedEnv).not.toHaveProperty("GIT_SEQUENCE_EDITOR");
+    expect(posix.injectedEnv.GIT_TERMINAL_PROMPT).toBe("0");
+    expect(posix.injectedEnv.GCM_INTERACTIVE).toBe("never");
+
+    // On POSIX, lowercase git_editor must NOT suppress injecting canonical GIT_EDITOR.
+    const wdLower = mkTmp();
+    const lowerPosix = await prepareCliTransport(
+      baseCtx(wdLower, { prepared: fakePrepared({ base: { git_editor: "vim" } }) }),
+      {},
+      undefined,
+      "linux",
+    );
+    expect(lowerPosix.spawnEnv.GIT_EDITOR).toBe("true");
+    expect(lowerPosix.injectedEnv.GIT_EDITOR).toBe("true");
+
+    // On win32, mixed-case non-blank overrides are preserved with zero duplicate keys,
+    // and mixed-case blank keys are removed and replaced with canonical defaults.
+    const wdWin = mkTmp();
+    const win = await prepareCliTransport(
+      baseCtx(wdWin, {
+        prepared: fakePrepared({
+          base: {
+            Path: "C:\\Windows\\System32",
+            Git_Editor: "notepad.exe",
+            git_terminal_prompt: "1",
+            gcm_interactive: "   ",
+            Git_Sequence_Editor: "",
+          },
+        }),
+      }),
+      {},
+      undefined,
+      "win32",
+    );
+    expect(win.spawnEnv.Git_Editor).toBe("notepad.exe");
+    expect(win.spawnEnv).not.toHaveProperty("GIT_EDITOR");
+    expect(win.spawnEnv.git_terminal_prompt).toBe("1");
+    expect(win.spawnEnv).not.toHaveProperty("GIT_TERMINAL_PROMPT");
+    expect(win.spawnEnv.GCM_INTERACTIVE).toBe("never");
+    expect(win.spawnEnv).not.toHaveProperty("gcm_interactive");
+    expect(win.spawnEnv.GIT_SEQUENCE_EDITOR).toBe("true");
+    expect(win.spawnEnv).not.toHaveProperty("Git_Sequence_Editor");
+    expect(win.injectedEnv).not.toHaveProperty("GIT_EDITOR");
+    expect(win.injectedEnv).not.toHaveProperty("GIT_TERMINAL_PROMPT");
+    expect(win.injectedEnv.GCM_INTERACTIVE).toBe("never");
+    expect(win.injectedEnv.GIT_SEQUENCE_EDITOR).toBe("true");
+  });
+
+  it("real git subprocess resolves GIT_EDITOR and GIT_SEQUENCE_EDITOR to true without hanging", async () => {
+    const wd = mkTmp();
+    const { spawnEnv } = await prepareCliTransport(
+      baseCtx(wd, {
+        prepared: fakePrepared({
+          base: {
+            ...process.env,
+            GIT_TERMINAL_PROMPT: undefined,
+            GCM_INTERACTIVE: undefined,
+            GIT_EDITOR: undefined,
+            GIT_SEQUENCE_EDITOR: undefined,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: path.join(wd, "empty-gitconfig"),
+          },
+          identityProtected: {
+            GIT_AUTHOR_NAME: "Test Author",
+            GIT_AUTHOR_EMAIL: "author@example.com",
+            GIT_COMMITTER_NAME: "Test Committer",
+            GIT_COMMITTER_EMAIL: "committer@example.com",
+          },
+        }),
+      }),
+    );
+    const git = (args: string[]) => execFileSync("git", args, {
+      cwd: wd,
+      env: spawnEnv,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 10_000,
+      windowsHide: true,
+    }).trim();
+
+    git(["init"]);
+    // Set failing/blocking repo-local editors to prove env defaults override them cleanly.
+    git(["config", "core.editor", "exit 99"]);
+    git(["config", "sequence.editor", "exit 99"]);
+    expect(git(["var", "GIT_EDITOR"])).toBe("true");
+    expect(git(["var", "GIT_SEQUENCE_EDITOR"])).toBe("true");
+
+    fs.writeFileSync(path.join(wd, "file.txt"), "v1\n");
+    git(["add", "file.txt"]);
+    git(["commit", "-m", "initial"]);
+    fs.writeFileSync(path.join(wd, "file.txt"), "v2\n");
+    git(["add", "file.txt"]);
+    git(["commit", "-m", "second"]);
+
+    // Commit amend without -m invokes GIT_EDITOR; interactive rebase invokes GIT_SEQUENCE_EDITOR.
+    git(["commit", "--amend"]);
+    git(["rebase", "-i", "HEAD~1"]);
+    expect(git(["rev-list", "--count", "HEAD"])).toBe("2");
   });
 });
