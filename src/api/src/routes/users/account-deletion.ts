@@ -8,6 +8,7 @@ import {
   sendDeletionCode,
   verifyDeletionCode,
 } from "../../services/account-deletion-challenge"
+import { apiErrorResponse } from "../../services/api-error"
 import { getPrimaryDb } from "../../services/db"
 import {
   notificationDeviceInstallationIdSchema,
@@ -20,18 +21,13 @@ import {
 import type { AppEnv } from "../../types"
 import { tryGetExecutionCtx } from "../route-helpers"
 
+const NO_STORE_HEADERS = { "Cache-Control": "no-store, max-age=0" } as const
+
 const deletionBodySchema = z
   .object({
     otp: z.string().regex(/^\d{6}$/u),
   })
   .strict()
-
-function deletionErrorResponse(error: string, status: number): Response {
-  return Response.json(
-    { error },
-    { status, headers: { "Cache-Control": "no-store, max-age=0" } },
-  )
-}
 
 export const usersAccountDeletionRoutes = new Hono<AppEnv>()
   .post("/me/account-deletion/code", requireCookieHumanAuth(), async (c) => {
@@ -42,19 +38,25 @@ export const usersAccountDeletionRoutes = new Hono<AppEnv>()
     })
 
     if (result.kind === "rate_limited") {
-      return Response.json(
-        { error: "RATE_LIMITED" },
+      return apiErrorResponse(
+        429,
+        "rate_limited",
+        "Too many deletion code requests",
+        undefined,
         {
-          status: 429,
-          headers: {
-            "Cache-Control": "no-store, max-age=0",
-            "Retry-After": String(result.retryAfter),
-          },
+          ...NO_STORE_HEADERS,
+          "Retry-After": String(result.retryAfter),
         },
       )
     }
     if (result.kind === "send_failed") {
-      return deletionErrorResponse("CODE_SEND_FAILED", 503)
+      return apiErrorResponse(
+        503,
+        "code_send_failed",
+        "Could not send verification code",
+        undefined,
+        NO_STORE_HEADERS,
+      )
     }
     return Response.json(
       {
@@ -62,7 +64,7 @@ export const usersAccountDeletionRoutes = new Hono<AppEnv>()
         expires_in: result.expiresIn,
         resend_after: result.resendAfter,
       },
-      { status: 200, headers: { "Cache-Control": "no-store, max-age=0" } },
+      { status: 200, headers: NO_STORE_HEADERS },
     )
   })
   .post("/me/account-deletion", requireCookieHumanAuth(), async (c) => {
@@ -71,7 +73,7 @@ export const usersAccountDeletionRoutes = new Hono<AppEnv>()
     try {
       input = deletionBodySchema.parse(await c.req.raw.json())
     } catch {
-      return deletionErrorResponse("INVALID_OTP", 400)
+      return apiErrorResponse(400, "invalid_otp", "Invalid verification code", undefined, NO_STORE_HEADERS)
     }
 
     const db = getPrimaryDb(c.env.DB)
@@ -80,10 +82,14 @@ export const usersAccountDeletionRoutes = new Hono<AppEnv>()
       email: auth.email,
       otp: input.otp,
     })
-    if (verification.kind === "invalid") return deletionErrorResponse("INVALID_OTP", 400)
-    if (verification.kind === "expired") return deletionErrorResponse("OTP_EXPIRED", 400)
+    if (verification.kind === "invalid") {
+      return apiErrorResponse(400, "invalid_otp", "Invalid verification code", undefined, NO_STORE_HEADERS)
+    }
+    if (verification.kind === "expired") {
+      return apiErrorResponse(400, "otp_expired", "Verification code expired", undefined, NO_STORE_HEADERS)
+    }
     if (verification.kind === "too_many_attempts") {
-      return deletionErrorResponse("TOO_MANY_ATTEMPTS", 403)
+      return apiErrorResponse(403, "too_many_attempts", "Too many verification attempts", undefined, NO_STORE_HEADERS)
     }
 
     const deletion = await executeAccountDeletion(db, c.env, tryGetExecutionCtx(c), auth.userId)
@@ -96,7 +102,13 @@ export const usersAccountDeletionRoutes = new Hono<AppEnv>()
           () => {},
         )
       }
-      return deletionErrorResponse("ACCOUNT_DELETION_FAILED", 503)
+      return apiErrorResponse(
+        503,
+        "account_deletion_failed",
+        "Account deletion failed",
+        undefined,
+        NO_STORE_HEADERS,
+      )
     }
 
     const rawInstallationId = c.req.raw.headers.get(PUSH_INSTALLATION_ID_HEADER)?.trim()

@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
 import { createApplicationOwner, retireApplicationOwner, type ApplicationOwner } from "@/lib/application-owner-core"
+import { BILLING_ERROR_MAP } from "@/hooks/billing/use-billing-core"
 import { usePublicBilling } from "@/hooks/billing/use-public-billing"
 import { readBillingReturn, useBilling } from "./use-billing"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
-import { ApiError } from "@/lib/errors"
+import { ApiError, getErrorMessage } from "@/lib/errors"
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(), beginCheckout: vi.fn() }))
 vi.mock("@/lib/api/client", async (importOriginal) => ({
@@ -574,6 +575,24 @@ describe("billing queries and redirects", () => {
       ownerA.queryClient.clear()
       ownerB.queryClient.clear()
       view.unmount()
+    }
+  })
+
+  it("localizes canonical billing domain codes through BILLING_ERROR_MAP", () => {
+    const cases: Array<[string, number, string]> = [
+      ["billing_checkout_in_progress", 409, "checkout session is already in progress"],
+      ["billing_founder_protected", 403, "Founder plan accounts cannot be changed here"],
+      ["billing_price_unavailable", 400, "plan option is no longer available"],
+      ["billing_subscription_exists", 409, "already have an active subscription"],
+      ["billing_subscription_required", 409, "active subscription is required"],
+      ["billing_subscription_unsupported", 409, "subscription can't be changed here"],
+      ["billing_unavailable", 503, "Billing is temporarily unavailable"],
+    ]
+    for (const [domainCode, status, expected] of cases) {
+      const err = new ApiError("raw", status, undefined, "/api/community/billing/checkout", {
+        domainCode,
+      })
+      expect(getErrorMessage(err, "Fallback", BILLING_ERROR_MAP)).toContain(expected)
     }
   })
 })

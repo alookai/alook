@@ -14,6 +14,7 @@ import {
   FEEDBACK_AUTO_CLOSE_MS,
   FEEDBACK_MATRIX_TOTAL_DOTS,
   resolveFeedbackChargeTier,
+  resolveFeedbackErrorMessage,
   resolveFeedbackLitDots,
 } from "@/hooks/community/use-zen-feedback"
 import { CommunityPreviewNavigation } from "../community-preview-navigation"
@@ -420,5 +421,31 @@ describe("ServerRail Zen Feedback", () => {
     })
     fireEvent.click(getByTestId(tid.serverRailFeedback))
     await waitFor(() => { expect(composerEl()).not.toBeNull() })
+  })
+
+  it("maps feedback domain codes and HTTP 413 through the unified error resolver", () => {
+    expect(resolveFeedbackErrorMessage(new ApiError("too large", 413))).toBe(
+      m.community_shell_feedback_error_too_long(),
+    )
+    expect(
+      resolveFeedbackErrorMessage(
+        new ApiError("too large", 400, undefined, undefined, { domainCode: "feedback_too_large" }),
+      ),
+    ).toBe(m.community_shell_feedback_error_too_long())
+    expect(
+      resolveFeedbackErrorMessage(
+        new ApiError("too large", 400, undefined, undefined, { domainCode: "request_too_large" }),
+      ),
+    ).toBe(m.community_shell_feedback_error_too_long())
+    expect(
+      resolveFeedbackErrorMessage(
+        new ApiError("limit", 429, undefined, undefined, { domainCode: "rate_limit_exceeded" }),
+      ),
+    ).toBe(m.community_shell_feedback_error_rate_limit())
+    expect(
+      resolveFeedbackErrorMessage(
+        new ApiError("limit", 429, undefined, undefined, { domainCode: "rate_limited" }),
+      ),
+    ).toBe(m.community_shell_feedback_error_rate_limit())
   })
 })

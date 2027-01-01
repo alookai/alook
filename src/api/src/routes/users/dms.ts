@@ -1,6 +1,7 @@
 import { MAX_GROUP_DM_MEMBERS, messagePreview, parseCommunityDmsRead, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
@@ -37,7 +38,7 @@ async function broadcastPinChanged(
 
 async function handleUnpinConversation(c: Context<AppEnv>, kind: "dm" | "thread") {
   const id = c.req.param("id")
-  if (!id) return c.json({ error: "channel id required" }, 400)
+  if (!id) return apiError(c, 400, "channel_id_required", "channel id required")
   const { userId } = c.get("humanAuth")!
   const db = getPrimaryDb(c.env.DB)
   if (kind === "dm") {
@@ -112,12 +113,12 @@ export const usersDmsRoutes = new Hono<AppEnv>()
   })
   .put("/me/dms/:id/pin", requireHumanAuth(), async (c) => {
     const id = c.req.param("id")
-    if (!id) return c.json({ error: "channel id required" }, 400)
+    if (!id) return apiError(c, 400, "channel_id_required", "channel id required")
     const { userId } = c.get("humanAuth")!
     const db = getPrimaryDb(c.env.DB)
     const result = await queries.communityDmPin.pinDmConversation(db, userId, id)
     if (!result.pinned || !result.pinnedAt) {
-      return c.json({ error: "direct message conversation not found" }, 404)
+      return apiError(c, 404, "dm_not_found", "direct message conversation not found")
     }
     return broadcastPinChanged(c, db, userId, id, result.pinnedAt)
   })
@@ -131,7 +132,7 @@ export const usersDmsRoutes = new Hono<AppEnv>()
     if (bodyErr) return bodyErr
 
     if (!Array.isArray(body.memberIds) || body.memberIds.some((id) => typeof id !== "string")) {
-      return c.json({ error: "memberIds must be an array of user ids" }, 400)
+      return apiError(c, 400, "invalid_member_ids", "memberIds must be an array of user ids")
     }
 
     const creatorId = actor.userId
@@ -139,18 +140,26 @@ export const usersDmsRoutes = new Hono<AppEnv>()
       ...new Set(body.memberIds.map((id) => id.trim()).filter((id) => id && id !== creatorId)),
     ]
     if (uniqueInvitees.length === 0) {
-      return c.json({ error: "at least one other member is required" }, 400)
+      return apiError(c, 400, "group_dm_members_required", "at least one other member is required")
     }
     if (uniqueInvitees.length > MAX_GROUP_DM_MEMBERS - 1) {
-      return c.json({ error: `group chat supports at most ${MAX_GROUP_DM_MEMBERS} members` }, 400)
+      return apiError(
+        c,
+        400,
+        "group_dm_member_limit_reached",
+        `group chat supports at most ${MAX_GROUP_DM_MEMBERS} members`,
+        { max: MAX_GROUP_DM_MEMBERS },
+      )
     }
 
     const parsedName = parseGroupDmName(body.name)
-    if (!parsedName.ok) return c.json({ error: parsedName.error }, parsedName.status)
+    if (!parsedName.ok) {
+      return apiError(c, parsedName.status, parsedName.code, parsedName.error, parsedName.params)
+    }
 
     const db = getPrimaryDb(c.env.DB)
     const validation = await validateGroupDmInvitees(db, creatorId, uniqueInvitees)
-    if (!validation.ok) return c.json({ error: validation.error }, validation.status)
+    if (!validation.ok) return apiError(c, validation.status, validation.code, validation.error)
 
     const created = await queries.communityGroupDm.createGroupDM(db, {
       creatorId,
@@ -209,24 +218,30 @@ export const usersDmsRoutes = new Hono<AppEnv>()
   })
   .put("/me/threads/:id/pin", requireHumanAuth(), async (c) => {
     const id = c.req.param("id")
-    if (!id) return c.json({ error: "channel id required" }, 400)
+    if (!id) return apiError(c, 400, "channel_id_required", "channel id required")
     const auth = c.get("humanAuth")!
 
     const db = getPrimaryDb(c.env.DB)
     const access = await requireChannelAccess(db, id, auth.userId)
-    if (!access.ok) return c.json({ error: "thread not found" }, 404)
+    if (!access.ok) return apiError(c, 404, "thread_not_found", "thread not found")
 
     const channel = access.value.channel
     if (channel.type !== "thread" || !channel.serverId || !channel.parentChannelId) {
-      return c.json({ error: "thread not found" }, 404)
+      return apiError(c, 404, "thread_not_found", "thread not found")
     }
 
     const result = await queries.communityThreadPin.pinThreadConversation(db, auth.userId, id)
     if (result.status === "not-eligible") {
-      return c.json({ error: "thread not found" }, 404)
+      return apiError(c, 404, "thread_not_found", "thread not found")
     }
     if (result.status === "limit-reached") {
-      return c.json({ error: `You can pin up to ${result.limit} threads per channel` }, 409)
+      return apiError(
+        c,
+        409,
+        "thread_pin_limit_reached",
+        `You can pin up to ${result.limit} threads per channel`,
+        { limit: result.limit },
+      )
     }
 
     return broadcastPinChanged(c, db, auth.userId, id, result.pinnedAt)

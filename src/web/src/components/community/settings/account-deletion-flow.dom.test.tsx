@@ -230,7 +230,9 @@ describe("AccountDeletionFlow", () => {
     render(<AccountDeletionFlow email="owner@example.com" onCancel={vi.fn()} onDeleted={vi.fn()} />)
 
     await user.click(screen.getByTestId(tid.accountDeletionSendCode))
-    expect(await screen.findByRole("alert")).toHaveTextContent("Too many requests. Try again shortly.")
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Too many requests. Try again when the timer ends.",
+    )
     expect(authTransition.reportFailure).toHaveBeenLastCalledWith(
       expect.objectContaining({ status: 429, kind: "rate_limited", isJson: true, traceId: "req_429_del" }),
       { method: "POST", path: "/api/community/users/me/account-deletion/code" },
@@ -246,7 +248,7 @@ describe("AccountDeletionFlow", () => {
 
     fireEvent.change(input, { target: { value: "123456" } })
     await user.click(screen.getByTestId(tid.accountDeletionSubmit))
-    expect(await screen.findByRole("alert")).toHaveTextContent("Deletion temporarily locked")
+    expect(await screen.findByRole("alert")).toHaveTextContent("You don't have permission.")
 
     fireEvent.change(input, { target: { value: "123456" } })
     await user.click(screen.getByTestId(tid.accountDeletionSubmit))
@@ -318,10 +320,13 @@ describe("retired deletion UI commands", () => {
         setLocale(locale, { reload: false })
 
         for (const [code, status, expected] of [
-          ["CODE_SEND_FAILED", 500, m.community_settings_account_delete_err_send_failed()],
-          ["RATE_LIMITED", 429, m.community_settings_account_delete_err_rate_limited()],
+          ["code_send_failed", 503, m.community_settings_account_delete_err_send_failed()],
+          ["rate_limited", 429, m.community_settings_account_delete_err_rate_limited()],
         ] as const) {
-          vi.stubGlobal("fetch", vi.fn(async () => currentResponse({ error: code }, { status })))
+          vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => currentResponse({ error: "Deletion error", code }, { status })),
+          )
           const mounted = render(
             <AccountDeletionFlow email="owner@example.com" onCancel={vi.fn()} onDeleted={vi.fn()} />,
           )
@@ -331,16 +336,16 @@ describe("retired deletion UI commands", () => {
         }
 
         for (const [code, status, expected] of [
-          ["INVALID_OTP", 400, m.community_settings_account_delete_err_invalid_otp()],
-          ["OTP_EXPIRED", 400, m.community_settings_account_delete_err_otp_expired()],
-          ["TOO_MANY_ATTEMPTS", 429, m.community_settings_account_delete_err_too_many_attempts()],
-          ["ACCOUNT_DELETION_FAILED", 500, m.community_settings_account_delete_err_submit_failed()],
+          ["invalid_otp", 400, m.community_settings_account_delete_err_invalid_otp()],
+          ["otp_expired", 400, m.community_settings_account_delete_err_otp_expired()],
+          ["too_many_attempts", 403, m.community_settings_account_delete_err_too_many_attempts()],
+          ["account_deletion_failed", 503, m.community_settings_account_delete_err_submit_failed()],
         ] as const) {
           vi.stubGlobal(
             "fetch",
             vi.fn()
               .mockResolvedValueOnce(currentResponse({ ok: true, expires_in: 300, resend_after: 0 }))
-              .mockResolvedValueOnce(currentResponse({ error: code }, { status })),
+              .mockResolvedValueOnce(currentResponse({ error: "Deletion error", code }, { status })),
           )
           const mounted = render(
             <AccountDeletionFlow email="owner@example.com" onCancel={vi.fn()} onDeleted={vi.fn()} />,

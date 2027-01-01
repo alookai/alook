@@ -711,4 +711,231 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     const missingRes = await req.human("GET", "/api/community/users/u_missing/profile", { env })
     expect(missingRes.status).toBe(404)
   })
+
+  it("emits canonical lower_snake_case error codes across profile, avatar, rail, search, and block", async () => {
+    const env = makeEnv({ MEDIA_SIGNING_SECRET: "push-sig-secret" })
+
+    const badSig = await req.raw("GET", "/api/community/users/u_alice/avatar?exp=9999999999&sig=bad", {
+      headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      env,
+    })
+    expect(badSig.status).toBe(401)
+    await expect(badSig.json()).resolves.toMatchObject({ error: { domainCode: "unauthorized" } })
+
+    const shortSearch = await req.human("GET", "/api/community/users/search?q=a", { env })
+    expect(shortSearch.status).toBe(400)
+    await expect(shortSearch.json()).resolves.toMatchObject({
+      error: { domainCode: "search_query_too_short", params: { min: 2 } },
+    })
+
+    const longSearch = await req.human(
+      "GET",
+      `/api/community/users/search?q=${"a".repeat(201)}`,
+      { env },
+    )
+    expect(longSearch.status).toBe(400)
+    await expect(longSearch.json()).resolves.toMatchObject({
+      error: { domainCode: "search_query_too_long", params: { max: expect.any(Number) } },
+    })
+
+    const noChanges = await req.human("PATCH", "/api/community/users/me/profile", { body: {}, env })
+    expect(noChanges.status).toBe(400)
+    await expect(noChanges.json()).resolves.toMatchObject({
+      error: { domainCode: "profile_no_changes" },
+    })
+
+    const badNameType = await req.human("PATCH", "/api/community/users/me/profile", {
+      body: { name: 123 },
+      env,
+    })
+    expect(badNameType.status).toBe(400)
+    await expect(badNameType.json()).resolves.toMatchObject({
+      error: { domainCode: "profile_name_invalid" },
+    })
+
+    const badAboutType = await req.human("PATCH", "/api/community/users/me/profile", {
+      body: { aboutMe: 123 },
+      env,
+    })
+    expect(badAboutType.status).toBe(400)
+    await expect(badAboutType.json()).resolves.toMatchObject({
+      error: { domainCode: "profile_about_invalid" },
+    })
+
+    const longAbout = await req.human("PATCH", "/api/community/users/me/profile", {
+      body: { aboutMe: "x".repeat(1001) },
+      env,
+    })
+    expect(longAbout.status).toBe(400)
+    await expect(longAbout.json()).resolves.toMatchObject({
+      error: { domainCode: "profile_about_too_long", params: { max: expect.any(Number) } },
+    })
+
+    const badBanner = await req.human("PATCH", "/api/community/users/me/profile", {
+      body: { bannerColor: "not-hex" },
+      env,
+    })
+    expect(badBanner.status).toBe(400)
+    await expect(badBanner.json()).resolves.toMatchObject({
+      error: { domainCode: "profile_banner_color_invalid" },
+    })
+
+    const badEmojiType = await req.human("PATCH", "/api/community/users/me/profile", {
+      body: { statusEmoji: 123 },
+      env,
+    })
+    expect(badEmojiType.status).toBe(400)
+    await expect(badEmojiType.json()).resolves.toMatchObject({
+      error: { domainCode: "profile_status_emoji_invalid" },
+    })
+
+    const longEmoji = await req.human("PATCH", "/api/community/users/me/profile", {
+      body: { statusEmoji: "🔥".repeat(20) },
+      env,
+    })
+    expect(longEmoji.status).toBe(400)
+    await expect(longEmoji.json()).resolves.toMatchObject({
+      error: { domainCode: "profile_status_emoji_too_long" },
+    })
+
+    const badStatusType = await req.human("PATCH", "/api/community/users/me/profile", {
+      body: { statusText: 123 },
+      env,
+    })
+    expect(badStatusType.status).toBe(400)
+    await expect(badStatusType.json()).resolves.toMatchObject({
+      error: { domainCode: "profile_status_text_invalid" },
+    })
+
+    const longStatus = await req.human("PATCH", "/api/community/users/me/profile", {
+      body: { statusText: "s".repeat(200) },
+      env,
+    })
+    expect(longStatus.status).toBe(400)
+    await expect(longStatus.json()).resolves.toMatchObject({
+      error: { domainCode: "profile_status_text_too_long", params: { max: expect.any(Number) } },
+    })
+
+    const limitedEnv = makeEnv({
+      WS_DO_WORKER: {
+        fetch: async () => Response.json({ allowed: false, retryAfterSec: 30 }),
+      } as unknown as Fetcher,
+    })
+    const rateLimitedAvatar = await req.human("POST", "/api/community/users/me/avatar", {
+      rawBody: makePngForm("a.png"),
+      env: limitedEnv,
+    })
+    expect(rateLimitedAvatar.status).toBe(429)
+    expect(rateLimitedAvatar.headers.get("Retry-After")).toBe("30")
+    await expect(rateLimitedAvatar.json()).resolves.toMatchObject({
+      error: { domainCode: "rate_limited" },
+    })
+
+    const badUpload = await req.human("POST", "/api/community/users/me/avatar", {
+      rawBody: new FormData(),
+      env,
+    })
+    expect(badUpload.status).toBe(400)
+    await expect(badUpload.json()).resolves.toMatchObject({
+      error: { domainCode: "avatar_upload_invalid" },
+    })
+
+    q.user.publishHumanAvatar.mockResolvedValueOnce(null)
+    const missingAvatarUser = await req.human("POST", "/api/community/users/me/avatar", {
+      rawBody: makePngForm("a.png"),
+      env,
+    })
+    expect(missingAvatarUser.status).toBe(404)
+    await expect(missingAvatarUser.json()).resolves.toMatchObject({
+      error: { domainCode: "user_not_found" },
+    })
+
+    const oversizedRail = await req.human("PATCH", "/api/community/users/me/server-rail", {
+      rawBody: "x".repeat(MAX_SERVER_RAIL_REQUEST_BYTES + 10),
+      env,
+    })
+    expect(oversizedRail.status).toBe(413)
+    await expect(oversizedRail.json()).resolves.toMatchObject({
+      error: { domainCode: "request_body_too_large" },
+    })
+
+    const badRailJson = await req.human("PATCH", "/api/community/users/me/server-rail", {
+      rawBody: "{bad",
+      env,
+    })
+    expect(badRailJson.status).toBe(400)
+    await expect(badRailJson.json()).resolves.toMatchObject({
+      error: { domainCode: "invalid_request_body" },
+    })
+
+    const badRailCmd = await req.human("PATCH", "/api/community/users/me/server-rail", {
+      body: { commands: "bad" },
+      env,
+    })
+    expect(badRailCmd.status).toBe(400)
+    await expect(badRailCmd.json()).resolves.toMatchObject({
+      error: { domainCode: "invalid_server_rail_commands" },
+    })
+
+    q.communityServerRail.readServerRailSnapshot.mockResolvedValueOnce({
+      topOrder: [],
+      serverIds: [],
+      folderIds: [],
+      folders: {},
+    })
+    const invalidRailOp = await req.human("PATCH", "/api/community/users/me/server-rail", {
+      body: { commands: [{ kind: "delete-folder", folderId: "f_missing" }] },
+      env,
+    })
+    expect(invalidRailOp.status).toBe(404)
+    await expect(invalidRailOp.json()).resolves.toMatchObject({
+      error: { domainCode: "server_rail_not_found" },
+    })
+
+    q.user.getLiveHumanAvatarState.mockResolvedValueOnce(null)
+    const noAvatarState = await req.human("GET", "/api/community/users/u_alice/avatar", { env })
+    expect(noAvatarState.status).toBe(404)
+    await expect(noAvatarState.json()).resolves.toMatchObject({
+      error: { domainCode: "avatar_not_found" },
+    })
+
+    q.user.getLiveHumanAvatarState.mockResolvedValueOnce({
+      id: "u_alice",
+      isBot: false,
+      image: "https://evil.example/a.png",
+      avatarVersion: 1,
+      avatarObjectKey: "k",
+    })
+    const badAvatarUrl = await req.human("GET", "/api/community/users/u_alice/avatar", { env })
+    expect(badAvatarUrl.status).toBe(404)
+    await expect(badAvatarUrl.json()).resolves.toMatchObject({
+      error: { domainCode: "avatar_not_found" },
+    })
+
+    q.user.getLiveHumanAvatarState.mockResolvedValueOnce({
+      id: "u_alice",
+      isBot: false,
+      image: "/api/community/users/u_alice/avatar",
+      avatarVersion: 0,
+      avatarObjectKey: null,
+    })
+    const r2Missing = await req.human("GET", "/api/community/users/u_alice/avatar", { env })
+    expect(r2Missing.status).toBe(404)
+    await expect(r2Missing.json()).resolves.toMatchObject({
+      error: { domainCode: "avatar_not_found" },
+    })
+
+    const blockSelf = await req.human("POST", "/api/community/users/u_alice/block", { env })
+    expect(blockSelf.status).toBe(400)
+    await expect(blockSelf.json()).resolves.toMatchObject({
+      error: { domainCode: "cannot_block_self" },
+    })
+
+    q.user.getUserInternal.mockResolvedValueOnce(null)
+    const blockMissing = await req.human("POST", "/api/community/users/u_nobody/block", { env })
+    expect(blockMissing.status).toBe(404)
+    await expect(blockMissing.json()).resolves.toMatchObject({
+      error: { domainCode: "user_not_found" },
+    })
+  })
 })

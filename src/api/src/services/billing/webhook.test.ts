@@ -94,7 +94,7 @@ describe("Stripe signed ingress", () => {
     const noSecretEnv = { ...aEnv, STRIPE_WEBHOOK_SECRET: undefined } as unknown as ApiEnv
     await expect(
       handleBillingWebhook(db, stripe, noSecretEnv, body(), "sig"),
-    ).rejects.toMatchObject({ code: "BILLING_UNAVAILABLE", status: 503 })
+    ).rejects.toMatchObject({ code: "billing_unavailable", status: 503 })
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       blobs: expect.arrayContaining(["operation", "billing.webhook", "error", "billing_unavailable"]),
     }))
@@ -104,7 +104,7 @@ describe("Stripe signed ingress", () => {
     const { env: aEnv, writeDataPoint } = analyticsEnv()
     await expect(
       handleBillingWebhook(db, stripe, aEnv, body(), header),
-    ).rejects.toMatchObject({ code: "BILLING_SIGNATURE_INVALID", status: 400 })
+    ).rejects.toMatchObject({ code: "billing_signature_invalid", status: 400 })
     expect(mocked.getBillingByCustomer).not.toHaveBeenCalled()
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       blobs: expect.arrayContaining(["operation", "billing.webhook", "error", "signature_invalid"]),
@@ -115,7 +115,7 @@ describe("Stripe signed ingress", () => {
     const raw = body()
     await expect(
       handleBillingWebhook(db, stripe, env, JSON.stringify(JSON.parse(raw)), signature(raw)),
-    ).rejects.toMatchObject({ code: "BILLING_SIGNATURE_INVALID" })
+    ).rejects.toMatchObject({ code: "billing_signature_invalid" })
   })
 
   it("rejects the wrong Stripe environment before touching entitlements", async () => {
@@ -123,7 +123,7 @@ describe("Stripe signed ingress", () => {
     const raw = body(undefined, true)
     await expect(
       handleBillingWebhook(db, stripe, aEnv, raw, signature(raw)),
-    ).rejects.toMatchObject({ code: "BILLING_ENVIRONMENT_MISMATCH" })
+    ).rejects.toMatchObject({ code: "billing_environment_mismatch" })
     expect(mocked.reconcileBilling).not.toHaveBeenCalled()
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       blobs: expect.arrayContaining(["operation", "billing.webhook", "invoice", "error", "env_mismatch"]),
@@ -214,7 +214,7 @@ describe("Stripe signed ingress", () => {
     const raw = body()
     await expect(
       handleBillingWebhook(db, stripe, aEnv, raw, signature(raw)),
-    ).rejects.toMatchObject({ code: "BILLING_RETRY_REQUIRED", status: 503 })
+    ).rejects.toMatchObject({ code: "billing_retry_required", status: 503 })
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       blobs: expect.arrayContaining(["operation", "billing.webhook", "invoice", "error", "retry_required"]),
     }))
@@ -257,19 +257,19 @@ describe("Stripe signed ingress", () => {
 
   it("maps ApiBillingError codes from reconcileBilling to granular WAE error codes", async () => {
     const { env: aEnv, writeDataPoint } = analyticsEnv()
-    mocked.reconcileBilling.mockRejectedValueOnce(new ApiBillingError("BILLING_RETRY_REQUIRED", 503))
+    mocked.reconcileBilling.mockRejectedValueOnce(new ApiBillingError("billing_retry_required", 503))
     const raw = body()
     await expect(
       handleBillingWebhook(db, stripe, aEnv, raw, signature(raw)),
-    ).rejects.toMatchObject({ code: "BILLING_RETRY_REQUIRED" })
+    ).rejects.toMatchObject({ code: "billing_retry_required" })
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       blobs: expect.arrayContaining(["operation", "billing.webhook", "invoice", "error", "retry_required"]),
     }))
 
-    mocked.reconcileBilling.mockRejectedValueOnce(new ApiBillingError("BILLING_UNAVAILABLE", 503))
+    mocked.reconcileBilling.mockRejectedValueOnce(new ApiBillingError("billing_unavailable", 503))
     await expect(
       handleBillingWebhook(db, stripe, aEnv, raw, signature(raw)),
-    ).rejects.toMatchObject({ code: "BILLING_UNAVAILABLE" })
+    ).rejects.toMatchObject({ code: "billing_unavailable" })
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       blobs: expect.arrayContaining([
         "operation",
@@ -369,7 +369,7 @@ describe("Stripe dispute and refund webhook ingress", () => {
     })
     await expect(
       handleBillingWebhook(db, stripe, aEnv, raw, signature(raw)),
-    ).rejects.toMatchObject({ code: "BILLING_ENVIRONMENT_MISMATCH", status: 503 })
+    ).rejects.toMatchObject({ code: "billing_environment_mismatch", status: 503 })
     expect(mocked.reconcileBilling).not.toHaveBeenCalled()
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       blobs: expect.arrayContaining([

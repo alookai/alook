@@ -2,6 +2,7 @@ import { BANNER_COLOR_REGEX, canonicalCommunityUserImage, communityBotAvatarUrl,
 import { isTransientD1Error, queries, withD1Retry } from "@alook/shared/db"
 import { verifyPushAvatarSignature } from "@alook/shared/media-edge"
 import { Hono, type MiddlewareHandler } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { appendCookiesToResponse, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
@@ -33,7 +34,7 @@ import {
   maybeBuildAnalyticsUidSetCookie,
 } from "../../services/session-auth"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, parseJsonBody, rateLimitExceededResponse, tryGetExecutionCtx } from "../route-helpers"
+import { makeFanoutDeps, parseJsonBody, tryGetExecutionCtx } from "../route-helpers"
 
 const avatarReadLog = createLogger({ service: "api-community-user-avatar" })
 const selfAvatarLog = createLogger({ service: "api-community-self-avatar" })
@@ -50,7 +51,9 @@ function requireHumanOrSignedPushAvatarAuth(): MiddlewareHandler<AppEnv> {
         c.env.MEDIA_SIGNING_SECRET,
       )
       if (!verified.ok) {
-        return c.json({ error: "unauthorized" }, 401, { "Cache-Control": "private, no-store" })
+        return apiError(c, 401, "unauthorized", "unauthorized", undefined, {
+          "Cache-Control": "private, no-store",
+        })
       }
       await next()
       return
@@ -63,12 +66,24 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
   .get("/search", requireHumanAuth(), async (c) => {
     const auth = c.get("humanAuth")!
     const q = c.req.query("q")?.trim()
-    if (!q) return c.json({ error: "query parameter q is required" }, 400)
+    if (!q) return apiError(c, 400, "search_query_required", "query parameter q is required")
     if (q.length < MIN_SEARCH_LENGTH) {
-      return c.json({ error: `query must be at least ${MIN_SEARCH_LENGTH} characters` }, 400)
+      return apiError(
+        c,
+        400,
+        "search_query_too_short",
+        `query must be at least ${MIN_SEARCH_LENGTH} characters`,
+        { min: MIN_SEARCH_LENGTH },
+      )
     }
     if (q.length > MAX_SEARCH_LENGTH) {
-      return c.json({ error: `query must be ≤ ${MAX_SEARCH_LENGTH} characters` }, 400)
+      return apiError(
+        c,
+        400,
+        "search_query_too_long",
+        `query must be ≤ ${MAX_SEARCH_LENGTH} characters`,
+        { max: MAX_SEARCH_LENGTH },
+      )
     }
 
     const db = getDb(c.env.DB)
@@ -135,7 +150,7 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
         }),
       ])
     }
-    if (!viewer) return c.json({ error: "profile not found" }, 404)
+    if (!viewer) return apiError(c, 404, "profile_not_found", "profile not found")
     const createdMs = Date.parse(viewer.createdAt)
     let pendingFirstHumanMessage: Awaited<ReturnType<typeof queries.productAnalytics.getPendingFirstHumanMessage>> = null
     if (isHuman && Number.isFinite(createdMs) && Date.now() - createdMs <= 30 * 24 * 60 * 60 * 1000) {
@@ -192,7 +207,12 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     if (actor.kind === "bot") {
       const forbidden = ["name", "bannerColor", "statusEmoji", "statusText"] as const
       if (forbidden.some((field) => body[field] !== undefined)) {
-        return c.json({ error: "forbidden: bots may only update aboutMe" }, 403)
+        return apiError(
+          c,
+          403,
+          "bot_profile_fields_forbidden",
+          "forbidden: bots may only update aboutMe",
+        )
       }
     }
 
@@ -203,15 +223,17 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       && body.statusEmoji === undefined
       && body.statusText === undefined
     ) {
-      return c.json({ error: "no changes provided" }, 400)
+      return apiError(c, 400, "profile_no_changes", "no changes provided")
     }
 
     let renamed = false
     if (body.name !== undefined && actor.kind === "human") {
-      if (typeof body.name !== "string") return c.json({ error: "name must be a string" }, 400)
+      if (typeof body.name !== "string") {
+        return apiError(c, 400, "profile_name_invalid", "name must be a string")
+      }
       const trimmed = body.name.trim()
       const nameCheck = validateCommunityName(trimmed)
-      if (!nameCheck.ok) return c.json({ error: nameCheck.reason }, 400)
+      if (!nameCheck.ok) return apiError(c, 400, "profile_name_invalid", nameCheck.reason)
       await queries.user.updateUser(db, userId, { name: sanitizeCommunityName(trimmed) })
       renamed = true
     }
@@ -223,9 +245,17 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       statusText?: string | null
     } = {}
     if (body.aboutMe !== undefined) {
-      if (typeof body.aboutMe !== "string") return c.json({ error: "aboutMe must be a string" }, 400)
+      if (typeof body.aboutMe !== "string") {
+        return apiError(c, 400, "profile_about_invalid", "aboutMe must be a string")
+      }
       if (body.aboutMe.length > MAX_PROFILE_ABOUT_LENGTH) {
-        return c.json({ error: `aboutMe must be ≤ ${MAX_PROFILE_ABOUT_LENGTH} characters` }, 400)
+        return apiError(
+          c,
+          400,
+          "profile_about_too_long",
+          `aboutMe must be ≤ ${MAX_PROFILE_ABOUT_LENGTH} characters`,
+          { max: MAX_PROFILE_ABOUT_LENGTH },
+        )
       }
       data.aboutMe = body.aboutMe
     }
@@ -235,7 +265,12 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
           typeof body.bannerColor !== "string"
           || !BANNER_COLOR_REGEX.test(body.bannerColor.trim())
         ) {
-          return c.json({ error: "bannerColor must be a hex color like #aabbcc" }, 400)
+          return apiError(
+            c,
+            400,
+            "profile_banner_color_invalid",
+            "bannerColor must be a hex color like #aabbcc",
+          )
         }
         data.bannerColor = body.bannerColor.trim()
       } else {
@@ -245,10 +280,15 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     if (body.statusEmoji !== undefined) {
       if (body.statusEmoji !== null) {
         if (typeof body.statusEmoji !== "string") {
-          return c.json({ error: "statusEmoji must be a string" }, 400)
+          return apiError(c, 400, "profile_status_emoji_invalid", "statusEmoji must be a string")
         }
         if (new TextEncoder().encode(body.statusEmoji).byteLength > MAX_EMOJI_BYTES) {
-          return c.json({ error: `statusEmoji must be ≤ ${MAX_EMOJI_BYTES} bytes` }, 400)
+          return apiError(
+            c,
+            400,
+            "profile_status_emoji_too_long",
+            `statusEmoji must be ≤ ${MAX_EMOJI_BYTES} bytes`,
+          )
         }
         data.statusEmoji = body.statusEmoji
       } else {
@@ -258,10 +298,16 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     if (body.statusText !== undefined) {
       if (body.statusText !== null) {
         if (typeof body.statusText !== "string") {
-          return c.json({ error: "statusText must be a string" }, 400)
+          return apiError(c, 400, "profile_status_text_invalid", "statusText must be a string")
         }
         if (body.statusText.length > MAX_STATUS_TEXT_LENGTH) {
-          return c.json({ error: `statusText must be ≤ ${MAX_STATUS_TEXT_LENGTH} characters` }, 400)
+          return apiError(
+            c,
+            400,
+            "profile_status_text_too_long",
+            `statusText must be ≤ ${MAX_STATUS_TEXT_LENGTH} characters`,
+            { max: MAX_STATUS_TEXT_LENGTH },
+          )
         }
         data.statusText = body.statusText
       } else {
@@ -315,7 +361,7 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       userId,
       userId,
     )
-    if (!canonical) return c.json({ error: "user not found" }, 404)
+    if (!canonical) return apiError(c, 404, "user_not_found", "user not found")
 
     const fanoutDeps = makeFanoutDeps(c, db)
     if (data.statusEmoji !== undefined || data.statusText !== undefined) {
@@ -378,7 +424,14 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     const ownerRateKey = actor.kind === "human" ? actor.userId : actor.ownerUserId
     const rate = await checkRateLimit(c.env, "community:upload", ownerRateKey)
     if (!rate.allowed) {
-      return rateLimitExceededResponse(rate.retryAfterSec, "Upload limit reached. Try again shortly.")
+      return apiError(
+        c,
+        429,
+        "rate_limited",
+        "Upload limit reached. Try again shortly.",
+        undefined,
+        { "Retry-After": String(rate.retryAfterSec) },
+      )
     }
     const userId = actor.userId
     const db = getPrimaryDb(c.env.DB)
@@ -399,7 +452,9 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     }
 
     const upload = await handleUserAvatarUpload(c.req.raw, c.env.COMMUNITY_MEDIA, userId)
-    if (!upload.ok) return c.json({ error: upload.error }, upload.status)
+    if (!upload.ok) {
+      return apiError(c, upload.status, "avatar_upload_invalid", upload.error)
+    }
 
     let published: Awaited<ReturnType<typeof queries.user.publishHumanAvatar>>
     try {
@@ -443,7 +498,7 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
         { kind: "human", id: userId },
         upload.key,
       )
-      return c.json({ error: "user not found" }, 404)
+      return apiError(c, 404, "user_not_found", "user not found")
     }
 
     const subject = { kind: "human" as const, id: userId }
@@ -488,17 +543,22 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     const raw = await readBoundedJsonRequest(c.req.raw, MAX_SERVER_RAIL_REQUEST_BYTES)
     if (!raw.ok) {
       return raw.reason === "oversized"
-        ? c.json({ error: "request body too large" }, 413)
-        : c.json({ error: "invalid request body" }, 400)
+        ? apiError(c, 413, "request_body_too_large", "request body too large")
+        : apiError(c, 400, "invalid_request_body", "invalid request body")
     }
 
     const request = serverRailCommitRequestSchema.safeParse(raw.value)
-    if (!request.success) return c.json({ error: "invalid server rail commands" }, 400)
+    if (!request.success) {
+      return apiError(c, 400, "invalid_server_rail_commands", "invalid server rail commands")
+    }
 
     const db = getPrimaryDb(c.env.DB)
     const snapshot = await queries.communityServerRail.readServerRailSnapshot(db, auth.userId)
     const projection = projectServerRailCommit(snapshot, request.data, () => generateApiId())
-    if (!projection.ok) return c.json({ error: projection.error }, projection.status)
+    if (!projection.ok) {
+      const code = projection.status === 404 ? "server_rail_not_found" : "server_rail_invalid"
+      return apiError(c, projection.status, code, projection.error)
+    }
 
     await queries.communityServerRail.applyServerRailProjection(db, auth.userId, projection.value)
     await broadcastToUserSafe(makeFanoutDeps(c, db), auth.userId, {
@@ -509,16 +569,16 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
   })
   .get("/:userId/avatar", requireHumanOrSignedPushAvatarAuth(), async (c) => {
     const userId = c.req.param("userId")
-    if (!userId) return c.json({ error: "missing user id" }, 400)
+    if (!userId) return apiError(c, 400, "missing_user_id", "missing user id")
 
     const isSignedPush = c.req.query("exp") !== undefined || c.req.query("sig") !== undefined
     const state = await queries.user.getLiveUserAvatarState(getDb(c.env.DB), userId)
-    if (!state) return c.json({ error: "not found" }, 404)
+    if (!state) return apiError(c, 404, "avatar_not_found", "not found")
     const normalizedImage = state.image?.split("?", 1)[0] ?? null
     const validImage =
       normalizedImage === communityUserAvatarUrl(userId)
       || (state.isBot && normalizedImage === communityBotAvatarUrl(userId))
-    if (!validImage) return c.json({ error: "not found" }, 404)
+    if (!validImage) return apiError(c, 404, "avatar_not_found", "not found")
 
     if (isSignedPush) {
       const resolved = resolveAvatarMediaKey(
@@ -527,7 +587,9 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       )
       if (resolved.kind === "invalid") {
         avatarReadLog.warn("community_user_avatar_state_inconsistent", { stateKind: "invalid_pair" })
-        return c.json({ error: "not found" }, 404, { "Cache-Control": "private, no-store" })
+        return apiError(c, 404, "avatar_not_found", "not found", undefined, {
+          "Cache-Control": "private, no-store",
+        })
       }
       const response = await getConditionalMediaResponse(
         c.env.COMMUNITY_MEDIA,
@@ -535,7 +597,12 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
         c.req.raw,
         { cacheControl: "private, no-store" },
       )
-      return response ?? c.json({ error: "not found" }, 404, { "Cache-Control": "private, no-store" })
+      return (
+        response
+        ?? apiError(c, 404, "avatar_not_found", "not found", undefined, {
+          "Cache-Control": "private, no-store",
+        })
+      )
     }
 
     const delivery = resolveAvatarMediaDelivery(
@@ -553,11 +620,11 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       c.req.raw,
       { cacheControl: delivery.cacheControl },
     )
-    return response ?? c.json({ error: "not found" }, 404)
+    return response ?? apiError(c, 404, "avatar_not_found", "not found")
   })
   .get("/:userId/profile", requireHumanAuth(), async (c) => {
     const id = c.req.param("userId")
-    if (!id) return c.json({ error: "missing user id" }, 400)
+    if (!id) return apiError(c, 400, "missing_user_id", "missing user id")
     const auth = c.get("humanAuth")!
 
     const db = getDb(c.env.DB)
@@ -580,7 +647,7 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     } else {
       profile = await queries.communityUserProfile.getPublicProfileForViewer(db, id, auth.userId)
     }
-    if (!profile) return c.json({ error: "user not found" }, 404)
+    if (!profile) return apiError(c, 404, "user_not_found", "user not found")
 
     const serverId = c.req.query("serverId")?.trim() || null
     const includeRuntime = c.req.raw.headers.get("x-alook-profile-runtime") === "1"
@@ -594,13 +661,17 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
   .post("/:userId/block", requireHumanAuth(), async (c) => {
     const auth = c.get("humanAuth")!
     const targetId = c.req.param("userId")
-    if (auth.user.isBot) return c.json({ error: "forbidden" }, 403)
-    if (!targetId) return c.json({ error: "userId is required" }, 400)
-    if (targetId === auth.userId) return c.json({ error: "cannot block yourself" }, 400)
+    if (auth.user.isBot) return apiError(c, 403, "forbidden", "forbidden")
+    if (!targetId) return apiError(c, 400, "missing_user_id", "userId is required")
+    if (targetId === auth.userId) {
+      return apiError(c, 400, "cannot_block_self", "cannot block yourself")
+    }
 
     const db = getPrimaryDb(c.env.DB)
     const target = await queries.user.getUserInternal(db, targetId)
-    if (!target || target.deletedAt !== null) return c.json({ error: "user not found" }, 404)
+    if (!target || target.deletedAt !== null) {
+      return apiError(c, 404, "user_not_found", "user not found")
+    }
 
     const result = await queries.communityFriendship.block(db, {
       blockerId: auth.userId,
@@ -641,8 +712,8 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
   .post("/:userId/unblock", requireHumanAuth(), async (c) => {
     const auth = c.get("humanAuth")!
     const targetId = c.req.param("userId")
-    if (auth.user.isBot) return c.json({ error: "forbidden" }, 403)
-    if (!targetId) return c.json({ error: "userId is required" }, 400)
+    if (auth.user.isBot) return apiError(c, 403, "forbidden", "forbidden")
+    if (!targetId) return apiError(c, 400, "missing_user_id", "userId is required")
 
     const db = getPrimaryDb(c.env.DB)
     const result = await queries.communityFriendship.unblock(db, {

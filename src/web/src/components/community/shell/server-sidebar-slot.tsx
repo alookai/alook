@@ -3,6 +3,9 @@
 import * as m from "#paraglide/messages"
 import { community_shell_rail_server_settings } from "#paraglide/messages/community_shell_rail_server_settings"
 import {
+  community_shell_err_thread_pin_limit,
+} from "#paraglide/messages/community_shell_err_thread_pin_limit"
+import {
   community_shell_sidebar_load_channels_error,
 } from "#paraglide/messages/community_shell_sidebar_load_channels_error"
 import {
@@ -534,6 +537,14 @@ function ServerSidebar({
             nextPinned
               ? m.community_shell_sidebar_pin_thread_failed()
               : m.community_shell_sidebar_unpin_thread_failed(),
+            {
+              map: {
+                thread_pin_limit_reached: (p) =>
+                  community_shell_err_thread_pin_limit({
+                    limit: typeof p?.limit === "number" ? p.limit : 5,
+                  }),
+              },
+            },
           ),
       },
     )

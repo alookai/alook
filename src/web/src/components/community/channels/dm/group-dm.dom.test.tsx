@@ -11,6 +11,7 @@ import { DmSidebar } from "./dm-sidebar"
 import { ChannelHeader } from "../channel-header"
 import { ChannelPill } from "../../messages/markdown/inline-marks"
 import { tid } from "@/lib/community/testids"
+import { ApiError } from "@/lib/errors"
 import type { DM, GroupDmMemberPreview } from "@/lib/community/models/people"
 
 const mockGroupDmState = vi.hoisted(() => ({
@@ -22,6 +23,11 @@ const mockGroupDmState = vi.hoisted(() => ({
   bots: [] as Array<{ id: string; name: string; image: string | null; isActive?: boolean; presence?: "online" | "offline" }>,
   createMutateAsync: vi.fn(),
   createPending: false,
+  toastError: vi.fn(),
+}))
+
+vi.mock("sonner", () => ({
+  toast: { error: mockGroupDmState.toastError, success: vi.fn() },
 }))
 
 vi.mock("@/hooks/community/use-friends", () => ({
@@ -442,5 +448,34 @@ describe("Group DM UI primitives", () => {
     fireEvent.click(mentionsItem)
     expect(onSetNotifLevel).toHaveBeenCalledWith("Only @mentions")
     expect(view.queryByRole("menuitemradio", { name: /Mentions only/ })).toBeNull()
+  })
+
+  it("toasts localized domain error messages when creating a group DM fails", async () => {
+    mockGroupDmState.friends = [
+      { id: "rel-bob", userId: "u2", name: "Bob", discriminator: "1234", avatar: "B", status: "online" },
+    ]
+    mockGroupDmState.bots = []
+    mockGroupDmState.friendsLoading = false
+    mockGroupDmState.friendsError = false
+    mockGroupDmState.friendsFetching = false
+
+    const cases: Array<[string, Record<string, number> | undefined, RegExp]> = [
+      ["group_dm_invitee_not_allowed", undefined, /accepted friends or your own bots/i],
+      ["group_dm_member_limit_reached", { max: 10 }, /10/],
+      ["group_dm_name_too_long", { max: 64 }, /64/],
+    ]
+    for (const [domainCode, params, expected] of cases) {
+      mockGroupDmState.toastError.mockClear()
+      mockGroupDmState.createMutateAsync.mockRejectedValueOnce(
+        new ApiError("raw", 400, undefined, undefined, { domainCode, params }),
+      )
+      const view = render(<CreateGroupDmDialog open onOpenChange={vi.fn()} />)
+      fireEvent.click(screen.getByTestId(tid.groupDmCreateCandidate("u2")))
+      fireEvent.click(screen.getByTestId(tid.groupDmCreateSubmit))
+      await vi.waitFor(() => {
+        expect(mockGroupDmState.toastError).toHaveBeenCalledWith(expect.stringMatching(expected))
+      })
+      view.unmount()
+    }
   })
 })

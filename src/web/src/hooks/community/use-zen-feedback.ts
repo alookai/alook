@@ -1,7 +1,15 @@
 "use client"
 
 import { useEffect, type RefObject } from "react"
-import * as m from "#paraglide/messages"
+import {
+  community_shell_feedback_error_fallback,
+} from "#paraglide/messages/community_shell_feedback_error_fallback"
+import {
+  community_shell_feedback_error_rate_limit,
+} from "#paraglide/messages/community_shell_feedback_error_rate_limit"
+import {
+  community_shell_feedback_error_too_long,
+} from "#paraglide/messages/community_shell_feedback_error_too_long"
 import { USER_FEEDBACK_MAX_BYTES } from "@alook/shared"
 import { webInternalTransport } from "@/lib/alook-sdk"
 import {
@@ -9,7 +17,7 @@ import {
   classifyOperationError,
   trackAnalyticsEvent,
 } from "@/lib/analytics-foundation"
-import { ApiError } from "@/lib/errors"
+import { ApiError, getErrorMessage, type FeatureErrorMap } from "@/lib/errors"
 
 export type FeedbackChargeTier = 0 | 1 | 2 | 3
 
@@ -35,12 +43,18 @@ export function isFeedbackTooLong(text: string): boolean {
   return utf8Encoder.encode(text).byteLength > USER_FEEDBACK_MAX_BYTES
 }
 
+const FEEDBACK_ERROR_MAP: FeatureErrorMap = {
+  feedback_too_large: () => community_shell_feedback_error_too_long(),
+  request_too_large: () => community_shell_feedback_error_too_long(),
+  rate_limit_exceeded: () => community_shell_feedback_error_rate_limit(),
+  rate_limited: () => community_shell_feedback_error_rate_limit(),
+}
+
 export function resolveFeedbackErrorMessage(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.status === 413) return m.community_shell_feedback_error_too_long()
-    if (error.isRateLimit || error.status === 429) return m.community_shell_feedback_error_rate_limit()
+  if (error instanceof ApiError && error.status === 413) {
+    return community_shell_feedback_error_too_long()
   }
-  return m.community_shell_feedback_error_fallback()
+  return getErrorMessage(error, community_shell_feedback_error_fallback(), FEEDBACK_ERROR_MAP)
 }
 
 export function toastFeedbackError(message: string): void {

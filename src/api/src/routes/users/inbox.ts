@@ -15,6 +15,7 @@ import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { OWNER_AUTH_CAPABILITY_HEADER } from "@alook/shared/owner-auth"
 import { Hono, type Context } from "hono"
 import { flattenError } from "zod"
+import { apiError } from "../../middleware/api-error"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import {
   hydrateAttentionResources,
@@ -386,11 +387,14 @@ export const usersInboxRoutes = new Hono<AppEnv>()
         const text = await c.req.raw.text()
         if (text) raw = JSON.parse(text)
       } catch {
-        return c.json({ error: "invalid JSON body" }, 400)
+        return apiError(c, 400, "invalid_json_body", "invalid JSON body")
       }
       const parsed = CommunityAgentInboxPullRequestSchema.safeParse(raw)
       if (!parsed.success) {
-        return c.json({ error: "invalid payload", details: flattenError(parsed.error) }, 400)
+        return c.json(
+          { error: "invalid payload", code: "invalid_payload", details: flattenError(parsed.error) },
+          400,
+        )
       }
 
       const max = Math.min(parsed.data.max ?? MAX_PULL, MAX_PULL)
@@ -610,7 +614,10 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     if (jsonErr) return jsonErr
     const parsed = CommunityAgentAckRequestSchema.safeParse(raw)
     if (!parsed.success) {
-      return c.json({ error: "invalid payload", details: flattenError(parsed.error) }, 400)
+      return c.json(
+        { error: "invalid payload", code: "invalid_payload", details: flattenError(parsed.error) },
+        400,
+      )
     }
 
     const response = await applyBotAckCursors(db, actor.userId, parsed.data.cursors, {
@@ -640,7 +647,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
   })
   .delete("/me/inbox/mentions/:id", requireHumanAuth(), async (c) => {
     const mentionId = c.req.param("id")
-    if (!mentionId) return c.json({ error: "missing mention id" }, 400)
+    if (!mentionId) return apiError(c, 400, "missing_mention_id", "missing mention id")
     const auth = c.get("humanAuth")!
 
     const db = getPrimaryDb(c.env.DB)
@@ -649,14 +656,14 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       auth.userId,
       mentionId,
     )
-    if (!result.changed) return c.json({ error: "mention not found" }, 404)
+    if (!result.changed) return apiError(c, 404, "mention_not_found", "mention not found")
 
     await broadcastInboxChangedIfNeeded(c, db, auth.userId, true, result.revision, "mention_dismiss")
     return c.json({ ok: true, ...result }, 200)
   })
   .delete("/me/inbox/todos/:id", requireHumanAuth(), async (c) => {
     const messageId = c.req.param("id")
-    if (!messageId) return c.json({ error: "missing todo message id" }, 400)
+    if (!messageId) return apiError(c, 400, "missing_todo_message_id", "missing todo message id")
     const auth = c.get("humanAuth")!
 
     const db = getPrimaryDb(c.env.DB)
@@ -667,7 +674,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       || message.type !== DECISION_CARD_MESSAGE_TYPE
       || message.authorId === auth.userId
     ) {
-      return c.json({ error: "question message not found" }, 404)
+      return apiError(c, 404, "question_message_not_found", "question message not found")
     }
 
     const readable = await queries.communityChannel.listReadableMessageChannelsForUser(
@@ -676,7 +683,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       [message.channelId],
     )
     if (readable.length === 0) {
-      return c.json({ error: "question message not found" }, 404)
+      return apiError(c, 404, "question_message_not_found", "question message not found")
     }
 
     const result = await queries.communityInbox.dismissQuestionTodoWithRevision(

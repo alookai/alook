@@ -1,6 +1,7 @@
 import { NotificationPreferencesPatchSchema } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { isAgentActor, requireCommunityActor } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
 import { getDb, getPrimaryDb } from "../../services/db"
@@ -26,7 +27,7 @@ async function handleNotificationMutation(
   mode: "set" | "delete",
 ) {
   const pathId = c.req.param("id")
-  if (!pathId) return c.json({ error: `missing ${scope} id` }, 400)
+  if (!pathId) return apiError(c, 400, "missing_target_id", `missing ${scope} id`)
 
   const db = getPrimaryDb(c.env.DB)
   const actor = c.get("actor")!
@@ -52,11 +53,15 @@ async function handleNotificationMutation(
   let channelForBotResult: Parameters<typeof buildChannelNotificationSettingResult>[3] | undefined
   if (scope === "channel") {
     const auth = await requireMessageSurfaceAccess(db, targetId, userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    if (!auth.ok) {
+      return apiError(c, auth.status, auth.status === 404 ? "channel_not_found" : "not_allowed", auth.error)
+    }
     channelForBotResult = auth.value.channel
   } else {
     const auth = await requireServerMember(db, targetId, userId)
-    if (!auth.ok) return c.json({ error: auth.error }, auth.status)
+    if (!auth.ok) {
+      return apiError(c, auth.status, auth.status === 404 ? "server_not_found" : "not_allowed", auth.error)
+    }
   }
 
   const actorKind = actor.kind === "human" ? "human" : "bot"
@@ -121,7 +126,7 @@ export const usersNotificationsRoutes = new Hono<AppEnv>()
     }
 
     if (isAgentActor(actor)) {
-      return c.json({ error: "forbidden: bots must specify a ref query param" }, 403)
+      return apiError(c, 403, "bot_ref_required", "forbidden: bots must specify a ref query param")
     }
 
     const settings = await queries.communityNotificationSetting.getSettings(db, userId)
@@ -130,7 +135,7 @@ export const usersNotificationsRoutes = new Hono<AppEnv>()
   .get("/me/notifications/preferences", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     if (isAgentActor(actor)) {
-      return c.json({ error: "forbidden" }, 403)
+      return apiError(c, 403, "forbidden", "forbidden")
     }
     const db = getDb(c.env.DB)
     const notifyBotMemoryUpdates = await queries.communityUserProfile.getNotifyBotMemoryUpdates(
@@ -142,13 +147,13 @@ export const usersNotificationsRoutes = new Hono<AppEnv>()
   .patch("/me/notifications/preferences", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     if (isAgentActor(actor)) {
-      return c.json({ error: "forbidden" }, 403)
+      return apiError(c, 403, "forbidden", "forbidden")
     }
     const [rawBody, bodyErr] = await parseJsonBody<unknown>(c.req.raw)
     if (bodyErr) return bodyErr
     const parsed = NotificationPreferencesPatchSchema.safeParse(rawBody)
     if (!parsed.success) {
-      return c.json({ error: "invalid notification preferences" }, 400)
+      return apiError(c, 400, "invalid_notification_preferences", "invalid notification preferences")
     }
     const db = getPrimaryDb(c.env.DB)
     const result = await queries.communityUserProfile.setNotifyBotMemoryUpdates(

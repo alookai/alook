@@ -14,6 +14,7 @@ import {
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import apiPkg from "../../package.json"
+import { apiError } from "../middleware/api-error"
 import {
   requireCommunityActor,
   requireCookieHumanAuth,
@@ -36,17 +37,19 @@ export const channelRefRoutes = new Hono<AppEnv>().get("/", requireHumanAuth(), 
   const ref = new URL(c.req.raw.url).searchParams.get("ref") ?? ""
   const result = await resolveChannelRefTarget(getDb(c.env.DB), auth.userId, ref)
   if ("error" in result) {
-    return c.json(
-      {
-        error:
-          result.error === 400
-            ? "invalid channel ref"
-            : result.error === 403
-              ? "forbidden"
-              : "not found",
-      },
-      result.error,
-    )
+    const code =
+      result.error === 400
+        ? "invalid_channel_ref"
+        : result.error === 403
+          ? "forbidden"
+          : "channel_ref_not_found"
+    const msg =
+      result.error === 400
+        ? "invalid channel ref"
+        : result.error === 403
+          ? "forbidden"
+          : "not found"
+    return apiError(c, result.error, code, msg)
   }
   return c.json(result, 200)
 })
@@ -56,7 +59,7 @@ export const shareImageRoutes = new Hono<AppEnv>().get(
   requireHumanAuth(),
   async (c) => {
     const userId = c.req.param("userId")
-    if (!userId) return c.json({ error: "missing user id" }, 400)
+    if (!userId) return apiError(c, 400, "missing_user_id", "missing user id")
     const auth = c.get("humanAuth")!
 
     const profile = await queries.communityUserProfile.getPublicProfileForViewer(
@@ -65,10 +68,12 @@ export const shareImageRoutes = new Hono<AppEnv>().get(
       auth.userId,
     )
     const source = profile?.image ? allowedExternalAvatarUrl(profile.image) : null
-    if (!source) return c.json({ error: "external avatar not found" }, 404)
+    if (!source) return apiError(c, 404, "external_avatar_not_found", "external avatar not found")
 
     const fetched = await fetchExternalAvatarImage(source)
-    if (!fetched.ok) return c.json({ error: fetched.error }, fetched.status)
+    if (!fetched.ok) {
+      return apiError(c, fetched.status, "external_avatar_fetch_failed", fetched.error)
+    }
 
     return new Response(fetched.body, {
       status: 200,
@@ -89,7 +94,7 @@ export const analyticsRoutes = new Hono<AppEnv>().post(
     const auth = c.get("humanAuth")!
     const scope = new URL(c.req.raw.url).searchParams.get("event") ?? "legacy"
     if (scope !== "legacy" && scope !== "invited_human_joined") {
-      return c.json({ error: "invalid event scope" }, 400)
+      return apiError(c, 400, "invalid_event_scope", "invalid event scope")
     }
 
     const events =
@@ -108,9 +113,15 @@ export const analyticsRoutes = new Hono<AppEnv>().post(
 ).post("/attribution", requireCookieHumanAuth(), async (c) => {
   const auth = c.get("humanAuth")!
   const raw = await readBoundedJsonRequest(c.req.raw, 4096)
-  if (!raw.ok) return c.json({ error: "invalid attribution payload" }, raw.reason === "oversized" ? 413 : 400)
+  if (!raw.ok) {
+    const status = raw.reason === "oversized" ? 413 : 400
+    const code = raw.reason === "oversized" ? "payload_too_large" : "invalid_attribution_payload"
+    return apiError(c, status, code, "invalid attribution payload")
+  }
   const parsed = RecordUserAttributionSchema.safeParse(raw.value)
-  if (!parsed.success) return c.json({ error: "invalid attribution payload" }, 400)
+  if (!parsed.success) {
+    return apiError(c, 400, "invalid_attribution_payload", "invalid attribution payload")
+  }
 
   const consentDenied = readAnalyticsConsent(c.req.raw.headers.get("cookie") ?? "") === "denied"
   const nowMs = Date.now()
@@ -142,9 +153,15 @@ export const analyticsRoutes = new Hono<AppEnv>().post(
 }).post("/first-human-message", requireCookieHumanAuth(), async (c) => {
   const auth = c.get("humanAuth")!
   const raw = await readBoundedJsonRequest(c.req.raw, 512)
-  if (!raw.ok) return c.json({ error: "invalid funnel payload" }, raw.reason === "oversized" ? 413 : 400)
+  if (!raw.ok) {
+    const status = raw.reason === "oversized" ? 413 : 400
+    const code = raw.reason === "oversized" ? "payload_too_large" : "invalid_funnel_payload"
+    return apiError(c, status, code, "invalid funnel payload")
+  }
   const parsed = RecordFirstHumanMessageSchema.safeParse(raw.value)
-  if (!parsed.success) return c.json({ error: "invalid funnel payload" }, 400)
+  if (!parsed.success) {
+    return apiError(c, 400, "invalid_funnel_payload", "invalid funnel payload")
+  }
 
   let result = { recorded: false }
   try {
@@ -162,13 +179,17 @@ export const diagnosticsRoutes = new Hono<AppEnv>().get(
   requireHumanAuth(),
   async (c) => {
     const parsedId = DiagnosticReportIdSchema.safeParse(c.req.param("reportId"))
-    if (!parsedId.success) return c.json({ error: "invalid diagnostic report id" }, 400)
+    if (!parsedId.success) {
+      return apiError(c, 400, "invalid_diagnostic_report_id", "invalid diagnostic report id")
+    }
     const auth = c.get("humanAuth")!
 
     const db = getDb(c.env.DB)
     const ownerInput = { reportId: parsedId.data, ownerUserId: auth.userId }
     let report = await queries.communityDiagnosticReport.getDiagnosticReportForOwner(db, ownerInput)
-    if (!report) return c.json({ error: "diagnostic report not found" }, 404)
+    if (!report) {
+      return apiError(c, 404, "diagnostic_report_not_found", "diagnostic report not found")
+    }
 
     const nowMs = Date.now()
     if (report.status === "pending" && report.deadlineAt <= nowMs) {
@@ -179,7 +200,9 @@ export const diagnosticsRoutes = new Hono<AppEnv>().get(
       report =
         timedOut
         ?? (await queries.communityDiagnosticReport.getDiagnosticReportForOwner(db, ownerInput))
-      if (!report) return c.json({ error: "diagnostic report not found" }, 404)
+      if (!report) {
+        return apiError(c, 404, "diagnostic_report_not_found", "diagnostic report not found")
+      }
     }
 
     return c.json({ report: projectOwnerDiagnosticReport(report, nowMs) }, 200)

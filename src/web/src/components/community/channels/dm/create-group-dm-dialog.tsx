@@ -22,6 +22,15 @@ import {
   community_channels_group_dm_select_candidate_aria,
 } from "#paraglide/messages/community_channels_group_dm_select_candidate_aria"
 import { community_channels_group_dm_your_bot } from "#paraglide/messages/community_channels_group_dm_your_bot"
+import {
+  community_shell_err_group_dm_invitee_not_allowed,
+} from "#paraglide/messages/community_shell_err_group_dm_invitee_not_allowed"
+import {
+  community_shell_err_group_dm_member_limit,
+} from "#paraglide/messages/community_shell_err_group_dm_member_limit"
+import {
+  community_shell_err_group_dm_name_too_long,
+} from "#paraglide/messages/community_shell_err_group_dm_name_too_long"
 import { useMemo, useState } from "react"
 import { Bot, Search, X } from "@/components/icons/lucide"
 import { MAX_GROUP_DM_MEMBERS, MAX_GROUP_DM_NAME_LENGTH, isSelfBotFriendship, type CommunityGroupDmReadItem } from "@alook/shared"
@@ -183,7 +192,19 @@ export function CreateGroupDmDialog({
       onCreated?.(conversation)
       resetAndClose()
     } catch (err) {
-      toastApiError(err, m.community_channels_group_create_failed())
+      toastApiError(err, m.community_channels_group_create_failed(), {
+        map: {
+          group_dm_invitee_not_allowed: () => community_shell_err_group_dm_invitee_not_allowed(),
+          group_dm_member_limit_reached: (p) =>
+            community_shell_err_group_dm_member_limit({
+              max: typeof p?.max === "number" ? p.max : MAX_GROUP_DM_MEMBERS,
+            }),
+          group_dm_name_too_long: (p) =>
+            community_shell_err_group_dm_name_too_long({
+              max: typeof p?.max === "number" ? p.max : MAX_GROUP_DM_NAME_LENGTH,
+            }),
+        },
+      })
     }
   }
 

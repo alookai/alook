@@ -4,7 +4,13 @@ import { Hono } from "hono"
 import { optionalHumanAuth, requireCookieHumanAuth } from "../middleware/auth"
 import { recordAnalyticsEvent } from "../services/analytics"
 import { readCheckoutAnalyticsConsent } from "../services/analytics-consent"
-import { ApiBillingError, billingClient, billingFailure, billingResponse } from "../services/billing/client"
+import {
+  ApiBillingError,
+  billingClient,
+  billingErrorResponse,
+  billingFailure,
+  billingResponse,
+} from "../services/billing/client"
 import {
   cancelScheduledChange,
   createCheckout,
@@ -18,13 +24,13 @@ export const billingRoutes = new Hono<AppEnv>()
   .get("/", optionalHumanAuth(), async (c) => {
     const auth = c.get("humanAuth")
     if (c.req.raw.headers.has("Authorization") || !auth?.userId || auth.user.isBot) {
-      return billingResponse({ error: "UNAUTHORIZED" }, 401)
+      return billingErrorResponse(401, "unauthorized", "Unauthorized")
     }
     try {
       const db = getPrimaryDb(c.env.DB)
       const owner = await queries.user.getUserInternal(db, auth.userId)
       if (!owner || owner.isBot || owner.deletedAt !== null) {
-        return billingResponse({ error: "UNAUTHORIZED" }, 401)
+        return billingErrorResponse(401, "unauthorized", "Unauthorized")
       }
       const summary = await getBillingSummary(db, () => billingClient(c.env), c.env, auth.userId)
       return billingResponse(BillingSummarySchema.parse(summary))
@@ -36,7 +42,9 @@ export const billingRoutes = new Hono<AppEnv>()
     const auth = c.get("humanAuth")!
     const startedAt = Date.now()
     const parsed = BillingCheckoutRequestSchema.safeParse(await c.req.json().catch(() => null))
-    if (!parsed.success) return billingResponse({ error: "BILLING_REQUEST_INVALID" }, 400)
+    if (!parsed.success) {
+      return billingErrorResponse(400, "billing_request_invalid", "Invalid billing request")
+    }
     try {
       const db = getPrimaryDb(c.env.DB)
       const consent = await readCheckoutAnalyticsConsent(
@@ -81,7 +89,9 @@ export const billingRoutes = new Hono<AppEnv>()
       body = null
     }
     const parsed = BillingPortalRequestSchema.safeParse(body)
-    if (!parsed.success) return billingResponse({ error: "BILLING_REQUEST_INVALID" }, 400)
+    if (!parsed.success) {
+      return billingErrorResponse(400, "billing_request_invalid", "Invalid billing request")
+    }
     try {
       const result = await createPortal(
         getPrimaryDb(c.env.DB),
@@ -102,10 +112,10 @@ export const billingRoutes = new Hono<AppEnv>()
       try {
         const body = JSON.parse(text)
         if (!body || Array.isArray(body) || typeof body !== "object" || Object.keys(body).length) {
-          return billingResponse({ error: "BILLING_REQUEST_INVALID" }, 400)
+          return billingErrorResponse(400, "billing_request_invalid", "Invalid billing request")
         }
       } catch {
-        return billingResponse({ error: "BILLING_REQUEST_INVALID" }, 400)
+        return billingErrorResponse(400, "billing_request_invalid", "Invalid billing request")
       }
     }
     try {

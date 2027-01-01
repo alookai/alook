@@ -671,4 +671,145 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
       excludeInstallationId: installationId,
     })
   })
+
+  it("emits canonical domain codes and params for DM/group-DM/thread/inbox 4xx errors", async () => {
+    const env = makeEnv()
+
+    m.pinDmConversation.mockResolvedValueOnce({ pinned: false, pinnedAt: null })
+    const dmMissing = await req.human("PUT", "/api/community/users/me/dms/dm_missing/pin", { env })
+    expect(dmMissing.status).toBe(404)
+    await expect(dmMissing.json()).resolves.toMatchObject({ error: { domainCode: "dm_not_found" } })
+
+    const badIds = await req.human("POST", "/api/community/users/me/group-dms", {
+      body: { memberIds: [123] },
+      env,
+    })
+    expect(badIds.status).toBe(400)
+    await expect(badIds.json()).resolves.toMatchObject({ error: { domainCode: "invalid_member_ids" } })
+
+    const emptyIds = await req.human("POST", "/api/community/users/me/group-dms", {
+      body: { memberIds: ["u_alice"] },
+      env,
+    })
+    expect(emptyIds.status).toBe(400)
+    await expect(emptyIds.json()).resolves.toMatchObject({
+      error: { domainCode: "group_dm_members_required" },
+    })
+
+    const tooMany = await req.human("POST", "/api/community/users/me/group-dms", {
+      body: { memberIds: Array.from({ length: 32 }, (_, i) => `u_${i}`) },
+      env,
+    })
+    expect(tooMany.status).toBe(400)
+    await expect(tooMany.json()).resolves.toMatchObject({
+      error: { domainCode: "group_dm_member_limit_reached", params: { max: expect.any(Number) } },
+    })
+
+    const badName = await req.human("POST", "/api/community/users/me/group-dms", {
+      body: { memberIds: ["u_bob"], name: 42 },
+      env,
+    })
+    expect(badName.status).toBe(400)
+    await expect(badName.json()).resolves.toMatchObject({
+      error: { domainCode: "group_dm_name_invalid" },
+    })
+
+    const longName = await req.human("POST", "/api/community/users/me/group-dms", {
+      body: { memberIds: ["u_bob"], name: "a".repeat(200) },
+      env,
+    })
+    expect(longName.status).toBe(400)
+    await expect(longName.json()).resolves.toMatchObject({
+      error: { domainCode: "group_dm_name_too_long", params: { max: expect.any(Number) } },
+    })
+
+    m.getUsersByIdsInternal.mockResolvedValueOnce([
+      { id: "u_bob", name: "Bob", deletedAt: null, isBot: false, ownerUserId: null },
+    ])
+    m.isBlocked.mockResolvedValueOnce(false)
+    m.areFriends.mockResolvedValueOnce(false)
+    const notAllowed = await req.human("POST", "/api/community/users/me/group-dms", {
+      body: { memberIds: ["u_bob"] },
+      env,
+    })
+    expect(notAllowed.status).toBe(403)
+    await expect(notAllowed.json()).resolves.toMatchObject({
+      error: { domainCode: "group_dm_invitee_not_allowed" },
+    })
+
+    m.getChannel.mockResolvedValueOnce(null)
+    const noThread = await req.human("PUT", "/api/community/users/me/threads/th_1/pin", { env })
+    expect(noThread.status).toBe(404)
+    await expect(noThread.json()).resolves.toMatchObject({
+      error: { domainCode: "thread_not_found" },
+    })
+
+    const textCh = { id: "ch_1", type: "text", serverId: "s_1", parentChannelId: null }
+    m.getChannel.mockResolvedValueOnce(textCh)
+    m.getChannelForMember.mockResolvedValueOnce(textCh)
+    const notThread = await req.human("PUT", "/api/community/users/me/threads/ch_1/pin", { env })
+    expect(notThread.status).toBe(404)
+    await expect(notThread.json()).resolves.toMatchObject({
+      error: { domainCode: "thread_not_found" },
+    })
+
+    const threadCh = { id: "th_2", type: "thread", serverId: "s_1", parentChannelId: "ch_1" }
+    m.getChannel.mockResolvedValueOnce(threadCh)
+    m.getChannelForMember.mockResolvedValueOnce(threadCh)
+    m.pinThreadConversation.mockResolvedValueOnce({ status: "not-eligible" })
+    const notEligible = await req.human("PUT", "/api/community/users/me/threads/th_2/pin", { env })
+    expect(notEligible.status).toBe(404)
+    await expect(notEligible.json()).resolves.toMatchObject({
+      error: { domainCode: "thread_not_found" },
+    })
+
+    m.getChannel.mockResolvedValueOnce(threadCh)
+    m.getChannelForMember.mockResolvedValueOnce(threadCh)
+    m.pinThreadConversation.mockResolvedValueOnce({ status: "limit-reached", limit: 3 })
+    const pinLimit = await req.human("PUT", "/api/community/users/me/threads/th_2/pin", { env })
+    expect(pinLimit.status).toBe(409)
+    await expect(pinLimit.json()).resolves.toMatchObject({
+      error: { domainCode: "thread_pin_limit_reached", params: { limit: 3 } },
+    })
+
+    const badPullJson = await botReq("POST", "/api/community/users/me/inbox/pull", undefined, "{bad", env)
+    expect(badPullJson.status).toBe(400)
+    await expect(badPullJson.json()).resolves.toMatchObject({ code: "invalid_json_body" })
+
+    const badPullPayload = await botReq("POST", "/api/community/users/me/inbox/pull", { max: -5 }, undefined, env)
+    expect(badPullPayload.status).toBe(400)
+    await expect(badPullPayload.json()).resolves.toMatchObject({ code: "invalid_payload" })
+
+    const badAckPayload = await botReq("POST", "/api/community/users/me/inbox/ack", { cursors: "bad" }, undefined, env)
+    expect(badAckPayload.status).toBe(400)
+    await expect(badAckPayload.json()).resolves.toMatchObject({ code: "invalid_payload" })
+
+    m.dismissMentionWithRevision.mockResolvedValueOnce({ changed: false, revision: 1 })
+    const missingMention = await req.human("DELETE", "/api/community/users/me/inbox/mentions/mn_x", { env })
+    expect(missingMention.status).toBe(404)
+    await expect(missingMention.json()).resolves.toMatchObject({
+      error: { domainCode: "mention_not_found" },
+    })
+
+    m.getMessage.mockResolvedValueOnce(null)
+    const missingTodo = await req.human("DELETE", "/api/community/users/me/inbox/todos/msg_x", { env })
+    expect(missingTodo.status).toBe(404)
+    await expect(missingTodo.json()).resolves.toMatchObject({
+      error: { domainCode: "question_message_not_found" },
+    })
+
+    m.getMessage.mockResolvedValueOnce({
+      id: "msg_q",
+      channelId: "ch_secret",
+      authorId: "u_bob",
+      type: DECISION_CARD_MESSAGE_TYPE,
+      deletedAt: null,
+    })
+    m.listReadableMessageChannelsForUser.mockResolvedValueOnce([])
+    const unreadableTodo = await req.human("DELETE", "/api/community/users/me/inbox/todos/msg_q", { env })
+    expect(unreadableTodo.status).toBe(404)
+    await expect(unreadableTodo.json()).resolves.toMatchObject({
+      error: { domainCode: "question_message_not_found" },
+    })
+  })
 })

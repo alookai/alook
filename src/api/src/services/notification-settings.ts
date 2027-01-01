@@ -1,5 +1,6 @@
 import { isChannelDefaultNotificationLevel, parseNameAndTag, type NotificationSettingResult } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
+import { apiErrorResponse } from "./api-error"
 import { requireMessageSurfaceAccess } from "./permissions"
 import { resolveTargetErrorResponse, resolveTargetForMember } from "./resolve-ref"
 
@@ -21,29 +22,26 @@ export async function resolveBotServerId(
   if (pathId !== REF_PLACEHOLDER_ID) {
     return {
       ok: false,
-      response: Response.json({ error: "bots must reference servers by handle" }, { status: 403 }),
+      response: apiErrorResponse(403, "bot_server_handle_required", "bots must reference servers by handle"),
     }
   }
   if (!serverRef) {
     return {
       ok: false,
-      response: Response.json({ error: "missing server query param" }, { status: 400 }),
+      response: apiErrorResponse(400, "missing_server_param", "missing server query param"),
     }
   }
   if (!parseNameAndTag(serverRef)) {
     return {
       ok: false,
-      response: Response.json(
-        { error: "invalid server handle, expected name#0042" },
-        { status: 400 },
-      ),
+      response: apiErrorResponse(400, "invalid_server_handle", "invalid server handle, expected name#0042"),
     }
   }
   const servers = await queries.communityServer.resolveServerByNameForMember(db, userId, serverRef)
   if (servers.length === 0) {
     return {
       ok: false,
-      response: Response.json({ error: `server not found: ${serverRef}` }, { status: 404 }),
+      response: apiErrorResponse(404, "server_not_found", `server not found: ${serverRef}`),
     }
   }
   return { ok: true, serverId: servers[0]!.id, serverRef }
@@ -58,13 +56,13 @@ export async function resolveBotChannelId(
   if (pathId !== REF_PLACEHOLDER_ID) {
     return {
       ok: false,
-      response: Response.json({ error: "bots must reference channels by ref" }, { status: 403 }),
+      response: apiErrorResponse(403, "bot_channel_ref_required", "bots must reference channels by ref"),
     }
   }
   if (!ref) {
     return {
       ok: false,
-      response: Response.json({ error: "missing ref query param" }, { status: 400 }),
+      response: apiErrorResponse(400, "missing_ref_param", "missing ref query param"),
     }
   }
   const resolved = await resolveTargetForMember(db, userId, ref)
@@ -161,7 +159,7 @@ export async function resolveNotificationSettingByRef(
     if (servers.length === 0) {
       return {
         ok: false,
-        response: Response.json({ error: `server not found: ${serverHandle}` }, { status: 404 }),
+        response: apiErrorResponse(404, "server_not_found", `server not found: ${serverHandle}`),
       }
     }
     const result = await buildServerNotificationSettingResult(db, userId, ref, servers[0]!.id)
@@ -171,9 +169,10 @@ export async function resolveNotificationSettingByRef(
   if (!ref.startsWith("/") || !ref.slice(1).includes("/")) {
     return {
       ok: false,
-      response: Response.json(
-        { error: "invalid target ref, expected /<server#0042> or /<server#0042>/<channel>" },
-        { status: 400 },
+      response: apiErrorResponse(
+        400,
+        "invalid_target_ref",
+        "invalid target ref, expected /<server#0042> or /<server#0042>/<channel>",
       ),
     }
   }
@@ -185,7 +184,14 @@ export async function resolveNotificationSettingByRef(
 
   const auth = await requireMessageSurfaceAccess(db, resolved.channelId, userId)
   if (!auth.ok) {
-    return { ok: false, response: Response.json({ error: auth.error }, { status: auth.status }) }
+    return {
+      ok: false,
+      response: apiErrorResponse(
+        auth.status,
+        auth.status === 404 ? "channel_not_found" : "not_allowed",
+        auth.error,
+      ),
+    }
   }
 
   const result = await buildChannelNotificationSettingResult(db, userId, ref, auth.value.channel)

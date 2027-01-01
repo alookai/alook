@@ -4,18 +4,39 @@ import {
   community_billing_err_cancel_change,
 } from "#paraglide/messages/community_billing_err_cancel_change"
 import {
+  community_billing_err_checkout_in_progress,
+} from "#paraglide/messages/community_billing_err_checkout_in_progress"
+import {
+  community_billing_err_founder_protected,
+} from "#paraglide/messages/community_billing_err_founder_protected"
+import {
   community_billing_err_open_checkout,
 } from "#paraglide/messages/community_billing_err_open_checkout"
 import {
   community_billing_err_open_portal,
 } from "#paraglide/messages/community_billing_err_open_portal"
+import {
+  community_billing_err_price_unavailable,
+} from "#paraglide/messages/community_billing_err_price_unavailable"
+import {
+  community_billing_err_subscription_exists,
+} from "#paraglide/messages/community_billing_err_subscription_exists"
+import {
+  community_billing_err_subscription_required,
+} from "#paraglide/messages/community_billing_err_subscription_required"
+import {
+  community_billing_err_subscription_unsupported,
+} from "#paraglide/messages/community_billing_err_subscription_unsupported"
+import {
+  community_billing_err_unavailable,
+} from "#paraglide/messages/community_billing_err_unavailable"
 import { useEffect, useLayoutEffect, useCallback, useMemo } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { parseBillingRedirectResponse, parseBillingSummary } from "@/lib/billing/public-billing-parsers"
 import { isTauri } from "@alook/shared/mode"
 import { useCreateStore, useSelector } from "@tanstack/react-store"
 import { readTauriOpenUrl } from "@/lib/external-link"
-import { isAbortError } from "@/lib/errors"
+import { isAbortError, type FeatureErrorMap } from "@/lib/errors"
 import { webBillingSdk } from "@/lib/alook-billing-sdk"
 import { getErrorMessage, type ApiRequestOptions } from "@/lib/api/client"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
@@ -26,6 +47,16 @@ import type { DisplayReadProof } from "@/lib/community/navigation/display-window
 import { readBillingReturn, type BillingReturn } from "@/lib/billing/billing-return"
 
 export { readBillingReturn, type BillingReturn }
+
+export const BILLING_ERROR_MAP: FeatureErrorMap = {
+  billing_checkout_in_progress: () => community_billing_err_checkout_in_progress(),
+  billing_founder_protected: () => community_billing_err_founder_protected(),
+  billing_price_unavailable: () => community_billing_err_price_unavailable(),
+  billing_subscription_exists: () => community_billing_err_subscription_exists(),
+  billing_subscription_required: () => community_billing_err_subscription_required(),
+  billing_subscription_unsupported: () => community_billing_err_subscription_unsupported(),
+  billing_unavailable: () => community_billing_err_unavailable(),
+}
 
 type BillingAction =
   | {
@@ -278,7 +309,7 @@ export function useBillingCore(
         ...prev,
         lock: null,
         redirecting: false,
-        actionError: getErrorMessage(error, fallback),
+        actionError: getErrorMessage(error, fallback, BILLING_ERROR_MAP),
       }))
       void query.refetch({ cancelRefetch: false })
     }
@@ -317,7 +348,11 @@ export function useBillingCore(
     } catch (error) {
       try { original.assertView() } catch { return }
       if (!isAbortError(error) && ui.get().lock === lock) {
-        const message = getErrorMessage(error, community_billing_err_cancel_change())
+        const message = getErrorMessage(
+          error,
+          community_billing_err_cancel_change(),
+          BILLING_ERROR_MAP,
+        )
         ui.setState((prev) => ({ ...prev, actionError: message }))
         void query.refetch({ cancelRefetch: false })
       }

@@ -558,7 +558,7 @@ describe("reconcileBilling payment standing", () => {
     })
     await expect(
       reconcileBilling(db, mismatchStub.stripe, env, "u_owner"),
-    ).rejects.toMatchObject({ code: "BILLING_CUSTOMER_MISMATCH", status: 503 })
+    ).rejects.toMatchObject({ code: "billing_customer_mismatch", status: 503 })
     expectStandingMetric(writeDataPoint, ["standing_check", "error", "customer_mismatch"])
 
     const liveCharge = makeCharge({ livemode: true })
@@ -568,7 +568,7 @@ describe("reconcileBilling payment standing", () => {
     })
     await expect(
       reconcileBilling(db, envStub.stripe, env, "u_owner"),
-    ).rejects.toMatchObject({ code: "BILLING_ENVIRONMENT_MISMATCH", status: 503 })
+    ).rejects.toMatchObject({ code: "billing_environment_mismatch", status: 503 })
     expectStandingMetric(writeDataPoint, ["standing_check", "error", "env_mismatch"])
     assertNoStripePii(writeDataPoint)
   })
