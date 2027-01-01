@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, type RefObject } from "react"
+import { useCallback, useEffect, useRef, type RefObject } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   community_shell_feedback_error_fallback,
@@ -73,22 +73,11 @@ export function trackFeedbackOpened(): void {
   })
 }
 
-function trackFeedbackReplyRead(): void {
+function trackFeedbackReplyAction(action: "read" | "dismiss"): void {
   try {
     trackAnalyticsEvent({
       kind: "interaction",
-      name: "feedback.reply_read",
-      surface: "server_rail",
-      target: "user_feedback",
-    })
-  } catch {}
-}
-
-function trackFeedbackReplyDismiss(): void {
-  try {
-    trackAnalyticsEvent({
-      kind: "interaction",
-      name: "feedback.reply_dismiss",
+      name: action === "read" ? "feedback.reply_read" : "feedback.reply_dismiss",
       surface: "server_rail",
       target: "user_feedback",
     })
@@ -126,6 +115,19 @@ export function useFeedbackAutoClose(active: boolean, onClose?: () => void): voi
   }, [active, onClose])
 }
 
+export function useFeedbackReplyAutoRead(
+  active: boolean,
+  replyKey: string | null,
+  onMarkRead: () => void,
+): void {
+  const lastKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!active || !replyKey || lastKeyRef.current === replyKey) return
+    lastKeyRef.current = replyKey
+    onMarkRead()
+  }, [active, onMarkRead, replyKey])
+}
+
 export function submitUserFeedbackInBackground({
   text,
   onError,
@@ -154,8 +156,12 @@ export function useLatestUserFeedbackReply(enabled = true) {
     enabled: active,
     queryKey: communityKeys.userFeedbackLatestReply(),
     queryFn: async ({ signal }) => {
-      const result = await webInternalTransport.getLatestUserFeedbackReply({ signal })
-      return result ?? { reply: null }
+      try {
+        return (await webInternalTransport.getLatestUserFeedbackReply({ signal })) ?? { reply: null }
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return { reply: null }
+        throw error
+      }
     },
     staleTime: Infinity,
     refetchOnWindowFocus: false,
@@ -165,23 +171,27 @@ export function useLatestUserFeedbackReply(enabled = true) {
 
   const markRead = useCallback((id: string) => {
     const key = communityKeys.userFeedbackLatestReply()
-    queryClient.setQueryData<{ reply: UserFeedbackReply | null }>(key, (prev) =>
-      prev?.reply && prev.reply.id === id ? { reply: { ...prev.reply, unread: false } } : prev,
-    )
-    trackFeedbackReplyRead()
-    void webInternalTransport.markUserFeedbackReplyRead({ id }).catch(() => undefined)
+    trackFeedbackReplyAction("read")
+    void queryClient.cancelQueries({ queryKey: key }).then(() => {
+      queryClient.setQueryData<{ reply: UserFeedbackReply | null }>(key, (prev) =>
+        prev?.reply?.id === id ? { reply: { ...prev.reply, unread: false } } : prev,
+      )
+      return webInternalTransport.updateUserFeedbackReplyState({ id, action: "read" })
+    }).catch(() => undefined)
   }, [queryClient])
 
   const dismiss = useCallback((id: string) => {
     const key = communityKeys.userFeedbackLatestReply()
-    const previous = queryClient.getQueryData<{ reply: UserFeedbackReply | null }>(key)
-    queryClient.setQueryData<{ reply: UserFeedbackReply | null }>(key, { reply: null })
-    trackFeedbackReplyDismiss()
-    void webInternalTransport.dismissUserFeedbackReply({ id }).catch((error: unknown) => {
-      queryClient.setQueryData<{ reply: UserFeedbackReply | null }>(key, (current) =>
-        current?.reply ? current : previous,
-      )
-      toastFeedbackError(resolveFeedbackErrorMessage(error))
+    trackFeedbackReplyAction("dismiss")
+    void queryClient.cancelQueries({ queryKey: key }).then(() => {
+      const previous = queryClient.getQueryData<{ reply: UserFeedbackReply | null }>(key)
+      queryClient.setQueryData<{ reply: UserFeedbackReply | null }>(key, { reply: null })
+      return webInternalTransport
+        .updateUserFeedbackReplyState({ id, action: "dismiss" })
+        .catch((error: unknown) => {
+          queryClient.setQueryData<{ reply: UserFeedbackReply | null }>(key, (cur) => (cur?.reply ? cur : previous))
+          toastFeedbackError(resolveFeedbackErrorMessage(error))
+        })
     })
   }, [queryClient])
 

@@ -112,6 +112,15 @@ describe("internal ops user-feedback routes", () => {
       "Content-Type": "application/json",
     }
 
+    // Invalid feedback ID (> 64 chars) rejected before body parse / DB write
+    expect(
+      (await app.request(`http://localhost/api/internal/user-feedback/${"x".repeat(65)}/reply`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({ text: "Hi" }),
+      }, env)).status,
+    ).toBe(400)
+
     // Blank and oversized replies rejected before DB write
     expect(
       (await app.request("http://localhost/api/internal/user-feedback/fb_1/reply", {

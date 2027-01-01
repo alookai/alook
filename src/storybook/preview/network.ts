@@ -445,10 +445,7 @@ export const previewNetworkHandlers = [
   http.get("*/api/community/platform/user-feedback/latest-reply", () =>
     communityJson({ reply: null }),
   ),
-  http.post("*/api/community/platform/user-feedback/reply-read", () =>
-    communityJson({ ok: true, updated: true }),
-  ),
-  http.post("*/api/community/platform/user-feedback/reply-dismiss", () =>
+  http.post("*/api/community/platform/user-feedback/reply-state", () =>
     communityJson({ ok: true, updated: true }),
   ),
   ...readHandlers,

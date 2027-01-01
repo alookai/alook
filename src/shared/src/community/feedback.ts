@@ -19,21 +19,15 @@ export const USER_FEEDBACK_BODY_MAX_BYTES = BOT_FEEDBACK_BODY_MAX_BYTES;
 export const UserFeedbackSchema = BotFeedbackSchema;
 export type UserFeedbackInput = BotFeedbackInput;
 
-export const UserFeedbackReplySchema = z.object({
-  text: z.string()
-    .transform((text) => text.trim())
-    .refine((text) => text.length > 0, "Reply must contain text")
-    .refine(
-      (text) => new TextEncoder().encode(text).byteLength <= USER_FEEDBACK_MAX_BYTES,
-      "Reply must be at most 10 KiB of UTF-8 text",
-    ),
-}).strict();
+export const UserFeedbackReplySchema = UserFeedbackSchema;
+export type UserFeedbackReplyInput = UserFeedbackInput;
 
-export type UserFeedbackReplyInput = z.infer<typeof UserFeedbackReplySchema>;
-
-export const UserFeedbackReplyIdSchema = z.object({
+export const UserFeedbackReplyStateSchema = z.object({
   id: z.string().trim().min(1).max(64),
+  action: z.enum(["read", "dismiss"]),
 }).strict();
+
+export type UserFeedbackReplyStateAction = z.infer<typeof UserFeedbackReplyStateSchema>["action"];
 
 export type UserFeedbackReply = {
   id: string

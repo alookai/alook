@@ -4,13 +4,12 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../../src/db";
 import {
-  dismissUserFeedbackReply,
   getLatestUserFeedbackReply,
   listUserFeedbackForOps,
-  markUserFeedbackReplyRead,
   replyToUserFeedback,
   submitFeedback,
   submitUserFeedback,
+  updateUserFeedbackReplyState,
 } from "../../src/db/queries/community/feedback";
 import {
   BotFeedbackSchema,
@@ -208,17 +207,17 @@ describe("user feedback team reply migration, ops listing, read/dismiss and isol
     expect(await getLatestUserFeedbackReply(db, "u_bob")).toBeNull();
 
     // Cross-user IDOR attempt by Bob cannot read or dismiss Alice's reply
-    expect(await markUserFeedbackReplyRead(db, "u_bob", aliceRow.id)).toEqual({ updated: false });
-    expect(await dismissUserFeedbackReply(db, "u_bob", aliceRow.id)).toEqual({ updated: false });
+    expect(await updateUserFeedbackReplyState(db, "u_bob", aliceRow.id, "read")).toEqual({ updated: false });
+    expect(await updateUserFeedbackReplyState(db, "u_bob", aliceRow.id, "dismiss")).toEqual({ updated: false });
     expect((await getLatestUserFeedbackReply(db, "u_alice"))?.unread).toBe(true);
 
     // Alice marks read -> unread becomes false, second call is idempotent
-    expect(await markUserFeedbackReplyRead(db, "u_alice", aliceRow.id)).toEqual({ updated: true });
-    expect(await markUserFeedbackReplyRead(db, "u_alice", aliceRow.id)).toEqual({ updated: false });
+    expect(await updateUserFeedbackReplyState(db, "u_alice", aliceRow.id, "read")).toEqual({ updated: true });
+    expect(await updateUserFeedbackReplyState(db, "u_alice", aliceRow.id, "read")).toEqual({ updated: false });
     expect((await getLatestUserFeedbackReply(db, "u_alice"))?.unread).toBe(false);
 
     // Alice dismisses -> latest reply disappears
-    expect(await dismissUserFeedbackReply(db, "u_alice", aliceRow.id)).toEqual({ updated: true });
+    expect(await updateUserFeedbackReplyState(db, "u_alice", aliceRow.id, "dismiss")).toEqual({ updated: true });
     expect(await getLatestUserFeedbackReply(db, "u_alice")).toBeNull();
 
     // Follow-up team reply on same feedback resets read + dismissed flags cleanly
@@ -228,6 +227,43 @@ describe("user feedback team reply migration, ops listing, read/dismiss and isol
       feedbackText: "Please add thread search",
       replyText: "Also added mobile shortcut!",
       repliedAt: reReplied!.repliedAt,
+      unread: true,
+    });
+  });
+
+  it("never resurrects an older undismissed/unread reply after dismissing the latest reply", async () => {
+    await submitUserFeedback(db, "u_alice", { text: "First note" });
+    await submitUserFeedback(db, "u_alice", { text: "Second note" });
+    await submitUserFeedback(db, "u_alice", { text: "Third note" });
+    const items = await listUserFeedbackForOps(db, { limit: 10 });
+    const fb1 = items.find((i) => i.text === "First note")!;
+    const fb2 = items.find((i) => i.text === "Second note")!;
+    const fb3 = items.find((i) => i.text === "Third note")!;
+
+    // Reply to fb1 (remains unread & undismissed) then later reply to fb2
+    await replyToUserFeedback(db, fb1.id, { text: "Older reply on fb1" });
+    sqlite.prepare("UPDATE community_user_feedback SET replied_at = ? WHERE id = ?")
+      .run("2027-01-01T08:00:00.000Z", fb1.id);
+
+    await replyToUserFeedback(db, fb2.id, { text: "Newer reply on fb2" });
+    sqlite.prepare("UPDATE community_user_feedback SET replied_at = ? WHERE id = ?")
+      .run("2027-01-01T09:00:00.000Z", fb2.id);
+
+    expect((await getLatestUserFeedbackReply(db, "u_alice"))?.id).toBe(fb2.id);
+
+    // Dismissing fb2 must return null — never resurrect unread older fb1
+    expect(await updateUserFeedbackReplyState(db, "u_alice", fb2.id, "dismiss")).toEqual({ updated: true });
+    expect(await getLatestUserFeedbackReply(db, "u_alice")).toBeNull();
+
+    // Replying to a genuinely newer fb3 surfaces fb3 immediately
+    await replyToUserFeedback(db, fb3.id, { text: "Fresh reply on fb3" });
+    sqlite.prepare("UPDATE community_user_feedback SET replied_at = ? WHERE id = ?")
+      .run("2027-01-01T10:00:00.000Z", fb3.id);
+    expect(await getLatestUserFeedbackReply(db, "u_alice")).toEqual({
+      id: fb3.id,
+      feedbackText: "Third note",
+      replyText: "Fresh reply on fb3",
+      repliedAt: "2027-01-01T10:00:00.000Z",
       unread: true,
     });
   });

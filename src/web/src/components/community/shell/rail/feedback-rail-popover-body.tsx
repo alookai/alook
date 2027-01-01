@@ -273,7 +273,13 @@ export function ZenFeedbackCardBody({
                           data-slot="feedback-reply-dismiss"
                           onClick={onDismissReply}
                           aria-label={m.community_shell_feedback_reply_dismiss()}
-                          className="ml-auto -mr-1 grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors duration-150 hover:bg-foreground/5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none"
+                          className={cn(
+                            "ml-auto -mr-1 grid size-6 shrink-0 place-items-center rounded-full",
+                            "text-muted-foreground transition-colors duration-150",
+                            "hover:bg-foreground/5 hover:text-foreground",
+                            "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                            "motion-reduce:transition-none",
+                          )}
                         >
                           <X className="size-3.5" isAnimated={false} aria-hidden="true" />
                         </button>

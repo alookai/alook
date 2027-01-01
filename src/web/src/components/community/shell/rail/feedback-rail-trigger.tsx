@@ -8,7 +8,11 @@ import type { UserFeedbackReply } from "@alook/shared"
 import { PenLine } from "@/components/icons/lucide"
 import { Popover, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { trackFeedbackOpened, useLatestUserFeedbackReply } from "@/hooks/community/use-zen-feedback"
+import {
+  trackFeedbackOpened,
+  useFeedbackReplyAutoRead,
+  useLatestUserFeedbackReply,
+} from "@/hooks/community/use-zen-feedback"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
@@ -40,11 +44,20 @@ export function FeedbackRailTriggerView({
   const [open, setOpen] = useState(initialOpen)
   const [draft, setDraft] = useState("")
   const [sent, setSent] = useState(false)
-  const [dismissedReplyId, setDismissedReplyId] = useState<string | null>(null)
-  const [localReadReplyId, setLocalReadReplyId] = useState<string | null>(null)
+  const [dismissedReplyKey, setDismissedReplyKey] = useState<string | null>(null)
+  const [localReadReplyKey, setLocalReadReplyKey] = useState<string | null>(null)
 
-  const visibleReply = latestReply && latestReply.id !== dismissedReplyId ? latestReply : null
-  const hasUnreadReply = Boolean(visibleReply?.unread && visibleReply.id !== localReadReplyId)
+  const replyKey = latestReply ? `${latestReply.id}:${latestReply.repliedAt}` : null
+  const visibleReply = latestReply && replyKey !== dismissedReplyKey ? latestReply : null
+  const hasUnreadReply = Boolean(visibleReply?.unread && replyKey !== localReadReplyKey)
+
+  const markVisibleReplyRead = useCallback(() => {
+    if (!visibleReply || !replyKey) return
+    if (onMarkReplyRead) onMarkReplyRead(visibleReply.id)
+    else setLocalReadReplyKey(replyKey)
+  }, [onMarkReplyRead, replyKey, visibleReply])
+
+  useFeedbackReplyAutoRead(open && hasUnreadReply, replyKey, markVisibleReplyRead)
 
   const preload = useCallback(() => {
     void LazyFeedbackPopover.preload().catch(() => undefined)
@@ -54,14 +67,10 @@ export function FeedbackRailTriggerView({
     if (nextOpen && !open) {
       preload()
       try { trackFeedbackOpened() } catch {}
-      if (visibleReply?.unread && visibleReply.id !== localReadReplyId) {
-        if (onMarkReplyRead) onMarkReplyRead(visibleReply.id)
-        else setLocalReadReplyId(visibleReply.id)
-      }
     }
     setOpen(nextOpen)
     if (!nextOpen) setSent(false)
-  }, [localReadReplyId, onMarkReplyRead, open, preload, visibleReply])
+  }, [open, preload])
 
   const handleClose = useCallback(() => {
     setOpen(false)
@@ -69,10 +78,10 @@ export function FeedbackRailTriggerView({
   }, [])
 
   const handleDismissReply = useCallback(() => {
-    if (!visibleReply) return
+    if (!visibleReply || !replyKey) return
     if (onDismissReply) onDismissReply(visibleReply.id)
-    else setDismissedReplyId(visibleReply.id)
-  }, [onDismissReply, visibleReply])
+    else setDismissedReplyKey(replyKey)
+  }, [onDismissReply, replyKey, visibleReply])
 
   const handleSendError = useCallback((saved: string) => {
     setSent(false)
@@ -110,8 +119,9 @@ export function FeedbackRailTriggerView({
                       onPointerDown={preload}
                       onFocus={preload}
                       className={cn(
-                        "grid size-10 shrink-0 place-items-center transition duration-150 motion-reduce:transition-none",
-                        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-95",
+                        "grid size-10 shrink-0 place-items-center transition duration-150",
+                        "motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring",
+                        "focus-visible:outline-none active:scale-95",
                         open
                           ? "rounded-2xl border border-border bg-accent text-foreground"
                           : hasUnreadReply
@@ -133,7 +143,10 @@ export function FeedbackRailTriggerView({
                   <span
                     aria-hidden="true"
                     data-slot="feedback-unread-dot"
-                    className="pointer-events-none absolute top-0.5 right-0.5 z-2 h-2.5 w-2.5 rounded-full bg-primary ring-2 ring-(--app-frame)"
+                    className={cn(
+                      "pointer-events-none absolute top-0.5 right-0.5 z-2 h-2.5 w-2.5",
+                      "rounded-full bg-primary ring-2 ring-(--app-frame)",
+                    )}
                   />
                 )}
               </div>

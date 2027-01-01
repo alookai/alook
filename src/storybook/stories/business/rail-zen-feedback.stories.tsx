@@ -508,17 +508,19 @@ export const ReplyDesktopDark: Story = {
 }
 
 export const ReplyMobileLight: Story = {
-  globals: { theme: "light" },
+  globals: { theme: "light", viewport: { value: "mobile1" } },
   render: () => <RailFeedbackShellPreview themeMode="light" breakpoint="mobile" latestReply={SAMPLE_TEAM_REPLY} />,
   play: async () => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
     await openFeedbackPopover()
   },
 }
 
 export const ReplyMobileDark: Story = {
-  globals: { theme: "dark" },
+  globals: { theme: "dark", viewport: { value: "mobile1" } },
   render: () => <RailFeedbackShellPreview themeMode="dark" breakpoint="mobile" latestReply={SAMPLE_TEAM_REPLY} />,
   play: async () => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
     await openFeedbackPopover()
   },
 }

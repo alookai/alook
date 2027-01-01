@@ -12,6 +12,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { dispatchCommunityWsEvent } from "@/lib/community/ws/registry"
 import { ApiError } from "@/lib/errors"
+import { communityKeys } from "@/lib/query-keys"
 import { tid } from "@/lib/community/testids"
 import {
   FEEDBACK_AUTO_CLOSE_MS,
@@ -29,8 +30,7 @@ const mocks = vi.hoisted(() => ({
   tauri: false,
   submitUserFeedback: vi.fn(),
   getLatestUserFeedbackReply: vi.fn(),
-  markUserFeedbackReplyRead: vi.fn(),
-  dismissUserFeedbackReply: vi.fn(),
+  updateUserFeedbackReplyState: vi.fn(),
   toastError: vi.fn(),
   trackAnalyticsEvent: vi.fn(),
 }))
@@ -46,8 +46,7 @@ vi.mock("@/lib/alook-sdk", () => ({
   webInternalTransport: {
     submitUserFeedback: mocks.submitUserFeedback,
     getLatestUserFeedbackReply: mocks.getLatestUserFeedbackReply,
-    markUserFeedbackReplyRead: mocks.markUserFeedbackReplyRead,
-    dismissUserFeedbackReply: mocks.dismissUserFeedbackReply,
+    updateUserFeedbackReplyState: mocks.updateUserFeedbackReplyState,
   },
 }))
 vi.mock("sonner", () => ({
@@ -113,8 +112,7 @@ describe("ServerRail Zen Feedback", () => {
       createdAt: "2026-12-29T12:00:00.000Z",
     })
     mocks.getLatestUserFeedbackReply.mockResolvedValue({ reply: null })
-    mocks.markUserFeedbackReplyRead.mockResolvedValue({ ok: true, updated: true })
-    mocks.dismissUserFeedbackReply.mockResolvedValue({ ok: true, updated: true })
+    mocks.updateUserFeedbackReplyState.mockResolvedValue({ ok: true, updated: true })
     vi.stubGlobal("sessionStorage", { getItem: vi.fn(() => null), setItem: vi.fn() })
   })
 
@@ -486,8 +484,11 @@ describe("ServerRail Zen Feedback", () => {
     fireEvent.click(trigger)
     await waitFor(() => {
       expect(document.querySelector('[data-slot="feedback-team-reply"]')).not.toBeNull()
+      expect(mocks.updateUserFeedbackReplyState).toHaveBeenCalledExactlyOnceWith({
+        id: "fb_reply_1",
+        action: "read",
+      })
     })
-    expect(mocks.markUserFeedbackReplyRead).toHaveBeenCalledExactlyOnceWith({ id: "fb_reply_1" })
     const readTrack = mocks.trackAnalyticsEvent.mock.calls.find(
       (call) => (call[0] as { name?: string }).name === "feedback.reply_read",
     )
@@ -519,7 +520,7 @@ describe("ServerRail Zen Feedback", () => {
       expect(document.querySelector('[data-slot="feedback-reply-dismiss"]')).not.toBeNull()
     })
     const dismissFail = createDeferred<never>()
-    mocks.dismissUserFeedbackReply.mockReturnValueOnce(dismissFail.promise)
+    mocks.updateUserFeedbackReplyState.mockReturnValueOnce(dismissFail.promise)
     fireEvent.click(document.querySelector('[data-slot="feedback-reply-dismiss"]')!)
     await waitFor(() => {
       expect(document.querySelector('[data-slot="feedback-team-reply"]')).toBeNull()
@@ -540,6 +541,10 @@ describe("ServerRail Zen Feedback", () => {
       expect(document.querySelector('[data-slot="feedback-team-reply"]')).toBeNull()
     })
     expect(composerEl()).not.toBeNull()
+    expect(mocks.updateUserFeedbackReplyState).toHaveBeenLastCalledWith({
+      id: "fb_reply_1",
+      action: "dismiss",
+    })
     const dismissTrack = mocks.trackAnalyticsEvent.mock.calls.find(
       (call) => (call[0] as { name?: string }).name === "feedback.reply_dismiss",
     )
@@ -552,7 +557,140 @@ describe("ServerRail Zen Feedback", () => {
     expect(parseAnalyticsEvent(dismissTrack?.[0])).not.toBeNull()
   })
 
-  it("lights up the cobalt unread dot live when WS USER_FEEDBACK_REPLY arrives", async () => {
+  it("auto-marks a live WS reply read while popover is open and prevents stale GET from reverting dismiss", async () => {
+    const owner = await createCommunityQueryOwner()
+    mocks.getLatestUserFeedbackReply.mockResolvedValueOnce({ reply: null })
+
+    const { render: rawRender } = await import("@/test/react-dom-harness")
+    const { getByTestId } = rawRender(
+      <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>
+        <FeedbackRailTrigger />
+      </CommunityTestProvider>,
+    )
+
+    await waitFor(() => {
+      expect(mocks.getLatestUserFeedbackReply).toHaveBeenCalledTimes(1)
+    })
+
+    // Open popover while no reply exists yet
+    const trigger = getByTestId(tid.serverRailFeedback)
+    fireEvent.click(trigger)
+    await waitFor(() => { expect(composerEl()).not.toBeNull() })
+
+    // Live WS USER_FEEDBACK_REPLY arrives while popover is ALREADY open -> renders & marks read automatically
+    const liveReply: UserFeedbackReply = {
+      id: "fb_live_open",
+      feedbackText: "Keyboard shortcut for inbox",
+      replyText: "Added Cmd+Shift+I in this release!",
+      repliedAt: "2027-01-01T12:00:00.000Z",
+      unread: true,
+    }
+    mocks.getLatestUserFeedbackReply.mockResolvedValueOnce({ reply: liveReply })
+
+    await act(async () => {
+      await dispatchCommunityWsEvent(
+        {
+          type: WS_EVENTS.USER_FEEDBACK_REPLY,
+          id: liveReply.id,
+          repliedAt: liveReply.repliedAt,
+        },
+        {
+          queryClient: owner.client,
+          contract: 26,
+          viewerUserIdRef: { current: "viewer" },
+        } as Parameters<typeof dispatchCommunityWsEvent>[1],
+      )
+    })
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="feedback-team-reply"]')).not.toBeNull()
+      expect(mocks.updateUserFeedbackReplyState).toHaveBeenCalledWith({
+        id: "fb_live_open",
+        action: "read",
+      })
+    })
+
+    // Closing popover leaves zero unread dot (did not leak unread state)
+    fireEvent.click(trigger)
+    await waitFor(() => { expect(popoverEl()).toBeNull() })
+    expect(document.querySelector('[data-slot="feedback-unread-dot"]')).toBeNull()
+
+    // Reopen, start an in-flight GET refetch, click dismiss before GET resolves -> stale GET must NOT resurrect slip
+    fireEvent.click(trigger)
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="feedback-reply-dismiss"]')).not.toBeNull()
+    })
+    const staleRefetch = createDeferred<{ reply: UserFeedbackReply | null }>()
+    mocks.getLatestUserFeedbackReply.mockReturnValueOnce(staleRefetch.promise)
+    void owner.client.invalidateQueries({ queryKey: communityKeys.userFeedbackLatestReply() })
+    await waitFor(() => { expect(mocks.getLatestUserFeedbackReply).toHaveBeenCalledTimes(3) })
+
+    fireEvent.click(document.querySelector('[data-slot="feedback-reply-dismiss"]')!)
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="feedback-team-reply"]')).toBeNull()
+    })
+
+    await act(async () => {
+      staleRefetch.resolve({ reply: liveReply })
+      await Promise.resolve()
+    })
+    expect(document.querySelector('[data-slot="feedback-team-reply"]')).toBeNull()
+    expect(document.querySelector('[data-slot="feedback-unread-dot"]')).toBeNull()
+  })
+
+  it("caches clean null on rolling-deploy 404 and supports standalone View read/dismiss state", async () => {
+    const owner = await createCommunityQueryOwner()
+    mocks.getLatestUserFeedbackReply.mockRejectedValueOnce(
+      new ApiError("Not Found", 404, undefined, "/api/community/platform/user-feedback/latest-reply"),
+    )
+
+    const { render: rawRender } = await import("@/test/react-dom-harness")
+    const first = rawRender(
+      <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>
+        <FeedbackRailTrigger />
+      </CommunityTestProvider>,
+    )
+    await waitFor(() => {
+      expect(mocks.getLatestUserFeedbackReply).toHaveBeenCalledTimes(1)
+    })
+    expect(mocks.toastError).not.toHaveBeenCalled()
+    expect(owner.client.getQueryState(communityKeys.userFeedbackLatestReply())?.status).toBe("success")
+
+    // Remounting reuses cached { reply: null } without re-issuing 404
+    first.unmount()
+    const second = rawRender(
+      <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>
+        <FeedbackRailTrigger />
+      </CommunityTestProvider>,
+    )
+    await Promise.resolve()
+    expect(mocks.getLatestUserFeedbackReply).toHaveBeenCalledTimes(1)
+    second.unmount()
+
+    // Standalone FeedbackRailTriggerView (Storybook mode without callbacks) clears dot on open & dismisses locally
+    const standaloneReply: UserFeedbackReply = {
+      id: "fb_story",
+      feedbackText: "Story feedback",
+      replyText: "Story reply",
+      repliedAt: "2027-01-01T11:00:00.000Z",
+      unread: true,
+    }
+    const { getByTestId } = render(<FeedbackRailTriggerView latestReply={standaloneReply} />)
+    expect(document.querySelector('[data-slot="feedback-unread-dot"]')).not.toBeNull()
+    fireEvent.click(getByTestId(tid.serverRailFeedback))
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="feedback-reply-dismiss"]')).not.toBeNull()
+    })
+    fireEvent.click(document.querySelector('[data-slot="feedback-reply-dismiss"]')!)
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="feedback-team-reply"]')).toBeNull()
+    })
+    fireEvent.click(getByTestId(tid.serverRailFeedback))
+    await waitFor(() => { expect(popoverEl()).toBeNull() })
+    expect(document.querySelector('[data-slot="feedback-unread-dot"]')).toBeNull()
+  })
+
+  it("lights up the cobalt unread dot live when WS USER_FEEDBACK_REPLY arrives while closed", async () => {
     const owner = await createCommunityQueryOwner()
     mocks.getLatestUserFeedbackReply.mockResolvedValueOnce({ reply: null })
 

@@ -31,7 +31,7 @@ export const communityUserFeedback = sqliteTable("community_user_feedback", {
   index("idx_user_feedback_user_created").on(t.userId, t.createdAt),
   index("idx_user_feedback_user_replied")
     .on(t.userId, t.repliedAt, t.id)
-    .where(sql`${t.replyText} is not null and ${t.replyDismissedAt} is null`),
+    .where(sql`${t.replyText} is not null`),
   index("idx_user_feedback_created").on(t.createdAt, t.id),
   index("idx_user_feedback_unreplied_created")
     .on(t.createdAt, t.id)
@@ -42,6 +42,8 @@ export const communityUserFeedback = sqliteTable("community_user_feedback", {
   ),
   check(
     "user_feedback_reply_text_bytes",
-    sql`${t.replyText} is null or length(cast(${t.replyText} as blob)) between 1 and ${sql.raw(String(USER_FEEDBACK_MAX_BYTES))}`,
+    sql`${t.replyText} is null or length(cast(${t.replyText} as blob)) between 1 and ${
+      sql.raw(String(USER_FEEDBACK_MAX_BYTES))
+    }`,
   ),
 ]);

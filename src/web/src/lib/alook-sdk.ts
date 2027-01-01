@@ -100,14 +100,11 @@ export const webInternalTransport = {
     }),
   getLatestUserFeedbackReply: (opts?: AlookRequestOptions) =>
     lazyApiFetch<{ reply: UserFeedbackReply | null }>("/api/community/platform/user-feedback/latest-reply", opts),
-  markUserFeedbackReplyRead: (payload: { id: string }, opts?: AlookRequestOptions) =>
-    lazyApiFetch<{ ok: true; updated: boolean }>("/api/community/platform/user-feedback/reply-read", {
-      ...opts,
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  dismissUserFeedbackReply: (payload: { id: string }, opts?: AlookRequestOptions) =>
-    lazyApiFetch<{ ok: true; updated: boolean }>("/api/community/platform/user-feedback/reply-dismiss", {
+  updateUserFeedbackReplyState: (
+    payload: { id: string; action: "read" | "dismiss" },
+    opts?: AlookRequestOptions,
+  ) =>
+    lazyApiFetch<{ ok: true; updated: boolean }>("/api/community/platform/user-feedback/reply-state", {
       ...opts,
       method: "POST",
       body: JSON.stringify(payload),
