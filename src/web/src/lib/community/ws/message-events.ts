@@ -47,7 +47,10 @@ import {
 import { channelMetadataOptions } from "@/lib/community/channels/channel-metadata"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
 import { observeDesktopOnboardingSetupReplies } from "@/lib/community/desktop-onboarding-bridge"
-import { observeBotReplyFirstDelta } from "@/lib/community/analytics/bot-interaction-spans"
+import {
+  observeBotReplyFirstDelta,
+  observeBotTaskSteerReply,
+} from "@/lib/community/analytics/bot-interaction-spans"
 
 function warmLiveForumChildOwner(
   queryClient: CommunityWsHandlerContext["queryClient"],
@@ -143,7 +146,14 @@ function pruneDeletedMessageFromOpenBotTaskDetails(
 }
 
 type BotTaskDetailChannelEvent =
-  | { kind: "create"; channelId: string; replyToId?: string | null }
+  | {
+    kind: "create"
+    channelId: string
+    replyToId?: string | null
+    authorId?: string | null
+    viewerId?: string | null
+    serverId?: string | null
+  }
   | { kind: "update"; channelId: string; messageId: string }
   | { kind: "delete"; channelId: string; messageId: string; prunedTaskIds?: ReadonlySet<string> }
 
@@ -216,10 +226,14 @@ function invalidateOpenChannelBotTaskDetails(
   event: BotTaskDetailChannelEvent,
 ) {
   const directMessageId = event.kind === "create" ? event.replyToId : event.messageId
+  const notifyTaskSteerReply = (taskMessageId: string) => {
+    if (event.kind === "create") observeBotTaskSteerReply(queryClient, taskMessageId, event)
+  }
   if (directMessageId) {
     if (event.kind === "delete") {
       markBotTaskDetailNotFound(queryClient, directMessageId)
     } else {
+      notifyTaskSteerReply(directMessageId)
       scheduleBotTaskDetailNewestRefresh(queryClient, directMessageId)
     }
   }
@@ -241,6 +255,7 @@ function invalidateOpenChannelBotTaskDetails(
       || (Boolean(detail.replyChannelId) && detail.replyChannelId !== detail.task.channelId && detail.replyChannelId === event.channelId)
       || (Boolean(parentMsgId) && detail.task.messageId === parentMsgId)
     if (isDedicatedThread) {
+      notifyTaskSteerReply(detail.task.messageId)
       scheduleBotTaskDetailNewestRefresh(queryClient, detail.task.messageId)
       continue
     }
@@ -261,6 +276,7 @@ function invalidateOpenChannelBotTaskDetails(
           registry?.collections.messages,
         )
       ) {
+        notifyTaskSteerReply(detail.task.messageId)
         scheduleBotTaskDetailNewestRefresh(queryClient, detail.task.messageId)
       }
       continue
@@ -364,7 +380,7 @@ export function handleMessageCreate(
   // Replayed messages must not clear current typing; only the first delivery does.
   if (hasSeenMessage) return
   wsStore.actions.markSeenMessage(event.message.id)
-  observeBotReplyFirstDelta(queryClient, event.channelId, event.message.authorId, viewerId)
+  observeBotReplyFirstDelta(queryClient, event.channelId, event.message.authorId, viewerId, event.serverId)
 
   if (
     viewerId
@@ -383,6 +399,9 @@ export function handleMessageCreate(
     kind: "create",
     channelId: event.channelId,
     replyToId: event.message.replyToId ?? projected.replyTo?.id,
+    authorId: event.message.authorId,
+    viewerId,
+    serverId: event.serverId,
   })
 
   if (

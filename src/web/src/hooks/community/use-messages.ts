@@ -5,7 +5,7 @@ import { useConversationPresentation } from "@/contexts/view-activity"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { CancelledError, hashKey, useInfiniteQuery, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query"
-import { HISTORY_PAGINATE_OLDER_EVENT } from "@alook/shared/analytics"
+import { BOT_REPLY_TTFT_EVENT, HISTORY_PAGINATE_OLDER_EVENT } from "@alook/shared/analytics"
 import {
   cancelAnalyticsTimer,
   failAnalyticsTimer,
@@ -13,7 +13,7 @@ import {
   peekAnalyticsTimerToken,
   startAnalyticsTimer,
 } from "@/lib/analytics-foundation"
-import { useFinishAnalyticsTimerOnPaint } from "./use-analytics-timer"
+import { useFinishAnalyticsTimerOnPaint, useFinishFetchReadyAnalyticsTimer } from "./use-analytics-timer"
 import { captureChannelMetadataToken, isChannelMetadataTokenCurrent } from "@/lib/community/navigation/conversation-qualification"
 import { useConversationEntry } from "./use-conversation-entry"
 import { useConversationTimeline } from "./use-conversation-timeline"
@@ -276,18 +276,23 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
   const [olderPaginateSettledKey, setOlderPaginateSettledKey] = useState<string | null>(null)
   const activeOlderPaginateTokenRef = useRef(0)
   const olderPaginateSeqRef = useRef(0)
+  const activeOlderSettledKey = channelId && olderPaginateSettledKey?.startsWith(`${channelId}:`)
+    ? olderPaginateSettledKey
+    : null
   useEffect(() => () => {
     if (activeOlderPaginateTokenRef.current) {
       cancelAnalyticsTimer(HISTORY_PAGINATE_OLDER_EVENT, activeOlderPaginateTokenRef.current)
       activeOlderPaginateTokenRef.current = 0
     }
+    setOlderPaginateSettledKey(null)
   }, [channelId])
   useFinishAnalyticsTimerOnPaint(
     HISTORY_PAGINATE_OLDER_EVENT,
-    Boolean(olderPaginateSettledKey),
-    olderPaginateSettledKey ?? undefined,
-    { matchId: olderPaginateSettledKey ?? undefined },
+    Boolean(activeOlderSettledKey),
+    activeOlderSettledKey ?? undefined,
+    { matchId: activeOlderSettledKey ?? undefined },
   )
+  useFinishFetchReadyAnalyticsTimer(BOT_REPLY_TTFT_EVENT, channelId, enabled && presented)
   const fetchPage = useCallback((direction: "older" | "newer", underfill = false): MessageRequest => {
     const original = committed.current
     if (!channelId || !original?.enabled || !original.query || original !== owner
@@ -317,10 +322,11 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     }
     const settlePaginate = (status: "ok" | "error" | "cancel", error?: unknown) => {
       if (!paginateToken || !paginateMatchId) return
-      if (activeOlderPaginateTokenRef.current === paginateToken) activeOlderPaginateTokenRef.current = 0
       if (status === "cancel") {
+        if (activeOlderPaginateTokenRef.current === paginateToken) activeOlderPaginateTokenRef.current = 0
         cancelAnalyticsTimer(HISTORY_PAGINATE_OLDER_EVENT, paginateToken)
       } else if (status === "error") {
+        if (activeOlderPaginateTokenRef.current === paginateToken) activeOlderPaginateTokenRef.current = 0
         failAnalyticsTimer(HISTORY_PAGINATE_OLDER_EVENT, error, paginateToken)
       } else if (peekAnalyticsTimerToken(HISTORY_PAGINATE_OLDER_EVENT, paginateMatchId) === paginateToken) {
         markAnalyticsTimerPhase(HISTORY_PAGINATE_OLDER_EVENT, "fetch_ready", paginateMatchId)

@@ -348,7 +348,9 @@ export function scheduleBotTaskDetailNewestRefresh(
     return
   }
   if (!options?.allowNotFoundRecovery && isBotTaskDetailQueryNotFound(query)) {
-    cancelBotTaskDetailRefresh(queryClient, messageId)
+    if (!slotsByClient.get(queryClient)?.get(messageId)?.allowNotFoundRecovery) {
+      cancelBotTaskDetailRefresh(queryClient, messageId)
+    }
     return
   }
 

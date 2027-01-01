@@ -210,3 +210,50 @@ export function useCloseTasksPanelOnOwnershipDrop(
     prevOwnedOpenRef.current = currentlyOwnedOpen
   }, [ownsPopover, tasksPanelOpen, onClose])
 }
+
+export function useDesktopVirtualAnchor(
+  triggerWrapRef: { readonly current: HTMLElement | null },
+  { enabled, open }: { enabled: boolean; open: boolean },
+) {
+  const rectRef = useRef<DOMRect | null>(null)
+  const [revision, setRevision] = useState(0)
+
+  const captureAnchorRect = useCallback(() => {
+    if (!enabled) return
+    const triggerEl = triggerWrapRef.current?.firstElementChild ?? triggerWrapRef.current
+    if (triggerEl) rectRef.current = triggerEl.getBoundingClientRect()
+  }, [enabled, triggerWrapRef])
+
+  const clearAnchorRect = useCallback(() => {
+    rectRef.current = null
+  }, [])
+
+  useEffect(() => {
+    if (!enabled || !open) {
+      rectRef.current = null
+      return
+    }
+    const onResize = () => {
+      captureAnchorRect()
+      setRevision((value) => value + 1)
+    }
+    window.addEventListener("resize", onResize)
+    return () => window.removeEventListener("resize", onResize)
+  }, [captureAnchorRect, enabled, open])
+
+  const desktopAnchor = useMemo(
+    () => ({
+      getBoundingClientRect: () => {
+        void revision
+        return (
+          rectRef.current
+          ?? (triggerWrapRef.current?.firstElementChild ?? triggerWrapRef.current)?.getBoundingClientRect()
+          ?? new DOMRect(0, 0, 0, 0)
+        )
+      },
+    }),
+    [revision, triggerWrapRef],
+  )
+
+  return { desktopAnchor, captureAnchorRect, clearAnchorRect }
+}

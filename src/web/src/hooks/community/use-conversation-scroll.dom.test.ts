@@ -2047,4 +2047,28 @@ describe("useConversationScroll", () => {
       removeSpy.mockRestore()
     }
   })
+
+  it("P1-5: clears olderFillRetired when content shrinks below viewport height during a ResizeObserver pass", async () => {
+    const window1 = { id: "w1" }
+    const window2 = { id: "w2" }
+    const h = mount({ hasMoreOlder: true, messageWindow: window1 })
+
+    // Retire older underfill on window1 via a retired fill request
+    const fill = capturePageRequest(() => scrollFixture.latest.captureOlderPageAnchor(true))
+    fill.attach()
+    await fill.resolve({ status: "retired" })
+    runFrames()
+    expect(scrollFixture.latest.captureOlderPageAnchor(false)).toBe(false)
+
+    // Switch to window2 (still tall: scrollHeight > clientHeight) so olderFillRetired stays retired
+    h.update({ hasMoreOlder: true, messageWindow: window2 })
+    expect(scrollFixture.latest.captureOlderPageAnchor(false)).toBe(false)
+
+    // Shrink content below viewport height and fire ResizeObserver — post-reconcile geometry must clear olderFillRetired
+    for (const key of scrollFixture.bodyHeights.keys()) scrollFixture.bodyHeights.set(key, 10)
+    h.update({ items: makeMessages(2), hasMoreOlder: true, messageWindow: window2 })
+    expect(h.root.scrollHeight).toBeLessThanOrEqual(h.root.clientHeight)
+    resize()
+    expect(typeof scrollFixture.latest.captureOlderPageAnchor(false)).toBe("function")
+  })
 })

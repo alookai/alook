@@ -616,14 +616,17 @@ export function useMessageListVirtualizer({
 
   const flushTotalSizeNotification = useCallback(
     (instance: Virtualizer<HTMLDivElement, HTMLElement>, defer?: boolean) => {
-    const nextTotalSize = instance.getTotalSize()
-    if (lastTotalSizeRef.current !== nextTotalSize) {
+      const nextTotalSize = instance.getTotalSize()
+      if (lastTotalSizeRef.current === nextTotalSize) return
       lastTotalSizeRef.current = nextTotalSize
       const ctrl = scrollBridgeControlRef.current
-      const resolvedDefer = defer ?? (ctrl?.getMode() !== "following" || Boolean(ctrl?.isInitialTailPending?.()))
-      ctrl?.notifyTotalSizeChanged({ defer: resolvedDefer, totalSize: nextTotalSize })
-    }
-  }, [])
+      ctrl?.notifyTotalSizeChanged({
+        defer: defer ?? (ctrl.getMode() !== "following" || Boolean(ctrl.isInitialTailPending?.())),
+        totalSize: nextTotalSize,
+      })
+    },
+    [],
+  )
 
   const handleChange = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>) => {
     const prev = lastOnChangeRangeRef.current
@@ -786,9 +789,7 @@ export function useMessageListVirtualizer({
 
   useLayoutEffect(() => {
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = shouldAdjustItemSizeChange
-    return () => {
-      virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined
-    }
+    return () => { virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined }
   }, [shouldAdjustItemSizeChange, virtualizer])
 
   useLayoutEffect(() => {
@@ -991,9 +992,7 @@ export function useMessageListVirtualizer({
       },
     }
     bridgeProxy.attach(liveBridge)
-    return () => {
-      bridgeProxy.attach(null)
-    }
+    return () => { bridgeProxy.attach(null) }
   }, [bridgeProxy, commitWidthBucket, getScrollElement, scopeObserved.hasObserved, virtualizer])
 
   return { virtualizer, measureRowElement }

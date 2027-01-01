@@ -8,6 +8,7 @@ import {
   failBotReplyTtftForNonce,
   startBotReplyTtftForNonce,
 } from "@/lib/community/analytics/bot-interaction-spans"
+import { isAbortError } from "@/lib/errors"
 import type { ActiveViewGuard, SendMessageArgs } from "@/lib/community/messages/message-send-input"
 import type { MessageStreamScope } from "@/lib/community/messages/message-stream"
 import type { UploadFileArgs, UploadFileResult } from "@/lib/community/media/attachment-upload"
@@ -52,7 +53,8 @@ export async function runAcceptedMessageIntent({
   const assert = assertOwner
   const prepared = await prepareMessageIntent({ runtime, scope: messageScope, nonce, assertOwner, assertActive, assertCommand, uploadFileAsync, target: { channelId } })
   if (!prepared.ok) {
-    failBotReplyTtftForNonce(nonce, prepared.error)
+    if (isAbortError(prepared.error)) cancelBotReplyTtftForNonce(nonce)
+    else failBotReplyTtftForNonce(nonce, prepared.error)
     return
   }
   const { payload, attachments: uploadedAttachments } = prepared
@@ -80,7 +82,8 @@ export async function runAcceptedMessageIntent({
       ...(payload.analyticsOperation ? { analyticsOperation: payload.analyticsOperation } : {}),
     })
   } catch (error) {
-    failBotReplyTtftForNonce(nonce, error)
+    if (isAbortError(error)) cancelBotReplyTtftForNonce(nonce)
+    else failBotReplyTtftForNonce(nonce, error)
     return
   }
 }

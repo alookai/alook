@@ -412,6 +412,41 @@ describe("bot-task-detail WS parent-channel refresh filter", () => {
       } finally {
         unsub()
       }
+
+      // 4. P1-1: Ordinary WS event inside 250ms debounce must NOT cancel an armed allowNotFoundRecovery timer
+      const recoverKey = communityKeys.botTaskDetail("m_recover_race")
+      const recoverPage = makePage({
+        task: { id: "m_recover_race", messageId: "m_recover_race", channelId: "ch_parent" },
+      })
+      client.setQueryData(recoverKey, { pages: [recoverPage], pageParams: [null] })
+      const recoverQueryFn = vi.fn(async () => ({ pages: [recoverPage], pageParams: [null] }))
+      const unsubRecover = new QueryObserver(client, {
+        queryKey: recoverKey,
+        queryFn: recoverQueryFn,
+        staleTime: Infinity,
+      }).subscribe(() => {})
+      try {
+        const recoverQuery = client.getQueryCache().find({ queryKey: recoverKey, exact: true })!
+        recoverQuery.setState({
+          ...recoverQuery.state,
+          status: "error",
+          error: new ApiError("task not found", 404),
+          fetchStatus: "idle",
+        })
+        recoverQueryFn.mockClear()
+        // Active bot_task.update arms 250ms recovery timer
+        actualRefresh.scheduleBotTaskDetailNewestRefresh(client, "m_recover_race", {
+          allowNotFoundRecovery: true,
+        })
+        // Ordinary WS event arrives 50ms later without allowNotFoundRecovery — must NOT abort the recovery timer
+        await vi.advanceTimersByTimeAsync(50)
+        actualRefresh.scheduleBotTaskDetailNewestRefresh(client, "m_recover_race")
+        await vi.advanceTimersByTimeAsync(250)
+        expect(recoverQueryFn).toHaveBeenCalledTimes(1)
+        expect(recoverQuery.state.status).toBe("success")
+      } finally {
+        unsubRecover()
+      }
     } finally {
       fetchSpy.mockRestore()
       client.clear()

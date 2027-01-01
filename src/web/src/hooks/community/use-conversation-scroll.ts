@@ -1184,14 +1184,14 @@ function createScrollEngine(
             return
           }
         }
-        const isVp = !!lastGeometry && (
-          lastGeometry.clientHeight !== observed.height || lastGeometry.clientWidth !== observed.width
-          || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd
-        )
+        const isVp = !!lastGeometry && (lastGeometry.clientHeight !== observed.height
+          || lastGeometry.clientWidth !== observed.width
+          || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd)
         const isFooter = !!footer && entries.some((entry) => entry.target === footer)
         reconcileScroll(isFooter ? "footer-resize" : isVp ? "viewport-resize" : "content-resize")
-        const canClearOlderFill = olderFillRetired && props.messageWindow !== olderFillRetiredWindow
-        if (canClearOlderFill && observed.scrollHeight <= observed.height + 1) {
+        const sh = lastGeometry?.scrollHeight ?? observed.scrollHeight
+        const ch = lastGeometry?.clientHeight ?? observed.height
+        if (olderFillRetired && props.messageWindow !== olderFillRetiredWindow && sh <= ch + 1) {
           setOlderFillRetired(false)
         }
         syncIndicators(!entryResolved || state.mode === "jumping")

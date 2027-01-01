@@ -3576,4 +3576,93 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       analytics.restore()
     }
   })
+
+  it("P1-3: gates J24 bot.steer_ack on active/blocked TaskDetailSheet tasks and finishes only after bot WS ack + commit", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
+    const flushDoubleRaf = () =>
+      act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+      })
+    try {
+      const { BOT_STEER_ACK_EVENT } = await import("@alook/shared/analytics")
+      const { isAnalyticsTimerFetchReady, peekAnalyticsTimerToken } = await import("@/lib/analytics-foundation")
+      const { client, registry, wrapper } = createTaskEnv()
+
+      // 1. Replying on a done task must NOT start bot.steer_ack
+      const doneTask = makeTask({ id: "m_done", status: "done", channelId: "ch1", serverId: "srv1" })
+      sendMessageAsyncMock.mockResolvedValueOnce({ message: { id: "m_done_reply" } })
+      apiFetchMock.mockResolvedValue(makeDetailPage(doneTask, { sourceMessage: makeChatMsg("m_done", "Finished") }))
+      const doneSheet = render(<TaskDetailSheet messageId="m_done" open onOpenChange={vi.fn()} />, { wrapper })
+      await waitFor(() => expect(doneSheet.getByTestId("task-detail-m_done")).toBeTruthy())
+      const doneInput = doneSheet.getByTestId("mock-composer").querySelector("input") as HTMLInputElement
+      fireEvent.change(doneInput, { target: { value: "Thanks!" } })
+      fireEvent.submit(doneSheet.getByTestId("mock-composer"))
+      await waitFor(() => expect(sendMessageAsyncMock).toHaveBeenCalledTimes(1))
+      expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "m_done")).toBe(0)
+      doneSheet.unmount()
+
+      // 2. Replying on a running task starts bot.steer_ack, stays pending after POST /messages,
+      // and finishes only when bot_task.update marks fetch_ready and TaskDetailSheet commits!
+      const runTask = makeTask({ id: "m_run", status: "running", channelId: "ch1", serverId: "srv1" })
+      sendMessageAsyncMock.mockReset()
+      sendMessageAsyncMock.mockImplementationOnce(async (args: { nonce: string }) => {
+        registry.runtime.messageStream.actions.dispatch(
+          { kind: "channel", id: "ch1", serverId: "srv1" },
+          {
+            type: "wsMessage",
+            message: {
+              ...makeChatMsg("m_run_reply", "Please steer left", { authorId: "owner_1" }),
+              replyToId: "m_run",
+              clientNonce: args.nonce,
+              attachments: [],
+            },
+          },
+        )
+        return { message: { id: "m_run_reply" } }
+      })
+      const updatedTask = { ...runTask, latestNote: "Steered cleanly" }
+      apiFetchMock
+        .mockResolvedValueOnce(makeDetailPage(runTask, { sourceMessage: makeChatMsg("m_run", "Working") }))
+        .mockResolvedValue(makeDetailPage(updatedTask, { sourceMessage: makeChatMsg("m_run", "Working") }))
+      const runSheet = render(<TaskDetailSheet messageId="m_run" open onOpenChange={vi.fn()} />, { wrapper })
+      await waitFor(() => expect(runSheet.getByTestId("task-detail-m_run")).toBeTruthy())
+
+      const runInput = runSheet.getByTestId("mock-composer").querySelector("input") as HTMLInputElement
+      fireEvent.change(runInput, { target: { value: "Please steer left" } })
+      fireEvent.submit(runSheet.getByTestId("mock-composer"))
+      await waitFor(() => expect(sendMessageAsyncMock).toHaveBeenCalledTimes(1))
+      // Still pending after POST /messages — NOT prematurely finished!
+      expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "m_run")).toBeGreaterThan(0)
+      expect(isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, "m_run")).toBe(false)
+
+      // Bot WS task update arrives -> marks fetch_ready & refreshes TaskDetailSheet -> post-commit paint finishes
+      act(() => {
+        handleBotTaskUpdate(
+          { type: "community:bot_task.update", botId: "b1", messageId: "m_run", state: "running" } as never,
+          { queryClient: client, wsStore: registry.runtime.ws } as never,
+        )
+      })
+      expect(isAnalyticsTimerFetchReady(BOT_STEER_ACK_EVENT, "m_run")).toBe(true)
+      await waitFor(async () => {
+        await flushDoubleRaf()
+        const events = await analytics.flushAndRead()
+        expect(events).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            kind: "operation",
+            name: BOT_STEER_ACK_EVENT,
+            surface: "task_detail",
+            target: "task_reply",
+            outcome: "ok",
+          }),
+          expect.objectContaining({ name: "ui.span.fetch", surface: BOT_STEER_ACK_EVENT }),
+          expect.objectContaining({ name: "ui.span.render", surface: BOT_STEER_ACK_EVENT }),
+          expect.objectContaining({ name: "ui.span.paint_gpu", surface: BOT_STEER_ACK_EVENT }),
+        ]))
+      })
+      runSheet.unmount()
+    } finally {
+      analytics.restore()
+    }
+  })
 })

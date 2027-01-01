@@ -165,10 +165,17 @@ function detachTimerPointerDown(entry: PendingTimer | undefined): void {
   detach()
 }
 
+const timerResetHooks = new Set<() => void>()
+
+export function registerAnalyticsTimerResetHook(hook: () => void): void {
+  timerResetHooks.add(hook)
+}
+
 function clearPendingTimers(): void {
   for (const entry of pendingTimers.values()) detachTimerPointerDown(entry)
   pendingTimers.clear()
   for (const key of [...pendingRafs.keys()]) cancelPendingRaf(key)
+  for (const hook of timerResetHooks) hook()
 }
 
 function handleVisibilityChange(): void {
@@ -366,6 +373,12 @@ export function peekAnalyticsTimerToken(key: string, matchId?: string): number {
   if (!entry) return 0
   if (entry.matchId && matchId !== entry.matchId) return 0
   return entry.token
+}
+
+export function isAnalyticsTimerFetchReady(key: string, matchId?: string): boolean {
+  const entry = pendingTimers.get(key)
+  if (!entry || (entry.matchId && matchId !== entry.matchId)) return false
+  return entry.fetchReadyAt !== undefined
 }
 
 export function claimPointerDownAnalyticsTimer(key: string, matchId?: string): number {

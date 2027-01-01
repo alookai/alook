@@ -510,4 +510,45 @@ describe("message channel send helpers", () => {
       analyticsOperation: "decision_card.respond",
     }))
   })
+
+  it("P2-1: cancels bot.reply_ttft without emitting on AbortError and fails it on non-abort error", async () => {
+    const botSpans = await import("@/lib/community/analytics/bot-interaction-spans")
+    const cancelSpy = vi.spyOn(botSpans, "cancelBotReplyTtftForNonce")
+    const failSpy = vi.spyOn(botSpans, "failBotReplyTtftForNonce")
+    mocks.getRetryPayload.mockReturnValue({
+      localUploads: [],
+      uploadStatus: "none",
+      message: { content: "@Bot#1234 ping" },
+    })
+
+    await runAcceptedMessageIntent({
+      assertCommand: () => {},
+      runtime,
+      messageScope: scope,
+      nonce: "nonce_abort",
+      uploadFileAsync: vi.fn(),
+      sendMessageAsync: vi.fn().mockRejectedValueOnce(new DOMException("aborted", "AbortError")),
+      channelId: "channel_1",
+      serverId: "server_1",
+      viewer,
+    })
+    expect(cancelSpy).toHaveBeenCalledWith("nonce_abort")
+    expect(failSpy).not.toHaveBeenCalledWith("nonce_abort", expect.anything())
+
+    const netErr = new Error("offline")
+    await runAcceptedMessageIntent({
+      assertCommand: () => {},
+      runtime,
+      messageScope: scope,
+      nonce: "nonce_err",
+      uploadFileAsync: vi.fn(),
+      sendMessageAsync: vi.fn().mockRejectedValueOnce(netErr),
+      channelId: "channel_1",
+      serverId: "server_1",
+      viewer,
+    })
+    expect(failSpy).toHaveBeenCalledWith("nonce_err", netErr)
+    cancelSpy.mockRestore()
+    failSpy.mockRestore()
+  })
 })

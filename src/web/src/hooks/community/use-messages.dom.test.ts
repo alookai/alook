@@ -633,4 +633,77 @@ describe("J16 history.paginate_older analytics span", () => {
       capture.restore()
     }
   })
+
+  it("P2-2: cancels settled history.paginate_older timer on rapid c1 -> c2 channel switch before paint", async () => {
+    const queuedRafs: FrameRequestCallback[] = []
+    const origRaf = window.requestAnimationFrame
+    const origCancelRaf = window.cancelAnimationFrame
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      queuedRafs.push(cb)
+      return queuedRafs.length
+    }) as typeof window.requestAnimationFrame
+    window.cancelAnimationFrame = ((id: number) => {
+      queuedRafs[id - 1] = () => {}
+    }) as typeof window.cancelAnimationFrame
+    const capture = captureAnalyticsBeaconEvents()
+    try {
+      const { useMessages } = await loadHook()
+      const { client, registry } = await createCommunityQueryOwner("viewer")
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client, registry }, children)
+      const c1Entry = conversationEntryFixture()
+      const row = c1Entry.messages[0]!
+      c1Entry.page = {
+        ...c1Entry.page,
+        olderCursor: `${row.createdAt}|${row.id}`,
+        hasMoreOlder: true,
+      }
+      const c2Entry = conversationEntryFixture()
+      c2Entry.channel = { ...c2Entry.channel, id: "c2" }
+      c2Entry.messages = c2Entry.messages.map((m) => ({ ...m, id: `c2_${m.id}`, channelId: "c2" }))
+
+      apiFetchMock.mockResolvedValueOnce(c1Entry)
+      const hook = renderHook(
+        ({ ch }: { ch: string }) => useMessages(ch, { serverId: "s1", viewerUserId: "viewer" }),
+        { initialProps: { ch: "c1" }, wrapper },
+      )
+      await waitFor(() => expect(hook.result.current.hasMoreOlder).toBe(true))
+
+      const olderRow = messageResourceFixture({
+        id: "m_old_c1",
+        channelId: "c1",
+        seq: 0,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      })
+      apiFetchMock.mockResolvedValueOnce(
+        messageReadPageFixture({
+          messages: [olderRow],
+          hasMoreOlder: false,
+          hasMoreNewer: true,
+          olderCursor: null,
+          latestSeq: 1,
+        }),
+      )
+      apiFetchMock.mockResolvedValueOnce(c2Entry)
+
+      await act(async () => {
+        const req = hook.result.current.fetchOlder()
+        expect(req.accepted).toBe(true)
+        if (req.accepted) expect((await req.completed).status).toBe("success")
+        // Rapidly switch c1 -> c2 before double-rAF paints c1
+        hook.rerender({ ch: "c2" })
+      })
+      for (const cb of queuedRafs.splice(0)) cb(performance.now())
+      for (const cb of queuedRafs.splice(0)) cb(performance.now())
+
+      const events = await capture.flushAndRead()
+      expect(events.filter((e) => e.name === HISTORY_PAGINATE_OLDER_EVENT)).toEqual([])
+      expect(peekAnalyticsTimerToken(HISTORY_PAGINATE_OLDER_EVENT, "c1:1")).toBe(0)
+      hook.unmount()
+    } finally {
+      window.requestAnimationFrame = origRaf
+      window.cancelAnimationFrame = origCancelRaf
+      capture.restore()
+    }
+  })
 })

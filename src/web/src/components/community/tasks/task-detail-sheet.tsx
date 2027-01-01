@@ -23,7 +23,11 @@ import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
 import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
 import { useSendMessage } from "@/hooks/community/mutations/messages"
 import { useUploadFile } from "@/hooks/community/mutations/uploads"
-import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
+import { BOT_STEER_ACK_EVENT } from "@alook/shared/analytics"
+import {
+  useFinishAnalyticsTimerOnPaint,
+  useFinishFetchReadyAnalyticsTimer,
+} from "@/hooks/community/use-analytics-timer"
 import { useBotTaskDetail } from "@/hooks/community/use-bot-task-detail"
 import { classifyOperationError } from "@/lib/analytics-foundation"
 import {
@@ -116,6 +120,7 @@ export function TaskDetailSheet({
       ...(detailError ? { outcome: detailError.outcome, errorCode: detailError.errorCode } : {}),
     },
   )
+  useFinishFetchReadyAnalyticsTimer(BOT_STEER_ACK_EVENT, messageId, trackTaskDetail)
   const cached = messageId
     ? queryClient
         .getQueryData<BotTasksResponse>(communityKeys.botTasks())
@@ -234,7 +239,6 @@ export function TaskDetailSheet({
           }
           return
         }
-        if (steerToken) finishBotSteerAck(targetTask.messageId, { token: steerToken })
         for (const row of registry.collections.messages.values()) {
           if (row.channelId !== targetChannelId || row.clientNonce !== nonce) continue
           const replyRow = row.replyToId
@@ -290,11 +294,13 @@ export function TaskDetailSheet({
         replyTo: safeReplyTo,
       })
       if (!nonce) return false
-      const steerToken = startBotSteerAck({
-        surface: "task_detail",
-        target: "task_reply",
-        matchId: task.messageId,
-      })
+      const steerToken = task.status === "running" || task.status === "blocked"
+        ? startBotSteerAck({
+          surface: "task_detail",
+          target: "task_reply",
+          matchId: task.messageId,
+        })
+        : 0
       runTaskIntent(nonce, task, targetChannelId, scope, steerToken)
       return true
     },

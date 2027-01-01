@@ -60,6 +60,8 @@ import type { Breakpoint } from "@/hooks/use-mobile"
 import { useOptionalCommunityDbRegistry, useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { tid } from "@/lib/community/testids"
+import { BOT_STEER_ACK_EVENT } from "@alook/shared/analytics"
+import { useFinishFetchReadyAnalyticsTimer } from "@/hooks/community/use-analytics-timer"
 import { communityWsInterruptAgent } from "@/hooks/community/use-community-ws"
 import { finishBotSteerAck, startBotSteerAck } from "@/lib/community/analytics/bot-interaction-spans"
 import {
@@ -258,6 +260,7 @@ function ProfileCardContent({
   const mainIdle = ownedBotRuntime
     ? (!isOwnedBotRuntimeOnline(ownedBotRuntime) || ownedBotRuntime.state !== "working")
     : !(botRuntimeState?.isWorking)
+  useFinishFetchReadyAnalyticsTimer(BOT_STEER_ACK_EVENT, data.userId)
   useEffect(() => {
     if (!interruptPending) return
     if (mainIdle) {
