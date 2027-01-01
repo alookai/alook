@@ -1,10 +1,11 @@
+import * as crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCAL_MAIL_PROXY_ROUTES } from "@alook/shared";
 import { CredentialBroker } from "../../../credentials/credential-broker.js";
 import { startCredentialProxy } from "../../../credentials/credential-proxy.js";
@@ -24,7 +25,11 @@ import {
   type GmailTokenRefreshFn,
 } from "../gmail-rest-client.js";
 import { parseRawEmail } from "../mime-parser.js";
-import { getCachedLocalTlsCert } from "./mock-gmail-tls.js";
+import {
+  generateSelfSignedTlsCert,
+  getCachedLocalTlsCert,
+  type TestCertPair,
+} from "./mock-gmail-tls.js";
 
 const toBase64Url = (input: string | Buffer): string =>
   (Buffer.isBuffer(input) ? input : Buffer.from(input, "utf8")).toString("base64url");
@@ -161,9 +166,14 @@ function createMockGoogleHandler(state: MockGoogleState): http.RequestListener {
 }
 
 describe("Gmail OAuth REST API (HTTPS 443) local E2E prototype", () => {
+  let certPair: TestCertPair;
   let tmpDir: string;
   let mock: { baseUrl: string; close: () => Promise<void> };
   let state: MockGoogleState;
+
+  beforeAll(() => {
+    certPair = getCachedLocalTlsCert();
+  });
 
   const baseConfig = (overrides: Partial<DaemonImTriggerConfig> = {}): DaemonImTriggerConfig => ({
     triggerId: "tr_gm_oauth",
@@ -393,8 +403,21 @@ describe("Gmail OAuth REST API (HTTPS 443) local E2E prototype", () => {
     connector.stop();
   });
 
+  it("generates an in-process X.509 v3 localhost TLS cert with SAN, key pair, and valid signature", () => {
+    const fresh = generateSelfSignedTlsCert();
+    const x509 = new crypto.X509Certificate(fresh.cert);
+    expect(x509.ca).toBe(true);
+    expect(x509.subjectAltName).toContain("DNS:localhost");
+    expect(x509.subjectAltName).toContain("IP Address:127.0.0.1");
+    expect(x509.verify(x509.publicKey)).toBe(true);
+    expect(x509.checkPrivateKey(crypto.createPrivateKey(fresh.key))).toBe(true);
+    expect(x509.checkHost("localhost")).toBe("localhost");
+    expect(x509.checkIP("127.0.0.1")).toBe("127.0.0.1");
+    expect(x509.checkHost("evil.example")).toBeUndefined();
+    expect(x509.checkIP("127.0.0.2")).toBeUndefined();
+  });
+
   it("tunnels GmailRestClient and refresh request through HTTP CONNECT TLS proxy with byte caps", async () => {
-    const certPair = getCachedLocalTlsCert();
     const tlsServer = https.createServer(
       { key: certPair.key, cert: certPair.cert },
       createMockGoogleHandler(state),

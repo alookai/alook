@@ -1,38 +1,14 @@
-import { execFileSync } from "node:child_process";
-import * as fs from "node:fs";
 import net from "node:net";
-import * as os from "node:os";
-import * as path from "node:path";
 import tls from "node:tls";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  generateSelfSignedTlsCert,
+  getCachedLocalTlsCert,
+  type TestCertPair,
+} from "./__tests__/mock-gmail-tls.js";
 import { BoundedSocketReader, connectHardcodedTls } from "./email-protocol.js";
 
-interface LocalCert {
-  key: string;
-  cert: string;
-}
-
-function generateCert(cn: string, san: string): LocalCert {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-proxy-cert-"));
-  try {
-    const keyPath = path.join(dir, "key.pem");
-    const certPath = path.join(dir, "cert.pem");
-    execFileSync(
-      "openssl",
-      [
-        "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-        "-keyout", keyPath, "-out", certPath, "-days", "1", "-nodes",
-        "-subj", `/CN=${cn}`, "-addext", `subjectAltName=${san}`,
-      ],
-      { stdio: "ignore" },
-    );
-    return { key: fs.readFileSync(keyPath, "utf8"), cert: fs.readFileSync(certPath, "utf8") };
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-async function startTlsEchoServer(cert: LocalCert) {
+async function startTlsEchoServer(cert: TestCertPair) {
   const seenServernames: string[] = [];
   const server = tls.createServer({ key: cert.key, cert: cert.cert }, (sock) => {
     seenServernames.push(typeof sock.servername === "string" ? sock.servername : "");
@@ -47,7 +23,7 @@ async function startTlsEchoServer(cert: LocalCert) {
 async function startHttpProxy(
   targetTlsPort: number,
   handler: (reqText: string, client: net.Socket, bridge: () => void) => void,
-  tlsCert?: LocalCert,
+  tlsCert?: TestCertPair,
 ) {
   const onSocket = (client: net.Socket) => {
     client.on("error", () => {});
@@ -218,13 +194,17 @@ async function startSocks5Proxy(targetTlsPort: number, opts: Socks5ServerOpts = 
 }
 
 describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
-  let gmailCert: LocalCert;
-  let proxyCert: LocalCert;
+  let gmailCert: TestCertPair;
+  let proxyCert: TestCertPair;
   let tlsServer: Awaited<ReturnType<typeof startTlsEchoServer>>;
 
   beforeAll(async () => {
-    gmailCert = generateCert("imap.gmail.com", "DNS:imap.gmail.com,DNS:smtp.gmail.com,IP:127.0.0.1");
-    proxyCert = generateCert("127.0.0.1", "IP:127.0.0.1,DNS:localhost");
+    gmailCert = generateSelfSignedTlsCert({
+      commonName: "imap.gmail.com",
+      dnsNames: ["imap.gmail.com", "smtp.gmail.com"],
+      ipAddresses: ["127.0.0.1"],
+    });
+    proxyCert = getCachedLocalTlsCert();
     tlsServer = await startTlsEchoServer(gmailCert);
   }, 30_000);
 
