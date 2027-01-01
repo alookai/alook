@@ -481,7 +481,12 @@ export function useGmailOAuthSheetSync(opts: {
   const handledTokenRef = useRef<string | null>(null)
   const optsRef = useRef(opts)
   useEffect(() => { optsRef.current = opts }, [opts])
-  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false } }, [])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   useEffect(() => {
     if (!opts.open || typeof window === "undefined") return
     const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) optsRef.current.onBfcacheRestore() }
@@ -495,7 +500,10 @@ export function useGmailOAuthSheetSync(opts: {
       const parsed = readGmailOAuthHash()
       if (!parsed) return
       clearGmailOAuthHash()
-      if (parsed.kind === "error") { reportOAuthHashErr(parsed.code, optsRef.current.onError); return }
+      if (parsed.kind === "error") {
+        reportOAuthHashErr(parsed.code, optsRef.current.onError)
+        return
+      }
       if (parsed.botId !== opts.botId) return
       handoff = parsed
     }
