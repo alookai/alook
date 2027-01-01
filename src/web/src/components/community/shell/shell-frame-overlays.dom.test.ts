@@ -4,6 +4,7 @@ import { resolve } from "node:path"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, waitFor } from "@/test/react-dom-harness"
 import { desktopOnboardingCompletedKey } from "@/lib/community/desktop-onboarding"
+import { dismissWebDesktopDownloadPrompt } from "@/lib/community/web-desktop-download-prompt"
 import { writeNavigationMemory } from "@/lib/community/navigation/navigation-memory"
 import { ShellFrameOverlays } from "./shell-frame-overlays"
 
@@ -339,6 +340,24 @@ describe("ShellFrameOverlays", () => {
       })
       expect(webView.container.querySelectorAll("web-desktop-download-prompt")).toHaveLength(1)
       expect(webView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(0)
+
+      // P0-1: Dismissing (e.g. clicking "Use terminal" -> PairMachineSheet or closing) must keep
+      // the mounted prompt alive for the same accountId so pairing & exit transitions work.
+      act(() => { dismissWebDesktopDownloadPrompt("u-gate") })
+      expect(webView.container.querySelectorAll("web-desktop-download-prompt")).toHaveLength(1)
+
+      // Switching to a different already-dismissed accountId must NOT mount the prompt.
+      act(() => { dismissWebDesktopDownloadPrompt("u-gate-dismissed") })
+      webView.rerender(createElement(ShellFrameOverlays, {
+        controller: makeController({
+          currentUser: { id: "u-gate-dismissed", name: "Dismissed", avatar: "D" },
+        }),
+        breakpoint: "desktop",
+      }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_200)
+      })
+      expect(webView.container.querySelectorAll("web-desktop-download-prompt")).toHaveLength(0)
     } finally {
       webView?.unmount()
       vi.useRealTimers()

@@ -1,6 +1,6 @@
 "use client"
 
-import { useLayoutEffect, useRef } from "react"
+import { useLayoutEffect } from "react"
 import type { QueryClient } from "@tanstack/react-query"
 
 export function useCancelAttachmentPreviewOnClose(
@@ -8,18 +8,21 @@ export function useCancelAttachmentPreviewOnClose(
   queryKey: readonly unknown[],
   active: boolean,
 ): void {
-  const activeKeyRef = useRef<readonly unknown[] | null>(null)
   useLayoutEffect(() => {
-    if (active) {
-      activeKeyRef.current = queryKey
-      return
-    }
-    const prevKey = activeKeyRef.current
-    activeKeyRef.current = null
-    if (!prevKey) return
-    const query = queryClient.getQueryCache().find({ queryKey: prevKey, exact: true })
-    if (query?.state.fetchStatus === "fetching") {
-      void queryClient.cancelQueries({ queryKey: prevKey, exact: true }, { silent: true })
+    if (!active) return
+    return () => {
+      const query = queryClient.getQueryCache().find({ queryKey, exact: true })
+      if (!query || query.state.fetchStatus !== "fetching") return
+      if (query.getObserversCount() <= 1) {
+        void queryClient.cancelQueries({ queryKey, exact: true }, { silent: true })
+        return
+      }
+      queueMicrotask(() => {
+        const latest = queryClient.getQueryCache().find({ queryKey, exact: true })
+        if (latest && latest.state.fetchStatus === "fetching" && !latest.isActive()) {
+          void queryClient.cancelQueries({ queryKey, exact: true }, { silent: true })
+        }
+      })
     }
   }, [active, queryClient, queryKey])
 }

@@ -3405,7 +3405,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         expect.objectContaining({ name: BOT_STEER_ACK_EVENT, outcome: "ok" }),
       ]))
 
-      // 1d. bot.runtime_update idle -> working -> finishes ok; online: false -> fails fast bot_offline
+      // 1d. Unrelated-channel clone working must NOT close steer_ack; matching-channel clone DOES;
+      //     and main bot idle -> working STILL closes even when an unrelated clone is already working.
       act(() => {
         handleBotRuntimeUpdate(
           {
@@ -3415,16 +3416,105 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
           { queryClient: client, wsStore: registry.runtime.ws } as never,
         )
       })
-      await submitReply(srvSheet, "Steer runtime working")
+      await submitReply(srvSheet, "Steer unrelated vs matching clone")
       act(() => {
         handleBotRuntimeUpdate(
           {
             type: "community:bot.runtime_update",
-            bots: [{ botId: "bot_owner", online: true, state: "working", clones: [] } as never],
+            bots: [{
+              botId: "bot_owner",
+              online: true,
+              state: "idle",
+              clones: [{ id: "ch_unrelated", status: "working" }],
+            } as never],
           },
           { queryClient: client, wsStore: registry.runtime.ws } as never,
         )
       })
+      raf.flushNext(16)
+      raf.flushNext(16)
+      expect(peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, "m_uncached")).toBeGreaterThan(0)
+      events = await analytics.flushAndRead()
+      expect(events.filter((e) => e.name === BOT_STEER_ACK_EVENT)).toEqual([])
+
+      act(() => {
+        handleBotRuntimeUpdate(
+          {
+            type: "community:bot.runtime_update",
+            bots: [{
+              botId: "bot_owner",
+              online: true,
+              state: "idle",
+              clones: [
+                { id: "ch_unrelated", status: "working" },
+                { id: "ch_u", status: "working" },
+              ],
+            } as never],
+          },
+          { queryClient: client, wsStore: registry.runtime.ws } as never,
+        )
+      })
+      raf.flushNext(16)
+      raf.flushNext(16)
+      events = await analytics.flushAndRead()
+      expect(events).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: BOT_STEER_ACK_EVENT, outcome: "ok" }),
+      ]))
+
+      // Main bot idle -> working while unrelated clone is ALREADY working -> STILL finishes ok
+      act(() => {
+        handleBotRuntimeUpdate(
+          {
+            type: "community:bot.runtime_update",
+            bots: [{
+              botId: "bot_owner",
+              online: true,
+              state: "idle",
+              clones: [{ id: "ch_unrelated", status: "working" }],
+            } as never],
+          },
+          { queryClient: client, wsStore: registry.runtime.ws } as never,
+        )
+      })
+      await submitReply(srvSheet, "Steer main working alongside unrelated clone")
+      act(() => {
+        handleBotRuntimeUpdate(
+          {
+            type: "community:bot.runtime_update",
+            bots: [{
+              botId: "bot_owner",
+              online: true,
+              state: "working",
+              clones: [{ id: "ch_unrelated", status: "working" }],
+            } as never],
+          },
+          { queryClient: client, wsStore: registry.runtime.ws } as never,
+        )
+      })
+      raf.flushNext(16)
+      raf.flushNext(16)
+      events = await analytics.flushAndRead()
+      expect(events).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: BOT_STEER_ACK_EVENT, outcome: "ok" }),
+      ]))
+
+      // 1e. Multi-page (pages.length > 1) task detail refresh merges fresh head & finishes steer_ack ok
+      const olderPage = makeDetailPage(srvTask, {
+        sourceMessage: makeChatMsg("m_uncached", "Check build"),
+        replies: [makeChatMsg("m_older_1", "Earlier reply", { createdAt: "2026-12-21T00:00:00.000Z" })],
+      })
+      client.setQueryData(communityKeys.botTaskDetail("m_uncached"), {
+        pages: [srvDetail, olderPage],
+        pageParams: [null, "2026-12-21T00:00:00.000Z|m_older_1"],
+      })
+      await submitReply(srvSheet, "Steer multi-page refresh")
+      act(() => {
+        handleBotTaskUpdate(
+          { type: "community:bot_task.update", botId: "bot_owner", messageId: "m_uncached", state: "running" } as never,
+          { queryClient: client, wsStore: registry.runtime.ws } as never,
+        )
+      })
+      await advance(300)
       raf.flushNext(16)
       raf.flushNext(16)
       events = await analytics.flushAndRead()

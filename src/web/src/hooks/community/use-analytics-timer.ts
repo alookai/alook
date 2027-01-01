@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import type { AnalyticsEventOutcome } from "@alook/shared/analytics"
 import {
   analyticsNowMs,
@@ -90,8 +90,13 @@ export function useFinishFetchReadyAnalyticsTimer(
   matchId: string | null | undefined,
   enabled = true,
 ): void {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) =>
+      (enabled && matchId ? subscribeAnalyticsTimerFetchReady(key, onStoreChange) : () => {}),
+    [enabled, key, matchId],
+  )
   useSyncExternalStore(
-    (onStoreChange) => (enabled && matchId ? subscribeAnalyticsTimerFetchReady(key, onStoreChange) : () => {}),
+    subscribe,
     () => (enabled && matchId ? getAnalyticsTimerFetchReadyVersion(key) : 0),
     () => 0,
   )

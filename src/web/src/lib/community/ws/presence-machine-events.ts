@@ -6,6 +6,7 @@ import {
   isOwnedBotRuntimeOnline,
   isSyntheticCloneId,
   runtimeSuppressesBotActivity,
+  type ChannelAccessScopes,
 } from "@/lib/community/bots/bot-activity-status"
 import { clearTypingIndicatorForUser } from "@/lib/community/messages/typing"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -165,6 +166,15 @@ export function handleBotModelChanged(
   return queryClient.invalidateQueries({ ...filter, refetchType: "active" })
 }
 
+function isOwnedMainBotWorking(
+  entry: OwnedBotRuntimeEntry | undefined,
+  scopes: ChannelAccessScopes,
+): boolean {
+  if (!entry) return false
+  const mainOnly = entry.clones?.length ? { ...entry, clones: [] } : entry
+  return deriveBotRuntimeState(null, null, mainOnly, true, scopes).isWorking
+}
+
 function syncOwnedBotRuntimeSideEffects(
   queryClient: PresenceMachineEventContext["queryClient"],
   bots: readonly OwnedBotRuntimeEntry[],
@@ -179,12 +189,9 @@ function syncOwnedBotRuntimeSideEffects(
       finishBotSteerAck(entry.botId, { outcome: "error", errorCode: "bot_offline" })
       observeTaskDetailSteerSignal(queryClient, { kind: "offline", botId: entry.botId })
     } else {
-      const prevWorking = prev
-        ? deriveBotRuntimeState(null, null, prev, true, scopes).isWorking
-        : false
-      const becameWorking = Boolean(prev)
-        && !prevWorking
-        && deriveBotRuntimeState(null, null, entry, true, scopes).isWorking
+      const mainBecameWorking = Boolean(prev)
+        && !isOwnedMainBotWorking(prev, scopes)
+        && isOwnedMainBotWorking(entry, scopes)
       const prevClones = new Map(
         filterLiveBotClones(prev?.clones ?? [], scopes).map((clone) => [clone.id, clone.status] as const),
       )
@@ -198,11 +205,11 @@ function syncOwnedBotRuntimeSideEffects(
           newlyWorkingChannels.add(clone.id)
         }
       }
-      if (becameWorking || newlyWorkingChannels.size > 0) {
+      if (mainBecameWorking || newlyWorkingChannels.size > 0) {
         observeTaskDetailSteerSignal(queryClient, {
           kind: "working",
           botId: entry.botId,
-          becameWorking,
+          becameWorking: mainBecameWorking,
           ...(newlyWorkingChannels.size > 0 ? { workingChannelIds: newlyWorkingChannels } : {}),
         })
       }

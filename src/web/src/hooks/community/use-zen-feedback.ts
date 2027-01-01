@@ -165,26 +165,33 @@ export async function fetchLatestUserFeedbackReply(
 export function useLatestUserFeedbackReply(enabled = true) {
   const registry = useOptionalCommunityDbRegistry()
   const queryClient = useQueryClient()
-  const active = Boolean(enabled && registry?.accountId)
-  const [armed, setArmed] = useState(
-    () => Boolean(active && queryClient.getQueryData(communityKeys.userFeedbackLatestReply()) !== undefined),
+  const accountId = enabled ? (registry?.accountId ?? null) : null
+  const active = Boolean(accountId)
+  const [armedForAccountId, setArmedForAccountId] = useState<string | null>(
+    () => (accountId && queryClient.getQueryData(communityKeys.userFeedbackLatestReply()) !== undefined
+      ? accountId
+      : null),
   )
+  const armed = Boolean(accountId && armedForAccountId === accountId)
 
   useEffect(() => {
-    if (!active || armed || typeof window === "undefined") return
+    if (!accountId || armed || typeof window === "undefined") return
     let cancelIdle: (() => void) | undefined
     const timer = window.setTimeout(() => {
-      cancelIdle = scheduleIdleTask(() => { setArmed(true) }, FEEDBACK_REPLY_IDLE_TIMEOUT_MS)
+      cancelIdle = scheduleIdleTask(
+        () => { setArmedForAccountId(accountId) },
+        FEEDBACK_REPLY_IDLE_TIMEOUT_MS,
+      )
     }, FEEDBACK_REPLY_BOOT_DEFER_MS)
     return () => {
       window.clearTimeout(timer)
       cancelIdle?.()
     }
-  }, [active, armed])
+  }, [accountId, armed])
 
   const ensureLoaded = useCallback(() => {
-    if (active) setArmed(true)
-  }, [active])
+    if (accountId) setArmedForAccountId(accountId)
+  }, [accountId])
 
   const query = useQuery<{ reply: UserFeedbackReply | null }>({
     enabled: active && armed,

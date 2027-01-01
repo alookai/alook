@@ -8,7 +8,7 @@ import {
   computeWarmTailRowLimit, isFlatItemLayoutEquivalent, resolveItemCacheKey as defaultResolveItemCacheKey,
 } from "@/lib/community/messages/message-list-height-key"
 import {
-  COMMUNITY_VIRTUALIZER_REACT_OPTIONS, invalidateVirtualizerMeasurements,
+  COMMUNITY_VIRTUALIZER_REACT_OPTIONS, invalidateVirtualizerMeasurements, isHiddenLeadingItem,
   measureCommunityVirtualizerElementWithStatus, observeCommunityVirtualizerRect,
   premeasureConnectedVirtualNodes, prepositionCommitVirtualRow, pruneDisconnectedItemKeys,
   readCommunityVirtualizerElementSize, readVirtualizerHoldOffset, reconcileUnmountedBucketSizes,
@@ -31,10 +31,6 @@ type MessageListHeightCacheAdapter = {
   getCachedItemSize?: (scopeKey: string, itemKey: string, viewportWidth?: number) => number | undefined
   getInitialObservedScrollRect?: (scopeKey: string) => { width: number; height: number; exact?: boolean } | null
   recordObservedScrollRect?: (scopeKey: string, width: number, height: number) => void
-}
-
-function isHiddenLeadingItem(item: FlatItem | undefined): boolean {
-  return Boolean(item?.kind === "leading" && (item.hidden || item.leadingState === "hidden"))
 }
 
 const COMPACT_INITIAL_STEPS = [2, 6] as const

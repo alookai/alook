@@ -359,7 +359,7 @@ export function AttachmentPreviewSheet({
   const preview: PreviewState = !selected ? IDLE_STATE
     : unavailable ? { status: "error", content: null, error: unavailable }
     : !open ? (retainedData ?? IDLE_STATE)
-    : content.isError
+    : content.isError && !content.isFetching
       ? {
           status: "error",
           content: null,

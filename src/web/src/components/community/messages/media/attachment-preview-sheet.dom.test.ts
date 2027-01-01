@@ -591,6 +591,146 @@ describe("AttachmentPreviewSheet", () => {
     }
   })
 
+  it("retries cleanly without flashing stale error or preview_load_failed when reopening after a failed fetch", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const { registerOverlayLoader, startMediaPreviewOpen } = await import(
+      "@/lib/community/analytics/overlay-open-spans"
+    )
+    const analytics = captureAnalyticsBeaconEvents()
+    try {
+      registerOverlayLoader("attachment_sheet", { isLoaded: () => true, preload: vi.fn() })
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(new Response("server error", { status: 500 }))
+        .mockResolvedValueOnce(new Response("# Recovered Content", { status: 200 }))
+      vi.stubGlobal("fetch", fetchMock)
+      const doc = file({ id: "att-retry-1", url: "/attachments/a-retry", name: "retry-doc.md" })
+
+      // 1. Initial open fails
+      startMediaPreviewOpen("attachment_sheet", doc.id!)
+      const renderer = render(React.createElement(AttachmentPreviewSheet, {
+        attachment: doc,
+        open: true,
+        onOpenChange: vi.fn(),
+      }))
+      await flush()
+      await waitFor(() => expect(renderer.container.textContent).toContain("Couldn't open this file"))
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+      })
+      await analytics.flushAndRead()
+
+      // 2. Close, then reopen -> must show loading during refetch and emit ok (NOT stale preview_load_failed)
+      renderer.rerender(React.createElement(AttachmentPreviewSheet, {
+        attachment: doc,
+        open: false,
+        onOpenChange: vi.fn(),
+      }))
+      startMediaPreviewOpen("attachment_sheet", doc.id!)
+      renderer.rerender(React.createElement(AttachmentPreviewSheet, {
+        attachment: doc,
+        open: true,
+        onOpenChange: vi.fn(),
+      }))
+      await flush()
+      await waitFor(() => {
+        expect(renderer.container.querySelector("[data-markdown]")?.textContent).toContain("# Recovered Content")
+      })
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(undefined))))
+      })
+      const reopenEvents = await analytics.flushAndRead()
+      expect(reopenEvents).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          name: "media_preview.open",
+          surface: "attachment_sheet",
+          outcome: "ok",
+        }),
+      ]))
+      expect(reopenEvents.some((e) => e.errorCode === "preview_load_failed")).toBe(false)
+      renderer.unmount()
+    } finally {
+      analytics.restore()
+    }
+  })
+
+  it("aborts in-flight fetches on close, unmount while open, and direct A->B switch without evicting warm cache", async () => {
+    const signals: AbortSignal[] = []
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.signal) signals.push(init.signal)
+      return new Promise<Response>(() => {})
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const attA = file({ id: "att-a", url: "/attachments/inflight-a", name: "a.md" })
+    const attB = file({ id: "att-b", url: "/attachments/inflight-b", name: "b.md" })
+    const attC = file({ id: "att-c", url: "/attachments/inflight-c", name: "c.md" })
+
+    // 1. Close (open: true -> false) aborts A
+    const view1 = render(React.createElement(AttachmentPreviewSheet, {
+      attachment: attA,
+      open: true,
+      onOpenChange: vi.fn(),
+    }))
+    await flush()
+    expect(signals).toHaveLength(1)
+    expect(signals[0]!.aborted).toBe(false)
+    view1.rerender(React.createElement(AttachmentPreviewSheet, {
+      attachment: attA,
+      open: false,
+      onOpenChange: vi.fn(),
+    }))
+    await flush()
+    expect(signals[0]!.aborted).toBe(true)
+
+    // 2. Direct A -> B switch while open stays true aborts B when switching to C
+    view1.rerender(React.createElement(AttachmentPreviewSheet, {
+      attachment: attB,
+      open: true,
+      onOpenChange: vi.fn(),
+    }))
+    await flush()
+    expect(signals).toHaveLength(2)
+    expect(signals[1]!.aborted).toBe(false)
+    view1.rerender(React.createElement(AttachmentPreviewSheet, {
+      attachment: attC,
+      open: true,
+      onOpenChange: vi.fn(),
+    }))
+    await flush()
+    expect(signals[1]!.aborted).toBe(true)
+    expect(signals).toHaveLength(3)
+    expect(signals[2]!.aborted).toBe(false)
+
+    // 3. Unmount while open: true (Desktop Side Panel close) aborts C
+    view1.unmount()
+    await flush()
+    expect(signals[2]!.aborted).toBe(true)
+
+    // 4. Warm cached entry is preserved across unmount and re-mount (0 extra fetches)
+    const warmDoc = file({ id: "att-warm-keep", url: "/attachments/warm-keep", name: "keep.md" })
+    const warmFetch = vi.fn().mockResolvedValue(new Response("# Still Warm", { status: 200 }))
+    vi.stubGlobal("fetch", warmFetch)
+    const view2 = render(React.createElement(AttachmentPreviewSheet, {
+      attachment: warmDoc,
+      open: true,
+      onOpenChange: vi.fn(),
+    }))
+    await flush()
+    await waitFor(() => {
+      expect(view2.container.querySelector("[data-markdown]")?.textContent).toContain("# Still Warm")
+    })
+    view2.unmount()
+    const view3 = render(React.createElement(AttachmentPreviewSheet, {
+      attachment: warmDoc,
+      open: true,
+      onOpenChange: vi.fn(),
+    }))
+    await flush()
+    expect(view3.container.querySelector("[data-markdown]")?.textContent).toContain("# Still Warm")
+    expect(warmFetch).toHaveBeenCalledTimes(1)
+    view3.unmount()
+  })
+
   it("renders localized category descriptions and unavailable preview copy for non-previewable categories", async () => {
     const cases: Array<[string, string, () => string]> = [
       ["photo.png", "image/png", () => m.community_messages_share_image_short()],

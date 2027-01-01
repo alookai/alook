@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { elementScroll, measureElement, observeElementRect, type Rect, type Virtualizer } from "@tanstack/react-virtual"
+import type { FlatItem } from "@/lib/community/messages/message-list-items"
 
 export const COMMUNITY_VIRTUALIZER_REACT_OPTIONS = {
   useFlushSync: false,
@@ -9,6 +10,10 @@ export const COMMUNITY_VIRTUALIZER_REACT_OPTIONS = {
 export type MeasuredCommunityVirtualizerElement = {
   size: number
   measured: boolean
+}
+
+export function isHiddenLeadingItem(item: FlatItem | undefined): boolean {
+  return Boolean(item?.kind === "leading" && (item.hidden || item.leadingState === "hidden"))
 }
 
 export function readCommunityVirtualizerElementSize<TScrollElement extends Element, TItemElement extends Element>(

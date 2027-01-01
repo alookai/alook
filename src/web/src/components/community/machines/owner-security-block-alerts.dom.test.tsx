@@ -357,4 +357,77 @@ describe("owner security block alerts UI", () => {
       resetOwnerSecurityBlocks()
     }
   })
+
+  it("P1-4: surfaces retryable compact alert when OwnerMessageBlockedNotice chunk fails to load", async () => {
+    vi.resetModules()
+    vi.doMock("./owner-security-block-alerts", () => {
+      throw new Error("ChunkLoadError: security notice failed")
+    })
+    try {
+      const [{ useMessageListSecurityBlockAlerts: useFreshHook }, securityMod] = await Promise.all([
+        import("./use-message-list-security-block-alerts"),
+        import("@/lib/owner-auth/security-blocks"),
+      ])
+      securityMod.resetOwnerSecurityBlocks()
+      const now = Date.now()
+      const registry = {
+        accountId: "u-fail",
+        collections: {
+          channels: new Map([
+            ["grp_f", { id: "grp_f", type: "group_dm", name: "Ops", parentChannelId: null }],
+          ]),
+          servers: new Map(),
+          users: new Map(),
+        },
+        runtime: { ui: { get: () => ({ uiHandlers: {} }) } },
+      } as unknown as Parameters<typeof useFreshHook>[0]["registry"]
+
+      securityMod.dispatchIncomingOwnerSecurityBlockFrame({
+        type: "community:owner.security_blocks_snapshot",
+        items: [{
+          eventId: "blk_fail_1",
+          occurredAt: now - 1_000,
+          machineId: "cm_1",
+          machineLabel: "MacBook Pro",
+          category: "message",
+          hint: "unexpected",
+          count: 1,
+          referenceId: "blk_fail01",
+          channelRef: "/.group/grp_f",
+          messageSeq: 9,
+        }],
+      }, now)
+
+      function FailHarness() {
+        const resolveNotice = useFreshHook({
+          channelId: "grp_f",
+          viewerId: "u-fail",
+          registry,
+        })
+        return (
+          <div>
+            {resolveNotice?.({
+              id: "m-9",
+              seq: 9,
+              type: "chat",
+              authorId: "u-fail",
+              content: "deploy",
+              createdAt: new Date(now).toISOString(),
+            })}
+          </div>
+        )
+      }
+
+      const { unmount } = render(<FailHarness />)
+      await waitFor(() => {
+        expect(screen.getByRole("alert")).toBeTruthy()
+        expect(screen.getByRole("button", { name: /try again|retry/i })).toBeTruthy()
+      })
+      unmount()
+      securityMod.resetOwnerSecurityBlocks()
+    } finally {
+      vi.doUnmock("./owner-security-block-alerts")
+      vi.resetModules()
+    }
+  })
 })
