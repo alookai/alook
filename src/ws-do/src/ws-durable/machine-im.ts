@@ -1,6 +1,7 @@
 import { createDb, queries } from "@alook/shared/db"
 import {
   EMAIL_APPROVE_SEND_RESULT_FRAME_TYPE,
+  EMAIL_CONNECT_ERROR_MESSAGES,
   EMAIL_CONNECT_RESULT_FRAME_TYPE,
   EmailApproveSendResultFrameSchema,
   EmailConnectResultFrameSchema,
@@ -12,7 +13,6 @@ import {
   type EmailApproveSendErrorCode,
   type EmailApproveSendResultFrame,
   type EmailConnectCommand,
-  type EmailConnectErrorCode,
   type EmailConnectResultFrame,
   type ImQrStartCommand,
   type ImStatusFrame,
@@ -48,15 +48,6 @@ interface PendingWaiter<T> {
 }
 
 const pendingQrWaiters = new Map<string, PendingWaiter<ImStatusFrame>>()
-
-const EMAIL_CONNECT_ERROR_MESSAGES: Record<EmailConnectErrorCode, string> = {
-  invalid_credentials: "Gmail rejected the email address or App Password.",
-  machine_offline: "This computer is offline.",
-  unsupported: "Update Alook on this computer to connect Gmail.",
-  timeout: "Timed out verifying Gmail credentials.",
-  invalid_request: "Invalid Gmail connection request.",
-  connection_failed: "Couldn't connect to Gmail from this computer.",
-}
 
 const EMAIL_APPROVE_ERROR_MESSAGES: Record<EmailApproveSendErrorCode, string> = {
   not_found: "Pending email approval not found.",

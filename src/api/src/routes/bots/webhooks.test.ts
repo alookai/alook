@@ -697,14 +697,17 @@ describe("community bots webhook and IM trigger routes", () => {
           code,
           error,
         })
-      for (const [resp, expectedStatus] of [
-        [{ ok: false, code: "timeout" }, 504],
-        [{ ok: false, code: "unsupported" }, 409],
-        [{ ok: false, code: "unavailable" }, 503],
-        [connectErr("r1", "invalid_credentials", "bad"), 401],
-        [connectErr("r2", "connection_failed", "net"), 502],
+      for (const [resp, expectedStatus, expectedSubstr] of [
+        [{ ok: false, code: "timeout" }, 504, "waiting for this computer"],
+        [{ ok: false, code: "unsupported" }, 409, "Update Alook"],
+        [{ ok: false, code: "unavailable" }, 503, "offline"],
+        [connectErr("r1", "invalid_credentials", "bad"), 401, "App Password"],
+        [connectErr("r2", "connection_failed", "net"), 502, "993/465"],
+        [connectErr("r3", "timeout", "timed out"), 504, "993/465"],
       ] as const) {
-        expect((await connectEmail(VALID_EMAIL_CONNECT, { env: makeStaticWsEnv(resp) })).status).toBe(expectedStatus)
+        const res = await connectEmail(VALID_EMAIL_CONNECT, { env: makeStaticWsEnv(resp) })
+        expect(res.status).toBe(expectedStatus)
+        expect(await res.text()).toContain(expectedSubstr)
       }
     },
   )

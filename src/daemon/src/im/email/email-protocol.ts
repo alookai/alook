@@ -1,13 +1,18 @@
-import tls from "node:tls";
 import type { Duplex } from "node:stream";
 import { z } from "zod";
 import {
   EMAIL_ATTACHMENT_FILENAME_MAX_LENGTH,
+  EMAIL_CONNECT_ERROR_MESSAGES,
   EMAIL_HEADER_VALUE_MAX_LENGTH,
   EMAIL_REFERENCES_MAX_LENGTH,
   containsForbiddenHeaderChars,
   normalizeStrictEmailAddress,
 } from "@alook/shared";
+import {
+  connectTlsWithSystemProxy,
+  type ConnectTlsOptions,
+  type HardcodedTlsEndpoint,
+} from "./proxy-tunnel.js";
 
 export const GMAIL_IMAP_ENDPOINT = { host: "imap.gmail.com", port: 993, tls: true, rejectUnauthorized: true } as const;
 export const GMAIL_SMTP_ENDPOINT = { host: "smtp.gmail.com", port: 465, tls: true, rejectUnauthorized: true } as const;
@@ -152,28 +157,12 @@ export class BoundedSocketReader {
   }
 }
 
-export function connectHardcodedTls(endpoint: { host: string; port: number; rejectUnauthorized: boolean }, timeoutMs: number): Promise<Duplex> {
-  return new Promise((resolve, reject) => {
-    const socket = tls.connect({
-      host: endpoint.host,
-      port: endpoint.port,
-      servername: endpoint.host,
-      rejectUnauthorized: endpoint.rejectUnauthorized,
-      minVersion: "TLSv1.2",
-    });
-    const timer = setTimeout(() => {
-      socket.destroy();
-      reject(new Error(`TLS connect timeout (${endpoint.host}:${endpoint.port})`));
-    }, timeoutMs);
-    socket.once("secureConnect", () => {
-      clearTimeout(timer);
-      resolve(socket);
-    });
-    socket.once("error", (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-  });
+export function connectHardcodedTls(
+  endpoint: HardcodedTlsEndpoint,
+  timeoutMs: number,
+  options?: ConnectTlsOptions,
+): Promise<Duplex> {
+  return connectTlsWithSystemProxy(endpoint, timeoutMs, options);
 }
 
 export function assertNoImapSmtpControlChars(field: string, value: string): string {
@@ -368,14 +357,34 @@ export function reconcileImapCursor(
   };
 }
 
+const NETWORK_ERRNO_CODES = new Set([
+  "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "EPIPE",
+]);
+const TLS_ERR_CODE_RE = new RegExp(
+  "^(?:CERT_|ERR_TLS_|ERR_SSL_|UNABLE_TO_VERIFY_|DEPTH_ZERO_SELF_SIGNED|SELF_SIGNED_CERT|HOSTNAME_MISMATCH)",
+  "i",
+);
+
 export function sanitizeEmailTransportError(err: unknown, fallback = "Email operation failed"): string {
-  const code = (err as { code?: unknown } | null)?.code;
-  if (code === "invalid_credentials") return "Gmail rejected the email address or App Password.";
-  if (code === "timeout") return "Timed out communicating with Gmail.";
+  const rawCode = (err as { code?: unknown } | null)?.code;
+  const code = typeof rawCode === "string" ? rawCode : "";
+  const upper = code.toUpperCase();
+  if (code === "invalid_credentials") return EMAIL_CONNECT_ERROR_MESSAGES.invalid_credentials;
+  if (code === "timeout" || upper === "ETIMEDOUT" || upper === "ESOCKETTIMEDOUT") {
+    return EMAIL_CONNECT_ERROR_MESSAGES.timeout;
+  }
+  if (code === "proxy_error") {
+    return "Couldn't connect to Gmail through your system proxy (ports 993/465). Check your proxy or VPN settings.";
+  }
   const msg = err instanceof Error ? err.message.toLowerCase() : "";
   if (msg.includes("535") || msg.includes("authenticationfailed") || msg.includes("invalid credentials")) {
-    return "Gmail rejected the email address or App Password.";
+    return EMAIL_CONNECT_ERROR_MESSAGES.invalid_credentials;
   }
-  if (msg.includes("timeout")) return "Timed out communicating with Gmail.";
+  if (msg.includes("timeout") || msg.includes("timed out")) {
+    return EMAIL_CONNECT_ERROR_MESSAGES.timeout;
+  }
+  if (NETWORK_ERRNO_CODES.has(upper) || TLS_ERR_CODE_RE.test(upper)) {
+    return EMAIL_CONNECT_ERROR_MESSAGES.connection_failed;
+  }
   return fallback;
 }

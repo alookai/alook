@@ -538,6 +538,14 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
     expect(parseMailboxHeader("a@b.test, c@d.test")).toBeNull();
     expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "invalid_credentials" }))).toContain("rejected");
     expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "timeout" }))).toContain("Timed out");
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "timeout" }))).toContain("993/465");
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "proxy_error" })))
+      .toContain("system proxy");
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "ECONNREFUSED" }))).toContain("993/465");
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "CERT_HAS_EXPIRED" })))
+      .toContain("993/465");
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "ERR_SSL_WRONG_VERSION_NUMBER" })))
+      .toContain("993/465");
     expect(sanitizeEmailTransportError(new Error("535 AuthenticationFailed"))).toContain("rejected");
     expect(sanitizeEmailTransportError(new Error("connect timeout"))).toContain("Timed out");
     expect(sanitizeEmailTransportError(new Error("other"), "Fallback")).toBe("Fallback");
@@ -717,6 +725,84 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
         smtpConnect: async () => { throw new Error("smtp fail"); },
       });
       expect(await failConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).toMatchObject({ ok: false, code: "invalid_credentials" });
+      const { connector: timeoutConn } = makeConnector("state-timeout", {
+        triggerId: "bwh_timeout",
+        botId: "bot_timeout",
+        allowedSenders: [],
+        imapConnect: async () => {
+          throw Object.assign(new Error("TLS connect timeout (imap.gmail.com:993)"), { code: "timeout" });
+        },
+      });
+      const timeoutRes = await timeoutConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop");
+      expect(timeoutRes).toMatchObject({ ok: false, code: "timeout" });
+      if (!timeoutRes.ok) expect(timeoutRes.error).toContain("993/465");
+
+      const { connector: proxyFailConn } = makeConnector("state-proxy-fail", {
+        triggerId: "bwh_proxy_fail",
+        botId: "bot_proxy_fail",
+        allowedSenders: [],
+        imapConnect: async () => {
+          throw Object.assign(new Error("Proxy CONNECT failed (HTTP 407)"), { code: "proxy_error" });
+        },
+      });
+      const proxyFailRes = await proxyFailConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop");
+      expect(proxyFailRes).toMatchObject({ ok: false, code: "connection_failed" });
+      if (!proxyFailRes.ok) expect(proxyFailRes.error).toContain("system proxy");
+
+      // Post-connect IMAP failure closes socket immediately instead of hanging on LOGOUT
+      const writtenCmds: string[] = [];
+      let stalledStream: PassThrough | null = null;
+      const { connector: closeOnFailConn } = makeConnector("state-close-on-fail", {
+        triggerId: "bwh_close_fail",
+        botId: "bot_close_fail",
+        allowedSenders: [],
+        imapConnect: async () => {
+          const s = new PassThrough();
+          stalledStream = s;
+          const orig = s.write.bind(s);
+          s.write = ((chunk: unknown, ..._rest: unknown[]) => {
+            const text = String(chunk);
+            writtenCmds.push(text);
+            if (text.includes("LOGIN ")) orig("+ ready\r\n");
+            else if (text.includes("owner@example.test")) orig("+ ready\r\n");
+            else if (text.includes("abcdefghijklmnop")) orig("A0001 NO [AUTHENTICATIONFAILED] bad\r\n");
+            return true;
+          }) as typeof s.write;
+          orig("* OK ready\r\n");
+          return s;
+        },
+      });
+      const closeOnFailRes = await closeOnFailConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop");
+      expect(closeOnFailRes).toMatchObject({ ok: false, code: "invalid_credentials" });
+      expect(writtenCmds.some((c) => c.includes("LOGOUT"))).toBe(false);
+      expect(stalledStream!.destroyed).toBe(true);
+
+      // Post-connect SMTP failure closes socket immediately without sending QUIT (prevents doubled timeout)
+      const smtpCmds: string[] = [];
+      let stalledSmtp: PassThrough | null = null;
+      const smtpClient = new GmailSmtpClient({
+        timeoutMs: 1_000,
+        testTransport: {
+          connect: async () => {
+            const s = new PassThrough();
+            stalledSmtp = s;
+            const orig = s.write.bind(s);
+            s.write = ((chunk: unknown, ..._rest: unknown[]) => {
+              const text = String(chunk);
+              smtpCmds.push(text);
+              if (text.startsWith("EHLO")) orig("250 OK\r\n");
+              else if (text.startsWith("AUTH PLAIN ")) orig("535 5.7.8 Invalid credentials\r\n");
+              return true;
+            }) as typeof s.write;
+            orig("220 mock.smtp.test ESMTP ready\r\n");
+            return s;
+          },
+        },
+      });
+      await expect(smtpClient.verifyCredentials("owner@example.test", "abcdefghijklmnop"))
+        .rejects.toMatchObject({ code: "invalid_credentials" });
+      expect(smtpCmds.some((c) => c.startsWith("QUIT"))).toBe(false);
+      expect(stalledSmtp!.destroyed).toBe(true);
       failConn.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
       await expect(failConn.pollOnce()).rejects.toThrow();
       expect(failConn.getAccountSummary().status).toBe("error");

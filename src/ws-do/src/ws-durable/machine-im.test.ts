@@ -310,6 +310,32 @@ describe("ws-do machine-im handler", () => {
         daemonLastError: "Gmail rejected the email address or App Password.",
       }),
     )
+
+    mocks.updateBotImDaemonStatus.mockClear()
+    await handleEmailConnectResultFrame(
+      context,
+      {
+        type: "email:connect_result",
+        requestId: "emreq_timeout",
+        botId: "bot_1",
+        triggerId: "bwh_email_1",
+        provider: "gmail",
+        ok: false,
+        code: "timeout",
+        error: "RAW_PROXY_URL http://user:pass@127.0.0.1:7890",
+      },
+      identity,
+    )
+    expect(mocks.updateBotImDaemonStatus).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner_1",
+      "bot_1",
+      "bwh_email_1",
+      expect.objectContaining({
+        daemonStatus: "error",
+        daemonLastError: expect.stringContaining("993/465"),
+      }),
+    )
   })
 
   it("gates email:connect on email-connector-v1 capability, sends to single socket only, and relays email:approve_send in memory (P0-1, P0-4)", async () => {
