@@ -31,6 +31,14 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
       body: JSON.stringify(body),
     })
 
+  const postBotAndCount = async (bearer: string, body: Record<string, unknown>) => {
+    await h.flushWaitUntil()
+    h.resetCounters()
+    const res = await postBot(bearer, body)
+    await h.flushWaitUntil()
+    return { res, d1Queries: h.counters.d1Queries }
+  }
+
   const postHuman = (cookie: string, channelId: string, body: Record<string, unknown>) =>
     h.callApi(`/api/community/channels/${channelId}/messages`, {
       method: "POST",
@@ -45,18 +53,15 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
 
   it("warns on private-channel non-member mention with 0 extra D1 queries and emits durationMs WAE", async () => {
     // Baseline: reachable private-channel member mention -> NO hint.
-    h.resetCounters()
-    const reachableRes = await postBot(h.tokens.botRwBearer, {
+    const { res: reachableRes, d1Queries: reachableQueries } = await postBotAndCount(h.tokens.botRwBearer, {
       channel: "/Kernel#0001/secret",
       content: { text: "Looping in @Bob#0002 on this secret update." },
     })
     expect(reachableRes.status).toBe(200)
     expect(((await reachableRes.json()) as { hint?: string }).hint).toBeUndefined()
-    const reachableQueries = h.counters.d1Queries
 
     // Non-member mention -> hint + WAE with durationMs >= 0 and <= reachable D1 query count.
-    h.resetCounters()
-    const res = await postBot(h.tokens.botRwBearer, {
+    const { res, d1Queries: nonMemberQueries } = await postBotAndCount(h.tokens.botRwBearer, {
       channel: "/Kernel#0001/secret",
       content: { text: "Looping in @BotRO#1002 on this secret update." },
     })
@@ -65,12 +70,10 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     expect(json.state).toBe("sent")
     expect(json.message.seq).toBe("#3")
     expect(json.hint).toBe("@BotRO#1002 is not in this channel and cannot see your message.")
-    expect(h.counters.d1Queries).toBeLessThanOrEqual(reachableQueries)
+    expect(nonMemberQueries).toBeLessThanOrEqual(reachableQueries)
 
     // Nonexistent handle -> identical uniform hint & identical D1 query count to non-member!
-    const nonMemberQueries = h.counters.d1Queries
-    h.resetCounters()
-    const fakeRes = await postBot(h.tokens.botRwBearer, {
+    const { res: fakeRes, d1Queries: fakeQueries } = await postBotAndCount(h.tokens.botRwBearer, {
       channel: "/Kernel#0001/secret",
       content: { text: "Looping in @Nobody#9999 on this secret update." },
     })
@@ -78,7 +81,7 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     expect(((await fakeRes.json()) as { hint?: string }).hint).toBe(
       "@Nobody#9999 is not in this channel and cannot see your message.",
     )
-    expect(h.counters.d1Queries).toBe(nonMemberQueries)
+    expect(fakeQueries).toBe(nonMemberQueries)
 
     const events = mentionHintEvents()
     expect(events).toHaveLength(2)
@@ -163,18 +166,15 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     ).run(oldIso, oldIso)
 
     // 1. Side thread under private channel: parent-channel member Bob -> NO hint.
-    h.resetCounters()
-    const sideMemberRes = await postBot(h.tokens.botRwBearer, {
+    const { res: sideMemberRes, d1Queries: sideMemberQueries } = await postBotAndCount(h.tokens.botRwBearer, {
       channel: "/Kernel#0001/secret/#1",
       content: { text: "@Bob#0002 please review this side thread." },
     })
     expect(sideMemberRes.status).toBe(200)
     expect(((await sideMemberRes.json()) as { hint?: string }).hint).toBeUndefined()
-    const sideMemberQueries = h.counters.d1Queries
 
     // 2. Side thread under private channel: BotRO (not in parent channel) & @Nobody#9999 -> hint, 0 extra D1!
-    h.resetCounters()
-    const sideMissingRes = await postBot(h.tokens.botRwBearer, {
+    const { res: sideMissingRes, d1Queries: sideMissingQueries } = await postBotAndCount(h.tokens.botRwBearer, {
       channel: "/Kernel#0001/secret/#1",
       content: { text: "@BotRO#1002 and @Nobody#9999 please check this thread." },
     })
@@ -182,7 +182,7 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     expect(((await sideMissingRes.json()) as { hint?: string }).hint).toBe(
       "@BotRO#1002, @Nobody#9999 are not in the parent channel and cannot see your message.",
     )
-    expect(h.counters.d1Queries).toBeLessThanOrEqual(sideMemberQueries)
+    expect(sideMissingQueries).toBeLessThanOrEqual(sideMemberQueries)
 
     // 3. Forum post under private forum: Bob (not in parent private forum) -> hint!
     const forumPostMissingRes = await postBot(h.tokens.botRwBearer, {
@@ -327,48 +327,55 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
       `DELETE FROM community_channel_member WHERE channel_id = 'ch-priv' AND user_id = 'bob' AND relation = 'access'`,
     ).run()
 
-    h.resetCounters()
-    const reachablePrivateRes = await postBot(h.tokens.botRwBearer, {
-      channel: "/Kernel#0001/secret",
-      content: { text: "@Alice#0001 ping in secret" },
-    })
+    const { res: reachablePrivateRes, d1Queries: reachablePrivateQueries } = await postBotAndCount(
+      h.tokens.botRwBearer,
+      {
+        channel: "/Kernel#0001/secret",
+        content: { text: "@Alice#0001 ping in secret" },
+      },
+    )
     expect(reachablePrivateRes.status).toBe(200)
     expect(((await reachablePrivateRes.json()) as { hint?: string }).hint).toBeUndefined()
-    const reachablePrivateQueries = h.counters.d1Queries
 
-    h.resetCounters()
-    const foreignHiddenUnattended = await postBot(h.tokens.botRwBearer, {
-      channel: "/Kernel#0001/secret",
-      content: { text: "@BotHidden#1004 ping in secret" },
-    })
+    const { res: foreignHiddenUnattended, d1Queries: foreignHiddenQueries } = await postBotAndCount(
+      h.tokens.botRwBearer,
+      {
+        channel: "/Kernel#0001/secret",
+        content: { text: "@BotHidden#1004 ping in secret" },
+      },
+    )
     expect(foreignHiddenUnattended.status).toBe(200)
     expect(((await foreignHiddenUnattended.json()) as { hint?: string }).hint).toBeUndefined()
-    expect(h.counters.d1Queries).toBeLessThanOrEqual(reachablePrivateQueries)
+    expect(foreignHiddenQueries).toBeLessThanOrEqual(reachablePrivateQueries)
 
     // Lowercase mention of the same foreign hidden member is also silently suppressed (no casing/existence oracle).
-    h.resetCounters()
-    const foreignHiddenLower = await postBot(h.tokens.botRwBearer, {
-      channel: "/Kernel#0001/secret",
-      content: { text: "@bothidden#1004 ping lowercase in secret" },
-    })
+    const { res: foreignHiddenLower, d1Queries: foreignHiddenLowerQueries } = await postBotAndCount(
+      h.tokens.botRwBearer,
+      {
+        channel: "/Kernel#0001/secret",
+        content: { text: "@bothidden#1004 ping lowercase in secret" },
+      },
+    )
     expect(foreignHiddenLower.status).toBe(200)
     expect(((await foreignHiddenLower.json()) as { hint?: string }).hint).toBeUndefined()
-    expect(h.counters.d1Queries).toBeLessThanOrEqual(reachablePrivateQueries)
+    expect(foreignHiddenLowerQueries).toBeLessThanOrEqual(reachablePrivateQueries)
 
     //    4b. Foreign VISIBLE bot (hide_my_bots=0, owner bob absent) -> hint MUST appear!
     h.sqlite.prepare(
       `UPDATE community_server_member SET hide_my_bots = 0 WHERE server_id = 'srv-kernel' AND user_id = 'bot-hidden'`,
     ).run()
-    h.resetCounters()
-    const foreignVisibleUnattended = await postBot(h.tokens.botRwBearer, {
-      channel: "/Kernel#0001/secret",
-      content: { text: "@BotHidden#1004 ping visible unattended" },
-    })
+    const { res: foreignVisibleUnattended, d1Queries: foreignVisibleQueries } = await postBotAndCount(
+      h.tokens.botRwBearer,
+      {
+        channel: "/Kernel#0001/secret",
+        content: { text: "@BotHidden#1004 ping visible unattended" },
+      },
+    )
     expect(foreignVisibleUnattended.status).toBe(200)
     expect(((await foreignVisibleUnattended.json()) as { hint?: string }).hint).toBe(
       "@BotHidden#1004 is not in this channel and cannot see your message.",
     )
-    expect(h.counters.d1Queries).toBeLessThanOrEqual(reachablePrivateQueries)
+    expect(foreignVisibleQueries).toBeLessThanOrEqual(reachablePrivateQueries)
 
     //    4c. Foreign HIDDEN bot with explicit perm_none -> hint MUST appear (matches human perm_none)!
     h.sqlite.prepare(
@@ -425,19 +432,19 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
 
     //    4e. Foreign hidden bot NOT in channel (no access row in ch-bob-priv) -> uniform caller-casing
     //        hint identical to non-member & nonexistent handle, with identical D1 query count.
-    h.resetCounters()
-    const hiddenNonMemberRes = await postBot(h.tokens.botRwBearer, {
-      channel: "/Kernel#0001/bob-vault",
-      content: { text: "@bothidden#1004 ping outside vault" },
-    })
+    const { res: hiddenNonMemberRes, d1Queries: hiddenNonMemberQueries } = await postBotAndCount(
+      h.tokens.botRwBearer,
+      {
+        channel: "/Kernel#0001/bob-vault",
+        content: { text: "@bothidden#1004 ping outside vault" },
+      },
+    )
     expect(hiddenNonMemberRes.status).toBe(200)
     expect(((await hiddenNonMemberRes.json()) as { hint?: string }).hint).toBe(
       "@bothidden#1004 is not in this channel and cannot see your message.",
     )
-    const hiddenNonMemberQueries = h.counters.d1Queries
 
-    h.resetCounters()
-    const nonexistentRes = await postBot(h.tokens.botRwBearer, {
+    const { res: nonexistentRes, d1Queries: nonexistentQueries } = await postBotAndCount(h.tokens.botRwBearer, {
       channel: "/Kernel#0001/bob-vault",
       content: { text: "@nobody#9999 ping outside vault" },
     })
@@ -445,7 +452,7 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     expect(((await nonexistentRes.json()) as { hint?: string }).hint).toBe(
       "@nobody#9999 is not in this channel and cannot see your message.",
     )
-    expect(h.counters.d1Queries).toBe(hiddenNonMemberQueries)
+    expect(nonexistentQueries).toBe(hiddenNonMemberQueries)
 
     await h.flushWaitUntil()
   })
@@ -454,26 +461,22 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     const oldIso = new Date(Date.now() - 120_000).toISOString()
 
     // 1. 1:1 DM (/.dm/Alice#0001): plain vs peer/self vs non-member/nonexistent ALL incur IDENTICAL D1 query count!
-    h.resetCounters()
-    const dmPlain = await postBot(h.tokens.botRwBearer, {
+    const { res: dmPlain, d1Queries: dmBaselineQueries } = await postBotAndCount(h.tokens.botRwBearer, {
       channel: "/.dm/Alice#0001",
       content: { text: "Plain DM message" },
     })
     expect(dmPlain.status).toBe(200)
     expect(((await dmPlain.json()) as { hint?: string }).hint).toBeUndefined()
-    const dmBaselineQueries = h.counters.d1Queries
 
-    h.resetCounters()
-    const dmPeer = await postBot(h.tokens.botRwBearer, {
+    const { res: dmPeer, d1Queries: dmPeerQueries } = await postBotAndCount(h.tokens.botRwBearer, {
       channel: "/.dm/Alice#0001",
       content: { text: "@Alice#0001 and @BotRW#1001 checking in" },
     })
     expect(dmPeer.status).toBe(200)
     expect(((await dmPeer.json()) as { hint?: string }).hint).toBeUndefined()
-    expect(h.counters.d1Queries).toBe(dmBaselineQueries)
+    expect(dmPeerQueries).toBe(dmBaselineQueries)
 
-    h.resetCounters()
-    const dmMissing = await postBot(h.tokens.botRwBearer, {
+    const { res: dmMissing, d1Queries: dmMissingQueries } = await postBotAndCount(h.tokens.botRwBearer, {
       channel: "/.dm/Alice#0001",
       content: { text: "FYI @BotRO#1002 @Carol#0003 @Outsider#0099 @Nobody#9999" },
     })
@@ -481,7 +484,7 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     expect(((await dmMissing.json()) as { hint?: string }).hint).toBe(
       "@BotRO#1002, @Carol#0003, @Outsider#0099, @Nobody#9999 are not in this DM and cannot see your message.",
     )
-    expect(h.counters.d1Queries).toBe(dmBaselineQueries)
+    expect(dmMissingQueries).toBe(dmBaselineQueries)
 
     // 2. End-to-end 1:1 DM side thread (/.dm/Alice#0001/#1): peer & self -> NO hint; others -> this DM hint.
     h.sqlite.prepare(
@@ -505,17 +508,14 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
       ) VALUES ('bot-rw', 'ch-dm-abot-th', 1, 0, 1, 'msg-dm-th-1', ?, 0, 0)`,
     ).run(oldIso)
 
-    h.resetCounters()
-    const dmThreadPeer = await postBot(h.tokens.botRwBearer, {
+    const { res: dmThreadPeer, d1Queries: dmThreadPeerQueries } = await postBotAndCount(h.tokens.botRwBearer, {
       channel: "/.dm/Alice#0001/#1",
       content: { text: "@Alice#0001 and @BotRW#1001 update in our DM thread" },
     })
     expect(dmThreadPeer.status).toBe(200)
     expect(((await dmThreadPeer.json()) as { hint?: string }).hint).toBeUndefined()
-    const dmThreadPeerQueries = h.counters.d1Queries
 
-    h.resetCounters()
-    const dmThreadMissing = await postBot(h.tokens.botRwBearer, {
+    const { res: dmThreadMissing, d1Queries: dmThreadMissingQueries } = await postBotAndCount(h.tokens.botRwBearer, {
       channel: "/.dm/Alice#0001/#1",
       content: { text: "Looping @BotRO#1002 and @Nobody#9999 into our DM thread" },
     })
@@ -523,20 +523,17 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     expect(((await dmThreadMissing.json()) as { hint?: string }).hint).toBe(
       "@BotRO#1002, @Nobody#9999 are not in this DM and cannot see your message.",
     )
-    expect(h.counters.d1Queries).toBeLessThanOrEqual(dmThreadPeerQueries)
+    expect(dmThreadMissingQueries).toBeLessThanOrEqual(dmThreadPeerQueries)
 
     // 3. Group DM (/.group/gdm00001) + Group DM thread (/.group/gdm00001/#1).
-    h.resetCounters()
-    const gdmMember = await postBot(h.tokens.botRwBearer, {
+    const { res: gdmMember, d1Queries: gdmMemberQueries } = await postBotAndCount(h.tokens.botRwBearer, {
       channel: "/.group/gdm00001",
       content: { text: "@Bob#0002 hello squad" },
     })
     expect(gdmMember.status).toBe(200)
     expect(((await gdmMember.json()) as { hint?: string }).hint).toBeUndefined()
-    const gdmMemberQueries = h.counters.d1Queries
 
-    h.resetCounters()
-    const gdmMissing = await postBot(h.tokens.botRwBearer, {
+    const { res: gdmMissing, d1Queries: gdmMissingQueries } = await postBotAndCount(h.tokens.botRwBearer, {
       channel: "/.group/gdm00001",
       content: { text: "@BotRO#1002 @Outsider#0099 @Nobody#9999 check squad" },
     })
@@ -544,7 +541,7 @@ describe("bot unreachable-mention hint on message send (zero extra D1)", () => {
     expect(((await gdmMissing.json()) as { hint?: string }).hint).toBe(
       "@BotRO#1002, @Outsider#0099, @Nobody#9999 are not in this group and cannot see your message.",
     )
-    expect(h.counters.d1Queries).toBeLessThanOrEqual(gdmMemberQueries)
+    expect(gdmMissingQueries).toBeLessThanOrEqual(gdmMemberQueries)
 
     const gdmThreadMissing = await postBot(h.tokens.botRwBearer, {
       channel: "/.group/gdm00001/#1",
