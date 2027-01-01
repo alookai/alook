@@ -196,7 +196,14 @@ export class GmailSmtpClient {
   }
 
   async verifyCredentials(accountEmail: string, appPassword: string): Promise<void> {
-    try { await this.connectAndAuth(accountEmail, appPassword); } finally { await this.quit(); }
+    let ok = false;
+    try {
+      await this.connectAndAuth(accountEmail, appPassword);
+      ok = true;
+    } finally {
+      if (ok) await this.quit();
+      else this.close();
+    }
   }
 
   async sendMessage(accountEmail: string, appPassword: string, input: SmtpSendInput): Promise<{ messageId: string }> {
@@ -206,6 +213,7 @@ export class GmailSmtpClient {
     if (!recipients.length) throw new Error("At least one recipient is required");
     const { raw, messageId } = buildRfc5322Message({ ...input, includeBccHeader: false });
     const stuffed = dotStuffSmtpData(raw);
+    let ok = false;
     try {
       await this.connectAndAuth(accountEmail, appPassword);
       await this.command(`MAIL FROM:<${from}>`, [250]);
@@ -219,22 +227,29 @@ export class GmailSmtpClient {
       this.socket!.write(stuffed.endsWith("\r\n") ? `${stuffed}.\r\n` : `${stuffed}\r\n.\r\n`);
       const res = await this.readResponse();
       if (res.code !== 250) throw new Error(`SMTP DATA failed (${res.code})`);
+      ok = true;
       return { messageId };
     } finally {
-      await this.quit();
+      if (ok) await this.quit();
+      else this.close();
     }
   }
 
   async quit(): Promise<void> {
-    this.fence.detach();
     if (!this.socket) return;
     try {
       if (!this.fence.isFenced()) await this.command("QUIT", [221, 250]);
     } catch { /* ignore */ }
     finally {
-      try { this.socket.destroy(); } catch { /* ignore */ }
-      this.socket = null;
-      this.reader = null;
+      this.close();
     }
+  }
+
+  close(): void {
+    this.fence.detach();
+    if (!this.socket) return;
+    try { this.socket.destroy(); } catch { /* ignore */ }
+    this.socket = null;
+    this.reader = null;
   }
 }

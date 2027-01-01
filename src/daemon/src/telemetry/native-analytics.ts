@@ -331,14 +331,16 @@ export function classifyImError(
     return { outcome: "error", errorCode };
   }
   const { code, upper, name, lower } = extractErrorFields(error);
-  if (code === "invalid_credentials" || code === "session_expired"
-    || /535|authenticationfailed|invalid credentials/.test(lower)) {
+  if (code === "invalid_credentials" || code === "session_expired") {
+    return { outcome: "error", errorCode: "auth_failed" };
+  }
+  if (code === "proxy_error") return { outcome: "error", errorCode: "proxy_error" };
+  if (/535|authenticationfailed|invalid credentials/.test(lower)) {
     return { outcome: "error", errorCode: "auth_failed" };
   }
   if (code === "timeout" || isTimeoutErr(upper, name) || name === "AbortError" || /timeout|timed out/.test(lower)) {
     return { outcome: "timeout", errorCode: lower.includes("proxy") ? "proxy_error" : "network_error" };
   }
-  if (code === "proxy_error") return { outcome: "error", errorCode: "proxy_error" };
   if (isTlsErr(upper, lower)) return { outcome: "error", errorCode: "tls_error" };
   if (/rate limit|too many requests|429/.test(lower)) return { outcome: "error", errorCode: "rate_limited" };
   if (NETWORK_ERRNOS.has(upper) || /fetch failed|network/.test(lower)) {

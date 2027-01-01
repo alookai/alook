@@ -252,7 +252,7 @@ export async function injectSystemProxyEnv(
   }
 }
 
-const SUPPORTED_TUNNEL_SCHEMES = new Set(["http:", "https:", "socks5:", "socks5h:"]);
+const SUPPORTED_TUNNEL_SCHEMES = new Set(["http:", "https:", "socks:", "socks5:", "socks5h:"]);
 
 function readAllEnv(env: NodeJS.ProcessEnv, upper: string): string[] {
   return Object.entries(env).flatMap(([k, v]) => (k.toUpperCase() === upper && v?.trim() ? [v.trim()] : []));

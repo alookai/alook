@@ -2,6 +2,7 @@ import type { Duplex } from "node:stream";
 import { z } from "zod";
 import {
   EMAIL_ATTACHMENT_FILENAME_MAX_LENGTH,
+  EMAIL_CONNECT_ERROR_MESSAGES,
   EMAIL_HEADER_VALUE_MAX_LENGTH,
   EMAIL_REFERENCES_MAX_LENGTH,
   containsForbiddenHeaderChars,
@@ -360,7 +361,7 @@ const NETWORK_ERRNO_CODES = new Set([
   "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "EPIPE",
 ]);
 const TLS_ERR_CODE_RE = new RegExp(
-  "^(?:CERT_|ERR_TLS_|UNABLE_TO_VERIFY_|DEPTH_ZERO_SELF_SIGNED|SELF_SIGNED_CERT|HOSTNAME_MISMATCH)",
+  "^(?:CERT_|ERR_TLS_|ERR_SSL_|UNABLE_TO_VERIFY_|DEPTH_ZERO_SELF_SIGNED|SELF_SIGNED_CERT|HOSTNAME_MISMATCH)",
   "i",
 );
 
@@ -368,22 +369,22 @@ export function sanitizeEmailTransportError(err: unknown, fallback = "Email oper
   const rawCode = (err as { code?: unknown } | null)?.code;
   const code = typeof rawCode === "string" ? rawCode : "";
   const upper = code.toUpperCase();
-  if (code === "invalid_credentials") return "Gmail rejected the email address or App Password.";
+  if (code === "invalid_credentials") return EMAIL_CONNECT_ERROR_MESSAGES.invalid_credentials;
   if (code === "timeout" || upper === "ETIMEDOUT" || upper === "ESOCKETTIMEDOUT") {
-    return "Timed out connecting to Gmail (ports 993/465). Check if a VPN, firewall, or proxy is blocking mail ports.";
+    return EMAIL_CONNECT_ERROR_MESSAGES.timeout;
   }
   if (code === "proxy_error") {
     return "Couldn't connect to Gmail through your system proxy (ports 993/465). Check your proxy or VPN settings.";
   }
   const msg = err instanceof Error ? err.message.toLowerCase() : "";
   if (msg.includes("535") || msg.includes("authenticationfailed") || msg.includes("invalid credentials")) {
-    return "Gmail rejected the email address or App Password.";
+    return EMAIL_CONNECT_ERROR_MESSAGES.invalid_credentials;
   }
   if (msg.includes("timeout") || msg.includes("timed out")) {
-    return "Timed out connecting to Gmail (ports 993/465). Check if a VPN, firewall, or proxy is blocking mail ports.";
+    return EMAIL_CONNECT_ERROR_MESSAGES.timeout;
   }
   if (NETWORK_ERRNO_CODES.has(upper) || TLS_ERR_CODE_RE.test(upper)) {
-    return "Couldn't reach Gmail (ports 993/465). Check your network, VPN, firewall, or proxy settings.";
+    return EMAIL_CONNECT_ERROR_MESSAGES.connection_failed;
   }
   return fallback;
 }

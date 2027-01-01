@@ -168,6 +168,7 @@ async function startSocks5Proxy(targetTlsPort: number, opts: Socks5ServerOpts = 
         client.removeListener("data", onData);
         if (opts.overrideConnectReply) {
           client.write(opts.overrideConnectReply);
+          client.resume();
           return;
         }
         const upstream = net.connect(targetTlsPort, "127.0.0.1", () => {
@@ -425,6 +426,12 @@ describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
     const badAtypProxy = await startSocks5Proxy(tlsServer.port, {
       overrideConnectReply: Buffer.from([0x05, 0x00, 0x00, 0x09, 0, 0, 0, 0, 0, 0]),
     });
+    const coalescedSocksProxy = await startSocks5Proxy(tlsServer.port, {
+      overrideConnectReply: Buffer.concat([
+        Buffer.from([0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x1f, 0x90]),
+        Buffer.from("NOT_TLS_BYTES"),
+      ]),
+    });
     const hangSocks = await startSocks5Proxy(tlsServer.port, { hang: true });
     const closeSocks = await startSocks5Proxy(tlsServer.port, { closeEarly: true });
 
@@ -441,6 +448,22 @@ describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
         expect(proxy.capturedHosts).toEqual(["imap.gmail.com"]);
         expect(proxy.capturedPorts).toEqual([993]);
       }
+
+      // 1b. socks:// scheme routes via SOCKS5h tunnel cleanly
+      const bareSocksSock = await connectHardcodedTls(IMAP_EP, 5_000, {
+        env: { ALL_PROXY: `socks://127.0.0.1:${noAuthV4.port}` },
+        ca: gmailCert.cert,
+      });
+      const bsr = new BoundedSocketReader(bareSocksSock, { label: "S5B", maxBufferBytes: 4096, maxLineBytes: 1024 });
+      expect(await bsr.readLine(2_000)).toBe("* OK Mock Gmail TLS");
+      bareSocksSock.destroy();
+
+      // 1c. SOCKS5 coalesced trailing bytes unshift cleanly into TLS parser (neither proxy_error nor timeout)
+      const socksCoalescedErr = await connectHardcodedTls(IMAP_EP, 5_000, {
+        env: { ALL_PROXY: `socks5h://127.0.0.1:${coalescedSocksProxy.port}` },
+      }).catch((e) => e);
+      expect((socksCoalescedErr as { code?: string })?.code).not.toBe("proxy_error");
+      expect((socksCoalescedErr as { code?: string })?.code).not.toBe("timeout");
 
       // 2. RFC 1929 username/password auth success + wrong password failure without leaking credentials
       const authSock = await connectHardcodedTls(IMAP_EP, 5_000, {
@@ -495,7 +518,8 @@ describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
       await Promise.all([
         noAuthV4.close(), noAuthDomain.close(), noAuthV6.close(), fragmentedSocks.close(), authProxy.close(),
         badVerProxy.close(), forceAuthProxy.close(), rejectMethodProxy.close(),
-        refusedConnectProxy.close(), badAtypProxy.close(), hangSocks.close(), closeSocks.close(),
+        refusedConnectProxy.close(), badAtypProxy.close(), coalescedSocksProxy.close(),
+        hangSocks.close(), closeSocks.close(),
       ]);
     }
   });

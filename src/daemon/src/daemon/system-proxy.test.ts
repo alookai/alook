@@ -354,6 +354,12 @@ describe("detectSystemProxy and env helpers", () => {
     );
     expect(p3?.href).toBe("http://127.0.0.1:8080/");
 
+    const pSocks = await resolveSystemProxyUrl(
+      { host: "imap.gmail.com", port: 993 },
+      { env: { ALL_PROXY: "socks://127.0.0.1:1080" } },
+    );
+    expect(pSocks?.href).toBe("socks://127.0.0.1:1080");
+
     // Invalid port and NO_PROXY bypass (both NO_PROXY and no_proxy)
     expect(await resolveSystemProxyUrl(
       { host: "imap.gmail.com", port: 993 },

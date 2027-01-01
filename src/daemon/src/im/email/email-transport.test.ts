@@ -544,6 +544,8 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
     expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "ECONNREFUSED" }))).toContain("993/465");
     expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "CERT_HAS_EXPIRED" })))
       .toContain("993/465");
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "ERR_SSL_WRONG_VERSION_NUMBER" })))
+      .toContain("993/465");
     expect(sanitizeEmailTransportError(new Error("535 AuthenticationFailed"))).toContain("rejected");
     expect(sanitizeEmailTransportError(new Error("connect timeout"))).toContain("Timed out");
     expect(sanitizeEmailTransportError(new Error("other"), "Fallback")).toBe("Fallback");
@@ -774,6 +776,33 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       expect(closeOnFailRes).toMatchObject({ ok: false, code: "invalid_credentials" });
       expect(writtenCmds.some((c) => c.includes("LOGOUT"))).toBe(false);
       expect(stalledStream!.destroyed).toBe(true);
+
+      // Post-connect SMTP failure closes socket immediately without sending QUIT (prevents doubled timeout)
+      const smtpCmds: string[] = [];
+      let stalledSmtp: PassThrough | null = null;
+      const smtpClient = new GmailSmtpClient({
+        timeoutMs: 1_000,
+        testTransport: {
+          connect: async () => {
+            const s = new PassThrough();
+            stalledSmtp = s;
+            const orig = s.write.bind(s);
+            s.write = ((chunk: unknown, ..._rest: unknown[]) => {
+              const text = String(chunk);
+              smtpCmds.push(text);
+              if (text.startsWith("EHLO")) orig("250 OK\r\n");
+              else if (text.startsWith("AUTH PLAIN ")) orig("535 5.7.8 Invalid credentials\r\n");
+              return true;
+            }) as typeof s.write;
+            orig("220 mock.smtp.test ESMTP ready\r\n");
+            return s;
+          },
+        },
+      });
+      await expect(smtpClient.verifyCredentials("owner@example.test", "abcdefghijklmnop"))
+        .rejects.toMatchObject({ code: "invalid_credentials" });
+      expect(smtpCmds.some((c) => c.startsWith("QUIT"))).toBe(false);
+      expect(stalledSmtp!.destroyed).toBe(true);
       failConn.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
       await expect(failConn.pollOnce()).rejects.toThrow();
       expect(failConn.getAccountSummary().status).toBe("error");
