@@ -103,6 +103,23 @@ export type MachineBotSyncRow = {
   profileOwnerAuth?: OwnerAuthEnvelope;
 };
 
+export const BOT_HAS_PROFILE_OWNER_AUTH_COLUMN = {
+  hasProfileOwnerAuth: sql<number>`CASE WHEN ${communityBotBinding.profileOwnerAuth} IS NOT NULL THEN 1 ELSE 0 END`,
+} as const;
+
+export const BOT_PROFILE_AUTH_BACKFILL_COLUMNS = {
+  ...BOT_HAS_PROFILE_OWNER_AUTH_COLUMN,
+  machineMetadata: communityMachine.metadata,
+} as const;
+
+export function needsProfileOwnerAuthBackfill(
+  machineMetadata: string | null | undefined,
+  hasProfileOwnerAuth: number | boolean | null | undefined,
+): boolean {
+  return !hasProfileOwnerAuth
+    && extractMachineOwnerSecurity(machineMetadata)?.ownerSigEnforced === true;
+}
+
 export function buildUpdateBotProfileOwnerAuthStatement(
   db: Database,
   ownerScopedIds: SQLWrapper,
@@ -112,6 +129,24 @@ export function buildUpdateBotProfileOwnerAuthStatement(
     .update(communityBotBinding)
     .set({ profileOwnerAuth })
     .where(eq(communityBotBinding.userId, sql`(${ownerScopedIds})`));
+}
+
+export async function persistBotProfileOwnerAuthIfMissing(
+  db: Database,
+  botId: string,
+  ownerId: string,
+  profileOwnerAuth: OwnerAuthEnvelope,
+): Promise<boolean> {
+  const ownerScopedIds = selectOwnerScopedBotIds(db, botId, ownerId);
+  const rows = await db
+    .update(communityBotBinding)
+    .set({ profileOwnerAuth })
+    .where(and(
+      eq(communityBotBinding.userId, sql`(${ownerScopedIds})`),
+      isNull(communityBotBinding.profileOwnerAuth),
+    ))
+    .returning({ botId: communityBotBinding.userId });
+  return rows.length > 0;
 }
 
 export async function getMachineForOwner(

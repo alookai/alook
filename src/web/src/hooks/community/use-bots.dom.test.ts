@@ -823,10 +823,24 @@ it("useCreateBot trims name/description & upserts bots cache; useUpdateBot signs
     expect(cached?.ownedCount).toBe(1)
     expect(cached?.activeCount).toBe(1)
 
+    // Mark cached bot as needing profile owner-auth backfill; manual rename clears it in place
+    client.setQueryData(communityKeys.bots(), (current: { bots: Array<Record<string, unknown>> } | undefined) => {
+      if (!current) return current
+      return {
+        ...current,
+        bots: current.bots.map((b) =>
+          b.id === "bot_fresh_1" ? { ...b, needsProfileOwnerAuthBackfill: true } : b,
+        ),
+      }
+    })
+
     // Rename-only edit: signs field-scoped name-only payload WITHOUT description (decoupled from cached bio!)
     await act(async () => {
       await updateBot.mutateAsync({ id: "bot_fresh_1", name: "  Renamed  " })
     })
+    type CachedBots = { bots: Array<{ id: string; needsProfileOwnerAuthBackfill?: boolean }> }
+    const afterRename = client.getQueryData<CachedBots>(communityKeys.bots())
+    expect(afterRename?.bots.find((b) => b.id === "bot_fresh_1")?.needsProfileOwnerAuthBackfill).toBe(false)
     const renameCall = apiFetchMock.mock.calls.find(
       ([u, o]) => u === "/api/community/bots/bot_fresh_1" && (o as { method?: string })?.method === "PATCH",
     )

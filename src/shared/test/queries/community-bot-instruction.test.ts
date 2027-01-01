@@ -37,6 +37,7 @@ describe("bot owner bio unification updates", () => {
         runtime_config_revision INTEGER NOT NULL DEFAULT 0,
         is_active INTEGER NOT NULL DEFAULT 1,
         allow_remote_machines INTEGER NOT NULL DEFAULT 1,
+        profile_owner_auth TEXT,
         created_at TEXT NOT NULL
       );
       CREATE TABLE community_user_profile (

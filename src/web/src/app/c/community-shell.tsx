@@ -59,6 +59,7 @@ import { OwnerServerDeleteRouteGuard } from "@/components/community/shell/owner-
 import { CommunityRestoreBoundary } from "@/components/community/shell/community-restore-bootstrap"
 import { isDesktop } from "@alook/shared/mode"
 import { useOwnerAuthHostGate } from "@/hooks/community/use-owner-auth-host-gate"
+import { useBotProfileOwnerAuthBackfill } from "@/hooks/community/use-bot-profile-owner-auth-backfill"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { CommunitySessionPendingFrame } from "@/components/community/shell/community-session-pending-frame"
 
@@ -162,6 +163,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const desktopHostEnabled = isDesktop()
   const [desktopBootBlocking, setDesktopBootBlocking] = useState(desktopHostEnabled)
   const ownerAuthHostGate = useOwnerAuthHostGate(viewerId, desktopHostEnabled, onlineAccount)
+  useBotProfileOwnerAuthBackfill(viewerId, onlineAccount)
   const runtimeBootBlocking = desktopHostEnabled && desktopBootBlocking
   const [stallRetry, setStallRetry] = useState(0)
   const bootMeasuredViewerRef = useRef<string | null>(null)

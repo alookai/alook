@@ -138,6 +138,104 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     if (err) return err
     const { bot: before, botId: id, db } = ctx
     const authUser = c.get("humanAuth")!
+    const pushBotUpdated = (input: {
+      machineId: string
+      name: string
+      discriminator: string
+      description?: string
+      owner: { name: string; discriminator: string }
+      ownerAuth?: OwnerAuthEnvelope
+    }) =>
+      pushBotEventToMachine(c.env, input.machineId, {
+        type: "bot:updated",
+        botId: id,
+        name: input.name,
+        discriminator: input.discriminator,
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ownerName: input.owner.name,
+        ownerDiscriminator: input.owner.discriminator,
+        ...(input.ownerAuth ? { ownerAuth: input.ownerAuth } : {}),
+      })
+
+    if (body.profileOwnerAuthBackfill) {
+      const buildBackfillResponse = (applied: boolean) =>
+        c.json(
+          {
+            bot: {
+              id,
+              name: before.name,
+              description: before.description,
+              image: canonicalCommunityUserImage(id, before.image, before.avatarVersion),
+              avatarVersion: before.avatarVersion,
+              runtime: before.runtime,
+              modelName: before.modelName ?? null,
+              reasoningEffort: before.reasoningEffort,
+              runtimeConfigRevision: before.runtimeConfigRevision,
+              allowRemoteMachines: before.allowRemoteMachines,
+            },
+            applied,
+            deliveryError: false,
+            application: "unchanged" as const,
+          },
+          200,
+        )
+      if (!before.machineId || body.name === undefined) {
+        return buildBackfillResponse(false)
+      }
+      const machine = await queries.communityBot.getMachineForOwner(db, before.machineId, authUser.userId)
+      const ownerSigEnforced = machine?.ownerSecurity?.ownerSigEnforced === true
+      if (!ownerSigEnforced && !body.ownerAuth) {
+        return buildBackfillResponse(false)
+      }
+      const authCheck = await verifyBotProfileWriteOwnerAuth({
+        env: c.env,
+        ownerUserId: authUser.userId,
+        machineId: before.machineId,
+        ownerSigEnforced,
+        surface: "bot_patch_backfill",
+        ownerAuth: body.ownerAuth,
+        candidates: buildBotUpdatedPayloadCandidates({
+          botId: id,
+          name: body.name,
+          description: body.description !== undefined ? body.description : (before.description ?? ""),
+          includeDescription: body.description !== undefined,
+        }),
+        persistProof: true,
+      })
+      if (!authCheck.ok) {
+        return c.json({ error: authCheck.error, code: authCheck.code }, authCheck.status)
+      }
+      const nameMatches = before.name.trim() === body.name.trim()
+      const descMatches =
+        body.description === undefined || (before.description ?? "").trim() === body.description.trim()
+      if (!authCheck.profileOwnerAuth || before.hasProfileOwnerAuth || !nameMatches || !descMatches) {
+        return buildBackfillResponse(false)
+      }
+      const persisted = await queries.communityBot.persistBotProfileOwnerAuthIfMissing(
+        db,
+        id,
+        authUser.userId,
+        authCheck.profileOwnerAuth,
+      )
+      if (!persisted) {
+        return buildBackfillResponse(false)
+      }
+      if (before.isActive) {
+        const owner = await queries.user.getUserPublic(db, before.ownerUserId)
+        if (owner) {
+          const wsDescription = authCheck.proofCoversDescription ? (before.description ?? "") : undefined
+          await pushBotUpdated({
+            machineId: before.machineId,
+            name: before.name,
+            discriminator: before.discriminator,
+            ...(wsDescription !== undefined ? { description: wsDescription } : {}),
+            owner,
+            ownerAuth: authCheck.profileOwnerAuth,
+          })
+        }
+      }
+      return buildBackfillResponse(true)
+    }
 
     const nameChanged = body.name !== undefined && body.name !== before.name
     const descriptionChanged =
@@ -373,14 +471,12 @@ export const botsCoreRoutes = new Hono<AppEnv>()
         : body.description !== undefined
           ? (updated.description ?? "")
           : (updated.description || undefined)
-      await pushBotEventToMachine(c.env, before.machineId, {
-        type: "bot:updated",
-        botId: id,
+      await pushBotUpdated({
+        machineId: before.machineId,
         name: updated.name,
         discriminator: updated.discriminator,
         ...(wsDescription !== undefined ? { description: wsDescription } : {}),
-        ownerName: owner.name,
-        ownerDiscriminator: owner.discriminator,
+        owner,
         ...(body.ownerAuth ? { ownerAuth: body.ownerAuth } : {}),
       })
     }

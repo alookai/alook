@@ -316,8 +316,11 @@ export function useUpdateBot() {
         const saved = data.bot
         if (bot.id !== id || saved.id !== id) return bot
         const nextRemote = saved.allowRemoteMachines !== undefined ? { allowRemoteMachines: saved.allowRemoteMachines } : {}
+        const nextBackfill = profileChanged ? { needsProfileOwnerAuthBackfill: false } : {}
         if (bot.runtimeConfigRevision >= saved.runtimeConfigRevision) {
-          return saved.allowRemoteMachines !== undefined ? { ...bot, ...nextRemote } : bot
+          return saved.allowRemoteMachines !== undefined || profileChanged
+            ? { ...bot, ...nextRemote, ...nextBackfill }
+            : bot
         }
         const changed = bot.runtime !== saved.runtime || bot.modelName !== saved.modelName
         const prior = currentModelObservation(bot, bot.modelObservation)
@@ -326,6 +329,7 @@ export function useUpdateBot() {
         return {
           ...bot,
           ...nextRemote,
+          ...nextBackfill,
           runtime: saved.runtime,
           modelName: saved.modelName,
           reasoningEffort: saved.reasoningEffort,

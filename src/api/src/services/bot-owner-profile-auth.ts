@@ -37,7 +37,7 @@ export async function verifyBotProfileWriteOwnerAuth(input: {
   ownerUserId: string
   machineId: string
   ownerSigEnforced: boolean
-  surface: "bot_patch" | "bot_create"
+  surface: "bot_patch" | "bot_patch_backfill" | "bot_create"
   ownerAuth?: OwnerAuthEnvelope
   candidates: readonly BotProfileOwnerAuthCandidate[]
   persistProof: boolean

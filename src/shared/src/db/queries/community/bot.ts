@@ -68,11 +68,15 @@ import { dmPeerReadableSql } from "./dm";
 import { CHANNEL_TRAITS, reachIsParticipantSet } from "../../../lib/community-roles";
 
 import {
+  BOT_HAS_PROFILE_OWNER_AUTH_COLUMN,
+  BOT_PROFILE_AUTH_BACKFILL_COLUMNS,
   buildSoftDeleteBotFriendshipStatements,
   buildUpdateBotProfileOwnerAuthStatement,
   getMachineForOwner,
   listAllowedRemoteBotIdsForMachine,
+  needsProfileOwnerAuthBackfill,
   normalizeMachineRuntimes,
+  persistBotProfileOwnerAuthIfMissing,
   selectOwnerScopedBotIds,
   updateBotAllowRemoteMachines,
   type MachineBotSyncRow,
@@ -81,10 +85,8 @@ import type { OwnerAuthEnvelope } from "../../../contracts/owner-auth-contract";
 
 export { recordBotModelObservation } from "./bot-model-observation";
 export {
-  getMachineForOwner,
-  listAllowedRemoteBotIdsForMachine,
-  normalizeMachineRuntimes,
-  updateBotAllowRemoteMachines,
+  getMachineForOwner, listAllowedRemoteBotIdsForMachine, normalizeMachineRuntimes,
+  persistBotProfileOwnerAuthIfMissing, updateBotAllowRemoteMachines,
 };
 export { BotIdConflictError, buildBotCreationStatements, type CreateBotInput };
 
@@ -190,20 +192,16 @@ export function isBotEntitlementLimitError(error: unknown): boolean {
 export async function listBotsForOwner(db: Database, ownerId: string): Promise<Array<BotRow & {
   machineId: string; runtime: string; modelName: string | null;
   reasoningEffort: ReasoningEffort | null; runtimeConfigRevision: number;
-  isActive: boolean;
-  allowRemoteMachines: boolean;
-  presence: "online" | "offline";
+  isActive: boolean; allowRemoteMachines: boolean; presence: "online" | "offline";
   statusEmoji: string | null; statusText: string | null;
   tokenUsageTimeZone: string | null; modelObservation?: StoredModelObservation; modelPending?: true;
+  needsProfileOwnerAuthBackfill?: true;
 }>> {
   const rows = await db
     .select({
-      ...BOT_USER_BASE_COLUMNS,
-      statusEmoji: communityUserProfile.statusEmoji,
-      statusText: communityUserProfile.statusText,
-      ...BOT_BINDING_STATE_COLUMNS,
-      machineStatus: communityMachine.status,
-      tokenUsageTimeZone: communityMachine.timeZone,
+      ...BOT_USER_BASE_COLUMNS, ...BOT_BINDING_STATE_COLUMNS, ...BOT_PROFILE_AUTH_BACKFILL_COLUMNS,
+      statusEmoji: communityUserProfile.statusEmoji, statusText: communityUserProfile.statusText,
+      machineStatus: communityMachine.status, tokenUsageTimeZone: communityMachine.timeZone,
       modelObservation: communityBotBinding.modelObservation,
     })
     .from(user)
@@ -214,17 +212,16 @@ export async function listBotsForOwner(db: Database, ownerId: string): Promise<A
   return rows.map((r) => {
     const observation = currentModelObservation(r, r.modelObservation);
     return {
-      ...mapBotRowBase(r),
-      machineId: r.machineId,
-      runtime: r.runtime,
-      ...normalizeRuntimeConfigFields(r),
-      isActive: r.isActive,
-      allowRemoteMachines: r.allowRemoteMachines ?? true,
+      ...mapBotRowBase(r), ...normalizeRuntimeConfigFields(r),
+      machineId: r.machineId, runtime: r.runtime,
+      isActive: r.isActive, allowRemoteMachines: r.allowRemoteMachines ?? true,
       presence: r.isActive && isPresenceOnline(r.machineStatus) ? "online" : "offline",
-      statusEmoji: r.statusEmoji ?? null,
-      statusText: r.statusText ? r.statusText : null,
+      statusEmoji: r.statusEmoji ?? null, statusText: r.statusText ? r.statusText : null,
       tokenUsageTimeZone: r.tokenUsageTimeZone ?? null,
       ...(observation ? { modelObservation: observation } : r.modelObservation ? { modelPending: true as const } : {}),
+      ...(needsProfileOwnerAuthBackfill(r.machineMetadata, r.hasProfileOwnerAuth)
+        ? { needsProfileOwnerAuthBackfill: true as const }
+        : {}),
     };
   });
 }
@@ -301,12 +298,14 @@ export async function getBotOwnedBy(
   isActive: boolean;
   allowRemoteMachines: boolean;
   avatarObjectKey: string | null;
+  hasProfileOwnerAuth?: true;
 }) | null> {
   const rows = await db
     .select({
       ...BOT_USER_BASE_COLUMNS,
       avatarObjectKey: user.avatarObjectKey,
       ...BOT_BINDING_STATE_COLUMNS,
+      ...BOT_HAS_PROFILE_OWNER_AUTH_COLUMN,
     })
     .from(user)
     .leftJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
@@ -325,6 +324,7 @@ export async function getBotOwnedBy(
     ...normalizeRuntimeConfigFields(r),
     isActive: r.isActive ?? false,
     allowRemoteMachines: r.allowRemoteMachines ?? true,
+    ...(r.hasProfileOwnerAuth ? { hasProfileOwnerAuth: true as const } : {}),
   };
 }
 

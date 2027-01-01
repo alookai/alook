@@ -107,6 +107,7 @@ export async function readCommunityBots(db: Database, userId: string) {
     return {
       ...publicBot,
       image: canonicalCommunityUserImage(bot.id, bot.image, bot.avatarVersion),
+      needsProfileOwnerAuthBackfill: bot.needsProfileOwnerAuthBackfill === true,
     }
   })
   const result = {
