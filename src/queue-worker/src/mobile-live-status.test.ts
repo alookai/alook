@@ -8,6 +8,7 @@ import {
   MOBILE_LIVE_STATUS_FANOUT_CONCURRENCY,
   coalesceMobileLiveStatusTasks,
   createMobileLiveStatusBatchContext,
+  isLiveSurfaceDismissed,
   processMobileLiveStatusTask,
   type MobileLiveStatusDependencies,
   type OwnedBotRuntimeSummary,
@@ -719,7 +720,7 @@ describe("mobile-live-status coalescing, projection, and delivery", () => {
     )).rejects.toThrow("apns 503")
   })
 
-  it("ends or skips iOS Live Activity on ordinary-tasks-only snapshots while keeping Android active", async () => {
+  it("ends iOS and elevates Android FCM priority on ordinary-tasks-only while keeping widget snapshot", async () => {
     const iosStartOnly = iosLaDevice({
       id: "dev-ios-start-only",
       installationId: "inst-ios-start-only",
@@ -746,7 +747,11 @@ describe("mobile-live-status coalescing, projection, and delivery", () => {
       listDevicesForUsers: vi.fn(async () => new Map([["u1", [iosStartOnly, iosActive, android]]])),
       fetchOwnedBotRuntime: vi.fn(async () => ({})),
       listOwnerBotTaskData: vi.fn(async () => ({
-        activeMarks: [activeMark({ blocked: 0, note: "Ordinary background task" })],
+        activeMarks: [
+          activeMark({ messageId: "m1", messageSeq: 1, blocked: 0, note: "Ordinary background task 1" }),
+          activeMark({ messageId: "m2", messageSeq: 2, blocked: 0, note: "Ordinary background task 2" }),
+          activeMark({ messageId: "m3", messageSeq: 3, blocked: 0, note: "Ordinary background task 3" }),
+        ],
         recentDoneEvents: [],
       })),
       sendApnsLiveActivity,
@@ -780,7 +785,7 @@ describe("mobile-live-status coalescing, projection, and delivery", () => {
         phase: "active",
         liveCount: 0,
         needsYouCount: 0,
-        tasksCount: 1,
+        tasksCount: 3,
       }),
     }))
     expect(clearLiveActivityPushToken).toHaveBeenCalledWith(
@@ -788,15 +793,73 @@ describe("mobile-live-status coalescing, projection, and delivery", () => {
       expect.objectContaining({ userId: "u1", installationId: "inst-ios-active" }),
     )
 
-    // Android Live Updates stays active with the untouched shared snapshot.
+    // Android receives untouched shared snapshot (Home Widget + N-1 safe) with highPriority for Doze dismiss.
     expect(sendFcmLiveStatus).toHaveBeenCalledTimes(1)
     expect(sendFcmLiveStatus).toHaveBeenCalledWith(expect.objectContaining({
+      viewerUserId: "u1",
+      highPriority: true,
       snapshot: expect.objectContaining({
         phase: "active",
         liveCount: 0,
         needsYouCount: 0,
-        tasksCount: 1,
+        tasksCount: 3,
       }),
     }))
+  })
+
+  it("keeps normal FCM priority on coalesced running-only updates and evaluates isLiveSurfaceDismissed", async () => {
+    const sendFcmLiveStatus = vi.fn<MobileLiveStatusDependencies["sendFcmLiveStatus"]>(
+      async () => ({ outcome: "sent" as const }),
+    )
+    const deps = makeDeps({
+      listDevicesForUsers: vi.fn(async () => new Map([["u1", [androidLuDevice()]]])),
+      fetchOwnedBotRuntime: vi.fn(async () => ({
+        bot_1: { online: true, activityState: "running" as const, workingClones: 1, totalClones: 1 },
+      })),
+      listOwnerBotTaskData: vi.fn(async () => ({ activeMarks: [], recentDoneEvents: [] })),
+      sendFcmLiveStatus,
+    })
+
+    await processMobileLiveStatusTask(
+      {} as never,
+      env,
+      { version: 1, kind: "mobile-live-status", viewerUserId: "u1", revision: 15, issuedAtMs: 1_700_000_000_000 },
+      deps,
+    )
+
+    expect(sendFcmLiveStatus).toHaveBeenCalledWith(expect.objectContaining({
+      highPriority: false,
+      snapshot: expect.objectContaining({ phase: "active", liveCount: 2, needsYouCount: 0, tasksCount: 0 }),
+    }))
+
+    const baseSnap = {
+      version: 1 as const,
+      revision: 1,
+      updatedAtMs: 1_700_000_000_000,
+      liveCount: 0,
+      tasksCount: 1,
+      needsYouCount: 0,
+      tasksGlyphState: "running" as const,
+      phase: "active" as const,
+      liveBots: [],
+      items: [],
+    }
+    expect(isLiveSurfaceDismissed(baseSnap)).toBe(true)
+    expect(isLiveSurfaceDismissed({ ...baseSnap, phase: "ended", liveCount: 1 })).toBe(true)
+    expect(isLiveSurfaceDismissed({ ...baseSnap, liveCount: 1 })).toBe(false)
+    expect(isLiveSurfaceDismissed({ ...baseSnap, needsYouCount: 1 })).toBe(false)
+    expect(
+      isLiveSurfaceDismissed({
+        ...baseSnap,
+        items: [{
+          kind: "needs_you",
+          title: "Alli",
+          subtitle: "Review ready",
+          deepLink: "/c/me/dm_1?seq=1",
+          accent: "amber",
+          updatedAtMs: 1_700_000_000_000,
+        }],
+      }),
+    ).toBe(false)
   })
 })

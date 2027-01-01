@@ -458,6 +458,15 @@ async function projectViewerLiveStatusSnapshot(
   })
 }
 
+export function isLiveSurfaceDismissed(snapshot: LiveStatusSnapshotV1): boolean {
+  return (
+    snapshot.phase === "ended"
+    || (snapshot.liveCount <= 0
+      && snapshot.needsYouCount <= 0
+      && !snapshot.items.some((item) => item.kind === "needs_you"))
+  )
+}
+
 type DeviceDeliveryOutcome = "sent" | "skipped" | "invalid-token" | "invalid-payload"
 
 export async function processMobileLiveStatusTask(
@@ -494,6 +503,7 @@ export async function processMobileLiveStatusTask(
     }
 
     const metrics = createPushMetricRecorder(env.ANALYTICS, "push.live_status", task.viewerUserId)
+    const liveSurfaceDismissed = isLiveSurfaceDismissed(snapshot)
     const highUrgency =
       snapshot.phase === "ended"
       || snapshot.needsYouCount > 0
@@ -511,15 +521,10 @@ export async function processMobileLiveStatusTask(
         if (device.platform === "ios") {
           const hasPushToken = Boolean(device.liveActivityPushTokenEncrypted)
           const hasStartToken = Boolean(device.liveActivityStartTokenEncrypted)
-          const iosLiveActivityEnded =
-            snapshot.phase === "ended"
-            || (snapshot.liveCount <= 0
-              && snapshot.needsYouCount <= 0
-              && !snapshot.items.some((item) => item.kind === "needs_you"))
-          if (iosLiveActivityEnded && !hasPushToken) {
+          if (liveSurfaceDismissed && !hasPushToken) {
             return "skipped"
           }
-          const event = iosLiveActivityEnded
+          const event = liveSurfaceDismissed
             ? "end"
             : hasPushToken
               ? "update"
@@ -587,7 +592,7 @@ export async function processMobileLiveStatusTask(
           accessToken,
           viewerUserId: task.viewerUserId,
           snapshot,
-          highPriority: highUrgency,
+          highPriority: highUrgency || liveSurfaceDismissed,
           config: getFcmProjectConfig(env),
         })
 
