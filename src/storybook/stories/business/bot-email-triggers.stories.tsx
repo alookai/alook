@@ -13,7 +13,7 @@ import { BotEmailTriggerFields, createEmailTriggerDraft } from "@/components/com
 import { BotTriggerProviderChooser } from "@/components/community/bots/bot-trigger-provider-chooser"
 import { BotTriggerHistoryList, BotTriggersListPanel } from "@/components/community/bots/bot-triggers-list-panel"
 import { TRIGGER_CONTROL_CLASS as control } from "@/components/community/bots/bot-trigger-shared"
-import { BotWebhooksSheet } from "@/components/community/bots/bot-webhooks-sheet"
+import { BotWebhooksSheet, type BotWebhooksSheetInitialView } from "@/components/community/bots/bot-webhooks-sheet"
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
 import { Message } from "@/components/community/messages/message"
 import { EmailSendApprovalCard } from "@/components/community/social/email-send-approval-card"
@@ -49,6 +49,11 @@ const GITHUB_TRIGGER: BotWebhookSummary = {
   hasOutboundCredentials: false, botUsername: null, allowedSenders: [],
 }
 
+const STRIPE_TRIGGER: BotWebhookSummary = {
+  ...GITHUB_TRIGGER, id: "wh_stripe_1", name: "Stripe Billing", provider: "stripe",
+  hasSigningSecret: true,
+}
+
 const EMAIL_DELIVERIES: BotWebhookDelivery[] = [
   { id: "del_em_1", webhookId: GMAIL_TRIGGER.id, direction: "inbound", senderId: "gus@gmail.com", senderLabel: "gus@gmail.com", chatLabel: "Inbox", eventType: "email.received", summary: "Re: Q2 launch checklist — Please summarize the open blockers before noon.", status: "dispatched", lastError: null, externalDeliveryId: "msg_1", createdAt: T3M, dispatchedAt: T3M },
   { id: "del_em_2", webhookId: GMAIL_TRIGGER.id, direction: "outbound", senderId: "alex@acme.com", senderLabel: "To alex@acme.com", chatLabel: "Draft reply", eventType: "email.send", summary: "Re: Q2 launch checklist — Here are the 3 remaining release items…", status: "pending", lastError: null, externalDeliveryId: null, createdAt: T12M, dispatchedAt: null },
@@ -56,7 +61,9 @@ const EMAIL_DELIVERIES: BotWebhookDelivery[] = [
 ]
 
 const EMAIL_MSW_HANDLERS = [
-  http.get("*/api/community/bots/:botId/webhooks", () => communityJson({ webhooks: [BASE_TRIGGER, GMAIL_TRIGGER, GITHUB_TRIGGER] })),
+  http.get("*/api/community/bots/:botId/webhooks", () =>
+    communityJson({ webhooks: [BASE_TRIGGER, GMAIL_TRIGGER, GITHUB_TRIGGER, STRIPE_TRIGGER] }),
+  ),
   http.get("*/api/community/bots/:botId/webhooks/:webhookId/deliveries", () => communityJson({ deliveries: EMAIL_DELIVERIES })),
   http.post("*/api/community/bots/:botId/webhooks/:webhookId/allow-sender", () => communityJson({ webhook: { ...GMAIL_TRIGGER, allowedSenders: [...GMAIL_TRIGGER.allowedSenders, "billing@vendor.io"] } })),
   http.post("*/api/community/bots/:botId/triggers/:triggerId/email/connect", () => communityJson({ ok: true, accountEmail: "gus@gmail.com", status: "connected" })),
@@ -260,12 +267,12 @@ function EmailSendApprovalCardsShowcase() {
   )
 }
 
-function InteractiveEmailSheetDemo() {
+function InteractiveEmailSheetDemo({ initialView }: { initialView?: BotWebhooksSheetInitialView }) {
   const [open, setOpen] = useState(true)
   return (
     <Fixtures accountId="demo-gus">
       <div className="min-h-screen bg-background p-6">
-        <BotWebhooksSheet bot={BOT} open={open} onOpenChange={setOpen} />
+        <BotWebhooksSheet bot={BOT} open={open} onOpenChange={setOpen} initialView={initialView} />
       </div>
     </Fixtures>
   )
@@ -307,3 +314,28 @@ export const BotEmailRequestCardsDark: Story = { globals: { theme: "dark" }, ren
 export const EmailSendApprovalCardsLight: Story = { render: () => <EmailSendApprovalCardsShowcase /> }
 export const EmailSendApprovalCardsDark: Story = { globals: { theme: "dark" }, render: () => <EmailSendApprovalCardsShowcase /> }
 export const InteractiveSheet: Story = { render: () => <InteractiveEmailSheetDemo /> }
+export const GmailEditConnected: Story = {
+  render: () => <InteractiveEmailSheetDemo initialView={{ kind: "edit", webhook: GMAIL_TRIGGER }} />,
+}
+export const GmailEditExpandedFilters: Story = {
+  render: () => (
+    <InteractiveEmailSheetDemo
+      initialView={{ kind: "edit", webhook: GMAIL_TRIGGER, defaultFiltersOpen: true }}
+    />
+  ),
+}
+export const TriggerChooserApps: Story = {
+  render: () => <InteractiveEmailSheetDemo initialView={{ kind: "choose", category: "webhook" }} />,
+}
+export const ImCreateTelegram: Story = {
+  render: () => <InteractiveEmailSheetDemo initialView={{ kind: "create", provider: "telegram" }} />,
+}
+export const ImEditTelegram: Story = {
+  render: () => <InteractiveEmailSheetDemo initialView={{ kind: "edit", webhook: BASE_TRIGGER }} />,
+}
+export const WebhookCreateGitHub: Story = {
+  render: () => <InteractiveEmailSheetDemo initialView={{ kind: "create", provider: "github" }} />,
+}
+export const WebhookEditStripe: Story = {
+  render: () => <InteractiveEmailSheetDemo initialView={{ kind: "edit", webhook: STRIPE_TRIGGER }} />,
+}

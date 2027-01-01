@@ -371,8 +371,9 @@ describe("Bot form close guard and edit Save disable", () => {
     fireEvent.click(view.getByRole("button", { name: "Cancel" }))
     expect(view.queryByTestId(tid.botWebhookSubmit)).not.toBeInTheDocument()
 
-    // Re-enter edit mode, modify name -> Save changes enables and close/Cancel prompt.
+    // Re-enter edit mode, expand Filters & name, modify name -> Save changes enables and close/Cancel prompt.
     fireEvent.click(view.getByTestId(tid.botWebhookEdit(existing.id)))
+    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
     const nameInput = view.getByTestId(tid.botWebhookNameInput)
     fireEvent.change(nameInput, { target: { value: "alook CI prod" } })
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeEnabled()
@@ -382,7 +383,6 @@ describe("Bot form close guard and edit Save disable", () => {
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
 
     // Editing eventFilter or coalesce marks draft dirty, and reverting clears dirty.
-    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
     const filterInput = view.getByTestId(tid.botWebhookEventFilterInput)
     fireEvent.change(filterInput, { target: { value: "workflow_run.completed" } })
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeEnabled()
@@ -408,9 +408,10 @@ describe("Bot form close guard and edit Save disable", () => {
     fireEvent.click(view.getByRole("button", { name: "Discard" }))
     expect(view.queryByTestId(tid.botWebhookSubmit)).not.toBeInTheDocument()
 
-    // Create flow: provider chooser -> Stripe form -> type name -> Choose another source prompts -> submit opens credentials panel.
+    // Create flow: chooser -> Stripe -> Filters & name -> type name -> back guard -> submit.
     fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("stripe")))
+    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
     fireEvent.change(view.getByTestId(tid.botWebhookNameInput), { target: { value: "Stripe Hook" } })
     fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
     expect(view.getByText("Discard unsaved changes?")).toBeInTheDocument()

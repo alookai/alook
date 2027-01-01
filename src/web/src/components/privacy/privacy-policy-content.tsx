@@ -85,6 +85,11 @@ import {
 import { legal_privacy_sharing_providers_lead } from "#paraglide/messages/legal_privacy_sharing_providers_lead"
 import { legal_privacy_sharing_transfers_body } from "#paraglide/messages/legal_privacy_sharing_transfers_body"
 import { legal_privacy_short_description } from "#paraglide/messages/legal_privacy_short_description"
+import { legal_privacy_google_api_body_prefix } from "#paraglide/messages/legal_privacy_google_api_body_prefix"
+import { legal_privacy_google_api_body_suffix } from "#paraglide/messages/legal_privacy_google_api_body_suffix"
+import { legal_privacy_google_api_heading } from "#paraglide/messages/legal_privacy_google_api_heading"
+import { legal_privacy_google_api_link } from "#paraglide/messages/legal_privacy_google_api_link"
+import { legal_privacy_google_api_local_body } from "#paraglide/messages/legal_privacy_google_api_local_body"
 import { legal_privacy_social_login_body } from "#paraglide/messages/legal_privacy_social_login_body"
 import { legal_privacy_social_login_heading } from "#paraglide/messages/legal_privacy_social_login_heading"
 import { legal_privacy_title } from "#paraglide/messages/legal_privacy_title"
@@ -169,6 +174,26 @@ export function PrivacyPolicyContent({
             {legal_privacy_social_login_heading()}
           </h4>
           <p className="text-foreground/80">{legal_privacy_social_login_body()}</p>
+
+          <h4 className="mt-6 mb-2 text-base font-medium">
+            {legal_privacy_google_api_heading()}
+          </h4>
+          <p className="text-foreground/80">
+            {legal_privacy_google_api_body_prefix()}
+            <a
+              href={
+                "https://developers.google.com/terms/api-services-user-data-policy"
+                + "#additional_requirements_for_specific_api_scopes"
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+              className={linkClass}
+            >
+              {legal_privacy_google_api_link()}
+            </a>
+            {legal_privacy_google_api_body_suffix()}
+          </p>
+          <p className="mt-3 text-foreground/80">{legal_privacy_google_api_local_body()}</p>
 
           <h4 className="mt-6 mb-2 text-base font-medium">{legal_privacy_cookies_heading()}</h4>
           <p className="text-foreground/80">

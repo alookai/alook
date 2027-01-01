@@ -328,12 +328,13 @@ describe("BotWebhooksSheet", () => {
     expect(view.queryByTestId(tid.botWebhookProviderSelect("slack"))).not.toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhookProviderSelect("telegram"))).not.toBeInTheDocument()
     const githubBtn = view.getByTestId(tid.botWebhookProviderSelect("github"))
-    const openaiBtn = view.getByTestId(tid.botWebhookProviderSelect("openai"))
-    const cloudflareBtn = view.getByTestId(tid.botWebhookProviderSelect("cloudflare"))
     const genericBtn = view.getByTestId(tid.botWebhookProviderSelect("generic"))
     expect(githubBtn).toHaveClass("stagger-fade")
-    expect(openaiBtn).toHaveClass("stagger-fade")
     expect(githubBtn.compareDocumentPosition(genericBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(view.getByRole("button", { name: /More apps/i }))
+    const openaiBtn = view.getByTestId(tid.botWebhookProviderSelect("openai"))
+    const cloudflareBtn = view.getByTestId(tid.botWebhookProviderSelect("cloudflare"))
+    expect(openaiBtn).toHaveClass("stagger-fade")
     expect(openaiBtn.compareDocumentPosition(genericBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(cloudflareBtn.compareDocumentPosition(genericBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
@@ -345,8 +346,9 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("github")))
 
     expect(view.getByText("New GitHub trigger")).toBeInTheDocument()
-    expect(view.getByTestId(tid.botWebhookNameInput)).toHaveValue("GitHub")
     expect(view.queryByTestId(tid.botWebhookRequireSecret)).not.toBeInTheDocument()
+    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
+    expect(view.getByTestId(tid.botWebhookNameInput)).toHaveValue("GitHub")
 
     fireEvent.change(view.getByTestId(tid.botWebhookNameInput), { target: { value: "Repo CI" } })
     fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
@@ -712,6 +714,7 @@ describe("BotWebhooksSheet", () => {
     const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("wechat")))
+    fireEvent.click(view.getByRole("button", { name: /Access & name/i }))
     expect(
       view.getByText("Messages from the WeChat account that scans this QR code are accepted automatically."),
     ).toBeInTheDocument()
@@ -804,22 +807,22 @@ describe("BotWebhooksSheet", () => {
 
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("feishu")))
 
-    const feishuSteps = view.getByRole("button", { name: "How to get a Feishu App ID & Secret" })
+    const feishuSteps = view.getByRole("button", { name: m.community_bots_trigger_where_to_find() })
     expect(feishuSteps).toHaveAttribute("aria-expanded", "false")
     fireEvent.click(feishuSteps)
     expect(feishuSteps).toHaveAttribute("aria-expanded", "true")
     expect(view.getByText("Connect in Feishu")).toBeInTheDocument()
 
-    const preapproveToggle = view.getByRole("button", { name: "Allow specific accounts now (optional)" })
-    expect(preapproveToggle).toHaveAttribute("aria-expanded", "false")
+    const accessToggle = view.getByRole("button", { name: /Access & name/i })
+    expect(accessToggle).toHaveAttribute("aria-expanded", "false")
     expect(view.queryByLabelText("Allowed sender IDs")).not.toBeInTheDocument()
-    fireEvent.click(preapproveToggle)
-    expect(preapproveToggle).toHaveAttribute("aria-expanded", "true")
+    fireEvent.click(accessToggle)
+    expect(accessToggle).toHaveAttribute("aria-expanded", "true")
     expect(view.getByLabelText("Allowed sender IDs")).toBeInTheDocument()
 
     fireEvent.click(view.getByRole("button", { name: "Choose another source" }))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("lark")))
-    const larkSteps = view.getByRole("button", { name: "How to get a Lark App ID & Secret" })
+    const larkSteps = view.getByRole("button", { name: m.community_bots_trigger_where_to_find() })
     expect(larkSteps).toHaveAttribute("aria-expanded", "false")
     fireEvent.click(larkSteps)
     expect(larkSteps).toHaveAttribute("aria-expanded", "true")
@@ -827,7 +830,7 @@ describe("BotWebhooksSheet", () => {
 
     fireEvent.click(view.getByRole("button", { name: "Choose another source" }))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("slack")))
-    const slackSteps = view.getByRole("button", { name: "How to get a Slack Signing Secret & Bot Token" })
+    const slackSteps = view.getByRole("button", { name: m.community_bots_trigger_where_to_find() })
     expect(slackSteps).toHaveAttribute("aria-expanded", "false")
     fireEvent.click(slackSteps)
     expect(slackSteps).toHaveAttribute("aria-expanded", "true")
@@ -913,8 +916,9 @@ describe("BotWebhooksSheet", () => {
     expect(filterBadges).toHaveTextContent("issues.opened")
     expect(filterBadges).toHaveTextContent("+1 more")
 
-    // Edit auto-expands event filter with current values; clearing submits eventFilter: null
+    // Edit folds Filters & name behind disclosure with live summary; expanding reveals current values
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_filtered")))
+    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
     const editInput = view.getByTestId(tid.botWebhookEventFilterInput)
     expect(editInput).toHaveValue("workflow_run.completed, pull_request.opened, issues.opened, release.published")
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
@@ -1037,8 +1041,9 @@ describe("BotWebhooksSheet", () => {
     expect(coalRow).toHaveTextContent("Grouped")
     expect(coalRow).not.toHaveTextContent("coalesced")
 
-    // Edit auto-expands filter section when payloadFilter/coalesce is set
+    // Edit folds Filters & name behind disclosure; expanding reveals payloadFilter/coalesce
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_pf_1")))
+    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
     expect(view.getByTestId(tid.botWebhookPayloadFilterPath(0))).toHaveValue("workflow_run.name")
     expect(view.getByTestId(tid.botWebhookCoalesceWindow)).toHaveValue(60)
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
@@ -1096,6 +1101,7 @@ describe("BotWebhooksSheet", () => {
     const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_cli_empty_val")))
+    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
     fireEvent.change(view.getByTestId(tid.botWebhookNameInput), {
       target: { value: "Release Watch Renamed" },
     })
@@ -1210,6 +1216,7 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByText(/Google App Password must be 16 letters/)).toBeInTheDocument()
 
     // Overlong folder name -> inline error
+    fireEvent.click(view.getByRole("button", { name: /Mail filters & name/i }))
     fireEvent.change(pwdInput, { target: { value: "abcd efgh ijkl mnop" } })
     fireEvent.change(view.getByTestId(tid.botEmailFolderInput), { target: { value: "a".repeat(200) } })
     submitForm()
@@ -1246,6 +1253,7 @@ describe("BotWebhooksSheet", () => {
 
     // Retry from edit mode with fixed password -> calls updateWebhook + connectEmail -> returns to list with toast
     fireEvent.change(view.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "wxyz wxyz wxyz wxyz" } })
+    fireEvent.click(view.getByRole("button", { name: /Mail filters & name/i }))
     fireEvent.change(view.getByTestId(tid.botEmailFolderInput), { target: { value: "Inbox" } })
     fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
 
@@ -1253,11 +1261,12 @@ describe("BotWebhooksSheet", () => {
     await waitFor(() => expect(mocks.connectEmail).toHaveBeenLastCalledWith("em_new_1", { accountEmail: "owner@gmail.com", appPassword: "wxyzwxyzwxyzwxyz" }))
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Trigger updated")
 
-    // Edit an already-connected Gmail trigger -> collapsible guide toggle works & saves without password
+    // Edit connected Gmail: Update App Password + guide work and save without password
     mocks.webhooks = [{ ...createdGmail, connectionStatus: "connected", machineName: "MacBook Pro", machineOnline: true }]
     mocks.updateWebhook.mockResolvedValueOnce({ webhook: { ...createdGmail, connectionStatus: "connected", outboundPolicy: "approval_required" } })
     view.rerenderSheet()
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_new_1")))
+    fireEvent.click(view.getByRole("button", { name: m.community_bots_email_update_app_password() }))
     fireEvent.click(view.getByRole("button", { name: /How to get a 16-letter Google App Password/ }))
     fireEvent.click(view.getByTestId(tid.botEmailOutboundPolicy("approval_required")))
     fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
@@ -1321,10 +1330,12 @@ describe("BotWebhooksSheet", () => {
     const view = renderSheet()
 
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_stripe_edit")))
+    fireEvent.click(view.getByRole("button", { name: m.community_bots_trigger_connection_security() }))
     expect(view.getByLabelText("Replace security key (optional)")).toBeInTheDocument()
     fireEvent.click(view.getByRole("button", { name: "Cancel" }))
 
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_plain_edit")))
+    fireEvent.click(view.getByRole("button", { name: m.community_bots_trigger_connection_security() }))
     fireEvent.click(view.getByTestId(tid.botWebhookRequireSecret))
     expect(
       view.getByText("Other apps must include the security key shown once after saving."),
@@ -1698,9 +1709,236 @@ describe("BotWebhooksSheet", () => {
     )
 
     fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_sentry_nokey")))
+    fireEvent.click(view.getByRole("button", { name: m.community_bots_trigger_connection_security() }))
     expect(
       view.getByPlaceholderText(m.community_bots_webhook_provider_ph_paste_sentry_secret()),
     ).toBeInTheDocument()
     view.unmount()
+  })
+
+  it("edits paused/offline/expired App Password Gmail triggers and guards unsaved changes on cancel/back", async () => {
+    const pausedGmail = webhookItem({
+      id: "em_paused",
+      name: "Paused Gmail",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      connectionStatus: "paused",
+      enabled: false,
+      accountEmail: "paused@gmail.com",
+      folderOrLabel: "INBOX",
+      outboundPolicy: "approval_required",
+      readScope: "allowed_senders",
+      allowedSenders: ["paused@gmail.com"],
+    })
+    const offlineGmail = webhookItem({
+      ...pausedGmail,
+      id: "em_offline",
+      name: "Offline Gmail",
+      connectionStatus: "machine_offline",
+      enabled: true,
+      accountEmail: "offline@gmail.com",
+      allowedSenders: ["offline@gmail.com"],
+    })
+    const expiredGmail = webhookItem({
+      ...pausedGmail,
+      id: "em_expired",
+      name: "Expired Gmail",
+      connectionStatus: "session_expired",
+      enabled: true,
+      accountEmail: "expired@gmail.com",
+      allowedSenders: ["expired@gmail.com"],
+    })
+    const tgConnected = imItem({
+      id: "im_tg_edit",
+      name: "Telegram Ops",
+      provider: "telegram",
+      botUsername: "@ops_bot",
+      allowedSenders: ["111", "222"],
+    })
+    mocks.webhooks = [pausedGmail, offlineGmail, expiredGmail, tgConnected]
+    mocks.updateWebhook
+      .mockResolvedValueOnce({ webhook: { ...pausedGmail, outboundPolicy: "auto_send" } })
+      .mockResolvedValueOnce({ webhook: { ...offlineGmail, outboundPolicy: "auto_send" } })
+
+    const view = renderSheet()
+
+    // Telegram edit status card shows @username, Update credentials disclosure, and Access & name summary
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("im_tg_edit")))
+    expect(view.getByText("@ops_bot")).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: m.community_bots_trigger_update_credentials() }))
+    expect(view.getByTestId(tid.botImBotTokenInput)).toBeInTheDocument()
+    // Dirty guard: edit token -> Cancel -> Keep editing -> Cancel -> Discard
+    fireEvent.change(view.getByTestId(tid.botImBotTokenInput), { target: { value: "999:tok" } })
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+    expect(view.getByText("Discard unsaved changes?")).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "Keep editing" }))
+    expect(view.queryByText("Discard unsaved changes?")).toBeNull()
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+    fireEvent.click(view.getByRole("button", { name: "Discard" }))
+    expect(view.queryByTestId(tid.botImBotTokenInput)).toBeNull()
+
+    // Switch to Email tab: paused and machine_offline triggers save settings without re-entering App Password
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_paused")))
+    expect(view.getByText("paused@gmail.com")).toBeInTheDocument()
+    fireEvent.click(view.getByTestId(tid.botEmailOutboundPolicy("auto_send")))
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() =>
+      expect(mocks.updateWebhook).toHaveBeenCalledWith(
+        "em_paused",
+        expect.objectContaining({ outboundPolicy: "auto_send" }),
+      ),
+    )
+    expect(mocks.connectEmail).not.toHaveBeenCalled()
+
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_offline")))
+    fireEvent.click(view.getByTestId(tid.botEmailOutboundPolicy("auto_send")))
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() =>
+      expect(mocks.updateWebhook).toHaveBeenCalledWith(
+        "em_offline",
+        expect.objectContaining({ outboundPolicy: "auto_send" }),
+      ),
+    )
+    expect(mocks.connectEmail).not.toHaveBeenCalled()
+
+    // session_expired auto-expands App Password inputs with Expired status badge
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_expired")))
+    expect(view.getByText(m.community_bots_trigger_status_expired())).toBeInTheDocument()
+    expect(view.getByTestId(tid.botEmailAppPasswordInput)).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+
+    // Dirty change-provider guard on create view
+    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("gmail")))
+    fireEvent.change(view.getByTestId(tid.botEmailAddressInput), { target: { value: "draft@gmail.com" } })
+    fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
+    expect(view.getByText("Discard unsaved changes?")).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "Discard" }))
+    expect(view.getByTestId(tid.botWebhookProviderSelect("gmail"))).toBeInTheDocument()
+  })
+
+  it("covers IM/webhook form validations, edit updates, Telegram rotate, retry, and error paths", async () => {
+    // 1. Load error Retry button calls refetch
+    mocks.isError = true
+    const errView = renderSheet()
+    fireEvent.click(errView.getByRole("button", { name: "Retry" }))
+    expect(mocks.refetch).toHaveBeenCalledTimes(1)
+    errView.unmount()
+
+    // 2. Telegram & Slack missing-cred validation + IM accessPolicy / allowedSenders / requireMention edits
+    mocks.isError = false
+    mocks.webhooks = []
+    const view = renderSheet()
+    const submitActiveForm = () => fireEvent.submit(view.getByTestId(tid.botWebhookSubmit).closest("form")!)
+
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("telegram")))
+    submitActiveForm()
+    expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_bot_token_req())
+
+    fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("slack")))
+    submitActiveForm()
+    expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_slack_secret_req())
+    fireEvent.change(view.getByTestId(tid.botWebhookExternalSecretInput), { target: { value: "sec_12345" } })
+    submitActiveForm()
+    expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_slack_token_req())
+
+    // Expand Access & name: edit allowedSenders, toggle requireMentionInGroups, switch accessPolicy to anyone
+    fireEvent.click(view.getByRole("button", { name: /Access & name/i }))
+    fireEvent.change(view.getByTestId(tid.botImAllowedSendersInput), { target: { value: "U_1\nU_2" } })
+    fireEvent.click(view.getByTestId(tid.botImRequireMention))
+    fireEvent.click(view.getByTestId(tid.botImAccessPolicy("anyone")))
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+    fireEvent.click(view.getByRole("button", { name: "Discard" }))
+
+    // 3. Invalid payload filter triggers serializedFilters error; create without reveal secrets shows toast
+    mocks.createWebhook.mockResolvedValueOnce({
+      webhook: webhookItem({ id: "wh_no_secret", name: "GitHub", provider: "github" }),
+      webhookUrl: undefined,
+      signingSecret: null,
+    })
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("github")))
+    fireEvent.click(view.getByTestId(tid.botWebhookEventFilterToggle))
+    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterAdd))
+    fireEvent.change(view.getByTestId(tid.botWebhookPayloadFilterPath(0)), { target: { value: "bad path!!" } })
+    submitActiveForm()
+    expect(view.getAllByRole("alert").length).toBeGreaterThanOrEqual(2)
+    fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterRemove(0)))
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        m.community_bots_webhook_toast_connected_name({ name: "GitHub" }),
+      ),
+    )
+
+    // 4. Telegram rotate, Stripe signingSecret edit + untouched submit no-op, action error, missing pairingCode refresh
+    const tgRot = imItem({
+      id: "im_tg_rot2",
+      name: "TG Rot",
+      provider: "telegram",
+      connectionStatus: "pairing_required",
+      pairingCode: null,
+    })
+    const tgConnected = imItem({ id: "im_tg_rot3", name: "TG Connected", provider: "telegram" })
+    const stripeEdit = webhookItem({ id: "wh_st_edit", name: "Stripe", provider: "stripe", hasSigningSecret: true })
+    const gmailEdit = webhookItem({
+      id: "em_ed_1",
+      name: "Gmail",
+      provider: "gmail",
+      category: "email",
+      transport: "daemon_poll",
+      connectionStatus: "connected",
+      accountEmail: "old@gmail.com",
+    })
+    mocks.webhooks = [tgRot, tgConnected, stripeEdit, gmailEdit]
+    mocks.updateWebhook.mockResolvedValue({ webhook: tgConnected })
+    mocks.testWebhook.mockRejectedValueOnce(new Error("Daemon unreachable"))
+    view.rerenderSheet()
+
+    // Open pair when pairingCode is null -> triggers regeneratePairingCode
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("im")))
+    fireEvent.click(view.getByTestId(tid.botImPairOpen("im_tg_rot2")))
+    await waitFor(() =>
+      expect(mocks.updateWebhook).toHaveBeenCalledWith("im_tg_rot2", { regeneratePairingCode: true }),
+    )
+    fireEvent.click(view.getByRole("button", { name: "Skip for now" }))
+
+    // Edit Stripe: untouched form submit is a no-op; updating signingSecret calls updateWebhook
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
+    fireEvent.click(view.getByTestId(tid.botWebhookTest("wh_st_edit")))
+    await waitFor(() =>
+      expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_send_test()),
+    )
+
+    mocks.updateWebhook.mockClear()
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_st_edit")))
+    submitActiveForm()
+    expect(mocks.updateWebhook).not.toHaveBeenCalled()
+    fireEvent.click(view.getByRole("button", { name: m.community_bots_trigger_connection_security() }))
+    fireEvent.change(view.getByTestId(tid.botWebhookExternalSecretInput), {
+      target: { value: "whsec_new_secret_123456" },
+    })
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() =>
+      expect(mocks.updateWebhook).toHaveBeenCalledWith(
+        "wh_st_edit",
+        expect.objectContaining({ signingSecret: "whsec_new_secret_123456" }),
+      ),
+    )
+
+    // Edit Gmail address inside ConnectedAppPasswordCard + connectEmail throwing error
+    mocks.connectEmail.mockRejectedValueOnce(new Error("Network timeout"))
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("email")))
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("em_ed_1")))
+    fireEvent.click(view.getByRole("button", { name: m.community_bots_email_update_app_password() }))
+    fireEvent.change(view.getByTestId(tid.botEmailAddressInput), { target: { value: "new@gmail.com" } })
+    fireEvent.change(view.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "abcd efgh ijkl mnop" } })
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() =>
+      expect(view.getByRole("alert")).toHaveTextContent(m.community_bots_email_trigger_err_verify_password()),
+    )
   })
 })

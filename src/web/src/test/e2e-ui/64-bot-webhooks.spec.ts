@@ -59,6 +59,7 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
   await expect(sheet.getByText("Connect an app")).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("github"))).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("stripe"))).toBeVisible()
+  await sheet.getByRole("button", { name: /More apps/i }).click()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("openai"))).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("generic"))).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("slack"))).not.toBeVisible()
@@ -71,8 +72,8 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
   await sheet.getByTestId(tid.botWebhookProviderSelect("github")).click()
   await expect(sheet.getByText("New GitHub trigger")).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookRequireSecret)).not.toBeVisible()
-  await sheet.getByTestId(tid.botWebhookNameInput).fill(`alook CI ${suffix}`)
   await sheet.getByTestId(tid.botWebhookEventFilterToggle).click()
+  await sheet.getByTestId(tid.botWebhookNameInput).fill(`alook CI ${suffix}`)
   await sheet.getByTestId(tid.botWebhookEventFilterInput).fill("workflow_run.completed")
   const createResponsePromise = alice.page.waitForResponse(
     (response) =>
@@ -183,6 +184,7 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
   await expect(webhookRow.getByTestId(tid.botWebhookEventFilters(webhookId))).toContainText("workflow_run.completed")
 
   await sheet.getByTestId(tid.botWebhookEdit(webhookId)).click()
+  await sheet.getByTestId(tid.botWebhookEventFilterToggle).click()
   await expect(sheet.getByTestId(tid.botWebhookEventFilterInput)).toHaveValue("workflow_run.completed")
   await sheet.getByRole("button", { name: "Cancel" }).click()
 
@@ -326,6 +328,7 @@ test("IM Triggers support Slack allowlist -> one-click Allow -> NDJSON wake -> A
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("wechat"))).toBeVisible()
 
   await sheet.getByTestId(tid.botWebhookProviderSelect("slack")).click()
+  await sheet.getByRole("button", { name: /Access & name/i }).click()
   await sheet.getByTestId(tid.botWebhookNameInput).fill(`Team Slack ${suffix}`)
   const slackSigningSecret = `slack_secret_${suffix}_123456`
   await sheet.getByTestId(tid.botWebhookExternalSecretInput).fill(slackSigningSecret)
@@ -495,6 +498,7 @@ test("IM Triggers support Slack allowlist -> one-click Allow -> NDJSON wake -> A
   // 5) Create WeChat IM trigger -> live QR WS roundtrip -> SVG QR -> confirmed via WS push.
   await sheet.getByTestId(tid.botWebhooksCreateOpen).click()
   await sheet.getByTestId(tid.botWebhookProviderSelect("wechat")).click()
+  await sheet.getByRole("button", { name: /Access & name/i }).click()
   await sheet.getByTestId(tid.botWebhookNameInput).fill(`Personal WeChat ${suffix}`)
   await sheet.getByTestId(tid.botWebhookSubmit).click()
 

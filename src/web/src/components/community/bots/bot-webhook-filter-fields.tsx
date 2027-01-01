@@ -351,7 +351,7 @@ function PayloadRuleRow({
   const pathInputId = useId()
 
   return (
-    <div data-testid={tid.botWebhookPayloadFilterRule(index)} className="space-y-2 rounded-lg border border-border/70 bg-muted/25 p-2.5">
+    <div data-testid={tid.botWebhookPayloadFilterRule(index)} className="space-y-2 rounded-xl bg-muted/35 p-3">
       <div className="space-y-1">
         <Label htmlFor={pathInputId} className="text-xs text-muted-foreground">
           {community_bots_webhook_field_name()}

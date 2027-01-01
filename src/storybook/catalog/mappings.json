@@ -1142,6 +1142,24 @@
     ],
     "reason": "Direct stories render BotLocalTriggerCreateCard in light, dark, and interactive BotWebhooksSheet flows."
   },
+  "src/web/src/components/community/bots/bot-trigger-form.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-bot-email-triggers--im-create-telegram",
+        "region": "Triggers sheet > Connect Telegram form"
+      },
+      {
+        "story": "web-business-bot-email-triggers--webhook-create-git-hub",
+        "region": "Triggers sheet > New GitHub trigger form"
+      },
+      {
+        "story": "web-business-bot-email-triggers--gmail-edit-connected",
+        "region": "Triggers sheet > Edit Gmail trigger form"
+      }
+    ],
+    "reason": "Unified trigger creation and edit form extracted from BotWebhooksSheet for IM, Email, and Webhook providers."
+  },
   "src/web/src/components/community/bots/bot-trigger-history-panel.tsx": {
     "kind": "composition",
     "examples": [

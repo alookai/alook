@@ -1,75 +1,7 @@
 "use client"
 
-import { community_bots_email_address_label } from "#paraglide/messages/community_bots_email_address_label"
-import { community_bots_email_address_placeholder } from "#paraglide/messages/community_bots_email_address_placeholder"
-import {
-  community_bots_email_allowed_senders_hint,
-} from "#paraglide/messages/community_bots_email_allowed_senders_hint"
-import {
-  community_bots_email_allowed_senders_label,
-} from "#paraglide/messages/community_bots_email_allowed_senders_label"
-import { community_bots_email_app_password_guide } from "#paraglide/messages/community_bots_email_app_password_guide"
-import {
-  community_bots_email_app_password_keep_placeholder,
-} from "#paraglide/messages/community_bots_email_app_password_keep_placeholder"
-import { community_bots_email_app_password_label } from "#paraglide/messages/community_bots_email_app_password_label"
-import {
-  community_bots_email_app_password_optional_label,
-} from "#paraglide/messages/community_bots_email_app_password_optional_label"
-import {
-  community_bots_email_app_password_placeholder,
-} from "#paraglide/messages/community_bots_email_app_password_placeholder"
-import {
-  community_bots_email_app_password_spaces_hint,
-} from "#paraglide/messages/community_bots_email_app_password_spaces_hint"
-import { community_bots_email_folder_hint } from "#paraglide/messages/community_bots_email_folder_hint"
-import { community_bots_email_folder_label } from "#paraglide/messages/community_bots_email_folder_label"
-import { community_bots_email_hide_password } from "#paraglide/messages/community_bots_email_hide_password"
-import { community_bots_email_local_storage_note } from "#paraglide/messages/community_bots_email_local_storage_note"
-import { community_bots_email_outbound_ask_desc } from "#paraglide/messages/community_bots_email_outbound_ask_desc"
-import { community_bots_email_outbound_ask_label } from "#paraglide/messages/community_bots_email_outbound_ask_label"
-import { community_bots_email_outbound_auto_desc } from "#paraglide/messages/community_bots_email_outbound_auto_desc"
-import { community_bots_email_outbound_auto_label } from "#paraglide/messages/community_bots_email_outbound_auto_label"
-import {
-  community_bots_email_outbound_policy_label,
-} from "#paraglide/messages/community_bots_email_outbound_policy_label"
-import { community_bots_email_read_allowed_desc } from "#paraglide/messages/community_bots_email_read_allowed_desc"
-import { community_bots_email_read_folder_desc } from "#paraglide/messages/community_bots_email_read_folder_desc"
-import { community_bots_email_read_folder_label } from "#paraglide/messages/community_bots_email_read_folder_label"
-import { community_bots_email_read_scope_label } from "#paraglide/messages/community_bots_email_read_scope_label"
-import { community_bots_email_show_password } from "#paraglide/messages/community_bots_email_show_password"
-import {
-  community_bots_trigger_allowed_senders_only,
-} from "#paraglide/messages/community_bots_trigger_allowed_senders_only"
-import {
-  community_settings_server_theme_default,
-} from "#paraglide/messages/community_settings_server_theme_default"
-import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
-import {
-  community_bots_email_trigger_err_folder_max,
-} from "#paraglide/messages/community_bots_email_trigger_err_folder_max"
-import {
-  community_bots_email_trigger_err_invalid_gmail,
-} from "#paraglide/messages/community_bots_email_trigger_err_invalid_gmail"
-import {
-  community_bots_email_trigger_err_invalid_sender_email,
-} from "#paraglide/messages/community_bots_email_trigger_err_invalid_sender_email"
-import {
-  community_bots_email_trigger_err_password_length,
-} from "#paraglide/messages/community_bots_email_trigger_err_password_length"
-import {
-  community_bots_email_trigger_err_password_required,
-} from "#paraglide/messages/community_bots_email_trigger_err_password_required"
-import {
-  community_bots_email_trigger_err_verify_password,
-} from "#paraglide/messages/community_bots_email_trigger_err_verify_password"
-import {
-  community_bots_email_trigger_outbound_ask,
-} from "#paraglide/messages/community_bots_email_trigger_outbound_ask"
-import {
-  community_bots_email_trigger_scope_entire_folder,
-} from "#paraglide/messages/community_bots_email_trigger_scope_entire_folder"
-import { useState } from "react"
+import * as m from "#paraglide/messages"
+import { useState, type ReactNode } from "react"
 import {
   DEFAULT_EMAIL_FOLDER_OR_LABEL,
   DEFAULT_EMAIL_OUTBOUND_POLICY,
@@ -78,6 +10,7 @@ import {
   normalizeGmailAppPassword,
   normalizeStrictEmailAddress,
   type BotImAccessPolicy,
+  type BotWebhookProvider,
   type BotWebhookSummary,
   type EmailConnectRequest,
   type EmailConnectResult,
@@ -98,8 +31,9 @@ import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 import { DisclosureToggle, SetupStepsList, TRIGGER_CONTROL_CLASS as control } from "./bot-trigger-shared"
+import { WebhookProviderIcon } from "./webhook-provider-icon"
 
-export interface EmailTriggerDraft {
+interface EmailTriggerDraft {
   accountEmail: string
   appPassword: string
   outboundPolicy: EmailOutboundPolicy
@@ -108,7 +42,7 @@ export interface EmailTriggerDraft {
   readScope: EmailReadScope
 }
 
-export interface EmailTriggerPayloadFields {
+interface EmailTriggerPayloadFields {
   accountEmail: string
   folderOrLabel: string
   outboundPolicy: EmailOutboundPolicy
@@ -125,21 +59,24 @@ const normalizeAppPasswordInput = (raw: string): string | null =>
 
 export const formatEmailFolderLabel = (raw: string | null | undefined): string => {
   const trimmed = raw?.trim()
-  return !trimmed || trimmed.toUpperCase() === DEFAULT_EMAIL_FOLDER_OR_LABEL ? home_preview_inbox() : trimmed
+  return !trimmed || trimmed.toUpperCase() === DEFAULT_EMAIL_FOLDER_OR_LABEL ? m.home_preview_inbox() : trimmed
 }
 
 export const formatEmailOutboundPolicyLabel = (policy: EmailOutboundPolicy | null | undefined): string =>
   policy === "auto_send"
-    ? community_bots_email_outbound_auto_label()
-    : community_bots_email_trigger_outbound_ask()
+    ? m.community_bots_email_outbound_auto_label()
+    : m.community_bots_email_trigger_outbound_ask()
 
 export const formatEmailReadScopeLabel = (scope: EmailReadScope | null | undefined): string =>
   scope === "folder"
-    ? community_bots_email_trigger_scope_entire_folder()
-    : community_bots_trigger_allowed_senders_only()
+    ? m.community_bots_email_trigger_scope_entire_folder()
+    : m.community_bots_trigger_allowed_senders_only()
 
 export function createEmailTriggerDraft(
-  webhook?: Pick<BotWebhookSummary, "accountEmail" | "outboundPolicy" | "allowedSenders" | "folderOrLabel" | "readScope">,
+  webhook?: Pick<
+    BotWebhookSummary,
+    "accountEmail" | "outboundPolicy" | "allowedSenders" | "folderOrLabel" | "readScope"
+  >,
 ): EmailTriggerDraft {
   return {
     accountEmail: webhook?.accountEmail ?? "",
@@ -152,35 +89,35 @@ export function createEmailTriggerDraft(
 }
 
 export const isEmailTriggerDraftDirty = (a: EmailTriggerDraft, b: EmailTriggerDraft): boolean =>
-  a.appPassword.length > 0 ||
-  a.accountEmail !== b.accountEmail ||
-  a.outboundPolicy !== b.outboundPolicy ||
-  a.allowedSendersText !== b.allowedSendersText ||
-  a.folderOrLabel !== b.folderOrLabel ||
-  a.readScope !== b.readScope
+  a.appPassword.length > 0
+  || a.accountEmail !== b.accountEmail
+  || a.outboundPolicy !== b.outboundPolicy
+  || a.allowedSendersText !== b.allowedSendersText
+  || a.folderOrLabel !== b.folderOrLabel
+  || a.readScope !== b.readScope
 
 export function validateEmailTriggerDraft(
   draft: EmailTriggerDraft,
   options: { isEdit: boolean; alreadyConnected: boolean },
 ): { ok: true; fields: EmailTriggerPayloadFields; connect?: EmailConnectRequest } | { ok: false; error: string } {
   const accountEmail = normalizeStrictEmailAddress(draft.accountEmail)
-  if (!accountEmail) return { ok: false, error: community_bots_email_trigger_err_invalid_gmail() }
+  if (!accountEmail) return { ok: false, error: m.community_bots_email_trigger_err_invalid_gmail() }
 
   const trimmedPassword = draft.appPassword.trim()
   let connect: EmailConnectRequest | undefined
   if (trimmedPassword.length > 0) {
-    const normalized = normalizeAppPasswordInput(trimmedPassword)
-    if (!normalized) return { ok: false, error: community_bots_email_trigger_err_password_length() }
-    connect = { accountEmail, appPassword: normalized }
+    const checked = validateEmailCredentials(accountEmail, trimmedPassword)
+    if (!checked.ok) return checked
+    connect = checked.credentials
   } else if (!options.isEdit || !options.alreadyConnected) {
-    return { ok: false, error: community_bots_email_trigger_err_password_required() }
+    return { ok: false, error: m.community_bots_email_trigger_err_password_required() }
   }
 
   const allowedSenders: string[] = []
   for (const entry of parseAllowedSendersInput(draft.allowedSendersText)) {
     const normalized = normalizeStrictEmailAddress(entry)
     if (!normalized) {
-      return { ok: false, error: community_bots_email_trigger_err_invalid_sender_email({ email: entry }) }
+      return { ok: false, error: m.community_bots_email_trigger_err_invalid_sender_email({ email: entry }) }
     }
     if (!allowedSenders.includes(normalized)) allowedSenders.push(normalized)
   }
@@ -188,15 +125,10 @@ export function validateEmailTriggerDraft(
 
   const trimmedFolder = draft.folderOrLabel.trim()
   const isDefaultInbox =
-    !trimmedFolder ||
-    trimmedFolder.toLowerCase() === "inbox" ||
-    trimmedFolder === home_preview_inbox()
+    !trimmedFolder || trimmedFolder.toLowerCase() === "inbox" || trimmedFolder === m.home_preview_inbox()
   const folderOrLabel = isDefaultInbox ? DEFAULT_EMAIL_FOLDER_OR_LABEL : trimmedFolder
   if (folderOrLabel.length > EMAIL_FOLDER_MAX_LENGTH) {
-    return {
-      ok: false,
-      error: community_bots_email_trigger_err_folder_max({ max: EMAIL_FOLDER_MAX_LENGTH }),
-    }
+    return { ok: false, error: m.community_bots_email_trigger_err_folder_max({ max: EMAIL_FOLDER_MAX_LENGTH }) }
   }
 
   return {
@@ -218,13 +150,9 @@ export function validateEmailCredentials(
   appPassword: string,
 ): { ok: true; credentials: EmailConnectRequest } | { ok: false; error: string } {
   const normalizedEmail = normalizeStrictEmailAddress(accountEmail)
-  if (!normalizedEmail) {
-    return { ok: false, error: community_bots_email_trigger_err_invalid_gmail() }
-  }
+  if (!normalizedEmail) return { ok: false, error: m.community_bots_email_trigger_err_invalid_gmail() }
   const normalizedPassword = normalizeAppPasswordInput(appPassword)
-  if (!normalizedPassword) {
-    return { ok: false, error: community_bots_email_trigger_err_password_length() }
-  }
+  if (!normalizedPassword) return { ok: false, error: m.community_bots_email_trigger_err_password_length() }
   return { ok: true, credentials: { accountEmail: normalizedEmail, appPassword: normalizedPassword } }
 }
 
@@ -238,7 +166,7 @@ export async function runEmailConnectSafely(
     const res = await connectFn(triggerId, input)
     return res.ok
       ? { ok: true, accountEmail: res.accountEmail }
-      : { ok: false, error: res.error || community_bots_email_trigger_err_verify_password() }
+      : { ok: false, error: res.error || m.community_bots_email_trigger_err_verify_password() }
   } catch (cause) {
     return isAbortError(cause)
       ? { ok: false, aborted: true }
@@ -246,74 +174,98 @@ export async function runEmailConnectSafely(
   }
 }
 
-type PolicyOption<T extends string> = { value: T; label: string; isDefault?: boolean; description: string }
-
-function getOutboundOptions(): readonly PolicyOption<EmailOutboundPolicy>[] {
-  return [
-    {
-      value: "approval_required",
-      label: community_bots_email_outbound_ask_label(),
-      isDefault: true,
-      description: community_bots_email_outbound_ask_desc(),
-    },
-    {
-      value: "auto_send",
-      label: community_bots_email_outbound_auto_label(),
-      description: community_bots_email_outbound_auto_desc(),
-    },
-  ]
+type PolicyOption<T extends string> = {
+  value: T
+  label: string
+  isDefault?: boolean
+  warnWhenSelected?: boolean
+  description: string
 }
 
-function getReadScopeOptions(): readonly PolicyOption<EmailReadScope>[] {
-  return [
-    {
-      value: "allowed_senders",
-      label: community_bots_trigger_allowed_senders_only(),
-      isDefault: true,
-      description: community_bots_email_read_allowed_desc(),
-    },
-    {
-      value: "folder",
-      label: community_bots_email_read_folder_label(),
-      description: community_bots_email_read_folder_desc(),
-    },
-  ]
+const getOutboundOptions = (): readonly PolicyOption<EmailOutboundPolicy>[] => [
+  {
+    value: "approval_required",
+    label: m.community_bots_email_outbound_ask_label(),
+    isDefault: true,
+    description: m.community_bots_email_outbound_ask_desc(),
+  },
+  {
+    value: "auto_send",
+    label: m.community_bots_email_outbound_auto_label(),
+    description: m.community_bots_email_outbound_auto_desc(),
+  },
+]
+
+const getReadScopeOptions = (): readonly PolicyOption<EmailReadScope>[] => [
+  {
+    value: "allowed_senders",
+    label: m.community_bots_trigger_allowed_senders_only(),
+    isDefault: true,
+    description: m.community_bots_email_read_allowed_desc(),
+  },
+  {
+    value: "folder",
+    label: m.community_bots_email_read_folder_label(),
+    description: m.community_bots_email_read_folder_desc(),
+  },
+]
+
+function formatMailFiltersSummary(draft: EmailTriggerDraft): string {
+  const folder = formatEmailFolderLabel(draft.folderOrLabel)
+  const senders = parseAllowedSendersInput(draft.allowedSendersText)
+  const senderSummary = draft.readScope === "folder" || senders.length === 0
+    ? m.community_bots_email_summary_all_senders()
+    : m.community_bots_email_summary_senders_count({ count: senders.length })
+  return `${folder} · ${m.community_bots_email_summary_new_mail()} · ${senderSummary}`
 }
 
-function PolicyRadioGroup<T extends string>({
+export function PolicyRadioGroup<T extends string>({
   label, name, value, options, disabled, testIdFor, onChange,
 }: {
-  label: string; name: string; value: T; options: readonly PolicyOption<T>[]
-  disabled: boolean; testIdFor: (option: T) => string; onChange: (value: T) => void
+  label: string
+  name: string
+  value: T
+  options: readonly PolicyOption<T>[]
+  disabled: boolean
+  testIdFor: (option: T) => string
+  onChange: (value: T) => void
 }) {
   return (
     <div className="space-y-2">
       <Label>{label}</Label>
-      <RadioGroup value={value} name={name} aria-label={label} onValueChange={(next) => onChange(next as T)} className="flex flex-col gap-2">
+      <RadioGroup
+        value={value} name={name} aria-label={label}
+        onValueChange={(next) => onChange(next as T)} className="flex flex-col gap-2"
+      >
         {options.map((option) => {
           const selected = value === option.value
           return (
             <FieldLabel
-              key={option.value}
-              variant="option"
-              data-selected={selected || undefined}
-              data-testid={testIdFor(option.value)}
+              key={option.value} variant="option"
+              data-selected={selected || undefined} data-testid={testIdFor(option.value)}
               className={cn(
-                "items-start gap-2.5 p-2.5",
+                "min-h-11 items-start gap-2.5 p-3 sm:p-2.5",
                 disabled && "pointer-events-none opacity-40",
               )}
             >
               <RadioGroupItem value={option.value} disabled={disabled} className="mt-0.5 size-3.5" />
               <span className="min-w-0 flex-1 space-y-0.5">
-                <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-foreground">
+                <span className="flex flex-wrap items-center gap-1.5 text-sm leading-snug font-medium text-foreground">
                   <span>{option.label}</span>
                   {option.isDefault ? (
                     <Badge variant="outline" className="text-xs font-normal">
-                      {community_settings_server_theme_default()}
+                      {m.community_settings_server_theme_default()}
                     </Badge>
                   ) : null}
                 </span>
-                <span className="block text-xs leading-5 text-muted-foreground">{option.description}</span>
+                <span
+                  className={cn(
+                    "block text-xs leading-relaxed",
+                    option.warnWhenSelected && selected ? "text-warning" : "text-muted-foreground",
+                  )}
+                >
+                  {option.description}
+                </span>
               </span>
             </FieldLabel>
           )
@@ -327,84 +279,163 @@ export function EmailAccountCredentialInputs({
   idPrefix = "bot-email", accountEmail, appPassword, onAccountEmailChange, onAppPasswordChange,
   isEdit, alreadyConnected, disabled, compact = false, defaultGuideOpen, testIds,
 }: {
-  idPrefix?: string; accountEmail: string; appPassword: string
-  onAccountEmailChange: (value: string) => void; onAppPasswordChange: (value: string) => void
-  isEdit: boolean; alreadyConnected: boolean; disabled: boolean; compact?: boolean
-  defaultGuideOpen?: boolean; testIds?: { accountEmail?: string; appPassword?: string }
+  idPrefix?: string
+  accountEmail: string
+  appPassword: string
+  onAccountEmailChange: (value: string) => void
+  onAppPasswordChange: (value: string) => void
+  isEdit: boolean
+  alreadyConnected: boolean
+  disabled: boolean
+  compact?: boolean
+  defaultGuideOpen?: boolean
+  testIds?: { accountEmail?: string; appPassword?: string }
 }) {
   const [showPassword, setShowPassword] = useState(false)
   const [guideOpen, setGuideOpen] = useState(defaultGuideOpen ?? false)
-  const inputControl = compact ? "h-10 sm:h-8" : control
+  const inputControl = compact ? "h-11 sm:h-8" : control
+  const labelClass = compact ? "text-xs font-medium text-foreground" : undefined
   const gmailCopy = getWebhookProviderCopy("gmail")
   const needsPassword = !isEdit || !alreadyConnected
+  const toggleLabel = showPassword ? m.community_bots_email_hide_password() : m.community_bots_email_show_password()
 
   return (
     <div className={compact ? "space-y-3" : "space-y-4"}>
       <div className="space-y-1.5">
-        <Label
-          htmlFor={`${idPrefix}-address`}
-          className={compact ? "text-xs font-medium text-foreground" : undefined}
-        >
-          {community_bots_email_address_label()}
-        </Label>
+        <Label htmlFor={`${idPrefix}-address`} className={labelClass}>{m.community_bots_email_address_label()}</Label>
         <Input
-          id={`${idPrefix}-address`}
-          data-testid={testIds?.accountEmail ?? tid.botEmailAddressInput}
-          type="email"
-          className={inputControl}
-          value={accountEmail}
-          placeholder={community_bots_email_address_placeholder()}
+          id={`${idPrefix}-address`} data-testid={testIds?.accountEmail ?? tid.botEmailAddressInput}
+          type="email" className={inputControl} value={accountEmail}
+          placeholder={m.community_bots_email_address_placeholder()}
           autoComplete="email" spellCheck={false} required disabled={disabled}
           onChange={(event) => onAccountEmailChange(event.target.value)}
         />
       </div>
-
       <div className="flex flex-col gap-1.5">
         <DisclosureToggle
-          open={guideOpen}
-          onToggle={() => setGuideOpen((open) => !open)}
-          label={community_bots_email_app_password_guide()}
-          compact
+          open={guideOpen} onToggle={() => setGuideOpen((open) => !open)}
+          label={m.community_bots_email_app_password_guide()} compact
         />
         {guideOpen ? <SetupStepsList label={gmailCopy.label} steps={gmailCopy.setupSteps} boxed /> : null}
       </div>
-
       <div className="space-y-1.5">
-        <Label htmlFor={`${idPrefix}-app-password`} className={compact ? "text-xs font-medium text-foreground" : undefined}>
-          {needsPassword
-            ? community_bots_email_app_password_label()
-            : community_bots_email_app_password_optional_label()}
+        <Label htmlFor={`${idPrefix}-app-password`} className={labelClass}>
+          {needsPassword ? m.community_bots_email_app_password_label()
+            : m.community_bots_email_app_password_optional_label()}
         </Label>
         <div className="relative flex items-center">
           <Input
             id={`${idPrefix}-app-password`} data-testid={testIds?.appPassword ?? tid.botEmailAppPasswordInput}
-            type={showPassword ? "text" : "password"} className={`${inputControl} pr-10 font-mono text-xs tracking-wider`}
+            type={showPassword ? "text" : "password"}
+            className={`${inputControl} pr-10 font-mono text-xs tracking-wider`}
             value={appPassword} maxLength={64} autoComplete="new-password" spellCheck={false}
-            placeholder={
-              needsPassword
-                ? community_bots_email_app_password_placeholder()
-                : community_bots_email_app_password_keep_placeholder()
-            }
+            placeholder={needsPassword ? m.community_bots_email_app_password_placeholder()
+              : m.community_bots_email_app_password_keep_placeholder()}
             required={needsPassword} disabled={disabled}
             onChange={(event) => onAppPasswordChange(event.target.value)}
           />
           <IconButton
             type="button" variant="ghost" size="icon-sm" disabled={disabled}
-            tooltip={showPassword ? community_bots_email_hide_password() : community_bots_email_show_password()}
-            aria-label={showPassword ? community_bots_email_hide_password() : community_bots_email_show_password()}
+            tooltip={toggleLabel} aria-label={toggleLabel}
             className="absolute right-1 size-9 text-muted-foreground hover:text-foreground sm:size-7"
             onClick={() => setShowPassword((visible) => !visible)}
           >
             {showPassword ? <EyeOff className="size-3.5" aria-hidden /> : <Eye className="size-3.5" aria-hidden />}
           </IconButton>
         </div>
-        <p className="text-xs leading-5 text-muted-foreground">
-          {community_bots_email_app_password_spaces_hint()}
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {m.community_bots_email_app_password_spaces_hint()}
         </p>
-        <p className="text-xs leading-5 text-muted-foreground">
+        <p className="text-xs leading-relaxed text-muted-foreground">
           <Lock className="mr-1.5 inline-block size-3 align-[-0.14em] text-status-online" aria-hidden />
-          {community_bots_email_local_storage_note()}
+          {m.community_bots_email_local_storage_note()}
         </p>
+      </div>
+    </div>
+  )
+}
+
+export function TriggerStatusHeader({
+  provider, title, meta, statusLabel, warning = false,
+}: {
+  provider: BotWebhookProvider
+  title: string
+  meta?: ReactNode
+  statusLabel: string
+  warning?: boolean
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <WebhookProviderIcon provider={provider} className="size-4 shrink-0" />
+        <span className="min-w-0 break-all text-sm leading-snug font-medium text-foreground">{title}</span>
+        {meta}
+      </div>
+      <span
+        className={cn(
+          "inline-flex shrink-0 items-center gap-1.5 text-xs leading-snug font-medium",
+          warning ? "text-warning" : "text-approval-pass",
+        )}
+      >
+        <span
+          aria-hidden="true"
+          className={cn("size-1.5 shrink-0 rounded-full", warning ? "bg-warning" : "bg-status-online")}
+        />
+        <span>{statusLabel}</span>
+      </span>
+    </div>
+  )
+}
+
+function ConnectedAppPasswordCard({
+  accountEmail, connectionStatus, alreadyConnected, draft, onChange, disabled,
+}: {
+  accountEmail: string
+  connectionStatus?: BotWebhookSummary["connectionStatus"]
+  alreadyConnected: boolean
+  draft: EmailTriggerDraft
+  onChange: (next: EmailTriggerDraft) => void
+  disabled: boolean
+}) {
+  const needsCreds =
+    connectionStatus === "error" || connectionStatus === "setup_required" || connectionStatus === "session_expired"
+  const [updatePasswordOpen, setUpdatePasswordOpen] = useState(needsCreds)
+  const statusLabel = connectionStatus === "error"
+    ? m.tools_audit_error()
+    : connectionStatus === "session_expired"
+      ? m.community_bots_trigger_status_expired()
+      : needsCreds
+        ? m.community_bots_trigger_status_finish_setup()
+        : m.community_bots_trigger_connected()
+  const pillClass = [
+    "inline-flex shrink-0 items-center rounded-full bg-background/85 px-2 py-0.5",
+    "text-xs leading-snug font-normal text-muted-foreground",
+  ].join(" ")
+
+  return (
+    <div
+      data-slot="gmail-account-card"
+      className={cn("rounded-xl px-3.5 py-3", needsCreds ? "bg-warning/10" : "bg-muted/40")}
+    >
+      <TriggerStatusHeader
+        provider="gmail" title={accountEmail} warning={needsCreds} statusLabel={statusLabel}
+        meta={<span className={pillClass}>{m.community_bots_webhook_provider_secret_app_password()}</span>}
+      />
+      <div className="mt-1.5 flex flex-col gap-2">
+        <DisclosureToggle
+          open={updatePasswordOpen} onToggle={() => setUpdatePasswordOpen((open) => !open)}
+          label={m.community_bots_email_update_app_password()} compact
+        />
+        {updatePasswordOpen ? (
+          <div className="pt-1">
+            <EmailAccountCredentialInputs
+              idPrefix="bot-email-edit" accountEmail={draft.accountEmail} appPassword={draft.appPassword}
+              onAccountEmailChange={(accountEmail) => onChange({ ...draft, accountEmail })}
+              onAppPasswordChange={(appPassword) => onChange({ ...draft, appPassword })}
+              isEdit alreadyConnected={alreadyConnected} disabled={disabled} compact
+            />
+          </div>
+        ) : null}
       </div>
     </div>
   )
@@ -412,20 +443,39 @@ export function EmailAccountCredentialInputs({
 
 export function BotEmailTriggerFields({
   botName, draft, onChange, isEdit, alreadyConnected, disabled,
+  connectionStatus, defaultFiltersOpen = false, nameField,
 }: {
-  botName: string; draft: EmailTriggerDraft; onChange: (next: EmailTriggerDraft) => void
-  isEdit: boolean; alreadyConnected: boolean; disabled: boolean
+  botName: string
+  draft: EmailTriggerDraft
+  onChange: (next: EmailTriggerDraft) => void
+  isEdit: boolean
+  alreadyConnected: boolean
+  disabled: boolean
+  connectionStatus?: BotWebhookSummary["connectionStatus"]
+  defaultFiltersOpen?: boolean
+  nameField?: ReactNode
 }) {
+  const [filtersOpen, setFiltersOpen] = useState(defaultFiltersOpen)
+  const accountEmail = draft.accountEmail.trim() || m.community_bots_email_address_placeholder()
+
   return (
-    <div className="space-y-7">
-      <EmailAccountCredentialInputs
-        accountEmail={draft.accountEmail} appPassword={draft.appPassword}
-        onAccountEmailChange={(accountEmail) => onChange({ ...draft, accountEmail })}
-        onAppPasswordChange={(appPassword) => onChange({ ...draft, appPassword })}
-        isEdit={isEdit} alreadyConnected={alreadyConnected} disabled={disabled}
-      />
+    <div className="space-y-6">
+      {isEdit ? (
+        <ConnectedAppPasswordCard
+          accountEmail={accountEmail} connectionStatus={connectionStatus}
+          alreadyConnected={alreadyConnected} draft={draft} onChange={onChange} disabled={disabled}
+        />
+      ) : (
+        <EmailAccountCredentialInputs
+          accountEmail={draft.accountEmail} appPassword={draft.appPassword}
+          onAccountEmailChange={(nextEmail) => onChange({ ...draft, accountEmail: nextEmail })}
+          onAppPasswordChange={(appPassword) => onChange({ ...draft, appPassword })}
+          isEdit={false} alreadyConnected={false} disabled={disabled}
+        />
+      )}
+
       <PolicyRadioGroup
-        label={community_bots_email_outbound_policy_label({ botName })}
+        label={m.community_bots_email_outbound_policy_label({ botName })}
         name="email-outbound-policy"
         value={draft.outboundPolicy}
         options={getOutboundOptions()}
@@ -433,52 +483,50 @@ export function BotEmailTriggerFields({
         testIdFor={tid.botEmailOutboundPolicy}
         onChange={(outboundPolicy) => onChange({ ...draft, outboundPolicy })}
       />
-      <div className="space-y-4">
-        <div className="space-y-1.5">
-          <Label htmlFor="bot-email-allowed-senders">
-            {community_bots_email_allowed_senders_label()}
-          </Label>
-          <Textarea
-            id="bot-email-allowed-senders" data-testid={tid.botEmailAllowedSendersInput}
-            rows={2} value={draft.allowedSendersText} spellCheck={false} disabled={disabled}
-            placeholder={draft.accountEmail.trim() || community_bots_email_address_placeholder()}
-            className="font-mono text-xs"
-            onChange={(event) => onChange({ ...draft, allowedSendersText: event.target.value })}
-          />
-          <p className="text-xs leading-5 text-muted-foreground">
-            {community_bots_email_allowed_senders_hint()}
-          </p>
-        </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="bot-email-folder">
-            {community_bots_email_folder_label()}
-          </Label>
-          <Input
-            id="bot-email-folder"
-            data-testid={tid.botEmailFolderInput}
-            className={control}
-            value={draft.folderOrLabel}
-            maxLength={EMAIL_FOLDER_MAX_LENGTH}
-            placeholder={home_preview_inbox()}
-            autoComplete="off"
-            disabled={disabled}
-            onChange={(event) => onChange({ ...draft, folderOrLabel: event.target.value })}
-          />
-          <p className="text-xs leading-5 text-muted-foreground">
-            {community_bots_email_folder_hint()}
-          </p>
-        </div>
-
-        <PolicyRadioGroup
-          label={community_bots_email_read_scope_label({ botName })}
-          name="email-read-scope"
-          value={draft.readScope}
-          options={getReadScopeOptions()}
-          disabled={disabled}
-          testIdFor={tid.botEmailReadScope}
-          onChange={(readScope) => onChange({ ...draft, readScope })}
+      <div className="flex flex-col gap-2">
+        <DisclosureToggle
+          open={filtersOpen} onToggle={() => setFiltersOpen((open) => !open)}
+          label={m.community_bots_trigger_mail_filters_and_name()} summary={formatMailFiltersSummary(draft)}
         />
+        {filtersOpen ? (
+          <div className="space-y-4 pt-1">
+            {nameField}
+            <div className="space-y-1.5">
+              <Label htmlFor="bot-email-allowed-senders">{m.community_bots_email_allowed_senders_label()}</Label>
+              <Textarea
+                id="bot-email-allowed-senders" data-testid={tid.botEmailAllowedSendersInput}
+                rows={2} value={draft.allowedSendersText} spellCheck={false} disabled={disabled}
+                placeholder={accountEmail} className="font-mono text-xs"
+                onChange={(event) => onChange({ ...draft, allowedSendersText: event.target.value })}
+              />
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {m.community_bots_email_allowed_senders_hint()}
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="bot-email-folder">{m.community_bots_email_folder_label()}</Label>
+              <Input
+                id="bot-email-folder" data-testid={tid.botEmailFolderInput} className={control}
+                value={draft.folderOrLabel} maxLength={EMAIL_FOLDER_MAX_LENGTH} placeholder={m.home_preview_inbox()}
+                autoComplete="off" disabled={disabled}
+                onChange={(event) => onChange({ ...draft, folderOrLabel: event.target.value })}
+              />
+              <p className="text-xs leading-relaxed text-muted-foreground">{m.community_bots_email_folder_hint()}</p>
+            </div>
+
+            <PolicyRadioGroup
+              label={m.community_bots_email_read_scope_label({ botName })}
+              name="email-read-scope"
+              value={draft.readScope}
+              options={getReadScopeOptions()}
+              disabled={disabled}
+              testIdFor={tid.botEmailReadScope}
+              onChange={(readScope) => onChange({ ...draft, readScope })}
+            />
+          </div>
+        ) : null}
       </div>
     </div>
   )

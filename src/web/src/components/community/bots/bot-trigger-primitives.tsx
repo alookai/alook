@@ -111,12 +111,14 @@ export function DisclosureToggle({
   open,
   onToggle,
   label,
+  summary,
   testId,
   compact = false,
 }: {
   open: boolean
   onToggle: () => void
   label: string
+  summary?: string
   testId?: string
   compact?: boolean
 }) {
@@ -129,9 +131,9 @@ export function DisclosureToggle({
       aria-expanded={open}
       onClick={onToggle}
       className={cn(
-        "-ml-2 h-auto min-h-7 w-fit max-w-full items-start justify-start gap-1.5 px-2 text-left "
+        "-ml-2 h-auto w-fit max-w-full items-start justify-start gap-1.5 px-2 text-left "
           + "text-xs leading-snug whitespace-normal text-muted-foreground hover:text-foreground",
-        compact ? "py-1" : "py-1.5",
+        compact ? "min-h-11 py-2 sm:min-h-7 sm:py-1" : "min-h-11 py-2.5 sm:min-h-8 sm:py-1.5",
       )}
     >
       <ChevronDown
@@ -141,7 +143,10 @@ export function DisclosureToggle({
           open ? "rotate-0" : "-rotate-90",
         )}
       />
-      {label}
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className={summary ? "font-medium text-foreground" : undefined}>{label}</span>
+        {summary ? <span className="text-muted-foreground">{summary}</span> : null}
+      </span>
     </Button>
   )
 }
