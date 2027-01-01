@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import { DECISION_CARD_MAX_MENTIONS, parseRef } from "@alook/shared";
+import { ALOOK_PAGE_TYPES, DECISION_CARD_MAX_MENTIONS, parseRef } from "@alook/shared";
 import {
   OWNER_AUTH_CLOCK_SKEW_MS, OWNER_AUTH_MSG_DOMAIN, OWNER_DEVICE_CERT_MAX_TTL_MS,
   OWNER_UNVERIFIED_TAG, OwnerMessageAuthEmbedSchema, buildOwnerSigningInput,
@@ -36,7 +36,7 @@ const TAG_FENCE_RE = /\[(\s*\/?\s*(?:server|unverified)\s*)\]/gi;
 const SAFE_ATTACHMENT_MIME_RE =
   /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}(?:;[ \t]*charset=[a-z0-9._-]+)?$/i;
 const FORUM_HINT_RE = /^This is a forum post, please reply in (\/[^\r\n\t\x00-\x1f]{1,180})\.$/;
-const VALID_PAGE_TYPES = new Set(["docs", "doc", "slides", "dashboard", "page", "html"]);
+const VALID_PAGE_TYPES = new Set<string>([...ALOOK_PAGE_TYPES, "doc", "html"]);
 const foldAsciiLower = (value: string): string =>
   value.replace(/[A-Z]/g, (c) => c.toLowerCase());
 const ALLOWED_HISTORY_OUTER_KEYS = new Set([

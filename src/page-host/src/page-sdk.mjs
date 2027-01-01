@@ -207,11 +207,6 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
     return connectRoom(qs(opts, ["room", "name", "maxPlayers"]), roomGen, false, false);
   }
   var kvW = function(body) { return liveFetch(KV, body).then(function(d) { return d.value; }); };
-  function addSub(set, cb) {
-    if (typeof cb !== "function") return function() {};
-    set.add(cb);
-    return function() { set.delete(cb); };
-  }
   window.alook = Object.freeze({
     __v: 1, ready: ready,
     send: function(opts) { return call("send", { text: typeof opts === "string" ? opts : (opts && opts.text) }); },
@@ -231,10 +226,16 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
       join: roomJoin, leave: roomLeave,
       send: function(t, p) { return roomConn ? roomConn.send({ t: "send", type: String(t), payload: p }) : false; },
       setState: function(patch) { return roomConn ? roomConn.send({ t: "setState", patch: patch }) : false; },
-      onEvent: function(cb) { return addSub(roomSubs, cb); },
+      onEvent: function(cb) {
+        if (typeof cb !== "function") return function() {};
+        roomSubs.add(cb);
+        return function() { roomSubs.delete(cb); };
+      },
     }),
     scores: Object.freeze({
-      submit: function(score, o) { return liveFetch(SCORES, Object.assign({ score: score }, o), false, true); },
+      submit: function(score, o) {
+        return liveFetch(SCORES, Object.assign({}, o, { score: score }), false, true);
+      },
       top: function(o) {
         var q = qs(o, ["board", "limit"]);
         return liveFetch(q ? SCORES + "?" + q : SCORES).then(function(d) { return d.entries || []; });

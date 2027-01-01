@@ -897,7 +897,7 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
       setTimeout: (...a) => globalThis.setTimeout(...a), clearTimeout: (...a) => globalThis.clearTimeout(...a),
       setInterval: (...a) => globalThis.setInterval(...a), clearInterval: (...a) => globalThis.clearInterval(...a),
       fetch: async (_url, init) => {
-        seenHeaders.push(init?.headers);
+        seenHeaders.push({ headers: init?.headers, body: init?.body });
         return {
           ok: true, status: 200,
           json: async () => (init?.method === "POST"
@@ -930,9 +930,10 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     await expect(cancelledJoin).rejects.toMatchObject({ code: "ROOM_CANCELLED" });
     expect(sdkSockets).toHaveLength(beforeSockCount);
     unsub();
-    expect(await win.alook.scores.submit(42, { board: "b1", name: "A", meta: { k: 1 } }))
+    expect(await win.alook.scores.submit(42, { board: "b1", name: "A", meta: { k: 1 }, score: 999 }))
       .toMatchObject({ score: 42, improved: true });
-    expect(seenHeaders[0]["x-alook-vid"]).toBe("vid_sdk_999999");
+    expect(seenHeaders[0].headers["x-alook-vid"]).toBe("vid_sdk_999999");
+    expect(JSON.parse(seenHeaders[0].body).score).toBe(42);
     expect(await win.alook.scores.top({ board: "b1", limit: 5 })).toEqual([{ name: "A", score: 42 }]);
   });
 });

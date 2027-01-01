@@ -30,7 +30,7 @@ const ALOOK_STATIC_HTML_PAGE_KINDS = ["page", "game"] as const;
 export type AlookStaticHtmlPageKind = (typeof ALOOK_STATIC_HTML_PAGE_KINDS)[number];
 export const ALOOK_DOC_PAGE_KINDS = ["docs", "slides", "dashboard"] as const;
 export type AlookDocPageKind = (typeof ALOOK_DOC_PAGE_KINDS)[number];
-const ALOOK_PAGE_TYPES = [...ALOOK_STATIC_HTML_PAGE_KINDS, ...ALOOK_DOC_PAGE_KINDS] as const;
+export const ALOOK_PAGE_TYPES = [...ALOOK_STATIC_HTML_PAGE_KINDS, ...ALOOK_DOC_PAGE_KINDS] as const;
 export type AlookPageType = (typeof ALOOK_PAGE_TYPES)[number];
 export const PageTypeSchema = z.enum(ALOOK_PAGE_TYPES);
 export function isStaticHtmlPageType(type: string): type is AlookStaticHtmlPageKind {

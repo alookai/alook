@@ -186,7 +186,10 @@ describe("CLI page kv commands", () => {
       ],
       [["page", "upload", "-h"], ["--dashboard", "Dashboard JSON", "no 8/9", "percent uses points", "compareBy", "seriesBy pivots y[0]", "Example:", "--stdin"]],
       [["page", "read", "-h"], ["returns content, title, etag"]],
-      [["page", "write", "-h"], ["--dir", "--if-match", "returns content, title, etag", "preserves Dashboard/HTML title or derives Doc/Slides title from H1"]],
+      [
+        ["page", "write", "-h"],
+        ["--dir", "--if-match", "returns content, title, etag", "preserves Dashboard/HTML/Game title"],
+      ],
       [["page", "kv", "-h"], ["window.alook.kv", "never wake bots", "get", "set", "inc", "del"]],
       [["page", "kv", "get", "-h"], ["--id", "--key", '"entries"']],
       [

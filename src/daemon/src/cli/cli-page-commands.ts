@@ -454,7 +454,11 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       "--cover <image>",
       "optional 16:10 cover image override for --dir HTML/Game updates (preserved when omitted)",
     )
-    .option("--title <title>", "optional updated display title (omitting preserves Dashboard/HTML title or derives Doc/Slides title from H1)")
+    .option(
+      "--title <title>",
+      "optional updated display title "
+        + "(omitting preserves Dashboard/HTML/Game title or derives Doc/Slides title from H1)",
+    )
     .action(async function (this: Command) {
       const opts = this.opts();
       const id = opts.id !== undefined ? String(opts.id).trim() : "";
