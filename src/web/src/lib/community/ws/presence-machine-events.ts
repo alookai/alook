@@ -40,6 +40,7 @@ import {
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { getAccountProtectionEnabled } from "@/lib/owner-auth/egress-stub"
+import { getCachedOwnerSecurityServer } from "@/hooks/community/use-owner-security-inventory"
 import { hasVisibleBotServerCache, isViewerOwnedBotId } from "@/lib/community/bots/bot-cache-lifecycle"
 import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
 import { finishBotSteerAck } from "@/lib/community/analytics/bot-interaction-spans"
@@ -337,13 +338,21 @@ export async function handleMachineUpdated(
   const original = captureMachinesPublication(queryClient)
   let becameOnline = false
   let versionChanged = false
+  let runtimesChanged = false
   let prevOwnerSigEnforced = false
+  let prevPinnedRootKeyId: string | undefined
   const published = await publishMachines(queryClient, original,
     (prev) => {
       const prevMachine = prev?.machines.find((machine) => machine.id === event.machine.id)
       becameOnline = event.machine.status === "online" && prevMachine?.status !== "online"
       versionChanged = Boolean(prevMachine && prevMachine.daemonVersion !== event.machine.daemonVersion)
+      runtimesChanged = Boolean(
+        prevMachine
+        && JSON.stringify(prevMachine.availableRuntimes ?? [])
+          !== JSON.stringify(event.machine.availableRuntimes ?? []),
+      )
       prevOwnerSigEnforced = prevMachine?.ownerSecurity?.ownerSigEnforced === true
+      prevPinnedRootKeyId = prevMachine?.ownerSecurity?.pinnedRootKeyId
       if (!prev) return { machines: [event.machine], complete: false }
       const idx = prev.machines.findIndex((m) => m.id === event.machine.id)
       if (idx === -1) return replaceMachines(prev, [event.machine, ...prev.machines])
@@ -360,10 +369,13 @@ export async function handleMachineUpdated(
   if (queryClient.getQueryCache().get(original.query.queryHash) !== original.query) return
   if (becameOnline) onMachineOnline?.()
   const current = queryClient.getQueryData<MachinesResponse>(original.query.queryKey)
+  const cachedRootKeyId = getCachedOwnerSecurityServer(queryClient)?.inventory?.rootKeyId?.trim() || null
+  const pinnedRootMismatchOrMetadataUpdate =
+    Boolean(cachedRootKeyId && prevPinnedRootKeyId !== cachedRootKeyId)
+    || (!becameOnline && !versionChanged && !runtimesChanged)
   const needsOwnerSecurityRefresh =
-    (becameOnline || versionChanged)
-    && getAccountProtectionEnabled() === true
-    && !prevOwnerSigEnforced
+    getAccountProtectionEnabled() === true
+    && (((becameOnline || versionChanged) && !prevOwnerSigEnforced) || pinnedRootMismatchOrMetadataUpdate)
   if (needsOwnerSecurityRefresh || current?.complete === false || current?.observed === false) {
     void queryClient.invalidateQueries({ queryKey: communityKeys.machines(), exact: true, refetchType: "active" })
   }

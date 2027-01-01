@@ -1,6 +1,7 @@
 import {
   OWNER_ALL_DELEGATABLE_SCOPES, OWNER_AUTH_CTRL_DOMAIN, OWNER_AUTH_EPHEMERAL_MAX_TTL_MS,
   OWNER_AUTH_MSG_DOMAIN, OWNER_AUTH_RENEW_DOMAIN, OWNER_ED25519_PUBKEY_RE,
+  OWNER_PAIR_SESSION_TTL_MS,
   OwnerAuthEnvelopeSchema, base64UrlToBytes, buildOwnerSigningInput, bytesToBase64Url,
   computeOwnerKeyId, computeOwnerPayloadHash, createSpake2Submit, isScopeAllowedByCert,
   verifyOwnerDeviceCert, verifySpake2ConfirmA, type OwnerAuthEnvelope, type OwnerAuthScope,
@@ -10,7 +11,8 @@ import { registerAccountStorageResetListener } from "@/lib/account-storage-reset
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import {
   clearStoredCertHints, emitOwnerAuthRequired, getActiveOwnerUserId, getOwnerAccountEpoch,
-  registerOwnerCacheClearer, rememberActiveOwnerUserId, resetOwnerStubForTest, setDeviceCertHint,
+  hasAuthorizedDeviceCertHint, registerOwnerCacheClearer, rememberActiveOwnerUserId,
+  resetOwnerStubForTest, setDeviceCertHint,
 } from "./egress-stub"
 
 type ApproveFrame = Extract<OwnerDeviceWsFrame, { type: "owner_device:approve" }>
@@ -21,7 +23,8 @@ const DB_NAME = "alook-owner-device-auth"
 const DB_VERSION = 3
 const STORE_NAME = "device_identity"
 const RENEW_WINDOW_MS = 7 * 86_400_000
-const DEFAULT_APPROVAL_TIMEOUT_MS = 180_000
+const DEFAULT_APPROVAL_TIMEOUT_MS = OWNER_PAIR_SESSION_TTL_MS
+export const OWNER_DEVICE_AUTH_BROADCAST_CHANNEL = "alook:owner-device-auth"
 
 type StoredDeviceAuthRecord = {
   deviceId: string; deviceKeyId: string; devicePubKey: string; deviceLabel: string
@@ -60,6 +63,7 @@ type PendingRequest = {
   onWrongCode?: (attemptsLeft: number) => void
   onStatus?: (status: StatusFrame["status"]) => void
   resolve: (outcome: DeviceApprovalOutcome) => void; reject: (err: Error) => void
+  timeoutMs: number; timeoutMessage: string
   timer: ReturnType<typeof setTimeout>
 }
 
@@ -144,12 +148,32 @@ async function idbWrite(op: (store: IDBObjectStore) => void): Promise<void> {
 async function readStoredDeviceRecord(ownerUserId?: string | null): Promise<StoredDeviceAuthRecord | null> {
   const epoch = getOwnerAccountEpoch()
   const key = recordKey(ownerUserId)
-  if (cachedRecordsByKey.has(key)) return cachedRecordsByKey.get(key) ?? null
+  if (cachedRecordsByKey.has(key)) {
+    const hit = cachedRecordsByKey.get(key) ?? null
+    if (hit !== null || !hasAuthorizedDeviceCertHint(ownerUserId)) return hit
+  }
   const rec = await idbGet(key)
   if (epoch !== getOwnerAccountEpoch()) return null
   cachedRecordsByKey.set(key, rec)
   if (rec?.ownerUserId) setDeviceCertHint(rec.ownerUserId, Boolean(rec.cert && rec.ownerRootPubKey))
   return rec
+}
+
+export function invalidateStoredDeviceAuthCache(ownerUserId?: string | null): void {
+  if (ownerUserId === undefined || ownerUserId === null) {
+    cachedRecordsByKey.clear()
+    return
+  }
+  cachedRecordsByKey.delete(recordKey(ownerUserId))
+}
+
+function broadcastCrossTabCertUpdate(ownerUserId: string): void {
+  if (typeof BroadcastChannel === "undefined") return
+  try {
+    const bc = new BroadcastChannel(OWNER_DEVICE_AUTH_BROADCAST_CHANNEL)
+    bc.postMessage({ type: "cert_updated", ownerUserId })
+    bc.close()
+  } catch { /* BroadcastChannel unavailable */ }
 }
 
 async function writeStoredDeviceRecord(rec: StoredDeviceAuthRecord, ownerUserId?: string | null): Promise<void> {
@@ -161,7 +185,9 @@ async function writeStoredDeviceRecord(rec: StoredDeviceAuthRecord, ownerUserId?
   cachedRecordsByKey.set(key, rec)
   if (targetOwner) {
     rememberActiveOwnerUserId(targetOwner)
-    setDeviceCertHint(targetOwner, Boolean(rec.cert && rec.ownerRootPubKey))
+    const hasCert = Boolean(rec.cert && rec.ownerRootPubKey)
+    setDeviceCertHint(targetOwner, hasCert)
+    if (hasCert) broadcastCrossTabCertUpdate(targetOwner)
   }
 }
 
@@ -243,7 +269,7 @@ registerAccountStorageResetListener(() => { void clearAllStoredDeviceAuth() })
 
 function registerPending(
   requestId: string, timeoutMs: number, timeoutMessage: string,
-  meta: Omit<PendingRequest, "resolve" | "reject" | "timer">,
+  meta: Omit<PendingRequest, "resolve" | "reject" | "timer" | "timeoutMs" | "timeoutMessage">,
   resolve: (o: DeviceApprovalOutcome) => void, reject: (e: Error) => void,
 ): void {
   const timer = setTimeout(() => {
@@ -251,7 +277,7 @@ function registerPending(
     reject(new Error(timeoutMessage))
   }, timeoutMs)
   pendingRequests.set(requestId, {
-    ...meta, timer,
+    ...meta, timeoutMs, timeoutMessage, timer,
     resolve: (out) => {
       settlePending(requestId)
       resolve(out)
@@ -372,6 +398,10 @@ async function handleChallengeFrame(frame: ChallengeFrame, req: PendingRequest):
   req.challenge = {
     ownerRootPubKey: frame.ownerRootPubKey, rootKeyId: frame.rootKeyId, pakeA: frame.pakeA,
   }
+  clearTimeout(req.timer)
+  req.timer = setTimeout(() => {
+    req.reject(new Error(req.timeoutMessage))
+  }, req.timeoutMs)
   req.onChallenge?.({
     requestId: frame.requestId, ownerRootPubKey: frame.ownerRootPubKey,
     rootKeyId: frame.rootKeyId, pakeA: frame.pakeA, desktopLabel: frame.desktopLabel,
@@ -423,6 +453,10 @@ async function handleApproveFrame(frame: ApproveFrame, req: PendingRequest): Pro
     { ...rec, ownerUserId: frame.cert.ownerUserId, ownerRootPubKey: expectedRoot, cert: frame.cert, minRevocationRev },
     frame.cert.ownerUserId,
   )
+  try {
+    const persist = typeof navigator !== "undefined" ? navigator.storage?.persist : undefined
+    if (typeof persist === "function") void persist.call(navigator.storage).catch(() => {})
+  } catch { /* sandboxed WebView */ }
   req.resolve({ cert: frame.cert, ownerRootPubKey: expectedRoot, minRevocationRev })
 }
 

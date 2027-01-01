@@ -18,6 +18,7 @@ import { errors_core_rate_limited } from "#paraglide/messages/errors_core_rate_l
 import { errors_core_sign_in_again } from "#paraglide/messages/errors_core_sign_in_again"
 import { errors_core_timeout } from "#paraglide/messages/errors_core_timeout"
 import { errors_page_needs_update } from "#paraglide/messages/errors_page_needs_update"
+import { OwnerEgressDeniedError } from "@/lib/owner-auth/sign-context"
 
 export {
   AlookApiError as ApiError,
@@ -138,6 +139,9 @@ export function formatApiError(
       kind: "timeout",
       code: "timeout",
     }
+  }
+  if (err instanceof OwnerEgressDeniedError && err.userFacing) {
+    return { message: err.message || fallback, retryable: true, kind: "unknown", code: err.code }
   }
   if (map) {
     const code = getErrorDomainCode(err)

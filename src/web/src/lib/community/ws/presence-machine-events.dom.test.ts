@@ -1876,4 +1876,73 @@ describe("useCommunityWs — machines", () => {
       expect(typingOf("ch:ch_side_b")?.get("bot_main_and_clone")).toBe("AlphaBot")
     },
   )
+
+  it(
+    "P1-3b: handleMachineUpdated invalidates /machines on steady-state ownerSecurity update or pinnedRootKeyId mismatch",
+    async () => {
+      await mountHook({ viewerUserId: "u_me" })
+      const {
+        rememberActiveOwnerUserId,
+        resetOwnerStubForTest,
+        setAccountProtectionEnabled,
+      } = await import("@/lib/owner-auth/egress-stub")
+      const { ownerSecurityServerQueryOptions } = await import("@/hooks/community/use-owner-auth-host-gate")
+      resetOwnerStubForTest()
+      rememberActiveOwnerUserId("u_me")
+      setAccountProtectionEnabled("u_me", true)
+      const oldRoot = "OLDROOTKEYID1234567890"
+      const newRoot = "NEWROOTKEYID0987654321"
+      capturedQueryClient.setQueryData(ownerSecurityServerQueryOptions("u_me").queryKey, {
+        inventory: { rootKeyId: newRoot, rootPubKey: "A".repeat(43), revocationRev: 0, trustedDevices: [] },
+        revocationList: null,
+      })
+      const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+      try {
+        // 1. Steady-state online machine re-bound via CLI (status/version/runtimes unchanged, ownerSigEnforced already true)
+        const base = machine("mach_rebind", "online", {
+          daemonVersion: "1.2.0",
+          availableRuntimes: [{ id: "claude", status: "healthy" }],
+          ownerSecurity: {
+            ownerSig: true,
+            ownerSigEnforced: true,
+            ownerMsgSig: true,
+            pinnedRootKeyId: oldRoot,
+          },
+        })
+        capturedQueryClient.setQueryData<MachinesResponse>(communityKeys.machines(), {
+          machines: [base], complete: true, observed: true,
+        })
+        const { ownerSecurity: _baseSec, ...wsBase } = base
+        await dispatchMachine({
+          type: "community:machine.updated",
+          machine: wsBase,
+        })
+        expect(readInvalidatedKeys(invalidateSpy)).toContain(JSON.stringify(communityKeys.machines()))
+
+        // 2. Routine runtime status change on a machine whose pinnedRootKeyId ALREADY matches does NOT refetch /machines
+        invalidateSpy.mockClear()
+        const matched = {
+          ...base,
+          ownerSecurity: {
+            ownerSig: true,
+            ownerSigEnforced: true,
+            ownerMsgSig: true,
+            pinnedRootKeyId: newRoot,
+          },
+        }
+        capturedQueryClient.setQueryData<MachinesResponse>(communityKeys.machines(), {
+          machines: [matched], complete: true, observed: true,
+        })
+        const { ownerSecurity: _matchedSec, ...wsMatched } = matched
+        await dispatchMachine({
+          type: "community:machine.updated",
+          machine: { ...wsMatched, availableRuntimes: [{ id: "codex", status: "healthy" }] },
+        })
+        expect(readInvalidatedKeys(invalidateSpy)).not.toContain(JSON.stringify(communityKeys.machines()))
+      } finally {
+        invalidateSpy.mockRestore()
+        resetOwnerStubForTest()
+      }
+    },
+  )
 })

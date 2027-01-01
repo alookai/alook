@@ -8,7 +8,7 @@ import { webSdk } from "@/lib/alook-sdk"
 import { getErrorMessage } from "@/lib/api/client"
 import { formatTauriCommandError } from "@/lib/community/native-error-messages"
 import { isApiErrorCode } from "@/lib/errors"
-import { fetchOwnerSecurityServer } from "@/hooks/community/use-owner-security-inventory"
+import { resolveVerifiedOwnerRoot } from "@/hooks/community/use-owner-security-inventory"
 import {
   getAccountProtectionEnabled,
   subscribeAccountProtection,
@@ -112,32 +112,15 @@ export function useDesktopMachinePair({
     queryFn: async ({ signal }) => {
       const token = origin.begin().token
       origin.assert(token)
-      const server = await fetchOwnerSecurityServer(queryClient, token.viewerId)
+      const verified = await resolveVerifiedOwnerRoot(queryClient, token.viewerId)
       origin.assert(token)
       if (signal.aborted) throw new DOMException("Cancelled owner key lookup", "AbortError")
-      const rootPubKey = server?.inventory?.rootKeyId ? (server.inventory.rootPubKey ?? null) : null
-      if (!rootPubKey) return { pubKey: null, ownerHandle: null }
-      const [signerMod, deviceMod] = await Promise.all([
-        import("@/lib/owner-auth/owner-signer"),
-        import("@/lib/owner-auth/device-auth"),
-      ])
+      if (!verified) return { pubKey: null, ownerHandle: null }
+      const signerMod = await import("@/lib/owner-auth/owner-signer")
       origin.assert(token)
       if (signal.aborted) throw new DOMException("Cancelled owner key lookup", "AbortError")
-      const [desktopState, storedDevice] = await Promise.all([
-        signerMod.getDesktopOwnerState().catch(() => null),
-        deviceMod.getStoredDeviceAuth(token.viewerId).catch(() => null),
-      ])
-      origin.assert(token)
-      if (signal.aborted) throw new DOMException("Cancelled owner key lookup", "AbortError")
-      const verifiedRootPubKey =
-        desktopState?.isPrimary && desktopState.rootPubKey === rootPubKey
-          ? desktopState.rootPubKey
-          : storedDevice?.cert && storedDevice.ownerRootPubKey === rootPubKey
-            ? storedDevice.ownerRootPubKey
-            : null
-      if (!verifiedRootPubKey) return { pubKey: null, ownerHandle: null }
       return {
-        pubKey: verifiedRootPubKey,
+        pubKey: verified.rootPubKey,
         ownerHandle: signerMod.resolveCurrentOwnerHandle(token.viewerId) ?? null,
       }
     },

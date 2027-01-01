@@ -31,6 +31,11 @@ import {
 } from "#paraglide/messages/community_machines_protection_tip_update"
 import { community_machines_accounts_dialog_title } from "#paraglide/messages/community_machines_accounts_dialog_title"
 import { community_machines_action_restart } from "#paraglide/messages/community_machines_action_restart"
+import {
+  community_machines_pair_copy_command_tooltip,
+} from "#paraglide/messages/community_machines_pair_copy_command_tooltip"
+import { community_machines_rebind_desc } from "#paraglide/messages/community_machines_rebind_desc"
+import { community_machines_rebind_title } from "#paraglide/messages/community_machines_rebind_title"
 import { community_machines_runtime_error_detail } from "#paraglide/messages/community_machines_runtime_error_detail"
 import { community_machines_runtime_error_title } from "#paraglide/messages/community_machines_runtime_error_title"
 import { community_machines_state_disconnecting } from "#paraglide/messages/community_machines_state_disconnecting"
@@ -41,6 +46,7 @@ import { PresenceStatus } from "../presence-status"
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react"
 import { ArrowUp, Check, Copy, Monitor, MoreVertical, Shield, ShieldAlert } from "@/components/icons/lucide"
 import { isPresenceOnline, resolveMachineAccountPoolId } from "@alook/shared"
+import { OWNER_ED25519_PUBKEY_RE } from "@alook/shared/owner-auth"
 import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
 import { Alert } from "@/components/ui/alert"
@@ -48,6 +54,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { useTransientState } from "@/hooks/use-transient-state"
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -55,6 +62,7 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu"
 import { toast } from "sonner"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { cn } from "@/lib/utils"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { timeAgo } from "@/lib/time"
@@ -74,6 +82,7 @@ import {
   useMachineAccounts,
   type UseMachineAccountsResult,
 } from "@/hooks/community/use-machine-accounts"
+import type { VerifiedOwnerRoot } from "@/hooks/community/use-owner-security-inventory"
 import { overlayLoad } from "@/lib/overlay-load"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useCommunityPreviewNavigation } from "../shell/community-preview-navigation"
@@ -98,6 +107,15 @@ function formatMachinePlatform(platform?: string | null, arch?: string | null): 
   return [os, cpu].filter(Boolean).join(" · ")
 }
 
+const SAFE_MACHINE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+
+export function buildOwnerRebindCommand(machineId: string, ownerRootPubKey: string): string | null {
+  const cleanId = machineId.trim()
+  const cleanPubKey = ownerRootPubKey.trim()
+  if (!SAFE_MACHINE_ID_RE.test(cleanId) || !OWNER_ED25519_PUBKEY_RE.test(cleanPubKey)) return null
+  return `npx --yes @alook/daemon@latest daemon trust-owner --id ${cleanId} -- ${cleanPubKey}`
+}
+
 interface MachineCardProps {
   machine: MachineWithOptionalCapabilities
   onDelete: () => void
@@ -110,6 +128,7 @@ interface MachineCardProps {
   onRefresh?: () => void
   refreshing?: boolean
   suppressEmptyRuntimeNotice?: boolean
+  verifiedOwnerRoot?: VerifiedOwnerRoot | null
   latestRuntimeVersions?: Readonly<Record<string, string | null>>
   onTriggerRuntimeUpdate?: (input: RuntimeUpdateTarget) => unknown | Promise<unknown>
   onTriggerMachineRuntimeUpdates?: (machineId: string, runtimeIds: readonly string[]) => unknown | Promise<unknown>
@@ -193,23 +212,36 @@ function MachineCardBody({
   onRefresh,
   refreshing = false,
   suppressEmptyRuntimeNotice = false,
+  verifiedOwnerRoot = null,
   latestRuntimeVersions,
   onTriggerRuntimeUpdate,
   onTriggerMachineRuntimeUpdates,
   accounts,
 }: MachineCardProps & { accounts?: UseMachineAccountsResult }) {
   const [copiedFixPrompt, setCopiedFixPrompt] = useState(false)
+  const [copiedRebindCommand, setCopiedRebindCommand] = useTransientState<boolean>(2000, machine.id)
   const [updatingClis, setUpdatingClis] = useState(false)
   const [manageAccountsOpen, setManageAccountsOpen] = useState(false)
   const [selectedAccountRuntimeId, setSelectedAccountRuntimeId] = useState<string | undefined>(undefined)
   const isOnline = isPresenceOnline(machine.status)
   const ownerSecurity = machine.ownerSecurity
-  const protectionEnabled = useSyncExternalStore(
+  const protectionState = useSyncExternalStore(
     subscribeAccountProtection,
-    () => getAccountProtectionEnabled() === true,
-    () => false,
+    () => getAccountProtectionEnabled(),
+    () => undefined,
   )
-  const badgeStatus = !isOnline || !ownerSecurity
+  const protectionEnabled = protectionState === true
+  const hasPinnedRoot = Boolean(ownerSecurity?.pinnedRootKeyId)
+  const rootMismatch = Boolean(
+    hasPinnedRoot
+    && verifiedOwnerRoot
+    && ownerSecurity?.pinnedRootKeyId !== verifiedOwnerRoot.rootKeyId,
+  )
+  const rootPendingOrUnverified = Boolean(hasPinnedRoot && protectionState !== false && !verifiedOwnerRoot)
+  const rebindCommand = rootMismatch && verifiedOwnerRoot
+    ? buildOwnerRebindCommand(machine.id, verifiedOwnerRoot.rootPubKey)
+    : null
+  const badgeStatus = rebindCommand || rootMismatch || rootPendingOrUnverified || !isOnline || !ownerSecurity
     ? null
     : ownerSecurity.ownerSig && ownerSecurity.ownerSigEnforced
       ? "protected"
@@ -284,6 +316,21 @@ function MachineCardBody({
       await copyTextToClipboard(prompt)
       setCopiedFixPrompt(true)
     } catch {
+      toast.error(m.community_messages_copy_failed())
+    }
+  }
+  const copyRebindCommand = async () => {
+    if (!rebindCommand) return
+    const trackCopy = (outcome: "ok" | "error", errorCode?: string) => trackAnalyticsEvent({
+      kind: "interaction", name: "owner_security.machine_rebind_copy", surface: "machines",
+      outcome, ...(errorCode ? { errorCode } : {}),
+    })
+    try {
+      await copyTextToClipboard(rebindCommand)
+      setCopiedRebindCommand(true)
+      trackCopy("ok")
+    } catch {
+      trackCopy("error", "copy_failed")
       toast.error(m.community_messages_copy_failed())
     }
   }
@@ -493,6 +540,31 @@ function MachineCardBody({
           </DropdownMenu>
         </div>
       </div>
+      {rebindCommand && (
+        <Alert
+          variant="warning"
+          compact
+          className="flex-col items-stretch sm:flex-row sm:items-center"
+          icon={<ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden="true" />}
+          title={community_machines_rebind_title()}
+          action={(
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full shrink-0 gap-1.5 text-xs sm:w-auto"
+              onClick={() => void copyRebindCommand()}
+            >
+              {copiedRebindCommand ? <Check className="size-3" aria-hidden /> : <Copy className="size-3" aria-hidden />}
+              <span>
+                {copiedRebindCommand ? common_state_copied() : community_machines_pair_copy_command_tooltip()}
+              </span>
+            </Button>
+          )}
+        >
+          {community_machines_rebind_desc()}
+        </Alert>
+      )}
       {!isOnline && !refreshing && !updating && (
         <div className="flex justify-end">
           <Button

@@ -13,11 +13,14 @@ import { signOut } from "@/lib/auth-client"
 import { openExternalLink } from "@/lib/external-link"
 import * as deviceAuth from "@/lib/owner-auth/device-auth"
 import {
+  OWNER_DEVICE_CERT_HINT_PREFIX,
   getActiveOwnerWsSender,
   getDesktopRole,
   hasAuthorizedDeviceCertHint,
   onOwnerAuthRequired,
+  onOwnerSecurityChanged,
   setDesktopRole,
+  syncCrossTabDeviceCertHint,
   type OwnerAuthRequiredEvent,
 } from "@/lib/owner-auth/egress-stub"
 import * as ownerSigner from "@/lib/owner-auth/owner-signer"
@@ -261,8 +264,64 @@ export function useOwnerDeviceAuthHost(
       })
     }
 
+    const syncFromSiblingTab = () => {
+      if (!isLive()) return
+      syncCrossTabDeviceCertHint(viewerId)
+      deviceAuth.invalidateStoredDeviceAuthCache(viewerId)
+      if (!hasAuthorizedDeviceCertHint(viewerId)) return
+      void deviceAuth.getStoredDeviceAuth(viewerId).then((local) => {
+        if (!isLive() || !deviceAuth.isStoredDeviceCertUnexpired(local)) return
+        cur.handle?.cancel()
+        cur.handle = null
+        setRequester(null)
+        void qc.invalidateQueries(invQuery())
+      }).catch(() => {})
+    }
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === null || ev.key === `${OWNER_DEVICE_CERT_HINT_PREFIX}${viewerId}`) {
+        syncFromSiblingTab()
+      }
+    }
+    let bc: BroadcastChannel | null = null
+    if (typeof window !== "undefined") window.addEventListener("storage", onStorage)
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        bc = new BroadcastChannel(deviceAuth.OWNER_DEVICE_AUTH_BROADCAST_CHANNEL)
+        bc.onmessage = (ev: MessageEvent<{ type?: unknown; ownerUserId?: unknown }>) => {
+          if (ev.data?.type === "cert_updated" && ev.data.ownerUserId === viewerId) {
+            syncFromSiblingTab()
+          }
+        }
+      } catch { bc = null }
+    }
+
     const unsubs = [
       onOwnerAuthRequired(promptAuth),
+      onOwnerSecurityChanged((event) => {
+        if (!isLive()) return
+        if (!event.protectionEnabled) {
+          cur.handle?.cancel()
+          cur.handle = null
+          setRequester(null)
+          return
+        }
+        if (ownerSigner.isDesktopOwnerAuthAvailable()) {
+          cur.switchedDesktopFor = null
+          setDesktopRole(viewerId, null)
+          void inv.refreshDesktopPrimaryAndCrl(
+            qc,
+            isLive,
+            (main) => {
+              if (cur.switchedDesktopFor !== cur.viewerId && !cur.req) {
+                setRequester(makeRequesterState("confirm", main, true))
+              }
+            },
+            inv.syncDesktopInventorySnapshot,
+            viewerId,
+            { forceFresh: true },
+          )
+        }
+      }),
       ownerSigner.subscribeOwnerDeviceFrames((frame) => {
         if (!ownerSigner.isDesktopOwnerAuthAvailable()) return
         if (frame.type === "owner_device:reject") {
@@ -397,6 +456,8 @@ export function useOwnerDeviceAuthHost(
     return () => {
       active = false
       promptRef.current = null
+      if (typeof window !== "undefined") window.removeEventListener("storage", onStorage)
+      bc?.close()
       unsubs.forEach((fn) => fn())
       cur.handle?.cancel()
       cur.handle = null

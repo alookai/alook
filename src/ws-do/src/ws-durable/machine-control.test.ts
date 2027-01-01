@@ -1215,6 +1215,7 @@ describe("on-demand model discovery dispatch", () => {
         priorDaemonVersion: "",
       })
       const { durable, ws } = createConnectedMachineDO({ userId: "u_1", machineId: "cm_1" })
+      const pinnedRootKeyId = "P".repeat(22)
       await durable.webSocketMessage(
         ws as never,
         JSON.stringify({
@@ -1225,12 +1226,57 @@ describe("on-demand model discovery dispatch", () => {
             OWNER_SIG_VERIFY_CAPABILITY,
             OWNER_SIG_ENFORCED_CAPABILITY,
           ],
+          pinnedRootKeyId,
           runningAgents: [],
         }),
       )
       const attachment = ws.deserializeAttachment() as { ownerSig?: boolean; ownerSigEnforced?: boolean }
       expect(attachment.ownerSig).toBe(true)
       expect(attachment.ownerSigEnforced).toBe(true)
+      const readyMeta = mockUpsertMachineByMachineId.mock.calls.at(-1)?.[3] as {
+        metadata?: string
+      } | undefined
+      const meta = readyMeta?.metadata ? JSON.parse(readyMeta.metadata) : null
+      expect(meta?.ownerSecurity?.pinnedRootKeyId).toBe(pinnedRootKeyId)
+
+      // P1-3b: steady-state online HostReady with changed pinnedRootKeyId broadcasts community:machine.updated
+      const nextRootKeyId = "Q".repeat(22)
+      const prevMeta = JSON.stringify({
+        ownerSecurity: { ownerSig: true, ownerSigEnforced: true, ownerMsgSig: true, pinnedRootKeyId },
+      })
+      const nextMeta = JSON.stringify({
+        ownerSecurity: { ownerSig: true, ownerSigEnforced: true, ownerMsgSig: true, pinnedRootKeyId: nextRootKeyId },
+      })
+      mockStubFetch.mockClear()
+      mockUpsertMachineByMachineId.mockResolvedValueOnce({
+        machine: { id: "cm_1", userId: "u_1", status: "online", availableRuntimes: [], metadata: nextMeta },
+        priorStatus: "online",
+        priorAvailableRuntimes: [],
+        priorDaemonVersion: "",
+        priorMetadata: prevMeta,
+      })
+      await durable.webSocketMessage(
+        ws as never,
+        JSON.stringify({
+          type: "ready",
+          runtimeReport: [],
+          capabilities: [
+            CONTROL_HEARTBEAT_CAPABILITY,
+            OWNER_SIG_VERIFY_CAPABILITY,
+            OWNER_SIG_ENFORCED_CAPABILITY,
+          ],
+          pinnedRootKeyId: nextRootKeyId,
+          runningAgents: [],
+        }),
+      )
+      const pushedBodies = await Promise.all(
+        mockStubFetch.mock.calls.map(async (call) => {
+          const arg = call[0]
+          if (arg instanceof Request) return arg.clone().text()
+          return String((call[1] as { body?: unknown } | undefined)?.body ?? "")
+        }),
+      )
+      expect(pushedBodies.some((body) => body.includes("community:machine.updated"))).toBe(true)
     })
 
     it("strips ownerAuth for N-1/pre-ready daemons while forwarding intact to modern daemons", async () => {

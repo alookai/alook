@@ -4,7 +4,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { OWNER_ALL_DELEGATABLE_SCOPES } from "@alook/shared/owner-auth"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { createOwnerKeyFixture, type OwnerKeyFixture } from "@/test/owner-auth-fixtures"
-import { clearDesktopOwnerAuthCaches, resetOwnerStubForTest } from "@/lib/owner-auth/egress-stub"
+import {
+  clearDesktopOwnerAuthCaches,
+  resetOwnerStubForTest,
+  setAccountProtectionEnabled,
+} from "@/lib/owner-auth/egress-stub"
 import {
   dispatchIncomingOwnerSecurityBlockFrame,
   resetOwnerSecurityBlocks,
@@ -17,8 +21,10 @@ import {
   inferTrustedDeviceKind,
   refreshDesktopPrimaryAndCrl,
   resolveDesktopViewerRole,
+  resolveVerifiedOwnerRoot,
   syncDesktopInventorySnapshot,
   useOwnerSecurityInventory,
+  useVerifiedOwnerRoot,
   type TrustedDeviceItem,
 } from "@/hooks/community/use-owner-security-inventory"
 import {
@@ -888,5 +894,142 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     expect(mainView.queryByRole("button", { name: "Approve device" })).toBeNull()
     mainView.unmount()
     resetOwnerSecurityBlocks()
+  })
+
+  it("#12 resolveVerifiedOwnerRoot enforces zero-trust verification against server forgery", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const forgedPub = "F".repeat(43)
+    const now = Date.now()
+
+    // 1. Forged server rootPubKey mismatching local primary Desktop -> returns null (never trusts server)
+    mocks.isTauri = true
+    mocks.isDesktop = true
+    mocks.desktopAvailable = true
+    mocks.apiFetch.mockResolvedValueOnce({
+      inventory: { rootKeyId: primaryKey.keyId, rootPubKey: forgedPub, revocationRev: 0, trustedDevices: [] },
+      revocationList: null,
+    })
+    mocks.getDesktopOwnerState.mockResolvedValueOnce({
+      ownerUserId: "u-1", rootKeyId: primaryKey.keyId, rootPubKey: primaryKey.pubKey, isPrimary: true,
+      revocationRev: 0, trustedDevices: [],
+    })
+    mocks.getStoredDeviceAuth.mockResolvedValueOnce(null)
+    expect(await resolveVerifiedOwnerRoot(qc, "u-1")).toBeNull()
+
+    // 2. Main Computer Desktop matching server root -> returns verified root
+    qc.clear()
+    mocks.apiFetch.mockResolvedValueOnce({
+      inventory: { rootKeyId: primaryKey.keyId, rootPubKey: primaryKey.pubKey, revocationRev: 0, trustedDevices: [] },
+      revocationList: null,
+    })
+    mocks.getDesktopOwnerState.mockResolvedValueOnce({
+      ownerUserId: "u-1", rootKeyId: primaryKey.keyId, rootPubKey: primaryKey.pubKey, isPrimary: true,
+      revocationRev: 0, trustedDevices: [],
+    })
+    mocks.getStoredDeviceAuth.mockResolvedValueOnce(null)
+    expect(await resolveVerifiedOwnerRoot(qc, "u-1")).toEqual({
+      rootKeyId: primaryKey.keyId,
+      rootPubKey: primaryKey.pubKey,
+    })
+
+    // 3. Paired Web/Mobile device cert matching server root -> returns verified root via useVerifiedOwnerRoot
+    qc.clear()
+    mocks.isTauri = false
+    mocks.isDesktop = false
+    mocks.desktopAvailable = false
+    setAccountProtectionEnabled("u-1", true)
+    mocks.apiFetch.mockResolvedValueOnce({
+      inventory: { rootKeyId: primaryKey.keyId, rootPubKey: primaryKey.pubKey, revocationRev: 0, trustedDevices: [] },
+      revocationList: null,
+    })
+    mocks.getStoredDeviceAuth.mockResolvedValueOnce({
+      ownerUserId: "u-1",
+      deviceKeyId: "D".repeat(22),
+      ownerRootPubKey: primaryKey.pubKey,
+      cert: {
+        v: 1, ownerUserId: "u-1", deviceKeyId: "D".repeat(22), devicePubKey: "P".repeat(43),
+        deviceLabel: "Chrome", allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+        issuedAt: now - 1000, expiresAt: now + 86_400_000, enrolledAt: now - 1000,
+        maxLifetimeExp: now + 10 * 86_400_000, issuerKeyId: primaryKey.keyId, issuerSig: "S".repeat(86),
+      },
+    })
+    function ProbeRoot() {
+      const root = useVerifiedOwnerRoot("u-1", true)
+      return <div data-testid="verified-root">{root?.rootKeyId ?? "none"}</div>
+    }
+    const probeView = render(
+      <QueryClientProvider client={qc}><ProbeRoot /></QueryClientProvider>,
+    )
+    await waitFor(() => expect(probeView.getByTestId("verified-root").textContent).toBe(primaryKey.keyId))
+    // Disabling protection immediately returns null instead of stale cached root
+    act(() => { setAccountProtectionEnabled("u-1", false) })
+    await waitFor(() => expect(probeView.getByTestId("verified-root").textContent).toBe("none"))
+    probeView.unmount()
+
+    // 4. Empty server inventory -> returns null cleanly
+    qc.clear()
+    mocks.apiFetch.mockResolvedValueOnce({
+      inventory: { rootKeyId: null, revocationRev: 0, trustedDevices: [] },
+      revocationList: null,
+    })
+    expect(await resolveVerifiedOwnerRoot(qc, "u-1")).toBeNull()
+
+    // 5. P0-1: cross-account Desktop Keychain root (ownerUserId !== viewerId) -> rejected (null)
+    qc.clear()
+    mocks.isTauri = true
+    mocks.isDesktop = true
+    mocks.desktopAvailable = true
+    mocks.apiFetch.mockResolvedValueOnce({
+      inventory: { rootKeyId: primaryKey.keyId, rootPubKey: primaryKey.pubKey, revocationRev: 0, trustedDevices: [] },
+      revocationList: null,
+    })
+    mocks.getDesktopOwnerState.mockResolvedValueOnce({
+      ownerUserId: "u-acct-A", rootKeyId: primaryKey.keyId, rootPubKey: primaryKey.pubKey, isPrimary: true,
+      revocationRev: 0, trustedDevices: [],
+    })
+    mocks.getStoredDeviceAuth.mockResolvedValueOnce(null)
+    expect(await resolveVerifiedOwnerRoot(qc, "u-acct-B")).toBeNull()
+
+    // 6. P0-1: wrong ownerUserId or expired IDB cert -> rejected (null)
+    qc.clear()
+    mocks.isTauri = false
+    mocks.isDesktop = false
+    mocks.desktopAvailable = false
+    mocks.apiFetch.mockResolvedValue({
+      inventory: { rootKeyId: primaryKey.keyId, rootPubKey: primaryKey.pubKey, revocationRev: 0, trustedDevices: [] },
+      revocationList: null,
+    })
+    mocks.getStoredDeviceAuth.mockResolvedValueOnce({
+      ownerUserId: "u-acct-A",
+      deviceKeyId: "D".repeat(22),
+      ownerRootPubKey: primaryKey.pubKey,
+      cert: {
+        v: 1, ownerUserId: "u-acct-A", deviceKeyId: "D".repeat(22), devicePubKey: "P".repeat(43),
+        deviceLabel: "Chrome", allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+        issuedAt: now - 1000, expiresAt: now + 86_400_000, enrolledAt: now - 1000,
+        maxLifetimeExp: now + 10 * 86_400_000, issuerKeyId: primaryKey.keyId, issuerSig: "S".repeat(86),
+      },
+    })
+    expect(await resolveVerifiedOwnerRoot(qc, "u-acct-B")).toBeNull()
+
+    qc.clear()
+    mocks.getStoredDeviceAuth.mockResolvedValueOnce({
+      ownerUserId: "u-1",
+      deviceKeyId: "D".repeat(22),
+      ownerRootPubKey: primaryKey.pubKey,
+      cert: {
+        v: 1, ownerUserId: "u-1", deviceKeyId: "D".repeat(22), devicePubKey: "P".repeat(43),
+        deviceLabel: "Chrome", allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+        issuedAt: now - 86_400_000, expiresAt: now - 10_000, enrolledAt: now - 86_400_000,
+        maxLifetimeExp: now + 10 * 86_400_000, issuerKeyId: primaryKey.keyId, issuerSig: "S".repeat(86),
+      },
+    })
+    expect(await resolveVerifiedOwnerRoot(qc, "u-1")).toBeNull()
+
+    // 7. P0-1: empty viewerId with no active owner fails closed without touching /inventory or IDB
+    resetOwnerStubForTest()
+    mocks.apiFetch.mockClear()
+    expect(await resolveVerifiedOwnerRoot(qc, "")).toBeNull()
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
   })
 })

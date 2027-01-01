@@ -1,6 +1,7 @@
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/session-account"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { ApiError, CommunityResourceError, isApiErrorCode, UnauthorizedError, type ApiErrorKind } from "@/lib/errors"
+import { OwnerEgressDeniedError } from "@/lib/owner-auth/sign-context"
 import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
 
 const toastErrorMock = vi.fn()
@@ -147,6 +148,22 @@ describe("getErrorMessage & formatApiError", () => {
       traceId: "req-401",
       isJson: true,
     })
+  })
+
+  it("surfaces userFacing OwnerEgressDeniedError messages while hiding internal codes behind fallback", () => {
+    const userErr = new OwnerEgressDeniedError(
+      "OWNER_PROTECTION_CHECK_FAILED",
+      "Couldn't check your device protection status.",
+      { userFacing: true },
+    )
+    expect(formatApiError(userErr, "Fallback")).toEqual({
+      message: "Couldn't check your device protection status.",
+      retryable: true,
+      kind: "unknown",
+      code: "OWNER_PROTECTION_CHECK_FAILED",
+    })
+    const internalErr = new OwnerEgressDeniedError("OWNER_SIGN_FAILED", "Desktop signing failed (ipc_failed)")
+    expect(getErrorMessage(internalErr, "Fallback")).toBe("Fallback")
   })
 
   it("returns the fallback for non-Error values", () => {

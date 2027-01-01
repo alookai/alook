@@ -846,6 +846,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   telemetry.startOpTelemetryTimer();
 
   await router.start();
+  ownerIngress?.watchTrustFile(() => {
+    router.notifyOwnerTrustChanged();
+    wsHandlersRef?.onOwnerTrustChanged();
+  }, stopAbort.signal);
   channel.connect();
   selfSleepScheduler?.start();
 

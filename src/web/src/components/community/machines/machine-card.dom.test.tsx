@@ -1,5 +1,6 @@
 import * as m from "#paraglide/messages"
 import { setLocale } from "#paraglide/runtime"
+import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import { describe, expect, it, vi } from "vitest"
 import { act, render, fireEvent } from "@/test/react-dom-harness"
 import {
@@ -7,8 +8,14 @@ import {
   resetOwnerStubForTest,
   setAccountProtectionEnabled,
 } from "@/lib/owner-auth/egress-stub"
-import { MachineCard } from "./machine-card"
+import { MachineCard, buildOwnerRebindCommand } from "./machine-card"
 import type { MachineSummary } from "@/hooks/community/use-machines"
+
+const analyticsMocks = vi.hoisted(() => ({ trackAnalyticsEvent: vi.fn() }))
+vi.mock("@/lib/analytics-foundation", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/analytics-foundation")>(),
+  trackAnalyticsEvent: (...args: unknown[]) => analyticsMocks.trackAnalyticsEvent(...args),
+}))
 
 const stable: MachineSummary = { id: "machine", hostname: "host", displayName: "Computer", platform: "darwin", arch: "arm64", osRelease: "24", daemonVersion: "1", createdAt: "created", updatedAt: "updated" }
 describe("restored machine observations", () => {
@@ -376,6 +383,149 @@ describe("restored machine observations", () => {
       expect(view.container.textContent).toContain("Linux · arm64")
     } finally {
       setLocale("en", { reload: false })
+    }
+  })
+
+  it("#12 builds safe rebind commands and renders 1-click rebind alert on mismatch", async () => {
+    const pubKey = "-".concat("A".repeat(42))
+    const oldRootKeyId = "OLDROOTKEYID1234567890"
+    const newRootKeyId = "NEWROOTKEYID0987654321"
+    expect(buildOwnerRebindCommand("cm_linux_1", pubKey)).toBe(
+      `npx --yes @alook/daemon@latest daemon trust-owner --id cm_linux_1 -- ${pubKey}`,
+    )
+    expect(buildOwnerRebindCommand("cm;rm -rf /", pubKey)).toBeNull()
+    expect(buildOwnerRebindCommand("--base-dir", pubKey)).toBeNull()
+    expect(buildOwnerRebindCommand("cm_linux_1", "not-a-valid-key")).toBeNull()
+
+    const origClip = Object.getOwnPropertyDescriptor(navigator, "clipboard")
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"))
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+    analyticsMocks.trackAnalyticsEvent.mockClear()
+    try {
+      // P2-1: while protection is unknown (cold start) or active and verifiedOwnerRoot is still loading (null),
+      // do NOT flash the green Protected shield.
+      resetOwnerStubForTest()
+      const coldView = render(
+        <MachineCard
+          machine={{
+            ...stable,
+            id: "cm_linux_1",
+            status: "online",
+            ownerSecurity: {
+              ownerSig: true,
+              ownerSigEnforced: true,
+              ownerMsgSig: true,
+              pinnedRootKeyId: oldRootKeyId,
+            },
+          }}
+          verifiedOwnerRoot={null}
+          onDelete={() => {}}
+          onReconnect={() => {}}
+        />,
+      )
+      expect(coldView.queryByRole("button", { name: m.community_machines_protection_badge_ok_aria() })).toBeNull()
+      coldView.unmount()
+
+      rememberActiveOwnerUserId("u-card-shield")
+      setAccountProtectionEnabled("u-card-shield", true)
+      const loadingView = render(
+        <MachineCard
+          machine={{
+            ...stable,
+            id: "cm_linux_1",
+            status: "online",
+            ownerSecurity: {
+              ownerSig: true,
+              ownerSigEnforced: true,
+              ownerMsgSig: true,
+              pinnedRootKeyId: oldRootKeyId,
+            },
+          }}
+          verifiedOwnerRoot={null}
+          onDelete={() => {}}
+          onReconnect={() => {}}
+        />,
+      )
+      expect(loadingView.queryByRole("button", { name: m.community_machines_protection_badge_ok_aria() })).toBeNull()
+      expect(loadingView.queryByText(m.community_machines_rebind_title())).toBeNull()
+      loadingView.unmount()
+
+      // Mismatched root: suppresses misleading green Protected badge, shows warning alert + Copy command
+      const view = render(
+        <MachineCard
+          machine={{
+            ...stable,
+            id: "cm_linux_1",
+            status: "online",
+            ownerSecurity: {
+              ownerSig: true,
+              ownerSigEnforced: true,
+              ownerMsgSig: true,
+              pinnedRootKeyId: oldRootKeyId,
+            },
+          }}
+          verifiedOwnerRoot={{ rootKeyId: newRootKeyId, rootPubKey: pubKey }}
+          onDelete={() => {}}
+          onReconnect={() => {}}
+        />,
+      )
+      expect(view.queryByRole("button", { name: m.community_machines_protection_badge_ok_aria() })).toBeNull()
+      expect(view.getByText(m.community_machines_rebind_title())).toBeInTheDocument()
+      expect(view.getByText(m.community_machines_rebind_desc())).toBeInTheDocument()
+
+      fireEvent.click(view.getByRole("button", { name: m.community_machines_pair_copy_command_tooltip() }))
+      await act(async () => { await Promise.resolve() })
+      expect(writeText).toHaveBeenCalledWith(
+        `npx --yes @alook/daemon@latest daemon trust-owner --id cm_linux_1 -- ${pubKey}`,
+      )
+      expect(view.getByRole("button", { name: m.common_state_copied() })).toBeInTheDocument()
+      const okEvent = analyticsMocks.trackAnalyticsEvent.mock.calls.at(-1)?.[0]
+      expect(okEvent).toEqual({
+        kind: "interaction",
+        name: "owner_security.machine_rebind_copy",
+        surface: "machines",
+        outcome: "ok",
+      })
+      expect(parseAnalyticsEvent(okEvent)).not.toBeNull()
+
+      // Clipboard rejection tracks error outcome cleanly and passes WAE schema contract
+      fireEvent.click(view.getByRole("button", { name: m.common_state_copied() }))
+      await act(async () => { await Promise.resolve() })
+      const errEvent = analyticsMocks.trackAnalyticsEvent.mock.calls.at(-1)?.[0]
+      expect(errEvent).toEqual({
+        kind: "interaction",
+        name: "owner_security.machine_rebind_copy",
+        surface: "machines",
+        outcome: "error",
+        errorCode: "copy_failed",
+      })
+      expect(parseAnalyticsEvent(errEvent)).not.toBeNull()
+
+      // Matched root: hides rebind alert and restores green Protected shield
+      view.rerender(
+        <MachineCard
+          machine={{
+            ...stable,
+            id: "cm_linux_1",
+            status: "online",
+            ownerSecurity: {
+              ownerSig: true,
+              ownerSigEnforced: true,
+              ownerMsgSig: true,
+              pinnedRootKeyId: newRootKeyId,
+            },
+          }}
+          verifiedOwnerRoot={{ rootKeyId: newRootKeyId, rootPubKey: pubKey }}
+          onDelete={() => {}}
+          onReconnect={() => {}}
+        />,
+      )
+      expect(view.queryByText(m.community_machines_rebind_title())).toBeNull()
+      expect(view.getByRole("button", { name: m.community_machines_protection_badge_ok_aria() })).toBeInTheDocument()
+    } finally {
+      resetOwnerStubForTest()
+      if (origClip) Object.defineProperty(navigator, "clipboard", origClip)
+      else Reflect.deleteProperty(navigator, "clipboard")
     }
   })
 })

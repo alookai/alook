@@ -1,8 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { useState, type ComponentProps } from "react"
-import { expect, waitFor } from "storybook/test"
+import { expect, userEvent, waitFor } from "storybook/test"
+import { AppSurface } from "@/components/ui/app-surface"
 import { Button } from "@/components/ui/button"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { MachineCard } from "@/components/community/machines/machine-card"
 import {
   DesktopApprovalPrompt,
   DeviceApprovalRequestDialog,
@@ -10,7 +12,12 @@ import {
 } from "@/components/community/machines/trusted-devices-dialogs"
 import { TrustedDevicesSection } from "@/components/community/machines/trusted-devices-section"
 import { MainComputerSetupBannerView } from "@/components/community/shell/user-bar/main-computer-setup-banner"
-import type { TrustedDeviceItem, TrustedDevicesViewerRole } from "@/hooks/community/use-owner-security-inventory"
+import type {
+  TrustedDeviceItem,
+  TrustedDevicesViewerRole,
+  VerifiedOwnerRoot,
+} from "@/hooks/community/use-owner-security-inventory"
+import type { MachineWithOptionalCapabilities } from "@/lib/community/bots/runtime-updates"
 
 const meta: Meta = {
   title: "Web/Business/Trusted Devices",
@@ -255,4 +262,99 @@ export const SidebarSetupMainComputerWarning: Story = {
       </div>
     </TooltipProvider>
   ),
+}
+
+const MISMATCHED_MACHINE: MachineWithOptionalCapabilities = {
+  id: "cm_studio_linux_01",
+  displayName: "Studio Linux Box",
+  hostname: "studio-linux.local",
+  platform: "linux",
+  arch: "x64",
+  osRelease: "6.8.0",
+  daemonVersion: "27.1.101",
+  status: "online",
+  lastSeenAt: new Date(Date.now() - 60_000).toISOString(),
+  availableRuntimes: [
+    { id: "claude", version: "1.0.5", status: "healthy", installMethod: "native", updateCapability: "supported" },
+    { id: "codex-cli", version: "0.130.0", status: "healthy", installMethod: "npm", updateCapability: "supported" },
+  ],
+  ownerSecurity: {
+    ownerSig: true,
+    ownerSigEnforced: true,
+    ownerMsgSig: true,
+    pinnedRootKeyId: "OLDROOTKEYID1234567890",
+  },
+  createdAt: new Date(Date.now() - 14 * 86_400_000).toISOString(),
+  updatedAt: new Date(Date.now() - 60_000).toISOString(),
+}
+
+const CURRENT_VERIFIED_ROOT: VerifiedOwnerRoot = {
+  rootKeyId: "NEWROOTKEYID0987654321",
+  rootPubKey: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijk012345",
+}
+
+function MachineRebindPreview({ verifiedOwnerRoot }: { verifiedOwnerRoot: VerifiedOwnerRoot | null }) {
+  return (
+    <TooltipProvider>
+      <AppSurface className="min-h-screen w-full p-4 sm:p-6">
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-3">
+          <MachineCard
+            machine={MISMATCHED_MACHINE}
+            verifiedOwnerRoot={verifiedOwnerRoot}
+            onDelete={() => {}}
+            onReconnect={() => {}}
+            onRefresh={() => {}}
+            onStop={() => {}}
+          />
+        </div>
+      </AppSurface>
+    </TooltipProvider>
+  )
+}
+
+export const MachineRootMismatchBefore: Story = {
+  render: () => <MachineRebindPreview verifiedOwnerRoot={null} />,
+}
+
+export const MachineRootMismatchAfter: Story = {
+  render: () => <MachineRebindPreview verifiedOwnerRoot={CURRENT_VERIFIED_ROOT} />,
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      const alert = canvasElement.querySelector<HTMLElement>('[data-slot="alert"]')
+      await expect(alert).not.toBeNull()
+      await expect(alert!.textContent).toContain("Bots here can't reply yet")
+    })
+    const btn = canvasElement.querySelector<HTMLButtonElement>('[data-slot="alert"] button')
+    await expect(btn).not.toBeNull()
+    const origClip = Object.getOwnPropertyDescriptor(navigator, "clipboard")
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async () => {} },
+    })
+    try {
+      await userEvent.click(btn!)
+      await waitFor(async () => {
+        await expect(btn!.textContent).toContain("Copied")
+      })
+    } finally {
+      if (origClip) Object.defineProperty(navigator, "clipboard", origClip)
+      else Reflect.deleteProperty(navigator, "clipboard")
+    }
+  },
+}
+
+export const MobileMachineRootMismatchAfter: Story = {
+  globals: { viewport: { value: "mobile1" } },
+  render: () => <MachineRebindPreview verifiedOwnerRoot={CURRENT_VERIFIED_ROOT} />,
+  play: async ({ canvasElement }) => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+    await waitFor(async () => {
+      const card = canvasElement.querySelector<HTMLElement>('[data-shell="jewel-case"]')
+      const alert = canvasElement.querySelector<HTMLElement>('[data-slot="alert"]')
+      await expect(card).not.toBeNull()
+      await expect(alert).not.toBeNull()
+      await expect(card!.scrollWidth - card!.clientWidth).toBeLessThanOrEqual(0)
+      await expect(alert!.scrollWidth - alert!.clientWidth).toBeLessThanOrEqual(0)
+    })
+  },
 }

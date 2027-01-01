@@ -6,8 +6,10 @@ import { webInternalTransport } from "@/lib/alook-sdk"
 import {
   emitOwnerAuthRequired,
   getAccountProtectionEnabled,
+  getPersistedAccountProtectionHint,
   hasAuthorizedDeviceCertHint,
   onOwnerAuthRequired,
+  onOwnerSecurityChanged,
   rememberActiveOwnerUserId,
   setAccountProtectionEnabled,
   setDeviceCertHint,
@@ -37,13 +39,20 @@ async function ensureWebDevicePairedOnProtectedBoot(
   viewerId: string,
   isActive: () => boolean,
   onHydratedCert: () => void,
+  expectedRootKeyId?: string | null,
 ): Promise<void> {
-  if (hasAuthorizedDeviceCertHint(viewerId)) return
+  if (!expectedRootKeyId && hasAuthorizedDeviceCertHint(viewerId)) return
   const deviceAuthMod = await import("@/lib/owner-auth/device-auth").catch(() => null)
+  if (!isActive() || !deviceAuthMod) return
+  const local = await deviceAuthMod.getStoredDeviceAuth(viewerId).catch(() => null)
   if (!isActive()) return
-  const local = await deviceAuthMod?.getStoredDeviceAuth(viewerId).catch(() => null)
-  if (!isActive()) return
-  if (deviceAuthMod?.isStoredDeviceCertUnexpired(local)) {
+  const rootMismatch = Boolean(
+    expectedRootKeyId && local?.cert?.issuerKeyId && local.cert.issuerKeyId !== expectedRootKeyId,
+  )
+  if (rootMismatch) {
+    await deviceAuthMod.clearStoredDeviceCert(viewerId).catch(() => {})
+    if (!isActive()) return
+  } else if (deviceAuthMod.isStoredDeviceCertUnexpired(local)) {
     setDeviceCertHint(viewerId, true)
     onHydratedCert()
     return
@@ -80,17 +89,45 @@ export function useOwnerAuthHostGate(
       }
       return () => { active = false }
     }
+    if (getPersistedAccountProtectionHint(viewerId) === true && !hasAuthorizedDeviceCertHint(viewerId)) {
+      void ensureWebDevicePairedOnProtectedBoot(viewerId, isActive, markHydrated)
+    }
     if (!onlineAccount) return () => { active = false }
     void qc.query(ownerSecurityServerQueryOptions(viewerId)).then((res) => {
       if (!active || !res || typeof res !== "object") return
-      const enabled = Boolean(res.inventory?.rootKeyId)
+      const rootKeyId = res.inventory?.rootKeyId ?? null
+      const enabled = Boolean(rootKeyId)
       setAccountProtectionEnabled(viewerId, enabled)
-      if (enabled && !hasAuthorizedDeviceCertHint(viewerId)) {
-        void ensureWebDevicePairedOnProtectedBoot(viewerId, isActive, markHydrated)
+      if (enabled) {
+        void ensureWebDevicePairedOnProtectedBoot(viewerId, isActive, markHydrated, rootKeyId)
       }
     }).catch(() => {})
     return () => { active = false }
   }, [desktopHostEnabled, onlineAccount, qc, viewerId])
+
+  useEffect(() => {
+    if (!viewerId) return
+    let active = true
+    const isActive = () => active
+    const markHydrated = () => {
+      if (active) setHydratedCertViewer(viewerId)
+    }
+    const unsub = onOwnerSecurityChanged((event) => {
+      setAccountProtectionEnabled(viewerId, event.protectionEnabled)
+      void qc.invalidateQueries({ queryKey: communityKeys.ownerSecurityInventory() })
+      if (!event.protectionEnabled) {
+        setPendingAuth((prev) => (prev?.viewerId === viewerId ? null : prev))
+        return
+      }
+      if (!desktopHostEnabled) {
+        void ensureWebDevicePairedOnProtectedBoot(viewerId, isActive, markHydrated, event.rootKeyId)
+      }
+    })
+    return () => {
+      active = false
+      unsub()
+    }
+  }, [desktopHostEnabled, qc, viewerId])
 
   useEffect(() => {
     if (desktopHostEnabled) return

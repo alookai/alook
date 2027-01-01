@@ -17247,6 +17247,24 @@
       "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
     },
     {
+      "id": "web-business-trusted-devices--machine-root-mismatch-before",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Machine Root Mismatch Before",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--machine-root-mismatch-after",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Machine Root Mismatch After",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
+      "id": "web-business-trusted-devices--mobile-machine-root-mismatch-after",
+      "title": "Web/Business/Trusted Devices",
+      "name": "Mobile Machine Root Mismatch After",
+      "source": "src/storybook/stories/business/trusted-devices.stories.tsx"
+    },
+    {
       "id": "web-business-user-bar-machine-update--available",
       "title": "Web/Business/User bar machine update",
       "name": "Available",

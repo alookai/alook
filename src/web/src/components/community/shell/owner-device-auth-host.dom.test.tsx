@@ -3,12 +3,19 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { CancelledError, QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { OWNER_ALL_DELEGATABLE_SCOPES, type OwnerDeviceWsFrame } from "@alook/shared/owner-auth"
 import {
+  OWNER_DEVICE_CERT_HINT_PREFIX,
   clearDesktopOwnerAuthCaches,
+  dispatchIncomingOwnerSecurityChangedFrame,
+  getAccountProtectionEnabled,
+  rememberActiveOwnerUserId,
   resetOwnerStubForTest,
+  setAccountProtectionEnabled,
   setActiveOwnerWsSender,
+  setDesktopRole,
   setDeviceCertHint,
   type OwnerAuthRequiredEvent,
 } from "@/lib/owner-auth/egress-stub"
+import { OWNER_DEVICE_AUTH_BROADCAST_CHANNEL } from "@/lib/owner-auth/device-auth"
 import { useOwnerAuthHostGate } from "@/hooks/community/use-owner-auth-host-gate"
 import { fetchOwnerSecurityServer } from "@/hooks/community/use-owner-security-inventory"
 import { createOwnerKeyFixture, type OwnerKeyFixture } from "@/test/owner-auth-fixtures"
@@ -904,6 +911,204 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
       nowSpy.mockRestore()
       if (origVis) Object.defineProperty(document, "visibilityState", origVis)
       else Reflect.deleteProperty(document, "visibilityState")
+    }
+  })
+
+  it("#6 security_changed WS event mounts approval host, clears stale certs, and closes modal on disable", async () => {
+    mocks.isDesktopOwnerAuthAvailable.mockReturnValue(false)
+    rememberActiveOwnerUserId("u-ws-sec")
+    setAccountProtectionEnabled("u-ws-sec", false)
+    mocks.apiFetch.mockResolvedValue({
+      inventory: {
+        ownerUserId: "u-ws-sec",
+        rootKeyId: primary.keyId,
+        rootPubKey: primary.pubKey,
+        primaryDeviceLabel: "Main Mac",
+        revocationRev: 0,
+        trustedDevices: [],
+      },
+      revocationList: null,
+    })
+
+    // 1. Open Web tab with stale cert from an old root -> security_changed clears cert & mounts blocking dialog
+    const now = Date.now()
+    mocks.getStoredDeviceAuth.mockResolvedValueOnce({
+      deviceId: "dev_old",
+      deviceKeyId: "D".repeat(22),
+      devicePubKey: "P".repeat(43),
+      deviceLabel: "Chrome",
+      ownerUserId: "u-ws-sec",
+      ownerRootPubKey: other.pubKey,
+      minRevocationRev: 0,
+      cert: {
+        v: 1,
+        ownerUserId: "u-ws-sec",
+        deviceKeyId: "D".repeat(22),
+        devicePubKey: "P".repeat(43),
+        deviceLabel: "Chrome",
+        allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+        issuedAt: now - 1000,
+        expiresAt: now + 86_400_000,
+        enrolledAt: now - 1000,
+        maxLifetimeExp: now + 10 * 86_400_000,
+        issuerKeyId: other.keyId,
+        issuerSig: "S".repeat(86),
+      },
+    })
+
+    function GateAndHost({ viewerId }: { viewerId: string }) {
+      const gate = useOwnerAuthHostGate(viewerId, false, true)
+      return gate.shouldMount
+        ? <OwnerDeviceAuthHost viewerId={viewerId} initialAuthEvent={gate.initialAuthEvent} />
+        : <div data-testid="gate-unmounted" />
+    }
+
+    const { view } = renderHost(<GateAndHost viewerId="u-ws-sec" />)
+    expect(view.getByTestId("gate-unmounted")).toBeDefined()
+
+    act(() => {
+      dispatchIncomingOwnerSecurityChangedFrame({
+        type: "community:owner.security_changed",
+        rootKeyId: primary.keyId,
+        protectionEnabled: true,
+        updatedAt: now,
+      })
+    })
+    await waitFor(() => expect(mocks.clearStoredDeviceCert).toHaveBeenCalledWith("u-ws-sec"))
+    await waitFor(() => expect(view.getByTestId("device-verification-blocking-dialog")).toBeDefined())
+    expect(getAccountProtectionEnabled("u-ws-sec")).toBe(true)
+
+    // 2. Receiving protectionEnabled: false closes the blocking modal cleanly
+    act(() => {
+      dispatchIncomingOwnerSecurityChangedFrame({
+        type: "community:owner.security_changed",
+        rootKeyId: null,
+        protectionEnabled: false,
+        updatedAt: now + 1000,
+      })
+    })
+    await waitFor(() => expect(view.queryByTestId("device-verification-blocking-dialog")).toBeNull())
+    expect(getAccountProtectionEnabled("u-ws-sec")).toBe(false)
+    view.unmount()
+
+    // 3. Desktop secondary reacts to security_changed by clearing cached role & stale switchedDesktopFor
+    resetOwnerStubForTest()
+    mocks.isDesktopOwnerAuthAvailable.mockReturnValue(true)
+    rememberActiveOwnerUserId("u-desk-sec")
+    mocks.getDesktopOwnerState.mockResolvedValue(null)
+    const { desktopState: promotedState } = await primary.makeSignedInventory("This Mac", 1)
+    mocks.prepareDesktopPrimarySetup.mockResolvedValueOnce({
+      status: "ready",
+      keyId: primary.keyId,
+      state: { ...promotedState, ownerUserId: "u-desk-sec" },
+    })
+    mocks.commitPrimaryOnDesktop.mockResolvedValueOnce({ status: "rebound", daemonSynced: true })
+    const { view: deskView } = renderHost(
+      <OwnerDeviceAuthHost viewerId="u-desk-sec" initialAuthEvent={msgAuthEvent} onlineAccount={false} />,
+    )
+    await waitFor(() => expect(deskView.getByTestId("device-verification-blocking-dialog")).toBeDefined())
+    // Promote this Desktop once (sets ref.current.switchedDesktopFor = "u-desk-sec")
+    fireEvent.click(screen.getByRole("button", { name: /lost your main computer/i }))
+    fireEvent.click(await waitFor(() => screen.getByRole("button", { name: /make this my main computer/i })))
+    await waitFor(() => expect(deskView.queryByTestId("device-verification-blocking-dialog")).toBeNull())
+    // P1-2c: another Desktop later replaces it -> security_changed clears stale switchedDesktopFor & reopens modal
+    mocks.getDesktopOwnerState.mockResolvedValue(null)
+    act(() => {
+      dispatchIncomingOwnerSecurityChangedFrame({
+        type: "community:owner.security_changed",
+        rootKeyId: other.keyId,
+        protectionEnabled: true,
+        updatedAt: now + 2000,
+      })
+    })
+    await waitFor(() => expect(deskView.getByTestId("device-verification-blocking-dialog")).toBeDefined())
+    deskView.unmount()
+  })
+
+  it("#10 cross-tab storage & BroadcastChannel sync auto-closes approval dialog in sibling tabs", async () => {
+    mocks.isDesktopOwnerAuthAvailable.mockReturnValue(false)
+    rememberActiveOwnerUserId("u-xtab")
+    mocks.apiFetch.mockResolvedValue({
+      inventory: {
+        ownerUserId: "u-xtab",
+        rootKeyId: primary.keyId,
+        rootPubKey: primary.pubKey,
+        primaryDeviceLabel: "Main Mac",
+        revocationRev: 0,
+        trustedDevices: [],
+      },
+      revocationList: null,
+    })
+
+    const bcListeners: Array<(ev: MessageEvent) => void> = []
+    class FakeBroadcastChannel {
+      name: string
+      onmessage: ((ev: MessageEvent) => void) | null = null
+      constructor(name: string) {
+        this.name = name
+        bcListeners.push((ev) => this.onmessage?.(ev))
+      }
+      close() {}
+    }
+    vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel)
+    try {
+      const now = Date.now()
+      const validStored = {
+        deviceId: "dev_sib",
+        deviceKeyId: "D".repeat(22),
+        devicePubKey: "P".repeat(43),
+        deviceLabel: "Chrome",
+        ownerUserId: "u-xtab",
+        ownerRootPubKey: primary.pubKey,
+        minRevocationRev: 0,
+        cert: {
+          v: 1,
+          ownerUserId: "u-xtab",
+          deviceKeyId: "D".repeat(22),
+          devicePubKey: "P".repeat(43),
+          deviceLabel: "Chrome",
+          allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+          issuedAt: now - 1000,
+          expiresAt: now + 86_400_000,
+          enrolledAt: now - 1000,
+          maxLifetimeExp: now + 10 * 86_400_000,
+          issuerKeyId: primary.keyId,
+          issuerSig: "S".repeat(86),
+        },
+      }
+
+      // Case A: sibling tab writes localStorage hint -> window storage event closes dialog
+      const { view: viewA } = renderHost(
+        <OwnerDeviceAuthHost viewerId="u-xtab" initialAuthEvent={msgAuthEvent} onlineAccount={false} />,
+      )
+      await waitFor(() => expect(viewA.getByTestId("device-verification-blocking-dialog")).toBeDefined())
+      localStorage.setItem(`${OWNER_DEVICE_CERT_HINT_PREFIX}u-xtab`, "1")
+      mocks.getStoredDeviceAuth.mockResolvedValueOnce(validStored)
+      act(() => {
+        window.dispatchEvent(new StorageEvent("storage", {
+          key: `${OWNER_DEVICE_CERT_HINT_PREFIX}u-xtab`,
+          newValue: "1",
+        }))
+      })
+      await waitFor(() => expect(viewA.queryByTestId("device-verification-blocking-dialog")).toBeNull())
+      viewA.unmount()
+
+      // Case B: sibling tab re-pairs and broadcasts via BroadcastChannel -> closes dialog
+      const { view: viewB } = renderHost(
+        <OwnerDeviceAuthHost viewerId="u-xtab" initialAuthEvent={msgAuthEvent} onlineAccount={false} />,
+      )
+      await waitFor(() => expect(viewB.getByTestId("device-verification-blocking-dialog")).toBeDefined())
+      mocks.getStoredDeviceAuth.mockResolvedValueOnce(validStored)
+      act(() => {
+        for (const fn of bcListeners) {
+          fn({ data: { type: "cert_updated", ownerUserId: "u-xtab" } } as MessageEvent)
+        }
+      })
+      await waitFor(() => expect(viewB.queryByTestId("device-verification-blocking-dialog")).toBeNull())
+      expect(OWNER_DEVICE_AUTH_BROADCAST_CHANNEL).toBe("alook:owner-device-auth")
+      viewB.unmount()
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 })

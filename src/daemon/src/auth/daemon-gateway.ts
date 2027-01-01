@@ -9,7 +9,6 @@ import type {
   HostCommand, ImConfigSyncCommand, ImQrStartCommand, LocalClonesTeardownRemoteCommand,
   LocalTriggerCommand, MachineAccountsManageCommand, MachineUpdateRuntimeCommand, PiiCommand,
 } from "@alook/shared";
-import { formatHandle } from "@alook/shared/lib/discriminator";
 import {
   OWNER_MSG_SIG_CAPABILITY, OWNER_SIG_ENFORCED_CAPABILITY, OWNER_SIG_VERIFY_CAPABILITY,
   buildBotAddedPayloadCandidates, normalizeOwnerHandle, normalizeOwnerSignedPayload,
@@ -45,6 +44,7 @@ import {
 import { fetchSchedulesForSeed, type SchedulePinPatch } from "./owner-schedule-ledger.js";
 import {
   createOwnerRevocationSyncController,
+  watchOwnerTrustFile,
   type RevocationSyncControllerOpts,
 } from "./owner-revocation-sync.js";
 import { classifyWsCommandBlockCategory, OwnerSecurityBlockLog } from "./owner-security-block-log.js";
@@ -388,16 +388,26 @@ export class DaemonGateway {
     return st?.pinned && !("corrupt" in st) ? st.trust.ownerHandle : undefined;
   }
 
+  watchTrustFile(onChange: () => void, signal?: AbortSignal): () => void {
+    return this.store ? watchOwnerTrustFile(this.store, onChange, signal) : () => {};
+  }
   getReadySecurityFields(): {
     capabilities: string[];
+    pinnedRootKeyId?: string;
     machineBotKeyId?: string;
     machineBotPubKey?: string;
     machineBotCertExpiresAt?: number;
   } {
     const capabilities: string[] = [OWNER_SIG_VERIFY_CAPABILITY, OWNER_MSG_SIG_CAPABILITY];
-    if (this.store?.isPinned()) capabilities.push(OWNER_SIG_ENFORCED_CAPABILITY);
+    const st = this.store?.getStatus();
+    if (st?.pinned) capabilities.push(OWNER_SIG_ENFORCED_CAPABILITY);
+    const pinnedRootKeyId = st?.pinned && !("corrupt" in st) ? st.trust.rootKeyId : undefined;
     const ma = this.store?.ensureMachineAuthKey() ?? this.store?.getMachineAuthPublicInfo();
-    return { capabilities, ...toMachineBotWireFields(ma) };
+    return {
+      capabilities,
+      ...(pinnedRootKeyId ? { pinnedRootKeyId } : {}),
+      ...toMachineBotWireFields(ma),
+    };
   }
 
   // ── Boundary 2: Cloud Background Sync ──
@@ -424,19 +434,20 @@ export class DaemonGateway {
     if (!this.store?.isPinned()) return { kind: "unpinned" };
     const t0 = performance.now();
     const outcome = verifyDurableBotProfileProof(this.store, bot, this.nowFn());
+    const botLabel = () => this.store?.getAuthorizedBotProfile(bot.id)?.name;
     if (outcome.kind === "applied") {
       this.reportedUnsignedDrift.delete(bot.id);
       this.emitOk("owner_auth.bot_profile_sync", "pull_sync", performance.now() - t0);
     } else if (outcome.kind === "rejected") {
       this.emitReject("owner_auth.bot_profile_sync", "pull_sync", outcome.code, {
-        category: "bot_settings", targetLabel: this.store.getAuthorizedBotProfile(bot.id)?.name,
+        category: "bot_settings", targetLabel: botLabel(),
       });
     } else if (outcome.kind === "unsigned_drift") {
       const sig = `${bot.name.trim()}\0${(bot.description ?? "").trim()}`;
       if (this.reportedUnsignedDrift.get(bot.id) !== sig) {
         this.reportedUnsignedDrift.set(bot.id, sig);
         this.emitReject("owner_auth.bot_profile_sync", "pull_sync_unsigned_drift", "OWNER_SIG_REQUIRED", {
-          category: "bot_settings", targetLabel: this.store.getAuthorizedBotProfile(bot.id)?.name,
+          category: "bot_settings", targetLabel: botLabel(),
         });
       }
     } else if (outcome.kind === "unchanged") {
@@ -925,43 +936,7 @@ export class DaemonGateway {
   }
 }
 
-export function buildOwnerTrustSeeds(
-  botSync: {
-    listBotIds(): string[];
-    getBot(id: string): { name?: string; description?: string; discriminator?: string } | undefined;
-  },
-  listTriggerConfigs: () => DaemonImTriggerConfig[],
-): {
-  seedBotIds: string[];
-  seedBotProfiles: Record<string, OwnerBotProfilePin>;
-  seedImTriggers: DaemonImTriggerConfig[];
-} {
-  const seedBotIds = botSync.listBotIds();
-  const seedBotProfiles: Record<string, OwnerBotProfilePin> = {};
-  for (const id of seedBotIds) {
-    const b = botSync.getBot(id);
-    if (b?.name) {
-      seedBotProfiles[id] = {
-        name: b.name,
-        ...(b.description !== undefined ? { description: b.description } : {}),
-        ...(b.discriminator !== undefined ? { discriminator: b.discriminator } : {}),
-      };
-    }
-  }
-  return { seedBotIds, seedBotProfiles, seedImTriggers: listTriggerConfigs() };
-}
-
-export function resolveOwnerHandleForAgent(
-  botSync: { getBot(id: string): { ownerName?: string; ownerDiscriminator?: string } | undefined },
-  ownerGateway: Pick<DaemonGateway, "getPinnedOwnerHandle" | "isPinned"> | undefined,
-  agentId: string,
-): string | undefined {
-  const bot = botSync.getBot(agentId);
-  const synced = bot?.ownerName && bot?.ownerDiscriminator
-    ? formatHandle(bot.ownerName, bot.ownerDiscriminator)
-    : undefined;
-  return synced ?? ownerGateway?.getPinnedOwnerHandle();
-}
+export { buildOwnerTrustSeeds, resolveOwnerHandleForAgent } from "./owner-revocation-sync.js";
 
 export function createDaemonOwnerGateway(opts: {
   ownerTrustStore?: OwnerTrustStore;

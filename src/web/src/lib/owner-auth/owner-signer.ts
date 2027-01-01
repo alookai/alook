@@ -1,3 +1,6 @@
+import {
+  community_machines_owner_protection_check_failed,
+} from "#paraglide/messages/community_machines_owner_protection_check_failed"
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared/mode"
 import {
   OwnerDeviceWsFrameSchema, computeSha256Hex, normalizeOwnerSignedPayload,
@@ -13,7 +16,8 @@ import { formatTauriCommandErrorCode } from "@/lib/community/native-error-messag
 import {
   CHANNEL_MSG_RE, FORWARD_MSG_RE, OwnerEgressDeniedError, emitOwnerAuthRequired,
   gateUserWsOutboundFrame, getAccountProtectionEnabled, getActiveOwnerUserId,
-  getActiveOwnerWsSender, getDesktopRole, getOwnerAccountEpoch, hasAuthorizedDeviceCertHint,
+  getActiveOwnerWsSender, getDesktopRole, getOwnerAccountEpoch,
+  getPersistedAccountProtectionHint, hasAuthorizedDeviceCertHint,
   isOwnerSigningActive, isPlainRecord, normalizeOwnerAuthPath, readOwnerSignContext,
   registerIncomingOwnerDeviceDispatcher, registerOwnerCacheClearer, rememberActiveOwnerUserId,
   setAccountProtectionEnabled, setDesktopRole, setDeviceCertHint, stripOwnerSignContext,
@@ -277,7 +281,8 @@ async function probeOwnerInventory(ownerId: string, probe: OwnerProtectionProbe)
       if (err && typeof err === "object" && (err as { name?: unknown }).name === "AbortError") throw err
       throw new OwnerEgressDeniedError(
         "OWNER_PROTECTION_CHECK_FAILED",
-        err instanceof Error ? err.message : "Unable to confirm device protection status.",
+        community_machines_owner_protection_check_failed(),
+        { userFacing: true },
       )
     })
     .finally(() => {
@@ -290,8 +295,16 @@ async function probeOwnerInventory(ownerId: string, probe: OwnerProtectionProbe)
 async function resolveAccountProtection(ownerId: string, probe?: OwnerProtectionProbe): Promise<boolean> {
   const cached = getAccountProtectionEnabled(ownerId)
   if (cached !== undefined) return cached
+  if (getPersistedAccountProtectionHint(ownerId) === true) {
+    if (probe) void probeOwnerInventory(ownerId, probe).catch(() => {})
+    return true
+  }
   if (!probe) {
-    throw new OwnerEgressDeniedError("OWNER_PROTECTION_CHECK_FAILED", "Unable to confirm device protection status.")
+    throw new OwnerEgressDeniedError(
+      "OWNER_PROTECTION_CHECK_FAILED",
+      community_machines_owner_protection_check_failed(),
+      { userFacing: true },
+    )
   }
   return probeOwnerInventory(ownerId, probe)
 }
@@ -304,7 +317,7 @@ async function resolveDesktopSigningRole(
   if (cached) return cached
   if (!probe) return "main_computer"
   const state = await getDesktopOwnerState()
-  if (!state) {
+  if (!state || state.ownerUserId !== ownerId) {
     setDesktopRole(ownerId, "secondary_desktop")
     return "secondary_desktop"
   }
@@ -335,11 +348,24 @@ async function signOwnerPayload(input: {
       if (cached === false) return null
       if (
         cached === undefined
+        && getDesktopRole(ownerId) !== "secondary_desktop"
+      ) {
+        const localState = await getDesktopOwnerState()
+        if (localState && localState.ownerUserId === ownerId && localState.isPrimary === true) {
+          setAccountProtectionEnabled(ownerId, true)
+          setDesktopRole(ownerId, "main_computer")
+          if (input.probeProtection) void probeOwnerInventory(ownerId, input.probeProtection).catch(() => {})
+        }
+      }
+      const latestProtection = getAccountProtectionEnabled(ownerId)
+      if (
+        latestProtection === undefined
         && input.probeProtection
         && !(await resolveAccountProtection(ownerId, input.probeProtection))
       ) {
         return null
       }
+      if (getAccountProtectionEnabled(ownerId) === false) return null
       if ((await resolveDesktopSigningRole(ownerId, input.probeProtection)) === "secondary_desktop") {
         useDesktopKeychain = false
       }
@@ -369,6 +395,7 @@ async function signOwnerPayload(input: {
         throw new OwnerEgressDeniedError(
           "OWNER_SIGN_FAILED",
           localized ?? `Desktop signing failed (${errorCode})`,
+          localized ? { userFacing: true } : undefined,
         )
       }
     }

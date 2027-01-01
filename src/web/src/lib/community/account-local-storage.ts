@@ -95,6 +95,7 @@ export const ACCOUNT_SCOPED_PREFIXES = [
   "alook:wae-dau:",
   "alook:genui-reply:",
   "alook:owner-device-cert-present:",
+  "alook:owner-account-protection:",
 ] as const
 
 const ACCOUNT_SCOPED_SESSION_PREFIXES = [
