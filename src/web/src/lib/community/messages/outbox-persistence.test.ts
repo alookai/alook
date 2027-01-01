@@ -596,4 +596,78 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
     })
     expect(readSpy).toHaveBeenCalledTimes(1)
   })
+
+  it(
+    "covers video preview/thumb hydration, settled & metadataOnly fallbacks, and save-time TTL pruning",
+    async () => {
+    await qualifyAccount(accountId)
+    const scope = { kind: "channel" as const, id: channelId, serverId }
+    const videoFile = new File([new Uint8Array([1, 2, 3, 4])], "clip.mp4", { type: "video/mp4" })
+    const posterBlob = new Blob([new Uint8Array([9, 8, 7])], { type: "image/jpeg" })
+
+    // 1. Seed an expired (>7d) sibling record + malformed key under this account
+    const expiredKey = `alook:outbox:v1:${encodeURIComponent(accountId)}:${encodeURIComponent(channelId)}:expired_n`
+    const badKey = `alook:outbox:v1:${encodeURIComponent(accountId)}::bad_n`
+    await set(expiredKey, { savedAt: Date.now() - 8 * 24 * 60 * 60 * 1000 }, storage.cacheStore)
+    await set(badKey, { savedAt: Date.now() }, storage.cacheStore)
+
+    // 2. metadataOnly=true on pending intent with NO prior IDB row falls back to full save and prunes expiredKey
+    const saved = await savePersistedOutboxIntent(accountId, scope, {
+      nonce: "video_fallback_n",
+      tempId: "temp_vid",
+      localOrdinal: 1,
+      status: "pending",
+      uploadStatus: "pending",
+      mentionType: "everyone",
+      analyticsOperation: "decision_card.respond",
+      message: { id: "temp_vid", type: "chat", authorId: accountId, content: "watch" },
+      localUploads: [{ file: videoFile, thumbnailBlob: posterBlob }],
+    }, undefined, true)
+    expect(saved).toBe(true)
+    expect(await get(expiredKey, storage.cacheStore)).toBeUndefined()
+
+    // 3. Settled intent with NO prior IDB row persists metadata directly without calling file.arrayBuffer()
+    const revokedFile = new File([new Uint8Array([5, 6])], "gone.png", { type: "image/png" })
+    const revokedReadSpy = vi.spyOn(revokedFile, "arrayBuffer")
+    const settledAttachment = presentMessageAttachment({
+      id: "att_settled_only",
+      name: "gone.png",
+      url: `/api/community/channels/${channelId}/attachments/att_settled_only`,
+      contentType: "image/png",
+      sizeBytes: 2,
+    })
+    const settledSaved = await savePersistedOutboxIntent(accountId, scope, {
+      nonce: "settled_only_n",
+      tempId: "temp_settled",
+      localOrdinal: 2,
+      status: "pending",
+      uploadStatus: "settled",
+      message: {
+        id: "temp_settled",
+        type: "chat",
+        authorId: accountId,
+        content: "settled",
+        attachments: [settledAttachment],
+      },
+      localUploads: [{ file: revokedFile, uploadedAttachmentId: "att_settled_only" }],
+    }, undefined, true)
+    expect(settledSaved).toBe(true)
+    expect(revokedReadSpy).not.toHaveBeenCalled()
+
+    // 4. Hydrate both video (preview + thumbnail blob URLs) & settled record, and purge badKey
+    const reg = await makeRegistry(accountId)
+    expect(await hydratePersistedMessageOutbox(reg)).toBe(2)
+    const entry = reg.runtime.messageStream.get().entries.get(messageScopeKey(scope))
+    const vidIntent = entry?.state.outboxByNonce.get("video_fallback_n")
+    expect(vidIntent?.localUploads[0]?.previewObjectUrl).toMatch(/^blob:/)
+    expect(vidIntent?.localUploads[0]?.thumbnailObjectUrl).toMatch(/^blob:/)
+    expect(vidIntent?.mentionType).toBe("everyone")
+    expect(vidIntent?.analyticsOperation).toBe("decision_card.respond")
+    const settledIntent = entry?.state.outboxByNonce.get("settled_only_n")
+    expect(settledIntent?.uploadStatus).toBe("settled")
+    expect(settledIntent?.message.attachments).toEqual([settledAttachment])
+    await vi.waitFor(async () => {
+      expect(await get(badKey, storage.cacheStore)).toBeUndefined()
+    })
+  })
 })

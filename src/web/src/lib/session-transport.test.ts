@@ -275,6 +275,7 @@ describe("session transport sign-out ordering", () => {
     const native = vi.fn<typeof fetch>()
       .mockImplementationOnce(abortable())
       .mockImplementationOnce(abortable())
+      .mockImplementationOnce(abortable())
       .mockReturnValueOnce(authDeferred.promise)
     const transport = createSessionTransport(native, origin)
 
@@ -291,6 +292,17 @@ describe("session transport sign-out ordering", () => {
     await expect(uploadReq).rejects.toMatchObject({ name: "TimeoutError" })
     expect(native.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
 
+    // Binary Uint8Array upload body abort also tears down wire before headers
+    const binCtrl = new AbortController()
+    const binReq = transport.fetch("/api/community/channels/ch_1/attachments", {
+      method: "POST",
+      body: new Uint8Array([1, 2, 3]),
+      signal: binCtrl.signal,
+    })
+    binCtrl.abort(new DOMException("Cancelled", "AbortError"))
+    await expect(binReq).rejects.toMatchObject({ name: "AbortError" })
+    expect(native.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
+
     // Non-auth TimeoutError aborts wire before headers
     const timeoutCtrl = new AbortController()
     const msgReq = transport.fetch("/api/community/channels/ch_1/messages", {
@@ -300,7 +312,7 @@ describe("session transport sign-out ordering", () => {
     })
     timeoutCtrl.abort(new DOMException("Timed out", "TimeoutError"))
     await expect(msgReq).rejects.toMatchObject({ name: "TimeoutError" })
-    expect(native.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
+    expect(native.mock.calls[2]?.[1]?.signal?.aborted).toBe(true)
 
     // Auth route with TimeoutError still drains headers to preserve cookie fence
     const authCtrl = new AbortController()
@@ -309,10 +321,10 @@ describe("session transport sign-out ordering", () => {
       body: "{}",
       signal: authCtrl.signal,
     })
-    await vi.waitFor(() => expect(native).toHaveBeenCalledTimes(3))
+    await vi.waitFor(() => expect(native).toHaveBeenCalledTimes(4))
     authCtrl.abort(new DOMException("Timed out", "TimeoutError"))
     await expect(authReq).rejects.toMatchObject({ name: "TimeoutError" })
-    expect(native.mock.calls[2]?.[1]?.signal?.aborted).toBe(false)
+    expect(native.mock.calls[3]?.[1]?.signal?.aborted).toBe(false)
     authDeferred.resolve(new Response("{}"))
   })
 
