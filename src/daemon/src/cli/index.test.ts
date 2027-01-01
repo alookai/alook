@@ -2633,23 +2633,31 @@ describe("message send — required bounded stdin body contract", () => {
     it("saves --stdin captured prefix on /.local/clones > 256 KiB, --external-ref over-length, and --ask over-length/alignment", async () => {
       await withWorkspace(async (wsDir) => {
         const over256k = "z".repeat(256 * 1024 + 50);
-        const envLocal = await runStdin(["message", "send", "--target", "/.local/clones", "--stdin"], over256k, { send: vi.fn() });
+        const envLocal = await runStdin(
+          ["message", "send", "--target", "/.local/clones", "--stdin"],
+          over256k,
+          { send: vi.fn() },
+        );
         expect(envLocal.error).toContain("exceeds 256 KiB (262144 UTF-8 bytes)");
         expect(envLocal.hint).toContain("262144-byte read cap");
         expect(fs.readFileSync(extractDraftPath(envLocal.hint), "utf8")).toBe("z".repeat(256 * 1024));
 
         const overIm = "m".repeat(4097);
-        const envExt = await runStdin(["message", "send", "--external-ref", "ext_tg_1", "--stdin"], overIm, {
-          externalSend: vi.fn(),
-        });
+        const envExt = await runStdin(
+          ["message", "send", "--external-ref", "ext_tg_1", "--stdin"],
+          overIm,
+          { externalSend: vi.fn() },
+        );
         expect(envExt.error).toContain("input exceeds 4096 UTF-8 bytes");
         expect(envExt.hint).toContain("4096-byte read cap");
         expect(fs.readFileSync(extractDraftPath(envExt.hint), "utf8")).toBe("m".repeat(4096));
 
         const overAsk = JSON.stringify({ summary: "x".repeat(9000), questions: [] });
-        const envAskOver = await runStdin(["message", "send", "--target", "/s#0042/general", "--ask", "--stdin"], overAsk, {
-          send: vi.fn(),
-        });
+        const envAskOver = await runStdin(
+          ["message", "send", "--target", "/s#0042/general", "--ask", "--stdin"],
+          overAsk,
+          { send: vi.fn() },
+        );
         expect(envAskOver.error).toContain("input exceeds 8192 UTF-8 bytes");
         expect(envAskOver.hint).toContain("8192-byte read cap");
         expect(fs.readFileSync(extractDraftPath(envAskOver.hint), "utf8")).toBe(overAsk.slice(0, 8192));
@@ -2658,9 +2666,11 @@ describe("message send — required bounded stdin body contract", () => {
           summary: "Pick one",
           questions: [{ question: "Which?", options: [{ label: "A", recommended: true }, { label: "B" }] }],
         });
-        const envAskBlocked = await runStdin(["message", "send", "--target", "/s#0042/general", "--ask", "--stdin"], validAsk, {
-          send: async () => makeBlocked(1, 5),
-        });
+        const envAskBlocked = await runStdin(
+          ["message", "send", "--target", "/s#0042/general", "--ask", "--stdin"],
+          validAsk,
+          { send: async () => makeBlocked(1, 5) },
+        );
         expect(envAskBlocked.error).toContain("channel not aligned");
         const askDraft = extractDraftPath(envAskBlocked.hint);
         expect(path.dirname(askDraft)).toBe(join(wsDir, ".tmp", "send-drafts"));
