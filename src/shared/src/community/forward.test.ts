@@ -184,6 +184,7 @@ describe("forwarded message embed contract", () => {
           pages: [
             { kind: "alook_page", id: "pg_dash", type: "dashboard", title: "Q4 Pulse" },
             { kind: "alook_page", id: "pg_plain", type: "page", title: "Board" },
+            { kind: "alook_page", id: "pg_game", type: "game", title: "Space Duel" },
           ],
         },
       ],
@@ -191,6 +192,7 @@ describe("forwarded message embed contract", () => {
     const dashText = formatForwardedMessageAgentText(dashForward, "")
     expect(dashText).toContain("[Dashboard: Q4 Pulse]")
     expect(dashText).toContain("[Page: Board]")
+    expect(dashText).toContain("[Game: Space Duel]")
   })
 
   it("validates BotForwardMessagesRequestSchema and single-channel message ref helpers", () => {

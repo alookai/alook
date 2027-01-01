@@ -1,12 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { json as readStreamJson } from "node:stream/consumers";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 
 type RoomMeta = { playerId: string; name: string; joinedAt: number };
 type ScoreRow = { name: string; score: number; meta?: unknown; updatedAt: number };
+const BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const stripProto = (k: string, v: unknown) => (BAD_KEYS.has(k) ? undefined : v);
+const MAX_POST_BYTES = 16_384;
 const hostHtml = (players: 1 | 2) => `<!doctype html><meta charset="utf-8"><title>Alook Preview</title><style>
 *{box-sizing:border-box}html,body{height:100%;margin:0;background:#111;color:#eee;font-family:system-ui}
 main{display:grid;grid-template-columns:${players === 2 ? "1fr 1fr;gap:2px" : "1fr"};height:100%}
@@ -34,8 +36,34 @@ async function loadSdk(): Promise<string> {
   return (cachedSdkJs = existsSync(dist) ? readFileSync(dist, "utf8") : "");
 }
 const getMap = <K, V>(m: Map<string, Map<K, V>>, k: string) => m.get(k) ?? m.set(k, new Map()).get(k)!;
-const readJson = (req: IncomingMessage) =>
-  readStreamJson(req).catch(() => null) as Promise<Record<string, unknown> | null>;
+async function readJson(
+  req: IncomingMessage,
+  maxBytes = MAX_POST_BYTES,
+): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; status: 400 | 413 }> {
+  const cl = Number(req.headers["content-length"]);
+  if (Number.isFinite(cl) && cl > maxBytes) {
+    req.resume();
+    return { ok: false, status: 413 };
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buf = typeof chunk === "string" ? Buffer.from(chunk) : (chunk as Buffer);
+    size += buf.byteLength;
+    if (size > maxBytes) {
+      req.resume();
+      return { ok: false, status: 413 };
+    }
+    chunks.push(buf);
+  }
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks, size).toString("utf8"), stripProto);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, status: 400 };
+    return { ok: true, value: parsed as Record<string, unknown> };
+  } catch {
+    return { ok: false, status: 400 };
+  }
+}
 const push = (socks: Iterable<WebSocket>, msg: unknown, skip?: WebSocket) => {
   const w = JSON.stringify(msg);
   for (const ws of socks) if (ws !== skip && ws.readyState === 1) ws.send(w);
@@ -66,7 +94,7 @@ export async function startLocalLivePageServer(
       res.setHeader("Content-Security-Policy", `${options.cspBase} ws://127.0.0.1:${port}`);
       res.setHeader("X-Content-Type-Options", "nosniff");
       const json = (s: number, v: unknown) => send(res, s, "application/json; charset=utf-8", JSON.stringify(v));
-      if (m === "GET" && (p === "/__alook_host" || (p === "/__alook_split" && players === 2))) {
+      if (m === "GET" && p === "/__alook_host") {
         return send(res, 200, "text/html", hostHtml(players));
       }
       if (p === "/_alook/sdk.js" && (m === "GET" || m === "HEAD")) {
@@ -77,11 +105,16 @@ export async function startLocalLivePageServer(
         return json(200, k === null ? { entries: Object.fromEntries(kv) } : { key: k, value: kv.get(k) ?? null });
       }
       if (p === "/_alook/live/kv" && m === "POST") {
-        const b = await readJson(req), k = typeof b?.key === "string" ? b.key : "";
+        if (req.headers.origin !== undefined && req.headers.origin !== `http://127.0.0.1:${port}`) {
+          return json(403, { error: "Forbidden" });
+        }
+        const parsed = await readJson(req);
+        if (!parsed.ok) return json(parsed.status, { error: parsed.status === 413 ? "Payload too large" : "Invalid" });
+        const b = parsed.value, k = typeof b.key === "string" ? b.key : "";
         if (!k) return json(400, { error: "Invalid key" });
-        const op = b?.op === "del" ? "del" : (b?.op === "inc" ? "inc" : "set");
+        const op = b.op === "del" ? "del" : (b.op === "inc" ? "inc" : "set");
         const val = op === "del" ? kv.delete(k)
-          : (op === "inc" ? Number(kv.get(k) ?? 0) + (typeof b?.delta === "number" ? b.delta : 1) : (b?.value ?? null));
+          : (op === "inc" ? Number(kv.get(k) ?? 0) + (typeof b.delta === "number" ? b.delta : 1) : (b.value ?? null));
         if (op !== "del") kv.set(k, val);
         if (op !== "del" || val) push(kvSocks, op === "del" ? { t: "kv", op, k } : { t: "kv", op, k, v: val });
         return json(200, op === "del" ? { key: k, deleted: Boolean(val) } : { key: k, value: val });
@@ -94,17 +127,33 @@ export async function startLocalLivePageServer(
         return json(200, { board, entries });
       }
       if (p === "/_alook/live/scores" && m === "POST") {
-        const b = await readJson(req);
-        if (typeof b?.score !== "number" || !Number.isFinite(b.score)) return json(400, { error: "Invalid score" });
+        if (req.headers.origin !== undefined && req.headers.origin !== `http://127.0.0.1:${port}`) {
+          return json(403, { error: "Forbidden" });
+        }
+        const parsed = await readJson(req);
+        if (!parsed.ok) return json(parsed.status, { error: parsed.status === 413 ? "Payload too large" : "Invalid" });
+        const b = parsed.value;
+        if (typeof b.score !== "number" || !Number.isFinite(b.score)) return json(400, { error: "Invalid score" });
         const board = typeof b.board === "string" && b.board ? b.board : "default";
         const pk = String(req.headers["x-alook-vid"] || "local"), map = getMap(scores, board), prev = map.get(pk);
         const name = String(b.name || "Player").slice(0, 32);
-        const row: ScoreRow = !prev || b.score > prev.score
-          ? { name, score: b.score, updatedAt: Date.now(), ...(b.meta !== undefined ? { meta: b.meta } : {}) } : prev;
+        const improved = !prev || b.score > prev.score;
+        const metaField = b.meta !== undefined && b.meta !== null ? { meta: b.meta } : {};
+        const row: ScoreRow = improved || b.score === prev.score
+          ? {
+            name,
+            score: improved ? b.score : prev.score,
+            updatedAt: improved ? Date.now() : prev.updatedAt,
+            ...metaField,
+          }
+          : prev;
         map.set(pk, row);
-        return json(200, { board, ...row, improved: !prev || b.score > prev.score });
+        return json(200, { board, ...row, improved });
       }
-      if (m !== "GET" && m !== "HEAD") return send(res, 405, "text/plain", "Method Not Allowed");
+      if (m !== "GET" && m !== "HEAD") {
+        res.setHeader("Allow", "GET, HEAD");
+        return send(res, 405, "text/plain", "Method Not Allowed");
+      }
       const r = await readStatic(decodeURIComponent(p));
       send(res, r.status, r.contentType ?? "application/octet-stream", m === "HEAD" ? undefined : r.body);
     } catch { send(res, 500, "text/plain", "Internal Server Error"); }
@@ -114,7 +163,14 @@ export async function startLocalLivePageServer(
     if (!port || req.headers.host !== host || (origin !== undefined && origin !== `http://${host}`)) {
       return void socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
     }
-    const url = new URL(req.url ?? "/", `http://${host}`), p = url.pathname;
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", `http://${host}`);
+    } catch {
+      socket.destroy();
+      return;
+    }
+    const p = url.pathname;
     if (p !== "/_alook/live/kv/ws" && p !== "/_alook/live/room/ws") return void socket.destroy();
     wss.handleUpgrade(req, socket, head, (ws) => {
       if (p === "/_alook/live/kv/ws") {
@@ -134,11 +190,11 @@ export async function startLocalLivePageServer(
         const txt = String(raw);
         if (txt === "ping") return ws.send("pong");
         let f: { t?: string; type?: string; payload?: unknown; patch?: Record<string, unknown> } | null = null;
-        try { f = JSON.parse(txt); } catch { return; }
+        try { f = JSON.parse(txt, stripProto); } catch { return; }
         if (f?.t === "send" && typeof f.type === "string") {
           const msg = { t: "msg", roomId: rid, from: meta.playerId, type: f.type, payload: f.payload ?? null };
           push(map.keys(), msg, ws);
-        } else if (f?.t === "setState" && f.patch && typeof f.patch === "object") {
+        } else if (f?.t === "setState" && f.patch && typeof f.patch === "object" && !Array.isArray(f.patch)) {
           const next = { ...(states.get(rid) ?? {}), ...f.patch };
           states.set(rid, next);
           push(map.keys(), { t: "state", roomId: rid, from: meta.playerId, state: next });
@@ -154,6 +210,7 @@ export async function startLocalLivePageServer(
   port = (server.address() as { port: number }).port;
   const close = async () => {
     for (const c of wss.clients) c.terminate();
+    server.closeAllConnections?.();
     await Promise.all([closeAsync(wss), closeAsync(server)]);
   };
   return { server, port, close };

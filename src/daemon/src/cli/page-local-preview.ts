@@ -540,7 +540,6 @@ class CdpSession {
 }
 
 const PREVIEW_CSP_HARDENING = "worker-src 'none'; child-src 'none'; form-action 'none'; object-src 'none'; base-uri 'self'";
-const PREVIEW_STATIC_CSP = `default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; frame-src 'self'; ${PREVIEW_CSP_HARDENING}`;
 
 export function isAllowedPreviewRequestUrl(rawUrl: string, allowedOrigin: string): boolean {
   if (rawUrl === "about:blank") return true;
@@ -624,9 +623,6 @@ function createStaticPageResolver(absDir: string) {
     };
   };
 }
-
-export const startStaticPageServer = (absDir: string) =>
-  startLoopbackPreviewServer(PREVIEW_STATIC_CSP, createStaticPageResolver(absDir));
 
 export function startLocalLivePreview(absDir: string, players: 1 | 2 = 1) {
   const cspBase = `default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval';`

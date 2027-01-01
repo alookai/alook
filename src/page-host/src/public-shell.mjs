@@ -208,11 +208,13 @@ export function renderPublicSharePageResponse(input, extraHeaders = {}) {
     }` : `
     if(m.method==='live.ticket')return replyFrame(m.id,false,{code:'NOT_LIVE',message:'Live disabled'});`;
   const vidJs = isLive
-    ? "var vid='';var mkVid=function(){return Math.random().toString(36).slice(2,10)"
+    ? "var vid='';var vRe=/^[A-Za-z0-9_-]{12,64}$/;var mkVid=function(){"
+      + "var u=typeof crypto!=='undefined'&&crypto&&crypto.randomUUID?crypto.randomUUID().replace(/-/g,''):'';"
+      + "return vRe.test(u)?u:Math.random().toString(36).slice(2,10)"
       + "+Math.random().toString(36).slice(2,10)+Date.now().toString(36);};"
-      + "try{vid=localStorage.getItem('alook_vid')||'';"
-      + "if(!vid){vid=mkVid();localStorage.setItem('alook_vid',vid);}}"
-      + "catch(_){vid=vid||mkVid();}"
+      + "try{var s=localStorage.getItem('alook_vid')||'';"
+      + "vid=vRe.test(s)?s:mkVid();if(vid!==s)localStorage.setItem('alook_vid',vid);}"
+      + "catch(_){vid=vRe.test(vid)?vid:mkVid();}"
     : "";
   const initLiveFields = isLive
     ? "isLive:Boolean(cfg.isLive),liveTicket:cfg.liveTicket,vid:vid" : "isLive:false,liveTicket:null";

@@ -1197,7 +1197,14 @@ describe("GET /p/:token public share route", () => {
 
   it("wires live.ticket and <16 KiB static gating on self-hosted /p/:token", async () => {
     const { runInNewContext } = await import("node:vm")
-    const runShell = async (isLive: boolean, msgs: Array<[string, string]>) => {
+    const runShell = async (
+      isLive: boolean,
+      msgs: Array<[string, string]>,
+      opts?: {
+        store?: { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void }
+        uuid?: string
+      },
+    ) => {
       mocks.byToken.mockResolvedValueOnce({
         id: "page_live_self", artifactId: "art_liveself1234", ownerUserId: "owner",
         publicShareToken: validToken, type: "page", title: "Self Hosted", createdAt: "2026-12-31T00:00:00.000Z",
@@ -1224,7 +1231,9 @@ describe("GET /p/:token public share route", () => {
         "alook-public-error": { hidden: true }, "alook-public-retry": { addEventListener: noop },
       }
       runInNewContext(script, {
-        Error, encodeURIComponent, setTimeout: () => 1, clearTimeout: noop,
+        Error, Math, Date, encodeURIComponent, setTimeout: () => 1, clearTimeout: noop,
+        ...(opts?.store ? { localStorage: opts.store } : {}),
+        ...(opts?.uuid ? { crypto: { randomUUID: () => opts.uuid } } : {}),
         document: { getElementById: (id: string) => els[id] ?? null },
         window: { addEventListener: (_t: string, fn: (e: unknown) => void) => listeners.push(fn) },
         fetch: async () => ({
@@ -1238,12 +1247,31 @@ describe("GET /p/:token public share route", () => {
       await new Promise((r) => setTimeout(r, 0))
       return { html, byId: (id: string) => posted.find((m) => m.id === id) }
     }
-    const live = await runShell(true, [["i1", "init"], ["i2", "live.ticket"]])
-    expect(live.byId("i1")?.result).toMatchObject({ mode: "public", isLive: true, liveTicket: "live.init.sig" })
+    const mem = new Map<string, string>()
+    const ls = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v) } }
+    const live = await runShell(
+      true, [["i1", "init"], ["i2", "live.ticket"]],
+      { store: ls, uuid: "11111111-2222-3333-4444-555555555555" },
+    )
+    expect(live.byId("i1")?.result).toMatchObject({
+      mode: "public", isLive: true, liveTicket: "live.init.sig", vid: "11111111222233334444555555555555",
+    })
     expect(live.byId("i2")?.result).toEqual({ liveTicket: "live.refreshed", isLive: true })
-    const stat = await runShell(false, [["s1", "init"], ["s2", "live.ticket"]])
+    // Reload reuses valid persisted alook_vid; invalid cached value is rejected & regenerated
+    const liveReload = await runShell(true, [["r1", "init"]], { store: ls })
+    expect((liveReload.byId("r1")?.result as { vid?: string }).vid).toBe("11111111222233334444555555555555")
+    mem.set("alook_vid", "bad!")
+    const liveReplaced = await runShell(true, [["r2", "init"]], { store: ls })
+    const replacedVid = (liveReplaced.byId("r2")?.result as { vid?: string }).vid ?? ""
+    expect(replacedVid).toMatch(/^[A-Za-z0-9_-]{12,64}$/)
+    expect(mem.get("alook_vid")).toBe(replacedVid)
+    const blockedLs = { getItem() { throw new Error("blocked") }, setItem() { throw new Error("blocked") } }
+    const liveFallback = await runShell(true, [["r3", "init"]], { store: blockedLs })
+    expect((liveFallback.byId("r3")?.result as { vid?: string }).vid).toMatch(/^[A-Za-z0-9_-]{12,64}$/)
+    const stat = await runShell(false, [["s1", "init"], ["s2", "live.ticket"]], { store: ls })
     expect(Buffer.byteLength(stat.html, "utf8")).toBeLessThan(16_384)
     expect(stat.byId("s1")?.result).toMatchObject({ isLive: false, liveTicket: null })
+    expect((stat.byId("s1")?.result as { vid?: string }).vid).toBeUndefined()
     expect(stat.byId("s2")).toMatchObject({ ok: false, error: { code: "NOT_LIVE" } })
   })
 })

@@ -15,8 +15,8 @@ import {
   parseDevToolsActivePort,
   resolveDevToolsStartupTimeoutMs,
   resolvePageTargetWsUrl,
+  startLocalLivePreview,
   startLocalSlidesCoverServer,
-  startStaticPageServer,
   waitForDevToolsPort,
 } from "./page-local-preview";
 
@@ -285,16 +285,18 @@ describe("Headless preview SSRF & static server hardening (RedTeam #11)", () => 
     }
   });
 
-  it("enforces GET/HEAD, exact Host header, and restrictive CSP on startStaticPageServer", async () => {
+  it("enforces GET/HEAD, exact Host header, and restrictive CSP on startLocalLivePreview", async () => {
     const dir = await mkdtemp(join(tmpdir(), "alook-preview-ssrf-"));
     try {
       await writeFile(join(dir, "index.html"), "<html><body>Hello</body></html>");
-      const { server, port } = await startStaticPageServer(dir);
+      const { port, close } = await startLocalLivePreview(dir, 1);
       try {
         const okRes = await fetch(`http://127.0.0.1:${port}/`);
         expect(okRes.status).toBe(200);
         expect(okRes.headers.get("content-security-policy")).toBe(
-          "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; frame-src 'self'; worker-src 'none'; child-src 'none'; form-action 'none'; object-src 'none'; base-uri 'self'",
+          "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; frame-src 'self'; "
+            + "worker-src 'none'; child-src 'none'; form-action 'none'; object-src 'none'; base-uri 'self'; "
+            + `connect-src 'self' ws://127.0.0.1:${port}`,
         );
         expect(okRes.headers.get("x-content-type-options")).toBe("nosniff");
 
@@ -320,7 +322,7 @@ describe("Headless preview SSRF & static server hardening (RedTeam #11)", () => 
         });
         expect(badHostStatus).toBe(403);
       } finally {
-        await new Promise<void>((r) => server.close(() => r()));
+        await close();
       }
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -415,7 +417,7 @@ describe("captureLocalPagePreview", () => {
     await writeFile(join(dir, ".git", "config"), "[core]\n");
     await writeFile(join(dir, "node_modules", "pkg", "index.js"), "excluded");
 
-    const { server, port } = await startStaticPageServer(dir);
+    const { port, close } = await startLocalLivePreview(dir, 1);
     try {
       const okHtml = await fetch(`http://127.0.0.1:${port}/`);
       expect(okHtml.status).toBe(200);
@@ -442,7 +444,7 @@ describe("captureLocalPagePreview", () => {
         }
       }
     } finally {
-      await new Promise<void>(r => server.close(() => r()));
+      await close();
       await rm(dir, { recursive: true, force: true });
     }
   });
@@ -598,7 +600,6 @@ describe("captureLocalSlidesPreview", () => {
   }, process.platform === "win32" ? 75_000 : 40_000);
 
   it("serves local live HTTP+WS backend and 2-player split viewport for page preview --players 2", async () => {
-    const { startLocalLivePreview } = await import("./page-local-preview.js");
     const { default: WsClient } = await import("ws");
     const dir = await mkdtemp(join(tmpdir(), "alook-live-preview-2p-"));
     await writeFile(join(dir, "index.html"), "<!doctype html><script src='/_alook/sdk.js'></script><h1>Duel</h1>");
@@ -619,11 +620,12 @@ describe("captureLocalSlidesPreview", () => {
       },
     );
     try {
-      const splitRes = await fetch(`${base}/__alook_split`);
+      const splitRes = await fetch(`${base}/__alook_host`);
       expect(splitRes.status).toBe(200);
       const splitHtml = await splitRes.text();
       expect(splitHtml).toContain('src="/?player=1"');
       expect(splitHtml).toContain('src="/?player=2"');
+      expect((await fetch(`${base}/__alook_split`)).status).toBe(404);
 
       const sdkRes = await fetch(`${base}/_alook/sdk.js`);
       expect(sdkRes.status).toBe(200);
@@ -645,8 +647,13 @@ describe("captureLocalSlidesPreview", () => {
       p1.ws.send(JSON.stringify({ t: "send", type: "shot", payload: { y: 42 } }));
       await vi.waitFor(() => expect(p2.msgs.some((m) => m.t === "msg" && m.type === "shot")).toBe(true));
 
-      p1.ws.send(JSON.stringify({ t: "setState", patch: { score: [1, 0] } }));
+      // setState strips __proto__/constructor/prototype keys
+      p1.ws.send('{"t":"setState","patch":{"score":[1,0],"__proto__":{"polluted":true},"constructor":1}}');
       await vi.waitFor(() => expect(p2.msgs.some((m) => m.t === "state")).toBe(true));
+      const stEv = p2.msgs.find((m) => m.t === "state") as { state: Record<string, unknown> };
+      expect(stEv.state).toEqual({ score: [1, 0] });
+      expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
+      expect(Object.prototype.hasOwnProperty.call(stEv.state, "constructor")).toBe(false);
 
       p1.ws.close();
       await vi.waitFor(() => expect(p2.msgs.some((m) => m.t === "players" && m.hostId === w2.playerId)).toBe(true));
@@ -672,14 +679,24 @@ describe("captureLocalSlidesPreview", () => {
       })).json()).toEqual({ key: "k1", deleted: true });
       kvClient.ws.close();
 
-      expect(await (await fetch(`${base}/_alook/live/scores`, {
+      const sc1 = await (await fetch(`${base}/_alook/live/scores`, {
         method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "local_player_1" },
         body: JSON.stringify({ score: 50, name: "P1", meta: { w: 1 } }),
-      })).json()).toMatchObject({ score: 50, improved: true });
+      })).json() as { score: number; name: string; meta?: unknown; updatedAt: number; improved: boolean };
+      expect(sc1).toMatchObject({ score: 50, name: "P1", meta: { w: 1 }, improved: true });
+      // Tie updates name/meta while preserving original updatedAt and improved: false (matches PageLiveObject)
+      await new Promise((r) => setTimeout(r, 15));
+      const scTie = await (await fetch(`${base}/_alook/live/scores`, {
+        method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "local_player_1" },
+        body: JSON.stringify({ score: 50, name: "P1-Tie", meta: { w: 2 } }),
+      })).json() as { score: number; name: string; meta?: unknown; updatedAt: number; improved: boolean };
+      expect(scTie).toMatchObject({
+        score: 50, name: "P1-Tie", meta: { w: 2 }, updatedAt: sc1.updatedAt, improved: false,
+      });
       expect(await (await fetch(`${base}/_alook/live/scores`, {
         method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "local_player_1" },
         body: JSON.stringify({ score: 20, name: "Low" }),
-      })).json()).toMatchObject({ score: 50, name: "P1", improved: false });
+      })).json()).toMatchObject({ score: 50, name: "P1-Tie", meta: { w: 2 }, improved: false });
       expect(await (await fetch(`${base}/_alook/live/scores`, {
         method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "local_player_2" },
         body: JSON.stringify({ score: 90, name: "P2" }),
@@ -687,7 +704,37 @@ describe("captureLocalSlidesPreview", () => {
       const top = await (await fetch(`${base}/_alook/live/scores?limit=5`)).json() as {
         entries: Array<{ name: string; score: number }>;
       };
-      expect(top.entries.map((e) => [e.name, e.score])).toEqual([["P2", 90], ["P1", 50]]);
+      expect(top.entries.map((e) => [e.name, e.score])).toEqual([["P2", 90], ["P1-Tie", 50]]);
+
+      // P1-2: POST /kv & /scores reject foreign Origin (403) and oversized bodies (>16 KiB -> 413)
+      for (const path of ["/_alook/live/kv", "/_alook/live/scores"]) {
+        const badOrigin = await fetch(`${base}${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "http://evil.example" },
+          body: JSON.stringify({ key: "k", value: 1, score: 1 }),
+        });
+        expect(badOrigin.status, path).toBe(403);
+        const tooBig = await fetch(`${base}${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: base },
+          body: JSON.stringify({ key: "k", value: "x".repeat(17_000), score: 1 }),
+        });
+        expect(tooBig.status, path).toBe(413);
+      }
+      // Malformed WS upgrade URL destroys socket cleanly without crashing server
+      const netMod = await import("node:net");
+      await new Promise<void>((resolve) => {
+        const sock = netMod.connect(live.port, "127.0.0.1", () => {
+          sock.write(
+            `GET http://[::1 HTTP/1.1\r\nHost: 127.0.0.1:${live.port}\r\n`
+              + "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+              + "Sec-WebSocket-Version: 13\r\n\r\n",
+          );
+        });
+        sock.once("close", () => resolve());
+        sock.once("error", () => resolve());
+      });
+      expect((await fetch(`${base}/`)).status).toBe(200);
 
       // P1-5: WS upgrade rejects foreign Host / Origin with 403 and allows exact loopback Origin
       const expectWsRejected = (headers: Record<string, string>) => new Promise<void>((resolve, reject) => {

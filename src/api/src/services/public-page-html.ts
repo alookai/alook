@@ -157,8 +157,18 @@ export function renderPublicPageResponse(input: ApiPublicPageHtmlInput): Respons
     contentOrigin: input.contentOrigin,
     ...(isLive ? { isLive: true, liveTicket: input.liveTicket || null } : {}),
   })
+  const vidJs = isLive
+    ? "var vid='';var vRe=/^[A-Za-z0-9_-]{12,64}$/;var mkVid=function(){"
+      + "var u=typeof crypto!=='undefined'&&crypto&&crypto.randomUUID?crypto.randomUUID().replace(/-/g,''):'';"
+      + "return vRe.test(u)?u:Math.random().toString(36).slice(2,10)"
+      + "+Math.random().toString(36).slice(2,10)+Date.now().toString(36);};"
+      + "try{var s=localStorage.getItem('alook_vid')||'';"
+      + "vid=vRe.test(s)?s:mkVid();if(vid!==s)localStorage.setItem('alook_vid',vid);}"
+      + "catch(_){vid=vRe.test(vid)?vid:mkVid();}"
+    : ""
   const initReplyJs = isLive
-    ? `{mode:'public',canWrite:false,canSend:false,botName:null,isLive:Boolean(cfg.isLive),liveTicket:cfg.liveTicket}`
+    ? `{mode:'public',canWrite:false,canSend:false,botName:null,`
+      + `isLive:Boolean(cfg.isLive),liveTicket:cfg.liveTicket,vid:vid}`
     : `{mode:'public',canWrite:false,canSend:false,botName:null,isLive:false,liveTicket:null}`
   const liveMsgJs = isLive ? `
     if(m.method==='live.ticket'){
@@ -180,7 +190,8 @@ export function renderPublicPageResponse(input: ApiPublicPageHtmlInput): Respons
 
   const viewerScript = `
 (function(){
-  var cfg=${configJson},$=function(i){return document.getElementById('alook-public-'+i);};
+  var cfg=${configJson};${vidJs}
+  var $=function(i){return document.getElementById('alook-public-'+i);};
   var frame=$('frame'),overlay=$('loading'),errBox=$('error'),retryBtn=$('retry'),rv=false,ft=null;
   function reveal(){
     if(rv)return;

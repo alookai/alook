@@ -1,7 +1,6 @@
 "use client"
 
 import { community_messages_action_open } from "#paraglide/messages/community_messages_action_open"
-import { community_messages_artifact_close_label } from "#paraglide/messages/community_messages_artifact_close_label"
 import { community_messages_artifact_send_to_chat } from "#paraglide/messages/community_messages_artifact_send_to_chat"
 import {
   community_messages_artifact_share_failed,
@@ -9,14 +8,6 @@ import {
 import {
   community_messages_artifact_share_sent_to,
 } from "#paraglide/messages/community_messages_artifact_share_sent_to"
-import {
-  community_messages_artifact_type_dashboard,
-} from "#paraglide/messages/community_messages_artifact_type_dashboard"
-import {
-  community_messages_artifact_type_game,
-} from "#paraglide/messages/community_messages_artifact_type_game"
-import { community_onboarding_agent_doc_label } from "#paraglide/messages/community_onboarding_agent_doc_label"
-import { community_onboarding_gallery_slides } from "#paraglide/messages/community_onboarding_gallery_slides"
 import { toast } from "sonner"
 import { BarChart3, File, FileText, Gamepad2, Presentation } from "@/components/icons/lucide"
 import { formatPickerTargetLabel } from "@/components/community/messages/conversation-picker-body"
@@ -54,14 +45,6 @@ function PageTypeIcon({ kind }: { kind: ReturnType<typeof describePageType>["kin
   return <File className="size-4 shrink-0" aria-hidden="true" />
 }
 
-function localizedPageTypeLabel(kind: ReturnType<typeof describePageType>["kind"]): string {
-  if (kind === "docs") return community_onboarding_agent_doc_label()
-  if (kind === "slides") return community_onboarding_gallery_slides()
-  if (kind === "dashboard") return community_messages_artifact_type_dashboard()
-  if (kind === "game") return community_messages_artifact_type_game()
-  return community_messages_artifact_close_label()
-}
-
 function PageSharePreviewCard({ page }: { page: PageShareToChatDialogProps["page"] }) {
   const typeInfo = describePageType(page.type)
   return (
@@ -83,7 +66,7 @@ function PageSharePreviewCard({ page }: { page: PageShareToChatDialogProps["page
             {page.title}
           </span>
           <span className="mt-0.5 block truncate text-xs leading-snug text-muted-foreground">
-            {localizedPageTypeLabel(typeInfo.kind)}
+            {typeInfo.label}
           </span>
         </span>
       </div>

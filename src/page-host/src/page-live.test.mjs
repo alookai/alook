@@ -821,7 +821,7 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
       directUrl: `${origin}/_pub/v1/sig/index.html`, isLive: true, liveTicket: "t_pub",
     }).text();
     expect(Buffer.byteLength(shellHtml, "utf8")).toBeLessThan(16_384);
-    const runShellVid = (store) => {
+    const runShellVid = (store, uuid) => {
       const script = [...shellHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)][1][1];
       const posted = [], listeners = [], noop = () => {}, fw = { postMessage: (m) => posted.push(m) };
       const els = {
@@ -831,6 +831,7 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
       };
       vm.runInNewContext(script, {
         Error, Math, Date, encodeURIComponent, setTimeout: () => 1, clearTimeout: noop,
+        ...(uuid ? { crypto: { randomUUID: () => uuid } } : {}),
         localStorage: store,
         document: { getElementById: (id) => els[id] ?? null },
         window: { addEventListener: (_t, fn) => listeners.push(fn) },
@@ -841,11 +842,15 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     };
     const memStore = new Map();
     const ls = { getItem: (k) => memStore.get(k) ?? null, setItem: (k, v) => memStore.set(k, v) };
-    const vid1 = runShellVid(ls);
-    expect(vid1.length).toBeGreaterThanOrEqual(12);
+    const vid1 = runShellVid(ls, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    expect(vid1).toBe("aaaaaaaabbbbccccddddeeeeeeeeeeee");
     expect(runShellVid(ls)).toBe(vid1);
+    memStore.set("alook_vid", "bad<vid>");
+    const vidReplaced = runShellVid(ls);
+    expect(vidReplaced).toMatch(/^[A-Za-z0-9_-]{12,64}$/);
+    expect(memStore.get("alook_vid")).toBe(vidReplaced);
     const blockedLs = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } };
-    expect(runShellVid(blockedLs).length).toBeGreaterThanOrEqual(12);
+    expect(runShellVid(blockedLs)).toMatch(/^[A-Za-z0-9_-]{12,64}$/);
 
     // SDK room + scores behavior (forwards vid, refreshes expired ticket on 1006, cancels on leave, emits closed)
     const sdkSrc = await (await run(new Request(`${origin}/_alook/sdk.js`))).text();
