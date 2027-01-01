@@ -308,7 +308,13 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       if (rawPlayers !== "1" && rawPlayers !== "2") throw new CliError("page preview: --players must be 1 or 2");
       const { writeLocalPagePreviewFile } = await import("./page-local-preview.js");
       const players = rawPlayers === "2" ? 2 : 1;
-      printEnvelope({ success: await writeLocalPagePreviewFile(String(opts.dir), String(opts.out), { players }) });
+      const result = await writeLocalPagePreviewFile(
+        String(opts.dir),
+        String(opts.out),
+        { players },
+        localPageCoverCapturerOverride ?? undefined,
+      );
+      printEnvelope({ success: result });
     });
 
   silentCommand(
