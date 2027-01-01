@@ -19,6 +19,7 @@ import { errors_core_sign_in_again } from "#paraglide/messages/errors_core_sign_
 import { errors_core_timeout } from "#paraglide/messages/errors_core_timeout"
 import { errors_page_needs_update } from "#paraglide/messages/errors_page_needs_update"
 import { OwnerEgressDeniedError } from "@/lib/owner-auth/sign-context"
+import { reportUnmappedErrorCode } from "./unmapped-error-telemetry"
 
 export {
   AlookApiError as ApiError,
@@ -102,10 +103,13 @@ export function formatApiError(
 ): FormattedApiError {
   if (err instanceof AlookApiError) {
     const domainCode = normalizeDomainCode(err.domainCode ?? err.serverCode)
-    const message =
+    const resolved =
       resolveFeatureErrorMessage(err, map)
       ?? resolveCoreApiErrorMessage(err)
-      ?? fallback
+    if (resolved === undefined && domainCode) {
+      reportUnmappedErrorCode("api", domainCode)
+    }
+    const message = resolved ?? fallback
     return {
       message,
       retryable: err.retryable,

@@ -78,6 +78,7 @@ import { errors_ipc_share_failed } from "#paraglide/messages/errors_ipc_share_fa
 import { errors_ipc_sign_failed } from "#paraglide/messages/errors_ipc_sign_failed"
 import { errors_ipc_storage_unavailable } from "#paraglide/messages/errors_ipc_storage_unavailable"
 import { errors_ipc_untrusted_caller } from "#paraglide/messages/errors_ipc_untrusted_caller"
+import { reportUnmappedErrorCode } from "@/lib/unmapped-error-telemetry"
 import { parseTauriCommandError } from "./native-error"
 
 export function formatTauriCommandErrorCode(code: string | null | undefined): string | null {
@@ -167,6 +168,7 @@ export function formatTauriCommandErrorCode(code: string | null | undefined): st
     case "storage_unavailable":
       return errors_ipc_storage_unavailable()
     default:
+      if (code) reportUnmappedErrorCode("tauri_ipc", code)
       return null
   }
 }

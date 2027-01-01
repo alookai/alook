@@ -224,6 +224,8 @@ describe("Wrangler and Workers configuration", () => {
     expect(webProdToml).toContain('binding = "BLOG_WORKER"')
     expect(webProdToml).toContain('binding = "COMMUNITY_MEDIA"')
     expect(webProdToml).toContain('bucket_name = "alook-community-media"')
+    expect(webProdToml).toContain('binding = "ANALYTICS"')
+    expect(webProdToml).toContain('dataset = "alook_analytics"')
     for (const removed of [
       "NEXT_CACHE_DO_QUEUE",
       "NEXT_TAG_CACHE_D1",
@@ -363,6 +365,7 @@ describe("Wrangler and Workers configuration", () => {
       '"3aaa92b4c2c74185b888977e5552e9bf"',
       '"alook-next-cache"',
       '"alook-community-media"',
+      '"alook_analytics"',
       '"alook-emails"',
       '"alook-bug-reports"',
       '"alook-queue"',
@@ -504,8 +507,14 @@ describe("Wrangler and Workers configuration", () => {
       ])
       expect(expectNarrowWebRunWorkerFirst(staging)).toEqual(parseRunWorkerFirstRules(prod))
       expect(readTableEntries(staging, "[[env.staging.services]]")).toEqual([])
+      expect(readTableEntries(prod, "[[analytics_engine_datasets]]")).toEqual([
+        { binding: '"ANALYTICS"', dataset: '"alook_analytics"' },
+      ])
       expect(readTableEntries(staging, "[[env.staging.r2_buckets]]")).toEqual([
         { binding: '"COMMUNITY_MEDIA"', bucket_name: '"alook-community-media-staging"' },
+      ])
+      expect(readTableEntries(staging, "[[env.staging.analytics_engine_datasets]]")).toEqual([
+        { binding: '"ANALYTICS"', dataset: '"alook_analytics_staging"' },
       ])
       for (const omitted of ["BLOG_WORKER", "EMAIL_WORKER", "ALOOK_PAGE_HOST", "DB", "CACHE_KV", "NEXT_CACHE_DO_QUEUE"]) {
         expect(staging).not.toContain(omitted)

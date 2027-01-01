@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as unmappedTelemetry from "./unmapped-error-telemetry"
 import {
   ApiError,
   CommunityApiError,
@@ -192,5 +193,51 @@ describe("Stripe-pattern error resolution (lib/errors.ts)", () => {
     expect(getErrorMessage(new ApiError("Raw unlocalized conflict", 409), "Localized fallback")).toBe(
       "Localized fallback",
     )
+  })
+
+  describe("unmapped error-code telemetry wiring", () => {
+    let reportSpy: ReturnType<typeof vi.spyOn>
+
+    beforeEach(() => {
+      reportSpy = vi.spyOn(unmappedTelemetry, "reportUnmappedErrorCode").mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      reportSpy.mockRestore()
+    })
+
+    it("reports only AlookApiError domainCode that falls through both feature map and core handlers", () => {
+      const map: FeatureErrorMap = { known_feature_code: () => "Mapped" }
+
+      // 1. Mapped feature code -> 0 reports.
+      const mapped = new ApiError("Mapped", 400, undefined, "/x", { domainCode: "known_feature_code" })
+      expect(formatApiError(mapped, "Fallback", map).message).toBe("Mapped")
+      expect(reportSpy).not.toHaveBeenCalled()
+
+      // 2. Core-handled AlookApiError (e.g. 403 permission / 500 server) -> 0 reports even with domainCode.
+      const coreHandled = new ApiError("Denied", 403, undefined, "/x", {
+        kind: "permission",
+        domainCode: "custom_forbidden_reason",
+      })
+      expect(formatApiError(coreHandled, "Fallback", map).message).toBe("You don't have permission.")
+      expect(reportSpy).not.toHaveBeenCalled()
+
+      // 3. Uncoded AlookApiError (no domainCode) -> 0 reports.
+      const uncoded = new ApiError("Bad request", 400)
+      expect(formatApiError(uncoded, "Fallback", map).message).toBe("Fallback")
+      expect(reportSpy).not.toHaveBeenCalled()
+
+      // 4. Plain non-AlookApiError object with unmapped code -> 0 reports (only AlookApiError branch emits).
+      expect(formatApiError({ code: "plain_obj_code" }, "Fallback", map).message).toBe("Fallback")
+      expect(reportSpy).not.toHaveBeenCalled()
+
+      // 5. Unmapped AlookApiError with domainCode falling through to fallback -> reports once.
+      const unmapped = new ApiError("Conflict", 409, undefined, "/x", {
+        domainCode: "BRAND_NEW_UNMAPPED_CODE",
+      })
+      expect(formatApiError(unmapped, "Fallback", map).message).toBe("Fallback")
+      expect(reportSpy).toHaveBeenCalledTimes(1)
+      expect(reportSpy).toHaveBeenCalledWith("api", "brand_new_unmapped_code")
+    })
   })
 })

@@ -1,9 +1,11 @@
+import { recordWorkerAnalyticsEvent, sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { MEDIA_EDGE_PATH_PREFIX, WS_UPGRADE_AUTH_HEADER } from "@alook/shared/constants/community"
 import {
   resolveWorkerSecrets,
   SecretResolutionError,
   type SecretsStoreBinding,
 } from "@alook/shared/worker-secrets"
+import webPkg from "../../package.json"
 import {
   BADGE_CACHE_PATH_PREFIX,
   BADGE_PATH_PREFIX,
@@ -17,6 +19,7 @@ import { buildRootLlmsTxt, LLMS_TXT_SITE_URL } from "./root-llms"
 import { buildRootSitemap, serializeRootSitemap } from "./root-sitemap"
 
 export interface WebWorkerEnv {
+  ANALYTICS?: AnalyticsEngineDataset
   ASSETS?: Fetcher
   BLOG_WORKER?: Fetcher
   COMMUNITY_MEDIA?: R2Bucket
@@ -31,6 +34,11 @@ export interface WebWorkerEnv {
   CF_VERSION_METADATA?: WorkerVersionMetadata
 }
 
+const WEB_ANALYTICS_DEFAULTS = {
+  clientType: "web",
+  platform: "server",
+  appVersion: webPkg.version,
+} as const
 const PRIVATE_DOCUMENT_CACHE_CONTROL = "private, no-cache, no-store, max-age=0, must-revalidate"
 const PUBLIC_DOCUMENT_CACHE_CONTROL = "public, max-age=60, s-maxage=3600, stale-while-revalidate=86400"
 const COOKIE_PERSONALIZED_CACHE_CONTROL = "private, no-cache"
@@ -420,6 +428,7 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
       }
 
       if (url.pathname.startsWith(MEDIA_EDGE_PATH_PREFIX)) {
+        const secretStartedAt = Date.now()
         let mediaEnv: WebWorkerEnv
         try {
           mediaEnv = await resolveWorkerSecrets(env, [
@@ -427,6 +436,19 @@ export function createWebWorkerHandler(): ExportedHandler<WebWorkerEnv> {
           ])
         } catch (error) {
           if (error instanceof SecretResolutionError) {
+            recordWorkerAnalyticsEvent(
+              env.ANALYTICS,
+              {
+                kind: "operation",
+                name: "worker.secret_resolve",
+                surface: "web_media_edge",
+                target: sanitizeAnalyticsSlug(error.binding, "unknown_secret"),
+                outcome: "error",
+                errorCode: error.reason,
+                durationMs: Math.max(0, Date.now() - secretStartedAt),
+              },
+              WEB_ANALYTICS_DEFAULTS,
+            )
             console.error(JSON.stringify({
               message: "worker secret unavailable",
               binding: error.binding,

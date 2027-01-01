@@ -273,6 +273,7 @@ describe("worker analytics appVersion & WAE report coverage contract", () => {
       "src/email-worker/wrangler.toml",
       "src/page-host/wrangler.jsonc",
       "src/queue-worker/wrangler.toml",
+      "src/web/wrangler.toml",
       "src/ws-do/wrangler.toml",
     ]))
     expect(report.violations).toEqual([])

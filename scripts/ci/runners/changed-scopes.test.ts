@@ -224,6 +224,7 @@ const BASE_CI_CONTRACTS = [
   "oxlint-tsc-config",
   "process-kill-safety-contract",
   "runtime-perf-antipattern-contract",
+  "test-tamper-pattern-contract",
   "vitest-fake-timers-idb-contract",
   "vitest-mock-import-order-contract",
   "worker-analytics-contract",
