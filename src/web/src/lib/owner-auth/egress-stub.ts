@@ -194,7 +194,9 @@ export const wrapUserWsSender = (rawSend: (frame: object) => void): ((frame: unk
 export const setActiveOwnerWsSender = (s: ((frame: unknown) => void) | null): void => { activeWsSender = s }
 export const getActiveOwnerWsSender = (): ((frame: unknown) => void) | null => activeWsSender
 export const registerIncomingOwnerDeviceDispatcher = (fn: (msg: unknown) => void): void => { incomingDispatcher = fn }
-export const registerIncomingOwnerSecurityBlockDispatcher = (fn: (msg: unknown) => void): void => {
+export const registerIncomingOwnerSecurityBlockDispatcher = (
+  fn: ((msg: unknown) => void) | null,
+): void => {
   incomingSecurityBlockDispatcher = fn
 }
 

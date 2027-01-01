@@ -413,7 +413,7 @@ describe("owner security blocks store & shared ring", () => {
     tauriInvokeMock.mockResolvedValueOnce("not-an-object")
     await clearOwnerSecurityBlocks(NOW + 1_000)
 
-    // 7. egress-stub dispatcher handles security block frames and ignores unrelated frames.
+    // 7. egress-stub dispatcher handles security block frames (both registered and lazy import).
     expect(dispatchViaEgressStub({ type: "community:ping" })).toBe(false)
     const spyDispatch = vi.fn()
     registerIncomingOwnerSecurityBlockDispatcher(spyDispatch)
@@ -422,6 +422,18 @@ describe("owner security blocks store & shared ring", () => {
       item: makeBlock("blk_stub"),
     })).toBe(true)
     expect(spyDispatch).toHaveBeenCalledTimes(1)
+
+    resetOwnerSecurityBlocks()
+    registerIncomingOwnerSecurityBlockDispatcher(null)
+    expect(dispatchViaEgressStub({
+      type: "community:owner.security_block",
+      item: makeBlock("blk_lazy_stub", { occurredAt: Date.now() }),
+    })).toBe(true)
+    await vi.waitFor(() => {
+      expect(ownerSecurityBlocksStore.state.items.some((i) => i.eventId === "blk_lazy_stub")).toBe(
+        true,
+      )
+    })
     registerIncomingOwnerSecurityBlockDispatcher(dispatchIncomingOwnerSecurityBlockFrame)
   })
 })

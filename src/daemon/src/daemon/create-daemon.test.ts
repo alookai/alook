@@ -6988,4 +6988,45 @@ describe("local triggers daemon lifecycle wiring", () => {
       expect(activityCount).toBe(countBeforeUnsub);
     });
   });
+
+  it("emits owner:security_block over WS control channel when pinned daemon rejects unsigned command", async () => {
+    const { OwnerTrustStore } = await import("../auth/owner-trust-store.js");
+    const { generateEd25519KeyPair } = await import("../auth/owner-auth.test-helpers.js");
+    const trustDir = mkdtempSync(join(tmpdir(), "alook-daemon-sec-block-"));
+    try {
+      const root = generateEd25519KeyPair();
+      const ownerTrustStore = new OwnerTrustStore({
+        daemonDir: trustDir,
+        machineId: "cm_sec_block_emit",
+      });
+      ownerTrustStore.bootstrap({
+        ownerUserId: "u_owner_emit",
+        ownerRootPubKey: root.pubKey,
+        ownerHandle: "alex#1024",
+      });
+      await withDaemon({
+        machineKey: "cmk_sec_block_emit",
+        machineId: "cm_sec_block_emit",
+        ownerTrustStore,
+        minimal: true,
+      }, async ({ ws, frames }) => {
+        ws.emit("message", JSON.stringify({
+          type: "bot:added",
+          botId: "b_unsigned_1",
+          name: "UnsignedBot",
+        }));
+        await vi.waitFor(() => {
+          expect(frames()).toContainEqual(expect.objectContaining({
+            type: "owner:security_block",
+            item: expect.objectContaining({
+              machineId: "cm_sec_block_emit",
+              category: "bot_settings",
+            }),
+          }));
+        });
+      });
+    } finally {
+      rmSync(trustDir, { recursive: true, force: true });
+    }
+  });
 });
