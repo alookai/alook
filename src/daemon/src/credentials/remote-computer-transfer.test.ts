@@ -1633,6 +1633,91 @@ describe("remote computer E2EE binary transfer, overflow screenshots & PII harde
         params: { code: `return await c.readFile(${JSON.stringify(unrelatedOk)});` },
       });
       expect(okUnrelated.status).toBe(200);
+
+      // Redteam Fix 4: listDir/stat blocked on protected dirs AND .alook control subdirs under workspaces
+      const botWorkDir = path.join(customBase, "bot_ws_1");
+      const botAlookDir = path.join(botWorkDir, ".alook");
+      const botAlookBin = path.join(botAlookDir, "bin");
+      const botProxyCfg = path.join(botAlookDir, "proxy-config.json");
+      const botBinFile = path.join(botAlookBin, "alook");
+      const botLegitFile = path.join(botWorkDir, "notes.txt");
+      const cloneAlookDir = path.join(customCloneWs, ".alook");
+      const cloneProxyCfg = path.join(cloneAlookDir, "proxy-config.json");
+      for (const d of [botAlookBin, cloneAlookDir]) fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(botProxyCfg, '{"voucher":"live-secret"}\n');
+      fs.writeFileSync(botBinFile, "#!/bin/sh\n");
+      fs.writeFileSync(botLegitFile, "workspace-ok");
+      fs.writeFileSync(cloneProxyCfg, '{"voucher":"clone-secret"}\n');
+
+      for (const target of [
+        accountsDir,
+        customMachineDir,
+        path.join(customBase, "local-bridge.token"),
+        botAlookDir,
+        botProxyCfg,
+        botBinFile,
+        cloneProxyCfg,
+      ]) {
+        await expect(
+          executeHostComputerOp("listDir", { path: target }, { protectedDirs }),
+        ).rejects.toMatchObject({ code: "permission_denied" });
+        await expect(
+          executeHostComputerOp("stat", { path: target }, { protectedDirs }),
+        ).rejects.toMatchObject({ code: "permission_denied" });
+      }
+      for (const target of [botProxyCfg, botBinFile, cloneProxyCfg]) {
+        await expect(
+          executeHostComputerOp("readFile", { path: target }, { protectedDirs }),
+        ).rejects.toMatchObject({ code: "permission_denied" });
+        await expect(
+          executeHostComputerOp("writeFile", { path: target, content: "pwn" }, { protectedDirs }),
+        ).rejects.toMatchObject({ code: "permission_denied" });
+      }
+      // Case-insensitive .ALOOK segment check
+      await expect(
+        executeHostComputerOp(
+          "readFile",
+          { path: path.join(botWorkDir, ".ALOOK", "proxy-config.json") },
+          { protectedDirs },
+        ),
+      ).rejects.toMatchObject({ code: "permission_denied" });
+
+      // Legitimate bot/clone workspace files AND main bot workspace root remain accessible
+      expect(await executeHostComputerOp("listDir", { path: botWorkDir }, { protectedDirs }))
+        .toMatchObject({ entries: expect.arrayContaining([{ name: "notes.txt", kind: "file" }]) });
+      expect(await executeHostComputerOp("stat", { path: botWorkDir }, { protectedDirs }))
+        .toMatchObject({ exists: true, kind: "dir" });
+      expect(await executeHostComputerOp("readFile", { path: botLegitFile }, { protectedDirs }))
+        .toMatchObject({ content: "workspace-ok" });
+      expect(await executeHostComputerOp("stat", { path: botLegitFile }, { protectedDirs }))
+        .toMatchObject({ exists: true, kind: "file" });
+      expect(await executeHostComputerOp("listDir", { path: customCloneWs }, { protectedDirs }))
+        .toMatchObject({ entries: expect.arrayContaining([{ name: "note.txt", kind: "file" }]) });
+      expect(await executeHostComputerOp("stat", { path: customNote }, { protectedDirs }))
+        .toMatchObject({ exists: true, kind: "file" });
+
+      // P1-1 negative cases: daemon root, legacy control subdirs, direct files, symlinks, and missing children
+      const legacyBasePii = path.join(customBase, "pii");
+      const legacyBaseTriggers = path.join(customBase, "local-triggers");
+      fs.mkdirSync(legacyBasePii, { recursive: true });
+      fs.mkdirSync(legacyBaseTriggers, { recursive: true });
+      const symUnderBase = path.join(customBase, "sym-to-ws");
+      fs.symlinkSync(botWorkDir, symUnderBase);
+      for (const blockedTarget of [
+        customBase,
+        path.join(customBase, "daemons"),
+        legacyBasePii,
+        legacyBaseTriggers,
+        symUnderBase,
+        path.join(customBase, "nonexistent.token"),
+      ]) {
+        await expect(
+          executeHostComputerOp("listDir", { path: blockedTarget }, { protectedDirs }),
+        ).rejects.toMatchObject({ code: "permission_denied" });
+        await expect(
+          executeHostComputerOp("stat", { path: blockedTarget }, { protectedDirs }),
+        ).rejects.toMatchObject({ code: "permission_denied" });
+      }
     },
   );
 });

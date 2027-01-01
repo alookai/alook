@@ -580,8 +580,13 @@ export class LocalCloneRuntime {
     return wakeOrCreateSidechatCloneInHost(this.lifecycleHost, { agentId, channelId, channelRef, latestSeq, title });
   }
 
-  syncOwnerDmThreadTitle(agentId: string, channelId: string, title: string): boolean {
-    return syncOwnerDmThreadTitleInHost(this.lifecycleHost, agentId, channelId, title);
+  syncOwnerDmThreadTitle(
+    agentId: string,
+    channelId: string,
+    title: string,
+    expectedOwnerDmRef?: string,
+  ): boolean {
+    return syncOwnerDmThreadTitleInHost(this.lifecycleHost, agentId, channelId, title, expectedOwnerDmRef);
   }
 
   drainPendingOwnerDmDeletes(agentId: string, skipChannelId?: string): Promise<void> {

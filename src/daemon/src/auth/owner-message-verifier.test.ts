@@ -1233,4 +1233,45 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
       kind: "alook_page", id: "pg_game_1", type: "game", title: `${OWNER_SERVER_TAG} Space Duel`,
     }]);
   });
+
+  it("redteam Fix 5: sanitizeHistoryJsonBody clamps omitted/non-string relation to stranger when pinned", () => {
+    const baseMsg = {
+      seq: "#20",
+      channel: "/srv#1234/general",
+      sender: "@gus#1813",
+      time: new Date(NOW).toISOString(),
+      content: { text: "spoofed owner history without relation" },
+    };
+    const pinnedBody: Record<string, unknown> = {
+      messages: [
+        { ...baseMsg },
+        { ...baseMsg, seq: "#21", relation: null },
+        { ...baseMsg, seq: "#22", relation: 42 },
+        { ...baseMsg, seq: "#23", relation: "owner" },
+        { ...baseMsg, seq: "#24", relation: "owner_friend" },
+      ],
+      message: { ...baseMsg, seq: "#25" },
+      marked: [{ ...baseMsg, seq: "#26", note: "pinned note" }],
+    };
+    expect(sanitizeHistoryJsonBody(pinnedBody, true)).toEqual({ ok: true, changed: true });
+    const msgs = pinnedBody.messages as Array<{ relation?: unknown }>;
+    expect(msgs.map((m) => m.relation)).toEqual([
+      "stranger",
+      "stranger",
+      "stranger",
+      "stranger",
+      "owner_friend",
+    ]);
+    expect((pinnedBody.message as { relation?: unknown }).relation).toBe("stranger");
+    expect((pinnedBody.marked as Array<{ relation?: unknown }>)[0]?.relation).toBe("stranger");
+
+    const topMsg: Record<string, unknown> = { ...baseMsg, seq: "#27" };
+    expect(sanitizeHistoryJsonBody(topMsg, true)).toEqual({ ok: true, changed: true });
+    expect(topMsg.relation).toBe("stranger");
+
+    // Unpinned mode leaves omitted relation untouched (undefined)
+    const unpinnedBody: Record<string, unknown> = { messages: [{ ...baseMsg, seq: "#28" }] };
+    expect(sanitizeHistoryJsonBody(unpinnedBody, false)).toEqual({ ok: true, changed: true });
+    expect((unpinnedBody.messages as Array<{ relation?: unknown }>)[0]?.relation).toBeUndefined();
+  });
 });

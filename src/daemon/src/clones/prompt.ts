@@ -37,7 +37,7 @@ export function buildCloneSystemPrompt(input: CloneSystemPromptInput): string {
     clone: {
       cloneHandle: safeCloneHandle,
       parentHandle: safeParentHandle,
-      purpose: input.purpose,
+      purpose: sanitizeSingleLine(input.purpose),
       ...(input.ownerDmRef ? { ownerDmRef: sanitizeSingleLine(input.ownerDmRef) } : {}),
     },
   });

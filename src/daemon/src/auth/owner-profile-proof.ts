@@ -159,6 +159,15 @@ export function verifyDurableBotProfileProof(
   const envExp = env.exp!;
   const prevSignedAt = prev?.profileSignedAt ?? 0;
 
+  const deletedAt = store.getDeletedBotTombstone(bot.id);
+  if (deletedAt !== undefined && env.iat <= deletedAt) {
+    return {
+      kind: "rejected",
+      code: "OWNER_SIG_REPLAYED",
+      error: "Durable profileOwnerAuth predates verified bot:delete tombstone.",
+    };
+  }
+
   if (isAuthorized && prev && nameMatches && descMatches && prevSignedAt > 0 && env.iat <= prevSignedAt) {
     return { kind: "unchanged" };
   }

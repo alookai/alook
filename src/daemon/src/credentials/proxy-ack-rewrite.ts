@@ -223,7 +223,10 @@ export async function prepareRequestBodyAndAckState(params: {
       return failPii(error);
     }
     if (res.destroyed) return { handled: true };
-  } else if (isCommunitySend || isMessageForward || isCommunityInboxPull || isCloneApprovalCard || isScheduleWrite) {
+  } else if (
+    isCommunitySend || isMessageForward || isCommunityInboxPull
+    || isCloneApprovalCard || isScheduleWrite || matched?.spec.id === "channels.rename"
+  ) {
     if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
       req.resume();
       writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });

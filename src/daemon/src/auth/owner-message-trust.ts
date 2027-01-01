@@ -255,6 +255,8 @@ export function projectSanitizedMessage(
     relation = allowed.has(msg.relation as MsgRelation)
       ? (msg.relation as MsgRelation)
       : opts?.externalOnlyRelation ? "stranger" : undefined;
+  } else if (opts?.externalOnlyRelation) {
+    relation = "stranger";
   }
   const content: MessageContent = {};
   if (isObj(msg.content)) {

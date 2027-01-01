@@ -616,4 +616,189 @@ describe("Owner Auth durable bot profile proof & live bot:updated security invar
       code: "OWNER_TRUST_CORRUPT",
     });
   });
+
+  it("redteam Fix 3: verified bot:delete tombstones block archived profileOwnerAuth replay", async () => {
+    const clock = { now: BASE_NOW };
+    const { dir, root, store, gateway } = setupPinnedGateway(clock);
+    const seedBotId = "bot_tomb_1";
+    const addIat = BASE_NOW + 1_000;
+    const seedMd = "# Secret Seed\nDo not replay.";
+
+    // 1. Bot created with verified bot:added + seedMemoryMd
+    const addProof = makeControlEnvelope({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      machineId: MACHINE_ID,
+      scope: "bot:bind",
+      payload: {
+        type: "bot:added",
+        botId: seedBotId,
+        name: "TempBot",
+        description: "Ephemeral",
+        seedMemoryMd: seedMd,
+      },
+      iat: addIat,
+    });
+    expect(gateway.syncDurableBotProfile({
+      id: seedBotId,
+      name: "TempBot",
+      description: "Ephemeral",
+      seedMemoryMd: seedMd,
+      profileOwnerAuth: addProof,
+    })).toMatchObject({ kind: "applied", mode: "bot:added" });
+    expect(store.isBotAuthorized(seedBotId)).toBe(true);
+
+    // 2. Owner deletes bot via signed bot:removed(deleted) -> tombstone recorded atomically
+    const delIat = BASE_NOW + 10_000;
+    clock.now = delIat;
+    const delEnv = makeControlEnvelope({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      machineId: MACHINE_ID,
+      scope: "bot:delete",
+      payload: { type: "bot:delete", botId: seedBotId },
+      iat: delIat,
+    });
+    const delGate = gateway.gateWsCommand({
+      type: "bot:removed",
+      botId: seedBotId,
+      reason: "deleted",
+      ownerAuth: delEnv,
+    } as HostCommand);
+    expect(delGate).toMatchObject({ ok: true, mode: "enforced", destructiveAllowed: true });
+    expect(store.isBotAuthorized(seedBotId)).toBe(false);
+    expect(store.getDeletedBotTombstone(seedBotId)).toBe(delIat);
+
+    // 3. Also persists tombstone even if botId was never in authorizedBots
+    const neverSeenId = "bot_never_seen";
+    gateway.removeSyncedBot(neverSeenId, { deleted: true, deletedAtMs: delIat + 500 });
+    expect(store.getDeletedBotTombstone(neverSeenId)).toBe(delIat + 500);
+
+    // 4. Reloaded store preserves tombstones & blocks archived bot:added profileOwnerAuth replay
+    const reloaded = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => clock.now });
+    const reloadedGw = new DaemonGateway(reloaded, { now: () => clock.now });
+    expect(reloaded.getDeletedBotTombstone(seedBotId)).toBe(delIat);
+    expect(reloadedGw.syncDurableBotProfile({
+      id: seedBotId,
+      name: "TempBot",
+      description: "Ephemeral",
+      seedMemoryMd: seedMd,
+      profileOwnerAuth: addProof,
+    })).toMatchObject({ kind: "rejected", code: "OWNER_SIG_REPLAYED" });
+    expect(reloaded.isBotAuthorized(seedBotId)).toBe(false);
+
+    // 5. End-to-end daemon-bot-sync handleBotFrame + pull replay does NOT resurrect or seedBotMemory
+    const seedBotMemory = vi.fn();
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        bots: [{
+          id: seedBotId,
+          name: "TempBot",
+          discriminator: "4321",
+          description: "Ephemeral",
+          seedMemoryMd: seedMd,
+          profileOwnerAuth: addProof,
+        }],
+      }), { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    const botSync = createDaemonBotSync({
+      serverUrl: "https://api.example.test",
+      machineKey: "cmk_test",
+      stopSignal: new AbortController().signal,
+      log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as never,
+      timeline: { pendingIdleResetEvents: () => [] } as never,
+      isStopping: () => false,
+      getBroker: () => null,
+      getManager: () => ({
+        stop: vi.fn(async () => {}),
+        snapshot: () => ({ agents: {} }),
+        agentActivity: () => "idle" as const,
+      }) as never,
+      getChannel: () => ({ recordAgentActivity: vi.fn(), restorePendingBotAuditEvent: vi.fn() }) as never,
+      invalidateAgentUnreadBoundary: () => {},
+      ownerIngress: reloadedGw,
+      seedBotMemory,
+    });
+    expect(botSync.handleBotFrame({
+      type: "bot:removed",
+      botId: seedBotId,
+      reason: "deleted",
+      ownerAuth: delEnv,
+    } as HostCommand)).toBe(true);
+    await botSync.refreshBotCache();
+    expect(botSync.hasBot(seedBotId)).toBe(false);
+    expect(seedBotMemory).not.toHaveBeenCalled();
+
+    // 6. Live WS bot:added replay predating tombstone is also rejected
+    const wsReplay = makeControlEnvelope({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      machineId: MACHINE_ID,
+      scope: "bot:bind",
+      payload: { type: "bot:added", botId: seedBotId, name: "TempBot", description: "Ephemeral" },
+      iat: delIat - 1_000,
+    });
+    expect(reloadedGw.gateWsCommand({
+      type: "bot:added",
+      botId: seedBotId,
+      name: "TempBot",
+      description: "Ephemeral",
+      ownerAuth: wsReplay,
+    } as HostCommand)).toMatchObject({ ok: false, code: "OWNER_SIG_REPLAYED" });
+
+    // 7. Rebind preserves tombstones, and a newer signed bot:added (iat > deletedAt) supersedes cleanly
+    const newRoot = generateEd25519KeyPair();
+    const rebindRes = reloaded.rebind({
+      ownerUserId: OWNER_ID,
+      newOwnerRootPubKey: newRoot.pubKey,
+      nativeConfirmed: true,
+    });
+    expect(rebindRes.ok).toBe(true);
+    expect(reloaded.getDeletedBotTombstone(seedBotId)).toBe(delIat);
+
+    const newerIat = delIat + 5_000;
+    clock.now = newerIat;
+    const revNew = makeRevocationList({
+      root: newRoot, ownerUserId: OWNER_ID, rev: 0, revokedKeyIds: [], issuedAt: newerIat,
+    });
+    expect(reloaded.applyRevocationList(revNew).ok).toBe(true);
+    const freshAdd = makeControlEnvelope({
+      signer: newRoot,
+      ownerUserId: OWNER_ID,
+      machineId: MACHINE_ID,
+      scope: "bot:bind",
+      payload: { type: "bot:added", botId: seedBotId, name: "RebornBot", description: "Fresh" },
+      iat: newerIat,
+    });
+    expect(reloadedGw.syncDurableBotProfile({
+      id: seedBotId,
+      name: "RebornBot",
+      description: "Fresh",
+      profileOwnerAuth: freshAdd,
+    })).toMatchObject({ kind: "applied", mode: "bot:added", name: "RebornBot" });
+    expect(reloaded.getDeletedBotTombstone(seedBotId)).toBeUndefined();
+    expect(reloaded.isBotAuthorized(seedBotId)).toBe(true);
+
+    // 8. Idempotent repeat delete, prototype-key safety, non-finite guard & 512-entry tombstone cap
+    reloaded.removeAuthorizedBot("bot_never_seen", delIat);
+    expect(reloaded.getDeletedBotTombstone("toString")).toBeUndefined();
+    expect(reloaded.getDeletedBotTombstone("constructor")).toBeUndefined();
+    reloaded.removeAuthorizedBot("bot_nan_ts", Number.NaN);
+    reloaded.removeAuthorizedBot("bot_inf_ts", Number.POSITIVE_INFINITY);
+    expect(reloaded.getDeletedBotTombstone("bot_nan_ts")).toBeUndefined();
+    expect(reloaded.getDeletedBotTombstone("bot_inf_ts")).toBeUndefined();
+    const rawTrust = JSON.parse(fs.readFileSync(reloaded.trustFilePath, "utf8")) as Record<string, unknown>;
+    rawTrust.deletedBotTombstones = Object.fromEntries(
+      Array.from({ length: 512 }, (_, i) => [`bot_cap_${i}`, delIat + i]),
+    );
+    fs.writeFileSync(reloaded.trustFilePath, `${JSON.stringify(rawTrust)}\n`, "utf8");
+    const cappedStore = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID, now: () => clock.now });
+    cappedStore.removeAuthorizedBot("bot_cap_512", delIat + 512);
+    cappedStore.removeAuthorizedBot("bot_cap_513", delIat + 513);
+    const tombs = cappedStore.getStatus().trust?.deletedBotTombstones ?? {};
+    expect(Object.keys(tombs).length).toBe(512);
+    expect(tombs["bot_cap_0"]).toBeUndefined();
+    expect(tombs["bot_cap_1"]).toBeUndefined();
+    expect(tombs["bot_cap_513"]).toBe(delIat + 513);
+  });
 });

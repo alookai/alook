@@ -112,6 +112,7 @@ const RawOwnerTrustRecordSchema = z.strictObject({
   revokedKeyIds: z.array(z.string().regex(OWNER_KEY_ID_RE)).max(256),
   minRequiredRevocationRev: z.number().int().nonnegative(),
   authorizedBots: z.record(z.string(), OwnerBotEntrySchema).default({}),
+  deletedBotTombstones: z.record(z.string(), z.number().int().nonnegative()).optional(),
   authorizedImPolicies: z.record(z.string(), OwnerImPolicyCeilingSchema).default({}),
   authorizedSchedules: z.record(z.string(), OwnerSchedulePinSchema).default({}),
   schedulesSeeded: z.boolean().default(false),
@@ -182,6 +183,11 @@ const capBotMap = (bots: Record<string, OwnerBotEntry>): Record<string, OwnerBot
   const keys = Object.keys(bots);
   return keys.length > 256 ? Object.fromEntries(keys.slice(-256).map((k) => [k, bots[k]!])) : bots;
 };
+const capTombstones = (m: Record<string, number>): Record<string, number> => {
+  const entries = Object.entries(m);
+  return entries.length > 512 ? Object.fromEntries(entries.sort((a, b) => a[1] - b[1]).slice(-512)) : m;
+};
+const readTomb = (m: Record<string, number> | undefined, k: string) => (m && Object.hasOwn(m, k) ? m[k] : undefined);
 const keyIdMatchesPubKey = (pubKey: string, keyId: string): boolean => {
   const imp = importEd25519PubKey(pubKey);
   return Boolean(imp && computeOwnerKeyIdSync(imp.raw) === keyId);
@@ -364,6 +370,8 @@ export class OwnerTrustStore {
       ...(ownerHandle ? { ownerHandle } : {}), rootKeyId: input.rootKeyId, enforcementMode: "enforced",
       pinnedAt: this.nowFn(), revocationRev: 0, revocationIssuedAt: 0, revocationExpiresAt: 0,
       revokedKeyIds: [], minRequiredRevocationRev: 0, authorizedBots,
+      ...(input.preserveFrom?.deletedBotTombstones
+        ? { deletedBotTombstones: { ...input.preserveFrom.deletedBotTombstones } } : {}),
       authorizedImPolicies: input.seedImTriggers
         ? Object.fromEntries(input.seedImTriggers.map((t) => [imKey(t.botId, t.triggerId), pickImCeilingFields(t)]))
         : { ...(input.preserveFrom?.authorizedImPolicies ?? {}) },
@@ -637,6 +645,11 @@ export class OwnerTrustStore {
       : undefined;
   }
 
+  getDeletedBotTombstone(botId: string): number | undefined {
+    const s = this.loadTrustState();
+    return s.state === "pinned" ? readTomb(s.trust.deletedBotTombstones, botId) : undefined;
+  }
+
   recordAuthorizedBot(
     botId: string,
     profile?: { name?: string; description?: string; discriminator?: string; profileSignedAt?: number },
@@ -654,17 +667,33 @@ export class OwnerTrustStore {
         ...(nextDisc !== undefined ? { discriminator: nextDisc } : {}),
         ...(nextSignedAt !== undefined ? { profileSignedAt: nextSignedAt } : {}),
       };
-      if (prev && prev.name === entry.name && prev.description === entry.description
+      const tomb = readTomb(t.deletedBotTombstones, botId);
+      const clearTomb = tomb !== undefined
+        && profile?.profileSignedAt !== undefined && profile.profileSignedAt > tomb;
+      if (!clearTomb && prev && prev.name === entry.name && prev.description === entry.description
         && prev.discriminator === entry.discriminator && prev.profileSignedAt === entry.profileSignedAt) return null;
-      return { ...t, authorizedBots: capBotMap({ ...t.authorizedBots, [botId]: entry }) };
+      let next = t;
+      if (clearTomb && t.deletedBotTombstones) {
+        const { [botId]: _cleared, ...restTombs } = t.deletedBotTombstones;
+        next = { ...t, deletedBotTombstones: restTombs };
+      }
+      return { ...next, authorizedBots: capBotMap({ ...t.authorizedBots, [botId]: entry }) };
     });
   }
 
-  removeAuthorizedBot(botId: string): void {
+  removeAuthorizedBot(botId: string, deletedAtMs?: number): void {
     this.updatePinnedTrust((t) => {
-      if (!Object.hasOwn(t.authorizedBots, botId)) return null;
+      const hadBot = Object.hasOwn(t.authorizedBots, botId);
+      const prevTs = readTomb(t.deletedBotTombstones, botId);
+      const nextTs = typeof deletedAtMs === "number" && Number.isFinite(deletedAtMs) && deletedAtMs >= 0
+        ? Math.max(prevTs ?? 0, Math.trunc(deletedAtMs)) : undefined;
+      const tombChanged = nextTs !== undefined && nextTs !== prevTs;
+      if (!hadBot && !tombChanged) return null;
       const { [botId]: _removed, ...rest } = t.authorizedBots;
-      return { ...t, authorizedBots: rest };
+      const tombstones = tombChanged
+        ? capTombstones({ ...(t.deletedBotTombstones ?? {}), [botId]: nextTs })
+        : undefined;
+      return { ...t, authorizedBots: rest, ...(tombstones ? { deletedBotTombstones: tombstones } : {}) };
     });
   }
 

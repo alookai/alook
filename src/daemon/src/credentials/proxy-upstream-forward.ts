@@ -81,12 +81,35 @@ export interface ForwardProxyRequestParams {
   ownerIngress?: DaemonGateway;
   botSelfHandle?: string;
   fallbackOwnerHandle?: string;
-  onChannelRenamed?: (agentId: string, channelId: string, name: string) => void;
+  onChannelRenamed?: (
+    agentId: string,
+    channelId: string,
+    name: string,
+    expectedOwnerDmRef?: string,
+  ) => void;
   appendLocalInboxPull?: (cloudCount: number) => {
     messages: import("../server/contract.js").Message[];
     hasMore: boolean;
     ackApplied: import("../server/contract.js").Cursor[];
   } | null;
+}
+
+function parseChannelRenameRequest(
+  requestUrl: URL,
+  filteredBody: Buffer | undefined,
+): { name: string; ref?: string } | null {
+  try {
+    const parsed = filteredBody
+      ? (JSON.parse(filteredBody.toString("utf8")) as Record<string, unknown>)
+      : null;
+    const name = typeof parsed?.name === "string" ? parsed.name.trim() : "";
+    if (!name) return null;
+    const refs = requestUrl.searchParams.getAll("ref");
+    const ref = refs.length === 1 ? refs[0]!.trim() : "";
+    return { name, ...(ref ? { ref } : {}) };
+  } catch {
+    return null;
+  }
 }
 
 function parseRequestedAckCursors(
@@ -181,7 +204,7 @@ function prepareScheduleLedgerAudit(args: {
           : reqPatch;
         ownerIngress.recordAuthorizedSchedule(agentId, scheduleId, next, op === "create");
       }
-      if (shouldConsumeOnAck && evObj.nextRunAt == null) ownerIngress.consumeOneTimeSchedule(agentId, scheduleId);
+      if (shouldConsumeOnAck) ownerIngress.consumeOneTimeSchedule(agentId, scheduleId);
     },
   };
 }
@@ -293,11 +316,23 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     responseTransforms.push(createIngestLocalWakesTransform({ wakeIngress, recordLocalWakeError }));
   }
   if (matched?.spec.id === "channels.rename" && onChannelRenamed) {
-    responseTransforms.push((ctx) => {
-      if (typeof ctx.body.id === "string" && typeof ctx.body.name === "string") {
-        onChannelRenamed(reg.agentId, ctx.body.id, ctx.body.name);
-      }
-    });
+    const renameReq = parseChannelRenameRequest(requestUrl, filteredBody);
+    if (renameReq) {
+      responseTransforms.push((ctx) => {
+        if (typeof ctx.body.id !== "string" || !ctx.body.id) return;
+        if (reg.clone) {
+          if (!reg.clone.ownerDmChannelId || ctx.body.id !== reg.clone.ownerDmChannelId) return;
+        } else if (isPinned && !renameReq.ref) {
+          return;
+        }
+        onChannelRenamed(
+          reg.agentId,
+          ctx.body.id,
+          renameReq.name,
+          reg.clone ? reg.clone.ownerDmRef : renameReq.ref,
+        );
+      });
+    }
   }
 
   const uploadCapture = createSelfUploadCapture(

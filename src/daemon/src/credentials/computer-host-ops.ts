@@ -350,12 +350,16 @@ async function execWriteFile(
   });
 }
 
-async function execListDir(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function execListDir(
+  params: Record<string, unknown>,
+  protectedDirs?: TransferProtectedDirs,
+): Promise<Record<string, unknown>> {
   const resolved = expandPath(params.path, "path", os.homedir());
+  const safePath = await assertTransferPathAllowed(resolved, "listDir", protectedDirs);
   const maxEntries = parseBoundedInt(params.maxEntries, "maxEntries", 1, LIST_DIR_MAX_ENTRIES, LIST_DIR_DEFAULT_ENTRIES);
   let dirents: fs.Dirent[];
   try {
-    dirents = await fs.promises.readdir(resolved, { withFileTypes: true });
+    dirents = await fs.promises.readdir(safePath, { withFileTypes: true });
   } catch (err) {
     throw mapFsError("listDir", resolved, err);
   }
@@ -365,8 +369,12 @@ async function execListDir(params: Record<string, unknown>): Promise<Record<stri
   return { path: resolved, entries, truncated };
 }
 
-async function execStat(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function execStat(
+  params: Record<string, unknown>,
+  protectedDirs?: TransferProtectedDirs,
+): Promise<Record<string, unknown>> {
   const resolved = expandPath(params.path, "path");
+  await assertTransferPathAllowed(resolved, "stat", protectedDirs);
   try {
     const st = await fs.promises.lstat(resolved);
     return {
@@ -410,9 +418,9 @@ export async function executeHostComputerOp(
       case "writeFile":
         return await execWriteFile(params, opts?.protectedDirs);
       case "listDir":
-        return await execListDir(params);
+        return await execListDir(params, opts?.protectedDirs);
       case "stat":
-        return await execStat(params);
+        return await execStat(params, opts?.protectedDirs);
     }
   } catch (err) {
     const typed = err as { code?: unknown; hint?: unknown };
