@@ -68,13 +68,14 @@ type Embed = z.infer<typeof MessageEmbedSchema>
 
 export type Reaction = NonNullable<CommunityMessageResource["reactions"]>[number]
 export type ReplyTarget = Pick<NonNullable<CommunityMessageResource["replyTo"]>, "id" | "authorId" | "authorName"> & {
+  seq?: number
   text: string
 }
 
 export type Msg = Pick<CommunityMessageResource, "id" | "type"> & Partial<Omit<CommunityMessageResource,
   "id" | "type" | "channelId" | "replyToId" | "clientNonce" | "attachments" | "embeds" | "authorAvatar" | "thread" | "replyTo" | "botTrigger"
 >> & {
-  replyTo?: NonNullable<CommunityMessageResource["replyTo"]> & { text: string; loading?: boolean }
+  replyTo?: NonNullable<CommunityMessageResource["replyTo"]> & { seq?: number; text: string; loading?: boolean }
   color?: string
   failed?: boolean
   clientNonce?: string

@@ -683,6 +683,18 @@ async function executeBotMessageDelivery(
   }
 
   if (target.kind === "forum") {
+    if (body.replyToSeq !== undefined) {
+      return Response.json(
+        { error: "forum openers cannot reply to another message" },
+        { status: 400 },
+      )
+    }
+    if (body.ownerMessageAuth && body.attachments.length > 0) {
+      return Response.json(
+        { error: "forum openers cannot include attachments; attach files inside the forum thread" },
+        { status: 400 },
+      )
+    }
     const attempt = await retryOrBlockOnSeqConflict(
       await createForumOpener(target.serverId, latestSeq, true),
       (nextSeq) => createForumOpener(target.serverId, nextSeq, true),

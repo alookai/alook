@@ -1,66 +1,52 @@
 "use client"
 import * as m from "#paraglide/messages"
-import { type ActiveViewGuard, type SendMessageArgs, type SendMessageResult, type SendDmMessageArgs } from "@/lib/community/messages/message-send-input"
-import { completeCommunityPublication } from "@/lib/community-db/sync"
-
-import { CommunityChannelResourceSchema, type CommunityChannelResource, type MentionType } from "@alook/shared"
-import { uploadFormWithVideoThumbFallback, type UploadFileResult } from "@/lib/community/media/attachment-upload"
-import type { SendAttachment } from "@/lib/community/models/message"
-
-import { measureAnalyticsOperation, trackAnalyticsEvent } from "@/lib/analytics-foundation"
-import { captureFirstHumanMessage } from "@/lib/product-analytics"
-import type { FirstHumanMessageConversationType } from "@/lib/product-analytics-contract"
-
-import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
-
 import { useCallback, useMemo } from "react"
-
-import { useCommunityMutationOrigin } from "../community-origin"
-import { getCommunityRuntime } from "@/stores/community/runtime"
-
 import { useMutation, useQueryClient, type QueryClient, type UseMutationResult } from "@tanstack/react-query"
 import { toast } from "sonner"
+import { CommunityChannelResourceSchema, isBlocked } from "@alook/shared"
+import type { CommunityChannelResource, MentionType } from "@alook/shared"
+import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { toastApiError } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
-import { resolveCanonicalMessageSignSpec } from "@/lib/community/messages/owner-message-sign-context"
-import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
-import { ApiError, isAbortError } from "@/lib/errors"
-import { communityKeys } from "@/lib/query-keys"
-import { applySoftDeletedMessageToDb, captureCommunityLiveSnapshotToken, publishCommunityMessages, publishCommunityCreatedChannel } from "@/lib/community-db/sync"
-import { seedCreatedThreadEntry } from "@/lib/community/navigation/conversation-entry"
-import { applyChildThreadDeleteClientEffects } from "@/lib/community/ws/channel-scope-projection"
+import { measureAnalyticsOperation, trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { uploadFormWithVideoThumbFallback, type UploadFileResult } from "@/lib/community/media/attachment-upload"
+import {
+  type ActiveViewGuard,
+  type SendDmMessageArgs,
+  type SendMessageArgs,
+  type SendMessageResult,
+} from "@/lib/community/messages/message-send-input"
 import { appendContiguousTailMessageToWindow } from "@/lib/community/messages/message-reconcile"
-import {
-  projectPostedMessage,
-  type PostedMessage,
-} from "@/lib/community/messages/message-wire"
-
 import type { CanonicalMessage, MessageStreamScope } from "@/lib/community/messages/message-stream"
-
+import { projectPostedMessage, type PostedMessage } from "@/lib/community/messages/message-wire"
 import {
-  getForumSidebarBase,
-  hasForumSidebarThread,
-  invalidateForumSidebarBaseExact,
-  isForumSidebarParent,
-  patchForumSidebarActivityExact,
-} from "@/hooks/community/use-forum-sidebar-threads"
-import { isBlocked } from "@alook/shared"
-import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
-import { reconcileAccountAttention } from "@/hooks/community/use-account-attention"
-import {
-  clearNativeSystemNotificationsForViewer,
-  type RequestNativeConversationDismissal,
-} from "@/hooks/community/use-native-system-notifications"
+  preloadCanonicalMessageSignContext,
+  resolveCanonicalMessageSignSpec,
+} from "@/lib/community/messages/owner-message-sign-context"
+import type { SendAttachment } from "@/lib/community/models/message"
+import { seedCreatedThreadEntry } from "@/lib/community/navigation/conversation-entry"
 import { dismissInboxConversationIfCleared } from "@/lib/community/notifications/native-system-notification-dismissal"
 import { withMobilePushInstallationHeader } from "@/lib/community/notifications/mobile-system-notification"
-
+import { applyChildThreadDeleteClientEffects } from "@/lib/community/ws/channel-scope-projection"
+import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
+import { ApiError, isAbortError } from "@/lib/errors"
+import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
+import { captureFirstHumanMessage } from "@/lib/product-analytics"
+import type { FirstHumanMessageConversationType } from "@/lib/product-analytics-contract"
+import { communityKeys } from "@/lib/query-keys"
+import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 import {
+  applySoftDeletedMessageToDb,
+  captureCommunityLiveSnapshotToken,
   clearAttentionOptimistically,
   commitAttentionOptimisticSnapshot,
   commitConfirmedAttentionScopeRead,
   commitDecisionCardRespondedOptimistically,
+  completeCommunityPublication,
   markDecisionCardDismissedOptimistically,
   markDecisionCardRespondedOptimistically,
+  publishCommunityCreatedChannel,
+  publishCommunityMessages,
   removeAttentionItemsOptimistically,
   restoreAttentionOptimisticDomains,
   restoreAttentionOptimisticSnapshot,
@@ -72,8 +58,21 @@ import {
   type DecisionCardDismissOptimisticSnapshot,
   type DecisionCardResponderOptimisticSnapshot,
 } from "@/lib/community-db/sync"
+import { getCommunityRuntime } from "@/stores/community/runtime"
+import { useCommunityMutationOrigin } from "../community-origin"
 import { beginOptimisticInboxReplyClear } from "@/hooks/community/inbox-read-reservation"
-import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
+import { reconcileAccountAttention } from "@/hooks/community/use-account-attention"
+import {
+  getForumSidebarBase,
+  hasForumSidebarThread,
+  invalidateForumSidebarBaseExact,
+  isForumSidebarParent,
+  patchForumSidebarActivityExact,
+} from "@/hooks/community/use-forum-sidebar-threads"
+import {
+  clearNativeSystemNotificationsForViewer,
+  type RequestNativeConversationDismissal,
+} from "@/hooks/community/use-native-system-notifications"
 
 function sendMessageScope(input: SendMessageArgs | SendDmMessageArgs): MessageStreamScope {
   if ("dmId" in input) return { kind: "dm", id: input.dmId }
@@ -251,15 +250,23 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
   type Intent = Args & { original: ReturnType<typeof origin.begin>["token"] }
   const native = useMutation<SendMessageResult, Error, Intent>({
     mutationFn: async (args) => {
-      const { content, replyToId, replyTo, attachments, nonce, original: token, assertActive, assertCommand } = args
+      const {
+        content, replyToId, replyToSeq, replyTo, attachments, nonce, original: token, assertActive, assertCommand,
+      } = args
       origin.assert(token); (assertCommand ?? assertActive)?.()
       const scope = sendMessageScope(args)
       const signal = assertCommand ? undefined : assertActive?.signal
+      const guard = assertCommand ?? assertActive
       return runScopedSendFifo(queryClient, scope.id, signal, async () => {
-        origin.assert(token); (assertCommand ?? assertActive)?.()
+        origin.assert(token)
+        guard?.()
+        await preloadCanonicalMessageSignContext(origin.registry)
+        origin.assert(token)
+        guard?.()
         const resolvedReplyId = replyTo?.id ?? replyToId
         const signSpec = resolveCanonicalMessageSignSpec(origin.registry, scope.id, token.viewerId, {
           replyToId: resolvedReplyId,
+          replyToSeq: replyToSeq ?? replyTo?.seq,
         })
         const result = await measureAnalyticsOperation(
           args.analyticsOperation ?? "message.send",
@@ -369,6 +376,7 @@ export function useSendDmMessage() {
 export type SubmitInboxDecisionCardArgs = {
   channelId: string
   messageId: string
+  replyToSeq?: number
   content: string
   nonce: string
   toastMessage?: string
@@ -389,10 +397,14 @@ export function useSubmitInboxDecisionCard() {
     { input: SubmitInboxDecisionCardArgs; original: Original },
     Context
   >({
-    mutationFn: ({ input: { channelId, messageId, content, nonce }, original }) => runWithAutoReloadBlocker(async () => {
+    mutationFn: ({ input, original }) => runWithAutoReloadBlocker(async () => {
+      const { channelId, messageId, replyToSeq, content, nonce } = input
+      origin.assert(original)
+      await preloadCanonicalMessageSignContext(origin.registry)
       origin.assert(original)
       const signSpec = resolveCanonicalMessageSignSpec(origin.registry, channelId, original.viewerId, {
         replyToId: messageId,
+        replyToSeq,
       })
       const result = await measureAnalyticsOperation(
         "decision_card.respond",
@@ -478,6 +490,7 @@ export type ReplyInboxChannelArgs = {
   content: string
   nonce: string
   replyToId?: string
+  replyToSeq?: number
   mentionType?: MentionType
   attachments?: SendAttachment[]
 }
@@ -496,7 +509,8 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
     { input: ReplyInboxChannelArgs; original: Original },
     Context
   >({
-    mutationFn: ({ input: { channelId, content, nonce, replyToId, mentionType, attachments }, original }) => runWithAutoReloadBlocker(async () => {
+    mutationFn: ({ input, original }) => runWithAutoReloadBlocker(async () => {
+      const { channelId, content, nonce, replyToId, replyToSeq, mentionType, attachments } = input
       origin.assert(original)
       return runScopedSendFifo(queryClient, channelId, undefined, async () => {
         origin.assert(original)
@@ -526,8 +540,11 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
           origin.assert(original)
           uploadedIds = uploads.map((upload) => upload.id)
         }
+        await preloadCanonicalMessageSignContext(origin.registry)
+        origin.assert(original)
         const signSpec = resolveCanonicalMessageSignSpec(origin.registry, channelId, original.viewerId, {
           replyToId,
+          replyToSeq,
         })
         const result = await measureAnalyticsOperation(
           "message.send",

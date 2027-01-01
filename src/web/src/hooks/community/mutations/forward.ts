@@ -7,7 +7,10 @@ import type { CommunityMessageResource } from "@alook/shared"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import { webSdk } from "@/lib/alook-sdk"
-import { resolveCanonicalMessageSignSpec } from "@/lib/community/messages/owner-message-sign-context"
+import {
+  preloadCanonicalMessageSignContext,
+  resolveCanonicalMessageSignSpec,
+} from "@/lib/community/messages/owner-message-sign-context"
 import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { resolveMessageConversationType } from "./messages"
@@ -47,6 +50,9 @@ export function useForwardMessages() {
       original,
       assertActive,
     }) => {
+      origin.assert(original)
+      assertActive?.()
+      await preloadCanonicalMessageSignContext(origin.registry)
       origin.assert(original)
       assertActive?.()
       const signSpec = resolveCanonicalMessageSignSpec(origin.registry, targetChannelId, original.viewerId)

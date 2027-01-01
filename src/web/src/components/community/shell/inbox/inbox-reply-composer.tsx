@@ -115,6 +115,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
     const handleAcceptSend = useCallback(
       (markdown: string, attachments?: SendAttachment[], mentionType?: MentionType) => {
         const replyToId = replyingTo?.id
+        const replyToSeq = replyingTo?.seq
         const nonce = generateReplyNonce()
         if (!peekAnalyticsTimerToken("inbox.reply_optimistic")) {
           startAnalyticsTimer("inbox.reply_optimistic", "inbox.reply_optimistic", {
@@ -127,6 +128,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
         setReplyCommitSeq((n) => n + 1)
         const options: InboxChannelReplyOptions = {
           ...(replyToId ? { replyToId } : {}),
+          ...(replyToSeq != null ? { replyToSeq } : {}),
           ...(mentionType ? { mentionType } : {}),
           ...(attachments && attachments.length > 0 ? { attachments } : {}),
         }
@@ -147,7 +149,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
           })
         return true
       },
-      [onCancelReply, onSend, replyingTo?.id],
+      [onCancelReply, onSend, replyingTo?.id, replyingTo?.seq],
     )
 
     const composerReplyingTo = useMemo(() => (

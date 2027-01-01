@@ -2583,4 +2583,152 @@ describe("Inbox WAE telemetry (useSubmitInboxDecisionCard & useReplyInboxChannel
       analytics.restore()
     }
   })
+
+  it("resolves ownerSign with replyToRef on unopened Inbox channels via replyToSeq", async () => {
+    const mod = await loadMod()
+    const { readOwnerSignContext } = await import("@/lib/owner-auth/egress-stub")
+    const { preloadCanonicalMessageSignContext, resolveCanonicalMessageSignSpec } =
+      await import("@/lib/community/messages/owner-message-sign-context")
+    await preloadCanonicalMessageSignContext(null)
+    await seedParent("text", "ch_unopened")
+    // Confirm the replied-to message is NOT hydrated in canonicalRegistry.collections.messages
+    expect(canonicalRegistry.collections.messages.get("m_unopened_dc")).toBeUndefined()
+    expect(resolveCanonicalMessageSignSpec(canonicalRegistry, "ch_unopened", "u_me", {
+      replyToId: "m_unopened_dc",
+    })).toBeNull()
+
+    const dcReply = postedMessage("m_dc_ans", 8, "ch_unopened", {
+      replyToId: "m_unopened_dc",
+      content: "Ship?: Yes",
+      clientNonce: "n_inbox_dc",
+    })
+    apiFetchMock.mockResolvedValueOnce({
+      message: dcReply,
+      profiles: messageProfilesFixture([dcReply]),
+    })
+    const submitCard = mountHook(() => mod.useSubmitInboxDecisionCard())
+    await act(async () => {
+      await submitCard.mutateAsync({
+        channelId: "ch_unopened",
+        messageId: "m_unopened_dc",
+        replyToSeq: 7,
+        content: "Ship?: Yes",
+        nonce: "n_inbox_dc",
+      })
+    })
+    const dcCall = apiFetchMock.mock.calls.find(
+      ([path]) => path === "/api/community/channels/ch_unopened/messages",
+    )
+    expect(readOwnerSignContext(dcCall?.[1] as RequestInit)).toEqual({
+      kind: "message",
+      conversationRef: "/Server#0001/Parent",
+      replyToRef: "#7",
+    })
+
+    apiFetchMock.mockReset()
+    const quickReply = postedMessage("m_qr_ans", 13, "ch_unopened", {
+      replyToId: "m_unopened_msg",
+      content: "Got it",
+      clientNonce: "n_inbox_qr",
+    })
+    apiFetchMock.mockResolvedValueOnce({
+      message: quickReply,
+      profiles: messageProfilesFixture([quickReply]),
+    })
+    const replyInbox = mountHook(() => mod.useReplyInboxChannel())
+    await act(async () => {
+      await replyInbox.mutateAsync({
+        channelId: "ch_unopened",
+        content: "Got it",
+        nonce: "n_inbox_qr",
+        replyToId: "m_unopened_msg",
+        replyToSeq: 12,
+      })
+    })
+    const qrCall = apiFetchMock.mock.calls.find(
+      ([path]) => path === "/api/community/channels/ch_unopened/messages",
+    )
+    expect(readOwnerSignContext(qrCall?.[1] as RequestInit)).toEqual({
+      kind: "message",
+      conversationRef: "/Server#0001/Parent",
+      replyToRef: "#12",
+    })
+  })
+
+  it("resolves ownerSign with replyToRef on unopened Task channels via replyTo.seq -> replyToSeq", async () => {
+    const mod = await loadMod()
+    const { acceptMessageIntent } = await import("@/lib/community/messages/message-send-intent")
+    const { runAcceptedMessageIntent } = await import(
+      "@/components/community/messages/list/message-channel-controller-send"
+    )
+    const { readOwnerSignContext } = await import("@/lib/owner-auth/egress-stub")
+    const { resolveCanonicalMessageSignSpec } = await import(
+      "@/lib/community/messages/owner-message-sign-context"
+    )
+    await seedParent("text", "ch_task_unopened")
+    expect(canonicalRegistry.collections.messages.get("m_task_root")).toBeUndefined()
+    expect(resolveCanonicalMessageSignSpec(canonicalRegistry, "ch_task_unopened", "u_me", {
+      replyToId: "m_task_root",
+    })).toBeNull()
+
+    const sendChannel = mountHook(() => mod.useSendMessage())
+    const scope = { kind: "channel" as const, id: "ch_task_unopened", serverId: "s1" }
+    const viewer = { id: "u_me", name: "me", avatar: "M" }
+    const taskNonce = acceptMessageIntent(canonicalRegistry.runtime, scope, {
+      content: "Steer from TaskDetailSheet",
+      author: viewer,
+      replyTo: { id: "m_task_root", seq: 42, authorId: "u_2", authorName: "Two", text: "Root task" },
+    })!
+    apiFetchMock.mockResolvedValueOnce(
+      postedEnvelope("m_task_reply_1", 43, "ch_task_unopened", {
+        replyToId: "m_task_root",
+        content: "Steer from TaskDetailSheet",
+        clientNonce: taskNonce,
+      }),
+    )
+    await act(async () => {
+      await runAcceptedMessageIntent({
+        assertCommand: () => {},
+        runtime: canonicalRegistry.runtime,
+        messageScope: scope,
+        nonce: taskNonce,
+        uploadFileAsync: vi.fn(),
+        sendMessageAsync: (sendArgs) => sendChannel.mutateAsync(sendArgs),
+        channelId: "ch_task_unopened",
+        serverId: "s1",
+        viewer,
+      })
+    })
+    const taskCall = apiFetchMock.mock.calls.find(
+      ([path]) => path === "/api/community/channels/ch_task_unopened/messages",
+    )
+    expect(readOwnerSignContext(taskCall?.[1] as RequestInit)).toEqual({
+      kind: "message",
+      conversationRef: "/Server#0001/Parent",
+      replyToRef: "#42",
+    })
+
+    // Direct useSendMessage fallback: replyTo.seq used when replyToSeq is omitted
+    apiFetchMock.mockReset()
+    apiFetchMock.mockResolvedValueOnce(
+      postedEnvelope("m_task_reply_2", 44, "ch_task_unopened", {
+        replyToId: "m_task_other",
+        content: "Direct replyTo.seq",
+        clientNonce: "n_direct_seq",
+      }),
+    )
+    await act(async () => {
+      await sendChannel.mutateAsync(makeSendArgs("ch_task_unopened", "Direct replyTo.seq", "n_direct_seq", {
+        replyTo: { id: "m_task_other", seq: 43, authorId: "u_2", authorName: "Two", text: "Other" },
+      }))
+    })
+    const directCall = apiFetchMock.mock.calls.find(
+      ([path]) => path === "/api/community/channels/ch_task_unopened/messages",
+    )
+    expect(readOwnerSignContext(directCall?.[1] as RequestInit)).toEqual({
+      kind: "message",
+      conversationRef: "/Server#0001/Parent",
+      replyToRef: "#43",
+    })
+  })
 })

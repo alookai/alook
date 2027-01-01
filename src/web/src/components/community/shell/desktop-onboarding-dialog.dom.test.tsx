@@ -1382,6 +1382,59 @@ describe("DesktopOnboardingPrompt", () => {
       trackSpy.mockRestore()
     }
   })
+
+  it("signs desktop onboarding butler wake messages with canonical DM owner-sign context", async () => {
+    const { readOwnerSignContext } = await import("@/lib/owner-auth/egress-stub")
+    const { resolveCanonicalDmSignSpec } = await import(
+      "@/lib/community/messages/owner-message-sign-context"
+    )
+    const { captureCommunityLiveSnapshotToken, publishCommunityResourceBundle } = await import(
+      "@/lib/community-db/sync"
+    )
+    const { fullResourceBundleFixture } = await import("@/test/community-resource-fixtures")
+
+    expect(resolveCanonicalDmSignSpec(null, "acct-sign", "bot-missing")).toBeNull()
+
+    const { client, registry, rerender, view } = renderPrompt({ accountId: "acct-sign" })
+    await registry.ready
+    await publishCommunityResourceBundle(
+      client,
+      fullResourceBundleFixture("acct-sign", [], [], [], [
+        { id: "acct-sign", name: "Maya", discriminator: "1813", avatar: null, avatarVersion: 0 },
+        { id: "bot-sign-1", name: "Butler", discriminator: "4321", avatar: null, avatarVersion: 0 },
+      ]),
+      { token: captureCommunityLiveSnapshotToken(client, "dm-sign-1") },
+    )
+    // Brand-new butler DM is not yet synced into collections.channels -> falls back to profile handles
+    expect(registry.collections.channels.get("dm-sign-1")).toBeUndefined()
+
+    setOnlineMachine([{ id: "claude", status: "healthy" }], "m-sign")
+    rerender({ accountId: "acct-sign" })
+
+    mocks.createBotMutateAsync.mockResolvedValueOnce({
+      bot: { id: "bot-sign-1", name: "Butler", discriminator: "4321" },
+      dmId: "dm-sign-1",
+    })
+    mocks.apiFetch.mockResolvedValueOnce({ message: { id: "msg-wake-sign-1", seq: 1 } })
+
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("claude")))
+    await waitFor(() => {
+      expect(mocks.apiFetch).toHaveBeenCalledWith(
+        "/api/community/channels/dm-sign-1/messages",
+        expect.anything(),
+      )
+    })
+    const wakeCall = mocks.apiFetch.mock.calls.find(
+      ([path]) => path === "/api/community/channels/dm-sign-1/messages",
+    )
+    expect(readOwnerSignContext(wakeCall?.[1] as RequestInit)).toEqual({
+      kind: "message",
+      conversationRef: "/.dm/Maya#1813",
+      replyToRef: null,
+      dmRecipientHandle: "butler#4321",
+    })
+    view.unmount()
+  })
 })
 
 describe("AgentInstallDialog", () => {

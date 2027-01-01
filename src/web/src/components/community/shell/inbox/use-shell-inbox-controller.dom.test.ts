@@ -702,6 +702,7 @@ describe("useShellInboxController", () => {
     expect(mocks.submitTodo).toHaveBeenCalledWith({
       channelId: "c1",
       messageId: "q1",
+      replyToSeq: 4,
       content: "Yes",
       nonce: "nonce-1",
     })
@@ -717,17 +718,19 @@ describe("useShellInboxController", () => {
     expect(mocks.submitTodo).toHaveBeenCalledWith({
       channelId: "c1",
       messageId: "q1",
+      replyToSeq: 4,
       content: "Hold off",
       nonce: "nonce-reply-todo",
       toastMessage: "Reply sent",
     })
 
     await act(async () => {
-      await hook.current.popoverProps.onSubmitDecisionCard?.("c1", "q1", "Ship: Yes", "nonce-unread-dc")
+      await hook.current.popoverProps.onSubmitDecisionCard?.("c1", "q1", "Ship: Yes", "nonce-unread-dc", 4)
     })
     expect(mocks.submitTodo).toHaveBeenCalledWith({
       channelId: "c1",
       messageId: "q1",
+      replyToSeq: 4,
       content: "Ship: Yes",
       nonce: "nonce-unread-dc",
     })
@@ -745,6 +748,7 @@ describe("useShellInboxController", () => {
     await act(async () => {
       await hook.current.popoverProps.onReplyChannel?.("c1", "With file", "nonce-reply-file", {
         replyToId: "m1",
+        replyToSeq: 9,
         mentionType: "everyone",
         attachments: [{ file }],
       })
@@ -754,6 +758,7 @@ describe("useShellInboxController", () => {
       content: "With file",
       nonce: "nonce-reply-file",
       replyToId: "m1",
+      replyToSeq: 9,
       mentionType: "everyone",
       attachments: [{ file }],
     })

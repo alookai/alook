@@ -12,7 +12,7 @@ import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
 import { useInboxCardExit } from "@/hooks/community/use-inbox-card-exit"
 import { useInboxCardScrollMemory } from "@/hooks/community/use-inbox-card-scroll-memory"
 import type { warmInboxJumpTarget } from "@/hooks/community/use-inbox-warmup"
-import type { InboxReplyJumpTarget, Marked } from "@/lib/community/models/inbox"
+import type { InboxDecisionCardSubmitHandler, InboxReplyJumpTarget, Marked } from "@/lib/community/models/inbox"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import { avatarInitial } from "@/lib/community/media/avatar"
@@ -66,7 +66,7 @@ function MarkedDeckCard({
   onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
   onUnmark?: (messageId: string) => void
   viewerUserId?: string | null
-  onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onSubmitDecisionCard?: InboxDecisionCardSubmitHandler
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
@@ -180,7 +180,8 @@ function MarkedDeckCard({
                 : undefined}
               viewerUserId={viewerUserId}
               onSubmitDecisionCard={onSubmitDecisionCard
-                ? (messageId, content, nonce) => onSubmitDecisionCard(mk.channelId, messageId, content, nonce)
+                ? (messageId, content, nonce) =>
+                  onSubmitDecisionCard(mk.channelId, messageId, content, nonce, mk.m.seq)
                 : undefined}
               onPreviewImage={onPreviewImage}
               onPreviewAttachment={onPreviewAttachment}
@@ -222,7 +223,7 @@ export function InboxMarkedTab({
   onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
   onUnmark?: (messageId: string) => void
   viewerUserId?: string | null
-  onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onSubmitDecisionCard?: InboxDecisionCardSubmitHandler
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void

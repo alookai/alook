@@ -588,6 +588,7 @@ export function useShellInboxController({
     submitInboxDecisionCard.mutateAsync({
       channelId: todo.channelId,
       messageId: todo.messageId,
+      ...(todo.m.seq != null ? { replyToSeq: todo.m.seq } : {}),
       content,
       nonce,
     })
@@ -597,16 +598,24 @@ export function useShellInboxController({
     submitInboxDecisionCard.mutateAsync({
       channelId: todo.channelId,
       messageId: todo.messageId,
+      ...(todo.m.seq != null ? { replyToSeq: todo.m.seq } : {}),
       content,
       nonce,
       toastMessage: community_shell_inbox_reply_sent(),
     })
   ), [submitInboxDecisionCard])
 
-  const submitUnreadDecisionCard = useCallback((channelId: string, messageId: string, content: string, nonce: string) => (
+  const submitUnreadDecisionCard = useCallback((
+    channelId: string,
+    messageId: string,
+    content: string,
+    nonce: string,
+    replyToSeq?: number,
+  ) => (
     submitInboxDecisionCard.mutateAsync({
       channelId,
       messageId,
+      ...(replyToSeq != null ? { replyToSeq } : {}),
       content,
       nonce,
     })
@@ -623,6 +632,7 @@ export function useShellInboxController({
       content,
       nonce,
       ...(options?.replyToId ? { replyToId: options.replyToId } : {}),
+      ...(options?.replyToSeq != null ? { replyToSeq: options.replyToSeq } : {}),
       ...(options?.mentionType ? { mentionType: options.mentionType } : {}),
       ...(options?.attachments ? { attachments: options.attachments } : {}),
     })

@@ -34,6 +34,11 @@ import {
   getLocalDaemonStateSnapshot,
   subscribeLocalDaemonState,
 } from "@/lib/community/desktop-local-daemon"
+import {
+  preloadCanonicalMessageSignContext,
+  resolveCanonicalDmSignSpec,
+  resolveCanonicalMessageSignSpec,
+} from "@/lib/community/messages/owner-message-sign-context"
 import { dmHref } from "@/lib/community/navigation/community-route"
 import { useCommunityHistoryRouter } from "@/lib/community/navigation/navigation"
 import {
@@ -41,6 +46,7 @@ import {
   refreshLocalBridgeStatus,
   reprobeLocalBridgeRuntimes,
 } from "@/lib/community/notifications/desktop-local-bridge"
+import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
 import { communityKeys } from "@/lib/query-keys"
 import { useAcceptedMachinePairing, useUiHandlers } from "@/stores/community"
 
@@ -538,12 +544,14 @@ export function useDesktopOnboarding({
           failedDiscoveryKeysRef.current.delete(checkpointKey)
         }
 
+        let butlerBotId = initialCheckpoint.botId
         const result = await initializeDesktopOnboardingButler({
           machineId: connectedMachine.id,
           runtime: agent.id,
           model,
           checkpoint: initialCheckpoint,
           onCheckpoint: (next) => {
+            butlerBotId = next.botId ?? butlerBotId
             butlerCheckpointRef.current = { key: checkpointKey, checkpoint: next }
           },
           createBot: (input) => createBot.mutateAsync(input),
@@ -554,8 +562,17 @@ export function useDesktopOnboarding({
             )
             return createdDm.conversation?.id ?? null
           },
-          sendWake: (dmChannelId, payload) =>
-            webSdk.messages.send(dmChannelId, payload, { signal: currentSignal }),
+          sendWake: async (dmChannelId, payload) => {
+            await preloadCanonicalMessageSignContext(origin.registry)
+            const signSpec =
+              resolveCanonicalMessageSignSpec(origin.registry, dmChannelId, accountId)
+              ?? resolveCanonicalDmSignSpec(origin.registry, accountId, butlerBotId)
+            return webSdk.messages.send(
+              dmChannelId,
+              payload,
+              withOwnerSign({ signal: currentSignal }, signSpec),
+            )
+          },
           isAborted: () => currentSignal.aborted,
         })
         if (!result || currentSignal.aborted) return
@@ -615,6 +632,7 @@ export function useDesktopOnboarding({
       accountId,
       connectedMachine,
       createBot,
+      origin.registry,
       queryClient,
       router,
       source.signal,

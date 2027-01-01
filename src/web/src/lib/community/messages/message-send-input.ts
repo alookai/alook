@@ -43,6 +43,7 @@ export type SendMessageArgs = {
   forumParentChannelId?: string
   content: string
   replyToId?: string
+  replyToSeq?: number
   replyTo?: Msg["replyTo"]
   mentionType?: MentionType
   // Send only the attachment IDs; descriptors also feed the optimistic view.
@@ -57,7 +58,11 @@ export type SendMessageArgs = {
 // it must not trigger another send.
 export type SendMessageResult = Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages"> & { deduped?: boolean }
 
-export type SendDmMessageArgs = Pick<SendMessageArgs, "assertActive" | "assertCommand" | "content" | "replyToId" | "replyTo" | "mentionType" | "attachments" | "analyticsOperation"> & {
+export type SendDmMessageArgs = Pick<
+  SendMessageArgs,
+  "assertActive" | "assertCommand" | "content" | "replyToId" | "replyToSeq" | "replyTo" | "mentionType" | "attachments"
+  | "analyticsOperation"
+> & {
   dmId: string
   nonce: string
 }

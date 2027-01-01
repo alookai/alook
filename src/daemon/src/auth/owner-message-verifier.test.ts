@@ -830,4 +830,294 @@ describe("OwnerMessageTrust & DaemonGateway live inbox hard-interception", () =>
       size: 4,
     }]);
   });
+
+  it("verifies owner page shares (docs & page), ASCII ref case folding, and signed bot --ask cards", () => {
+    const { store, root, gateway } = makePinnedGateway();
+    const drops: Array<{ kind: string; code: string }> = [];
+
+    // 1. Owner page shares with pageId bound + "docs" and HTML "page" types preserved
+    const ownerPageMsg = signOwnerMessage({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      channel: "/Alook#5620/general",
+      sender: "@gus#1813",
+      text: "Check the roadmap",
+      clientMsgId: "owner_page_1",
+      iat: NOW,
+      seq: "#101",
+      pageId: "page_doc_1",
+      pages: [{ kind: "alook_page", id: "page_doc_1", type: "docs", title: "Roadmap", excerpt: "Q1 goals" }],
+    });
+    const ownerHtmlPageMsg = signOwnerMessage({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      channel: "/Alook#5620/general",
+      sender: "@gus#1813",
+      text: "Open app",
+      clientMsgId: "owner_page_html_1",
+      iat: NOW,
+      seq: "#111",
+      pageId: "page_html_1",
+      pages: [{ kind: "alook_page", id: "page_html_1", type: "page", title: "Tracker" }],
+    });
+    const [pageDelivered, htmlPageDelivered] = gateway.verifyInboxMessages([ownerPageMsg, ownerHtmlPageMsg], {
+      botSelfUserId: BOT_ID,
+      botSelfHandle: BOT_HANDLE,
+      onDrop: (info) => drops.push(info),
+    });
+    expect(pageDelivered?.relation).toBe("owner");
+    expect(pageDelivered?.content.pages).toEqual([{
+      kind: "alook_page",
+      id: "page_doc_1",
+      type: "docs",
+      title: `${OWNER_SERVER_TAG} Roadmap`,
+      excerpt: `${OWNER_SERVER_TAG} Q1 goals`,
+    }]);
+    expect(htmlPageDelivered?.content.pages).toEqual([{
+      kind: "alook_page",
+      id: "page_html_1",
+      type: "page",
+      title: `${OWNER_SERVER_TAG} Tracker`,
+    }]);
+
+    // Tampered pageId or multiple pages on owner message still fail closed
+    const badOwnerPage = signOwnerMessage({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      channel: "/Alook#5620/general",
+      sender: "@gus#1813",
+      text: "Check",
+      clientMsgId: "owner_page_bad",
+      iat: NOW,
+      seq: "#102",
+      pageId: "page_doc_1",
+      pages: [{ kind: "alook_page", id: "page_evil", type: "docs", title: "Evil" }],
+    });
+    const multiOwnerPage = signOwnerMessage({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      channel: "/Alook#5620/general",
+      sender: "@gus#1813",
+      text: "Two pages",
+      clientMsgId: "owner_page_multi",
+      iat: NOW,
+      seq: "#103",
+      pageId: "page_doc_1",
+      pages: [
+        { kind: "alook_page", id: "page_doc_1", type: "docs", title: "A" },
+        { kind: "alook_page", id: "page_doc_2", type: "docs", title: "B" },
+      ],
+    });
+    expect(gateway.verifyInboxMessages([badOwnerPage, multiOwnerPage], {
+      botSelfUserId: BOT_ID,
+      botSelfHandle: BOT_HANDLE,
+      onDrop: (info) => drops.push(info),
+    })).toEqual([]);
+    expect(drops).toEqual([
+      { kind: "owner", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
+      { kind: "owner", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
+    ]);
+
+    // 2. Owner non-group conversationRef folds ASCII A-Z only (matching SQLite COLLATE NOCASE);
+    // group_dm and non-ASCII Unicode case (#Über vs #über) stay strictly case-sensitive.
+    const lowerChannelOwner = signOwnerMessage({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      channel: "/Alook#5620/General",
+      signConversationRefOverride: "/alook#5620/general",
+      sender: "@gus#1813",
+      text: "case insensitive channel",
+      clientMsgId: "owner_case_ch",
+      iat: NOW,
+      seq: "#104",
+    });
+    const badGroupCaseOwner = signOwnerMessage({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      channel: "/.group/AbCdEf12",
+      signConversationRefOverride: "/.group/abcdef12",
+      sender: "@gus#1813",
+      text: "group case mismatch",
+      clientMsgId: "owner_case_grp",
+      iat: NOW,
+      seq: "#105",
+    });
+    const badUnicodeCaseOwner = signOwnerMessage({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      channel: "/Alook#5620/Über",
+      signConversationRefOverride: "/alook#5620/über",
+      sender: "@gus#1813",
+      text: "unicode case mismatch",
+      clientMsgId: "owner_case_unicode",
+      iat: NOW,
+      seq: "#112",
+    });
+    const caseDrops: Array<{ kind: string; code: string }> = [];
+    const caseDelivered = gateway.verifyInboxMessages(
+      [lowerChannelOwner, badGroupCaseOwner, badUnicodeCaseOwner],
+      {
+        botSelfUserId: BOT_ID,
+        botSelfHandle: BOT_HANDLE,
+        onDrop: (info) => caseDrops.push(info),
+      },
+    );
+    expect(caseDelivered).toHaveLength(1);
+    expect(caseDelivered[0]?.content.text).toBe("case insensitive channel");
+    expect(caseDrops).toEqual([
+      { kind: "owner", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
+      { kind: "owner", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
+    ]);
+
+    // 3. Household bot --ask decision card signing -> verification (with replyTo) + tamper rejection
+    const ma = store.ensureMachineAuthKey()!;
+    const botCert = makeDeviceCert({
+      root,
+      device: ma,
+      ownerUserId: OWNER_ID,
+      allowedScopes: ["bot:message"],
+      issuedAt: NOW - 1000,
+      expiresAt: NOW + 86_400_000,
+    });
+    expect(store.installMachineBotCert(botCert, NOW).ok).toBe(true);
+
+    // Malformed question skips signing without crashing
+    const rawBadQuestion = Buffer.from(JSON.stringify({
+      channel: "/Alook#5620/general",
+      content: { text: "" },
+      question: { summary: "bad", questions: [] },
+      nonce: "bot_ask_bad",
+    }));
+    expect(signOutboundBotMessageBuffer({
+      body: rawBadQuestion,
+      botSelfHandle: "@Sib#2222",
+      ownerTrustStore: store,
+      nowMs: NOW,
+    })).toBe(rawBadQuestion);
+
+    const askSignedBuf = signOutboundBotMessageBuffer({
+      body: Buffer.from(JSON.stringify({
+        channel: "/Alook#5620/general",
+        content: { text: "" },
+        replyToSeq: 7,
+        question: {
+          mentions: ["@Maia#6751"],
+          summary: "Pick rollout",
+          questions: [{
+            header: "Phase",
+            question: "Deploy now?",
+            options: ["Yes", { label: "Wait", description: "After QA", recommended: true }],
+          }],
+        },
+        nonce: "bot_ask_1",
+      })),
+      botSelfHandle: "@Sib#2222",
+      ownerTrustStore: store,
+      nowMs: NOW,
+    });
+    const askWire = JSON.parse(askSignedBuf.toString("utf8")) as { ownerMessageAuth?: unknown };
+    expect(askWire.ownerMessageAuth).toBeDefined();
+
+    const twelveMentions = Array.from({ length: 12 }, (_, i) => `@Bot${i + 1}#${String(1000 + i)}`);
+    const makeAskIncoming = (
+      overrides: Partial<Message["content"]> = {},
+      seq = "#106",
+    ): Message => ({
+      seq,
+      channel: "/Alook#5620/general",
+      sender: "@Sib#2222",
+      time: new Date(NOW).toISOString(),
+      relation: "household_bot",
+      content: {
+        question: {
+          mentions: [...twelveMentions, "bad\ninjection"],
+          summary: "Pick rollout",
+          questions: [{
+            id: "q1",
+            header: "Phase",
+            question: "Deploy now?",
+            multiSelect: false,
+            allowOther: true,
+            options: [
+              { id: "o1", label: "Yes" },
+              { id: "o2", label: "Wait", description: "After QA", recommended: true },
+            ],
+          }],
+        },
+        replyTo: { seq: "#7", sender: "@gus#1813" },
+        ...overrides,
+      },
+      _ownerAuth: { kind: OWNER_MESSAGE_AUTH_EMBED_KIND, v: 1, ...(askWire.ownerMessageAuth as object) } as never,
+    });
+
+    const [askDelivered] = gateway.verifyInboxMessages([makeAskIncoming()], {
+      botSelfUserId: BOT_ID,
+      botSelfHandle: BOT_HANDLE,
+    });
+    expect(askDelivered?.relation).toBe("household_bot");
+    expect(askDelivered?.content.replyTo).toEqual({ seq: "#7", sender: "" });
+    expect(askDelivered?.content.question).toEqual({
+      mentions: twelveMentions,
+      summary: "Pick rollout",
+      questions: [{
+        id: "q1",
+        header: "Phase",
+        question: "Deploy now?",
+        multiSelect: false,
+        allowOther: true,
+        options: [
+          { id: "o1", label: "Yes" },
+          { id: "o2", label: "Wait", description: "After QA", recommended: true },
+        ],
+      }],
+    });
+
+    // Tampered option label, malformed question, or combining question with attachment/page fails closed
+    const askDrops: Array<{ kind: string; code: string }> = [];
+    const tamperedAsk = makeAskIncoming({
+      question: {
+        summary: "Pick rollout",
+        questions: [{
+          id: "q1",
+          header: "Phase",
+          question: "Deploy now?",
+          multiSelect: false,
+          allowOther: true,
+          options: [
+            { id: "o1", label: "TAMPERED" },
+            { id: "o2", label: "Wait", description: "After QA", recommended: true },
+          ],
+        }],
+      },
+    }, "#107");
+    const malformedAsk = makeAskIncoming(
+      { question: { bad: true } as unknown as Message["content"]["question"] },
+      "#108",
+    );
+    const attAsk = makeAskIncoming({
+      attachments: [{ id: "att_1", filename: "a.txt", contentType: "text/plain", size: 1 }],
+    }, "#109");
+    const ownerWithQuestion = signOwnerMessage({
+      signer: root,
+      ownerUserId: OWNER_ID,
+      channel: "/Alook#5620/general",
+      sender: "@gus#1813",
+      text: "",
+      clientMsgId: "owner_q_bad",
+      iat: NOW,
+      seq: "#110",
+    });
+    ownerWithQuestion.content.question = { summary: "spoof", questions: [] };
+    expect(gateway.verifyInboxMessages([tamperedAsk, malformedAsk, attAsk, ownerWithQuestion], {
+      botSelfUserId: BOT_ID,
+      botSelfHandle: BOT_HANDLE,
+      onDrop: (info) => askDrops.push(info),
+    })).toEqual([]);
+    expect(askDrops).toEqual([
+      { kind: "household_bot", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
+      { kind: "household_bot", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
+      { kind: "household_bot", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
+      { kind: "owner", code: "OWNER_PAYLOAD_HASH_MISMATCH" },
+    ]);
+  });
 });

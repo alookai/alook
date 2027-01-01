@@ -325,4 +325,81 @@ describe("InboxUnreadMessages viewer-centric reply-chain folding", () => {
     expect(empty.getByText("No unread messages")).toBeTruthy()
     empty.unmount()
   })
+
+  it("forwards message seq on InboxUnreadMessages decision card submit and quick reply", async () => {
+    const prevMatchMedia = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("hover: hover"),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) as unknown as MediaQueryList) as typeof window.matchMedia
+    const qc = new QueryClient()
+    const onSubmitDecisionCard = vi.fn(async () => ({ replyToId: "m_dc_u" }))
+    const onReplyMessage = vi.fn()
+    mocks.accessAllowed = true
+    mocks.messages = [
+      {
+        id: "m_dc_u",
+        type: "question",
+        seq: 9,
+        authorId: "bot-a",
+        authorName: "BotA",
+        content: "Approve?",
+        createdAt: atSec(0),
+        decisionCard: {
+          kind: "decision_card",
+          version: 1,
+          summary: "Approve?",
+          assignees: [],
+          respondedUserIds: [],
+          questions: [{
+            id: "q1",
+            header: "Check",
+            question: "Proceed?",
+            multiSelect: false,
+            allowOther: false,
+            options: [{ id: "yes", label: "Yes", recommended: true }, { id: "no", label: "No" }],
+          }],
+        },
+      },
+    ]
+    try {
+      const view = renderCommunity(
+        <QueryClientProvider client={qc}>
+          <InboxUnreadMessages
+            channelId="ch-inbox-seq"
+            channelType="text"
+            throughSeq={9}
+            mentions={[]}
+            viewerUserId={VIEWER_ID}
+            onSubmitDecisionCard={onSubmitDecisionCard}
+            onReplyMessage={onReplyMessage}
+          />
+        </QueryClientProvider>,
+      )
+      fireEvent.click(view.getByText("Yes"))
+      fireEvent.click(view.getByRole("button", { name: "Send answer" }))
+      await vi.waitFor(() => expect(onSubmitDecisionCard).toHaveBeenCalledTimes(1))
+      expect(onSubmitDecisionCard).toHaveBeenCalledWith(
+        "ch-inbox-seq",
+        "m_dc_u",
+        "Approve?: Yes",
+        expect.any(String),
+        9,
+      )
+      const msgRow = view.container.querySelector<HTMLElement>("[data-message-context-menu]")!
+      fireEvent.pointerEnter(msgRow, { pointerType: "mouse" })
+      fireEvent.click(await view.findByRole("button", { name: "Reply" }))
+      expect(onReplyMessage).toHaveBeenCalledWith(expect.objectContaining({
+        id: "m_dc_u",
+        seq: 9,
+      }))
+      view.unmount()
+    } finally {
+      window.matchMedia = prevMatchMedia
+    }
+  })
 })

@@ -1483,7 +1483,11 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const previewInput = previewSheet.getByPlaceholderText(/Reply to Alli/i) as HTMLInputElement
     fireEvent.change(previewInput, { target: { value: "Preview local reply" } })
     fireEvent.submit(previewSheet.getByTestId("mock-composer"))
-    expect(onPreviewSend).toHaveBeenCalledWith(expect.objectContaining({ content: "Preview local reply", targetChannelId: "ch1" }))
+    expect(onPreviewSend).toHaveBeenCalledWith(expect.objectContaining({
+      content: "Preview local reply",
+      targetChannelId: "ch1",
+      replyTo: expect.objectContaining({ id: "m1", seq: 41 }),
+    }))
     // Empty submit returns false cleanly
     fireEvent.change(previewInput, { target: { value: "   " } })
     fireEvent.submit(previewSheet.getByTestId("mock-composer"))
@@ -1492,6 +1496,36 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     fireEvent.click(previewSheet.getByTestId("task-detail-jump"))
     expect(jumpToSeq).toHaveBeenCalledWith(41)
     previewSheet.unmount()
+
+    // 1b. Missing sourceMessage falls back to task.messageSeq on default reply target
+    const onFallbackSend = vi.fn(() => true)
+    const fallbackSheet = render(
+      <TaskDetailSheet
+        messageId="m1"
+        open
+        previewData={{
+          task: { ...MULTI_BOT_TASKS[0]!, messageSeq: 77 },
+          sourceMessage: null as never,
+          replies: [],
+          events: [],
+          canReply: true,
+          replyChannelId: "ch1",
+        }}
+        previewViewer={{ id: "owner_1", name: "Owner", avatar: "O" }}
+        previewMembers={[]}
+        onPreviewSend={onFallbackSend}
+        onOpenChange={vi.fn()}
+      />,
+      { wrapper },
+    )
+    const fallbackInput = fallbackSheet.getByPlaceholderText(/Reply to Alli/i) as HTMLInputElement
+    fireEvent.change(fallbackInput, { target: { value: "Fallback task seq reply" } })
+    fireEvent.submit(fallbackSheet.getByTestId("mock-composer"))
+    expect(onFallbackSend).toHaveBeenCalledWith(expect.objectContaining({
+      content: "Fallback task seq reply",
+      replyTo: expect.objectContaining({ id: "m1", seq: 77 }),
+    }))
+    fallbackSheet.unmount()
 
     // 2. Loading skeleton while detail fetch is pending and task is not cached
     let rejectDetail!: (err: Error) => void

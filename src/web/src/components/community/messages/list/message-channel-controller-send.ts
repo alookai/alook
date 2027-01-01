@@ -75,6 +75,7 @@ export async function runAcceptedMessageIntent({
       forumParentChannelId,
       content: payload.message.content ?? "",
       replyToId: payload.message.replyTo?.id,
+      ...(payload.message.replyTo?.seq != null ? { replyToSeq: payload.message.replyTo.seq } : {}),
       mentionType: payload.mentionType,
       attachments: uploadedAttachments,
       nonce,

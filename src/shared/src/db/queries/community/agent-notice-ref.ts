@@ -336,10 +336,10 @@ export async function resolveAgentReplyRefs(
   const targets = await getMessagesByIdsInChannels(db, [...replyIds], [...channelIds]);
   const out = new Map<string, ReplyRef>();
   for (const t of targets) {
-    if (t.seq <= 0 || Boolean(t.deletedAt)) continue;
+    if (t.seq <= 0) continue;
     out.set(`${t.channelId}\u0000${t.id}`, {
       seq: formatSeq(t.seq),
-      sender: `@${formatHandle(t.authorName, t.discriminator)}`,
+      sender: t.deletedAt ? "" : `@${formatHandle(t.authorName, t.discriminator)}`,
     });
   }
   return out;

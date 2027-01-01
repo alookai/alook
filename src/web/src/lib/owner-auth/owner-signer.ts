@@ -442,6 +442,7 @@ export async function prepareSignedHttpRequest(
     const clientMsgId = asStr(parsedBody.nonce)?.trim() || `msg_${randomBase64Url(16)}`
     let payload: OwnerSignedPayload
     let attachmentIds: string[] = []
+    let stripForumInlineReply = false
     if (FORWARD_MSG_RE.test(pathname)) {
       const ids = Array.isArray(parsedBody.messageIds)
         ? [...new Set(parsedBody.messageIds.filter((x): x is string => typeof x === "string" && x.trim().length > 0))]
@@ -459,15 +460,22 @@ export async function prepareSignedHttpRequest(
         }
         return options
       }
-      attachmentIds = Array.isArray(parsedBody.attachments)
+      // Forum inline initialReply is handled server-side without a separate signature and owns the attachments;
+      // when signing activates (incl. cold-boot probe), omit both so the caller falls through to signed step 2.
+      stripForumInlineReply = isPlainRecord(parsedBody.initialReply)
+      attachmentIds = !stripForumInlineReply && Array.isArray(parsedBody.attachments)
         ? parsedBody.attachments
           .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
           .map((x) => x.trim())
         : []
+      const pageId = isPlainRecord(parsedBody.page) && typeof parsedBody.page.id === "string"
+        ? parsedBody.page.id.trim() || undefined
+        : undefined
       payload = {
         type: "message:send", conversationRef, ...(dmRecipientHandle ? { dmRecipientHandle } : {}),
         senderUserId, clientMsgId, textHash: await computeSha256Hex(asStr(parsedBody.content) ?? ""),
         attachmentIds, replyToRef: msgSpec?.replyToRef ?? null,
+        ...(pageId ? { pageId } : {}),
       }
     }
     qualify?.()
@@ -480,7 +488,12 @@ export async function prepareSignedHttpRequest(
     const ownerMessageAuth: OwnerMessageAuthInput = {
       envelope, clientMsgId, ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
     }
-    return { ...options, body: JSON.stringify({ ...parsedBody, nonce: clientMsgId, ownerMessageAuth }) }
+    const wireBody: Record<string, unknown> = { ...parsedBody, nonce: clientMsgId, ownerMessageAuth }
+    if (stripForumInlineReply) {
+      delete wireBody.initialReply
+      delete wireBody.attachments
+    }
+    return { ...options, body: JSON.stringify(wireBody) }
   }
 
   // 2. Explicit typed control-plane signing spec attached via withOwnerSign().
