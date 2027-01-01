@@ -94,10 +94,11 @@ describe("owner security block alerts UI, zero-divider contract, and WAE telemet
     cleanup()
   })
 
-  it("renders inline chat blocked notice with Retry + View log, zero dividers, and WAE events", () => {
+  it("renders inline chat blocked notice with Retry, Approve device, View log, zero dividers, and WAE events", () => {
     const onRetry = vi.fn()
+    const onApprove = vi.fn()
     const onViewDetails = vi.fn()
-    const { container } = render(
+    const { container, rerender } = render(
       <OwnerMessageBlockedNotice
         item={CHAT_BLOCK}
         onRetry={onRetry}
@@ -121,18 +122,44 @@ describe("owner security block alerts UI, zero-divider contract, and WAE telemet
     expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(
       expect.objectContaining({ name: "owner_security.block_notice_view_log", surface: "chat" }),
     )
+
+    rerender(
+      <OwnerMessageBlockedNotice
+        item={{ ...CHAT_BLOCK, hint: "device_reapproval" }}
+        onApproveDevice={onApprove}
+      />,
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Approve device" }))
+    expect(onApprove).toHaveBeenCalledTimes(1)
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "owner_security.block_notice_approve_device",
+        surface: "chat",
+      }),
+    )
+
+    rerender(<OwnerMessageBlockedNotice item={{ ...CHAT_BLOCK, hint: "clock_or_sync" }} />)
+    expect(screen.getByText(/clock/i)).toBeTruthy()
   })
 
   it("keeps collapsed rows to 1 button, renders all 6 categories accurately, and wires expanded actions", async () => {
     const onClear = vi.fn()
     const onJump = vi.fn()
     const onApprove = vi.fn()
+    const onViewDetails = vi.fn()
+    const noLabelBlock: OwnerSecurityBlockItem = {
+      ...EXTRA_CATEGORY_BLOCKS[2]!,
+      count: 3,
+      targetLabel: undefined,
+      channelRef: "/Acme#1024/ops",
+    }
     const { container } = render(
       <RecentSecurityBlocksSection
-        blocks={[CHAT_BLOCK, REAPPROVAL_BLOCK, ...EXTRA_CATEGORY_BLOCKS]}
+        blocks={[CHAT_BLOCK, REAPPROVAL_BLOCK, EXTRA_CATEGORY_BLOCKS[0]!, EXTRA_CATEGORY_BLOCKS[1]!, noLabelBlock]}
         onClear={onClear}
         onJump={onJump}
         onApproveDevice={onApprove}
+        onViewDetails={onViewDetails}
       />,
     )
 
@@ -149,6 +176,9 @@ describe("owner security block alerts UI, zero-divider contract, and WAE telemet
       expect(actionBtns[0]?.textContent?.trim()).toBe("View log")
     }
 
+    fireEvent.click(within(rowMains[0] as HTMLElement).getByTestId("security-block-row-trigger"))
+    expect(onViewDetails).toHaveBeenCalledWith(CHAT_BLOCK)
+
     fireEvent.click(within(rowMains[0] as HTMLElement).getByRole("button", { name: "View log" }))
     const logPanel = container.querySelector('[data-slot="security-block-log"]') as HTMLElement
     expect(logPanel).toBeTruthy()
@@ -161,6 +191,12 @@ describe("owner security block alerts UI, zero-divider contract, and WAE telemet
     await waitFor(() => {
       expect(within(logPanel).getByRole("button", { name: "Copied" })).toBeTruthy()
     })
+
+    // Collapse first row and expand fallback-label row with count > 1.
+    fireEvent.click(within(rowMains[0] as HTMLElement).getByRole("button", { name: "Hide log" }))
+    fireEvent.click(within(rowMains[4] as HTMLElement).getByRole("button", { name: "View log" }))
+    expect(screen.getByText("×3")).toBeTruthy()
+    expect(screen.getByText("Security sync · /Acme#1024/ops")).toBeTruthy()
 
     fireEvent.click(within(rowMains[1] as HTMLElement).getByRole("button", { name: "View log" }))
     fireEvent.click(screen.getByRole("button", { name: "Approve device" }))
@@ -253,6 +289,36 @@ describe("owner security block alerts UI, zero-divider contract, and WAE telemet
     expect(onRetrySending).toHaveBeenCalledWith(CHAT_BLOCK)
     fireEvent.click(within(reopened).getByRole("button", { name: "Trusted Devices" }))
     expect(onOpenTrustedDevices).toHaveBeenCalledTimes(1)
+
+    const onApproveDevice = vi.fn()
+    const onOpenChange = vi.fn()
+    rerender(
+      <SecurityBlockDetailsDialog
+        open
+        onOpenChange={onOpenChange}
+        item={REAPPROVAL_BLOCK}
+        onApproveDevice={onApproveDevice}
+      />,
+    )
+    fireEvent.click(within(screen.getByTestId("security-block-details-dialog")).getByRole("button", {
+      name: "Approve device",
+    }))
+    expect(onApproveDevice).toHaveBeenCalledWith(REAPPROVAL_BLOCK)
+
+    rerender(
+      <SecurityBlockDetailsDialog
+        open
+        onOpenChange={onOpenChange}
+        item={EXTRA_CATEGORY_BLOCKS[0]!}
+      />,
+    )
+    fireEvent.click(within(screen.getByTestId("security-block-details-dialog")).getByRole("button", {
+      name: "Got it",
+    }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+
+    rerender(<SecurityBlockDetailsDialog open onOpenChange={onOpenChange} item={null} />)
+    expect(screen.queryByTestId("security-block-details-dialog")).toBeNull()
   })
 
   it("shows amber unread badge on PrivacyPageShell Trusted Devices tab only when count > 0", () => {

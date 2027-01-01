@@ -13,12 +13,17 @@ import { installMessageScrollFixture, resize, restoreMessageScrollFixture, scrol
 import { MessageList } from "./message-list"
 import { ingestMessages } from "@/lib/community-db/sync"
 import { dispatchCommunityWsEvent } from "@/lib/community/ws/registry"
+import { onOwnerAuthRequired } from "@/lib/owner-auth/egress-stub"
+import {
+  dispatchIncomingOwnerSecurityBlockFrame,
+  resetOwnerSecurityBlocks,
+} from "@/lib/owner-auth/security-blocks"
 
 const load = vi.hoisted(() => vi.fn())
 const rowBoundary = vi.hoisted(() => ({ real: false }))
 beforeEach(() => { rowBoundary.real = false })
 vi.mock("@/lib/api/client", async original => ({ ...await original<typeof import("@/lib/api/client")>(), apiFetch: (...args: unknown[]) => load(...args) }))
-vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop" }))
+vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop", useIsMobile: () => false }))
 vi.mock("../message-row", async original => {
   const { MessageRow } = await original<typeof import("../message-row")>()
   return { MessageRow: (props: import("../message-row").MessageRowProps) => rowBoundary.real ? createElement(MessageRow, props) : createElement("div") }
@@ -289,6 +294,134 @@ describe("consecutive live peers preserve the reading body", () => {
         await act(async () => { await owner.registry.cleanup() })
         owner.client.clear()
       }
+      restoreMessageScrollFixture()
+    }
+  })
+})
+
+describe("MessageList inline owner security block notice & details dialog", () => {
+  it("renders inline notice on matched owner message and wires Retry, Trusted Devices, and Approve device", async () => {
+    resetOwnerSecurityBlocks()
+    const owner = await createCommunityQueryOwner()
+    rowBoundary.real = true
+    installMessageScrollFixture()
+    const navigatePath = vi.fn()
+    owner.registry.runtime.ui.setState((prev) => ({
+      ...prev,
+      uiHandlers: { ...prev.uiHandlers, navigatePath },
+    }))
+    const groupEntry = dmConversationEntryFixture()
+    groupEntry.channel = { ...groupEntry.channel, type: "group_dm", serverId: null, name: "Release Ops" }
+    groupEntry.surfaceReceipt = { channelId: "c1", surfaceKind: "group_dm" }
+    groupEntry.peer = null
+    await seedConversationEntry(owner.client, groupEntry, { channelId: "c1", serverId: null })
+
+    const now = Date.now()
+    dispatchIncomingOwnerSecurityBlockFrame({
+      type: "community:owner.security_blocks_snapshot",
+      items: [
+        {
+          eventId: "blk_ml_1",
+          occurredAt: now - 10_000,
+          machineId: "cm_1",
+          machineLabel: "MacBook Pro",
+          category: "message",
+          hint: "unexpected",
+          count: 1,
+          referenceId: "blk_ml0001",
+          targetLabel: "Chat message · Release Ops",
+          channelRef: "/.group/c1",
+          messageSeq: 12,
+        },
+      ],
+    }, now)
+
+    const onResendMessageText = vi.fn()
+    const authEvents: unknown[] = []
+    const offAuth = onOwnerAuthRequired((ev) => authEvents.push(ev))
+    const wrapper = ({ children }: PropsWithChildren) =>
+      createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
+
+    const view = render(
+      createElement(MessageList, {
+        channel: "Release Ops",
+        channelId: "c1",
+        viewerUserId: "viewer",
+        messages: [
+          {
+            id: "m-owner",
+            seq: 12,
+            type: "chat",
+            authorId: "viewer",
+            authorName: "Alex",
+            content: "Deploy the release notes",
+            createdAt: new Date(now - 20_000).toISOString(),
+          },
+          {
+            id: "m-other",
+            seq: 13,
+            type: "chat",
+            authorId: "peer",
+            authorName: "Peer",
+            content: "Standing by",
+            createdAt: new Date(now - 15_000).toISOString(),
+          },
+        ],
+        loading: false,
+        initialScrollReady: true,
+        onOpenThread: () => {},
+        onResendMessageText,
+      }),
+      { wrapper },
+    )
+    try {
+      await flushPeerUpdates()
+      expect(view.getByText("Not delivered to your bots")).toBeTruthy()
+      fireEvent.click(view.getByRole("button", { name: "Retry" }))
+      expect(onResendMessageText).toHaveBeenCalledWith("Deploy the release notes")
+
+      fireEvent.click(view.getByRole("button", { name: "View log" }))
+      const dialog = view.getByTestId("security-block-details-dialog")
+      expect(dialog).toBeTruthy()
+      fireEvent.click(view.getByRole("button", { name: "Retry sending" }))
+      expect(onResendMessageText).toHaveBeenCalledTimes(2)
+      expect(view.queryByTestId("security-block-details-dialog")).toBeNull()
+
+      fireEvent.click(view.getByRole("button", { name: "View log" }))
+      fireEvent.click(view.getByRole("button", { name: "Trusted Devices" }))
+      expect(navigatePath).toHaveBeenCalledWith("/c/me/privacy?tab=devices")
+
+      act(() => {
+        dispatchIncomingOwnerSecurityBlockFrame({
+          type: "community:owner.security_blocks_snapshot",
+          items: [
+            {
+              eventId: "blk_ml_2",
+              occurredAt: now - 5_000,
+              machineId: "cm_1",
+              machineLabel: "MacBook Pro",
+              category: "message",
+              hint: "device_reapproval",
+              count: 1,
+              referenceId: "blk_ml0002",
+              targetLabel: "Chat message · Release Ops",
+              channelRef: "/.group/c1",
+              messageSeq: 12,
+            },
+          ],
+        }, now)
+      })
+      await flushPeerUpdates()
+      fireEvent.click(view.getByRole("button", { name: "Approve device" }))
+      expect(authEvents).toHaveLength(1)
+    } finally {
+      offAuth()
+      view.unmount()
+      resetOwnerSecurityBlocks()
       restoreMessageScrollFixture()
     }
   })

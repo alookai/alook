@@ -10,6 +10,10 @@ const {
   toastAddMock,
   toastUpdateMock,
   clearBlocksHttpMock,
+  resolveRefMock,
+  resolveCanonicalSignSpecMock,
+  navigateToChannelRefTargetMock,
+  resolveChannelRefFromDbMock,
   isTauriMock,
   isDesktopMock,
   tauriInvokeMock,
@@ -19,6 +23,12 @@ const {
   clearBlocksHttpMock: vi.fn(
     async (): Promise<{ clearedBefore?: number; unsupported?: boolean }> => ({ clearedBefore: 0 }),
   ),
+  resolveRefMock: vi.fn(async (): Promise<{ target?: unknown } | null> => null),
+  resolveCanonicalSignSpecMock: vi.fn(),
+  navigateToChannelRefTargetMock: vi.fn(() => true),
+  resolveChannelRefFromDbMock: vi.fn((): { status: string; target?: unknown } => ({
+    status: "missing",
+  })),
   isTauriMock: vi.fn(() => false),
   isDesktopMock: vi.fn(() => false),
   tauriInvokeMock: vi.fn(),
@@ -43,21 +53,40 @@ vi.mock("@/lib/alook-sdk", () => ({
   },
   webSdk: {
     channels: {
-      resolveRef: vi.fn(async () => null),
+      resolveRef: resolveRefMock,
     },
   },
 }))
 
+vi.mock("@/lib/community/messages/owner-message-sign-context", () => ({
+  resolveCanonicalMessageSignSpec: resolveCanonicalSignSpecMock,
+}))
+
+vi.mock("@/lib/community/messages/channel-ref", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/community/messages/channel-ref")>()),
+  navigateToChannelRefTarget: navigateToChannelRefTargetMock,
+}))
+
+vi.mock("@/lib/community/messages/channel-ref-pointers", () => ({
+  resolveChannelRefFromCommunityDb: resolveChannelRefFromDbMock,
+}))
+
+import {
+  dispatchIncomingOwnerSecurityBlockFrame as dispatchViaEgressStub,
+  registerIncomingOwnerSecurityBlockDispatcher,
+} from "./egress-stub"
 import {
   buildOwnerSecurityBlockIndex,
   clearOwnerSecurityBlocks,
   dispatchIncomingOwnerSecurityBlockFrame,
   findOwnerSecurityBlockForMessage,
+  navigateToOwnerSecurityBlockTarget,
   normalizeSecurityBlockChannelRef,
   ownerSecurityBlocksStore,
   refreshOwnerSecurityBlocksFromDesktopBridge,
   registerOwnerSecurityBlockToastHandler,
   resetOwnerSecurityBlocks,
+  resolveChannelSecurityBlockRefs,
   syncOwnerSecurityBlocksAccount,
   type OwnerSecurityBlockEvent,
 } from "./security-blocks"
@@ -97,6 +126,13 @@ describe("owner security blocks store & shared ring", () => {
     isDesktopMock.mockReset()
     isDesktopMock.mockReturnValue(false)
     tauriInvokeMock.mockReset()
+    resolveRefMock.mockReset()
+    resolveRefMock.mockResolvedValue(null)
+    resolveCanonicalSignSpecMock.mockReset()
+    navigateToChannelRefTargetMock.mockReset()
+    navigateToChannelRefTargetMock.mockReturnValue(true)
+    resolveChannelRefFromDbMock.mockReset()
+    resolveChannelRefFromDbMock.mockReturnValue({ status: "missing" })
   })
 
   it("enforces 50-item cap, 7-day TTL, and all 6 category schemas on WS snapshot", () => {
@@ -285,5 +321,107 @@ describe("owner security blocks store & shared ring", () => {
     })
     await pending
     expect(ownerSecurityBlocksStore.state.items).toHaveLength(0)
+  })
+
+  it("resolves channel/DM refs, navigates via DB/SDK/DM/group/privacy fallback, and dispatches via stub", async () => {
+    const channels = new Map([
+      ["grp_1", { id: "grp_1", type: "group_dm", name: "Ops", parentChannelId: null }],
+      ["dm_1", { id: "dm_1", type: "dm", name: "Mira", parentChannelId: null }],
+    ])
+    const registry = {
+      accountId: "user_a",
+      collections: { channels },
+    } as unknown as Parameters<typeof resolveChannelSecurityBlockRefs>[0]
+
+    expect(resolveChannelSecurityBlockRefs(null, "ch_1", "user_a")).toEqual([])
+    resolveCanonicalSignSpecMock.mockReturnValueOnce({ kind: "control" })
+    expect(resolveChannelSecurityBlockRefs(registry, "ch_1", "user_a")).toEqual([])
+
+    resolveCanonicalSignSpecMock.mockReturnValue({
+      kind: "message",
+      conversationRef: "/.dm/user_mira/#12",
+      dmRecipientHandle: "mira#2048",
+    })
+    expect(resolveChannelSecurityBlockRefs(registry, "dm_1", "user_a")).toEqual([
+      "/.dm/user_mira/#12",
+      "/.dm/mira#2048/#12",
+    ])
+
+    const emptyIdx = buildOwnerSecurityBlockIndex([makeBlock("blk_idx")])
+    expect(findOwnerSecurityBlockForMessage(emptyIdx, [null, ""], 42)).toBeUndefined()
+
+    const uiHandlers = { navigate: vi.fn(), navigatePath: vi.fn(), jumpToSeq: vi.fn() }
+    const localTarget = { server: { id: "s1" }, channel: { id: "c1", name: "release-ops" } }
+
+    // 1. Ready local DB target.
+    resolveChannelRefFromDbMock.mockReturnValueOnce({ status: "ready", target: localTarget })
+    expect(await navigateToOwnerSecurityBlockTarget({
+      item: makeBlock("blk_nav_local"),
+      registry,
+      uiHandlers,
+      currentChannelId: "c0",
+    })).toBe(true)
+    expect(navigateToChannelRefTargetMock).toHaveBeenCalledWith(localTarget, 42, uiHandlers, "c0")
+
+    // 2. Remote resolveRef fallback.
+    resolveRefMock.mockResolvedValueOnce({ target: localTarget })
+    expect(await navigateToOwnerSecurityBlockTarget({
+      item: makeBlock("blk_nav_remote"),
+      registry,
+      uiHandlers,
+    })).toBe(true)
+
+    // 3. Remote resolveRef rejects -> falls through to privacy devices tab.
+    resolveRefMock.mockRejectedValueOnce(new Error("network"))
+    expect(await navigateToOwnerSecurityBlockTarget({
+      item: makeBlock("blk_nav_fail"),
+      registry,
+      uiHandlers,
+    })).toBe(false)
+    expect(uiHandlers.navigatePath).toHaveBeenCalledWith("/c/me/privacy?tab=devices")
+
+    // 4. Local group DM & DM handle match.
+    expect(await navigateToOwnerSecurityBlockTarget({
+      item: makeBlock("blk_nav_group", { channelRef: "/.group/grp_1", messageSeq: 7 }),
+      registry,
+      uiHandlers,
+    })).toBe(true)
+    resolveCanonicalSignSpecMock.mockReturnValue({
+      kind: "message",
+      conversationRef: "/.dm/mira#2048",
+    })
+    expect(await navigateToOwnerSecurityBlockTarget({
+      item: makeBlock("blk_nav_dm", { channelRef: "/.dm/mira#2048", messageSeq: 8 }),
+      registry,
+      uiHandlers,
+    })).toBe(true)
+
+    // 5. Missing channelRef opens privacy devices tab.
+    uiHandlers.navigatePath.mockClear()
+    expect(await navigateToOwnerSecurityBlockTarget({
+      item: makeBlock("blk_nav_none", { channelRef: undefined, messageSeq: undefined }),
+      registry,
+      uiHandlers,
+    })).toBe(false)
+    expect(uiHandlers.navigatePath).toHaveBeenCalledWith("/c/me/privacy?tab=devices")
+
+    // 6. Desktop clear IPC error & non-record response degrade cleanly.
+    isTauriMock.mockReturnValue(true)
+    isDesktopMock.mockReturnValue(true)
+    tauriInvokeMock.mockRejectedValueOnce(new Error("[bridge_unavailable] offline"))
+    await clearOwnerSecurityBlocks(NOW)
+    tauriInvokeMock.mockResolvedValueOnce("not-an-object")
+    await clearOwnerSecurityBlocks(NOW + 1_000)
+
+    // 7. egress-stub dispatcher handles security block frames and ignores unrelated frames.
+    expect(dispatchViaEgressStub({ type: "community:ping" })).toBe(false)
+    const spyDispatch = vi.fn()
+    registerIncomingOwnerSecurityBlockDispatcher(spyDispatch)
+    expect(dispatchViaEgressStub({
+      type: "community:owner.security_block",
+      item: makeBlock("blk_stub"),
+    })).toBe(true)
+    expect(spyDispatch).toHaveBeenCalledTimes(1)
+    registerIncomingOwnerSecurityBlockDispatcher(dispatchIncomingOwnerSecurityBlockFrame)
   })
 })
