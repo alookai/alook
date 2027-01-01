@@ -1338,35 +1338,48 @@ fn qr_device_stage_commit_and_discard_prevent_ghost_devices() {
     assert!(stage_qr_device_in(dir.path(), owner, &dev_pub, "Safari on iPhone", &store, now).is_err());
     mark_primary_in(dir.path(), owner, None, &store).unwrap();
 
-    // Stage signs a valid cert in memory ONLY (0 devices persisted yet)
+    // Stage immediately persists TrustedDeviceRecord to disk BEFORE returning the signed cert
     let staged = stage_qr_device_in(dir.path(), owner, &dev_pub, "Safari on iPhone", &store, now).unwrap();
     assert_eq!(staged["status"], "staged");
     let stage_id = staged["stageId"].as_str().unwrap().to_string();
-    assert_eq!(get_existing_state_in(dir.path(), owner, None, &store, now).unwrap().unwrap().trusted_devices.len(), 0);
+    let after_stage = get_existing_state_in(dir.path(), owner, None, &store, now).unwrap().unwrap();
+    assert_eq!(after_stage.trusted_devices.len(), 1);
+    assert_eq!(after_stage.trusted_devices[0].device_pub_key, dev_pub);
 
-    // Discard drops staged entry without touching disk -> 0 ghost devices
-    assert!(discard_qr_device_in(dir.path(), owner, &stage_id));
-    assert!(!discard_qr_device_in(dir.path(), owner, &stage_id));
+    // Discard atomically revokes the staged device key, bumps revocation_rev, and persists to disk
+    let revoked_crl = discard_qr_device_in(dir.path(), owner, &stage_id, &store, now).unwrap();
+    assert!(revoked_crl.is_some());
+    assert!(discard_qr_device_in(dir.path(), owner, &stage_id, &store, now).unwrap().is_none());
     assert!(!commit_qr_device_in(dir.path(), owner, &stage_id, &store, now).unwrap());
-    assert_eq!(get_existing_state_in(dir.path(), owner, None, &store, now).unwrap().unwrap().trusted_devices.len(), 0);
+    let after_discard = get_existing_state_in(dir.path(), owner, None, &store, now).unwrap().unwrap();
+    assert_eq!(after_discard.trusted_devices.len(), 0);
+    assert_eq!(after_discard.revocation_rev, 1);
+    assert_eq!(after_discard.revocation_list.revoked_key_ids.len(), 1);
+    // Re-staging the discarded (now revoked) device key is rejected
+    assert!(stage_qr_device_in(dir.path(), owner, &dev_pub, "Safari on iPhone", &store, now).is_err());
 
-    // Stage again -> expired stage cannot commit
-    let staged2 = stage_qr_device_in(dir.path(), owner, &dev_pub, "Safari on iPhone", &store, now).unwrap();
+    // Stage a fresh key -> expired stage returns false on commit, while device stays visible on disk
+    let (_, dev_pub2, dev_id2) = kp_from_byte(210);
+    let staged2 = stage_qr_device_in(dir.path(), owner, &dev_pub2, "Safari 2", &store, now).unwrap();
     let stage_id2 = staged2["stageId"].as_str().unwrap().to_string();
     assert!(!commit_qr_device_in(dir.path(), owner, &stage_id2, &store, now + 120_001).unwrap());
+    let after_exp = get_existing_state_in(dir.path(), owner, None, &store, now + 120_001).unwrap().unwrap();
+    assert_eq!(after_exp.trusted_devices.len(), 1);
+    assert_eq!(after_exp.trusted_devices[0].device_key_id, dev_id2);
 
-    // Stage again -> commit persists to trusted_devices on disk
-    let staged3 = stage_qr_device_in(dir.path(), owner, &dev_pub, "Safari on iPhone", &store, now).unwrap();
+    // Stage a third key -> commit clears staging and preserves the single persisted record (no duplicate)
+    let (_, dev_pub3, dev_id3) = kp_from_byte(211);
+    let staged3 = stage_qr_device_in(dir.path(), owner, &dev_pub3, "Safari 3", &store, now).unwrap();
     let stage_id3 = staged3["stageId"].as_str().unwrap().to_string();
     assert!(commit_qr_device_in(dir.path(), owner, &stage_id3, &store, now + 1_000).unwrap());
     let after = get_existing_state_in(dir.path(), owner, None, &store, now + 1_000).unwrap().unwrap();
-    assert_eq!(after.trusted_devices.len(), 1);
-    assert_eq!(after.trusted_devices[0].device_pub_key, dev_pub);
+    assert_eq!(after.trusted_devices.len(), 2);
+    assert_eq!(after.trusted_devices.iter().filter(|d| d.device_key_id == dev_id3).count(), 1);
+    assert_eq!(after.trusted_devices[1].device_pub_key, dev_pub3);
 
     // Revoked device key is rejected by stage
-    let key_id = after.trusted_devices[0].device_key_id.clone();
-    revoke_device_in(dir.path(), owner, &key_id, &store, now + 2_000).unwrap();
-    assert!(stage_qr_device_in(dir.path(), owner, &dev_pub, "Safari on iPhone", &store, now + 3_000).is_err());
+    revoke_device_in(dir.path(), owner, &dev_id3, &store, now + 2_000).unwrap();
+    assert!(stage_qr_device_in(dir.path(), owner, &dev_pub3, "Safari 3", &store, now + 3_000).is_err());
 
     // P1-1: Capacity check (max 64 active devices) rejects BEFORE signing any cert
     let cap_owner = "u_qr_capacity";
@@ -1384,4 +1397,147 @@ fn qr_device_stage_commit_and_discard_prevent_ghost_devices() {
     // Re-staging an already-registered active device_key_id is still allowed (replaces same key)
     let (_, existing_pk, _) = kp_from_byte(1);
     assert!(stage_qr_device_in(dir.path(), cap_owner, &existing_pk, "Dev 0", &store, now + 1_000).is_ok());
+    let cap_state = get_existing_state_in(dir.path(), cap_owner, None, &store, now + 1_000).unwrap().unwrap();
+    assert_eq!(cap_state.trusted_devices.len(), MAX_TRUSTED_DEVICES);
+}
+
+#[test]
+fn qr_staged_device_persists_before_commit_and_revokes_on_discard() {
+    let _guard = OWNER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    clear_identity_cache_for_account_switch();
+    let dir = tempfile::tempdir().unwrap();
+    let store = InMemoryKeyStore::new();
+    let now = 1_790_000_000_000_u64;
+    let owner = "u_qr_ghost_regression";
+    let _ = get_state_in(dir.path(), owner, Some("Mac"), &store, now).unwrap();
+    mark_primary_in(dir.path(), owner, None, &store).unwrap();
+
+    // 1. Stage persists TrustedDeviceRecord on disk BEFORE commit (survives simulated crash/reload).
+    let (_, dev1_pub, dev1_id) = kp_from_byte(41);
+    let staged1 = stage_qr_device_in(dir.path(), owner, &dev1_pub, "Crash iPhone", &store, now).unwrap();
+    let cert1: OwnerDeviceCert = serde_json::from_value(staged1["cert"].clone()).unwrap();
+    assert_eq!(cert1.device_key_id, dev1_id);
+    clear_identity_cache_for_account_switch();
+    let reloaded = get_existing_state_in(dir.path(), owner, None, &store, now + 500).unwrap().unwrap();
+    assert_eq!(reloaded.trusted_devices.len(), 1);
+    assert_eq!(reloaded.trusted_devices[0].device_key_id, dev1_id);
+
+    // 2. Commit clears staging and keeps a single persisted TrustedDeviceRecord (no duplicate).
+    let (_, dev_ok_pub, dev_ok_id) = kp_from_byte(43);
+    let staged_ok = stage_qr_device_in(dir.path(), owner, &dev_ok_pub, "Committed iPhone", &store, now + 600).unwrap();
+    let stage_ok_id = staged_ok["stageId"].as_str().unwrap().to_string();
+    assert!(commit_qr_device_in(dir.path(), owner, &stage_ok_id, &store, now + 700).unwrap());
+    assert!(!commit_qr_device_in(dir.path(), owner, &stage_ok_id, &store, now + 700).unwrap());
+    let after_commit = get_existing_state_in(dir.path(), owner, None, &store, now + 700).unwrap().unwrap();
+    assert_eq!(after_commit.trusted_devices.iter().filter(|d| d.device_key_id == dev_ok_id).count(), 1);
+
+    // 3. Discard revokes staged cert (even past stage TTL), bumps revocation_rev, persists to disk,
+    //    and blocks renew_device_in with [device_revoked].
+    let (dev2_kp, dev2_pub, dev2_id) = kp_from_byte(42);
+    let staged2 = stage_qr_device_in(dir.path(), owner, &dev2_pub, "Discarded iPhone", &store, now + 1_000).unwrap();
+    let stage2_id = staged2["stageId"].as_str().unwrap().to_string();
+    let cert2: OwnerDeviceCert = serde_json::from_value(staged2["cert"].clone()).unwrap();
+    let crl = discard_qr_device_in(dir.path(), owner, &stage2_id, &store, now + 200_000)
+        .unwrap()
+        .expect("discard must emit signed CRL");
+    assert_eq!(crl.rev, 1);
+    assert!(crl.revoked_key_ids.contains(&dev2_id));
+    assert!(discard_qr_device_in(dir.path(), owner, "", &store, now + 200_000).unwrap().is_none());
+
+    clear_identity_cache_for_account_switch();
+    let after_discard = get_existing_state_in(dir.path(), owner, None, &store, now + 201_000).unwrap().unwrap();
+    assert!(!after_discard.trusted_devices.iter().any(|d| d.device_key_id == dev2_id));
+    assert_eq!(after_discard.revocation_rev, 1);
+    assert!(after_discard.revocation_list.revoked_key_ids.contains(&dev2_id));
+
+    let renew_at = now + 8 * 86_400_000;
+    let nonce = owner_auth_crypto::random_b64url(16).unwrap();
+    let pop_in = signing_input(OWNER_AUTH_RENEW_DOMAIN, &serde_json::json!({
+        "v": 1, "ownerUserId": owner, "deviceKeyId": dev2_id, "iat": renew_at, "nonce": nonce,
+    })).unwrap();
+    let pop_sig = URL_SAFE_NO_PAD.encode(dev2_kp.sign(pop_in.as_bytes()).as_ref());
+    let renew_err = renew_device_in(dir.path(), owner, &cert2, &pop_sig, renew_at, &nonce, &store, renew_at)
+        .unwrap_err();
+    assert!(renew_err.starts_with("[device_revoked]"), "expected [device_revoked], got: {renew_err}");
+}
+
+#[test]
+fn qr_devices_transactional_rollback_on_save_io_and_revoked_capacity_errors() {
+    let _guard = OWNER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    clear_identity_cache_for_account_switch();
+    let dir = tempfile::tempdir().unwrap();
+    let store = InMemoryKeyStore::new();
+    let now = 1_790_000_000_000_u64;
+    let owner = "u_qr_tx_rollback";
+    let init = get_state_in(dir.path(), owner, Some("Mac"), &store, now).unwrap();
+    mark_primary_in(dir.path(), owner, None, &store).unwrap();
+    let devices_file = dir.path().join(format!("owner-devices-{owner}.json"));
+    let cache_key = (dir.path().to_path_buf(), owner.to_string());
+
+    // Baseline: 1 committed device, revocation_rev == 0, cached CRL rev == 0.
+    let (_, dev0_pub, dev0_id) = kp_from_byte(60);
+    let st0 = stage_qr_device_in(dir.path(), owner, &dev0_pub, "Base iPhone", &store, now).unwrap();
+    assert!(commit_qr_device_in(dir.path(), owner, st0["stageId"].as_str().unwrap(), &store, now).unwrap());
+    let base_crl_sig = init.revocation_list.issuer_sig.clone();
+
+    // (a1) save_devices() I/O failure in stage_qr_device_in rolls back RAM state completely.
+    let (_, dev1_pub, dev1_id) = kp_from_byte(61);
+    std::fs::remove_file(&devices_file).unwrap();
+    std::fs::create_dir(&devices_file).unwrap();
+    assert!(stage_qr_device_in(dir.path(), owner, &dev1_pub, "Fail Stage", &store, now + 1_000).is_err());
+    {
+        let accounts = runtime().read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let acct = accounts.get(&cache_key).unwrap();
+        assert_eq!(acct.devices.trusted_devices.len(), 1);
+        assert_eq!(acct.devices.trusted_devices[0].device_key_id, dev0_id);
+        assert!(!acct.devices.trusted_devices.iter().any(|d| d.device_key_id == dev1_id));
+        assert!(acct.devices.revoked_entries.is_empty());
+        assert_eq!(acct.devices.revocation_rev, 0);
+        assert_eq!(acct.devices.cached_revocation_list.as_ref().unwrap().issuer_sig, base_crl_sig);
+    }
+    std::fs::remove_dir(&devices_file).unwrap();
+
+    // (a2) save_devices() I/O failure in discard_qr_device_in / revoke_device_in_acct rolls back RAM state.
+    let (_, dev2_pub, dev2_id) = kp_from_byte(62);
+    let st2 = stage_qr_device_in(dir.path(), owner, &dev2_pub, "Discard IO Fail", &store, now + 2_000).unwrap();
+    let stage2_id = st2["stageId"].as_str().unwrap().to_string();
+    std::fs::remove_file(&devices_file).unwrap();
+    std::fs::create_dir(&devices_file).unwrap();
+    assert!(discard_qr_device_in(dir.path(), owner, &stage2_id, &store, now + 3_000).is_err());
+    {
+        let accounts = runtime().read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let acct = accounts.get(&cache_key).unwrap();
+        assert_eq!(acct.devices.trusted_devices.len(), 2);
+        assert!(acct.devices.trusted_devices.iter().any(|d| d.device_key_id == dev2_id));
+        assert!(acct.devices.revoked_entries.is_empty());
+        assert_eq!(acct.devices.revocation_rev, 0);
+        assert_eq!(acct.devices.cached_revocation_list.as_ref().unwrap().rev, 0);
+        assert_eq!(acct.devices.cached_revocation_list.as_ref().unwrap().issuer_sig, base_crl_sig);
+    }
+    std::fs::remove_dir(&devices_file).unwrap();
+    // Retry succeeds cleanly once disk recovers.
+    assert!(discard_qr_device_in(dir.path(), owner, &stage2_id, &store, now + 4_000).unwrap().is_some());
+
+    // (b) MAX_REVOKED_KEYS capacity error in revoke_device_in_acct does NOT drop dev0 from trusted_devices.
+    {
+        let mut accounts = runtime().write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let acct = accounts.get_mut(&cache_key).unwrap();
+        while acct.devices.revoked_entries.len() < MAX_REVOKED_KEYS {
+            let idx = acct.devices.revoked_entries.len();
+            acct.devices.revoked_entries.push(TimedKey {
+                key: format!("revoked_filler_{idx:07}"),
+                expires_at: now + OWNER_DEVICE_CERT_MAX_TTL_MS,
+            });
+        }
+    }
+    let rev_before = get_existing_state_in(dir.path(), owner, None, &store, now + 5_000).unwrap().unwrap().revocation_rev;
+    let cap_err = revoke_device_in(dir.path(), owner, &dev0_id, &store, now + 5_000).unwrap_err();
+    assert!(cap_err.contains("revokedKeyIds capacity exceeded"));
+    {
+        let accounts = runtime().read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let acct = accounts.get(&cache_key).unwrap();
+        assert!(acct.devices.trusted_devices.iter().any(|d| d.device_key_id == dev0_id));
+        assert_eq!(acct.devices.revoked_entries.len(), MAX_REVOKED_KEYS);
+        assert_eq!(acct.devices.revocation_rev, rev_before);
+    }
 }
