@@ -382,7 +382,7 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
     await qualifyAccount(accountId)
     const reg1 = await makeRegistry(accountId)
     const scope = { kind: "channel" as const, id: channelId, serverId }
-    let releaseRead!: (buf: ArrayBuffer) => void
+    let releaseRead: ((buf: ArrayBuffer) => void) | undefined
     const slowFile = new File([new Uint8Array([1, 2, 3])], "slow.png", { type: "image/png" })
     vi.spyOn(slowFile, "arrayBuffer").mockImplementation(
       () => new Promise<ArrayBuffer>((resolve) => { releaseRead = resolve }),
@@ -397,8 +397,9 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
       message: { id: "temp_race", type: "chat", authorId: accountId, content: "raced" },
       localUploads: [{ file: slowFile }],
     })
+    await vi.waitFor(() => expect(releaseRead).toBeTypeOf("function"))
     const fastDelete = deletePersistedOutboxIntent(accountId, channelId, "race_nonce")
-    releaseRead(new Uint8Array([1, 2, 3]).buffer)
+    releaseRead!(new Uint8Array([1, 2, 3]).buffer)
     expect(await slowSave).toBe(false)
     await fastDelete
     expect((await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))).toHaveLength(0)
@@ -508,7 +509,7 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
     const scope = { kind: "channel" as const, id: channelId, serverId }
 
     // (a) Failing save #2 (arrayBuffer rejects) must NOT cancel an in-flight save #1
-    let releaseSave1!: (buf: ArrayBuffer) => void
+    let releaseSave1: ((buf: ArrayBuffer) => void) | undefined
     const file1 = new File([new Uint8Array([7, 8, 9])], "first.jpg", { type: "image/jpeg" })
     vi.spyOn(file1, "arrayBuffer").mockImplementation(
       () => new Promise<ArrayBuffer>((resolve) => { releaseSave1 = resolve }),
@@ -526,27 +527,29 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
     }
     const save1 = savePersistedOutboxIntent(accountId, scope, { ...baseIntent, localUploads: [{ file: file1 }] })
     const save2 = savePersistedOutboxIntent(accountId, scope, { ...baseIntent, localUploads: [{ file: brokenFile2 }] })
-    expect(await save2).toBe(false)
-    releaseSave1(new Uint8Array([7, 8, 9]).buffer)
+    await vi.waitFor(() => expect(releaseSave1).toBeTypeOf("function"))
+    releaseSave1!(new Uint8Array([7, 8, 9]).buffer)
     expect(await save1).toBe(true)
+    expect(await save2).toBe(false)
     const savedKeys = (await keys(storage.cacheStore)).filter((k) => isMessageOutboxCacheKey(k, accountId))
     expect(savedKeys).toHaveLength(1)
 
-    // (b) uploadFileSettled and uploadSettled patch IDB metadata in-place without re-reading file.arrayBuffer()
+    // (b) uploadFileSettled dispatched while accept's file.arrayBuffer() is STILL pending
+    // queues behind accept, hits existing, persists uploadedAttachmentId, and reads File bytes only ONCE
     const reg = await makeRegistry(accountId)
+    let releasePhotoRead!: (buf: ArrayBuffer) => void
     const photo = new File([new Uint8Array([1, 2, 3, 4])], "photo.png", { type: "image/png" })
-    const readSpy = vi.spyOn(photo, "arrayBuffer")
+    const readSpy = vi.spyOn(photo, "arrayBuffer").mockImplementation(
+      () => new Promise<ArrayBuffer>((resolve) => { releasePhotoRead = resolve }),
+    )
     const nonce = acceptMessageIntent(reg.runtime, scope, {
       content: "in-place patch",
       author: { id: accountId, name: "Bryan", avatar: "B" },
       attachments: [{ file: photo }],
     })!
-    await vi.waitFor(async () => {
-      const k = (await keys(storage.cacheStore)).filter((x) => isMessageOutboxCacheKey(x, accountId))
-      expect(k).toHaveLength(2)
-    })
-    expect(readSpy).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(readSpy).toHaveBeenCalledTimes(1))
 
+    // Dispatch uploadFileSettled while accept's arrayBuffer() has NOT resolved yet
     reg.runtime.messageStream.actions.dispatch(scope, {
       type: "uploadFileSettled",
       nonce,
@@ -554,6 +557,19 @@ describe("durable IDB outbox persistence and reopen hydration", () => {
       attachmentId: "att_inplace_1",
       hasThumbnail: true,
     })
+    releasePhotoRead(new Uint8Array([1, 2, 3, 4]).buffer)
+
+    await vi.waitFor(async () => {
+      const all = (await keys(storage.cacheStore)).filter((x) => String(x).endsWith(`:${nonce}`))
+      expect(all).toHaveLength(1)
+      const rec = await get<{ localUploads?: Array<{ uploadedAttachmentId?: string }> }>(
+        all[0]!,
+        storage.cacheStore,
+      )
+      expect(rec?.localUploads?.[0]?.uploadedAttachmentId).toBe("att_inplace_1")
+    })
+    expect(readSpy).toHaveBeenCalledTimes(1)
+
     reg.runtime.messageStream.actions.dispatch(scope, {
       type: "uploadSettled",
       nonce,

@@ -97,7 +97,7 @@ function retainOp(opKey: string, epoch: number): () => void {
 function enqueueOp<T>(opKey: string, run: () => Promise<T>): Promise<T> {
   const prev = opQueues.get(opKey) ?? Promise.resolve()
   const task = prev.catch(() => undefined).then(run)
-  const tracked = task.finally(() => {
+  const tracked = task.then(() => undefined, () => undefined).finally(() => {
     if (opQueues.get(opKey) === tracked) opQueues.delete(opKey)
   })
   opQueues.set(opKey, tracked)
@@ -284,23 +284,20 @@ export async function savePersistedOutboxIntent(
   const commitVersion = () => { opVersions.set(opKey, Math.max(opVersions.get(opKey) ?? 0, myOrder)) }
 
   try {
-    if (!stillCurrent()) return false
-    const settledHasAttachments = intent.uploadStatus === "settled"
-      && intent.message.attachments?.length === intent.localUploads.length
-
-    if (metadataOnly || settledHasAttachments) {
-      const patchResult = await enqueueOp(opKey, async (): Promise<"saved" | "aborted" | "missing"> => {
-        if (!stillCurrent()) return "aborted"
-        try {
-          return await cacheTransaction("readwrite", async (store) => {
-            const validChannelId = validateNonEmptyChannelId(channelId)
-            if (!validChannelId || !stillCurrent()) return "aborted"
+    return await enqueueOp(opKey, async () => {
+      try {
+        if (!stillCurrent()) return false
+        const settledHasAttachments = intent.uploadStatus === "settled"
+          && intent.message.attachments?.length === intent.localUploads.length
+        if (metadataOnly || settledHasAttachments) {
+          switch (await cacheTransaction("readwrite", async (store) => {
+            if (!stillCurrent()) return "aborted" as const
             const access = await readOutboxAccountOwner(store, accountId)
-            if (!access || access.fences.get(validChannelId)?.deleted || !stillCurrent()) return "aborted"
+            if (!access || access.fences.get(channelId)?.deleted || !stillCurrent()) return "aborted" as const
             const now = Date.now()
-            const owner = ownerForChannel(access, validChannelId)
+            const owner = ownerForChannel(access, channelId)
             const existing = parseStoredRecord(await promisifyRequest<unknown>(store.get(opKey)), owner, now)
-            if (!stillCurrent()) return "aborted"
+            if (!stillCurrent()) return "aborted" as const
             if (existing && existing.localUploads.length === intent.localUploads.length) {
               const patchedUploads = existing.localUploads.map((stored, idx) => {
                 const cur = intent.localUploads[idx]!
@@ -312,30 +309,26 @@ export async function savePersistedOutboxIntent(
               })
               store.put(buildRecord(owner, scope, intent, patchedUploads, now), opKey)
               commitVersion()
-              return "saved"
+              return "saved" as const
             }
             if (settledHasAttachments) {
               const metaUploads = intent.localUploads.map((u) => serializeUploadMeta(u, new ArrayBuffer(0), 0))
               store.put(buildRecord(owner, scope, intent, metaUploads, now), opKey)
               commitVersion()
-              return "saved"
+              return "saved" as const
             }
-            return "missing"
-          })
-        } catch {
-          return "aborted"
+            return "missing" as const
+          })) {
+            case "saved": return true
+            case "aborted": return false
+            case "missing": break
+          }
         }
-      })
-      if (patchResult !== "missing") return patchResult === "saved"
-    }
 
-    if (!stillCurrent()) return false
-    const localUploads = await serializeUploads(intent.localUploads)
-    if (!stillCurrent()) return false
+        if (!stillCurrent()) return false
+        const localUploads = await serializeUploads(intent.localUploads)
+        if (!stillCurrent()) return false
 
-    return await enqueueOp(opKey, async () => {
-      if (!stillCurrent()) return false
-      try {
         return await cacheTransaction("readwrite", async (store) => {
           if (!stillCurrent()) return false
           const access = await readOutboxAccountOwner(store, accountId)
@@ -355,8 +348,6 @@ export async function savePersistedOutboxIntent(
         return false
       }
     })
-  } catch {
-    return false
   } finally {
     release()
   }
@@ -376,6 +367,7 @@ export async function deletePersistedOutboxIntent(
   opVersions.set(opKey, myOrder)
   try {
     await enqueueOp(opKey, async () => {
+      if (epoch !== storageResetEpoch) return
       try {
         await cacheTransaction("readwrite", async (store) => { store.delete(opKey) })
       } catch {}
