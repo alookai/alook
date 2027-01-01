@@ -5,6 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({
   trackAnalyticsEvent: vi.fn(),
   clipboardWriteText: vi.fn(async () => {}),
+  isTauri: vi.fn(() => false),
+  isDesktop: vi.fn(() => false),
+  tauriInvoke: vi.fn(),
+}))
+
+vi.mock("@alook/shared/mode", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@alook/shared/mode")>()),
+  isTauri: mocks.isTauri,
+  isDesktop: mocks.isDesktop,
+  tauriInvoke: mocks.tauriInvoke,
 }))
 
 vi.mock("@/lib/analytics-foundation", () => ({
@@ -12,6 +22,10 @@ vi.mock("@/lib/analytics-foundation", () => ({
 }))
 
 import { PrivacyPageShell } from "@/components/community/bots/me-privacy-route"
+import {
+  resetOwnerSecurityBlocks,
+  useOwnerSecurityBlocksSync,
+} from "@/lib/owner-auth/security-blocks"
 import {
   OwnerMessageBlockedNotice,
   RecentSecurityBlocksSection,
@@ -347,5 +361,42 @@ describe("owner security block alerts UI, zero-divider contract, and WAE telemet
       />,
     )
     expect(container.querySelector('[data-slot="privacy-tab-count"]')).toBeNull()
+  })
+
+  it("P1-1: refreshes Desktop local-bridge blocks on focus, visibilitychange, and 30s interval", async () => {
+    vi.useFakeTimers()
+    resetOwnerSecurityBlocks()
+    mocks.isTauri.mockReturnValue(true)
+    mocks.isDesktop.mockReturnValue(true)
+    mocks.tauriInvoke.mockResolvedValue({ items: [], clearedBefore: 0 })
+
+    function SyncHarness({ enabled }: { enabled: boolean }) {
+      useOwnerSecurityBlocksSync({ enabled, viewerId: "u-sync", registerToast: true })
+      return null
+    }
+
+    try {
+      const { rerender, unmount } = render(<SyncHarness enabled />)
+      expect(mocks.tauriInvoke).toHaveBeenCalledTimes(1)
+
+      window.dispatchEvent(new Event("focus"))
+      expect(mocks.tauriInvoke).toHaveBeenCalledTimes(2)
+
+      document.dispatchEvent(new Event("visibilitychange"))
+      expect(mocks.tauriInvoke).toHaveBeenCalledTimes(3)
+
+      vi.advanceTimersByTime(30_000)
+      expect(mocks.tauriInvoke).toHaveBeenCalledTimes(4)
+
+      rerender(<SyncHarness enabled={false} />)
+      vi.advanceTimersByTime(30_000)
+      expect(mocks.tauriInvoke).toHaveBeenCalledTimes(4)
+      unmount()
+    } finally {
+      mocks.isTauri.mockReturnValue(false)
+      mocks.isDesktop.mockReturnValue(false)
+      resetOwnerSecurityBlocks()
+      vi.useRealTimers()
+    }
   })
 })

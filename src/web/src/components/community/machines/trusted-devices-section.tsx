@@ -58,6 +58,8 @@ export function TrustedDevicesTab({ enabled }: { enabled: boolean }) {
     })
   }
 
+  const approveAction = ownerSecurity.viewerRole === "main_computer" ? undefined : triggerReapproval
+
   return (
     <>
       <TrustedDevicesSection
@@ -68,7 +70,7 @@ export function TrustedDevicesTab({ enabled }: { enabled: boolean }) {
           const uiHandlers = registry?.runtime.ui.get().uiHandlers ?? {}
           void navigateToOwnerSecurityBlockTarget({ item, registry, uiHandlers, viewerId })
         }}
-        onApproveSecurityBlockDevice={triggerReapproval}
+        onApproveSecurityBlockDevice={approveAction}
         onViewSecurityBlockDetails={setDetailItem}
         onOpenHowItWorks={() =>
           trackAnalyticsEvent({
@@ -82,7 +84,7 @@ export function TrustedDevicesTab({ enabled }: { enabled: boolean }) {
         open={Boolean(detailItem)}
         onOpenChange={(open) => { if (!open) setDetailItem(null) }}
         item={detailItem}
-        onApproveDevice={triggerReapproval}
+        onApproveDevice={approveAction}
       />
     </>
   )

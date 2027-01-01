@@ -210,12 +210,7 @@ export function dispatchIncomingOwnerDeviceFrame(msg: unknown): boolean {
 export function dispatchIncomingOwnerSecurityBlockFrame(msg: unknown): boolean {
   if (!isPlainRecord(msg) || typeof msg.type !== "string") return false
   if (!msg.type.startsWith("community:owner.security_block")) return false
-  if (incomingSecurityBlockDispatcher) incomingSecurityBlockDispatcher(msg)
-  else {
-    void import("./security-blocks")
-      .then((mod) => mod.dispatchIncomingOwnerSecurityBlockFrame(msg))
-      .catch(() => {})
-  }
+  incomingSecurityBlockDispatcher?.(msg)
   return true
 }
 

@@ -841,6 +841,61 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
       expect(view.queryByTestId("security-block-row-trigger")).toBeNull()
     })
     view.unmount()
+
+    // P1-3: Main Computer Desktop hides self-request "Approve device" CTA on device_reapproval blocks
+    mocks.isTauri = true
+    mocks.isDesktop = true
+    mocks.desktopAvailable = true
+    mocks.getDesktopOwnerState.mockResolvedValue({
+      ownerUserId: "u-1",
+      rootKeyId: primaryKey.keyId,
+      rootPubKey: primaryKey.pubKey,
+      revocationRev: 0,
+      isPrimary: true,
+      trustedDevices: [],
+      revocationList: {
+        schema: "alook-owner-crl-v1",
+        ownerUserId: "u-1",
+        issuerKeyId: primaryKey.keyId,
+        rev: 0,
+        issuedAt: now,
+        expiresAt: now + 86_400_000,
+        revokedKeyIds: [],
+        sig: "sig",
+      },
+    })
+    dispatchIncomingOwnerSecurityBlockFrame({
+      type: "community:owner.security_blocks_snapshot",
+      items: [
+        {
+          eventId: "blk_tab_main",
+          occurredAt: now + 1_000,
+          machineId: "cm_1",
+          machineLabel: "MacBook Pro",
+          category: "message",
+          hint: "device_reapproval",
+          count: 1,
+          referenceId: "blk_main01",
+          targetLabel: "Chat message · #release-ops",
+          channelRef: "/Acme#1024/release-ops",
+          messageSeq: 19,
+        },
+      ],
+    }, now + 2_000)
+
+    const mainClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const mainView = render(
+      <QueryClientProvider client={mainClient}>
+        <TrustedDevicesTab enabled />
+      </QueryClientProvider>,
+    )
+    const mainTrigger = await mainView.findByTestId("security-block-row-trigger")
+    fireEvent.click(mainView.getByRole("button", { name: "View log" }))
+    expect(mainView.queryByRole("button", { name: "Approve device" })).toBeNull()
+    fireEvent.click(mainTrigger)
+    await mainView.findByTestId("security-block-details-dialog")
+    expect(mainView.queryByRole("button", { name: "Approve device" })).toBeNull()
+    mainView.unmount()
     resetOwnerSecurityBlocks()
   })
 })

@@ -4700,10 +4700,13 @@
       "application": "Web",
       "candidates": [
         "CopyLogButton",
+        "KeyValueRows",
         "LogToggleButton",
         "OwnerMessageBlockedNotice",
         "RecentSecurityBlocksSection",
+        "SecurityBlockDetailsBody",
         "SecurityBlockDetailsDialog",
+        "SecurityBlockListRow",
         "SecurityBlockLogPanel"
       ],
       "kind": "composition",
@@ -16154,21 +16157,9 @@
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {
-      "id": "web-business-owner-security-block-alerts--chat-inline-before",
-      "title": "Web/Business/Owner Security Block Alerts",
-      "name": "Chat Inline Before",
-      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
-    },
-    {
       "id": "web-business-owner-security-block-alerts--chat-inline-after",
       "title": "Web/Business/Owner Security Block Alerts",
       "name": "Chat Inline After",
-      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
-    },
-    {
-      "id": "web-business-owner-security-block-alerts--chat-inline-before-dark",
-      "title": "Web/Business/Owner Security Block Alerts",
-      "name": "Chat Inline Before Dark",
       "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
     },
     {
@@ -16178,9 +16169,9 @@
       "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
     },
     {
-      "id": "web-business-owner-security-block-alerts--trusted-devices-before",
+      "id": "web-business-owner-security-block-alerts--chat-inline-mobile",
       "title": "Web/Business/Owner Security Block Alerts",
-      "name": "Trusted Devices Before",
+      "name": "Chat Inline Mobile",
       "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
     },
     {
@@ -16190,15 +16181,15 @@
       "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
     },
     {
-      "id": "web-business-owner-security-block-alerts--trusted-devices-before-dark",
-      "title": "Web/Business/Owner Security Block Alerts",
-      "name": "Trusted Devices Before Dark",
-      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
-    },
-    {
       "id": "web-business-owner-security-block-alerts--trusted-devices-after-dark",
       "title": "Web/Business/Owner Security Block Alerts",
       "name": "Trusted Devices After Dark",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--trusted-devices-mobile",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Trusted Devices Mobile",
       "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
     },
     {
@@ -16211,6 +16202,12 @@
       "id": "web-business-owner-security-block-alerts--details-dialog-dark",
       "title": "Web/Business/Owner Security Block Alerts",
       "name": "Details Dialog Dark",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--details-dialog-mobile",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Details Dialog Mobile",
       "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
     },
     {

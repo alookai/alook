@@ -14,7 +14,10 @@ import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 import { startLocalBridgeServer } from "../daemon/local-bridge-server.js";
 import type { Message } from "../server/contract.js";
 import { DaemonGateway } from "./daemon-gateway.js";
-import { OWNER_SECURITY_BLOCKS_FILENAME } from "./owner-security-block-log.js";
+import {
+  OWNER_SECURITY_BLOCKS_FILENAME,
+  attachOwnerSecurityBlockReplay,
+} from "./owner-security-block-log.js";
 import { OwnerTrustStore } from "./owner-trust-store.js";
 import {
   generateEd25519KeyPair,
@@ -84,7 +87,9 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
     }
   });
 
-  it("captures unified pinned rejections without leaking secrets or untrusted names, persists 0o600 across restart, and serves local-bridge GET/POST clear", async () => {
+  it(
+    "captures pinned rejections without leaking secrets, persists 0o600 across restart, and serves local-bridge",
+    async () => {
     const tmp = makeTempDirFactory("alook-blk-pinned-");
     let bridge: Awaited<ReturnType<typeof startLocalBridgeServer>> = null;
     try {
@@ -209,6 +214,9 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
       expect(emitted[0]?.eventId).toBe(emitted[1]?.eventId);
       expect(emitted[0]?.count).toBe(1);
       expect(emitted[1]?.count).toBe(2);
+      // P0-2: bot-perspective /.dm/<owner> is inverted to owner-perspective /.dm/<botSelfHandle>
+      expect(emitted[0]?.channelRef).toBe("/.dm/cecilia#7971");
+      expect(emitted[0]?.messageSeq).toBe(42);
 
       // Simulate daemon restart: brand-new OwnerTrustStore + DaemonGateway reads persisted ring from disk!
       const restartedStore = new OwnerTrustStore({ daemonDir: dir, machineId: "cm_pinned_1", now: () => now });
@@ -278,7 +286,9 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
     }
   });
 
-  it("P0-3: 50 forged messages/commands with distinct names/seqs coalesce without evicting earlier alerts and reject non-canonical channelRefs", () => {
+  it(
+    "P0-3/P0-2: coalesces 50 forged messages, rejects non-canonical refs, and inverts DM refs + threads",
+    () => {
     const tmp = makeTempDirFactory("alook-blk-flood-");
     try {
       const dir = tmp.mkDir();
@@ -327,10 +337,43 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
       expect(items.some((i) => i.category === "schedule")).toBe(true);
       const msgAlert = items.find((i) => i.category === "message");
       expect(msgAlert?.count).toBe(50);
-      expect(msgAlert?.channelRef).toBeUndefined(); // first forged channelRef was non-canonical -> dropped
+      expect(msgAlert?.channelRef).toBe("/.dm/cecilia#7971"); // P0-2/P1-2: inverted to owner perspective
+      expect(msgAlert?.messageSeq).toBe(50);
       const botAlert = items.find((i) => i.category === "bot_settings");
       expect(botAlert?.count).toBe(50);
       expect(botAlert?.targetLabel).toBeUndefined(); // unverified server names never stored
+
+      // P0-2: DM child thread preserves /#<rootSeq> under botSelfHandle; missing botSelfHandle omits channelRef
+      now += OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000;
+      gw.verifyInboxMessages(
+        [{
+          seq: "#7",
+          channel: "/.dm/gus#1813/#4",
+          sender: "@gus#1813",
+          content: { text: "thread msg" },
+          time: new Date(now).toISOString(),
+          relation: "owner",
+        }],
+        { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" },
+      );
+      expect(gw.listSecurityBlocks().items[0]).toMatchObject({
+        channelRef: "/.dm/cecilia#7971/#4",
+        messageSeq: 7,
+      });
+
+      now += OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000;
+      gw.verifyInboxMessages(
+        [{
+          seq: "#8",
+          channel: "/.dm/gus#1813",
+          sender: "@gus#1813",
+          content: { text: "no self handle" },
+          time: new Date(now).toISOString(),
+          relation: "owner",
+        }],
+        { botSelfUserId: "bot_1" },
+      );
+      expect(gw.listSecurityBlocks().items[0]?.channelRef).toBeUndefined();
 
       // R2 P1-2: reject spoofy DM handles, double-# refs, and bidi/invisible chars in channelRef
       const badRefs = [
@@ -373,7 +416,9 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
     }
   });
 
-  it("enforces 50-item cap across distinct windows, 7-day auto-prune, and fail-safe recovery on corrupt JSON / symlink", () => {
+  it(
+    "enforces 50-item cap across distinct windows, 7-day auto-prune, and fail-safe recovery on corrupt JSON",
+    () => {
     const tmp = makeTempDirFactory("alook-blk-bounds-");
     try {
       const dir = tmp.mkDir();
@@ -424,5 +469,55 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
     } finally {
       tmp.cleanup();
     }
+  });
+
+  it("P2-5: buffers security blocks while WS is disconnected (capped at 50) and replays on reconnect", () => {
+    let emitter: ((item: OwnerSecurityBlockEvent) => void) | undefined;
+    let onOpenCb: (() => void) | undefined;
+    let online = false;
+    const delivered: OwnerSecurityBlockEvent[] = [];
+
+    attachOwnerSecurityBlockReplay(
+      { setSecurityBlockEmitter: (fn) => { emitter = fn; } },
+      {
+        reportOwnerSecurityBlock: (frame) => {
+          if (!online) return false;
+          delivered.push(frame.item);
+          return true;
+        },
+        onOpen: (cb) => { onOpenCb = cb; },
+      },
+    );
+
+    const makeItem = (n: number): OwnerSecurityBlockEvent => ({
+      eventId: `blk_q_${n}`,
+      occurredAt: 1_760_000_000_000 + n * 1_000,
+      machineId: "cm_1",
+      machineLabel: "MacBook Pro",
+      category: "message",
+      hint: "unexpected",
+      count: 1,
+      referenceId: `blk_ref${String(n).padStart(4, "0")}`,
+    });
+
+    // Offline burst of 52 distinct events -> bounded to newest 50, nothing delivered yet
+    for (let i = 1; i <= 52; i += 1) emitter?.(makeItem(i));
+    expect(delivered).toHaveLength(0);
+
+    // Reconnect flushes all 50 buffered events in FIFO order (evt 3..52)
+    online = true;
+    onOpenCb?.();
+    expect(delivered).toHaveLength(OWNER_SECURITY_BLOCK_RING_MAX_ITEMS);
+    expect(delivered[0]?.eventId).toBe("blk_q_3");
+    expect(delivered[49]?.eventId).toBe("blk_q_52");
+
+    // Subsequent live event sends immediately without queueing
+    emitter?.(makeItem(53));
+    expect(delivered).toHaveLength(51);
+    expect(delivered[50]?.eventId).toBe("blk_q_53");
+
+    // Second reconnect does NOT re-send already flushed events
+    onOpenCb?.();
+    expect(delivered).toHaveLength(51);
   });
 });

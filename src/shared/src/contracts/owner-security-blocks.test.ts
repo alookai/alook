@@ -102,7 +102,9 @@ describe("owner-security-blocks contract & bounded ring", () => {
     ).toEqual(["after_clear"])
   })
 
-  it("P0-3: coalesces strictly by (machineId, category, hint) so distinct forged targetLabels/channelRefs/seqs never evict older alerts", () => {
+  it(
+    "P0-3/P1-2: coalesces by (machineId, category, hint) without evicting older alerts and updates latest metadata",
+    () => {
     const realOld = makeEvent({
       eventId: "blk_real_old",
       occurredAt: BASE_NOW - 600_000,
@@ -151,11 +153,33 @@ describe("owner-security-blocks contract & bounded ring", () => {
       referenceId: "blk_spam001",
       count: 101,
       occurredAt: BASE_NOW + 100_000,
-      targetLabel: "First",
-      channelRef: "/.dm/gus#1813",
-      messageSeq: 1,
+      targetLabel: "Forged Bot 100",
+      channelRef: "/srv#1/ch-100",
+      messageSeq: 110,
     })
     expect(items[1]?.eventId).toBe("blk_real_old")
+
+    // P1-2: coalescing onto a different channel without messageSeq clears stale messageSeq
+    const channelSwitch = mergeOwnerSecurityBlockRing(
+      items,
+      makeEvent({
+        eventId: "blk_spam_switch",
+        occurredAt: BASE_NOW + 105_000,
+        category: "message",
+        hint: "device_reapproval",
+        channelRef: "/srv#1/ch-other",
+        messageSeq: undefined,
+        targetLabel: "Other Channel",
+        referenceId: "blk_sw001",
+      }),
+      { nowMs: BASE_NOW + 120_000 },
+    )
+    expect(channelSwitch.items[0]).toMatchObject({
+      eventId: "blk_spam_1",
+      channelRef: "/srv#1/ch-other",
+      targetLabel: "Other Channel",
+    })
+    expect(channelSwitch.items[0]?.messageSeq).toBeUndefined()
 
     // Outside the 5-minute coalesce window, a new entry is created
     const later = mergeOwnerSecurityBlockRing(
@@ -198,7 +222,9 @@ describe("owner-security-blocks contract & bounded ring", () => {
     expect(crossMachine.items.find((i) => i.machineId === "cm_2")?.count).toBe(99)
   })
 
-  it("P0-1: enforces max-min fair per-machine eviction across 3 machines so spam cannot evict healthy machines below floor(50/M)", () => {
+  it(
+    "P0-1: enforces max-min fair per-machine eviction across 3 machines so spam preserves floor(50/M) slots",
+    () => {
     const stepMs = OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000
     const all: OwnerSecurityBlockEvent[] = []
     // Machine B (15 older alerts) and Machine C (10 older alerts)

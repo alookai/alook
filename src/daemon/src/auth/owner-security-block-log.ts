@@ -4,9 +4,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { DM_SERVER, GROUP_SERVER, LOCAL_SERVER, parseRef } from "@alook/shared";
 import {
-  OWNER_SECURITY_BLOCK_TTL_MS, OwnerSecurityBlockRingStateSchema,
+  OWNER_SECURITY_BLOCK_RING_MAX_ITEMS, OWNER_SECURITY_BLOCK_TTL_MS, OwnerSecurityBlockRingStateSchema,
   mapOwnerSecurityBlockHint, mergeOwnerSecurityBlockRing, pruneOwnerSecurityBlockRing,
-  type OwnerSecurityBlockCategory, type OwnerSecurityBlockEvent, type OwnerSecurityBlockRingState,
+  type OwnerSecurityBlockCategory, type OwnerSecurityBlockEvent, type OwnerSecurityBlockFrame,
+  type OwnerSecurityBlockRingState,
 } from "@alook/shared/owner-security-blocks";
 import { readPrivateRegularFile, writePrivateJsonAtomic } from "../cli/private-json-file.js";
 import { isSafeAlookHandle, isSafeRefSegment } from "./owner-crypto-journal.js";
@@ -174,4 +175,28 @@ export class OwnerSecurityBlockLog {
     this.persist({ items: [], clearedBefore });
     return { clearedBefore };
   }
+}
+
+/** Wires security block emission to WS control channel with bounded offline replay on reconnect. */
+export function attachOwnerSecurityBlockReplay(
+  ingress: { setSecurityBlockEmitter: (fn: ((item: OwnerSecurityBlockEvent) => void) | undefined) => void },
+  channel: {
+    reportOwnerSecurityBlock: (frame: OwnerSecurityBlockFrame) => boolean;
+    onOpen: (cb: () => void) => void;
+  },
+): void {
+  const pending = new Map<string, OwnerSecurityBlockEvent>();
+  ingress.setSecurityBlockEmitter((item) => {
+    if (channel.reportOwnerSecurityBlock({ type: "owner:security_block", item })) return;
+    if (pending.size >= OWNER_SECURITY_BLOCK_RING_MAX_ITEMS && !pending.has(item.eventId)) {
+      const oldest = pending.keys().next().value;
+      if (oldest !== undefined) pending.delete(oldest);
+    }
+    pending.set(item.eventId, item);
+  });
+  channel.onOpen(() => {
+    for (const [id, item] of [...pending]) {
+      if (channel.reportOwnerSecurityBlock({ type: "owner:security_block", item })) pending.delete(id);
+    }
+  });
 }

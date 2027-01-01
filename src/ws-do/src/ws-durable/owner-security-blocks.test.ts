@@ -91,7 +91,9 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot, expiry & re
     expect(await forwardedReq.json()).toEqual({ item: validItem });
   });
 
-  it("P0-1: routes POST /user/:id/owner-security/blocks/clear through real src/ws-do/src/index.ts default fetch", async () => {
+  it(
+    "P0-1: routes POST /user/:id/owner-security/blocks/clear through real src/ws-do/src/index.ts",
+    async () => {
     const { default: workerEntry } = await import("../index");
     const { durable, getWebSockets } = createDO();
     const ownerBrowser = createUserSocket({
@@ -145,7 +147,9 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot, expiry & re
     ]);
   });
 
-  it("P0-2: clamps future occurredAt to now and prevents compromised Machine A from evicting/blackholing healthy Machine B", async () => {
+  it(
+    "P0-2: clamps future occurredAt and prevents compromised Machine A from evicting Machine B",
+    async () => {
     const { durable, storage } = createDO();
     const now = Date.now();
     const ingest = (machineId: string, item: OwnerSecurityBlockEvent) =>
@@ -248,7 +252,9 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot, expiry & re
     expect(storedAfterCollision.items.find((i) => i.machineId === "cm_healthy_b")?.count).toBe(1);
   });
 
-  it("persists bounded ring in User DO, broadcasts owner-only, snapshots on reconnect, clears, and expires clearedBefore after 7d", async () => {
+  it(
+    "persists ring in User DO, broadcasts owner-only, snapshots on reconnect, clears, and expires after 7d",
+    async () => {
     const { durable, getWebSockets, storage } = createDO();
 
     const ownerBrowser = createUserSocket({
@@ -396,7 +402,7 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot, expiry & re
       },
     ]);
 
-    // 8. P1-4: Once clearedBefore is > 7 days old and items is empty, storage key is deleted and reconnect emits ZERO frames
+    // 8. P1-4: Once clearedBefore is > 7d old and items is empty, storage is deleted and reconnect emits 0 frames
     await storage.put(STORAGE_KEY, {
       items: [],
       clearedBefore: Date.now() - OWNER_SECURITY_BLOCK_TTL_MS - 5_000,

@@ -17,6 +17,7 @@ import {
   getDesktopRole,
   hasAuthorizedDeviceCertHint,
   onOwnerAuthRequired,
+  setDesktopRole,
   type OwnerAuthRequiredEvent,
 } from "@/lib/owner-auth/egress-stub"
 import * as ownerSigner from "@/lib/owner-auth/owner-signer"
@@ -211,14 +212,24 @@ export function useOwnerDeviceAuthHost(
     const isLive = () => active && cur.viewerId === viewerId
     const promptAuth = (event: OwnerAuthRequiredEvent) => {
       const desktop = ownerSigner.isDesktopOwnerAuthAvailable()
-      if ((desktop && getDesktopRole(viewerId) !== "secondary_desktop") || cur.req !== null) return
+      const knownRole = desktop ? getDesktopRole(viewerId) : undefined
+      if ((desktop && knownRole === "main_computer") || cur.req !== null) return
       if (cur.lastAuthEvent === event) return
       cur.lastAuthEvent = event
       void Promise.all([
         inv.fetchOwnerSecurityServer(qc, viewerId),
         safe(deviceAuth.isWebCryptoEd25519Supported(), true, "owner_security.approval_prompt", "webcrypto_failed"),
-      ]).then(([server, ok]) => {
+        desktop && knownRole === undefined
+          ? safe(ownerSigner.getDesktopOwnerState(), null, "owner_security.approval_prompt", "state_failed")
+          : Promise.resolve(null),
+      ]).then(async ([server, ok, desktopState]) => {
         if (!isLive() || cur.req !== null || !server?.inventory?.rootKeyId) return
+        if (desktop && knownRole === undefined) {
+          const role = await inv.resolveDesktopViewerRole(desktopState, server.inventory)
+          if (!isLive() || cur.req !== null) return
+          if (role === "main_computer" || role === "secondary_desktop") setDesktopRole(viewerId, role)
+          if (role !== "secondary_desktop") return
+        }
         const main = server.inventory.primaryDeviceLabel?.trim() || getPrimaryLabel(qc, viewerId)
         track("owner_security.approval_prompt", undefined, event.kind)
         setRequester(makeRequesterState(ok ? "confirm" : "upgrade_needed", main, desktop))

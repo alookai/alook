@@ -628,7 +628,7 @@ it("tolerates and strips legacy v0.1.121 runningWorkThreads and m.authorRole und
   }
 })
 
-it("keeps standalone owner security block events N<->N+1 rolling-safe under v26 without altering existing schemas", () => {
+it("keeps standalone owner security block events N<->N+1 rolling-safe under v26", () => {
   expect(BUSINESS_SCHEMA_VERSION).toBe(26)
   for (const type of [
     WS_EVENTS.OWNER_SECURITY_BLOCKS_SNAPSHOT,

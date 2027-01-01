@@ -108,6 +108,39 @@ export function pruneOwnerSecurityBlockRing(
   return kept
 }
 
+function mergeBlockMetadata(
+  cur: OwnerSecurityBlockEvent,
+  raw: OwnerSecurityBlockEvent,
+): Pick<OwnerSecurityBlockEvent, "targetLabel" | "channelRef" | "messageSeq"> {
+  const newer = raw.occurredAt >= cur.occurredAt
+  const targetLabel = newer ? (raw.targetLabel ?? cur.targetLabel) : (cur.targetLabel ?? raw.targetLabel)
+  const channelRef = newer ? (raw.channelRef ?? cur.channelRef) : (cur.channelRef ?? raw.channelRef)
+  const channelChanged = newer && raw.channelRef !== undefined && raw.channelRef !== cur.channelRef
+  const messageSeq = newer
+    ? (raw.messageSeq ?? (channelChanged ? undefined : cur.messageSeq))
+    : (cur.messageSeq ?? raw.messageSeq)
+  return {
+    ...(targetLabel !== undefined ? { targetLabel } : {}),
+    ...(channelRef !== undefined ? { channelRef } : {}),
+    ...(messageSeq !== undefined ? { messageSeq } : {}),
+  }
+}
+
+function mergeEntry(
+  cur: OwnerSecurityBlockEvent,
+  raw: OwnerSecurityBlockEvent,
+  count: number,
+): OwnerSecurityBlockEvent {
+  const { targetLabel: _tl, channelRef: _cr, messageSeq: _ms, ...baseCur } = cur
+  return {
+    ...baseCur,
+    occurredAt: Math.max(cur.occurredAt, raw.occurredAt),
+    machineLabel: raw.machineLabel || cur.machineLabel,
+    count: Math.min(MAX_COUNT, count),
+    ...mergeBlockMetadata(cur, raw),
+  }
+}
+
 export function mergeOwnerSecurityBlockRing(
   existing: readonly OwnerSecurityBlockEvent[],
   incoming: OwnerSecurityBlockEvent | readonly OwnerSecurityBlockEvent[],
@@ -129,15 +162,7 @@ export function mergeOwnerSecurityBlockRing(
     const byId = next.findIndex((e) => e.eventId === raw.eventId && e.machineId === raw.machineId)
     if (byId !== -1) {
       const cur = next[byId]!
-      const updated: OwnerSecurityBlockEvent = {
-        ...raw,
-        ...cur,
-        occurredAt: Math.max(cur.occurredAt, raw.occurredAt),
-        machineLabel: raw.machineLabel || cur.machineLabel,
-        count: Math.min(MAX_COUNT, Math.max(cur.count, raw.count)),
-      }
-      next[byId] = updated
-      lastMerged = updated
+      lastMerged = next[byId] = mergeEntry(cur, raw, Math.max(cur.count, raw.count))
       continue
     }
     const key = coalesceKey(raw)
@@ -150,14 +175,7 @@ export function mergeOwnerSecurityBlockRing(
     }
     if (hit !== -1) {
       const cur = next[hit]!
-      const updated: OwnerSecurityBlockEvent = {
-        ...cur,
-        occurredAt: Math.max(cur.occurredAt, raw.occurredAt),
-        machineLabel: raw.machineLabel || cur.machineLabel,
-        count: Math.min(MAX_COUNT, cur.count + raw.count),
-      }
-      next[hit] = updated
-      lastMerged = updated
+      lastMerged = next[hit] = mergeEntry(cur, raw, cur.count + raw.count)
     } else {
       const inserted: OwnerSecurityBlockEvent = { ...raw }
       next.push(inserted)

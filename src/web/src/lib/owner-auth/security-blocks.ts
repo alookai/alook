@@ -1,15 +1,10 @@
 import { useEffect } from "react"
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared/mode"
 import {
-  OwnerSecurityBlockEventSchema,
-  communityOwnerSecurityBlockSchema,
-  communityOwnerSecurityBlocksClearedSchema,
-  communityOwnerSecurityBlocksSnapshotSchema,
-  mergeOwnerSecurityBlockRing,
-  pruneOwnerSecurityBlockRing,
-  type OwnerSecurityBlockCategory,
-  type OwnerSecurityBlockEvent,
-  type OwnerSecurityBlockHint,
+  OwnerSecurityBlockEventSchema, communityOwnerSecurityBlockSchema,
+  communityOwnerSecurityBlocksClearedSchema, communityOwnerSecurityBlocksSnapshotSchema,
+  mergeOwnerSecurityBlockRing, pruneOwnerSecurityBlockRing,
+  type OwnerSecurityBlockCategory, type OwnerSecurityBlockEvent, type OwnerSecurityBlockHint,
 } from "@alook/shared/owner-security-blocks"
 import { useSelector } from "@tanstack/react-store"
 import { createStore } from "@tanstack/store"
@@ -18,9 +13,7 @@ import { messageNotification } from "@/components/ui/toast"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { webInternalTransport, webSdk } from "@/lib/alook-sdk"
 import {
-  navigateToChannelRefTarget,
-  parseChannelRefDestination,
-  type ChannelRefTarget,
+  navigateToChannelRefTarget, parseChannelRefDestination, type ChannelRefTarget,
 } from "@/lib/community/messages/channel-ref"
 import { resolveChannelRefFromCommunityDb } from "@/lib/community/messages/channel-ref-pointers"
 import { resolveCanonicalMessageSignSpec } from "@/lib/community/messages/owner-message-sign-context"
@@ -29,29 +22,18 @@ import { privacyHref } from "@/lib/community/navigation/community-route"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import type { CommunityUiHandlers } from "@/stores/community/ui-store"
 import {
-  isPlainRecord,
-  registerIncomingOwnerSecurityBlockDispatcher,
-  registerOwnerCacheClearer,
+  isPlainRecord, registerIncomingOwnerSecurityBlockDispatcher, registerOwnerCacheClearer,
 } from "./egress-stub"
 
 export type { OwnerSecurityBlockCategory, OwnerSecurityBlockEvent, OwnerSecurityBlockHint }
 
 const TOAST_WINDOW_MS = 10_000
+const CLOUD_CLEAR_SKEW_MS = 60_000
+const DESKTOP_REFRESH_MS = 30_000
+const MAX_SESSION_REFS = 100
 const TOAST_ID = "owner-security-block-alert"
-const BRACKET_CODE_RE = /^\[([a-z0-9_]+)\]/
 
-export type OwnerSecurityBlockIndex = {
-  readonly byEventId: ReadonlyMap<string, OwnerSecurityBlockEvent>
-  readonly byChannelRefSeq: ReadonlyMap<string, OwnerSecurityBlockEvent>
-}
-export type OwnerSecurityBlocksState = {
-  readonly viewerId: string | null
-  readonly clearedBefore: number
-  readonly items: readonly OwnerSecurityBlockEvent[]
-  readonly index: OwnerSecurityBlockIndex
-}
-
-const CATEGORY_LABEL: Record<OwnerSecurityBlockCategory, () => string> = {
+export const OWNER_SECURITY_BLOCK_CATEGORY_LABEL: Record<OwnerSecurityBlockCategory, () => string> = {
   message: m.community_machines_security_block_kind_chat_message,
   bot_settings: m.community_machines_security_block_kind_bot_settings,
   schedule: m.community_machines_security_block_kind_schedule,
@@ -60,84 +42,119 @@ const CATEGORY_LABEL: Record<OwnerSecurityBlockCategory, () => string> = {
   security_sync: m.community_machines_security_block_kind_security_sync,
 }
 
-const isFiniteNonNegative = (v: unknown): v is number =>
-  typeof v === "number" && Number.isFinite(v) && v >= 0
+type StoreState = {
+  readonly viewerId: string | null
+  readonly cloudClearedBefore: number
+  readonly localClearedBefore: number
+  readonly cloudItems: readonly OwnerSecurityBlockEvent[]
+  readonly localItems: readonly OwnerSecurityBlockEvent[]
+  readonly items: readonly OwnerSecurityBlockEvent[]
+  readonly byChannelRefSeq: ReadonlyMap<string, OwnerSecurityBlockEvent>
+}
+
+const isNonNegNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0
+const itemKey = (i: Pick<OwnerSecurityBlockEvent, "machineId" | "eventId">) => `${i.machineId}\0${i.eventId}`
+const clampCloud = (prev: number, incoming: number, nowMs: number) =>
+  Math.max(prev, Math.min(incoming, nowMs + CLOUD_CLEAR_SKEW_MS))
 
 export function normalizeSecurityBlockChannelRef(ref?: string | null): string | null {
   const trimmed = ref?.trim()
-  return trimmed ? trimmed.replace(/(?<!\/)#\d+$/, "").toLowerCase() : null
+  if (!trimmed) return null
+  if (/^\/\.dm\/[^/#]+#\d+$/i.test(trimmed)) return trimmed.toLowerCase()
+  return trimmed.replace(/(?<!\/)#\d+$/, "").toLowerCase()
 }
 
-function securityBlockMessageKey(channelRef: string, messageSeq: number): string {
-  return `${normalizeSecurityBlockChannelRef(channelRef) ?? ""}\u0000${messageSeq}`
-}
+const msgRefKey = (channelRef: string, seq: number) =>
+  `${normalizeSecurityBlockChannelRef(channelRef) ?? ""}\u0000${seq}`
 
-export function buildOwnerSecurityBlockIndex(
+function nextMessageIndex(
+  prev: ReadonlyMap<string, OwnerSecurityBlockEvent>,
   items: readonly OwnerSecurityBlockEvent[],
-): OwnerSecurityBlockIndex {
-  const byEventId = new Map<string, OwnerSecurityBlockEvent>()
-  const byChannelRefSeq = new Map<string, OwnerSecurityBlockEvent>()
-  for (const item of items) {
-    if (!byEventId.has(item.eventId)) byEventId.set(item.eventId, item)
-    if (item.channelRef && typeof item.messageSeq === "number" && item.messageSeq > 0) {
-      const key = securityBlockMessageKey(item.channelRef, item.messageSeq)
-      if (!byChannelRefSeq.has(key)) byChannelRefSeq.set(key, item)
+): ReadonlyMap<string, OwnerSecurityBlockEvent> {
+  const next = new Map(sessionRefs)
+  for (let idx = items.length - 1; idx >= 0; idx -= 1) {
+    const i = items[idx]!
+    if (i.channelRef && typeof i.messageSeq === "number" && i.messageSeq > 0) {
+      next.set(msgRefKey(i.channelRef, i.messageSeq), i)
     }
   }
-  return { byEventId, byChannelRefSeq }
+  if (next.size !== prev.size) return next
+  for (const [k, v] of next) {
+    const p = prev.get(k)
+    if (!p || p.eventId !== v.eventId || p.count !== v.count || p.hint !== v.hint) return next
+  }
+  return prev
 }
 
 export function findOwnerSecurityBlockForMessage(
-  index: OwnerSecurityBlockIndex,
+  index: ReadonlyMap<string, OwnerSecurityBlockEvent>,
   channelRefs: readonly (string | null | undefined)[],
   messageSeq?: number | null,
 ): OwnerSecurityBlockEvent | undefined {
-  if (typeof messageSeq !== "number" || messageSeq <= 0 || index.byChannelRefSeq.size === 0) {
-    return undefined
-  }
+  if (typeof messageSeq !== "number" || messageSeq <= 0 || index.size === 0) return undefined
   for (const ref of channelRefs) {
-    if (!ref) continue
-    const hit = index.byChannelRefSeq.get(securityBlockMessageKey(ref, messageSeq))
+    const hit = ref ? index.get(msgRefKey(ref, messageSeq)) : undefined
     if (hit) return hit
   }
   return undefined
 }
 
-const initialState = (viewerId: string | null = null): OwnerSecurityBlocksState => ({
-  viewerId,
-  clearedBefore: 0,
-  items: [],
-  index: { byEventId: new Map(), byChannelRefSeq: new Map() },
+const emptyState = (viewerId: string | null = null): StoreState => ({
+  viewerId, cloudClearedBefore: 0, localClearedBefore: 0,
+  cloudItems: [], localItems: [], items: [], byChannelRefSeq: new Map(),
 })
 
-export const ownerSecurityBlocksStore = createStore<OwnerSecurityBlocksState>(initialState())
+export const ownerSecurityBlocksStore = createStore<StoreState>(emptyState())
 
 let accountEpoch = 0
-let outdatedSecurityBlocksIpc = false
+let outdatedDesktopIpc = false
+let desktopHydrated = false
 let toastHandler: ((item: OwnerSecurityBlockEvent) => void) | null = null
 let toastWindow: { startedAtMs: number; count: number } | null = null
+const sessionRefs = new Map<string, OwnerSecurityBlockEvent>()
 
-function commitState(items: readonly OwnerSecurityBlockEvent[], clearedBefore: number): void {
-  ownerSecurityBlocksStore.setState((prev) => ({
-    ...prev,
-    clearedBefore: Math.max(prev.clearedBefore, clearedBefore),
-    items,
-    index: buildOwnerSecurityBlockIndex(items),
-  }))
+function rememberSessionRef(item: OwnerSecurityBlockEvent): void {
+  if (!item.channelRef || typeof item.messageSeq !== "number" || item.messageSeq <= 0) return
+  const key = msgRefKey(item.channelRef, item.messageSeq)
+  if (!sessionRefs.has(key) && sessionRefs.size >= MAX_SESSION_REFS) {
+    const oldest = sessionRefs.keys().next().value
+    if (oldest !== undefined) sessionRefs.delete(oldest)
+  }
+  sessionRefs.set(key, item)
 }
 
-export function resetOwnerSecurityBlocks(): void {
-  accountEpoch += 1
-  outdatedSecurityBlocksIpc = false
-  toastWindow = null
-  ownerSecurityBlocksStore.setState(() => initialState(null))
+function commitDual(
+  patch: Partial<Pick<StoreState, "cloudItems" | "localItems" | "cloudClearedBefore" | "localClearedBefore">>,
+  nowMs: number,
+): readonly OwnerSecurityBlockEvent[] {
+  let merged: readonly OwnerSecurityBlockEvent[] = []
+  ownerSecurityBlocksStore.setState((prev) => {
+    const cloudItems = patch.cloudItems ?? prev.cloudItems
+    const localItems = patch.localItems ?? prev.localItems
+    merged = mergeOwnerSecurityBlockRing(localItems, cloudItems, { nowMs, clearedBefore: 0 }).items
+    return {
+      ...prev,
+      cloudClearedBefore: Math.max(prev.cloudClearedBefore, patch.cloudClearedBefore ?? 0),
+      localClearedBefore: Math.max(prev.localClearedBefore, patch.localClearedBefore ?? 0),
+      cloudItems, localItems, items: merged,
+      byChannelRefSeq: nextMessageIndex(prev.byChannelRefSeq, merged),
+    }
+  })
+  return merged
 }
 
-export function syncOwnerSecurityBlocksAccount(viewerId: string | null): void {
-  if (ownerSecurityBlocksStore.state.viewerId === viewerId) return
+function clearSession(viewerId: string | null, resetOutdated: boolean): void {
   accountEpoch += 1
+  if (resetOutdated) outdatedDesktopIpc = false
+  desktopHydrated = false
   toastWindow = null
-  ownerSecurityBlocksStore.setState(() => initialState(viewerId))
+  sessionRefs.clear()
+  ownerSecurityBlocksStore.setState(() => emptyState(viewerId))
+}
+
+export const resetOwnerSecurityBlocks = () => clearSession(null, true)
+export const syncOwnerSecurityBlocksAccount = (viewerId: string | null) => {
+  if (ownerSecurityBlocksStore.state.viewerId !== viewerId) clearSession(viewerId, false)
 }
 
 export function registerOwnerSecurityBlockToastHandler(
@@ -147,80 +164,36 @@ export function registerOwnerSecurityBlockToastHandler(
   return () => { if (toastHandler === handler) toastHandler = null }
 }
 
-function classifyDesktopIpcError(error: unknown): string {
-  if (isOutdatedNativeError(error)) {
-    outdatedSecurityBlocksIpc = true
-    return "outdated_native"
-  }
-  const raw = error instanceof Error ? error.message : String(error ?? "")
-  return BRACKET_CODE_RE.exec(raw.trim())?.[1] ?? "ipc_failed"
-}
+const isDesktopIpcAvailable = () => isTauri() && isDesktop() && !outdatedDesktopIpc
 
-const isDesktopSecurityBlocksIpcAvailable = () =>
-  isTauri() && isDesktop() && !outdatedSecurityBlocksIpc
-
-async function invokeDesktopSecurityBlocksList(): Promise<{
-  readonly items: readonly OwnerSecurityBlockEvent[]
-  readonly clearedBefore: number
-  readonly unsupported?: boolean
-} | null> {
-  if (!isDesktopSecurityBlocksIpcAvailable()) return null
+async function invokeDesktopBridge(
+  cmd: "owner_security_blocks_list" | "owner_security_blocks_clear",
+): Promise<Record<string, unknown> | null> {
+  if (!isDesktopIpcAvailable()) return null
   try {
-    const raw = await tauriInvoke<unknown>("owner_security_blocks_list")
-    if (!isPlainRecord(raw)) return null
-    const clearedBefore = isFiniteNonNegative(raw.clearedBefore) ? raw.clearedBefore : 0
-    if (raw.unsupported === true) return { items: [], clearedBefore, unsupported: true }
-    const rawItems = Array.isArray(raw.items) ? raw.items : []
-    const items: OwnerSecurityBlockEvent[] = []
-    for (const entry of rawItems) {
-      const parsed = OwnerSecurityBlockEventSchema.safeParse(entry)
-      if (parsed.success) items.push(parsed.data)
-    }
-    return { items, clearedBefore }
+    const raw = await tauriInvoke<unknown>(cmd)
+    return isPlainRecord(raw) ? raw : null
   } catch (error) {
-    classifyDesktopIpcError(error)
-    return null
-  }
-}
-
-async function invokeDesktopSecurityBlocksClear(): Promise<{
-  readonly clearedBefore?: number
-  readonly unsupported?: boolean
-} | null> {
-  if (!isDesktopSecurityBlocksIpcAvailable()) return null
-  try {
-    const raw = await tauriInvoke<unknown>("owner_security_blocks_clear")
-    if (!isPlainRecord(raw)) return null
-    const clearedBefore = isFiniteNonNegative(raw.clearedBefore) ? raw.clearedBefore : undefined
-    return {
-      ...(clearedBefore !== undefined ? { clearedBefore } : {}),
-      ...(raw.unsupported === true ? { unsupported: true } : {}),
-    }
-  } catch (error) {
-    classifyDesktopIpcError(error)
+    if (isOutdatedNativeError(error)) outdatedDesktopIpc = true
     return null
   }
 }
 
 function emitAggregatedToast(item: OwnerSecurityBlockEvent, nowMs: number): void {
   const inWindow = toastWindow !== null && nowMs - toastWindow.startedAtMs <= TOAST_WINDOW_MS
-  const nextCount = inWindow ? toastWindow!.count + 1 : 1
-  toastWindow = { startedAtMs: inWindow ? toastWindow!.startedAtMs : nowMs, count: nextCount }
+  const count = inWindow ? toastWindow!.count + 1 : 1
+  toastWindow = { startedAtMs: inWindow ? toastWindow!.startedAtMs : nowMs, count }
   const payload = {
     id: TOAST_ID,
     type: "warning",
-    title: nextCount === 1
+    title: count === 1
       ? m.community_machines_security_block_toast_title_one()
-      : m.community_machines_security_block_toast_title_many({ count: String(nextCount) }),
-    description: nextCount === 1
+      : m.community_machines_security_block_toast_title_many({ count: String(count) }),
+    description: count === 1
       ? m.community_machines_security_block_toast_desc_single({
-          computer: item.machineLabel,
-          kind: CATEGORY_LABEL[item.category](),
+          computer: item.machineLabel, kind: OWNER_SECURITY_BLOCK_CATEGORY_LABEL[item.category](),
         })
-      : m.community_machines_security_block_toast_desc_many({
-          computer: item.machineLabel,
-          count: String(nextCount),
-        }),
+      : m.community_machines_security_block_toast_desc_many({ computer: item.machineLabel, count: String(count) }),
     timeout: 8_000,
     actionProps: {
       children: m.community_machines_security_block_action_view_log(),
@@ -233,42 +206,47 @@ function emitAggregatedToast(item: OwnerSecurityBlockEvent, nowMs: number): void
 
 export function dispatchIncomingOwnerSecurityBlockFrame(msg: unknown, nowMs = Date.now()): boolean {
   if (!isPlainRecord(msg)) return false
-  const { schemaVersion: _schemaVersion, ...payload } = msg
+  const { schemaVersion: _sv, ...payload } = msg
   const state = ownerSecurityBlocksStore.state
 
   if (payload.type === "community:owner.security_blocks_snapshot") {
     const parsed = communityOwnerSecurityBlocksSnapshotSchema.safeParse(payload)
     if (!parsed.success) return true
-    const clearedBefore = Math.max(state.clearedBefore, parsed.data.clearedBefore ?? 0)
-    const merged = mergeOwnerSecurityBlockRing(state.items, parsed.data.items, { nowMs, clearedBefore })
-    commitState(merged.items, clearedBefore)
+    const cloudCleared = clampCloud(state.cloudClearedBefore, parsed.data.clearedBefore ?? 0, nowMs)
+    const { items } = mergeOwnerSecurityBlockRing(state.cloudItems, parsed.data.items, {
+      nowMs, clearedBefore: cloudCleared,
+    })
+    commitDual({ cloudItems: items, cloudClearedBefore: cloudCleared }, nowMs)
     return true
   }
   if (payload.type === "community:owner.security_block") {
     const parsed = communityOwnerSecurityBlockSchema.safeParse(payload)
-    if (!parsed.success) return true
+    if (!parsed.success || parsed.data.item.occurredAt <= state.cloudClearedBefore) return true
     const incoming = parsed.data.item
-    if (incoming.occurredAt <= state.clearedBefore) return true
-    const alreadySeen = state.index.byEventId.has(incoming.eventId)
-    const merged = mergeOwnerSecurityBlockRing(state.items, incoming, {
-      nowMs,
-      clearedBefore: state.clearedBefore,
+    const prev = state.items.find((e) => itemKey(e) === itemKey(incoming))
+    const merged = mergeOwnerSecurityBlockRing(state.cloudItems, incoming, {
+      nowMs, clearedBefore: state.cloudClearedBefore,
     })
-    commitState(merged.items, state.clearedBefore)
-    if (!alreadySeen && merged.mergedItem) emitAggregatedToast(merged.mergedItem, nowMs)
+    if (merged.mergedItem) rememberSessionRef(incoming)
+    commitDual({ cloudItems: merged.items }, nowMs)
+    if (merged.mergedItem && (!prev || merged.mergedItem.count > prev.count)) {
+      emitAggregatedToast(merged.mergedItem, nowMs)
+    }
     return true
   }
   if (payload.type === "community:owner.security_blocks_cleared") {
     const parsed = communityOwnerSecurityBlocksClearedSchema.safeParse(payload)
-    const clearedBefore = Math.max(
-      state.clearedBefore,
-      parsed.success ? parsed.data.clearedBefore : nowMs,
-    )
-    toastWindow = null
-    commitState(
-      pruneOwnerSecurityBlockRing(state.items, { nowMs, clearedBefore }),
-      clearedBefore,
-    )
+    if (!parsed.success) return true
+    const cloudCleared = clampCloud(state.cloudClearedBefore, parsed.data.clearedBefore, nowMs)
+    const localIds = new Set(state.localItems.map(itemKey))
+    for (const [k, entry] of sessionRefs) {
+      if (!localIds.has(itemKey(entry)) && entry.occurredAt <= cloudCleared) sessionRefs.delete(k)
+    }
+    if (state.localItems.length === 0) toastWindow = null
+    commitDual({
+      cloudItems: pruneOwnerSecurityBlockRing(state.cloudItems, { nowMs, clearedBefore: cloudCleared }),
+      cloudClearedBefore: cloudCleared,
+    }, nowMs)
     return true
   }
   return false
@@ -276,49 +254,59 @@ export function dispatchIncomingOwnerSecurityBlockFrame(msg: unknown, nowMs = Da
 
 export async function refreshOwnerSecurityBlocksFromDesktopBridge(nowMs = Date.now()): Promise<void> {
   const epoch = accountEpoch
-  const res = await invokeDesktopSecurityBlocksList()
-  if (!res || epoch !== accountEpoch) return
+  const raw = await invokeDesktopBridge("owner_security_blocks_list")
+  if (!raw || epoch !== accountEpoch) return
+  const clearedBefore = isNonNegNum(raw.clearedBefore) ? raw.clearedBefore : 0
+  const items = raw.unsupported !== true && Array.isArray(raw.items)
+    ? raw.items.flatMap((e) => {
+        const parsed = OwnerSecurityBlockEventSchema.safeParse(e)
+        return parsed.success ? [parsed.data] : []
+      })
+    : []
   const state = ownerSecurityBlocksStore.state
-  const clearedBefore = Math.max(state.clearedBefore, res.clearedBefore)
-  const merged = mergeOwnerSecurityBlockRing(state.items, res.items, { nowMs, clearedBefore })
-  commitState(merged.items, clearedBefore)
+  const wasHydrated = desktopHydrated
+  desktopHydrated = true
+  const prevCounts = new Map(state.items.map((e) => [itemKey(e), e.count]))
+  const localCleared = Math.max(state.localClearedBefore, clearedBefore)
+  const merged = mergeOwnerSecurityBlockRing(state.localItems, items, { nowMs, clearedBefore: localCleared })
+  for (const item of items) rememberSessionRef(item)
+  const combined = commitDual({ localItems: merged.items, localClearedBefore: localCleared }, nowMs)
+  if (!wasHydrated) return
+  const fresh = combined.find((i) => (prevCounts.get(itemKey(i)) ?? -1) < i.count)
+  if (fresh) emitAggregatedToast(fresh, nowMs)
 }
 
 export async function clearOwnerSecurityBlocks(nowMs = Date.now()): Promise<void> {
   const epoch = accountEpoch
-  const optimisticCleared = Math.max(ownerSecurityBlocksStore.state.clearedBefore, nowMs)
+  const optCloud = Math.max(ownerSecurityBlocksStore.state.cloudClearedBefore, nowMs)
+  const optLocal = Math.max(ownerSecurityBlocksStore.state.localClearedBefore, nowMs)
   toastWindow = null
-  commitState([], optimisticCleared)
-  const settled = await Promise.allSettled([
-    webInternalTransport
-      .clearOwnerSecurityBlocks<{ clearedBefore?: number; unsupported?: boolean }>()
-      .catch(() => null),
-    invokeDesktopSecurityBlocksClear(),
+  sessionRefs.clear()
+  commitDual({ cloudItems: [], localItems: [], cloudClearedBefore: optCloud, localClearedBefore: optLocal }, nowMs)
+  const [webRes, deskRes] = await Promise.allSettled([
+    webInternalTransport.clearOwnerSecurityBlocks<{ clearedBefore?: number }>().catch(() => null),
+    invokeDesktopBridge("owner_security_blocks_clear"),
   ])
   if (epoch !== accountEpoch) return
-  let maxCleared = optimisticCleared
-  for (const res of settled) {
-    if (res.status !== "fulfilled" || !res.value) continue
-    if (isFiniteNonNegative(res.value.clearedBefore)) {
-      maxCleared = Math.max(maxCleared, res.value.clearedBefore)
-    }
-  }
+  const webCleared = webRes.status === "fulfilled" && isNonNegNum(webRes.value?.clearedBefore)
+    ? clampCloud(optCloud, webRes.value!.clearedBefore, nowMs) : optCloud
+  const deskCleared = deskRes.status === "fulfilled" && isNonNegNum(deskRes.value?.clearedBefore)
+    ? Math.max(optLocal, deskRes.value!.clearedBefore) : optLocal
   const latest = ownerSecurityBlocksStore.state
-  commitState(
-    pruneOwnerSecurityBlockRing(latest.items, { nowMs, clearedBefore: maxCleared }),
-    maxCleared,
-  )
+  commitDual({
+    cloudItems: pruneOwnerSecurityBlockRing(latest.cloudItems, { nowMs, clearedBefore: webCleared }),
+    localItems: pruneOwnerSecurityBlockRing(latest.localItems, { nowMs, clearedBefore: deskCleared }),
+    cloudClearedBefore: webCleared,
+    localClearedBefore: deskCleared,
+  }, nowMs)
 }
 
 export const useOwnerSecurityBlocks = () => useSelector(ownerSecurityBlocksStore, (s) => s.items)
 export const useOwnerSecurityBlockCount = () => useSelector(ownerSecurityBlocksStore, (s) => s.items.length)
-export const useOwnerSecurityBlocksState = () => useSelector(ownerSecurityBlocksStore, (s) => s)
+export const useOwnerSecurityMessageIndex = () => useSelector(ownerSecurityBlocksStore, (s) => s.byChannelRefSeq)
 
 export function useOwnerSecurityBlocksSync({
-  enabled,
-  viewerId,
-  registry,
-  registerToast = false,
+  enabled, viewerId, registry, registerToast = false,
 }: {
   enabled: boolean
   viewerId: string | null
@@ -333,10 +321,25 @@ export function useOwnerSecurityBlocksSync({
     syncOwnerSecurityBlocksAccount(viewerId)
     void refreshOwnerSecurityBlocksFromDesktopBridge()
     if (!registerToast) return
-    return registerOwnerSecurityBlockToastHandler((item) => {
+    const offToast = registerOwnerSecurityBlockToastHandler((item) => {
       const uiHandlers = registry?.runtime.ui.get().uiHandlers ?? {}
       void navigateToOwnerSecurityBlockTarget({ item, registry, uiHandlers, viewerId })
     })
+    if (!isDesktopIpcAvailable()) return offToast
+    const refresh = () => {
+      if ((typeof document === "undefined" || document.visibilityState !== "hidden") && isDesktopIpcAvailable()) {
+        void refreshOwnerSecurityBlocksFromDesktopBridge()
+      }
+    }
+    window.addEventListener("focus", refresh)
+    document.addEventListener("visibilitychange", refresh)
+    const timer = window.setInterval(refresh, DESKTOP_REFRESH_MS)
+    return () => {
+      offToast()
+      window.removeEventListener("focus", refresh)
+      document.removeEventListener("visibilitychange", refresh)
+      window.clearInterval(timer)
+    }
   }, [enabled, registerToast, registry, viewerId])
 }
 
@@ -345,15 +348,11 @@ export function resolveChannelSecurityBlockRefs(
   channelId: string | undefined,
   viewerId: string | null | undefined,
 ): readonly string[] {
-  if (!registry || !channelId) return []
-  const spec = resolveCanonicalMessageSignSpec(registry, channelId, viewerId)
+  const spec = registry && channelId ? resolveCanonicalMessageSignSpec(registry, channelId, viewerId) : null
   if (!spec || spec.kind !== "message") return []
-  const refs = [spec.conversationRef]
-  if (spec.dmRecipientHandle) {
-    const threadSuffix = spec.conversationRef.match(/(\/#\d+)$/)?.[1] ?? ""
-    refs.push(`/.dm/${spec.dmRecipientHandle}${threadSuffix}`)
-  }
-  return refs
+  if (!spec.dmRecipientHandle) return [spec.conversationRef]
+  const suffix = spec.conversationRef.match(/(\/#\d+)$/)?.[1] ?? ""
+  return [`/.dm/${spec.dmRecipientHandle}${suffix}`]
 }
 
 function findLocalDmTargetByRef(
@@ -361,40 +360,34 @@ function findLocalDmTargetByRef(
   channelRef: string,
   viewerId?: string | null,
 ): ChannelRefTarget | null {
-  const normalized = registry ? normalizeSecurityBlockChannelRef(channelRef) : null
-  if (!registry || !normalized) return null
-  const groupId = normalized.match(/^\/\.group\/([^/]+)$/)?.[1]
-  if (groupId) {
-    const ch = registry.collections.channels.get(groupId)
-    return ch
-      ? { server: null, channel: { id: ch.id, name: ch.name ?? "", parentChannelId: ch.parentChannelId ?? null } }
-      : null
-  }
-  const dmHandle = normalized.match(/^\/\.dm\/([^/]+)$/)?.[1]
-  if (!dmHandle) return null
-  for (const ch of registry.collections.channels.values()) {
-    if (ch.type !== "dm") continue
-    const refs = resolveChannelSecurityBlockRefs(registry, ch.id, viewerId ?? registry.accountId)
-    if (refs.some((c) => normalizeSecurityBlockChannelRef(c) === `/.dm/${dmHandle}`)) {
-      return { server: null, channel: { id: ch.id, name: ch.name ?? "", parentChannelId: null } }
-    }
-  }
-  return null
+  const norm = registry ? normalizeSecurityBlockChannelRef(channelRef) : null
+  const [, base, rootSeqStr] = norm?.match(/^(.+?)(?:\/#(\d+))?$/) ?? []
+  if (!registry || !base) return null
+  const all = [...registry.collections.channels.values()]
+  const parent = base.startsWith("/.group/")
+    ? registry.collections.channels.get(base.slice(8))
+    : base.startsWith("/.dm/")
+      ? all.find((ch) =>
+          ch.type === "dm" && !ch.parentChannelId
+          && resolveChannelSecurityBlockRefs(registry, ch.id, viewerId ?? registry.accountId)
+            .some((c) => normalizeSecurityBlockChannelRef(c) === base),
+        )
+      : undefined
+  if (!parent) return null
+  const rootSeq = rootSeqStr ? Number(rootSeqStr) : 0
+  const t = (rootSeq && all.find((ch) => ch.parentChannelId === parent.id && (
+    ch.openerSeq ?? (ch.parentMessageId ? registry.collections.messages.get(ch.parentMessageId)?.seq : 0)
+  ) === rootSeq)) || parent
+  return { server: null, channel: { id: t.id, name: t.name ?? "", parentChannelId: t.parentChannelId ?? null } }
 }
 
-function openPrivacyDevicesTab(
-  uiHandlers: Pick<CommunityUiHandlers, "navigatePath">,
-): false {
+function openPrivacyDevicesTab(uiHandlers: Pick<CommunityUiHandlers, "navigatePath">): false {
   uiHandlers.navigatePath?.(privacyHref(undefined, undefined, { tab: "devices" }))
   return false
 }
 
 export async function navigateToOwnerSecurityBlockTarget({
-  item,
-  registry,
-  uiHandlers,
-  currentChannelId,
-  viewerId,
+  item, registry, uiHandlers, currentChannelId, viewerId,
 }: {
   item: OwnerSecurityBlockEvent
   registry?: CommunityDbRegistry | null
@@ -408,15 +401,11 @@ export async function navigateToOwnerSecurityBlockTarget({
     if (dest) {
       const seq = item.messageSeq ?? dest.messageSeq
       const local = resolveChannelRefFromCommunityDb(registry, dest)
-      if (local.status === "ready") {
-        return navigateToChannelRefTarget(local.target, seq, uiHandlers, currentChannelId)
-      }
+      if (local.status === "ready") return navigateToChannelRefTarget(local.target, seq, uiHandlers, currentChannelId)
       try {
         const res = await webSdk.channels.resolveRef<{ target?: ChannelRefTarget }>(dest.ref)
-        if (res?.target) {
-          return navigateToChannelRefTarget(res.target, seq, uiHandlers, currentChannelId)
-        }
-      } catch { /* fall through to privacy tab */ }
+        if (res?.target) return navigateToChannelRefTarget(res.target, seq, uiHandlers, currentChannelId)
+      } catch { /* fall through */ }
     }
     const dmTarget = findLocalDmTargetByRef(registry, ref, viewerId)
     if (dmTarget) {

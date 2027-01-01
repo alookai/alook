@@ -694,8 +694,18 @@ export class OwnerMessageTrust {
   verifyInboxMessage(msg: Message, opts?: OwnerMessageVerifyOpts): Message | null {
     const status = this.store.getStatus();
     if (!status.pinned) return projectSanitizedMessage(msg);
+    const rawChannel = typeof msg.channel === "string" ? msg.channel.trim() : "";
+    let channelRef: string | undefined = rawChannel || undefined;
+    if (rawChannel.toLowerCase().startsWith("/.dm/")) {
+      const m = rawChannel.match(/^\/\.dm\/([^/\s]+?)(\/#\d+)?$/i);
+      const validRawDm = Boolean(m && !m[1]!.startsWith("@") && isSafeAlookHandle(m[1]!));
+      const cleanBot = opts?.botSelfHandle?.trim().replace(/^@+/, "");
+      channelRef = validRawDm && cleanBot && isSafeAlookHandle(cleanBot)
+        ? `/.dm/${cleanBot}${m![2] ?? ""}`
+        : undefined;
+    }
     const dropMeta = {
-      channelRef: typeof msg.channel === "string" ? msg.channel : undefined,
+      ...(channelRef !== undefined ? { channelRef } : {}),
       messageSeq: typeof msg.seq === "string" ? (parsePositiveSeq(msg.seq) ?? undefined) : undefined,
     };
     if (!status.trust) {

@@ -300,7 +300,7 @@ describe("consecutive live peers preserve the reading body", () => {
 })
 
 describe("MessageList inline owner security block notice & details dialog", () => {
-  it("renders inline notice on matched owner message and wires Retry, Trusted Devices, and Approve device", async () => {
+  it("renders inline notice on matched owner message and wires Retry, Trusted Devices, Approve", async () => {
     resetOwnerSecurityBlocks()
     const owner = await createCommunityQueryOwner()
     rowBoundary.real = true

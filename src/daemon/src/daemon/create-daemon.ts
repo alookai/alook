@@ -2,6 +2,7 @@ import { homedir } from "os";
 import { join, resolve } from "node:path";
 import { createBuiltinAgentDriverSdk, scrubAgentDriverDiagnosticText } from "@alook/agent-driver/host";
 import { formatHandle } from "@alook/shared/lib/discriminator";
+import { attachOwnerSecurityBlockReplay } from "../auth/owner-security-block-log.js";
 import {
   AccountAutoSwitchCoordinator,
   AccountLoginManager,
@@ -690,9 +691,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     logger: log.child("ws"),
   });
   channelRef = channel;
-  ownerIngress?.setSecurityBlockEmitter((item) => {
-    channel.reportOwnerSecurityBlock({ type: "owner:security_block", item });
-  });
+  if (ownerIngress) attachOwnerSecurityBlockReplay(ownerIngress, channel);
 
   const diagnosticTrace = createDiagnosticFsmTrace(opts.fsmTraceDir);
   const prepareUnreadDelivery = createPrepareUnreadDelivery({
