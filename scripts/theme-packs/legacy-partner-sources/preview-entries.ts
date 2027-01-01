@@ -110,6 +110,27 @@ export const LEGACY_PACK_META: Readonly<Record<LegacyPartnerPackId, LegacyPackMe
   },
 }
 
+const FULL_COVER_SLOTS: Readonly<Record<LegacySlotName, LegacySlotPlacement>> = {
+  sidebar: {
+    anchor: "bottom",
+    fit: "contain",
+    position: "bottom-left",
+    ambientPosition: "bottom",
+  },
+  conversation: {
+    anchor: "fill",
+    fit: "cover",
+    position: "right",
+    ambientPosition: "right",
+  },
+  invite: {
+    anchor: "fill",
+    fit: "cover",
+    position: "center",
+    ambientPosition: "center",
+  },
+}
+
 export const LEGACY_SLOT_PLACEMENTS: Readonly<
   Record<LegacyPartnerPackId, Readonly<Record<LegacySlotName, LegacySlotPlacement>>>
 > = {
@@ -127,53 +148,10 @@ export const LEGACY_SLOT_PLACEMENTS: Readonly<
       ambientPosition: "center",
       maxWidthPx: 640,
     },
-    invite: {
-      anchor: "fill",
-      fit: "cover",
-      position: "center",
-      ambientPosition: "center",
-    },
+    invite: FULL_COVER_SLOTS.invite,
   },
-  "ai-agents-berlin": {
-    sidebar: {
-      anchor: "bottom",
-      fit: "contain",
-      position: "bottom-left",
-      ambientPosition: "bottom",
-    },
-    conversation: {
-      anchor: "fill",
-      fit: "cover",
-      position: "right",
-      ambientPosition: "right",
-    },
-    invite: {
-      anchor: "fill",
-      fit: "cover",
-      position: "center",
-      ambientPosition: "center",
-    },
-  },
-  "sf-build-night": {
-    sidebar: {
-      anchor: "bottom",
-      fit: "contain",
-      position: "bottom-left",
-      ambientPosition: "bottom",
-    },
-    conversation: {
-      anchor: "fill",
-      fit: "cover",
-      position: "right",
-      ambientPosition: "right",
-    },
-    invite: {
-      anchor: "fill",
-      fit: "cover",
-      position: "center",
-      ambientPosition: "center",
-    },
-  },
+  "ai-agents-berlin": FULL_COVER_SLOTS,
+  "sf-build-night": FULL_COVER_SLOTS,
 }
 
 export const LEGACY_PARTNER_SEEDS: Readonly<Record<LegacyPartnerPackId, LegacyPartnerSeed>> = {
@@ -199,24 +177,20 @@ function makeSlotKeys(packId: LegacyPartnerPackId, offset: number): LegacySlotAs
   }
 }
 
+function makePackSlotKeys(packId: LegacyPartnerPackId): Readonly<Record<LegacySlotName, LegacySlotAssetKeys>> {
+  return {
+    sidebar: makeSlotKeys(packId, 0x10),
+    conversation: makeSlotKeys(packId, 0x20),
+    invite: makeSlotKeys(packId, 0x30),
+  }
+}
+
 export const LEGACY_STORYBOOK_ASSET_KEYS: Readonly<
   Record<LegacyPartnerPackId, Readonly<Record<LegacySlotName, LegacySlotAssetKeys>>>
 > = {
-  "ai-builders": {
-    sidebar: makeSlotKeys("ai-builders", 0x10),
-    conversation: makeSlotKeys("ai-builders", 0x20),
-    invite: makeSlotKeys("ai-builders", 0x30),
-  },
-  "ai-agents-berlin": {
-    sidebar: makeSlotKeys("ai-agents-berlin", 0x10),
-    conversation: makeSlotKeys("ai-agents-berlin", 0x20),
-    invite: makeSlotKeys("ai-agents-berlin", 0x30),
-  },
-  "sf-build-night": {
-    sidebar: makeSlotKeys("sf-build-night", 0x10),
-    conversation: makeSlotKeys("sf-build-night", 0x20),
-    invite: makeSlotKeys("sf-build-night", 0x30),
-  },
+  "ai-builders": makePackSlotKeys("ai-builders"),
+  "ai-agents-berlin": makePackSlotKeys("ai-agents-berlin"),
+  "sf-build-night": makePackSlotKeys("sf-build-night"),
 }
 
 export function extractLegacyPackTokens(packId: LegacyPartnerPackId): {
