@@ -45,6 +45,7 @@ import {
   resolveMessageTarget,
   type ApiMessageTargetDescriptor,
 } from "./resolve-ref"
+import { autoUnblockTaskMarksOnHumanReply } from "./task-reply-auto-unblock"
 
 export { handleBotSend, sendBotForwardedMessage } from "./message-send-bot"
 export type { ApiMessageSendDeps } from "./message-send-bot-helpers"
@@ -154,10 +155,20 @@ export async function handleHumanSend(
     attachments?: unknown
     page?: unknown
     preserveReadState?: unknown
+    unblockTaskMessageId?: unknown
     ownerMessageAuth?: unknown
   }
   const clientNonce = typeof body?.nonce === "string" ? body.nonce : undefined
   const preserveReadState = body?.preserveReadState === true
+  let unblockTaskMessageId: string | undefined
+  if (body?.unblockTaskMessageId !== undefined) {
+    const trimmed =
+      typeof body.unblockTaskMessageId === "string" ? body.unblockTaskMessageId.trim() : ""
+    if (!trimmed || trimmed.length > 128) {
+      return Response.json({ error: "invalid unblockTaskMessageId" }, { status: 400 })
+    }
+    unblockTaskMessageId = trimmed
+  }
   let requestedPageId: string | undefined
   if (body?.page !== undefined) {
     const rawId =
@@ -684,6 +695,15 @@ export async function handleHumanSend(
   const { prefetchedProfiles: _ignoredProfiles, ...mappedRest } = mapped as typeof mapped & {
     prefetchedProfiles?: CommunityResourceProfile[]
   }
+  const unblockSideEffects =
+    unblockTaskMessageId && !result.deduped
+      ? await autoUnblockTaskMarksOnHumanReply(deps, {
+          userId,
+          replyChannelId: target.channelId,
+          replyChannel: effectiveResolvedChannel,
+          taskMessageId: unblockTaskMessageId,
+        })
+      : undefined
   const response = await humanMessageConfirmation(
     db,
     contract,
@@ -704,10 +724,11 @@ export async function handleHumanSend(
     result.deduped ? undefined : result.unarchivedForumTags,
   )
   const combinedBroadcast =
-    unarchiveBroadcast || result.broadcast
+    unarchiveBroadcast || result.broadcast || unblockSideEffects
       ? async () => {
           if (unarchiveBroadcast) await unarchiveBroadcast()
           if (result.broadcast) await result.broadcast()
+          if (unblockSideEffects) await unblockSideEffects()
         }
       : undefined
   await scheduleDeferredBroadcast(deps.executionCtx, result.row.id, combinedBroadcast)

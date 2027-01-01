@@ -35,6 +35,8 @@ export async function runAcceptedMessageIntent({
   forumParentChannelId,
   serverId,
   viewer,
+  unblockTaskMessageId,
+  onError,
 }: {
   runtime: CommunityRuntime
   assertActive?: ActiveViewGuard
@@ -47,6 +49,8 @@ export async function runAcceptedMessageIntent({
   forumParentChannelId?: string
   serverId: string | null
   viewer: Viewer
+  unblockTaskMessageId?: string
+  onError?: () => void
 }) {
   const generation = runtime.lifecycle.get().generation
   const assertOwner = () => {
@@ -69,6 +73,7 @@ export async function runAcceptedMessageIntent({
   if (!prepared.ok) {
     if (isAbortError(prepared.error)) cancelBotReplyTtftForNonce(nonce)
     else failBotReplyTtftForNonce(nonce, prepared.error)
+    onError?.()
     return
   }
   const { payload, attachments: uploadedAttachments } = prepared
@@ -78,6 +83,7 @@ export async function runAcceptedMessageIntent({
   } catch {
     cancelBotReplyTtftForNonce(nonce)
     markOutboxPostFailedIfLive(runtime, messageScope, nonce, forumParentChannelId)
+    onError?.()
     return
   }
   try {
@@ -94,11 +100,13 @@ export async function runAcceptedMessageIntent({
       attachments: uploadedAttachments,
       nonce,
       author: viewer,
+      ...(unblockTaskMessageId ? { unblockTaskMessageId } : {}),
       ...(payload.analyticsOperation ? { analyticsOperation: payload.analyticsOperation } : {}),
     })
   } catch (error) {
     if (isAbortError(error)) cancelBotReplyTtftForNonce(nonce)
     else failBotReplyTtftForNonce(nonce, error)
+    onError?.()
     return
   }
 }

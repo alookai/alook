@@ -54,6 +54,7 @@ export type SendMessageArgs = {
   author: { [Field in "id" | "name" | "avatar"]: NonNullable<CommunityResourceProfile[Field]> }
   // Fresh sends omit this; retries pass the failed row's original nonce.
   nonce?: string
+  unblockTaskMessageId?: string
   analyticsOperation?: MessageSendAnalyticsOperation
 }
 

@@ -4,9 +4,12 @@ import { banUserFromServer } from "../../src/db/queries/community/ban"
 import { softDeleteBot } from "../../src/db/queries/community/bot"
 import {
   appendBotTaskEvent,
+  appendBotTaskEventsBatch,
+  batchUpdateBotMarksBlockedByCas,
   BOT_TASK_MAX_EVENTS_PER_BOT_MESSAGE,
   getOwnerBotTaskDetailData,
   getOwnerBotTaskDetailPreflight,
+  getTaskAutoUnblockContext,
   hasOwnerBotTasks,
   listOwnerBotTaskData,
 } from "../../src/db/queries/community/bot-task"
@@ -1326,5 +1329,119 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
     const missing = await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_missing")
     expect(missing.sourceMessage).toBeNull()
     expect(missing.authRow).toBeUndefined()
+  })
+
+  it("reads auto-unblock context with 0 full scans and enforces CAS guards on updateBotMarkBlockedByCas", async () => {
+    const { sqlite, db } = seedFixture()
+    const now = "2026-12-20T02:00:00.000Z"
+
+    await markMessage(db, {
+      userId: "b_alli",
+      channelId: "ch_pub",
+      messageId: "m_pub",
+      note: "Need approval",
+      blocked: true,
+      blockedBy: ["u_owner"],
+    })
+    await markMessage(db, {
+      userId: "b_sam",
+      channelId: "ch_pub",
+      messageId: "m_pub",
+      note: "Hold for later",
+      hold: true,
+      holdBy: ["u_owner"],
+      following: false,
+    })
+
+    const captured: Array<{ sql: string; params: unknown[] }> = []
+    const origPrepare = sqlite.prepare.bind(sqlite)
+    sqlite.prepare = ((sqlText: string) => {
+      const stmt = origPrepare(sqlText)
+      const wrap = (orig: (...args: unknown[]) => unknown) => (...args: unknown[]) => {
+        captured.push({ sql: sqlText, params: args })
+        return orig(...args)
+      }
+      stmt.all = wrap(stmt.all.bind(stmt)) as typeof stmt.all
+      stmt.get = wrap(stmt.get.bind(stmt)) as typeof stmt.get
+      return stmt
+    }) as typeof sqlite.prepare
+
+    const ctx = await getTaskAutoUnblockContext(db, {
+      ownerUserId: "u_owner",
+      taskMessageId: "m_pub",
+    })
+    expect(ctx.replier).toMatchObject({ id: "u_owner", name: "Owner", discriminator: "0001", isBot: false })
+    expect(ctx.taskMessage).toMatchObject({ id: "m_pub", channelId: "ch_pub", seq: 1, authorIsVisibleBot: 0 })
+    // Excludes hold=1 mark (b_sam)
+    expect(ctx.blockedMarks).toHaveLength(1)
+    expect(ctx.blockedMarks[0]).toMatchObject({
+      botId: "b_alli",
+      channelId: "ch_pub",
+      note: "Need approval",
+      blockedBy: JSON.stringify(["u_owner"]),
+    })
+
+    const mark = ctx.blockedMarks[0]!
+    expect(await batchUpdateBotMarksBlockedByCas(db, [])).toEqual([])
+    await appendBotTaskEventsBatch(db, [])
+    // Wrong prevRawBlockedBy fails CAS cleanly (0 rows mutated)
+    const [staleCas] = await batchUpdateBotMarksBlockedByCas(db, [{
+      markId: mark.id,
+      botId: mark.botId,
+      messageId: "m_pub",
+      prevRawBlockedBy: JSON.stringify(["u_other"]),
+      nextBlocked: false,
+      nextBlockedBy: [],
+      updatedAt: now,
+    }])
+    expect(staleCas).toBeNull()
+    expect(await getMessageMark(db, "b_alli", "m_pub")).toMatchObject({
+      blocked: true,
+      blockedBy: ["u_owner"],
+      note: "Need approval",
+    })
+
+    // Matching CAS updates blocked=0, blockedBy=null while preserving note, following=true, hold=false
+    const [okCas] = await batchUpdateBotMarksBlockedByCas(db, [{
+      markId: mark.id,
+      botId: mark.botId,
+      messageId: "m_pub",
+      prevRawBlockedBy: mark.blockedBy!,
+      nextBlocked: false,
+      nextBlockedBy: [],
+      updatedAt: now,
+    }])
+    expect(okCas).toEqual({ id: mark.id, updatedAt: now })
+    await appendBotTaskEventsBatch(db, [{
+      ownerUserId: "u_owner",
+      botId: "b_alli",
+      channelId: "ch_pub",
+      messageId: "m_pub",
+      kind: "resumed",
+      note: "Need approval",
+      createdAt: now,
+    }])
+    expect(await getMessageMark(db, "b_alli", "m_pub")).toMatchObject({
+      blocked: false,
+      blockedBy: [],
+      following: true,
+      hold: false,
+      note: "Need approval",
+      updatedAt: now,
+    })
+    // Hold mark untouched
+    expect(await getMessageMark(db, "b_sam", "m_pub")).toMatchObject({
+      hold: true,
+      holdBy: ["u_owner"],
+      following: false,
+    })
+
+    for (const q of captured) {
+      const plan = origPrepare(`EXPLAIN QUERY PLAN ${q.sql}`).all(...q.params) as Array<{ detail: string }>
+      expect(
+        plan.some((r) => /\bSCAN\b/.test(r.detail)),
+        `Unexpected SCAN in auto-unblock SQL:\n${q.sql}\n${plan.map((r) => r.detail).join("\n")}`,
+      ).toBe(false)
+    }
   })
 })

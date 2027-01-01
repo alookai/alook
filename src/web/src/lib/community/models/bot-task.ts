@@ -110,6 +110,62 @@ export function isTaskBlockedByViewer(
   )
 }
 
+export function optimisticallyUnblockBotTaskForUser(
+  task: BotTask,
+  userId?: string | null,
+): BotTask | null {
+  if (!userId || task.status !== "blocked") return null
+  let participantChanged = false
+  const nextParticipants = task.participants.map((p) => {
+    if (p.status !== "blocked" || !p.blockedBy?.some((b) => b.id === userId)) return p
+    participantChanged = true
+    const remaining = p.blockedBy.filter((b) => b.id !== userId)
+    if (remaining.length > 0) return { ...p, blockedBy: remaining }
+    const { blockedBy: _cleared, ...rest } = p
+    return { ...rest, status: "running" as const }
+  })
+
+  if (!participantChanged) {
+    if (!task.blockedBy?.some((b) => b.id === userId)) return null
+    const remaining = task.blockedBy.filter((b) => b.id !== userId)
+    if (remaining.length > 0) return { ...task, blockedBy: remaining }
+    const fallbackParticipants = task.participants.map((p) => {
+      if (p.status !== "blocked" || p.blockedBy?.length) return p
+      const { blockedBy: _cleared, ...rest } = p
+      return { ...rest, status: "running" as const }
+    })
+    const { blockedBy: _cleared, ...rest } = task
+    return { ...rest, status: "running", participants: fallbackParticipants }
+  }
+
+  const nextStatus: BotTaskStatus = nextParticipants.some((p) => p.status === "blocked")
+    ? "blocked"
+    : "running"
+
+  if (nextStatus !== "blocked") {
+    const { blockedBy: _cleared, ...rest } = task
+    return { ...rest, status: nextStatus, participants: nextParticipants }
+  }
+
+  const seen = new Set<string>()
+  const nextBlockedBy: BotTaskBlocker[] = []
+  for (const p of nextParticipants) {
+    if (p.status !== "blocked" || !p.blockedBy?.length) continue
+    for (const b of p.blockedBy) {
+      if (seen.has(b.id)) continue
+      seen.add(b.id)
+      nextBlockedBy.push(b)
+    }
+  }
+  const { blockedBy: _prevBlockedBy, ...rest } = task
+  return {
+    ...rest,
+    status: "blocked",
+    ...(nextBlockedBy.length > 0 ? { blockedBy: nextBlockedBy } : {}),
+    participants: nextParticipants,
+  }
+}
+
 export function groupTasksByPriority(
   tasks: readonly BotTask[],
   viewerUserId?: string | null,

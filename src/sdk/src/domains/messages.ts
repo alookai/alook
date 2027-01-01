@@ -53,6 +53,7 @@ export type MessageSendInput = {
   mentionType?: MentionType
   nonce?: string
   preserveReadState?: boolean
+  unblockTaskMessageId?: string
   initialReply?: {
     content: string
     attachments?: string[]

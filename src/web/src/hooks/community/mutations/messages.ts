@@ -276,6 +276,9 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
               mentionType: args.mentionType,
               attachments: attachments?.map((attachment) => attachment.id),
               nonce,
+              ...("unblockTaskMessageId" in args && args.unblockTaskMessageId
+                ? { unblockTaskMessageId: args.unblockTaskMessageId }
+                : {}),
             }, withOwnerSign(options, signSpec)),
             { signal, assertActive: assertCommand ?? assertActive },
           ),

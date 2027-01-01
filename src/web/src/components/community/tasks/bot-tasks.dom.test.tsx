@@ -38,6 +38,7 @@ import {
   formatTaskPreviewText,
   groupTasksByPriority,
   isTaskBlockedByViewer,
+  optimisticallyUnblockBotTaskForUser,
   taskChannelPillMeta,
   type BotTask,
   type BotTaskDetailResponse,
@@ -3269,5 +3270,305 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       vi.unstubAllGlobals()
       vi.useRealTimers()
     }
+  })
+
+  it(
+    "optimistically clears Needs you, LED glyph, and TaskDetail badge at 0ms before composer send settles",
+    async () => {
+    const { client, registry, wrapper } = createTaskEnv()
+    const blockedTask = makeTask({
+      id: "m_opt_1",
+      title: "Approve rollout",
+      status: "blocked",
+      latestNote: "Need your sign-off",
+      blockedBy: [{ id: "owner_1", name: "Owner" }],
+      participants: [
+        makeParticipant("b1", "Alli", {
+          status: "blocked",
+          latestNote: "Need your sign-off",
+          blockedBy: [{ id: "owner_1", name: "Owner" }],
+        }),
+      ],
+    })
+    client.setQueryData(communityKeys.botTasks(), { tasks: [blockedTask] })
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/bots/tasks/m_opt_1")) {
+        return makeDetailPage(blockedTask, { sourceMessage: makeChatMsg("m_opt_1", "Approve rollout") })
+      }
+      if (url.includes("/bots/tasks")) {
+        return client.getQueryData(communityKeys.botTasks()) ?? { tasks: [] }
+      }
+      return {}
+    })
+
+    function Harness() {
+      const { tasks } = useBotTasks({ enabled: true, eager: true })
+      return (
+        <div>
+          <TasksRailTriggerView
+            tasks={tasks}
+            viewerUserId="owner_1"
+            onSelectTask={vi.fn()}
+          />
+          <BotTasksOverview tasks={tasks} viewerUserId="owner_1" onSelectTask={vi.fn()} />
+          <TaskDetailSheet messageId="m_opt_1" open onOpenChange={vi.fn()} />
+        </div>
+      )
+    }
+
+    // Seed owned active bot so useBotTasks renders cached tasks cleanly
+    client.setQueryData(communityKeys.bots(), {
+      bots: [{ id: "b1", name: "Alli", isActive: true }],
+    })
+
+    const view = render(<Harness />, { wrapper })
+    await waitFor(() => expect(view.getByTestId("mock-composer")).toBeTruthy())
+
+    const needsYouTab = () => view.getByRole("tab", { name: /Needs you/i, hidden: true })
+    const railGlyph = () => view.container.querySelector('[data-slot="rail-tasks-glyph"]') as HTMLElement
+    const detailWaitingOn = () => document.body.querySelector('[data-slot="task-detail-waiting-on"]')
+
+    expect(needsYouTab().textContent).toContain("1")
+    expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked-by-you")
+    expect(detailWaitingOn()).toBeTruthy()
+
+    // 1. Pending Promise -> 0ms optimistic clear BEFORE request settles, then reject rolls back!
+    let rejectFirst!: (err: Error) => void
+    sendMessageAsyncMock.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectFirst = reject }),
+    )
+    submitComposer(view, "Go ahead!", /Reply to Alli/i)
+
+    // Assert BEFORE sendMessageAsync resolves/rejects (Promise is still pending):
+    await waitFor(() => {
+      expect(needsYouTab().textContent).toContain("0")
+      expect(railGlyph().getAttribute("data-tasks-state")).toBe("running")
+      expect(detailWaitingOn()).toBeNull()
+    })
+    await waitFor(() => expect(sendMessageAsyncMock).toHaveBeenCalledWith(expect.objectContaining({
+      channelId: "ch1",
+      content: "Go ahead!",
+      unblockTaskMessageId: "m_opt_1",
+    })))
+
+    // Reject -> exact rollback across Tasks overview, LED glyph, and TaskDetail!
+    await act(async () => {
+      rejectFirst(new Error("network failed"))
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(needsYouTab().textContent).toContain("1")
+      expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked-by-you")
+      expect(detailWaitingOn()).toBeTruthy()
+    })
+
+    // 2. Pending Promise -> 0ms optimistic clear BEFORE resolve, then resolve keeps unblocked!
+    let resolveSecond!: (val: unknown) => void
+    sendMessageAsyncMock.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSecond = resolve }),
+    )
+    submitComposer(view, "Go ahead confirmed!", /Reply to Alli/i)
+    await waitFor(() => {
+      expect(needsYouTab().textContent).toContain("0")
+      expect(railGlyph().getAttribute("data-tasks-state")).toBe("running")
+      expect(detailWaitingOn()).toBeNull()
+    })
+
+    await act(async () => {
+      resolveSecond({ message: { id: "m_reply_ok" } })
+      await Promise.resolve()
+    })
+    expect(needsYouTab().textContent).toContain("0")
+    expect(railGlyph().getAttribute("data-tasks-state")).toBe("running")
+    expect(registry.runtime.messageStream.get().entries.size).toBeGreaterThan(0)
+    view.unmount()
+  })
+
+  it(
+    "optimistically unblocks at 0ms on in-sheet DecisionCard submit, rolls back, and preserves hold",
+    async () => {
+    const { client, wrapper } = createTaskEnv()
+    const multiBlockerTask = makeTask({
+      id: "m_dc_1",
+      title: "Pick deployment window",
+      status: "blocked",
+      latestNote: "Waiting on Owner and Jordan",
+      blockedBy: [
+        { id: "owner_1", name: "Owner" },
+        { id: "other_1", name: "Jordan" },
+      ],
+      participants: [
+        makeParticipant("b1", "Alli", {
+          status: "blocked",
+          latestNote: "Waiting on Owner and Jordan",
+          blockedBy: [
+            { id: "owner_1", name: "Owner" },
+            { id: "other_1", name: "Jordan" },
+          ],
+        }),
+      ],
+    })
+    const holdTask = makeTask({
+      id: "m_hold_1",
+      title: "Deferred migration",
+      status: "hold",
+      latestNote: "Paused until next sprint",
+      holdBy: [{ id: "owner_1", name: "Owner" }],
+      participants: [
+        makeParticipant("b1", "Alli", {
+          status: "hold",
+          latestNote: "Paused until next sprint",
+          holdBy: [{ id: "owner_1", name: "Owner" }],
+        }),
+      ],
+    })
+    const decisionMsg = {
+      id: "m_ask_1",
+      channelId: "ch1",
+      type: "question" as const,
+      seq: 55,
+      authorId: "b1",
+      authorName: "Alli",
+      content: "",
+      createdAt: "2026-12-22T01:02:00.000Z",
+      decisionCard: {
+        kind: "decision_card" as const,
+        v: 1 as const,
+        assignees: [{ userId: "owner_1", name: "Owner", handle: "@Owner#0001" }],
+        respondedUserIds: [],
+        questions: [
+          {
+            id: "q1",
+            question: "Deploy tonight?",
+            multiSelect: false,
+            allowOther: false,
+            options: [
+              { id: "yes", label: "Yes, ship tonight", recommended: true },
+              { id: "no", label: "Wait until morning", recommended: false },
+            ],
+          },
+        ],
+      },
+    }
+
+    client.setQueryData(communityKeys.bots(), {
+      bots: [{ id: "b1", name: "Alli", isActive: true }],
+    })
+    client.setQueryData(communityKeys.botTasks(), { tasks: [multiBlockerTask, holdTask] })
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/bots/tasks/m_dc_1")) {
+        return makeDetailPage(multiBlockerTask, {
+          sourceMessage: makeChatMsg("m_dc_1", "Pick deployment window"),
+          replies: [decisionMsg],
+        })
+      }
+      if (url.includes("/bots/tasks/m_hold_1")) {
+        return makeDetailPage(holdTask, {
+          sourceMessage: makeChatMsg("m_hold_1", "Deferred migration"),
+        })
+      }
+      return client.getQueryData(communityKeys.botTasks()) ?? { tasks: [] }
+    })
+
+    function Harness({ messageId }: { messageId: string }) {
+      const { tasks } = useBotTasks({ enabled: true, eager: true })
+      return (
+        <div>
+          <TasksRailTriggerView tasks={tasks} viewerUserId="owner_1" onSelectTask={vi.fn()} />
+          <BotTasksOverview tasks={tasks} viewerUserId="owner_1" onSelectTask={vi.fn()} />
+          <TaskDetailSheet messageId={messageId} open onOpenChange={vi.fn()} />
+        </div>
+      )
+    }
+
+    const view = render(<Harness messageId="m_dc_1" />, { wrapper })
+    const option = await waitFor(() => view.getByText("Yes, ship tonight"))
+    const needsYouTab = () => view.getByRole("tab", { name: /Needs you/i, hidden: true })
+    const railGlyph = () => view.container.querySelector('[data-slot="rail-tasks-glyph"]') as HTMLElement
+
+    expect(needsYouTab().textContent).toContain("1")
+    expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked-by-you")
+
+    fireEvent.click(option)
+    const submitBtn = await waitFor(() => view.getByRole("button", { name: /Send answer/i }))
+
+    // 1. Pending Promise on DecisionCard submit -> 0ms clear from Needs you, reject rolls back!
+    let rejectDc!: (err: Error) => void
+    sendMessageAsyncMock.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => { rejectDc = reject }),
+    )
+    fireEvent.click(submitBtn)
+
+    // Before promise settles: Needs you is 0, LED shifts from blocked-by-you -> blocked (Jordan still waiting)
+    await waitFor(() => expect(sendMessageAsyncMock).toHaveBeenCalledWith(expect.objectContaining({
+      channelId: "ch1",
+      replyToId: "m_ask_1",
+      replyToSeq: 55,
+      unblockTaskMessageId: "m_dc_1",
+    })))
+    expect(needsYouTab().textContent).toContain("0")
+    expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked")
+
+    await act(async () => {
+      rejectDc(new Error("submit failed"))
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(needsYouTab().textContent).toContain("1")
+      expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked-by-you")
+    })
+
+    // 2. Resolve DecisionCard submit -> stays cleared from Needs you while keeping Jordan as blocker!
+    let resolveDc!: (val: unknown) => void
+    sendMessageAsyncMock.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveDc = resolve }),
+    )
+    fireEvent.click(view.getByRole("button", { name: /Send answer/i }))
+    await waitFor(() => {
+      expect(needsYouTab().textContent).toContain("0")
+      expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked")
+    })
+
+    await act(async () => {
+      resolveDc({ message: { id: "m_dc_reply_ok", replyToId: "m_ask_1" } })
+      await Promise.resolve()
+    })
+    expect(needsYouTab().textContent).toContain("0")
+    expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked")
+
+    // 3. Replying on a hold task never alters its hold status
+    view.rerender(<Harness messageId="m_hold_1" />)
+    await waitFor(() => expect(view.getByTestId("task-detail-m_hold_1")).toBeTruthy())
+    await waitFor(() => expect(view.getByTestId("mock-composer")).toBeTruthy())
+    sendMessageAsyncMock.mockResolvedValueOnce({ message: { id: "m_hold_reply" } })
+    submitComposer(view, "Just leaving a note", /Reply to Alli/i)
+    const cachedTasks = client.getQueryData<{ tasks: BotTask[] }>(communityKeys.botTasks())?.tasks ?? []
+    expect(cachedTasks.find((t) => t.messageId === "m_hold_1")?.status).toBe("hold")
+    view.unmount()
+
+    // 4. Unit edge cases on optimisticallyUnblockBotTaskForUser (fallback blockedBy & guards)
+    expect(optimisticallyUnblockBotTaskForUser(holdTask, "owner_1")).toBeNull()
+    expect(optimisticallyUnblockBotTaskForUser(multiBlockerTask, null)).toBeNull()
+    expect(optimisticallyUnblockBotTaskForUser(multiBlockerTask, "stranger")).toBeNull()
+    const fallbackSole = makeTask({
+      id: "m_fb_1",
+      status: "blocked",
+      blockedBy: [{ id: "owner_1", name: "Owner" }],
+      participants: [makeParticipant("b1", "Alli", { status: "blocked" })],
+    })
+    expect(optimisticallyUnblockBotTaskForUser(fallbackSole, "owner_1")).toMatchObject({
+      status: "running",
+      participants: [expect.objectContaining({ botId: "b1", status: "running" })],
+    })
+    const fallbackMulti = makeTask({
+      id: "m_fb_2",
+      status: "blocked",
+      blockedBy: [{ id: "owner_1", name: "Owner" }, { id: "other_1", name: "Jordan" }],
+      participants: [makeParticipant("b1", "Alli", { status: "blocked" })],
+    })
+    expect(optimisticallyUnblockBotTaskForUser(fallbackMulti, "owner_1")).toMatchObject({
+      status: "blocked",
+      blockedBy: [{ id: "other_1", name: "Jordan" }],
+    })
   })
 })
