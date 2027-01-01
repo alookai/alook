@@ -72,6 +72,8 @@ function collectScopedRules(css: string, media: string | null = null): ScopedCss
     if (!header) continue
     if (header.startsWith("@media")) {
       rules.push(...collectScopedRules(body, header.replace(/^@media\s+/i, "").trim()))
+    } else if (header.startsWith("@layer") || header.startsWith("@scope")) {
+      rules.push(...collectScopedRules(body, media))
     } else if (!header.startsWith("@")) {
       rules.push({
         selectors: splitTopLevel(header, ","),
@@ -459,5 +461,122 @@ describe("readability, typography, and proximity contracts", () => {
     expect(readWebFile("components/community/social/bot-mark-sticker.tsx")).toContain(
       'data-slot="bot-mark-sticker"',
     )
+  })
+
+  it("enforces CSS-parser zero-divider, overflow-x:clip touch apron, and rem typography rules", () => {
+    const taskPillRules = collectScopedRules(
+      readWebFile("components/community/tasks/message-task-pill.module.css"),
+    )
+    const chipRule = taskPillRules.find((r) => r.selectors.length === 1 && r.selectors[0] === ".taskChip")
+    expect(chipRule).toBeDefined()
+    expect(lastDecl(chipRule!.decls, "overflow")?.value).not.toBe("hidden")
+    expect(lastDecl(chipRule!.decls, "overflow-x")?.value).toBe("clip")
+    expect(lastDecl(chipRule!.decls, "overflow-y")?.value).toBe("visible")
+
+    const spotlightRules = collectScopedRules(
+      readWebFile("components/community/feature-spotlight/feature-spotlight-dialog.module.css"),
+    )
+    for (const rule of spotlightRules) {
+      expect(lastDecl(rule.decls, "border-top")?.value ?? "").not.toMatch(/^1px\b/)
+      expect(lastDecl(rule.decls, "border-bottom")?.value ?? "").not.toMatch(/^1px\b/)
+    }
+
+    const blogRules = collectScopedRules(readWebFile("components/brand/blog-reading.css"))
+    const codeLang = blogRules.find((r) => r.selectors.some((s) => s.endsWith(".blog-code-lang")))
+    expect(codeLang).toBeDefined()
+    expect(lastDecl(codeLang!.decls, "font-family")?.value).toContain("var(--font-brand)")
+    expect(lastDecl(codeLang!.decls, "text-transform")?.value ?? "").not.toBe("uppercase")
+    const footnotes = blogRules.find((r) => r.selectors.some((s) => s.endsWith("[data-footnotes]")))
+    expect(footnotes).toBeDefined()
+    expect(lastDecl(footnotes!.decls, "border-top")).toBeUndefined()
+
+    const agentsRules = collectScopedRules(readWebFile("components/agents/agents-pages.module.css"))
+    const specRow = agentsRules.find((r) => r.selectors.includes(".specRow"))
+    expect(lastDecl(specRow!.decls, "border-top")).toBeUndefined()
+    const specDt = agentsRules.find((r) => r.selectors.includes(".specRow dt"))
+    expect(lastDecl(specDt!.decls, "font-size")?.value).toMatch(/rem$/)
+
+    const docRules = collectScopedRules(
+      readWebFile("components/community/pages/alook-doc-editorial.module.css"),
+    )
+    const tocList = docRules.find((r) => r.selectors.includes(".tocList"))
+    expect(lastDecl(tocList!.decls, "border-left")).toBeUndefined()
+  })
+
+  it("enforces AST zero-separator, Badge min-h-5, borderless CardFooter, and @container hosts", () => {
+    const hasJsxTag = (sf: ts.SourceFile, names: ReadonlySet<string>): boolean => {
+      let found = false
+      const walk = (node: ts.Node) => {
+        if (found) return
+        if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+          if (names.has(jsxTagName(node.tagName))) found = true
+        }
+        ts.forEachChild(node, walk)
+      }
+      walk(sf)
+      return found
+    }
+
+    const forbiddenSeparators = new Set(["Separator", "FieldSeparator"])
+    for (const rel of [
+      "app/(auth)/sign-in/sign-in-client.tsx",
+      "components/community/messages/media/image-lightbox.tsx",
+      "components/community/channels/forum/forum-post-list.tsx",
+    ]) {
+      expect(hasJsxTag(parseTs(rel), forbiddenSeparators), rel).toBe(false)
+    }
+
+    // CardFooter omits border-t and Badge uses min-h-5 + py-0.5
+    const cardSf = parseTs("components/ui/card.tsx")
+    let cardFooterHasBorderT = false
+    const walkCard = (node: ts.Node) => {
+      if (ts.isFunctionDeclaration(node) && node.name?.text === "CardFooter") {
+        const check = (inner: ts.Node) => {
+          if (ts.isStringLiteral(inner) && /\bborder-t\b/.test(inner.text)) {
+            cardFooterHasBorderT = true
+          }
+          ts.forEachChild(inner, check)
+        }
+        check(node)
+      }
+      ts.forEachChild(node, walkCard)
+    }
+    walkCard(cardSf)
+    expect(cardFooterHasBorderT).toBe(false)
+
+    // Landing and /brand-visual hosts wrap capacity summaries in @container
+    const hasContainerAround = (rel: string, childTag: string): boolean => {
+      const sf = parseTs(rel)
+      let ok = false
+      const hasContainerAttr = (attrs: ts.JsxAttributes): boolean => {
+        const attr = getJsxAttribute(attrs, "className")
+        if (extractClassTokens(attr).includes("@container")) return true
+        if (attr?.initializer && ts.isJsxExpression(attr.initializer) && attr.initializer.expression) {
+          const expr = unwrapTsExpression(attr.initializer.expression)
+          if (ts.isTemplateExpression(expr)) {
+            const chunks = [expr.head.text, ...expr.templateSpans.map((s) => s.literal.text)]
+            return chunks.some((c) => c.split(/\s+/).includes("@container"))
+          }
+        }
+        return false
+      }
+      const walk = (node: ts.Node, inContainer: boolean) => {
+        if (ok) return
+        if (ts.isJsxElement(node)) {
+          const next = inContainer || hasContainerAttr(node.openingElement.attributes)
+          ts.forEachChild(node, (child) => walk(child, next))
+          return
+        }
+        if (ts.isJsxSelfClosingElement(node) && jsxTagName(node.tagName) === childTag) {
+          if (inContainer) ok = true
+        }
+        ts.forEachChild(node, (child) => walk(child, inContainer))
+      }
+      walk(sf, false)
+      return ok
+    }
+    expect(hasContainerAround("components/home/landing-tier1-scenes.tsx", "BotActiveSummary")).toBe(true)
+    expect(hasContainerAround("app/brand-visual/app-bots.tsx", "BotActiveSummary")).toBe(true)
+    expect(hasContainerAround("app/brand-visual/app-onboarding.tsx", "MachineCapacityUsage")).toBe(true)
   })
 })

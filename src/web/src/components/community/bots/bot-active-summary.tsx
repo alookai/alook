@@ -25,12 +25,17 @@ export function CapacityUsageTriggerContent({ kind, summary, inUse, isFounder, l
     ? m.community_billing_founder_name()
     : summary?.plan?.displayName
   const atCapacity = Boolean(summary && limit > 0 && (owned >= limit || inUse >= limit))
+  const ratio = `${owned}/${limit}`
   const isSingular = limit === 1 && owned === 1
-  const unitLabel = kind === "bot"
-    ? (isSingular ? m.community_bots_summary_unit_bot_one() : m.community_bots_summary_unit_bot_other())
-    : (isSingular
-        ? m.pricing_limit_machine_singular().trim()
-        : m.pricing_limit_machine_plural().trim())
+  const botUnitLabel = isSingular
+    ? m.community_bots_summary_unit_bot_one()
+    : m.community_bots_summary_unit_bot_other()
+  const botUnitSuffix = ` ${botUnitLabel}`
+  const [machineBefore, machineAfter = ""] = (
+    isSingular
+      ? m.community_bots_summary_machines_ratio_one({ ratio: "\u0000" })
+      : m.community_bots_summary_machines_ratio_other({ ratio: "\u0000" })
+  ).split("\u0000")
   return (
     <>
       <svg aria-hidden="true" className="size-4 shrink-0 -rotate-90" viewBox="0 0 20 20" fill="none">
@@ -40,10 +45,20 @@ export function CapacityUsageTriggerContent({ kind, summary, inUse, isFounder, l
       {summary ? (
         <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
           <span className={atCapacity ? "shrink-0 font-medium text-foreground tabular-nums" : "shrink-0 tabular-nums"}>
-            {owned}/{limit}
-            <span className="hidden sm:inline">{` ${unitLabel}`}</span>
+            {kind === "bot" ? (
+              <>
+                {ratio}
+                <span className="hidden @[540px]:inline">{botUnitSuffix}</span>
+              </>
+            ) : (
+              <>
+                {machineBefore ? <span className="hidden @[540px]:inline">{machineBefore}</span> : null}
+                {ratio}
+                {machineAfter ? <span className="hidden @[540px]:inline">{machineAfter}</span> : null}
+              </>
+            )}
           </span>
-          <span className="hidden truncate text-muted-foreground sm:inline">· {planName}</span>
+          <span className="hidden truncate text-muted-foreground @[540px]:inline">· {planName}</span>
         </span>
       ) : (
         <span className="truncate">{loadingLabel}</span>

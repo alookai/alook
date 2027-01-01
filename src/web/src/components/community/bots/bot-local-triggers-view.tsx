@@ -111,15 +111,15 @@ function BotLocalTriggersPipeline({
   ) : undefined
 
   return (
-    <section className="flex min-w-0 w-full max-w-2xl flex-col gap-4" aria-labelledby="local-triggers-list-heading">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <section className="@container flex min-w-0 w-full max-w-2xl flex-col gap-4" aria-labelledby="local-triggers-list-heading">
+      <div className="flex flex-col items-start gap-2.5 @md:flex-row @md:items-center @md:justify-between @md:gap-3">
         <div className="min-w-0">
           <h3 id="local-triggers-list-heading" className="text-base font-medium">
             {community_bots_local_triggers_heading()}
           </h3>
           <p className="text-xs text-muted-foreground">{community_bots_local_triggers_subtitle()}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <Button
             type="button"
             onClick={() => startPrompt()}

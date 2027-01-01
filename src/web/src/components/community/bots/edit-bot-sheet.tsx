@@ -21,7 +21,7 @@ import {
   community_bots_privacy_reconnect_machine,
 } from "#paraglide/messages/community_bots_privacy_reconnect_machine"
 import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
-import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
+import { common_action_save } from "#paraglide/messages/common_action_save"
 import { createStore, useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
@@ -362,7 +362,7 @@ export function EditBotSheet({
                 || Boolean(liveModelFormatError)
               }
             >
-              {update.isPending ? community_settings_saving() : tools_codex_save_prefix().trim()}
+              {update.isPending ? community_settings_saving() : common_action_save()}
             </Button>
           </>
         )}

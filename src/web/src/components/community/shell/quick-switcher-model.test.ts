@@ -1,4 +1,4 @@
-import { agents_detail_badge_group_chat } from "#paraglide/messages/agents_detail_badge_group_chat"
+import { community_shell_quick_switcher_kind_group } from "#paraglide/messages/community_shell_quick_switcher_kind_group"
 import { community_shell_quick_switcher_group_members } from "#paraglide/messages/community_shell_quick_switcher_group_members"
 import { community_shell_quick_switcher_kind_dm } from "#paraglide/messages/community_shell_quick_switcher_kind_dm"
 import { community_social_friends_tab } from "#paraglide/messages/community_social_friends_tab"
@@ -108,7 +108,7 @@ describe("quick-switcher-model", () => {
     expect(getHomeItems().map((item) => item.label)).toContain("Friends")
     expect(getKindLabel("dm")).toBe("DM")
     expect(formatQuickSwitcherGroupMeta(4)).toBe("Group · 4 members")
-    expect(formatQuickSwitcherGroupMeta(0)).toBe("Group chat")
+    expect(formatQuickSwitcherGroupMeta(0)).toBe("Group")
 
     const dynamicItem: QuickSwitcherItem = {
       id: "home:friends",
@@ -122,7 +122,9 @@ describe("quick-switcher-model", () => {
     expect(getHomeItems().find((item) => item.id === "home:friends")?.label).toBe(community_social_friends_tab())
     expect(getKindLabel("dm")).toBe(community_shell_quick_switcher_kind_dm())
     expect(formatQuickSwitcherGroupMeta(4)).toBe(community_shell_quick_switcher_group_members({ count: "4" }))
-    expect(formatQuickSwitcherGroupMeta(undefined)).toBe(agents_detail_badge_group_chat())
+    expect(formatQuickSwitcherGroupMeta(undefined)).toBe(community_shell_quick_switcher_kind_group())
+    // cjk-fixture: verify zh-CN uses the dedicated group-chat label, not the marketing badge
+    expect(formatQuickSwitcherGroupMeta(undefined)).toBe("群聊")
     expect(filterQuickSwitcherItems([dynamicItem], community_social_friends_tab())).toHaveLength(1)
   })
 

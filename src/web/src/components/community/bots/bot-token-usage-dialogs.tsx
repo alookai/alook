@@ -316,10 +316,10 @@ function MachineUsageDetailDialog({
       scopeKey={group.machineId}
       testId={tid.machineTokenUsageDetail(group.machineId)}
       title={`${machineLabel} · ${tools_cost_usage_card_title()}`}
-      description={
-        `${community_bots_token_usage_last_days({ days: windowDays })} · `
-        + formatBotCount(rollup.supportedBotCount)
-      }
+      description={m.community_bots_usage_machine_subtitle({
+        period: community_bots_token_usage_last_days({ days: windowDays }),
+        bots: formatBotCount(rollup.supportedBotCount),
+      })}
       windowDays={windowDays}
       series={rollup}
       ariaLabel={m.community_bots_usage_daily_tokens_aria({
@@ -403,10 +403,11 @@ export function BotUsageDetailDialogs({
             <span className="truncate">{`${agent.label} · ${tools_cost_usage_card_title()}`}</span>
           </>
         )}
-        description={
-          `${community_bots_token_usage_last_days({ days: windowDays })} · `
-          + `${formatModelCount(agent.modelCount)} · ${formatBotCount(agent.botCount)}`
-        }
+        description={m.community_bots_usage_agent_subtitle({
+          period: community_bots_token_usage_last_days({ days: windowDays }),
+          models: formatModelCount(agent.modelCount),
+          bots: formatBotCount(agent.botCount),
+        })}
         windowDays={windowDays}
         series={agent}
         ariaLabel={m.community_bots_usage_daily_tokens_aria({
@@ -436,11 +437,12 @@ export function BotUsageDetailDialogs({
         testId={tid.botUsageModelDetail(model.key)}
         titleClassName="flex items-center gap-2"
         title={<><ProviderBadgeIcon provider={modelLogoProvider(model.model, model.backendId)} /><span className="truncate">{model.label}</span></>}
-        description={
-          `${tools_cost_usage_card_title()} · ${model.backendLabel} · `
-          + `${community_bots_token_usage_last_days({ days: windowDays })} · `
-          + formatBotCount(model.botCount)
-        }
+        description={m.community_bots_usage_model_subtitle({
+          usage: tools_cost_usage_card_title(),
+          provider: model.backendLabel,
+          period: community_bots_token_usage_last_days({ days: windowDays }),
+          bots: formatBotCount(model.botCount),
+        })}
         headerExtra={(
           <p className="font-mono text-xs text-muted-foreground">
             {model.pricing

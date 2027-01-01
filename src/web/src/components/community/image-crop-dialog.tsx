@@ -7,7 +7,7 @@ import {
   community_shell_image_crop_failed,
 } from "#paraglide/messages/community_shell_image_crop_failed"
 import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
-import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
+import { common_action_save } from "#paraglide/messages/common_action_save"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useRef, useState } from "react"
 import Cropper, { type Area } from "react-easy-crop"
@@ -117,7 +117,7 @@ export function ImageCropDialog({
         <DialogFooter>
           <Button variant="ghost" onClick={() => setOpen(false)}>{common_action_cancel()}</Button>
           <Button onClick={save} disabled={!cropPixels || saving}>
-            {saving ? community_settings_saving() : tools_codex_save_prefix().trim()}
+            {saving ? community_settings_saving() : common_action_save()}
           </Button>
         </DialogFooter>
       </DialogContent>

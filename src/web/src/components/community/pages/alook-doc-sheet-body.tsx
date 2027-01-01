@@ -8,7 +8,7 @@ import { community_pages_doc_state_unsaved } from "#paraglide/messages/community
 import { community_pages_opening_doc } from "#paraglide/messages/community_pages_opening_doc"
 import { community_settings_saving } from "#paraglide/messages/community_settings_saving"
 import { home_demo_edit } from "#paraglide/messages/home_demo_edit"
-import { tools_codex_save_prefix } from "#paraglide/messages/tools_codex_save_prefix"
+import { common_action_save } from "#paraglide/messages/common_action_save"
 import { useDesktopPaneGuard, useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
@@ -235,7 +235,7 @@ export function AlookDocSheetSurface({
             onClick={() => { void performSave() }}
             className={ARTIFACT_TOOLBAR_PRIMARY_BTN_CLASS}
           >
-            {saving ? community_settings_saving() : tools_codex_save_prefix()}
+            {saving ? community_settings_saving() : common_action_save()}
           </Button>
         </>
       )}

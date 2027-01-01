@@ -712,4 +712,54 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     expect(mocks.commitPrimaryOnDesktop).toHaveBeenCalledTimes(1)
     optInView.unmount()
   })
+
+  it("highlights live computer names as foreground strong entities and keeps OTP footer single-row safe", () => {
+    const waitView = render(
+      <DeviceApprovalRequestDialog
+        open
+        phase="waiting"
+        deviceName="Safari on iPhone"
+        mainComputerName="MacBook Pro"
+        onSignOut={() => {}}
+      />,
+    )
+    const status = waitView.getByRole("status")
+    const highlighted = status.querySelector("strong")
+    expect(highlighted).not.toBeNull()
+    expect(highlighted?.textContent).toBe("MacBook Pro")
+    expect(highlighted).toHaveClass("font-medium", "text-foreground")
+    waitView.unmount()
+
+    const otpView = render(
+      <DeviceApprovalRequestDialog
+        open
+        phase="enter_code"
+        deviceName="Safari on iPhone"
+        mainComputerName="MacBook Pro"
+        onSignOut={() => {}}
+        onSubmitCode={() => {}}
+      />,
+    )
+    const signOutBtn = otpView.getByRole("button", { name: "Sign out" })
+    const lostBtn = otpView.getByRole("button", { name: "Lost your main computer?" })
+    expect(signOutBtn).toHaveClass("shrink-0", "whitespace-nowrap")
+    expect(lostBtn).toHaveClass("min-w-0", "shrink", "whitespace-normal", "text-right")
+    const slots = document.querySelectorAll('[data-slot="input-otp-slot"]')
+    expect(slots).toHaveLength(6)
+    expect(slots[0]).toHaveClass("max-sm:w-[min(2.25rem,32px)]!")
+    otpView.unmount()
+
+    const sectionView = render(
+      <TrustedDevicesSection
+        protectionEnabled
+        primaryDevice={{ deviceLabel: "Studio Mac", current: false }}
+        trustedDevices={[]}
+        viewerRole="mobile_or_web"
+      />,
+    )
+    const highlightedLabel = sectionView.container.querySelector("p span.font-medium.text-foreground")
+    expect(highlightedLabel).not.toBeNull()
+    expect(highlightedLabel?.textContent).toBe("Studio Mac")
+    sectionView.unmount()
+  })
 })

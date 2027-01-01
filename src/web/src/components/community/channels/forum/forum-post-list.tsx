@@ -18,7 +18,6 @@ import type { ConversationListScope } from "@/lib/community/navigation/conversat
 import type { ForumThread } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { EmptyState } from "../../empty-state"
-import { Separator } from "@/components/ui/separator"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { VirtualRows } from "../../messages/list/virtual-cursor-list"
 import { useInitialPositionTransition } from "../../messages/list/initial-position-transition"
@@ -52,12 +51,19 @@ type Props = {
   renderPost: (post: ForumThread, index: number) => ReactNode
 }
 
-export function ForumPostListItem({ first, children, onActivate }: { first: boolean; children: ReactNode; onActivate?: () => void }) {
+export function ForumPostListItem({
+  first: _first,
+  children,
+  onActivate,
+}: {
+  first: boolean
+  children: ReactNode
+  onActivate?: () => void
+}) {
   return <div data-slot="community-forum-list-item" className="flow-root">
-    {!first && <Separator aria-hidden="true" className="bg-border/50" />}
     <div
       data-slot="community-forum-list-card"
-      className="group/card flow-root rounded py-[6.6px] transition-colors has-data-page-swipe-navigation-row:cursor-pointer has-data-page-swipe-navigation-row:hover:bg-accent/45"
+      className="group/card flow-root rounded-xl py-2.5 transition-colors has-data-page-swipe-navigation-row:cursor-pointer has-data-page-swipe-navigation-row:hover:bg-accent/45"
       role={onActivate ? "presentation" : undefined}
       onClick={onActivate ? event => {
         const post = event.currentTarget.querySelector(":scope > [data-page-swipe-navigation-row]")

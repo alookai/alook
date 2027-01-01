@@ -15,7 +15,8 @@ import { community_social_email_send_label } from "#paraglide/messages/community
 import { community_social_email_sent_at } from "#paraglide/messages/community_social_email_sent_at"
 import { community_social_request_decline } from "#paraglide/messages/community_social_request_decline"
 import { community_social_request_declining } from "#paraglide/messages/community_social_request_declining"
-import { common_label_to } from "#paraglide/messages/common_label_to"
+import { community_social_email_to } from "#paraglide/messages/community_social_email_to"
+import { community_social_email_to_summary } from "#paraglide/messages/community_social_email_to_summary"
 import { community_social_email_approval_aria } from "#paraglide/messages/community_social_email_approval_aria"
 import { community_social_email_bcc } from "#paraglide/messages/community_social_email_bcc"
 import { community_social_email_cc } from "#paraglide/messages/community_social_email_cc"
@@ -186,7 +187,7 @@ export function EmailSendApprovalCard({
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               {summary.to.length > 0 ? (
                 <span className="max-w-full truncate font-mono text-foreground">
-                  {`${common_label_to()}: ${summary.to.join(", ")}`}
+                  {community_social_email_to_summary({ recipients: summary.to.join(", ") })}
                 </span>
               ) : null}
               {attachmentSummaryLabel ? (
@@ -225,7 +226,7 @@ export function EmailSendApprovalCard({
                 <dt className="w-10 shrink-0 text-muted-foreground">{community_social_email_from()}</dt>
                 <dd className="min-w-0 flex-1 truncate font-mono text-foreground">{embed.accountEmail}</dd>
               </div>
-              <EnvelopeRecipientRow label={common_label_to()} addresses={summary.to} />
+              <EnvelopeRecipientRow label={community_social_email_to()} addresses={summary.to} />
               <EnvelopeRecipientRow label={community_social_email_cc()} addresses={summary.cc} />
               <EnvelopeRecipientRow label={community_social_email_bcc()} addresses={summary.bcc} />
             </dl>

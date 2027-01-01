@@ -1,1 +1,1 @@
-export const HOME_TAB_COLUMN_CLASS = "mx-auto w-full max-w-5xl"
+export const HOME_TAB_COLUMN_CLASS = "@container mx-auto w-full max-w-5xl"

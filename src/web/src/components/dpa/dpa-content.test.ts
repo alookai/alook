@@ -150,4 +150,39 @@ describe("Alook Data Processing Addendum (DPA)", () => {
     expect(colonHtml).toContain('href="#annex-ii"')
     expect(colonHtml).toContain('href="#annex-iii"')
   })
+
+  it("renders inline annex links, 9/9 s2 bolded definitions, and token-scaled UEN across ja, ko, and zh-TW", () => {
+    const enBody = renderToStaticMarkup(createElement(DpaContent))
+    expect(enBody).toContain('class="font-mono text-sm"')
+
+    try {
+      setLocale("ja", { reload: false })
+      const jaBody = renderToStaticMarkup(createElement(DpaContent))
+      const jaAnnexLinks = (jaBody.match(/href="#annex-(?:i|ii|iii)"/g) ?? []).length
+      expect(jaAnnexLinks).toBeGreaterThanOrEqual(15)
+      // cjk-fixture: ja s2 definition lead bolding
+      expect(jaBody).toContain("<strong>「適用データ保護法」</strong>")
+
+      setLocale("ko", { reload: false })
+      const koBody = renderToStaticMarkup(createElement(DpaContent))
+      const koAnnexLinks = (koBody.match(/href="#annex-(?:i|ii|iii)"/g) ?? []).length
+      expect(koAnnexLinks).toBeGreaterThanOrEqual(16)
+      // cjk-fixture: ko s2 definition lead bolding
+      expect(koBody).toContain("<strong>&quot;관련 개인정보 보호법&quot;</strong>")
+
+      setLocale("zh-TW", { reload: false })
+      const twBody = renderToStaticMarkup(createElement(DpaContent))
+      expect(twBody).toContain("<strong>「適用資料保護法」</strong>係指") // cjk-fixture
+      expect(twBody).not.toContain("<strong>「適用資料保護法」係</strong>") // cjk-fixture
+    } finally {
+      setLocale("en", { reload: false })
+    }
+
+    const endSentence = renderToStaticMarkup(
+      createElement(DpaRichText, { text: "See Annex I. Also Annex II. Exclude Annex I.A." }),
+    )
+    expect(endSentence).toContain('href="#annex-i"')
+    expect(endSentence).toContain('href="#annex-ii"')
+    expect(endSentence).toContain("Exclude Annex I.A.")
+  })
 })

@@ -227,7 +227,7 @@ function MachineSpecimens() {
       <div style={grid}>
         <Specimen label="Machine capacity" note="Hover for the plan popover">
           <Pad>
-            <div style={stack}>
+            <div className="@container" style={stack}>
               <MachineCapacityUsage summary={HOUSE_CAPACITY} onViewPlan={noop} />
               <MachineCapacityUsage summary={FREE_CAPACITY} onViewPlan={noop} />
               <MachineCapacityUsage summary={null} onViewPlan={noop} />

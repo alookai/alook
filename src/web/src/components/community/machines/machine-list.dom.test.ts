@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, waitFor, within } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { resetDesktopLocalDaemonForTest } from "@/lib/community/desktop-local-daemon"
+import { MACHINE_LIST_HEADING_CLASSES } from "@/components/community/machines/machine-list-skeleton"
 import { ApiError } from "@/lib/errors"
 
 const mocks = vi.hoisted(() => ({
@@ -694,11 +695,11 @@ describe("machine daemon update UI", () => {
     expect(renderer.container.querySelector('[data-slot="scroll-area-content"]'))
       .toHaveClass("flex", "flex-col", "gap-6", "p-6")
     expect(renderer.container.querySelector('[data-slot="community-machines-heading"]')?.className)
-      .toBe("flex items-center justify-between gap-4")
+      .toBe(MACHINE_LIST_HEADING_CLASSES.header)
     expect(renderer.container.querySelector('[data-slot="community-machines-heading-copy"]')?.className)
-      .toBe("flex min-w-0 flex-1 flex-col gap-1")
+      .toBe(MACHINE_LIST_HEADING_CLASSES.copy)
     expect(renderer.container.querySelector('[data-slot="community-machines-heading-action"]')?.className)
-      .toBe("flex w-fit shrink-0 items-center gap-1")
+      .toBe(MACHINE_LIST_HEADING_CLASSES.action)
     expect(withExactClass(renderer.container, "flex flex-col gap-3")).toHaveLength(1)
     expect(withExactClass(renderer.container, "h-8 w-36 rounded-md")).toHaveLength(1)
   })
@@ -708,12 +709,14 @@ describe("machine daemon update UI", () => {
     const renderer = render(React.createElement(MachineList))
 
     const heading = renderer.container.querySelector('[data-slot="community-machines-heading"]')!
-    expect(heading.className).toBe("flex items-center justify-between gap-4")
+    expect(heading.className).toBe(MACHINE_LIST_HEADING_CLASSES.header)
     expect(renderer.container.querySelector('[data-slot="community-machines-heading-copy"]')?.className)
-      .toBe("flex min-w-0 flex-1 flex-col gap-1")
+      .toBe(MACHINE_LIST_HEADING_CLASSES.copy)
     expect(renderer.container.querySelector('[data-slot="community-machines-heading-action"]')?.className)
-      .toBe("flex w-fit shrink-0 items-center gap-1")
+      .toBe(MACHINE_LIST_HEADING_CLASSES.action)
     expect(renderer.getByTestId(tid.machinePairOpen).className).toBe("")
+    const mobileBtn = renderer.getByTestId(tid.machineMobileSignInOpen)
+    expect(mobileBtn).toHaveClass("size-8", "alook-icon-touch", "@[540px]:w-auto")
   })
 
   it("turns a loading Back request into an inert skeleton slot", () => {

@@ -281,7 +281,10 @@ function BotTriggersScene({
         <div data-visible={!verifyAct} className={`${styles.stateLayer} flex min-w-0 flex-col overflow-hidden`}>
           <AgentSetupDmView snapshot={snapshot} dm={dm} messages={dmMessages} composer={composer} />
         </div>
-        <div data-visible={verifyAct} className={`${styles.stateLayer} flex min-w-0 flex-col gap-6 overflow-hidden p-6`}>
+        <div
+          data-visible={verifyAct}
+          className={`${styles.stateLayer} @container flex min-w-0 flex-col gap-6 overflow-hidden p-6`}
+        >
           <header className="flex flex-col gap-1">
             <div className="font-heading text-xl font-medium leading-tight tracking-tight text-foreground">
               {m.agents_preview_my_bots()}

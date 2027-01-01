@@ -11,7 +11,7 @@ import {
   type PointerEvent,
 } from "react"
 import { community_settings_server_theme_active_note } from "#paraglide/messages/community_settings_server_theme_active_note"
-import { community_settings_server_theme_custom_desc_suffix } from "#paraglide/messages/community_settings_server_theme_custom_desc_suffix"
+import { community_settings_server_theme_custom_desc } from "#paraglide/messages/community_settings_server_theme_custom_desc"
 import { community_settings_server_theme_dark_opted_in_desc } from "#paraglide/messages/community_settings_server_theme_dark_opted_in_desc"
 import { community_settings_server_theme_dark_opted_out_desc } from "#paraglide/messages/community_settings_server_theme_dark_opted_out_desc"
 import { community_settings_server_theme_default } from "#paraglide/messages/community_settings_server_theme_default"
@@ -28,7 +28,6 @@ import { community_settings_server_theme_seasonal } from "#paraglide/messages/co
 import { community_settings_server_theme_show_custom } from "#paraglide/messages/community_settings_server_theme_show_custom"
 import { community_settings_server_theme_split_preview_aria } from "#paraglide/messages/community_settings_server_theme_split_preview_aria"
 import { community_settings_server_theme_use_full_dark } from "#paraglide/messages/community_settings_server_theme_use_full_dark"
-import { community_settings_server_theme_use_prefix } from "#paraglide/messages/community_settings_server_theme_use_prefix"
 import { community_settings_theme_mode_dark } from "#paraglide/messages/community_settings_theme_mode_dark"
 import { community_settings_theme_mode_light } from "#paraglide/messages/community_settings_theme_mode_light"
 import { tools_mcp_server_trigger } from "#paraglide/messages/tools_mcp_server_trigger"
@@ -660,6 +659,21 @@ export function ServerSettingsPersonalAppearance({
     && !optedOut
   const darkOptedIn = modeOverride === "dark"
 
+  const renderHighlightedText = (template: string) =>
+    template.split(/(\0[ST]\0)/).map((part, idx) =>
+      part === "\0S\0" ? (
+        <span key={idx} className="font-medium text-foreground">
+          {serverName}
+        </span>
+      ) : part === "\0T\0" ? (
+        <span key={idx} className="font-medium text-foreground">
+          {serverPackLabel}
+        </span>
+      ) : (
+        part
+      ),
+    )
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-4">
@@ -668,9 +682,7 @@ export function ServerSettingsPersonalAppearance({
             {community_settings_server_theme_show_custom()}
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            <span>{community_settings_server_theme_use_prefix()}</span>
-            <span className="font-medium text-foreground">{serverName}</span>
-            <span>{community_settings_server_theme_custom_desc_suffix()}</span>
+            {renderHighlightedText(community_settings_server_theme_custom_desc({ serverName: "\0S\0" }))}
           </p>
         </div>
         <Switch
@@ -688,14 +700,16 @@ export function ServerSettingsPersonalAppearance({
               {community_settings_server_theme_use_full_dark({ themeName: serverPackLabel })}
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              {darkOptedIn
-                ? community_settings_server_theme_dark_opted_in_desc({
-                    serverName,
-                    themeName: serverPackLabel,
-                  })
-                : community_settings_server_theme_dark_opted_out_desc({
-                    themeName: serverPackLabel,
-                  })}
+              {renderHighlightedText(
+                darkOptedIn
+                  ? community_settings_server_theme_dark_opted_in_desc({
+                      serverName: "\0S\0",
+                      themeName: "\0T\0",
+                    })
+                  : community_settings_server_theme_dark_opted_out_desc({
+                      themeName: "\0T\0",
+                    }),
+              )}
             </p>
           </div>
           <Switch
@@ -713,28 +727,16 @@ export function ServerSettingsPersonalAppearance({
       <div className={`flex items-start gap-2.5 ${SURFACE_TONAL_CLASS} px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground`}>
         <Eye className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          {hasCustomServerTheme
-            ? optedOut
-              ? community_settings_server_theme_hidden_note({ serverName })
-              : community_settings_server_theme_active_note({
-                  serverName: "\0S\0",
-                  themeName: "\0T\0",
-                })
-                  .split(/(\0[ST]\0)/)
-                  .map((part, idx) =>
-                    part === "\0S\0" ? (
-                      <span key={idx} className="font-medium text-foreground">
-                        {serverName}
-                      </span>
-                    ) : part === "\0T\0" ? (
-                      <span key={idx} className="font-medium text-foreground">
-                        {serverPackLabel}
-                      </span>
-                    ) : (
-                      part
-                    ),
-                  )
-            : community_settings_server_theme_default_note({ serverName })}
+          {renderHighlightedText(
+            hasCustomServerTheme
+              ? optedOut
+                ? community_settings_server_theme_hidden_note({ serverName: "\0S\0" })
+                : community_settings_server_theme_active_note({
+                    serverName: "\0S\0",
+                    themeName: "\0T\0",
+                  })
+              : community_settings_server_theme_default_note({ serverName: "\0S\0" }),
+          )}
         </span>
       </div>
     </div>

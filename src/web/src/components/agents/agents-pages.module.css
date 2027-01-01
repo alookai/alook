@@ -91,6 +91,7 @@
 
 .specList {
   display: grid;
+  gap: 12px;
   margin: 0;
   padding: 0;
 }
@@ -99,13 +100,12 @@
   display: grid;
   grid-template-columns: minmax(140px, 0.38fr) minmax(0, 1fr);
   gap: 12px 16px;
-  padding-block: 12px;
-  border-top: 1px solid var(--tn-line, var(--landing-border));
+  padding-block: 6px;
 }
 
 .specRow dt {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--landing-text-muted);
 }
 

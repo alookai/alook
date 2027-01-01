@@ -108,7 +108,7 @@ export function SchedulePageSkeleton({
       aria-label={community_schedule_loading_aria()}
       className="flex min-h-0 flex-1 flex-col bg-background"
     >
-      <header className="relative shrink-0 border-b border-border/55 px-4 py-2.5 sm:px-6 sm:py-3">
+      <header className="relative shrink-0 px-4 py-2.5 sm:px-6 sm:py-3">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <div className="flex items-center justify-between gap-2 sm:flex-col sm:items-start sm:gap-1.5">
             <div className="flex items-center gap-2">
@@ -139,7 +139,7 @@ export function SchedulePageSkeleton({
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col sm:hidden">
-        <div className="border-b border-border/50 px-4 py-3">
+        <div className="px-4 py-3">
           <div className="grid grid-cols-7 gap-1.5 rounded-2xl bg-muted/60 p-1.5">
             {Array.from({ length: 7 }).map((_, idx) => (
               <div key={idx} className="flex flex-col items-center gap-1.5 py-1.5">
@@ -164,7 +164,7 @@ export function SchedulePageSkeleton({
       </div>
 
       <div className="hidden min-h-0 flex-1 flex-col sm:flex">
-        <div className="grid shrink-0 grid-cols-[4rem_minmax(0,1fr)] border-b border-border/65">
+        <div className="grid shrink-0 grid-cols-[4rem_minmax(0,1fr)]">
           {/* eslint-disable-next-line alook/no-custom-divider -- empty 4rem time-gutter header cell in week calendar grid */}
           <div className="border-r border-border/45" />
           <div className="grid grid-cols-7">

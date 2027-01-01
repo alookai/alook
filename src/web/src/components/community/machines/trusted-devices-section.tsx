@@ -16,7 +16,11 @@ import {
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { cn } from "@/lib/utils"
 import { useCommunityWsStore } from "@/stores/community/ws"
-import { DeviceProtectionHelpDialog, DeviceRow } from "./trusted-devices-dialogs"
+import {
+  DeviceProtectionHelpDialog,
+  DeviceRow,
+  renderHighlightedEntity,
+} from "./trusted-devices-dialogs"
 
 const ICON_TONES = {
   online: "bg-status-online/14 text-approval-pass dark:text-status-online",
@@ -229,7 +233,10 @@ export function TrustedDevicesSection({
 
             {!isMain ? (
               <p className="min-w-0 wrap-break-word px-3.5 pt-1 text-xs leading-relaxed text-muted-foreground">
-                {m.community_machines_trusted_managed_on({ computer: primaryDevice.deviceLabel })}
+                {renderHighlightedEntity(
+                  m.community_machines_trusted_managed_on({ computer: "\u0000" }),
+                  primaryDevice.deviceLabel,
+                )}
               </p>
             ) : null}
 
@@ -243,7 +250,10 @@ export function TrustedDevicesSection({
                     {m.community_machines_trusted_switch_title()}
                   </span>
                   <p className="min-w-0 wrap-break-word text-xs leading-relaxed text-muted-foreground">
-                    {m.community_machines_trusted_switch_desc({ computer: primaryDevice.deviceLabel })}
+                    {renderHighlightedEntity(
+                      m.community_machines_trusted_switch_desc({ computer: "\u0000" }),
+                      primaryDevice.deviceLabel,
+                    )}
                   </p>
                 </div>
                 <Button

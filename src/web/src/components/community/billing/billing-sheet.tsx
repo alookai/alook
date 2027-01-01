@@ -4,7 +4,10 @@
 import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
 import { common_state_opening } from "#paraglide/messages/common_state_opening"
 import { common_state_retrying } from "#paraglide/messages/common_state_retrying"
-import { community_billing_active_bots_suffix } from "#paraglide/messages/community_billing_active_bots_suffix"
+import { community_billing_limit_bots_one } from "#paraglide/messages/community_billing_limit_bots_one"
+import { community_billing_limit_bots_other } from "#paraglide/messages/community_billing_limit_bots_other"
+import { community_billing_limit_machines_one } from "#paraglide/messages/community_billing_limit_machines_one"
+import { community_billing_limit_machines_other } from "#paraglide/messages/community_billing_limit_machines_other"
 import { community_billing_available_plans_aria } from "#paraglide/messages/community_billing_available_plans_aria"
 import { community_billing_cancel_at_notice } from "#paraglide/messages/community_billing_cancel_at_notice"
 import { community_billing_change_plan } from "#paraglide/messages/community_billing_change_plan"
@@ -48,9 +51,6 @@ import {
 import { pricing_action_current_plan } from "#paraglide/messages/pricing_action_current_plan"
 import { pricing_action_scheduled } from "#paraglide/messages/pricing_action_scheduled"
 import { pricing_contact_link } from "#paraglide/messages/pricing_contact_link"
-import { pricing_limit_machine_plural } from "#paraglide/messages/pricing_limit_machine_plural"
-import { pricing_limit_machine_singular } from "#paraglide/messages/pricing_limit_machine_singular"
-import { pricing_limit_prefix } from "#paraglide/messages/pricing_limit_prefix"
 import { getLocale } from "#paraglide/runtime"
 import { captureAnalyticsOwner } from "@/lib/analytics-owner"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -141,7 +141,7 @@ export function BillingContent({ billing }: { billing: BillingController }) {
   }
 
   return <div className={styles.content} data-testid={tid.billingSheet}>
-    <section className="pb-2" aria-label={pricing_action_current_plan()}>
+    <section className="@container pb-2" aria-label={pricing_action_current_plan()}>
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
           {billing.isPending && (
@@ -172,7 +172,7 @@ export function BillingContent({ billing }: { billing: BillingController }) {
       </div>
       {summary && <>
         {(summary.isFounder || currentOffer || subscription) && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="mt-3 flex flex-col items-start gap-2.5 @sm:flex-row @sm:items-center @sm:justify-between @sm:gap-3">
             {summary.isFounder ? (
               <p className="text-sm text-muted-foreground">
                 {community_billing_permanent_access({ plan: summary.plan.displayName })}
@@ -198,7 +198,7 @@ export function BillingContent({ billing }: { billing: BillingController }) {
           || subscription?.currentPeriodEnd
           || subscription?.status === "past_due") && (
           <div className="mt-5 flex flex-col gap-3 rounded-xl bg-muted/35 p-3.5 text-sm">
-          {subscription?.scheduledChange && <div className="flex flex-wrap items-center justify-between gap-3">
+          {subscription?.scheduledChange && <div className="flex flex-col items-start gap-2.5 @sm:flex-row @sm:items-center @sm:justify-between @sm:gap-3">
             <p>
               {community_billing_scheduled_change({
                 plan: subscription.scheduledChange.plan.displayName,
@@ -335,20 +335,31 @@ export function BillingContent({ billing }: { billing: BillingController }) {
                 <p className={styles.price}>{formatOffer(offer)}</p>
               </div>
               <div className="flex flex-col gap-2">
-                <p className={styles.limit}>
-                  {pricing_limit_prefix()}
-                  <strong>{offer.botLimit}</strong>{" "}
-                  {community_billing_active_bots_suffix()}
-                </p>
-                <p className={styles.limit}>
-                  <span>{pricing_limit_prefix()}</span>
-                  <strong>{offer.machineLimit}</strong>
-                  <span>
-                    {offer.machineLimit === 1
-                      ? pricing_limit_machine_singular()
-                      : pricing_limit_machine_plural()}
-                  </span>
-                </p>
+                {(
+                  [
+                    [
+                      offer.botLimit === 1
+                        ? community_billing_limit_bots_one({ count: "\u0000" })
+                        : community_billing_limit_bots_other({ count: "\u0000" }),
+                      offer.botLimit,
+                    ],
+                    [
+                      offer.machineLimit === 1
+                        ? community_billing_limit_machines_one({ count: "\u0000" })
+                        : community_billing_limit_machines_other({ count: "\u0000" }),
+                      offer.machineLimit,
+                    ],
+                  ] as const
+                ).map(([tpl, count], idx) => {
+                  const [before, after = ""] = tpl.split("\u0000")
+                  return (
+                    <p key={idx} className={styles.limit}>
+                      {before}
+                      <strong>{count}</strong>
+                      {after}
+                    </p>
+                  )
+                })}
               </div>
               <Button
                 className={styles.action}

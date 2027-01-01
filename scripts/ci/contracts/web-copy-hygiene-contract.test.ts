@@ -439,4 +439,46 @@ describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and ha
       expect(findChineseGlossaryViolations(otherLocale, "common_test", "Machine Server Thread DM")).toEqual([])
     }
   })
+
+  it("enforces standalone Save button hygiene, 5-locale homograph separation, and Trusted Devices glossary", () => {
+    const readLocale = (code: string) =>
+      JSON.parse(readFileSync(resolve(root, `src/web/messages/${code}.json`), "utf8")) as Record<string, string>
+    const catalogs = {
+      en: readLocale("en"),
+      "zh-CN": readLocale("zh-CN"),
+      "zh-TW": readLocale("zh-TW"),
+      ja: readLocale("ja"),
+      ko: readLocale("ko"),
+    }
+
+    for (const [locale, dict] of Object.entries(catalogs)) {
+      const save = dict.common_action_save
+      expect(save, `${locale}.common_action_save`).toBeTruthy()
+      expect(save, `${locale}.common_action_save`).toBe(save.trim())
+      expect(save, `${locale}.common_action_save`).not.toMatch(/[:\uFF1A]$/)
+    }
+
+    const zhCn = catalogs["zh-CN"]
+    expect(zhCn.community_settings_channel_type_label).toBe("\u7c7b\u578b")
+    expect(catalogs.ja.community_settings_channel_type_label).toBe("\u7a2e\u985e")
+    expect(zhCn.community_settings_server_tab_active_members).toBe("\u5f53\u524d\u6210\u5458")
+    expect(zhCn.community_bots_pii_status_on).toBe("\u5df2\u542f\u7528")
+    expect(zhCn.community_machines_accounts_badge_active).toBe("\u5f53\u524d\u4f7f\u7528")
+    expect(zhCn.community_bots_quota_live_button).toBe("\u5b9e\u65f6")
+    expect(zhCn.community_social_email_to).toBe("\u6536\u4ef6\u4eba")
+    expect(zhCn.community_settings_computer_use_tab).toBe("\u7535\u8111\u64cd\u63a7")
+    expect(catalogs["zh-TW"].community_settings_computer_use_tab).toBe("\u96fb\u8166\u64cd\u63a7")
+    expect(catalogs.ko.community_settings_computer_use_tab).toBe("\ucef4\ud4e8\ud130 \uc81c\uc5b4")
+
+    const trustedKeys = Object.keys(zhCn).filter((k) =>
+      k.startsWith("community_machines_trusted_")
+      || k.startsWith("community_machines_protection_")
+      || k.startsWith("community_machines_approve_"),
+    )
+    expect(trustedKeys.length).toBeGreaterThan(20)
+    for (const key of trustedKeys) {
+      expect(zhCn[key], key).not.toContain("\u673a\u5668\u4eba")
+      expect(zhCn[key], key).not.toContain("\u673a\u5668")
+    }
+  })
 })

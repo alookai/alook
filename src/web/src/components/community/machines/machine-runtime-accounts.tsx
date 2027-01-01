@@ -58,7 +58,7 @@ import { common_action_cancel } from "#paraglide/messages/common_action_cancel"
 import { common_action_remove } from "#paraglide/messages/common_action_remove"
 import { common_state_copied } from "#paraglide/messages/common_state_copied"
 import { community_bots_quota_percent_left } from "#paraglide/messages/community_bots_quota_percent_left"
-import { community_bots_tasks_active } from "#paraglide/messages/community_bots_tasks_active"
+import { community_machines_accounts_badge_active } from "#paraglide/messages/community_machines_accounts_badge_active"
 import { community_bots_tasks_close_tooltip } from "#paraglide/messages/community_bots_tasks_close_tooltip"
 import {
   community_machines_accounts_actions_label,
@@ -645,7 +645,7 @@ export function MachineRuntimeAccountsSection({
                               + "leading-none font-medium text-primary dark:bg-primary/25 dark:text-foreground"
                             }
                           >
-                            {community_bots_tasks_active()}
+                            {community_machines_accounts_badge_active()}
                           </span>
                         ) : null}
                       </span>

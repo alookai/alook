@@ -84,7 +84,7 @@ function PermissionStepRow({
       <div className="pt-0.5">
         <StepNumber step={step} state={state} showCheckWhenDone />
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-2.5 @md:flex-row @md:items-start @md:justify-between @md:gap-4">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-medium leading-6 text-foreground">{title}</h2>
@@ -178,7 +178,7 @@ export function ComputerUsePermissions({
         onConfirm={() => { void confirmReset() }}
       />
 
-      <div className="flex w-full flex-col gap-5">
+      <div className="@container flex w-full flex-col gap-5">
         <p className="text-sm leading-6 text-muted-foreground">
           {community_settings_computer_use_intro()}
         </p>
@@ -272,7 +272,7 @@ export function ComputerUsePermissions({
 
         {error ? <Alert variant="error" compact>{error}</Alert> : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+        <div className="flex flex-col items-start gap-2 pt-2 @md:flex-row @md:items-center @md:justify-between @md:gap-3">
           <Button
             type="button"
             variant="ghost"

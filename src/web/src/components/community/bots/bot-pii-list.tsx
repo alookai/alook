@@ -19,7 +19,7 @@ import { community_bots_pii_delete_desc } from "#paraglide/messages/community_bo
 import { community_bots_pii_execution_order_aria } from "#paraglide/messages/community_bots_pii_execution_order_aria"
 import { community_bots_pii_filter_switch_aria } from "#paraglide/messages/community_bots_pii_filter_switch_aria"
 import { community_bots_pii_status_off } from "#paraglide/messages/community_bots_pii_status_off"
-import { community_bots_tasks_active } from "#paraglide/messages/community_bots_tasks_active"
+import { community_bots_pii_status_on } from "#paraglide/messages/community_bots_pii_status_on"
 import type { PiiPlugin } from "@alook/shared"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { MoreHorizontal, Trash2 } from "@/components/icons/lucide"
@@ -118,7 +118,7 @@ export function BotPiiList({
                       <h4 className={cn("wrap-break-word text-sm font-semibold leading-snug", plugin.enabled ? "text-foreground" : "text-muted-foreground")}>{plugin.name}</h4>
                       <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                         <span aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", plugin.enabled ? "bg-approval-pass" : "bg-muted-foreground/40")} />
-                        <span>{plugin.enabled ? community_bots_tasks_active() : community_bots_pii_status_off()}</span>
+                        <span>{plugin.enabled ? community_bots_pii_status_on() : community_bots_pii_status_off()}</span>
                       </span>
                     </div>
                     <p id={`pii-description-${plugin.id}`} className="max-w-prose wrap-break-word text-sm leading-relaxed text-muted-foreground">{plugin.description}</p>

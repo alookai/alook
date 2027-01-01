@@ -562,7 +562,6 @@
     position: sticky;
     top: 32px;
     align-self: start;
-    border-left: 1px solid var(--border);
     padding-left: 14px;
   }
 }

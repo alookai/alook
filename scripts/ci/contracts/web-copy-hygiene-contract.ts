@@ -45,6 +45,22 @@ const ENGLISH_HOMOGRAPH_ALLOWLIST: ReadonlySet<string> = new Set([
   "pricing_action_scheduled",
   "community_machines_accounts_agents_aria", // aria label vs pricing_limit_agents_suffix (unit)
   "pricing_limit_agents_suffix",
+  "community_pages_doc_editor_hint_prefix", // verb "Type" vs noun channel type
+  "community_settings_channel_type_label",
+  "community_bots_tasks_active", // running tasks vs active members / enabled filter / selected account
+  "community_settings_server_tab_active_members",
+  "community_bots_pii_status_on",
+  "community_machines_accounts_badge_active",
+  "community_shell_rail_active_sessions_title", // active sessions vs real-time quota reset
+  "community_bots_quota_live_button",
+  "common_label_to", // chat forward target vs email recipient header
+  "community_social_email_to",
+  "tools_guardrails_mode_permissions", // guardrail permission rules vs access code permissions
+  "community_settings_automation_permissions_label",
+  "community_bots_pii_status_off", // filter status pill vs notification mute option
+  "community_settings_notif_off",
+  "common_action_save", // standalone save button vs inline save prefix
+  "tools_codex_save_prefix",
 ])
 const EXPECTED_SCHEMA_URL = "https://inlang.com/schema/inlang-message-format"
 const MESSAGE_KEY_RE =

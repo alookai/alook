@@ -102,12 +102,12 @@ describe("Machine capacity", () => {
     resetAnalyticsFoundationForTests()
   })
 
-  it("hides machine unit and plan name below sm while keeping compact ratio and full aria-label", () => {
+  it("hides machine unit and plan below 540px container width while keeping compact ratio and aria-label", () => {
     const view = render(<MachineCapacityUsage summary={{ ...summary, ownedCount: 2, limit: 3 }} onViewPlan={vi.fn()} />)
     const trigger = view.getByRole("button", { name: "Machines: 2 of 3 used, 1 online, Free plan" })
     expect(trigger).toHaveClass("max-w-full", "min-w-0")
     expect(trigger.textContent).toContain("2/3")
-    expect(view.getByText("machines")).toHaveClass("hidden", "sm:inline")
-    expect(view.getByText("· Free")).toHaveClass("hidden", "sm:inline")
+    expect(view.getByText("machines")).toHaveClass("hidden", "@[540px]:inline")
+    expect(view.getByText("· Free")).toHaveClass("hidden", "@[540px]:inline")
   })
 })

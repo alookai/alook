@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { useState, type ComponentProps } from "react"
+import { expect, waitFor } from "storybook/test"
 import { Button } from "@/components/ui/button"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import {
@@ -97,7 +98,7 @@ export const TrustedDevicesOptInDesktop: Story = {
 }
 
 export const TrustedDevicesOptInMobile: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderOptIn({
     deviceLabel: "Your main computer",
     current: false,
@@ -114,22 +115,60 @@ export const TrustedDevicesSecondaryDesktop: Story = {
 }
 
 export const TrustedDevicesMobile: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => <TrustedDevicesDemo viewerRole="mobile_or_web" />,
+  play: async ({ canvasElement }) => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+    const prevFontSize = document.documentElement.style.fontSize
+    document.documentElement.style.fontSize = "125%"
+    try {
+      await waitFor(async () => {
+        const badges = [...canvasElement.querySelectorAll<HTMLElement>('[data-slot="badge"][data-variant="ghost"]')]
+        await expect(badges.length).toBeGreaterThanOrEqual(1)
+        for (const badge of badges) {
+          await expect(badge.scrollHeight).toBeLessThanOrEqual(badge.clientHeight)
+        }
+        const highlightedName = canvasElement.querySelector<HTMLElement>("p .font-medium.text-foreground")
+        await expect(highlightedName).not.toBeNull()
+        await expect(highlightedName!.textContent).toBe("MacBook Pro")
+      })
+    } finally {
+      document.documentElement.style.fontSize = prevFontSize
+    }
+  },
 }
 
 export const MobileWaiting: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderApprovalDialog({ phase: "waiting" }),
 }
 
 export const MobileEnterCode: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderApprovalDialog({ phase: "enter_code", onSubmitCode: () => {} }),
+  play: async () => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
+    const prevFontSize = document.documentElement.style.fontSize
+    document.documentElement.style.fontSize = "125%"
+    try {
+      await waitFor(async () => {
+        const dlg = document.querySelector<HTMLElement>('[data-testid="device-verification-blocking-dialog"]')
+        await expect(dlg).not.toBeNull()
+        await expect(dlg!.scrollWidth - dlg!.clientWidth).toBeLessThanOrEqual(0)
+        const footerBtns = [...dlg!.querySelectorAll<HTMLElement>('[data-slot="dialog-footer"] button')]
+        await expect(footerBtns.length).toBeGreaterThanOrEqual(3)
+        const b1 = footerBtns[footerBtns.length - 2]!.getBoundingClientRect()
+        const b2 = footerBtns[footerBtns.length - 1]!.getBoundingClientRect()
+        await expect(Math.abs((b1.top + b1.height / 2) - (b2.top + b2.height / 2))).toBeLessThan(12)
+      })
+    } finally {
+      document.documentElement.style.fontSize = prevFontSize
+    }
+  },
 }
 
 export const MobileEnterCodeError: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderApprovalDialog({
     phase: "enter_code",
     codeError: "Incorrect code. 2 tries left.",
@@ -138,7 +177,7 @@ export const MobileEnterCodeError: Story = {
 }
 
 export const MobileCodeFailed: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderApprovalDialog({
     phase: "code_failed",
     failureReason: "too_many_attempts",
@@ -158,7 +197,7 @@ export const DesktopShowCode: Story = {
 }
 
 export const MobileDesktopOffline: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderApprovalDialog({ phase: "desktop_offline", onRetry: () => {} }),
 }
 
@@ -184,7 +223,7 @@ export const DesktopReplaceMainComputerConfirm: Story = {
 }
 
 export const MobileLostMainComputer: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderApprovalDialog({
     phase: "confirm",
     defaultConfirmingReplace: true,

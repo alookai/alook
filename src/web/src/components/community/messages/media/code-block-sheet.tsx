@@ -61,7 +61,7 @@ export function CodeBlockSheetBody({
         <div
           data-testid={tid.codePreviewStatus}
           role="status"
-          className="shrink-0 border-b border-border/50 px-4 py-1.5 text-xs text-muted-foreground sm:px-5"
+          className="shrink-0 bg-muted/35 px-4 py-1.5 text-xs text-muted-foreground sm:px-5"
         >
           {highlight.reason}
         </div>

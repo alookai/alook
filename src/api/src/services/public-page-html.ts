@@ -110,6 +110,7 @@ iframe.frame[data-visible="true"] { opacity: 1; }
 .state h1 { margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.3; text-wrap: balance; }
 .state p { margin: 6px 0 0; max-width: 34ch; font-size: 0.875rem; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 2.25rem; padding: 0 14px; border-radius: 8px; border: 1px solid var(--badge-border); background: var(--surface); color: var(--ink); font-family: inherit; font-size: 0.8125rem; font-weight: 500; line-height: 1.2; text-decoration: none; cursor: pointer; }
+@media (max-width: 639px), (pointer: coarse) { .btn { min-height: 2.75rem; } }
 .btn:hover { border-color: var(--muted); }
 ${PUBLIC_BADGE_CSS}
 @media (prefers-reduced-motion: reduce) {

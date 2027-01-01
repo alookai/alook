@@ -313,7 +313,7 @@ describe("BotActivityModal CommunitySheet contract", () => {
       children: React.ReactElement<{ children?: React.ReactNode }>[]
     }>
     expect(description.props.className).toBe("flex items-center gap-1.5")
-    expect(description.props.children[1].props.children).toBe("Live")
+    expect(description.props.children[1].props.children).toBe("Online")
 
     act(() => (sheet.onOpenChange as (open: boolean) => void)(false))
     expect(onOpenChange).toHaveBeenCalledOnce()
@@ -345,7 +345,7 @@ describe("BotActivityModal CommunitySheet contract", () => {
     const description = sheet.description as React.ReactElement<{
       children: React.ReactElement<{ children?: React.ReactNode }>[]
     }>
-    expect(description.props.children[1].props.children).toBe("Live")
+    expect(description.props.children[1].props.children).toBe("Online")
     expect(profileHook).toHaveBeenLastCalledWith("bot-1")
     expect(auditHook).toHaveBeenLastCalledWith("bot-1")
     expect(renderer.container.querySelector('activity-row[data-event-id="kept"]'))

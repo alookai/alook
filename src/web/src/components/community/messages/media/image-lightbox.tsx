@@ -64,7 +64,6 @@ import { toast } from "sonner"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Check, ChevronLeftIcon, ChevronRightIcon, CircleCheck, Copy, Download,
@@ -379,10 +378,9 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
           onClick={reset}
         ><RotateCcwIcon /></IconButton>
         <IconButton
-          variant="ghost" size="icon" className="hidden size-11 sm:inline-flex sm:size-9"
+          variant="ghost" size="icon" className="hidden size-11 sm:mr-1.5 sm:inline-flex sm:size-9"
           tooltip={community_messages_zoom_in()} disabled={!canInteract} onClick={zoomIn}
         ><PlusIcon /></IconButton>
-        <Separator orientation="vertical" aria-hidden className="mx-0.5 hidden h-5 data-vertical:self-auto sm:block" />
         {saveMeme.canSave && (
           <IconButton
             variant="ghost" size="icon" data-testid={tid.lightboxSaveMeme} data-saved={saveMeme.saved ? "true" : "false"}
@@ -497,11 +495,10 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
           </IconButton>
         )}
         <span role="status" className="sr-only">{downloadStatus}</span>
-        <Separator orientation="vertical" aria-hidden className="mx-0.5 h-5 data-vertical:self-auto" />
         <IconButton
           variant="ghost"
           size="icon"
-          className="size-11 sm:size-9"
+          className="ml-1 size-11 sm:size-9"
           aria-label={community_messages_lightbox_close_aria()}
           tooltip={community_bots_tasks_close_tooltip()}
           onClick={onClose}

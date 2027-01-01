@@ -12,9 +12,7 @@ import { community_bots_quota_percent_left } from "#paraglide/messages/community
 import { community_bots_quota_title } from "#paraglide/messages/community_bots_quota_title"
 import { community_bots_quota_unavailable } from "#paraglide/messages/community_bots_quota_unavailable"
 import { community_bots_quota_updated_ago } from "#paraglide/messages/community_bots_quota_updated_ago"
-import {
-  community_shell_rail_active_sessions_title,
-} from "#paraglide/messages/community_shell_rail_active_sessions_title"
+import { community_bots_quota_live_button } from "#paraglide/messages/community_bots_quota_live_button"
 import { pricing_action_unavailable } from "#paraglide/messages/pricing_action_unavailable"
 import { getLocale } from "#paraglide/runtime"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -512,7 +510,7 @@ export function MachineQuotaCard({
               onClick={() => onSelectDay?.(null)}
               className="shrink-0 text-xs font-medium text-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
-              {community_shell_rail_active_sessions_title()}
+              {community_bots_quota_live_button()}
             </button>
           ) : (
             <span className="shrink-0 text-xs tabular-nums">

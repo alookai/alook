@@ -66,15 +66,15 @@ describe("BotActiveSummary", () => {
     expect(view.getByRole("button", { name: "Bots: 0 of 3 used, 0 active, Free plan" })).toBeEnabled()
   })
 
-  it("hides unit and plan copy below sm while keeping compact ratio and full aria-label", () => {
+  it("hides unit and plan copy below 540px container width while keeping compact ratio and full aria-label", () => {
     const view = render(<BotActiveSummary summary={{ ...summary, activeCount: 2, ownedCount: 2 }} />)
     const trigger = view.getByRole("button", { name: "Bots: 2 of 3 used, 2 active, Free plan" })
     expect(trigger).toHaveClass("max-w-full", "min-w-0")
     expect(trigger.textContent).toContain("2/3")
     const unitSpan = view.getByText("bots")
     const planSpan = view.getByText("· Free")
-    expect(unitSpan).toHaveClass("hidden", "sm:inline")
-    expect(planSpan).toHaveClass("hidden", "sm:inline")
+    expect(unitSpan).toHaveClass("hidden", "@[540px]:inline")
+    expect(planSpan).toHaveClass("hidden", "@[540px]:inline")
   })
 
   it("localizes singular/plural bot and machine trigger labels across locales", () => {

@@ -75,7 +75,7 @@ import { cn, getAppMode } from "@/lib/utils"
 import { machineName } from "@/lib/community/bots/machine-name"
 import { MachineCard } from "./machine-card"
 import { MachineDeleteDialog } from "./machine-delete-dialog"
-import { MachineListSkeleton } from "./machine-list-skeleton"
+import { MACHINE_LIST_HEADING_CLASSES, MachineListSkeleton } from "./machine-list-skeleton"
 import { MachineRefreshDialog } from "./machine-refresh-dialog"
 import { PairMachineSheet, type PairMachineSheetMode } from "./pair-machine-sheet"
 import {
@@ -129,9 +129,6 @@ import {
 } from "@/lib/community/ws/machine-update-status-events"
 
 const EMPTY_RUNTIME_VERSIONS: Readonly<Record<string, string | null>> = Object.freeze({})
-const MACHINE_LIST_HEADING_CLASS = "flex items-center justify-between gap-4"
-const MACHINE_LIST_HEADING_COPY_CLASS = "flex min-w-0 flex-1 flex-col gap-1"
-const MACHINE_LIST_HEADING_ACTION_CLASS = "flex w-fit shrink-0 items-center gap-1"
 
 const MachineHelpGallery = createPreloadableLazy(
   () => import("@/components/community/onboarding-tiles/machine-help-gallery").then((mod) => mod.MachineHelpGallery),
@@ -636,23 +633,19 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         contentClassName={isEmpty ? "flex min-h-full flex-col gap-6 px-4 py-4 sm:p-6" : "flex flex-col gap-6 p-6"}
       >
         <div data-slot="home-tab-column" className={cn(HOME_TAB_COLUMN_CLASS, "flex flex-col gap-6", isEmpty && "flex-1")}>
-          <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASS}>
-            <div data-slot="community-machines-heading-copy" className={MACHINE_LIST_HEADING_COPY_CLASS}>
-              <h1
-                className={
-                  onBack
-                    ? "text-xl font-medium text-foreground max-sm:sr-only"
-                    : "text-xl font-medium text-foreground"
-                }
-              >
-                {home_preview_machines_heading()}
-              </h1>
+          <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASSES.header}>
+            <h1
+              className={cn(
+                MACHINE_LIST_HEADING_CLASSES.h1,
+                onBack && "sr-only @[540px]:not-sr-only",
+              )}
+            >
+              {home_preview_machines_heading()}
+            </h1>
+            <div data-slot="community-machines-heading-copy" className={MACHINE_LIST_HEADING_CLASSES.copy}>
               {usage}
             </div>
-            <div
-              data-slot="community-machines-heading-action"
-              className={MACHINE_LIST_HEADING_ACTION_CLASS}
-            >
+            <div data-slot="community-machines-heading-action" className={MACHINE_LIST_HEADING_CLASSES.action}>
               <IconButton
                 variant="ghost"
                 size="icon"
@@ -667,7 +660,9 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                 <Tooltip>
                   <TooltipTrigger render={
                     <Button
-                      type="button" variant="outline" className="whitespace-nowrap"
+                      type="button"
+                      variant="outline"
+                      className="size-8 shrink-0 px-0 whitespace-nowrap alook-icon-touch @[540px]:w-auto @[540px]:px-2.5"
                       aria-label={auth_mobile_dialog_title()} data-testid={tid.machineMobileSignInOpen}
                       onPointerEnter={() => mobileSignInDialogLazy.preload()}
                       onFocus={() => mobileSignInDialogLazy.preload()}
@@ -675,7 +670,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                     />
                   }>
                     <Smartphone className="size-4" aria-hidden="true" />
-                    <span>{auth_mobile_button_label()}</span>
+                    <span className="hidden @[540px]:inline">{auth_mobile_button_label()}</span>
                   </TooltipTrigger>
                   <TooltipContent>{auth_mobile_dialog_title()}</TooltipContent>
                 </Tooltip>
