@@ -12,6 +12,7 @@ import { community_messages_composer_remove_file } from "#paraglide/messages/com
 import { community_messages_composer_take_photo } from "#paraglide/messages/community_messages_composer_take_photo"
 import { community_messages_memes_label } from "#paraglide/messages/community_messages_memes_label"
 import { community_messages_memes_open_aria } from "#paraglide/messages/community_messages_memes_open_aria"
+import { errors_lazy_target_memes } from "#paraglide/messages/errors_lazy_target_memes"
 import {
   useContext,
   useRef,
@@ -106,7 +107,7 @@ function MemesPopoverSkeleton() {
 const memesPopoverLazy = createPreloadableLazy(
   () => import("./memes-popover-content").then((mod) => mod.MemesPopoverContent),
   () => <MemesPopoverSkeleton />,
-  { label: "memes" },
+  { stage: "memes", displayLabel: errors_lazy_target_memes },
 )
 
 export function shouldShowMobileAttachmentMenu(userAgent?: string): boolean {

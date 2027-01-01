@@ -20,6 +20,7 @@ import {
   community_shell_tabs_save_or_close_panel,
 } from "#paraglide/messages/community_shell_tabs_save_or_close_panel"
 import { community_shell_tabs_side_panel_aria } from "#paraglide/messages/community_shell_tabs_side_panel_aria"
+import { errors_lazy_target_forwarded_messages } from "#paraglide/messages/errors_lazy_target_forwarded_messages"
 import { isImeConfirming } from "@/lib/ime"
 import { PanelRight, PanelRightClose } from "lucide-react"
 import { toast } from "sonner"
@@ -50,7 +51,7 @@ import styles from "./desktop-tab-bar.module.css"
 const LazyForwardedSheet = createPreloadableLazy(
   () => import("../../messages/forwarded-messages-sheet").then(module => module.ForwardedMessagesSheet),
   undefined,
-  { label: "forwarded messages" },
+  { stage: "forwarded messages", displayLabel: errors_lazy_target_forwarded_messages },
 ).Component
 
 function ForwardedPane({ target, close }: { target: ForwardedMessagesPreviewTarget; close: () => void }) {

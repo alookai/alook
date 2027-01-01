@@ -1,5 +1,6 @@
 "use client"
 
+import { errors_lazy_target_message_composer } from "#paraglide/messages/errors_lazy_target_message_composer"
 import * as m from "#paraglide/messages"
 import { createElement, forwardRef, memo, useCallback, useImperativeHandle, useRef } from "react"
 import { isMobile } from "@alook/shared"
@@ -36,7 +37,7 @@ export { ComposerSkeleton }
 const activeComposerLazy = createPreloadableLazy(
   () => import("./active-composer").then((mod) => mod.ActiveComposer),
   undefined,
-  { label: "message composer" },
+  { stage: "message composer", displayLabel: errors_lazy_target_message_composer },
 )
 
 const LazyActiveComposer = activeComposerLazy.Component

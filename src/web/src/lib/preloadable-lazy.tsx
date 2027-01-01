@@ -148,7 +148,8 @@ export type PreloadableLazyOptions = {
   silent?: boolean
   view?: typeof ViewRecovery
   compact?: boolean
-  label?: string
+  stage?: string
+  displayLabel?: () => string
 }
 
 export function createPreloadableLazy<P extends object>(
@@ -156,7 +157,7 @@ export function createPreloadableLazy<P extends object>(
   fallback?: () => ReactNode,
   options?: PreloadableLazyOptions,
 ) {
-  const resource = createPreloadableResource(loader, options?.label)
+  const resource = createPreloadableResource(loader, options?.stage)
   type Props = P & { loadControl?: LoadControl }
   function LazyComponent({
     loadControl = {},
@@ -184,7 +185,8 @@ export function createPreloadableLazy<P extends object>(
       return (
         <LazyRenderBoundary
           control={loadControl}
-          label={options?.label}
+          stage={options?.stage}
+          displayLabel={options?.displayLabel}
           silent={options?.silent}
           placeholder={options?.silent ? fallback?.() : null}
         >
@@ -197,7 +199,8 @@ export function createPreloadableLazy<P extends object>(
     if (phase !== "failed") return loadControl.fallback ?? fallback?.() ?? null
     return <LazyFeedback
       control={loadControl}
-      label={options?.label}
+      stage={options?.stage}
+      displayLabel={options?.displayLabel}
       view={options?.view}
       compact={options?.compact}
       phase="failed"
@@ -237,7 +240,8 @@ export function createPreloadableLazy<P extends object>(
       return (
         <LazyFeedback
           control={props.loadControl ?? {}}
-          label={options?.label}
+          stage={options?.stage}
+          displayLabel={options?.displayLabel}
           phase="failed"
           error={failed.error}
           elapsedMs={failed.elapsedMs}

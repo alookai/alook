@@ -13,7 +13,25 @@ import { Slider, SliderControl, SliderRange, SliderThumb, SliderTrack } from "@/
 import { Textarea } from "@/components/ui/textarea"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { copyTextToClipboard } from "@/lib/clipboard"
-import { CONTEXT_CALCULATOR_URL, CONTEXT_MODELS, CONTEXT_PRESETS, DEFAULT_CONTEXT_CONFIG, IGNORE_STACKS, auditContextBloat, buildContextCalculatorEmbedCode, buildContextReportMarkdown, calculateContextWaterfall, calculatePromptCaching, decodeContextConfigFromHash, encodeContextConfigToHash, formatTokens, generateClaudeIgnore, type ContextCalcConfig, type IgnoreStackId } from "@/lib/tools/claude-context-calculator"
+import {
+  CONTEXT_CALCULATOR_URL,
+  CONTEXT_MODELS,
+  CONTEXT_PRESETS,
+  DEFAULT_CONTEXT_CONFIG,
+  IGNORE_STACKS,
+  auditContextBloat,
+  buildContextCalculatorEmbedCode,
+  buildContextReportMarkdown,
+  calculateContextWaterfall,
+  calculatePromptCaching,
+  decodeContextConfigFromHash,
+  encodeContextConfigToHash,
+  formatTokens,
+  generateClaudeIgnore,
+  type ContextCalcConfig,
+  type ContextWaterfallSegmentId,
+  type IgnoreStackId,
+} from "@/lib/tools/claude-context-calculator"
 import { downloadTextFile } from "@/lib/tools/tool-browser-actions"
 import { pluralize } from "@/lib/tools/tool-shared"
 import { TOOL_ACTION_BTN, TOOL_BRIDGE_CLASS, TOOL_BRIDGE_LINK_CLASS, TOOL_CHIP_CLASS, TOOL_SPLIT_CLASS, ToolAdvancedDisclosure, ToolAuditScoreCard, ToolEmbedDisclosure, ToolOutputPanel, ToolShareButton, ToolStep, ToolSteps, ToolWorkbenchSection, useEmbedMode, useUrlConfigHash } from "./tool-page-shell"
@@ -33,6 +51,19 @@ const SHORT_SCENARIO: Record<string, string> = {
   "lean-repo": m.tools_context_preset_lean(),
   "heavy-bloat-compact": m.tools_context_preset_compaction(),
   "codex-compare": m.tools_context_preset_codex(),
+}
+
+function getContextSegmentLabel(id: ContextWaterfallSegmentId): string {
+  switch (id) {
+    case "system":
+      return m.tools_context_seg_label_system_baseline()
+    case "instructions":
+      return m.tools_context_seg_label_instructions()
+    case "mcp":
+      return m.tools_context_seg_label_mcp_schemas()
+    case "workspace":
+      return m.tools_context_seg_label_pasted_content()
+  }
 }
 
 export function ClaudeContextCalculatorWorkbench() {
@@ -278,17 +309,20 @@ export function ClaudeContextCalculatorWorkbench() {
                   aria-valuemax={100}
                   aria-valuenow={Math.min(100, Math.round(wf.usedPct))}
                 >
-                  {wf.segments.map((seg) => (
-                    <div
-                      key={seg.id}
-                      className={`h-full ${seg.tokens > 0 ? "min-w-1.5" : ""} ${seg.barClass}`}
-                      style={{ width: `${seg.pct}%` }}
-                      title={m.tools_context_seg_title({
-                        label: seg.label,
-                        tokens: formatTokens(seg.tokens),
-                      })}
-                    />
-                  ))}
+                  {wf.segments.map((seg) => {
+                    const segLabel = getContextSegmentLabel(seg.id)
+                    return (
+                      <div
+                        key={seg.id}
+                        className={`h-full ${seg.tokens > 0 ? "min-w-1.5" : ""} ${seg.barClass}`}
+                        style={{ width: `${seg.pct}%` }}
+                        title={m.tools_context_seg_title({
+                          label: segLabel,
+                          tokens: formatTokens(seg.tokens),
+                        })}
+                      />
+                    )
+                  })}
                 </div>
                 <span
                   className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-destructive/80"
@@ -310,9 +344,17 @@ export function ClaudeContextCalculatorWorkbench() {
 
             <ul className="m-0 flex list-none flex-col gap-1 px-4 py-1 sm:px-5">
               {wf.segments.map((seg) => (
-                <li key={seg.id} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs odd:bg-muted/20">
-                  <span className="inline-flex items-center gap-2 font-medium text-foreground"><span className={`size-2 rounded-full ${seg.barClass}`} aria-hidden="true" />{seg.label}</span>
-                  <span className="font-mono text-muted-foreground tabular-nums">{formatTokens(seg.tokens)} ({seg.pct}%)</span>
+                <li
+                  key={seg.id}
+                  className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs odd:bg-muted/20"
+                >
+                  <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                    <span className={`size-2 rounded-full ${seg.barClass}`} aria-hidden="true" />
+                    {getContextSegmentLabel(seg.id)}
+                  </span>
+                  <span className="font-mono text-muted-foreground tabular-nums">
+                    {formatTokens(seg.tokens)} ({seg.pct}%)
+                  </span>
                 </li>
               ))}
             </ul>

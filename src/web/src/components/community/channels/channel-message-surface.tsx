@@ -1,5 +1,6 @@
 "use client"
 
+import { errors_lazy_target_pinned_messages } from "#paraglide/messages/errors_lazy_target_pinned_messages"
 import { useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react"
 import * as msg from "#paraglide/messages"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
@@ -31,7 +32,7 @@ const EMPTY_PINNED: Msg[] = []
 const channelPinnedBarLazy = createPreloadableLazy(
   () => import("./channel-pinned-bar").then((m) => m.ChannelPinnedBar),
   undefined,
-  { label: "pinned messages" },
+  { stage: "pinned messages", displayLabel: errors_lazy_target_pinned_messages },
 )
 const LazyChannelPinnedBar = channelPinnedBarLazy.Component
 

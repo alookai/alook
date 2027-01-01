@@ -46,7 +46,7 @@ const ShareInTargetPickerDialog = createPreloadableLazy(
 const LazyDesktopOnboardingPrompt = createPreloadableLazy(
   () => import("./shell-overlays-bundle").then((m) => m.DesktopOnboardingPrompt),
   undefined,
-  { label: "desktop setup", silent: true },
+  { stage: "desktop setup", silent: true },
 ).Component
 
 function LazyDesktopOnboardingGate({

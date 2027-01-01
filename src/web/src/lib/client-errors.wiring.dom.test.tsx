@@ -1,4 +1,12 @@
 import type { ReactNode } from "react"
+import { setLocale } from "#paraglide/runtime"
+import { common_action_reload } from "#paraglide/messages/common_action_reload"
+import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
+import { errors_lazy_load_failed } from "#paraglide/messages/errors_lazy_load_failed"
+import { errors_lazy_target_app } from "#paraglide/messages/errors_lazy_target_app"
+import { errors_lazy_target_settings } from "#paraglide/messages/errors_lazy_target_settings"
+import { errors_lazy_this_view } from "#paraglide/messages/errors_lazy_this_view"
+import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
@@ -145,7 +153,7 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
     v6.unmount()
 
     const v7 = render(
-      <LazyRenderBoundary control={{ active: true, scope: "s1" }} label="settings panel">
+      <LazyRenderBoundary control={{ active: true, scope: "s1" }} stage="settings panel">
         <Thrower error={new Error("lazy render crash")} />
       </LazyRenderBoundary>,
     )
@@ -153,15 +161,28 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
     v7.unmount()
 
     const retryLazy = vi.fn()
-    const v8 = render(<LazyFeedback control={{}} phase="failed" retry={retryLazy} label="inbox" />)
+    const v8 = render(
+      <LazyFeedback
+        control={{}}
+        phase="failed"
+        retry={retryLazy}
+        stage="inbox"
+        displayLabel={home_preview_inbox}
+      />,
+    )
     fireEvent.click(screen.getByRole("button", { name: "Try again" }))
     expect(retryLazy).toHaveBeenCalledOnce()
     v8.unmount()
 
     const LazyBroken = createPreloadableLazy(
-      () => Promise.reject(Object.assign(new Error("Loading chunk https://alook.ai/_next/static/chunks/lazy-99.js failed"), { name: "ChunkLoadError" })),
+      () => Promise.reject(
+        Object.assign(
+          new Error("Loading chunk https://alook.ai/_next/static/chunks/lazy-99.js failed"),
+          { name: "ChunkLoadError" },
+        ),
+      ),
       undefined,
-      { label: "settings" },
+      { stage: "settings", displayLabel: errors_lazy_target_settings },
     ).Component
     const vLazy = render(<LazyBroken />)
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load settings."))
@@ -215,6 +236,56 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
     )).toBe(true)
   })
 
+  it("keeps lazy telemetry ASCII English while localizing UI alerts under non-English locales", async () => {
+    setLocale("zh-CN", { reload: false })
+    try {
+      const vNamed = render(
+        <LazyFeedback
+          control={{ reload: vi.fn() }}
+          phase="failed"
+          retry={vi.fn()}
+          stage="the app"
+          displayLabel={errors_lazy_target_app}
+        />,
+      )
+      const alertMessage = screen.getByRole("alert").querySelector("p")?.textContent ?? ""
+      expect(alertMessage).toBe(errors_lazy_load_failed({ label: errors_lazy_target_app() }))
+      expect(alertMessage).not.toContain("the app")
+      fireEvent.click(screen.getByRole("button", { name: common_action_try_again() }))
+      fireEvent.click(screen.getByRole("button", { name: common_action_reload() }))
+      vNamed.unmount()
+
+      const vDefault = render(
+        <LazyFeedback
+          control={{ reload: vi.fn() }}
+          phase="failed"
+          retry={vi.fn()}
+        />,
+      )
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        errors_lazy_load_failed({ label: errors_lazy_this_view() }),
+      )
+      fireEvent.click(screen.getByRole("button", { name: common_action_try_again() }))
+      fireEvent.click(screen.getByRole("button", { name: common_action_reload() }))
+      vDefault.unmount()
+
+      const events = await decodeBeacons(sendBeaconMock)
+      const findEvent = (code: string, stallStage: string) => events.find(
+        (e) =>
+          e.boundary === "lazy_feedback"
+          && e.kind === "ui_retry"
+          && e.code === code
+          && (e.state as { stallStage?: string })?.stallStage === stallStage,
+      )
+      expect(findEvent("try_again", "lazy:the_app")?.message).toBe("Lazy fallback retry: the app")
+      expect(findEvent("reload", "lazy:the_app")?.message).toBe("Lazy fallback reload: the app")
+      expect(findEvent("try_again", "lazy:view")?.message).toBe("Lazy fallback retry: view")
+      expect(findEvent("reload", "lazy:view")?.message).toBe("Lazy fallback reload: view")
+    } finally {
+      setLocale("en", { reload: false })
+    }
+  })
+
   it("enriches preloadable-lazy 15s timeouts with label, stallStage, elapsedMs, bounded retry dedupe bypass, stable fingerprint, and never guesses DOM script assetPath", async () => {
     vi.useFakeTimers()
     const decoyScript = document.createElement("script")
@@ -224,7 +295,7 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
       const lazy = createPreloadableLazy(
         () => new Promise<() => ReactNode>(() => {}),
         undefined,
-        { label: "the app" },
+        { stage: "the app", displayLabel: errors_lazy_target_app },
       )
       const view = render(<lazy.Component />)
       try {
@@ -280,7 +351,11 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
     function ReadyView() {
       return <div>Server View</div>
     }
-    const server = createPreloadableLazy(async () => ReadyView, undefined, { view: ViewRecovery, label: "server settings" })
+    const server = createPreloadableLazy(
+      async () => ReadyView,
+      undefined,
+      { view: ViewRecovery, stage: "server settings" },
+    )
     await server.preload()
     const host = document.createElement("div")
     host.innerHTML = renderToString(<server.Component />)
@@ -294,7 +369,11 @@ describe("client error telemetry wiring across error boundaries, hot updates, an
       gates.push(gate)
       return gate.promise
     })
-    const client = createPreloadableLazy(loader, undefined, { view: ViewRecovery, label: "server settings" })
+    const client = createPreloadableLazy(
+      loader,
+      undefined,
+      { view: ViewRecovery, stage: "server settings" },
+    )
     let root!: ReturnType<typeof hydrateRoot>
     try {
       await act(async () => { root = hydrateRoot(host, <client.Component />) })

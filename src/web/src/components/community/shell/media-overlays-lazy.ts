@@ -1,5 +1,6 @@
 "use client"
 
+import { errors_lazy_target_image_preview } from "#paraglide/messages/errors_lazy_target_image_preview"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { isDataSaverEnabled } from "@/hooks/use-service-worker-entry-warm"
 import { registerOverlayLoader } from "@/lib/community/analytics/overlay-open-spans"
@@ -9,7 +10,7 @@ const loadMediaOverlaysBundle = () => import("./media-overlays-bundle")
 export const imageLightboxLazy = createPreloadableLazy(
   () => loadMediaOverlaysBundle().then((m) => m.ImageLightbox),
   undefined,
-  { label: "image preview" },
+  { stage: "image preview", displayLabel: errors_lazy_target_image_preview },
 )
 
 export const attachmentPreviewSheetLazy = createPreloadableLazy(

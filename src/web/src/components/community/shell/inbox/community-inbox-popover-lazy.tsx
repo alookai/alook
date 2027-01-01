@@ -1,5 +1,6 @@
 "use client"
 
+import { home_preview_inbox } from "#paraglide/messages/home_preview_inbox"
 import type { ComponentProps } from "react"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
@@ -9,7 +10,7 @@ import { InboxUnreadsSkeleton } from "./inbox-deck-placeholders"
 const inboxPopoverLazy = createPreloadableLazy(
   () => import("./community-inbox-popover").then((mod) => mod.InboxPopover),
   () => <InboxUnreadsSkeleton />,
-  { label: "Inbox" },
+  { stage: "Inbox", displayLabel: home_preview_inbox },
 )
 
 export function LazyInboxPopover(props: ComponentProps<typeof inboxPopoverLazy.Component>) {

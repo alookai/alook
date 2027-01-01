@@ -10,6 +10,8 @@ import { community_messages_code_preview_loading } from "#paraglide/messages/com
 import { community_messages_pdf_loading } from "#paraglide/messages/community_messages_pdf_loading"
 import { community_messages_preview_loading } from "#paraglide/messages/community_messages_preview_loading"
 import { community_messages_preview_unavailable } from "#paraglide/messages/community_messages_preview_unavailable"
+import { errors_lazy_target_code_preview } from "#paraglide/messages/errors_lazy_target_code_preview"
+import { errors_lazy_target_pdf_preview } from "#paraglide/messages/errors_lazy_target_pdf_preview"
 import { useCallback, useMemo, useState } from "react"
 import { EmptyState } from "../../empty-state"
 import { useQuery } from "@tanstack/react-query"
@@ -72,7 +74,7 @@ export const CodePreview = createPreloadableLazy(
       ))}
     </div>
   ),
-  { label: "code preview" },
+  { stage: "code preview", displayLabel: errors_lazy_target_code_preview },
 ).Component
 
 export const PdfPreview = createPreloadableLazy(
@@ -95,7 +97,7 @@ export const PdfPreview = createPreloadableLazy(
       </div>
     </div>
   ),
-  { label: "PDF preview" },
+  { stage: "PDF preview", displayLabel: errors_lazy_target_pdf_preview },
 ).Component
 
 type PreviewState =

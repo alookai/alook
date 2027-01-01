@@ -1,5 +1,6 @@
 "use client"
 
+import { errors_lazy_target_image_cropper } from "#paraglide/messages/errors_lazy_target_image_cropper"
 import * as m from "#paraglide/messages"
 import type { ComponentProps } from "react"
 import { Button } from "@/components/ui/button"
@@ -12,7 +13,7 @@ import type { ImageCropDialog } from "./image-crop-dialog"
 export const imageCropDialogLazy = createPreloadableLazy(
   () => import("./image-crop-dialog").then((mod) => mod.ImageCropDialog),
   undefined,
-  { label: "image cropper" },
+  { stage: "image cropper", displayLabel: errors_lazy_target_image_cropper },
 )
 
 function ImageCropDialogLoading({ onCancel }: { onCancel: () => void }) {

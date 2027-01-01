@@ -7,6 +7,7 @@ import { community_shell_threads_load_failed } from "#paraglide/messages/communi
 import { community_shell_threads_refresh_failed } from "#paraglide/messages/community_shell_threads_refresh_failed"
 import { community_shell_threads_retry_aria } from "#paraglide/messages/community_shell_threads_retry_aria"
 import { home_demo_members_title } from "#paraglide/messages/home_demo_members_title"
+import { errors_lazy_target_member_list } from "#paraglide/messages/errors_lazy_target_member_list"
 import { MessagesSquare, Users } from "@/components/icons/lucide"
 import type { CommunityRole as Role } from "@alook/shared"
 
@@ -66,7 +67,7 @@ const EMPTY_PROFILES: ReadonlyMap<string, CommunityProfile> = new Map()
 const LazyMemberList = createPreloadableLazy(
   () => import("./shell-overlays-bundle").then((m) => m.MemberList),
   undefined,
-  { label: "member list" },
+  { stage: "member list", displayLabel: errors_lazy_target_member_list },
 ).Component
 
 export function CommunityPanel(props: CommunityPanelProps) {

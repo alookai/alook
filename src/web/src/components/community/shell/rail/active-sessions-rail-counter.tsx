@@ -1,5 +1,6 @@
 "use client"
 
+import { errors_lazy_target_active_sessions } from "#paraglide/messages/errors_lazy_target_active_sessions"
 import { useCallback, useId, useRef, type CSSProperties, type ReactElement, type ReactNode } from "react"
 import {
   community_shell_rail_active_running_aria,
@@ -66,7 +67,7 @@ function ActiveSessionsPopoverSkeleton() {
 const LazyPopoverBody = createPreloadableLazy(
   () => import("./active-sessions-popover-content").then((m) => m.ActiveSessionsPopoverBody),
   () => <ActiveSessionsPopoverSkeleton />,
-  { label: "active sessions" },
+  { stage: "active sessions", displayLabel: errors_lazy_target_active_sessions },
 )
 
 const DOT_GLYPHS: Readonly<Record<string, string>> = {

@@ -1,6 +1,7 @@
 "use client"
 
 import { community_messages_emoji_loading } from "#paraglide/messages/community_messages_emoji_loading"
+import { errors_lazy_target_emoji } from "#paraglide/messages/errors_lazy_target_emoji"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { ReactNode, ReactElement } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -11,7 +12,7 @@ import { useCommunityPreviewNavigation } from "@/components/community/shell/comm
 const EmojiPicker = createPreloadableLazy(
   () => import("./emoji-picker-interactive").then(m => m.default),
   () => <EmojiPickerSkeleton />,
-  { label: "emoji" },
+  { stage: "emoji", displayLabel: errors_lazy_target_emoji },
 ).Component
 
 export function EmojiPickerPopover(props: {

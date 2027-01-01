@@ -1,5 +1,6 @@
 "use client"
 
+import { errors_lazy_target_feedback } from "#paraglide/messages/errors_lazy_target_feedback"
 import { useCallback, useState } from "react"
 import * as m from "#paraglide/messages"
 import { PenLine } from "@/components/icons/lucide"
@@ -16,7 +17,7 @@ import { RailIndicator } from "./rail-indicator"
 const LazyFeedbackPopover = createPreloadableLazy(
   () => import("./feedback-rail-popover-body").then((mod) => mod.FeedbackRailPopover),
   () => null,
-  { label: "feedback" },
+  { stage: "feedback", displayLabel: errors_lazy_target_feedback },
 )
 
 export function FeedbackRailTriggerView({ initialOpen = false }: { initialOpen?: boolean }) {

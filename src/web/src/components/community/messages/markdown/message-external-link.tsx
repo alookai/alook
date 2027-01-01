@@ -4,6 +4,7 @@ import {
   community_messages_markdown_copy_link_error,
 } from "#paraglide/messages/community_messages_markdown_copy_link_error"
 import { tools_shell_copied_sr } from "#paraglide/messages/tools_shell_copied_sr"
+import { errors_lazy_target_local_preview } from "#paraglide/messages/errors_lazy_target_local_preview"
 import type { ComponentPropsWithoutRef } from "react"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import { toast } from "sonner"
@@ -27,7 +28,7 @@ import { useMessageBlockActions } from "./message-block-action-bar"
 const LazyLocalhostSidepanelPane = createPreloadableLazy(
   () => import("../media/localhost-sidepanel-pane").then((m) => m.LocalhostSidepanelPane),
   undefined,
-  { label: "local preview" },
+  { stage: "local preview", displayLabel: errors_lazy_target_local_preview },
 ).Component
 
 export const MESSAGE_EXTERNAL_LINK_ERROR = EXTERNAL_LINK_OPEN_ERROR
