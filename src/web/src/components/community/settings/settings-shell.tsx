@@ -47,6 +47,7 @@ export function SettingsShell<Value extends string>({
   titleId,
   tabs,
   onClose,
+  headerActions,
   navFooter,
   disabled = false,
   children,
@@ -58,6 +59,7 @@ export function SettingsShell<Value extends string>({
   title: ReactNode
   tabs: SettingsShellTab<Value>[]
   onClose: () => void
+  headerActions?: ReactNode
   navFooter?: ReactNode
   disabled?: boolean
   children: ReactNode
@@ -73,20 +75,23 @@ export function SettingsShell<Value extends string>({
       data-testid={tid.settingsShell}
       data-alook="settings-shell"
     >
-      <header data-alook="settings-header" className="col-start-1 row-start-1 flex h-16 min-w-0 items-center px-4 sm:col-start-2 sm:px-8">
+      <header data-alook="settings-header" className="col-start-1 row-start-1 flex h-16 min-w-0 items-center gap-2 px-4 sm:col-start-2 sm:px-8">
         {/* The title sits on the same column edge as the panel content (QA #20). */}
         <div className="min-w-0 flex-1"><h1 id={titleId} className="mx-auto w-full max-w-xl truncate text-lg font-medium tracking-tight">{title}</h1></div>
-        <IconButton
-          variant="ghost"
-          size="icon-sm"
-          className="size-11 sm:size-8"
-          onClick={onClose}
-          disabled={disabled}
-          tooltip={community_settings_close_tooltip()}
-          data-testid={tid.settingsClose}
-        >
-          <X className="size-4" />
-        </IconButton>
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          {headerActions}
+          <IconButton
+            variant="ghost"
+            size="icon-sm"
+            className="size-11 sm:size-8"
+            onClick={onClose}
+            disabled={disabled}
+            tooltip={community_settings_close_tooltip()}
+            data-testid={tid.settingsClose}
+          >
+            <X className="size-4" />
+          </IconButton>
+        </div>
       </header>
 
       <ScrollAreaRoot

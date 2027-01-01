@@ -126,3 +126,9 @@ it("falls back to the default App CTA label for signed-in visitors when ctaLabel
   const appLink = screen.getByRole("link", { name: "App" });
   expect(appLink).toHaveAttribute("href", "/c/me");
 });
+
+it("renders the shared language switcher button beside the theme toggle", () => {
+  render(<MarketingNav isLoggedIn={false} sticky />);
+  const langButton = screen.getByRole("button", { name: "Language" });
+  expect(langButton).toHaveAttribute("data-alook-language-trigger", "");
+});

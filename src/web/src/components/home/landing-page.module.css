@@ -1813,6 +1813,9 @@ main.page > .footer {
   /* Top-right of the first screen (Gus #2745), level with the hero brand. */
   top: 30px;
   right: var(--landing-page-gutter);
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
 }
 
 @media (max-width: 639px) {
@@ -1826,6 +1829,7 @@ main.page > .footer {
 
   .heroThemeToggle {
     top: calc(var(--hero-pad-top) + var(--hero-toggle-offset));
+    gap: 0.75rem;
   }
 
   .footer {

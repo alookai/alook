@@ -7441,25 +7441,6 @@
       "reason": "Mounted inside UserSettings Advanced sub-tabs on Desktop; native OS login-item registration and System Settings deep-links require desktop runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/settings/language-settings.tsx",
-      "application": "Web",
-      "candidates": [
-        "LanguageSettings"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-language-settings--english-light",
-          "region": "UserSettings > Language: standalone Language tab with dual-column locale dropdown (Light, English)"
-        },
-        {
-          "story": "web-business-language-settings--simplified-chinese-dark",
-          "region": "UserSettings > Language: standalone Language tab with dual-column locale dropdown (Dark, Simplified Chinese)"
-        }
-      ],
-      "reason": "UserSettings mounts the original LanguageSettings controls. Locale persistence writes cookie and localStorage; page reload requires full browser runtime evidence."
-    },
-    {
       "source": "src/web/src/components/community/settings/server-bot-privacy-panel.tsx",
       "application": "Web",
       "candidates": [
@@ -10267,6 +10248,32 @@
       "kind": "nonvisual",
       "examples": [],
       "reason": "Session-to-LandingPage adapter has no independent painted content. The actual LandingPage is mounted by Public pages/Home; real session/redirect acceptance is outside this component preview."
+    },
+    {
+      "source": "src/web/src/components/i18n/language-switcher.tsx",
+      "application": "Web",
+      "candidates": [
+        "LandingLanguageToggle",
+        "LanguageOptionList",
+        "LanguageSwitcherButton",
+        "LanguageSwitcherPopover"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-language-settings--english-light",
+          "region": "UserSettings header: LanguageSwitcherButton beside Close opening zero-divider locale menu (Light, English)"
+        },
+        {
+          "story": "web-business-language-settings--mobile-english-dark",
+          "region": "UserSettings mobile header: LanguageSwitcherButton and >=44px locale options (Dark, Mobile)"
+        },
+        {
+          "story": "web-business-language-settings--landing-nav-light",
+          "region": "MarketingNav: LandingLanguageToggle beside ThemeToggle opening shared locale menu"
+        }
+      ],
+      "reason": "UserSettings and MarketingNav mount the shared LanguageSwitcherButton and LandingLanguageToggle controls. Locale persistence writes cookie and localStorage; page reload requires full browser runtime evidence."
     },
     {
       "source": "src/web/src/components/icons/animated-icon.tsx",
@@ -15340,6 +15347,24 @@
       "id": "web-business-language-settings--simplified-chinese-dark",
       "title": "Web/Business/Language Settings",
       "name": "Simplified Chinese Dark",
+      "source": "src/storybook/stories/business/language-settings.stories.tsx"
+    },
+    {
+      "id": "web-business-language-settings--mobile-english-dark",
+      "title": "Web/Business/Language Settings",
+      "name": "Mobile English Dark",
+      "source": "src/storybook/stories/business/language-settings.stories.tsx"
+    },
+    {
+      "id": "web-business-language-settings--landing-nav-light",
+      "title": "Web/Business/Language Settings",
+      "name": "Landing Nav Light",
+      "source": "src/storybook/stories/business/language-settings.stories.tsx"
+    },
+    {
+      "id": "web-business-language-settings--landing-nav-mobile-dark",
+      "title": "Web/Business/Language Settings",
+      "name": "Landing Nav Mobile Dark",
       "source": "src/storybook/stories/business/language-settings.stories.tsx"
     },
     {

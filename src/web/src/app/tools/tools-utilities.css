@@ -31,6 +31,7 @@
 @source "../../components/home/marketing-site-links.ts";
 @source "../../components/home/public-site-header.tsx";
 @source "../../components/icons/animated-icon.tsx";
+@source "../../components/i18n/language-switcher.tsx";
 @source "../../components/layout/github-outbound-link.tsx";
 @source "../../components/layout/public-layout.tsx";
 @source "../../components/marketing/directory-shell.tsx";
@@ -47,6 +48,7 @@
 @source "../../components/ui/input.tsx";
 @source "../../components/ui/label.tsx";
 @source "../../components/ui/native-back-layer.tsx";
+@source "../../components/ui/popover.tsx";
 @source "../../components/ui/radio-group.tsx";
 @source "../../components/ui/scroll-area.tsx";
 @source "../../components/ui/select.tsx";
