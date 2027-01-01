@@ -286,6 +286,25 @@ describe("daemon command contract", () => {
     expect(mockDaemonStart).not.toHaveBeenCalled();
   });
 
+  it("forwards --auto-update and --no-auto-update on daemon start and daemon start --id", async () => {
+    await main(["daemon", "start", "--auto-update", "--machine-key", "cmk_test"]);
+    expect(mockDaemonStart).toHaveBeenLastCalledWith(
+      expect.objectContaining({ machineKey: "cmk_test", autoUpdate: true }),
+    );
+    await main(["daemon", "start", "--no-auto-update", "--machine-key", "cmk_test"]);
+    expect(mockDaemonStart).toHaveBeenLastCalledWith(
+      expect.objectContaining({ machineKey: "cmk_test", autoUpdate: false }),
+    );
+    await main(["daemon", "start", "--auto-update", "--id", "cm_saved_machine"]);
+    expect(mockDaemonStartById).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "cm_saved_machine", autoUpdate: true }),
+    );
+    await main(["daemon", "start", "--no-auto-update", "--id", "cm_saved_machine"]);
+    expect(mockDaemonStartById).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "cm_saved_machine", autoUpdate: false }),
+    );
+  });
+
   it("reconnects only with an explicit machine id and cmt token", async () => {
     await main(["daemon", "reconnect", "--id", "cm_saved_machine", "--machine-key", "cmt_reconnect", "--base-dir", "/tmp/alook-daemon"]);
     expect(mockDaemonReconnect).toHaveBeenCalledWith({

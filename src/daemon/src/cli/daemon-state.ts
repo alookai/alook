@@ -516,6 +516,7 @@ export interface DaemonLaunchRecord {
   wsUrl: string;
   daemonVersion: string;
   installSource?: DaemonInstallSource;
+  autoUpdate?: boolean;
 }
 
 /**
@@ -565,6 +566,7 @@ export function readCredentialFile(filePath: string): (DaemonLaunchRecord | { cr
         && typeof content.daemonVersion === "string"
       ) {
         const installSource = parseDaemonInstallSource(content.installSource) ?? undefined;
+        const autoUpdate = content.autoUpdate === true ? true : undefined;
         return {
           schemaVersion: 1,
           credential: content.credential,
@@ -574,6 +576,7 @@ export function readCredentialFile(filePath: string): (DaemonLaunchRecord | { cr
           wsUrl: content.wsUrl,
           daemonVersion: content.daemonVersion,
           ...(installSource ? { installSource } : {}),
+          ...(autoUpdate ? { autoUpdate } : {}),
         };
       }
       return { credential: content.credential, machineId: content.machineId, ...(ownerUserId ? { ownerUserId } : {}) };

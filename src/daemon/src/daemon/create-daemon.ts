@@ -68,6 +68,7 @@ import { createDaemonTelemetry } from "./daemon-telemetry.js";
 import {
   createBuiltinDaemonSessionFactory,
   deliverToRegisteredAgent,
+  isAgentBusy,
   resolveDaemonAccountStoreOptions,
   type CreateDaemonOptions,
   type EmitBotAuditEventFn,
@@ -311,6 +312,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       ...(opts.selfSleepClock ? { clock: opts.selfSleepClock } : {}),
     })
     : null;
+  const activityListeners = new Set<() => void>();
+  const notifyOperationalActivity = (): void => {
+    for (const listener of activityListeners) {
+      try { listener(); } catch {}
+    }
+  };
 
   const emitBotAuditEvent: EmitBotAuditEventFn = (agentId, event, context) => {
     void channelRef?.reportBotAuditEvent?.({
@@ -521,6 +528,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onActiveCountChange: (count) => {
       selfSleepScheduler?.setHasActiveLocalTriggers(count > 0);
     },
+    onActivity: notifyOperationalActivity,
     onOpTelemetry: telemetry.recordOpTelemetry,
     log: log.child("local-triggers"),
   });
@@ -617,6 +625,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       botSync.clearBotStopped?.(cmd.agentId);
       recovery.bumpServerWakeEpoch(cmd.agentId);
       selfSleepScheduler?.observeMessage();
+      notifyOperationalActivity();
       followSync.getWatchdog()?.observeIncomingChannelMessage(cmd.agentId, cmd.unreadNotice.channel);
     },
     getChannel: () => channelRef,
@@ -715,6 +724,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     botSync,
     localClones: localClones.runtime,
     selfSleepScheduler,
+    onOperationalActivity: notifyOperationalActivity,
     diagnosticTrace,
     onRuntimeRawLine,
     resolveAccountEnv,
@@ -799,6 +809,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     recovery.clearInterruptedTurnBestEffort(agentId);
   };
 
+  let activeRpcOps = 0;
+
   wsHandlersRef = registerDaemonWsHandlers({
     opts, channel, imConnectorManager, runtimeUpdater, accountsService, localPiiStore, localTriggers, inboxAckBeacons,
     selfMachineId: opts.machineId, e2eeKey, peerKeyPinStore, replayGuard: tunnelReplayGuard,
@@ -806,6 +818,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     ...(ownerIngress ? { ownerIngress } : {}),
     onOpTelemetry: telemetry.recordOpTelemetry,
     recordPiiTelemetry: telemetry.recordPiiTelemetry,
+    onRpcStart: () => { activeRpcOps += 1; },
+    onRpcEnd: () => { activeRpcOps = Math.max(0, activeRpcOps - 1); },
+    onActivity: notifyOperationalActivity,
     computerController, selfSleepScheduler, botSync, recovery, stopSignal: stopAbort.signal, log,
     isStopping: () => stopping,
     getFollowWatchdog: () => followSync.getWatchdog(),
@@ -838,6 +853,19 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       if (channel.status === "open") queueMicrotask(hook);
     },
     reportMachineUpdateStatus: (frame) => channel.reportMachineUpdateStatus(frame),
+    getAutoUpdateBusyReason: () => {
+      if (Object.values(manager.snapshot().agents).some((agent) => isAgentBusy(agent))) return "busy_agent";
+      if (localClones.runtime.hasAnyBusyClones()) return "busy_clone";
+      if (localTriggers.inFlightRunCount() > 0) return "busy_trigger";
+      if (activeRpcOps > 0 || runtimeUpdater.isBusy()) return "busy_rpc";
+      return null;
+    },
+    recordOpTelemetry: (event) => telemetry.recordOpTelemetry(event),
+    flushOpTelemetry: () => telemetry.flushOpTelemetry(),
+    onOperationalActivity: (listener) => {
+      activityListeners.add(listener);
+      return () => { activityListeners.delete(listener); };
+    },
     proxyUrl: proxy.url,
     installSource,
     localBridge: localBridge ? {

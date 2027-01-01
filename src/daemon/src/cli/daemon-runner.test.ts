@@ -17,6 +17,11 @@ import {
   runPreparedDaemon,
 } from "./daemon-runner";
 import { createRotatingFileSink } from "../util/rotating-file-sink";
+import {
+  isAutoUpdateVersionBlocked,
+  readAutoUpdateState,
+  writeAutoUpdateState,
+} from "../daemon/auto-update-scheduler";
 
 const runnerDaemonHarness = vi.hoisted(() => {
   const create = vi.fn();
@@ -54,6 +59,13 @@ vi.mock("./daemon-self-update.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./daemon-self-update.js")>();
   return {
     ...actual,
+    createDaemonSelfUpdateController: (
+      context: Parameters<typeof actual.createDaemonSelfUpdateController>[0],
+      deps?: Parameters<typeof actual.createDaemonSelfUpdateController>[1],
+    ) => {
+      runnerSelfUpdateHarness.lastStopSignal = deps?.stopSignal;
+      return actual.createDaemonSelfUpdateController(context, deps);
+    },
     createDaemonSelfUpdateHandler: (
       context: Parameters<typeof actual.createDaemonSelfUpdateHandler>[0],
       deps?: Parameters<typeof actual.createDaemonSelfUpdateHandler>[1],
@@ -975,6 +987,42 @@ describe("daemon runner logger", () => {
       }
     } finally {
       fs.rmSync(baseDir, { recursive: true, force: true });
+    }
+  });
+
+  it("clears auto-update circuit breaker on manual handleSelfUpdate and wires auto-update scheduler", async () => {
+    resetDiagnosticHarness();
+    vi.useFakeTimers();
+    const listenersBefore = processListenerSnapshot();
+    const daemonHarness = installDaemonHarness(dir);
+    writeAutoUpdateState(dir, {
+      schemaVersion: 1,
+      failedVersion: "2.0.0",
+      failedAttempts: 2,
+      blockedVersion: "2.0.0",
+    });
+    const readyError = new Error("stop after ready");
+    try {
+      await expect(runPreparedDaemon({
+        ...preparedDaemon(dir),
+        machineId: "cm_runner_auto_1",
+        installSource: "managed-slot",
+        autoUpdate: true,
+      }, {
+        foreground: false,
+        releaseOwnership: vi.fn(),
+        onReady: () => { throw readyError; },
+      })).rejects.toBe(readyError);
+
+      expect(isAutoUpdateVersionBlocked(readAutoUpdateState(dir), "2.0.0")).toBe(true);
+      const handleSelfUpdate = daemonHarness.state.options?.handleSelfUpdate as (() => void) | undefined;
+      expect(handleSelfUpdate).toEqual(expect.any(Function));
+      handleSelfUpdate!();
+      expect(isAutoUpdateVersionBlocked(readAutoUpdateState(dir), "2.0.0")).toBe(false);
+    } finally {
+      removeNewProcessListeners(listenersBefore);
+      vi.clearAllTimers();
+      vi.useRealTimers();
     }
   });
 });

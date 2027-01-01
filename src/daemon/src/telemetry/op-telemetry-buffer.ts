@@ -148,6 +148,7 @@ const COUNTER_AGGREGATED_OP_NAMES = new Set<string>([
   "daemon.local_trigger",
   "daemon.local_bridge",
   "daemon.wake_cooldown",
+  "daemon.auto_update",
   "daemon.account_login",
   DAEMON_CLONE_LIFECYCLE_EVENT,
 ]);

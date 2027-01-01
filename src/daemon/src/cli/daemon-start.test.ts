@@ -16,7 +16,7 @@ vi.mock("../discovery", async (importOriginal) => ({
   resolveAlookCliPathWithFallback: vi.fn(() => undefined),
 }));
 
-import { daemonStart, daemonStatus } from "./daemon-start";
+import { daemonStart, daemonStartById, daemonStatus } from "./daemon-start";
 import { credentialFilePathByMachineId, savedDaemonMachineIds } from "./daemon-state";
 import { readDaemonVersion } from "../version";
 
@@ -298,6 +298,60 @@ describe("daemonStart — best-effort ownerUserId backfill for legacy saved mach
       });
       expect(envDuringRun).toBeDefined();
       for (const key of secrets) expect(envDuringRun).not.toHaveProperty(key);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("persists and clears autoUpdate opt-in on headless launch and never persists it on Desktop", async () => {
+    const machineId = "cm_auto_optin_1";
+    const credPath = writeLegacyCredential(machineId, "cmk_auto_secret_1");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(
+      JSON.stringify({ machineId, ownerUserId: "u_owner_1" }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    ));
+
+    // 1. Explicit autoUpdate: true persists on launch record and forwards to PreparedDaemon.
+    await daemonStart({
+      machineKey: "cmk_auto_secret_1",
+      serverUrl: "http://server.local",
+      wsUrl: "ws://server.local",
+      baseDir,
+      foreground: true,
+      autoUpdate: true,
+    });
+    expect(mockRunPreparedDaemon).toHaveBeenLastCalledWith(
+      expect.objectContaining({ machineId, autoUpdate: true }),
+      expect.any(Object),
+    );
+    expect(JSON.parse(fs.readFileSync(credPath, "utf8")).autoUpdate).toBe(true);
+
+    // 2. Explicit autoUpdate: false via daemonStartById clears persisted autoUpdate on restart.
+    await daemonStartById({
+      id: machineId,
+      baseDir,
+      foreground: true,
+      autoUpdate: false,
+    });
+    const afterDisable = mockRunPreparedDaemon.mock.lastCall?.[0] as Record<string, unknown>;
+    expect(afterDisable.autoUpdate).toBeUndefined();
+    expect(JSON.parse(fs.readFileSync(credPath, "utf8")).autoUpdate).toBeUndefined();
+
+    // 3. Desktop-managed daemon (nativeRebindSecret) never persists or enables autoUpdate.
+    vi.stubEnv("ALOOK_AUTO_UPDATE", "1");
+    try {
+      await daemonStart({
+        machineKey: "cmk_auto_secret_1",
+        serverUrl: "http://server.local",
+        wsUrl: "ws://server.local",
+        baseDir,
+        foreground: true,
+        autoUpdate: true,
+        nativeRebindSecret: "desktop-secret-value",
+      });
+      const afterDesktop = mockRunPreparedDaemon.mock.lastCall?.[0] as Record<string, unknown>;
+      expect(afterDesktop.autoUpdate).toBeUndefined();
+      expect(JSON.parse(fs.readFileSync(credPath, "utf8")).autoUpdate).toBeUndefined();
     } finally {
       vi.unstubAllEnvs();
     }

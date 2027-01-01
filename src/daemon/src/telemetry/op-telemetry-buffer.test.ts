@@ -82,5 +82,30 @@ describe("OpTelemetryBuffer", () => {
       target: "create", outcome: "error", errorCode: "clone_limit_reached", value: 2,
     }]);
     expect(parseAnalyticsEvent(cloneDrained[0])).not.toBeNull();
+
+    buf.record({
+      kind: "operation",
+      name: "daemon.auto_update",
+      surface: "managed_slot_poller",
+      target: "up_to_date",
+      outcome: "ok",
+    });
+    buf.record({
+      kind: "operation",
+      name: "daemon.auto_update",
+      surface: "managed_slot_poller",
+      target: "up_to_date",
+      outcome: "ok",
+    });
+    const autoUpdateDrained = buf.drain();
+    expect(autoUpdateDrained).toEqual([{
+      kind: "operation",
+      name: "daemon.auto_update",
+      surface: "managed_slot_poller",
+      target: "up_to_date",
+      outcome: "ok",
+      value: 2,
+    }]);
+    expect(parseAnalyticsEvent(autoUpdateDrained[0])).not.toBeNull();
   });
 });

@@ -12,6 +12,11 @@ import { LOCAL_BRIDGE_NATIVE_REBIND_SECRET_ENV } from "../auth/daemon-gateway.js
 export { daemonRunFromIpc } from "./daemon-ipc-run.js";
 import { sendPrepared, waitForReceipt } from "./daemon-ipc-run.js";
 import { resolveAnalyticsServerUrl } from "../telemetry/native-analytics.js";
+import {
+  isDesktopManagedDaemon,
+  resolveAutoUpdateOptIn,
+  resolvePersistedAutoUpdate,
+} from "../daemon/auto-update-scheduler.js";
 /**
  * `alook daemon start|stop|list` — daemon lifecycle commands.
  *
@@ -314,6 +319,8 @@ export interface DaemonStartOpts {
   ownerHandle?: string;
   /** Internal in-memory Desktop native rebind secret (never re-exported to process.env or bots). */
   nativeRebindSecret?: string;
+  /** Explicit opt-in/opt-out override for headless Linux managed-slot idle auto-updates. */
+  autoUpdate?: boolean;
 }
 
 export interface DaemonReconnectOpts {
@@ -599,6 +606,28 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
       }
     }
     launchLockPath ??= acquireLaunchLock(baseDir, machineId, ownerToken, opts.resumeRequestId);
+    const existingLaunch = readCredentialFile(credentialFilePathByMachineId(baseDir, machineId));
+    const priorAutoUpdate = (existingLaunch && "autoUpdate" in existingLaunch && existingLaunch.autoUpdate === true)
+      || (persisted && "autoUpdate" in persisted && persisted.autoUpdate === true)
+      ? true
+      : undefined;
+    const effectiveEnv = opts.runnerEnv ?? process.env;
+    const desktopManaged = isDesktopManagedDaemon({
+      nativeRebindSecret,
+      startupReceiptPath: opts.startupReceiptPath,
+      env: effectiveEnv,
+    });
+    const persistedAutoUpdate = resolvePersistedAutoUpdate({
+      explicit: opts.autoUpdate,
+      env: effectiveEnv,
+      persisted: priorAutoUpdate,
+      desktopManaged,
+    });
+    const autoUpdateEnabled = !desktopManaged && resolveAutoUpdateOptIn({
+      explicit: opts.autoUpdate,
+      env: effectiveEnv,
+      persisted: priorAutoUpdate,
+    });
     writeCredentialFile(credentialFilePathByMachineId(baseDir, machineId), {
       schemaVersion: 1,
       credential: machineKey,
@@ -608,6 +637,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
       wsUrl,
       daemonVersion,
       installSource,
+      ...(persistedAutoUpdate ? { autoUpdate: true } : {}),
     });
     if (opts.ownerPubKey) {
       pinOwnerPubKeyOnStart({
@@ -655,6 +685,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         ownerToken,
         startedAt,
         ...(nativeRebindSecret ? { nativeRebindSecret } : {}),
+        ...(autoUpdateEnabled ? { autoUpdate: true } : {}),
       },
     };
   } catch (error) {
@@ -708,6 +739,7 @@ export async function daemonStartById(opts: {
   installSource?: DaemonInstallSource;
   ownerPubKey?: string;
   ownerHandle?: string;
+  autoUpdate?: boolean;
 }): Promise<void> {
   consumeEnvVarCaseInsensitive("ALOOK_MACHINE_KEY");
   const baseDir = opts.baseDir || process.env.ALOOK_DATA_DIR || DEFAULT_BASE_DIR;
@@ -724,6 +756,7 @@ export async function daemonStartById(opts: {
     ...(opts.installSource ? { installSource: opts.installSource } : {}),
     ...(opts.ownerPubKey ? { ownerPubKey: opts.ownerPubKey } : {}),
     ...(opts.ownerHandle ? { ownerHandle: opts.ownerHandle } : {}),
+    ...(opts.autoUpdate !== undefined ? { autoUpdate: opts.autoUpdate } : {}),
   });
 }
 
