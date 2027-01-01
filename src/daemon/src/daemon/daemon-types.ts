@@ -46,6 +46,7 @@ export type DaemonBot = {
   reasoningEffort?: string | null;
   runtimeConfigRevision?: number;
   isActive?: boolean;
+  seedMemoryMd?: string;
   profileOwnerAuth?: OwnerAuthEnvelope;
 };
 

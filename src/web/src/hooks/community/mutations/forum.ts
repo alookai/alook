@@ -21,7 +21,8 @@ import {
 } from "@tanstack/react-query"
 import { webSdk } from "@/lib/alook-sdk"
 import { resolveCanonicalMessageSignSpec } from "@/lib/community/messages/owner-message-sign-context"
-import { isOwnerSigningActive, withOwnerSign } from "@/lib/owner-auth/egress-stub"
+import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
+import { resolveColdProtectionRequired } from "../resolve-bot-sign-meta"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { communityKeys } from "@/lib/query-keys"
 import type { UploadFileResult } from "@/lib/community/media/attachment-upload"
@@ -75,7 +76,8 @@ export function useCreateForumThread() {
         "message" | "profiles" | "relatedMessages" | "deduped" | "thread" | "initialReply"
       >
       type Reply = Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages" | "deduped">
-      const useTwoStepSignedForum = isOwnerSigningActive(token.viewerId)
+      const useTwoStepSignedForum = await resolveColdProtectionRequired(queryClient, token.viewerId)
+      assert()
       const openerBody = {
         content: name,
         mentionType,

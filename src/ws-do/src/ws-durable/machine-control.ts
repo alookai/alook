@@ -122,7 +122,7 @@ export async function handleMachineControlFetch(
     const input = await readBoundedJsonRequest(request, 64 * 1024)
     const command = OwnerRevocationListHostCommandSchema.safeParse(input.ok ? input.value : null)
     if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
-    return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "ownerSig"))
+    return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "ownerSigEnforced"))
   }
 
   if (url.pathname === "/local-triggers" && request.method === "POST") {
@@ -556,6 +556,7 @@ type MachineForwardCapability =
   | "emailConnector"
   | "remoteComputer"
   | "ownerSig"
+  | "ownerSigEnforced"
 
 function stripOwnerAuthForLegacyDaemon(message: string): string {
   if (!message.includes('"ownerAuth"')) return message

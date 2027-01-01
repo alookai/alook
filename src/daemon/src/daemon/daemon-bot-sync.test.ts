@@ -2503,4 +2503,30 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     expect(diagAttempts).toBe(2);
     recoveryStop.abort();
   });
+
+  it("seeds verified seedMemoryMd on pinned pull sync only when durable bot:added proof applies", async () => {
+    const seededMemories: Array<{ botId: string; content: string }> = [];
+    const botA = { ...makeBot("bot_seed_ok"), seedMemoryMd: "# Verified Template" };
+    const botB = { ...makeBot("bot_seed_bad"), seedMemoryMd: "# Tampered Template" };
+    vi.stubGlobal("fetch", vi.fn(async () => botsRes([botA, botB])));
+
+    const botSync = makeBotSync({
+      seedBotMemory: (botId, content) => seededMemories.push({ botId, content }),
+      ownerIngress: {
+        isPinned: () => true,
+        getPinnedOwnerHandle: () => "@gus#1813",
+        filterSyncedBots: (bots) => bots.filter((b) => b.id === "bot_seed_ok"),
+        getAuthorizedBotProfile: () => undefined,
+        recordSyncedBot: () => {},
+        removeSyncedBot: () => {},
+        syncDurableBotProfile: (bot) =>
+          bot.id === "bot_seed_ok"
+            ? { kind: "applied", mode: "bot:added", coversDescription: true, profileSignedAt: 1, name: bot.name }
+            : { kind: "rejected", code: "OWNER_PAYLOAD_HASH_MISMATCH", error: "tampered" },
+      },
+    });
+
+    expect(await botSync.coldStartWarmup()).toBe(true);
+    expect(seededMemories).toEqual([{ botId: "bot_seed_ok", content: "# Verified Template" }]);
+  });
 });

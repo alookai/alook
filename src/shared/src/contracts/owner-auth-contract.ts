@@ -145,6 +145,20 @@ export const OwnerAuthEnvelopeSchema = z.strictObject({
 });
 export type OwnerAuthEnvelope = z.infer<typeof OwnerAuthEnvelopeSchema>;
 
+export type StoredBotProfileOwnerAuth =
+  | OwnerAuthEnvelope
+  | { envelope: OwnerAuthEnvelope; seedMemoryMd: string };
+
+export function unpackStoredBotProfileOwnerAuth(
+  raw: StoredBotProfileOwnerAuth | null | undefined,
+): { profileOwnerAuth: OwnerAuthEnvelope; seedMemoryMd?: string } | null {
+  if (!raw || typeof raw !== "object") return null;
+  if ("envelope" in raw && typeof raw.seedMemoryMd === "string") {
+    return { profileOwnerAuth: raw.envelope, seedMemoryMd: raw.seedMemoryMd };
+  }
+  return { profileOwnerAuth: raw as OwnerAuthEnvelope };
+}
+
 export const OptionalOwnerAuthBodySchema = z.strictObject({
   ownerAuth: OwnerAuthEnvelopeSchema.optional(),
   remoteTeardownOwnerAuth: OwnerAuthEnvelopeSchema.optional(),

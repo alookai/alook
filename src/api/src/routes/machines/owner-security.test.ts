@@ -131,6 +131,10 @@ describe("owner-security API routes, ownerAuth route coverage & message-plane vi
         },
       },
       {
+        id: "cm_unpinned_modern", displayName: "UnpinnedMac", hostname: "unpinned", status: "online",
+        ownerSecurity: { ownerSig: true, ownerSigEnforced: false, ownerMsgSig: true },
+      },
+      {
         id: "cm_old", displayName: "Old", hostname: "old", status: "online",
         ownerSecurity: { ownerSig: false, ownerSigEnforced: false, ownerMsgSig: false },
       },

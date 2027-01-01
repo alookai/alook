@@ -293,12 +293,39 @@ describe("community bots session, pii, and diagnostics routes", () => {
     ).toBe(429)
 
     q.communityDiagnosticReport.createOrGetPendingDiagnosticReport.mockResolvedValueOnce({ kind: "created", report: baseReport })
+    const kvPut = vi.fn(async () => undefined)
+    const diagOwnerAuth = makeSampleOwnerAuth({
+      ownerUserId: "owner-1",
+      machineId: "mach-1",
+      scope: "diagnostics:collect",
+      pubKey: "P".repeat(43),
+    })
     const attempted = await req.human("POST", "/api/community/bots/bot-1/diagnostics", {
-      body: { clientNonce: "diag_nonce_000000002" },
-      env: envWithWs({ attempted: 1 }),
+      body: { clientNonce: "diag_nonce_000000002", ownerAuth: diagOwnerAuth },
+      env: { ...envWithWs({ attempted: 1 }), CACHE_KV: { put: kvPut } as unknown as KVNamespace },
     })
     expect(attempted.status).toBe(202)
     expect(((await attempted.json()) as { delivery: string }).delivery).toBe("unknown")
+    expect(kvPut).toHaveBeenCalledWith(
+      "diag:owner_auth:dbr_0001",
+      JSON.stringify(diagOwnerAuth),
+      expect.objectContaining({ expirationTtl: expect.any(Number) }),
+    )
+
+    // KV put failure is best-effort: route still pushes WS diagnostics:collect and returns 202
+    q.communityDiagnosticReport.createOrGetPendingDiagnosticReport.mockResolvedValueOnce({
+      kind: "created",
+      report: baseReport,
+    })
+    const kvPutFail = vi.fn(async () => {
+      throw new Error("kv down")
+    })
+    const attemptedKvFail = await req.human("POST", "/api/community/bots/bot-1/diagnostics", {
+      body: { clientNonce: "diag_nonce_000000004", ownerAuth: diagOwnerAuth },
+      env: { ...envWithWs({ attempted: 1 }), CACHE_KV: { put: kvPutFail } as unknown as KVNamespace },
+    })
+    expect(attemptedKvFail.status).toBe(202)
+    expect(kvPutFail).toHaveBeenCalledTimes(1)
 
     q.communityDiagnosticReport.createOrGetPendingDiagnosticReport.mockResolvedValueOnce({ kind: "created", report: baseReport })
     q.communityDiagnosticReport.failPendingDiagnosticReport.mockResolvedValueOnce({

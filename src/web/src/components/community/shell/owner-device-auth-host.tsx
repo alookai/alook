@@ -12,12 +12,14 @@ import { ThemeScopeProvider, useShellThemeScope } from "@/lib/theme/theme-scope"
 export function OwnerDeviceAuthHost({
   viewerId,
   initialAuthEvent,
+  onlineAccount = true,
 }: {
   viewerId: string | null | undefined
   initialAuthEvent?: OwnerAuthRequiredEvent | null
+  onlineAccount?: boolean
 }) {
   const shellScope = useShellThemeScope()
-  const host = useOwnerDeviceAuthHost(viewerId, initialAuthEvent)
+  const host = useOwnerDeviceAuthHost(viewerId, initialAuthEvent, onlineAccount)
   if (!host.requester && !host.desktopPrompt) return null
 
   return (

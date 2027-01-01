@@ -35,14 +35,11 @@ import {
   type ReasoningEffort,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
-import {
-  buildBotAddedPayloadCandidates,
-  type OwnerAuthEnvelope,
-} from "@alook/shared/owner-auth"
+import { type OwnerAuthEnvelope } from "@alook/shared/owner-auth"
 import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { recordAnalyticsEvent } from "./analytics"
 import { fanOutBotActivation } from "./bot-fanout"
-import { verifyBotProfileWriteOwnerAuth } from "./bot-owner-profile-auth"
+import { verifyBotAddedWriteOwnerAuth } from "./bot-owner-profile-auth"
 import { pushBotEventToMachine } from "./bot-push"
 import type { ApiExecutionContextLike } from "./broadcast"
 import { generateApiId } from "./member-dto"
@@ -402,23 +399,17 @@ export async function createBotFromValidatedBody(
   let verifiedProfileOwnerAuth: OwnerAuthEnvelope | undefined
   const ownerSigEnforced = machine.ownerSecurity?.ownerSigEnforced === true
   if (ownerSigEnforced || body.ownerAuth !== undefined) {
-    const candidates = body.botId
-      ? buildBotAddedPayloadCandidates({
-          botId: body.botId,
-          name: body.name,
-          description: body.description,
-          seedMemoryMd: body.memoryMd,
-        }).map((payload) => ({ payload }))
-      : []
-    const authCheck = await verifyBotProfileWriteOwnerAuth({
+    const authCheck = await verifyBotAddedWriteOwnerAuth({
       env,
       ownerUserId: userId,
       machineId: body.machineId,
       ownerSigEnforced,
-      surface: "bot_create",
       ownerAuth: body.ownerAuth,
-      candidates,
-      persistProof: Boolean(body.botId && body.memoryMd === undefined),
+      botId: body.botId,
+      name: body.name,
+      description: body.description,
+      seedMemoryMd: body.memoryMd,
+      persistProof: Boolean(body.botId),
     })
     if (!authCheck.ok) {
       return Response.json({ error: authCheck.error, code: authCheck.code }, { status: authCheck.status })
@@ -427,6 +418,11 @@ export async function createBotFromValidatedBody(
   }
 
   const allowRemoteMachines = body.allowRemoteMachines ?? true
+  const storedProfileOwnerAuth = verifiedProfileOwnerAuth
+    ? (body.memoryMd !== undefined
+        ? { envelope: verifiedProfileOwnerAuth, seedMemoryMd: body.memoryMd }
+        : verifiedProfileOwnerAuth)
+    : undefined
   let created: Awaited<ReturnType<typeof queries.communityBot.createBot>>
   try {
     created = await queries.communityBot.createBot(db, {
@@ -440,7 +436,7 @@ export async function createBotFromValidatedBody(
       modelName,
       reasoningEffort: effortResolution.canonicalEffort,
       allowRemoteMachines,
-      ...(verifiedProfileOwnerAuth ? { profileOwnerAuth: verifiedProfileOwnerAuth } : {}),
+      ...(storedProfileOwnerAuth ? { profileOwnerAuth: storedProfileOwnerAuth } : {}),
     })
   } catch (error) {
     if (

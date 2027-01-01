@@ -31,15 +31,20 @@ function throwSignMetaUnavailable(target: "bot" | "webhook"): never {
   )
 }
 
-function isOwnerSignMetadataRequired(): boolean {
-  return isOwnerSigningActive() || getAccountProtectionEnabled() === true || hasAuthorizedDeviceCertHint()
+function isOwnerSignMetadataRequired(viewerId?: string | null): boolean {
+  return isOwnerSigningActive(viewerId)
+    || getAccountProtectionEnabled(viewerId) === true
+    || hasAuthorizedDeviceCertHint(viewerId)
 }
 
-export async function resolveColdProtectionRequired(client: QueryClient): Promise<boolean> {
-  if (isOwnerSignMetadataRequired()) return true
-  const cached = getAccountProtectionEnabled()
+export async function resolveColdProtectionRequired(
+  client: QueryClient,
+  viewerId?: string | null,
+): Promise<boolean> {
+  if (isOwnerSignMetadataRequired(viewerId)) return true
+  const cached = getAccountProtectionEnabled(viewerId)
   if (cached !== undefined) return cached
-  const ownerId = getActiveOwnerUserId()
+  const ownerId = viewerId?.trim() || getActiveOwnerUserId()
   if (!ownerId && !(isTauri() && isDesktop())) return false
   try {
     const res = await client.query(ownerSecurityServerQueryOptions(ownerId))

@@ -66,7 +66,6 @@ import { modelObservationAfterConfigChange } from "./bot-model-observation";
 import { channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";
 import { CHANNEL_TRAITS, reachIsParticipantSet } from "../../../lib/community-roles";
-
 import {
   BOT_HAS_PROFILE_OWNER_AUTH_COLUMN,
   BOT_PROFILE_AUTH_BACKFILL_COLUMNS,
@@ -81,7 +80,7 @@ import {
   updateBotAllowRemoteMachines,
   type MachineBotSyncRow,
 } from "./bot-remote";
-import type { OwnerAuthEnvelope } from "../../../contracts/owner-auth-contract";
+import { unpackStoredBotProfileOwnerAuth, type OwnerAuthEnvelope } from "../../../contracts/owner-auth-contract";
 
 export { recordBotModelObservation } from "./bot-model-observation";
 export {
@@ -573,6 +572,7 @@ export async function setBotActive(
   botId: string,
   ownerId: string,
   active: boolean,
+  options?: { profileOwnerAuth?: OwnerAuthEnvelope },
 ): Promise<BotActivationMutationResult> {
   const before = await getBotOwnedBy(db, botId, ownerId);
   if (!before || !before.machineId || !before.runtime) return { state: "not_found" };
@@ -604,7 +604,7 @@ export async function setBotActive(
   // race-safe ownership boundary.
   const activate = db
     .update(communityBotBinding)
-    .set({ isActive: true })
+    .set({ isActive: true, ...(options?.profileOwnerAuth ? { profileOwnerAuth: options.profileOwnerAuth } : {}) })
     .where(inArray(communityBotBinding.userId, ownerScopedBotIds(db, botId, ownerId, false)))
     .returning({ botId: communityBotBinding.userId });
   try {
@@ -852,7 +852,7 @@ export async function listBotsForMachine(
     ownerDiscriminator: r.ownerDiscriminator,
     runtime: r.runtime,
     isActive: Boolean(r.isActive),
-    ...(r.profileOwnerAuth ? { profileOwnerAuth: r.profileOwnerAuth } : {}),
+    ...(unpackStoredBotProfileOwnerAuth(r.profileOwnerAuth) ?? {}),
     ...normalizeRuntimeConfigFields(r),
   }));
 }

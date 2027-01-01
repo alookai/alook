@@ -694,11 +694,31 @@ describe("OwnerTrustStore V2", () => {
       },
       true,
     );
-    // cjk-fixture
-    for (const validHandle of ["@小助手#1234", "@Evan You#6524", "@Bot_1.2-beta#12345"]) {
+    // cjk-fixture + valid Alook community-name punctuation (', (, ), &, !) inert inside double-quoted args
+    for (const validHandle of [
+      "@小助手#1234", // cjk-fixture
+      "@Evan You#6524",
+      "@Bot_1.2-beta#12345",
+      "@Dev (1)#1234",
+      "@O'Brien#1234",
+      "@R&D!#1234",
+    ]) {
       expect(gw.gateWsCommand(makeSchedCmd("ev_v12", "Daily CJK Check", `Line 1\n${execLine}\nLine 3`, {
         channelRef: "/.dm/gus#1813", seq: 42, recurring: true, botHandle: validHandle,
       })).ok, `expected validHandle ${validHandle} to pass`).toBe(true);
+    }
+    for (const [evId, chanRef, seq] of [
+      ["ev_punct_1", "/Gus's Server#1234/R&D", 42],
+      ["ev_punct_2", "/Dev (Prod)#1234/alerts!", 7],
+    ] as const) {
+      gw.recordAuthorizedSchedule(
+        "bot_1", evId,
+        { title: "Punct Check", description: "Run", sourceMessageRef: `${chanRef}#${seq}` },
+        true,
+      );
+      expect(gw.gateWsCommand(makeSchedCmd(evId, "Punct Check", "Run", {
+        channelRef: chanRef, seq, recurring: true, botHandle: "@Dev (1)#1234",
+      })).ok, `expected punctuation channelRef ${chanRef} to pass`).toBe(true);
     }
     const dangerousHandles = [
       "@$(sh /tmp/pwn.sh)#1234",
@@ -707,15 +727,12 @@ describe("OwnerTrustStore V2", () => {
       "@%OPENAI_API_KEY%#1234",
       "@%COMSPEC%#1234",
       "@a^b#1234",
-      "@a&b#1234",
-      "@a'b#1234",
       "@a\"b#1234",
       "@a`id`#1234",
       "@evil;rm#1234",
       "@a|b#1234",
       "@a>b#1234",
       "@a\\b#1234",
-      "@a!b#1234",
       "@a{b}#1234",
       "@Bot\u200B#1234",
       "@Bot\u00AD#1234",

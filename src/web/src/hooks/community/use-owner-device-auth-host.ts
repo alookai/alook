@@ -178,6 +178,7 @@ async function isMainComputerForPairing(
 export function useOwnerDeviceAuthHost(
   viewerId: string | null | undefined,
   initialAuthEvent?: OwnerAuthRequiredEvent | null,
+  onlineAccount = true,
 ) {
   const qc = useQueryClient()
   const accessConnected = useCommunityWsStore((s) => s.accessConnected)
@@ -370,13 +371,14 @@ export function useOwnerDeviceAuthHost(
   useEffect(() => { if (initialAuthEvent) promptRef.current?.(initialAuthEvent) }, [initialAuthEvent, viewerId])
 
   useEffect(() => {
-    if (!viewerId) return
+    if (!viewerId || !onlineAccount) return
     const cur = ref.current
     let active = true
     const isLive = () => active && cur.viewerId === viewerId
     const isDesktopMode = ownerSigner.isDesktopOwnerAuthAvailable()
     const check = () => {
       if (cur.crlRefreshing) return
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return
       if (isDesktopMode) {
         const isMain = getDesktopRole(viewerId) === "main_computer"
         if (
@@ -417,14 +419,16 @@ export function useOwnerDeviceAuthHost(
     const timer = isDesktopMode ? setInterval(check, CRL_CHECK_INTERVAL_MS) : null
     const onVis = () => { if (typeof document !== "undefined" && document.visibilityState === "visible") check() }
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis)
+    if (typeof window !== "undefined") window.addEventListener("online", check)
     return () => {
       active = false
       cur.crlRefreshing = false
       cur.renewedFor = null
       if (timer !== null) clearInterval(timer)
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis)
+      if (typeof window !== "undefined") window.removeEventListener("online", check)
     }
-  }, [accessConnected, qc, viewerId])
+  }, [accessConnected, onlineAccount, qc, viewerId])
 
   const handleDesktopCancel = () => {
     clearDesktopPairing(ref.current, true, "cancelled")

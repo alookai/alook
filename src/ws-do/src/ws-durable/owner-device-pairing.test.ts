@@ -407,19 +407,25 @@ describe("owner-device-pairing & owner-security DO V2", () => {
     }))?.status).toBe(200);
   });
 
-  it("gates owner:revocation_list push behind ownerSig capability and removes /owner-security-status", async () => {
+  it("gates owner:revocation_list behind ownerSigEnforced and removes /owner-security-status", async () => {
     const { durable, getWebSockets } = createDO();
     const modern = createMockWebSocket();
+    const unpinnedModern = createMockWebSocket();
     const legacy = createMockWebSocket();
     modern.serializeAttachment({
       type: "community-machine", authenticated: true, machineId: "cm_1", userId: "usr_1",
       ownerSig: true, ownerSigEnforced: true, ownerMsgSig: true,
       capabilities: [OWNER_SIG_VERIFY_CAPABILITY, OWNER_SIG_ENFORCED_CAPABILITY, OWNER_MSG_SIG_CAPABILITY],
     });
+    unpinnedModern.serializeAttachment({
+      type: "community-machine", authenticated: true, machineId: "cm_1", userId: "usr_1",
+      ownerSig: true, ownerSigEnforced: false, ownerMsgSig: true,
+      capabilities: [OWNER_SIG_VERIFY_CAPABILITY, OWNER_MSG_SIG_CAPABILITY],
+    });
     legacy.serializeAttachment({
       type: "community-machine", authenticated: true, machineId: "cm_1", userId: "usr_1", ownerSig: false,
     });
-    getWebSockets.mockReturnValue([modern, legacy]);
+    getWebSockets.mockReturnValue([modern, unpinnedModern, legacy]);
 
     expect((await durable.fetch(new Request("http://internal/owner-security-status"))).status).toBe(426);
     const pushRes = await durable.fetch(new Request("http://internal/owner-revocation-list", {
@@ -436,6 +442,7 @@ describe("owner-device-pairing & owner-security DO V2", () => {
     }));
     expect(pushRes.status).toBe(200);
     expect(modern.send).toHaveBeenCalledTimes(1);
+    expect(unpinnedModern.send).not.toHaveBeenCalled();
     expect(legacy.send).not.toHaveBeenCalled();
   });
 });

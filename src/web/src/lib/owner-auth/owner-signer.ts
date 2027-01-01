@@ -418,16 +418,22 @@ export async function prepareSignedHttpRequest(
     const conversationRef = msgSpec?.conversationRef?.trim() || ""
     const senderUserId = await resolveSenderUserId(options)
     if (parsedBody.ownerMessageAuth !== undefined) return options
-    const signingActive = isOwnerSigningActive(senderUserId)
+    const requireSignedMeta = async (): Promise<boolean> => {
+      if (isOwnerSigningActive(senderUserId)) return true
+      if (!senderUserId || !probeProtection) return false
+      const enabled = await resolveAccountProtection(senderUserId, probeProtection)
+      qualify?.()
+      return enabled
+    }
     if (!conversationRef) {
-      if (signingActive) {
+      if (await requireSignedMeta()) {
         throw new OwnerEgressDeniedError("OWNER_SIGN_META_UNAVAILABLE", "Missing conversation ref for signed message")
       }
       return options
     }
     const dmRecipientHandle = msgSpec?.dmRecipientHandle?.trim().replace(/^@+/, "").toLowerCase() || undefined
     if (conversationRef.toLowerCase().startsWith("/.dm/") && !dmRecipientHandle) {
-      if (signingActive) {
+      if (await requireSignedMeta()) {
         throw new OwnerEgressDeniedError("OWNER_SIGN_META_UNAVAILABLE", "Missing DM recipient for signed message")
       }
       return options
@@ -448,7 +454,7 @@ export async function prepareSignedHttpRequest(
       }
     } else {
       if (parsedBody.replyToId !== undefined && parsedBody.replyToId !== null && msgSpec?.replyToRef === undefined) {
-        if (signingActive) {
+        if (await requireSignedMeta()) {
           throw new OwnerEgressDeniedError("OWNER_SIGN_META_UNAVAILABLE", "Missing reply target seq for signed message")
         }
         return options

@@ -183,4 +183,24 @@ describe("bot creation requests on real migrated SQLite", () => {
     await expect(submitCreationRequest(db, "owner", "requester", { requestId: "r1", bots: [{ ...proposal("A"), reasoningEffort: "high" }] })).rejects.toMatchObject({ code: "INVALID_REASONING_EFFORT" })
     expect(sqlite.prepare('SELECT count(*) AS n FROM community_message').get()).toEqual({ n: 0 })
   })
+  it("persists durable profileOwnerAuth when profileOwnerAuthByBotId is provided on approval", async () => {
+    const sampleProof = {
+      v: 1 as const, alg: "ed25519" as const, scope: "bot:bind" as const, ownerUserId: "owner",
+      machineId: "m1", keyId: "K".repeat(22), pubKey: "P".repeat(43), nonce: "N".repeat(22),
+      iat: 1_750_000_000_000, exp: 1_750_000_060_000, payloadHash: "a".repeat(64), sig: "S".repeat(86),
+    }
+    const sub = await submitCreationRequest(db, "owner", "requester", {
+      requestId: "proof-req",
+      bots: [proposal("ProofBot")],
+    })
+    const itemId = sub.row.bots[0]!.itemId
+    const approved = await decideCreationRequest(db, "owner", "proof-req", "approve", {
+      profileOwnerAuthByBotId: { [itemId]: sampleProof },
+    })
+    expect(approved.changed).toBe(true)
+    const storedRow = sqlite
+      .prepare("SELECT profile_owner_auth FROM community_bot_binding WHERE user_id = ?")
+      .get(itemId) as { profile_owner_auth: string | null }
+    expect(JSON.parse(storedRow.profile_owner_auth!)).toEqual(sampleProof)
+  })
 })

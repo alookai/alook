@@ -592,4 +592,106 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
 
     clearDesktopOwnerAuthCaches()
   })
+
+  it("Bug #7 regression: cold-boot missing sign metadata probes protection before failing closed", async () => {
+    runtime.tauri = false
+    runtime.desktop = false
+    resetOwnerSignerForTest()
+    resetOwnerStubForTest()
+
+    const protectedProbe = vi.fn(async () => ({ inventory: { rootKeyId: ROOT_ID } }))
+    const unprotectedProbe = vi.fn(async () => ({ inventory: { rootKeyId: null } }))
+
+    // 1. Missing conversationRef on cold-boot protected account -> probes and fails closed
+    await expect(
+      prepareSignedHttpRequest(
+        "/api/community/channels/ch_1/messages",
+        {
+          method: "POST",
+          authenticationAccount: "u_cold_prot_1",
+          body: JSON.stringify({ content: "hello", nonce: "n1" }),
+        },
+        undefined,
+        protectedProbe,
+      ),
+    ).rejects.toMatchObject({ code: "OWNER_SIGN_META_UNAVAILABLE" })
+    expect(protectedProbe).toHaveBeenCalledTimes(1)
+
+    // 2. Missing DM recipient on cold-boot protected account -> probes and fails closed
+    resetOwnerSignerForTest()
+    resetOwnerStubForTest()
+    await expect(
+      prepareSignedHttpRequest(
+        "/api/community/channels/dm_1/messages",
+        withOwnerSign(
+          {
+            method: "POST",
+            authenticationAccount: "u_cold_prot_2",
+            body: JSON.stringify({ content: "dm hi", nonce: "n2" }),
+          },
+          { kind: "message", conversationRef: "/.dm/gus#1813" },
+        ),
+        undefined,
+        protectedProbe,
+      ),
+    ).rejects.toMatchObject({ code: "OWNER_SIGN_META_UNAVAILABLE" })
+
+    // 3. Missing replyToRef on cold-boot protected account -> probes and fails closed
+    resetOwnerSignerForTest()
+    resetOwnerStubForTest()
+    await expect(
+      prepareSignedHttpRequest(
+        "/api/community/channels/ch_1/messages",
+        withOwnerSign(
+          {
+            method: "POST",
+            authenticationAccount: "u_cold_prot_3",
+            body: JSON.stringify({ content: "reply", replyToId: "msg_parent", nonce: "n3" }),
+          },
+          { kind: "message", conversationRef: "/Srv#1234/general" },
+        ),
+        undefined,
+        protectedProbe,
+      ),
+    ).rejects.toMatchObject({ code: "OWNER_SIGN_META_UNAVAILABLE" })
+
+    // 4. Cold-boot unprotected account -> probes once and returns options unsigned
+    resetOwnerSignerForTest()
+    resetOwnerStubForTest()
+    const unsignedRes = await prepareSignedHttpRequest(
+      "/api/community/channels/ch_1/messages",
+      {
+        method: "POST",
+        authenticationAccount: "u_cold_unprot",
+        body: JSON.stringify({ content: "hello", nonce: "n4" }),
+      },
+      undefined,
+      unprotectedProbe,
+    )
+    expect(unprotectedProbe).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(unsignedRes?.body)).ownerMessageAuth).toBeUndefined()
+
+    // Bug #1 signer contract: buildImPolicyControlSpec lowercases mixed-case Gmail allow_sender
+    const gmAllowSpec = buildImPolicyControlSpec({
+      botId: "bot_1",
+      triggerId: "wh_gm_1",
+      machineId: "cm_1",
+      provider: "gmail",
+      action: "allow_sender",
+      senderId: "  Alice@Example.COM ",
+    })
+    expect(gmAllowSpec).toMatchObject({
+      kind: "control",
+      scope: "im:policy",
+      machineId: "cm_1",
+      payload: {
+        type: "im:config_sync",
+        botId: "bot_1",
+        triggerId: "wh_gm_1",
+        provider: "gmail",
+        action: "allow_sender",
+        senderId: "alice@example.com",
+      },
+    })
+  })
 })

@@ -123,6 +123,7 @@ export function verifyDurableBotProfileProof(
     name: string;
     discriminator?: string;
     description?: string;
+    seedMemoryMd?: string;
     profileOwnerAuth?: unknown;
   },
   nowMs: number,
@@ -217,6 +218,7 @@ export function verifyDurableBotProfileProof(
       botId: bot.id,
       name: incomingName,
       description: incomingDesc,
+      ...(typeof bot.seedMemoryMd === "string" ? { seedMemoryMd: bot.seedMemoryMd } : {}),
     })) {
       if (computeOwnerPayloadHashSync(payload) === env.payloadHash) {
         matched = { mode: "bot:added", coversDescription: true };

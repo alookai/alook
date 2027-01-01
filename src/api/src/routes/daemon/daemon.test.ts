@@ -665,12 +665,54 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     expect(putBundle.status).toBe(200)
     await expect(putBundle.json()).resolves.toEqual({ kind: "terminal", status: "uploaded" })
 
+    const sampleDiagAuth = {
+      v: 1 as const,
+      alg: "ed25519" as const,
+      scope: "diagnostics:collect" as const,
+      ownerUserId: "usr_1",
+      machineId: "cm_1",
+      keyId: "K".repeat(22),
+      pubKey: "P".repeat(43),
+      nonce: "N".repeat(22),
+      iat: 1_750_000_000_000,
+      exp: 1_750_000_120_000,
+      payloadHash: "a".repeat(64),
+      sig: "S".repeat(86),
+    }
+    const resyncBodies: Array<Record<string, unknown>> = []
+    const resyncEnv = {
+      ...env,
+      CACHE_KV: {
+        get: vi.fn(async (key: string) => {
+          if (key === `diag:owner_auth:${REPORT_ID}`) return JSON.stringify(sampleDiagAuth)
+          if (key === "diag:owner_auth:dbr_corrupt_1") return "{not-json"
+          return null
+        }),
+      } as unknown as KVNamespace,
+      WS_DO_WORKER: {
+        fetch: vi.fn(async (_input: unknown, init?: RequestInit) => {
+          if (typeof init?.body === "string") resyncBodies.push(JSON.parse(init.body) as Record<string, unknown>)
+          return Response.json({ attempted: 1 })
+        }),
+      } as unknown as Fetcher,
+    }
     q.communityDiagnosticReport.listPendingDiagnosticReportsForMachine.mockResolvedValueOnce([
-      { id: REPORT_ID, agentId: "bot_1", fromMs: 1000, deadlineAt: 2000 },
+      { id: REPORT_ID, agentId: "bot_1", clientNonce: "diag_nonce_resync_1", fromMs: 1000, deadlineAt: 2000 },
+      { id: "dbr_corrupt_1", agentId: "bot_1", clientNonce: "diag_nonce_resync_2", fromMs: 1000, deadlineAt: 2000 },
     ])
-    const resyncDiag = await daemonReq("/resync-diagnostics", env, { method: "POST" })
+    const resyncDiag = await daemonReq("/resync-diagnostics", resyncEnv, { method: "POST" })
     expect(resyncDiag.status).toBe(200)
-    await expect(resyncDiag.json()).resolves.toEqual({ pending: 1, attempted: 1, ambiguous: 0 })
+    await expect(resyncDiag.json()).resolves.toEqual({ pending: 2, attempted: 2, ambiguous: 0 })
+    expect(resyncBodies[0]).toMatchObject({
+      reportId: REPORT_ID,
+      clientNonce: "diag_nonce_resync_1",
+      ownerAuth: sampleDiagAuth,
+    })
+    expect(resyncBodies[1]).toMatchObject({
+      reportId: "dbr_corrupt_1",
+      clientNonce: "diag_nonce_resync_2",
+    })
+    expect(resyncBodies[1]?.ownerAuth).toBeUndefined()
 
     q.communityBot.listBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }])
     q.communityBotWebhook.listDaemonPollImTriggersForBots.mockResolvedValueOnce([

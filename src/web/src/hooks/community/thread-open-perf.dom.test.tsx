@@ -23,6 +23,7 @@ import { Message } from "@/components/community/messages/message"
 import { tid } from "@/lib/community/testids"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { CommunityRuntimeProvider } from "@/stores/community/runtime"
+import { resetOwnerStubForTest, setAccountProtectionEnabled } from "@/lib/owner-auth/egress-stub"
 
 const apiFetchMock = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", async (original) => ({
@@ -508,16 +509,21 @@ describe("Path 1 hard performance gates — Text -> Thread (Journey #20)", () =>
       </QueryClientProvider>
     )
 
+    setAccountProtectionEnabled("viewer", false)
     const createHook = renderHook(() => useCreateForumThread(), { wrapper })
-    await act(async () => {
-      const created = await createHook.result.current.mutateAsync({
-        nonce: "fp_1",
-        channelId: "forum_1",
-        name: "Zero-RTT forum post",
-        content: "Initial forum body",
+    try {
+      await act(async () => {
+        const created = await createHook.result.current.mutateAsync({
+          nonce: "fp_1",
+          channelId: "forum_1",
+          name: "Zero-RTT forum post",
+          content: "Initial forum body",
+        })
+        expect(created.threadId).toBe("thr_forum_1rtt")
       })
-      expect(created.threadId).toBe("thr_forum_1rtt")
-    })
+    } finally {
+      resetOwnerStubForTest()
+    }
     expect(apiFetchMock).toHaveBeenCalledTimes(1)
     expect(apiFetchMock.mock.calls[0]?.[0]).toBe("/api/community/channels/forum_1/messages")
     apiFetchMock.mockClear()

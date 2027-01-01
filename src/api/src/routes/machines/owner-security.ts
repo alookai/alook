@@ -63,7 +63,7 @@ export const ownerSecurityRoutes = new Hono<AppEnv>()
         : 500
     if (status === 200 && data.revocationAdvanced === true && revocationList) {
       const machines = await queries.communityMachine.listMachinesForUser(getPrimaryDb(c.env.DB), authUser.userId)
-      const eligible = machines.filter((m) => m.status === "online" && m.ownerSecurity?.ownerSig === true)
+      const eligible = machines.filter((m) => m.status === "online" && m.ownerSecurity?.ownerSigEnforced === true)
       let pushedMachines = 0
       await mapWithConcurrency(eligible, 4, async (machine) => {
         const { sent } = await pushOwnerRevocationListToMachine(c.env, machine.id, revocationList)

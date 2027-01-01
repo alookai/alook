@@ -121,6 +121,8 @@ export function pushAgentProviderSwitchToMachine(
   )
 }
 
+export const diagOwnerAuthKvKey = (reportId: string): string => `diag:owner_auth:${reportId}`
+
 export async function pushDiagnosticReportToMachine(
   env: ApiWsDoEnv,
   machineId: string,

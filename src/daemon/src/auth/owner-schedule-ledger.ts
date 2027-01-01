@@ -6,7 +6,10 @@ import {
 } from "./owner-crypto-journal.js";
 
 export const SAFE_SCHEDULE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
-const SHELL_UNSAFE_SCHEDULE_ARG_RE = /[\r\n\t\x00-\x1f\x7f:;`|<>\\$&'"()!{}%^*?[\]]/;
+// Disallow control chars, newlines, quotes, backticks, escapes, expansions, and
+// shell chaining/redirection while permitting valid Alook community-name
+// punctuation (`'`, `(`, `)`, `&`, `!`) which is inert inside double-quoted args.
+const SHELL_UNSAFE_SCHEDULE_ARG_RE = /[\r\n\t\x00-\x1f\x7f:;`|<>\\$"{}%^*?[\]]/;
 const SHELL_INVISIBLE_OR_SPACE_RE = new RegExp(`${INVISIBLE_CHAR_SOURCE}|[^\\S ]`, "u");
 
 function isShellSafeScheduleArg(value: string): boolean {
