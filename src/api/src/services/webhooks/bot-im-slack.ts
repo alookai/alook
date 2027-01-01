@@ -44,12 +44,15 @@ export function parseSlackInboundImEvent(
   const channel = asString(event.channel)
   const text = asString(event.text) ?? ""
   const media: ApiParsedInboundImMedia[] = []
-  if (Array.isArray(event.files)) {
-    for (const rawFile of event.files) {
+  const seenUrls = new Set<string>()
+  const pushSlackFiles = (rawFiles: unknown) => {
+    if (!Array.isArray(rawFiles)) return
+    for (const rawFile of rawFiles) {
       if (!isRecord(rawFile)) continue
       const downloadUrl =
         asString(rawFile.url_private_download) ?? asString(rawFile.url_private)
-      if (!downloadUrl) continue
+      if (!downloadUrl || seenUrls.has(downloadUrl)) continue
+      seenUrls.add(downloadUrl)
       const contentType = asString(rawFile.mimetype) ?? "application/octet-stream"
       const filename =
         asString(rawFile.name) ??
@@ -72,7 +75,64 @@ export function parseSlackInboundImEvent(
       })
     }
   }
-  if (!senderId || !channel || (!text && media.length === 0)) {
+  pushSlackFiles(event.files)
+
+  const sharedItems: Array<{ from: string | null; originalDate: string | null; text: string }> = []
+  if (Array.isArray(event.attachments)) {
+    for (const rawAtt of event.attachments.slice(0, 10)) {
+      if (!isRecord(rawAtt)) continue
+      if (rawAtt.is_share !== true && rawAtt.is_msg_unfurl !== true) continue
+      pushSlackFiles(rawAtt.files)
+      const author =
+        asString(rawAtt.author_name) ??
+        asString(rawAtt.author_subname) ??
+        asString(rawAtt.author_id)
+      const channelName = asString(rawAtt.channel_name)
+      const from =
+        author && channelName
+          ? `${author} in #${channelName}`
+          : author ?? (channelName ? `#${channelName}` : asString(rawAtt.footer))
+      const rawTs = asString(rawAtt.ts)
+      const attTsSec = Number.parseFloat(rawTs ?? "")
+      const originalDate =
+        Number.isFinite(attTsSec) && attTsSec > 0
+          ? new Date(Math.floor(attTsSec * 1000)).toISOString()
+          : null
+      const sharedText =
+        asString(rawAtt.text) ??
+        asString(rawAtt.fallback) ??
+        asString(rawAtt.pretext) ??
+        ""
+      sharedItems.push({ from, originalDate, text: sharedText })
+    }
+  }
+
+  let effectiveText = text
+  let forwarded: ApiParsedInboundImMessage["forwarded"]
+  if (sharedItems.length > 0) {
+    const first = sharedItems[0]!
+    if (!text && sharedItems.length === 1) {
+      effectiveText = first.text
+      forwarded = {
+        originType: "share",
+        ...(first.from ? { from: first.from } : {}),
+        ...(first.originalDate ? { originalDate: first.originalDate } : {}),
+      }
+    } else {
+      forwarded = {
+        originType: "share",
+        ...(first.from ? { from: first.from } : {}),
+        ...(first.originalDate ? { originalDate: first.originalDate } : {}),
+        items: sharedItems.map((item) => ({
+          ...(item.from ? { from: item.from } : {}),
+          ...(item.originalDate ? { originalDate: item.originalDate } : {}),
+          ...(item.text && item.text !== text ? { text: item.text } : {}),
+        })),
+      }
+    }
+  }
+
+  if (!senderId || !channel || (!effectiveText && media.length === 0 && !forwarded)) {
     return { kind: "ignore", reason: "missing_fields" }
   }
 
@@ -99,10 +159,11 @@ export function parseSlackInboundImEvent(
       senderId,
       senderLabel: senderId,
       senderUsername: null,
-      text,
+      text: effectiveText,
       media,
       mentioned,
       timeIso,
+      ...(forwarded ? { forwarded } : {}),
       replyTarget: {
         platform: "slack",
         channel,

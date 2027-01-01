@@ -188,6 +188,8 @@ export function parseTelegramInboundUpdate(
     }
   }
 
+  const forwarded = extractTelegramForwarded(msg)
+
   return {
     kind: "message",
     message: {
@@ -203,6 +205,7 @@ export function parseTelegramInboundUpdate(
       media,
       mentioned,
       timeIso,
+      ...(forwarded ? { forwarded } : {}),
       replyTarget: {
         platform: "telegram",
         chatId,
@@ -211,6 +214,104 @@ export function parseTelegramInboundUpdate(
       },
     },
   }
+}
+
+function formatTelegramUnixIso(value: unknown): string | null {
+  const sec = asNumber(value)
+  return sec !== null && sec > 0 ? new Date(sec * 1000).toISOString() : null
+}
+
+function formatTelegramUserLabel(user: unknown): string | null {
+  if (!isRecord(user)) return null
+  const fullName = [asString(user.first_name), asString(user.last_name)].filter(Boolean).join(" ")
+  const username = asString(user.username)
+  if (fullName && username) return `${fullName} (@${username})`
+  if (fullName) return fullName
+  if (username) return `@${username}`
+  const idNum = asNumber(user.id)
+  const id = idNum !== null ? String(idNum) : asString(user.id)
+  return id ? `user:${id}` : null
+}
+
+function formatTelegramChatLabel(
+  chat: unknown,
+  prefix: "chat" | "channel",
+  signature?: string | null,
+): string | null {
+  const obj = isRecord(chat) ? chat : null
+  const title = asString(obj?.title)
+  const username = asString(obj?.username)
+  const idNum = asNumber(obj?.id)
+  const id = idNum !== null ? String(idNum) : asString(obj?.id)
+  const base = title ?? (username ? `@${username}` : id ? `${prefix}:${id}` : null)
+  if (base && signature) return `${base} (${signature})`
+  return base ?? signature ?? null
+}
+
+function extractTelegramForwarded(
+  msg: Record<string, unknown>,
+): ApiParsedInboundImMessage["forwarded"] {
+  if (isRecord(msg.forward_origin)) {
+    const origin = msg.forward_origin
+    const type = asString(origin.type)
+    const originalDate = formatTelegramUnixIso(origin.date)
+    const sig = asString(origin.author_signature)
+    let originType: NonNullable<ApiParsedInboundImMessage["forwarded"]>["originType"] = "unknown"
+    let from: string | null = null
+    if (type === "user") {
+      originType = "user"
+      from = formatTelegramUserLabel(origin.sender_user)
+    } else if (type === "hidden_user") {
+      originType = "hidden_user"
+      from = asString(origin.sender_user_name)
+    } else if (type === "chat") {
+      originType = "chat"
+      from = formatTelegramChatLabel(origin.sender_chat, "chat", sig)
+    } else if (type === "channel") {
+      originType = "channel"
+      from = formatTelegramChatLabel(origin.chat, "channel", sig)
+    }
+    return {
+      originType,
+      ...(from ? { from } : {}),
+      ...(originalDate ? { originalDate } : {}),
+    }
+  }
+
+  const originalDate = formatTelegramUnixIso(msg.forward_date)
+  if (isRecord(msg.forward_from)) {
+    const from = formatTelegramUserLabel(msg.forward_from)
+    return {
+      originType: "user",
+      ...(from ? { from } : {}),
+      ...(originalDate ? { originalDate } : {}),
+    }
+  }
+  if (isRecord(msg.forward_from_chat)) {
+    const isChannel = asString(msg.forward_from_chat.type) === "channel"
+    const originType = isChannel ? "channel" : "chat"
+    const from = formatTelegramChatLabel(msg.forward_from_chat, originType, asString(msg.forward_signature))
+    return {
+      originType,
+      ...(from ? { from } : {}),
+      ...(originalDate ? { originalDate } : {}),
+    }
+  }
+  const hiddenName = asString(msg.forward_sender_name)
+  if (hiddenName) {
+    return {
+      originType: "hidden_user",
+      from: hiddenName,
+      ...(originalDate ? { originalDate } : {}),
+    }
+  }
+  if (originalDate || msg.is_automatic_forward === true) {
+    return {
+      originType: "unknown",
+      ...(originalDate ? { originalDate } : {}),
+    }
+  }
+  return undefined
 }
 
 export async function downloadTelegramMedia(
