@@ -83,10 +83,46 @@ describe("cli message send --ui", () => {
 
     expect(code).toBe(0);
     expect(env.error).toBeUndefined();
-    expect(env.success).toMatchObject({ sent: "/team#0001/general#10", uiAttachmentId: "att_ui_42" });
+    expect(env.success).toEqual({ sent: "/team#0001/general#10", uiAttachmentId: "att_ui_42" });
     expect(uploads).toEqual([{ filename: "plan.jsx", contentType: "text/jsx" }]);
     expect(sentPayloads[0]?.attachments).toEqual(["att_ui_42"]);
     expect(sentPayloads[0]?.text).toBe(`${nearLimitText}\n\n[alook-ui](att_ui_42)`);
+  });
+
+  it("warns on 1025-byte user text with --ui and hard-blocks 1537-byte text before uploading", async () => {
+    const dir = makeTmpDir();
+    const uiPath = path.join(dir, "plan.jsx");
+    fs.writeFileSync(uiPath, `<Card title="Plan"><Text>Hi</Text></Card>`, "utf8");
+
+    const uploadSpy = vi.fn(async () => ({ id: "att_ui_99", filename: "plan.jsx", contentType: "text/jsx", size: 42 }));
+    const sendSpy = vi.fn(async (req: Parameters<ServerApi["send"]>[0]) => ({
+      state: "sent" as const,
+      message: { seq: "#12", channel: req.channel, sender: "@bot#0001", content: req.content, time: "" },
+    }));
+
+    const grace = await runSend(
+      ["--target", "/team#0001/general", "--ui", uiPath],
+      "a".repeat(1025),
+      { attachmentUpload: uploadSpy, send: sendSpy },
+    );
+    expect(grace.env.error).toBeUndefined();
+    expect(grace.env.success).toMatchObject({
+      sent: "/team#0001/general#12",
+      uiAttachmentId: "att_ui_99",
+      hint: expect.stringContaining("1025 bytes"),
+    });
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+
+    const blocked = await runSend(
+      ["--target", "/team#0001/general", "--ui", uiPath],
+      "a".repeat(1537),
+      { attachmentUpload: uploadSpy, send: sendSpy },
+    );
+    expect(blocked.env.success).toBeUndefined();
+    expect(blocked.env.error).toContain("1537 bytes; max 1536");
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    expect(sendSpy).toHaveBeenCalledTimes(1);
   });
 
   it("allows --ui without --stdin text and sends standalone [alook-ui](id)", async () => {

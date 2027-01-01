@@ -2405,31 +2405,128 @@ describe("message send — required bounded stdin body contract", () => {
     expect(sentText).toBe(literal);
   });
 
-  it("accepts an exact 1024-byte stdin body", async () => {
+  it("accepts an exact 1024-byte stdin body with no warning hint", async () => {
     const body = "a".repeat(1024);
     const sendSpy = vi.fn(async () => makeSent({ seq: "#1", channel: "/s/c", text: "" }));
-    await runStdin(sendArgs, body, { send: sendSpy });
+    const env = await runStdin(sendArgs, body, { send: sendSpy });
     expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ content: { text: body } }));
+    expect(env.error).toBeUndefined();
+    expect(env.hint).toBeUndefined();
+    expect(env.success).toEqual({ sent: "/s/c#1" });
   });
 
   it.each([
-    ["ASCII", "a".repeat(1025), 1025],
-    ["multibyte UTF-8", "€".repeat(342), 1026],
-  ])("rejects an oversized %s stdin body before sending", async (_label, body, expectedBytes) => {
+    ["ASCII 1025 B", "a".repeat(1025), 1025],
+    ["ASCII 1536 B", "a".repeat(1536), 1536],
+    ["Chinese UTF-8 1026 B", "汉".repeat(342), 1026], // cjk-fixture
+    ["Chinese UTF-8 1536 B", "汉".repeat(512), 1536], // cjk-fixture
+  ])("allows %s body in the 1 KiB–1.5 KiB grace zone with a warning success.hint", async (_label, body, expectedBytes) => {
+    expect(Buffer.byteLength(body, "utf8")).toBe(expectedBytes);
+    const sendSpy = vi.fn(async () => makeSent({ seq: "#1", channel: "/s/c", text: "" }));
+    const env = await runStdin(sendArgs, body, { send: sendSpy });
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ content: { text: body } }));
+    expect(env.error).toBeUndefined();
+    expect(env.hint).toBeUndefined();
+    const success = env.success as { sent?: string; hint?: string } | undefined;
+    expect(success?.sent).toBe("/s/c#1");
+    expect(success?.hint).toContain(`${expectedBytes} bytes`);
+    expect(success?.hint).toContain("1 KiB");
+    expect(success?.hint).toContain(".md");
+  });
+
+  it("allows an exact 1024-byte Chinese UTF-8 body with no warning hint", async () => {
+    const body = `${"汉".repeat(341)}a`; // cjk-fixture
+    expect(Buffer.byteLength(body, "utf8")).toBe(1024);
+    const sendSpy = vi.fn(async () => makeSent({ seq: "#1", channel: "/s/c", text: "" }));
+    const env = await runStdin(sendArgs, body, { send: sendSpy });
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ content: { text: body } }));
+    expect(env.success).toEqual({ sent: "/s/c#1" });
+  });
+
+  it("preserves server res.hint alongside the grace-zone body-length warning hint", async () => {
+    const body = "a".repeat(1200);
+    const serverHint = "@Evan You#6524 is not in this channel and cannot see your message.";
+    const sendSpy = vi.fn(async () => ({
+      ...makeSent({ seq: "#1", channel: "/s/c", text: "" }),
+      hint: serverHint,
+    }));
+    const env = await runStdin(sendArgs, body, { send: sendSpy });
+    const success = env.success as { sent?: string; hint?: string } | undefined;
+    expect(success?.sent).toBe("/s/c#1");
+    expect(success?.hint).toContain(serverHint);
+    expect(success?.hint).toContain("1200 bytes");
+    expect(success?.hint).toContain("1 KiB");
+  });
+
+  it("repairs a malformed heredoc tail before enforcing the 1536-byte hard cap", async () => {
+    const body = `${"a".repeat(1535)}\n`;
+    expect(Buffer.byteLength(body, "utf8")).toBe(1536);
+    const sendSpy = vi.fn(async () => makeSent({ seq: "#1", channel: "/s/c", text: "" }));
+    const env = await runStdin(sendArgs, `${body}ALOOK_MESSAGE_BOUNDARY'\n`, { send: sendSpy });
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ content: { text: body } }));
+    expect(env.error).toBeUndefined();
+    expect((env.success as { hint?: string } | undefined)?.hint).toContain("1536 bytes");
+  });
+
+  it.each([
+    ["ASCII 1537 B", "a".repeat(1537), 1537],
+    ["multibyte UTF-8 1539 B", "€".repeat(513), 1539],
+    ["Chinese UTF-8 1539 B", "汉".repeat(513), 1539], // cjk-fixture
+  ])("hard-blocks an oversized %s stdin body before sending", async (_label, body, expectedBytes) => {
+    expect(Buffer.byteLength(body, "utf8")).toBe(expectedBytes);
     const sendSpy = vi.fn();
     const env = await runStdin(sendArgs, body, { send: sendSpy });
+    expect(env.success).toBeUndefined();
     expect(env.error).toBe(
-      `message send: --stdin body is ${expectedBytes} bytes; max 1024. Rewrite it before retrying.\n\n` +
+      `message send: --stdin body is ${expectedBytes} bytes; max 1536. Rewrite it before retrying.\n\n` +
       MESSAGE_SEND_STDIN_POLICY,
     );
     expect(sendSpy).not.toHaveBeenCalled();
+  });
+
+  it("applies the same 1 KiB warn / 1.5 KiB hard-block bar to --file bodies", async () => {
+    const sendSpy = vi.fn(async () => makeSent({ seq: "#1", channel: "/s/c", text: "" }));
+    await withTempDir("alook-send-grace-file-", async (dir) => {
+      const warnFile = join(dir, "warn.txt");
+      fs.writeFileSync(warnFile, "a".repeat(1025), "utf8");
+      const warnEnv = await runCli(["message", "send", "--target", "/s#0042/general", "--file", warnFile], {
+        send: sendSpy,
+      });
+      expect(warnEnv.error).toBeUndefined();
+      expect((warnEnv.success as { hint?: string } | undefined)?.hint).toContain("1025 bytes");
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+
+      const overFile = join(dir, "over.txt");
+      fs.writeFileSync(overFile, "a".repeat(1537), "utf8");
+      const overEnv = await runCli(["message", "send", "--target", "/s#0042/general", "--file", overFile], {
+        send: sendSpy,
+      });
+      expect(overEnv.success).toBeUndefined();
+      expect(overEnv.error).toBe(
+        `message send: --file body is 1537 bytes; max 1536. Rewrite it before retrying.\n\n` +
+        MESSAGE_SEND_STDIN_POLICY,
+      );
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("keeps /.local/clones uncapped above 1536 bytes with no length warning hint", async () => {
+    const body = "a".repeat(2048);
+    const sendSpy = vi.fn(async () => makeSent({ seq: "#1", channel: "/.local/clones", text: "" }));
+    const env = await runStdin(["message", "send", "--target", "/.local/clones", "--stdin"], body, {
+      send: sendSpy,
+    });
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ content: { text: body } }));
+    expect(env.error).toBeUndefined();
+    expect(env.hint).toBeUndefined();
+    expect(env.success).toEqual({ sent: "/.local/clones#1" });
   });
 
   it("caps plain message send --stdin reading at 64 KiB to prevent unbounded memory buffering", async () => {
     const sendSpy = vi.fn();
     const env = await runStdin(sendArgs, "x".repeat(64 * 1024 + 1), { send: sendSpy });
     expect(env.error).toBe(
-      `message send: --stdin body exceeds 1024 bytes (read stopped at 65536 bytes). Rewrite it before retrying.\n\n` +
+      `message send: --stdin body exceeds 1536 bytes (read stopped at 65536 bytes). Rewrite it before retrying.\n\n` +
       MESSAGE_SEND_STDIN_POLICY,
     );
     expect(sendSpy).not.toHaveBeenCalled();
