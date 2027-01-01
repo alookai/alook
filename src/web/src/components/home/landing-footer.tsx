@@ -4,7 +4,7 @@ import Image from "next/image"
 import { ZoneLink, type PublicZone } from "@/components/layout/public-layout"
 import technostalgia from "@/components/brand/technostalgia"
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link"
-import { BRAND_SLOGAN } from "@/lib/brand-copy"
+import { BRAND_COPYRIGHT_YEAR, BRAND_SLOGAN } from "@/lib/brand-copy"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Badge } from "@/components/ui/badge"
 import { publicTid } from "@/lib/public-testids"
@@ -107,7 +107,7 @@ export function LandingFooter({ zone = "main" }: { zone?: PublicZone }) {
             the maker's name moulded into the bottom of an old machine. */}
         <div className={styles.footerSignature} aria-hidden="true">
           <Badge variant="outline" className={styles.footerPlate}>
-            {m.home_footer_copyright({ year: new Date().getFullYear() })}
+            {m.home_footer_copyright({ year: BRAND_COPYRIGHT_YEAR })}
           </Badge>
           <span className={styles.footerWordmark}>Alook</span>
         </div>

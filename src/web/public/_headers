@@ -122,6 +122,9 @@
 /contact/gus-photo.jpeg
   Cache-Control: public, max-age=300, must-revalidate
 
+/download/*
+  Cache-Control: public, max-age=300, must-revalidate
+
 /fonts/*
   Access-Control-Allow-Origin: *
 

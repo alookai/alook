@@ -6,7 +6,7 @@ import { nav_blog } from "#paraglide/messages/nav_blog";
 import { nav_terms } from "#paraglide/messages/nav_terms";
 import { nav_use_cases } from "#paraglide/messages/nav_use_cases";
 import * as m from "#paraglide/messages";
-import { BRAND_SLOGAN } from "@/lib/brand-copy";
+import { BRAND_COPYRIGHT_YEAR, BRAND_SLOGAN } from "@/lib/brand-copy";
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
 
 const footerLinks: ReadonlyArray<{
@@ -123,7 +123,7 @@ export function PublicLayout({
         <footer className="border-t border-border px-6 py-12">
           <div className={`mx-auto flex ${maxWClass} items-center justify-center`}>
             <span className="text-2xs font-mono text-muted-foreground">
-              {m.home_footer_copyright({ year: String(new Date().getFullYear()) })}
+              {m.home_footer_copyright({ year: BRAND_COPYRIGHT_YEAR })}
             </span>
           </div>
         </footer>
@@ -187,7 +187,7 @@ export function PublicLayout({
             </nav>
 
             <span className="text-2xs font-mono text-muted-foreground">
-              {m.home_footer_copyright({ year: String(new Date().getFullYear()) })}
+              {m.home_footer_copyright({ year: BRAND_COPYRIGHT_YEAR })}
             </span>
           </div>
         </footer>
