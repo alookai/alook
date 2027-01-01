@@ -1,4 +1,5 @@
-import { createElement } from "react"
+import { cleanup } from "@testing-library/react"
+import { createElement, StrictMode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { publicTid } from "@/lib/public-testids"
@@ -96,6 +97,7 @@ function resetMobileSignInTestEnv() {
 }
 
 function cleanupMobileSignInTestEnv() {
+  cleanup()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 }
@@ -289,27 +291,194 @@ describe("MobileSignInClient (/sign-in/mobile)", () => {
     await withFakeTauriChannel(async (getChannel) => {
       window.history.replaceState(null, "", "/sign-in/mobile")
       const view = render(<MobileSignInClient />)
-      // Cold native mobile auto-claims immediately without rendering the browser trampoline.
-      await flushUntil(() => screen.getByText("Link expired"))
-      expect(screen.queryByTestId(publicTid.signInMobileTrampoline)).toBeNull()
-      expect(screen.queryByRole("button", { name: "Open Alook" })).toBeNull()
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-      expect(String(fetchMock.mock.calls[0]?.[1]?.body)).toContain(coldToken)
+      try {
+        // Cold native mobile auto-claims immediately without rendering the browser trampoline.
+        await flushUntil(() => screen.getByText("Link expired"))
+        expect(screen.queryByTestId(publicTid.signInMobileTrampoline)).toBeNull()
+        expect(screen.queryByRole("button", { name: "Open Alook" })).toBeNull()
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        expect(String(fetchMock.mock.calls[0]?.[1]?.body)).toContain(coldToken)
 
-      // Warm re-scan delivers a fresh token that immediately supersedes terminal and auto-claims.
-      act(() => { getChannel()?.onmessage() })
-      await flushUntil(() => screen.getByText("Approve on desktop"))
-      expect(screen.queryByTestId(publicTid.signInMobileTrampoline)).toBeNull()
-      expect(fetchMock).toHaveBeenCalledTimes(2)
-      expect(String(fetchMock.mock.calls[1]?.[1]?.body)).toContain(warmToken)
+        // Warm re-scan delivers a fresh token that immediately supersedes terminal and auto-claims.
+        act(() => { getChannel()?.onmessage() })
+        await flushUntil(() =>
+          fetchMock.mock.calls.length >= 2 && vi.getTimerCount() > 0
+            ? screen.getByText("Approve on desktop")
+            : null,
+        )
+        expect(screen.queryByTestId(publicTid.signInMobileTrampoline)).toBeNull()
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        expect(String(fetchMock.mock.calls[1]?.[1]?.body)).toContain(warmToken)
 
-      await advanceTimers()
-      await flushUntil(() => fetchMock.mock.calls.length >= 3)
-      expect(fetchMock).toHaveBeenCalledTimes(3)
-
-      view.unmount()
+        await advanceTimers()
+        await flushUntil(() => fetchMock.mock.calls.length >= 3)
+        expect(fetchMock).toHaveBeenCalledTimes(3)
+      } finally {
+        view.unmount()
+      }
       expect(mocks.tauriInvoke).toHaveBeenCalledWith("mobile_handoff_unlisten", { registrationId: 11 })
     })
+  })
+
+  it("aborts mid-PKCE auto-claim on unmount without issuing fetch", async () => {
+    mocks.isMobile.mockReturnValue(true)
+    const coldToken = `qr_mid_pkce_${"p".repeat(32)}`
+    const fetchMock = stubFetchSequence()
+    mocks.tauriInvoke.mockResolvedValueOnce(coldToken)
+
+    let resolveDigest!: (buf: ArrayBuffer) => void
+    const digestSpy = vi.spyOn(crypto.subtle, "digest").mockImplementationOnce(
+      () => new Promise<ArrayBuffer>((resolve) => {
+        resolveDigest = resolve
+      }),
+    )
+
+    try {
+      const view = render(<MobileSignInClient />)
+      await flushUntil(() => digestSpy.mock.calls.length === 1)
+      expect(fetchMock).not.toHaveBeenCalled()
+
+      view.unmount()
+      resolveDigest(new Uint8Array(32).buffer)
+
+      await act(async () => {
+        await Promise.resolve()
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      })
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally {
+      digestSpy.mockRestore()
+    }
+  })
+
+  it("aborts superseded in-flight claim and ignores late rejection or resolution", async () => {
+    mocks.isMobile.mockReturnValue(true)
+    const token1 = `qr_sup_1_${"a".repeat(34)}`
+    const token2 = `qr_sup_2_${"b".repeat(34)}`
+    const token3 = `qr_sup_3_${"c".repeat(34)}`
+
+    let rejectFirst!: (err: unknown) => void
+    let resolveSecond!: (res: Response) => void
+    const signals: Array<AbortSignal | undefined> = []
+
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock
+      .mockImplementationOnce((_input, init) => {
+        signals.push(init?.signal ?? undefined)
+        return new Promise<Response>((_resolve, reject) => {
+          rejectFirst = reject
+        })
+      })
+      .mockImplementationOnce((_input, init) => {
+        signals.push(init?.signal ?? undefined)
+        return new Promise<Response>((resolve) => {
+          resolveSecond = resolve
+        })
+      })
+      .mockImplementationOnce((_input, init) => {
+        signals.push(init?.signal ?? undefined)
+        return Promise.resolve(scannedClaimRes("3"))
+      })
+      .mockResolvedValueOnce(jsonRes({ status: "authenticated", redirectPath: "/c/me" }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    mocks.tauriInvoke
+      .mockResolvedValueOnce(token1)
+      .mockResolvedValueOnce(41)
+      .mockResolvedValueOnce(token2)
+      .mockResolvedValueOnce(token3)
+      .mockResolvedValueOnce(undefined)
+
+    await withFakeTauriChannel(async (getChannel) => {
+      const view = render(<MobileSignInClient />)
+      try {
+        await flushUntil(() => fetchMock.mock.calls.length === 1)
+        expect(signals[0]?.aborted).toBe(false)
+
+        // Warm re-scan #1 supersedes claim #1 and aborts its AbortSignal.
+        act(() => { getChannel()?.onmessage() })
+        await flushUntil(() => fetchMock.mock.calls.length === 2)
+        expect(signals[0]?.aborted).toBe(true)
+        expect(signals[1]?.aborted).toBe(false)
+
+        // Late AbortError rejection from claim #1 must not disturb claim #2.
+        rejectFirst(new DOMException("The operation was aborted.", "AbortError"))
+        await act(async () => {
+          await Promise.resolve()
+          await new Promise<void>((resolve) => setImmediate(resolve))
+        })
+
+        // Warm re-scan #2 supersedes claim #2 and transitions to waiting on claim #3.
+        act(() => { getChannel()?.onmessage() })
+        await flushUntil(() =>
+          fetchMock.mock.calls.length >= 3 && vi.getTimerCount() > 0
+            ? screen.getByText("Approve on desktop")
+            : null,
+        )
+        expect(signals[1]?.aborted).toBe(true)
+        expect(signals[2]?.aborted).toBe(false)
+
+        // Late error resolution from claim #2 must not overwrite claim #3's waiting state.
+        resolveSecond(jsonRes({ error: "invalid_or_expired" }, 400))
+        await act(async () => {
+          await Promise.resolve()
+          await new Promise<void>((resolve) => setImmediate(resolve))
+        })
+        expect(screen.getByText("Approve on desktop")).toBeTruthy()
+        expect(screen.queryByText("Link expired")).toBeNull()
+
+        await advanceTimers()
+        await flushUntil(() => fetchMock.mock.calls.length >= 4)
+        expect(fetchMock).toHaveBeenCalledTimes(4)
+      } finally {
+        view.unmount()
+      }
+      expect(mocks.tauriInvoke).toHaveBeenCalledWith("mobile_handoff_unlisten", { registrationId: 41 })
+    })
+  })
+
+  it("completes auto-claim under React StrictMode without deadlocking", async () => {
+    mocks.isMobile.mockReturnValue(true)
+    const coldToken = `qr_strict_${"s".repeat(34)}`
+    const fetchMock = stubFetchSequence(
+      scannedClaimRes("s"),
+      jsonRes({ status: "authenticated", redirectPath: "/c/me" }),
+    )
+
+    const view = render(
+      <StrictMode>
+        <MobileSignInClient previewToken={coldToken} />
+      </StrictMode>,
+    )
+    try {
+      await flushUntil(() =>
+        fetchMock.mock.calls.length >= 1 && vi.getTimerCount() > 0
+          ? screen.getByText("Approve on desktop")
+          : null,
+      )
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/api/auth/mobile-handoff/claim")
+      expect(String(fetchMock.mock.calls[0]?.[1]?.body)).toContain(coldToken)
+
+      // Non-unmount re-render with the same token must not trigger a duplicate claim.
+      view.rerender(
+        <StrictMode>
+          <MobileSignInClient previewToken={coldToken} />
+        </StrictMode>,
+      )
+      await act(async () => {
+        await Promise.resolve()
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      await advanceTimers()
+      await flushUntil(() => fetchMock.mock.calls.length >= 2)
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(String(fetchMock.mock.calls[1]?.[0])).toContain("/api/auth/mobile-handoff/exchange")
+    } finally {
+      view.unmount()
+    }
   })
 
   it("fails closed on native mobile when viewer is already signed in without claiming", async () => {

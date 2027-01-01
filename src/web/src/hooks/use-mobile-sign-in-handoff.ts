@@ -131,18 +131,32 @@ export function useMobileCodeSignIn({ onAuthenticated, previewState, autoClaimQr
   const [state, setState] = useState<MobileClaimState>(previewState ?? { phase: "idle" })
   const onAuthRef = useRef(onAuthenticated)
   const claimSeqRef = useRef(0)
+  const claimAbortRef = useRef<AbortController | null>(null)
   const lastAutoClaimedRef = useRef<string | null>(null)
   useEffect(() => { onAuthRef.current = onAuthenticated }, [onAuthenticated])
+  useEffect(() => () => {
+    claimSeqRef.current += 1
+    claimAbortRef.current?.abort()
+    claimAbortRef.current = null
+    lastAutoClaimedRef.current = null
+  }, [])
   const claim = useCallback(async (input: { code: string } | { qrToken: string }) => {
     if (previewState) return
     const seq = ++claimSeqRef.current
+    claimAbortRef.current?.abort()
+    const controller = new AbortController()
+    claimAbortRef.current = controller
     setState({ phase: "submitting" })
     try {
       const { verifier, challenge } = await createMobileHandoffPkce()
-      const res = await claimMobileHandoff("code" in input
-        ? { code: input.code, claimChallenge: challenge }
-        : { qrToken: input.qrToken, claimChallenge: challenge })
-      if (seq !== claimSeqRef.current) return
+      if (seq !== claimSeqRef.current || controller.signal.aborted) return
+      const res = await claimMobileHandoff(
+        "code" in input
+          ? { code: input.code, claimChallenge: challenge }
+          : { qrToken: input.qrToken, claimChallenge: challenge },
+        controller.signal,
+      )
+      if (seq !== claimSeqRef.current || controller.signal.aborted) return
       if (!res.ok) {
         const codeErr = res.code === "rate_limited"
           ? "rate_limited" : res.code === "invalid_or_expired" ? "invalid_code" : "generic"
@@ -153,8 +167,10 @@ export function useMobileCodeSignIn({ onAuthenticated, previewState, autoClaimQr
       }
       setState({ phase: "waiting", claimId: res.data.claimId, claimVerifier: verifier, expiresAt: res.data.expiresAt })
     } catch {
-      if (seq !== claimSeqRef.current) return
+      if (seq !== claimSeqRef.current || controller.signal.aborted) return
       setState("code" in input ? { phase: "idle", error: "generic" } : { phase: "terminal", reason: "error" })
+    } finally {
+      if (claimAbortRef.current === controller) claimAbortRef.current = null
     }
   }, [previewState])
   useEffect(() => {
