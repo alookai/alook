@@ -58,6 +58,7 @@ export const PRESERVED_SPAWN_ERROR_CODES: ReadonlySet<string> = new Set<string>(
   "claude_root_not_allowed",
   "unsafe_windows_shell_args",
   "transient_start_failure",
+  "agent_cli_missing",
 ]);
 
 function resolveSpawnFailureCode(error: unknown, spawnDetails?: { errno?: unknown }): string {

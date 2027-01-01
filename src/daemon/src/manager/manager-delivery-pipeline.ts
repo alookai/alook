@@ -1,5 +1,8 @@
-import type { AgentMessage } from "@alook/agent-driver";
-import { clampBotOpDurationMs, emitBotSteer } from "../telemetry/op-telemetry-buffer.js";
+import type { AgentMessage, BuiltinBackendId } from "@alook/agent-driver";
+import {
+  AGENT_CLI_MISSING_CODE, AGENT_CLI_MISSING_MESSAGE, refreshWorkspaceCliLink, resolveAlookCliPathWithFallback,
+} from "../discovery.js";
+import { clampBotOpDurationMs, emitBotSteer, emitOpError } from "../telemetry/op-telemetry-buffer.js";
 import type { AgentMsg } from "./manager-policy.js";
 import type { FailedCommandOpts, ManagerRuntimeHost } from "./manager-context.js";
 import { hasPendingBoundaryUpdate } from "./manager-runtime-config.js";
@@ -385,6 +388,39 @@ export function handleFailedCommand(host: ManagerRuntimeHost, opts: FailedComman
   }
 }
 
+export function guardWarmCliDelivery(
+  host: ManagerRuntimeHost, owner: ActiveSpawnState, commandIds: readonly string[],
+  backendId: BuiltinBackendId, hasExistingRoot: boolean, associatedSpan: ActiveTurnSpan | null,
+): boolean {
+  const current = owner.agentCliPath;
+  if (!current) return true;
+  const resolved = resolveAlookCliPathWithFallback(current);
+  if (resolved === current) return true;
+  if (resolved && (!owner.workingDirectory || refreshWorkspaceCliLink(owner.workingDirectory, resolved))) {
+    owner.onAgentCliPathHealed?.(resolved);
+    owner.agentCliPath = resolved;
+    return true;
+  }
+  host.log.error("agent CLI entrypoint missing; aborting wake", { agentId: owner.agentId, missingPath: current });
+  const abortSpan = associatedSpan ?? commandIds.map((id) => owner.pendingDeliverySpans.get(id)?.span).find(Boolean);
+  if (!hasExistingRoot) host.closeTurn(owner, abortSpan ?? null, { event: "turn_abort", abortCause: "send_threw" });
+  for (const commandId of commandIds) {
+    const rejectUnread = takeUnreadRejecter(host, owner.agentId, owner, commandId);
+    settlePendingDelivery(host, owner, commandId, rejectUnread ? "skipped" : "rejected");
+    owner.inputDeliveries.delete(commandId);
+    rejectUnread?.(false);
+  }
+  const err = { code: AGENT_CLI_MISSING_CODE, message: AGENT_CLI_MISSING_MESSAGE };
+  const onOp = host.opts.onOpTelemetry;
+  const isClone = isCloneWorkload(host, owner.agentId);
+  if (hasExistingRoot) emitBotSteer(onOp, isClone ? "local_clone" : "bot_wake", "error", 0, err.code);
+  else emitOpError(onOp, "daemon.agent_turn", backendId, isClone ? "clone_turn" : "bot_turn", err.code);
+  host.emitErrorAudit(owner.agentId, "runtime", err.code, err.message);
+  const info = { backendId, ...err, notifyTurnFailed: { beforeStart: false } };
+  if (!owner.superseded) emitWorkloadRuntimeError(host, owner.agentId, owner, info);
+  return false;
+}
+
 export function submitSessionSend(
   host: ManagerRuntimeHost,
   agentId: string,
@@ -396,6 +432,7 @@ export function submitSessionSend(
   associatedSpan: ActiveTurnSpan | null,
   rethrowIdleSyncError: boolean,
 ): void {
+  if (!guardWarmCliDelivery(host, owner, [input.id], session.backend, hasExistingRoot, associatedSpan)) return;
   const rejectDelivery = (code: string, detail: string, retryable = false) =>
     host.handleFailedCommand({
       agentId,

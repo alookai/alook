@@ -41,6 +41,7 @@ export interface HostLaunchContext {
   standingPrompt: string;
   prompt: string;
   agentCliPath?: string;
+  onAgentCliPathHealed?: (nextPath: string) => void;
   daemonApiKey?: string;
   cliTransportTraceDir?: string;
   credentialProxy?: CredentialProxyHandoff;

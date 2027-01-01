@@ -33,6 +33,7 @@ export interface OpenCloneSessionInput {
   resumeSessionId?: string;
   resolveAccountEnv?: ResolveAccountEnvFn;
   prepareDeliveryBatch?: DeliveryBatchPreparer;
+  agentCliPath?: string; onAgentCliPathHealed?: (nextPath: string) => void;
 }
 
 export interface MainAgentCloneContext {
@@ -51,6 +52,7 @@ export interface MainAgentCloneContext {
   runtimeHydrationPending?: boolean;
   model?: string | null;
   hostConfig?: HostLaunchContext["config"];
+  agentCliPath?: string; onAgentCliPathHealed?: (nextPath: string) => void;
 }
 
 const OWNER_DM_HTTP_TIMEOUT_MS = 10_000;

@@ -4,6 +4,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { CredentialBroker } from "../credentials/credential-proxy.js";
 import type { HostLaunchContext } from "./host-context.js";
+import { AGENT_CLI_MISSING_CODE, AGENT_CLI_MISSING_MESSAGE } from "../discovery.js";
+import { readDaemonVersion } from "../version.js";
 import { createDaemonAgentDriverHost } from "./agent-driver-host.js";
 
 const tmpDirs: string[] = [];
@@ -75,6 +77,51 @@ describe("createDaemonAgentDriverHost", () => {
     const ctx = context(broker(), { agentCliPath: undefined });
     expect(await createDaemonAgentDriverHost(ctx).prepareExecution({ backend: "claude", launchId: "l", workingDirectory: ctx.workingDirectory }))
       .toMatchObject({ ok: false, error: { code: "agent_cli_required" } });
+  });
+
+  it("returns agent_cli_missing when CLI is deleted with no fallback and auto-heals once a slot appears", async () => {
+    const managedRoot = tmp();
+    vi.stubEnv("ALOOK_HOME", "");
+    vi.stubEnv("ALOOK_MANAGED_ROOT", managedRoot);
+    const missingNpx = path.join(
+      tmp(), ".npm", "_npx", "evicted", "node_modules", "@alook", "daemon", "dist", "cli", "index.js",
+    );
+    const healed = vi.fn();
+    const ctx = context(broker(), {
+      agentCliPath: missingNpx,
+      onAgentCliPathHealed: healed,
+    });
+    const host = createDaemonAgentDriverHost(ctx);
+    const first = await host.prepareExecution({
+      backend: "claude", launchId: "l1", workingDirectory: ctx.workingDirectory,
+    });
+    expect(first).toEqual({
+      ok: false,
+      error: {
+        category: "configuration",
+        code: AGENT_CLI_MISSING_CODE,
+        message: AGENT_CLI_MISSING_MESSAGE,
+        retryable: false,
+      },
+    });
+    expect(healed).not.toHaveBeenCalled();
+
+    // Non-poisoning recovery: slot appears later -> next cold launch heals automatically.
+    const slotCli = path.join(managedRoot, "slots", readDaemonVersion(), "dist", "cli", "index.js");
+    fs.mkdirSync(path.dirname(slotCli), { recursive: true });
+    fs.writeFileSync(slotCli, "#!/usr/bin/env node\n", { mode: 0o755 });
+
+    const second = await host.prepareExecution({
+      backend: "claude", launchId: "l2", workingDirectory: ctx.workingDirectory,
+    });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.resource.executablePath).toBe(slotCli);
+    expect(second.resource.environmentLayers.platformProtected.ALOOK_CLI).toBe(slotCli);
+    expect(healed).toHaveBeenCalledWith(slotCli);
+    await second.resource.release({
+      reason: "normal", signal: new AbortController().signal, deadlineAt: Date.now() + 1_000,
+    });
   });
 
   it("rejects missing and comma-containing capability lists", async () => {

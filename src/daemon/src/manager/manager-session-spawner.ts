@@ -22,6 +22,7 @@ import {
   tryActiveSessionScope,
 } from "../accounts/account-env.js";
 import { runtimeModelName, type RuntimeConfig } from "../runtime-config.js";
+import { isRealNonShimCliFile } from "../discovery.js";
 import { buildCliSystemPrompt } from "../drivers/system-prompt.js";
 
 const preopenedStarters = new WeakMap<
@@ -50,7 +51,15 @@ export function spawnAgentSession(
     const starter = existing?.preopened && !existing.started && existing.session
       && !existing.torndown && !existing.superseded && host.sessions.get(agentId) === existing.session
       ? preopenedStarters.get(existing) : undefined;
-    if (starter && existing?.session) {
+    if (starter && existing?.session && existing.agentCliPath && !isRealNonShimCliFile(existing.agentCliPath)) {
+      preopenedStarters.delete(existing);
+      existing.superseded = true;
+      existing.terminationSemantics = "lifecycle_reset";
+      const lc = host.sessionLifecycles.get(existing.session);
+      if (lc) void host.stopManagedSession(lc);
+      host.sessions.delete(agentId);
+      host.activeSpawnState.delete(agentId);
+    } else if (starter && existing?.session) {
       preopenedStarters.delete(existing);
       existing.launchMsg = first;
       existing.initialUnreadLaunchId = first.includeWakeFooter && first.unreadLaunchId ? first.unreadLaunchId : null;
@@ -203,6 +212,10 @@ export function spawnAgentSession(
     ...base,
     prompt,
     standingPrompt,
+    onAgentCliPathHealed: (nextPath) => {
+      state.agentCliPath = nextPath;
+      base.onAgentCliPathHealed?.(nextPath);
+    },
     ...(pinnedAccount.resolveAccountEnv ? { resolveAccountEnv: pinnedAccount.resolveAccountEnv } : {}),
     credentialProxy: base.credentialProxy ?? host.opts.credentialProxy,
     launchId: host.launchIds.get(agentId) ?? base.launchId,
@@ -210,6 +223,8 @@ export function spawnAgentSession(
   };
   const state: ActiveSpawnState = {
     agentId,
+    workingDirectory: ctx.workingDirectory, agentCliPath: ctx.agentCliPath,
+    onAgentCliPathHealed: base.onAgentCliPathHealed,
     session: null,
     sessionInstanceId: null,
     preopened: preopen,

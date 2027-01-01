@@ -68,7 +68,8 @@ export interface DaemonManagerOptionsDeps {
     | "tickIntervalMs"
     | "cloneIdleTimeoutMs"
   >;
-  resolvedCliPath: string | null | undefined;
+  resolvedCliPath: string | null | undefined | (() => string | undefined);
+  onAgentCliPathHealed?: (nextPath: string) => void;
   workdirFor: (agentId: string) => string;
   broker: CredentialBroker;
   proxyUrl: string;
@@ -154,11 +155,13 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       if (!runnerKey) throw new Error(`agent ${agentId} not enrolled yet — enroll before deliver`);
 
       const botMeta = botSync.getBot(agentId);
+      const cliPath = typeof deps.resolvedCliPath === "function" ? deps.resolvedCliPath() : deps.resolvedCliPath;
       return {
         agentId,
         workingDirectory: deps.workdirFor(agentId),
         credentialProxy: { broker, proxyUrl, runnerKey, capabilities: opts.capabilities },
-        agentCliPath: deps.resolvedCliPath ?? opts.agentCliPath,
+        agentCliPath: cliPath ?? opts.agentCliPath,
+        ...(deps.onAgentCliPathHealed ? { onAgentCliPathHealed: deps.onAgentCliPathHealed } : {}),
         ...(deps.resolveAccountEnv ? { resolveAccountEnv: deps.resolveAccountEnv } : {}),
         config: buildBotHostConfig(botMeta),
       } as Omit<HostLaunchContext, "prompt" | "standingPrompt"> & { config?: HostLaunchContext["config"] };
