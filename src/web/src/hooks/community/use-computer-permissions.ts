@@ -4,6 +4,7 @@ import * as m from "#paraglide/messages"
 import { useCallback, useEffect, useRef } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { getErrorMessage } from "@/lib/api/client"
+import { formatTauriCommandError } from "@/lib/community/native-error-messages"
 import {
   defaultComputerPermissionsController,
   type ComputerPermissionKey,
@@ -108,7 +109,10 @@ export function useComputerPermissions({
       }
     } catch (err) {
       if (!mountedRef.current || requestSeqRef.current !== seq) return
-      setError(getErrorMessage(err, m.community_settings_computer_use_check_error()))
+      setError(
+        formatTauriCommandError(err)
+          ?? getErrorMessage(err, m.community_settings_computer_use_check_error()),
+      )
     } finally {
       inFlightRef.current = false
       if (mountedRef.current && requestSeqRef.current === seq) {
@@ -173,7 +177,10 @@ export function useComputerPermissions({
       startPostOpenPoll()
     } catch (err) {
       if (!mountedRef.current || resettingRef.current || openSeqRef.current !== seq) return
-      setError(getErrorMessage(err, m.community_settings_startup_open_settings_error()))
+      setError(
+        formatTauriCommandError(err)
+          ?? getErrorMessage(err, m.community_settings_startup_open_settings_error()),
+      )
     } finally {
       if (openSeqRef.current === seq) {
         openingRef.current = false
@@ -204,7 +211,10 @@ export function useComputerPermissions({
       setNotice(m.community_settings_computer_use_reset_notice())
     } catch (err) {
       if (!mountedRef.current) return
-      setError(getErrorMessage(err, m.community_settings_computer_use_reset_error()))
+      setError(
+        formatTauriCommandError(err)
+          ?? getErrorMessage(err, m.community_settings_computer_use_reset_error()),
+      )
       setResetOpen(false)
     } finally {
       resettingRef.current = false

@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
 import { getErrorMessage } from "@/lib/api/client"
+import { formatTauriCommandError } from "@/lib/community/native-error-messages"
 import { isApiErrorCode } from "@/lib/errors"
 import { fetchOwnerSecurityServer } from "@/hooks/community/use-owner-security-inventory"
 import {
@@ -32,9 +33,11 @@ class DesktopDaemonPairError extends Error {
   }
 }
 
-function desktopPairErrorMessage(error: unknown, fallback: string): string {
-  if (typeof error === "string" && error.trim()) return error.trim()
+function resolveDesktopPairError(error: unknown, fallback: string): string {
   if (error instanceof DesktopDaemonPairError && error.message) return error.message
+  const localized = formatTauriCommandError(error)
+  if (localized) return localized
+  if (typeof error === "string" && error.trim()) return error.trim()
   return getErrorMessage(error, fallback)
 }
 
@@ -142,7 +145,7 @@ export function useDesktopMachinePair({
 
   const runtimeCapability = capability.data ?? (capability.error ? {
     available: false,
-    reason: desktopPairErrorMessage(capability.error, m.community_machines_pair_check_auto_error()),
+    reason: resolveDesktopPairError(capability.error, m.community_machines_pair_check_auto_error()),
     nodeVersion: null,
   } : null)
   const checkingRuntime = enabled && capability.isPending
@@ -206,7 +209,7 @@ export function useDesktopMachinePair({
     && !(onLimitReached && isMachineLimitReachedError(launch.error))
     ? (isMachineLimitReachedError(launch.error)
         ? errorFallback
-        : desktopPairErrorMessage(launch.error, errorFallback))
+        : resolveDesktopPairError(launch.error, errorFallback))
     : null
 
   const connect = async (

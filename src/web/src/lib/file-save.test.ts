@@ -581,5 +581,11 @@ describe("product file save", () => {
       status: "error",
       message: "Couldn’t save this file",
     })
+
+    bridge.invoke.mockRejectedValueOnce({ code: "file_too_large", message: "File too large" })
+    expect(await saveFile(new Blob(["a"]), "a.bin")).toEqual({
+      status: "error",
+      message: "This file exceeds the maximum save size.",
+    })
   })
 })

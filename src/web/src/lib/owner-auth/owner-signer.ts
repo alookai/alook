@@ -8,7 +8,8 @@ import {
 import type { AlookRequestOptions } from "@alook/sdk/transport"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { readSessionOwnerHandle } from "@/lib/community/messages/owner-message-sign-context"
-import { isOutdatedNativeError } from "@/lib/community/native-error"
+import { isOutdatedNativeError, parseTauriCommandError } from "@/lib/community/native-error"
+import { formatTauriCommandErrorCode } from "@/lib/community/native-error-messages"
 import {
   CHANNEL_MSG_RE, FORWARD_MSG_RE, OwnerEgressDeniedError, emitOwnerAuthRequired,
   gateUserWsOutboundFrame, getAccountProtectionEnabled, getActiveOwnerUserId,
@@ -93,9 +94,13 @@ function handleDesktopIpcError(error: unknown, cmd: string): string {
   if (isOutdatedNativeError(error)) {
     errorCode = "outdated_native"
   } else {
-    const raw = error instanceof Error ? error.message : String(error ?? "")
-    const tagged = BRACKET_CODE_RE.exec(raw.trim())?.[1]
-    if (tagged && IPC_ERROR_CODES.has(tagged)) errorCode = tagged
+    const parsed = parseTauriCommandError(error)
+    if (parsed.code && IPC_ERROR_CODES.has(parsed.code)) {
+      errorCode = parsed.code
+    } else {
+      const tagged = BRACKET_CODE_RE.exec(parsed.message.trim())?.[1]
+      if (tagged && IPC_ERROR_CODES.has(tagged)) errorCode = tagged
+    }
   }
   trackAnalyticsEvent({ kind: "operation", name: "owner_auth.desktop_ipc", outcome: "error", errorCode })
   if (errorCode === "outdated_native") outdatedBinary = true
@@ -360,7 +365,11 @@ async function signOwnerPayload(input: {
         if (error instanceof OwnerEgressDeniedError) throw error
         const errorCode = handleDesktopIpcError(error, "owner_auth_sign")
         if (errorCode === "outdated_native") return null
-        throw new OwnerEgressDeniedError("OWNER_SIGN_FAILED", `Desktop signing failed (${errorCode})`)
+        const localized = formatTauriCommandErrorCode(errorCode)
+        throw new OwnerEgressDeniedError(
+          "OWNER_SIGN_FAILED",
+          localized ?? `Desktop signing failed (${errorCode})`,
+        )
       }
     }
   }

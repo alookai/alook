@@ -674,6 +674,9 @@ describe("desktop-runtime-boot store", () => {
     expect(classifyBootIpcError(new Error("Transport broke at /Users/alice/secret token=cmt_123456"))).toBe(
       "ipc_unknown",
     )
+    expect(classifyBootIpcError({ code: "untrusted_caller", message: "Caller is not trusted" })).toBe(
+      "ipc_acl_denied",
+    )
 
     const { sendBeacon, readPayloads } = stubBeaconCollector()
     stubTauriWindow({ appVersion: "0.1.116" })

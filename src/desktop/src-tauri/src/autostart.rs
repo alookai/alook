@@ -567,35 +567,49 @@ fn open_platform_settings() -> Result<(), &'static str> {
     Err("autostart_settings_unavailable")
 }
 
+fn map_autostart_error(code: &'static str) -> crate::ipc_error::TauriCommandError {
+    let message = match code {
+        "untrusted_caller" => "Caller is not trusted",
+        "autostart_dev_build" => "Launch at login is unavailable in development builds.",
+        "autostart_unsupported" => "Launch at login is not supported on this platform.",
+        "autostart_settings_unavailable" => "Could not open Login Items settings on this platform.",
+        "autostart_unavailable" => "Could not update launch at login right now.",
+        _ => code,
+    };
+    crate::ipc_error::TauriCommandError::new(code, message)
+}
+
 #[tauri::command]
 pub async fn desktop_autostart_status(
     window: WebviewWindow,
-) -> Result<DesktopAutostartStatus, &'static str> {
-    crate::native_command_guard::guard(&window)?;
+) -> Result<DesktopAutostartStatus, crate::ipc_error::TauriCommandError> {
+    crate::native_command_guard::guard(&window).map_err(map_autostart_error)?;
     tauri::async_runtime::spawn_blocking(read_platform_status)
         .await
-        .map_err(|_| "autostart_unavailable")
+        .map_err(|_| map_autostart_error("autostart_unavailable"))
 }
 
 #[tauri::command]
 pub async fn desktop_autostart_set_enabled(
     window: WebviewWindow,
     enabled: bool,
-) -> Result<DesktopAutostartStatus, &'static str> {
-    crate::native_command_guard::guard(&window)?;
+) -> Result<DesktopAutostartStatus, crate::ipc_error::TauriCommandError> {
+    crate::native_command_guard::guard(&window).map_err(map_autostart_error)?;
     tauri::async_runtime::spawn_blocking(move || set_platform_enabled(enabled))
         .await
-        .map_err(|_| "autostart_unavailable")?
+        .map_err(|_| map_autostart_error("autostart_unavailable"))?
+        .map_err(map_autostart_error)
 }
 
 #[tauri::command]
 pub async fn desktop_autostart_open_settings(
     window: WebviewWindow,
-) -> Result<(), &'static str> {
-    crate::native_command_guard::guard(&window)?;
+) -> Result<(), crate::ipc_error::TauriCommandError> {
+    crate::native_command_guard::guard(&window).map_err(map_autostart_error)?;
     tauri::async_runtime::spawn_blocking(open_platform_settings)
         .await
-        .map_err(|_| "autostart_settings_unavailable")?
+        .map_err(|_| map_autostart_error("autostart_settings_unavailable"))?
+        .map_err(map_autostart_error)
 }
 
 #[cfg(unix)]

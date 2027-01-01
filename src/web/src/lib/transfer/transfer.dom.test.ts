@@ -1128,5 +1128,11 @@ describe("unified outbound transfer actions", () => {
       code: "busy",
       message: "Another share is already open",
     })
+    shareError = { code: "share_failed", message: "Share failed" }
+    expect(await shareOutText({ text: "hello" })).toEqual({
+      status: "error",
+      code: "share_failed",
+      message: "Could not open the system share sheet.",
+    })
   })
 })

@@ -200,8 +200,48 @@ pub fn retire(app: &AppHandle) {
     #[cfg(desktop)]
     let _ = mobile_cancel_id;
 }
+use crate::ipc_error::TauriCommandError;
+
+fn map_file_save_error(message: impl Into<String>) -> TauriCommandError {
+    let msg = message.into();
+    let code = match msg.as_str() {
+        "untrusted_caller" => return TauriCommandError::new("untrusted_caller", "Caller is not trusted"),
+        "busy" => "busy",
+        "Save cancelled" | "cancelled" => "cancelled",
+        "permission_denied" => "permission_denied",
+        "unsupported_media" => "unsupported_media",
+        "unavailable" => "unavailable",
+        "File too large" => "file_too_large",
+        "Save state unavailable" | "Save storage unavailable" => "storage_unavailable",
+        "Share failed" => "share_failed",
+        "invalid_request"
+        | "Invalid file metadata"
+        | "Invalid file link"
+        | "Invalid save chunk"
+        | "File length mismatch"
+        | "Invalid save source"
+        | "Invalid save destination"
+        | "Invalid export receipt"
+        | "Save attempt already used"
+        | "No active save"
+        | "Unknown save attempt" => "invalid_request",
+        _ => "save_failed",
+    };
+    TauriCommandError::new(code, msg)
+}
+
 #[tauri::command]
 pub async fn file_save_begin(
+    window: WebviewWindow,
+    state: State<'_, FileSaveState>,
+    payload: Begin,
+) -> Result<Ack, TauriCommandError> {
+    file_save_begin_inner(window, state, payload)
+        .await
+        .map_err(map_file_save_error)
+}
+
+async fn file_save_begin_inner(
     window: WebviewWindow,
     state: State<'_, FileSaveState>,
     payload: Begin,
@@ -260,6 +300,16 @@ pub async fn file_save_write_chunk(
     window: WebviewWindow,
     state: State<'_, FileSaveState>,
     payload: Chunk,
+) -> Result<Ack, TauriCommandError> {
+    file_save_write_chunk_inner(window, state, payload)
+        .await
+        .map_err(map_file_save_error)
+}
+
+async fn file_save_write_chunk_inner(
+    window: WebviewWindow,
+    state: State<'_, FileSaveState>,
+    payload: Chunk,
 ) -> Result<Ack, String> {
     native_command_guard::guard(&window)?;
     let (mut transfer, generation) = {
@@ -312,6 +362,16 @@ pub async fn file_save_cancel(
     window: WebviewWindow,
     app: AppHandle,
     attempt_id: String,
+) -> Result<(), TauriCommandError> {
+    file_save_cancel_inner(window, app, attempt_id)
+        .await
+        .map_err(map_file_save_error)
+}
+
+async fn file_save_cancel_inner(
+    window: WebviewWindow,
+    app: AppHandle,
+    attempt_id: String,
 ) -> Result<(), String> {
     native_command_guard::guard(&window)?;
     let exporting = {
@@ -336,7 +396,7 @@ pub async fn file_save_commit(
     window: WebviewWindow,
     app: AppHandle,
     payload: Commit,
-) -> Result<Receipt, String> {
+) -> Result<Receipt, TauriCommandError> {
     commit_internal(
         window,
         app,
@@ -345,14 +405,15 @@ pub async fn file_save_commit(
         TransferAction::ShareOut,
     )
     .await
+    .map_err(map_file_save_error)
 }
 
 #[cfg(mobile)]
 #[tauri::command]
 pub fn mobile_transfer_capabilities(
     window: WebviewWindow,
-) -> Result<MobileTransferCapabilities, String> {
-    native_command_guard::guard(&window)?;
+) -> Result<MobileTransferCapabilities, TauriCommandError> {
+    native_command_guard::guard(&window).map_err(map_file_save_error)?;
     Ok(MobileTransferCapabilities {
         save_to_photos: true,
         save_video_to_photos: true,
@@ -371,17 +432,30 @@ pub async fn file_save_commit_action(
     window: WebviewWindow,
     app: AppHandle,
     payload: CommitAction,
-) -> Result<Receipt, String> {
+) -> Result<Receipt, TauriCommandError> {
     let commit = Commit {
         attempt_id: payload.attempt_id,
         bytes: payload.bytes,
     };
-    commit_internal(window, app, commit, payload.action).await
+    commit_internal(window, app, commit, payload.action)
+        .await
+        .map_err(map_file_save_error)
 }
 
 #[cfg(mobile)]
 #[tauri::command]
 pub async fn mobile_share_out_text(
+    window: WebviewWindow,
+    app: AppHandle,
+    payload: ShareTextInput,
+) -> Result<ShareTextReceipt, TauriCommandError> {
+    mobile_share_out_text_inner(window, app, payload)
+        .await
+        .map_err(map_file_save_error)
+}
+
+#[cfg(mobile)]
+async fn mobile_share_out_text_inner(
     window: WebviewWindow,
     app: AppHandle,
     payload: ShareTextInput,
@@ -802,5 +876,21 @@ mod tests {
             session.exporting.as_ref().map(|e| (e.attempt_id.as_str(), e.generation)),
             Some(("00000000-0000-4000-8000-000000000002", 2))
         );
+    }
+
+    #[test]
+    fn maps_file_save_errors_to_stable_tauri_command_error_codes() {
+        assert_eq!(map_file_save_error("untrusted_caller").code, "untrusted_caller");
+        assert_eq!(map_file_save_error("busy").code, "busy");
+        assert_eq!(map_file_save_error("Save cancelled").code, "cancelled");
+        assert_eq!(map_file_save_error("permission_denied").code, "permission_denied");
+        assert_eq!(map_file_save_error("unsupported_media").code, "unsupported_media");
+        assert_eq!(map_file_save_error("File too large").code, "file_too_large");
+        assert_eq!(map_file_save_error("Save storage unavailable").code, "storage_unavailable");
+        assert_eq!(map_file_save_error("Share failed").code, "share_failed");
+        assert_eq!(map_file_save_error("Unknown save attempt").code, "invalid_request");
+        let fallback = map_file_save_error("File write failed");
+        assert_eq!(fallback.code, "save_failed");
+        assert_eq!(fallback.message, "File write failed");
     }
 }

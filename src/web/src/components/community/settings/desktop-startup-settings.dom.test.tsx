@@ -313,6 +313,41 @@ describe("DesktopStartupSettings", () => {
     expect(toggle).toHaveAttribute("aria-checked", "false")
   })
 
+  it("shows localized toast copy for structured TauriCommandError on autostart toggle and open settings", async () => {
+    const user = setupUser()
+    const status = makeStatus({ enabled: false, requiresApproval: true, canOpenOsSettings: true })
+    const controller: DesktopAutostartController = {
+      getStatus: vi.fn(async () => status),
+      setEnabled: vi.fn(async () => {
+        throw { code: "autostart_unavailable", message: "Could not update launch at login right now." }
+      }),
+      openSystemSettings: vi.fn(async () => {
+        throw {
+          code: "autostart_settings_unavailable",
+          message: "Could not open Login Items settings on this platform.",
+        }
+      }),
+    }
+
+    renderWithQuery(<DesktopStartupSettings controller={controller} initialStatus={status} />)
+
+    await user.click(screen.getByTestId(tid.settingsDesktopStartupSwitch))
+    await waitFor(() => {
+      expect(mocks.toastApiError).toHaveBeenCalledWith(
+        null,
+        "Could not update launch at login right now.",
+      )
+    })
+
+    await user.click(screen.getByTestId(tid.settingsDesktopStartupOpenSettings))
+    await waitFor(() => {
+      expect(mocks.toastApiError).toHaveBeenCalledWith(
+        null,
+        "Could not open Login Items settings on this platform.",
+      )
+    })
+  })
+
   it("deduplicates paired visibilitychange and focus events and syncs external OS approval", async () => {
     const initial = makeStatus({
       enabled: false,

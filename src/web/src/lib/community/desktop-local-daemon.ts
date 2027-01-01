@@ -4,7 +4,8 @@ import {
   sanitizeDaemonStartupBootTiming,
   type DesktopBootReceiptTiming,
 } from "./desktop-runtime-boot"
-import { isOutdatedNativeError } from "./native-error"
+import { isOutdatedNativeError, parseTauriCommandError } from "./native-error"
+import { formatTauriCommandErrorCode } from "./native-error-messages"
 import { getSyncedDesktopAccountSnapshot } from "./notifications/desktop-local-bridge"
 
 export type DaemonRuntimeCapability = {
@@ -56,6 +57,7 @@ export type LocalDaemonStartResult = {
   alreadyRunning: boolean
   busy: boolean
   message: string
+  errorCode?: string
   bootTiming?: DesktopBootReceiptTiming
 }
 
@@ -64,6 +66,7 @@ export type LocalDaemonPairResult = {
   success: boolean
   busy: boolean
   message: string
+  errorCode?: string
   machineId: string | null
   bootTiming?: DesktopBootReceiptTiming
 }
@@ -280,13 +283,19 @@ function resolveOwnerInvocationArgs(context?: DesktopDaemonOwnerContext): {
 
 type RawDaemonCmdResult = {
   status?: unknown; success?: unknown; alreadyRunning?: unknown; busy?: unknown;
-  message?: unknown; machineId?: unknown; bootTiming?: unknown;
+  message?: unknown; errorCode?: unknown; machineId?: unknown; bootTiming?: unknown;
 }
 
 function parseDaemonCmdMeta(result: RawDaemonCmdResult | undefined) {
   const bootTiming = sanitizeDaemonStartupBootTiming(result?.bootTiming)
+  const errorCode = typeof result?.errorCode === "string" && result.errorCode.trim()
+    ? result.errorCode.trim()
+    : undefined
+  const rawMessage = typeof result?.message === "string" ? result.message : ""
+  const localized = formatTauriCommandErrorCode(errorCode)
   return {
-    message: typeof result?.message === "string" ? result.message : "",
+    message: localized ?? rawMessage,
+    ...(errorCode ? { errorCode } : {}),
     ...(bootTiming ? { bootTiming } : {}),
   }
 }
@@ -315,12 +324,17 @@ export async function startLocalDaemon(
     return { status, success: status === "started" || status === "already_running", alreadyRunning: status === "already_running", busy: status === "busy", ...parseDaemonCmdMeta(result) }
   } catch (error) {
     if (isOutdatedNativeError(error)) outdatedBinary = true
-    const message = error instanceof Error
-      ? error.message
-      : typeof error === "string"
-        ? error
-        : msg.community_onboarding_desktop_local_reconnect_failed()
-    return { status: "failed", success: false, alreadyRunning: false, busy: false, message }
+    const parsed = parseTauriCommandError(error)
+    const localized = formatTauriCommandErrorCode(parsed.code)
+    const message = localized ?? (parsed.message || msg.community_onboarding_desktop_local_reconnect_failed())
+    return {
+      status: "failed",
+      success: false,
+      alreadyRunning: false,
+      busy: false,
+      message,
+      ...(parsed.code ? { errorCode: parsed.code } : {}),
+    }
   }
 }
 
@@ -430,7 +444,16 @@ export async function pairLocalDaemon(
     return { status, success: status === "started", busy: status === "busy", machineId: pairedMachineId, ...parseDaemonCmdMeta(result) }
   } catch (error) {
     if (isOutdatedNativeError(error)) outdatedBinary = true
-    return { status: "failed", success: false, busy: false, message: error instanceof Error ? error.message : typeof error === "string" ? error : "", machineId: null }
+    const parsed = parseTauriCommandError(error)
+    const localized = formatTauriCommandErrorCode(parsed.code)
+    return {
+      status: "failed",
+      success: false,
+      busy: false,
+      message: localized ?? parsed.message,
+      ...(parsed.code ? { errorCode: parsed.code } : {}),
+      machineId: null,
+    }
   }
 }
 

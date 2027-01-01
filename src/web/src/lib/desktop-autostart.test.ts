@@ -102,6 +102,18 @@ describe("isUnsupportedAutostartCommandError", () => {
     expect(isUnsupportedAutostartCommandError(new Error("Command desktop_autostart_status not allowed"))).toBe(true)
     expect(isUnsupportedAutostartCommandError("unknown command")).toBe(true)
     expect(isUnsupportedAutostartCommandError("autostart_dev_build")).toBe(true)
+    expect(
+      isUnsupportedAutostartCommandError({
+        code: "autostart_dev_build",
+        message: "Launch at login is unavailable in development builds.",
+      }),
+    ).toBe(true)
+    expect(
+      isUnsupportedAutostartCommandError({
+        code: "autostart_unsupported",
+        message: "Launch at login is not supported on this platform.",
+      }),
+    ).toBe(true)
     expect(isUnsupportedAutostartCommandError("autostart_write_failed")).toBe(false)
   })
 })

@@ -66,6 +66,43 @@ describe("desktop-local-daemon localized error messages", () => {
       mocks.tauriInvoke.mockRejectedValueOnce("Custom reconnect string")
       const stringStartError = await startLocalDaemon("cm_1")
       expect(stringStartError.message).toBe("Custom reconnect string")
+
+      mocks.tauriInvoke.mockResolvedValueOnce({
+        status: "failed",
+        success: false,
+        busy: false,
+        errorCode: "pair_timeout",
+        message: "Raw English timeout",
+      })
+      const codedPairResult = await pairLocalDaemon("cmt_valid")
+      expect(codedPairResult.errorCode).toBe("pair_timeout")
+      expect(codedPairResult.message).toBe(msg.errors_ipc_pair_timeout())
+
+      mocks.tauriInvoke.mockResolvedValueOnce({
+        status: "failed",
+        success: false,
+        busy: false,
+        message: "Legacy N-1 pair failure",
+      })
+      const legacyPairResult = await pairLocalDaemon("cmt_valid")
+      expect(legacyPairResult.errorCode).toBeUndefined()
+      expect(legacyPairResult.message).toBe("Legacy N-1 pair failure")
+
+      mocks.tauriInvoke.mockRejectedValueOnce({
+        code: "data_dir_unavailable",
+        message: "Alook local data folder is unavailable.",
+      })
+      const structuredStartErr = await startLocalDaemon("cm_1")
+      expect(structuredStartErr.errorCode).toBe("data_dir_unavailable")
+      expect(structuredStartErr.message).toBe(msg.errors_ipc_data_dir_unavailable())
+
+      mocks.tauriInvoke.mockRejectedValueOnce({
+        code: "account_switched",
+        message: "Active account changed",
+      })
+      const structuredPairErr = await pairLocalDaemon("cmt_valid")
+      expect(structuredPairErr.errorCode).toBe("account_switched")
+      expect(structuredPairErr.message).toBe(msg.errors_ipc_account_switched())
     }
   })
 })

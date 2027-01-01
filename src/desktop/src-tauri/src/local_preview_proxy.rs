@@ -159,20 +159,46 @@ impl LocalPreviewProxyState {
 }
 impl Drop for LocalPreviewProxyState { fn drop(&mut self) { self.close_all_sessions(); } }
 
+fn map_local_preview_error(message: impl Into<String>) -> crate::ipc_error::TauriCommandError {
+    let msg = message.into();
+    if msg == "untrusted_caller" {
+        return crate::ipc_error::TauriCommandError::new("untrusted_caller", "Caller is not trusted");
+    }
+    if msg.starts_with("Too many local preview panels open") {
+        return crate::ipc_error::TauriCommandError::new("local_preview_limit_reached", msg)
+            .with_param("max", MAX_ACTIVE_SESSIONS);
+    }
+    let code = if msg.starts_with("Cannot preview ") {
+        "local_preview_reserved_port"
+    } else if msg == "Unable to reach local server" {
+        "local_preview_unreachable"
+    } else if msg.starts_with("Local preview ") || msg == "Invalid local preview URL" {
+        "local_preview_invalid_url"
+    } else {
+        "local_preview_open_failed"
+    };
+    crate::ipc_error::TauriCommandError::new(code, msg)
+}
+
 #[tauri::command]
 pub async fn local_preview_open(
     window: WebviewWindow, state: State<'_, LocalPreviewProxyState>, target_url: String,
-) -> Result<LocalPreviewSessionInfo, String> {
+) -> Result<LocalPreviewSessionInfo, crate::ipc_error::TauriCommandError> {
     crate::native_command_guard::guard(&window)?;
-    let caller_url = window.url().map_err(|_| "Unable to determine caller window URL".to_string())?;
+    let caller_url = window
+        .url()
+        .map_err(|_| map_local_preview_error("Unable to determine caller window URL"))?;
     let body = extract_annotate_script(SHARED_ANNOTATE_SCRIPT_SOURCE)
-        .map_err(|e| format!("Annotate script unavailable: {e}"))?;
-    state.open_session_with_script(&caller_url, &target_url, body).await
+        .map_err(|e| map_local_preview_error(format!("Annotate script unavailable: {e}")))?;
+    state
+        .open_session_with_script(&caller_url, &target_url, body)
+        .await
+        .map_err(map_local_preview_error)
 }
 #[tauri::command]
 pub async fn local_preview_close(
     window: WebviewWindow, state: State<'_, LocalPreviewProxyState>, session_id: String,
-) -> Result<(), String> {
+) -> Result<(), crate::ipc_error::TauriCommandError> {
     crate::native_command_guard::guard(&window)?;
     state.close_session(&session_id);
     Ok(())

@@ -18,7 +18,7 @@ import {
   type LiveWebVersion,
 } from "../service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "../web-build"
-import { isOutdatedNativeError } from "./native-error"
+import { isOutdatedNativeError, parseTauriCommandError } from "./native-error"
 
 type NativeRuntimeBootPhase =
   | "checking"
@@ -173,15 +173,9 @@ export function primeDesktopShellVersion(): void {
 }
 
 export function classifyBootIpcError(error: unknown): BootIpcFailureReason {
-  const raw =
-    typeof error === "string"
-      ? error
-      : error instanceof Error
-        ? error.message
-        : error && typeof error === "object" && "message" in error && typeof (error as { message?: unknown }).message === "string"
-          ? (error as { message: string }).message
-          : ""
-  const msg = raw.trim()
+  const parsed = parseTauriCommandError(error)
+  const msg = parsed.message.trim()
+  if (parsed.code === "untrusted_caller") return "ipc_acl_denied"
   if (!msg) return "ipc_unknown"
   if (/not\s+allowed\s+by\s+acl|not\s+allowed\s+on\s+any\s+window|\bacl\b|permission\s+denied/i.test(msg)) {
     return "ipc_acl_denied"

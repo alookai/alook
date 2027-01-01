@@ -530,6 +530,36 @@ describe("PairMachineSheet desktop daemon integration", () => {
     expect(mocks.toastError).not.toHaveBeenCalled()
   })
 
+  it("localizes structured TauriCommandError rejections on runtime capability checks", async () => {
+    mocks.invoke.mockRejectedValueOnce({
+      code: "untrusted_caller",
+      message: "Caller is not trusted",
+    })
+    function CapErrorHarness() {
+      const origin = useCommunityMutationOrigin()
+      const source = useCommunityViewSource("cap-err-test", true)
+      const pair = useDesktopMachinePair({
+        enabled: true,
+        mutationKey: ["test-desktop-cap-err"],
+        origin,
+        source,
+        successMessage: "Connecting",
+        errorFallback: "Could not start",
+      })
+      return React.createElement(
+        "p",
+        { role: "alert" },
+        pair.runtimeCapability?.reason ?? "",
+      )
+    }
+    const capView = render(React.createElement(CapErrorHarness))
+    await waitFor(() =>
+      expect(capView.getByRole("alert")).toHaveTextContent(
+        "This desktop action was blocked for security reasons.",
+      ),
+    )
+  })
+
   it("classifies Step 1 WAF failure, hides Ref, mutes Step 2, skips toast, and clears stale token", async () => {
     mocks.isTauri.mockReturnValue(false)
     const setPendingTokenId = vi.fn()

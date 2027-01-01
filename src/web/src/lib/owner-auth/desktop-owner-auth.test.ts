@@ -637,6 +637,16 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
     await expect(deleteMachineReq("u-desk-bad", async () => ({ inventory: { rootKeyId: ROOT_ID } })))
       .rejects.toMatchObject({ code: "OWNER_SIGN_FAILED" })
 
+    runtime.invoke.mockRejectedValueOnce({
+      code: "keychain_locked",
+      message: "[keychain_locked] system keychain locked",
+    })
+    await expect(deleteMachineReq("u-desk-bad", async () => ({ inventory: { rootKeyId: ROOT_ID } })))
+      .rejects.toMatchObject({
+        code: "OWNER_SIGN_FAILED",
+        message: "System keychain is locked. Unlock it and try again.",
+      })
+
     runtime.invoke.mockRejectedValueOnce(new Error("Command owner_auth_sign not found"))
     const resOutdated = await deleteMachineReq("u-desk-bad", async () => ({ inventory: { rootKeyId: ROOT_ID } }))
     expect(resOutdated).toBeDefined()

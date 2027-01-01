@@ -19,6 +19,18 @@ impl TauriCommandError {
             params: None,
         }
     }
+
+    #[cfg(any(desktop, test))]
+    pub fn with_param(
+        mut self,
+        key: impl Into<String>,
+        value: impl Into<serde_json::Value>,
+    ) -> Self {
+        self.params
+            .get_or_insert_with(BTreeMap::new)
+            .insert(key.into(), value.into());
+        self
+    }
 }
 
 impl fmt::Display for TauriCommandError {
@@ -35,7 +47,11 @@ impl std::error::Error for TauriCommandError {}
 
 impl From<&'static str> for TauriCommandError {
     fn from(code: &'static str) -> Self {
-        Self::new(code, code)
+        let message = match code {
+            "untrusted_caller" => "Caller is not trusted",
+            _ => code,
+        };
+        Self::new(code, message)
     }
 }
 
@@ -65,15 +81,10 @@ mod tests {
 
     #[test]
     fn serializes_and_deserializes_with_optional_params() {
-        let mut params = BTreeMap::new();
-        params.insert("maxBytes".to_string(), json!(10_485_760));
-        params.insert("retryable".to_string(), json!(false));
-        params.insert("scope".to_string(), json!("desktop"));
-        let err = TauriCommandError {
-            code: "image_too_large".to_string(),
-            message: "Image exceeds the desktop limit".to_string(),
-            params: Some(params),
-        };
+        let err = TauriCommandError::new("image_too_large", "Image exceeds the desktop limit")
+            .with_param("maxBytes", 10_485_760)
+            .with_param("retryable", false)
+            .with_param("scope", "desktop");
         let encoded = serde_json::to_string(&err).unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&encoded).unwrap(),
@@ -109,9 +120,11 @@ mod tests {
             from_str,
             TauriCommandError {
                 code: "untrusted_caller".to_string(),
-                message: "untrusted_caller".to_string(),
+                message: "Caller is not trusted".to_string(),
                 params: None,
             }
         );
+        let from_other = TauriCommandError::from("busy");
+        assert_eq!(from_other, TauriCommandError::new("busy", "busy"));
     }
 }

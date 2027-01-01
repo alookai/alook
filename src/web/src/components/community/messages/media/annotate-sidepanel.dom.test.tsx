@@ -348,6 +348,18 @@ describe("LocalhostSidepanelPane", () => {
     fireEvent.click(view.getAllByRole("button", { name: "Open preview" }).at(-1)!)
     await expectAlert("Couldn't reach this local app.")
 
+    m.invoke.mockRejectedValueOnce({
+      code: "local_preview_limit_reached",
+      message: "Too many local preview panels open (max 32)",
+    })
+    clickBtn("Retry")
+    await expectAlert("Too many local preview panels are open. Close one and try again.")
+    expect(m.track).toHaveBeenCalledWith(expect.objectContaining({
+      name: "local_preview.open",
+      outcome: "error",
+      errorCode: "local_preview_limit_reached",
+    }))
+
     let resolveLate!: (s: ReturnType<typeof makeSession>) => void
     m.invoke.mockImplementationOnce(() => new Promise((r) => { resolveLate = r }))
     clickBtn("Retry")

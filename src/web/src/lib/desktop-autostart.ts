@@ -1,4 +1,5 @@
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared/mode"
+import { isOutdatedNativeError, parseTauriCommandError } from "@/lib/community/native-error"
 
 export interface DesktopAutostartStatus {
   supported: boolean
@@ -52,13 +53,12 @@ export function parseDesktopAutostartStatus(raw: unknown): DesktopAutostartStatu
 }
 
 export function isUnsupportedAutostartCommandError(error: unknown): boolean {
-  const message =
-    error instanceof Error
-      ? error.message
-      : typeof error === "string"
-        ? error
-        : ""
-  return UNSUPPORTED_COMMAND_RE.test(message)
+  if (isOutdatedNativeError(error)) return true
+  const parsed = parseTauriCommandError(error)
+  if (parsed.code === "autostart_unsupported" || parsed.code === "autostart_dev_build") {
+    return true
+  }
+  return UNSUPPORTED_COMMAND_RE.test(parsed.message)
 }
 
 export const defaultDesktopAutostartController: DesktopAutostartController = {

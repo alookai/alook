@@ -114,6 +114,8 @@ pub struct LocalDaemonStartResult {
     pub busy: bool,
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_timing: Option<crate::daemon_coordinator::DaemonStartupBootTiming>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_stage: Option<String>,
@@ -121,15 +123,61 @@ pub struct LocalDaemonStartResult {
     pub credential_delivered: bool,
 }
 
+fn error_code_for_start_stage(stage: Option<&str>) -> &'static str {
+    match stage {
+        Some("data_dir_unavailable") => "data_dir_unavailable",
+        Some("discovery_unknown") => "discovery_unknown",
+        Some("account_changed") => "account_switched",
+        _ => "daemon_start_failed",
+    }
+}
+
 impl From<LocalDaemonStartOutcome> for LocalDaemonStartResult {
     fn from(outcome: LocalDaemonStartOutcome) -> Self {
-        let (status, success, already_running, busy, message, boot_timing, failure_stage, credential_delivered) = match outcome {
-            LocalDaemonStartOutcome::Started { message, boot_timing } => ("started", true, false, false, message, boot_timing, None, false),
-            LocalDaemonStartOutcome::AlreadyRunning { message } => ("already_running", true, true, false, message, None, None, false),
-            LocalDaemonStartOutcome::Busy { message } => ("busy", false, false, true, message, None, Some("busy".into()), false),
-            LocalDaemonStartOutcome::Failed { message, failure_stage, credential_delivered } => ("failed", false, false, false, message, None, failure_stage, credential_delivered),
+        let (
+            status,
+            success,
+            already_running,
+            busy,
+            message,
+            error_code,
+            boot_timing,
+            failure_stage,
+            credential_delivered,
+        ) = match outcome {
+            LocalDaemonStartOutcome::Started { message, boot_timing } => {
+                ("started", true, false, false, message, None, boot_timing, None, false)
+            }
+            LocalDaemonStartOutcome::AlreadyRunning { message } => {
+                ("already_running", true, true, false, message, None, None, None, false)
+            }
+            LocalDaemonStartOutcome::Busy { message } => (
+                "busy",
+                false,
+                false,
+                true,
+                message,
+                Some("daemon_busy".into()),
+                None,
+                Some("busy".into()),
+                false,
+            ),
+            LocalDaemonStartOutcome::Failed { message, failure_stage, credential_delivered } => {
+                let code = error_code_for_start_stage(failure_stage.as_deref()).to_string();
+                ("failed", false, false, false, message, Some(code), None, failure_stage, credential_delivered)
+            }
         };
-        Self { status: status.into(), success, already_running, busy, message, boot_timing, failure_stage, credential_delivered }
+        Self {
+            status: status.into(),
+            success,
+            already_running,
+            busy,
+            message,
+            error_code,
+            boot_timing,
+            failure_stage,
+            credential_delivered,
+        }
     }
 }
 
@@ -768,8 +816,33 @@ pub(crate) fn cleanup_deleted_local_machine_with<F: FnMut(u32) -> ProcessLivenes
     cleanup_deleted_local_machine_with_ops(base_dir, machine_id, active_owner, expected_server_url, expected_ws_url, STALE_CLEANUP_LOCK_AGE, probe, remove_regular_file_checked)
 }
 
+fn map_local_machine_error(
+    message: impl Into<String>,
+) -> crate::ipc_error::TauriCommandError {
+    let msg = message.into();
+    if msg == "untrusted_caller" {
+        return crate::ipc_error::TauriCommandError::new("untrusted_caller", "Caller is not trusted");
+    }
+    let lower = msg.to_ascii_lowercase();
+    let code = if msg.starts_with("[account_switched]")
+        || lower.contains("active account")
+        || lower.contains("account changed")
+    {
+        "account_switched"
+    } else if msg == "Alook local data folder is unavailable." {
+        "data_dir_unavailable"
+    } else if lower.contains("machine identity") {
+        "invalid_machine_id"
+    } else {
+        "daemon_start_failed"
+    };
+    crate::ipc_error::TauriCommandError::new(code, msg)
+}
+
 #[tauri::command]
-pub async fn daemon_local_machines(window: tauri::WebviewWindow) -> Result<LocalDaemonDiscoveryResponse, String> {
+pub async fn daemon_local_machines(
+    window: tauri::WebviewWindow,
+) -> Result<LocalDaemonDiscoveryResponse, crate::ipc_error::TauriCommandError> {
     crate::native_command_guard::guard(&window)?;
     let data_dir = crate::local_bridge::resolve_daemon_data_dir();
     let (server_url, ws_url) = crate::app_origin::daemon_endpoints(crate::app_origin::is_dev_mode());
@@ -781,6 +854,22 @@ pub async fn daemon_local_machines(window: tauri::WebviewWindow) -> Result<Local
 
 #[tauri::command]
 pub async fn daemon_cleanup_deleted_local_machine(
+    window: tauri::WebviewWindow,
+    machine_id: String,
+    expected_owner_user_id: Option<String>,
+    auth_generation: Option<u64>,
+) -> Result<DeletedLocalMachineCleanupResult, crate::ipc_error::TauriCommandError> {
+    daemon_cleanup_deleted_local_machine_inner(
+        window,
+        machine_id,
+        expected_owner_user_id,
+        auth_generation,
+    )
+    .await
+    .map_err(map_local_machine_error)
+}
+
+async fn daemon_cleanup_deleted_local_machine_inner(
     window: tauri::WebviewWindow, machine_id: String, expected_owner_user_id: Option<String>, auth_generation: Option<u64>,
 ) -> Result<DeletedLocalMachineCleanupResult, String> {
     crate::native_command_guard::guard(&window)?;
@@ -813,6 +902,24 @@ pub async fn daemon_cleanup_deleted_local_machine(
 
 #[tauri::command]
 pub async fn daemon_start_local(
+    window: tauri::WebviewWindow,
+    machine_id: String,
+    expected_owner_user_id: Option<String>,
+    auth_generation: Option<u64>,
+    coordinator: tauri::State<'_, crate::daemon_coordinator::DaemonCoordinatorState>,
+) -> Result<LocalDaemonStartResult, crate::ipc_error::TauriCommandError> {
+    daemon_start_local_inner(
+        window,
+        machine_id,
+        expected_owner_user_id,
+        auth_generation,
+        coordinator,
+    )
+    .await
+    .map_err(map_local_machine_error)
+}
+
+async fn daemon_start_local_inner(
     window: tauri::WebviewWindow,
     machine_id: String,
     expected_owner_user_id: Option<String>,
@@ -1780,5 +1887,45 @@ mod tests {
         std::fs::remove_file(&pid_path).unwrap();
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn serializes_local_daemon_start_result_error_code_and_maps_ipc_errors() {
+        let started: LocalDaemonStartResult = LocalDaemonStartOutcome::Started {
+            message: "This computer is connected.".into(),
+            boot_timing: None,
+        }
+        .into();
+        let started_json = serde_json::to_value(&started).unwrap();
+        assert!(started_json.get("errorCode").is_none());
+        assert_eq!(started_json["message"], "This computer is connected.");
+
+        let busy: LocalDaemonStartResult = LocalDaemonStartOutcome::Busy {
+            message: "Already pairing.".into(),
+        }
+        .into();
+        let busy_json = serde_json::to_value(&busy).unwrap();
+        assert_eq!(busy_json["errorCode"], "daemon_busy");
+        assert_eq!(busy_json["message"], "Already pairing.");
+
+        let failed: LocalDaemonStartResult =
+            LocalDaemonStartOutcome::failed("Data dir missing", "data_dir_unavailable", false).into();
+        let failed_json = serde_json::to_value(&failed).unwrap();
+        assert_eq!(failed_json["errorCode"], "data_dir_unavailable");
+        assert_eq!(failed_json["message"], "Data dir missing");
+
+        assert_eq!(map_local_machine_error("untrusted_caller").code, "untrusted_caller");
+        assert_eq!(
+            map_local_machine_error("invalid Community machine identity").code,
+            "invalid_machine_id"
+        );
+        assert_eq!(
+            map_local_machine_error("[account_switched] active account changed").code,
+            "account_switched"
+        );
+        assert_eq!(
+            map_local_machine_error("Alook local data folder is unavailable.").code,
+            "data_dir_unavailable"
+        );
     }
 }
