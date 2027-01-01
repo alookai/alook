@@ -87,6 +87,14 @@ export function enterStable(agent: AgentState, status: "running" | "idle"): void
   agent.stoppingSince = null;
 }
 
+export function isReturnedFifoBarrier(message: AgentMsg): boolean {
+  return message.preparedInput?.delivery === "next_turn" && message.delivery !== "next_turn";
+}
+
+function isNextTurnDelivery(message: AgentMsg): boolean {
+  return (message.delivery ?? message.preparedInput?.delivery) === "next_turn";
+}
+
 export function drainInbox(agent: AgentState): AgentMsg[] {
   const seenIds = new Set<string>();
   const unique: AgentMsg[] = [];
@@ -97,10 +105,12 @@ export function drainInbox(agent: AgentState): AgentMsg[] {
     if (m.includeWakeFooter) {
       if (keptUnreadWakeIndex !== -1) {
         const kept = unique[keptUnreadWakeIndex]!;
-        unique[keptUnreadWakeIndex] = {
-          ...kept,
-          ...(m.unreadLaunchId ? { unreadLaunchId: m.unreadLaunchId } : {}),
-        };
+        unique[keptUnreadWakeIndex] = !isNextTurnDelivery(m) && isNextTurnDelivery(kept)
+          ? m
+          : {
+              ...kept,
+              ...(m.unreadLaunchId ? { unreadLaunchId: m.unreadLaunchId } : {}),
+            };
         continue;
       }
       keptUnreadWakeIndex = unique.length;
@@ -109,6 +119,18 @@ export function drainInbox(agent: AgentState): AgentMsg[] {
   }
   agent.inbox = [];
   return unique;
+}
+
+export function drainImmediateWhenBusy(agent: AgentState): AgentMsg[] {
+  const drained = drainInbox(agent);
+  const immediate: AgentMsg[] = [];
+  const deferred: AgentMsg[] = [];
+  for (const m of drained) {
+    if (isNextTurnDelivery(m)) deferred.push(m);
+    else immediate.push(m);
+  }
+  agent.inbox = deferred;
+  return immediate;
 }
 
 export function cloneAgent(a: AgentState): AgentState {

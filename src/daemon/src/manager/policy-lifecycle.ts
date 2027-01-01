@@ -7,10 +7,12 @@ import type {
 import {
   cloneAgent,
   commit,
+  drainImmediateWhenBusy,
   drainInbox,
   enterStable,
   hasRealWork,
   interruptedTurnMessage,
+  isReturnedFifoBarrier,
   leaseIsWorking,
   mutate,
   recoveryEffects,
@@ -45,9 +47,10 @@ export function onWake(state: ManagerState, agentId: string, message: AgentMsg):
   }
 
   if (agent.status === "running") {
-    if (leaseIsWorking(agent.execution.lease) && agent.inbox.some((queued) => queued.preparedInput?.delivery === "next_turn")) return commit(state, agent, []);
-    const messages = drainInbox(agent);
-    const mode = leaseIsWorking(agent.execution.lease) || agent.pendingAdmissions.length > 0 ? "busy" : "idle";
+    const busy = leaseIsWorking(agent.execution.lease) || agent.pendingAdmissions.length > 0;
+    if (busy && agent.inbox.some(isReturnedFifoBarrier)) return commit(state, agent, []);
+    const messages = busy ? drainImmediateWhenBusy(agent) : drainInbox(agent);
+    const mode = busy ? "busy" : "idle";
     if (mode === "idle") agent.pendingRealWork = agent.pendingRealWork || hasRealWork(messages);
     return commit(state, agent, messages.map((queued) => ({ type: "send", agentId, message: queued, mode })));
   }
@@ -64,8 +67,9 @@ export function onSpawned(
   const agent = cloneAgent(existing);
   enterStable(agent, "running");
   syncExecutionProjection(agent);
-  const mode = leaseIsWorking(agent.execution.lease) || agent.pendingAdmissions.length > 0 ? "busy" : "idle";
-  const messages = drainInbox(agent);
+  const busy = leaseIsWorking(agent.execution.lease) || agent.pendingAdmissions.length > 0;
+  const mode = busy ? "busy" : "idle";
+  const messages = busy ? drainImmediateWhenBusy(agent) : drainInbox(agent);
   syncRecoveryAttempted(agent, messages);
   if (mode === "idle" && messages.length > 0) {
     agent.pendingRealWork = agent.pendingRealWork || hasRealWork(messages);
@@ -74,6 +78,7 @@ export function onSpawned(
     !leaseIsWorking(agent.execution.lease)
     && agent.pendingAdmissions.length === 0
     && messages.length === 0
+    && agent.inbox.length === 0
     && agent.idleSince === null
   ) {
     agent.idleSince = event.nowMs ?? Date.now();

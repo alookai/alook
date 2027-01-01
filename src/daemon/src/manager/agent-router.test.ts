@@ -2089,4 +2089,72 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     expect(stopResolved).toBe(true);
     expect(stoppedAcks).toEqual([{ agentId: "bot-stop", status: "ok" }]);
   });
+
+  it("routes non-direct agent:wake with delivery:'next_turn', acks ok without no-effect info noise, and keeps DM/direct/legacy immediate", async () => {
+    const delivered: Array<{ agentId: string; msg: Record<string, unknown> }> = [];
+    const wakeAcks: Array<Record<string, unknown>> = [];
+    const infoLogs: string[] = [];
+    let listener: ((cmd: HostCommand) => void | Promise<void>) | undefined;
+    const router = new AgentRouter({
+      manager: {
+        register: vi.fn(),
+        deliver: vi.fn((agentId: string, msg: Record<string, unknown>) => {
+          delivered.push({ agentId, msg });
+          return { delivered: true, effects: [] };
+        }),
+        liveSessionReports: () => [],
+        liveAgentActivities: () => [],
+        snapshot: () => ({ agents: {} }),
+      } as never,
+      channel: {
+        onCommand: (cb: (cmd: HostCommand) => void | Promise<void>) => { listener = cb; },
+        reportReady: vi.fn(async () => {}),
+        reportWakeAck: vi.fn(async (ack) => { wakeAcks.push(ack); }),
+      } as never,
+      logger: {
+        debug: vi.fn(),
+        info: vi.fn((msg: string) => { infoLogs.push(msg); }),
+        warn: vi.fn(),
+        error: vi.fn(),
+      } as never,
+      runtimeReport: [{ id: "codex" }],
+    });
+    await router.start();
+
+    await listener!({
+      type: "agent:wake",
+      agentId: "bot-1",
+      launchId: "l-plain",
+      config: DEFAULT_CFG,
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 1, direct: false },
+    });
+    expect(delivered[0]?.msg.delivery).toBe("next_turn");
+    expect(wakeAcks[0]).toEqual({ agentId: "bot-1", launchId: "l-plain", status: "ok" });
+    expect(infoLogs.filter((m) => m.includes("produced no effect"))).toHaveLength(0);
+
+    await listener!({
+      type: "agent:wake",
+      agentId: "bot-1",
+      launchId: "l-mention",
+      config: DEFAULT_CFG,
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 2, direct: true },
+    });
+    await listener!({
+      type: "agent:wake",
+      agentId: "bot-1",
+      launchId: "l-dm",
+      config: DEFAULT_CFG,
+      unreadNotice: { kind: "unread_notice", channel: "/.dm/owner#0001", latestSeq: 3, direct: false },
+    });
+    await listener!({
+      type: "agent:wake",
+      agentId: "bot-1",
+      launchId: "l-legacy",
+      config: DEFAULT_CFG,
+      unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 4 },
+    });
+    expect(delivered[1]?.msg.delivery).toBeUndefined();
+    expect(delivered[2]?.msg.delivery).toBeUndefined();
+    expect(delivered[3]?.msg.delivery).toBeUndefined();
+  });
 });

@@ -41,6 +41,7 @@ export function prepareDelivery(
       kind: "user",
       text: stampNow(host, withFooter(host, message.text, message.includeWakeFooter), agentId),
       sequence: message.seq,
+      ...(message.delivery ? { delivery: message.delivery } : {}),
     },
   };
 }

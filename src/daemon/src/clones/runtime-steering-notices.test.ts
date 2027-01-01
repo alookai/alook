@@ -360,11 +360,11 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       session.emit({ type: "turn_started" });
       await new Promise((r) => setTimeout(r, 10));
 
-      // Steer A (200k compliance reminder) commits; Steer B (chat steer) enters in-flight.
-      session.emit({ type: "token_usage", usage: { input: 200_000, output: 0, cache: 0 } });
+      // Steer A (root) commits; Steer B (side thread — independent cursor) enters in-flight.
+      sendMain(clone.handle, "steer A");
       await vi.waitFor(() => expect(sent).toHaveLength(2));
-      expect(sent[1]).toContain("[Memory Compliance Reminder] 200k new tokens");
-      sendMain(clone.handle, "steer B");
+      expect(sent[1]).toContain("steer A");
+      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: 1, text: `@${clone.handle} steer B` });
       await vi.waitFor(() => expect(sent).toHaveLength(3));
 
       // While Steer B is in-flight, an unrelated commandId must NOT corrupt Steer B,
@@ -385,7 +385,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       resolveSteerB({ delivered: true });
       session.emit({ type: "turn_completed" });
       await vi.waitFor(() => expect(sent).toHaveLength(4));
-      expect(sent[3]).toContain("[Memory Compliance Reminder] 200k new tokens");
+      expect(sent[3]).toContain("steer A");
       expect(sent[3]).not.toContain("steer B");
 
       // Unmatched stale commandId after settle must NOT revert cmd-B.
@@ -393,6 +393,56 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       session.emit({ type: "turn_completed" });
       await new Promise((r) => setTimeout(r, 20));
       expect(sent).toHaveLength(4);
+    } finally {
+      await runtime.closeAll();
+    }
+  });
+
+  it("defers clone 200k compliance reminder to next fresh prompt turn even on midTurnDelivery:'steer' backends (never mid-turn steers)", async () => {
+    const tokenTelemetry: Array<{ surface: string; target: string; outcome: string; value: number }> = [];
+    const { runtime, sessions, sendMain } = createTestRuntime("alook-rt-compliance-next-turn-", {
+      midTurnDelivery: "steer",
+      runtimeOpts: {
+        onMemoryTokenTelemetry: (ev) => tokenTelemetry.push(ev),
+      },
+    });
+
+    try {
+      const clone = await runtime.createClone("bot-1", "Steerable compliance worker");
+      sendMain(clone.handle, "turn one");
+      await vi.waitFor(() => expect(sessions[0]!.sentInputs).toHaveLength(1));
+      sessions[0]!.emit({ type: "turn_started" });
+      await new Promise((r) => setTimeout(r, 10));
+
+      // Crossing 200k mid-turn must NOT mid-turn steer the clone.
+      sessions[0]!.emit({ type: "token_usage", usage: { input: 200_000, output: 0, cache: 0 } });
+      await new Promise((r) => setTimeout(r, 25));
+      expect(sessions[0]!.sentInputs).toHaveLength(1);
+      expect(tokenTelemetry).toHaveLength(0);
+
+      // An unrelated mid-turn chat steer must stay clean (no compliance reminder injected mid-turn).
+      sendMain(clone.handle, "urgent pivot");
+      await vi.waitFor(() => expect(sessions[0]!.sentInputs).toHaveLength(2));
+      expect(sessions[0]!.sentInputs[1]!.steer).toBe(true);
+      expect(sessions[0]!.sentInputs[1]!.text).toContain("urgent pivot");
+      expect(sessions[0]!.sentInputs[1]!.text).not.toContain("[Memory Compliance Reminder]");
+      expect(tokenTelemetry).toHaveLength(0);
+
+      // Turn completes idle with no unread -> must NOT wake an idle clone solely for compliance.
+      sessions[0]!.emit({ type: "turn_completed" });
+      await new Promise((r) => setTimeout(r, 25));
+      expect(sessions[0]!.sentInputs).toHaveLength(2);
+
+      // Next fresh prompt turn prepends the compliance reminder cleanly and emits target:'prepend' on accept.
+      sendMain(clone.handle, "turn two");
+      await vi.waitFor(() => expect(sessions[0]!.sentInputs).toHaveLength(3));
+      expect(sessions[0]!.sentInputs[2]!.steer).toBe(false);
+      expect(sessions[0]!.sentInputs[2]!.text).toContain("[Memory Compliance Reminder] 200k new tokens");
+      expect(sessions[0]!.sentInputs[2]!.text).toContain("turn two");
+      sessions[0]!.emit({ type: "turn_started" });
+      await vi.waitFor(() => expect(tokenTelemetry).toEqual([
+        { surface: "clone", target: "prepend", outcome: "ok", value: 200 },
+      ]));
     } finally {
       await runtime.closeAll();
     }

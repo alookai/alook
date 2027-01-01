@@ -5740,7 +5740,7 @@ const opEvent = (
 ) => ({ kind: "operation", name, surface, target, outcome: "ok", value, ...extra });
 
 describe("running liveness reminder integration", () => {
-  it("steers a running main bot every 30m without JIT inbox/pull, ignores /.local/clones, resets on 2xx cloud send, emits WAE telemetry, and cancels on agent:stop", async () => {
+  it("defers busy-parent 30m reminder to turn end without JIT inbox/pull, cancels on 2xx cloud send or failed turn, emits WAE telemetry, and cancels on agent:stop", async () => {
     const inboxPullUrls: string[] = [];
     const recordedOpEvents = captureOpTelemetry();
     await withUpstream(() => ({ json: { ok: true, id: "msg_1", seq: 42 } }), async (upstream) => {
@@ -5748,6 +5748,7 @@ describe("running liveness reminder integration", () => {
         botId: "bot_live",
         name: "LiveBot",
         discriminator: "1001",
+        emitTurnStartedOnSend: true,
         serverUrl: upstream.url,
         passthroughProxyUrl: upstream.url,
         routes: [["/inbox/pull", (url) => {
@@ -5768,30 +5769,49 @@ describe("running liveness reminder integration", () => {
         })).status).toBe(200);
         expect(t1.cancelled).toBe(false);
 
+        // 30m timer fires mid-turn -> deferred (0 mid-turn steer), flushes on turn end with fresh elapsed duration.
         h.fireAt(30 * 60_000);
+        await drainEventTasks();
+        expect(h.livenessDeliveries()).toHaveLength(0);
+        h.clock.setNow(35 * 60_000);
+        await h.endTurn();
         await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(1));
-        expect(h.livenessDeliveries()[0]!.text).toContain("30 minutes");
+        expect(h.livenessDeliveries()[0]!.text).toContain("35 minutes");
         expect(h.livenessDeliveries()[0]!.text).not.toContain("alook inbox pull");
         expect(inboxPullUrls).toHaveLength(0);
 
+        // Next 30m latches during liveness turn, then cancels if bot sends a cloud update before turn end.
         await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
-        h.fireAt(60 * 60_000);
-        await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(2));
-        expect(h.livenessDeliveries()[1]!.text).toContain("1 hour");
-
-        await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
-        const beforeCloud = h.clock.activeTimers()[0]!;
+        h.fireAt(65 * 60_000);
+        await drainEventTasks();
+        expect(h.livenessDeliveries()).toHaveLength(1);
         h.clock.setNow(70 * 60_000);
         expect((await h.postMain("/api/community/channels/ch_1/messages", {
           channel: "/demo#1234/general",
           content: { text: "progress sync" },
         })).status).toBe(200);
-        expect(beforeCloud.cancelled).toBe(true);
+        await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
 
+        // 30m silent after outbound update -> latches, then flushes on turn end as reminder #1 ("30 minutes").
         h.fireAt(100 * 60_000);
-        await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(3));
-        expect(h.livenessDeliveries()[2]!.text).toContain("30 minutes");
+        await drainEventTasks();
+        expect(h.livenessDeliveries()).toHaveLength(1);
+        await h.endTurn();
+        await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(2));
+        expect(h.livenessDeliveries()[1]!.text).toContain("30 minutes");
 
+        // Errored turn cancels a latched pending liveness reminder instead of waking the bot.
+        await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
+        h.fireAt(130 * 60_000);
+        await drainEventTasks();
+        await emitFailedTurn(h.mainSessions[0]!);
+        await drainEventTasks();
+        expect(h.livenessDeliveries()).toHaveLength(2);
+        expect(h.clock.activeTimers()).toHaveLength(0);
+
+        // Starting another turn arms a fresh timer which cancels on agent:stop.
+        h.event("restart work", "launch_live_2");
+        await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
         const beforeStop = h.clock.activeTimers()[0]!;
         h.stopBot();
         await vi.waitFor(() => expect(beforeStop.cancelled).toBe(true));
@@ -5799,9 +5819,8 @@ describe("running liveness reminder integration", () => {
 
         await h.daemon.stop();
         expect(recordedOpEvents.filter((e) => e.name === "daemon.liveness_reminder")).toEqual([
-          opEvent("daemon.liveness_reminder", "bot", "steer", 1, { durationMs: 30 * 60_000 }),
-          opEvent("daemon.liveness_reminder", "bot", "steer", 2, { durationMs: 60 * 60_000 }),
-          opEvent("daemon.liveness_reminder", "bot", "steer", 1, { durationMs: 30 * 60_000 }),
+          opEvent("daemon.liveness_reminder", "bot", "next_turn", 1, { durationMs: 35 * 60_000 }),
+          opEvent("daemon.liveness_reminder", "bot", "next_turn", 1, { durationMs: 30 * 60_000 }),
         ]);
       });
     });
@@ -5860,12 +5879,19 @@ describe("running liveness reminder integration", () => {
       h.event("boot", "launch_cold");
       await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
 
+      const { createRes, msgRes } = await h.spawnClone("background", "keep running");
+      expect(createRes.status).toBe(200);
+      expect(msgRes.status).toBe(200);
+      await vi.waitFor(() => expect(h.cloneSessions).toHaveLength(1));
+      await h.endTurn();
+
       vi.spyOn(AgentProcessManager.prototype, "hasLiveSession")
         .mockReturnValueOnce(false);
       h.fireAt(30 * 60_000);
       await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(1));
 
       await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
+      await h.endTurn();
       vi.spyOn(AgentProcessManager.prototype, "deliver").mockImplementationOnce(() => {
         throw new Error("deliver boom");
       });
@@ -5904,15 +5930,23 @@ describe("running liveness reminder integration", () => {
   });
 
   it(
-    "marks liveness reminders ephemeral across live and idle-parent delivery while preserving idle-parent wake",
+    "marks liveness reminders ephemeral across turn-end and idle-parent delivery while preserving idle-parent wake",
     async () => {
-      await withReminderDaemon({ botId: "bot_eph_live", name: "EphBot", discriminator: "3005" }, async (h) => {
+      await withReminderDaemon({
+        botId: "bot_eph_live",
+        name: "EphBot",
+        discriminator: "3005",
+        emitTurnStartedOnSend: true,
+      }, async (h) => {
         h.event("start task", "launch_eph_live");
         await vi.waitFor(() => expect(h.mainSessions).toHaveLength(1));
         await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
 
         const deliverSpy = vi.spyOn(AgentProcessManager.prototype, "deliver");
         h.fireAt(30 * 60_000);
+        await drainEventTasks();
+        expect(h.livenessDeliveries()).toHaveLength(0);
+        await h.endTurn();
         await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(1));
         const liveCall = deliverSpy.mock.calls.find(([, msg]) => msg.id?.includes(":liveness:"));
         expect(liveCall?.[1]?.ephemeral).toBe(true);
@@ -5921,6 +5955,7 @@ describe("running liveness reminder integration", () => {
         await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
         vi.spyOn(AgentProcessManager.prototype, "hasLiveSession").mockReturnValueOnce(false);
         h.fireAt(60 * 60_000);
+        await h.endTurn();
         await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(2));
         const fallbackCall = deliverSpy.mock.calls.find(([, msg]) => msg.id?.includes(":liveness:"));
         expect(fallbackCall?.[1]?.ephemeral).toBe(true);
@@ -6225,7 +6260,7 @@ describe("memory token reminder integration", () => {
     },
   );
 
-  it("steers a busy steerable local clone immediately at 200k tokens and preserves reminder if steer_returned bounces it", async () => {
+  it("defers 200k compliance reminder on a busy steerable local clone until next fresh prompt turn (never mid-turn steers)", async () => {
     await withReminderDaemon({
       botId: "bot_tok_steer",
       name: "SteerBot",
@@ -6241,19 +6276,26 @@ describe("memory token reminder integration", () => {
       await vi.waitFor(() => expect(h.cloneSessions).toHaveLength(1));
       await vi.waitFor(() => expect(h.cloneDelivered).toHaveLength(1));
 
+      // Crossing 200k mid-turn must NOT steer the busy clone.
       await emitTokenUsage(h.cloneSessions[0]!, { input: 200_000, output: 0, cache: 0 });
-      await vi.waitFor(() => expect(h.cloneDelivered).toHaveLength(2));
-      expect(h.cloneDelivered[1]!.text).toContain("[Memory Compliance Reminder] 200k new tokens in this session.");
+      await drainEventTasks();
+      expect(h.cloneDelivered).toHaveLength(1);
 
-      await h.cloneSessions[0]!.fire("agent_event", {
-        type: "command_returned",
-        input: { commandId: h.cloneDelivered[1]!.id },
-        reason: "turn_ending",
-      });
+      // A chat steer while busy stays clean (no compliance reminder injected mid-turn).
+      expect((await h.postMain("/__alook/local/clones/messages", {
+        channel: "/.local/clones",
+        text: `@${cloneHandle} urgent mid-turn check`,
+      })).status).toBe(200);
+      await vi.waitFor(() => expect(h.cloneDelivered).toHaveLength(2));
+      expect(h.cloneDelivered[1]!.text).toContain("urgent mid-turn check");
+      expect(h.cloneDelivered[1]!.text).not.toContain("[Memory Compliance Reminder]");
+
+      // Turn finishes -> idle clone is NOT woken solely for compliance.
       await h.endCloneTurn();
       await drainEventTasks();
       expect(h.cloneDelivered).toHaveLength(2);
 
+      // Next fresh prompt turn prepends [Memory Compliance Reminder] cleanly.
       expect((await h.postMain("/__alook/local/clones/messages", {
         channel: "/.local/clones",
         text: `@${cloneHandle} follow-up`,

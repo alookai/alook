@@ -111,13 +111,22 @@ export function onAdmissionSettled(
     && agent.status === "running"
     && !agent.turnActive
     && !agent.resetting
-    && !sessionBlocksIdleCleanup(agent)
     && agent.pendingAdmissions.length === 0
-    && agent.inbox.length === 0
-    && agent.idleSince === null
-    && event.nowMs !== undefined
   ) {
-    agent.idleSince = event.nowMs;
+    if (agent.inbox.length > 0) {
+      const messages = drainInbox(agent);
+      syncRecoveryAttempted(agent, messages);
+      agent.pendingRealWork = agent.pendingRealWork || hasRealWork(messages);
+      return commit(state, agent, messages.map((queued) => ({
+        type: "send" as const,
+        agentId: event.agentId,
+        message: queued,
+        mode: "idle" as const,
+      })));
+    }
+    if (!sessionBlocksIdleCleanup(agent) && agent.idleSince === null && event.nowMs !== undefined) {
+      agent.idleSince = event.nowMs;
+    }
   }
   return commit(
     state,

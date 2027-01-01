@@ -66,6 +66,27 @@ describe("DaemonGateway permanent anti-regression contracts", () => {
       expect(denied.policy).toBe("unknown_denied");
       expect(denied.code).toBe("OWNER_SIG_REQUIRED");
     }
+
+    for (const direct of [false, true] as const) {
+      const gated = ingress.gateWsCommand({
+        type: "agent:wake",
+        agentId: "bot_1",
+        launchId: `l-${String(direct)}`,
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        unreadNotice: {
+          kind: "unread_notice",
+          channel: "/srv#1/general",
+          latestSeq: 9,
+          channelName: "Private Title",
+          direct,
+        },
+      } as HostCommand);
+      expect(gated.ok).toBe(true);
+      if (gated.ok && gated.command.type === "agent:wake") {
+        expect(gated.command.unreadNotice.direct).toBe(direct);
+        expect(gated.command.unreadNotice.channelName).toBe("Owner DM thread");
+      }
+    }
   });
 
   it("classifies 100% of PROXY_ROUTE_TABLE entries with required ownerIngress (no default)", () => {

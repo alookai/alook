@@ -364,4 +364,62 @@ describe("WakeCoordinator (0-Map 1-bit UnreadDoorbell + monotonic sessionEpoch)"
     expect(dispatched).toHaveLength(3);
     expect(dispatched[2]!.unreadNotice.latestSeq).toBe(2);
   });
+
+  it("preempts inFlightDeferred on urgent wake, closes the 1ms beginInboxPull race, and preserves monotonic urgency", async () => {
+    const coord = new WakeCoordinator();
+    const dispatched: WakeCommand[] = [];
+    const dispatch = (cmd: WakeCommand) => { dispatched.push(cmd); };
+
+    const deferredWake = (seq: number, launchId: string): WakeCommand => ({
+      ...wake("a1", "/srv#1/general", seq, launchId),
+      unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: seq, direct: false },
+    });
+    const directWake = (channel: string, seq: number, launchId: string, direct?: boolean): WakeCommand => ({
+      ...wake("a1", channel, seq, launchId),
+      unreadNotice: { kind: "unread_notice", channel, latestSeq: seq, ...(direct !== undefined ? { direct } : {}) },
+    });
+
+    // 1. Deferred wake enters inFlightDeferred; urgent DM/mention preempts immediately!
+    coord.recordAgentActivity("a1", "running");
+    expect(await coord.run(deferredWake(10, "l-def-10"), dispatch)).toEqual({ state: "accepted" });
+    expect(dispatched).toHaveLength(1);
+
+    // Another deferred wake stays suppressed behind inFlightDeferred.
+    expect(await coord.run(deferredWake(11, "l-def-11"), dispatch)).toEqual({ state: "suppressed", coveredSeq: 11 });
+    expect(dispatched).toHaveLength(1);
+
+    // Urgent @mention preempts inFlightDeferred immediately and dispatches!
+    const preemptRes = await coord.run(directWake("/srv#1/general", 12, "l-dir-12", true), dispatch);
+    expect(preemptRes).toEqual({ state: "accepted" });
+    expect(dispatched).toHaveLength(2);
+    expect(dispatched[1]!.unreadNotice.direct).toBe(true);
+    expect(dispatched[1]!.unreadNotice.latestSeq).toBe(12);
+
+    // 2. Monotonic urgency: while urgent l-dir-12 is in-flight, another urgent DM sets dirty, then a non-direct wake arrives
+    //    -> dirty replay MUST preserve direct:true (never downgrade to direct:false)!
+    const dm1Res = await coord.run(directWake("/.dm/alice#0001", 1, "l-dm-1", true), dispatch);
+    expect(dm1Res).toEqual({ state: "suppressed", coveredSeq: 1 });
+    expect(await coord.run(deferredWake(13, "l-def-13"), dispatch)).toEqual({ state: "suppressed", coveredSeq: 13 });
+    const e1 = coord.modelSeenGeneration("a1");
+    coord.recordAccepted("a1", e1, { launchId: dispatched[1]!.launchId });
+    await tick();
+    expect(dispatched).toHaveLength(3);
+    expect(dispatched[2]!.unreadNotice.direct).toBe(true);
+
+    // Finish l-dm replay cleanly.
+    coord.recordAccepted("a1", coord.modelSeenGeneration("a1"), { launchId: dispatched[2]!.launchId });
+
+    // 3. 1ms race closure: once beginInboxPull starts on a deferred wake, inFlightDeferred clears so an immediate wake
+    //    does NOT double-dispatch while the pull is in flight (it coalesces into dirty and flushes after accept).
+    expect(await coord.run(deferredWake(20, "l-def-20"), dispatch)).toEqual({ state: "accepted" });
+    expect(dispatched).toHaveLength(4);
+    const pull = coord.beginInboxPull("a1");
+    const dm2Res = await coord.run(directWake("/.dm/alice#0001", 2, "l-dm-2", true), dispatch);
+    expect(dm2Res).toEqual({ state: "suppressed", coveredSeq: 2 });
+    expect(dispatched).toHaveLength(4);
+    coord.recordAccepted("a1", pull.epoch, { launchId: "l-def-20", dirtyVersion: pull.dirtyVersion });
+    await tick();
+    expect(dispatched).toHaveLength(5);
+    expect(dispatched[4]!.unreadNotice.channel).toBe("/.dm/alice#0001");
+  });
 });

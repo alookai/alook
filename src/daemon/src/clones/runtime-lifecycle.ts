@@ -84,7 +84,7 @@ export const cloneWorkloadId = (agentId: string, handle: string) =>
   `clone:${agentId}:${normalizeHandle(handle).toLowerCase()}`;
 
 export function clearCloneStateMapsInHost(host: CloneLifecycleHost, agentId: string, handle?: string): void {
-  const keyMaps = [host.tokenCounters, host.retryTokenReminders, host.rateLimitRecovery];
+  const keyMaps = [host.tokenCounters, host.rateLimitRecovery];
   const widSets = [host.deferredPreHandshakeSteers, host.inFlightSteerBatches, host.pendingCoalescedSteers];
   if (handle !== undefined) {
     const key = cloneEntryKey(agentId, handle);
@@ -189,7 +189,6 @@ export interface CloneLifecycleHost {
   readonly hibernatingWorkloads: Map<string, { rewake: boolean }>;
   readonly rateLimitRecovery: Map<string, CloneRateLimitRecoveryState>;
   readonly tokenCounters: Map<string, TokenMilestoneCounter>;
-  readonly retryTokenReminders: Set<string>;
   readonly deferredPreHandshakeSteers: Set<string>;
   readonly inFlightSteerBatches: Set<string>;
   readonly pendingCoalescedSteers: Set<string>;
@@ -664,7 +663,6 @@ export function recoverPendingRateLimitClonesInHost(
     rec.phase = "pending_prompt";
     host.store.setCloneExternalSessionId(rec.agentId, rec.handle, null);
     host.tokenCounters.delete(key);
-    host.retryTokenReminders.delete(key);
     host.wakeClone(rec.agentId, rec.handle);
     recovered += 1;
   }

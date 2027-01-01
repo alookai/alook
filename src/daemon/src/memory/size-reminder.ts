@@ -24,7 +24,7 @@ export interface MemorySizeTelemetryEvent {
 
 export interface MemoryTokenTelemetryEvent {
   surface: "main" | "clone";
-  target: "deliver" | "steer" | "prepend";
+  target: "deliver" | "prepend";
   outcome: "ok" | "error";
   errorCode?: string;
   value: number;

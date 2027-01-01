@@ -11,6 +11,7 @@ export interface AgentMsg {
   text: string;
   includeWakeFooter?: boolean;
   unreadLaunchId?: string;
+  readonly delivery?: AgentMessage["delivery"];
   readonly preparedInput?: AgentMessage;
 }
 

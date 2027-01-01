@@ -7157,5 +7157,39 @@ describe("JIT pre-delivery unread preparation", () => {
       expect(session.stop).not.toHaveBeenCalled();
       await mgr.stopAll();
     }
+
+    // 6. Multi-item delivery:'next_turn' drain forwards preparedInput.delivery:'next_turn' so item #2 never steers into item #1's new turn.
+    {
+      const seenDeliveries: Array<{ id: string; delivery?: string }> = [];
+      const session = b1Session([], "codex", "turn-next");
+      const origSend = session.send.bind(session);
+      session.send = vi.fn(async (input) => {
+        seenDeliveries.push({ id: input.id, delivery: input.delivery });
+        return origSend(input);
+      });
+      const { mgr } = b1Manager({ sessions: [session], idleTimeoutMs: 0, idleResetTimeoutMs: 0 });
+      await b1DeliverInit(mgr, session, {
+        msg: { id: "root", seq: 1, text: "root" },
+        sessionId: "s-next",
+        turnEnd: false,
+      });
+      mgr.deliver("a1", { id: "nt-1", text: "deferred one", delivery: "next_turn" });
+      mgr.deliver("a1", { id: "nt-2", text: "deferred two", delivery: "next_turn" });
+      await drainEventTasks();
+      expect(seenDeliveries).toEqual([]);
+
+      await session.pushAgentEvent({
+        type: "turn_completed",
+        turnId: "turn-next",
+        commandIds: ["root"],
+        result: { outcome: "success", backendSessionId: "s-next" },
+      });
+      await vi.waitFor(() => expect(seenDeliveries).toHaveLength(2));
+      expect(seenDeliveries).toEqual([
+        { id: "nt-1", delivery: "next_turn" },
+        { id: "nt-2", delivery: "next_turn" },
+      ]);
+      await mgr.stopAll();
+    }
   });
 });

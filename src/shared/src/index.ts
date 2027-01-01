@@ -312,6 +312,7 @@ export {
   parseRef,
   parseFullMessageRef,
   isDmRef,
+  isImmediateUnreadNotice,
   formatRef,
   formatCanonicalRef,
   formatCanonicalMessageRef,

@@ -17,7 +17,7 @@ import {
   OWNER_MSG_SIG_CAPABILITY,
   OWNER_SIG_VERIFY_CAPABILITY,
 } from "@alook/shared/owner-auth";
-import { CONTROL_HEARTBEAT_CAPABILITY, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY, RUNTIME_UPDATE_CAPABILITY } from "../server/contract.js";
+import { CONTROL_HEARTBEAT_CAPABILITY, isImmediateUnreadNotice, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY, RUNTIME_UPDATE_CAPABILITY } from "../server/contract.js";
 import { getDriver, type AgentBackend } from "../drivers/index.js";
 import type { BotWriteFence, BotWriteFenceStatus, BotWriteFenceToken } from "../daemon/daemon-bot-sync.js";
 import type { DaemonGateway } from "../auth/daemon-gateway.js";
@@ -658,6 +658,7 @@ export class AgentRouter {
           });
           this.running.add(cmd.agentId);
           const text = (this.opts.formatUnreadNoticeText ?? defaultFormatUnreadNoticeText)(cmd.unreadNotice);
+          const immediate = isImmediateUnreadNotice(cmd.unreadNotice);
           // The manager (not this router) decides spawn vs. in-process notify
           // vs. coalesce — see managerPolicy's `onWake`.
           const producedEffect = this.opts.manager.deliver(cmd.agentId, {
@@ -666,10 +667,11 @@ export class AgentRouter {
             text,
             includeWakeFooter: true,
             unreadLaunchId: cmd.launchId,
+            ...(immediate ? {} : { delivery: "next_turn" as const }),
           });
           // Honest-ack diagnostic: a wake that produced NO executable effect was only
           // coalesced into the inbox. Coalescing is BENIGN and routine for the
-          // queue-and-drain states (starting/stopping/reset-window/per-turn) —
+          // queue-and-drain states (starting/stopping/reset-window/per-turn/next_turn) —
           // logging those is just noise on a busy-spawning agent. The
           // pathological shape is a wake landing on an ALREADY-`running` agent
           // that produces nothing: the message may be stacking behind a process
@@ -681,7 +683,7 @@ export class AgentRouter {
           // batch D's job (it needs a liveness probe this router deliberately
           // avoids). `producedEffect` is `false` for a legacy mock manager
           // whose `deliver` returns void, so the diagnostic won't fire there.
-          if (producedEffect === false && beforeStatus === "running") {
+          if (producedEffect === false && beforeStatus === "running" && immediate) {
             this.log.info("agent:wake produced no effect (coalesced onto running agent)", {
               agentId: cmd.agentId,
               latestSeq: cmd.unreadNotice.latestSeq,

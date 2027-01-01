@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { HostCommand } from "@alook/shared";
+import { isImmediateUnreadNotice, type HostCommand } from "@alook/shared";
 import { normalizeChannelKey } from "../credentials/inbox-ack-beacon-store.js";
 
 type WakeCommand = Extract<HostCommand, { type: "agent:wake" }>;
@@ -21,6 +21,7 @@ interface AgentDoorbellState {
   acceptVersion: number;
   inFlightLaunchId: string | null;
   inFlightDirtyVersion: number | null;
+  inFlightDeferred: boolean;
   waitingForPullLaunchId: string | null;
   waitingForPullDirtyVersion: number | null;
   activeNoticeKey: string | null;
@@ -47,13 +48,23 @@ export class WakeCoordinator {
   ): Promise<WakeCoordinationResult> {
     const state = this.agent(command.agentId);
     const noticeKey = noticeKeyOf(command);
+    const immediate = isImmediateUnreadNotice(command.unreadNotice);
     state.dispatch = dispatch;
+    if (state.inFlightLaunchId !== null && state.inFlightDeferred && immediate) {
+      this.clearInFlight(state);
+    }
     if (state.inFlightLaunchId !== null || state.waitingForPullLaunchId !== null) {
       const isDupPending = state.dirty && state.latestWake !== null && noticeKey === noticeKeyOf(state.latestWake);
       if (noticeKey !== state.activeNoticeKey && !isDupPending) {
         onDesiredAdvance?.(command);
+        const keepImmediate = state.dirty
+          && state.latestWake !== null
+          && isImmediateUnreadNotice(state.latestWake.unreadNotice)
+          && !immediate;
         this.markDirty(state);
-        state.latestWake = command;
+        state.latestWake = keepImmediate
+          ? { ...command, unreadNotice: { ...command.unreadNotice, direct: true } }
+          : command;
         state.latestWakeConsumed = true;
       }
       return { state: "suppressed", coveredSeq: command.unreadNotice.latestSeq };
@@ -72,6 +83,7 @@ export class WakeCoordinator {
 
   beginInboxPull(agentId: string): PullObservationToken {
     const state = this.agent(agentId);
+    state.inFlightDeferred = false;
     return { epoch: state.epoch, dirtyVersion: state.dirtyVersion, acceptVersion: state.acceptVersion };
   }
 
@@ -189,6 +201,7 @@ export class WakeCoordinator {
     state.epoch += 1;
     state.inFlightLaunchId = null;
     state.inFlightDirtyVersion = null;
+    state.inFlightDeferred = false;
     state.waitingForPullLaunchId = null;
     state.waitingForPullDirtyVersion = null;
     state.activeNoticeKey = null;
@@ -211,6 +224,7 @@ export class WakeCoordinator {
     if (state.inFlightLaunchId === null || (launchId !== undefined && state.inFlightLaunchId !== launchId)) return false;
     state.inFlightLaunchId = null;
     state.inFlightDirtyVersion = null;
+    state.inFlightDeferred = false;
     if (clearNoticeKey && state.waitingForPullLaunchId === null) state.activeNoticeKey = null;
     return true;
   }
@@ -219,9 +233,20 @@ export class WakeCoordinator {
     let state = this.agents.get(agentId);
     if (!state) {
       state = {
-        epoch: 0, dirty: false, dirtyVersion: 0, acceptVersion: 0, inFlightLaunchId: null,
-        inFlightDirtyVersion: null, waitingForPullLaunchId: null, waitingForPullDirtyVersion: null,
-        activeNoticeKey: null, active: false, latestWake: null, latestWakeConsumed: false, dispatch: null,
+        epoch: 0,
+        dirty: false,
+        dirtyVersion: 0,
+        acceptVersion: 0,
+        inFlightLaunchId: null,
+        inFlightDirtyVersion: null,
+        inFlightDeferred: false,
+        waitingForPullLaunchId: null,
+        waitingForPullDirtyVersion: null,
+        activeNoticeKey: null,
+        active: false,
+        latestWake: null,
+        latestWakeConsumed: false,
+        dispatch: null,
       };
       this.agents.set(agentId, state);
     }
@@ -245,6 +270,7 @@ export class WakeCoordinator {
     state.latestWakeConsumed = true;
     state.inFlightLaunchId = cmd.launchId;
     state.inFlightDirtyVersion = state.dirtyVersion;
+    state.inFlightDeferred = !isImmediateUnreadNotice(cmd.unreadNotice);
     state.activeNoticeKey = noticeKeyOf(cmd);
     try {
       await state.dispatch(cmd);

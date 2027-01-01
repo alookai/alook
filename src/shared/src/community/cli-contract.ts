@@ -711,22 +711,17 @@ export interface ServerApi extends MailServerApi, PageKvServerApi {
 /* Unread wake notice                                                  */
 /* ------------------------------------------------------------------ */
 
-/**
- * A bodiless "you have unread work" signal — deliberately carries no message
- * content. The daemon turns this into a fixed inbox-pull prompt; the agent
- * must call `inboxPull` to fetch the actual message content from the server,
- * which remains the only source of truth for message bodies.
- */
+/** Bodiless "you have unread work" signal (carries no message body). */
 export interface UnreadNotice {
   kind: "unread_notice";
   /** Path ref of the scope with unread work (channel, thread, or DM). */
   channel: ChannelRef;
   /** The high-water seq that triggered this notice, for `AgentMsg.seq`. */
   latestSeq: Seq;
-  /** Scope channel id (server-side; used by ws-do wake-typing without parsing `channel`). */
   channelId?: string;
-  /** Optional display title of the channel/thread (additive, N-1 safe). */
   channelName?: string;
+  /** True when the triggering message directly addresses this bot (DM, @mention, or reply). */
+  direct?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -746,6 +741,7 @@ export const UnreadNoticeSchema = z.object({
   latestSeq: z.number().int().positive(),
   channelId: z.string().min(1).optional(),
   channelName: z.string().min(1).max(200).optional(),
+  direct: z.boolean().optional(),
 });
 
 export const AgentWakeCommandSchema = z.object({
@@ -1365,6 +1361,10 @@ export function isDmRef(rawRef: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function isImmediateUnreadNotice(notice: Pick<UnreadNotice, "channel" | "direct"> | undefined): boolean {
+  return notice?.direct !== false || isDmRef(notice.channel);
 }
 
 /**

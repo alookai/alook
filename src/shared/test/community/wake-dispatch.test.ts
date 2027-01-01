@@ -212,4 +212,32 @@ describe("buildUnreadWakeCommandFromResolved", () => {
     const legacyNotice = { kind: "unread_notice", channel: "/.dm/owner#0001/#1", latestSeq: 2, channelId: "ch-thread" };
     expect(UnreadNoticeSchema.parse(legacyNotice)).toEqual(legacyNotice);
   });
+
+  it("populates unreadNotice.direct for mentions/DMs, false for plain channels, and omits when isMention is undefined", async () => {
+    const base = {
+      botUserId: "bot-1",
+      name: "Maia",
+      discriminator: "6751",
+      ownerUserId: "owner-1",
+      machineId: "machine-1",
+      runtime: "claude",
+      messageId: "msg-44",
+      channelId: "ch-1",
+      seq: 3,
+      authorId: "user-1",
+    };
+    const [plain, mention, dm, dmThread, unspecified] = await Promise.all([
+      buildUnreadWakeCommandFromResolved({ ...base, channel: "/srv#1/general", isMention: false }),
+      buildUnreadWakeCommandFromResolved({ ...base, channel: "/srv#1/general", isMention: true }),
+      buildUnreadWakeCommandFromResolved({ ...base, channel: "/.dm/owner#0001", isMention: false }),
+      buildUnreadWakeCommandFromResolved({ ...base, channel: "/.dm/owner#0001/#9", isMention: false }),
+      buildUnreadWakeCommandFromResolved({ ...base, channel: "/srv#1/general" }),
+    ]);
+    const directOf = (r: typeof plain) => (r.command.type === "agent:wake" ? r.command.unreadNotice.direct : undefined);
+    expect(directOf(plain)).toBe(false);
+    expect(directOf(mention)).toBe(true);
+    expect(directOf(dm)).toBe(true);
+    expect(directOf(dmThread)).toBe(true);
+    expect(directOf(unspecified)).toBeUndefined();
+  });
 });

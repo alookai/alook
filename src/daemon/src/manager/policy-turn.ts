@@ -257,6 +257,9 @@ export function onTurnCompleted(
       ? { ...res, state: { ...res.state, activeDailyReset: null } }
       : res
   );
+  if (endReason !== undefined) {
+    agent.inbox = agent.inbox.filter((m) => !m.ephemeral);
+  }
   if (agent.status === "running" && agent.inbox.length > 0 && !agent.resetting) {
     const messages = drainInbox(agent);
     syncRecoveryAttempted(agent, messages);

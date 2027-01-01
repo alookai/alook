@@ -177,7 +177,6 @@ export class LocalCloneRuntime {
   private readonly inFlightPreopens = new Map<string, Promise<void>>();
   private readonly inFlightRuntimeHydrations = new Map<string, Promise<void>>();
   private readonly pendingHydrationWakes = new Map<string, { deleteEpoch: number; clearEpoch: number }>();
-  private readonly retryTokenReminders = new Set<string>();
   private readonly gcTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private softDeleteGcTimer: ReturnType<typeof setInterval> | null = null;
   private readonly clearEpochs = new Map<string, number>();
@@ -236,7 +235,6 @@ export class LocalCloneRuntime {
       deferredPreHandshakeSteers: this.deferredPreHandshakeSteers,
       inFlightSteerBatches: this.inFlightSteerBatches,
       pendingCoalescedSteers: this.pendingCoalescedSteers,
-      retryTokenReminders: this.retryTokenReminders,
       tokenCounters: this.tokenCounters,
       rateLimitRecovery: this.rateLimitRecovery,
       isClosing: () => this.closing || Boolean(this.opts.isStopping?.()),
@@ -773,7 +771,6 @@ export class LocalCloneRuntime {
       this.inFlightSteerBatches,
       this.pendingCoalescedSteers,
       this.pendingHydrationWakes,
-      this.retryTokenReminders,
     ]) {
       c.clear();
     }
