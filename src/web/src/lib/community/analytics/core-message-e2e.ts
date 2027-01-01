@@ -16,10 +16,12 @@ const localSentNonces = new Set<string>()
 const pendingBadgeByClient = new WeakMap<QueryClient, SyncSample>()
 let accountEpoch = 0
 
-onAnalyticsAccountReset(() => {
-  accountEpoch += 1
-  localSentNonces.clear()
-})
+try {
+  onAnalyticsAccountReset(() => {
+    accountEpoch += 1
+    localSentNonces.clear()
+  })
+} catch {}
 
 export function rememberLocalSentNonce(nonce: string | null | undefined): void {
   if (!nonce) return

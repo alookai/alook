@@ -577,10 +577,8 @@ export async function processMobilePush(
         },
       )
     : await dependencies.buildPayload(target, task.userId)
-  const metrics = createPushMetricRecorder(env.ANALYTICS, "push.deliver", task.userId, {
-    createdAt: target.createdAt,
-    deferred: task.deferredAfterDesktopActive,
-  })
+  const metrics = createPushMetricRecorder(env.ANALYTICS, "push.deliver", task.userId,
+    { createdAt: target.createdAt, deferred: task.deferredAfterDesktopActive })
   const results = await mapWithConcurrency(devices, MOBILE_PUSH_FANOUT_CONCURRENCY, async (device) => {
     const startedAt = Date.now()
     const provider: PushProvider = device.platform === "ios" ? "apns" : "fcm"
