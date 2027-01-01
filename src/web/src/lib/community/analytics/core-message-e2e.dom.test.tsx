@@ -28,11 +28,13 @@ function makeMessageEvent(overrides?: {
   createdAt?: string
   type?: "chat" | "system"
 }): CommunityMessageCreate {
-  const hasServerId = overrides != null && "serverId" in overrides
+  const serverField = overrides != null && "serverId" in overrides
+    ? (overrides.serverId !== undefined ? { serverId: overrides.serverId } : {})
+    : { serverId: "srv_1" }
   return {
     type: "community:message.create",
     channelId: overrides?.channelId ?? "ch_1",
-    ...(hasServerId ? (overrides.serverId !== undefined ? { serverId: overrides.serverId } : {}) : { serverId: "srv_1" }),
+    ...serverField,
     ...(overrides?.parentChannelId !== undefined ? { parentChannelId: overrides.parentChannelId } : {}),
     message: {
       id: "m_1",

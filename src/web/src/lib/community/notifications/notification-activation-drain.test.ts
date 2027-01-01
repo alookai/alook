@@ -420,7 +420,10 @@ describe("createNotificationActivationDrain push deep-link lock", () => {
 
       analyticsFoundation.flushAnalyticsEvents()
       const payloads = await Promise.all(
-        sendBeacon.mock.calls.map(async (c) => JSON.parse(await (c[1] as Blob).text()) as { events: Array<Record<string, unknown>> }),
+        sendBeacon.mock.calls.map(async (c) => {
+          const text = await (c[1] as Blob).text()
+          return JSON.parse(text) as { events: Array<Record<string, unknown>> }
+        }),
       )
       const e2eEvents = payloads
         .flatMap((p) => p.events)

@@ -487,7 +487,12 @@ describe("unified analytics contract", () => {
   })
 
   it("enforces strict 0-PII allowlists for message.sync_e2e, notification.badge_sync, and push.e2e_dispatch", () => {
-    const defaults = { actorId: "u_123", clientType: "web" as const, platform: "macos" as const, appVersion: "27.1.101" }
+    const defaults = {
+      actorId: "u_123",
+      clientType: "web" as const,
+      platform: "macos" as const,
+      appVersion: "27.1.101",
+    }
     const op = (name: string, surface: string, target: string, extra?: Record<string, unknown>) => ({
       kind: "operation", name, surface, target, ...extra,
     })
@@ -501,12 +506,20 @@ describe("unified analytics contract", () => {
         outcome: "error", errorCode: "reconcile_failed", durationMs: 500, value: 450,
       }),
       op(PUSH_E2E_DISPATCH_EVENT, "apns", "dispatch", { outcome: "ok", durationMs: 420 }),
-      op(PUSH_E2E_DISPATCH_EVENT, "fcm", "deferred", { outcome: "error", errorCode: "invalid_token", durationMs: 120_500 }),
-      op(PUSH_E2E_DISPATCH_EVENT, "apns", "dispatch", { outcome: "error", errorCode: "provider_send", durationMs: 600 }),
+      op(PUSH_E2E_DISPATCH_EVENT, "fcm", "deferred", {
+        outcome: "error", errorCode: "invalid_token", durationMs: 120_500,
+      }),
+      op(PUSH_E2E_DISPATCH_EVENT, "apns", "dispatch", {
+        outcome: "error", errorCode: "provider_send", durationMs: 600,
+      }),
       op(PUSH_E2E_DISPATCH_EVENT, "web", "click_land", { outcome: "ok", durationMs: 180 }),
-      op(PUSH_E2E_DISPATCH_EVENT, "desktop", "click_land", { outcome: "error", errorCode: "navigate_failed", durationMs: 25 }),
+      op(PUSH_E2E_DISPATCH_EVENT, "desktop", "click_land", {
+        outcome: "error", errorCode: "navigate_failed", durationMs: 25,
+      }),
       op(PUSH_E2E_DISPATCH_EVENT, "mobile", "cold_open", { outcome: "ok", durationMs: 950 }),
-      op(PUSH_E2E_DISPATCH_EVENT, "mobile", "cold_open", { outcome: "cancelled", errorCode: "aborted", durationMs: 40 }),
+      op(PUSH_E2E_DISPATCH_EVENT, "mobile", "cold_open", {
+        outcome: "cancelled", errorCode: "aborted", durationMs: 40,
+      }),
     ]
     for (const ev of valid) expect(parseAnalyticsEvent(ev, defaults), JSON.stringify(ev)).not.toBeNull()
 

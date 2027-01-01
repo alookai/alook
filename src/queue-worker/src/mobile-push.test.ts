@@ -810,12 +810,13 @@ describe("desktop-active mobile push deferral and suppression", () => {
       // 3. FCM invalid-payload + negative clock skew (createdAt in future) -> clamped to >= 0
       const fcmRejectDeps = makeDeps("2027-01-01T12:05:00.000Z")
       fcmRejectDeps.sendFcm.mockResolvedValueOnce({ outcome: "invalid-payload" })
-      await processMobilePush(strictZeroD1, analyticsEnv, { ...task, installationId: "installation-android" }, fcmRejectDeps)
+      const androidTask = { ...task, installationId: "installation-android" }
+      await processMobilePush(strictZeroD1, analyticsEnv, androidTask, fcmRejectDeps)
       // 4. FCM oauth_fetch provider error
       const fcmErrDeps = makeDeps("2027-01-01T12:00:04.250Z")
       fcmErrDeps.getFcmAccessToken.mockRejectedValueOnce(new PushProviderError("fcm", "oauth_fetch", 500, "down"))
       await expect(
-        processMobilePush(strictZeroD1, analyticsEnv, { ...task, installationId: "installation-android" }, fcmErrDeps),
+        processMobilePush(strictZeroD1, analyticsEnv, androidTask, fcmErrDeps),
       ).rejects.toThrow()
 
       const e2eCalls = writeDataPoint.mock.calls
