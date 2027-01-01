@@ -12,6 +12,7 @@ import {
   type CommunityWsEvent,
   type CommunityContract,
 } from "@alook/shared"
+import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import { WS_CLOSE_COMMUNITY_ADMISSION_OVERLOADED } from "@/lib/community/ws/ws-connection-types"
 import type { UseUserWsOptions } from "./use-user-ws"
 import * as schemaLifecycle from "../lib/business-schema-lifecycle"
@@ -3059,108 +3060,121 @@ describe("useUserWs", () => {
     cleanupAllEffects()
   })
 
-  it("handles native network_changed by validating live sockets, reconnecting stuck attempts, and staying silent when backgrounded or offline", async () => {
-    const { channels } = installNativeLifecycleMock({ registrationId: 42 })
-    const onNetworkChange = vi.fn()
-    const { mod, ws } = await mountAuthenticated({ onNetworkChange })
+  it(
+    "probes live sockets on native network_changed, escalates dead ones, and ignores hidden or offline states",
+    async () => {
+      const { channels } = installNativeLifecycleMock({ registrationId: 42 })
+      const onNetworkChange = vi.fn()
+      const { mod, ws } = await mountAuthenticated({ onNetworkChange })
 
-    // 1. Live foreground socket: network_changed invokes onNetworkChange and validates with connection.ping.
-    channels[0]!.onmessage("network_changed")
-    expect(onNetworkChange).toHaveBeenCalledTimes(1)
-    expect(connectionPings(ws)).toHaveLength(1)
+      // 1. Live foreground socket: network_changed probes with connection.ping first (zero eager onNetworkChange).
+      channels[0]!.onmessage("network_changed")
+      expect(onNetworkChange).not.toHaveBeenCalled()
+      expect(connectionPings(ws)).toHaveLength(1)
 
-    // If dead socket does not answer validation within validationTimeoutMs, reconnects immediately.
-    setupTokenFetch()
-    await advanceValidationTimeout(mod)
-    expect(ws.closed).toBe(true)
-    expect(MockWebSocket.instances).toHaveLength(2)
+      // If dead socket does not answer validation within validationTimeoutMs, escalates once and reconnects.
+      setupTokenFetch()
+      await advanceValidationTimeout(mod)
+      expect(ws.closed).toBe(true)
+      expect(onNetworkChange).toHaveBeenCalledTimes(1)
+      expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
+      expect(MockWebSocket.instances).toHaveLength(2)
 
-    // 2. While disconnected/awaiting auth, network_changed (after cooldown) immediately resets backoff & reconnects.
-    const ws2 = MockWebSocket.instances[1]!
-    ws2.simulateOpen()
-    setupTokenFetch()
-    await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_COOLDOWN_MS)
-    channels[0]!.onmessage("network_changed")
-    await flushPromises()
-    expect(onNetworkChange).toHaveBeenCalledTimes(2)
-    expect(ws2.closed).toBe(true)
-    expect(MockWebSocket.instances).toHaveLength(3)
+      // 2. While sleeping in reconnect backoff, network_changed (after unauth cooldown) wakes immediately.
+      const ws2 = MockWebSocket.instances[1]!
+      ws2.simulateOpen()
+      setupTokenFetch()
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_UNAUTH_RECONNECT_COOLDOWN_MS)
+      channels[0]!.onmessage("network_changed")
+      await flushPromises()
+      expect(onNetworkChange).toHaveBeenCalledTimes(2)
+      expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
+      expect(ws2.closed).toBe(true)
+      const ws3 = MockWebSocket.instances.at(-1)!
+      expect(ws3).not.toBe(ws2)
 
-    // 3. Backgrounded or offline: native network_changed is ignored (zero DO wakes / callbacks).
-    const ws3 = MockWebSocket.instances[2]!
-    ws3.authenticate()
-    setVisibility("hidden")
-    await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_COOLDOWN_MS)
-    channels[0]!.onmessage("network_changed")
-    expect(onNetworkChange).toHaveBeenCalledTimes(2)
-    expect(connectionPings(ws3)).toHaveLength(0)
+      // 3. Backgrounded or offline: native network_changed is ignored (zero DO wakes / callbacks).
+      ws3.authenticate()
+      setVisibility("hidden")
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_PROBE_HEALTHY_COOLDOWN_MS)
+      channels[0]!.onmessage("network_changed")
+      expect(onNetworkChange).toHaveBeenCalledTimes(2)
+      expect(connectionPings(ws3)).toHaveLength(0)
 
-    setVisibility("visible")
-    answerLatestPing(ws3, 1)
-    mockNavigator.onLine = false
-    await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_COOLDOWN_MS)
-    channels[0]!.onmessage("network_changed")
-    expect(onNetworkChange).toHaveBeenCalledTimes(2)
-  })
+      setVisibility("visible")
+      answerLatestPing(ws3, 1)
+      mockNavigator.onLine = false
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_PROBE_HEALTHY_COOLDOWN_MS)
+      channels[0]!.onmessage("network_changed")
+      expect(onNetworkChange).toHaveBeenCalledTimes(2)
+    },
+  )
 
-  it("filters navigator.connection rtt jitter, debounces real type switches, enforces cooldown, and cleans up on unmount", async () => {
-    const navRecord = globalThis.navigator as unknown as Record<string, unknown>
-    const prevConnection = navRecord.connection
-    onTestCleanup(() => {
-      if (prevConnection === undefined) delete navRecord.connection
-      else navRecord.connection = prevConnection
-    })
-    const listeners = new Set<EventListener>()
-    const fakeConnection = {
-      type: "wifi",
-      effectiveType: "4g",
-      addEventListener: vi.fn((event: string, fn: EventListener) => {
-        if (event === "change") listeners.add(fn)
-      }),
-      removeEventListener: vi.fn((event: string, fn: EventListener) => {
-        if (event === "change") listeners.delete(fn)
-      }),
-    }
-    const dispatchConnectionChange = () => {
-      for (const fn of [...listeners]) fn(new Event("change"))
-    }
-    navRecord.connection = fakeConnection
+  it(
+    "filters navigator.connection jitter, debounces type switches, enforces probe cooldown, and cleans up",
+    async () => {
+      const navRecord = globalThis.navigator as unknown as Record<string, unknown>
+      const prevConnection = navRecord.connection
+      onTestCleanup(() => {
+        if (prevConnection === undefined) delete navRecord.connection
+        else navRecord.connection = prevConnection
+      })
+      const listeners = new Set<EventListener>()
+      const fakeConnection = {
+        type: "wifi",
+        effectiveType: "4g",
+        addEventListener: vi.fn((event: string, fn: EventListener) => {
+          if (event === "change") listeners.add(fn)
+        }),
+        removeEventListener: vi.fn((event: string, fn: EventListener) => {
+          if (event === "change") listeners.delete(fn)
+        }),
+      }
+      const dispatchConnectionChange = () => {
+        for (const fn of [...listeners]) fn(new Event("change"))
+      }
+      navRecord.connection = fakeConnection
 
-    const onNetworkChange = vi.fn()
-    const { mod, ws } = await mountAuthenticated({ onNetworkChange })
-    expect(fakeConnection.addEventListener).toHaveBeenCalledWith("change", expect.any(Function))
+      const onNetworkChange = vi.fn()
+      const { mod, ws } = await mountAuthenticated({ onNetworkChange })
+      expect(fakeConnection.addEventListener).toHaveBeenCalledWith("change", expect.any(Function))
 
-    // 1. Harmless rtt/downlink jitter with unchanged (type, effectiveType) is ignored.
-    dispatchConnectionChange()
-    await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS + 100)
-    expect(onNetworkChange).not.toHaveBeenCalled()
-    expect(connectionPings(ws)).toHaveLength(0)
+      // 1. Harmless rtt/downlink jitter with unchanged (type, effectiveType) is ignored.
+      dispatchConnectionChange()
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS + 100)
+      expect(onNetworkChange).not.toHaveBeenCalled()
+      expect(connectionPings(ws)).toHaveLength(0)
 
-    // 2. Real interface switch (wifi -> cellular) is debounced then triggers recovery.
-    fakeConnection.type = "cellular"
-    dispatchConnectionChange()
-    await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS - 1)
-    expect(onNetworkChange).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(1)
-    expect(onNetworkChange).toHaveBeenCalledTimes(1)
-    answerLatestPing(ws, 1)
+      // 2. Real interface switch (wifi -> cellular) is debounced then probes WS; healthy pong keeps queries untouched.
+      fakeConnection.type = "cellular"
+      dispatchConnectionChange()
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS - 1)
+      expect(connectionPings(ws)).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(connectionPings(ws)).toHaveLength(1)
+      expect(onNetworkChange).not.toHaveBeenCalled()
+      answerLatestPing(ws, 1)
+      expect(onNetworkChange).not.toHaveBeenCalled()
 
-    // 3. Another rapid switch within cooldown is suppressed.
-    fakeConnection.type = "wifi"
-    dispatchConnectionChange()
-    await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS)
-    expect(onNetworkChange).toHaveBeenCalledTimes(1)
+      // 3. Another rapid switch within healthy-probe cooldown is suppressed without sending another ping.
+      fakeConnection.type = "wifi"
+      dispatchConnectionChange()
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS)
+      expect(connectionPings(ws)).toHaveLength(1)
+      expect(onNetworkChange).not.toHaveBeenCalled()
 
-    // 4. After cooldown, a switch recovers again; unmount removes listener & pending debounce.
-    await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_COOLDOWN_MS)
-    fakeConnection.type = "cellular"
-    dispatchConnectionChange()
-    cleanupAllEffects()
-    expect(fakeConnection.removeEventListener).toHaveBeenCalledWith("change", expect.any(Function))
-    expect(listeners.size).toBe(0)
-    await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS + 100)
-    expect(onNetworkChange).toHaveBeenCalledTimes(1)
-  })
+      // 4. After healthy-probe cooldown, unmount removes listener & cancels pending debounce cleanly.
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_PROBE_HEALTHY_COOLDOWN_MS)
+      fakeConnection.type = "cellular"
+      dispatchConnectionChange()
+      cleanupAllEffects()
+      expect(fakeConnection.removeEventListener).toHaveBeenCalledWith("change", expect.any(Function))
+      expect(listeners.size).toBe(0)
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_CHANGE_DEBOUNCE_MS + 100)
+      expect(connectionPings(ws)).toHaveLength(1)
+      expect(onNetworkChange).not.toHaveBeenCalled()
+    },
+  )
 
   it("P2-6: fires onValidated when window online verifies live WS without a prior offline event", async () => {
     const onValidated = vi.fn()
@@ -3278,4 +3292,299 @@ describe("useUserWs", () => {
       trackSpy.mockRestore()
     }
   })
+
+  it(
+    "gates healthy sockets under 500ms native network_changed storms and rolls up suppressed telemetry per 60s",
+    async () => {
+      vi.resetModules()
+      const analytics = await import("@/lib/analytics-foundation")
+      const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
+      const probeEvents = () => trackSpy.mock.calls
+        .map((c) => c[0])
+        .filter((e) => e.name === "ws.network_probe")
+      try {
+        const { channels } = installNativeLifecycleMock({ registrationId: 91 })
+        const onNetworkChange = vi.fn()
+        const onValidated = vi.fn()
+        const { mod, ws } = await mountAuthenticated({ onNetworkChange, onValidated })
+
+        // First probe starts; rapid burst 100ms later while validating coalesces without a 2nd ping.
+        channels[0]!.onmessage("network_changed")
+        await vi.advanceTimersByTimeAsync(100)
+        channels[0]!.onmessage("network_changed")
+        expect(connectionPings(ws)).toHaveLength(1)
+        answerLatestPing(ws, 1)
+
+        // Simulate 19 additional 500ms bursts inside the 10s healthy cooldown window (total 20x storm).
+        for (let i = 0; i < 19; i += 1) {
+          await vi.advanceTimersByTimeAsync(500)
+          channels[0]!.onmessage("network_changed")
+        }
+        expect(connectionPings(ws)).toHaveLength(1)
+        expect(onNetworkChange).not.toHaveBeenCalled()
+        expect(onValidated).not.toHaveBeenCalled()
+
+        // No per-event WAE flood during the first <60s window: only the single healthy probe was emitted.
+        const beforeSummary = probeEvents()
+        expect(beforeSummary).toHaveLength(1)
+        expect(beforeSummary[0]).toMatchObject({
+          kind: "operation",
+          name: "ws.network_probe",
+          surface: "native",
+          target: "healthy",
+          outcome: "ok",
+        })
+
+        // Keep spamming across the 60s rollup boundary and answer each allowed 10s probe cleanly.
+        for (let step = 0; step < 105; step += 1) {
+          await vi.advanceTimersByTimeAsync(500)
+          const pingsBefore = connectionPings(ws).length
+          channels[0]!.onmessage("network_changed")
+          const pingsAfter = connectionPings(ws).length
+          if (pingsAfter > pingsBefore) answerLatestPing(ws, pingsAfter)
+        }
+        expect(onNetworkChange).not.toHaveBeenCalled()
+        expect(onValidated).not.toHaveBeenCalled()
+        expect(connectionPings(ws).length).toBeLessThanOrEqual(7)
+
+        const rolledUp = probeEvents().filter((e) => e.target?.startsWith("suppressed_"))
+        expect(rolledUp.length).toBeGreaterThanOrEqual(2)
+        expect(rolledUp).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              surface: "native",
+              target: "suppressed_validating",
+              outcome: "ok",
+              value: 1,
+            }),
+            expect.objectContaining({
+              surface: "native",
+              target: "suppressed_cooldown",
+              outcome: "ok",
+            }),
+          ]),
+        )
+        const cooldownSummary = rolledUp.find((e) => e.target === "suppressed_cooldown")
+        expect(cooldownSummary?.value).toBeGreaterThan(50)
+
+        for (const event of probeEvents()) {
+          const parsed = parseAnalyticsEvent(event, { clientType: "desktop", platform: "windows" })
+          expect(parsed).not.toBeNull()
+        }
+        expect(mod.WS_NETWORK_PROBE_SUPPRESSED_SUMMARY_MS).toBe(60_000)
+      } finally {
+        cleanupAllEffects()
+        trackSpy.mockRestore()
+      }
+    },
+  )
+
+  it(
+    "escalates half-open timeout and mid-probe remote close once with dead_socket telemetry",
+    async () => {
+      vi.resetModules()
+      const analytics = await import("@/lib/analytics-foundation")
+      const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
+      const probeEvents = () => trackSpy.mock.calls
+        .map((c) => c[0])
+        .filter((e) => e.name === "ws.network_probe")
+      try {
+        const { channels } = installNativeLifecycleMock({ registrationId: 92 })
+        const onNetworkChange = vi.fn()
+        const onDisconnect = vi.fn()
+        const { mod, ws } = await mountAuthenticated({ onNetworkChange, onDisconnect })
+
+        // 1. Half-open zombie socket: validation times out -> dead_socket (timeout / validation_timeout).
+        channels[0]!.onmessage("network_changed")
+        setupTokenFetch()
+        await advanceValidationTimeout(mod)
+        expect(onDisconnect).toHaveBeenCalledTimes(1)
+        expect(onNetworkChange).toHaveBeenCalledTimes(1)
+        expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
+        expect(probeEvents()).toContainEqual(
+          expect.objectContaining({
+            kind: "operation",
+            name: "ws.network_probe",
+            surface: "native",
+            target: "dead_socket",
+            outcome: "timeout",
+            errorCode: "validation_timeout",
+          }),
+        )
+
+        // 2. Real remote socket close mid-probe -> dead_socket (error / socket_closed) + immediate reconnect.
+        const ws2 = MockWebSocket.instances[1]!
+        ws2.authenticate()
+        channels[0]!.onmessage("network_changed")
+        setupTokenFetch()
+        ws2.simulateClose(1006, "")
+        await flushPromises()
+        expect(onDisconnect).toHaveBeenCalledTimes(2)
+        expect(onNetworkChange).toHaveBeenCalledTimes(2)
+        expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
+        expect(MockWebSocket.instances).toHaveLength(3)
+        expect(probeEvents()).toContainEqual(
+          expect.objectContaining({
+            kind: "operation",
+            name: "ws.network_probe",
+            surface: "native",
+            target: "dead_socket",
+            outcome: "error",
+            errorCode: "socket_closed",
+          }),
+        )
+
+        // 3. Intentional suspend mid-probe clears pendingNetworkValidation (0 spurious dead_socket).
+        const ws3 = MockWebSocket.instances[2]!
+        ws3.authenticate()
+        const probeCountBeforeSuspend = probeEvents().length
+        channels[0]!.onmessage("network_changed")
+        channels[0]!.onmessage("suspended")
+        ws3.simulateClose(1000, "")
+        await flushPromises()
+        expect(onNetworkChange).toHaveBeenCalledTimes(2)
+        expect(probeEvents()).toHaveLength(probeCountBeforeSuspend)
+
+        for (const event of probeEvents()) {
+          expect(parseAnalyticsEvent(event, { clientType: "desktop", platform: "windows" })).not.toBeNull()
+        }
+      } finally {
+        cleanupAllEffects()
+        trackSpy.mockRestore()
+      }
+    },
+  )
+
+  it(
+    "protects fresh token and awaiting-auth handshakes from 500ms spam and throttles unauthenticated reconnects to 10s",
+    async () => {
+      vi.resetModules()
+      const analytics = await import("@/lib/analytics-foundation")
+      const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
+      const probeEvents = () => trackSpy.mock.calls
+        .map((c) => c[0])
+        .filter((e) => e.name === "ws.network_probe")
+      try {
+        const { channels } = installNativeLifecycleMock({ registrationId: 93 })
+        const onNetworkChange = vi.fn()
+        const firstToken = deferred<Response>()
+        mockFetch.mockReturnValueOnce(firstToken.promise)
+        const mod = await mountHook(vi.fn(), { onNetworkChange })
+
+        // 1. Slow /api/ws/token (2s) under 500ms native spam: never aborted and completes auth cleanly.
+        for (let i = 0; i < 4; i += 1) {
+          await vi.advanceTimersByTimeAsync(500)
+          channels[0]!.onmessage("network_changed")
+        }
+        expect(mockFetch).toHaveBeenCalledTimes(1)
+        expect(onNetworkChange).not.toHaveBeenCalled()
+
+        firstToken.resolve(tokenResponse("user-1", "tok-slow"))
+        await flushPromises()
+        expect(MockWebSocket.instances).toHaveLength(1)
+
+        // 2. Fresh awaiting-auth socket (<4.5s total connect age) is also protected from 500ms spam.
+        const ws1 = MockWebSocket.instances[0]!
+        ws1.simulateOpen()
+        for (let i = 0; i < 3; i += 1) {
+          await vi.advanceTimersByTimeAsync(500)
+          channels[0]!.onmessage("network_changed")
+        }
+        expect(ws1.closed).toBe(false)
+        expect(onNetworkChange).not.toHaveBeenCalled()
+
+        // 3. Past 4.5s grace window on a stuck socket: triggers reconnect once and throttles next 10s.
+        setupTokenFetch()
+        await vi.advanceTimersByTimeAsync(1_500)
+        channels[0]!.onmessage("network_changed")
+        await flushPromises()
+        expect(ws1.closed).toBe(true)
+        expect(onNetworkChange).toHaveBeenCalledTimes(1)
+        expect(onNetworkChange).toHaveBeenLastCalledWith({ willReconnect: true })
+        expect(MockWebSocket.instances).toHaveLength(2)
+        expect(probeEvents()).toContainEqual(
+          expect.objectContaining({
+            kind: "operation",
+            name: "ws.network_probe",
+            surface: "native",
+            target: "reconnect_triggered",
+            outcome: "ok",
+          }),
+        )
+
+        // Fail ws2 so controller enters reconnect backoff, then spam inside 10s cooldown -> suppressed.
+        const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.99)
+        try {
+          const ws2 = MockWebSocket.instances[1]!
+          ws2.simulateOpen()
+          ws2.simulateClose(1006, "")
+          await flushPromises()
+          for (let i = 0; i < 4; i += 1) {
+            await vi.advanceTimersByTimeAsync(200)
+            channels[0]!.onmessage("network_changed")
+          }
+          expect(onNetworkChange).toHaveBeenCalledTimes(1)
+          expect(MockWebSocket.instances).toHaveLength(2)
+        } finally {
+          randomSpy.mockRestore()
+        }
+
+        // Flushing on unmount emits rolled-up suppressed_connecting and suppressed_cooldown summaries.
+        cleanupAllEffects()
+        const summaries = probeEvents().filter((e) => e.target?.startsWith("suppressed_"))
+        expect(summaries).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              surface: "native",
+              target: "suppressed_connecting",
+              outcome: "ok",
+              value: 7,
+            }),
+            expect.objectContaining({
+              surface: "native",
+              target: "suppressed_cooldown",
+              outcome: "ok",
+              value: 4,
+            }),
+          ]),
+        )
+        for (const event of probeEvents()) {
+          expect(parseAnalyticsEvent(event, { clientType: "desktop", platform: "windows" })).not.toBeNull()
+        }
+        expect(mod.WS_NETWORK_UNAUTH_RECONNECT_COOLDOWN_MS).toBe(10_000)
+      } finally {
+        cleanupAllEffects()
+        trackSpy.mockRestore()
+      }
+    },
+  )
+
+  it(
+    "isolates window online pendingOnlineValidation from network_changed pendingNetworkValidation",
+    async () => {
+      const { channels } = installNativeLifecycleMock({ registrationId: 94 })
+      const onNetworkChange = vi.fn()
+      const onValidated = vi.fn()
+      const { mod, ws } = await mountAuthenticated({ onNetworkChange, onValidated })
+
+      // 1. Healthy network_changed pong must NOT invoke onValidated or onNetworkChange.
+      channels[0]!.onmessage("network_changed")
+      answerLatestPing(ws, 1)
+      expect(onValidated).not.toHaveBeenCalled()
+      expect(onNetworkChange).not.toHaveBeenCalled()
+
+      // 2. When window "online" arrives mid-probe, pong satisfies both without calling onNetworkChange.
+      await vi.advanceTimersByTimeAsync(mod.WS_NETWORK_PROBE_HEALTHY_COOLDOWN_MS)
+      channels[0]!.onmessage("network_changed")
+      goOnline()
+      expect(connectionPings(ws)).toHaveLength(2)
+      answerLatestPing(ws, 2)
+      expect(onValidated).toHaveBeenCalledTimes(1)
+      expect(onNetworkChange).not.toHaveBeenCalled()
+
+      // 3. Viewer switch resets cooldown and flushes without spurious callbacks.
+      await mountHook(vi.fn(), { viewerUserId: "user-2", onNetworkChange, onValidated })
+      expect(onNetworkChange).not.toHaveBeenCalled()
+    },
+  )
 })

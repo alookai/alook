@@ -177,6 +177,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
   const firstAgentReplyDrainedRef = useRef(false)
   const firstAgentReplyEpochRef = useRef(0)
   const hasDisconnectedRef = useRef(false)
+  const networkChangeInFlightRef = useRef<Promise<void> | null>(null)
   const deferInitialReadState = Boolean(options?.deferInitialReadStateToAttention)
   const deferInitialReadStateRef = useRef(deferInitialReadState)
 
@@ -187,7 +188,11 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     firstAgentReplyDrainedRef.current = false
     firstAgentReplyEpochRef.current += 1
     hasDisconnectedRef.current = false
-    return () => { if (activeViewRef.current === viewToken) activeViewRef.current = null }
+    networkChangeInFlightRef.current = null
+    return () => {
+      networkChangeInFlightRef.current = null
+      if (activeViewRef.current === viewToken) activeViewRef.current = null
+    }
   }, [deferInitialReadState, viewerUserId, viewToken])
 
   const handleMessage = useCallback(
@@ -457,35 +462,48 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     recordClientErrorBreadcrumb("ws:reconcile")
     return reconcileCommunityForeground(queryClient)
   }, [isCurrentActiveViewer, queryClient, sendBotRuntimeResync])
-  const handleNetworkChange = useCallback(async () => {
+  const handleNetworkChange = useCallback((info?: { willReconnect?: boolean }) => {
     if (!isCurrentActiveViewer()) return
-    if (authenticatedRef.current) {
-      sendBotRuntimeResync()
-    }
-    recordClientErrorBreadcrumb("ws:reconcile:net")
-    const wedgedQueries = new Set(
-      queryClient
-        .getQueryCache()
-        .findAll({ fetchStatus: "fetching", type: "active" })
-        .filter((query) => query.queryKey.at(-1) !== "reconcile"),
-    )
-    await queryClient.cancelQueries({ fetchStatus: "fetching" })
-    if (!isCurrentActiveViewer()) return
-    const foregroundPromise = reconcileCommunityForeground(queryClient)
-    const refetchWedged = wedgedQueries.size > 0
-      ? queryClient.refetchQueries(
-          {
-            type: "active",
-            predicate: (query) =>
-              wedgedQueries.has(query)
-              && query.state.fetchStatus === "idle"
-              && queryClient.isFetching({ queryKey: [...query.queryKey, "reconcile"] }) === 0,
-          },
-          { cancelRefetch: false },
-        )
-      : undefined
-    const [foregroundResult] = await Promise.allSettled([foregroundPromise, refetchWedged])
-    if (foregroundResult.status === "rejected") throw foregroundResult.reason
+    if (networkChangeInFlightRef.current) return networkChangeInFlightRef.current
+    let tracked: Promise<void> | null = null
+    const run = (async () => {
+      if (authenticatedRef.current && !info?.willReconnect) {
+        sendBotRuntimeResync()
+      }
+      recordClientErrorBreadcrumb("ws:reconcile:net")
+      const wedgedQueries = new Set(
+        queryClient
+          .getQueryCache()
+          .findAll({ fetchStatus: "fetching", type: "active" })
+          .filter((query) => query.queryKey.at(-1) !== "reconcile"),
+      )
+      await queryClient.cancelQueries({ fetchStatus: "fetching" })
+      if (!isCurrentActiveViewer()) return
+      const foregroundPromise = info?.willReconnect
+        ? Promise.resolve()
+        : reconcileCommunityForeground(queryClient)
+      const refetchWedged = wedgedQueries.size > 0
+        ? queryClient.refetchQueries(
+            {
+              type: "active",
+              predicate: (query) =>
+                wedgedQueries.has(query)
+                && query.state.fetchStatus === "idle"
+                && queryClient.isFetching({ queryKey: [...query.queryKey, "reconcile"] }) === 0,
+            },
+            { cancelRefetch: false },
+          )
+        : undefined
+      const [foregroundResult] = await Promise.allSettled([foregroundPromise, refetchWedged])
+      if (foregroundResult.status === "rejected") throw foregroundResult.reason
+    })()
+    tracked = run.finally(() => {
+      if (networkChangeInFlightRef.current === tracked) {
+        networkChangeInFlightRef.current = null
+      }
+    })
+    networkChangeInFlightRef.current = tracked
+    return tracked
   }, [isCurrentActiveViewer, queryClient, sendBotRuntimeResync])
   const handleValidated = useCallback(() => {
     if (!isCurrentActiveViewer() || !authenticatedRef.current) return

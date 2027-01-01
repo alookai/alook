@@ -9,6 +9,7 @@ import {
   wrapUserWsSender,
 } from "@/lib/owner-auth/egress-stub"
 import { webSdk } from "@/lib/alook-sdk"
+import { analyticsNowMs } from "@/lib/analytics-foundation"
 import { authClient } from "@/lib/auth-client"
 import { requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
@@ -23,6 +24,7 @@ import { isLocalServiceEnvironment, resolveLocalDefaultWsPort } from "@/lib/util
 import { websocketUrl } from "@/lib/websocket-url"
 import {
   createWsConnectTelemetry,
+  createWsNetworkProbeTelemetry,
   currentSdkWsSession,
   getBrowserNetworkConnection,
   isBrowserOffline,
@@ -34,6 +36,7 @@ import {
   WS_RECONNECT_INIT,
   WS_RECONNECT_MAX,
   WS_TOKEN_TIMEOUT_MS,
+  type WsNetworkProbeSource,
 } from "./use-user-ws-helpers"
 
 const COOKIE_UPGRADE_SESSION_TAG = "__cookie_upgrade__"
@@ -46,7 +49,9 @@ export const WS_FOREGROUND_SENTINEL_INTERVAL_MS = 10_000
 export const WS_FOREGROUND_SUSPENSION_GAP_MS = 30_000
 export const WS_ROOM_RENEW_INTERVAL_MS = WEB_WS_DEFAULTS.roomRenewIntervalMs
 export const WS_NETWORK_CHANGE_DEBOUNCE_MS = 500
-export const WS_NETWORK_CHANGE_COOLDOWN_MS = 2_000
+export const WS_NETWORK_PROBE_HEALTHY_COOLDOWN_MS = 10_000
+export const WS_NETWORK_UNAUTH_RECONNECT_COOLDOWN_MS = 10_000
+export const WS_NETWORK_PROBE_SUPPRESSED_SUMMARY_MS = 60_000
 
 export type WsMessageIncoming = CommunityWsEvent & { [key: string]: unknown }
 export type UserWsConnectionPhase = WebWsPhase
@@ -59,7 +64,7 @@ export type UseUserWsOptions = {
   onAuthenticated?: () => void | Promise<void>
   onInitialAuthenticated?: () => void | Promise<void>
   onForeground?: (info?: { willReconnect?: boolean }) => void | Promise<void>
-  onNetworkChange?: () => void | Promise<void>
+  onNetworkChange?: (info?: { willReconnect?: boolean }) => void | Promise<void>
   onValidated?: () => void | Promise<void>
   onConnectionStateChange?: (phase: UserWsConnectionPhase) => void | Promise<void>
 }
@@ -82,13 +87,22 @@ function createUserWsController(
   let refetchUsed = false
   let currentOptions = initialOptions
   const telemetry = createWsConnectTelemetry()
+  const networkProbeTelemetry = createWsNetworkProbeTelemetry(WS_NETWORK_PROBE_SUPPRESSED_SUMMARY_MS)
   let validationNeeded = isPageHidden()
   let suspendedAt: number | null = null
   let frozen = false
   let nativeSuspended = false
   let sentinelInterval: ReturnType<typeof setInterval> | null = null
   let lastSentinelTickAt = 0
-  let lastNetworkRecoveryAt: number | null = null
+  let lastHealthyNetworkProbeAt: number | null = null
+  let lastUnauthNetworkRecoveryAt: number | null = null
+  let connectAttemptStartedAt: number | null = null
+  let pendingNetworkValidation: {
+    source: WsNetworkProbeSource
+    startedAt: number
+    generation: number
+  } | null = null
+  let closingSocketGeneration: number | null = null
   let networkChangeDebounceTimer: ReturnType<typeof setTimeout> | null = null
   let offline = isBrowserOffline()
   let offlineCleanupApplied = false
@@ -170,6 +184,11 @@ function createUserWsController(
       runLifecycleCallback("connection-state", () => currentOptions?.onConnectionStateChange?.(phase)),
     onAuthenticated: ({ isReconnect, reconnectDurationMs }) => {
       pendingOnlineValidation = false
+      pendingNetworkValidation = null
+      closingSocketGeneration = null
+      connectAttemptStartedAt = null
+      lastHealthyNetworkProbeAt = null
+      lastUnauthNetworkRecoveryAt = null
       reconcileOnlineManager()
       setActiveOwnerWsSender(sendGated)
       runLifecycleCallback("authenticated", currentOptions?.onAuthenticated)
@@ -180,8 +199,14 @@ function createUserWsController(
     },
     onValidated: ({ reconnectDurationMs }) => {
       const fromOnline = pendingOnlineValidation
+      const netProbe = pendingNetworkValidation
       pendingOnlineValidation = false
+      pendingNetworkValidation = null
       reconcileOnlineManager()
+      if (netProbe && reconnectDurationMs === null) {
+        lastHealthyNetworkProbeAt = Date.now()
+        networkProbeTelemetry.recordHealthy(netProbe.source, netProbe.startedAt)
+      }
       if (reconnectDurationMs !== null) {
         runLifecycleCallback("reconnect", () => currentOptions?.onReconnect?.({ reconnectDurationMs }))
       } else if (fromOnline) {
@@ -189,14 +214,31 @@ function createUserWsController(
       }
     },
     onDisconnect: () => {
+      const netProbe = pendingNetworkValidation
+      const closedByRemote = netProbe !== null && closingSocketGeneration === netProbe.generation
+      closingSocketGeneration = null
+      pendingNetworkValidation = null
       pendingOnlineValidation = false
       runLifecycleCallback("disconnect", currentOptions?.onDisconnect)
+      if (netProbe && !isOffline() && !isBackground() && !frozen) {
+        lastUnauthNetworkRecoveryAt = Date.now()
+        networkProbeTelemetry.recordDeadSocket(
+          netProbe.source,
+          netProbe.startedAt,
+          closedByRemote ? "socket_closed" : "validation_timeout",
+        )
+        const cb = currentOptions?.onNetworkChange
+        runLifecycleCallback("network-change", cb ? () => cb({ willReconnect: true }) : undefined)
+      }
     },
     onSocketClosed: () => {
       setActiveOwnerWsSender(null)
       activityReporter?.onSocketClosed()
     },
-    onClose: ({ code }) => { if (Number.isInteger(code)) recordClientErrorBreadcrumb(`ws:close:${code}`) },
+    onClose: ({ code, wasAuthenticated, generation }) => {
+      if (wasAuthenticated) closingSocketGeneration = generation
+      if (Number.isInteger(code)) recordClientErrorBreadcrumb(`ws:close:${code}`)
+    },
     onCredentialRejected: () => {
       if (viewerUserId === undefined || refetchUsed) return
       refetchUsed = true
@@ -219,16 +261,27 @@ function createUserWsController(
     },
     onConnectAttemptStart: ({ generation, isReconnect }) => {
       suspendedAt = null
+      connectAttemptStartedAt = Date.now()
       telemetry.start(generation, isReconnect)
     },
-    onConnectAttemptFinish: ({ generation, outcome, errorCode }) => telemetry.finish(generation, outcome, errorCode),
-    onConnectAttemptClear: telemetry.clear,
-    onPreAuthClose: ({ generation, protocolRejection, code }) =>
-      telemetry.onPreAuthClose(generation, isBackground() || frozen || isOffline(), protocolRejection, code),
+    onConnectAttemptFinish: ({ generation, outcome, errorCode }) => {
+      connectAttemptStartedAt = null
+      telemetry.finish(generation, outcome, errorCode)
+    },
+    onConnectAttemptClear: () => {
+      connectAttemptStartedAt = null
+      telemetry.clear()
+    },
+    onPreAuthClose: ({ generation, protocolRejection, code }) => {
+      connectAttemptStartedAt = null
+      telemetry.onPreAuthClose(generation, isBackground() || frozen || isOffline(), protocolRejection, code)
+    },
   })
 
   const suspend = (retireSocket: boolean) => {
     pendingOnlineValidation = false
+    pendingNetworkValidation = null
+    closingSocketGeneration = null
     validationNeeded = true
     suspendedAt ??= Date.now()
     stream.pause({ retireSocket, phase: "suspended" })
@@ -236,6 +289,8 @@ function createUserWsController(
 
   const suspendOffline = () => {
     pendingOnlineValidation = false
+    pendingNetworkValidation = null
+    closingSocketGeneration = null
     offline = true
     if (offlineCleanupApplied) return
     offlineCleanupApplied = true
@@ -303,28 +358,61 @@ function createUserWsController(
     stream.reconnect({ resetBackoff: wakeRecovery })
   }
 
-  const recoverNetworkChange = (source: "native" | "browser") => {
+  const recoverNetworkChange = (source: WsNetworkProbeSource) => {
     consumeOfflineRecovery()
     if (isOffline() || isBackground() || frozen) return
-    const now = Date.now()
-    if (lastNetworkRecoveryAt !== null && now - lastNetworkRecoveryAt < WS_NETWORK_CHANGE_COOLDOWN_MS) return
-    lastNetworkRecoveryAt = now
-
     reconcileOnlineManager()
-    const trigger: CommunityWsLifecycleRecoveryTrigger = "network_changed"
-    recordClientErrorBreadcrumb(`ws:${trigger}:${source}`)
-    runLifecycleCallback("network-change", currentOptions?.onNetworkChange)
-    if (isOffline() || isBackground() || frozen) return
-
     const status = stream.getStatus()
-    if (status.isValidating) return
+    const now = Date.now()
+
     if (status.isAuthenticated) {
+      if (status.isValidating) {
+        networkProbeTelemetry.recordSuppressed(source, "suppressed_validating")
+        return
+      }
+      if (
+        lastHealthyNetworkProbeAt !== null
+        && now - lastHealthyNetworkProbeAt < WS_NETWORK_PROBE_HEALTHY_COOLDOWN_MS
+      ) {
+        networkProbeTelemetry.recordSuppressed(source, "suppressed_cooldown")
+        return
+      }
+      const trigger: CommunityWsLifecycleRecoveryTrigger = "network_changed"
+      recordClientErrorBreadcrumb(`ws:${trigger}:${source}`)
       validationNeeded = false
+      pendingNetworkValidation = {
+        source,
+        startedAt: analyticsNowMs(),
+        generation: status.generation,
+      }
       stream.validateConnection()
       return
     }
+
+    const isFreshConnecting = (status.hasPendingToken || status.isAwaitingAuth)
+      && connectAttemptStartedAt !== null
+      && now - connectAttemptStartedAt < WS_RECONNECT_CONNECT_TIMEOUT_MS
+    if (isFreshConnecting) {
+      networkProbeTelemetry.recordSuppressed(source, "suppressed_connecting")
+      return
+    }
+    if (
+      lastUnauthNetworkRecoveryAt !== null
+      && now - lastUnauthNetworkRecoveryAt < WS_NETWORK_UNAUTH_RECONNECT_COOLDOWN_MS
+    ) {
+      networkProbeTelemetry.recordSuppressed(source, "suppressed_cooldown")
+      return
+    }
+
+    lastUnauthNetworkRecoveryAt = now
+    const trigger: CommunityWsLifecycleRecoveryTrigger = "network_changed"
+    recordClientErrorBreadcrumb(`ws:${trigger}:${source}`)
+    networkProbeTelemetry.recordReconnectTriggered(source)
     validationNeeded = false
     stream.reconnect({ resetBackoff: true })
+    if (isOffline() || isBackground() || frozen) return
+    const cb = currentOptions?.onNetworkChange
+    runLifecycleCallback("network-change", cb ? () => cb({ willReconnect: true }) : undefined)
   }
 
   const recoverFromOfflineEdge = () => {
@@ -339,6 +427,12 @@ function createUserWsController(
       previousViewerUserId = nextViewerUserId
       refetchUsed = false
       pendingOnlineValidation = false
+      pendingNetworkValidation = null
+      closingSocketGeneration = null
+      lastHealthyNetworkProbeAt = null
+      lastUnauthNetworkRecoveryAt = null
+      connectAttemptStartedAt = null
+      networkProbeTelemetry.flush()
       wsPort = resolveLocalDefaultWsPort(useLocalServices)
       suspendedAt = null
       stream.resetAccount()
@@ -480,8 +574,13 @@ function createUserWsController(
       unlistenNative()
       clearNetworkDebounce()
       connection?.removeEventListener?.("change", onBrowserNetworkChange)
-      lastNetworkRecoveryAt = null
+      lastHealthyNetworkProbeAt = null
+      lastUnauthNetworkRecoveryAt = null
+      connectAttemptStartedAt = null
+      pendingNetworkValidation = null
+      closingSocketGeneration = null
       pendingOnlineValidation = false
+      networkProbeTelemetry.flush()
       nativeSuspended = false
       suspendedAt = null
       toggle("removeEventListener")
