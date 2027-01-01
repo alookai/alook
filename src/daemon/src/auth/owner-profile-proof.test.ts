@@ -2,7 +2,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatHandle, type HostCommand } from "@alook/shared";
-import { OWNER_ALL_DELEGATABLE_SCOPES, type OwnerAuthEnvelope } from "@alook/shared/owner-auth";
+import {
+  OWNER_ALL_DELEGATABLE_SCOPES,
+  OWNER_AUTH_CLOCK_SKEW_MS,
+  type OwnerAuthEnvelope,
+} from "@alook/shared/owner-auth";
 import { createDaemonBotSync } from "../daemon/daemon-bot-sync.js";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import { DaemonGateway } from "./daemon-gateway.js";
@@ -523,7 +527,8 @@ describe("Owner Auth durable bot profile proof & live bot:updated security invar
 
     const futureIat = makeControlEnvelope({
       signer: root, ownerUserId: OWNER_ID, machineId: MACHINE_ID, scope: "bot:bind",
-      payload: { type: "bot:updated", botId: BOT_ID, name: "X" }, iat: BASE_NOW + 60_000,
+      payload: { type: "bot:updated", botId: BOT_ID, name: "X" },
+      iat: BASE_NOW + OWNER_AUTH_CLOCK_SKEW_MS + 1_000,
     });
     expect(gateway.syncDurableBotProfile({ id: BOT_ID, name: "X", profileOwnerAuth: futureIat }))
       .toMatchObject({ kind: "rejected", code: "OWNER_CLOCK_SKEW" });
@@ -569,7 +574,7 @@ describe("Owner Auth durable bot profile proof & live bot:updated security invar
       .toMatchObject({ kind: "rejected", code: "OWNER_DEVICE_REVOKED" });
 
     // 6. Expired CRL at nowMs -> OWNER_REVOCATION_EXPIRED
-    clock.now = afterCertExp + 10 * 86_400_000;
+    clock.now = revCrl.expiresAt + OWNER_AUTH_CLOCK_SKEW_MS + 1_000;
     expect(gateway.syncDurableBotProfile({ id: BOT_ID, name: "RevokedDevRename", profileOwnerAuth: devProof }))
       .toMatchObject({ kind: "rejected", code: "OWNER_REVOCATION_EXPIRED" });
 
