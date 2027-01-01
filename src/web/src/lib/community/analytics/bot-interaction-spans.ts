@@ -35,11 +35,17 @@ type CachedMembersShape = {
   pages?: ReadonlyArray<{ members?: readonly CachedMemberRow[] }>
 }
 
-registerAnalyticsTimerResetHook(() => {
-  replyTtftTokenByNonce.clear()
-  for (const active of steerAckTimeouts.values()) clearTimeout(active.timer)
-  steerAckTimeouts.clear()
-})
+let resetHookRegistered = false
+
+function ensureResetHookRegistered(): void {
+  if (resetHookRegistered) return
+  resetHookRegistered = true
+  registerAnalyticsTimerResetHook(() => {
+    replyTtftTokenByNonce.clear()
+    for (const active of steerAckTimeouts.values()) clearTimeout(active.timer)
+    steerAckTimeouts.clear()
+  })
+}
 
 function clearSteerTimeout(matchId: string, token?: number): void {
   const active = steerAckTimeouts.get(matchId)
@@ -175,6 +181,7 @@ export function startBotReplyTtftForNonce(
     surface: scope.kind, target, matchId: scope.id, preserve: "*",
   })
   if (!token) return 0
+  ensureResetHookRegistered()
   markAnalyticsTimerPhase(BOT_REPLY_TTFT_EVENT, "fetch_start", scope.id)
   if (replyTtftTokenByNonce.size >= MAX_TRACKED_NONCES) {
     const oldest = replyTtftTokenByNonce.keys().next().value
@@ -238,6 +245,7 @@ export function startBotSteerAck(opts: {
     surface, target, matchId, preserve: "*",
   })
   if (!token) return 0
+  ensureResetHookRegistered()
   markAnalyticsTimerPhase(BOT_STEER_ACK_EVENT, "fetch_start", matchId)
   if (timeoutMs > 0) {
     const timer = setTimeout(() => {
