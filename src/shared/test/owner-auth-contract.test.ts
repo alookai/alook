@@ -163,10 +163,10 @@ describe("owner-auth-contract V2", () => {
     expect(new Set(domains).size).toBe(7);
     for (const d of domains) expect(d.endsWith("\n")).toBe(true);
     expect(OWNER_AUTH_EPHEMERAL_MAX_TTL_MS).toBe(120_000);
-    expect(OWNER_AUTH_CLOCK_SKEW_MS).toBe(30_000);
-    expect(OWNER_DEVICE_CERT_MAX_TTL_MS).toBe(14 * 86_400_000);
+    expect(OWNER_AUTH_CLOCK_SKEW_MS).toBe(5 * 60_000);
+    expect(OWNER_DEVICE_CERT_MAX_TTL_MS).toBe(30 * 86_400_000);
     expect(OWNER_DEVICE_MAX_LIFETIME_MS).toBe(90 * 86_400_000);
-    expect(OWNER_REVOCATION_MAX_TTL_MS).toBe(7 * 86_400_000);
+    expect(OWNER_REVOCATION_MAX_TTL_MS).toBe(30 * 86_400_000);
     expect(OWNER_AUTH_SCOPES).toEqual(
       expect.arrayContaining(["bot:delete", "diagnostics:collect", "machine:delete", "machine:update", "bot:message"]),
     );
@@ -440,8 +440,24 @@ describe("owner-auth-contract V2", () => {
       expectedOwnerUserId: "usr_1", expectedScope: "machine:update", expectedMachineId: "cm_1",
       expectedPayload: updPayload, currentRevocationRev: 3, nowMs: NOW,
     })).toBe(true);
+    // Step 1 widened clock skew: +-4m30s accepted, +-5m01s rejected
+    const skewOk = 270_000;
+    const skewBad = 301_000;
+    expect(await verifyOwnerControlEnvelope({
+      ownerAuth: makeRootEnv({ iat: NOW + skewOk, exp: NOW + skewOk + 60_000 }),
+      expectedRootPubKey: root.pubKey, expectedRootKeyId: root.keyId, expectedOwnerUserId: "usr_1",
+      expectedScope: "machine:update", expectedMachineId: "cm_1", expectedPayload: updPayload,
+      currentRevocationRev: 3, nowMs: NOW,
+    })).toBe(true);
+    expect(await verifyOwnerControlEnvelope({
+      ownerAuth: makeRootEnv({ iat: NOW - skewOk - 60_000, exp: NOW - skewOk }),
+      expectedRootPubKey: root.pubKey, expectedRootKeyId: root.keyId, expectedOwnerUserId: "usr_1",
+      expectedScope: "machine:update", expectedMachineId: "cm_1", expectedPayload: updPayload,
+      currentRevocationRev: 3, nowMs: NOW,
+    })).toBe(true);
     for (const [env, rev] of [
-      [makeRootEnv({ exp: NOW - 120_000, iat: NOW - 180_000 }), 3],
+      [makeRootEnv({ iat: NOW + skewBad, exp: NOW + skewBad + 60_000 }), 3],
+      [makeRootEnv({ exp: NOW - skewBad, iat: NOW - skewBad - 60_000 }), 3],
       [makeRootEnv({ keyId: dev.keyId }), 3],
       [makeRootEnv({ pubKey: dev.pubKey }), 3],
       [validRootEnv, 1],

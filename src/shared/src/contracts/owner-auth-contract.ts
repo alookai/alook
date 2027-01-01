@@ -34,10 +34,10 @@ export const OWNER_MESSAGE_AUTH_EMBED_KIND = "owner_message_auth" as const;
 export const OWNER_UNVERIFIED_TAG = "[UNVERIFIED]" as const;
 
 export const OWNER_AUTH_EPHEMERAL_MAX_TTL_MS = 120_000;
-export const OWNER_AUTH_CLOCK_SKEW_MS = 30_000;
-export const OWNER_DEVICE_CERT_MAX_TTL_MS = 14 * 86_400_000;
+export const OWNER_AUTH_CLOCK_SKEW_MS = 5 * 60_000;
+export const OWNER_DEVICE_CERT_MAX_TTL_MS = 30 * 86_400_000;
 export const OWNER_DEVICE_MAX_LIFETIME_MS = 90 * 86_400_000;
-export const OWNER_REVOCATION_MAX_TTL_MS = 7 * 86_400_000;
+export const OWNER_REVOCATION_MAX_TTL_MS = 30 * 86_400_000;
 const OWNER_AUTH_MAX_JSON_DEPTH = 32;
 
 export const OWNER_AUTH_SCOPES = [
@@ -671,7 +671,7 @@ export function validateOwnerCertStructure(
   }
   if (cert.expiresAt > cert.maxLifetimeExp || cert.expiresAt < cert.issuedAt
     || cert.expiresAt - cert.issuedAt > OWNER_DEVICE_CERT_MAX_TTL_MS) {
-    return err("OWNER_CERT_TTL_EXCEEDED", "Cert TTL exceeds 14 days.");
+    return err("OWNER_CERT_TTL_EXCEEDED", "Cert TTL exceeds 30 days.");
   }
   if (checkTimeMs < cert.issuedAt - OWNER_AUTH_CLOCK_SKEW_MS) return err("OWNER_CLOCK_SKEW", "Cert not yet valid.");
   if (checkTimeMs > cert.expiresAt + OWNER_AUTH_CLOCK_SKEW_MS) return err("OWNER_CERT_EXPIRED", "Cert expired.");

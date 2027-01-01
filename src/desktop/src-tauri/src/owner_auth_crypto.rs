@@ -13,11 +13,12 @@ pub(crate) const OWNER_DEVICES_STORE_DOMAIN: &str = "alook-owner-devices-store-v
 pub(crate) const OWNER_BOT_MESSAGE_SCOPE: &str = "bot:message";
 
 pub(crate) const OWNER_AUTH_EPHEMERAL_TTL_MS: u64 = 120_000;
-pub(crate) const OWNER_AUTH_CLOCK_SKEW_MS: u64 = 30_000;
-pub(crate) const OWNER_DEVICE_CERT_MAX_TTL_MS: u64 = 14 * 86_400_000;
+pub(crate) const OWNER_AUTH_CLOCK_SKEW_MS: u64 = 5 * 60_000;
+pub(crate) const OWNER_DEVICE_CERT_MAX_TTL_MS: u64 = 30 * 86_400_000;
+pub(crate) const OWNER_DEVICE_CERT_ISSUE_TTL_MS: u64 = 14 * 86_400_000;
 pub(crate) const OWNER_DEVICE_RENEW_WINDOW_MS: u64 = 7 * 86_400_000;
 pub(crate) const OWNER_DEVICE_MAX_LIFETIME_MS: u64 = 90 * 86_400_000;
-pub(crate) const OWNER_REVOCATION_LIST_TTL_MS: u64 = 7 * 86_400_000;
+pub(crate) const OWNER_REVOCATION_ISSUE_TTL_MS: u64 = 7 * 86_400_000;
 pub(crate) const OWNER_REVOCATION_RENEW_WINDOW_MS: u64 = 3 * 86_400_000 + 12 * 3_600_000;
 pub(crate) const MAX_REVOKED_KEYS: usize = 256;
 pub(crate) const KEY_ID_B64_LEN: usize = 22;
@@ -331,8 +332,8 @@ pub(crate) fn sign_device_cert(
     let label = sanitize_dialog_label(device_label);
     if label.is_empty() || label.len() > 120 { return Err("deviceLabel must be 1 to 120 characters".into()); }
     let scopes = validate_cert_scopes(allowed_scopes)?;
-    let ttl = ttl_ms.unwrap_or(OWNER_DEVICE_CERT_MAX_TTL_MS);
-    if ttl == 0 || ttl > OWNER_DEVICE_CERT_MAX_TTL_MS {
+    let ttl = ttl_ms.unwrap_or(OWNER_DEVICE_CERT_ISSUE_TTL_MS);
+    if ttl == 0 || ttl > OWNER_DEVICE_CERT_ISSUE_TTL_MS {
         return Err("device cert TTL must be between 1ms and 14 days".into());
     }
     let max_exp = enrolled_at.saturating_add(OWNER_DEVICE_MAX_LIFETIME_MS).min(max_lifetime_exp);
@@ -353,7 +354,7 @@ pub(crate) fn sign_revocation_list(
     kp: &Ed25519KeyPair, issuer_key_id: &str, owner_user_id: &str, rev: u64, revoked_key_ids: &[String], now_ms: u64,
 ) -> Result<OwnerRevocationList, String> {
     if revoked_key_ids.len() > MAX_REVOKED_KEYS { return Err("revokedKeyIds exceeds maximum capacity".into()); }
-    let expires_at = now_ms.saturating_add(OWNER_REVOCATION_LIST_TTL_MS);
+    let expires_at = now_ms.saturating_add(OWNER_REVOCATION_ISSUE_TTL_MS);
     let sig = sign_domain_json(kp, OWNER_AUTH_REVOKE_DOMAIN, &json!({
         "v": 1, "ownerUserId": owner_user_id, "rev": rev, "revokedKeyIds": revoked_key_ids,
         "issuedAt": now_ms, "expiresAt": expires_at, "issuerKeyId": issuer_key_id,

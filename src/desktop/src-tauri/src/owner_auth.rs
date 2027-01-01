@@ -460,7 +460,9 @@ pub(crate) fn finish_pairing_in(
         if acct.devices.revoked_entries.iter().any(|r| r.key == device_key_id) {
             return Err("cannot approve a previously revoked device key".into());
         }
-        let clamped_ttl = Some(ttl_ms.unwrap_or(OWNER_DEVICE_CERT_MAX_TTL_MS).clamp(1, OWNER_DEVICE_CERT_MAX_TTL_MS));
+        let clamped_ttl = Some(
+            ttl_ms.unwrap_or(OWNER_DEVICE_CERT_ISSUE_TTL_MS).clamp(1, OWNER_DEVICE_CERT_ISSUE_TTL_MS),
+        );
         let cert = sign_device_cert(
             &acct.identity.key_pair, &acct.identity.key_id, &acct.identity.owner_user_id,
             device_pub_key.trim(), &orig_label, &scopes,
@@ -496,11 +498,8 @@ pub(crate) fn renew_device_in(
         if current_cert.expires_at.saturating_sub(now_ms) >= OWNER_DEVICE_RENEW_WINDOW_MS {
             return Err("device cert not yet within 7-day renewal window".into());
         }
-        if now_ms >= current_cert.max_lifetime_exp {
-            return Err("device enrollment has reached its 90-day lifetime limit".into());
-        }
         if iat.abs_diff(now_ms) > OWNER_AUTH_CLOCK_SKEW_MS {
-            return Err("renew PoP iat outside +-30s clock skew window".into());
+            return Err("renew PoP iat outside +-5m clock skew window".into());
         }
         if !is_valid_b64url(nonce, 16, 128) { return Err("invalid renew nonce".into()); }
         let (raw_dev_pub, computed_id) = decode_ed25519_pubkey(&current_cert.device_pub_key)?;
@@ -529,11 +528,13 @@ pub(crate) fn renew_device_in(
             }
             let fresh = sign_device_cert(
                 &acct.identity.key_pair, &acct.identity.key_id, owner_user_id, &current_cert.device_pub_key,
-                &current_cert.device_label, &scopes, current_cert.enrolled_at, current_cert.max_lifetime_exp,
-                Some(OWNER_DEVICE_CERT_MAX_TTL_MS), now_ms,
+                &current_cert.device_label, &scopes, now_ms, now_ms.saturating_add(OWNER_DEVICE_MAX_LIFETIME_MS),
+                Some(OWNER_DEVICE_CERT_ISSUE_TTL_MS), now_ms,
             )?;
             if let Some(ex) = acct.devices.trusted_devices.iter_mut().find(|d| d.device_key_id == fresh.device_key_id) {
                 ex.issued_at = fresh.issued_at;
+                ex.enrolled_at = fresh.enrolled_at;
+                ex.max_lifetime_exp = fresh.max_lifetime_exp;
                 ex.expires_at = fresh.expires_at;
                 ex.last_renewed_at = now_ms;
                 ex.last_active_at = now_ms;

@@ -77,7 +77,7 @@ fn keystore_7d_crl_3_5d_auto_renew_and_signed_devices_tamper_rejection() {
     assert_eq!(s1.root_pub_key.len(), 43);
     assert_eq!(s1.root_key_id.len(), 22);
     assert!(s1.signed_inventory.is_some());
-    assert_eq!(s1.revocation_list.expires_at, now + OWNER_REVOCATION_LIST_TTL_MS);
+    assert_eq!(s1.revocation_list.expires_at, now + OWNER_REVOCATION_ISSUE_TTL_MS);
 
     for entry in std::fs::read_dir(&dir).unwrap() {
         let name = entry.unwrap().file_name().to_string_lossy().to_string();
@@ -93,7 +93,7 @@ fn keystore_7d_crl_3_5d_auto_renew_and_signed_devices_tamper_rejection() {
     let t_renew = now + 4 * 86_400_000;
     let s_renewed = get_state_in(&dir, "u_alice", None, &ks, t_renew).unwrap();
     assert_eq!(s_renewed.revocation_list.rev, 0);
-    assert_eq!(s_renewed.revocation_list.expires_at, t_renew + OWNER_REVOCATION_LIST_TTL_MS);
+    assert_eq!(s_renewed.revocation_list.expires_at, t_renew + OWNER_REVOCATION_ISSUE_TTL_MS);
     assert_ne!(s_renewed.revocation_list.issuer_sig, first_sig);
 
     // RED-P1-4: tampering owner-devices-<account>.json fails closed with structured [devices_store_corrupt]!
@@ -419,7 +419,7 @@ fn spake2_rfc9382_vectors_and_apple_2fa_pairing_lifecycle() {
     let (crl, devs, rev) = revoke_device_in(&dir, &owner_uid, &dev_key_id, &ks, t_renew + 1000).unwrap();
     assert_eq!(rev, 1);
     assert_eq!(devs.len(), 1);
-    assert_eq!(crl.expires_at, t_renew + 1000 + OWNER_REVOCATION_LIST_TTL_MS);
+    assert_eq!(crl.expires_at, t_renew + 1000 + OWNER_REVOCATION_ISSUE_TTL_MS);
 
     clear_identity_cache_for_account_switch();
     let reloaded = get_state_in(&dir, &owner_uid, None, &ks, t_renew + 2000).unwrap();
@@ -824,6 +824,131 @@ fn cross_language_r6_vector_signs_all_domains_including_initial_reply_and_7d_crl
         });
         println!("OWNER_VECTOR_JSON={vec_json}");
     }
-    assert_eq!(crl.expires_at, now + OWNER_REVOCATION_LIST_TTL_MS);
+    assert_eq!(crl.expires_at, now + OWNER_REVOCATION_ISSUE_TTL_MS);
     assert_eq!(bot_cert.allowed_scopes, bot_scopes);
+}
+
+#[test]
+fn renew_device_rolls_lifetime_past_90_days_and_step1_keeps_n_daemon_ttls() {
+    let _guard = OWNER_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    clear_identity_cache_for_account_switch();
+    let dir = make_temp_dir("renew-rolling");
+    let ks = InMemoryKeyStore::new();
+    let day = 86_400_000u64;
+    let t0 = 1_750_000_000_000u64;
+    let owner_uid = format!("u_roll_{t0}");
+
+    assert_eq!(OWNER_AUTH_CLOCK_SKEW_MS, 5 * 60_000);
+    assert_eq!(OWNER_DEVICE_CERT_MAX_TTL_MS, 30 * day);
+    assert_eq!(OWNER_DEVICE_CERT_ISSUE_TTL_MS, 14 * day);
+    assert_eq!(OWNER_REVOCATION_ISSUE_TTL_MS, 7 * day);
+
+    let state = get_state_in(&dir, &owner_uid, None, &ks, t0).unwrap();
+    assert_eq!(state.revocation_list.expires_at - state.revocation_list.issued_at, 7 * day);
+    mark_primary_in(&dir, &owner_uid, None, &ks).unwrap();
+
+    // Step 1 Desktop clamps issuance to <= 14d even if caller asks for 30d (N Daemon safe).
+    let (dev_kp, dev_pub, dev_key_id) = kp_from_byte(0x61);
+    let scopes = DeviceAllowedScopes::Preset("all_delegatable".into());
+    let req_id = format!("req_roll_{t0}");
+    let started = start_pairing_in(&dir, &owner_uid, &req_id, "Gus iPhone", &scopes, None, &ks, t0).unwrap();
+    let (pb, tag_b, _) = derive_party_b(
+        started["code"].as_str().unwrap(), &req_id, &owner_uid, &state.root_key_id,
+        started["pakeA"].as_str().unwrap(), &dev_pub, "Gus iPhone", 0x62,
+    );
+    let approved_at = t0 + 1_000;
+    let res = finish_pairing_in(
+        &dir, &owner_uid, &req_id, &dev_pub, "Gus iPhone", &pb, &tag_b, Some(30 * day), &ks, approved_at,
+    ).unwrap();
+    let mut cert: OwnerDeviceCert = serde_json::from_value(res["cert"].clone()).unwrap();
+    assert_eq!(cert.expires_at - cert.issued_at, 14 * day);
+
+    // Local machine-bot cert issuance stays at 14d in Step 1.
+    let (_, m_pub, _) = kp_from_byte(0x63);
+    let m_cert = issue_local_machine_bot_cert_in(&dir, &owner_uid, &m_pub, &ks, t0).unwrap();
+    assert_eq!(m_cert.expires_at - m_cert.issued_at, 14 * day);
+
+    let sign_pop = |iat: u64, nonce: &str| {
+        let input = signing_input(OWNER_AUTH_RENEW_DOMAIN, &serde_json::json!({
+            "v": 1, "ownerUserId": owner_uid, "deviceKeyId": dev_key_id, "iat": iat, "nonce": nonce,
+        })).unwrap();
+        URL_SAFE_NO_PAD.encode(dev_kp.sign(input.as_bytes()).as_ref())
+    };
+
+    // Renew every 10 days past 100 days (exceeding old 90-day hard cap).
+    let mut now = approved_at;
+    for step in 1..=10u64 {
+        now += 10 * day;
+        let nonce = format!("roll_nonce_step_{step:02}_{now}");
+        let iat = if step == 10 { now + 270_000 } else { now }; // step 10 proves +4m30s skew passes
+        let pop = sign_pop(iat, &nonce);
+        let (fresh, _) = renew_device_in(&dir, &owner_uid, &cert, &pop, iat, &nonce, &ks, now).unwrap();
+        assert_eq!(fresh.issued_at, now);
+        assert_eq!(fresh.enrolled_at, now);
+        assert_eq!(fresh.max_lifetime_exp, now + OWNER_DEVICE_MAX_LIFETIME_MS);
+        assert_eq!(fresh.expires_at, now + 14 * day);
+        cert = fresh;
+    }
+
+    // Legacy cert enrolled 95 days ago whose max_lifetime_exp <= now_ms but expires_at > now_ms still renews cleanly.
+    let id = load_identity(&dir, &owner_uid, &ks, false).unwrap().unwrap();
+    let legacy_now = now + 10 * day;
+    let mut legacy_cert = OwnerDeviceCert {
+        v: 1, owner_user_id: owner_uid.clone(), device_key_id: dev_key_id.clone(),
+        device_pub_key: dev_pub.clone(), device_label: "Gus iPhone".into(), allowed_scopes: scopes,
+        issued_at: legacy_now - 13 * day, expires_at: legacy_now + day,
+        enrolled_at: legacy_now - 95 * day, max_lifetime_exp: legacy_now - 5 * day,
+        issuer_key_id: id.key_id.clone(), issuer_sig: String::new(),
+    };
+    legacy_cert.issuer_sig = sign_domain_json(
+        &id.key_pair, OWNER_AUTH_CERT_DOMAIN, &cert_signing_value(&legacy_cert),
+    ).unwrap();
+    let leg_nonce = format!("legacy_roll_nonce_{legacy_now}");
+    let leg_pop = sign_pop(legacy_now - 270_000, &leg_nonce);
+    let (rolled, _) = renew_device_in(
+        &dir, &owner_uid, &legacy_cert, &leg_pop, legacy_now - 270_000, &leg_nonce, &ks, legacy_now,
+    ).unwrap();
+    assert_eq!(rolled.enrolled_at, legacy_now);
+    assert_eq!(rolled.max_lifetime_exp, legacy_now + OWNER_DEVICE_MAX_LIFETIME_MS);
+    assert_eq!(rolled.expires_at, legacy_now + 14 * day);
+
+    // Persisted record updates enrolled_at/max_lifetime_exp while preserving original approved_at.
+    clear_identity_cache_for_account_switch();
+    let reloaded = get_state_in(&dir, &owner_uid, None, &ks, legacy_now).unwrap();
+    let rec = reloaded.trusted_devices.iter().find(|d| d.device_key_id == dev_key_id).unwrap();
+    assert_eq!(rec.approved_at, approved_at);
+    assert_eq!(rec.enrolled_at, legacy_now);
+    assert_eq!(rec.max_lifetime_exp, legacy_now + OWNER_DEVICE_MAX_LIFETIME_MS);
+    assert_eq!(rec.expires_at, legacy_now + 14 * day);
+
+    // Clock skew > +-5m is still rejected.
+    let bad_skew_now = legacy_now + 8 * day;
+    let bad_skew_nonce = format!("bad_skew_nonce_{bad_skew_now}");
+    let bad_skew_pop = sign_pop(bad_skew_now + 301_000, &bad_skew_nonce);
+    assert!(renew_device_in(
+        &dir, &owner_uid, &rolled, &bad_skew_pop, bad_skew_now + 301_000, &bad_skew_nonce, &ks, bad_skew_now,
+    ).unwrap_err().contains("+-5m"));
+
+    // Outside 7-day renewal window is still rejected.
+    let early_now = legacy_now + 2 * day;
+    let early_nonce = format!("early_nonce_{early_now}");
+    assert!(renew_device_in(
+        &dir, &owner_uid, &rolled, &sign_pop(early_now, &early_nonce), early_now, &early_nonce, &ks, early_now,
+    ).unwrap_err().contains("7-day renewal window"));
+
+    // Inactive device (expires_at <= now_ms) is still rejected.
+    let expired_now = rolled.expires_at;
+    let exp_nonce = format!("expired_nonce_{expired_now}");
+    assert!(renew_device_in(
+        &dir, &owner_uid, &rolled, &sign_pop(expired_now, &exp_nonce), expired_now, &exp_nonce, &ks, expired_now,
+    ).unwrap_err().contains("expired"));
+
+    // Revoked device is still rejected even when unexpired and inside 7-day window.
+    revoke_device_in(&dir, &owner_uid, &dev_key_id, &ks, bad_skew_now).unwrap();
+    let rev_nonce = format!("revoked_nonce_{bad_skew_now}");
+    assert!(renew_device_in(
+        &dir, &owner_uid, &rolled, &sign_pop(bad_skew_now, &rev_nonce), bad_skew_now, &rev_nonce, &ks, bad_skew_now,
+    ).unwrap_err().contains("revoked"));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

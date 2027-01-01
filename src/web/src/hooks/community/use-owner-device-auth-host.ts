@@ -52,6 +52,7 @@ type ActivePairSession = {
 
 const PAIR_PROMPT_TTL_MS = 180_000
 const CRL_CHECK_INTERVAL_MS = 6 * 3_600_000
+const SILENT_RENEW_RETRY_COOLDOWN_MS = 5 * 60_000
 const invQuery = () => ({ queryKey: communityKeys.ownerSecurityInventory() })
 
 const makeRuntime = (viewerId: string | null | undefined) => ({
@@ -62,6 +63,8 @@ const makeRuntime = (viewerId: string | null | undefined) => ({
   checkingRole: false,
   finishing: false,
   renewedFor: null as string | null,
+  renewInFlight: false,
+  renewRetryAfter: 0,
   lastCrlIssuedAt: null as number | null,
   crlRefreshing: false,
   switchedDesktopFor: null as string | null,
@@ -134,12 +137,23 @@ function triggerSilentRenew(
   viewerId: string,
   send: ((frame: OwnerDeviceWsFrame) => void) | null | undefined,
 ) {
-  if (!send || cur.renewedFor === viewerId || !hasAuthorizedDeviceCertHint(viewerId)) return
-  cur.renewedFor = viewerId
+  if (!send || cur.renewedFor === viewerId || cur.renewInFlight || !hasAuthorizedDeviceCertHint(viewerId)) return
+  if (Date.now() < cur.renewRetryAfter) return
+  cur.renewInFlight = true
   void safe(
     deviceAuth.maybeSilentRenewCert((frame) => send(frame), { ownerUserId: viewerId }),
     null, "owner_security.silent_renew", "silent_renew_failed",
-  )
+  ).then((res) => {
+    if (cur.viewerId !== viewerId) return
+    if (res?.status === "renewed") {
+      cur.renewedFor = viewerId
+      cur.renewRetryAfter = 0
+    } else if (!res || res.reason === "not_due" || res.reason === "fresh") {
+      cur.renewRetryAfter = Date.now() + SILENT_RENEW_RETRY_COOLDOWN_MS
+    }
+  }).finally(() => {
+    if (cur.viewerId === viewerId) cur.renewInFlight = false
+  })
 }
 
 async function handleSilentRenewal(
@@ -435,6 +449,7 @@ export function useOwnerDeviceAuthHost(
       active = false
       cur.crlRefreshing = false
       cur.renewedFor = null
+      cur.renewRetryAfter = 0
       if (timer !== null) clearInterval(timer)
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis)
       if (typeof window !== "undefined") window.removeEventListener("online", check)
