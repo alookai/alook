@@ -1075,6 +1075,15 @@ test('runBootAndScalingProbes traces cold_channel_switch with click-to-paint tim
     emitter.goto = async (url) => { events.push(`goto:${url}`) }
     emitter.locator = selector => ({
       first() { return this },
+      async waitFor({ state, timeout }) {
+        events.push(`waitFor:${selector}:${state}:${timeout}`)
+      },
+      async hover() {
+        events.push(`hover:${selector}`)
+      },
+      async focus() {
+        events.push(`focus:${selector}`)
+      },
       async click() {
         events.push(`click:${selector}`)
         if (emitMalformedRequestUrl) {
@@ -1097,9 +1106,11 @@ test('runBootAndScalingProbes traces cold_channel_switch with click-to-paint tim
     })
     emitter.evaluate = async (fn, arg) => {
       if (typeof arg === 'string') {
+        events.push(`scalingSnap:${arg}`)
         return { domNodes: 400, mountedRows: 15 }
       }
       if (arg && typeof arg === 'object' && 'prefix' in arg) {
+        events.push('collectBootJsChunks')
         return [{ name: 'shell.js', decodedBytes: 120 * 1024, transferBytes: 40 * 1024 }]
       }
       const src = fn.toString()
@@ -1127,7 +1138,9 @@ test('runBootAndScalingProbes traces cold_channel_switch with click-to-paint tim
       nowFn: () => now,
       withCdpTraceFn: async (_cdp, _page, scenario, fn, opts) => {
         assert.equal(opts.confirmTimingBreach, false)
+        events.push(`trace:start:${scenario}`)
         const result = await fn()
+        events.push(`trace:end:${scenario}`)
         return { result, analysis: { scenario, metrics: { maxLoafMs: 80, clsScore: 0 }, hazards: [] } }
       },
     })
@@ -1150,6 +1163,21 @@ test('runBootAndScalingProbes traces cold_channel_switch with click-to-paint tim
     fetchEndToPaintMs: 120,
   })
   assert.equal(fast.scenarioTraces[0].hazards.length, 0)
+  const bootChunksIdx = fast.events.indexOf('collectBootJsChunks')
+  const smallSnapIdx = fast.events.indexOf('scalingSnap:ch-small')
+  const largeRowWaitIdx = fast.events.indexOf('waitFor:[data-testid="community-channel-row-ch-large"]:visible:30000')
+  const traceStartIdx = fast.events.indexOf('trace:start:cold_channel_switch')
+  const clickIdx = fast.events.indexOf('click:[data-testid="community-channel-row-ch-large"]')
+  assert.ok(bootChunksIdx >= 0, 'expected collectBootJsChunks event')
+  assert.ok(smallSnapIdx > bootChunksIdx, 'expected smallSnap after collectBootJsChunks')
+  assert.ok(largeRowWaitIdx > smallSnapIdx, 'expected largeCh row waitFor strictly after boot JS collection and smallSnap')
+  assert.ok(traceStartIdx > largeRowWaitIdx, 'expected largeCh row waitFor strictly before cold_channel_switch trace starts')
+  assert.ok(clickIdx > traceStartIdx, 'expected click inside cold_channel_switch trace')
+  assert.equal(
+    fast.events.some(e => e.startsWith('hover:') || e.startsWith('focus:')),
+    false,
+    'expected zero pre-hover or pre-focus warmup before cold_channel_switch',
+  )
 
   const slow = await runBootCase({
     stageOffsets: { clickToFetchStartMs: 30, messagesApiMs: 1120, fetchEndToPaintMs: 350 },

@@ -893,39 +893,42 @@ export function useComposerController(
       input.click()
     },
   }), [
-    clearPendingFiles,
-    clearTypingTimer,
-    editor,
-    emitDirtyTransition,
-    fileInputRef,
-    pickerKeyboard,
-    protocol,
-    resetPopups,
-    send,
-    setComposing,
-    suppressSuggestions,
-    syncDocState,
+    clearPendingFiles, clearTypingTimer, editor, emitDirtyTransition,
+    fileInputRef, pickerKeyboard, protocol, resetPopups,
+    send, setComposing, suppressSuggestions, syncDocState,
   ])
 
   useEffect(() => {
     if (!active || !autoFocus || !editor || isForumThreadBody || editor.isFocused) return
-    if (shouldAutoFocus && !shouldAutoFocus()) return
-    const activeEl = document.activeElement
-    if (
-      activeEl?.closest(
-        `[data-testid="${tid.serverRailScroll}"], [data-testid="${tid.serverRailQuickSwitcher}"]`,
-      )
-    ) {
-      return
+    let cancelled = false
+    let cancelPostFrame: (() => void) | null = null
+    const frameId = requestAnimationFrame(() => {
+      cancelPostFrame = schedulePostFrame(() => {
+        if (cancelled || editor.isDestroyed || !protocol.get().active || editor.isFocused) return
+        if (shouldAutoFocus && !shouldAutoFocus()) return
+        const activeEl = document.activeElement
+        if (
+          activeEl?.closest(
+            `[data-testid="${tid.serverRailScroll}"], [data-testid="${tid.serverRailQuickSwitcher}"]`,
+          )
+        ) {
+          return
+        }
+        const blockingSurface = document.querySelector(
+          `[role="dialog"], [role="alertdialog"], [data-testid="${tid.messageSelectionQuotePill}"]`,
+        )
+        if (blockingSurface && !blockingSurface.contains(editor.view.dom)) return
+        const activeOverlay = activeEl?.closest('[role="menu"], [role="listbox"]')
+        if (activeOverlay && !activeOverlay.contains(editor.view.dom)) return
+        suppressSuggestions(() => editor.commands.focus("end", { scrollIntoView: false }))
+      })
+    })
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(frameId)
+      cancelPostFrame?.()
     }
-    const blockingSurface = document.querySelector(
-      `[role="dialog"], [role="alertdialog"], [data-testid="${tid.messageSelectionQuotePill}"]`,
-    )
-    if (blockingSurface && !blockingSurface.contains(editor.view.dom)) return
-    const activeOverlay = activeEl?.closest('[role="menu"], [role="listbox"]')
-    if (activeOverlay && !activeOverlay.contains(editor.view.dom)) return
-    suppressSuggestions(() => editor.commands.focus("end", { scrollIntoView: false }))
-  }, [active, autoFocus, editor, channel, isForumThreadBody, shouldAutoFocus, suppressSuggestions])
+  }, [active, autoFocus, editor, channel, isForumThreadBody, protocol, shouldAutoFocus, suppressSuggestions])
 
   useComposerReplyMention({ editor, channelType, isForumThreadBody, replyingTo, members, suppressSuggestions })
 
