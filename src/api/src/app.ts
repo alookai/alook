@@ -10,6 +10,7 @@ import { authRoutes } from "./routes/auth"
 import { automationRoutes } from "./routes/automation"
 import { billingRoutes } from "./routes/billing"
 import { botsRoutes } from "./routes/bots"
+import { emailOAuthRoutes } from "./routes/bots/email-oauth"
 import { channelsRoutes } from "./routes/channels"
 import { daemonRoutes } from "./routes/daemon"
 import { friendsRoutes } from "./routes/friends"
@@ -64,6 +65,7 @@ const apiApp = new Hono<AppEnv>()
   .route("/community/servers", serversRoutes)
   .route("/community/friends", friendsRoutes)
   .route("/community/bots", botsRoutes)
+  .route("/community/email/oauth", emailOAuthRoutes)
   .route("/community/daemon", daemonRoutes)
   .route("/community/machines", machinesRoutes)
   .route("/community/owner-security", ownerSecurityRoutes)

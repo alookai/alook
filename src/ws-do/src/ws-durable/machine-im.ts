@@ -1,12 +1,12 @@
 import { createDb, queries } from "@alook/shared/db"
 import {
   EMAIL_APPROVE_SEND_RESULT_FRAME_TYPE,
-  EMAIL_CONNECT_ERROR_MESSAGES,
   EMAIL_CONNECT_RESULT_FRAME_TYPE,
   EmailApproveSendResultFrameSchema,
   EmailConnectResultFrameSchema,
   ImStatusFrameSchema,
   WS_EVENTS,
+  getEmailConnectErrorMessage,
   type BotImDaemonStatus,
   type BotImQrStatus,
   type EmailApproveSendCommand,
@@ -300,13 +300,23 @@ export async function handleEmailConnectResultFrame(
     const trigger = await queries.communityBotWebhook.getBotWebhookById(db, identity.userId, input.data.botId, input.data.triggerId)
     if (!trigger || trigger.category !== "email") return true
 
-    const safeError = input.data.ok ? null : EMAIL_CONNECT_ERROR_MESSAGES[input.data.code]
-    await queries.communityBotWebhook.updateBotImDaemonStatus(db, identity.userId, input.data.botId, input.data.triggerId, {
-      daemonStatus: input.data.ok ? "connected" : "error",
-      ...(input.data.ok ? { accountEmail: input.data.accountEmail, botAccountLabel: input.data.accountEmail } : {}),
-      daemonLastError: safeError,
-      nowMs: Date.now(),
-    })
+    const safeError = input.data.ok
+      ? null
+      : getEmailConnectErrorMessage(input.data.code, input.data.authType ?? trigger.config?.authType ?? undefined)
+    const keepConnectedAppPassword =
+      !input.data.ok && input.data.authType === "oauth"
+      && trigger.config?.authType !== "oauth" && trigger.config?.daemonStatus === "connected"
+    if (!keepConnectedAppPassword) {
+      await queries.communityBotWebhook.updateBotImDaemonStatus(
+        db, identity.userId, input.data.botId, input.data.triggerId, {
+        daemonStatus: input.data.ok ? "connected" : "error",
+        ...(input.data.ok ? {
+          accountEmail: input.data.accountEmail, botAccountLabel: input.data.accountEmail,
+          authType: input.data.authType ?? "app_password",
+        } : {}),
+        daemonLastError: safeError, nowMs: Date.now(),
+      })
+    }
     resolveMachineRpcWaiter(
       context,
       `email:connect:${input.data.botId}:${input.data.triggerId}:${input.data.requestId}`,

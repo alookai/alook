@@ -25,6 +25,7 @@ import type {
   ImStatusFrame,
 } from "../server/contract.js";
 import { GmailConnector } from "./email/gmail-connector.js";
+import type { GmailTokenRefreshFn } from "./email/gmail-rest-client.js";
 import type { ImapTransportOverride } from "./email/imap-client.js";
 import type { SmtpTransportOverride } from "./email/smtp-client.js";
 import { WeChatIlinkAdapter, type WeChatInboundEvent, type WeChatOutboundAttachment } from "./wechat-ilink-adapter.js";
@@ -107,6 +108,8 @@ export interface ImConnectorManagerOpts {
   inboundRetryDelayMs?: number;
   gmailImapTestTransport?: ImapTransportOverride;
   gmailSmtpTestTransport?: SmtpTransportOverride;
+  refreshGmailOAuth?: GmailTokenRefreshFn;
+  gmailApiBaseUrl?: string;
   disableEmailBackgroundLoop?: boolean;
   onOpTelemetry?: (event: DaemonOpEvent) => void;
   logger?: Pick<Logger, "debug" | "info" | "warn" | "error">;
@@ -191,6 +194,9 @@ export class ImConnectorManager {
             occurredAtMs: Date.now(), recordAuditWake: false,
           });
         },
+        onStatus: (frame) => this.opts.onStatus(frame),
+        refreshGmailOAuth: this.opts.refreshGmailOAuth,
+        gmailApiBaseUrl: this.opts.gmailApiBaseUrl,
         imapTestTransport: this.opts.gmailImapTestTransport,
         smtpTestTransport: this.opts.gmailSmtpTestTransport,
         disableBackgroundLoop: this.opts.disableEmailBackgroundLoop,
@@ -263,6 +269,11 @@ export class ImConnectorManager {
         ...(command.accountEmail !== undefined ? { accountEmail: command.accountEmail } : prev?.accountEmail !== undefined ? { accountEmail: prev.accountEmail } : {}),
         ...(command.folderOrLabel !== undefined ? { folderOrLabel: command.folderOrLabel } : prev?.folderOrLabel !== undefined ? { folderOrLabel: prev.folderOrLabel } : {}),
         ...(command.outboundPolicy !== undefined ? { outboundPolicy: command.outboundPolicy } : prev?.outboundPolicy !== undefined ? { outboundPolicy: prev.outboundPolicy } : {}),
+        ...(command.replyMode !== undefined
+          ? { replyMode: command.replyMode }
+          : command.action !== "upsert" && prev?.replyMode !== undefined
+            ? { replyMode: prev.replyMode }
+            : {}),
         ...(command.readScope !== undefined ? { readScope: command.readScope } : prev?.readScope !== undefined ? { readScope: prev.readScope } : {}),
       });
       return;
@@ -325,11 +336,16 @@ export class ImConnectorManager {
         })!;
         this.connectors.set(k, connector);
       }
-      const res = await (connector as GmailConnector).connectWithAppPassword(command.accountEmail, command.appPassword);
+      const authType = command.authType ?? "app_password";
+      const gmail = connector as GmailConnector;
+      const res = authType === "oauth" && command.oauth
+        ? await gmail.connectWithOAuth(command.accountEmail, command.oauth)
+        : await gmail.connectWithAppPassword(command.accountEmail, command.appPassword ?? "");
+      const oauthMeta = authType === "oauth" ? { authType } : {};
       this.opts.onEmailConnectResult?.(
         res.ok
-          ? { ...base, provider: "gmail", ok: true, accountEmail: res.accountEmail, status: "connected" }
-          : { ...base, provider: "gmail", ok: false, code: res.code, error: res.error },
+          ? { ...base, provider: "gmail", ok: true, accountEmail: res.accountEmail, status: "connected", ...oauthMeta }
+          : { ...base, provider: "gmail", ok: false, code: res.code, error: res.error, ...oauthMeta },
       );
       return;
     }

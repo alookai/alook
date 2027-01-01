@@ -202,7 +202,10 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
     const call = (method: string, route: string, body?: unknown) =>
       fetch(`${proxy.url}${route}`, {
         method,
-        headers: { authorization: `Bearer ${reg.voucher}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+        headers: {
+          authorization: `Bearer ${reg.voucher}`,
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       });
 
@@ -362,7 +365,10 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       const upCall = (method: string, route: string, body?: unknown) =>
         fetch(`${upProxy.url}${route}`, {
           method,
-          headers: { authorization: `Bearer ${reg.voucher}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+          headers: {
+          authorization: `Bearer ${reg.voucher}`,
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        },
           ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
         });
       try {
@@ -455,6 +461,7 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
             type: "email:connect", requestId: "c_new", botId: "bot_2", triggerId: "bwh_gm_2", provider: "gmail", accountEmail: "owner@example.test", appPassword: "abcd efgh ijkl mnop",
           });
           expect(connectFrames.at(-1)).toMatchObject({ requestId: "c_new", ok: true, accountEmail: "owner@example.test" });
+          expect("authType" in (connectFrames.at(-1) as Record<string, unknown>)).toBe(false);
           await expect(mgr2.listEmailMessages("bot_2", {})).rejects.toMatchObject({ code: "trigger_paused" });
           await mgr2.handleCommand({ type: "im:config_sync", botId: "bot_2", triggerId: "bwh_gm_2", provider: "gmail", action: "upsert", enabled: true, readScope: "folder", folderOrLabel: "INBOX" });
           expect((await mgr2.listEmailMessages("bot_2", {})).messages.length).toBeGreaterThan(0);
@@ -625,7 +632,10 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
     const call = (method: string, route: string, body?: unknown) =>
       fetch(`${proxy.url}${route}`, {
         method,
-        headers: { authorization: `Bearer ${reg.voucher}`, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+        headers: {
+          authorization: `Bearer ${reg.voucher}`,
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       });
     try {
@@ -1327,4 +1337,204 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       }
     },
   );
+
+  it("blocks approve_send under read_only/draft_only and emits OAuth/HTTPS errors without 993/465", async () => {
+    const oauthDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-mail-r3-"));
+    const piiStore = new PiiStore(path.join(oauthDir, "pii"));
+    const telemetry: Array<{ name?: string; surface?: string; target?: string; errorCode?: string }> = [];
+    const mockGmailServer = http.createServer((req, res) => {
+      if (req.url?.includes("/drafts")) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "backend unavailable" } }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ emailAddress: "oauth@example.test", historyId: "100" }));
+    });
+    await new Promise<void>((r) => mockGmailServer.listen(0, "127.0.0.1", () => r()));
+    const gmAddr = mockGmailServer.address();
+    const gmBaseUrl = `http://127.0.0.1:${typeof gmAddr === "object" && gmAddr ? gmAddr.port : 0}/gmail/v1/users/me`;
+
+    const connectFrames: Array<{ ok: boolean; code?: string; authType?: string }> = [];
+    const manager = new ImConnectorManager({
+      stateRootDir: path.join(oauthDir, "im"),
+      onStatus: () => undefined,
+      onEmailConnectResult: (f) => { connectFrames.push(f); },
+      onDeliverImEvent: async () => undefined,
+      onReportDelivery: async () => undefined,
+      gmailApiBaseUrl: gmBaseUrl,
+      refreshGmailOAuth: async () => ({ ok: true, accessToken: "ya29.test", expiresAtMs: Date.now() + 300_000 }),
+      disableEmailBackgroundLoop: true,
+      onOpTelemetry: (ev) => { telemetry.push(ev); },
+    });
+    const broker = new CredentialBroker({ upstreamBaseUrl: upstreamUrl, voucherDir: path.join(oauthDir, "vouchers") });
+    const reg = broker.mint("bot_oauth", "launch_oauth", ["read", "send"], "runner_oauth");
+    const proxy = await startCredentialProxy(broker, {
+      localServices: { imConnectorManager: manager, pii: piiStore },
+      onOpTelemetry: (ev) => { telemetry.push(ev); },
+      sendOwnerApprovalCard: async () => ({ approvalRef: "/.dm/gus#1813#777" }),
+    });
+    const call = (method: string, route: string, body?: unknown) =>
+      fetch(`${proxy.url}${route}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${reg.voucher}`,
+          ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+
+    try {
+      manager.syncTriggers([{
+        triggerId: "bwh_gm_oauth",
+        botId: "bot_oauth",
+        provider: "gmail",
+        name: "OAuth Gmail",
+        enabled: true,
+        accessPolicy: "allowlist",
+        allowedSenders: ["alice@example.test"],
+        instruction: "",
+        folderOrLabel: "INBOX",
+        outboundPolicy: "approval_required",
+        replyMode: "ask_first",
+        readScope: "allowed_senders",
+      }]);
+
+      // Failed OAuth connect emits authType="oauth" on failed EmailConnectResultFrame (P1-2)
+      await manager.handleCommand({
+        type: "email:connect",
+        requestId: "req_oauth_mismatch",
+        botId: "bot_oauth",
+        triggerId: "bwh_gm_oauth",
+        provider: "gmail",
+        authType: "oauth",
+        accountEmail: "wrong@example.test",
+        oauth: { refreshToken: "1//refresh-test", accessToken: "ya29.test", expiresAtMs: Date.now() + 60_000 },
+      });
+      expect(connectFrames.at(-1)).toMatchObject({ ok: false, code: "invalid_credentials", authType: "oauth" });
+
+      // Valid OAuth connect
+      await manager.handleCommand({
+        type: "email:connect",
+        requestId: "req_oauth_ok",
+        botId: "bot_oauth",
+        triggerId: "bwh_gm_oauth",
+        provider: "gmail",
+        authType: "oauth",
+        accountEmail: "oauth@example.test",
+        oauth: { refreshToken: "1//refresh-test", accessToken: "ya29.test", expiresAtMs: Date.now() + 60_000 },
+      });
+      expect(connectFrames.at(-1)).toMatchObject({ ok: true, authType: "oauth" });
+
+      const connector = manager.resolveGmailConnector("bot_oauth")!;
+      const refEntry = connector.store.createReplyRef("gmail", {
+        uid: 0, uidValidity: 0, gmailMessageId: "gm_msg_1", folder: "INBOX", threadId: "thr_1",
+        fromAddress: "alice@example.test", toAddresses: ["oauth@example.test"], ccAddresses: [], subject: "Hello",
+        references: [],
+      });
+
+      // P1-3: Create pending approval while replyMode="ask_first", then tighten to read_only & draft_only
+      const pendingRes = await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, {
+        to: ["alice@example.test"], subject: "Needs approval", text: "Hello there",
+      });
+      expect(pendingRes.status).toBe(200);
+      const pending = (await pendingRes.json()) as { approvalId: string; digest: string };
+      const sendSpy = vi.spyOn(connector, "sendDirect");
+
+      await manager.handleCommand({
+        type: "im:config_sync", botId: "bot_oauth", triggerId: "bwh_gm_oauth", provider: "gmail",
+        action: "upsert", replyMode: "read_only",
+      });
+      const readOnlyApprove = await executeEmailApproveSendCommand(manager, piiStore, {
+        type: "email:approve_send", requestId: "ap_ro", botId: "bot_oauth",
+        approvalId: pending.approvalId, decision: "approve", digest: pending.digest,
+      });
+      expect(readOnlyApprove).toMatchObject({ ok: false, code: "send_failed" });
+      expect(!readOnlyApprove.ok && readOnlyApprove.error).toContain("read-only");
+      expect(sendSpy).not.toHaveBeenCalled();
+
+      await manager.handleCommand({
+        type: "im:config_sync", botId: "bot_oauth", triggerId: "bwh_gm_oauth", provider: "gmail",
+        action: "upsert", replyMode: "draft_only",
+      });
+      const draftOnlyApprove = await executeEmailApproveSendCommand(manager, piiStore, {
+        type: "email:approve_send", requestId: "ap_do", botId: "bot_oauth",
+        approvalId: pending.approvalId, decision: "approve", digest: pending.digest,
+      });
+      expect(draftOnlyApprove).toMatchObject({ ok: false, code: "send_failed" });
+      expect(!draftOnlyApprove.ok && draftOnlyApprove.error).toContain("drafts only");
+      expect(sendSpy).not.toHaveBeenCalled();
+
+      // Rejecting the pending card still works while draft_only
+      expect(await executeEmailApproveSendCommand(manager, piiStore, {
+        type: "email:approve_send", requestId: "ap_rej", botId: "bot_oauth",
+        approvalId: pending.approvalId, decision: "reject", digest: pending.digest,
+      })).toMatchObject({ ok: true, status: "rejected" });
+
+      // P1-2 (all 3 sites in proxy-local-mail.ts): OAuth transport errors emit HTTPS copy without 993/465
+      await manager.handleCommand({
+        type: "im:config_sync", botId: "bot_oauth", triggerId: "bwh_gm_oauth", provider: "gmail",
+        action: "upsert", replyMode: "ask_first", outboundPolicy: "approval_required",
+      });
+      const pendingErr = (await (await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, {
+        to: ["alice@example.test"], subject: "Timeout test", text: "Hello",
+      })).json()) as { approvalId: string; digest: string };
+
+      sendSpy.mockRejectedValueOnce(Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" }));
+      const approveTimeout = await executeEmailApproveSendCommand(manager, piiStore, {
+        type: "email:approve_send", requestId: "ap_to", botId: "bot_oauth",
+        approvalId: pendingErr.approvalId, decision: "approve", digest: pendingErr.digest,
+      });
+      expect(approveTimeout).toMatchObject({ ok: false, code: "send_failed" });
+      expect(!approveTimeout.ok && approveTimeout.error).toContain("HTTPS");
+      expect(!approveTimeout.ok && approveTimeout.error).not.toContain("993/465");
+
+      // Site 2: GET /messages OAuth failure emits HTTPS error without 993/465 + http_5xx telemetry
+      telemetry.length = 0;
+      const listSpy = vi.spyOn(connector, "listMessages").mockRejectedValueOnce(
+        Object.assign(new Error("socket hang up"), { code: "ECONNREFUSED", status: 503 }),
+      );
+      const listErrRes = await call("GET", LOCAL_MAIL_PROXY_ROUTES.messages);
+      expect(listErrRes.status).toBe(502);
+      const listErrBody = (await listErrRes.json()) as { error: string };
+      expect(listErrBody.error).toContain("HTTPS");
+      expect(listErrBody.error).not.toContain("993/465");
+      expect(telemetry).toContainEqual(expect.objectContaining({
+        name: "daemon.im", surface: "gmail", target: "poll", errorCode: "http_5xx",
+      }));
+      listSpy.mockRestore();
+
+      // Site 3: POST /external-send OAuth failure emits HTTPS error without 993/465
+      await manager.handleCommand({
+        type: "im:config_sync", botId: "bot_oauth", triggerId: "bwh_gm_oauth", provider: "gmail",
+        action: "upsert", replyMode: "ask_first", outboundPolicy: "auto_send",
+      });
+      sendSpy.mockRejectedValueOnce(Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" }));
+      const extErrRes = await call("POST", "/api/community/messages/external-send", {
+        externalRef: refEntry.ref, text: "OAuth external timeout",
+      });
+      expect(extErrRes.status).toBe(502);
+      const extErrBody = (await extErrRes.json()) as { error: string };
+      expect(extErrBody.error).toContain("HTTPS");
+      expect(extErrBody.error).not.toContain("993/465");
+      sendSpy.mockRestore();
+
+      // OAuth POST /drafts failure emits daemon.im send telemetry ONCE (from writeOAuthRaw "http")
+      telemetry.length = 0;
+      const draftFailRes = await call("POST", LOCAL_MAIL_PROXY_ROUTES.drafts, {
+        to: ["alice@example.test"], subject: "Draft fail", text: "Hello",
+      });
+      expect(draftFailRes.status).toBe(502);
+      const sendTelemetry = telemetry.filter((e) => e.name === "daemon.im" && e.target === "send");
+      expect(sendTelemetry).toHaveLength(1);
+      expect(sendTelemetry[0]).toMatchObject({ errorCode: "http_5xx" });
+    } finally {
+      vi.restoreAllMocks();
+      manager.stopAll();
+      await proxy.close();
+      await piiStore.close();
+      await new Promise<void>((r) => mockGmailServer.close(() => r()));
+      fs.rmSync(oauthDir, { recursive: true, force: true });
+    }
+  });
 });

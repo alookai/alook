@@ -418,7 +418,7 @@ describe("BotTriggerRequestCard", () => {
 
     await waitFor(() =>
       expect(mocks.request).toHaveBeenLastCalledWith(
-        "/api/community/bots/bot-1/webhooks/wh-stripe-1",
+        "/api/community/bots/bot-1/webhooks/wh-stripe-1?emailMeta=1",
         expect.objectContaining({
           method: "PATCH",
           body: JSON.stringify({ signingSecret: "whsec_stripe_live_987654" }),

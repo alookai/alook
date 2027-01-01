@@ -132,7 +132,9 @@ export function resolveBotWebhookForOwnerSign(
       const loaded = await client.query<{ webhooks: BotWebhookSummary[] }>({
         queryKey,
         queryFn: async ({ signal }) => {
-          const raw = fetchList ? await fetchList() : await webSdk.bots.listWebhooks(botId, { signal })
+          const raw = fetchList
+            ? await fetchList()
+            : await webSdk.bots.listWebhooks(botId, { signal, query: { emailMeta: "1" } })
           return BotWebhookListResponseSchema.parse(raw)
         },
         staleTime: hasCache ? 0 : "static",

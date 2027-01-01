@@ -142,7 +142,10 @@ export function useBotTriggerDecision() {
             client,
             signReq.requesterId,
             signReq.targetTriggerId,
-            () => origin.runWith(original, (options) => webSdk.bots.listWebhooks(signReq.requesterId, options)),
+            () => origin.runWith(
+              original,
+              (options) => webSdk.bots.listWebhooks(signReq.requesterId, { ...options, query: { emailMeta: "1" } }),
+            ),
           )
           origin.assert(original)
         }
@@ -197,7 +200,9 @@ function useBotWebhookPatchMutation<TInput extends { triggerId: string }>(
       const typedInput = input as unknown as TInput
       const raw = await origin.runWith(
         original,
-        (options) => webSdk.bots.updateWebhook(botId, typedInput.triggerId, buildBody(typedInput), options),
+        (options) => webSdk.bots.updateWebhook(
+          botId, typedInput.triggerId, buildBody(typedInput), { ...options, query: { emailMeta: "1" } },
+        ),
       )
       const updated = BotWebhookUpdateResponseSchema.parse(raw)
       origin.assert(original)

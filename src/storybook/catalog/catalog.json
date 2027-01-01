@@ -2465,8 +2465,9 @@
       "application": "Web",
       "candidates": [
         "BotEmailTriggerFields",
-        "ConnectedAppPasswordCard",
         "EmailAccountCredentialInputs",
+        "GoogleActionButton",
+        "LockNote",
         "PolicyRadioGroup",
         "TriggerStatusHeader"
       ],
@@ -13997,6 +13998,36 @@
       "id": "web-business-bot-email-triggers--interactive-sheet",
       "title": "Web/Business/Bot Email Triggers",
       "name": "Interactive Sheet",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--gmail-state-1-first-connect",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Gmail State 1 First Connect",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--gmail-state-2-connected",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Gmail State 2 Connected",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--gmail-state-2-connected-expanded-filters",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Gmail State 2 Connected Expanded Filters",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--gmail-state-3-sign-in-expired",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Gmail State 3 Sign In Expired",
+      "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
+    },
+    {
+      "id": "web-business-bot-email-triggers--gmail-state-4-legacy-app-password",
+      "title": "Web/Business/Bot Email Triggers",
+      "name": "Gmail State 4 Legacy App Password",
       "source": "src/storybook/stories/business/bot-email-triggers.stories.tsx"
     },
     {

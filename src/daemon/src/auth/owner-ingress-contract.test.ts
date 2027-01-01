@@ -347,4 +347,77 @@ describe("DaemonGateway permanent anti-regression contracts", () => {
       tmp.cleanup();
     }
   });
+
+  it("enforces replyMode signing, rejects unsigned widening, and supports N<->N+1 ask_first", () => {
+    const tmp = makeTempDirFactory("alook-gw-replymode-");
+    try {
+      const dir = tmp.mkDir();
+      const now = 1_750_000_000_000;
+      const root = generateEd25519KeyPair();
+      const store = new OwnerTrustStore({ daemonDir: dir, machineId: "cm_rm_1", now: () => now });
+      const gw = new DaemonGateway(store, { now: () => now });
+      const rev0 = makeRevocationList({ root, ownerUserId: "u_1", rev: 0, revokedKeyIds: [], issuedAt: now });
+      expect(gw.handleLocalTrustRequest({
+        method: "POST",
+        pathname: "/v1/owner-trust/bootstrap",
+        req: { headers: {} },
+        record: { ownerUserId: "u_1", ownerRootPubKey: root.pubKey, revocationList: rev0 },
+      }).status).toBe(200);
+
+      // 1. Signed create with replyMode="read_only" succeeds
+      const createPayload = {
+        type: "im:config_sync" as const,
+        botId: "bot_1",
+        triggerId: "tr_gm_1",
+        provider: "gmail" as const,
+        action: "upsert" as const,
+        name: "Gmail",
+        enabled: true,
+        accessPolicy: "allowlist" as const,
+        allowedSenders: ["alice@example.com"],
+        instruction: "",
+        accountEmail: "owner@gmail.com",
+        folderOrLabel: "INBOX",
+        outboundPolicy: "approval_required" as const,
+        replyMode: "read_only" as const,
+        readScope: "allowed_senders" as const,
+      };
+      const createEnv = makeControlEnvelope({
+        signer: root, ownerUserId: "u_1", machineId: "cm_rm_1", scope: "im:policy",
+        payload: createPayload, iat: now,
+      });
+      expect(gw.gateWsCommand({ ...createPayload, ownerAuth: createEnv } as HostCommand).ok).toBe(true);
+      gw.recordAuthorizedImPolicy({
+        triggerId: "tr_gm_1", botId: "bot_1", provider: "gmail", name: "Gmail", enabled: true,
+        accessPolicy: "allowlist", allowedSenders: ["alice@example.com"], instruction: "",
+        accountEmail: "owner@gmail.com", folderOrLabel: "INBOX",
+        outboundPolicy: "approval_required", replyMode: "read_only", readScope: "allowed_senders",
+      });
+
+      // 2. Unsigned widening (read_only -> draft_only OR omitting replyMode which defaults to ask_first) is REJECTED
+      expect(gw.gateWsCommand({ ...createPayload, replyMode: "draft_only" } as HostCommand).ok).toBe(false);
+      const { replyMode: _omitted, ...omittedReplyCmd } = createPayload;
+      expect(gw.gateWsCommand(omittedReplyCmd as HostCommand).ok).toBe(false);
+
+      // 3. Ceiling clamp enforces read_only even when incoming pull-sync trigger omits replyMode (undefined)
+      const [clamped] = gw.clampImTriggers([{
+        triggerId: "tr_gm_1", botId: "bot_1", provider: "gmail", name: "Gmail", enabled: true,
+        accessPolicy: "allowlist", allowedSenders: ["alice@example.com"], instruction: "",
+        accountEmail: "owner@gmail.com", folderOrLabel: "INBOX",
+        outboundPolicy: "approval_required", readScope: "allowed_senders",
+      }]);
+      expect(clamped?.replyMode).toBe("read_only");
+
+      // 4. Signed widening to ask_first verifies against N client signature omitting default replyMode="ask_first"
+      const legacySigEnv = makeControlEnvelope({
+        signer: root, ownerUserId: "u_1", machineId: "cm_rm_1", scope: "im:policy",
+        payload: omittedReplyCmd, iat: now + 1000,
+      });
+      expect(
+        gw.gateWsCommand({ ...createPayload, replyMode: "ask_first", ownerAuth: legacySigEnv } as HostCommand).ok,
+      ).toBe(true);
+    } finally {
+      tmp.cleanup();
+    }
+  });
 });

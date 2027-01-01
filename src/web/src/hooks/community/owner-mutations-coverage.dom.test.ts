@@ -170,7 +170,7 @@ describe("owner-signed mutations coverage — bot-trigger-request, use-bot-webho
           status: "pending",
         }
       }
-      if (/email/i.test(url)) {
+      if (url.includes("/email/connect")) {
         return { ok: true, status: "connected", accountEmail: "me@ex.com" }
       }
       if (url.includes("/allow-sender")) {

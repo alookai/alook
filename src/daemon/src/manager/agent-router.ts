@@ -3,6 +3,7 @@ import { MEMORY_COMMIT_LOG_PREPARATION, MEMORY_REVIEW_STEPS } from "./memory-rev
 import type { HostCommand, HostControlChannel, HostReady, HostReadyRuntime, UnreadNotice, AgentSessionReport, SessionErrorFrame, AgentId, HostAgentActivity } from "../server/contract.js";
 import {
   EMAIL_CONNECTOR_CAPABILITY,
+  EMAIL_OAUTH_CAPABILITY,
   IM_CONNECTOR_CAPABILITY,
   LOCAL_TRIGGERS_CAPABILITY,
   MACHINE_ACCOUNTS_CAPABILITY,
@@ -257,7 +258,7 @@ export class AgentRouter {
         ...(this.opts.channel.reportLocalTriggersResult ? [LOCAL_TRIGGERS_CAPABILITY] : []),
         ...(this.opts.channel.reportAccountsResult ? [MACHINE_ACCOUNTS_CAPABILITY, MACHINE_ACCOUNTS_REACTIVE_CAPABILITY] : []),
         ...(this.opts.channel.reportImStatus ? [IM_CONNECTOR_CAPABILITY] : []),
-        ...(this.opts.channel.reportEmailConnectResult ? [EMAIL_CONNECTOR_CAPABILITY] : []),
+        ...(this.opts.channel.reportEmailConnectResult ? [EMAIL_CONNECTOR_CAPABILITY, EMAIL_OAUTH_CAPABILITY] : []),
         CONTROL_HEARTBEAT_CAPABILITY,
         ...(this.opts.supportsMachineStop ? [MACHINE_STOP_CAPABILITY] : []),
         ...(this.opts.channel.reportRuntimeModels ? [RUNTIME_MODEL_DISCOVERY_CAPABILITY] : []),

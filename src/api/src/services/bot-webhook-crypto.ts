@@ -2,6 +2,7 @@ import {
   DEFAULT_EMAIL_FOLDER_OR_LABEL,
   DEFAULT_EMAIL_OUTBOUND_POLICY,
   DEFAULT_EMAIL_READ_SCOPE,
+  DEFAULT_EMAIL_REPLY_MODE,
   computeBotTriggerConnectionStatus,
   type BotWebhookDelivery,
   type BotWebhookLastDelivery,
@@ -147,11 +148,12 @@ async function deriveSecretKey(env: ApiWebhookSecretEnv): Promise<CryptoKey> {
 export async function encryptBotWebhookSecret(
   env: ApiWebhookSecretEnv,
   plaintext: string,
+  aad?: string,
 ): Promise<string> {
   const key = await deriveSecretKey(env)
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const encrypted = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
+    { name: "AES-GCM", iv, ...(aad ? { additionalData: new TextEncoder().encode(aad) } : {}) },
     key,
     new TextEncoder().encode(plaintext),
   )
@@ -161,6 +163,7 @@ export async function encryptBotWebhookSecret(
 export async function decryptBotWebhookSecret(
   env: ApiWebhookSecretEnv,
   encoded: string,
+  aad?: string,
 ): Promise<string | null> {
   const parts = encoded.split(":")
   if (parts.length !== 3 || parts[0] !== SECRET_VERSION) return null
@@ -170,7 +173,11 @@ export async function decryptBotWebhookSecret(
   try {
     const key = await deriveSecretKey(env)
     const decrypted = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: iv as BufferSource },
+      {
+        name: "AES-GCM",
+        iv: iv as BufferSource,
+        ...(aad ? { additionalData: new TextEncoder().encode(aad) } : {}),
+      },
       key,
       ciphertext as BufferSource,
     )
@@ -225,7 +232,7 @@ export function toBotWebhookSummary(
   row: StoredBotWebhook,
   lastDelivery?: StoredBotPrivateInboxSummary | StoredBotPrivateInboxEvent | null,
   machineContext?: ApiBotTriggerMachineContext,
-  options?: { includePairingCode?: boolean },
+  options?: { includePairingCode?: boolean; includeEmailMeta?: boolean },
 ): BotWebhookSummary {
   const hasSigningSecret = row.signingSecretEnc !== null
   const hasOutboundCredentials = row.outboundCredsEnc !== null
@@ -282,6 +289,12 @@ export function toBotWebhookSummary(
           folderOrLabel: row.config.folderOrLabel ?? DEFAULT_EMAIL_FOLDER_OR_LABEL,
           outboundPolicy: row.config.outboundPolicy ?? DEFAULT_EMAIL_OUTBOUND_POLICY,
           readScope: row.config.readScope ?? DEFAULT_EMAIL_READ_SCOPE,
+          ...(options?.includeEmailMeta
+            ? {
+                authType: row.config.authType ?? null,
+                replyMode: row.config.replyMode ?? DEFAULT_EMAIL_REPLY_MODE,
+              }
+            : {}),
         }
       : {}),
     eventFilter: row.eventFilter,

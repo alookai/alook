@@ -64,6 +64,7 @@ vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
 
 import { app } from "../../app"
 import { encryptOutboundImCreds } from "../../services/bot-im-control"
+import { encryptBotWebhookSecret } from "../../services/bot-webhook-crypto"
 import { executeCreateBotWebhook, executeUpdateBotWebhook } from "../../services/bot-webhook-mutations"
 
 const SECRET = "bots-webhooks-test-secret"
@@ -664,6 +665,15 @@ describe("community bots webhook and IM trigger routes", () => {
       const okText = await okRes.text()
       expect(JSON.parse(okText)).toEqual({ ok: true, accountEmail: "owner@example.test", status: "connected" })
       expect(okText).not.toContain("abcdefghijklmnop")
+      // Explicit authType in request -> response includes authType
+      const explicitRes = await connectEmail(
+        { authType: "app_password", accountEmail: "Owner@Example.TEST", appPassword: "ABCD efgh IJKL mnop" },
+        { env: onlineEnv },
+      )
+      expectNoStoreStatus(explicitRes, 200)
+      expect(await explicitRes.json()).toEqual({
+        ok: true, accountEmail: "owner@example.test", status: "connected", authType: "app_password",
+      })
       expect(forwardedCommand).toMatchObject({
         type: "email:connect",
         botId: "bot-1",
@@ -1215,5 +1225,211 @@ describe("community bots webhook and IM trigger routes", () => {
         ...c.expected, ownerAuth: sampleOwnerAuth,
       }))
     }
+  })
+
+  it("gates authType/replyMode behind ?emailMeta=1 and requires email-oauth-v1 for replyMode", async () => {
+    const emailRow = makeEmailRow(
+      { id: "wh_gm_meta" },
+      { accountEmail: "owner@example.test", authType: "oauth", replyMode: "draft_only" },
+    )
+    q.communityBotWebhook.listBotWebhooks.mockResolvedValue({
+      webhooks: [emailRow],
+      lastDeliveryByWebhookId: {},
+    })
+
+    // Without ?emailMeta=1 -> authType, replyMode & gmailOAuthEnabled omitted for v26 strict schemas
+    const v26ListRes = await req.human("GET", WH_PATH)
+    expect(v26ListRes.status).toBe(200)
+    const v26Body = (await v26ListRes.json()) as {
+      webhooks: Array<Record<string, unknown>>
+      gmailOAuthEnabled?: boolean
+    }
+    const v26Hook = v26Body.webhooks[0]!
+    expect("gmailOAuthEnabled" in v26Body).toBe(false)
+    expect("authType" in v26Hook).toBe(false)
+    expect("replyMode" in v26Hook).toBe(false)
+
+    // With ?emailMeta=1 -> authType, replyMode & runtime gmailOAuthEnabled included
+    const v27ListRes = await req.human("GET", `${WH_PATH}?emailMeta=1`)
+    expect(v27ListRes.status).toBe(200)
+    const v27Body = (await v27ListRes.json()) as {
+      webhooks: Array<Record<string, unknown>>
+      gmailOAuthEnabled?: boolean
+    }
+    const v27Hook = v27Body.webhooks[0]!
+    expect(v27Body.gmailOAuthEnabled).toBe(false)
+    expect(v27Hook.authType).toBe("oauth")
+    expect(v27Hook.replyMode).toBe("draft_only")
+
+    // With GOOGLE_GMAIL_CLIENT_ID & GOOGLE_GMAIL_CLIENT_SECRET configured -> gmailOAuthEnabled: true
+    const oauthEnv = {
+      ...makeEnv(),
+      GOOGLE_GMAIL_CLIENT_ID: "gmail-client-id",
+      GOOGLE_GMAIL_CLIENT_SECRET: "gmail-client-secret",
+    }
+    const oauthListRes = await req.human("GET", `${WH_PATH}?emailMeta=1`, { env: oauthEnv })
+    expect(oauthListRes.status).toBe(200)
+    expect(((await oauthListRes.json()) as { gmailOAuthEnabled?: boolean }).gmailOAuthEnabled).toBe(true)
+
+    // P0-3 & P1-2: online N daemon rejects draft_only / read_only with 409 "Update Alook...",
+    // offline machine rejects new draft_only / read_only with 409 "This computer is offline.",
+    // while unchanged draft_only edits while offline and ask_first succeed cleanly.
+    let daemonOnline = true
+    let daemonEmailOAuth = false
+    let capabilitiesStatus = 200
+    const pushedSyncs: Array<Record<string, unknown>> = []
+    const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url.endsWith("/capabilities")) {
+        return capabilitiesStatus === 404
+          ? new Response("not found", { status: 404 })
+          : capabilitiesStatus === 400
+            ? new Response("userId required", { status: 400 })
+            : Response.json({ online: daemonOnline, emailOAuth: daemonEmailOAuth })
+      }
+      pushedSyncs.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>)
+      return Response.json({ sent: 1, unsupported: 0 })
+    })
+    const env = makeEnv(wsFetch)
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-1", machineId: "mach-1" })
+    q.communityBotWebhook.createBotWebhook.mockImplementation(
+      async (_db: unknown, data: { config?: Record<string, unknown> }) => ({
+      ok: true,
+      webhook: makeEmailRow({ id: "wh_gm_new" }, data.config as Partial<StoredBotWebhook["config"]>),
+    }))
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValue(
+      makeEmailRow({ id: "wh_gm_meta" }, { accountEmail: "owner@example.test", replyMode: "ask_first" }),
+    )
+    q.communityBotWebhook.updateBotWebhook.mockImplementation(
+      async (_db: unknown, _u: string, _b: string, _id: string, patch: { config?: Record<string, unknown> }) =>
+      makeEmailRow({ id: "wh_gm_meta" }, patch.config as Partial<StoredBotWebhook["config"]>),
+    )
+
+    const capOAuthEnv = {
+      ...env,
+      GOOGLE_GMAIL_CLIENT_ID: "gmail-client-id",
+      GOOGLE_GMAIL_CLIENT_SECRET: "gmail-client-secret",
+    }
+    // When gmailOAuthEnabled is false (no GOOGLE_GMAIL_CLIENT_*), non-default replyMode is rejected with 400
+    for (const mode of ["draft_only", "read_only"] as const) {
+      const gatedCreate = await req.human("POST", `${WH_PATH}?emailMeta=1`, {
+        env, body: { name: "Gmail", provider: "gmail", replyMode: mode },
+      })
+      expect(gatedCreate.status).toBe(400)
+      const gatedPatch = await req.human("PATCH", `${WH_PATH}/wh_gm_meta?emailMeta=1`, {
+        env, body: { replyMode: mode },
+      })
+      expect(gatedPatch.status).toBe(400)
+    }
+
+    for (const mode of ["draft_only", "read_only"] as const) {
+      const createRes = await req.human("POST", `${WH_PATH}?emailMeta=1`, {
+        env: capOAuthEnv, body: { name: "Gmail", provider: "gmail", replyMode: mode },
+      })
+      expect(createRes.status).toBe(409)
+      expect(await createRes.json()).toMatchObject({
+        error: { message: "Update Alook on this computer to use this reply mode." },
+      })
+
+      const patchRes = await req.human("PATCH", `${WH_PATH}/wh_gm_meta?emailMeta=1`, {
+        env: capOAuthEnv, body: { replyMode: mode },
+      })
+      expect(patchRes.status).toBe(409)
+      expect(await patchRes.json()).toMatchObject({
+        error: { message: "Update Alook on this computer to use this reply mode." },
+      })
+    }
+    // N WS-DO returning 404 or 400 ("userId required" from handleUpgrade) on /capabilities maps to "Update Alook..."
+    for (const status of [404, 400] as const) {
+      capabilitiesStatus = status
+      const nWsDoRes = await req.human("PATCH", `${WH_PATH}/wh_gm_meta?emailMeta=1`, {
+        env: capOAuthEnv, body: { replyMode: "read_only" },
+      })
+      expect(nWsDoRes.status).toBe(409)
+      expect(await nWsDoRes.json()).toMatchObject({
+        error: { message: "Update Alook on this computer to use this reply mode." },
+      })
+    }
+    capabilitiesStatus = 200
+
+    // Offline machine: changing replyMode to draft_only returns 409 "This computer is offline."
+    daemonOnline = false
+    const offlineChange = await req.human("PATCH", `${WH_PATH}/wh_gm_meta?emailMeta=1`, {
+      env: capOAuthEnv, body: { replyMode: "draft_only" },
+    })
+    expect(offlineChange.status).toBe(409)
+    expect(await offlineChange.json()).toMatchObject({
+      error: { message: "This computer is offline." },
+    })
+    expect(pushedSyncs).toHaveLength(0)
+
+    // Offline machine: editing name/filters on an already-configured draft_only trigger succeeds!
+    q.communityBotWebhook.getBotWebhookById.mockResolvedValueOnce(
+      makeEmailRow({ id: "wh_gm_meta" }, { accountEmail: "owner@example.test", replyMode: "draft_only" }),
+    )
+    const offlineUnchanged = await req.human("PATCH", `${WH_PATH}/wh_gm_meta?emailMeta=1`, {
+      env: capOAuthEnv, body: { name: "Renamed Offline", replyMode: "draft_only" },
+    })
+    expect(offlineUnchanged.status).toBe(200)
+    daemonOnline = true
+    pushedSyncs.length = 0
+
+    // ask_first succeeds on N daemon without emitting replyMode in im:config_sync, and respects ?emailMeta=1 on POST
+    const askCreate = await req.human("POST", WH_PATH, {
+      env, body: { name: "Gmail", provider: "gmail", replyMode: "ask_first" },
+    })
+    expect(askCreate.status).toBe(201)
+    const askCreatedBody = (await askCreate.json()) as { webhook: Record<string, unknown> }
+    expect("replyMode" in askCreatedBody.webhook).toBe(false)
+    expect("authType" in askCreatedBody.webhook).toBe(false)
+    expect(pushedSyncs).toHaveLength(1)
+    expect("replyMode" in pushedSyncs[0]!).toBe(false)
+
+    // Once daemon supports email-oauth-v1, draft_only create & patch succeed and ?emailMeta=1 returns replyMode
+    daemonEmailOAuth = true
+    const draftPatch = await req.human("PATCH", `${WH_PATH}/wh_gm_meta?emailMeta=1`, {
+      env: capOAuthEnv, body: { replyMode: "draft_only" },
+    })
+    expect(draftPatch.status).toBe(200)
+    const draftPatchBody = (await draftPatch.json()) as { webhook: Record<string, unknown> }
+    expect(draftPatchBody.webhook.replyMode).toBe("draft_only")
+    expect(pushedSyncs.at(-1)?.replyMode).toBe("draft_only")
+
+    // OAuth POST /email/connect: invalid handoff -> 401 token_expired; valid handoff -> 200 with authType: "oauth"
+    const oauthConnectEnv = makeEnv(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes("/rate-limit")) return Response.json({ allowed: true })
+      const cmd = JSON.parse(String(init?.body ?? "{}")) as { requestId?: string }
+      return Response.json(
+        makeEmailFrame("email:connect_result", {
+          requestId: cmd.requestId, triggerId: "wh_gm_meta", provider: "gmail",
+          ok: true, accountEmail: "owner@example.test", authType: "oauth",
+        }),
+      )
+    })
+    const badHandoffRes = await req.human("POST", "/api/community/bots/bot-1/triggers/wh_gm_meta/email/connect", {
+      env: oauthConnectEnv,
+      body: { authType: "oauth", accountEmail: "owner@example.test", handoffToken: "bad-handoff" },
+    })
+    expect(badHandoffRes.status).toBe(401)
+    expect(await badHandoffRes.json()).toMatchObject({
+      error: { message: "Gmail authorization expired. Please reconnect with Google." },
+    })
+
+    const validHandoff = await encryptBotWebhookSecret(oauthConnectEnv, JSON.stringify({
+      jti: "0123456789abcdef0123456789abcdef", userId: "owner-1", botId: "bot-1", triggerId: "wh_gm_meta",
+      accountEmail: "owner@example.test", refreshToken: "1//ref_tok", accessToken: "ya29.acc",
+      expiresAtMs: Date.now() + 3_600_000,
+      scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"],
+      expMs: Date.now() + 60_000,
+    }), "gmail-oauth:handoff:v1")
+    const okHandoffRes = await req.human("POST", "/api/community/bots/bot-1/triggers/wh_gm_meta/email/connect", {
+      env: oauthConnectEnv,
+      body: { authType: "oauth", accountEmail: "owner@example.test", handoffToken: validHandoff },
+    })
+    expect(okHandoffRes.status).toBe(200)
+    expect(await okHandoffRes.json()).toMatchObject({
+      ok: true, accountEmail: "owner@example.test", status: "connected", authType: "oauth",
+    })
   })
 })

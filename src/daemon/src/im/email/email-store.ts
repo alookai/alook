@@ -10,23 +10,28 @@ import {
   type BotEmailProvider,
   type EmailApprovalPayload,
 } from "@alook/shared";
-import { ensurePrivateDir, writePrivateJsonAtomic } from "../../cli/private-json-file.js";
+import {
+  ensurePrivateDir,
+  writePrivateBytesExclusive,
+  writePrivateJsonAtomic,
+} from "../../cli/private-json-file.js";
 import { EmailImapSyncCursorSchema, type EmailImapSyncCursor } from "./email-protocol.js";
 
 const MAX_REPLY_REFS = 2_000;
 const MAX_APPROVALS = 100;
 const MAX_SENT_MESSAGE_IDS = 500;
 
-export interface StoredEmailCredentials {
-  accountEmail: string;
-  appPassword: string;
-  updatedAt: string;
-}
+export type StoredEmailCredentials =
+  | { authType: "app_password"; accountEmail: string; appPassword: string; updatedAt: string }
+  | { authType: "oauth"; accountEmail: string; refreshToken: string; scopes: string[]; updatedAt: string };
+
+interface StoredGmailHistoryCursor { historyId: string; updatedAt: string }
 
 export interface StoredEmailReplyRef {
   ref: string;
   uid: number;
   uidValidity: number;
+  gmailMessageId?: string;
   folder: string;
   messageIdHeader?: string;
   references: string[];
@@ -132,8 +137,66 @@ function hydrateMap<T extends object>(filePath: string, keyField: keyof T): Map<
   return map;
 }
 
-function replyRefUidKey(folder: string, uidValidity: number, uid: number): string {
-  return `${folder}\0${uidValidity}\0${uid}`;
+function replyRefUidKey(folder: string, uidValidity: number, uid: number, gmailMessageId?: string): string {
+  return gmailMessageId ? `gmail\0${gmailMessageId}` : `${folder}\0${uidValidity}\0${uid}`;
+}
+
+function loadOrCreateStoreKey(keyPath: string): Buffer {
+  const existing = readPrivateNoFollow(keyPath);
+  if (existing?.byteLength === 32) return existing;
+  const generated = crypto.randomBytes(32);
+  try {
+    writePrivateBytesExclusive(keyPath, generated);
+    return generated;
+  } catch (err) {
+    const raced = (err as NodeJS.ErrnoException)?.code === "EEXIST" ? readPrivateNoFollow(keyPath) : null;
+    if (raced?.byteLength === 32) return raced;
+    throw err;
+  }
+}
+
+function sealCreds(key: Buffer, creds: StoredEmailCredentials, aad: string) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(aad, "utf8"));
+  const ct = Buffer.concat([cipher.update(JSON.stringify(creds), "utf8"), cipher.final()]);
+  return {
+    v: 2, alg: "aes-256-gcm",
+    iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), ct: ct.toString("base64"),
+  };
+}
+
+function unsealCreds(key: Buffer, raw: Record<string, unknown>, aad: string): Record<string, unknown> | null {
+  if ((raw.v !== 1 && raw.v !== 2) || raw.alg !== "aes-256-gcm") return null;
+  if (typeof raw.iv !== "string" || typeof raw.tag !== "string" || typeof raw.ct !== "string") return null;
+  try {
+    const iv = Buffer.from(raw.iv, "base64");
+    const tag = Buffer.from(raw.tag, "base64");
+    if (iv.byteLength !== 12 || tag.byteLength !== 16) return null;
+    const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+    if (raw.v === 2) decipher.setAAD(Buffer.from(aad, "utf8"));
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(Buffer.from(raw.ct, "base64")), decipher.final()]).toString("utf8");
+    const parsed = JSON.parse(plain) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseStoredCredentialsObject(raw: Record<string, unknown>): StoredEmailCredentials | null {
+  const email = StrictEmailAddressSchema.safeParse(raw.accountEmail);
+  if (!email.success) return null;
+  const updatedAt = typeof raw.updatedAt === "string" ? raw.updatedAt : new Date(0).toISOString();
+  if (raw.authType === "oauth") {
+    if (typeof raw.refreshToken !== "string" || !raw.refreshToken.trim()) return null;
+    const scopes = Array.isArray(raw.scopes)
+      ? raw.scopes.filter((s): s is string => typeof s === "string" && s.length > 0).slice(0, 16)
+      : [];
+    return { authType: "oauth", accountEmail: email.data, refreshToken: raw.refreshToken.trim(), scopes, updatedAt };
+  }
+  const pwd = GmailAppPasswordSchema.safeParse(raw.appPassword);
+  return pwd.success ? { authType: "app_password", accountEmail: email.data, appPassword: pwd.data, updatedAt } : null;
 }
 
 function fileStatSignature(filePath: string): string | null {
@@ -150,6 +213,8 @@ function fileStatSignature(filePath: string): string | null {
 export class EmailStore {
   private readonly rootDir: string;
   private readonly blobDir: string;
+  private readonly keyPath: string;
+  private readonly credAad: string;
   private readonly inFlightApprovals = new Set<string>();
   private replyRefCache: Map<string, StoredEmailReplyRef> | null = null;
   private replyRefByUidKey: Map<string, StoredEmailReplyRef> | null = null;
@@ -159,7 +224,10 @@ export class EmailStore {
   private sentMessageIdCache: Set<string> | null = null;
 
   constructor(stateRootDir: string, botId: string, triggerId: string) {
-    this.rootDir = ensurePrivateChain(stateRootDir, ["email", botId, triggerId]);
+    const emailBase = ensurePrivateChain(stateRootDir, ["email"]);
+    this.keyPath = path.join(emailBase, ".store.key");
+    this.credAad = `alook:email-creds:${botId}:${triggerId}`;
+    this.rootDir = ensurePrivateChain(emailBase, [botId, triggerId]);
     this.blobDir = ensurePrivateChain(this.rootDir, ["approval-blobs"]);
   }
 
@@ -177,27 +245,56 @@ export class EmailStore {
     }
     const raw = readPrivateJson<Record<string, unknown>>(filePath);
     if (!raw) return null;
-    const email = StrictEmailAddressSchema.safeParse(raw.accountEmail);
-    const pwd = GmailAppPasswordSchema.safeParse(raw.appPassword);
-    if (!email.success || !pwd.success) return null;
-    const value: StoredEmailCredentials = {
-      accountEmail: email.data,
-      appPassword: pwd.data,
-      updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date(0).toISOString(),
-    };
+    let payload: Record<string, unknown> | null = raw;
+    if (raw.alg === "aes-256-gcm") {
+      const key = readPrivateNoFollow(this.keyPath);
+      if (!key || key.byteLength !== 32) return null;
+      payload = unsealCreds(key, raw, this.credAad);
+      if (!payload) return null;
+    }
+    const value = parseStoredCredentialsObject(payload);
+    if (!value) return null;
     if (sig) this.credsCache = { sig, value };
     return { ...value };
   }
 
-  saveCredentials(accountEmail: string, appPassword: string): StoredEmailCredentials {
-    const creds: StoredEmailCredentials = {
-      accountEmail: StrictEmailAddressSchema.parse(accountEmail),
-      appPassword: GmailAppPasswordSchema.parse(appPassword),
-      updatedAt: new Date().toISOString(),
-    };
+  private writeEncryptedCredentials(
+    creds: Omit<Extract<StoredEmailCredentials, { authType: "app_password" }>, "updatedAt">
+      | Omit<Extract<StoredEmailCredentials, { authType: "oauth" }>, "updatedAt">,
+  ): StoredEmailCredentials {
+    const full: StoredEmailCredentials = { ...creds, updatedAt: new Date().toISOString() };
+    const key = loadOrCreateStoreKey(this.keyPath);
     this.credsCache = null;
-    writePrivateJsonAtomic(this.file("credentials.json"), creds);
-    return creds;
+    writePrivateJsonAtomic(this.file("credentials.json"), sealCreds(key, full, this.credAad));
+    return full;
+  }
+
+  saveCredentials(accountEmail: string, appPassword: string): StoredEmailCredentials {
+    return this.writeEncryptedCredentials({
+      authType: "app_password", accountEmail: StrictEmailAddressSchema.parse(accountEmail),
+      appPassword: GmailAppPasswordSchema.parse(appPassword),
+    });
+  }
+
+  saveOAuthCredentials(accountEmail: string, refreshToken: string, scopes: readonly string[]): StoredEmailCredentials {
+    const cleanToken = refreshToken.trim();
+    if (!cleanToken) throw new Error("Refresh token is required");
+    return this.writeEncryptedCredentials({
+      authType: "oauth", accountEmail: StrictEmailAddressSchema.parse(accountEmail),
+      refreshToken: cleanToken, scopes: [...scopes].slice(0, 16),
+    });
+  }
+
+  loadHistoryCursor(): StoredGmailHistoryCursor | null {
+    const raw = readPrivateJson<Record<string, unknown>>(this.file("history-cursor.json"));
+    if (!raw || typeof raw.historyId !== "string" || !/^\d+$/.test(raw.historyId)) return null;
+    const updatedAt = typeof raw.updatedAt === "string" ? raw.updatedAt : new Date(0).toISOString();
+    return { historyId: raw.historyId, updatedAt };
+  }
+
+  saveHistoryCursor(historyId: string): void {
+    if (!/^\d+$/.test(historyId)) throw new Error("Invalid Gmail historyId");
+    writePrivateJsonAtomic(this.file("history-cursor.json"), { historyId, updatedAt: new Date().toISOString() });
   }
 
   loadCursor(): EmailImapSyncCursor | null {
@@ -214,7 +311,7 @@ export class EmailStore {
       this.replyRefCache = hydrateMap<StoredEmailReplyRef>(this.file("reply-refs.json"), "ref");
       const byUid = new Map<string, StoredEmailReplyRef>();
       for (const entry of this.replyRefCache.values()) {
-        const key = replyRefUidKey(entry.folder, entry.uidValidity, entry.uid);
+        const key = replyRefUidKey(entry.folder, entry.uidValidity, entry.uid, entry.gmailMessageId);
         if (!byUid.has(key)) byUid.set(key, entry);
       }
       this.replyRefByUidKey = byUid;
@@ -229,7 +326,7 @@ export class EmailStore {
   ): StoredEmailReplyRef {
     const map = this.replyRefs();
     const byUid = this.replyRefByUidKey!;
-    const key = replyRefUidKey(data.folder, data.uidValidity, data.uid);
+    const key = replyRefUidKey(data.folder, data.uidValidity, data.uid, data.gmailMessageId);
     const existing = byUid.get(key);
     if (existing) {
       if (!opts?.deferPersist && this.replyRefsDirty) this.flushReplyRefs();
@@ -248,7 +345,7 @@ export class EmailStore {
       const evicted = map.get(oldest);
       map.delete(oldest);
       if (evicted) {
-        const evictedKey = replyRefUidKey(evicted.folder, evicted.uidValidity, evicted.uid);
+        const evictedKey = replyRefUidKey(evicted.folder, evicted.uidValidity, evicted.uid, evicted.gmailMessageId);
         if (byUid.get(evictedKey)?.ref === oldest) byUid.delete(evictedKey);
       }
     }
@@ -273,7 +370,7 @@ export class EmailStore {
     for (const [ref, entry] of map.entries()) {
       if (keep(entry)) continue;
       map.delete(ref);
-      const key = replyRefUidKey(entry.folder, entry.uidValidity, entry.uid);
+      const key = replyRefUidKey(entry.folder, entry.uidValidity, entry.uid, entry.gmailMessageId);
       if (byUid.get(key)?.ref === ref) byUid.delete(key);
       removed += 1;
     }

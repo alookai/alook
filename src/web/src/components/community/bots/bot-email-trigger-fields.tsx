@@ -6,7 +6,9 @@ import {
   DEFAULT_EMAIL_FOLDER_OR_LABEL,
   DEFAULT_EMAIL_OUTBOUND_POLICY,
   DEFAULT_EMAIL_READ_SCOPE,
+  DEFAULT_EMAIL_REPLY_MODE,
   EMAIL_FOLDER_MAX_LENGTH,
+  mapReplyModeToOutboundPolicy,
   normalizeGmailAppPassword,
   normalizeStrictEmailAddress,
   type BotImAccessPolicy,
@@ -14,11 +16,15 @@ import {
   type BotWebhookSummary,
   type EmailConnectRequest,
   type EmailConnectResult,
+  type EmailGoogleAuthIntent,
   type EmailOutboundPolicy,
   type EmailReadScope,
+  type EmailReplyMode,
 } from "@alook/shared"
+import { SiGoogle } from "@icons-pack/react-simple-icons"
 import { Eye, EyeOff, Lock } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { FieldLabel } from "@/components/ui/field"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
@@ -34,10 +40,15 @@ import { DisclosureToggle, SetupStepsList, TRIGGER_CONTROL_CLASS as control } fr
 import { getTriggerStatusBadge, type TriggerStatusTone } from "./bot-triggers-list-panel"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
+export type { EmailGoogleAuthIntent }
+type EmailConnectionState = "not_connected" | "connected" | "expired" | "legacy_connected"
+type EmailReplyControlValue = EmailReplyMode | "auto_send"
+
 interface EmailTriggerDraft {
   accountEmail: string
   appPassword: string
   outboundPolicy: EmailOutboundPolicy
+  replyMode?: EmailReplyMode
   allowedSendersText: string
   folderOrLabel: string
   readScope: EmailReadScope
@@ -47,6 +58,7 @@ interface EmailTriggerPayloadFields {
   accountEmail: string
   folderOrLabel: string
   outboundPolicy: EmailOutboundPolicy
+  replyMode?: EmailReplyMode
   readScope: EmailReadScope
   accessPolicy: BotImAccessPolicy
   allowedSenders: string[]
@@ -76,13 +88,14 @@ export const formatEmailReadScopeLabel = (scope: EmailReadScope | null | undefin
 export function createEmailTriggerDraft(
   webhook?: Pick<
     BotWebhookSummary,
-    "accountEmail" | "outboundPolicy" | "allowedSenders" | "folderOrLabel" | "readScope"
+    "accountEmail" | "outboundPolicy" | "replyMode" | "allowedSenders" | "folderOrLabel" | "readScope"
   >,
 ): EmailTriggerDraft {
   return {
     accountEmail: webhook?.accountEmail ?? "",
     appPassword: "",
     outboundPolicy: webhook?.outboundPolicy ?? DEFAULT_EMAIL_OUTBOUND_POLICY,
+    replyMode: webhook?.replyMode ?? DEFAULT_EMAIL_REPLY_MODE,
     allowedSendersText: (webhook?.allowedSenders ?? []).join("\n"),
     folderOrLabel: formatEmailFolderLabel(webhook?.folderOrLabel),
     readScope: webhook?.readScope ?? DEFAULT_EMAIL_READ_SCOPE,
@@ -93,13 +106,19 @@ export const isEmailTriggerDraftDirty = (a: EmailTriggerDraft, b: EmailTriggerDr
   a.appPassword.length > 0
   || a.accountEmail !== b.accountEmail
   || a.outboundPolicy !== b.outboundPolicy
+  || (a.replyMode ?? DEFAULT_EMAIL_REPLY_MODE) !== (b.replyMode ?? DEFAULT_EMAIL_REPLY_MODE)
   || a.allowedSendersText !== b.allowedSendersText
   || a.folderOrLabel !== b.folderOrLabel
   || a.readScope !== b.readScope
 
 export function validateEmailTriggerDraft(
   draft: EmailTriggerDraft,
-  options: { isEdit: boolean; alreadyConnected: boolean },
+  options: {
+    isEdit: boolean
+    alreadyConnected: boolean
+    isAppPasswordMode?: boolean
+    existingReplyMode?: EmailReplyMode
+  },
 ): { ok: true; fields: EmailTriggerPayloadFields; connect?: EmailConnectRequest } | { ok: false; error: string } {
   const accountEmail = normalizeStrictEmailAddress(draft.accountEmail)
   if (!accountEmail) return { ok: false, error: m.community_bots_email_trigger_err_invalid_gmail() }
@@ -110,7 +129,7 @@ export function validateEmailTriggerDraft(
     const checked = validateEmailCredentials(accountEmail, trimmedPassword)
     if (!checked.ok) return checked
     connect = checked.credentials
-  } else if (!options.isEdit || !options.alreadyConnected) {
+  } else if ((options.isAppPasswordMode ?? true) && (!options.isEdit || !options.alreadyConnected)) {
     return { ok: false, error: m.community_bots_email_trigger_err_password_required() }
   }
 
@@ -132,12 +151,16 @@ export function validateEmailTriggerDraft(
     return { ok: false, error: m.community_bots_email_trigger_err_folder_max({ max: EMAIL_FOLDER_MAX_LENGTH }) }
   }
 
+  const replyMode = draft.replyMode ?? DEFAULT_EMAIL_REPLY_MODE
+  const omitDefaultReplyMode = replyMode === DEFAULT_EMAIL_REPLY_MODE
+    && (!options.isEdit || !options.existingReplyMode || options.existingReplyMode === DEFAULT_EMAIL_REPLY_MODE)
   return {
     ok: true,
     fields: {
       accountEmail,
       folderOrLabel,
-      outboundPolicy: draft.outboundPolicy,
+      ...(omitDefaultReplyMode ? {} : { replyMode }),
+      outboundPolicy: mapReplyModeToOutboundPolicy(replyMode, draft.outboundPolicy),
       readScope: draft.readScope,
       accessPolicy: draft.readScope === "folder" ? "anyone" : "allowlist",
       allowedSenders,
@@ -149,7 +172,7 @@ export function validateEmailTriggerDraft(
 export function validateEmailCredentials(
   accountEmail: string,
   appPassword: string,
-): { ok: true; credentials: EmailConnectRequest } | { ok: false; error: string } {
+): { ok: true; credentials: { accountEmail: string; appPassword: string } } | { ok: false; error: string } {
   const normalizedEmail = normalizeStrictEmailAddress(accountEmail)
   if (!normalizedEmail) return { ok: false, error: m.community_bots_email_trigger_err_invalid_gmail() }
   const normalizedPassword = normalizeAppPasswordInput(appPassword)
@@ -180,34 +203,49 @@ type PolicyOption<T extends string> = {
   label: string
   isDefault?: boolean
   warnWhenSelected?: boolean
-  description: string
+  description?: string
 }
 
 const getOutboundOptions = (): readonly PolicyOption<EmailOutboundPolicy>[] => [
   {
-    value: "approval_required",
-    label: m.community_bots_email_outbound_ask_label(),
-    isDefault: true,
-    description: m.community_bots_email_outbound_ask_desc(),
+    value: "approval_required", isDefault: true,
+    label: m.community_bots_email_outbound_ask_label(), description: m.community_bots_email_outbound_ask_desc(),
   },
   {
     value: "auto_send",
-    label: m.community_bots_email_outbound_auto_label(),
-    description: m.community_bots_email_outbound_auto_desc(),
+    label: m.community_bots_email_outbound_auto_label(), description: m.community_bots_email_outbound_auto_desc(),
   },
+]
+
+const getReplyModeOptions = (showLegacyAutoSend: boolean): readonly PolicyOption<EmailReplyControlValue>[] => [
+  {
+    value: "ask_first", isDefault: true,
+    label: m.community_bots_email_reply_ask_label(), description: m.community_bots_email_reply_ask_desc(),
+  },
+  {
+    value: "draft_only",
+    label: m.community_bots_email_reply_draft_label(), description: m.community_bots_email_reply_draft_desc(),
+  },
+  {
+    value: "read_only",
+    label: m.community_bots_email_reply_readonly_label(), description: m.community_bots_email_reply_readonly_desc(),
+  },
+  ...(showLegacyAutoSend
+    ? [{
+      value: "auto_send" as const, warnWhenSelected: true,
+      label: m.community_bots_email_outbound_auto_label(), description: m.community_bots_email_outbound_auto_desc(),
+    }]
+    : []),
 ]
 
 const getReadScopeOptions = (): readonly PolicyOption<EmailReadScope>[] => [
   {
-    value: "allowed_senders",
-    label: m.community_bots_trigger_allowed_senders_only(),
-    isDefault: true,
-    description: m.community_bots_email_read_allowed_desc(),
+    value: "allowed_senders", isDefault: true,
+    label: m.community_bots_trigger_allowed_senders_only(), description: m.community_bots_email_read_allowed_desc(),
   },
   {
     value: "folder",
-    label: m.community_bots_email_read_folder_label(),
-    description: m.community_bots_email_read_folder_desc(),
+    label: m.community_bots_email_read_folder_label(), description: m.community_bots_email_read_folder_desc(),
   },
 ]
 
@@ -225,13 +263,8 @@ function formatMailFiltersSummary(draft: EmailTriggerDraft): string {
 export function PolicyRadioGroup<T extends string>({
   label, name, value, options, disabled, testIdFor, onChange,
 }: {
-  label: string
-  name: string
-  value: T
-  options: readonly PolicyOption<T>[]
-  disabled: boolean
-  testIdFor: (option: T) => string
-  onChange: (value: T) => void
+  label: string; name: string; value: T; options: readonly PolicyOption<T>[]
+  disabled: boolean; testIdFor: (option: T) => string; onChange: (value: T) => void
 }) {
   return (
     <div className="space-y-2">
@@ -261,14 +294,16 @@ export function PolicyRadioGroup<T extends string>({
                     </Badge>
                   ) : null}
                 </span>
-                <span
-                  className={cn(
-                    "block text-xs leading-relaxed",
-                    option.warnWhenSelected && selected ? "text-warning" : "text-muted-foreground",
-                  )}
-                >
-                  {option.description}
-                </span>
+                {option.description ? (
+                  <span
+                    className={cn(
+                      "block text-xs leading-relaxed",
+                      option.warnWhenSelected && selected ? "text-warning" : "text-muted-foreground",
+                    )}
+                  >
+                    {option.description}
+                  </span>
+                ) : null}
               </span>
             </FieldLabel>
           )
@@ -282,16 +317,10 @@ export function EmailAccountCredentialInputs({
   idPrefix = "bot-email", accountEmail, appPassword, onAccountEmailChange, onAppPasswordChange,
   isEdit, alreadyConnected, disabled, compact = false, defaultGuideOpen, testIds,
 }: {
-  idPrefix?: string
-  accountEmail: string
-  appPassword: string
-  onAccountEmailChange: (value: string) => void
-  onAppPasswordChange: (value: string) => void
-  isEdit: boolean
-  alreadyConnected: boolean
-  disabled: boolean
-  compact?: boolean
-  defaultGuideOpen?: boolean
+  idPrefix?: string; accountEmail: string; appPassword: string
+  onAccountEmailChange: (value: string) => void; onAppPasswordChange: (value: string) => void
+  isEdit: boolean; alreadyConnected: boolean; disabled: boolean
+  compact?: boolean; defaultGuideOpen?: boolean
   testIds?: { accountEmail?: string; appPassword?: string }
 }) {
   const [showPassword, setShowPassword] = useState(false)
@@ -349,10 +378,7 @@ export function EmailAccountCredentialInputs({
         <p className="text-xs leading-relaxed text-muted-foreground">
           {m.community_bots_email_app_password_spaces_hint()}
         </p>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          <Lock className="mr-1.5 inline-block size-3 align-[-0.14em] text-status-online" aria-hidden />
-          {m.community_bots_email_local_storage_note()}
-        </p>
+        <LockNote>{m.community_bots_email_local_storage_note()}</LockNote>
       </div>
     </div>
   )
@@ -370,11 +396,7 @@ export const triggerStatusCardClass = (tone: TriggerStatusTone): string => STATU
 export function TriggerStatusHeader({
   provider, title, meta, statusLabel, tone,
 }: {
-  provider: BotWebhookProvider
-  title: string
-  meta?: ReactNode
-  statusLabel: string
-  tone: TriggerStatusTone
+  provider: BotWebhookProvider; title: string; meta?: ReactNode; statusLabel: string; tone: TriggerStatusTone
 }) {
   const styles = STATUS_TONE_CLASS[tone]
   return (
@@ -395,98 +417,190 @@ export function TriggerStatusHeader({
   )
 }
 
-function ConnectedAppPasswordCard({
-  accountEmail, connectionStatus, enabled, alreadyConnected, draft, onChange, disabled,
-}: {
-  accountEmail: string
-  connectionStatus: BotWebhookSummary["connectionStatus"]
-  enabled: boolean
-  alreadyConnected: boolean
-  draft: EmailTriggerDraft
-  onChange: (next: EmailTriggerDraft) => void
-  disabled: boolean
-}) {
-  const needsCreds =
-    connectionStatus === "error" || connectionStatus === "setup_required" || connectionStatus === "session_expired"
-  const [updatePasswordOpen, setUpdatePasswordOpen] = useState(needsCreds)
-  const badge = getTriggerStatusBadge({ category: "email", enabled, connectionStatus })
-  const pillClass = [
-    "inline-flex shrink-0 items-center rounded-full bg-background/85 px-2 py-0.5",
-    "text-xs leading-snug font-normal text-muted-foreground",
-  ].join(" ")
+const LockNote = ({ children, className }: { children: string; className?: string }) => (
+  <p className={cn("text-xs leading-relaxed text-muted-foreground", className)}>
+    <Lock className="mr-1.5 inline-block size-3 align-[-0.14em] text-status-online" aria-hidden />
+    {children}
+  </p>
+)
 
-  return (
-    <div
-      data-slot="gmail-account-card"
-      className={cn("rounded-xl px-3.5 py-3", triggerStatusCardClass(badge.tone))}
-    >
-      <TriggerStatusHeader
-        provider="gmail" title={accountEmail} tone={badge.tone} statusLabel={badge.label}
-        meta={<span className={pillClass}>{m.community_bots_webhook_provider_secret_app_password()}</span>}
-      />
-      <div className="mt-1.5 flex flex-col gap-2">
-        <DisclosureToggle
-          open={updatePasswordOpen} onToggle={() => setUpdatePasswordOpen((open) => !open)}
-          label={m.community_bots_email_update_app_password()} compact
-        />
-        {updatePasswordOpen ? (
-          <div className="pt-1">
-            <EmailAccountCredentialInputs
-              idPrefix="bot-email-edit" accountEmail={draft.accountEmail} appPassword={draft.appPassword}
-              onAccountEmailChange={(accountEmail) => onChange({ ...draft, accountEmail })}
-              onAppPasswordChange={(appPassword) => onChange({ ...draft, appPassword })}
-              isEdit alreadyConnected={alreadyConnected} disabled={disabled} compact
-            />
-          </div>
-        ) : null}
-      </div>
-    </div>
-  )
-}
+const GoogleActionButton = ({
+  label, disabled, onClick, variant, size, className,
+}: {
+  label: string; disabled: boolean; onClick?: () => void
+  variant?: "outline"; size?: "lg"; className: string
+}) => (
+  <Button type="button" variant={variant} size={size} disabled={disabled} onClick={onClick} className={className}>
+    <SiGoogle className="size-4 shrink-0" aria-hidden />
+    <span>{label}</span>
+  </Button>
+)
 
 export function BotEmailTriggerFields({
-  botName, draft, onChange, isEdit, alreadyConnected, disabled,
-  connectionStatus, enabled, defaultFiltersOpen = false, nameField,
+  botName, draft, onChange, isEdit, alreadyConnected, isUnconnectedPlaceholder = false, disabled,
+  gmailOAuthEnabled = true, isOAuth = false, showLegacyAutoSend = false, connectionStatus, enabled,
+  useAppPasswordCreate, onUseAppPasswordCreateChange, defaultFiltersOpen = false,
+  nameField, onGoogleAuth,
 }: {
-  botName: string
-  draft: EmailTriggerDraft
-  onChange: (next: EmailTriggerDraft) => void
-  isEdit: boolean
-  alreadyConnected: boolean
-  disabled: boolean
-  connectionStatus: BotWebhookSummary["connectionStatus"]
-  enabled: boolean
-  defaultFiltersOpen?: boolean
-  nameField?: ReactNode
+  botName: string; draft: EmailTriggerDraft; onChange: (next: EmailTriggerDraft) => void
+  isEdit: boolean; alreadyConnected: boolean; isUnconnectedPlaceholder?: boolean; disabled: boolean
+  gmailOAuthEnabled?: boolean; isOAuth?: boolean; showLegacyAutoSend?: boolean
+  connectionStatus: BotWebhookSummary["connectionStatus"]; enabled: boolean
+  useAppPasswordCreate?: boolean; onUseAppPasswordCreateChange?: (next: boolean) => void
+  defaultFiltersOpen?: boolean; nameField?: ReactNode
+  onGoogleAuth?: (intent: EmailGoogleAuthIntent) => void
 }) {
+  const [internalUseAppPassword, setInternalUseAppPassword] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(defaultFiltersOpen)
+  const isExpiredStatus = connectionStatus === "session_expired" || connectionStatus === "error"
+  const resolvedState: EmailConnectionState = !isEdit || isUnconnectedPlaceholder
+    ? "not_connected"
+    : !isOAuth ? "legacy_connected"
+      : isExpiredStatus || !alreadyConnected ? "expired" : "connected"
+  const isLegacy = resolvedState === "legacy_connected"
+  const [updatePasswordOpen, setUpdatePasswordOpen] = useState(
+    isLegacy && (isExpiredStatus || connectionStatus === "setup_required"),
+  )
+  const isUsingAppPassword = !gmailOAuthEnabled || (useAppPasswordCreate ?? internalUseAppPassword)
+  const setUseAppPassword = onUseAppPasswordCreateChange ?? setInternalUseAppPassword
+  const renderCredInputs = (
+    props: { idPrefix?: string; isEdit: boolean; alreadyConnected: boolean; compact?: boolean },
+  ) => (
+    <EmailAccountCredentialInputs
+      {...props} accountEmail={draft.accountEmail} appPassword={draft.appPassword} disabled={disabled}
+      onAccountEmailChange={(accountEmail) => onChange({ ...draft, accountEmail })}
+      onAppPasswordChange={(appPassword) => onChange({ ...draft, appPassword })}
+    />
+  )
+
+  if (gmailOAuthEnabled && resolvedState === "not_connected") {
+    const modeSwitchButton = (next: boolean, label: string) => (
+      <Button
+        type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => setUseAppPassword(next)}
+        className="-ml-2 h-8 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+      >
+        {label}
+      </Button>
+    )
+    return isUsingAppPassword ? (
+      <div className="space-y-5">
+        {renderCredInputs({ isEdit: false, alreadyConnected: false })}
+        {modeSwitchButton(false, m.community_bots_email_use_google_signin())}
+      </div>
+    ) : (
+      <div className="space-y-6">
+        <div className="space-y-2">
+          <GoogleActionButton
+            size="lg" disabled={disabled} onClick={onGoogleAuth ? () => onGoogleAuth("connect") : undefined}
+            label={m.auth_continue_google()} className="h-11 w-full gap-2 text-sm"
+          />
+          <LockNote>{m.community_bots_email_first_connect_note({ botName })}</LockNote>
+        </div>
+        {modeSwitchButton(true, m.community_bots_email_use_app_password())}
+      </div>
+    )
+  }
+
+  const isExpired = resolvedState === "expired"
+  const badge = isExpired
+    ? { label: m.community_bots_email_signin_expired(), tone: "warning" as const }
+    : getTriggerStatusBadge({ category: "email", enabled, connectionStatus })
+  const pillClass =
+    "inline-flex shrink-0 items-center rounded-full bg-background/85 px-2 py-0.5 "
+    + "text-xs leading-snug text-muted-foreground"
+  const replyMode = draft.replyMode ?? DEFAULT_EMAIL_REPLY_MODE
+  const replyControlValue: EmailReplyControlValue =
+    showLegacyAutoSend && replyMode === "ask_first" && draft.outboundPolicy === "auto_send"
+      ? "auto_send" : replyMode
   const accountEmail = draft.accountEmail.trim() || m.community_bots_email_address_placeholder()
 
   return (
     <div className="space-y-6">
-      {isEdit ? (
-        <ConnectedAppPasswordCard
-          accountEmail={accountEmail} connectionStatus={connectionStatus} enabled={enabled}
-          alreadyConnected={alreadyConnected} draft={draft} onChange={onChange} disabled={disabled}
-        />
+      {resolvedState === "not_connected" ? (
+        renderCredInputs({ isEdit: false, alreadyConnected: false })
       ) : (
-        <EmailAccountCredentialInputs
-          accountEmail={draft.accountEmail} appPassword={draft.appPassword}
-          onAccountEmailChange={(nextEmail) => onChange({ ...draft, accountEmail: nextEmail })}
-          onAppPasswordChange={(appPassword) => onChange({ ...draft, appPassword })}
-          isEdit={false} alreadyConnected={false} disabled={disabled}
-        />
+        <div
+          data-slot="gmail-account-card"
+          data-connection-state={resolvedState}
+          className={cn("rounded-xl px-3.5 py-3", triggerStatusCardClass(badge.tone))}
+        >
+          <TriggerStatusHeader
+            provider="gmail" title={accountEmail} tone={badge.tone} statusLabel={badge.label}
+            meta={isLegacy ? (
+              <span className={pillClass}>{m.community_bots_webhook_provider_secret_app_password()}</span>
+            ) : undefined}
+          />
+          {isExpired ? (
+            <>
+              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                {m.community_bots_email_signin_expired_desc()}
+              </p>
+              {gmailOAuthEnabled ? (
+                <GoogleActionButton
+                  size="lg" disabled={disabled} onClick={onGoogleAuth ? () => onGoogleAuth("reconnect") : undefined}
+                  label={m.community_bots_email_reconnect_google()} className="mt-3 h-11 w-full gap-2 text-sm sm:h-9"
+                />
+              ) : null}
+            </>
+          ) : isLegacy ? (
+            <>
+              {gmailOAuthEnabled ? (
+                <div className="mt-3 space-y-1.5">
+                  <GoogleActionButton
+                    variant="outline" disabled={disabled}
+                    onClick={onGoogleAuth ? () => onGoogleAuth("upgrade") : undefined}
+                    label={m.community_bots_email_switch_google()} className="h-9 w-full gap-2 text-sm"
+                  />
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {m.community_bots_email_switch_google_hint()}
+                  </p>
+                </div>
+              ) : null}
+              <div className="mt-1.5 flex flex-col gap-2">
+                <DisclosureToggle
+                  open={updatePasswordOpen} onToggle={() => setUpdatePasswordOpen((open) => !open)}
+                  label={m.community_bots_email_update_app_password()} compact
+                />
+                {updatePasswordOpen ? (
+                  <div className="pt-1">
+                    {renderCredInputs({ idPrefix: "bot-email-legacy", isEdit: true, alreadyConnected, compact: true })}
+                  </div>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <LockNote className="mt-1">{m.security_boundary_local_heading()}</LockNote>
+          )}
+        </div>
       )}
 
-      <PolicyRadioGroup
-        label={m.community_bots_email_outbound_policy_label({ botName })}
-        name="email-outbound-policy"
-        value={draft.outboundPolicy}
-        options={getOutboundOptions()}
-        disabled={disabled}
-        testIdFor={tid.botEmailOutboundPolicy}
-        onChange={(outboundPolicy) => onChange({ ...draft, outboundPolicy })}
-      />
+      {gmailOAuthEnabled ? (
+        <PolicyRadioGroup<EmailReplyControlValue>
+          label={m.community_bots_email_replies_label({ botName })}
+          name="email-reply-mode"
+          value={replyControlValue}
+          options={getReplyModeOptions(showLegacyAutoSend)}
+          disabled={disabled}
+          testIdFor={(opt) =>
+            (opt === "auto_send" ? tid.botEmailOutboundPolicy("auto_send") : tid.botEmailReplyMode(opt))
+          }
+          onChange={(nextMode) => onChange({
+            ...draft,
+            replyMode: nextMode === "auto_send" ? "ask_first" : nextMode,
+            outboundPolicy: nextMode === "auto_send" ? "auto_send" : "approval_required",
+          })}
+        />
+      ) : (
+        <PolicyRadioGroup
+          label={m.community_bots_email_outbound_policy_label({ botName })}
+          name="email-outbound-policy"
+          value={draft.outboundPolicy}
+          options={getOutboundOptions()}
+          disabled={disabled}
+          testIdFor={tid.botEmailOutboundPolicy}
+          onChange={(outboundPolicy) => onChange({ ...draft, outboundPolicy })}
+        />
+      )}
 
       <div className="flex flex-col gap-2">
         <DisclosureToggle

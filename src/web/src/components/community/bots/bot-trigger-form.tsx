@@ -35,6 +35,7 @@ import {
 import {
   BotEmailTriggerFields, PolicyRadioGroup, TriggerStatusHeader, createEmailTriggerDraft,
   isEmailTriggerDraftDirty, parseAllowedSendersInput, triggerStatusCardClass, validateEmailTriggerDraft,
+  type EmailGoogleAuthIntent,
 } from "./bot-email-trigger-fields"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
@@ -77,14 +78,17 @@ type TriggerFormSubmitProps =
     }
 
 export function BotTriggerForm({
-  botName, provider, initialError = null, defaultEmailFiltersOpen = false, liveStatus,
+  botName, provider, initialError = null, gmailOAuthEnabled = true,
+  defaultEmailFiltersOpen = false, liveStatus, onGmailGoogleAuth,
   pending, onDirtyChange, onChangeProvider, onCancel, ...submitProps
 }: {
   botName: string
   provider: BotWebhookProvider
   initialError?: string | null
+  gmailOAuthEnabled?: boolean
   defaultEmailFiltersOpen?: boolean
   liveStatus?: { connectionStatus: BotWebhookSummary["connectionStatus"]; enabled: boolean }
+  onGmailGoogleAuth?: (intent: EmailGoogleAuthIntent, webhook?: BotWebhookSummary) => void
   pending: boolean
   onDirtyChange?: (dirty: boolean) => void
   onChangeProvider?: () => void
@@ -121,6 +125,7 @@ export function BotTriggerForm({
 
   const [form, setForm] = useAtom(useCreateAtom(initial))
   const [ui, setUi] = useAtom(useCreateAtom({
+    useEmailAppPassword: false,
     editCredsOpen: needsCreds,
     moreOptionsOpen: false,
     error: initialError as string | null,
@@ -162,8 +167,12 @@ export function BotTriggerForm({
     leaveGuard.requestClose()
   }
 
+  const isEmailOAuth = webhook?.authType === "oauth"
+  const isUnconnectedEmailPlaceholder = Boolean(webhook && !webhook.accountEmail?.trim())
+  const isEmailFirstConnect = isEmail && (!webhook || isUnconnectedEmailPlaceholder)
+  const useAppPasswordFirstConnect = !gmailOAuthEnabled || ui.useEmailAppPassword
   const isEmailAlreadyConnected = Boolean(
-    webhook && webhook.accountEmail?.trim()
+    webhook && !isUnconnectedEmailPlaceholder
     && !["setup_required", "error", "session_expired"].includes(activeConnectionStatus),
   )
 
@@ -278,7 +287,10 @@ export function BotTriggerForm({
           if (!serializedFilters.ok) return patchUi("error", serializedFilters.error)
 
           const emailValidation = isEmail ? validateEmailTriggerDraft(form.emailDraft, {
-            isEdit: Boolean(webhook), alreadyConnected: isEmailAlreadyConnected,
+            isEdit: Boolean(webhook),
+            alreadyConnected: isEmailAlreadyConnected,
+            isAppPasswordMode: isEmailFirstConnect ? useAppPasswordFirstConnect : !isEmailOAuth,
+            existingReplyMode: webhook?.replyMode ?? undefined,
           }) : null
           if (emailValidation && !emailValidation.ok) return patchUi("error", emailValidation.error)
           const emailFields = emailValidation?.ok ? emailValidation.fields : null
@@ -360,6 +372,15 @@ export function BotTriggerForm({
               >
                 <ChevronLeft className="size-4" aria-hidden />
               </IconButton>
+            ) : webhook && isEmailFirstConnect && !useAppPasswordFirstConnect ? (
+              <IconButton
+                type="button" variant="ghost" size="icon-sm"
+                tooltip={m.common_action_back()}
+                className="-ml-1.5 size-11 text-muted-foreground hover:text-foreground sm:size-7"
+                onClick={() => requestLeave("cancel")} disabled={pending}
+              >
+                <ChevronLeft className="size-4" aria-hidden />
+              </IconButton>
             ) : null}
             <WebhookProviderIcon provider={effectiveProvider} className="size-5 shrink-0" />
             <h3 className="text-base leading-snug font-medium text-foreground">
@@ -378,9 +399,15 @@ export function BotTriggerForm({
         {isEmail ? (
           <BotEmailTriggerFields
             botName={botName} draft={form.emailDraft} onChange={(next) => patchForm("emailDraft", next)}
-            isEdit={Boolean(webhook)} alreadyConnected={isEmailAlreadyConnected} disabled={pending}
+            isEdit={Boolean(webhook)} alreadyConnected={isEmailAlreadyConnected}
+            isUnconnectedPlaceholder={isUnconnectedEmailPlaceholder}
+            disabled={pending} gmailOAuthEnabled={gmailOAuthEnabled}
+            isOAuth={isEmailOAuth} showLegacyAutoSend={webhook?.outboundPolicy === "auto_send"}
             connectionStatus={activeConnectionStatus} enabled={activeEnabled}
+            useAppPasswordCreate={useAppPasswordFirstConnect}
+            onUseAppPasswordCreateChange={(v) => patchUi("useEmailAppPassword", v)}
             defaultFiltersOpen={defaultEmailFiltersOpen} nameField={displayNameField}
+            onGoogleAuth={onGmailGoogleAuth ? (intent) => onGmailGoogleAuth(intent, webhook) : undefined}
           />
         ) : webhook ? (() => {
           const statusBadge = getTriggerStatusBadge({
@@ -504,24 +531,26 @@ export function BotTriggerForm({
 
         {ui.error ? <p role="alert" className="text-sm text-destructive">{ui.error}</p> : null}
 
-        <div className="flex justify-end gap-2">
-          <Button
-            type="button" variant="ghost"
-            onClick={() => requestLeave("cancel")} disabled={pending}
-          >
-            {m.common_action_cancel()}
-          </Button>
-          <Button
-            type="submit" data-testid={tid.botWebhookSubmit}
-            disabled={pending || (Boolean(webhook) && !dirty)}
-          >
-            {pending ? m.community_settings_saving()
-              : webhook ? m.community_settings_save_changes()
-                : effectiveProvider === "wechat" ? m.community_bots_webhook_continue_qr()
-                  : isIm || isEmail ? m.agents_detail_cta_connect({ name: providerCopy.label })
-                    : m.community_bots_trigger_create_link_cta()}
-          </Button>
-        </div>
+        {!(isEmailFirstConnect && !useAppPasswordFirstConnect) ? (
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button" variant="ghost"
+              onClick={() => requestLeave("cancel")} disabled={pending}
+            >
+              {m.common_action_cancel()}
+            </Button>
+            <Button
+              type="submit" data-testid={tid.botWebhookSubmit}
+              disabled={pending || (Boolean(webhook) && !dirty)}
+            >
+              {pending ? m.community_settings_saving()
+                : webhook ? m.community_settings_save_changes()
+                  : effectiveProvider === "wechat" ? m.community_bots_webhook_continue_qr()
+                    : isIm || isEmail ? m.agents_detail_cta_connect({ name: providerCopy.label })
+                      : m.community_bots_trigger_create_link_cta()}
+            </Button>
+          </div>
+        ) : null}
       </form>
       {dirty || leaveGuard.confirmOpen ? (
         <UnsavedChangesDialog

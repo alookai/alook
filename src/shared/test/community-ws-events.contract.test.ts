@@ -353,11 +353,12 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // optional emailSendApproval on community:message.updated had zero N-1 emitter,
 // the 6 additive managed-slot DAEMON_UPDATE_STATUS_CODES deploy ws-do + web before daemon,
 // retired community:page.state_updated has zero producer once PUT /:id/state is removed,
-// and standalone owner-only community:owner.security_blocks_{snapshot,cleared} + community:owner.security_block
-// are purely additive under v26 (zero N-1 producer, harmlessly dropped by unrefreshed v26 browser tabs).
+// standalone owner-only community:owner.security_blocks_{snapshot,cleared} + community:owner.security_block
+// are purely additive under v26 (zero N-1 producer, harmlessly dropped by unrefreshed v26 browser tabs),
+// and additive provider "gmail" on community:bot.im_status deploys ws-do + web before daemon (zero N-1 emitter).
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "4d92a5c3a145fcb3212682f17a0c79209ed288f97b90391e0272e51760d8bb94",
+  fingerprint: "ea146f06d11f7b23ded7c5dfef806b26fa4ae75d0c17e25d93e45fb19ac76e5c",
 } as const
 
 function assertCommunityWsContractLock(
@@ -646,4 +647,26 @@ it("keeps standalone owner security block events N<->N+1 rolling-safe under v26"
   }
   const emptySnapshot = { type: WS_EVENTS.OWNER_SECURITY_BLOCKS_SNAPSHOT, items: [] }
   expect(validateCommunityWsEvent(emptySnapshot)).toEqual({ ok: true, event: emptySnapshot })
+})
+
+it("encodes and decodes community:bot.im_status for both gmail and wechat providers (P1-1)", () => {
+  const gmailExpired = {
+    type: WS_EVENTS.BOT_IM_STATUS,
+    machineId: "cm_1",
+    botId: "bot_1",
+    triggerId: "bwh_gm_1",
+    provider: "gmail" as const,
+    status: "session_expired" as const,
+    botAccountLabel: "owner@gmail.com",
+    error: "Gmail sign-in expired. Please reconnect with Google.",
+  }
+  const encodedGmail = encodeCommunityBrowserEvent(gmailExpired)
+  expect(encodedGmail.ok).toBe(true)
+  if (encodedGmail.ok) {
+    expect(decodeCommunityBrowserEvent(encodedGmail.envelope)).toEqual({ ok: true, event: gmailExpired })
+  }
+
+  const wechatStatus = communityWsEventFixtures[WS_EVENTS.BOT_IM_STATUS]
+  expect(encodeCommunityBrowserEvent(wechatStatus).ok).toBe(true)
+  expect(validateCommunityWsEvent({ ...gmailExpired, provider: "telegram" }).ok).toBe(false)
 })

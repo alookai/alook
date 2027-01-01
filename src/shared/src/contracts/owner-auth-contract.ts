@@ -319,6 +319,7 @@ export type OwnerSignedPayload =
     accessPolicy?: string;
     allowedSenders?: readonly string[];
     outboundPolicy?: string;
+    replyMode?: string;
     readScope?: string;
     folderOrLabel?: string;
     accountEmail?: string | null;
@@ -387,7 +388,12 @@ export const normalizeOwnerHandle = (handle: string | undefined): string | undef
 
 export function normalizeOwnerSignedPayload<T extends OwnerSignedPayload>(payload: T): T {
   if (payload.type === "im:config_sync") {
-    return payload.allowedSenders ? { ...payload, allowedSenders: [...payload.allowedSenders] } : payload;
+    const { replyMode, ...rest } = payload;
+    return {
+      ...rest,
+      ...(replyMode && replyMode !== "ask_first" ? { replyMode } : {}),
+      ...(payload.allowedSenders ? { allowedSenders: [...payload.allowedSenders] } : {}),
+    } as unknown as T;
   }
   if (payload.type === "bot:updated") {
     const name = payload.name?.trim();

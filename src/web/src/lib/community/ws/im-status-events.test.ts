@@ -177,4 +177,61 @@ describe("handleBotImStatus", () => {
       qrUrl: "https://liteapp.weixin.qq.com/qr/sess_ws",
     })
   })
+
+  it("preserves gmailOAuthEnabled across WeChat pending/scanned and Gmail session_expired WS events", () => {
+    const queryClient = new QueryClient()
+    const webhooksKey = communityKeys.botWebhooks("bot_1")
+    const gmailSummary = makeWeChatSummary({
+      id: "em_gm_1",
+      name: "Gmail",
+      provider: "gmail",
+      category: "email",
+      connectionStatus: "connected",
+      authType: "oauth",
+      accountEmail: "owner@gmail.com",
+    })
+    queryClient.setQueryData(webhooksKey, {
+      webhooks: [makeWeChatSummary(), gmailSummary],
+      gmailOAuthEnabled: true,
+    })
+
+    // WeChat pending & scanned do NOT invalidate webhooksKey -> must preserve gmailOAuthEnabled: true
+    for (const status of ["pending", "scanned"] as const) {
+      handleBotImStatus(
+        {
+          type: "community:bot.im_status",
+          machineId: "m_1",
+          botId: "bot_1",
+          triggerId: "im_wx_1",
+          provider: "wechat",
+          status,
+        },
+        { queryClient } as never,
+      )
+      expect(
+        queryClient.getQueryData<{ webhooks: BotWebhookSummary[]; gmailOAuthEnabled?: boolean }>(webhooksKey)
+          ?.gmailOAuthEnabled,
+      ).toBe(true)
+    }
+
+    // Gmail session_expired updates connectionStatus while preserving gmailOAuthEnabled: true
+    handleBotImStatus(
+      {
+        type: "community:bot.im_status",
+        machineId: "m_1",
+        botId: "bot_1",
+        triggerId: "em_gm_1",
+        provider: "gmail",
+        status: "session_expired",
+        error: "Gmail sign-in expired. Please reconnect with Google.",
+      },
+      { queryClient } as never,
+    )
+    const cached = queryClient.getQueryData<{ webhooks: BotWebhookSummary[]; gmailOAuthEnabled?: boolean }>(webhooksKey)
+    expect(cached?.gmailOAuthEnabled).toBe(true)
+    expect(cached?.webhooks.find((w) => w.id === "em_gm_1")).toMatchObject({
+      connectionStatus: "session_expired",
+      daemonLastError: "Gmail sign-in expired. Please reconnect with Google.",
+    })
+  })
 })

@@ -78,9 +78,11 @@ vi.mock("@/hooks/community/use-bot-webhooks", () => ({
     togglingWebhookId: null,
     allowingSenderKey: null,
     startingQrTriggerId: null,
+    gmailOAuthEnabled: true,
     pending: false,
     capture: () => Object.assign(() => {}, { signal: new AbortController().signal }),
   }),
+  useGmailOAuthSheetSync: () => {},
   useBotWebhookDeliveries: () => ({
     data: { deliveries: [] },
     deliveries: [],

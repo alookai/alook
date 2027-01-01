@@ -8,6 +8,7 @@ import {
   EmailConnectCommandSchema,
   EmailOutboundPolicySchema,
   EmailReadScopeSchema,
+  EmailReplyModeSchema,
   MailSendApprovalSummarySchema,
   SafeEmailHeaderStringSchema,
   StrictEmailAddressSchema,
@@ -104,6 +105,7 @@ export const ImConfigSyncCommandSchema = z.strictObject({
   accountEmail: StrictEmailAddressSchema.nullable().optional(),
   folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
   outboundPolicy: EmailOutboundPolicySchema.optional(),
+  replyMode: EmailReplyModeSchema.optional(),
   readScope: EmailReadScopeSchema.optional(),
   ownerAuth: OwnerAuthEnvelopeSchema.optional(),
 });
@@ -122,7 +124,7 @@ export const ImStatusFrameSchema = z.strictObject({
   requestId: z.string().min(1).max(128).optional(),
   botId: z.string().min(1).max(128),
   triggerId: z.string().min(1).max(128),
-  provider: BotDaemonImProviderSchema,
+  provider: BotDaemonTriggerProviderSchema,
   status: BotImStatusFrameStatusSchema,
   sessionId: z.string().min(1).max(128).nullable().optional(),
   qrUrl: z.string().min(1).max(2048).nullable().optional(),
@@ -266,6 +268,7 @@ export const DaemonImTriggerConfigSchema = z.strictObject({
   accountEmail: StrictEmailAddressSchema.nullable().optional(),
   folderOrLabel: SafeEmailHeaderStringSchema.max(EMAIL_FOLDER_MAX_LENGTH).optional(),
   outboundPolicy: EmailOutboundPolicySchema.optional(),
+  replyMode: EmailReplyModeSchema.optional(),
   readScope: EmailReadScopeSchema.optional(),
 });
 export type DaemonImTriggerConfig = z.infer<typeof DaemonImTriggerConfigSchema>;

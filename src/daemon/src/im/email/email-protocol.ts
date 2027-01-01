@@ -1,12 +1,14 @@
 import type { Duplex } from "node:stream";
 import { z } from "zod";
+import type { ParsedEmailHeaders } from "./mime-parser.js";
 import {
   EMAIL_ATTACHMENT_FILENAME_MAX_LENGTH,
-  EMAIL_CONNECT_ERROR_MESSAGES,
   EMAIL_HEADER_VALUE_MAX_LENGTH,
   EMAIL_REFERENCES_MAX_LENGTH,
   containsForbiddenHeaderChars,
+  getEmailConnectErrorMessage,
   normalizeStrictEmailAddress,
+  type EmailAuthType,
 } from "@alook/shared";
 import {
   connectTlsWithSystemProxy,
@@ -365,26 +367,76 @@ const TLS_ERR_CODE_RE = new RegExp(
   "i",
 );
 
-export function sanitizeEmailTransportError(err: unknown, fallback = "Email operation failed"): string {
+export function sanitizeEmailTransportError(
+  err: unknown, fallback = "Email operation failed", authType?: EmailAuthType,
+): string {
   const rawCode = (err as { code?: unknown } | null)?.code;
   const code = typeof rawCode === "string" ? rawCode : "";
   const upper = code.toUpperCase();
-  if (code === "invalid_credentials") return EMAIL_CONNECT_ERROR_MESSAGES.invalid_credentials;
+  if (code === "token_expired") return getEmailConnectErrorMessage("token_expired", authType);
+  if (code === "invalid_credentials") return getEmailConnectErrorMessage("invalid_credentials", authType);
   if (code === "timeout" || upper === "ETIMEDOUT" || upper === "ESOCKETTIMEDOUT") {
-    return EMAIL_CONNECT_ERROR_MESSAGES.timeout;
+    return getEmailConnectErrorMessage("timeout", authType);
   }
-  if (code === "proxy_error") {
-    return "Couldn't connect to Gmail through your system proxy (ports 993/465). Check your proxy or VPN settings.";
-  }
+  if (code === "proxy_error") return getEmailConnectErrorMessage("proxy_error", authType);
   const msg = err instanceof Error ? err.message.toLowerCase() : "";
   if (msg.includes("535") || msg.includes("authenticationfailed") || msg.includes("invalid credentials")) {
-    return EMAIL_CONNECT_ERROR_MESSAGES.invalid_credentials;
+    return getEmailConnectErrorMessage("invalid_credentials", authType);
   }
   if (msg.includes("timeout") || msg.includes("timed out")) {
-    return EMAIL_CONNECT_ERROR_MESSAGES.timeout;
+    return getEmailConnectErrorMessage("timeout", authType);
   }
   if (NETWORK_ERRNO_CODES.has(upper) || TLS_ERR_CODE_RE.test(upper)) {
-    return EMAIL_CONNECT_ERROR_MESSAGES.connection_failed;
+    return getEmailConnectErrorMessage("connection_failed", authType);
   }
   return fallback;
+}
+
+export function isAutoOrLoopMessage(
+  parsed: ParsedEmailHeaders,
+  hasSentMessageId: (messageId: string) => boolean,
+): boolean {
+  const from = parsed.from.address.toLowerCase();
+  return (
+    /^(?:mailer-daemon|postmaster|noreply|no-reply)@/i.test(from)
+    || Boolean(
+      parsed.messageIdHeader
+      && (/^<alook\./i.test(parsed.messageIdHeader) || hasSentMessageId(parsed.messageIdHeader)),
+    )
+    || Boolean(parsed.autoSubmitted && parsed.autoSubmitted.toLowerCase() !== "no")
+    || Boolean(parsed.precedence && /^(?:bulk|list|junk|auto_reply)$/i.test(parsed.precedence))
+    || Boolean(parsed.xAutoreply && parsed.xAutoreply.toLowerCase() !== "no")
+  );
+}
+
+const AUTHSERV_HOST_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/;
+
+function isGoogleAuthservId(authservId?: string): boolean {
+  return Boolean(
+    authservId
+    && AUTHSERV_HOST_RE.test(authservId)
+    && (authservId === "google.com" || authservId.endsWith(".google.com")),
+  );
+}
+
+export function isAuthenticatedAllowedSender(
+  parsed: ParsedEmailHeaders,
+  allowedSenders: readonly string[],
+  ownAccountEmail?: string | null,
+): boolean {
+  if (parsed.duplicateFrom) return false;
+  if (!isEmailSenderAllowed(parsed.rawFrom, allowedSenders)) return false;
+  const fromAddress = parsed.from.address.toLowerCase();
+  const normalizedOwn = ownAccountEmail?.trim().toLowerCase() ?? "";
+  if (!parsed.hasAuthResultsHeader && normalizedOwn && fromAddress === normalizedOwn) return true;
+  const fromDomain = fromAddress.split("@")[1] ?? "";
+  const auth = parsed.authResult;
+  if (!fromDomain || !auth || !isGoogleAuthservId(auth.authservId)) return false;
+  if (auth.dmarc) {
+    if (auth.dmarc.result === "fail") return false;
+    if (auth.dmarc.result === "pass" && auth.dmarc.headerFrom === fromDomain) return true;
+  }
+  if (auth.dkim.some((entry) => entry.result === "pass" && entry.domain === fromDomain)) return true;
+  if (auth.spf.some((entry) => entry.result === "pass" && entry.domain === fromDomain)) return true;
+  return false;
 }

@@ -50,6 +50,7 @@ import {
 import { classifyWsCommandBlockCategory, OwnerSecurityBlockLog } from "./owner-security-block-log.js";
 import {
   OwnerTrustStore,
+  REPLY_MODE_RANK,
   pickImCeilingFields,
   stripPrivateMachineAuth,
   toMachineBotWireFields,
@@ -205,7 +206,7 @@ function isImConfigSyncWidening(
   prev: Pick<
     DaemonImTriggerConfig,
     "provider" | "enabled" | "name" | "accessPolicy" | "allowedSenders" | "instruction"
-    | "accountEmail" | "folderOrLabel" | "outboundPolicy" | "readScope"
+    | "accountEmail" | "folderOrLabel" | "outboundPolicy" | "replyMode" | "readScope"
   > | undefined,
   cmd: ImConfigSyncCommand,
 ): boolean {
@@ -216,6 +217,7 @@ function isImConfigSyncWidening(
   if (cmd.name !== undefined && cmd.name !== prev.name) return true;
   if (cmd.accessPolicy === "anyone" && prev.accessPolicy !== "anyone") return true;
   if (cmd.outboundPolicy === "auto_send" && prev.outboundPolicy !== "auto_send") return true;
+  if (REPLY_MODE_RANK[cmd.replyMode ?? "ask_first"] > REPLY_MODE_RANK[prev.replyMode ?? "ask_first"]) return true;
   if (cmd.readScope === "folder" && prev.readScope !== "folder") return true;
   if (cmd.accountEmail !== undefined && cmd.accountEmail !== (prev.accountEmail ?? null)) return true;
   if (cmd.allowedSenders !== undefined) {
@@ -306,20 +308,13 @@ const CONTROL_SPECS: Readonly<
     }
     const { type: _t, triggerId, ownerAuth: _o, name, ...base } = c;
     const withName = name !== undefined ? { ...base, name } : base;
+    const normSync = (obj: Record<string, unknown>) =>
+      normalizeOwnerSignedPayload({ type: "im:config_sync", ...obj } as ImConfigSyncCommand);
     const alts = [
-      ...(name !== undefined ? [normalizeOwnerSignedPayload({ type: "im:config_sync", ...base, triggerId })] : []),
-      ...(!prev
-        ? [
-            normalizeOwnerSignedPayload({ type: "im:config_sync", ...withName }),
-            ...(name !== undefined ? [normalizeOwnerSignedPayload({ type: "im:config_sync", ...base })] : []),
-          ]
-        : []),
+      ...(name !== undefined ? [normSync({ ...base, triggerId })] : []),
+      ...(!prev ? [normSync(withName), ...(name !== undefined ? [normSync(base)] : [])] : []),
     ];
-    return ctrl(
-      "im:policy",
-      normalizeOwnerSignedPayload({ type: "im:config_sync", ...withName, triggerId }),
-      alts.length > 0 ? { alts } : undefined,
-    );
+    return ctrl("im:policy", normSync({ ...withName, triggerId }), alts.length > 0 ? { alts } : undefined);
   },
 };
 
@@ -604,6 +599,8 @@ export class DaemonGateway {
           ...(typeof w.folderOrLabel === "string" ? { folderOrLabel: w.folderOrLabel } : {}),
           ...(w.outboundPolicy === "auto_send" || w.outboundPolicy === "approval_required"
             ? { outboundPolicy: w.outboundPolicy } : {}),
+          ...(w.replyMode === "ask_first" || w.replyMode === "draft_only" || w.replyMode === "read_only"
+            ? { replyMode: w.replyMode } : {}),
           ...(w.readScope === "folder" || w.readScope === "allowed_senders" ? { readScope: w.readScope } : {}),
         }),
       }]);

@@ -57,7 +57,7 @@ function syncDirectory(dir: string): void {
 
 function writePrivateContentViaTemp(
   filePath: string,
-  content: string,
+  content: string | Buffer,
   commit: (tempPath: string, targetPath: string) => void,
 ): void {
   const dir = path.dirname(filePath);
@@ -71,7 +71,8 @@ function writePrivateContentViaTemp(
   let fd: number | null = fs.openSync(tempPath, openFlags, 0o600);
   try {
     if (!fs.fstatSync(fd).isFile()) throw new Error(`Refusing non-regular temp file: ${tempPath}`);
-    fs.writeFileSync(fd, content, "utf8");
+    if (Buffer.isBuffer(content)) fs.writeFileSync(fd, content);
+    else fs.writeFileSync(fd, content, "utf8");
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = null;
@@ -84,6 +85,10 @@ function writePrivateContentViaTemp(
     }
     try { fs.unlinkSync(tempPath); } catch {  }
   }
+}
+
+export function writePrivateBytesExclusive(filePath: string, data: Buffer): void {
+  writePrivateContentViaTemp(filePath, data, fs.linkSync);
 }
 
 export function writePrivateTextAtomic(filePath: string, content: string): void {

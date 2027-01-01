@@ -2,6 +2,7 @@ import { z } from "zod";
 import { OwnerAuthEnvelopeSchema } from "./owner-auth-contract";
 
 export const EMAIL_CONNECTOR_CAPABILITY = "email-connector-v1";
+export const EMAIL_OAUTH_CAPABILITY = "email-oauth-v1";
 export const BOT_EMAIL_PROVIDERS = ["gmail"] as const;
 export const BotEmailProviderSchema = z.enum(BOT_EMAIL_PROVIDERS);
 export type BotEmailProvider = z.infer<typeof BotEmailProviderSchema>;
@@ -10,6 +11,13 @@ export const EMAIL_REPLY_REF_PREFIX: Record<BotEmailProvider, string> = { gmail:
 export const EMAIL_OUTBOUND_POLICIES = ["approval_required", "auto_send"] as const;
 export const EmailOutboundPolicySchema = z.enum(EMAIL_OUTBOUND_POLICIES);
 export type EmailOutboundPolicy = z.infer<typeof EmailOutboundPolicySchema>;
+
+export const EmailAuthTypeSchema = z.enum(["oauth", "app_password"]);
+export type EmailAuthType = z.infer<typeof EmailAuthTypeSchema>;
+export const EmailReplyModeSchema = z.enum(["ask_first", "draft_only", "read_only"]);
+export type EmailReplyMode = z.infer<typeof EmailReplyModeSchema>;
+export const EmailGoogleAuthIntentSchema = z.enum(["connect", "reconnect", "upgrade"]);
+export type EmailGoogleAuthIntent = z.infer<typeof EmailGoogleAuthIntentSchema>;
 
 export const EMAIL_READ_SCOPES = ["allowed_senders", "folder"] as const;
 export const EmailReadScopeSchema = z.enum(EMAIL_READ_SCOPES);
@@ -22,7 +30,13 @@ export const EmailAccountStatusSchema = z.enum(EMAIL_ACCOUNT_STATUSES);
 
 export const DEFAULT_EMAIL_FOLDER_OR_LABEL = "INBOX";
 export const DEFAULT_EMAIL_OUTBOUND_POLICY: EmailOutboundPolicy = "approval_required";
+export const DEFAULT_EMAIL_REPLY_MODE: EmailReplyMode = "ask_first";
 export const DEFAULT_EMAIL_READ_SCOPE: EmailReadScope = "allowed_senders";
+
+export const mapReplyModeToOutboundPolicy = (
+  mode: EmailReplyMode,
+  currentPolicy?: EmailOutboundPolicy | null,
+): EmailOutboundPolicy => (mode === "ask_first" && currentPolicy === "auto_send" ? "auto_send" : "approval_required");
 
 export const EMAIL_ADDRESS_MAX_LENGTH = 254;
 export const EMAIL_LOCAL_PART_MAX_LENGTH = 64;
@@ -47,18 +61,38 @@ export const EMAIL_APPROVE_SEND_COMMAND_TYPE = "email:approve_send" as const;
 export const EMAIL_APPROVE_SEND_RESULT_FRAME_TYPE = "email:approve_send_result" as const;
 
 export const EmailConnectErrorCodeSchema = z.enum([
-  "invalid_credentials", "machine_offline", "unsupported", "timeout", "connection_failed", "invalid_request",
+  "invalid_credentials", "token_expired", "machine_offline", "unsupported",
+  "timeout", "connection_failed", "invalid_request",
 ]);
 export type EmailConnectErrorCode = z.infer<typeof EmailConnectErrorCodeSchema>;
 
-export const EMAIL_CONNECT_ERROR_MESSAGES: Record<EmailConnectErrorCode, string> = {
-  invalid_credentials: "Gmail rejected the email address or App Password.",
+type EmailTransportErrorCode = EmailConnectErrorCode | "proxy_error";
+const EMAIL_TRANSPORT_ERROR_MESSAGES: Record<EmailTransportErrorCode, string | readonly [string, string]> = {
+  invalid_credentials: [
+    "Gmail rejected the email address or App Password.",
+    "Google rejected the Gmail connection. Please reconnect with Google.",
+  ],
+  token_expired: "Gmail sign-in expired. Please reconnect with Google.",
   machine_offline: "This computer is offline.",
   unsupported: "Update Alook on this computer to connect Gmail.",
-  timeout: "Timed out connecting to Gmail (ports 993/465). Check if a VPN, firewall, or proxy is blocking mail ports.",
   invalid_request: "Invalid Gmail connection request.",
-  connection_failed:
+  timeout: [
+    "Timed out connecting to Gmail (ports 993/465). Check if a VPN, firewall, or proxy is blocking mail ports.",
+    "Timed out connecting to Gmail over HTTPS. Check your network, VPN, or proxy settings.",
+  ],
+  connection_failed: [
     "Couldn't reach Gmail (ports 993/465) from this computer. Check your network, VPN, firewall, or proxy settings.",
+    "Couldn't reach Gmail over HTTPS from this computer. Check your network, VPN, or proxy settings.",
+  ],
+  proxy_error: [
+    "Couldn't connect to Gmail through your system proxy (ports 993/465). Check your proxy or VPN settings.",
+    "Couldn't connect to Gmail over HTTPS through your system proxy. Check your proxy or VPN settings.",
+  ],
+};
+
+export const getEmailConnectErrorMessage = (code: EmailTransportErrorCode, authType?: EmailAuthType): string => {
+  const entry = EMAIL_TRANSPORT_ERROR_MESSAGES[code];
+  return typeof entry === "string" ? entry : entry[authType === "oauth" ? 1 : 0];
 };
 
 export const EmailApproveSendErrorCodeSchema = z.enum([
@@ -143,39 +177,73 @@ const Sha256HexSchema = z
   .refine((v) => SHA256_HEX_RE.test(v), { error: "Expected 64-char hex SHA-256" });
 const IdStr = z.string().min(1).max(128);
 
-export const EmailConnectRequestSchema = z.strictObject({
-  accountEmail: StrictEmailAddressSchema,
-  appPassword: GmailAppPasswordSchema,
-  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+const EmailOAuthConnectPayloadSchema = z.strictObject({
+  refreshToken: z.string().min(1).max(2048),
+  accessToken: z.string().min(1).max(4096).optional(),
+  expiresAtMs: z.number().int().positive().optional(),
+  scopes: z.array(z.string().min(1).max(256)).max(16).optional(),
 });
+export type EmailOAuthConnectPayload = z.infer<typeof EmailOAuthConnectPayloadSchema>;
 
-export const EmailConnectCommandSchema = z.strictObject({
-  type: z.literal(EMAIL_CONNECT_COMMAND_TYPE),
-  requestId: IdStr,
-  botId: IdStr,
-  triggerId: IdStr,
-  provider: BotEmailProviderSchema,
-  accountEmail: StrictEmailAddressSchema,
-  appPassword: GmailAppPasswordSchema,
-  ownerAuth: OwnerAuthEnvelopeSchema.optional(),
-});
+export const EmailConnectRequestSchema = z
+  .strictObject({
+    authType: EmailAuthTypeSchema.optional(),
+    accountEmail: StrictEmailAddressSchema,
+    appPassword: GmailAppPasswordSchema.optional(),
+    handoffToken: z.string().min(1).max(8192).optional(),
+    ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+  })
+  .superRefine((v, ctx) => {
+    const isOAuth = v.authType === "oauth";
+    const add = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+    if (isOAuth && !v.handoffToken) add("handoffToken", "handoffToken is required");
+    if (isOAuth && v.appPassword !== undefined) add("appPassword", "unexpected appPassword");
+    if (!isOAuth && !v.appPassword) add("appPassword", "appPassword is required");
+    if (!isOAuth && v.handoffToken !== undefined) add("handoffToken", "unexpected handoffToken");
+  });
+
+export const EmailConnectCommandSchema = z
+  .strictObject({
+    type: z.literal(EMAIL_CONNECT_COMMAND_TYPE),
+    requestId: IdStr,
+    botId: IdStr,
+    triggerId: IdStr,
+    provider: BotEmailProviderSchema,
+    authType: EmailAuthTypeSchema.optional(),
+    accountEmail: StrictEmailAddressSchema,
+    appPassword: GmailAppPasswordSchema.optional(),
+    oauth: EmailOAuthConnectPayloadSchema.optional(),
+    ownerAuth: OwnerAuthEnvelopeSchema.optional(),
+  })
+  .superRefine((v, ctx) => {
+    const field = v.authType === "oauth" ? "oauth" : "appPassword";
+    if (!v[field]) ctx.addIssue({ code: "custom", path: [field], message: "credentials required" });
+  });
 export type EmailConnectCommand = z.output<typeof EmailConnectCommandSchema>;
 
+const ConnectOkFields = {
+  ok: z.literal(true),
+  accountEmail: StrictEmailAddressSchema,
+  status: z.literal("connected"),
+  authType: EmailAuthTypeSchema.optional(),
+};
+const ConnectErrFields = {
+  ok: z.literal(false),
+  code: EmailConnectErrorCodeSchema,
+  error: z.string().min(1).max(512),
+};
 export const EmailConnectResultSchema = z.discriminatedUnion("ok", [
-  z.strictObject({ ok: z.literal(true), accountEmail: StrictEmailAddressSchema, status: z.literal("connected") }),
-  z.strictObject({ ok: z.literal(false), code: EmailConnectErrorCodeSchema, error: z.string().min(1).max(512) }),
+  z.strictObject(ConnectOkFields),
+  z.strictObject(ConnectErrFields),
 ]);
 
 const ConnectFrameBase = {
   type: z.literal(EMAIL_CONNECT_RESULT_FRAME_TYPE),
-  requestId: IdStr,
-  botId: IdStr,
-  triggerId: IdStr,
-  provider: BotEmailProviderSchema,
+  requestId: IdStr, botId: IdStr, triggerId: IdStr, provider: BotEmailProviderSchema,
 };
 export const EmailConnectResultFrameSchema = z.discriminatedUnion("ok", [
-  z.strictObject({ ...ConnectFrameBase, ok: z.literal(true), accountEmail: StrictEmailAddressSchema, status: z.literal("connected") }),
-  z.strictObject({ ...ConnectFrameBase, ok: z.literal(false), code: EmailConnectErrorCodeSchema, error: z.string().min(1).max(512) }),
+  z.strictObject({ ...ConnectFrameBase, ...ConnectOkFields }),
+  z.strictObject({ ...ConnectFrameBase, ...ConnectErrFields, authType: EmailAuthTypeSchema.optional() }),
 ]);
 export type EmailConnectResultFrame = z.infer<typeof EmailConnectResultFrameSchema>;
 
@@ -285,8 +353,10 @@ export const EmailAccountSummarySchema = z.strictObject({
   name: z.string().min(1).max(80),
   provider: BotEmailProviderSchema,
   accountEmail: StrictEmailAddressSchema.nullable(),
+  authType: EmailAuthTypeSchema.optional(),
   status: EmailAccountStatusSchema,
   outboundPolicy: EmailOutboundPolicySchema,
+  replyMode: EmailReplyModeSchema.optional(),
   folderOrLabel: safeTrimmedHeader(1, EMAIL_FOLDER_MAX_LENGTH),
   readScope: EmailReadScopeSchema,
 });
@@ -417,6 +487,7 @@ export const EmailWakeupPayloadSchema = z.strictObject({
   text: z.string().max(EMAIL_WAKEUP_TEXT_MAX_LENGTH),
   attachments: z.array(EmailAttachmentMetadataSchema).max(EMAIL_MAX_ATTACHMENTS),
   outboundPolicy: EmailOutboundPolicySchema,
+  replyMode: EmailReplyModeSchema.optional(),
   time: z.iso.datetime(),
   untrustedExternalContent: z.literal(true).optional(),
   instruction: z.string().trim().max(500).optional(),

@@ -215,5 +215,39 @@ describe("ws-do router", () => {
       expect(new URL(forwarded.url).pathname).toBe("/ws")
       expect(new URL(forwarded.url).search).toBe("?userId=u1")
     })
+
+    it("routes GET /community-machine/by-id/:machineId/capabilities and aggregates DO results", async () => {
+      const callCap = (id = "mach-1") =>
+        handler.fetch(new Request(`http://localhost/community-machine/by-id/${id}/capabilities`), env as any)
+
+      // 0 active DOs -> { online: false, emailOAuth: false }
+      mockGetActiveDoNamesForMachine.mockResolvedValueOnce([])
+      const r0 = await callCap()
+      expect(r0.status).toBe(200)
+      expect(await r0.json()).toEqual({ online: false, emailOAuth: false })
+      expect(doMock.stubFetch).not.toHaveBeenCalled()
+
+      // Online N daemon -> { online: true, emailOAuth: false }
+      mockGetActiveDoNamesForMachine.mockResolvedValueOnce(["do-old"])
+      doMock.stubFetch.mockResolvedValueOnce(Response.json({ online: true, emailOAuth: false }))
+      const rN = await callCap()
+      expect(rN.status).toBe(200)
+      expect(await rN.json()).toEqual({ online: true, emailOAuth: false })
+      expect(doMock.idFromName).toHaveBeenCalledWith("community-machine:do-old")
+
+      // Multi-DO fan-out with N + N+1 -> { online: true, emailOAuth: true }
+      mockGetActiveDoNamesForMachine.mockResolvedValueOnce(["do-old", "do-new"])
+      doMock.stubFetch
+        .mockResolvedValueOnce(Response.json({ online: true, emailOAuth: false }))
+        .mockResolvedValueOnce(Response.json({ online: true, emailOAuth: true }))
+      const rN1 = await callCap()
+      expect(rN1.status).toBe(200)
+      expect(await rN1.json()).toEqual({ online: true, emailOAuth: true })
+
+      // Malformed percent encoding -> 400; D1 error -> 503
+      expect((await callCap("%E0%A4%A")).status).toBe(400)
+      mockGetActiveDoNamesForMachine.mockRejectedValueOnce(new Error("d1 down"))
+      expect((await callCap()).status).toBe(503)
+    })
   })
 })

@@ -121,8 +121,11 @@ const approveSendResult = (requestId: string, approvalId: string, overrides: Rec
   ...overrides,
 })
 
-const makeSocket = (emailConnector: boolean) => ({
-  deserializeAttachment: () => ({ type: "community-machine", authenticated: true, imConnector: true, emailConnector }),
+const makeSocket = (emailConnector: boolean, emailOAuth = false) => ({
+  readyState: 1,
+  deserializeAttachment: () => ({
+    type: "community-machine", authenticated: true, imConnector: true, emailConnector, emailOAuth,
+  }),
   send: vi.fn(),
 })
 
@@ -336,6 +339,117 @@ describe("ws-do machine-im handler", () => {
         daemonLastError: expect.stringContaining("993/465"),
       }),
     )
+
+    // OAuth connect failure frame persists HTTPS copy without 993/465 (frame.authType or config fallback)
+    mocks.updateBotImDaemonStatus.mockClear()
+    const oauthWait = waitForEmailConnect(context, emailConnectCmd("emreq_oauth_timeout"), SENT_ONE)
+    await handleEmailConnectResultFrame(
+      context,
+      {
+        type: "email:connect_result",
+        requestId: "emreq_oauth_timeout",
+        botId: "bot_1",
+        triggerId: "bwh_email_1",
+        provider: "gmail",
+        ok: false,
+        code: "timeout",
+        error: "RAW_OAUTH_TIMEOUT",
+        authType: "oauth",
+      },
+      identity,
+    )
+    const oauthRes = await oauthWait
+    expect(oauthRes.ok && !oauthRes.frame.ok && oauthRes.frame.error).toContain("HTTPS")
+    expect(oauthRes.ok && !oauthRes.frame.ok && oauthRes.frame.error).not.toContain("993/465")
+    expect(mocks.updateBotImDaemonStatus).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner_1",
+      "bot_1",
+      "bwh_email_1",
+      expect.objectContaining({
+        daemonStatus: "error",
+        daemonLastError: expect.stringContaining("HTTPS"),
+      }),
+    )
+
+    mocks.updateBotImDaemonStatus.mockClear()
+    mocks.getBotWebhookById.mockResolvedValueOnce({
+      id: "bwh_email_1",
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      category: "email",
+      provider: "gmail",
+      config: { authType: "oauth" },
+    })
+    await handleEmailConnectResultFrame(
+      context,
+      {
+        type: "email:connect_result",
+        requestId: "emreq_oauth_fallback",
+        botId: "bot_1",
+        triggerId: "bwh_email_1",
+        provider: "gmail",
+        ok: false,
+        code: "connection_failed",
+        error: "RAW_NET_ERR",
+      },
+      identity,
+    )
+    const persistedErr = mocks.updateBotImDaemonStatus.mock.calls[0]?.[4]?.daemonLastError as string
+    expect(persistedErr).toContain("HTTPS")
+    expect(persistedErr).not.toContain("993/465")
+
+    // P1-1: Gmail session_expired im_status frame broadcasts community:bot.im_status with provider="gmail"
+    mocks.notify.mockClear()
+    await handleImStatusFrame(
+      context,
+      imFrame({
+        triggerId: "bwh_email_1",
+        provider: "gmail",
+        status: "session_expired",
+        error: "Gmail sign-in expired. Please reconnect with Google.",
+      }),
+      identity,
+    )
+    expect(mocks.notify).toHaveBeenCalledWith(
+      context,
+      "owner_1",
+      expect.objectContaining({
+        type: WS_EVENTS.BOT_IM_STATUS,
+        provider: "gmail",
+        status: "session_expired",
+      }),
+    )
+
+    // P2-5: Failed OAuth upgrade on an already-connected App Password trigger preserves daemonStatus="connected"
+    mocks.updateBotImDaemonStatus.mockClear()
+    mocks.getBotWebhookById.mockResolvedValueOnce({
+      id: "bwh_email_1",
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      category: "email",
+      provider: "gmail",
+      config: { authType: "app_password", daemonStatus: "connected" },
+    })
+    const upgradeWait = waitForEmailConnect(context, emailConnectCmd("emreq_upgrade_fail"), SENT_ONE)
+    await handleEmailConnectResultFrame(
+      context,
+      {
+        type: "email:connect_result",
+        requestId: "emreq_upgrade_fail",
+        botId: "bot_1",
+        triggerId: "bwh_email_1",
+        provider: "gmail",
+        ok: false,
+        code: "connection_failed",
+        error: "RAW_OAUTH_ERR",
+        authType: "oauth",
+      },
+      identity,
+    )
+    const upgradeRes = await upgradeWait
+    expect(upgradeRes.ok && !upgradeRes.frame.ok && upgradeRes.frame.error).toContain("HTTPS")
+    expect(mocks.updateBotImDaemonStatus).not.toHaveBeenCalled()
   })
 
   it("gates email:connect on email-connector-v1 capability, sends to single socket only, and relays email:approve_send in memory (P0-1, P0-4)", async () => {
@@ -356,6 +470,70 @@ describe("ws-do machine-im handler", () => {
     )
     expect(await unsupportedRes!.json()).toEqual({ ok: false, code: "unsupported" })
     expect(legacySocket.send).not.toHaveBeenCalled()
+
+    // P0-3: N daemon with emailConnector=true but missing emailOAuth returns immediate unsupported for OAuth connect
+    const nDaemonSock = makeSocket(true)
+    const nDaemonCtx = { ...baseCtx, ctx: { ...baseCtx.ctx, getWebSockets: () => [nDaemonSock] } } as never
+    const oauthUnsupported = await postControlIm(
+      nDaemonCtx,
+      {
+        type: "email:connect",
+        requestId: "req_oauth_old",
+        botId: "bot_1",
+        triggerId: "bwh_email_1",
+        provider: "gmail",
+        authType: "oauth",
+        accountEmail: "owner@example.test",
+        oauth: { refreshToken: "1//refresh-test", accessToken: "ya29.test", expiresAtMs: Date.now() + 60_000 },
+      },
+      noopHooks,
+    )
+    expect(await oauthUnsupported!.json()).toEqual({ ok: false, code: "unsupported" })
+    expect(nDaemonSock.send).not.toHaveBeenCalled()
+
+    // P0-3 & P1-2: GET /capabilities reports { online, emailOAuth } across offline, N daemon, and N+1 daemon,
+    // and POST /im rejects im:config_sync carrying replyMode on N daemon.
+    const offlineCtx = { ...baseCtx, ctx: { ...baseCtx.ctx, getWebSockets: () => [] } } as never
+    const capOffline = await handleMachineControlFetch(
+      offlineCtx,
+      new Request("http://internal/capabilities", { method: "GET" }),
+      new URL("http://internal/capabilities"),
+      noopHooks,
+    )
+    expect(await capOffline!.json()).toEqual({ online: false, emailOAuth: false })
+
+    const capOld = await handleMachineControlFetch(
+      nDaemonCtx,
+      new Request("http://internal/capabilities", { method: "GET" }),
+      new URL("http://internal/capabilities"),
+      noopHooks,
+    )
+    expect(await capOld!.json()).toEqual({ online: true, emailOAuth: false })
+    const syncReplyOld = await handleMachineControlFetch(
+      nDaemonCtx,
+      new Request("http://internal/im", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          type: "im:config_sync", botId: "bot_1", triggerId: "bwh_email_1",
+          provider: "gmail", action: "upsert", replyMode: "draft_only",
+        }),
+      }),
+      new URL("http://internal/im"),
+      noopHooks,
+    )
+    expect(await syncReplyOld!.json()).toEqual({ sent: 0, unsupported: 1 })
+    expect(nDaemonSock.send).not.toHaveBeenCalled()
+
+    const nPlusOneSock = makeSocket(true, true)
+    const nPlusOneCtx = { ...baseCtx, ctx: { ...baseCtx.ctx, getWebSockets: () => [nPlusOneSock] } } as never
+    const capNew = await handleMachineControlFetch(
+      nPlusOneCtx,
+      new Request("http://internal/capabilities", { method: "GET" }),
+      new URL("http://internal/capabilities"),
+      noopHooks,
+    )
+    expect(await capNew!.json()).toEqual({ online: true, emailOAuth: true })
 
     const sock1 = makeSocket(true)
     const sock2 = makeSocket(true)

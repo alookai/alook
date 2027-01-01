@@ -58,6 +58,24 @@ export const RATE_LIMITS = {
   "auth:mobileHandoffDecision": {
     windowMs: 60_000, max: 20, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded",
   },
+  "email:oauthStart": {
+    windowMs: 60_000, max: 10, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded",
+  },
+  "email:oauthCallback": {
+    windowMs: 60_000, max: 20, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded",
+  },
+  "email:oauthRefresh": {
+    windowMs: 60_000, max: 30, failClosed: true, auth: "authenticated", keyKind: "token", storage: "sharded",
+  },
+  "email:oauthJti": {
+    windowMs: 120_000,
+    max: 1,
+    failClosed: true,
+    ignoreMultiplier: true,
+    auth: "authenticated",
+    keyKind: "token",
+    storage: "durable",
+  },
   "auth:mobileHandoffClaimIp": {
     windowMs: 60_000, max: 20, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded",
   },

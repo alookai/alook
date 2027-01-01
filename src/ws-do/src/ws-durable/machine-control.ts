@@ -159,11 +159,19 @@ export async function handleMachineControlFetch(
     if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
     const isEmailCommand =
       command.data.type === "email:connect" || command.data.type === "email:approve_send"
+    const isEmailOAuth =
+      (command.data.type === "email:connect" && command.data.authType === "oauth")
+      || (command.data.type === "im:config_sync" && command.data.replyMode !== undefined)
+    const requiredCapability = isEmailOAuth
+      ? "emailOAuth"
+      : isEmailCommand
+        ? "emailConnector"
+        : "imConnector"
     const dispatch = () =>
       forwardToCommunityMachine(
         context,
         JSON.stringify(command.data),
-        isEmailCommand ? "emailConnector" : "imConnector",
+        requiredCapability,
         isEmailCommand,
       )
     if (url.searchParams.get("wait") === "1" && command.data.type === "im:qr_start") {
@@ -176,6 +184,20 @@ export async function handleMachineControlFetch(
       return Response.json(await waitForEmailApproveSend(context, command.data, dispatch))
     }
     return Response.json(dispatch())
+  }
+
+  if (url.pathname === "/capabilities" && request.method === "GET") {
+    let online = false
+    let emailOAuth = false
+    for (const ws of context.ctx.getWebSockets()) {
+      if (!isWebSocketOpen(ws)) continue
+      const s = ws.deserializeAttachment() as ConnectionState
+      if (s?.type === "community-machine" && s.authenticated) {
+        online = true
+        if (s.emailOAuth === true) emailOAuth = true
+      }
+    }
+    return Response.json({ online, emailOAuth })
   }
 
   if (url.pathname === "/im-qr-status" && request.method === "GET") {
@@ -554,6 +576,7 @@ type MachineForwardCapability =
   | "accountsReactive"
   | "imConnector"
   | "emailConnector"
+  | "emailOAuth"
   | "remoteComputer"
   | "ownerSig"
   | "ownerSigEnforced"

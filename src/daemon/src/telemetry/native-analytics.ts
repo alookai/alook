@@ -331,7 +331,7 @@ export function classifyImError(
     return { outcome: "error", errorCode };
   }
   const { code, upper, name, lower } = extractErrorFields(error);
-  if (code === "invalid_credentials" || code === "session_expired") {
+  if (code === "invalid_credentials" || code === "session_expired" || code === "token_expired") {
     return { outcome: "error", errorCode: "auth_failed" };
   }
   if (code === "proxy_error") return { outcome: "error", errorCode: "proxy_error" };

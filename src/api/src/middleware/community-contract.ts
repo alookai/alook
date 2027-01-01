@@ -24,6 +24,15 @@ export function isCommunityMediaReadRequest(request: Request): boolean {
   )
 }
 
+function isCommunityBrowserNavRequest(request: Request): boolean {
+  if (request.method !== "GET") return false
+  const path = new URL(request.url).pathname
+  return (
+    path === "/api/community/email/oauth/start"
+    || path === "/api/community/email/oauth/callback"
+  )
+}
+
 export function rejectUnknownCommunityContract(
   request: Request,
   independentActor = false,
@@ -31,7 +40,10 @@ export function rejectUnknownCommunityContract(
   const version = request.headers.get(COMMUNITY_CONTRACT_HEADER)
   const path = new URL(request.url).pathname
   if (!path.startsWith("/api/community/")) return null
-  if (version === null && (independentActor || isCommunityMediaReadRequest(request))) return null
+  if (
+    version === null
+    && (independentActor || isCommunityMediaReadRequest(request) || isCommunityBrowserNavRequest(request))
+  ) return null
   return requestedCommunityContract(request.headers) === BUSINESS_SCHEMA_VERSION
     ? null
     : Response.json(

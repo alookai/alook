@@ -1,15 +1,24 @@
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
-import { createElement, type PropsWithChildren } from "react"
+import { StrictMode, createElement, type PropsWithChildren } from "react"
 import { QueryClient } from "@tanstack/react-query"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
-import { useBotImQrStatus, useBotWebhookDeliveries, useBotWebhooks } from "./use-bot-webhooks"
+import {
+  useBotImQrStatus,
+  useBotWebhookDeliveries,
+  useBotWebhooks,
+  useGmailOAuthHandoff,
+  useGmailOAuthSheetSync,
+} from "./use-bot-webhooks"
 import { useBotTriggerStartImQr } from "./mutations/bot-trigger-request"
 import { communityKeys } from "@/lib/query-keys"
 import type { BotImQrStatusResponse, BotWebhookDelivery, BotWebhookSummary } from "@alook/shared"
 
 const apiFetch = vi.fn()
-vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }))
+vi.mock("@/lib/api/client", () => ({
+  apiFetch: (...args: unknown[]) => apiFetch(...args),
+  getErrorMessage: (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback),
+}))
 
 const sampleWebhook = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSummary => ({
   id: "wh_1",
@@ -97,7 +106,7 @@ describe("useBotWebhooks", () => {
     view.rerender({ botId: "bot_1", open: true })
     await waitFor(() => expect(view.result.current.isSuccess).toBe(true))
     expect(apiFetch).toHaveBeenCalledWith(
-      "/api/community/bots/bot_1/webhooks",
+      "/api/community/bots/bot_1/webhooks?emailMeta=1",
       expect.objectContaining({ authenticationAccount: "viewer" }),
     )
     expect(view.result.current.webhooks).toHaveLength(1)
@@ -111,17 +120,17 @@ describe("useBotWebhooks", () => {
     const testDelivery = sampleDelivery({ id: "whd_test", webhookId: "wh_2" })
 
     apiFetch.mockImplementation((path: string, options: RequestInit = {}) => {
-      if (path === "/api/community/bots/bot_1/webhooks" && !options.method) {
+      if (path === "/api/community/bots/bot_1/webhooks?emailMeta=1" && !options.method) {
         return Promise.resolve({ webhooks: [initial] })
       }
-      if (path === "/api/community/bots/bot_1/webhooks" && options.method === "POST") {
+      if (path === "/api/community/bots/bot_1/webhooks?emailMeta=1" && options.method === "POST") {
         return Promise.resolve({
           webhook: created,
           webhookUrl: "https://alook.ai/api/webhooks/bot/tok_created",
           signingSecret: null,
         })
       }
-      if (path === "/api/community/bots/bot_1/webhooks/wh_2" && options.method === "PATCH") {
+      if (path === "/api/community/bots/bot_1/webhooks/wh_2?emailMeta=1" && options.method === "PATCH") {
         return Promise.resolve({
           webhook: rotated,
           webhookUrl: "https://alook.ai/api/webhooks/bot/tok_rotated",
@@ -164,7 +173,7 @@ describe("useBotWebhooks", () => {
   it("connects Gmail triggers via POST /triggers/:triggerId/email/connect and invalidates list", async () => {
     let listFetches = 0
     apiFetch.mockImplementation((path: string, options: RequestInit = {}) => {
-      if (path === "/api/community/bots/bot_1/webhooks" && !options.method) {
+      if (path === "/api/community/bots/bot_1/webhooks?emailMeta=1" && !options.method) {
         listFetches += 1
         return Promise.resolve({ webhooks: [sampleWebhook({ id: "wh_gm_1", provider: "gmail", category: "email", transport: "daemon_poll" })] })
       }
@@ -192,7 +201,7 @@ describe("useBotWebhooks", () => {
     let resolveStaleGet!: (value: BotImQrStatusResponse) => void
     let staleGetSignal: AbortSignal | undefined
     apiFetch.mockImplementation((path: string, options: RequestInit = {}) => {
-      if (path === "/api/community/bots/bot_1/webhooks" && !options.method) {
+      if (path === "/api/community/bots/bot_1/webhooks?emailMeta=1" && !options.method) {
         return Promise.resolve({ webhooks: [] })
       }
       if (path === "/api/community/bots/bot_1/webhooks/im_wx_1/im-qr" && !options.method) {
@@ -326,5 +335,145 @@ describe("useBotWebhookDeliveries", () => {
       expect.objectContaining({ authenticationAccount: "viewer" }),
     )
     expect(view.result.current.deliveries[0]?.id).toBe("whd_1")
+  })
+})
+
+describe("Gmail OAuth handoff hooks (P0-1 StrictMode + P1-2 botsResolved)", () => {
+  beforeEach(() => {
+    apiFetch.mockReset()
+    window.history.replaceState(null, "", "/c/me/bots")
+  })
+  afterEach(() => {
+    window.history.replaceState(null, "", "/c/me/bots")
+  })
+
+  it("survives StrictMode + consumeHandoff through async onConnect (success & error)", async () => {
+    const strictWrapper = ({ children }: PropsWithChildren) => createElement(StrictMode, null, children)
+    const frag = encodeURIComponent(JSON.stringify({
+      handoffToken: "tok_strict_real_hook", botId: "bot_1", webhookId: "em_1",
+      intent: "connect", accountEmail: "owner@gmail.com",
+    }))
+    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${frag}`)
+
+    let resolveConnect!: (res: { ok: true; accountEmail: string; status: "connected" }) => void
+    const onConnect = vi.fn(
+      () => new Promise<{ ok: true; accountEmail: string; status: "connected" }>((r) => { resolveConnect = r }),
+    )
+    const openWebhooks = vi.fn()
+    const onBootError = vi.fn()
+    const onConnected = vi.fn()
+    const onSheetError = vi.fn()
+
+    const view = renderHook(
+      () => {
+        const handoff = useGmailOAuthHandoff({
+          bots: [{ id: "bot_1", name: "Evan" }],
+          botsResolved: true,
+          openWebhooks,
+          onError: onBootError,
+        })
+        useGmailOAuthSheetSync({
+          botId: "bot_1",
+          open: Boolean(openWebhooks.mock.calls.length > 0 || handoff.pendingHandoff),
+          pendingHandoff: handoff.pendingHandoff,
+          onConsumeHandoff: handoff.consumeHandoff,
+          onConnect,
+          onConnected,
+          onError: onSheetError,
+          onBfcacheRestore: () => {},
+        })
+        return handoff
+      },
+      { wrapper: strictWrapper },
+    )
+
+    await waitFor(() => expect(onConnect).toHaveBeenCalledTimes(1))
+    expect(openWebhooks).toHaveBeenCalledTimes(1)
+    expect(openWebhooks).toHaveBeenCalledWith({ id: "bot_1", name: "Evan" })
+    expect(window.location.hash).toBe("")
+    // consumeHandoff already cleared pendingHandoff while onConnect is still in flight
+    await waitFor(() => expect(view.result.current.pendingHandoff).toBeNull())
+
+    await act(async () => {
+      resolveConnect({ ok: true, accountEmail: "owner@gmail.com", status: "connected" })
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(onConnected).toHaveBeenCalledWith("owner@gmail.com"))
+    expect(onConnected).toHaveBeenCalledTimes(1)
+    expect(onBootError).not.toHaveBeenCalled()
+    expect(onSheetError).not.toHaveBeenCalled()
+    view.unmount()
+
+    // Error path under StrictMode: { ok: false } survives consumeHandoff
+    const errFrag = encodeURIComponent(JSON.stringify({
+      handoffToken: "tok_strict_err", botId: "bot_1", webhookId: "em_1",
+      intent: "connect", accountEmail: "owner@gmail.com",
+    }))
+    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${errFrag}`)
+    let resolveErr!: (res: { ok: false; code: "token_expired"; error: string }) => void
+    const onConnectErr = vi.fn(
+      () => new Promise<{ ok: false; code: "token_expired"; error: string }>((r) => {
+        resolveErr = r
+      }),
+    )
+    const onSheetErr2 = vi.fn()
+    const errView = renderHook(
+      () => {
+        const handoff = useGmailOAuthHandoff({
+          bots: [{ id: "bot_1", name: "Evan" }],
+          botsResolved: true,
+          openWebhooks: () => {},
+          onError: onBootError,
+        })
+        useGmailOAuthSheetSync({
+          botId: "bot_1",
+          open: true,
+          pendingHandoff: handoff.pendingHandoff,
+          onConsumeHandoff: handoff.consumeHandoff,
+          onConnect: onConnectErr,
+          onConnected,
+          onError: onSheetErr2,
+          onBfcacheRestore: () => {},
+        })
+        return handoff
+      },
+      { wrapper: strictWrapper },
+    )
+    await waitFor(() => expect(onConnectErr).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(errView.result.current.pendingHandoff).toBeNull())
+    await act(async () => {
+      resolveErr({ ok: false, code: "token_expired", error: "Token expired" })
+      await Promise.resolve()
+    })
+    await waitFor(() => expect(onSheetErr2).toHaveBeenCalledWith("Token expired"))
+    expect(onSheetErr2).toHaveBeenCalledTimes(1)
+    errView.unmount()
+  })
+
+  it("clears pendingGmailOAuth and shows error when botsResolved is true and bot is missing", async () => {
+    const frag = encodeURIComponent(JSON.stringify({
+      handoffToken: "tok_deleted_bot", botId: "bot_gone", webhookId: "em_1",
+      intent: "connect", accountEmail: "owner@gmail.com",
+    }))
+    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${frag}`)
+    const openWebhooks = vi.fn()
+    const onError = vi.fn()
+
+    const view = renderHook(
+      ({ bots, botsResolved }: { bots: Array<{ id: string }>; botsResolved: boolean }) =>
+        useGmailOAuthHandoff({ bots, botsResolved, openWebhooks, onError }),
+      { initialProps: { bots: [] as Array<{ id: string }>, botsResolved: false } },
+    )
+    expect(onError).not.toHaveBeenCalled()
+    expect(window.location.hash).toBe("")
+
+    view.rerender({ bots: [{ id: "bot_other" }], botsResolved: true })
+    await waitFor(() => expect(onError).toHaveBeenCalledTimes(1))
+    expect(openWebhooks).not.toHaveBeenCalled()
+    expect(view.result.current.pendingHandoff).toBeNull()
+
+    // Re-rendering with the deleted bot ID later must not re-open stale cleared handoff
+    view.rerender({ bots: [{ id: "bot_gone" }], botsResolved: true })
+    expect(openWebhooks).not.toHaveBeenCalled()
   })
 })

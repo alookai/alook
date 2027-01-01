@@ -43,6 +43,7 @@ export type ConnectionState =
     accountsReactive?: boolean
     imConnector?: boolean
     emailConnector?: boolean
+    emailOAuth?: boolean
     modelDiscovery?: boolean
     runtimeUpdate?: boolean
     machineRefresh?: boolean
