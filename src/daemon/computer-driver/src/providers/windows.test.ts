@@ -1,17 +1,24 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import {
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import { ComputerError } from "../contract.js";
+import { ComputerError, isComputerErrorCode } from "../contract.js";
 import {
   buildWindowsHelperSpawnSpec,
   createWindowsComputerProvider,
   createWindowsComputerProviderWithHooks,
+  resolveDefaultWindowsCacheRoot,
+  resolveWindowsHelperCacheDllPath,
   resolveWindowsHelperScriptPath,
   resolveWindowsPowerShellCommand,
   windowsCapabilities,
 } from "./windows.js";
+
+const execFileAsync = promisify(execFile);
 
 const tempDirs: string[] = [];
 
@@ -101,7 +108,9 @@ describe("Windows native provider", () => {
   });
 
   it("builds PowerShell spawn arguments with optional pwsh override", () => {
-    const spec = buildWindowsHelperSpawnSpec();
+    const root = mkdtempSync(join(tmpdir(), "win-spawn-spec-"));
+    tempDirs.push(root);
+    const spec = buildWindowsHelperSpawnSpec({ cacheDir: join(root, "spawn-spec-cache") });
     expect(spec.command).toBe("powershell.exe");
     expect(spec.args.slice(0, 5)).toEqual([
       "-NoProfile",
@@ -113,6 +122,131 @@ describe("Windows native provider", () => {
     expect(spec.args[6]).toBe("-Serve");
     expect(resolveWindowsPowerShellCommand({ PWSH_PATH: "/usr/local/bin/pwsh" })).toBe("/usr/local/bin/pwsh");
     expect(resolveWindowsPowerShellCommand({ POWERSHELL_PATH: "C:\\pwsh.exe" })).toBe("C:\\pwsh.exe");
+  });
+
+  it("computes SHA-256 DLL cache path, enforces private dir/no-symlink checks, and falls back gracefully", () => {
+    expect(isComputerErrorCode("screen_locked")).toBe(true);
+    const root = mkdtempSync(join(tmpdir(), "win-dll-cache-"));
+    tempDirs.push(root);
+    const srcDir = join(root, "assets");
+    const cacheDir = join(root, "cache");
+    mkdirSync(srcDir, { recursive: true });
+    const scriptPath = join(srcDir, "runtime.ps1");
+    const primPath = join(srcDir, "primitives.cs");
+    writeFileSync(scriptPath, "# v1\n", "utf8");
+    writeFileSync(primPath, "// prim v1\n", "utf8");
+
+    const dll1 = resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir });
+    const expectedPrefix = `alook-win-driver-${process.arch}-powershell-`;
+    expect(dll1).toMatch(new RegExp(`[/\\\\]windows[/\\\\]${expectedPrefix}[0-9a-f]{16}\\.dll$`));
+    if (process.platform !== "win32") {
+      expect(statSync(join(cacheDir, "windows")).mode & 0o777).toBe(0o700);
+    }
+
+    // PowerShell edition / executable basename isolates cache files and sanitizes untrusted chars.
+    const pwshDll = resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir, env: { PWSH_PATH: "/usr/bin/pwsh" } });
+    expect(pwshDll).toMatch(new RegExp(`alook-win-driver-${process.arch}-pwsh-[0-9a-f]{16}\\.dll$`));
+    expect(pwshDll).not.toBe(dll1);
+    const customDll = resolveWindowsHelperCacheDllPath(scriptPath, {
+      cacheDir,
+      env: { POWERSHELL_PATH: "C:\\Custom PS\\my pwsh!.exe" },
+    });
+    expect(customDll).toMatch(new RegExp(`alook-win-driver-${process.arch}-my-pwsh-[0-9a-f]{16}\\.dll$`));
+    const fallbackTagDll = resolveWindowsHelperCacheDllPath(scriptPath, {
+      cacheDir,
+      env: { POWERSHELL_PATH: "!!!" },
+    });
+    expect(fallbackTagDll).toBe(dll1);
+
+    const spec = buildWindowsHelperSpawnSpec({ cacheDir, helperPaths: { windows: scriptPath } });
+    expect(spec.args.slice(-2)).toEqual(["-CacheDllPath", dll1]);
+
+    // Changing primitives.cs changes the content hash.
+    writeFileSync(primPath, "// prim v2\n", "utf8");
+    const dll2 = resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir });
+    expect(dll2).toBeDefined();
+    expect(dll2).not.toBe(dll1);
+
+    // Missing primitives.cs is allowed (hashes script only), while directory primitives.cs fails gracefully.
+    rmSync(primPath);
+    const dllNoPrim = resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir });
+    expect(dllNoPrim).toMatch(new RegExp(`${expectedPrefix}[0-9a-f]{16}\\.dll$`));
+    mkdirSync(primPath);
+    expect(resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir })).toBeUndefined();
+    rmSync(primPath, { recursive: true });
+
+    // Missing scriptPath or non-directory cacheDir falls back gracefully to in-memory Add-Type.
+    expect(resolveWindowsHelperCacheDllPath(join(srcDir, "missing.ps1"), { cacheDir })).toBeUndefined();
+    const fileAsCacheDir = join(root, "not-a-dir");
+    writeFileSync(fileAsCacheDir, "x", "utf8");
+    expect(resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir: fileAsCacheDir })).toBeUndefined();
+
+    // Symlinked windows cache subdirectory is rejected safely (buildWindowsHelperSpawnSpec omits -CacheDllPath).
+    const symCacheRoot = join(root, "sym-cache");
+    mkdirSync(symCacheRoot, { recursive: true });
+    const realWinDir = join(root, "real-win");
+    mkdirSync(realWinDir, { recursive: true });
+    symlinkSync(realWinDir, join(symCacheRoot, "windows"), process.platform === "win32" ? "junction" : "dir");
+    expect(resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir: symCacheRoot })).toBeUndefined();
+    const specNoCache = buildWindowsHelperSpawnSpec({ cacheDir: symCacheRoot, helperPaths: { windows: scriptPath } });
+    expect(specNoCache.args).not.toContain("-CacheDllPath");
+
+    // Safe relative cacheDir resolves cleanly; traversal, control chars, and UNC paths are rejected.
+    const localRelDir = mkdtempSync(join(process.cwd(), ".tmp-win-cache-"));
+    tempDirs.push(localRelDir);
+    const localRelName = basename(localRelDir);
+    const relDll = resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir: localRelName });
+    expect(relDll).toBe(join(resolve(localRelName), "windows", basename(relDll!)));
+    for (const unsafeDir of [
+      "\\\\server\\share\\cache",
+      "//server/share/cache",
+      `${root}/../escape`,
+      "../escape",
+      `${cacheDir}\0bad`,
+      `${cacheDir}\nbad`,
+      `${cacheDir}\tbad`,
+    ]) {
+      expect(resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir: unsafeDir }), unsafeDir).toBeUndefined();
+    }
+
+    // Default Windows cache root prefers LOCALAPPDATA, then USERPROFILE\AppData\Local, else tmpdir fallback.
+    expect(resolveDefaultWindowsCacheRoot({ LocalAppData: "C:\\Users\\alice\\AppData\\Local" }, "win32")).toBe(
+      "C:\\Users\\alice\\AppData\\Local\\computer-driver-cache",
+    );
+    expect(resolveDefaultWindowsCacheRoot({ UserProfile: "C:\\Users\\alice" }, "win32")).toBe(
+      "C:\\Users\\alice\\AppData\\Local\\computer-driver-cache",
+    );
+    expect(resolveDefaultWindowsCacheRoot({ LOCALAPPDATA: "\\\\unc\\bad", USERPROFILE: "relative" }, "win32"))
+      .toContain("computer-driver-cache-");
+    expect(resolveDefaultWindowsCacheRoot({}, "darwin")).toContain("computer-driver-cache-");
+    expect(resolveDefaultWindowsCacheRoot()).toContain("computer-driver-cache");
+
+    // Isolated default-root / whitespace-cacheDir lookup never touches host LOCALAPPDATA or /tmp.
+    const isolatedOpts = process.platform === "win32"
+      ? { cacheDir: "   ", env: { LOCALAPPDATA: join(root, "localappdata") } }
+      : { cacheDir: `  ${join(root, "isolated-default")}  ` };
+    if (process.platform === "win32") mkdirSync(join(root, "localappdata"), { recursive: true });
+    expect(resolveWindowsHelperCacheDllPath(scriptPath, isolatedOpts))
+      .toMatch(new RegExp(`${expectedPrefix}[0-9a-f]{16}\\.dll$`));
+    let capturedArgs: readonly string[] | undefined;
+    const prov = createWindowsComputerProviderWithHooks(
+      { cacheDir, helperPaths: { windows: scriptPath } },
+      {
+        hostFactory: (opts) => {
+          capturedArgs = opts.args;
+          return {
+            isRunning: true,
+            pid: 1,
+            call: async () => ({ ok: true, result: [] }),
+            dispose: async () => {},
+          } as never;
+        },
+      },
+    );
+    return prov.listApps().then(async () => {
+      expect(capturedArgs).toContain("-CacheDllPath");
+      await prov.dispose();
+    });
   });
 
   it("handles NDJSON protocol, error mapping, read-only replay, and strict non-replay on mutations", async () => {
@@ -251,11 +385,49 @@ rl.on("line", (line) => {
 
 if (process.platform === "win32") {
   describe("Windows live PowerShell runtime behavior", () => {
-    it("runs runtime.ps1 over console-less piped UTF-8 stdio and validates SplitCombo, security/blocklist, and TryRectCenter", { timeout: 60_000 }, () => {
+    const psQuote = (value: string) => `'${value.replaceAll("'", "''")}'`;
+    let cachedClrMajor: string | undefined;
+    const getLiveContext = async () => {
       const scriptPath = resolveWindowsHelperScriptPath();
       const psCmd = resolveWindowsPowerShellCommand();
+      if (!cachedClrMajor) {
+        const res = await execFileAsync(
+          psCmd,
+          ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::Version.Major"],
+          { encoding: "utf8" },
+        );
+        cachedClrMajor = res.stdout.trim();
+      }
+      const clrMajor = cachedClrMajor;
+      const versionedDll = (basePath: string) => basePath.replace(/\.dll$/i, `-net${clrMajor}.dll`);
+      const runReadyAsync = async (dllArg: string) => {
+        const res = await execFileAsync(
+          psCmd,
+          ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-CacheDllPath", dllArg],
+          { encoding: "utf8" },
+        );
+        return JSON.parse(res.stdout.trim()) as { ok: boolean; result?: { ready?: boolean } };
+      };
+      return { scriptPath, psCmd, versionedDll, runReadyAsync };
+    };
 
-      // 1) Console-less piped UTF-8 NDJSON I/O against runtime.ps1 -Serve
+    it(
+      "warms the DLL cache, serves piped UTF-8 NDJSON, checks C# helpers via cached DLL, and recovers corrupt cache",
+      { timeout: 180_000 },
+      async () => {
+      const { scriptPath, psCmd, versionedDll, runReadyAsync } = await getLiveContext();
+      const liveCacheRoot = mkdtempSync(join(tmpdir(), "win-live-dll-cache-"));
+      tempDirs.push(liveCacheRoot);
+      const cachedDll = resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir: liveCacheRoot })!;
+      const actualDll = versionedDll(cachedDll);
+
+      // 1) Warm DLL cache once, then reuse the cached byte-loaded assembly for Serve + C# helper probes.
+      expect(await runReadyAsync(cachedDll)).toEqual({ ok: true, result: { ready: true } });
+      expect(existsSync(actualDll)).toBe(true);
+      expect(statSync(actualDll).size).toBeGreaterThan(1024);
+      const cachedMtimeMs = statSync(actualDll).mtimeMs;
+
+      // 2) Console-less piped UTF-8 NDJSON I/O against runtime.ps1 -Serve using the cached DLL
       const requests = [
         JSON.stringify({ op: "permissions" }),
         JSON.stringify({ op: "listWindows", params: { app: ".exe" } }),
@@ -270,7 +442,10 @@ if (process.platform === "win32") {
 
       const serveOut = execFileSync(
         psCmd,
-        ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, "-Serve"],
+        [
+          "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+          "-File", scriptPath, "-Serve", "-CacheDllPath", cachedDll,
+        ],
         { input: requests, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] },
       );
       const responses = serveOut
@@ -292,10 +467,12 @@ if (process.platform === "win32") {
       expect(responses[6]).toMatchObject({ ok: false, code: "invalid_argument" });
       expect(responses[7]).toMatchObject({ ok: false, code: "invalid_argument" });
       expect(responses[8]).toMatchObject({ ok: false, code: "app_blocked" });
+      expect(statSync(actualDll).mtimeMs).toBe(cachedMtimeMs);
 
-      // 2) Direct behavioral checks on compiled AlookWinComputerHelper static helpers
+      // 3) Direct behavioral checks on cached byte-loaded AlookWinComputerHelper static helpers & UIA exceptions
       const probeScript = [
-        `& ${JSON.stringify(scriptPath)} | Out-Null`,
+        `& ${psQuote(scriptPath)} -CacheDllPath ${psQuote(cachedDll)} | Out-Null`,
+        "Add-Type -AssemblyName WindowsBase, System.Drawing, UIAutomationTypes",
         "$cx = 0; $cy = 0",
         "$emptyOk = [AlookWinComputerHelper]::TryRectCenter([System.Windows.Rect]::Empty, [ref]$cx, [ref]$cy)",
         "$zeroOk = [AlookWinComputerHelper]::TryRectCenter((New-Object System.Windows.Rect(10, 20, 0, 50)), [ref]$cx, [ref]$cy)",
@@ -341,14 +518,22 @@ if (process.platform === "win32") {
         "  samePidComboOut = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 301, 301, 500, 500, 500, 'ComboLBox', 'ComboLBox', $false)",
         "  samePidSiblingRejected = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 400, 400, 500, 500, 500, 'OtherWin', 'OtherWin', $true)",
         "  foreignPidRejected = [AlookWinComputerHelper]::IsAllowedSamePidPointerHit(100, 200, 100, 500, 999, 999, '#32768', '#32768', $true)",
+        "  errNotAvail = ([AlookWinComputerHelper]::MapDispatchException(",
+        "    [System.Windows.Automation.ElementNotAvailableException]::new('stale')))['code']",
+        "  errNotEnabled = ([AlookWinComputerHelper]::MapDispatchException(",
+        "    [System.Windows.Automation.ElementNotEnabledException]::new('disabled')))['code']",
+        "  errUnauth = ([AlookWinComputerHelper]::MapDispatchException(",
+        "    [System.UnauthorizedAccessException]::new('uipi')))['code']",
+        "  errOtherInv = ([AlookWinComputerHelper]::MapDispatchException(",
+        "    [System.InvalidOperationException]::new('other')))['code']",
         "}",
         "$res | ConvertTo-Json -Compress",
       ].join("\n");
 
-      const probeOut = execFileSync(
+      const { stdout: probeOut } = await execFileAsync(
         psCmd,
         ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", probeScript],
-        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+        { encoding: "utf8" },
       );
       const probeLines = probeOut
         .trim()
@@ -392,7 +577,101 @@ if (process.platform === "win32") {
         samePidComboOut: true,
         samePidSiblingRejected: false,
         foreignPidRejected: false,
+        errNotAvail: "window_stale",
+        errNotEnabled: "element_not_enabled",
+        errUnauth: "permission_denied",
+        errOtherInv: "accessibility_error",
       });
+      expect(statSync(actualDll).mtimeMs).toBe(cachedMtimeMs);
+
+      // 4) Corrupt DLL is cleanly replaced via .stale rename without locking or double-compile failure
+      writeFileSync(actualDll, "corrupt-not-a-pe-dll", "utf8");
+      expect(await runReadyAsync(cachedDll)).toEqual({ ok: true, result: { ready: true } });
+      expect(statSync(actualDll).size).toBeGreaterThan(1024);
+    });
+
+    it(
+      "rejects junction and untrusted ACL caches without modifying target paths",
+      { timeout: 180_000 },
+      async () => {
+      const { scriptPath, psCmd, versionedDll, runReadyAsync } = await getLiveContext();
+      const liveCacheRoot = mkdtempSync(join(tmpdir(), "win-live-dll-sec-"));
+      tempDirs.push(liveCacheRoot);
+
+      // Prepare junction cache dir + 3 untrusted write-ACE targets (parent dir, cache dir, cache DLL)
+      const junctionTarget = join(liveCacheRoot, "junction-target");
+      const junctionWin = join(liveCacheRoot, "junction-cache", "windows");
+      mkdirSync(junctionTarget, { recursive: true });
+      mkdirSync(join(liveCacheRoot, "junction-cache"), { recursive: true });
+      symlinkSync(junctionTarget, junctionWin, "junction");
+      const junctionDll = join(junctionWin, "planted.dll");
+
+      const untrustedParent = join(liveCacheRoot, "untrusted-parent");
+      const untrustedDirRoot = join(liveCacheRoot, "untrusted-dir");
+      const untrustedFileRoot = join(liveCacheRoot, "untrusted-file");
+      try {
+        mkdirSync(untrustedParent, { recursive: true });
+        const underBadParentRoot = join(untrustedParent, "cache-root");
+        const underBadParentDll = resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir: underBadParentRoot })!;
+        const untrustedDirDll = resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir: untrustedDirRoot })!;
+        const untrustedFileDll = resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir: untrustedFileRoot })!;
+        const actualUntrustedFile = versionedDll(untrustedFileDll);
+        writeFileSync(actualUntrustedFile, "tampered-dll-bytes", "utf8");
+
+        // Batch all 3 BUILTIN\Users (S-1-5-32-545) write-ACE grants into 1 PowerShell spawn
+        const aclTargets = [untrustedParent, join(untrustedDirRoot, "windows"), actualUntrustedFile];
+        const aclScript = [
+          "$ErrorActionPreference = 'Stop'",
+          "$sid = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')",
+          "$rule = [Security.AccessControl.FileSystemAccessRule]::new($sid, 'Write', 'Allow')",
+          `foreach ($p in @(${aclTargets.map(psQuote).join(", ")})) {`,
+          "  $acl = Get-Acl -LiteralPath $p",
+          "  $acl.AddAccessRule($rule)",
+          "  Set-Acl -LiteralPath $p -AclObject $acl",
+          "}",
+        ].join("\n");
+        await execFileAsync(psCmd, ["-NoProfile", "-NonInteractive", "-Command", aclScript], { encoding: "utf8" });
+
+        // Run all 4 independent fallback checks concurrently
+        const [jRes, pRes, dRes, fRes] = await Promise.all([
+          runReadyAsync(junctionDll),
+          runReadyAsync(underBadParentDll),
+          runReadyAsync(untrustedDirDll),
+          runReadyAsync(untrustedFileDll),
+        ]);
+        const readyOk = { ok: true, result: { ready: true } };
+        expect(jRes).toEqual(readyOk);
+        expect(existsSync(versionedDll(join(junctionTarget, "planted.dll")))).toBe(false);
+        expect(pRes).toEqual(readyOk);
+        expect(existsSync(versionedDll(underBadParentDll))).toBe(false);
+        expect(dRes).toEqual(readyOk);
+        expect(existsSync(versionedDll(untrustedDirDll))).toBe(false);
+        expect(fRes).toEqual(readyOk);
+        expect(readFileSync(actualUntrustedFile, "utf8")).toBe("tampered-dll-bytes");
+      } finally {
+        for (const p of [untrustedParent, untrustedDirRoot, untrustedFileRoot]) {
+          rmSync(p, { recursive: true, force: true });
+        }
+      }
+    });
+
+    it(
+      "handles concurrent cold-start compile races cleanly with zero leftovers",
+      { timeout: 180_000 },
+      async () => {
+      const { scriptPath, versionedDll, runReadyAsync } = await getLiveContext();
+      const liveCacheRoot = mkdtempSync(join(tmpdir(), "win-live-dll-race-"));
+      tempDirs.push(liveCacheRoot);
+      const raceRoot = join(liveCacheRoot, "race-cache");
+      const raceDll = resolveWindowsHelperCacheDllPath(scriptPath, { cacheDir: raceRoot })!;
+      const actualRaceDll = versionedDll(raceDll);
+      const [r1, r2] = await Promise.all([runReadyAsync(raceDll), runReadyAsync(raceDll)]);
+      expect(r1).toEqual({ ok: true, result: { ready: true } });
+      expect(r2).toEqual({ ok: true, result: { ready: true } });
+      expect(existsSync(actualRaceDll)).toBe(true);
+      expect(statSync(actualRaceDll).size).toBeGreaterThan(1024);
+      expect(readdirSync(join(raceRoot, "windows"))).toEqual([basename(actualRaceDll)]);
+      expect(await runReadyAsync(raceDll)).toEqual({ ok: true, result: { ready: true } });
     });
   });
 }

@@ -120,7 +120,7 @@ const STATUS_GROUPS: ReadonlyArray<readonly [number, readonly ComputerErrorCode[
   [404, ["app_not_found", "window_not_found", "element_not_found"]],
   [408, ["action_timeout", "wait_timeout"]],
   [409, [
-    "window_stale", "window_not_focused", "background_unavailable",
+    "window_stale", "window_not_focused", "background_unavailable", "screen_locked",
     "element_not_clickable", "element_not_enabled", "action_not_supported", "value_not_settable",
   ]],
   [501, ["unsupported_platform", "unsupported_capability"]],

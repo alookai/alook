@@ -83,7 +83,9 @@
       "coverage_roots": [
         "src/daemon/computer-driver/**/*.{ts,tsx,js,jsx}"
       ],
-      "windows_suites": [],
+      "windows_suites": [
+        "computer-driver"
+      ],
       "integration_suites": [],
       "linux_suites": [],
       "ui": false,
@@ -331,6 +333,7 @@
     "windows": [
       "agent-driver",
       "app",
+      "computer-driver",
       "daemon"
     ],
     "integration": [

@@ -4,7 +4,7 @@ export type ComputerPlatform = (typeof COMPUTER_PLATFORMS)[number];
 export const COMPUTER_ERROR_CODES = [
   "unsupported_platform", "unsupported_capability", "unsupported_operation", "permission_denied",
   "app_not_found", "app_blocked", "security_prompt_blocked",
-  "window_not_found", "window_stale", "window_not_focused", "background_unavailable",
+  "window_not_found", "window_stale", "window_not_focused", "background_unavailable", "screen_locked",
   "element_not_found", "element_not_clickable", "element_not_enabled",
   "action_not_supported", "value_not_settable", "system_shortcut_blocked",
   "invalid_argument", "action_timeout", "wait_timeout",

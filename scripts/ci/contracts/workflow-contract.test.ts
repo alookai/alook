@@ -1162,7 +1162,7 @@ describe("CI test budgets", () => {
 
   it("runs only Windows-relevant workspace packages in the workspace job", () => {
     const windows = ciJob("test-windows")
-    expect(windows).toContain("for suite in app")
+    expect(windows).toContain("for suite in app computer-driver")
     expect(windows).toContain('filters+=("--filter=@alook/$suite")')
     expect(windows).toContain('node scripts/ci/runners/run-turbo.mjs run test "${filters[@]}"')
     expect(windows).not.toContain("--affected")

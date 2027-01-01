@@ -17,6 +17,7 @@ import {
   inlineRemoteScreenshots,
   readVerifiedScreenshotFile,
 } from "./computer-host-ops.js";
+import { COMPUTER_SCRIPT_WORKER_SOURCE } from "./computer-script-worker.js";
 
 const tmpShotDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-csr-shot-"));
 const tmpShotFile = path.join(tmpShotDir, "shot-1.png");
@@ -385,7 +386,7 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
         controller,
         code: `const o = {}; o.self = o; throw o;`,
       }),
-    ).rejects.toMatchObject({ code: "accessibility_error" });
+    ).rejects.toMatchObject({ code: "invalid_argument" });
 
     // Aborting script cancels in-flight c.wait immediately without wedging driver queue
     const acWait = new AbortController();
@@ -466,7 +467,7 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
         controller,
         code: `throw new Error("interrupted");`,
       }),
-    ).rejects.toMatchObject({ code: "accessibility_error" });
+    ).rejects.toMatchObject({ code: "invalid_argument" });
 
     await expect(
       executeComputerScript({
@@ -612,7 +613,7 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
         timeoutMs: 5_000,
         code: `throw { get message() { while (true) {} } };`,
       }),
-    ).rejects.toMatchObject({ code: "accessibility_error" });
+    ).rejects.toMatchObject({ code: "invalid_argument" });
     expect(Date.now() - tThrowGetter).toBeLessThan(1_500);
 
     const tThrowToJson = Date.now();
@@ -624,7 +625,7 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
         timeoutMs: 5_000,
         code: `throw { toJSON() { while (true) {} } };`,
       }),
-    ).rejects.toMatchObject({ code: "accessibility_error" });
+    ).rejects.toMatchObject({ code: "invalid_argument" });
     expect(Date.now() - tThrowToJson).toBeLessThan(1_500);
 
     // Huge thrown primitive/Error strings are truncated inside Worker before IPC
@@ -688,7 +689,7 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
           "return 1;",
         ].join("\n"),
       }),
-    ).rejects.toMatchObject({ code: "accessibility_error" });
+    ).rejects.toMatchObject({ code: "invalid_argument" });
     expect(Date.now() - tSpeciesSpin).toBeLessThan(1_500);
   });
 
@@ -773,7 +774,9 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
           code: `return 7;`,
         });
         expect(ttlRun.result).toBe(7);
-        vi.advanceTimersByTime(30_000);
+        vi.advanceTimersByTime(119_999);
+        expect(terminateSpy).toHaveBeenCalledTimes(4);
+        vi.advanceTimersByTime(1);
       } finally {
         vi.useRealTimers();
       }
@@ -839,5 +842,181 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("maps uncaught guest JS throws to invalid_argument and skips recovery snapshot on screen_locked", async () => {
+    const baseController = makeFakeController();
+    for (const badCode of [
+      "const x = ;",
+      "const o = null; return o.prop;",
+      'throw new Error("bad guest script");',
+    ]) {
+      await expect(
+        executeComputerScript({
+          actorKey: "guest-throw",
+          allowMutations: false,
+          controller: baseController,
+          code: badCode,
+        }),
+      ).rejects.toMatchObject({ code: "invalid_argument" });
+    }
+
+    let observeCalls = 0;
+    const lockedController = makeFakeController({
+      execute: async (actor, cmd, opts) => {
+        if (cmd.op === "observe") {
+          observeCalls += 1;
+          return baseController.execute(actor, cmd, opts);
+        }
+        if (cmd.op === "click") {
+          const { ComputerError } = await import("@alook/computer-driver");
+          throw new ComputerError("screen_locked", "macOS screen is currently locked.");
+        }
+        return baseController.execute(actor, cmd, opts);
+      },
+    });
+
+    await expect(
+      executeComputerScript({
+        actorKey: "locked-actor",
+        allowMutations: true,
+        controller: lockedController,
+        code: `
+          await c.observe({ app: "Notes", noScreenshot: true });
+          await c.click({ app: "Notes", elementIndex: 1, noScreenshot: true });
+        `,
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      const e = err as { code?: string; details?: Record<string, unknown> };
+      return e.code === "screen_locked" && e.details?.latestSnapshot === undefined;
+    });
+    expect(observeCalls).toBe(1);
+  });
+
+  it("classifies QuickJS WASM engine and host bridge failures as helper_unavailable/accessibility_error", async () => {
+    const runMockWorker = async (coreSource: string, resTrigger?: boolean) => {
+      const corePath = path.join(tmpShotDir, `mock-core-${Date.now()}-${Math.random().toString(16).slice(2)}.cjs`);
+      const variantPath = path.join(tmpShotDir, `mock-var-${Date.now()}-${Math.random().toString(16).slice(2)}.cjs`);
+      fs.writeFileSync(corePath, coreSource, "utf8");
+      fs.writeFileSync(variantPath, "module.exports = {};", "utf8");
+      const worker = new Worker(COMPUTER_SCRIPT_WORKER_SOURCE, {
+        eval: true,
+        workerData: {
+          corePath,
+          variantPath,
+          guestHelpers: "",
+          memoryLimit: 8 * 1024 * 1024,
+          maxStackBytes: 256 * 1024,
+          maxOps: 10,
+          maxSleeps: 10,
+          maxArgBytes: 4096,
+          maxResultBytes: 4096,
+          maxErrorDetailsBytes: 4096,
+          maxErrorMessageChars: 512,
+          maxErrorHintChars: 512,
+          maxLogs: 8,
+          maxLogBytes: 1024,
+          methods: ["status"],
+        },
+      });
+      try {
+        return await new Promise<Record<string, unknown>>((resolve, reject) => {
+          worker.on("error", reject);
+          worker.on("message", (msg: Record<string, unknown>) => {
+            if (resTrigger && msg.kind === "call") {
+              worker.postMessage({ kind: "res", runId: msg.runId, callId: msg.callId, ok: true, value: 1 });
+              return;
+            }
+            if (msg.kind === "done") resolve(msg);
+          });
+          worker.postMessage({ kind: "run", runId: 1, code: "return 1;", timeoutMs: 2000 });
+        });
+      } finally {
+        await worker.terminate();
+      }
+    };
+
+    // 1. WASM engine boot rejection -> helper_unavailable (never invalid_argument)
+    const engineErr = await runMockWorker(
+      'exports.newQuickJSWASMModuleFromVariant = () => Promise.reject(new Error("wasm boot failed"));',
+    );
+    expect(engineErr).toMatchObject({
+      ok: false,
+      fatal: true,
+      error: { code: "helper_unavailable", message: "wasm boot failed" },
+    });
+
+    // 2. Host createRun initialization failure -> accessibility_error (never invalid_argument)
+    const createRunErr = await runMockWorker(
+      `exports.newQuickJSWASMModuleFromVariant = async () => ({
+        newRuntime() {
+          return {
+            setMemoryLimit() {},
+            setMaxStackSize() {},
+            setInterruptHandler() {},
+            newContext() {
+              const h = () => ({ dispose() {}, dup() { return this; } });
+              return {
+                global: h(),
+                getProp() { return h(); },
+                newObject() { return h(); },
+                newFunction() { return h(); },
+                setProp() {},
+                evalCode() { throw new Error("host eval init boom"); },
+                dispose() {},
+              };
+            },
+            dispose() {},
+          };
+        },
+      });`,
+    );
+    expect(createRunErr).toMatchObject({
+      ok: false,
+      fatal: true,
+      error: { code: "accessibility_error", message: "host eval init boom" },
+    });
+
+    // 3. Host onRes bridge failure -> accessibility_error (never invalid_argument)
+    const onResErr = await runMockWorker(
+      `exports.newQuickJSWASMModuleFromVariant = async () => ({
+        newRuntime() {
+          const h = () => ({ dispose() {}, dup() { return this; } });
+          let statusFn = null;
+          return {
+            setMemoryLimit() {},
+            setMaxStackSize() {},
+            setInterruptHandler() {},
+            newContext() {
+              return {
+                global: h(),
+                runtime: { executePendingJobs() { return { value: 0 }; } },
+                getProp() { return h(); },
+                newObject() { return h(); },
+                newFunction(name, fn) { if (name === "status") statusFn = fn; return h(); },
+                newPromise() { return { handle: h(), resolve() {}, reject() {}, dispose() {} }; },
+                newString() { throw new Error("host onRes boom"); },
+                setProp() {},
+                unwrapResult(x) { return x && x.value ? x.value : x; },
+                evalCode(_code, file) {
+                  if (file === "script.js" && statusFn) statusFn();
+                  return { value: h() };
+                },
+                callFunction() { return { value: h() }; },
+                typeof() { return "undefined"; },
+                dispose() {},
+              };
+            },
+            dispose() {},
+          };
+        },
+      });`,
+      true,
+    );
+    expect(onResErr).toMatchObject({
+      ok: false,
+      fatal: true,
+      error: { code: "accessibility_error", message: "host onRes boom" },
+    });
   });
 });

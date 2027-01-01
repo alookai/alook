@@ -268,6 +268,14 @@ describe("macOS provider helper resolution & protocol", () => {
                 details: { active: false },
               } as never;
             }
+            if (payload.op === "captureDisplay") {
+              return {
+                ok: false,
+                code: "screen_locked",
+                error: "macOS screen is currently locked.",
+                hint: "Unlock the macOS display and retry.",
+              } as never;
+            }
             return {
               ok: false,
               code: "unknown_weird_code",
@@ -286,6 +294,10 @@ describe("macOS provider helper resolution & protocol", () => {
       hint: 'Pass "restoreWindow": true.',
       details: { active: false },
     });
+    await expect(provider.captureDisplay()).rejects.toMatchObject({
+      code: "screen_locked",
+      hint: "Unlock the macOS display and retry.",
+    });
     await expect(provider.launchApp({ app: "Notes" })).rejects.toMatchObject({
       code: "accessibility_error",
     });
@@ -293,6 +305,7 @@ describe("macOS provider helper resolution & protocol", () => {
     expect(seenCalls).toEqual([
       { op: "permissions", replayable: true },
       { op: "action", replayable: false },
+      { op: "captureDisplay", replayable: true },
       { op: "launchApp", replayable: false },
     ]);
     await provider.dispose();

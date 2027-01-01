@@ -381,10 +381,7 @@ final class HelperState {
 func observeWindow(
   app: NSRunningApplication, win: ResolvedWindow, params: [String: Any], subtreeIndex: Int?, state: HelperState, failOnShotPolicy: Bool = true
 ) throws -> [String: Any] {
-  if isScreenLocked() {
-    throw HelperError("window_not_focused", "macOS screen is currently locked; windows cannot be inspected or controlled while locked.",
-                      hint: "Unlock the macOS display and retry.")
-  }
+  try assertScreenUnlocked("windows cannot be inspected or controlled while locked.")
   let windowKey = "\(app.processIdentifier):\(win.id)"
   var rootEl = win.axWindow
   if let subIdx = subtreeIndex {
@@ -495,17 +492,27 @@ private func ensureForeground(_ app: NSRunningApplication, win: ResolvedWindow, 
   _ = axSetBool(win.axWindow, kAXMainAttribute, true)
   _ = AXUIElementPerformAction(win.axWindow, kAXRaiseAction as CFString)
 
-  let deadline = ProcessInfo.processInfo.systemUptime + 0.45
+  let start = ProcessInfo.processInfo.systemUptime
+  let midReassertAt = start + 0.5
+  let deadline = start + 1.2
+  var reasserted = false
   while ProcessInfo.processInfo.systemUptime < deadline {
     if isTargetWindowFocused(app, win: win) { try assertNoActiveSecurityPrompt(); return }
+    if !reasserted && ProcessInfo.processInfo.systemUptime >= midReassertAt {
+      reasserted = true
+      activateApp(app)
+      _ = AXUIElementPerformAction(win.axWindow, kAXRaiseAction as CFString)
+    }
     usleep(20_000)
   }
   try assertNoActiveSecurityPrompt()
   guard isTargetWindowFocused(app, win: win) else {
-    let lockHint = isScreenLocked()
-      ? "macOS screen is currently locked; unlock the display to allow window and UI actions."
-      : "Ensure the window is not blocked by another modal dialog."
-    throw HelperError("window_not_focused", "Failed to focus target window in \"\(app.localizedName ?? "app")\".", hint: lockHint)
+    try assertScreenUnlocked("windows cannot be focused while locked.")
+    throw HelperError(
+      "window_not_focused",
+      "Failed to focus target window in \"\(app.localizedName ?? "app")\".",
+      hint: "Ensure the window is not blocked by another modal dialog."
+    )
   }
 }
 
@@ -603,10 +610,7 @@ private func postKeyCombo(_ combo: String) throws {
 }
 
 private func performAction(kind: String, params: [String: Any], state: HelperState) throws -> [String: Any] {
-  if isScreenLocked() {
-    throw HelperError("window_not_focused", "macOS screen is currently locked; windows cannot be controlled while locked.",
-                      hint: "Unlock the macOS display and retry.")
-  }
+  try assertScreenUnlocked("windows cannot be controlled while locked.")
   guard let appName = params["app"] as? String else { throw HelperError("invalid_argument", "\"app\" is required.") }
   let app = try resolveRunningApp(appName)
   let appEl = AXUIElementCreateApplication(app.processIdentifier)
@@ -876,6 +880,7 @@ private func handleOp(_ op: String, params: [String: Any], state: HelperState) t
     guard let appName = params["app"] as? String else { throw HelperError("invalid_argument", "\"app\" is required.") }
     return try enumerateWindows(for: try resolveRunningApp(appName)).map { $0.info }
   case "getAppState":
+    try assertScreenUnlocked("windows cannot be inspected or controlled while locked.")
     guard let appName = params["app"] as? String else { throw HelperError("invalid_argument", "\"app\" is required.") }
     let app = try resolveRunningApp(appName)
     return try observeWindow(app: app, win: try selectWindow(app, params: params), params: params, subtreeIndex: (params["elementIndex"] as? NSNumber)?.intValue, state: state)

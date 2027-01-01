@@ -48,6 +48,7 @@ const { newQuickJSWASMModuleFromVariant } = require(workerData.corePath);
 const releaseSyncVariant = require(workerData.variantPath);
 
 const enginePromise = newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant);
+enginePromise.catch(() => {});
 let activeRun = null;
 
 function capStr(val, maxChars) {
@@ -282,7 +283,10 @@ function createRun(QuickJS, msg) {
       entry.dispose();
       drainJobs();
     } catch (err) {
-      recordFail({ message: capStr(err?.message || String(err), workerData.maxErrorMessageChars) });
+      recordFail({
+        code: "accessibility_error",
+        message: capStr(err?.message || String(err), workerData.maxErrorMessageChars),
+      });
       cleanupAndEmitIfDone();
     }
   }
@@ -442,7 +446,10 @@ function createRun(QuickJS, msg) {
     thenRes.value.dispose();
     drainJobs();
   } catch (err) {
-    recordFail({ message: capStr(err?.message || String(err), workerData.maxErrorMessageChars) });
+    recordFail({
+      code: "accessibility_error",
+      message: capStr(err?.message || String(err), workerData.maxErrorMessageChars),
+    });
     cleanupAndEmitIfDone();
   }
 }
@@ -463,7 +470,7 @@ parentPort.on("message", (msg) => {
         runId: msg.runId,
         ok: false,
         fatal: true,
-        error: { message: capStr(err?.message || String(err), maxChars) },
+        error: { code: "helper_unavailable", message: capStr(err?.message || String(err), maxChars) },
       });
     });
   }
