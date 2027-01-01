@@ -8,6 +8,7 @@ import {
 } from "../constants/community"
 import { parseNameAndTag } from "../lib/discriminator"
 import { slugify } from "../lib/slugify"
+import { OwnerApprovalRequestError, OwnerApprovalStatusSchema } from "./owner-approval"
 
 export const SERVER_SETUP_MAX_CATEGORIES = 10
 export const SERVER_SETUP_MAX_CHANNELS = 30
@@ -108,7 +109,7 @@ export const ServerSetupCreatedResultSchema = z.strictObject({
 
 export const ServerSetupPayloadSchema = z.strictObject({
   requestId: z.string().min(1),
-  status: z.enum(["pending", "approved", "declined"]),
+  status: OwnerApprovalStatusSchema,
   requesterId: z.string().min(1),
   ownerUserId: z.string().min(1),
   createdAt: z.string().min(1),
@@ -131,13 +132,4 @@ export type ServerSetupCreatedChannel = z.infer<typeof ServerSetupCreatedChannel
 export type ServerSetupCreatedResult = z.infer<typeof ServerSetupCreatedResultSchema>
 export type ServerSetupPayload = z.infer<typeof ServerSetupPayloadSchema>
 
-export class ServerSetupError extends Error {
-  constructor(
-    public readonly code: string,
-    message: string,
-    public readonly status: number,
-    public details: Record<string, unknown> = {},
-  ) {
-    super(message)
-  }
-}
+export class ServerSetupError extends OwnerApprovalRequestError {}

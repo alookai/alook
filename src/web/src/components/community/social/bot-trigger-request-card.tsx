@@ -11,8 +11,7 @@ import {
   isFeishuFamilyProvider,
   type BotTriggerRequestPayload,
 } from "@alook/shared"
-import { Check, CircleCheck, Smartphone, X } from "@/components/icons/lucide"
-import { Badge } from "@/components/ui/badge"
+import { CircleCheck, Smartphone } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { ScrollArea as OverlayScrollArea } from "@/components/ui/scroll-area"
 import {
@@ -46,10 +45,7 @@ import { getWebhookProviderCopy } from "@/lib/community/bots/webhook-provider-co
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
 import { isOwnerSignCancelled } from "@/lib/owner-auth/egress-stub"
-import {
-  ApprovalHiddenCharsNotice,
-  createApprovalTextFormatter,
-} from "./approval-hidden-chars-notice"
+import { ApprovalHiddenCharsNotice, createApprovalTextFormatter } from "./approval-hidden-chars-notice"
 import {
   actionEyebrow,
   approveButtonLabel,
@@ -58,6 +54,72 @@ import {
   hasOtherUpdateFields,
   providerAcceptsOwnerSecretsOnCard,
 } from "./bot-trigger-proposal-details"
+import { OwnerApprovalCardHeader, OwnerApprovalCardShell } from "./owner-approval-card-shell"
+
+type TrimmedTriggerCredentials = {
+  botToken: string
+  signingSecret: string
+  feishuAppId: string
+  feishuAppSecret: string
+  feishuVerificationToken: string
+  feishuEncryptKey: string
+}
+
+function validateTriggerApprovalCredentials(
+  request: BotTriggerRequestPayload,
+  providerLabel: string,
+  isUpdateCredentials: boolean,
+  creds: TrimmedTriggerCredentials,
+  hasEmailCredentials: boolean,
+): string | null {
+  const meta = BOT_WEBHOOK_PROVIDER_META[request.provider]
+  const shortOptionalSecret =
+    creds.signingSecret.length > 0 && creds.signingSecret.length < BOT_WEBHOOK_SECRET_MIN_LENGTH
+  if (request.action === "create") {
+    if (request.provider === "telegram" && !creds.botToken) {
+      return m.community_social_bot_trigger_err_telegram_token()
+    }
+    if (isFeishuFamilyProvider(request.provider)) {
+      if (!creds.feishuAppId) return m.community_social_bot_trigger_err_app_id({ provider: providerLabel })
+      if (!creds.feishuAppSecret) return m.community_social_bot_trigger_err_app_secret({ provider: providerLabel })
+    }
+    if (request.provider === "slack") {
+      if (creds.signingSecret.length < BOT_WEBHOOK_SECRET_MIN_LENGTH) {
+        return m.community_social_bot_trigger_err_slack_secret_min({ min: BOT_WEBHOOK_SECRET_MIN_LENGTH })
+      }
+      if (!creds.botToken) return m.community_social_bot_trigger_err_slack_token_prefix()
+    }
+    if (meta.category === "webhook" && meta.secretMode === "external" && shortOptionalSecret) {
+      return m.community_social_bot_trigger_err_security_key_min({ min: BOT_WEBHOOK_SECRET_MIN_LENGTH })
+    }
+    return null
+  }
+  if (!isUpdateCredentials) return null
+
+  if (shortOptionalSecret) {
+    return m.community_social_bot_trigger_err_security_key_min({ min: BOT_WEBHOOK_SECRET_MIN_LENGTH })
+  }
+  if (request.provider === "slack" && creds.botToken.length > 0 && !creds.botToken.startsWith("xoxb-")) {
+    return m.community_social_bot_trigger_err_slack_token_prefix()
+  }
+  const anyCredentialProvided = hasEmailCredentials || Object.values(creds).some((value) => value.length > 0)
+  const serverOrQrRotatedUpdate = meta.secretMode === "generated" || request.provider === "wechat"
+  if (!serverOrQrRotatedUpdate && !anyCredentialProvided && request.update && !hasOtherUpdateFields(request.update)) {
+    return m.community_social_bot_trigger_err_fill_one_field()
+  }
+  return null
+}
+
+function approvedSummaryCopy(request: BotTriggerRequestPayload): string {
+  if (request.action === "delete") return m.community_social_bot_trigger_removed()
+  if (request.action === "allow_sender") {
+    return request.result?.added === false
+      ? m.community_social_bot_trigger_sender_already_allowed()
+      : m.community_social_bot_trigger_sender_added()
+  }
+  if (request.action === "update") return m.community_social_bot_trigger_changes_applied()
+  return m.community_social_bot_trigger_connection_ready()
+}
 
 export function BotTriggerRequestCard({
   request,
@@ -77,36 +139,30 @@ export function BotTriggerRequestCard({
 
   const [localDecision, setLocalDecision] = useState<BotTriggerDecisionResponse | null>(null)
   const [validationError, setValidationError] = useState<string | null>(null)
-
-  const [botToken, setBotToken] = useState("")
-  const [signingSecret, setSigningSecret] = useState("")
-  const [feishuAppId, setFeishuAppId] = useState(
-    () => request.create?.feishuAppId ?? request.update?.feishuAppId ?? "",
-  )
-  const [feishuAppSecret, setFeishuAppSecret] = useState("")
-  const [feishuVerificationToken, setFeishuVerificationToken] = useState("")
-  const [feishuEncryptKey, setFeishuEncryptKey] = useState("")
+  const [credentials, setCredentials] = useState<TrimmedTriggerCredentials>(() => ({
+    botToken: "",
+    signingSecret: "",
+    feishuAppId: request.create?.feishuAppId ?? request.update?.feishuAppId ?? "",
+    feishuAppSecret: "",
+    feishuVerificationToken: "",
+    feishuEncryptKey: "",
+  }))
   const [emailAddress, setEmailAddress] = useState(
     () => request.create?.accountEmail ?? request.update?.accountEmail ?? "",
   )
   const [emailAppPassword, setEmailAppPassword] = useState("")
   const [connectedEmailAddress, setConnectedEmailAddress] = useState<string | null>(null)
   const [postEmailConnectError, setPostEmailConnectError] = useState<string | null>(null)
-
   const [postExternalSecret, setPostExternalSecret] = useState("")
   const [postExternalSecretSaved, setPostExternalSecretSaved] = useState(false)
   const [postSetupStepsOpen, setPostSetupStepsOpen] = useState(false)
-
   const [pairingOverride, setPairingOverride] = useState<string | null>(null)
   const [pairingRefreshError, setPairingRefreshError] = useState<string | null>(null)
-
   const [qrOpen, setQrOpen] = useState(false)
   const [qrStartError, setQrStartError] = useState<string | null>(null)
 
-  const matchedDecision =
-    localDecision?.botTrigger.requestId === request.requestId ? localDecision : null
-  const effectiveRequest =
-    request.status !== "pending" ? request : (matchedDecision?.botTrigger ?? request)
+  const matchedDecision = localDecision?.botTrigger.requestId === request.requestId ? localDecision : null
+  const effectiveRequest = request.status !== "pending" ? request : (matchedDecision?.botTrigger ?? request)
   const meta = BOT_WEBHOOK_PROVIDER_META[effectiveRequest.provider]
   const providerCopy = getWebhookProviderCopy(effectiveRequest.provider)
   const pending = effectiveRequest.status === "pending"
@@ -117,42 +173,29 @@ export function BotTriggerRequestCard({
     effectiveRequest.action === "update" && Boolean(effectiveRequest.update?.updateCredentials)
   const showSecretInputs =
     actionable &&
-    providerAcceptsOwnerSecretsOnCard(
-      effectiveRequest.action,
-      effectiveRequest.provider,
-      isUpdateCredentials,
-    )
+    providerAcceptsOwnerSecretsOnCard(effectiveRequest.action, effectiveRequest.provider, isUpdateCredentials)
 
   const isEmail = effectiveRequest.category === "email"
   const isBusy = decide.isPending || connectEmail.isPending
-  const mutationError = actionable && !isAbortError(decide.error) && !isOwnerSignCancelled(decide.error)
-    ? decide.error
-    : null
+  const mutationError =
+    actionable && !isAbortError(decide.error) && !isOwnerSignCancelled(decide.error) ? decide.error : null
   const displayError = validationError ?? mutationError?.message ?? null
 
   const triggerId =
-    matchedDecision?.webhook?.id ??
-    effectiveRequest.result?.triggerId ??
-    effectiveRequest.targetTriggerId ??
-    null
+    matchedDecision?.webhook?.id ?? effectiveRequest.result?.triggerId ?? effectiveRequest.targetTriggerId ?? null
   const revealedUrl = matchedDecision?.webhookUrl
   const revealedSecret = matchedDecision?.signingSecret ?? null
   const needsPostExternalSecret =
-    effectiveRequest.action === "create" &&
-    meta.category === "webhook" &&
-    meta.secretMode === "external"
-  const hasSavedExternalSecret =
-    postExternalSecretSaved || Boolean(matchedDecision?.webhook?.hasSigningSecret)
+    effectiveRequest.action === "create" && meta.category === "webhook" && meta.secretMode === "external"
+  const hasSavedExternalSecret = postExternalSecretSaved || Boolean(matchedDecision?.webhook?.hasSigningSecret)
   const showCredentialsPanel =
     effectiveRequest.status === "approved" &&
     Boolean(revealedUrl || revealedSecret || (matchedDecision && needsPostExternalSecret))
 
   const activePairingCode =
     pairingOverride ?? matchedDecision?.pairingCode ?? matchedDecision?.webhook?.pairingCode ?? null
-  const botUsername =
-    matchedDecision?.webhook?.botUsername ?? effectiveRequest.result?.botUsername ?? null
-  const showPairingPanel =
-    effectiveRequest.status === "approved" && Boolean(activePairingCode)
+  const botUsername = matchedDecision?.webhook?.botUsername ?? effectiveRequest.result?.botUsername ?? null
+  const showPairingPanel = effectiveRequest.status === "approved" && Boolean(activePairingCode)
 
   const isWeChatApproved =
     effectiveRequest.status === "approved" &&
@@ -170,6 +213,26 @@ export function BotTriggerRequestCard({
         setQrStartError(getErrorMessage(cause, m.community_bots_webhook_err_wechat_qr()))
       }
     }
+  }
+
+  const executeEmailConnect = async (
+    targetTriggerId: string,
+    emailCreds: { accountEmail: string; appPassword: string },
+    fallbackError: string,
+  ) => {
+    const outcome = await runEmailConnectSafely(
+      (id, input) => connectEmail.mutateAsync({ triggerId: id, ...input }),
+      targetTriggerId,
+      emailCreds,
+      fallbackError,
+    )
+    if (!outcome.ok) {
+      if (!outcome.aborted && outcome.error) setPostEmailConnectError(outcome.error)
+      return
+    }
+    setEmailAppPassword("")
+    setPostEmailConnectError(null)
+    setConnectedEmailAddress(outcome.accountEmail)
   }
 
   const handleDecline = async () => {
@@ -193,12 +256,9 @@ export function BotTriggerRequestCard({
     if (isBusy) return
     setValidationError(null)
 
-    const trimmedBotToken = botToken.trim()
-    const trimmedSigningSecret = signingSecret.trim()
-    const trimmedFeishuAppId = feishuAppId.trim()
-    const trimmedFeishuAppSecret = feishuAppSecret.trim()
-    const trimmedFeishuVerifyToken = feishuVerificationToken.trim()
-    const trimmedFeishuEncryptKey = feishuEncryptKey.trim()
+    const creds = Object.fromEntries(
+      Object.entries(credentials).map(([key, value]) => [key, value.trim()]),
+    ) as TrimmedTriggerCredentials
 
     let validatedEmailConnect: { accountEmail: string; appPassword: string } | null = null
     if (isEmail && showSecretInputs) {
@@ -210,106 +270,30 @@ export function BotTriggerRequestCard({
       validatedEmailConnect = checked.credentials
     }
 
-    if (effectiveRequest.action === "create") {
-      if (effectiveRequest.provider === "telegram" && !trimmedBotToken) {
-        setValidationError(m.community_social_bot_trigger_err_telegram_token())
-        return
-      }
-      if (isFeishuFamilyProvider(effectiveRequest.provider)) {
-        if (!trimmedFeishuAppId) {
-          setValidationError(
-            m.community_social_bot_trigger_err_app_id({ provider: providerCopy.label }),
-          )
-          return
-        }
-        if (!trimmedFeishuAppSecret) {
-          setValidationError(
-            m.community_social_bot_trigger_err_app_secret({ provider: providerCopy.label }),
-          )
-          return
-        }
-      }
-      if (effectiveRequest.provider === "slack") {
-        if (trimmedSigningSecret.length < BOT_WEBHOOK_SECRET_MIN_LENGTH) {
-          setValidationError(
-            m.community_social_bot_trigger_err_slack_secret_min({
-              min: BOT_WEBHOOK_SECRET_MIN_LENGTH,
-            }),
-          )
-          return
-        }
-        if (!trimmedBotToken) {
-          setValidationError(m.community_social_bot_trigger_err_slack_token_prefix())
-          return
-        }
-      }
-      if (
-        meta.category === "webhook" &&
-        meta.secretMode === "external" &&
-        trimmedSigningSecret.length > 0 &&
-        trimmedSigningSecret.length < BOT_WEBHOOK_SECRET_MIN_LENGTH
-      ) {
-        setValidationError(
-          m.community_social_bot_trigger_err_security_key_min({
-            min: BOT_WEBHOOK_SECRET_MIN_LENGTH,
-          }),
-        )
-        return
-      }
-    } else if (isUpdateCredentials) {
-      if (
-        trimmedSigningSecret.length > 0 &&
-        trimmedSigningSecret.length < BOT_WEBHOOK_SECRET_MIN_LENGTH
-      ) {
-        setValidationError(
-          m.community_social_bot_trigger_err_security_key_min({
-            min: BOT_WEBHOOK_SECRET_MIN_LENGTH,
-          }),
-        )
-        return
-      }
-      if (
-        effectiveRequest.provider === "slack" &&
-        trimmedBotToken.length > 0 &&
-        !trimmedBotToken.startsWith("xoxb-")
-      ) {
-        setValidationError(m.community_social_bot_trigger_err_slack_token_prefix())
-        return
-      }
-      const anyCredentialProvided = Boolean(
-        validatedEmailConnect ||
-          trimmedBotToken ||
-          trimmedSigningSecret ||
-          trimmedFeishuAppId ||
-          trimmedFeishuAppSecret ||
-          trimmedFeishuVerifyToken ||
-          trimmedFeishuEncryptKey,
-      )
-      const serverOrQrRotatedUpdate =
-        meta.secretMode === "generated" || effectiveRequest.provider === "wechat"
-      if (
-        !serverOrQrRotatedUpdate &&
-        !anyCredentialProvided &&
-        effectiveRequest.update &&
-        !hasOtherUpdateFields(effectiveRequest.update)
-      ) {
-        setValidationError(m.community_social_bot_trigger_err_fill_one_field())
-        return
-      }
+    const credError = validateTriggerApprovalCredentials(
+      effectiveRequest,
+      providerCopy.label,
+      isUpdateCredentials,
+      creds,
+      Boolean(validatedEmailConnect),
+    )
+    if (credError) {
+      setValidationError(credError)
+      return
     }
 
     const decisionBody = {
       decision: "approve" as const,
-      ...(trimmedSigningSecret ? { signingSecret: trimmedSigningSecret } : {}),
-      ...(trimmedBotToken ? { botToken: trimmedBotToken } : {}),
-      ...(trimmedFeishuAppId &&
+      ...(creds.signingSecret ? { signingSecret: creds.signingSecret } : {}),
+      ...(creds.botToken ? { botToken: creds.botToken } : {}),
+      ...(creds.feishuAppId &&
       isFeishuFamilyProvider(effectiveRequest.provider) &&
       (effectiveRequest.action === "create" || isUpdateCredentials)
-        ? { feishuAppId: trimmedFeishuAppId }
+        ? { feishuAppId: creds.feishuAppId }
         : {}),
-      ...(trimmedFeishuAppSecret ? { feishuAppSecret: trimmedFeishuAppSecret } : {}),
-      ...(trimmedFeishuVerifyToken ? { feishuVerificationToken: trimmedFeishuVerifyToken } : {}),
-      ...(trimmedFeishuEncryptKey ? { feishuEncryptKey: trimmedFeishuEncryptKey } : {}),
+      ...(creds.feishuAppSecret ? { feishuAppSecret: creds.feishuAppSecret } : {}),
+      ...(creds.feishuVerificationToken ? { feishuVerificationToken: creds.feishuVerificationToken } : {}),
+      ...(creds.feishuEncryptKey ? { feishuEncryptKey: creds.feishuEncryptKey } : {}),
     }
 
     const parsedBody = BotTriggerDecisionSchema.safeParse(decisionBody)
@@ -327,36 +311,24 @@ export function BotTriggerRequestCard({
       })
       triggerMobileHaptic("success")
       setLocalDecision(res)
-      if (res.webhook?.hasSigningSecret) {
-        setPostExternalSecretSaved(true)
-      }
+      if (res.webhook?.hasSigningSecret) setPostExternalSecretSaved(true)
       const createdTriggerId = res.webhook?.id ?? res.botTrigger.result?.triggerId ?? null
       if (validatedEmailConnect && res.botTrigger.status === "approved" && createdTriggerId) {
-        const outcome = await runEmailConnectSafely(
-          (id, input) => connectEmail.mutateAsync({ triggerId: id, ...input }),
+        await executeEmailConnect(
           createdTriggerId,
           validatedEmailConnect,
           m.community_social_bot_trigger_err_approved_verify_gmail(),
         )
-        if (!outcome.ok) {
-          if (!outcome.aborted && outcome.error) setPostEmailConnectError(outcome.error)
-          return
-        }
-        setEmailAppPassword("")
-        setPostEmailConnectError(null)
-        setConnectedEmailAddress(outcome.accountEmail)
+        return
       }
       if (
         res.botTrigger.status === "approved" &&
         res.botTrigger.provider === "wechat" &&
-        (res.botTrigger.action === "create" ||
-          (res.botTrigger.action === "update" && isUpdateCredentials)) &&
+        (res.botTrigger.action === "create" || (res.botTrigger.action === "update" && isUpdateCredentials)) &&
         createdTriggerId
       ) {
         setQrOpen(true)
-        if (res.webhook?.machineOnline !== false) {
-          void triggerStartWeChatQr(createdTriggerId)
-        }
+        if (res.webhook?.machineOnline !== false) void triggerStartWeChatQr(createdTriggerId)
       }
     } catch {
       // Displayed via decide.error; card stays pending so owner can retry.
@@ -368,14 +340,10 @@ export function BotTriggerRequestCard({
     setPairingRefreshError(null)
     try {
       const updated = await refreshPairing.mutateAsync({ triggerId })
-      if (updated.webhook.pairingCode) {
-        setPairingOverride(updated.webhook.pairingCode)
-      }
+      if (updated.webhook.pairingCode) setPairingOverride(updated.webhook.pairingCode)
     } catch (cause) {
       if (!isAbortError(cause)) {
-        setPairingRefreshError(
-          getErrorMessage(cause, m.community_bots_trigger_err_refresh_code()),
-        )
+        setPairingRefreshError(getErrorMessage(cause, m.community_bots_trigger_err_refresh_code()))
       }
     }
   }
@@ -388,19 +356,26 @@ export function BotTriggerRequestCard({
       setPostEmailConnectError(checked.error)
       return
     }
-    const outcome = await runEmailConnectSafely(
-      (id, input) => connectEmail.mutateAsync({ triggerId: id, ...input }),
-      triggerId,
-      checked.credentials,
-      m.community_social_bot_trigger_err_connect_gmail(),
-    )
-    if (!outcome.ok) {
-      if (!outcome.aborted && outcome.error) setPostEmailConnectError(outcome.error)
-      return
-    }
-    setEmailAppPassword("")
-    setConnectedEmailAddress(outcome.accountEmail)
+    await executeEmailConnect(triggerId, checked.credentials, m.community_social_bot_trigger_err_connect_gmail())
   }
+
+  const renderEmailInputs = (suffix: string, isEdit: boolean, disabled: boolean) => (
+    <EmailAccountCredentialInputs
+      idPrefix={`${idPrefix}-${suffix}`}
+      accountEmail={emailAddress}
+      appPassword={emailAppPassword}
+      onAccountEmailChange={setEmailAddress}
+      onAppPasswordChange={setEmailAppPassword}
+      isEdit={isEdit}
+      alreadyConnected={false}
+      disabled={disabled}
+      compact
+      testIds={{
+        accountEmail: tid.botTriggerEmailAddressInput,
+        appPassword: tid.botTriggerEmailAppPasswordInput,
+      }}
+    />
+  )
 
   const isEmailConnected = Boolean(
     !postEmailConnectError &&
@@ -423,55 +398,45 @@ export function BotTriggerRequestCard({
     effectiveRequest.result?.accountEmail ??
     effectiveRequest.create?.accountEmail
   const safeConnectedEmail = rawConnectedEmail ? safe.format(rawConnectedEmail) : null
-  const rawConnectedMachine =
-    matchedDecision?.webhook?.machineName ?? effectiveRequest.result?.machineName
+  const rawConnectedMachine = matchedDecision?.webhook?.machineName ?? effectiveRequest.result?.machineName
   const safeConnectedMachine = rawConnectedMachine ? safe.format(rawConnectedMachine) : null
   const hasHiddenChars = safe.hasHiddenChars || hasBotTriggerProposalHiddenChars(effectiveRequest)
 
-  const cardBody = (
-    <article
-      className="relative flex w-full min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-card p-3"
-      aria-label={safeDisplayName}
+  return (
+    <OwnerApprovalCardShell
+      ariaLabel={m.community_social_bot_trigger_request_aria()}
+      cardAriaLabel={safeDisplayName}
+      testId={tid.botTriggerRequestCard}
+      requestStatus={effectiveRequest.status}
+      requestAction={effectiveRequest.action}
+      pending={pending}
+      actionable={actionable}
+      form={{ onSubmit: () => { void handleApprove() } }}
+      error={displayError}
+      actionBar={{
+        busy: isBusy,
+        declining: decide.isPending && decide.variables?.decision === "decline",
+        approveType: "submit",
+        approveVariant: effectiveRequest.action === "delete" ? "destructive" : "default",
+        approveLabel: approveButtonLabel(
+          effectiveRequest,
+          connectEmail.isPending || (decide.isPending && decide.variables?.decision === "approve"),
+        ),
+        approveTestId: tid.botTriggerApprove,
+        declineTestId: tid.botTriggerDecline,
+        onDecline: () => { void handleDecline() },
+      }}
     >
-      <div className="flex items-start gap-2.5">
-        <div className="grid size-9 shrink-0 place-items-center rounded-lg border border-border/70 bg-secondary/50">
-          <WebhookProviderIcon provider={effectiveRequest.provider} className="size-4" />
-        </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-xs font-medium text-muted-foreground">
-              {actionEyebrow(effectiveRequest, providerCopy.label)}
-            </span>
-            {!pending ? (
-              <Badge
-                variant="secondary"
-                className={
-                  effectiveRequest.status === "approved"
-                    ? "shrink-0 gap-1 text-approval-pass"
-                    : "shrink-0 gap-1 text-destructive"
-                }
-              >
-                {effectiveRequest.status === "approved" ? (
-                  <Check aria-hidden className="size-3" />
-                ) : (
-                  <X aria-hidden className="size-3" />
-                )}
-                <span>
-                  {effectiveRequest.status === "approved"
-                    ? m.community_social_request_approved()
-                    : m.community_social_email_status_declined()}
-                </span>
-              </Badge>
-            ) : null}
+      <OwnerApprovalCardHeader
+        icon={
+          <div className="grid size-9 shrink-0 place-items-center rounded-lg border border-border/70 bg-secondary/50">
+            <WebhookProviderIcon provider={effectiveRequest.provider} className="size-4" />
           </div>
-          <p
-            title={safeDisplayName}
-            className="truncate text-sm font-semibold leading-snug tracking-tight text-foreground"
-          >
-            {safeDisplayName}
-          </p>
-        </div>
-      </div>
+        }
+        eyebrow={actionEyebrow(effectiveRequest, providerCopy.label)}
+        status={effectiveRequest.status}
+        title={safeDisplayName}
+      />
 
       <OverlayScrollArea
         className="flex min-h-0 flex-col"
@@ -484,9 +449,7 @@ export function BotTriggerRequestCard({
           "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         }
       >
-        <p className="wrap-anywhere whitespace-pre-wrap text-xs leading-5 text-muted-foreground">
-          {safeReason}
-        </p>
+        <p className="wrap-anywhere whitespace-pre-wrap text-xs leading-5 text-muted-foreground">{safeReason}</p>
       </OverlayScrollArea>
 
       <BotTriggerProposalDetails
@@ -501,24 +464,10 @@ export function BotTriggerRequestCard({
       {showSecretInputs ? (
         <div className="space-y-3 pt-1">
           {isEmail ? (
-            <EmailAccountCredentialInputs
-              idPrefix={`${idPrefix}-email`}
-              accountEmail={emailAddress}
-              appPassword={emailAppPassword}
-              onAccountEmailChange={setEmailAddress}
-              onAppPasswordChange={setEmailAppPassword}
-              isEdit={isUpdateCredentials}
-              alreadyConnected={false}
-              disabled={isBusy}
-              compact
-              testIds={{
-                accountEmail: tid.botTriggerEmailAddressInput,
-                appPassword: tid.botTriggerEmailAppPasswordInput,
-              }}
-            />
+            renderEmailInputs("email", isUpdateCredentials, isBusy)
           ) : effectiveRequest.provider === "telegram" ||
-          isFeishuFamilyProvider(effectiveRequest.provider) ||
-          effectiveRequest.provider === "slack" ? (
+            isFeishuFamilyProvider(effectiveRequest.provider) ||
+            effectiveRequest.provider === "slack" ? (
             <ImProviderCredentialFields
               provider={effectiveRequest.provider}
               mode="card"
@@ -533,15 +482,8 @@ export function BotTriggerRequestCard({
                 feishuVerificationToken: tid.botTriggerFeishuVerificationTokenInput,
                 feishuEncryptKey: tid.botTriggerFeishuEncryptKeyInput,
               }}
-              values={{ botToken, signingSecret, feishuAppId, feishuAppSecret, feishuVerificationToken, feishuEncryptKey }}
-              onChange={(field, value) => ({
-                botToken: setBotToken,
-                signingSecret: setSigningSecret,
-                feishuAppId: setFeishuAppId,
-                feishuAppSecret: setFeishuAppSecret,
-                feishuVerificationToken: setFeishuVerificationToken,
-                feishuEncryptKey: setFeishuEncryptKey,
-              }[field](value))}
+              values={credentials}
+              onChange={(field, value) => setCredentials((prev) => ({ ...prev, [field]: value }))}
             />
           ) : (
             <>
@@ -553,8 +495,8 @@ export function BotTriggerRequestCard({
                     : m.community_social_bot_trigger_security_key_optional()
                 }
                 testId={tid.botTriggerSigningSecretInput}
-                value={signingSecret}
-                onChange={setSigningSecret}
+                value={credentials.signingSecret}
+                onChange={(value) => setCredentials((prev) => ({ ...prev, signingSecret: value }))}
                 maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
                 placeholder={providerCopy.secretPlaceholder}
                 disabled={decide.isPending}
@@ -571,10 +513,7 @@ export function BotTriggerRequestCard({
       ) : null}
 
       {showCredentialsPanel ? (
-        <div
-          data-testid={tid.botTriggerCredentialsPanel}
-          className="space-y-3 pt-1"
-        >
+        <div data-testid={tid.botTriggerCredentialsPanel} className="space-y-3 pt-1">
           {revealedUrl || revealedSecret ? (
             <p className="text-xs leading-5 text-muted-foreground">
               {m.community_social_bot_trigger_copy_once_hint({ provider: providerCopy.label })}
@@ -637,10 +576,7 @@ export function BotTriggerRequestCard({
       ) : null}
 
       {showPairingPanel && activePairingCode ? (
-        <div
-          data-testid={tid.botTriggerPairingPanel}
-          className="space-y-2.5 pt-1"
-        >
+        <div data-testid={tid.botTriggerPairingPanel} className="space-y-2.5 pt-1">
           <ImPairingCodeWell
             sourceKey={`bot-trigger-pair:${effectiveRequest.provider}:${activePairingCode}`}
             provider={effectiveRequest.provider}
@@ -648,9 +584,7 @@ export function BotTriggerRequestCard({
             botUsername={safeBotUsername}
             refreshing={refreshPairing.isPending}
             refreshError={pairingRefreshError}
-            onRefresh={() => {
-              void handleRefreshPairing()
-            }}
+            onRefresh={() => { void handleRefreshPairing() }}
             codeTestId={tid.botTriggerPairingCode}
             refreshTestId={tid.botTriggerPairingRefresh}
             compact
@@ -660,10 +594,7 @@ export function BotTriggerRequestCard({
 
       {isWeChatApproved && triggerId ? (
         qrOpen ? (
-          <div
-            data-testid={tid.botTriggerQrPanel}
-            className="space-y-3 pt-1"
-          >
+          <div data-testid={tid.botTriggerQrPanel} className="space-y-3 pt-1">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-foreground">
                 {m.community_social_bot_trigger_wechat_qr_heading()}
@@ -679,9 +610,7 @@ export function BotTriggerRequestCard({
               machineOnline={matchedDecision?.webhook?.machineOnline ?? null}
               starting={startImQr.isPending}
               startError={qrStartError}
-              onGenerate={() => {
-                void triggerStartWeChatQr(triggerId)
-              }}
+              onGenerate={() => { void triggerStartWeChatQr(triggerId) }}
               svgTestId={tid.botTriggerQrSvg}
               statusTestId={tid.botTriggerQrStatus}
               generateTestId={tid.botTriggerQrGenerate}
@@ -701,9 +630,7 @@ export function BotTriggerRequestCard({
               variant="outline"
               className="h-8 gap-1.5 text-xs"
               data-testid={tid.botTriggerQrOpen}
-              onClick={() => {
-                setQrOpen(true)
-              }}
+              onClick={() => setQrOpen(true)}
             >
               <Smartphone aria-hidden className="size-3.5" />
               {m.community_social_bot_trigger_wechat_scan_qr()}
@@ -712,10 +639,7 @@ export function BotTriggerRequestCard({
         )
       ) : null}
 
-      {effectiveRequest.status === "approved" &&
-      !showCredentialsPanel &&
-      !showPairingPanel &&
-      !isWeChatApproved ? (
+      {effectiveRequest.status === "approved" && !showCredentialsPanel && !showPairingPanel && !isWeChatApproved ? (
         isEmail &&
         (effectiveRequest.action === "create" ||
           (effectiveRequest.action === "update" && Boolean(effectiveRequest.update?.updateCredentials))) ? (
@@ -730,9 +654,7 @@ export function BotTriggerRequestCard({
                   {[
                     safeConnectedEmail,
                     safeConnectedMachine
-                      ? m.community_bots_trigger_subtitle_via_machine({
-                          machine: safeConnectedMachine,
-                        })
+                      ? m.community_bots_trigger_subtitle_via_machine({ machine: safeConnectedMachine })
                       : null,
                     formatEmailOutboundPolicyLabel(
                       matchedDecision?.webhook?.outboundPolicy ??
@@ -747,21 +669,7 @@ export function BotTriggerRequestCard({
             </div>
           ) : isOwner && triggerId ? (
             <div className="space-y-3 pt-1">
-              <EmailAccountCredentialInputs
-                idPrefix={`${idPrefix}-post-email`}
-                accountEmail={emailAddress}
-                appPassword={emailAppPassword}
-                onAccountEmailChange={setEmailAddress}
-                onAppPasswordChange={setEmailAppPassword}
-                isEdit={false}
-                alreadyConnected={false}
-                disabled={connectEmail.isPending}
-                compact
-                testIds={{
-                  accountEmail: tid.botTriggerEmailAddressInput,
-                  appPassword: tid.botTriggerEmailAppPasswordInput,
-                }}
-              />
+              {renderEmailInputs("post-email", false, connectEmail.isPending)}
               {postEmailConnectError ? (
                 <p role="alert" className="wrap-anywhere text-xs text-destructive">
                   {postEmailConnectError}
@@ -772,9 +680,7 @@ export function BotTriggerRequestCard({
                 size="sm"
                 className="h-9 sm:h-8"
                 disabled={connectEmail.isPending}
-                onClick={() => {
-                  void handlePostEmailConnect()
-                }}
+                onClick={() => { void handlePostEmailConnect() }}
               >
                 {connectEmail.isPending
                   ? m.community_machines_state_connecting()
@@ -789,85 +695,9 @@ export function BotTriggerRequestCard({
             </div>
           )
         ) : (
-          <div className="pt-1 text-xs text-muted-foreground">
-            {effectiveRequest.action === "delete"
-              ? m.community_social_bot_trigger_removed()
-              : effectiveRequest.action === "allow_sender"
-                ? effectiveRequest.result?.added === false
-                  ? m.community_social_bot_trigger_sender_already_allowed()
-                  : m.community_social_bot_trigger_sender_added()
-                : effectiveRequest.action === "update"
-                  ? m.community_social_bot_trigger_changes_applied()
-                  : m.community_social_bot_trigger_connection_ready()}
-          </div>
+          <div className="pt-1 text-xs text-muted-foreground">{approvedSummaryCopy(effectiveRequest)}</div>
         )
       ) : null}
-    </article>
-  )
-
-  return (
-    <section
-      className="flex w-full max-w-100 min-w-0 flex-col gap-2"
-      aria-label={m.community_social_bot_trigger_request_aria()}
-      data-testid={tid.botTriggerRequestCard}
-      data-message-interactive-surface=""
-      data-request-status={effectiveRequest.status}
-      data-request-action={effectiveRequest.action}
-    >
-      {actionable ? (
-        <form
-          className="flex flex-col gap-2"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault()
-            void handleApprove()
-          }}
-        >
-          {cardBody}
-          {displayError ? (
-            <p role="alert" className="wrap-anywhere text-sm text-destructive">
-              {displayError}
-            </p>
-          ) : null}
-          <div className="flex justify-start gap-2" aria-busy={isBusy}>
-            <Button
-              type="submit"
-              size="default"
-              variant={effectiveRequest.action === "delete" ? "destructive" : "default"}
-              disabled={isBusy}
-              data-testid={tid.botTriggerApprove}
-            >
-              {approveButtonLabel(
-                effectiveRequest,
-                connectEmail.isPending || (decide.isPending && decide.variables?.decision === "approve"),
-              )}
-            </Button>
-            <Button
-              type="button"
-              size="default"
-              variant="ghost"
-              disabled={isBusy}
-              data-testid={tid.botTriggerDecline}
-              onClick={() => {
-                void handleDecline()
-              }}
-            >
-              {decide.isPending && decide.variables?.decision === "decline"
-                ? m.community_social_request_declining()
-                : m.community_social_request_decline()}
-            </Button>
-          </div>
-        </form>
-      ) : (
-        <>
-          {cardBody}
-          {pending ? (
-            <p role="status" className="text-xs font-medium text-muted-foreground">
-              {m.community_social_waiting_bot_owner_approval()}
-            </p>
-          ) : null}
-        </>
-      )}
-    </section>
+    </OwnerApprovalCardShell>
   )
 }

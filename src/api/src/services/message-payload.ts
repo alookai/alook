@@ -22,6 +22,7 @@ import {
 import { queries, type Database, type MessageAuthorRole } from "@alook/shared/db"
 import { OWNER_MESSAGE_AUTH_EMBED_KIND, type OwnerMessageAuthInput } from "@alook/shared/owner-auth"
 import { groupAttachments, groupReactions, projectMessageWireType } from "./member-dto"
+import { hydrateDmApprovalCards } from "./owner-approval"
 
 export type ApiReactionSummary = NonNullable<CommunityMessageResource["reactions"]>[number]
 
@@ -204,9 +205,7 @@ export async function hydrateMessageCardSidecars(
 
   const [
     approvalByMessageId,
-    botCreationByMessageId,
-    serverSetupByMessageId,
-    botTriggerByMessageId,
+    approvalCards,
     fetchedRespondedByMessageId,
     fetchedDismissedQuestionIds,
   ] = await Promise.all([
@@ -215,15 +214,7 @@ export async function hydrateMessageCardSidecars(
         Map<string, FriendApprovalPayload>
       >,
     ),
-    hydrateIfAny(idsFor(includeApprovalCards, (r) => r.type === "bot_creation_request"), (ids) =>
-      queries.communityBotCreation.hydrateCreationRequestsForDmMessages(db, ids, userId),
-    ),
-    hydrateIfAny(idsFor(includeApprovalCards, (r) => r.type === "server_setup_request"), (ids) =>
-      queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages(db, ids, userId),
-    ),
-    hydrateIfAny(idsFor(includeApprovalCards, (r) => r.type === "bot_trigger_request"), (ids) =>
-      queries.communityBotTriggerRequest.hydrateBotTriggerRequestsForDmMessages(db, ids, userId),
-    ),
+    hydrateDmApprovalCards(db, rows, userId, includeApprovalCards),
     hydrateIfAny(missingQuestionIds, async (ids) => {
       if (options.singleChannelId !== undefined) {
         const found = await queries.communityMessage.listReplierUserIdsByReplyTargets(
@@ -255,9 +246,7 @@ export async function hydrateMessageCardSidecars(
 
   return {
     approvalByMessageId,
-    botCreationByMessageId,
-    serverSetupByMessageId,
-    botTriggerByMessageId,
+    ...approvalCards,
     respondedUserIdsByMessageId: prefetchedResponders
       ? missingQuestionIds.length > 0
         ? new Map([...prefetchedResponders, ...fetchedRespondedByMessageId])

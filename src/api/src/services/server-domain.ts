@@ -1,11 +1,8 @@
 import {
-  formatHandle,
   isReservedServerName,
   isUniqueConstraintError,
-  makeRuntimeConfig,
   MAX_SERVER_DESCRIPTION_LENGTH,
   MAX_SERVER_NAME_LENGTH,
-  resolveModelConfig,
   ROLES,
   slugify,
   WS_EVENTS,
@@ -14,9 +11,8 @@ import {
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { projectMemberJoinMember } from "./actor-egress"
-import { pushBotEventToMachine } from "./bot-push"
 import { broadcastToUserSafe, fanOutToServerMembers, type ApiFanoutDeps } from "./fanout"
-import { generateApiId } from "./member-dto"
+import { wakeBotWithPrompt } from "./owner-approval"
 
 export interface ApiBotIdentity {
   id: string
@@ -246,51 +242,22 @@ export async function completeServerSetupApproval(
     }),
   )
 
-  try {
-    const wakeContext = await queries.communityBot.getBotWakeContext(deps.db, requesterId)
-    if (wakeContext.state === "ready") {
-      const channelLines = created.channels
-        .map((ch) => `- ${ch.ref} (${ch.type}, ${ch.visibility})`)
-        .join("\n")
-      const prompt = [
-        `Your owner approved creating server /${created.handle}.`,
-        "",
-        "Created channels:",
-        channelLines,
-        "",
-        "You can now greet your owner or start work in the relevant channel(s).",
-      ].join("\n")
-      await pushBotEventToMachine(deps.env, wakeContext.machineId, {
-        type: "agent:event",
-        agentId: requesterId,
-        config: makeRuntimeConfig({
-          runtime: wakeContext.runtime,
-          model: resolveModelConfig(wakeContext.modelName),
-          reasoningEffort: wakeContext.reasoningEffort ?? undefined,
-          runtimeConfigRevision: wakeContext.runtimeConfigRevision,
-          agentName: wakeContext.name,
-          agentHandle: `@${formatHandle(wakeContext.name, wakeContext.discriminator)}`,
-        }),
-        launchId: generateApiId(),
-        prompt,
-      })
-    }
-  } catch {
-    // Best-effort wake; the server is already created and visible to the owner.
-  }
-}
-
-export function formatServerSetupFailure(
-  error: unknown,
-  context: Record<string, unknown> = {},
-): Response {
-  if (error instanceof queries.communityServerSetup.ServerSetupError) {
-    return Response.json(
-      { error: error.message, code: error.code, ...error.details, ...context },
-      { status: error.status },
-    )
-  }
-  throw error
+  const channelLines = created.channels
+    .map((ch) => `- ${ch.ref} (${ch.type}, ${ch.visibility})`)
+    .join("\n")
+  await wakeBotWithPrompt(
+    deps.env,
+    deps.db,
+    requesterId,
+    [
+      `Your owner approved creating server /${created.handle}.`,
+      "",
+      "Created channels:",
+      channelLines,
+      "",
+      "You can now greet your owner or start work in the relevant channel(s).",
+    ].join("\n"),
+  )
 }
 
 function joinHandles(handles: string[]): string {

@@ -1,6 +1,6 @@
 "use client"
 
-import { useQueryClient } from "@tanstack/react-query"
+import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { z } from "zod"
 import {
   BotImQrStartResponseSchema,
@@ -22,6 +22,7 @@ import {
   type EmailSendApprovalEmbed,
 } from "@alook/shared"
 import { completeCommunityPublication, publishCommunityMessageFields } from "@/lib/community-db/sync"
+import type { ApiRequestOptions } from "@/lib/api/client"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { withOwnerSign, type OwnerSignSpec } from "@/lib/owner-auth/egress-stub"
@@ -33,13 +34,11 @@ import {
   buildImQrSignSpec,
   isToggleOnlyImPatch,
 } from "../im-policy-sign"
-import {
-  resolveBotForOwnerSign,
-  resolveBotWebhookForOwnerSign,
-} from "../resolve-bot-sign-meta"
+import { resolveBotForOwnerSign, resolveBotWebhookForOwnerSign } from "../resolve-bot-sign-meta"
 import { useCommunityCommandMutation } from "../use-community-command-mutation"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { webSdk } from "@/lib/alook-sdk"
+import { useOwnerApprovalDecision } from "./owner-approval"
 
 const BotTriggerDecisionResponseSchema = z.object({
   botTrigger: BotTriggerRequestPayloadSchema,
@@ -60,6 +59,9 @@ export type BotTriggerDecisionMutationInput = BotTriggerDecisionInput & {
   triggerRequest?: BotTriggerRequestPayload
 }
 
+type MutationOrigin = ReturnType<typeof useCommunityMutationOrigin>
+type OriginToken = ReturnType<MutationOrigin["begin"]>["token"]
+
 function buildTriggerDecisionSignSpec(
   decision: BotTriggerDecisionInput["decision"],
   req: BotTriggerRequestPayload | undefined,
@@ -67,77 +69,52 @@ function buildTriggerDecisionSignSpec(
   existing?: BotWebhookSummary,
 ): OwnerSignSpec | null {
   const provider = asImProvider(req?.provider)
-  if (decision !== "approve" || !req || !machineId || !provider) {
-    return null
-  }
-  if (req.action === "delete") {
-    return buildImPolicyControlSpec({
-      botId: req.requesterId, triggerId: req.targetTriggerId ?? undefined,
-      machineId, provider, action: "delete",
-    })
-  }
+  if (decision !== "approve" || !req || !machineId || !provider) return null
+  const base = { botId: req.requesterId, triggerId: req.targetTriggerId ?? undefined, machineId, provider }
+  if (req.action === "delete") return buildImPolicyControlSpec({ ...base, action: "delete" })
   if (req.action === "allow_sender" && req.allowSender?.senderId) {
-    return buildImPolicyControlSpec({
-      botId: req.requesterId, triggerId: req.targetTriggerId ?? undefined,
-      machineId, provider, action: "allow_sender", senderId: req.allowSender.senderId,
-    })
+    return buildImPolicyControlSpec({ ...base, action: "allow_sender", senderId: req.allowSender.senderId })
   }
   if (req.action === "update") {
-    return buildImPolicyUpdateSpec({
-      botId: req.requesterId, triggerId: req.targetTriggerId ?? undefined,
-      machineId, provider, existing, patch: (req.update as Record<string, unknown> | undefined) ?? {},
-    })
+    return buildImPolicyUpdateSpec({ ...base, existing, patch: (req.update as Record<string, unknown>) ?? {} })
   }
-  return buildImPolicyControlSpec({
-    botId: req.requesterId, triggerId: req.targetTriggerId ?? undefined,
-    machineId, provider, action: "upsert",
-    fields: (req.create as Record<string, unknown> | undefined) ?? {},
-  })
+  return buildImPolicyControlSpec({ ...base, action: "upsert", fields: (req.create as Record<string, unknown>) ?? {} })
+}
+
+async function runSignedBotCall<T>(
+  ctx: { client: QueryClient; origin: MutationOrigin; original: OriginToken; botId: string },
+  buildSpec: (machineId: string | undefined) => OwnerSignSpec | null,
+  request: (options: ApiRequestOptions) => Promise<unknown>,
+  schema: z.ZodType<T>,
+): Promise<T> {
+  const machineId = (await resolveBotForOwnerSign(ctx.client, ctx.botId))?.machineId
+  ctx.origin.assert(ctx.original)
+  const spec = buildSpec(machineId)
+  const raw = await ctx.origin.runWith(ctx.original, (options) => request(withOwnerSign(options, spec)))
+  const parsed = schema.parse(raw)
+  ctx.origin.assert(ctx.original)
+  return parsed
 }
 
 export function useBotTriggerDecision() {
-  const origin = useCommunityMutationOrigin()
-  const client = useQueryClient()
-  return useCommunityCommandMutation<
-    BotTriggerDecisionResponse,
-    Error,
-    BotTriggerDecisionMutationInput
-  >(origin, {
+  return useOwnerApprovalDecision<BotTriggerDecisionMutationInput, BotTriggerDecisionResponse>({
     mutationKey: ["community", "bot-trigger", "decision"],
-    retry: false,
-    mutationFn: async ({
-      requestId,
-      messageId,
-      decision,
-      triggerRequest,
-      signingSecret,
-      botToken,
-      feishuAppId,
-      feishuAppSecret,
-      feishuVerificationToken,
-      feishuEncryptKey,
-      original,
-    }) => {
-      const payload = BotTriggerDecisionSchema.parse({
-        decision,
-        ...(signingSecret !== undefined ? { signingSecret } : {}),
-        ...(botToken !== undefined ? { botToken } : {}),
-        ...(feishuAppId !== undefined ? { feishuAppId } : {}),
-        ...(feishuAppSecret !== undefined ? { feishuAppSecret } : {}),
-        ...(feishuVerificationToken !== undefined ? { feishuVerificationToken } : {}),
-        ...(feishuEncryptKey !== undefined ? { feishuEncryptKey } : {}),
-      })
+    decide: async (
+      { requestId, messageId: _messageId, triggerRequest, original, resources: _resources, ...decisionInput },
+      { client, origin },
+    ) => {
+      const payload = BotTriggerDecisionSchema.parse(decisionInput)
       let existingTrigger: BotWebhookSummary | undefined
-      const signReq = decision === "approve" && triggerRequest && asImProvider(triggerRequest.provider)
-        ? triggerRequest
-        : null
+      const signReq =
+        payload.decision === "approve" && triggerRequest && asImProvider(triggerRequest.provider)
+          ? triggerRequest
+          : null
       const triggerMachineId = signReq
         ? (await resolveBotForOwnerSign(client, signReq.requesterId))?.machineId
         : undefined
       origin.assert(original)
       if (signReq && triggerMachineId && signReq.action === "update" && signReq.targetTriggerId) {
-        const isToggleOnly = isToggleOnlyImPatch(signReq.update as Record<string, unknown> | undefined)
-        if (!isToggleOnly) {
+        if (!isToggleOnlyImPatch(signReq.update as Record<string, unknown> | undefined)) {
           existingTrigger = await resolveBotWebhookForOwnerSign(
             client,
             signReq.requesterId,
@@ -150,38 +127,25 @@ export function useBotTriggerDecision() {
           origin.assert(original)
         }
       }
-      const spec = buildTriggerDecisionSignSpec(decision, triggerRequest, triggerMachineId, existingTrigger)
-      const raw = await origin.runWith(
-        original,
-        (options) => webSdk.bots.decideTriggerRequest(requestId, payload, withOwnerSign(options, spec)),
+      const spec = buildTriggerDecisionSignSpec(payload.decision, triggerRequest, triggerMachineId, existingTrigger)
+      const raw = await origin.runWith(original, (options) =>
+        webSdk.bots.decideTriggerRequest(requestId, payload, withOwnerSign(options, spec)),
       )
-      const parsed = BotTriggerDecisionResponseSchema.parse(raw)
-      if (parsed.botTrigger.requestId !== requestId) {
-        throw new Error("The request changed. Reload this conversation before trying again.")
+      const response = BotTriggerDecisionResponseSchema.parse(raw)
+      const v26Trigger = V26BotTriggerRequestPayloadSchema.safeParse(response.botTrigger)
+      return {
+        response,
+        requestId: response.botTrigger.requestId,
+        status: response.botTrigger.status,
+        fields: v26Trigger.success
+          ? { botTrigger: v26Trigger.data }
+          : { embeds: [{ kind: "bot_trigger_request", payload: response.botTrigger }] },
       }
-      origin.assert(original)
-      const v26Trigger = V26BotTriggerRequestPayloadSchema.safeParse(parsed.botTrigger)
-      await completeCommunityPublication(client, () =>
-        publishCommunityMessageFields(
-          client,
-          messageId,
-          v26Trigger.success
-            ? { botTrigger: v26Trigger.data }
-            : { embeds: [{ kind: "bot_trigger_request", payload: parsed.botTrigger }] },
-          { token: original },
-        ),
-      )
-      return parsed
     },
-    onSuccess: ({ botTrigger }) => {
-      if (botTrigger.status === "approved") {
-        void client
-          .invalidateQueries({
-            queryKey: communityKeys.botWebhooks(botTrigger.requesterId),
-            exact: true,
-          })
-          .catch(() => undefined)
-      }
+    onApproved: ({ botTrigger }, { client }) => {
+      void client
+        .invalidateQueries({ queryKey: communityKeys.botWebhooks(botTrigger.requesterId), exact: true })
+        .catch(() => undefined)
     },
   })
 }
@@ -210,14 +174,11 @@ function useBotWebhookPatchMutation<TInput extends { triggerId: string }>(
     },
     onSuccess: (updated) => {
       const queryKey = communityKeys.botWebhooks(botId)
-      client.setQueryData<{ webhooks: BotWebhookSummary[] }>(queryKey, (current) => {
-        if (!current) return undefined
-        return {
-          webhooks: current.webhooks.map((item) =>
-            item.id === updated.webhook.id ? updated.webhook : item,
-          ),
-        }
-      })
+      client.setQueryData<{ webhooks: BotWebhookSummary[] }>(queryKey, (current) =>
+        current
+          ? { webhooks: current.webhooks.map((item) => (item.id === updated.webhook.id ? updated.webhook : item)) }
+          : undefined,
+      )
       void client.invalidateQueries({ queryKey, exact: true }).catch(() => undefined)
     },
   })
@@ -242,30 +203,18 @@ export function useBotTriggerRefreshPairingCode(botId: string) {
 export function useBotTriggerStartImQr(botId: string) {
   const origin = useCommunityMutationOrigin()
   const client = useQueryClient()
-  return useCommunityCommandMutation<
-    BotImQrStartResponse,
-    Error,
-    { triggerId: string }
-  >(origin, {
+  return useCommunityCommandMutation<BotImQrStartResponse, Error, { triggerId: string }>(origin, {
     mutationKey: ["community", "bot-trigger", "start-im-qr", botId],
     retry: false,
-    mutationFn: async ({ triggerId, original }) => {
-      const machineId = (await resolveBotForOwnerSign(client, botId))?.machineId
-      origin.assert(original)
-      const spec = buildImQrSignSpec(botId, triggerId, machineId)
-      const raw = await origin.runWith(
-        original,
-        (options) => webSdk.bots.startImQr(botId, triggerId, withOwnerSign(options, spec)),
-      )
-      const started = BotImQrStartResponseSchema.parse(raw)
-      origin.assert(original)
-      return started
-    },
+    mutationFn: ({ triggerId, original }) =>
+      runSignedBotCall(
+        { client, origin, original, botId },
+        (machineId) => buildImQrSignSpec(botId, triggerId, machineId),
+        (options) => webSdk.bots.startImQr(botId, triggerId, options),
+        BotImQrStartResponseSchema,
+      ),
     onMutate: ({ triggerId }) => {
-      void client.cancelQueries({
-        queryKey: communityKeys.botImQrStatus(botId, triggerId),
-        exact: true,
-      })
+      void client.cancelQueries({ queryKey: communityKeys.botImQrStatus(botId, triggerId), exact: true })
     },
     onSuccess: async (started, { triggerId }) => {
       const qrKey = communityKeys.botImQrStatus(botId, triggerId)
@@ -287,31 +236,18 @@ export function useBotTriggerStartImQr(botId: string) {
 export function useBotTriggerConnectEmail(botId: string) {
   const origin = useCommunityMutationOrigin()
   const client = useQueryClient()
-  return useCommunityCommandMutation<
-    EmailConnectResult,
-    Error,
-    { triggerId: string } & EmailConnectRequest
-  >(origin, {
+  return useCommunityCommandMutation<EmailConnectResult, Error, { triggerId: string } & EmailConnectRequest>(origin, {
     mutationKey: ["community", "bot-trigger", "connect-email", botId],
     retry: false,
-    mutationFn: async ({ triggerId, accountEmail, appPassword, original }) => {
-      const machineId = (await resolveBotForOwnerSign(client, botId))?.machineId
-      origin.assert(original)
-      const spec = buildEmailConnectSignSpec(botId, triggerId, machineId, accountEmail)
-      const raw = await origin.runWith(
-        original,
-        (options) => webSdk.bots.connectEmailTrigger(
-          botId, triggerId, { accountEmail, appPassword }, withOwnerSign(options, spec),
-        ),
-      )
-      const result = EmailConnectResultSchema.parse(raw)
-      origin.assert(original)
-      return result
-    },
+    mutationFn: ({ triggerId, accountEmail, appPassword, original }) =>
+      runSignedBotCall(
+        { client, origin, original, botId },
+        (machineId) => buildEmailConnectSignSpec(botId, triggerId, machineId, accountEmail),
+        (options) => webSdk.bots.connectEmailTrigger(botId, triggerId, { accountEmail, appPassword }, options),
+        EmailConnectResultSchema,
+      ),
     onSuccess: () => {
-      void client
-        .invalidateQueries({ queryKey: communityKeys.botWebhooks(botId), exact: true })
-        .catch(() => undefined)
+      void client.invalidateQueries({ queryKey: communityKeys.botWebhooks(botId), exact: true }).catch(() => undefined)
     },
   })
 }
@@ -336,40 +272,38 @@ export function useEmailSendApprovalDecision(botId: string) {
     mutationKey: ["community", "email-send-approval", "decide", botId],
     retry: false,
     mutationFn: async ({ embed, messageId, decision, original }) => {
-      const payload = EmailSendApprovalDecideRequestSchema.parse({
-        decision,
-        digest: embed.digest,
-        messageId,
-      })
-      const machineId = (await resolveBotForOwnerSign(client, botId))?.machineId
-      origin.assert(original)
-      const spec: OwnerSignSpec | null = machineId
-        ? {
-          kind: "control", scope: "email:approve_send", machineId,
-          payload: {
-            type: "email:approve_send", botId, approvalId: embed.approvalId, decision,
-            digest: embed.digest.trim().toLowerCase(),
-          },
-        }
-        : null
-      let raw: unknown
+      const payload = EmailSendApprovalDecideRequestSchema.parse({ decision, digest: embed.digest, messageId })
+      const publishEmbed = (next: EmailSendApprovalEmbed) =>
+        completeCommunityPublication(client, () =>
+          publishCommunityMessageFields(client, messageId, { embeds: [next] }, { token: original }),
+        )
+      let parsed: EmailSendApprovalDecideResponse
       try {
-        raw = await origin.runWith(
-          original,
-          (options) => webSdk.bots.decideEmailApproval(botId, embed.approvalId, payload, withOwnerSign(options, spec)),
+        parsed = await runSignedBotCall(
+          { client, origin, original, botId },
+          (machineId) =>
+            machineId
+              ? {
+                  kind: "control",
+                  scope: "email:approve_send",
+                  machineId,
+                  payload: {
+                    type: "email:approve_send",
+                    botId,
+                    approvalId: embed.approvalId,
+                    decision,
+                    digest: embed.digest.trim().toLowerCase(),
+                  },
+                }
+              : null,
+          (options) => webSdk.bots.decideEmailApproval(botId, embed.approvalId, payload, options),
+          EmailSendApprovalDecideResponseSchema,
         )
       } catch (err) {
         if (err instanceof ApiError && err.status === 410) {
           try {
             origin.assert(original)
-            await completeCommunityPublication(client, () =>
-              publishCommunityMessageFields(
-                client,
-                messageId,
-                { embeds: [{ ...embed, status: "expired" }] },
-                { token: original },
-              ),
-            )
+            await publishEmbed({ ...embed, status: "expired" })
           } catch {
             // Origin invalidated; skip local write.
           }
@@ -385,25 +319,12 @@ export function useEmailSendApprovalDecision(botId: string) {
         }
         throw err
       }
-      const parsed = EmailSendApprovalDecideResponseSchema.parse(raw)
-      origin.assert(original)
-      await completeCommunityPublication(client, () =>
-        publishCommunityMessageFields(
-          client,
-          messageId,
-          {
-            embeds: [
-              {
-                ...embed,
-                status: parsed.status,
-                decidedAt: new Date().toISOString(),
-                sentMessageId: parsed.messageId ?? null,
-              },
-            ],
-          },
-          { token: original },
-        ),
-      )
+      await publishEmbed({
+        ...embed,
+        status: parsed.status,
+        decidedAt: new Date().toISOString(),
+        sentMessageId: parsed.messageId ?? null,
+      })
       return parsed
     },
   })

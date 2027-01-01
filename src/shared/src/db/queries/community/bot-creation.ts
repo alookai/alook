@@ -1,24 +1,56 @@
-import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm"
+import { and, eq, exists } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import type { Database } from "../.."
 import { communityBotCreationRequest as requests } from "../../bot-creation-schema"
-import { communityMessage } from "../../community-schema"
 import { communityMachine } from "../../community-machine-schema"
-import { user } from "../../schema"
-import { BotCreationError, resolveBotCreationConfiguration, BotCreationPayloadSchema, type BotCreationItem, type BotCreationPayload, type BotCreationProposal, type BotCreationSubmit } from "../../../community/bot-creation"
-import { buildBotCreationStatements, getMachineForOwner, isBotEntitlementLimitError } from "./bot"
-import { getBotCapacitySummary } from "../product-plan"
-import { resolveOwnerDmOrThreadTarget } from "./dm"
-import { createMessage } from "./message"
-import { computeDiscriminator } from "../../../lib/discriminator"
-import { withUniqueDiscriminator } from "../user"
-import { jsonTextSet } from "../json-set"
+import {
+  BotCreationError,
+  BotCreationPayloadSchema,
+  resolveBotCreationConfiguration,
+  type BotCreationItem,
+  type BotCreationPayload,
+  type BotCreationProposal,
+  type BotCreationSubmit,
+} from "../../../community/bot-creation"
 import { assertValidBotCreationTransition, canTransitionBotCreation } from "../../../community/state-machines"
 import type { OwnerAuthEnvelope } from "../../../contracts/owner-auth-contract"
+import { computeDiscriminator } from "../../../lib/discriminator"
+import { getBotCapacitySummary } from "../product-plan"
+import { withUniqueDiscriminator } from "../user"
+import { buildBotCreationStatements, getMachineForOwner, isBotEntitlementLimitError } from "./bot"
+import {
+  assertApprovalActors,
+  buildValidActorsExists,
+  createOwnerApprovalOps,
+  liveMessageExists,
+} from "./owner-approval-kernel"
 
 export { BotCreationError } from "../../../community/bot-creation"
 
-export async function validateBotConfigurations(db: Database, ownerId: string, bots: readonly Pick<BotCreationProposal, "machineId" | "backendId" | "model" | "reasoningEffort">[]) {
+export function projectCreationRequest(row: typeof requests.$inferSelect): BotCreationPayload {
+  return BotCreationPayloadSchema.parse({
+    requestId: row.id, status: row.status, requesterId: row.requesterId, ownerUserId: row.ownerId,
+    createdAt: row.createdAt, resolvedAt: row.resolvedAt, bots: row.bots,
+  })
+}
+
+const ops = createOwnerApprovalOps({
+  table: requests,
+  entity: "bot_creation",
+  allowOwnerAsRequester: true,
+  notFoundMessage: "Creation request not found",
+  ErrorClass: BotCreationError,
+  project: projectCreationRequest,
+})
+
+export const getCreationRequest = ops.get
+export const hydrateCreationRequestsForDmMessages = ops.hydrate
+
+export async function validateBotConfigurations(
+  db: Database,
+  ownerId: string,
+  bots: readonly Pick<BotCreationProposal, "machineId" | "backendId" | "model" | "reasoningEffort">[],
+) {
   const machines = new Map<string, Awaited<ReturnType<typeof getMachineForOwner>>>()
   const resolved = []
   for (const [index, bot] of bots.entries()) {
@@ -41,61 +73,36 @@ export async function validateBotConfigurations(db: Database, ownerId: string, b
 async function assertCapacity(db: Database, ownerId: string, required: number) {
   const capacity = await getBotCapacitySummary(db, ownerId)
   const available = Math.max(0, capacity.limit - capacity.ownedCount)
-  if (available < required) throw new BotCreationError("BOT_LIMIT_REACHED", "Not enough bot slots for this request", 409, { required, available, plan: capacity.plan.id, limit: capacity.limit, ownedCount: capacity.ownedCount, activeCount: capacity.activeCount })
+  if (available < required) {
+    throw new BotCreationError("BOT_LIMIT_REACHED", "Not enough bot slots for this request", 409, {
+      required, available, plan: capacity.plan.id, limit: capacity.limit,
+      ownedCount: capacity.ownedCount, activeCount: capacity.activeCount,
+    })
+  }
 }
 
-async function assertRequester(db: Database, ownerId: string, requesterId: string) {
-  const owners = await db.select({ id: user.id }).from(user).where(and(eq(user.id, ownerId), eq(user.isBot, false), isNull(user.deletedAt)))
-  if (!owners.length) throw new BotCreationError("REQUESTER_UNAVAILABLE", "Requesting bot or owner is unavailable", 409)
-  if (requesterId === ownerId) return
-  const rows = await db.select({ id: user.id }).from(user).where(and(eq(user.id, requesterId), eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt)))
-  if (!rows.length) throw new BotCreationError("REQUESTER_UNAVAILABLE", "Requesting bot or owner is unavailable", 409)
-}
-
-export function projectCreationRequest(row: typeof requests.$inferSelect): BotCreationPayload {
-  return BotCreationPayloadSchema.parse({ requestId: row.id, status: row.status, requesterId: row.requesterId, ownerUserId: row.ownerId,
-    createdAt: row.createdAt, resolvedAt: row.resolvedAt, bots: row.bots })
-}
-
-export async function getCreationRequest(db: Database, requestId: string, scope: { ownerId: string } | { requesterId: string }) {
-  const rows = await db
-    .select({ request: requests })
-    .from(requests)
-    .innerJoin(communityMessage, and(eq(communityMessage.id, requests.messageId), isNull(communityMessage.deletedAt)))
-    .where(and(eq(requests.id, requestId), "ownerId" in scope ? eq(requests.ownerId, scope.ownerId) : eq(requests.requesterId, scope.requesterId)))
-    .limit(1)
-  return rows[0]?.request ?? null
-}
-
-
-export async function submitCreationRequest(
+export function submitCreationRequest(
   db: Database,
   ownerId: string,
   requesterId: string,
   input: BotCreationSubmit,
 ) {
-  const existing = await getCreationRequest(db, input.requestId, { requesterId })
-  if (existing) return { row: existing, isNew: false }
-  await assertRequester(db, ownerId, requesterId)
-  await assertCapacity(db, ownerId, input.bots.length)
-  const configured = await validateBotConfigurations(db, ownerId, input.bots)
-  const bots: BotCreationItem[] = input.bots.map((bot, index) => ({ ...bot, itemId: nanoid(), description: bot.description ?? "", model: bot.model ?? null,
-    reasoningEffort: configured[index]!.reasoningEffort, machineName: configured[index]!.machine.displayName,
-    createdBot: null }))
-  const targetChannelId = await resolveOwnerDmOrThreadTarget(db, ownerId, requesterId, input.targetChannelId)
-  if (!targetChannelId) {
-    throw new BotCreationError("INVALID_TARGET_CHANNEL", "Target channel must be your owner DM or one of its threads", 403)
-  }
-  const messageId = nanoid()
-  const row: typeof requests.$inferInsert = { id: input.requestId, requesterId, ownerId, channelId: targetChannelId, messageId, status: "pending", bots, createdAt: new Date().toISOString(), resolvedAt: null, decisionNonce: null }
-  try {
-    await createMessage(db, { id: messageId, authorId: requesterId, authorKind: "bot", channelId: targetChannelId, content: `Request to create ${bots.length} bot${bots.length === 1 ? "" : "s"}`, type: "bot_creation_request", clientNonce: `bot-creation:${input.requestId}`, skipAuthorWatermark: requesterId === ownerId, extraStatements: [db.insert(requests).values(row)] })
-  } catch (error) {
-    const winner = await getCreationRequest(db, input.requestId, { requesterId })
-    if (winner) return { row: winner, isNew: false }
-    throw error
-  }
-  return { row: (await getCreationRequest(db, input.requestId, { requesterId }))!, isNew: true }
+  return ops.submit(db, {
+    ownerId, requesterId, requestId: input.requestId, targetChannelId: input.targetChannelId,
+    targetMode: "dm_or_thread", messageType: "bot_creation_request", clientNoncePrefix: "bot-creation",
+    authorKind: "bot",
+    prepare: async () => {
+      await assertCapacity(db, ownerId, input.bots.length)
+      const configured = await validateBotConfigurations(db, ownerId, input.bots)
+      return input.bots.map((bot, index): BotCreationItem => ({
+        ...bot, itemId: nanoid(), description: bot.description ?? "", model: bot.model ?? null,
+        reasoningEffort: configured[index]!.reasoningEffort,
+        machineName: configured[index]!.machine.displayName, createdBot: null,
+      }))
+    },
+    buildRow: (base, bots) => ({ ...base, bots }),
+    summarize: (bots) => `Request to create ${bots.length} bot${bots.length === 1 ? "" : "s"}`,
+  })
 }
 
 export async function decideCreationRequest(
@@ -105,86 +112,80 @@ export async function decideCreationRequest(
   decision: "approve" | "decline",
   options?: { profileOwnerAuthByBotId?: Readonly<Record<string, OwnerAuthEnvelope>> },
 ) {
-  const row = await getCreationRequest(db, requestId, { ownerId })
+  if (decision === "decline") return ops.decline(db, ownerId, requestId)
+  const row = await ops.get(db, requestId, { ownerId })
   if (!row) throw new BotCreationError("REQUEST_NOT_FOUND", "Creation request not found", 404)
-  const targetStatus = decision === "decline" ? "declined" : "approved"
-  if (!canTransitionBotCreation(row.status, targetStatus)) return { row, changed: false }
-  assertValidBotCreationTransition("pending", targetStatus)
-  const liveMessage = exists(db.select({ id: communityMessage.id }).from(communityMessage).where(and(eq(communityMessage.id, row.messageId), isNull(communityMessage.deletedAt))))
-  const pending = and(eq(requests.id, requestId), eq(requests.ownerId, ownerId), eq(requests.status, "pending"), liveMessage)
+  if (!canTransitionBotCreation(row.status, "approved")) return { row, changed: false }
+  assertValidBotCreationTransition("pending", "approved")
+
   const now = new Date().toISOString()
-  if (decision === "decline") {
-    const changed = await db.update(requests).set({ status: "declined", resolvedAt: now }).where(pending).returning({ id: requests.id })
-    const latest = await getCreationRequest(db, requestId, { ownerId })
-    if (!latest) throw new BotCreationError("REQUEST_NOT_FOUND", "Creation request not found", 404)
-    return { row: latest, changed: changed.length > 0 }
-  }
-  await assertRequester(db, ownerId, row.requesterId)
+  await assertApprovalActors(db, ownerId, row.requesterId, {
+    allowOwnerAsRequester: true,
+    ErrorClass: BotCreationError,
+  })
   await assertCapacity(db, ownerId, row.bots.length)
   const configured = await validateBotConfigurations(db, ownerId, row.bots)
   const decisionNonce = nanoid()
   const ids = row.bots.map((item) => item.itemId)
   const initialSalt = computeDiscriminator(requestId)
+  const { validOwner, validRequester } = buildValidActorsExists(db, ownerId, row.requesterId, true)
+  const claimWhere = and(
+    eq(requests.id, requestId), eq(requests.ownerId, ownerId), eq(requests.status, "pending"),
+    liveMessageExists(db, row.messageId), validOwner, validRequester,
+  )
+  const claimed = ops.approvedGuard(db, ownerId, requestId, decisionNonce)
+
   try {
     return await withUniqueDiscriminator(db, { id: requestId, name: "bot creation request" }, async (salt) => {
-      const bots: BotCreationItem[] = row.bots.map((item, index) => ({ ...item, reasoningEffort: configured[index]!.reasoningEffort,
+      const bots: BotCreationItem[] = row.bots.map((item, index) => ({
+        ...item,
+        reasoningEffort: configured[index]!.reasoningEffort,
         machineName: configured[index]!.machine.displayName,
-        createdBot: { id: ids[index]!, name: item.name, discriminator: salt === initialSalt ? computeDiscriminator(ids[index]!) : computeDiscriminator(`${ids[index]}:${salt}`, salt.length), image: null, avatarVersion: 0 } }))
-      const validOwner = exists(db.select({ id: user.id }).from(user).where(and(eq(user.id, ownerId), eq(user.isBot, false), isNull(user.deletedAt))))
-      const validRequester = row.requesterId === ownerId
-        ? validOwner
-        : exists(db.select({ id: user.id }).from(user).where(and(eq(user.id, row.requesterId), eq(user.ownerUserId, ownerId), eq(user.isBot, true), isNull(user.deletedAt))))
-      const claim = db.update(requests).set({ status: "approved", bots, resolvedAt: now, decisionNonce }).where(and(pending, validOwner, validRequester)).returning({ id: requests.id })
-      const claimed = exists(db.select({ id: requests.id }).from(requests).where(and(eq(requests.id, requestId), eq(requests.ownerId, ownerId), eq(requests.status, "approved"), eq(requests.decisionNonce, decisionNonce))))
+        createdBot: {
+          id: ids[index]!, name: item.name, image: null, avatarVersion: 0,
+          discriminator:
+            salt === initialSalt
+              ? computeDiscriminator(ids[index]!)
+              : computeDiscriminator(`${ids[index]}:${salt}`, salt.length),
+        },
+      }))
+      const claim = db
+        .update(requests)
+        .set({ status: "approved", bots, resolvedAt: now, decisionNonce })
+        .where(claimWhere)
+        .returning({ id: requests.id })
       const statements = bots.flatMap((item) => {
-        const ownedMachine = exists(db.select({ id: communityMachine.id }).from(communityMachine).where(and(eq(communityMachine.id, item.machineId), eq(communityMachine.userId, ownerId), eq(communityMachine.status, "online"))))
+        const ownedMachine = exists(
+          db.select({ id: communityMachine.id }).from(communityMachine).where(
+            and(
+              eq(communityMachine.id, item.machineId),
+              eq(communityMachine.userId, ownerId),
+              eq(communityMachine.status, "online"),
+            ),
+          ),
+        )
         const profileOwnerAuth = options?.profileOwnerAuthByBotId?.[item.createdBot!.id]
         return buildBotCreationStatements(
           db,
           {
-            ownerId,
-            name: item.name,
-            description: item.description,
-            machineId: item.machineId,
-            runtime: item.backendId,
-            modelName: item.model,
-            reasoningEffort: item.reasoningEffort,
+            ownerId, name: item.name, description: item.description, machineId: item.machineId,
+            runtime: item.backendId, modelName: item.model, reasoningEffort: item.reasoningEffort,
             ...(profileOwnerAuth ? { profileOwnerAuth } : {}),
           },
-          {
-            botId: item.createdBot!.id,
-            discriminator: item.createdBot!.discriminator,
-            nowIso: now,
-          },
+          { botId: item.createdBot!.id, discriminator: item.createdBot!.discriminator, nowIso: now },
           and(claimed, ownedMachine),
         )
       })
       const results = await db.batch([claim, ...statements] as never)
-      const latest = await getCreationRequest(db, requestId, { ownerId })
+      const latest = await ops.get(db, requestId, { ownerId })
       if (!latest) throw new BotCreationError("REQUEST_NOT_FOUND", "Creation request not found", 404)
       return { row: latest, changed: (results[0] as Array<{ id: string }>).length > 0 }
     })
   } catch (error) {
-    const winner = await getCreationRequest(db, requestId, { ownerId })
+    const winner = await ops.get(db, requestId, { ownerId })
     if (winner?.status !== "pending" && winner) return { row: winner, changed: false }
     if (isBotEntitlementLimitError(error)) await assertCapacity(db, ownerId, row.bots.length)
     await validateBotConfigurations(db, ownerId, row.bots)
     throw error
   }
-}
-
-export async function hydrateCreationRequestsForDmMessages(db: Database, messageIds: string[], viewerId: string) {
-  if (!messageIds.length) return new Map<string, BotCreationPayload>()
-  // Unary `+` keeps SQLite on the UNIQUE `message_id` index instead of running a
-  // MULTI-INDEX OR scan across the viewer's full owner/requester request history.
-  const rows = await db
-    .select()
-    .from(requests)
-    .where(
-      and(
-        inArray(requests.messageId, jsonTextSet(db, messageIds)),
-        or(sql`+${requests.ownerId} = ${viewerId}`, sql`+${requests.requesterId} = ${viewerId}`),
-      ),
-    )
-  return new Map(rows.map((row) => [row.messageId, projectCreationRequest(row)]))
 }

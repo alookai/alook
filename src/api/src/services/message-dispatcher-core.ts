@@ -14,6 +14,7 @@ import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { createActorEgress } from "./actor-egress"
 import { groupAttachments, runWithRequestMediaEdge } from "./member-dto"
 import { loadApiMessageContext, mapMessageForWs } from "./message-payload"
+import { hydrateDmApprovalCards } from "./owner-approval"
 import { fetchServerOnlineUserIds } from "./presence"
 import type { ApiWsDoEnv } from "./ws-do-client"
 
@@ -564,33 +565,14 @@ export async function hydrateBrowserMessage(
 }> {
   const { message, channel, attachments, clientNonce, replyTargetPromise } = core
   const canHaveApprovalCards = channel.type === "dm" || (channel.type === "thread" && !channel.serverId)
-  const creationRequestPromise =
-    canHaveApprovalCards && message.type === "bot_creation_request"
-      ? queries.communityBotCreation
-          .hydrateCreationRequestsForDmMessages(db, [message.id], message.authorId)
-          .then((map) => map.get(message.id))
-      : Promise.resolve(undefined)
-  const serverSetupRequestPromise =
-    canHaveApprovalCards && message.type === "server_setup_request"
-      ? queries.communityServerSetup
-          .hydrateServerSetupRequestsForDmMessages(db, [message.id], message.authorId)
-          .then((map) => map.get(message.id))
-      : Promise.resolve(undefined)
-  const botTriggerRequestPromise =
-    canHaveApprovalCards && message.type === "bot_trigger_request"
-      ? queries.communityBotTriggerRequest
-          .hydrateBotTriggerRequestsForDmMessages(db, [message.id], message.authorId)
-          .then((map) => map.get(message.id))
-      : Promise.resolve(undefined)
-
-  const [replyTarget, creationRequest, serverSetupRequest, botTriggerRequest, operationId] =
-    await Promise.all([
-      replyTargetPromise,
-      creationRequestPromise,
-      serverSetupRequestPromise,
-      botTriggerRequestPromise,
-      deriveCommunityDeliveryOperationId(message.id),
-    ])
+  const [replyTarget, approvalCards, operationId] = await Promise.all([
+    replyTargetPromise,
+    hydrateDmApprovalCards(db, [{ id: message.id, type: message.type }], message.authorId, canHaveApprovalCards),
+    deriveCommunityDeliveryOperationId(message.id),
+  ])
+  const creationRequest = approvalCards.botCreationByMessageId.get(message.id)
+  const serverSetupRequest = approvalCards.serverSetupByMessageId.get(message.id)
+  const botTriggerRequest = approvalCards.botTriggerByMessageId.get(message.id)
 
   const { relatedContext, resourceAttachments } = await runWithRequestMediaEdge(
     mediaSigningSecret,

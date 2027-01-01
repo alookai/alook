@@ -9117,6 +9117,7 @@
       "candidates": [
         "AllowedSendersList",
         "BotTriggerProposalDetails",
+        "CollapsibleDetails",
         "InstructionBlock",
         "KeyValueRow"
       ],
@@ -9278,6 +9279,24 @@
         }
       ],
       "reason": "The original full dialog reuses a read-only fake invite owned by the preview viewer. InviteFriendRow appearances also exist in AppPeople. Creating invitations, sending messages and production token validity are outside this example."
+    },
+    {
+      "source": "src/web/src/components/community/social/owner-approval-card-shell.tsx",
+      "application": "Web",
+      "candidates": [
+        "Icon",
+        "OwnerApprovalCardHeader",
+        "OwnerApprovalCardShell",
+        "StatusBadge"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--friends-profiles-and-approvals",
+          "region": "Shared shell rendered by BotCreationRequestCard, ServerSetupRequestCard, BotTriggerRequestCard, and EmailSendApprovalCard"
+        }
+      ],
+      "reason": "The authored story mounts all four approval request cards using OwnerApprovalCardShell and OwnerApprovalCardHeader."
     },
     {
       "source": "src/web/src/components/community/social/profile-card-lazy.tsx",

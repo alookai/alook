@@ -34,6 +34,7 @@ import {
   type BotTriggerCategory,
   type BotWebhookProvider,
 } from "./bot-webhook"
+import { OwnerApprovalRequestError, OwnerApprovalStatusSchema } from "./owner-approval"
 
 export const BOT_TRIGGER_REQUEST_BODY_MAX_BYTES = 32 * 1024
 export const BOT_TRIGGER_REQUEST_REASON_MAX = 500
@@ -132,7 +133,11 @@ export const BotTriggerUpdateFieldsSchema = z.strictObject({
   readScope: EmailReadScopeSchema.optional(),
 })
 
-function hasAnyTriggerUpdateField(v: z.infer<typeof BotTriggerUpdateFieldsSchema>): boolean {
+export function hasAnyTriggerUpdateField(
+  v: Partial<z.infer<typeof BotTriggerUpdateFieldsSchema>>,
+  options?: { includeUpdateCredentials?: boolean },
+): boolean {
+  const includeUpdateCredentials = options?.includeUpdateCredentials ?? true
   return (
     v.name !== undefined ||
     v.enabled !== undefined ||
@@ -142,7 +147,7 @@ function hasAnyTriggerUpdateField(v: z.infer<typeof BotTriggerUpdateFieldsSchema
     v.instruction !== undefined ||
     v.requireSecret !== undefined ||
     v.rotateCredentials === true ||
-    v.updateCredentials === true ||
+    (includeUpdateCredentials && v.updateCredentials === true) ||
     v.feishuRegion !== undefined ||
     v.feishuAppId !== undefined ||
     v.accessPolicy !== undefined ||
@@ -292,7 +297,7 @@ export type BotTriggerStoredResult = z.infer<typeof BotTriggerStoredResultSchema
 
 export const V26BotTriggerRequestPayloadSchema = z.strictObject({
   requestId: z.string().min(1),
-  status: z.enum(["pending", "approved", "declined"]),
+  status: OwnerApprovalStatusSchema,
   requesterId: z.string().min(1),
   ownerUserId: z.string().min(1),
   createdAt: z.string().min(1),
@@ -350,17 +355,7 @@ export const BotTriggerDecisionSchema = z.strictObject({
 })
 export type BotTriggerDecisionInput = z.infer<typeof BotTriggerDecisionSchema>
 
-export class BotTriggerRequestError extends Error {
-  constructor(
-    public readonly code: string,
-    message: string,
-    public readonly status: number,
-    public readonly details?: Record<string, unknown>,
-  ) {
-    super(message)
-    this.name = "BotTriggerRequestError"
-  }
-}
+export class BotTriggerRequestError extends OwnerApprovalRequestError {}
 
 export interface BotTriggerProviderCatalogEntry {
   id: BotWebhookProvider

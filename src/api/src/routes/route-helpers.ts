@@ -44,14 +44,14 @@ export function parseLocalMachineIdHeader(headers: Headers): string | undefined 
   return raw
 }
 
-type SafeParseSchema<T> = {
+export type SafeParseSchema<T> = {
   safeParse: (
     input: unknown,
   ) =>
     | { success: true; data: T }
     | {
         success: false
-        error: { issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }> }
+        error: { issues: ReadonlyArray<{ code?: string; path: ReadonlyArray<PropertyKey>; message: string }> }
       }
 }
 

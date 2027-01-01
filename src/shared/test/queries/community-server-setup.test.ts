@@ -166,5 +166,90 @@ describe("server setup requests on real migrated SQLite", () => {
     const after = await getServerSetupRequest(db, row.id, { ownerId: "owner" })
     expect(after?.status).toBe("pending")
     expect(after?.result).toBeNull()
+    expect(after?.decisionNonce).toBeNull()
+  })
+
+  it(
+    "keeps status pending during active claim and blocks concurrent approve/decline with 409",
+    async () => {
+    const { row } = await submitServerSetupRequest(db, "owner", "butler", {
+      requestId: "req-concurrent",
+      name: "RaceHub",
+      reason: "Verify zero half-committed approved-without-server window",
+      channels: [{ name: "general", type: "text" }],
+    })
+
+    // Simulate an in-flight 2-phase claim lease
+    sqlite
+      .prepare("UPDATE community_server_setup_request SET decision_nonce = ? WHERE id = ?")
+      .run("in-flight-nonce", row.id)
+
+    const midFlight = await getServerSetupRequest(db, row.id, { ownerId: "owner" })
+    expect(midFlight?.status).toBe("pending")
+    expect(midFlight?.result).toBeNull()
+
+    await expect(decideServerSetupRequest(db, "owner", row.id, "approve")).rejects.toMatchObject({
+      code: "DECISION_IN_PROGRESS",
+      status: 409,
+    })
+    await expect(decideServerSetupRequest(db, "owner", row.id, "decline")).rejects.toMatchObject({
+      code: "DECISION_IN_PROGRESS",
+      status: 409,
+    })
+
+    // Zero orphan servers created during blocked concurrent calls
+    const servers = sqlite
+      .prepare("SELECT id FROM community_server WHERE owner_id = ?")
+      .all("owner") as Array<{ id: string }>
+    expect(servers).toHaveLength(0)
+
+    // Releasing the lease allows subsequent approve to commit atomically
+    sqlite
+      .prepare("UPDATE community_server_setup_request SET decision_nonce = NULL WHERE id = ?")
+      .run(row.id)
+    const approved = await decideServerSetupRequest(db, "owner", row.id, "approve")
+    expect(approved.changed).toBe(true)
+    expect(approved.row.status).toBe("approved")
+    expect(approved.row.result?.id).toBeTruthy()
+    const createdServer = sqlite
+      .prepare("SELECT id FROM community_server WHERE id = ?")
+      .get(approved.row.result!.id) as { id: string } | undefined
+    expect(createdServer?.id).toBe(approved.row.result!.id)
+  })
+
+  it("aborts batch with 0 orphan servers and 404 if DM card is soft-deleted between claim and finalize", async () => {
+    const { row } = await submitServerSetupRequest(db, "owner", "butler", {
+      requestId: "req-soft-delete-race",
+      name: "GhostHub",
+      reason: "Verify soft-delete between claim and batch leaves 0 orphan servers",
+      channels: [{ name: "general", type: "text" }],
+    })
+
+    // Trigger simulates concurrent soft-delete of the DM card immediately after
+    // the 2-phase claim sets decision_nonce (before the atomic finalize+insert batch).
+    sqlite.exec(`
+      CREATE TRIGGER soft_delete_after_claim
+      AFTER UPDATE OF decision_nonce ON community_server_setup_request
+      WHEN NEW.decision_nonce IS NOT NULL AND NEW.status = 'pending'
+      BEGIN
+        UPDATE community_message SET deleted_at = '2026-01-01T00:00:00Z' WHERE id = NEW.message_id;
+      END;
+    `)
+
+    await expect(decideServerSetupRequest(db, "owner", row.id, "approve")).rejects.toMatchObject({
+      code: "REQUEST_NOT_FOUND",
+      status: 404,
+    })
+
+    const orphanServers = sqlite
+      .prepare("SELECT id FROM community_server WHERE owner_id = ?")
+      .all("owner") as Array<{ id: string }>
+    expect(orphanServers).toHaveLength(0)
+
+    const rawReq = sqlite
+      .prepare("SELECT status, result FROM community_server_setup_request WHERE id = ?")
+      .get(row.id) as { status: string; result: string | null }
+    expect(rawReq.status).toBe("pending")
+    expect(rawReq.result).toBeNull()
   })
 })
