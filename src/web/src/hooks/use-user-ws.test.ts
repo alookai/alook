@@ -3677,4 +3677,30 @@ describe("useUserWs", () => {
       trackSpy.mockRestore()
     }
   })
+
+  it("#6 intercepts community:owner.security_changed before forwarding to onMessage", async () => {
+    const onMessage = vi.fn()
+    const { ws } = await mountAuthenticated(undefined, onMessage)
+    const { onOwnerSecurityChanged } = await import("@/lib/owner-auth/egress-stub")
+    const events: Array<{ rootKeyId: string | null; protectionEnabled: boolean; updatedAt: number }> = []
+    const unsub = onOwnerSecurityChanged((ev) => events.push(ev))
+    try {
+      ws.simulateMessage({
+        type: "community:owner.security_changed",
+        rootKeyId: "K".repeat(22),
+        protectionEnabled: true,
+        updatedAt: 1_760_000_000_000,
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      })
+      expect(events).toEqual([{
+        rootKeyId: "K".repeat(22),
+        protectionEnabled: true,
+        updatedAt: 1_760_000_000_000,
+      }])
+      expect(onMessage).not.toHaveBeenCalled()
+    } finally {
+      unsub()
+      cleanupAllEffects()
+    }
+  })
 })

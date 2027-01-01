@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { CancelledError, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import * as m from "#paraglide/messages"
 import { isDesktop, isTauri } from "@alook/shared/mode"
@@ -11,10 +11,12 @@ import { webInternalTransport } from "@/lib/alook-sdk"
 import { isAbortError } from "@/lib/errors"
 import {
   emitOwnerAuthRequired,
+  getAccountProtectionEnabled,
   getActiveOwnerUserId,
   setAccountProtectionEnabled,
   setDesktopRole,
   setDeviceCertHint,
+  subscribeAccountProtection,
 } from "@/lib/owner-auth/egress-stub"
 import type { StoredDeviceAuthSummary } from "@/lib/owner-auth/device-auth"
 import type { DesktopOwnerStateSnapshot } from "@/lib/owner-auth/owner-signer"
@@ -124,6 +126,54 @@ export async function fetchOwnerSecurityServer(
     }
     return undefined
   })
+}
+
+export type VerifiedOwnerRoot = {
+  readonly rootKeyId: string
+  readonly rootPubKey: string
+}
+
+/**
+ * Resolves the current account's owner root key pair ONLY when server inventory
+ * matches a locally pinned root (Main Computer Keychain or paired device cert in IDB).
+ * Prevents a compromised cloud server from injecting a forged rootPubKey into CLI commands.
+ */
+export async function resolveVerifiedOwnerRoot(
+  qc: QueryClient,
+  viewerId?: string | null,
+): Promise<VerifiedOwnerRoot | null> {
+  const server = await fetchOwnerSecurityServer(qc, viewerId)
+  const rootKeyId = server?.inventory?.rootKeyId?.trim() || null
+  const rootPubKey = server?.inventory?.rootPubKey?.trim() || null
+  if (!rootKeyId || !rootPubKey) return null
+  const [signerMod, deviceMod] = await Promise.all([loadOwnerSigner(), loadDeviceAuth()])
+  const [desktopState, stored] = await Promise.all([
+    signerMod.isDesktopOwnerAuthAvailable() ? signerMod.getDesktopOwnerState().catch(() => null) : null,
+    deviceMod.getStoredDeviceAuth(viewerId ?? undefined).catch(() => null),
+  ])
+  const verified = (
+    desktopState?.isPrimary
+    && desktopState.rootKeyId === rootKeyId
+    && desktopState.rootPubKey === rootPubKey
+  ) || (stored?.cert?.issuerKeyId === rootKeyId && stored.ownerRootPubKey === rootPubKey)
+  return verified ? { rootKeyId, rootPubKey } : null
+}
+
+export function useVerifiedOwnerRoot(viewerId: string | null | undefined, enabled: boolean): VerifiedOwnerRoot | null {
+  const qc = useQueryClient()
+  const protectionEnabled = useSyncExternalStore(
+    subscribeAccountProtection,
+    () => getAccountProtectionEnabled(viewerId) === true,
+    () => false,
+  )
+  const q = useQuery({
+    queryKey: [...communityKeys.ownerSecurityInventory(), "verified-root", viewerId?.trim() || ""],
+    queryFn: () => resolveVerifiedOwnerRoot(qc, viewerId),
+    enabled: enabled && protectionEnabled,
+    staleTime: 60_000,
+    retry: false,
+  })
+  return q.data ?? null
 }
 
 export async function checkLocalCertRevocation(

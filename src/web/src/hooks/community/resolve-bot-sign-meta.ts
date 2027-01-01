@@ -1,4 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
+import {
+  community_machines_owner_protection_check_failed,
+} from "#paraglide/messages/community_machines_owner_protection_check_failed"
 import { BotWebhookListResponseSchema, type BotWebhookSummary } from "@alook/shared"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
@@ -8,6 +11,7 @@ import {
   OwnerEgressDeniedError,
   getAccountProtectionEnabled,
   getActiveOwnerUserId,
+  getPersistedAccountProtectionHint,
   hasAuthorizedDeviceCertHint,
   isOwnerSigningActive,
   setAccountProtectionEnabled,
@@ -45,13 +49,19 @@ export async function resolveColdProtectionRequired(
   const cached = getAccountProtectionEnabled(viewerId)
   if (cached !== undefined) return cached
   const ownerId = viewerId?.trim() || getActiveOwnerUserId()
+  const persisted = getPersistedAccountProtectionHint(ownerId)
+  if (persisted !== undefined) {
+    if (ownerId) void client.query(ownerSecurityServerQueryOptions(ownerId)).catch(() => {})
+    return persisted
+  }
   if (!ownerId && !(isTauri() && isDesktop())) return false
   try {
     const res = await client.query(ownerSecurityServerQueryOptions(ownerId))
     if (!res || typeof res !== "object" || !("inventory" in res)) {
       throw new OwnerEgressDeniedError(
         "OWNER_PROTECTION_CHECK_FAILED",
-        "Unable to confirm device protection status.",
+        community_machines_owner_protection_check_failed(),
+        { userFacing: true },
       )
     }
     const enabled = Boolean(res.inventory?.rootKeyId)
@@ -62,7 +72,8 @@ export async function resolveColdProtectionRequired(
     if (err && typeof err === "object" && (err as { name?: unknown }).name === "AbortError") throw err
     throw new OwnerEgressDeniedError(
       "OWNER_PROTECTION_CHECK_FAILED",
-      err instanceof Error ? err.message : "Unable to confirm device protection status.",
+      community_machines_owner_protection_check_failed(),
+      { userFacing: true },
     )
   }
 }

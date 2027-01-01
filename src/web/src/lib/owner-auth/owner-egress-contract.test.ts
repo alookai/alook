@@ -12,18 +12,27 @@ import { USER_WS_CLIENT_ACTIVITY_EVENT, USER_WS_DESKTOP_ROLE_EVENT } from "@aloo
 import { assertRawTransportAllowed } from "@/lib/alook-sdk"
 import { SRC_ROOT, parseTs, readSource, unwrapTsExpression, walkProductionTs } from "@/test/architecture/ts-scan-utils"
 import {
+  OWNER_ACCOUNT_PROTECTION_HINT_PREFIX,
   OWNER_DEVICE_CERT_HINT_PREFIX,
   OwnerEgressDeniedError,
   USER_WS_EGRESS_POLICY,
   dispatchIncomingOwnerDeviceFrame,
+  dispatchIncomingOwnerSecurityChangedFrame,
   gateUserWsOutboundFrame,
+  getAccountProtectionEnabled,
+  getDesktopRole,
+  getPersistedAccountProtectionHint,
   hasAuthorizedDeviceCertHint,
   needsLazyOwnerSigning,
+  onOwnerSecurityChanged,
   registerIncomingOwnerDeviceDispatcher,
+  rememberActiveOwnerUserId,
   resetOwnerStubForTest,
   sendUserWsFrame,
   setAccountProtectionEnabled,
+  setDesktopRole,
   setDeviceCertHint,
+  syncCrossTabDeviceCertHint,
   withOwnerSign,
   wrapUserWsSender,
 } from "./egress-stub"
@@ -137,6 +146,7 @@ describe("Owner Egress V2 Static & Boot-Bundle Contracts", () => {
     expect(wsSrc).toContain("wrapUserWsSender")
     expect(wsSrc).toContain("setActiveOwnerWsSender")
     expect(wsSrc).toContain("dispatchIncomingOwnerDeviceFrame")
+    expect(wsSrc).toContain("dispatchIncomingOwnerSecurityChangedFrame")
 
     const clientSrc = readSource("lib/api/client.ts")
     expect(clientSrc).toContain('import("@/lib/owner-auth/owner-signer")')
@@ -269,7 +279,55 @@ describe("Owner Egress V2 Static & Boot-Bundle Contracts", () => {
     expect(dispatchIncomingOwnerDeviceFrame({ type: "owner_device:status" })).toBe(true)
     expect(seen).toHaveLength(1)
     expect(dispatchIncomingOwnerDeviceFrame({ type: "other:frame" })).toBe(false)
-    resetOwnerStubForTest()
+
+    // #6 security_changed dispatcher + #11 persisted account protection hint + desktopRole reset + cross-tab sync
+    const memStore = new Map<string, string>()
+    vi.stubGlobal("localStorage", {
+      get length() { return memStore.size },
+      key: (i: number) => [...memStore.keys()][i] ?? null,
+      getItem: (k: string) => memStore.get(k) ?? null,
+      setItem: (k: string, v: string) => { memStore.set(k, v) },
+      removeItem: (k: string) => { memStore.delete(k) },
+    })
+    try {
+      rememberActiveOwnerUserId("u-sec")
+      const changedEvents: Array<{ rootKeyId: string | null; protectionEnabled: boolean; updatedAt: number }> = []
+      const unsubSec = onOwnerSecurityChanged((ev) => changedEvents.push(ev))
+      expect(dispatchIncomingOwnerSecurityChangedFrame({ type: "other:frame" })).toBe(false)
+      expect(dispatchIncomingOwnerSecurityChangedFrame({
+        type: "community:owner.security_changed", rootKeyId: 123, protectionEnabled: true, updatedAt: 1,
+      })).toBe(true)
+      expect(changedEvents).toHaveLength(0)
+      expect(dispatchIncomingOwnerSecurityChangedFrame({
+        type: "community:owner.security_changed", rootKeyId: "R".repeat(22), protectionEnabled: true, updatedAt: 1000,
+      })).toBe(true)
+      expect(changedEvents).toEqual([{ rootKeyId: "R".repeat(22), protectionEnabled: true, updatedAt: 1000 }])
+      expect(getAccountProtectionEnabled("u-sec")).toBe(true)
+      expect(localStorage.getItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}u-sec`)).toBe("1")
+      expect(dispatchIncomingOwnerSecurityChangedFrame({
+        type: "community:owner.security_changed", rootKeyId: null, protectionEnabled: false, updatedAt: 2000,
+      })).toBe(true)
+      expect(getAccountProtectionEnabled("u-sec")).toBe(false)
+      expect(localStorage.getItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}u-sec`)).toBe("0")
+      unsubSec()
+
+      localStorage.setItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}u-cold`, "1")
+      expect(getPersistedAccountProtectionHint("u-cold")).toBe(true)
+      localStorage.setItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}u-cold`, "0")
+      expect(getPersistedAccountProtectionHint("u-cold")).toBe(false)
+      expect(getPersistedAccountProtectionHint(null)).toBeUndefined()
+
+      setDesktopRole("u-sec", "main_computer")
+      expect(getDesktopRole("u-sec")).toBe("main_computer")
+      setDesktopRole("u-sec", null)
+      expect(getDesktopRole("u-sec")).toBeUndefined()
+      setDesktopRole("u-sec", null)
+      syncCrossTabDeviceCertHint("u-sec")
+      syncCrossTabDeviceCertHint(null)
+      resetOwnerStubForTest()
+    } finally {
+      vi.unstubAllGlobals()
+    }
 
     for (const [method, url] of [
       ["POST", "/api/community/channels/ch_1/messages"],

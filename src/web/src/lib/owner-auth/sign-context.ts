@@ -31,10 +31,12 @@ export type OwnerSignSpec =
 
 export class OwnerEgressDeniedError extends Error {
   readonly code: string
-  constructor(code: string, message: string) {
+  readonly userFacing: boolean
+  constructor(code: string, message: string, opts?: { userFacing?: boolean }) {
     super(message)
     this.name = "OwnerEgressDeniedError"
     this.code = code
+    this.userFacing = opts?.userFacing === true
   }
 }
 

@@ -277,6 +277,7 @@ export class AgentRouter {
       ...(this.opts.deviceFingerprint ? { deviceFingerprint: this.opts.deviceFingerprint } : {}),
       ...(this.opts.e2eePubKey ? { e2eePubKey: this.opts.e2eePubKey } : {}),
       ...(this.opts.hostFingerprint ? { hostFingerprint: this.opts.hostFingerprint } : {}),
+      ...(ownerSecurity?.pinnedRootKeyId ? { pinnedRootKeyId: ownerSecurity.pinnedRootKeyId } : {}),
       ...(ownerSecurity?.machineBotKeyId ? { machineBotKeyId: ownerSecurity.machineBotKeyId } : {}),
       ...(ownerSecurity?.machineBotPubKey ? { machineBotPubKey: ownerSecurity.machineBotPubKey } : {}),
       ...(ownerSecurity?.machineBotCertExpiresAt !== undefined

@@ -35,10 +35,12 @@ import {
   resetOwnerStubForTest,
 } from "./egress-stub"
 import {
+  OWNER_DEVICE_AUTH_BROADCAST_CHANNEL,
   clearAllStoredDeviceAuth,
   clearStoredDeviceCert,
   getStoredDeviceAuth,
   handleOwnerDeviceWsFrame,
+  invalidateStoredDeviceAuthCache,
   isStoredDeviceCertUnexpired,
   isWebCryptoEd25519Supported,
   maybeSilentRenewCert,
@@ -714,6 +716,142 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
       expect(await maybeSilentRenewCert(() => {}, { ownerUserId: "u-1", nowMs: now })).toEqual({
         status: "skipped", reason,
       })
+    }
+  })
+
+  it("#10 resets the 180s approval timer when owner_device:challenge arrives", async () => {
+    const timerRoot = await createOwnerKeyFixture("u-timer")
+    installMemoryIndexedDB()
+    resetDeviceAuthForTest()
+    rememberActiveOwnerUserId("u-timer")
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    try {
+      const sent: OwnerDeviceWsFrame[] = []
+      const handle = requestDeviceApproval((f) => sent.push(f), {
+        deviceLabel: "Safari on iPhone",
+        ownerUserId: "u-timer",
+      })
+      for (let i = 0; i < 40 && sent.length === 0; i += 1) {
+        await new Promise<void>((r) => setImmediate(r))
+      }
+      expect(sent).toHaveLength(1)
+
+      let settled = false
+      let errMsg = ""
+      void handle.promise.catch((err: unknown) => {
+        settled = true
+        errMsg = err instanceof Error ? err.message : String(err)
+      })
+
+      // 120s pass before Desktop user clicks Allow -> challenge arrives and resets TTL to full 180s
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(settled).toBe(false)
+      await handleOwnerDeviceWsFrame({
+        type: "owner_device:challenge",
+        requestId: handle.requestId,
+        ownerRootPubKey: timerRoot.pubKey,
+        rootKeyId: timerRoot.keyId,
+        pakeA: "A".repeat(87),
+        desktopLabel: "Main Mac",
+      })
+
+      // Another 100s pass (220s total > initial 180s, but only 100s post-challenge) -> still alive
+      await vi.advanceTimersByTimeAsync(100_000)
+      expect(settled).toBe(false)
+
+      // Remaining 81s pass (181s post-challenge) -> times out cleanly
+      await vi.advanceTimersByTimeAsync(81_000)
+      expect(settled).toBe(true)
+      expect(errMsg).toContain("timed out")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("#4 calls navigator.storage.persist() after pairing and #10 syncs cross-tab cache", async () => {
+    const root = await createOwnerKeyFixture("u-persist")
+    const idb = installMemoryIndexedDB()
+    const memStore = new Map<string, string>()
+    vi.stubGlobal("localStorage", {
+      get length() { return memStore.size },
+      key: (i: number) => [...memStore.keys()][i] ?? null,
+      getItem: (k: string) => memStore.get(k) ?? null,
+      setItem: (k: string, v: string) => { memStore.set(k, v) },
+      removeItem: (k: string) => { memStore.delete(k) },
+    })
+    resetDeviceAuthForTest()
+    rememberActiveOwnerUserId("u-persist")
+
+    // First verify #10 cross-tab null cache bypass when sibling tab writes IDB + localStorage hint
+    expect(await getStoredDeviceAuth("u-persist")).toBeNull()
+    const mapStore = idb.stores.get("device_identity") ?? new Map<string, unknown>()
+    idb.stores.set("device_identity", mapStore)
+    const now = Date.now()
+    const kp = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]) as CryptoKeyPair
+    const rawPub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey))
+    const devPub = bytesToBase64Url(rawPub)
+    const devCert = await root.issueCert({
+      deviceKeyId: "D".repeat(22),
+      devicePubKey: devPub,
+      deviceLabel: "Sibling Chrome",
+      allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+      issuedAt: now,
+      expiresAt: now + OWNER_DEVICE_CERT_MAX_TTL_MS,
+      enrolledAt: now,
+      maxLifetimeExp: now + OWNER_DEVICE_MAX_LIFETIME_MS,
+    })
+    mapStore.set("owner:u-persist", {
+      deviceId: "dev_sib",
+      deviceKeyId: "D".repeat(22),
+      devicePubKey: devPub,
+      deviceLabel: "Sibling Chrome",
+      privateKey: kp.privateKey,
+      publicKey: kp.publicKey,
+      ownerUserId: "u-persist",
+      ownerRootPubKey: root.pubKey,
+      cert: devCert,
+      minRevocationRev: 0,
+    })
+    localStorage.setItem(`${OWNER_DEVICE_CERT_HINT_PREFIX}u-persist`, "1")
+    const synced = await getStoredDeviceAuth("u-persist")
+    expect(synced?.deviceId).toBe("dev_sib")
+    invalidateStoredDeviceAuthCache("u-persist")
+    invalidateStoredDeviceAuthCache(null)
+
+    // Now test #4 navigator.storage.persist() (including rejection resilience) + BroadcastChannel emit on approve
+    resetDeviceAuthForTest()
+    rememberActiveOwnerUserId("u_alice")
+    const persistMock = vi.fn().mockRejectedValueOnce(new Error("persist blocked"))
+    const origStorageDesc = Object.getOwnPropertyDescriptor(navigator, "storage")
+    Object.defineProperty(navigator, "storage", {
+      configurable: true,
+      value: { persist: persistMock },
+    })
+    const bcMessages: Array<{ channel: string; data: unknown }> = []
+    class MockBroadcastChannel {
+      name: string
+      constructor(name: string) { this.name = name }
+      postMessage(data: unknown) { bcMessages.push({ channel: this.name, data }) }
+      close() {}
+    }
+    vi.stubGlobal("BroadcastChannel", MockBroadcastChannel)
+    try {
+      const aliceRoot = await createOwnerKeyFixture("u_alice")
+      const { handle, submit } = await runSpake2Pairing(aliceRoot, {
+        code: "654321",
+        deviceLabel: "Chrome on Mac",
+      })
+      const out = await handle.promise
+      expect(out.cert.deviceKeyId).toBe(submit.deviceKeyId)
+      expect(persistMock).toHaveBeenCalledTimes(1)
+      expect(bcMessages).toContainEqual({
+        channel: OWNER_DEVICE_AUTH_BROADCAST_CHANNEL,
+        data: { type: "cert_updated", ownerUserId: "u_alice" },
+      })
+    } finally {
+      vi.unstubAllGlobals()
+      if (origStorageDesc) Object.defineProperty(navigator, "storage", origStorageDesc)
+      else Reflect.deleteProperty(navigator, "storage")
     }
   })
 })

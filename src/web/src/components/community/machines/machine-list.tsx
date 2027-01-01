@@ -36,6 +36,7 @@ import { commitCommunityApplicationHistory } from "@/lib/community/navigation/ap
 import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
 import { withOwnerSign } from "@/lib/owner-auth/egress-stub"
+import { useVerifiedOwnerRoot } from "@/hooks/community/use-owner-security-inventory"
 import { HomeMobileHeader } from "../home-mobile-header"
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
@@ -265,6 +266,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const latestRuntimeVersions = latestRuntimeVersionsEnabled
     ? (latestRuntimeVersionsQuery.data?.versions ?? EMPTY_RUNTIME_VERSIONS)
     : EMPTY_RUNTIME_VERSIONS
+  const verifiedOwnerRoot = useVerifiedOwnerRoot(
+    getCommunityDbRegistry(queryClient)?.accountId,
+    !isPreview && hydratedClient && source.online && machines.some((m) => Boolean(m.ownerSecurity?.pinnedRootKeyId)),
+  )
   const {
     triggerUpdate: triggerRuntimeUpdate,
     triggerMachineUpdates: triggerMachineRuntimeUpdates,
@@ -767,6 +772,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                   onRefresh={isPresenceOnline(m.status) ? () => setRefreshMachineId(m.id) : undefined}
                   refreshing={pendingCommands.get(m.id) === "refresh"}
                   suppressEmptyRuntimeNotice={showNeedsAgentStrip}
+                  verifiedOwnerRoot={verifiedOwnerRoot}
                   onUpdate={
                     canUpdateMachine(m, latestVersion, controllerMode)
                       ? () => setConfirmUpdate(m)

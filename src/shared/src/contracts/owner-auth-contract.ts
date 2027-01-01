@@ -258,6 +258,7 @@ export const communityOwnerSecurityChangedSchema = z.strictObject({
 export type CommunityOwnerSecurityChanged = z.infer<typeof communityOwnerSecurityChangedSchema>;
 
 export interface MachineBotReadyFields {
+  pinnedRootKeyId?: string;
   machineBotKeyId?: string;
   machineBotPubKey?: string;
   machineBotCertExpiresAt?: number;
@@ -293,6 +294,7 @@ export const OwnerMachineSecurityMetadataSchema = z.object({
   ownerSig: z.boolean(),
   ownerSigEnforced: z.boolean(),
   ownerMsgSig: z.boolean(),
+  pinnedRootKeyId: OwnerKeyIdSchema.optional(),
   machineBotKeyId: OwnerKeyIdSchema.optional(),
   machineBotPubKey: OwnerPubKeySchema.optional(),
   machineBotCertExpiresAt: TimestampMsSchema.optional(),

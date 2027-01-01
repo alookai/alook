@@ -357,6 +357,7 @@ describe("Owner-Signed Control Plane E2E V2 (Single Ingress + Bot/IM/Revocation/
     expect(ready.capabilities).toEqual(
       expect.arrayContaining([OWNER_SIG_VERIFY_CAPABILITY, OWNER_SIG_ENFORCED_CAPABILITY]),
     );
+    expect(ready.pinnedRootKeyId).toBe(root.keyId);
     expect(ready.machineBotKeyId).toBe(maInfo.keyId);
     expect(ready.machineBotPubKey).toBe(maInfo.pubKey);
     expect(ready.machineBotCertExpiresAt).toBe(botCert.expiresAt);

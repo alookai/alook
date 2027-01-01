@@ -7,8 +7,14 @@ import {
   resetOwnerStubForTest,
   setAccountProtectionEnabled,
 } from "@/lib/owner-auth/egress-stub"
-import { MachineCard } from "./machine-card"
+import { MachineCard, buildOwnerRebindCommand } from "./machine-card"
 import type { MachineSummary } from "@/hooks/community/use-machines"
+
+const analyticsMocks = vi.hoisted(() => ({ trackAnalyticsEvent: vi.fn() }))
+vi.mock("@/lib/analytics-foundation", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/analytics-foundation")>(),
+  trackAnalyticsEvent: (...args: unknown[]) => analyticsMocks.trackAnalyticsEvent(...args),
+}))
 
 const stable: MachineSummary = { id: "machine", hostname: "host", displayName: "Computer", platform: "darwin", arch: "arm64", osRelease: "24", daemonVersion: "1", createdAt: "created", updatedAt: "updated" }
 describe("restored machine observations", () => {
@@ -376,6 +382,95 @@ describe("restored machine observations", () => {
       expect(view.container.textContent).toContain("Linux · arm64")
     } finally {
       setLocale("en", { reload: false })
+    }
+  })
+
+  it("#12 builds safe rebind commands and renders 1-click rebind alert on mismatch", async () => {
+    const pubKey = "-".concat("A".repeat(42))
+    const oldRootKeyId = "OLDROOTKEYID1234567890"
+    const newRootKeyId = "NEWROOTKEYID0987654321"
+    expect(buildOwnerRebindCommand("cm_linux_1", pubKey)).toBe(
+      `npx --yes @alook/daemon@latest daemon trust-owner --id cm_linux_1 -- ${pubKey}`,
+    )
+    expect(buildOwnerRebindCommand("cm;rm -rf /", pubKey)).toBeNull()
+    expect(buildOwnerRebindCommand("cm_linux_1", "not-a-valid-key")).toBeNull()
+
+    const origClip = Object.getOwnPropertyDescriptor(navigator, "clipboard")
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"))
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+    analyticsMocks.trackAnalyticsEvent.mockClear()
+    try {
+      // Mismatched root: suppresses misleading green Protected badge, shows warning alert + Copy command
+      const view = render(
+        <MachineCard
+          machine={{
+            ...stable,
+            id: "cm_linux_1",
+            status: "online",
+            ownerSecurity: {
+              ownerSig: true,
+              ownerSigEnforced: true,
+              ownerMsgSig: true,
+              pinnedRootKeyId: oldRootKeyId,
+            },
+          }}
+          verifiedOwnerRoot={{ rootKeyId: newRootKeyId, rootPubKey: pubKey }}
+          onDelete={() => {}}
+          onReconnect={() => {}}
+        />,
+      )
+      expect(view.queryByRole("button", { name: m.community_machines_protection_badge_ok_aria() })).toBeNull()
+      expect(view.getByText(m.community_machines_rebind_title())).toBeInTheDocument()
+      expect(view.getByText(m.community_machines_rebind_desc())).toBeInTheDocument()
+
+      fireEvent.click(view.getByRole("button", { name: m.community_machines_rebind_copy_action() }))
+      await act(async () => { await Promise.resolve() })
+      expect(writeText).toHaveBeenCalledWith(
+        `npx --yes @alook/daemon@latest daemon trust-owner --id cm_linux_1 -- ${pubKey}`,
+      )
+      expect(view.getByRole("button", { name: m.common_state_copied() })).toBeInTheDocument()
+      expect(analyticsMocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+        kind: "interaction",
+        name: "owner_security.machine_rebind_copy",
+        surface: "machines",
+        outcome: "ok",
+      })
+
+      // Clipboard rejection tracks error outcome cleanly
+      fireEvent.click(view.getByRole("button", { name: m.common_state_copied() }))
+      await act(async () => { await Promise.resolve() })
+      expect(analyticsMocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+        kind: "interaction",
+        name: "owner_security.machine_rebind_copy",
+        surface: "machines",
+        outcome: "error",
+        errorCode: "copy_failed",
+      })
+
+      // Matched root: hides rebind alert and restores green Protected shield
+      view.rerender(
+        <MachineCard
+          machine={{
+            ...stable,
+            id: "cm_linux_1",
+            status: "online",
+            ownerSecurity: {
+              ownerSig: true,
+              ownerSigEnforced: true,
+              ownerMsgSig: true,
+              pinnedRootKeyId: newRootKeyId,
+            },
+          }}
+          verifiedOwnerRoot={{ rootKeyId: newRootKeyId, rootPubKey: pubKey }}
+          onDelete={() => {}}
+          onReconnect={() => {}}
+        />,
+      )
+      expect(view.queryByText(m.community_machines_rebind_title())).toBeNull()
+      expect(view.getByRole("button", { name: m.community_machines_protection_badge_ok_aria() })).toBeInTheDocument()
+    } finally {
+      if (origClip) Object.defineProperty(navigator, "clipboard", origClip)
+      else Reflect.deleteProperty(navigator, "clipboard")
     }
   })
 })

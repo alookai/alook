@@ -536,11 +536,15 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
       sourceMessageIds: ["m1", "m2"],
     }))
 
-    // 5. Desktop native dialog Cancel & Keychain failure fail closed
+    // 5. Desktop native dialog Cancel & Keychain failure fail closed (localized actionable message on keychain_locked)
     runtime.invoke.mockResolvedValueOnce(null)
     await expect(deleteMachineReq()).rejects.toMatchObject({ code: "OWNER_SIGN_CANCELLED" })
     runtime.invoke.mockRejectedValueOnce(new Error("[keychain_locked] macOS Keychain locked"))
-    await expect(deleteMachineReq()).rejects.toMatchObject({ code: "OWNER_SIGN_FAILED" })
+    await expect(deleteMachineReq()).rejects.toMatchObject({
+      code: "OWNER_SIGN_FAILED",
+      userFacing: true,
+      message: expect.stringContaining("keychain is locked"),
+    })
 
     // 6. Unpinned & protected Web/Mobile + stale probe epoch guard + missing probe fail-closed
     runtime.tauri = false
@@ -618,7 +622,7 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
     runtime.invoke.mockClear()
     const desktopOff = await deleteMachineReq("u_opt_out", async () => ({ inventory: {} }))
     expect(JSON.parse(String(desktopOff?.body)).ownerAuth).toBeUndefined()
-    expect(runtime.invoke).not.toHaveBeenCalled()
+    expect(runtime.invoke).not.toHaveBeenCalledWith("owner_auth_sign", expect.anything())
 
     // Null Desktop state -> secondary_desktop -> OWNER_AUTH_REQUIRED
     rememberActiveOwnerUserId("u-desk-null")
@@ -777,6 +781,66 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
         action: "allow_sender",
         senderId: "alice@example.com",
       },
+    })
+  })
+
+  it("#11 trusts Desktop local isPrimary offline and uses persisted Web hints with localized errors", async () => {
+    // 1. Main Computer Desktop cold-boot OFFLINE -> signs locally via isPrimary without failing on /inventory
+    resetOwnerSignerForTest()
+    resetOwnerStubForTest()
+    runtime.tauri = true
+    runtime.desktop = true
+    runtime.invoke.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "owner_auth_get_state") {
+        return {
+          ownerUserId: "u_primary_off", rootKeyId: ROOT_ID, rootPubKey: ROOT_PUB,
+          revocationRev: 0, isPrimary: true, trustedDevices: [], revocationList: sampleCrl,
+        }
+      }
+      if (cmd === "owner_auth_sign") {
+        return mockEnvelope(args!.request as { kind: string; scope?: string; machineId?: string; payload: unknown })
+      }
+      throw new Error(`unexpected ipc ${cmd}`)
+    })
+    const offlineProbe = vi.fn(async () => { throw new Error("network offline") })
+    const res = await deleteMachineReq("u_primary_off", offlineProbe)
+    expect(JSON.parse(String(res?.body)).ownerAuth.scope).toBe("machine:delete")
+    expect(getAccountProtectionEnabled("u_primary_off")).toBe(true)
+
+    // 2. Web cold-start with persisted hint "0" skips serial /inventory block while refreshing in background
+    resetOwnerSignerForTest()
+    resetOwnerStubForTest()
+    runtime.tauri = false
+    runtime.desktop = false
+    const memStore = new Map<string, string>([["alook:owner-account-protection:u_web_off", "0"]])
+    vi.stubGlobal("localStorage", {
+      get length() { return memStore.size },
+      key: (i: number) => [...memStore.keys()][i] ?? null,
+      getItem: (k: string) => memStore.get(k) ?? null,
+      setItem: (k: string, v: string) => { memStore.set(k, v) },
+      removeItem: (k: string) => { memStore.delete(k) },
+    })
+    try {
+      const bgProbe = vi.fn(async () => ({ inventory: {} }))
+      const unsigned = await deleteMachineReq("u_web_off", bgProbe)
+      expect(JSON.parse(String(unsigned?.body)).ownerAuth).toBeUndefined()
+      expect(bgProbe).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+
+    // 3. Web cold-start with no persisted hint and failing /inventory throws localized userFacing error
+    resetOwnerSignerForTest()
+    resetOwnerStubForTest()
+    await expect(deleteMachineReq("u_web_fail", async () => { throw new Error("503") })).rejects.toMatchObject({
+      code: "OWNER_PROTECTION_CHECK_FAILED",
+      userFacing: true,
+      message: expect.stringContaining("device protection status"),
+    })
+    await expect(deleteMachineReq("u_web_noprobe")).rejects.toMatchObject({
+      code: "OWNER_PROTECTION_CHECK_FAILED",
+      userFacing: true,
+      message: expect.stringContaining("device protection status"),
     })
   })
 })

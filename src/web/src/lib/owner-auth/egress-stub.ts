@@ -41,7 +41,13 @@ export const USER_WS_EGRESS_POLICY = {
 } as const satisfies Record<UserWsOutboundFrameType, OwnerWsEgressPolicy>
 
 export const OWNER_DEVICE_CERT_HINT_PREFIX = "alook:owner-device-cert-present:"
+export const OWNER_ACCOUNT_PROTECTION_HINT_PREFIX = "alook:owner-account-protection:"
 export type OwnerAuthRequiredEvent = { kind: "control" | "message"; scope: string; pathname: string }
+export type OwnerSecurityChangedEvent = {
+  rootKeyId: string | null
+  protectionEnabled: boolean
+  updatedAt: number
+}
 export type WsEgressGateResult =
   | { ok: true; policy: OwnerWsEgressPolicy; frame: Record<string, unknown> }
   | { ok: false; code: "UNCLASSIFIED_WS_FRAME" | "INVALID_DEVICE_PAIRING_FRAME"; reason: string }
@@ -51,11 +57,13 @@ let activeAccountEpoch = 0
 let activeWsSender: ((frame: unknown) => void) | null = null
 let incomingDispatcher: ((msg: unknown) => void) | null = null
 let incomingSecurityBlockDispatcher: ((msg: unknown) => void) | null = null
+let storageWritable = true
 const certHintOverrides = new Map<string, boolean>()
 const accountProtectionByOwner = new Map<string, boolean>()
 const desktopRoleByOwner = new Map<string, "main_computer" | "secondary_desktop">()
 const cacheClearers = new Set<() => void>()
 const authRequiredListeners = new Set<(event: OwnerAuthRequiredEvent) => void>()
+const securityChangedListeners = new Set<(event: OwnerSecurityChangedEvent) => void>()
 const protectionListeners = new Set<() => void>()
 
 const resolveOwnerKey = (ownerUserId?: string | null, allowNullFallback = false): string =>
@@ -72,11 +80,18 @@ export function subscribeAccountProtection(listener: () => void): () => void {
 
 export function setDesktopRole(
   ownerUserId: string | null | undefined,
-  role: "main_computer" | "secondary_desktop",
+  role: "main_computer" | "secondary_desktop" | null,
 ): void {
   const clean = resolveOwnerKey(ownerUserId, true)
-  if (!clean || desktopRoleByOwner.get(clean) === role) return
-  desktopRoleByOwner.set(clean, role)
+  if (!clean) return
+  const prev = desktopRoleByOwner.get(clean)
+  if (role === null) {
+    if (prev === undefined) return
+    desktopRoleByOwner.delete(clean)
+  } else {
+    if (prev === role) return
+    desktopRoleByOwner.set(clean, role)
+  }
   notifyProtectionListeners()
 }
 
@@ -87,14 +102,32 @@ export function getDesktopRole(ownerUserId?: string | null): "main_computer" | "
 
 export function setAccountProtectionEnabled(ownerUserId: string | null | undefined, enabled: boolean): void {
   const clean = resolveOwnerKey(ownerUserId, true)
-  if (!clean || accountProtectionByOwner.get(clean) === enabled) return
+  if (!clean) return
+  const changed = accountProtectionByOwner.get(clean) !== enabled
   accountProtectionByOwner.set(clean, enabled)
-  notifyProtectionListeners()
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}${clean}`, enabled ? "1" : "0")
+    }
+  } catch { /* storage unavailable */ }
+  if (changed) notifyProtectionListeners()
 }
 
 export function getAccountProtectionEnabled(ownerUserId?: string | null): boolean | undefined {
   const clean = resolveOwnerKey(ownerUserId)
   return clean ? accountProtectionByOwner.get(clean) : undefined
+}
+
+export function getPersistedAccountProtectionHint(ownerUserId?: string | null): boolean | undefined {
+  const clean = resolveOwnerKey(ownerUserId)
+  if (!clean) return undefined
+  if (accountProtectionByOwner.has(clean)) return accountProtectionByOwner.get(clean)
+  try {
+    const raw = typeof localStorage !== "undefined"
+      ? localStorage.getItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}${clean}`)
+      : null
+    return raw === "1" ? true : raw === "0" ? false : undefined
+  } catch { return undefined }
 }
 
 export const getActiveOwnerUserId = (): string | undefined => activeOwnerUserId ?? undefined
@@ -117,19 +150,30 @@ export function setDeviceCertHint(ownerUserId: string | undefined, present: bool
     if (typeof localStorage !== "undefined") {
       if (present) localStorage.setItem(`${OWNER_DEVICE_CERT_HINT_PREFIX}${clean}`, "1")
       else localStorage.removeItem(`${OWNER_DEVICE_CERT_HINT_PREFIX}${clean}`)
+      storageWritable = true
     }
-  } catch { /* storage unavailable */ }
+  } catch { storageWritable = false }
   if (prev !== present) notifyProtectionListeners()
 }
 
 export function hasAuthorizedDeviceCertHint(ownerUserId?: string | null): boolean {
   const clean = resolveOwnerKey(ownerUserId)
   if (!clean) return false
-  if (certHintOverrides.has(clean)) return certHintOverrides.get(clean) === true
-  try {
-    return typeof localStorage !== "undefined"
-      && localStorage.getItem(`${OWNER_DEVICE_CERT_HINT_PREFIX}${clean}`) === "1"
-  } catch { return false }
+  if (storageWritable) {
+    try {
+      if (typeof localStorage !== "undefined") {
+        return localStorage.getItem(`${OWNER_DEVICE_CERT_HINT_PREFIX}${clean}`) === "1"
+      }
+    } catch { /* fall back to in-memory override */ }
+  }
+  return certHintOverrides.get(clean) === true
+}
+
+export function syncCrossTabDeviceCertHint(ownerUserId: string | null | undefined): void {
+  const clean = resolveOwnerKey(ownerUserId, true)
+  if (clean) certHintOverrides.delete(clean)
+  else certHintOverrides.clear()
+  notifyProtectionListeners()
 }
 
 export function clearStoredCertHints(): void {
@@ -137,7 +181,12 @@ export function clearStoredCertHints(): void {
     if (typeof localStorage !== "undefined") {
       for (let i = localStorage.length - 1; i >= 0; i -= 1) {
         const k = localStorage.key(i)
-        if (k?.startsWith(OWNER_DEVICE_CERT_HINT_PREFIX)) localStorage.removeItem(k)
+        if (
+          k?.startsWith(OWNER_DEVICE_CERT_HINT_PREFIX)
+          || k?.startsWith(OWNER_ACCOUNT_PROTECTION_HINT_PREFIX)
+        ) {
+          localStorage.removeItem(k)
+        }
       }
     }
   } catch { /* storage unavailable */ }
@@ -147,9 +196,9 @@ registerOwnerSigningActiveCheck((ownerUserId) => {
   const cached = getAccountProtectionEnabled(ownerUserId)
   return cached === false ? false : (cached === true || hasAuthorizedDeviceCertHint(ownerUserId))
 })
-registerSkipLazyOwnerSigningCheck(
-  (ownerUserId) => getAccountProtectionEnabled(ownerUserId) === false && !hasAuthorizedDeviceCertHint(ownerUserId),
-)
+registerSkipLazyOwnerSigningCheck((ownerUserId) => (
+  getPersistedAccountProtectionHint(ownerUserId) === false && !hasAuthorizedDeviceCertHint(ownerUserId)
+))
 
 export const registerOwnerCacheClearer = (fn: () => void): void => { cacheClearers.add(fn) }
 export function clearDesktopOwnerAuthCaches(): void {
@@ -215,8 +264,30 @@ export function dispatchIncomingOwnerSecurityBlockFrame(msg: unknown): boolean {
   return true
 }
 
+export function onOwnerSecurityChanged(listener: (event: OwnerSecurityChangedEvent) => void): () => void {
+  securityChangedListeners.add(listener)
+  return () => { securityChangedListeners.delete(listener) }
+}
+
+export function dispatchIncomingOwnerSecurityChangedFrame(msg: unknown): boolean {
+  if (!isPlainRecord(msg) || msg.type !== "community:owner.security_changed") return false
+  if (
+    typeof msg.protectionEnabled !== "boolean"
+    || typeof msg.updatedAt !== "number"
+    || !Number.isFinite(msg.updatedAt)
+    || (msg.rootKeyId !== null && typeof msg.rootKeyId !== "string")
+  ) return true
+  const rootKeyId = typeof msg.rootKeyId === "string" ? (msg.rootKeyId.trim() || null) : null
+  const protectionEnabled = msg.protectionEnabled && Boolean(rootKeyId)
+  if (activeOwnerUserId) setAccountProtectionEnabled(activeOwnerUserId, protectionEnabled)
+  const event: OwnerSecurityChangedEvent = { rootKeyId, protectionEnabled, updatedAt: msg.updatedAt }
+  for (const fn of securityChangedListeners) { try { fn(event) } catch { /* isolate */ } }
+  return true
+}
+
 export function resetOwnerStubForTest(): void {
   activeWsSender = null
+  storageWritable = true
   clearDesktopOwnerAuthCaches()
   clearStoredCertHints()
 }

@@ -1215,6 +1215,7 @@ describe("on-demand model discovery dispatch", () => {
         priorDaemonVersion: "",
       })
       const { durable, ws } = createConnectedMachineDO({ userId: "u_1", machineId: "cm_1" })
+      const pinnedRootKeyId = "P".repeat(22)
       await durable.webSocketMessage(
         ws as never,
         JSON.stringify({
@@ -1225,12 +1226,18 @@ describe("on-demand model discovery dispatch", () => {
             OWNER_SIG_VERIFY_CAPABILITY,
             OWNER_SIG_ENFORCED_CAPABILITY,
           ],
+          pinnedRootKeyId,
           runningAgents: [],
         }),
       )
       const attachment = ws.deserializeAttachment() as { ownerSig?: boolean; ownerSigEnforced?: boolean }
       expect(attachment.ownerSig).toBe(true)
       expect(attachment.ownerSigEnforced).toBe(true)
+      const readyMeta = mockUpsertMachineByMachineId.mock.calls.at(-1)?.[3] as {
+        metadata?: string
+      } | undefined
+      const meta = readyMeta?.metadata ? JSON.parse(readyMeta.metadata) : null
+      expect(meta?.ownerSecurity?.pinnedRootKeyId).toBe(pinnedRootKeyId)
     })
 
     it("strips ownerAuth for N-1/pre-ready daemons while forwarding intact to modern daemons", async () => {

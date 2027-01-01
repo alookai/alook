@@ -190,4 +190,25 @@ describe("resolveBotForOwnerSign & resolveBotWebhookForOwnerSign (cold-cache ens
       errorCode: "sign_meta_unavailable",
     }))
   })
+
+  it("uses persisted account protection hint on cold start without blocking on /inventory", async () => {
+    const client = new QueryClient()
+    const memStore = new Map<string, string>([["alook:owner-account-protection:u-hint-off", "0"]])
+    vi.stubGlobal("localStorage", {
+      get length() { return memStore.size },
+      key: (i: number) => [...memStore.keys()][i] ?? null,
+      getItem: (k: string) => memStore.get(k) ?? null,
+      setItem: (k: string, v: string) => { memStore.set(k, v) },
+      removeItem: (k: string) => { memStore.delete(k) },
+    })
+    try {
+      rememberActiveOwnerUserId("u-hint-off")
+      const neverSettling = new Promise<never>(() => {})
+      mocks.getOwnerSecurityInventory.mockReturnValueOnce(neverSettling)
+      expect(await resolveBotForOwnerSign(client, "bot_1")).toBeUndefined()
+      expect(mocks.botsQueryFn).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

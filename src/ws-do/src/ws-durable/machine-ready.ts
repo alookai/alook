@@ -342,13 +342,14 @@ export async function handleReadyFrame(
     const deviceFingerprint = ready.deviceFingerprint
 
     const hasOwnerSecurity = ownerSig || ownerSigEnforced || ownerMsgSig
-      || Boolean(ready.machineBotKeyId || ready.machineBotPubKey)
+      || Boolean(ready.pinnedRootKeyId || ready.machineBotKeyId || ready.machineBotPubKey)
     const metadataPatch: Record<string, unknown> = {}
     if (hasOwnerSecurity) {
       metadataPatch.ownerSecurity = {
         ownerSig,
         ownerSigEnforced,
         ownerMsgSig,
+        ...(ready.pinnedRootKeyId ? { pinnedRootKeyId: ready.pinnedRootKeyId } : {}),
         ...(ready.machineBotKeyId ? { machineBotKeyId: ready.machineBotKeyId } : {}),
         ...(ready.machineBotPubKey ? { machineBotPubKey: ready.machineBotPubKey } : {}),
         ...(ready.machineBotCertExpiresAt !== undefined

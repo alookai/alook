@@ -390,14 +390,21 @@ export class DaemonGateway {
 
   getReadySecurityFields(): {
     capabilities: string[];
+    pinnedRootKeyId?: string;
     machineBotKeyId?: string;
     machineBotPubKey?: string;
     machineBotCertExpiresAt?: number;
   } {
     const capabilities: string[] = [OWNER_SIG_VERIFY_CAPABILITY, OWNER_MSG_SIG_CAPABILITY];
-    if (this.store?.isPinned()) capabilities.push(OWNER_SIG_ENFORCED_CAPABILITY);
+    const st = this.store?.getStatus();
+    if (st?.pinned) capabilities.push(OWNER_SIG_ENFORCED_CAPABILITY);
+    const pinnedRootKeyId = st?.pinned && !("corrupt" in st) ? st.trust.rootKeyId : undefined;
     const ma = this.store?.ensureMachineAuthKey() ?? this.store?.getMachineAuthPublicInfo();
-    return { capabilities, ...toMachineBotWireFields(ma) };
+    return {
+      capabilities,
+      ...(pinnedRootKeyId ? { pinnedRootKeyId } : {}),
+      ...toMachineBotWireFields(ma),
+    };
   }
 
   // ── Boundary 2: Cloud Background Sync ──

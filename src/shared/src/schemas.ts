@@ -235,6 +235,7 @@ export const HostReadyMessageSchema = z.object({
   deviceFingerprint: DeviceFingerprintSchema.optional(),
   e2eePubKey: z.string().regex(E2EE_PUBKEY_RE).optional(),
   hostFingerprint: z.string().regex(HOST_FINGERPRINT_RE).optional(),
+  pinnedRootKeyId: z.string().regex(OWNER_KEY_ID_RE).optional(),
   machineBotKeyId: z.string().regex(OWNER_KEY_ID_RE).optional(),
   machineBotPubKey: z.string().regex(OWNER_ED25519_PUBKEY_RE).optional(),
   machineBotCertExpiresAt: z.number().int().nonnegative().optional(),
