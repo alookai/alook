@@ -165,7 +165,10 @@ export async function handleHumanSend(
     const trimmed =
       typeof body.unblockTaskMessageId === "string" ? body.unblockTaskMessageId.trim() : ""
     if (!trimmed || trimmed.length > 128) {
-      return Response.json({ error: "invalid unblockTaskMessageId" }, { status: 400 })
+      return Response.json(
+        { error: "invalid unblockTaskMessageId", code: "invalid_unblock_task_message_id" },
+        { status: 400 },
+      )
     }
     unblockTaskMessageId = trimmed
   }
