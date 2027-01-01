@@ -1,8 +1,10 @@
 import * as m from "#paraglide/messages"
 import { setLocale } from "#paraglide/runtime"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import type { CellValue, DashboardContent, DashboardMetricWidget } from "@alook/shared/dashboard"
+import { clearMermaidSvgCache } from "@/hooks/community/use-message-block-actions"
+import * as streamdownPlugins from "@/lib/streamdown-plugins"
 import { AlookDashboardView } from "./alook-dashboard-view"
 
 const metricW = (id: string, title: string, value: string, extra?: Partial<DashboardMetricWidget>): DashboardMetricWidget =>
@@ -351,6 +353,67 @@ describe("AlookDashboardView", () => {
       view.unmount()
     } finally {
       setLocale("en", { reload: false })
+    }
+  })
+
+  it("lazily renders mermaid fences inside dashboard text widgets, skips loading when absent, and clears stale SVG on valid-to-invalid updates", async () => {
+    clearMermaidSvgCache()
+    const getMermaidSpy = vi.spyOn(streamdownPlugins.mermaid, "getMermaid").mockReturnValue({
+      initialize: vi.fn(),
+      render: vi.fn(async (_id: string, source: string) => {
+        if (source.includes("INVALID")) throw new Error("Parse error")
+        return { svg: '<svg viewBox="0 0 180 90"><text>Dashboard Flow</text></svg>' }
+      }),
+    })
+
+    try {
+      const noMermaid: DashboardContent = {
+        ...FIXTURE,
+        widgets: [{ id: "n0", type: "text", title: "Plain", text: "```ts\nconst ok = 1\n```" }],
+      }
+      const plainView = render(<AlookDashboardView title="Plain Dash" content={noMermaid} />)
+      expect(plainView.container.querySelector('[data-streamdown="mermaid-block"]')).toBeNull()
+      expect(getMermaidSpy).not.toHaveBeenCalled()
+      plainView.unmount()
+
+      const validMermaid: DashboardContent = {
+        ...FIXTURE,
+        widgets: [
+          {
+            id: "n1",
+            type: "text",
+            title: "Pipeline",
+            text: "```mermaid\nflowchart LR\n  Ingest --> Serve\n```",
+          },
+        ],
+      }
+      const view = render(<AlookDashboardView title="Diagram Dash" content={validMermaid} dashboardId="dash-m" />)
+      await waitFor(() => {
+        expect(view.container.querySelector('[data-streamdown="mermaid"] svg')).not.toBeNull()
+      })
+      expect(view.getByRole("button", { name: "Copy diagram text" })).toBeInTheDocument()
+      expect(view.getByRole("button", { name: "View fullscreen" })).toBeInTheDocument()
+
+      const invalidMermaid: DashboardContent = {
+        ...FIXTURE,
+        widgets: [
+          {
+            id: "n1",
+            type: "text",
+            title: "Pipeline",
+            text: "```mermaid\nflowchart INVALID >>>\n```",
+          },
+        ],
+      }
+      view.rerender(<AlookDashboardView title="Diagram Dash" content={invalidMermaid} dashboardId="dash-m" />)
+      const alert = await waitFor(() => view.getByRole("alert"))
+      expect(alert.textContent).toContain("Couldn't draw this diagram.")
+      expect(view.container.querySelector('[data-streamdown="mermaid"] [role="img"] svg')).toBeNull()
+      expect(view.container.querySelector("pre")?.textContent).toContain("flowchart INVALID >>>")
+      view.unmount()
+    } finally {
+      getMermaidSpy.mockRestore()
+      clearMermaidSvgCache()
     }
   })
 })

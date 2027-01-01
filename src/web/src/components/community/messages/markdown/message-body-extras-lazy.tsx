@@ -22,22 +22,14 @@ const communityInviteCardLazy = createPreloadableLazy(
   { label: "invite card" },
 )
 
-const messageBlockFullscreenModalLazy = createPreloadableLazy(
-  () => loadMessageBodyExtrasBundle().then((m) => m.MessageBlockFullscreenModal),
-  undefined,
-  { label: "diagram viewer" },
-)
-
 export const LazyHtmlAttachmentPreview = htmlAttachmentPreviewLazy.Component
 export const LazyGenUiAttachmentPreview = genUiAttachmentPreviewLazy.Component
 export const LazyCommunityInviteCard = communityInviteCardLazy.Component
-export const LazyMessageBlockFullscreenModal = messageBlockFullscreenModalLazy.Component
 
 export function preloadMessageBodyExtras(): Promise<void> {
   return Promise.all([
     htmlAttachmentPreviewLazy.preload(),
     genUiAttachmentPreviewLazy.preload(),
     communityInviteCardLazy.preload(),
-    messageBlockFullscreenModalLazy.preload(),
   ]).then(() => undefined, () => undefined)
 }

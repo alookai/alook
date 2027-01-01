@@ -1,0 +1,14 @@
+.surface :global(.node) rect,
+.surface :global(.node) :global(.basic) {
+  rx: 8;
+  ry: 8;
+}
+
+:global([data-streamdown="mermaid"]) pre.sourcePre {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}

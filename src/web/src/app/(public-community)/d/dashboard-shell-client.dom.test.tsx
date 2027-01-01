@@ -1,10 +1,13 @@
 import {
   community_pages_opening_dashboard,
 } from "#paraglide/messages/community_pages_opening_dashboard"
+import { focusManager } from "@tanstack/react-query"
 import { renderToString } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, screen, waitFor } from "@/test/react-dom-harness"
 import { dashboardPollInterval } from "@/components/community/pages/alook-dashboard-view"
+import { clearMermaidSvgCache } from "@/hooks/community/use-message-block-actions"
+import * as streamdownPlugins from "@/lib/streamdown-plugins"
 
 const mockPathname = vi.fn<() => string | null>()
 vi.mock("next/navigation", () => ({ usePathname: () => mockPathname() }))
@@ -120,6 +123,72 @@ describe("DashboardShellClient", () => {
     } finally {
       delete win.__ALOOK_LOCALE__
       delete win.__ALOOK_LOCALE_DICT_READY__
+      view.unmount()
+    }
+  })
+
+  it("renders mermaid diagrams lazily on public /d/:token and switches to calm error fallback when a live poll returns invalid syntax", async () => {
+    clearMermaidSvgCache()
+    mockPathname.mockReturnValue(`/d/${TOKEN}`)
+    const getMermaidSpy = vi.spyOn(streamdownPlugins.mermaid, "getMermaid").mockReturnValue({
+      initialize: vi.fn(),
+      render: vi.fn(async (_id: string, source: string) => {
+        if (source.includes("BROKEN")) throw new Error("Syntax error")
+        return { svg: '<svg viewBox="0 0 180 90"><text>Public Diagram</text></svg>' }
+      }),
+    })
+    const validMd = JSON.stringify({
+      datasets: {},
+      widgets: [
+        {
+          id: "m1",
+          type: "text",
+          title: "Architecture",
+          text: "```mermaid\nflowchart LR\n  Edge --> Worker\n```",
+        },
+      ],
+    })
+    const invalidMd = JSON.stringify({
+      datasets: {},
+      widgets: [
+        {
+          id: "m1",
+          type: "text",
+          title: "Architecture",
+          text: "```mermaid\nflowchart BROKEN >>>\n```",
+        },
+      ],
+    })
+    let pollCount = 0
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      pollCount += 1
+      return Response.json({
+        title: "Public Flow",
+        markdown: pollCount === 1 ? validMd : invalidMd,
+        etag: pollCount === 1 ? "e1" : "e2",
+      })
+    })
+
+    const view = render(<DashboardShellClient />)
+    try {
+      await waitFor(() => {
+        expect(view.container.querySelector('[data-streamdown="mermaid"] svg')?.textContent).toBe("Public Diagram")
+      })
+      expect(view.getByRole("button", { name: "Copy diagram text" })).toBeInTheDocument()
+      expect(view.getByRole("button", { name: "View fullscreen" })).toBeInTheDocument()
+
+      // Simulate a live refetch returning invalid Mermaid syntax
+      await act(async () => {
+        focusManager.setFocused(false)
+        focusManager.setFocused(true)
+      })
+      await waitFor(() => {
+        expect(view.getByRole("alert").textContent).toContain("Couldn't draw this diagram.")
+      })
+      expect(view.container.querySelector('[data-streamdown="mermaid"] [role="img"] svg')).toBeNull()
+    } finally {
+      getMermaidSpy.mockRestore()
+      clearMermaidSvgCache()
       view.unmount()
     }
   })

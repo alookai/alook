@@ -2,7 +2,9 @@ import * as m from "#paraglide/messages"
 import { setLocale } from "#paraglide/runtime"
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
+import { clearMermaidSvgCache } from "@/hooks/community/use-message-block-actions"
+import * as streamdownPlugins from "@/lib/streamdown-plugins"
 
 const mocks = vi.hoisted(() => ({
   tauri: false,
@@ -193,6 +195,63 @@ describe("AlookDocReader mailto routing and clipboard feedback", () => {
       view.unmount()
     } finally {
       setLocale("en", { reload: false })
+    }
+  })
+
+  it("renders fenced mermaid and uppercase MERMAID blocks lazily while keeping non-mermaid and empty mermaid fences as code blocks", async () => {
+    clearMermaidSvgCache()
+    const renderMock = vi.fn(async (_id: string, source: string) => ({
+      svg: `<svg viewBox="0 0 160 80"><text>${source.includes("Upper") ? "Upper" : "Lower"}</text></svg>`,
+    }))
+    const getMermaidSpy = vi.spyOn(streamdownPlugins.mermaid, "getMermaid").mockReturnValue({
+      initialize: vi.fn(),
+      render: renderMock,
+    })
+
+    try {
+      // Non-mermaid and empty mermaid fences must NOT invoke mermaid renderer
+      const nonMermaidDoc: DocNode = {
+        type: "doc",
+        content: [
+          { type: "codeBlock", attrs: { language: "ts" }, content: [{ type: "text", text: "const x = 1" }] },
+          { type: "codeBlock", attrs: { language: "mermaid" }, content: [{ type: "text", text: "   " }] },
+        ],
+      }
+      const nonMermaidView = render(
+        <AlookDocReader title="Code Only" markdown="code" parsedDoc={nonMermaidDoc} fullscreen={false} />,
+      )
+      expect(nonMermaidView.container.querySelector('[data-streamdown="mermaid-block"]')).toBeNull()
+      expect(getMermaidSpy).not.toHaveBeenCalled()
+      nonMermaidView.unmount()
+
+      // Lowercase and uppercase MERMAID fences render lazily with Copy and Fullscreen controls
+      const mermaidDoc: DocNode = {
+        type: "doc",
+        content: [
+          {
+            type: "codeBlock",
+            attrs: { language: "mermaid" },
+            content: [{ type: "text", text: "flowchart LR\n  Lower --> Out" }],
+          },
+          {
+            type: "codeBlock",
+            attrs: { language: "MERMAID" },
+            content: [{ type: "text", text: "flowchart LR\n  Upper --> Out" }],
+          },
+        ],
+      }
+      const mermaidView = render(
+        <AlookDocReader title="Architecture" markdown="diagram" parsedDoc={mermaidDoc} fullscreen={false} />,
+      )
+      await waitFor(() => {
+        expect(mermaidView.container.querySelectorAll('[data-streamdown="mermaid"] svg')).toHaveLength(2)
+      })
+      expect(mermaidView.getAllByRole("button", { name: "Copy diagram text" })).toHaveLength(2)
+      expect(mermaidView.getAllByRole("button", { name: "View fullscreen" })).toHaveLength(2)
+      mermaidView.unmount()
+    } finally {
+      getMermaidSpy.mockRestore()
+      clearMermaidSvgCache()
     }
   })
 })

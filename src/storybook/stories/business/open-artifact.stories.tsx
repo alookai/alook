@@ -67,6 +67,53 @@ const sampleDocAst = stripLeadingMatchingTitleHeading(
 )
 const sampleDocHeadings = extractDocHeadings(sampleDocAst)
 
+const sampleMermaidDocMarkdown = [
+  "# Release Architecture & Rollout",
+  "",
+  "Alook Docs renders fenced Mermaid blocks lazily while keeping standard code fences lightweight.",
+  "",
+  "## Request Pipeline",
+  "",
+  "```mermaid",
+  "flowchart LR",
+  "  Reader[Doc Reader] --> Loader[Lazy Mermaid Block]",
+  "  Loader --> Engine[Mermaid Engine]",
+  "  Engine --> Sanitizer[SVG Sanitizer]",
+  "  Sanitizer --> Canvas[Interactive Canvas]",
+  "```",
+  "",
+  "## Sync Handshake",
+  "",
+  "```mermaid",
+  "sequenceDiagram",
+  "  participant Client as Web App",
+  "  participant Edge as Worker Edge",
+  "  participant R2 as Page Storage",
+  "  Client->>Edge: GET /api/pages/:id",
+  "  Edge->>R2: Fetch Markdown + ETag",
+  "  R2-->>Client: 200 OK (Doc AST)",
+  "```",
+  "",
+  "## CLI Publish",
+  "",
+  "```bash",
+  "alook page write --id pg_release_arch --file ./architecture.md",
+  "```",
+  "",
+  "## Syntax Fallback Example",
+  "",
+  "```mermaid",
+  "flowchart LR",
+  "  Broken --> [unclosed",
+  "```",
+].join("\n")
+
+const sampleMermaidDocAst = stripLeadingMatchingTitleHeading(
+  markdownToDocJson(sampleMermaidDocMarkdown),
+  "Release Architecture & Rollout",
+)
+const sampleMermaidDocHeadings = extractDocHeadings(sampleMermaidDocAst)
+
 const docPage: AlookPageEmbed = {
   kind: "alook_page",
   id: "storybook-page-doc",
@@ -347,6 +394,34 @@ export const DocReader: Story = {
       />
     </div>
   ),
+}
+
+export const DocReaderMermaid: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => (
+    <div className="min-h-screen bg-background">
+      <AlookDocReader
+        title="Release Architecture & Rollout"
+        markdown={sampleMermaidDocMarkdown}
+        parsedDoc={sampleMermaidDocAst}
+        headings={sampleMermaidDocHeadings}
+        updatedAt="2026-12-26T12:00:00.000Z"
+        fullscreen
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    await waitFor(
+      () => {
+        const svgs = canvasElement.querySelectorAll('[data-streamdown="mermaid"] [role="img"] svg')
+        const alerts = canvasElement.querySelectorAll('[data-streamdown="mermaid"] [role="alert"]')
+        if (svgs.length < 2 || alerts.length < 1) {
+          throw new Error(`Waiting for mermaid diagrams (${svgs.length} svgs, ${alerts.length} alerts)`)
+        }
+      },
+      { timeout: 10000 },
+    )
+  },
 }
 
 function InteractiveDocEditorExample() {
