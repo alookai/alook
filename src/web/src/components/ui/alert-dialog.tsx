@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { AppEdgeFade, appBackdropClassName } from "./app-edge-fade"
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeBackdrop, type SwipeRootProps } from "./swipe-container"
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
-import { PopoverLayerProvider } from "./popover-layer"
+import { PopoverLayerProvider } from "@/lib/popover-layer"
 
 function AlertDialog({ ...props }: SwipeRootProps) {
   return <SwipeRoot data-slot="alert-dialog" {...props} modal disablePointerDismissal trackModalOverlay />

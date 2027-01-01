@@ -1,13 +1,8 @@
 "use client"
 
 import { useRef, useState, type ReactNode, type RefObject } from "react"
-import {
-  Popover,
-  PopoverLayerProvider,
-  PopoverPortal,
-  PopoverPositioner,
-  PopoverPopup,
-} from "@/components/ui/popover"
+import { Popover, PopoverPortal, PopoverPositioner, PopoverPopup } from "@/components/ui/popover"
+import { PopoverLayerProvider } from "@/lib/popover-layer"
 import { tid } from "@/lib/community/testids"
 import { useUserBarMorph } from "@/hooks/community/use-user-bar-morph"
 import { isClosingPopoverForNavigation } from "@/hooks/community/use-inbox-auto-collapse"

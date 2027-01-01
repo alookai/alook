@@ -12,7 +12,7 @@ import { AppEdgeFade, appBackdropClassName } from "./app-edge-fade"
 import { XIcon } from "@/components/icons/lucide";
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeBackdrop, type SwipeRootProps } from "./swipe-container"
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
-import { PopoverLayerProvider } from "./popover-layer"
+import { PopoverLayerProvider } from "@/lib/popover-layer"
 
 function Dialog({ ...props }: SwipeRootProps) {
   return <SwipeRoot data-slot="dialog" {...props} trackModalOverlay={props.modal !== false} />

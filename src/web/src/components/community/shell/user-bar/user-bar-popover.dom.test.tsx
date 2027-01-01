@@ -12,7 +12,6 @@ vi.mock("@/components/ui/popover", () => ({
     popoverPropsSpy(props)
     return createElement("div", null, children)
   },
-  PopoverLayerProvider: ({ children }: { children: ReactNode }) => children,
   PopoverPortal: ({ children }: { children: ReactNode }) => createElement("div", null, children),
   PopoverPositioner: ({ children, ...props }: { children: ReactNode } & Record<string, unknown>) => {
     positionerPropsSpy(props)

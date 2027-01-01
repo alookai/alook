@@ -10,7 +10,7 @@ import { useSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
 import { cn } from "@/lib/utils"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
-import { PopoverLayerProvider, usePopoverLayer, type PopoverLayer } from "./popover-layer"
+import { usePopoverLayer, type PopoverLayer } from "@/lib/popover-layer"
 import { useBaseUiPortalContainer, useScopedPortalHost } from "@/lib/theme/portal-container"
 
 const POPOVER_CHILD_OVERLAY_SELECTOR = [
@@ -365,11 +365,9 @@ export {
   PopoverBackdrop,
   PopoverClose,
   PopoverContent,
-  PopoverLayerProvider,
   PopoverPopup,
   PopoverPortal,
   PopoverPositioner,
   PopoverTitle,
   PopoverTrigger,
 }
-export type { PopoverLayer }
