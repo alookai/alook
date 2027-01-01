@@ -1,7 +1,9 @@
 import { BUSINESS_SCHEMA_VERSION, canManageServer, CommunityInvitesReadSchema, createLogger, MAX_ACTIVE_INVITES_PER_SERVER, MAX_INVITE_EXPIRY_DAYS, MAX_INVITE_MAX_USES, MIN_INVITE_MAX_USES, readBoundedJsonRequest, WS_EVENTS, type CommunityInviteCreate } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireHumanAuth } from "../../middleware/auth"
+import { apiErrorResponse } from "../../services/api-error"
 import { API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "../../services/attachment-media"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
 import { getDb, getPrimaryDb } from "../../services/db"
@@ -22,7 +24,7 @@ import { getConditionalMediaResponse } from "../../services/r2-conditional-media
 import { checkRateLimit } from "../../services/rate-limit"
 import { handleServerIconUpload } from "../../services/server-icon-upload"
 import type { AppEnv } from "../../types"
-import { makeFanoutDeps, rateLimitExceededResponse, resolveServerAdminPrimary, tryGetExecutionCtx } from "../route-helpers"
+import { makeFanoutDeps, resolveServerAdminPrimary, tryGetExecutionCtx } from "../route-helpers"
 
 const log = createLogger({ service: "api-community-server-icon" })
 const INVITE_CREATE_BODY_MAX_BYTES = 4096
@@ -47,7 +49,7 @@ async function compensateServerIcon(
 export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
   .get("/:id/icon", requireHumanAuth(), async (c) => {
     const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    if (!serverId) return apiError(c, 400, "invalid_request", "missing server id")
 
     const authUser = c.get("humanAuth")!
     const db = getDb(c.env.DB)
@@ -58,7 +60,7 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
       }),
     ])
     if (!auth.ok) return c.json({ error: auth.error }, auth.status)
-    if (!server?.icon) return c.json({ error: "no icon" }, 404)
+    if (!server?.icon) return apiError(c, 404, "server_icon_not_found", "no icon")
 
     if (c.req.query("v") !== server.icon) {
       return new Response(null, {
@@ -79,12 +81,18 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
         includeContentTypeOn304: true,
       },
     )
-    return response ?? c.json({ error: "not found" }, 404)
+    return response ?? apiError(c, 404, "server_icon_not_found", "not found")
   })
   .post("/:id/icon", requireHumanAuth(), async (c) => {
     const rate = await checkRateLimit(c.env, "community:upload", c.get("humanAuth")!.userId)
     if (!rate.allowed) {
-      return rateLimitExceededResponse(rate.retryAfterSec, "Upload limit reached. Try again shortly.")
+      return apiErrorResponse(
+        429,
+        "rate_limited",
+        "Upload limit reached. Try again shortly.",
+        undefined,
+        { "Retry-After": String(rate.retryAfterSec) },
+      )
     }
     const [ctx, err] = await resolveServerAdminPrimary(c)
     if (err) return err
@@ -142,8 +150,8 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
       if (live?.icon !== iconKey) {
         await compensateServerIcon(c.env.COMMUNITY_MEDIA, serverId, iconKey)
       }
-      if (!live) return c.json({ error: "server not found" }, 404)
-      return c.json({ error: "server icon changed; retry" }, 409)
+      if (!live) return apiError(c, 404, "server_not_found", "server not found")
+      return apiError(c, 409, "server_icon_conflict", "server icon changed; retry")
     }
 
     if (previousKey && previousKey !== iconKey && isOwnedServerIconKey(previousKey, serverId)) {
@@ -167,7 +175,7 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
   })
   .get("/:id/invites", requireHumanAuth(), async (c) => {
     const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "server id is required" }, 400)
+    if (!serverId) return apiError(c, 400, "invalid_request", "server id is required")
     const authUser = c.get("humanAuth")!
     const db = getDb(c.env.DB)
 
@@ -207,11 +215,17 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
   })
   .post("/:id/invites", requireHumanAuth(), async (c) => {
     const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "server id is required" }, 400)
+    if (!serverId) return apiError(c, 400, "invalid_request", "server id is required")
     const authUser = c.get("humanAuth")!
     const rate = await checkRateLimit(c.env, "community:inviteCreate", authUser.userId)
     if (!rate.allowed) {
-      return rateLimitExceededResponse(rate.retryAfterSec, "Too many invite requests")
+      return apiErrorResponse(
+        429,
+        "rate_limited",
+        "Too many invite requests",
+        undefined,
+        { "Retry-After": String(rate.retryAfterSec) },
+      )
     }
 
     return withIdempotency(
@@ -236,7 +250,7 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
         const raw = await readBoundedJsonRequest(c.req.raw, INVITE_CREATE_BODY_MAX_BYTES)
         if (!raw.ok) {
           if (raw.reason === "oversized") {
-            return Response.json({ error: "request body too large" }, { status: 413 })
+            return apiErrorResponse(413, "payload_too_large", "request body too large")
           }
         } else if (raw.value && typeof raw.value === "object" && !Array.isArray(raw.value)) {
           body = raw.value as { maxUses?: unknown; expiresAt?: unknown }
@@ -249,26 +263,32 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
             || body.maxUses < MIN_INVITE_MAX_USES
             || body.maxUses > MAX_INVITE_MAX_USES
           ) {
-            return Response.json(
-              {
-                error: `maxUses must be an integer between ${MIN_INVITE_MAX_USES} and ${MAX_INVITE_MAX_USES}`,
-              },
-              { status: 400 },
+            return apiErrorResponse(
+              400,
+              "invite_invalid_max_uses",
+              `maxUses must be an integer between ${MIN_INVITE_MAX_USES} and ${MAX_INVITE_MAX_USES}`,
+              { min: MIN_INVITE_MAX_USES, max: MAX_INVITE_MAX_USES },
             )
           }
         }
         if (body.expiresAt !== undefined) {
           if (typeof body.expiresAt !== "string") {
-            return Response.json({ error: "expiresAt must be an ISO date string" }, { status: 400 })
+            return apiErrorResponse(
+              400,
+              "invite_invalid_expiry",
+              "expiresAt must be an ISO date string",
+            )
           }
           const expiry = new Date(body.expiresAt)
           const now = Date.now()
           const maxExpiry = now + MAX_INVITE_EXPIRY_DAYS * 24 * 60 * 60 * 1000
           const ts = expiry.getTime()
           if (Number.isNaN(ts) || ts <= now || ts > maxExpiry) {
-            return Response.json(
-              { error: `expiresAt must be a future ISO date within ${MAX_INVITE_EXPIRY_DAYS} days` },
-              { status: 400 },
+            return apiErrorResponse(
+              400,
+              "invite_expiry_out_of_range",
+              `expiresAt must be a future ISO date within ${MAX_INVITE_EXPIRY_DAYS} days`,
+              { maxDays: MAX_INVITE_EXPIRY_DAYS },
             )
           }
         }
@@ -281,11 +301,14 @@ export const serverInvitesAndIconRoutes = new Hono<AppEnv>()
           maxActive: MAX_ACTIVE_INVITES_PER_SERVER,
         })
         if (!invite) {
-          return Response.json(
-            {
-              error: `server has reached the active invite cap (${MAX_ACTIVE_INVITES_PER_SERVER}); revoke an existing invite first`,
-            },
-            { status: 409 },
+          const capMsg =
+            `server has reached the active invite cap (${MAX_ACTIVE_INVITES_PER_SERVER});`
+            + " revoke an existing invite first"
+          return apiErrorResponse(
+            409,
+            "server_invite_limit_reached",
+            capMsg,
+            { max: MAX_ACTIVE_INVITES_PER_SERVER },
           )
         }
 

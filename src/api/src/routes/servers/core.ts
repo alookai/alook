@@ -21,6 +21,7 @@ import {
 import { discoverVisibleTopLevelChannelsForUser } from "@alook/shared/messaging-kernel"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import {
   delegatedBotForbiddenResponse,
   isAgentActor,
@@ -61,7 +62,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
   .get("/channels", requireCommunityActor({ allowInactiveBot: true, allowDelegatedHuman: true }), async (c) => {
     const actor = c.get("actor")!
     if (!isAgentActor(actor)) {
-      return c.json({ error: "not found" }, 404)
+      return apiError(c, 404, "not_found", "not found")
     }
     const view = c.req.query("view")
     if (view !== undefined && actor.kind === "bot" && actor.delegatedByUserId) {
@@ -71,7 +72,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
     if (view === "recent") {
       const parsedLimit = parseCliChannelListLimit(c.req.query("limit"))
       if (!parsedLimit.ok) {
-        return c.json({ error: "limit must be an integer between 1 and 100" }, 400)
+        return apiError(c, 400, "invalid_request", "limit must be an integer between 1 and 100")
       }
       return c.json(await listGlobalRecentChannelsForCli(db, actor.userId, parsedLimit.value), 200)
     }
@@ -174,9 +175,12 @@ export const serverCoreRoutes = new Hono<AppEnv>()
         retryAfterSec: rate.retryAfterSec,
         ...secCtx,
       })
-      return c.json(
-        { error: "Too many server creation requests. Please try again later." },
+      return apiError(
+        c,
         429,
+        "rate_limited",
+        "Too many server creation requests. Please try again later.",
+        undefined,
         { "Retry-After": String(rate.retryAfterSec) },
       )
     }
@@ -198,7 +202,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
   })
   .patch("/:id", requireHumanAuth(), async (c) => {
     const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    if (!serverId) return apiError(c, 400, "invalid_request", "missing server id")
     const authUser = c.get("humanAuth")!
     const db = getPrimaryDb(c.env.DB)
 
@@ -247,57 +251,84 @@ export const serverCoreRoutes = new Hono<AppEnv>()
       theme?: string | null
     } = {}
     if (body.name !== undefined) {
-      if (typeof body.name !== "string") return c.json({ error: "name must be a string" }, 400)
+      if (typeof body.name !== "string") {
+        return apiError(c, 400, "invalid_server_name", "name must be a string")
+      }
       const trimmed = body.name.trim()
       if (!trimmed || trimmed.length > MAX_SERVER_NAME_LENGTH) {
-        return c.json({ error: `name must be 1-${MAX_SERVER_NAME_LENGTH} characters` }, 400)
+        return apiError(
+          c,
+          400,
+          "server_name_length",
+          `name must be 1-${MAX_SERVER_NAME_LENGTH} characters`,
+          { max: MAX_SERVER_NAME_LENGTH },
+        )
       }
       const normalized = slugify(trimmed)
-      if (!normalized) return c.json({ error: "name is required" }, 400)
+      if (!normalized) return apiError(c, 400, "server_name_required", "name is required")
       if (isReservedServerName(normalized)) {
-        return c.json({ error: `server name "${normalized}" is reserved` }, 400)
+        return apiError(
+          c,
+          400,
+          "server_name_reserved",
+          `server name "${normalized}" is reserved`,
+          { name: normalized },
+        )
       }
       changes.name = normalized
     }
     if (body.description !== undefined) {
       if (typeof body.description !== "string") {
-        return c.json({ error: "description must be a string" }, 400)
+        return apiError(c, 400, "invalid_server_description", "description must be a string")
       }
       if (body.description.length > MAX_SERVER_DESCRIPTION_LENGTH) {
-        return c.json(
-          { error: `description must be ≤ ${MAX_SERVER_DESCRIPTION_LENGTH} characters` },
+        return apiError(
+          c,
           400,
+          "server_description_too_long",
+          `description must be ≤ ${MAX_SERVER_DESCRIPTION_LENGTH} characters`,
+          { max: MAX_SERVER_DESCRIPTION_LENGTH },
         )
       }
       changes.description = body.description
     }
     if (body.invitePolicy !== undefined) {
       if (!isServerPolicyScope(body.invitePolicy)) {
-        return c.json({ error: "invitePolicy must be 'everyone' or 'admins_only'" }, 400)
+        return apiError(
+          c,
+          400,
+          "invalid_invite_policy",
+          "invitePolicy must be 'everyone' or 'admins_only'",
+        )
       }
       changes.invitePolicy = body.invitePolicy
     }
     if (body.privateChannelCreatePolicy !== undefined) {
       if (!isServerPolicyScope(body.privateChannelCreatePolicy)) {
-        return c.json(
-          { error: "privateChannelCreatePolicy must be 'everyone' or 'admins_only'" },
+        return apiError(
+          c,
           400,
+          "invalid_private_channel_policy",
+          "privateChannelCreatePolicy must be 'everyone' or 'admins_only'",
         )
       }
       changes.privateChannelCreatePolicy = body.privateChannelCreatePolicy
     }
     if (body.defaultNotificationLevel !== undefined) {
       if (!isServerDefaultNotificationLevel(body.defaultNotificationLevel)) {
-        return c.json({ error: "defaultNotificationLevel must be 'all' or 'mentions'" }, 400)
+        return apiError(
+          c,
+          400,
+          "invalid_notification_level",
+          "defaultNotificationLevel must be 'all' or 'mentions'",
+        )
       }
       changes.defaultNotificationLevel = body.defaultNotificationLevel
     }
     if (body.theme !== undefined) {
       if (!isValidServerTheme(body.theme)) {
-        return c.json(
-          { error: "theme must be null, a valid theme identifier, or a valid theme config JSON" },
-          400,
-        )
+        const msg = "theme must be null, a valid theme identifier, or a valid theme config JSON"
+        return apiError(c, 400, "invalid_server_theme", msg)
       }
       if (body.theme !== null) {
         const parsedTheme = parseServerThemeConfig(body.theme)!
@@ -316,7 +347,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
           if (packRow) {
             const eligible = parsePartnerThemeEligibleServerIds(packRow.eligibleServerIdsJson)
             if (!eligible.success) {
-              return c.json({ error: "theme pack not available" }, 400)
+              return apiError(c, 400, "server_theme_pack_unavailable", "theme pack not available")
             }
             dynamicPack = {
               id: packRow.id,
@@ -332,19 +363,19 @@ export const serverCoreRoutes = new Hono<AppEnv>()
           dynamicPack,
         })
         if (!decision.allowed) {
-          return c.json({ error: "theme pack not available" }, 400)
+          return apiError(c, 400, "server_theme_pack_unavailable", "theme pack not available")
         }
       }
       changes.theme = body.theme
     }
 
     if (Object.keys(changes).length === 0) {
-      return c.json({ error: "no changes provided" }, 400)
+      return apiError(c, 400, "no_changes_provided", "no changes provided")
     }
 
     const prevDefaultNotif = auth.value.server.defaultNotificationLevel
     const updated = await queries.communityServer.updateServer(db, serverId, changes)
-    if (!updated) return c.json({ error: "server not found" }, 404)
+    if (!updated) return apiError(c, 404, "server_not_found", "server not found")
 
     const fanoutDeps = makeFanoutDeps(c, db)
     if (
@@ -371,14 +402,14 @@ export const serverCoreRoutes = new Hono<AppEnv>()
   })
   .delete("/:id", requireHumanAuth(), async (c) => {
     const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    if (!serverId) return apiError(c, 400, "invalid_request", "missing server id")
     const authUser = c.get("humanAuth")!
     const db = getPrimaryDb(c.env.DB)
 
     const member = await queries.communityMember.getMember(db, serverId, authUser.userId)
-    if (!member) return c.json({ error: "not a member of this server" }, 403)
+    if (!member) return apiError(c, 403, "not_server_member", "not a member of this server")
     if (!isServerOwner(member.role)) {
-      return c.json({ error: "only the owner can delete the server" }, 403)
+      return apiError(c, 403, "server_owner_only_delete", "only the owner can delete the server")
     }
 
     const recipients = await queries.communityMember.listMemberUserIds(db, serverId)
@@ -391,7 +422,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
       serverId,
       ownerId: authUser.userId,
     })
-    if (!result.deleted) return c.json({ error: "server not found" }, 404)
+    if (!result.deleted) return apiError(c, 404, "server_not_found", "server not found")
 
     const fanoutDeps = makeFanoutDeps(c, db)
     await broadcastReadStateRevisions(fanoutDeps, result.readStateRevisions)
@@ -423,7 +454,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
   })
   .post("/:id/leave", requireCommunityActor({ allowInactiveBot: true, allowDelegatedHuman: true }), async (c) => {
     const pathServerId = c.req.param("id")
-    if (!pathServerId) return c.json({ error: "missing server id" }, 400)
+    if (!pathServerId) return apiError(c, 400, "invalid_request", "missing server id")
     const actor = c.get("actor")!
     const db = getPrimaryDb(c.env.DB)
     const userId = actor.userId
@@ -431,19 +462,21 @@ export const serverCoreRoutes = new Hono<AppEnv>()
 
     if (actor.kind === "bot") {
       if (pathServerId !== REF_PLACEHOLDER_ID) {
-        return c.json({ error: "bots must leave a server by handle" }, 403)
+        return apiError(c, 403, "bot_leave_by_handle_only", "bots must leave a server by handle")
       }
       const serverRef = c.req.query("server")
-      if (!serverRef) return c.json({ error: "missing server query param" }, 400)
+      if (!serverRef) return apiError(c, 400, "invalid_request", "missing server query param")
       if (!parseNameAndTag(serverRef)) {
-        return c.json({ error: "invalid server handle, expected name#0042" }, 400)
+        return apiError(c, 400, "invalid_server_handle", "invalid server handle, expected name#0042")
       }
       const servers = await queries.communityServer.resolveServerByNameForMember(
         db,
         userId,
         serverRef,
       )
-      if (servers.length === 0) return c.json({ error: `server not found: ${serverRef}` }, 404)
+      if (servers.length === 0) {
+        return apiError(c, 404, "server_not_found", `server not found: ${serverRef}`)
+      }
       serverId = servers[0]!.id
     }
 
@@ -452,7 +485,12 @@ export const serverCoreRoutes = new Hono<AppEnv>()
     const member = auth.value
 
     if (isServerOwner(member.role)) {
-      return c.json({ error: "owner cannot leave the server, delete it instead" }, 400)
+      return apiError(
+        c,
+        400,
+        "server_owner_cannot_leave",
+        "owner cannot leave the server, delete it instead",
+      )
     }
 
     const botIdsToCascade = await queries.communityMember.listOwnerBotsInServer(
@@ -467,7 +505,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
       userId,
       botIdsToCascade,
     )
-    if (!removed) return c.json({ error: "member not found" }, 404)
+    if (!removed) return apiError(c, 404, "member_not_found", "member not found")
 
     await fanoutServerMemberRemoval(makeFanoutDeps(c, db), {
       serverId,
@@ -481,7 +519,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
   })
   .post("/:id/transfer-ownership", requireHumanAuth(), async (c) => {
     const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    if (!serverId) return apiError(c, 400, "invalid_request", "missing server id")
     const authUser = c.get("humanAuth")!
     const db = getPrimaryDb(c.env.DB)
 
@@ -496,7 +534,7 @@ export const serverCoreRoutes = new Hono<AppEnv>()
     const [body, bodyErr] = await parseJsonBody<{ targetUserId?: unknown }>(c.req.raw)
     if (bodyErr) return bodyErr
     const targetUserId = typeof body.targetUserId === "string" ? body.targetUserId.trim() : ""
-    if (!targetUserId) return c.json({ error: "targetUserId is required" }, 400)
+    if (!targetUserId) return apiError(c, 400, "invalid_request", "targetUserId is required")
 
     const result = await queries.communityServer.transferServerOwnership(db, {
       serverId,
@@ -506,25 +544,40 @@ export const serverCoreRoutes = new Hono<AppEnv>()
     if (!result.ok) {
       switch (result.reason) {
         case "not_found":
-          return c.json({ error: "server not found" }, 404)
+          return apiError(c, 404, "server_not_found", "server not found")
         case "not_owner":
-          return c.json({ error: "only the server owner can transfer ownership" }, 403)
+          return apiError(
+            c,
+            403,
+            "server_owner_only_transfer",
+            "only the server owner can transfer ownership",
+          )
         case "same_user":
-          return c.json({ error: "cannot transfer ownership to yourself" }, 400)
+          return apiError(
+            c,
+            400,
+            "server_transfer_to_self",
+            "cannot transfer ownership to yourself",
+          )
         case "target_not_member":
-          return c.json({ error: "target user is not a member of this server" }, 400)
+          return apiError(
+            c,
+            400,
+            "server_transfer_target_not_member",
+            "target user is not a member of this server",
+          )
         case "target_is_bot": {
           const isHidden = await getActorEgress(c, db, authUser.userId).isBotHiddenById(
             { kind: "server", serverId, viewerId: authUser.userId },
             targetUserId,
           )
-          return c.json(
-            {
-              error: isHidden
-                ? "cannot transfer ownership to this member"
-                : "cannot transfer ownership to a bot",
-            },
+          return apiError(
+            c,
             400,
+            isHidden ? "server_transfer_to_ineligible_member" : "server_transfer_to_bot",
+            isHidden
+              ? "cannot transfer ownership to this member"
+              : "cannot transfer ownership to a bot",
           )
         }
       }

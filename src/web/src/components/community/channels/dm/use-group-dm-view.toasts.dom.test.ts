@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as m from "#paraglide/messages"
 import { setLocale } from "#paraglide/runtime"
 import { renderHook } from "@/test/react-dom-harness"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
 import { useGroupDmView } from "./use-group-dm-view"
 
 const mocks = vi.hoisted(() => ({
@@ -73,7 +74,11 @@ describe("useGroupDmView localized toasts", () => {
     const boom = new Error("boom")
     mocks.renameMutateAsync.mockRejectedValueOnce(boom)
     await expect(result.current.onRename?.("Ops")).rejects.toThrow("boom")
-    expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_channels_group_rename_failed())
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      boom,
+      m.community_channels_group_rename_failed(),
+      { map: CHANNEL_ERROR_MAP },
+    )
 
     mocks.removeMutateAsync.mockResolvedValueOnce({})
     await result.current.leaveGroup()
@@ -82,7 +87,11 @@ describe("useGroupDmView localized toasts", () => {
 
     mocks.removeMutateAsync.mockRejectedValueOnce(boom)
     await expect(result.current.leaveGroup()).rejects.toThrow("boom")
-    expect(mocks.toastApiError).toHaveBeenCalledWith(boom, m.community_channels_group_leave_failed())
+    expect(mocks.toastApiError).toHaveBeenCalledWith(
+      boom,
+      m.community_channels_group_leave_failed(),
+      { map: CHANNEL_ERROR_MAP },
+    )
 
     unmount()
   })

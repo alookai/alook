@@ -15,6 +15,7 @@ import {
 } from "@alook/shared"
 import { webSdk } from "@/lib/alook-sdk"
 import { toastApiError } from "@/lib/api/client"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
 import { communityKeys } from "@/lib/query-keys"
 import type { Member } from "@/lib/community/models/people"
 
@@ -341,6 +342,7 @@ export function useReadOnlyChannelPosters({
         input.permission === null
           ? m.community_channels_header_perm_reset_failed()
           : m.community_channels_header_perm_update_failed(),
+        { map: CHANNEL_ERROR_MAP },
       )
     },
     onSettled: (input) => {

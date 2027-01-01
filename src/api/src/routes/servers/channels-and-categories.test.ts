@@ -347,7 +347,10 @@ describe("community/servers categories and channels routes", () => {
         rawBody,
       })
       expect(badBodyRes.status).toBe(400)
-      await expect(badBodyRes.json()).resolves.toEqual({ error: "invalid request body" })
+      await expect(badBodyRes.json()).resolves.toEqual({
+        error: "invalid request body",
+        code: "invalid_request",
+      })
     }
     expect(
       (

@@ -1,6 +1,7 @@
 import { ASSIGNABLE_ROLES, canManageServer, DEFAULT_MEMBERS_PAGE_SIZE, isAssignableRole, isServerOwner, MAX_MEMBERS_PAGE_SIZE, MAX_SERVER_BAN_REASON_LENGTH, parseCommunityServerMembersRead, parseNameAndTag, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress, projectServerCliMembers } from "../../services/actor-egress"
 import { getDb, getPrimaryDb } from "../../services/db"
@@ -159,7 +160,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
 
     const url = new URL(c.req.url)
     const q = url.searchParams.get("q")?.trim() ?? ""
-    if (q.length < 1) return c.json({ error: "q required" }, 400)
+    if (q.length < 1) return apiError(c, 400, "invalid_request", "q required")
 
     const limit = parseBoundedInt(
       url.searchParams.get("limit"),
@@ -167,7 +168,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       MAX_MEMBERS_PAGE_SIZE,
     )
     const cursor = parseMemberSearchCursor(url.searchParams.get("cursor"), { serverId, query: q })
-    if (cursor === null) return c.json({ error: "invalid cursor" }, 400)
+    if (cursor === null) return apiError(c, 400, "invalid_cursor", "invalid cursor")
 
     const excludeFilter = await resolveExcludeChannelFilter(db, serverId, userId, url)
     if (!excludeFilter.ok) return c.json({ error: excludeFilter.error }, excludeFilter.status)
@@ -189,16 +190,16 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
 
     if (isAgentActor(actor)) {
       const serverRef = url.searchParams.get("server")
-      if (!serverRef) return c.json({ error: "missing server query param" }, 400)
+      if (!serverRef) return apiError(c, 400, "invalid_request", "missing server query param")
       if (!parseNameAndTag(serverRef)) {
-        return c.json({ error: "invalid server handle, expected name#0042" }, 400)
+        return apiError(c, 400, "invalid_server_handle", "invalid server handle, expected name#0042")
       }
       const servers = await withD1Retry(
         () => queries.communityServer.resolveServerByNameForMember(db, actor.userId, serverRef),
         { route: "community/servers/members:bot-resolve" },
       )
       if (servers.length === 0) {
-        return c.json({ error: `server not found: ${serverRef}` }, 404)
+        return apiError(c, 404, "server_not_found", `server not found: ${serverRef}`)
       }
       const serverId = servers[0]!.id
       const limit = parseBoundedInt(
@@ -222,7 +223,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     }
 
     const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    if (!serverId) return apiError(c, 400, "invalid_request", "missing server id")
     const auth = await requireServerMember(db, serverId, actor.userId)
     if (!auth.ok) return c.json({ error: auth.error }, auth.status)
 
@@ -240,7 +241,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
         serverId,
         query: q,
       })
-      if (searchCursor === null) return c.json({ error: "invalid cursor" }, 400)
+      if (searchCursor === null) return apiError(c, 400, "invalid_cursor", "invalid cursor")
       return respondWithMemberSearch(c, db, {
         serverId,
         viewerId: actor.userId,
@@ -300,17 +301,17 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     if (rejected) return rejected
 
     const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    if (!serverId) return apiError(c, 400, "invalid_request", "missing server id")
 
     const [body, bodyErr] = await parseJsonBody<unknown>(c.req.raw)
     if (bodyErr) return bodyErr
     if (!body || typeof body !== "object") {
-      return c.json({ error: "invalid request body" }, 400)
+      return apiError(c, 400, "invalid_request", "invalid request body")
     }
 
     const rawUserId = (body as { userId?: unknown }).userId
     const targetUserId = typeof rawUserId === "string" ? rawUserId.trim() : ""
-    if (!targetUserId) return c.json({ error: "userId is required" }, 400)
+    if (!targetUserId) return apiError(c, 400, "invalid_request", "userId is required")
 
     const db = getPrimaryDb(c.env.DB)
     const auth = await requireServerMember(db, serverId, actor.userId)
@@ -335,7 +336,9 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
   })
   .patch("/:id/members/:memberId", requireHumanAuth(), async (c) => {
     const memberId = c.req.param("memberId")
-    if (c.req.param("id") && !memberId) return c.json({ error: "missing member id" }, 400)
+    if (c.req.param("id") && !memberId) {
+      return apiError(c, 400, "invalid_request", "missing member id")
+    }
     const [ctx, err] = await resolveServerAdminPrimary(c)
     if (err) return err
     const { serverId, userId: callerUserId, db, member: caller } = ctx
@@ -344,20 +347,30 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     if (bodyErr) return bodyErr
 
     if (!isAssignableRole(body.role)) {
-      return c.json({ error: `role must be one of: ${ASSIGNABLE_ROLES.join(", ")}` }, 400)
+      return apiError(
+        c,
+        400,
+        "invalid_member_role",
+        `role must be one of: ${ASSIGNABLE_ROLES.join(", ")}`,
+      )
     }
     if (memberId === caller.id) {
-      return c.json({ error: "cannot change your own role" }, 400)
+      return apiError(c, 400, "cannot_change_own_role", "cannot change your own role")
     }
 
     const target = await queries.communityMember.getMemberById(db, memberId, { serverId })
-    if (!target) return c.json({ error: "member not found" }, 404)
+    if (!target) return apiError(c, 404, "member_not_found", "member not found")
 
     if (isServerOwner(target.role)) {
-      return c.json({ error: "cannot change the owner's role" }, 403)
+      return apiError(c, 403, "cannot_change_owner_role", "cannot change the owner's role")
     }
     if (canManageServer(target.role) && !isServerOwner(caller.role)) {
-      return c.json({ error: "only the owner can change an admin's role" }, 403)
+      return apiError(
+        c,
+        403,
+        "owner_only_change_admin_role",
+        "only the owner can change an admin's role",
+      )
     }
     if (body.role === "admin") {
       const targetUser = await queries.user.getUserInternal(db, target.userId)
@@ -366,15 +379,17 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
           { kind: "server", serverId, viewerId: callerUserId },
           { id: targetUser.id, isBot: true, ownerUserId: targetUser.ownerUserId },
         )
-        return c.json(
-          { error: isHidden ? "cannot promote this member to admin" : "cannot promote a bot to admin" },
+        return apiError(
+          c,
           400,
+          isHidden ? "cannot_promote_ineligible_member" : "cannot_promote_bot_to_admin",
+          isHidden ? "cannot promote this member to admin" : "cannot promote a bot to admin",
         )
       }
     }
 
     const updated = await queries.communityMember.updateRole(db, memberId, body.role)
-    if (!updated) return c.json({ error: "member not found" }, 404)
+    if (!updated) return apiError(c, 404, "member_not_found", "member not found")
 
     void fanOutToServerMembers(makeFanoutDeps(c, db), serverId, {
       type: WS_EVENTS.MEMBER_UPDATE,
@@ -388,23 +403,25 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
   })
   .delete("/:id/members/:memberId", requireHumanAuth(), async (c) => {
     const memberId = c.req.param("memberId")
-    if (c.req.param("id") && !memberId) return c.json({ error: "missing member id" }, 400)
+    if (c.req.param("id") && !memberId) {
+      return apiError(c, 400, "invalid_request", "missing member id")
+    }
     const [ctx, err] = await resolveServerAdminPrimary(c)
     if (err) return err
     const { serverId, db, member: caller } = ctx
 
     if (memberId === caller.id) {
-      return c.json({ error: "cannot kick yourself, use leave instead" }, 400)
+      return apiError(c, 400, "cannot_kick_self", "cannot kick yourself, use leave instead")
     }
 
     const target = await queries.communityMember.getMemberById(db, memberId, { serverId })
-    if (!target) return c.json({ error: "member not found" }, 404)
+    if (!target) return apiError(c, 404, "member_not_found", "member not found")
 
     if (isServerOwner(target.role)) {
-      return c.json({ error: "cannot kick the server owner" }, 403)
+      return apiError(c, 403, "cannot_kick_owner", "cannot kick the server owner")
     }
     if (canManageServer(target.role) && !isServerOwner(caller.role)) {
-      return c.json({ error: "only the owner can remove an admin" }, 403)
+      return apiError(c, 403, "owner_only_remove_admin", "only the owner can remove an admin")
     }
 
     const targetInternal = await queries.user.getUserInternal(db, target.userId)
@@ -420,7 +437,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       target.userId,
       botIdsToCascade,
     )
-    if (!removed) return c.json({ error: "member not found" }, 404)
+    if (!removed) return apiError(c, 404, "member_not_found", "member not found")
 
     await fanoutServerMemberRemoval(makeFanoutDeps(c, db), {
       serverId,
@@ -434,7 +451,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
   })
   .get("/:id/bans", requireHumanAuth(), async (c) => {
     const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    if (!serverId) return apiError(c, 400, "invalid_request", "missing server id")
     const userId = c.get("humanAuth")!.userId
     const db = getDb(c.env.DB)
 
@@ -471,39 +488,44 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
     if (bodyErr) return bodyErr
 
     const targetUserId = typeof body.userId === "string" ? body.userId.trim() : ""
-    if (!targetUserId) return c.json({ error: "userId is required" }, 400)
-    if (targetUserId === caller.userId) return c.json({ error: "cannot ban yourself" }, 400)
+    if (!targetUserId) return apiError(c, 400, "invalid_request", "userId is required")
+    if (targetUserId === caller.userId) {
+      return apiError(c, 400, "cannot_ban_self", "cannot ban yourself")
+    }
 
     let reason: string | null = null
     if (body.reason !== undefined && body.reason !== null) {
       if (typeof body.reason !== "string") {
-        return c.json({ error: "reason must be a string" }, 400)
+        return apiError(c, 400, "invalid_ban_reason", "reason must be a string")
       }
       const trimmed = body.reason.trim()
       if (trimmed.length > MAX_SERVER_BAN_REASON_LENGTH) {
-        return c.json(
-          { error: `reason must be at most ${MAX_SERVER_BAN_REASON_LENGTH} characters` },
+        return apiError(
+          c,
           400,
+          "ban_reason_too_long",
+          `reason must be at most ${MAX_SERVER_BAN_REASON_LENGTH} characters`,
+          { max: MAX_SERVER_BAN_REASON_LENGTH },
         )
       }
       reason = trimmed.length > 0 ? trimmed : null
     }
 
     const targetUser = await queries.user.getUserInternal(db, targetUserId)
-    if (!targetUser) return c.json({ error: "user not found" }, 404)
+    if (!targetUser) return apiError(c, 404, "user_not_found", "user not found")
 
     const existingMember = await queries.communityMember.getMember(db, serverId, targetUserId)
     if (existingMember) {
       if (isServerOwner(existingMember.role)) {
-        return c.json({ error: "cannot ban the server owner" }, 403)
+        return apiError(c, 403, "cannot_ban_owner", "cannot ban the server owner")
       }
       if (canManageServer(existingMember.role) && !isServerOwner(caller.role)) {
-        return c.json({ error: "only the owner can ban an admin" }, 403)
+        return apiError(c, 403, "owner_only_ban_admin", "only the owner can ban an admin")
       }
     } else {
       const server = await queries.communityServer.getServer(db, serverId)
       if (server?.ownerId === targetUserId) {
-        return c.json({ error: "cannot ban the server owner" }, 403)
+        return apiError(c, 403, "cannot_ban_owner", "cannot ban the server owner")
       }
     }
 
@@ -557,13 +579,15 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
   })
   .delete("/:id/bans/:userId", requireHumanAuth(), async (c) => {
     const userId = c.req.param("userId")
-    if (c.req.param("id") && !userId) return c.json({ error: "missing user id" }, 400)
+    if (c.req.param("id") && !userId) {
+      return apiError(c, 400, "invalid_request", "missing user id")
+    }
     const [ctx, err] = await resolveServerAdminPrimary(c)
     if (err) return err
     const { serverId, db } = ctx
 
     const removed = await queries.communityBan.unbanUserFromServer(db, serverId, userId)
-    if (!removed) return c.json({ error: "ban not found" }, 404)
+    if (!removed) return apiError(c, 404, "ban_not_found", "ban not found")
 
     return c.body(null, 204)
   })

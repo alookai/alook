@@ -21,6 +21,7 @@ const toastApiErrorMock = vi.hoisted(() => vi.fn())
 vi.mock("sonner", () => ({ toast: toastMock }))
 vi.mock("@/lib/api/client", () => ({ toastApiError: toastApiErrorMock }))
 
+import { SERVER_ERROR_MAP } from "@/lib/community/servers/server-error-map"
 import {
   useAllServerMyPreferences,
   useServerMyPreferences,
@@ -188,7 +189,9 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
     })
     expect(result.current.isServerPending("srv_b")).toBe(false)
     expect(result.current.isServerPending("srv_a")).toBe(true)
-    expect(toastApiErrorMock).toHaveBeenCalledWith(boom, "Failed to update bot privacy")
+    expect(toastApiErrorMock).toHaveBeenCalledWith(boom, "Failed to update bot privacy", {
+      map: SERVER_ERROR_MAP,
+    })
 
     await act(async () => {
       resolveA({
@@ -304,7 +307,9 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
       await pB
     })
     expect(result.current.getPendingBotIds("srv_1")).toEqual(new Set(["bot_a"]))
-    expect(toastApiErrorMock).toHaveBeenCalledWith(boom, "Failed to update bot privacy")
+    expect(toastApiErrorMock).toHaveBeenCalledWith(boom, "Failed to update bot privacy", {
+      map: SERVER_ERROR_MAP,
+    })
 
     await act(async () => {
       resolveBotA({

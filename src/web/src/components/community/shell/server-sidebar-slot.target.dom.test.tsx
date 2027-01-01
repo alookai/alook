@@ -16,6 +16,7 @@ import {
   createOwnerServerDeleteRouteToken,
 } from "@/lib/community/channels/eject-server"
 import { serversProjectedQueryFn } from "@/hooks/community/use-servers"
+import { SERVER_ERROR_MAP } from "@/lib/community/servers/server-error-map"
 import { ServerSidebarSlot } from "./server-sidebar-slot"
 
 const mocks = vi.hoisted(() => ({ pathname: "/c/channels/source/channel", search: "settings=1", breakpoint: "desktop", replace: vi.fn(), members: vi.fn(), presence: vi.fn(), props: vi.fn(), load: vi.fn(), toast: vi.fn(), toastApiError: vi.fn() }))
@@ -242,8 +243,12 @@ it("guards header leave navigation when user navigates away in flight and rolls 
   await act(async () => { pendingLeave!.reject(new Error("boom")) })
   await waitFor(() => expect(mocks.toastApiError).toHaveBeenCalledTimes(1))
   expect(consumeVoluntaryLeave(client, "target")).toBe(false)
-  const guardFn = mocks.toastApiError.mock.calls[0]![2] as () => void
-  expect(() => guardFn()).toThrow(/Retired leave intent/)
+  const toastOpts = mocks.toastApiError.mock.calls[0]![2] as {
+    assertActive: () => void
+    map: unknown
+  }
+  expect(toastOpts.map).toBe(SERVER_ERROR_MAP)
+  expect(() => toastOpts.assertActive()).toThrow(/Retired leave intent/)
   expect(mocks.replace).not.toHaveBeenCalled()
 
   // Case 2: User navigates away to another server while leave is in flight -> onSuccess must NOT yank navigation or toast.

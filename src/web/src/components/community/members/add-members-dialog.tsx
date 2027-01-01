@@ -36,6 +36,7 @@ import {
 } from "../people-picker"
 import { displayName } from "@/lib/community/social/display-name"
 import { getErrorMessage, toastApiError } from "@/lib/api/client"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
 
 export type AddableCandidate = {
   userId: string
@@ -163,7 +164,11 @@ export function AddMembersDialog({
     mutationKey: key,
     gcTime: 0,
     mutationFn: async ({ userId, assert }: Intent) => { assert(); await onAdd(userId, assert); assert() },
-    onError: (error, intent) => toastApiError(error, msg.community_members_dialog_add_failed(), intent.assert),
+    onError: (error, intent) =>
+      toastApiError(error, msg.community_members_dialog_add_failed(), {
+        assertActive: intent.assert,
+        map: CHANNEL_ERROR_MAP,
+      }),
   })
   const [query, setQuery] = useAtom(useCreateAtom(""))
   // In-flight adds, keyed by userId — each row spins independently, so adding

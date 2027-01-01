@@ -7,6 +7,7 @@ import { apiFetch, toastApiError } from "@/lib/api/client"
 import { fenceChannelPermissions } from "@/lib/community/ws/invalidation-projections"
 import { runCommunityWsProjectionTransaction } from "@/lib/community/ws/projection-transaction"
 import type { Member } from "@/lib/community/models/people"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
 import { useReadOnlyChannelPosters } from "./use-channel-posters"
 
 vi.mock("@/lib/api/client", () => ({
@@ -481,7 +482,9 @@ describe("useReadOnlyChannelPosters permission management gating", () => {
       expect(hook.result.current.readOnlyPosters?.pendingUserIds?.has("user_a")).toBe(false)
       expect(hook.result.current.readOnlyPosters?.pendingUserIds?.has("user_b")).toBe(true)
     })
-    expect(toastMock).toHaveBeenCalledWith(setErr, "Failed to update channel permission")
+    expect(toastMock).toHaveBeenCalledWith(setErr, "Failed to update channel permission", {
+      map: CHANNEL_ERROR_MAP,
+    })
 
     await act(async () => {
       reqResetB.resolve({
@@ -530,7 +533,9 @@ describe("useReadOnlyChannelPosters permission management gating", () => {
     await waitFor(() => {
       expect(hook.result.current.readOnlyPosters?.pendingUserIds?.size).toBe(0)
     })
-    expect(toastMock).toHaveBeenCalledWith(resetErr, "Failed to reset channel permission")
+    expect(toastMock).toHaveBeenCalledWith(resetErr, "Failed to reset channel permission", {
+      map: CHANNEL_ERROR_MAP,
+    })
 
     hook.unmount()
   })

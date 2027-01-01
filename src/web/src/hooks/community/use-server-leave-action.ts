@@ -6,6 +6,7 @@ import { useCreateAtom } from "@tanstack/react-store"
 import type { QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
+import { SERVER_ERROR_MAP } from "@/lib/community/servers/server-error-map"
 import { communityServerId } from "@/lib/community/navigation/community-route"
 import {
   consumeVoluntaryLeave,
@@ -79,7 +80,10 @@ export function useServerLeaveAction({
         },
         onError: (error) => {
           consumeVoluntaryLeave(queryClient, serverId)
-          toastApiError(error, m.community_shell_rail_leave_server_failed(), assertUi)
+          toastApiError(error, m.community_shell_rail_leave_server_failed(), {
+            assertActive: assertUi,
+            map: SERVER_ERROR_MAP,
+          })
         },
       },
     )

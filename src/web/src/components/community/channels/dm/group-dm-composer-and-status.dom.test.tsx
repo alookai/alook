@@ -6,6 +6,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 import { canonicalChannelMembershipRow, canonicalChannelRow, profileSchema } from "@/lib/community-db/schema"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
 import { useGroupDmView } from "./use-group-dm-view"
 import { GroupDmSidePanel } from "./group-dm-chrome"
 import { MemberList } from "../../members/member-list"
@@ -432,7 +433,9 @@ describe("group_dm MemberList custom status, self exclusion, mentionCandidates, 
     await act(async () => {
       await expect(hook.result.current.onDissolve?.()).rejects.toThrow("dissolve failed")
     })
-    expect(mocks.toastApiError).toHaveBeenCalledWith(err, "Couldn't delete group")
+    expect(mocks.toastApiError).toHaveBeenCalledWith(err, "Couldn't delete group", {
+      map: CHANNEL_ERROR_MAP,
+    })
     hook.unmount()
   })
 

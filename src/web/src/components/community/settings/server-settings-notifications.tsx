@@ -63,6 +63,7 @@ import {
 } from "@/hooks/community/use-notification-settings"
 import { useServerMyPreferences } from "@/hooks/community/use-server-preferences"
 import { getErrorMessage, toastApiError } from "@/lib/api/client"
+import { SERVER_ERROR_MAP } from "@/lib/community/servers/server-error-map"
 import { getNotifLevelCopy } from "@/lib/community/channels/notif-level-copy"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { serverNotificationActorDescription } from "./settings-types"
@@ -163,7 +164,12 @@ export function SettingsNotifications({
     if (!botSetting.confirmed) return
     setBotSetting.mutate(
       { botId, scope: { kind: "server", id: serverId }, level: raw, assertActive: notificationView.capture() },
-      { onError: (error) => toastApiError(error, community_settings_notif_bot_update_error()) },
+      {
+        onError: (error) =>
+          toastApiError(error, community_settings_notif_bot_update_error(), {
+            map: SERVER_ERROR_MAP,
+          }),
+      },
     )
   }
 
@@ -176,7 +182,13 @@ export function SettingsNotifications({
       )}
       {bots.length > 0 && prefsQuery.isError && !prefsQuery.data && (
         <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
-          <span>{getErrorMessage(prefsQuery.error, community_settings_notif_bots_load_error())}</span>
+          <span>
+            {getErrorMessage(
+              prefsQuery.error,
+              community_settings_notif_bots_load_error(),
+              SERVER_ERROR_MAP,
+            )}
+          </span>
           <Button
             variant="ghost"
             size="sm"

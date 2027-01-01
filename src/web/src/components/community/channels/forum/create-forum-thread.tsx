@@ -41,6 +41,7 @@ import {
 } from "@/lib/community/forum-title-draft"
 import { isImeConfirming, onEnterSubmit } from "@/lib/ime"
 import { toastApiError } from "@/lib/api/client"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
 import { MAX_CHANNEL_NAME_LENGTH, type MentionType } from "@alook/shared"
 import {
   Composer,
@@ -187,7 +188,10 @@ export function CreateForumThread({
       resetAfterSubmit()
     },
     onError: (error, input) =>
-      toastApiError(error, community_channels_forum_create_post_failed(), input.original),
+      toastApiError(error, community_channels_forum_create_post_failed(), {
+        assertActive: input.original,
+        map: CHANNEL_ERROR_MAP,
+      }),
   })
   const isSubmitting = command.isPending
   const dirty = title.trim().length > 0 || bodyHasContent

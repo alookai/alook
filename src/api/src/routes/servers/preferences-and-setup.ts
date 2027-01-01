@@ -15,6 +15,7 @@ import {
 import { advanceCursor } from "@alook/shared/messaging-kernel"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
 import {
@@ -256,7 +257,7 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
   })
   .patch("/:id/my-preferences", requireHumanAuth(), async (c) => {
     const serverId = c.req.param("id")
-    if (!serverId) return c.json({ error: "missing server id" }, 400)
+    if (!serverId) return apiError(c, 400, "invalid_request", "missing server id")
     const authUser = c.get("humanAuth")!
     const db = getPrimaryDb(c.env.DB)
 
@@ -272,7 +273,7 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
     if (bodyErr) return bodyErr
 
     const parsed = parsePreferencesPatchBody(body)
-    if (!parsed.ok) return c.json({ error: parsed.error }, 400)
+    if (!parsed.ok) return apiError(c, 400, "invalid_server_preferences", parsed.error)
 
     const prevBotPrefs = await withD1Retry(
       () => queries.communityMember.listOwnedBotPreferencesInServer(db, serverId, authUser.userId),
@@ -288,9 +289,11 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
       ...(parsed.hasAccessMode ? { botAccessMode: parsed.botAccessMode } : {}),
     })
     if (!updated) {
-      return c.json(
-        { error: parsed.botId ? "bot not found in this server" : "not a member of this server" },
+      return apiError(
+        c,
         parsed.botId ? 404 : 403,
+        parsed.botId ? "bot_not_in_server" : "not_server_member",
+        parsed.botId ? "bot not found in this server" : "not a member of this server",
       )
     }
 
@@ -389,14 +392,16 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
       const { serverId, userId: ownerUserId, db } = ctx
       const body = c.req.valid("json")
       const server = await queries.communityServer.getServer(db, serverId)
-      if (!server) return c.json({ error: "server not found" }, 404)
+      if (!server) return apiError(c, 404, "server_not_found", "server not found")
 
       const bots = []
       for (const requestedBot of body.bots) {
         const bot = await queries.communityBot.getBotOwnedBy(db, requestedBot.id, ownerUserId)
-        if (!bot) return c.json({ error: "bot not found" }, 404)
+        if (!bot) return apiError(c, 404, "bot_not_found", "bot not found")
         const wakeContext = await queries.communityBot.getBotWakeContext(db, requestedBot.id)
-        if (wakeContext.state !== "ready") return c.json({ error: wakeContext.state }, 409)
+        if (wakeContext.state !== "ready") {
+          return apiError(c, 409, "onboarding_bot_not_ready", wakeContext.state)
+        }
         bots.push({ bot, wakeContext, wakePrompt: requestedBot.wakePrompt })
       }
 
@@ -405,15 +410,22 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
         (channel) => channel.name === "all" && channel.type === "text",
       )
       if (!publicChannel) {
-        return c.json({ error: "the new server is missing its public channel" }, 409)
+        return apiError(
+          c,
+          409,
+          "onboarding_missing_public_channel",
+          "the new server is missing its public channel",
+        )
       }
       const tasksChannel = channels.find(
         (channel) => channel.name?.toLowerCase() === "tasks" && channel.type === "forum",
       )
       if (!tasksChannel || tasksChannel.categoryId !== publicChannel.categoryId) {
-        return c.json(
-          { error: "the onboarding server is missing its public tasks forum beside all" },
+        return apiError(
+          c,
           409,
+          "onboarding_missing_tasks_forum",
+          "the onboarding server is missing its public tasks forum beside all",
         )
       }
       if (tasksChannel.categoryId) {
@@ -421,7 +433,12 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
           (entry) => entry.id === tasksChannel.categoryId,
         )
         if (!category || category.private) {
-          return c.json({ error: "the onboarding tasks forum must be public" }, 409)
+          return apiError(
+            c,
+            409,
+            "onboarding_tasks_forum_must_be_public",
+            "the onboarding tasks forum must be public",
+          )
         }
       }
 
@@ -436,7 +453,12 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
         ),
       }))
       if (eventBots.some(({ eventPrompt }) => eventPrompt.length > AGENT_EVENT_PROMPT_MAX_LENGTH)) {
-        return c.json({ error: "wakePrompt is too long after adding the Alook space refs" }, 400)
+        return apiError(
+          c,
+          400,
+          "onboarding_wake_prompt_too_long",
+          "wakePrompt is too long after adding the Alook space refs",
+        )
       }
       const lead = eventBots.find(({ bot }) => bot.id === body.leadBotId)!
 
@@ -480,7 +502,12 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
           ...(bot.id === lead.bot.id ? { includeRecentContext: true } : {}),
         })
         if (result.sent === 0) {
-          return c.json({ error: "This machine is offline — reconnect it and try again." }, 409)
+          return apiError(
+            c,
+            409,
+            "machine_offline",
+            "This machine is offline — reconnect it and try again.",
+          )
         }
         return c.json({ onboarded: 1, finalized: false }, 200)
       }

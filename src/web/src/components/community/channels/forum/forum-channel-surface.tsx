@@ -9,6 +9,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useEffect, type CSSProperties, type ReactNode } from "react"
 import { failAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { canManageServer, FORUM_ARCHIVE_TAG, type CommunityRole as Role, type NotifLevel } from "@alook/shared"
 import type { OpenProfile } from "@/components/community/social/profile-types"
@@ -220,7 +221,10 @@ export function ForumChannelSurface({
                 },
                 {
                   onError: (error) =>
-                    toastApiError(error, m.community_channels_forum_update_tags_failed(), assertActive),
+                    toastApiError(error, m.community_channels_forum_update_tags_failed(), {
+                      assertActive,
+                      map: CHANNEL_ERROR_MAP,
+                    }),
                 },
               )
             }}
@@ -238,7 +242,10 @@ export function ForumChannelSurface({
                 },
                 {
                   onError: (error) =>
-                    toastApiError(error, m.community_channels_forum_delete_post_failed(), assertActive),
+                    toastApiError(error, m.community_channels_forum_delete_post_failed(), {
+                      assertActive,
+                      map: CHANNEL_ERROR_MAP,
+                    }),
                 },
               )
             }}
@@ -263,6 +270,7 @@ export function ForumChannelSurface({
                     {
                       assertActive,
                       map: {
+                        ...CHANNEL_ERROR_MAP,
                         thread_pin_limit_reached: (p) =>
                           community_shell_err_thread_pin_limit({
                             limit: typeof p?.limit === "number" ? p.limit : 5,

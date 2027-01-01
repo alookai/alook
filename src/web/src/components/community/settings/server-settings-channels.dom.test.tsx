@@ -4,6 +4,7 @@ import { render, screen, setupUser, waitFor, within } from "@/test/react-dom-har
 import { tid } from "@/lib/community/testids"
 import { CHANNEL_DEFAULT_NOTIFICATION_INHERIT } from "@/lib/community/channels/default-notification-options"
 import { ApiError } from "@/lib/errors"
+import { CHANNEL_ERROR_MAP } from "@/lib/community/channels/channel-error-map"
 import { ServerSettingsChannels, ServerSettingsChannelsView } from "./server-settings-channels"
 
 const query = vi.hoisted(() => ({
@@ -193,7 +194,11 @@ describe("read-only channel metadata", () => {
     await waitFor(() => {
       expect(trigger).toHaveAttribute("data-notif-level", "inherit")
       expect(trigger).not.toBeDisabled()
-      expect(toastApiErrorMock).toHaveBeenCalledWith(failure, "Failed to update channel notifications")
+      expect(toastApiErrorMock).toHaveBeenCalledWith(
+        failure,
+        "Failed to update channel notifications",
+        { map: CHANNEL_ERROR_MAP },
+      )
     })
   })
 

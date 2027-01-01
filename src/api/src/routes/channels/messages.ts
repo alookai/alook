@@ -6,6 +6,7 @@ import {
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { readCommunityConversationEntry } from "../../services/conversation-entry"
 import { getDb, getPrimaryDb } from "../../services/db"
@@ -53,7 +54,7 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
         ? { ref: refParam }
         : { id: pathId === REF_PLACEHOLDER_ID ? "" : (pathId ?? "") }
     if (descriptor.id !== undefined && !descriptor.id) {
-      return c.json({ error: "missing channel id" }, 400)
+      return apiError(c, 400, "invalid_request", "missing channel id")
     }
 
     const callerKind = actor.kind === "bot" ? "bot" : "human"
@@ -78,18 +79,18 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
         || actor.kind !== "human"
         || requestedCommunityContract(c.req.raw.headers) !== COMMUNITY_RESOURCE_CONTRACT_VERSION)
     ) {
-      return c.json({ error: "entry requires current human resource contract" }, 400)
+      return apiError(c, 400, "invalid_request", "entry requires current human resource contract")
     }
 
     if (isCliActor && !requestsCommunityContract(c.req.raw.headers)) {
       const before = parseStrictIntParam(params.get("before"), 0)
-      if (!before.ok) return c.json({ error: "invalid before parameter" }, 400)
+      if (!before.ok) return apiError(c, 400, "invalid_request", "invalid before parameter")
       const after = parseStrictIntParam(params.get("after"), 0)
-      if (!after.ok) return c.json({ error: "invalid after parameter" }, 400)
+      if (!after.ok) return apiError(c, 400, "invalid_request", "invalid after parameter")
       const around = parseStrictIntParam(params.get("around"), 0)
-      if (!around.ok) return c.json({ error: "invalid around parameter" }, 400)
+      if (!around.ok) return apiError(c, 400, "invalid_request", "invalid around parameter")
       const limit = parseStrictIntParam(params.get("limit"), 1)
-      if (!limit.ok) return c.json({ error: "invalid limit parameter" }, 400)
+      if (!limit.ok) return apiError(c, 400, "invalid_request", "invalid limit parameter")
 
       const { items, hasMore, latestSeq } = await queries.communityAgentInbox.listMessagesBySeq(
         db,
@@ -120,16 +121,26 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     try {
       window = parseCommunityMessageWindow(params)
     } catch (error) {
-      return c.json(
-        { error: error instanceof Error ? error.message : "invalid message window" },
+      return apiError(
+        c,
         400,
+        "invalid_request",
+        error instanceof Error ? error.message : "invalid message window",
       )
     }
     const rawTag = params.get("tag")
     const tag = rawTag?.trim().toLowerCase()
-    if (rawTag !== null && !tag) return c.json({ error: "tag must not be empty" }, 400)
+    if (rawTag !== null && !tag) {
+      return apiError(c, 400, "forum_tag_required", "tag must not be empty")
+    }
     if (tag && tag.length > MAX_FORUM_TAG_LENGTH) {
-      return c.json({ error: `tag must be ≤ ${MAX_FORUM_TAG_LENGTH} characters` }, 400)
+      return apiError(
+        c,
+        400,
+        "forum_tag_too_long",
+        `tag must be ≤ ${MAX_FORUM_TAG_LENGTH} characters`,
+        { max: MAX_FORUM_TAG_LENGTH },
+      )
     }
 
     const includeRefs = params.get("includeRefs") === "1"
@@ -141,7 +152,7 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
         boundary !== null
         && (!/^(0|[1-9]\d*)$/.test(boundary) || !Number.isSafeInteger(newAfterSeq))
       ) {
-        return c.json({ error: "invalid New snapshot" }, 400)
+        return apiError(c, 400, "invalid_request", "invalid New snapshot")
       }
       const result = await readCommunityConversationEntry(db, {
         viewerId: userId,
@@ -199,7 +210,7 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     }
     const pathId = c.req.param("id")
     if (!pathId || pathId === REF_PLACEHOLDER_ID) {
-      return c.json({ error: "missing channel id" }, 400)
+      return apiError(c, 400, "invalid_request", "missing channel id")
     }
     if (
       actor.isSdk === true
@@ -208,7 +219,12 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
       && !Array.isArray(raw)
       && (raw as { page?: unknown }).page !== undefined
     ) {
-      return c.json({ error: "forbidden: page sharing requires sign-in session" }, 403)
+      return apiError(
+        c,
+        403,
+        "page_share_requires_session",
+        "forbidden: page sharing requires sign-in session",
+      )
     }
     return handleHumanSend(
       sendDeps,
@@ -222,10 +238,10 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
   .get("/:id/messages/seq/:seq", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
     const seqStr = c.req.param("seq")
-    if (typeof seqStr !== "string") return c.json({ error: "invalid_params" }, 400)
+    if (typeof seqStr !== "string") return apiError(c, 400, "invalid_params", "invalid_params")
 
     const seq = /^[1-9]\d*$/.test(seqStr) ? Number(seqStr) : NaN
-    if (!Number.isSafeInteger(seq)) return c.json({ error: "invalid_seq" }, 400)
+    if (!Number.isSafeInteger(seq)) return apiError(c, 400, "invalid_seq", "invalid_seq")
 
     const db = getDb(c.env.DB)
     const userId = actor.userId
@@ -243,7 +259,7 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     } else {
       const pathId = c.req.param("id")
       if (typeof pathId !== "string" || !pathId || pathId === REF_PLACEHOLDER_ID) {
-        return c.json({ error: "missing channel id" }, 400)
+        return apiError(c, 400, "invalid_request", "missing channel id")
       }
       channelId = pathId
     }
@@ -252,7 +268,7 @@ export const channelMessagesRoutes = new Hono<AppEnv>()
     if (!access.ok) return c.json({ error: access.error }, access.status)
 
     const message = await queries.communityMessage.getMessageByChannelAndSeq(db, { channelId }, seq)
-    if (!message) return c.json({ error: "not_found" }, 404)
+    if (!message) return apiError(c, 404, "message_not_found", "not_found")
 
     return c.json({ id: message.id })
   })
