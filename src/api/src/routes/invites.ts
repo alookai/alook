@@ -10,6 +10,7 @@ import {
 } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
+import { apiError } from "../middleware/api-error"
 import {
   optionalHumanAuth,
   requireCommunityActor,
@@ -274,7 +275,7 @@ export const invitesRoutes = new Hono<AppEnv>()
       if (actor.kind === "bot") {
         return c.json({ error: "This bot is banned from this server" }, 403)
       }
-      return c.json({ error: "You are banned from this server" }, 403)
+      return apiError(c, 403, "server_banned", "You are banned from this server")
     }
 
     if (actor.kind === "bot") {

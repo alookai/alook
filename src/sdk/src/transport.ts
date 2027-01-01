@@ -2,8 +2,8 @@ import { sanitizeClientErrorEndpoint } from "@alook/shared/client-errors"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import {
   AlookApiError, AlookCommunityError, AlookResourceError, AlookSchemaMismatchError, AlookUnauthorizedError,
-  classifyApiError, type CommunityApiErrorPayload, isAbortError, isSchemaMismatchError,
-  parseCommunityReadError, parseRetryAfterSec, sanitizeTraceId,
+  classifyApiError, type ApiErrorParams, type CommunityApiErrorPayload, isAbortError, isSchemaMismatchError,
+  parseCommunityReadError, parseRetryAfterSec, sanitizeApiErrorParams, sanitizeTraceId,
 } from "./errors"
 import { communityReadTarget, type CommunityReadTarget } from "./read-target"
 
@@ -298,7 +298,9 @@ function parseErrorPayload(
 ): {
   parsedJson: boolean
   serverError?: string
+  domainCode?: string
   serverCode?: string
+  params?: ApiErrorParams
   details?: string[]
   communityError?: CommunityApiErrorPayload
 } {
@@ -310,14 +312,23 @@ function parseErrorPayload(
         throw new AlookSchemaMismatchError(Number(cv))
       }
       const communityError = parseCommunityReadError(body, COMMUNITY_CONTRACT_VERSION)
-      return { parsedJson: true, communityError, serverError: communityError.message, details: communityError.details }
+      return {
+        parsedJson: true,
+        communityError,
+        serverError: communityError.message,
+        domainCode: communityError.domainCode,
+        serverCode: communityError.domainCode,
+        params: communityError.params,
+        details: communityError.details,
+      }
     }
     if (!isObj(body)) return { parsedJson: true }
     const serverError = typeof body.error === "string" ? body.error : undefined
     const serverCode = typeof body.code === "string" ? body.code : undefined
+    const params = sanitizeApiErrorParams(body.params)
     const raw = body.details
     const details = Array.isArray(raw) && raw.every((d) => typeof d === "string") ? raw : undefined
-    return { parsedJson: true, serverError, serverCode, details }
+    return { parsedJson: true, serverError, domainCode: serverCode, serverCode, params, details }
   } catch (err) {
     if (isAbortError(err)) throw err
     if (isCommunityJson && status !== 429) throwDecodeError(err, status, endpoint, hooks)
@@ -506,8 +517,10 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
                 status: res.status,
                 isJson: ct.includes("json") && parsed.parsedJson,
                 serverError: parsed.serverError,
+                domainCode: parsed.domainCode,
                 serverCode: parsed.serverCode,
                 communityCode: parsed.communityError?.code,
+                params: parsed.params,
                 details: parsed.details,
                 traceId,
                 retryAfterSec,

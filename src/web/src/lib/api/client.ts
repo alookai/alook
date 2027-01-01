@@ -10,7 +10,8 @@ import { reportClientError } from "@/lib/client-errors"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { isOwnerSignCancelled, needsLazyOwnerSigning, stripOwnerSignContext } from "@/lib/owner-auth/sign-context"
 import {
-  ApiError, formatApiError, getErrorMessage, isAbortError, UnauthorizedError, type FormattedApiError,
+  ApiError, formatApiError, getErrorMessage, isAbortError, UnauthorizedError,
+  type FeatureErrorMap, type FormattedApiError,
 } from "@/lib/errors"
 
 export type CommunityReadResponseDecoder = AlookCommunityReadDecoder
@@ -299,16 +300,31 @@ export const assertCommunityContractHeader = (response: Response, path?: string)
 export const apiFetch = <T>(path: string, options?: ApiRequestOptions): Promise<T> =>
   webTransport.request<T>(path, options)
 
-export { formatApiError, getErrorMessage, isOwnerSignCancelled, type FormattedApiError }
+export { formatApiError, getErrorMessage, isOwnerSignCancelled, type FeatureErrorMap, type FormattedApiError }
 
-export function toastApiError(err: unknown, fallback: string, assertActive?: () => void): void {
+export type ToastApiErrorOptions = {
+  assertActive?: () => void
+  map?: FeatureErrorMap
+}
+
+export function toastApiError(
+  err: unknown,
+  fallback: string,
+  assertActiveOrOpts?: (() => void) | ToastApiErrorOptions,
+): void {
   if (isAbortError(err) || isOwnerSignCancelled(err)) return
   if (err && typeof err === "object" && (err as { code?: unknown }).code === "OWNER_AUTH_REQUIRED") return
+  const assertActive = typeof assertActiveOrOpts === "function"
+    ? assertActiveOrOpts
+    : assertActiveOrOpts?.assertActive
+  const map = typeof assertActiveOrOpts === "function"
+    ? undefined
+    : assertActiveOrOpts?.map
   triggerMobileHaptic("error")
   void import("sonner")
     .then(({ toast }) => {
       assertActive?.()
-      toast.error(getErrorMessage(err, fallback))
+      toast.error(getErrorMessage(err, fallback, map))
     })
     .catch(() => {})
 }

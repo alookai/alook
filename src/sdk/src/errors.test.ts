@@ -201,7 +201,92 @@ describe("@alook/sdk errors", () => {
     })
     expect(classifyApiError({ status: 418, isJson: true })).toMatchObject({
       message: "Something went wrong.",
-      meta: { kind: "unknown", code: "request_failed" },
+      meta: { kind: "unknown", code: "request_failed", isDefaultMessage: true },
     })
+  })
+
+  it("supports lower_snake_case domain codes, params, isDefaultMessage, and case-insensitive matching", () => {
+    expect(isSafeServerMessage("machine_offline")).toBe(false)
+    expect(isSafeServerMessage("invalid_handoff")).toBe(false)
+
+    const parsed = parseCommunityReadError(
+      {
+        contractVersion: V,
+        error: {
+          code: "idempotency_conflict",
+          message: "Limit reached",
+          retryable: false,
+          domainCode: "machine_limit_reached",
+          params: { max: 5, active: true, plan: "free" },
+        },
+      },
+      V,
+    )
+    expect(parsed.domainCode).toBe("machine_limit_reached")
+    expect(parsed.params).toEqual({ max: 5, active: true, plan: "free" })
+
+    for (const bad of [
+      { contractVersion: V, error: { code: "not_found", message: "x", retryable: false, domainCode: 123 } },
+      { contractVersion: V, error: { code: "not_found", message: "x", retryable: false, domainCode: "bad code" } },
+      { contractVersion: V, error: { code: "not_found", message: "x", retryable: false, params: [] } },
+      { contractVersion: V, error: { code: "not_found", message: "x", retryable: false, params: { BAD: 1 } } },
+      {
+        contractVersion: V,
+        error: {
+          code: "not_found",
+          message: "x",
+          retryable: false,
+          params: { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7 },
+        },
+      },
+      {
+        contractVersion: V,
+        error: {
+          code: "not_found",
+          message: "x",
+          retryable: false,
+          params: { s: "x".repeat(65) },
+        },
+      },
+    ]) {
+      expect(() => parseCommunityReadError(bad, V)).toThrow()
+    }
+
+    const rawParams = {
+      machineName: "MacBook",
+      count: 2,
+      ok: false,
+      BadKey: "drop",
+    } as Record<string, string | number | boolean>
+    const classified = classifyApiError({
+      status: 409,
+      isJson: true,
+      serverError: "machine_offline",
+      domainCode: "machine_offline",
+      params: rawParams,
+    })
+    expect(classified.meta.domainCode).toBe("machine_offline")
+    expect(classified.meta.serverCode).toBe("machine_offline")
+    expect(classified.meta.params).toEqual({ machineName: "MacBook", count: 2, ok: false })
+    expect(classified.meta.isDefaultMessage).toBe(true)
+
+    const err = new AlookCommunityError(
+      {
+        code: "idempotency_conflict",
+        message: "Limit reached",
+        retryable: false,
+        domainCode: "machine_limit_reached",
+        params: { max: 5 },
+      },
+      409,
+      "Limit reached",
+      "/api/community/machines/pair",
+    )
+    expect(err.domainCode).toBe("machine_limit_reached")
+    expect(err.params).toEqual({ max: 5 })
+    expect(isApiErrorCode(err, "MACHINE_LIMIT_REACHED")).toBe(true)
+    expect(isApiErrorCode(err, "machine_limit_reached")).toBe(true)
+    expect(isApiErrorCode(err, "")).toBe(false)
+    expect(isApiErrorCode({ domainCode: "bot_inactive" }, "BOT_INACTIVE")).toBe(true)
   })
 })

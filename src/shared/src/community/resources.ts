@@ -464,10 +464,43 @@ export const CommunityThreadsReadSchema = z.object({ ...envelope, channel: Commu
   page: z.object({ nextCursor: z.string().nullable(), hasMore: z.boolean() }) })
 export const CommunityReadAdvanceSchema = z.object({ ...envelope, changed: z.boolean(), targetSeq: z.number().int().nonnegative(), revision: z.number().int().nonnegative() })
 export const CommunityInviteJoinTargetSchema = z.object({ serverId: CommunityServerResourceSchema.shape.id }).strip()
-export const CommunityReadErrorSchema = z.object({ contractVersion: z.literal(COMMUNITY_RESOURCE_CONTRACT_VERSION), error: z.object({
-  code: z.enum(["invalid_input", "invalid_reply_target", "unauthenticated", "not_found", "not_allowed", "blocked", "idempotency_conflict", "rate_limited", "temporarily_unavailable"]),
-  message: z.string(), retryable: z.boolean(), details: z.array(z.string()).optional(),
-}) })
+export const API_ERROR_DOMAIN_CODE_RE = /^(?:[a-z][a-z0-9]*(?:_[a-z0-9]+)*|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)$/
+export const API_ERROR_PARAM_KEY_RE = /^[a-z][a-zA-Z0-9_]{0,31}$/
+export const API_ERROR_MAX_PARAMS = 6
+export const API_ERROR_MAX_PARAM_STRING_LEN = 64
+
+export const ApiErrorParamValueSchema = z.union([
+  z.string().max(API_ERROR_MAX_PARAM_STRING_LEN),
+  z.number(),
+  z.boolean(),
+])
+export const ApiErrorParamsSchema = z
+  .record(z.string().regex(API_ERROR_PARAM_KEY_RE), ApiErrorParamValueSchema)
+  .refine((rec) => Object.keys(rec).length <= API_ERROR_MAX_PARAMS, "Too many error params")
+export type ApiErrorParamValue = z.infer<typeof ApiErrorParamValueSchema>
+export type ApiErrorParams = z.infer<typeof ApiErrorParamsSchema>
+
+export const CommunityReadErrorSchema = z.object({
+  contractVersion: z.literal(COMMUNITY_RESOURCE_CONTRACT_VERSION),
+  error: z.object({
+    code: z.enum([
+      "invalid_input",
+      "invalid_reply_target",
+      "unauthenticated",
+      "not_found",
+      "not_allowed",
+      "blocked",
+      "idempotency_conflict",
+      "rate_limited",
+      "temporarily_unavailable",
+    ]),
+    message: z.string(),
+    retryable: z.boolean(),
+    details: z.array(z.string()).optional(),
+    domainCode: z.string().min(2).max(64).regex(API_ERROR_DOMAIN_CODE_RE).optional(),
+    params: ApiErrorParamsSchema.optional(),
+  }),
+})
 export type CommunityReadError = z.infer<typeof CommunityReadErrorSchema>
 
 const resourceReadSchemas = {

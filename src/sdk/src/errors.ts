@@ -1,5 +1,6 @@
-import type { CommunityReadError } from "@alook/shared/community-resources"
+import type { ApiErrorParams, CommunityReadError } from "@alook/shared/community-resources"
 
+export type { ApiErrorParams }
 export type CommunityApiErrorPayload = CommunityReadError["error"]
 
 export type AlookApiErrorKind =
@@ -18,7 +19,10 @@ export type AlookApiErrorKind =
 export type AlookApiErrorMeta = {
   kind?: AlookApiErrorKind
   code?: string
+  domainCode?: string
   serverCode?: string
+  params?: ApiErrorParams
+  isDefaultMessage?: boolean
   retryable?: boolean
   isJson?: boolean
   traceId?: string
@@ -31,7 +35,12 @@ const ERROR_CODES = new Set<string>([
 ])
 
 const TRACE_ID_RE = /^[A-Za-z0-9._-]{4,64}$/
-const DOMAIN_CODE_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/
+const UPPER_DOMAIN_CODE_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/
+const LOWER_DOMAIN_CODE_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/
+const EXPLICIT_DOMAIN_CODE_RE = /^(?:[a-z][a-z0-9]*(?:_[a-z0-9]+)*|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)$/
+const PARAM_KEY_RE = /^[a-z][a-zA-Z0-9_]{0,31}$/
+const MAX_ERROR_PARAMS = 6
+const MAX_PARAM_STRING_LEN = 64
 const UNSAFE_HTML_RE = /<\/?[a-z][\s\S]*>|<!doctype\b/i
 const UNSAFE_STACK_RE = /\bat\s+\S+\s*\(|\r|\n/
 const UNSAFE_INTERNAL_RE = new RegExp(
@@ -42,6 +51,27 @@ const UNSAFE_INTERNAL_RE = new RegExp(
 
 const MAX_SAFE_MESSAGE_LEN = 160
 const MAX_RETRY_AFTER_SEC = 3600
+
+export function sanitizeApiErrorParams(raw: unknown): ApiErrorParams | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
+  const out: Record<string, string | number | boolean> = {}
+  let count = 0
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= MAX_ERROR_PARAMS) break
+    if (!PARAM_KEY_RE.test(key)) continue
+    if (typeof value === "boolean") {
+      out[key] = value
+      count += 1
+    } else if (typeof value === "number" && Number.isFinite(value)) {
+      out[key] = value
+      count += 1
+    } else if (typeof value === "string") {
+      out[key] = value.slice(0, MAX_PARAM_STRING_LEN)
+      count += 1
+    }
+  }
+  return count > 0 ? out : undefined
+}
 
 export const sanitizeTraceId = (raw: string | null | undefined): string | undefined => {
   const trimmed = typeof raw === "string" ? raw.trim() : ""
@@ -64,14 +94,24 @@ export function parseRetryAfterSec(raw: string | null | undefined, nowMs = Date.
 export function isSafeServerMessage(raw: string | undefined): boolean {
   const trimmed = typeof raw === "string" ? raw.trim() : ""
   if (!trimmed || trimmed.length > MAX_SAFE_MESSAGE_LEN) return false
-  if (DOMAIN_CODE_RE.test(trimmed)) return false
+  if (UPPER_DOMAIN_CODE_RE.test(trimmed) || LOWER_DOMAIN_CODE_RE.test(trimmed)) return false
   if (UNSAFE_HTML_RE.test(trimmed) || UNSAFE_STACK_RE.test(trimmed) || UNSAFE_INTERNAL_RE.test(trimmed)) return false
   return true
 }
 
-function extractDomainCode(raw: string | undefined): string | undefined {
+function extractExplicitDomainCode(raw: string | undefined): string | undefined {
   const trimmed = typeof raw === "string" ? raw.trim() : ""
-  return trimmed.length <= 64 && DOMAIN_CODE_RE.test(trimmed) ? trimmed : undefined
+  return trimmed.length >= 2 && trimmed.length <= 64 && EXPLICIT_DOMAIN_CODE_RE.test(trimmed)
+    ? trimmed
+    : undefined
+}
+
+function extractEmbeddedDomainCode(raw: string | undefined): string | undefined {
+  const trimmed = typeof raw === "string" ? raw.trim() : ""
+  if (trimmed.length < 2 || trimmed.length > 64) return undefined
+  return UPPER_DOMAIN_CODE_RE.test(trimmed) || LOWER_DOMAIN_CODE_RE.test(trimmed)
+    ? trimmed
+    : undefined
 }
 
 function defaultMetaForStatus(status: number): { kind: AlookApiErrorKind; code: string; retryable: boolean } {
@@ -103,7 +143,10 @@ export class AlookApiError extends Error {
   readonly endpoint?: string
   readonly kind: AlookApiErrorKind
   readonly code: string
+  readonly domainCode?: string
   readonly serverCode?: string
+  readonly params?: ApiErrorParams
+  readonly isDefaultMessage: boolean
   readonly retryable: boolean
   readonly isJson: boolean
   readonly traceId?: string
@@ -111,13 +154,17 @@ export class AlookApiError extends Error {
   constructor(message: string, status: number, details?: string[], endpoint?: string, meta?: AlookApiErrorMeta) {
     super(message)
     const defaults = defaultMetaForStatus(status)
+    const resolvedDomainCode = meta?.domainCode ?? meta?.serverCode
     this.name = "ApiError"
     this.status = status
     this.details = details
     this.endpoint = endpoint
     this.kind = meta?.kind ?? defaults.kind
     this.code = meta?.code ?? defaults.code
-    this.serverCode = meta?.serverCode
+    this.domainCode = resolvedDomainCode
+    this.serverCode = meta?.serverCode ?? resolvedDomainCode
+    this.params = sanitizeApiErrorParams(meta?.params)
+    this.isDefaultMessage = meta?.isDefaultMessage ?? false
     this.retryable = meta?.retryable ?? defaults.retryable
     this.isJson = meta?.isJson ?? false
     this.traceId = sanitizeTraceId(meta?.traceId)
@@ -142,9 +189,12 @@ export class AlookCommunityError extends AlookApiError {
     endpoint?: string,
     meta?: Omit<AlookApiErrorMeta, "code" | "retryable">,
   ) {
+    const resolvedDomainCode = meta?.domainCode ?? meta?.serverCode ?? error.domainCode
     super(message, status, error.details, endpoint, {
       ...meta,
       code: error.code,
+      ...(resolvedDomainCode ? { domainCode: resolvedDomainCode, serverCode: resolvedDomainCode } : {}),
+      ...(meta?.params ?? error.params ? { params: meta?.params ?? error.params } : {}),
       retryable: error.retryable,
       isJson: meta?.isJson ?? true,
     })
@@ -158,6 +208,7 @@ export class AlookUnauthorizedError extends AlookApiError {
     super("Sign in again to continue.", 401, undefined, endpoint, {
       kind: "unauthorized",
       code: "unauthenticated",
+      isDefaultMessage: true,
       retryable: false,
       isJson: meta?.isJson ?? false,
       traceId: meta?.traceId,
@@ -179,13 +230,29 @@ export class AlookSchemaMismatchError extends Error {
   }
 }
 
+function matchesErrorCode(candidate: unknown, normalizedTarget: string): boolean {
+  return typeof candidate === "string" && candidate.trim().toLowerCase() === normalizedTarget
+}
+
 export function isApiErrorCode(error: unknown, code: string): boolean {
+  const target = code.trim().toLowerCase()
+  if (!target) return false
   if (error instanceof AlookApiError) {
-    return error.code === code || error.serverCode === code || error.message === code
+    return (
+      matchesErrorCode(error.domainCode, target)
+      || matchesErrorCode(error.serverCode, target)
+      || matchesErrorCode(error.code, target)
+      || matchesErrorCode(error.message, target)
+    )
   }
   if (typeof error === "object" && error !== null) {
-    const rec = error as { code?: unknown; serverCode?: unknown; message?: unknown }
-    return rec.code === code || rec.serverCode === code || rec.message === code
+    const rec = error as { domainCode?: unknown; code?: unknown; serverCode?: unknown; message?: unknown }
+    return (
+      matchesErrorCode(rec.domainCode, target)
+      || matchesErrorCode(rec.serverCode, target)
+      || matchesErrorCode(rec.code, target)
+      || matchesErrorCode(rec.message, target)
+    )
   }
   return false
 }
@@ -194,8 +261,10 @@ export type ClassifyApiErrorInput = {
   status: number
   isJson: boolean
   serverError?: string
+  domainCode?: string
   serverCode?: string
   communityCode?: CommunityApiErrorPayload["code"]
+  params?: ApiErrorParams
   details?: string[]
   traceId?: string
   retryAfterSec?: number
@@ -204,16 +273,21 @@ export type ClassifyApiErrorInput = {
 
 export type ClassifiedApiError = {
   message: string
-  meta: Required<Pick<AlookApiErrorMeta, "kind" | "code" | "retryable" | "isJson">> &
-    Pick<AlookApiErrorMeta, "serverCode" | "traceId" | "retryAfterSec">
+  meta: Required<Pick<AlookApiErrorMeta, "kind" | "code" | "retryable" | "isJson" | "isDefaultMessage">> &
+    Pick<AlookApiErrorMeta, "domainCode" | "serverCode" | "params" | "traceId" | "retryAfterSec">
 }
 
 export function classifyApiError(input: ClassifyApiErrorInput): ClassifiedApiError {
   const traceId = sanitizeTraceId(input.traceId)
-  const serverCode = extractDomainCode(input.serverCode) ?? extractDomainCode(input.serverError)
+  const domainCode =
+    extractExplicitDomainCode(input.domainCode)
+    ?? extractExplicitDomainCode(input.serverCode)
+    ?? extractEmbeddedDomainCode(input.serverError)
+  const params = sanitizeApiErrorParams(input.params)
   const shared = {
     isJson: input.isJson,
-    ...(serverCode ? { serverCode } : {}),
+    ...(domainCode ? { domainCode, serverCode: domainCode } : {}),
+    ...(params ? { params } : {}),
     ...(traceId ? { traceId } : {}),
     ...(input.retryAfterSec !== undefined ? { retryAfterSec: input.retryAfterSec } : {}),
   }
@@ -222,73 +296,130 @@ export function classifyApiError(input: ClassifyApiErrorInput): ClassifiedApiErr
     if (input.isTimeout) {
       return {
         message: "Request timed out.",
-        meta: { ...shared, kind: "timeout", code: "timeout", retryable: true, isJson: false },
+        meta: { ...shared, kind: "timeout", code: "timeout", retryable: true, isJson: false, isDefaultMessage: true },
       }
     }
     return {
       message: "You're offline. Try again.",
-      meta: { ...shared, kind: "network", code: "network_error", retryable: true, isJson: false },
+      meta: {
+        ...shared,
+        kind: "network",
+        code: "network_error",
+        retryable: true,
+        isJson: false,
+        isDefaultMessage: true,
+      },
     }
   }
   if (input.status === 401) {
     return {
       message: "Sign in again to continue.",
-      meta: { ...shared, kind: "unauthorized", code: "unauthenticated", retryable: false },
+      meta: { ...shared, kind: "unauthorized", code: "unauthenticated", retryable: false, isDefaultMessage: true },
     }
   }
   if (input.status === 403 && !input.isJson) {
     return {
       message: "Couldn't connect. Try another network.",
-      meta: { ...shared, kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false },
+      meta: {
+        ...shared,
+        kind: "network_blocked",
+        code: "network_blocked",
+        retryable: true,
+        isJson: false,
+        isDefaultMessage: true,
+      },
     }
   }
   if (input.status === 429) {
     return {
       message: "Too many requests. Try again shortly.",
-      meta: { ...shared, kind: "rate_limited", code: "rate_limited", retryable: true },
+      meta: { ...shared, kind: "rate_limited", code: "rate_limited", retryable: true, isDefaultMessage: true },
     }
   }
   if (input.status >= 500) {
     const code = input.communityCode ?? (input.status === 503 ? "temporarily_unavailable" : "server_error")
     return {
       message: "Something went wrong.",
-      meta: { ...shared, kind: "server", code, retryable: true },
+      meta: { ...shared, kind: "server", code, retryable: true, isDefaultMessage: true },
     }
   }
 
   const readable = getReadableErrorMessage(input.serverError, input.details)?.trim()
   const safeMsg = isSafeServerMessage(readable) ? readable! : undefined
+  const isDefaultMessage = safeMsg === undefined
 
   if (input.status === 403) {
-    const code = input.communityCode ?? serverCode ?? "not_allowed"
+    const code = input.communityCode ?? domainCode ?? "not_allowed"
     return {
       message: safeMsg ?? "You don't have permission.",
-      meta: { ...shared, kind: "permission", code, retryable: false },
+      meta: { ...shared, kind: "permission", code, retryable: false, isDefaultMessage },
     }
   }
   if (input.status === 400 || input.status === 422) {
-    const code = input.communityCode ?? serverCode ?? "invalid_input"
+    const code = input.communityCode ?? domainCode ?? "invalid_input"
     return {
       message: safeMsg ?? "Check your input and try again.",
-      meta: { ...shared, kind: "validation", code, retryable: false },
+      meta: { ...shared, kind: "validation", code, retryable: false, isDefaultMessage },
     }
   }
   if (input.status === 404 || input.status === 410) {
     return {
       message: safeMsg ?? "Not found.",
-      meta: { ...shared, kind: "not_found", code: input.communityCode ?? serverCode ?? "not_found", retryable: false },
+      meta: {
+        ...shared,
+        kind: "not_found",
+        code: input.communityCode ?? domainCode ?? "not_found",
+        retryable: false,
+        isDefaultMessage,
+      },
     }
   }
   if (input.status === 409) {
     return {
       message: safeMsg ?? "Couldn't complete due to a conflict.",
-      meta: { ...shared, kind: "conflict", code: input.communityCode ?? serverCode ?? "conflict", retryable: false },
+      meta: {
+        ...shared,
+        kind: "conflict",
+        code: input.communityCode ?? domainCode ?? "conflict",
+        retryable: false,
+        isDefaultMessage,
+      },
     }
   }
   return {
     message: safeMsg ?? "Something went wrong.",
-    meta: { ...shared, kind: "unknown", code: input.communityCode ?? serverCode ?? "request_failed", retryable: false },
+    meta: {
+      ...shared,
+      kind: "unknown",
+      code: input.communityCode ?? domainCode ?? "request_failed",
+      retryable: false,
+      isDefaultMessage,
+    },
   }
+}
+
+function validateWireParams(raw: unknown): ApiErrorParams {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error("Invalid community error params")
+  }
+  const entries = Object.entries(raw as Record<string, unknown>)
+  if (entries.length > MAX_ERROR_PARAMS) {
+    throw new Error("Invalid community error params")
+  }
+  const out: Record<string, string | number | boolean> = {}
+  for (const [key, value] of entries) {
+    if (!PARAM_KEY_RE.test(key)) throw new Error("Invalid community error params")
+    if (typeof value === "boolean") {
+      out[key] = value
+    } else if (typeof value === "number" && Number.isFinite(value)) {
+      out[key] = value
+    } else if (typeof value === "string" && value.length <= MAX_PARAM_STRING_LEN) {
+      out[key] = value
+    } else {
+      throw new Error("Invalid community error params")
+    }
+  }
+  return out
 }
 
 export function parseCommunityReadError(body: unknown, contractVersion: number): CommunityApiErrorPayload {
@@ -305,11 +436,20 @@ export function parseCommunityReadError(body: unknown, contractVersion: number):
   if (err.details !== undefined && (!Array.isArray(err.details) || !err.details.every((i) => typeof i === "string"))) {
     throw new Error("Invalid community error details")
   }
+  let domainCode: string | undefined
+  if (err.domainCode !== undefined) {
+    if (typeof err.domainCode !== "string") throw new Error("Invalid community error domainCode")
+    domainCode = extractExplicitDomainCode(err.domainCode)
+    if (!domainCode) throw new Error("Invalid community error domainCode")
+  }
+  const params = err.params !== undefined ? validateWireParams(err.params) : undefined
   return {
     code: err.code as CommunityApiErrorPayload["code"],
     message: err.message,
     retryable: err.retryable,
     ...(err.details !== undefined ? { details: err.details as string[] } : {}),
+    ...(domainCode !== undefined ? { domainCode } : {}),
+    ...(params !== undefined ? { params } : {}),
   }
 }
 

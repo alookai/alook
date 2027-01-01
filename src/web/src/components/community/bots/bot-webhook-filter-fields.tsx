@@ -46,6 +46,11 @@ import { community_bots_webhook_rule_value_aria } from "#paraglide/messages/comm
 import { community_bots_webhook_rule_value_ph } from "#paraglide/messages/community_bots_webhook_rule_value_ph"
 import { community_bots_webhook_rule_values_aria } from "#paraglide/messages/community_bots_webhook_rule_values_aria"
 import { community_bots_webhook_rules_limit } from "#paraglide/messages/community_bots_webhook_rules_limit"
+import {
+  formatBotWebhookCoalesceZodError,
+  formatBotWebhookPathZodError,
+  formatBotWebhookRulesZodError,
+} from "./bot-trigger-zod-error"
 import { useId } from "react"
 import {
   BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC,
@@ -149,7 +154,7 @@ export function parseEventFilterInput(raw: string): string[] | null {
 
 function pathValidationError(raw: string): string | null {
   const parsed = BotWebhookPayloadPathSchema.safeParse(raw)
-  return parsed.success ? null : (parsed.error.issues[0]?.message ?? m.community_bots_webhook_err_invalid_path())
+  return parsed.success ? null : formatBotWebhookPathZodError(raw, parsed.error.issues)
 }
 
 function coalesceWindowError(raw: string): string | null {
@@ -243,7 +248,7 @@ export function serializeWebhookFilterDraft(
     if (!parsed.success) {
       return {
         ok: false,
-        error: parsed.error.issues[0]?.message ?? m.community_bots_webhook_err_check_rules(),
+        error: formatBotWebhookRulesZodError(parsed.error.issues),
       }
     }
     payloadFilter = parsed.data
@@ -268,11 +273,14 @@ export function serializeWebhookFilterDraft(
       const keyErr = pathValidationError(trimmedKeyPath)
       if (keyErr) return { ok: false, error: m.community_bots_webhook_err_group_by_field({ error: keyErr }) }
     }
-    const parsed = BotWebhookCoalesceSchema.safeParse({ windowSec: Number(trimmedWindow), keyPath: trimmedKeyPath || null })
+    const parsed = BotWebhookCoalesceSchema.safeParse({
+      windowSec: Number(trimmedWindow),
+      keyPath: trimmedKeyPath || null,
+    })
     if (!parsed.success) {
       return {
         ok: false,
-        error: parsed.error.issues[0]?.message ?? m.community_bots_webhook_err_duplicate_settings(),
+        error: formatBotWebhookCoalesceZodError(parsed.error.issues),
       }
     }
     coalesce = parsed.data

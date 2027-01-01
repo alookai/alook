@@ -103,13 +103,12 @@ describe("actual invite card read ownership", () => {
     mocks.api.mockRejectedValue(new ApiError("Controlled invite read failure", status))
     const view = render(element(owner))
     const invalid = status === 404 || status === 410
-    await waitFor(() =>
-      expect(
-        screen.queryByText(
-          invalid ? "This invite has expired or is no longer valid." : "Controlled invite read failure",
-        ),
-      ).not.toBeNull(),
-    )
+    const expectedText = invalid
+      ? "This invite has expired or is no longer valid."
+      : status === 403
+        ? "You don't have permission."
+        : "Something went wrong."
+    await waitFor(() => expect(screen.queryByText(expectedText)).not.toBeNull())
     expect(screen.queryByText("This invite has expired or is no longer valid.") !== null).toBe(invalid)
     expect(screen.queryByRole("button", { name: "Retry" }) !== null).toBe(!invalid)
     expect(screen.queryByRole("button", { name: "Join" })).toBeNull()
@@ -155,7 +154,7 @@ describe("actual invite card read ownership", () => {
     expect(second.client.getQueryData(communityKeys.inviteInfo("one"))).toMatchObject({ serverName: "Saved server", observed: false })
     mocks.api.mockRejectedValue(new ApiError("Controlled offline refresh", 503))
     const restored = render(element(second))
-    await waitFor(() => expect(screen.getByText("Controlled offline refresh")).toBeVisible())
+    await waitFor(() => expect(screen.getByText("Something went wrong.")).toBeVisible())
     expect(screen.getByText("Saved server")).toBeVisible()
     expect(screen.getByRole("button", { name: "Join" })).toBeDisabled()
     fireEvent.click(screen.getByRole("button", { name: "Join" }))
@@ -169,7 +168,7 @@ describe("actual invite card read ownership", () => {
     expect(third.registry).not.toBe(second.registry)
     expect(third.client.getQueryData(communityKeys.inviteInfo("one"))).toMatchObject({ serverName: "Saved server", observed: false })
     const view = render(element(third))
-    await waitFor(() => expect(screen.getByText("Controlled offline refresh")).toBeVisible())
+    await waitFor(() => expect(screen.getByText("Something went wrong.")).toBeVisible())
     expect(screen.getByRole("button", { name: "Join" })).toBeDisabled()
     mocks.api.mockResolvedValue(info())
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))

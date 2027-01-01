@@ -28,6 +28,7 @@ import {
   DisclosureToggle, ImProviderCredentialFields, MonoInputField, SetupStepsList, TRIGGER_CONTROL_CLASS,
 } from "./bot-trigger-shared"
 import { effectiveWebhookProvider, getTriggerStatusBadge } from "./bot-triggers-list-panel"
+import { formatBotWebhookFormZodError } from "./bot-trigger-zod-error"
 import {
   BotWebhookFilterFields, createWebhookFilterDraft, isCoalesceDraftDirty,
   isPayloadFilterDraftDirty, isWebhookFilterDraftDirty, parseEventFilterInput, serializeWebhookFilterDraft,
@@ -340,7 +341,7 @@ export function BotTriggerForm({
             ...commonFields, ...filterFields,
           })
           if (!parsed.success) {
-            return patchUi("error", parsed.error.issues[0]?.message ?? m.community_bots_webhook_err_check_fields())
+            return patchUi("error", formatBotWebhookFormZodError(parsed.error.issues))
           }
           try {
             if (submitProps.webhook) {
@@ -356,7 +357,9 @@ export function BotTriggerForm({
               const fb = isUpdate
                 ? m.community_bots_webhook_err_update_trigger()
                 : m.community_bots_webhook_err_create_trigger()
-              patchUi("error", getErrorMessage(cause, fb))
+              patchUi("error", getErrorMessage(cause, fb, {
+                email_password_verify_failed: () => m.community_bots_email_trigger_err_verify_password(),
+              }))
             }
           }
         }}

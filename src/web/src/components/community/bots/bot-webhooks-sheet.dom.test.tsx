@@ -1282,9 +1282,11 @@ describe("BotWebhooksSheet", () => {
       target: { value: "owner@gmail.com\nboss@example.com" },
     })
 
-    // Failed retry from edit mode preserves the Gmail verification error instead of swallowing it behind fallback copy
+    // Failed retry from edit mode surfaces localized verification error rather than leaking raw server English
     fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
-    await waitFor(() => expect(view.getByText("App Password revoked in Google.")).toBeInTheDocument())
+    await waitFor(() =>
+      expect(view.getByText(m.community_bots_email_trigger_err_verify_password())).toBeInTheDocument(),
+    )
 
     // Retry from edit mode with fixed password -> calls updateWebhook + connectEmail -> returns to list with toast
     fireEvent.change(view.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "wxyz wxyz wxyz wxyz" } })

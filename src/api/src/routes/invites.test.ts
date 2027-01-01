@@ -17,6 +17,9 @@ const q = vi.hoisted(() => ({
   communityInvite: {
     getInviteByToken: vi.fn(),
   },
+  communityBan: {
+    findBannedUserIdInServer: vi.fn(),
+  },
   communityServer: {
     getServer: vi.fn(),
   },
@@ -87,6 +90,7 @@ describe("community invite public media routes", () => {
       deletedAt: null,
     })
     q.communityInvite.getInviteByToken.mockResolvedValue(ACTIVE_INVITE)
+    q.communityBan.findBannedUserIdInServer.mockResolvedValue(null)
     q.communityServer.getServer.mockResolvedValue({
       id: "s_1",
       name: "Studio",
@@ -632,5 +636,29 @@ describe("community invite public media routes", () => {
     expect(seenKeys[0]).toBe(seenKeys[1])
     expect(seenKeys[2]).toBe(seenKeys[3])
     expect(seenKeys[0]).not.toBe(seenKeys[2])
+  })
+
+  it("emits canonical domainCode server_banned on 403 when a banned human joins an invite", async () => {
+    const { env } = makeEnv()
+    q.communityBan.findBannedUserIdInServer.mockResolvedValueOnce("u_viewer")
+
+    const res = await app.request(
+      "https://alook.ai/api/community/invites/tok123/join",
+      {
+        method: "POST",
+        headers: { ...CONTRACT, Cookie: makeCookie() },
+      },
+      env,
+    )
+    expect(res.status).toBe(403)
+    await expect(res.json()).resolves.toEqual({
+      contractVersion: BUSINESS_SCHEMA_VERSION,
+      error: {
+        code: "not_allowed",
+        domainCode: "server_banned",
+        message: "You are banned from this server",
+        retryable: false,
+      },
+    })
   })
 })

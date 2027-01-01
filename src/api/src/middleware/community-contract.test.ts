@@ -6,6 +6,7 @@ import { Hono } from "hono"
 import ts from "typescript"
 import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
+import { apiError } from "./api-error"
 import {
   communityContractMiddleware,
   isCommunityMediaReadRequest,
@@ -40,6 +41,27 @@ function buildTestApp() {
     })
     .post("/community/unprocessable", (c) =>
       c.json({ error: "duplicate name", details: ["name: already taken"] }, 422),
+    )
+    .post("/community/domain-error", (c) =>
+      apiError(c, 409, "machine_limit_reached", "Machine limit reached", { max: 5, plan: "free" }),
+    )
+    .post("/community/legacy-sentinel", (c) =>
+      c.json({ error: "BOT_ACTIVE_LIMIT_REACHED" }, 409),
+    )
+    .post("/community/already-versioned", (c) =>
+      c.json(
+        {
+          contractVersion: BUSINESS_SCHEMA_VERSION,
+          error: {
+            code: "not_allowed",
+            message: "Blocked",
+            retryable: false,
+            domainCode: "blocked",
+            params: { reason: "dm" },
+          },
+        },
+        403,
+      ),
     )
     .get("/community/status/:code", (c) => {
       const code = Number(c.req.param("code")) as 401 | 403 | 404 | 409 | 429 | 503
@@ -520,6 +542,57 @@ describe("community contract and Zod v4 validation middleware", () => {
       }
     }
     expect(unexempted).toEqual([])
+  })
+
+  it("preserves domainCode, params, legacy UPPER sentinels, and alreadyVersioned envelopes", async () => {
+    const testApp = buildTestApp()
+
+    const domainRes = await testApp.request("/api/community/domain-error", {
+      method: "POST",
+      headers: CONTRACT_HEADERS,
+    })
+    expect(domainRes.status).toBe(409)
+    await expect(domainRes.json()).resolves.toEqual({
+      contractVersion: BUSINESS_SCHEMA_VERSION,
+      error: {
+        code: "idempotency_conflict",
+        message: "Machine limit reached",
+        retryable: false,
+        domainCode: "machine_limit_reached",
+        params: { max: 5, plan: "free" },
+      },
+    })
+
+    const legacyRes = await testApp.request("/api/community/legacy-sentinel", {
+      method: "POST",
+      headers: CONTRACT_HEADERS,
+    })
+    expect(legacyRes.status).toBe(409)
+    await expect(legacyRes.json()).resolves.toEqual({
+      contractVersion: BUSINESS_SCHEMA_VERSION,
+      error: {
+        code: "idempotency_conflict",
+        message: "BOT_ACTIVE_LIMIT_REACHED",
+        retryable: false,
+        domainCode: "BOT_ACTIVE_LIMIT_REACHED",
+      },
+    })
+
+    const versionedRes = await testApp.request("/api/community/already-versioned", {
+      method: "POST",
+      headers: CONTRACT_HEADERS,
+    })
+    expect(versionedRes.status).toBe(403)
+    await expect(versionedRes.json()).resolves.toEqual({
+      contractVersion: BUSINESS_SCHEMA_VERSION,
+      error: {
+        code: "not_allowed",
+        message: "Blocked",
+        retryable: false,
+        domainCode: "blocked",
+        params: { reason: "dm" },
+      },
+    })
   })
 })
 

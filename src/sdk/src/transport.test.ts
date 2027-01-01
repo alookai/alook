@@ -402,4 +402,57 @@ describe("@alook/sdk transport", () => {
       assertActive: () => { if (!active) throw new DOMException("Retired owner", "AbortError") },
     })).rejects.toBeInstanceOf(AlookUnauthorizedError)
   })
+
+  it("extracts domainCode and bounded params from both community-wrapped and flat JSON error responses", async () => {
+    const wrappedFetch = vi.fn(async () =>
+      Response.json(
+        {
+          contractVersion: V,
+          error: {
+            code: "idempotency_conflict",
+            message: "Limit reached",
+            retryable: false,
+            domainCode: "machine_limit_reached",
+            params: { max: 5 },
+          },
+        },
+        {
+          status: 409,
+          headers: { [HDR]: String(V) },
+        },
+      ),
+    )
+    const wrappedErr: unknown = await createAlookTransport({
+      fetch: wrappedFetch as unknown as typeof fetch,
+    })
+      .post("/api/community/machines/pair", {})
+      .catch((e: unknown) => e)
+    expect(wrappedErr).toBeInstanceOf(AlookApiError)
+    if (wrappedErr instanceof AlookApiError) {
+      expect(wrappedErr.domainCode).toBe("machine_limit_reached")
+      expect(wrappedErr.serverCode).toBe("machine_limit_reached")
+      expect(wrappedErr.params).toEqual({ max: 5 })
+    }
+
+    const flatFetch = vi.fn(async () =>
+      Response.json(
+        {
+          error: "Too many bots",
+          code: "bot_active_limit_reached",
+          params: { max: 10 },
+        },
+        { status: 409 },
+      ),
+    )
+    const flatErr: unknown = await createAlookTransport({
+      fetch: flatFetch as unknown as typeof fetch,
+    })
+      .post("/api/other/bots", {})
+      .catch((e: unknown) => e)
+    expect(flatErr).toBeInstanceOf(AlookApiError)
+    if (flatErr instanceof AlookApiError) {
+      expect(flatErr.domainCode).toBe("bot_active_limit_reached")
+      expect(flatErr.params).toEqual({ max: 10 })
+    }
+  })
 })

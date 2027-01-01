@@ -87,6 +87,9 @@ import { common_action_save } from "#paraglide/messages/common_action_save"
 import {
   community_bots_trigger_err_key_min_length,
 } from "#paraglide/messages/community_bots_trigger_err_key_min_length"
+import {
+  community_bots_webhook_err_key_max,
+} from "#paraglide/messages/community_bots_webhook_err_key_max"
 import { community_bots_trigger_err_save_key } from "#paraglide/messages/community_bots_trigger_err_save_key"
 import { community_bots_trigger_where_to_find } from "#paraglide/messages/community_bots_trigger_where_to_find"
 import {
@@ -182,9 +185,11 @@ export function ExternalSecretSaveForm({
         setError(null)
         const parsed = BotWebhookUpdateSchema.safeParse({ signingSecret: value })
         if (!parsed.success || !parsed.data.signingSecret) {
+          const tooLong = parsed.error?.issues[0]?.code === "too_big"
           setError(
-            parsed.error?.issues[0]?.message ??
-              community_bots_trigger_err_key_min_length({ min: BOT_WEBHOOK_SECRET_MIN_LENGTH }),
+            tooLong
+              ? community_bots_webhook_err_key_max({ max: BOT_WEBHOOK_SECRET_MAX_LENGTH })
+              : community_bots_trigger_err_key_min_length({ min: BOT_WEBHOOK_SECRET_MIN_LENGTH }),
           )
           return
         }

@@ -994,6 +994,18 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/web-error-localization-contract.test.ts",
+      "prefixes": [
+        "src/web/src/"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/api-error-code-contract.test.ts",
+      "prefixes": [
+        "src/api/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/primitive-touch-and-tabs-contract.test.ts",
       "prefixes": [
         "src/web/src/"

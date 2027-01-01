@@ -150,7 +150,7 @@ describe("Community daemon update controller helpers", () => {
       acceptedMachineIds: ["accepted", "accepted-2"],
       failedMachineIds: ["failed", "timed-out"],
       failureReasons: {
-        failed: "offline race",
+        failed: "Update didn’t start.",
         "timed-out": "Couldn’t confirm the update started. Check the machine before retrying.",
       },
     })
