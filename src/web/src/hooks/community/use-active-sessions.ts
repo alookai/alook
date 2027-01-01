@@ -186,7 +186,10 @@ export function useActiveSessionsMeterInteraction({
       setMode(nextMode)
       return
     }
-    if (!nextOpen && persistWhenPinned && mode === "pinned") { details?.cancel?.(); return }
+    if (!nextOpen && persistWhenPinned && mode === "pinned" && details?.reason !== "imperative-action") {
+      details?.cancel?.()
+      return
+    }
     clearCloseTimer()
     if (nextOpen) onOpen?.()
     else onExternalClose?.()

@@ -2,6 +2,7 @@
 
 import { useRef, useState, type ReactNode, type RefObject } from "react"
 import { Popover, PopoverPortal, PopoverPositioner, PopoverPopup } from "@/components/ui/popover"
+import { PopoverLayerProvider } from "@/lib/popover-layer"
 import { tid } from "@/lib/community/testids"
 import { useUserBarMorph } from "@/hooks/community/use-user-bar-morph"
 import { isClosingPopoverForNavigation } from "@/hooks/community/use-inbox-auto-collapse"
@@ -81,10 +82,12 @@ export function UserBarPopover({
   if (!displayed) return null
 
   return (
-    <Popover
-      open={Boolean(open && children)}
-      dismissOutside={false}
-      onOpenChange={(nextOpen, details) => {
+    <PopoverLayerProvider value="shell">
+      <Popover
+        open={Boolean(open && children)}
+        dismissOutside={false}
+        keepOpenOnModalOverlay={dismissSuspended}
+        onOpenChange={(nextOpen, details) => {
         if (nextOpen) return
         if (dismissSuspended) {
           details.cancel()
@@ -105,7 +108,7 @@ export function UserBarPopover({
         }
         const target = details.event instanceof FocusEvent
           ? details.event.relatedTarget
-          : details.event.target
+          : details.event?.target
         if (
           target instanceof Element
           && (
@@ -172,6 +175,7 @@ export function UserBarPopover({
           </PopoverPopup>
         </PopoverPositioner>
       </PopoverPortal>
-    </Popover>
+      </Popover>
+    </PopoverLayerProvider>
   )
 }

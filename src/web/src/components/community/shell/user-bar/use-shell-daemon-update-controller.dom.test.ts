@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as clientErrorsCollector from "@alook/shared/client-errors/collector"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { act, render as rtlRender } from "@/test/react-dom-harness"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import type { MachineSummary } from "@/hooks/community/use-machines"
@@ -834,6 +835,51 @@ describe("useShellDaemonUpdateController", () => {
     })
     await expect(act(async () => hook.current.controller.request())).resolves.toBeUndefined()
     expect(requestUpdate).not.toHaveBeenCalled()
+    hook.unmount()
+  })
+
+  it("collapses an open daemon update in memory without writing localStorage when a modal opens", async () => {
+    const key = daemonUpdateCollapseStorageKey("user-1", latestVersion)
+    mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
+    const hook = await renderController()
+    expect(hook.current.state).toEqual({ active: "update", updateTargetMachineIds: ["machine-1"] })
+    expect(window.localStorage.getItem(key)).toBeNull()
+
+    const modal = rtlRender(createElement(
+      Dialog,
+      { open: true },
+      createElement(DialogContent, null, createElement(DialogTitle, null, "Feature spotlight")),
+    ))
+    await vi.waitFor(() => {
+      expect(hook.current.state).toEqual({ active: "none", updateTargetMachineIds: ["machine-1"] })
+    })
+    expect(window.localStorage.getItem(key)).toBeNull()
+
+    // Closing the modal keeps the daemon update collapsed in memory without popping back open.
+    modal.unmount()
+    await act(async () => {})
+    expect(hook.current.state).toEqual({ active: "none", updateTargetMachineIds: ["machine-1"] })
+    expect(window.localStorage.getItem(key)).toBeNull()
+    hook.unmount()
+  })
+
+  it("suppresses update.sync auto-open without writing localStorage while a modal is already open", async () => {
+    const key = daemonUpdateCollapseStorageKey("user-1", latestVersion)
+    mocks.machines = { machines: [machine("machine-1")], isSuccess: true }
+    const modal = rtlRender(createElement(
+      Dialog,
+      { open: true },
+      createElement(DialogContent, null, createElement(DialogTitle, null, "Already open modal")),
+    ))
+    const hook = await renderController()
+    expect(hook.current.state).toEqual({ active: "none", updateTargetMachineIds: ["machine-1"] })
+    expect(hook.current.controller.update).toMatchObject({ phase: "available", targetMachineIds: ["machine-1"] })
+    expect(window.localStorage.getItem(key)).toBeNull()
+
+    modal.unmount()
+    await act(async () => {})
+    expect(hook.current.state).toEqual({ active: "none", updateTargetMachineIds: ["machine-1"] })
+    expect(window.localStorage.getItem(key)).toBeNull()
     hook.unmount()
   })
 })

@@ -1,7 +1,8 @@
 import { createElement, useLayoutEffect, useState, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { act, createMatchMediaMock, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
@@ -82,6 +83,7 @@ vi.mock("@/hooks/use-hydrated-client", () => ({
 }))
 vi.mock("@/hooks/use-mobile", () => ({
   useBreakpoint: () => "desktop",
+  useIsMobile: () => false,
 }))
 vi.mock("@/hooks/community/use-running-owned-bots", () => ({
   useRunningOwnedBots: () => ({
@@ -1745,6 +1747,62 @@ describe("ShellFrameView", () => {
       view.unmount()
       await registry.cleanup()
       client.clear()
+    }
+  })
+
+  it("suspends UserBar dismissal for forwardedPreview and bumps RailStatusDock closeSignal on modal open", async () => {
+    mocks.railProps.mockClear()
+    mocks.userBarProps.mockClear()
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation(createMatchMediaMock(false))
+    const baseProps = {
+      ...extensionProps,
+      breakpoint: "desktop" as const,
+      routeCommitted: true,
+      rail,
+      inbox,
+      profile: {
+        ...profile,
+        forwardedPreview: {
+          card: {
+            kind: "forwarded_message" as const,
+            sourceKind: "channel" as const,
+            sourceLabel: "#general",
+            items: [{ authorName: "Alice", content: "Hello", createdAt: "2026-12-09T12:00:00.000Z" }],
+          },
+        },
+      },
+      sidebar: () => createElement("sidebar-content"),
+      checkpoint: committedCheckpoint("/c/channels/s1/c1", "detail"),
+    }
+    const view = render(createElement(ShellFrameView, baseProps, createElement("main", null, "Channel")))
+    const readRailDockCloseSignal = () => {
+      const footer = latestProps(mocks.railProps).footer as { props?: { children?: unknown[] } } | undefined
+      const items = (footer?.props?.children ?? []) as Array<{
+        type?: { name?: string; displayName?: string }
+        props?: { closeSignal?: number }
+      } | null>
+      const dock = items.find((item) => (item?.type?.displayName ?? item?.type?.name) === "RailStatusDock")
+      return dock?.props?.closeSignal
+    }
+    try {
+      const latestUserBar = latestProps(mocks.userBarProps) as { extension?: { dismissSuspended?: boolean } }
+      expect(latestUserBar.extension?.dismissSuspended).toBe(true)
+      expect(readRailDockCloseSignal()).toBe(0)
+
+      const modal = render(createElement(
+        Dialog,
+        { open: true },
+        createElement(DialogContent, null, createElement(DialogTitle, null, "Spotlight dialog")),
+      ))
+      await waitFor(() => expect(readRailDockCloseSignal()).toBe(1))
+
+      // Closing the modal must not bump closeSignal again so CTA open_panel("tasks") stays open.
+      modal.unmount()
+      await act(async () => {})
+      expect(readRailDockCloseSignal()).toBe(1)
+    } finally {
+      view.unmount()
+      matchMediaSpy.mockRestore()
     }
   })
 })

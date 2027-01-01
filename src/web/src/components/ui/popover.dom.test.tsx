@@ -2,6 +2,13 @@ import { useState } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogTitle,
+} from "./alert-dialog"
+import { Dialog, DialogContent, DialogTitle } from "./dialog"
+import { PopoverLayerProvider } from "@/lib/popover-layer"
+import {
   Popover,
   PopoverBackdrop,
   PopoverClose,
@@ -12,6 +19,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "./popover"
+import { Sheet, SheetContent, SheetTitle } from "./sheet"
 
 function dispatchMouseSequence(target: Element) {
   const pointerDown = new Event("pointerdown", { bubbles: true, cancelable: true })
@@ -194,5 +202,155 @@ describe("Popover unified outside-click dismissal", () => {
     expect(popup).not.toBeNull()
     expect(positioner?.style.zIndex).toBe("60")
     expect(document.body.contains(body)).toBe(true)
+  })
+
+  it("layers shell popovers at z-index 45 and keeps overrides and in-modal popovers at z-index 60", async () => {
+    const view = render(
+      <PopoverLayerProvider value="shell">
+        <Popover defaultOpen>
+          <PopoverTrigger>Shell content trigger</PopoverTrigger>
+          <PopoverContent><span>Shell content body</span></PopoverContent>
+        </Popover>
+        <Popover defaultOpen>
+          <PopoverTrigger>Shell positioner trigger</PopoverTrigger>
+          <PopoverPortal>
+            <PopoverPositioner>
+              <PopoverPopup><span>Shell positioner body</span></PopoverPopup>
+            </PopoverPositioner>
+          </PopoverPortal>
+        </Popover>
+        <Popover defaultOpen>
+          <PopoverTrigger>Explicit floating trigger</PopoverTrigger>
+          <PopoverContent layer="floating"><span>Explicit floating body</span></PopoverContent>
+        </Popover>
+        <Popover defaultOpen>
+          <PopoverTrigger>Explicit shell positioner</PopoverTrigger>
+          <PopoverPortal>
+            <PopoverPositioner layer="floating">
+              <PopoverPopup><span>Explicit floating positioner</span></PopoverPopup>
+            </PopoverPositioner>
+          </PopoverPortal>
+        </Popover>
+      </PopoverLayerProvider>,
+    )
+
+    const shellContent = await screen.findByText("Shell content body")
+    expect((shellContent.closest('[data-slot="popover-content"]')?.parentElement as HTMLElement | null)?.style.zIndex)
+      .toBe("45")
+
+    const shellPositioner = await screen.findByText("Shell positioner body")
+    expect((shellPositioner.closest('[data-slot="popover-positioner"]') as HTMLElement | null)?.style.zIndex)
+      .toBe("45")
+
+    const floatingContent = await screen.findByText("Explicit floating body")
+    const floatingContentPos = floatingContent.closest('[data-slot="popover-content"]')?.parentElement
+    expect((floatingContentPos as HTMLElement | null)?.style.zIndex).toBe("60")
+
+    const floatingPositioner = await screen.findByText("Explicit floating positioner")
+    expect((floatingPositioner.closest('[data-slot="popover-positioner"]') as HTMLElement | null)?.style.zIndex)
+      .toBe("60")
+    view.unmount()
+
+    // Dialog, AlertDialog, and Sheet reset PopoverLayerProvider back to "floating" (zIndex: 60)
+    // even when mounted inside a shell provider.
+    const modalView = render(
+      <PopoverLayerProvider value="shell">
+        <Dialog open>
+          <DialogContent>
+            <DialogTitle>In-rail dialog</DialogTitle>
+            <Popover defaultOpen>
+              <PopoverTrigger>In-dialog trigger</PopoverTrigger>
+              <PopoverContent><span>In-dialog popover</span></PopoverContent>
+            </Popover>
+          </DialogContent>
+        </Dialog>
+        <AlertDialog open>
+          <AlertDialogContent>
+            <AlertDialogTitle>In-rail alert</AlertDialogTitle>
+            <Popover defaultOpen>
+              <PopoverTrigger>In-alert trigger</PopoverTrigger>
+              <PopoverContent><span>In-alert popover</span></PopoverContent>
+            </Popover>
+          </AlertDialogContent>
+        </AlertDialog>
+        <Sheet open>
+          <SheetContent>
+            <SheetTitle>In-rail sheet</SheetTitle>
+            <Popover defaultOpen>
+              <PopoverTrigger>In-sheet trigger</PopoverTrigger>
+              <PopoverContent><span>In-sheet popover</span></PopoverContent>
+            </Popover>
+          </SheetContent>
+        </Sheet>
+      </PopoverLayerProvider>,
+    )
+
+    for (const label of ["In-dialog popover", "In-alert popover", "In-sheet popover"]) {
+      const node = await screen.findByText(label)
+      expect((node.closest('[data-slot="popover-content"]')?.parentElement as HTMLElement | null)?.style.zIndex)
+        .toBe("60")
+    }
+    modalView.unmount()
+  })
+
+  it("auto-collapses shell popovers on modal open unless keepOpenOnModalOverlay is set", async () => {
+    function Harness({ modalOpen, suspended }: { modalOpen: boolean; suspended: boolean }) {
+      const [controlledOpen, setControlledOpen] = useState(true)
+      const [keptOpen, setKeptOpen] = useState(true)
+      const [floatingOpen, setFloatingOpen] = useState(true)
+      return (
+        <div>
+          <PopoverLayerProvider value="shell">
+            <Popover open={controlledOpen} onOpenChange={setControlledOpen} dismissOutside={false}>
+              <PopoverTrigger>Controlled shell</PopoverTrigger>
+              <PopoverContent><span>Controlled shell body</span></PopoverContent>
+            </Popover>
+            <Popover defaultOpen dismissOutside={false}>
+              <PopoverTrigger>Uncontrolled shell</PopoverTrigger>
+              <PopoverContent><span>Uncontrolled shell body</span></PopoverContent>
+            </Popover>
+            <Popover
+              open={keptOpen}
+              onOpenChange={setKeptOpen}
+              dismissOutside={false}
+              keepOpenOnModalOverlay={suspended}
+            >
+              <PopoverTrigger>Suspended shell</PopoverTrigger>
+              <PopoverContent><span>Suspended shell body</span></PopoverContent>
+            </Popover>
+          </PopoverLayerProvider>
+          <Popover open={floatingOpen} onOpenChange={setFloatingOpen} dismissOutside={false}>
+            <PopoverTrigger>Floating</PopoverTrigger>
+            <PopoverContent><span>Floating body</span></PopoverContent>
+          </Popover>
+          <Dialog open={modalOpen}>
+            <DialogContent>
+              <DialogTitle>Modal overlay</DialogTitle>
+            </DialogContent>
+          </Dialog>
+        </div>
+      )
+    }
+
+    const view = render(<Harness modalOpen={false} suspended />)
+    await screen.findByText("Controlled shell body")
+    await screen.findByText("Uncontrolled shell body")
+    await screen.findByText("Suspended shell body")
+    await screen.findByText("Floating body")
+
+    view.rerender(<Harness modalOpen suspended />)
+
+    await waitFor(() => {
+      expect(screen.queryByText("Controlled shell body")).toBeNull()
+      expect(screen.queryByText("Uncontrolled shell body")).toBeNull()
+    })
+    expect(screen.getByText("Suspended shell body")).toBeInTheDocument()
+    expect(screen.getByText("Floating body")).toBeInTheDocument()
+
+    // Closing the modal and clearing keepOpenOnModalOverlay must not retroactively dismiss.
+    view.rerender(<Harness modalOpen={false} suspended={false} />)
+    await act(async () => {})
+    expect(screen.getByText("Suspended shell body")).toBeInTheDocument()
+    view.unmount()
   })
 })
