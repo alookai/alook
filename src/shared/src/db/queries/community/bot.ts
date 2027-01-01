@@ -69,12 +69,15 @@ import { CHANNEL_TRAITS, reachIsParticipantSet } from "../../../lib/community-ro
 
 import {
   buildSoftDeleteBotFriendshipStatements,
+  buildUpdateBotProfileOwnerAuthStatement,
   getMachineForOwner,
   listAllowedRemoteBotIdsForMachine,
   normalizeMachineRuntimes,
   selectOwnerScopedBotIds,
   updateBotAllowRemoteMachines,
+  type MachineBotSyncRow,
 } from "./bot-remote";
+import type { OwnerAuthEnvelope } from "../../../contracts/owner-auth-contract";
 
 export { recordBotModelObservation } from "./bot-model-observation";
 export {
@@ -810,19 +813,7 @@ export async function getBotWakeContext(db: Database, botUserId: string): Promis
 export async function listBotsForMachine(
   db: Database, machineId: string,
   options: { includeInactive?: boolean } = {}
-): Promise<Array<{
-  id: string;
-  name: string;
-  discriminator: string;
-  description: string;
-  ownerName: string;
-  ownerDiscriminator: string;
-  runtime: string;
-  modelName: string | null;
-  reasoningEffort: ReasoningEffort | null;
-  runtimeConfigRevision: number;
-  isActive: boolean;
-}>> {
+): Promise<MachineBotSyncRow[]> {
   // Guard against orphaned bots: if a future flow soft-deletes an owner user
   // without cascading their bots, don't hand them to the daemon for warmup.
   const owner = aliasedTable(user, "owner");
@@ -835,6 +826,7 @@ export async function listBotsForMachine(
       ownerName: owner.name,
       ownerDiscriminator: owner.discriminator,
       isActive: communityBotBinding.isActive,
+      profileOwnerAuth: communityBotBinding.profileOwnerAuth,
       ...BOT_RUNTIME_COLUMNS,
     })
     .from(communityBotBinding)
@@ -860,6 +852,7 @@ export async function listBotsForMachine(
     ownerDiscriminator: r.ownerDiscriminator,
     runtime: r.runtime,
     isActive: Boolean(r.isActive),
+    ...(r.profileOwnerAuth ? { profileOwnerAuth: r.profileOwnerAuth } : {}),
     ...normalizeRuntimeConfigFields(r),
   }));
 }
@@ -939,7 +932,7 @@ export async function updateBot(
   db: Database,
   botId: string,
   ownerId: string,
-  data: { name?: string; description?: string; image?: string | null }
+  data: { name?: string; description?: string; image?: string | null; profileOwnerAuth?: OwnerAuthEnvelope }
 ): Promise<{
   botId: string;
   name: string;
@@ -1019,10 +1012,17 @@ export async function updateBot(
   let rows: Array<{ id: string; name: string; discriminator: string; image: string | null; avatarVersion: number }>;
   let previousImage: string | null = null;
   let previousAvatarObjectKey: string | null = null;
+  // Persist the verified owner-signed bot:updated proof atomically in the same
+  // D1 batch so offline/reconnecting daemons can verify handle/bio changes on
+  // pull-sync without trusting unsigned server metadata.
+  const proofStmt = data.profileOwnerAuth
+    ? buildUpdateBotProfileOwnerAuthStatement(db, selectOwnerScopedBotIds(db, botId, ownerId), data.profileOwnerAuth)
+    : null;
   const statements = [
     ...(beforeAvatarQuery ? [beforeAvatarQuery] : []),
     updateUserStmt,
     ...(profileUpsertStmt ? [profileUpsertStmt] : []),
+    ...(proofStmt ? [proofStmt] : []),
   ];
   if (statements.length === 1) {
     rows = await updateUserStmt;

@@ -723,3 +723,142 @@ it("P1-2: probes /inventory when /bots is warm, /inventory is cold, and profile 
   await runCase("rk_primary")
   await runCase(null)
 })
+
+it("useCreateBot trims name/description & upserts bots cache; useUpdateBot signs name-only without description", async () => {
+  const { readOwnerSignContext } = await import("@/lib/owner-auth/egress-stub")
+  const { useCreateBot, useUpdateBot } = await import("./use-bots")
+  resetOwnerStubForTest()
+  rememberActiveOwnerUserId("u_rename_proof")
+  apiFetchMock.mockReset()
+  const { client, registry } = await createCommunityQueryOwner()
+  client.setQueryData(communityKeys.bots(), {
+    bots: [],
+    ownedCount: 0,
+    activeCount: 0,
+  })
+  apiFetchMock.mockImplementation(async (url: string, opts?: { method?: string; body?: string }) => {
+    const parsed = opts?.body ? (JSON.parse(opts.body) as Record<string, unknown>) : {}
+    if (url === "/api/community/bots" && opts?.method === "POST") {
+      return {
+        bot: {
+          id: "bot_fresh_1",
+          name: parsed.name ?? "Fresh",
+          discriminator: "1234",
+          description: parsed.description ?? "",
+          image: null,
+          avatarVersion: 0,
+          machineId: "cm_1",
+          runtime: "claude",
+          modelName: null,
+          reasoningEffort: null,
+          runtimeConfigRevision: 0,
+          isActive: true,
+        },
+        dmId: "dm_1",
+      }
+    }
+    return {
+      bot: {
+        id: "bot_fresh_1",
+        name: parsed.name ?? "Renamed",
+        description: parsed.description ?? "Trimmed bio",
+        image: null,
+        avatarVersion: 0,
+        runtime: "claude",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 0,
+      },
+    }
+  })
+  let createBot!: ReturnType<typeof useCreateBot>
+  let updateBot!: ReturnType<typeof useUpdateBot>
+  function Probe() {
+    const c = useCreateBot()
+    const u = useUpdateBot()
+    useLayoutEffect(() => {
+      createBot = c
+      updateBot = u
+    })
+    return null
+  }
+  const renderer = render(
+    React.createElement(
+      TanStackQueryClientProvider,
+      { client },
+      React.createElement(CommunityDbProvider, { registry }, React.createElement(Probe)),
+    ),
+  )
+  try {
+    await act(async () => {
+      await createBot.mutateAsync({
+        name: "  Fresh  ",
+        description: "  Trimmed bio  ",
+        machineId: "cm_1",
+        runtime: "claude",
+      })
+    })
+    const createCall = apiFetchMock.mock.calls.find(
+      ([u, o]) => u === "/api/community/bots" && (o as { method?: string })?.method === "POST",
+    )
+    expect(createCall).toBeDefined()
+    expect(JSON.parse((createCall![1] as { body: string }).body)).toMatchObject({
+      name: "Fresh",
+      description: "Trimmed bio",
+    })
+    const createSpec = readOwnerSignContext(createCall![1])
+    expect(createSpec).toMatchObject({
+      kind: "control",
+      scope: "bot:bind",
+      machineId: "cm_1",
+      payload: expect.objectContaining({ type: "bot:added", name: "Fresh", description: "Trimmed bio" }),
+    })
+    // Created bot was synchronously upserted into bots cache (ready for immediate 7-9s rename!)
+    const cached = client.getQueryData<{
+      bots: Array<{ id: string; machineId: string }>
+      ownedCount?: number
+      activeCount?: number
+    }>(communityKeys.bots())
+    expect(cached?.bots).toContainEqual(expect.objectContaining({ id: "bot_fresh_1", machineId: "cm_1" }))
+    expect(cached?.ownedCount).toBe(1)
+    expect(cached?.activeCount).toBe(1)
+
+    // Rename-only edit: signs field-scoped name-only payload WITHOUT description (decoupled from cached bio!)
+    await act(async () => {
+      await updateBot.mutateAsync({ id: "bot_fresh_1", name: "  Renamed  " })
+    })
+    const renameCall = apiFetchMock.mock.calls.find(
+      ([u, o]) => u === "/api/community/bots/bot_fresh_1" && (o as { method?: string })?.method === "PATCH",
+    )
+    expect(renameCall).toBeDefined()
+    expect(JSON.parse((renameCall![1] as { body: string }).body)).toEqual({ name: "Renamed" })
+    const renameSpec = readOwnerSignContext(renameCall![1])
+    expect(renameSpec).toMatchObject({
+      kind: "control",
+      scope: "bot:bind",
+      machineId: "cm_1",
+      payload: { type: "bot:updated", botId: "bot_fresh_1", name: "Renamed" },
+    })
+    expect("description" in ((renameSpec as { payload: Record<string, unknown> }).payload)).toBe(false)
+
+    // Description clear edit: signs & sends trimmed description: ""
+    await act(async () => {
+      await updateBot.mutateAsync({ id: "bot_fresh_1", description: "   " })
+    })
+    const patchCalls = apiFetchMock.mock.calls.filter(
+      ([u, o]) => u === "/api/community/bots/bot_fresh_1" && (o as { method?: string })?.method === "PATCH",
+    )
+    const descCall = patchCalls[1]!
+    expect(JSON.parse((descCall[1] as { body: string }).body)).toEqual({ description: "" })
+    expect(readOwnerSignContext(descCall[1])).toMatchObject({
+      kind: "control",
+      scope: "bot:bind",
+      payload: { type: "bot:updated", botId: "bot_fresh_1", name: "Renamed", description: "" },
+    })
+  } finally {
+    renderer.unmount()
+    await registry.cleanup()
+    client.clear()
+    resetOwnerStubForTest()
+  }
+})

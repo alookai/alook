@@ -5,6 +5,7 @@ import { user } from "./schema";
 import type { CommunityMachineRuntime } from "../schemas";
 import type { DailyQuotaHistoryEntry, ProviderQuotaBackend, QuotaLimit } from "../models/provider-telemetry";
 import type { ModelConfirmation } from "../models/model-observation";
+import type { OwnerAuthEnvelope } from "../contracts/owner-auth-contract";
 
 import type { DiagnosticReportFailureCode } from "../contracts/diagnostics-contract";
 
@@ -258,6 +259,7 @@ export const communityBotBinding = sqliteTable(
     runtimeConfigRevision: integer("runtime_config_revision").notNull().default(0),
     isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
     allowRemoteMachines: integer("allow_remote_machines", { mode: "boolean" }).notNull().default(true),
+    profileOwnerAuth: text("profile_owner_auth", { mode: "json" }).$type<OwnerAuthEnvelope | null>(),
     createdAt: text("created_at")
       .notNull()
       .$defaultFn(() => new Date().toISOString()),

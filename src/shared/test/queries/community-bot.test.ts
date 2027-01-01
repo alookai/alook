@@ -485,14 +485,14 @@ describe("listBotsForMachine", () => {
     const sqlite = new Sqlite(":memory:")
     sqlite.exec(`
       CREATE TABLE user (id TEXT, name TEXT, discriminator TEXT, isBot INTEGER, ownerUserId TEXT, deletedAt TEXT);
-      CREATE TABLE community_bot_binding (user_id TEXT, machine_id TEXT, runtime TEXT, model_name TEXT, reasoning_effort TEXT, runtime_config_revision INTEGER, instruction TEXT, is_active INTEGER);
+      CREATE TABLE community_bot_binding (user_id TEXT, machine_id TEXT, runtime TEXT, model_name TEXT, reasoning_effort TEXT, runtime_config_revision INTEGER, instruction TEXT, is_active INTEGER, profile_owner_auth TEXT);
       CREATE TABLE community_user_profile (user_id TEXT PRIMARY KEY, about_me TEXT);
       INSERT INTO user VALUES ('owner', 'Owner', '0001', 0, NULL, NULL),
         ('active', 'Active', '0002', 1, 'owner', NULL), ('inactive', 'Inactive', '0003', 1, 'owner', NULL),
         ('foreign', 'Foreign', '0004', 1, 'owner', NULL), ('deleted', 'Deleted', '0005', 1, 'owner', 'deleted');
-      INSERT INTO community_bot_binding VALUES ('active', 'machine', 'codex', NULL, NULL, 0, 'stale instruction', 1),
-        ('inactive', 'machine', 'codex', NULL, NULL, 0, 'stale inactive', 0), ('foreign', 'other-machine', 'codex', NULL, NULL, 0, '', 0),
-        ('deleted', 'machine', 'codex', NULL, NULL, 0, '', 0);
+      INSERT INTO community_bot_binding VALUES ('active', 'machine', 'codex', NULL, NULL, 0, 'stale instruction', 1, NULL),
+        ('inactive', 'machine', 'codex', NULL, NULL, 0, 'stale inactive', 0, NULL), ('foreign', 'other-machine', 'codex', NULL, NULL, 0, '', 0, NULL),
+        ('deleted', 'machine', 'codex', NULL, NULL, 0, '', 0, NULL);
       INSERT INTO community_user_profile VALUES ('active', 'canonical bio');
     `)
     const db = drizzleSqlite(sqlite) as unknown as Parameters<typeof q.listBotsForMachine>[0]
@@ -1223,6 +1223,79 @@ describe("native model observations", () => {
         { channel_id: "ch_dm", user_id: "bot_del" },
         { channel_id: "ch_thread", user_id: "bot_keep" },
       ])
+    } finally { sqlite.close() }
+  })
+
+  it("migration 0192 persists & returns profileOwnerAuth in createBot/updateBot/listBotsForMachine and ownerSecurity in getMachineForOwner", async () => {
+    const { sqlite, db } = createMigratedDatabase()
+    try {
+      const sampleProof = {
+        v: 1 as const,
+        alg: "ed25519" as const,
+        keyId: "A".repeat(22),
+        pubKey: "B".repeat(43),
+        ownerUserId: "owner_1",
+        machineId: "machine_1",
+        scope: "bot:bind" as const,
+        nonce: "n".repeat(22),
+        iat: 1_750_000_000_000,
+        exp: 1_750_000_120_000,
+        payloadHash: "a".repeat(64),
+        sig: "S".repeat(86),
+      }
+      const nextProof = { ...sampleProof, iat: 1_750_000_010_000, exp: 1_750_000_130_000, payloadHash: "b".repeat(64) }
+
+      sqlite.prepare("UPDATE community_machine SET metadata = ? WHERE id = 'machine_1'").run(
+        JSON.stringify({ ownerSecurity: { ownerSig: true, ownerSigEnforced: true, ownerMsgSig: true } }),
+      )
+      const machine = await q.getMachineForOwner(db, "machine_1", "owner_1")
+      expect(machine?.ownerSecurity).toEqual({
+        ownerSig: true,
+        ownerSigEnforced: true,
+        ownerMsgSig: true,
+      })
+
+      const created = await q.createBot(db, {
+        botId: "bot_proof_1",
+        ownerId: "owner_1",
+        name: "ProofBot",
+        description: "Initial bio",
+        machineId: "machine_1",
+        runtime: "codex",
+        profileOwnerAuth: sampleProof,
+      })
+      const createdNoProof = await q.createBot(db, {
+        botId: "bot_plain_1",
+        ownerId: "owner_1",
+        name: "PlainBot",
+        machineId: "machine_1",
+        runtime: "codex",
+      })
+      expect(created.botId).toBe("bot_proof_1")
+      expect(createdNoProof.botId).toBe("bot_plain_1")
+
+      const listed = await q.listBotsForMachine(db, "machine_1")
+      expect(listed.find((b) => b.id === "bot_proof_1")?.profileOwnerAuth).toEqual(sampleProof)
+      expect(listed.find((b) => b.id === "bot_plain_1")?.profileOwnerAuth).toBeUndefined()
+
+      // Cross-owner updateBot with profileOwnerAuth must NOT mutate profile_owner_auth
+      expect(
+        await q.updateBot(db, "bot_proof_1", "owner_other", { name: "Hijacked", profileOwnerAuth: nextProof }),
+      ).toBeNull()
+      expect((await q.listBotsForMachine(db, "machine_1")).find((b) => b.id === "bot_proof_1")?.profileOwnerAuth)
+        .toEqual(sampleProof)
+
+      // Owner updateBot atomically updates name + profileOwnerAuth
+      const updated = await q.updateBot(db, "bot_proof_1", "owner_1", {
+        name: "ProofBotRenamed",
+        profileOwnerAuth: nextProof,
+      })
+      expect(updated?.name).toBe("ProofBotRenamed")
+      const after = await q.listBotsForMachine(db, "machine_1")
+      expect(after.find((b) => b.id === "bot_proof_1")).toMatchObject({
+        name: "ProofBotRenamed",
+        profileOwnerAuth: nextProof,
+      })
     } finally { sqlite.close() }
   })
 })

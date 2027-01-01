@@ -29,6 +29,7 @@ import type { DiagnosticFailureReport } from "./diagnostics-command.js";
 import type { RunningLivenessReminderOptions } from "./running-liveness-reminder.js";
 import type { MemoryReminderOptions } from "../memory/size-reminder.js";
 import type { RuntimeReprobeOptions, RuntimeSelfHealOptions } from "./runtime-self-heal.js";
+import type { OwnerAuthEnvelope } from "@alook/shared/owner-auth";
 import type { OwnerTrustStore } from "../auth/owner-trust-store.js";
 
 export type DaemonBot = {
@@ -43,6 +44,7 @@ export type DaemonBot = {
   reasoningEffort?: string | null;
   runtimeConfigRevision?: number;
   isActive?: boolean;
+  profileOwnerAuth?: OwnerAuthEnvelope;
 };
 
 type DaemonBotAuditEvent =

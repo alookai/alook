@@ -159,21 +159,50 @@ export function invalidateBotSurfaces(client: ReturnType<typeof useQueryClient>,
 export function useCreateBot() {
   return useBotCommand<CreateBotMutationInput, { bot: BotSummary; dmId?: string | null }>("create-command", async ({ assertActive: _assertActive, ...input }, context) => {
     const botId = `bot_${crypto.randomUUID().replace(/-/g, "")}`
-    const spec = input.machineId.trim() && input.name.trim()
+    const trimmedName = input.name.trim()
+    const trimmedDesc = input.description?.trim()
+    const nextInput = {
+      ...input,
+      name: trimmedName,
+      ...(input.description !== undefined ? { description: trimmedDesc ?? "" } : {}),
+    }
+    const spec = input.machineId.trim() && trimmedName
       ? {
         kind: "control" as const, scope: "bot:bind", machineId: input.machineId.trim(),
         payload: {
-          type: "bot:added", botId, name: input.name.trim(),
-          ...(input.description?.trim() ? { description: input.description.trim() } : {}),
+          type: "bot:added", botId, name: trimmedName,
+          ...(trimmedDesc ? { description: trimmedDesc } : {}),
           ...(input.memoryMd ? { seedMemoryMd: input.memoryMd } : {}),
         },
         patchBody: { botId },
       }
       : null
     const data = await context.run((options) =>
-      webSdk.bots.create<{ bot: BotSummary; dmId?: string | null }>(input, withOwnerSign(options, spec)),
+      webSdk.bots.create<{ bot: BotSummary; dmId?: string | null }>(nextInput, withOwnerSign(options, spec)),
     )
     await context.publishProfile(botProfilePatch(data.bot))
+    const key = communityKeys.bots()
+    const resource = context.resources.find(
+      (item) => context.client.getQueryCache().find({ queryKey: key, exact: true }) === item,
+    )
+    if (resource) {
+      context.client.setQueryData<BotsResourceResponse>(key, (current) => {
+        if (!current || current.bots.some((b) => b.id === data.bot.id)) return current
+        const {
+          name: _name, description: _description, image: _image, avatarVersion: _avatarVersion,
+          presence: _presence, statusEmoji: _statusEmoji, statusText: _statusText,
+          discriminator: _discriminator, ...botResource
+        } = data.bot
+        return {
+          ...current,
+          ...(current.ownedCount !== undefined ? { ownedCount: current.ownedCount + 1 } : {}),
+          ...(current.activeCount !== undefined && data.bot.isActive !== false
+            ? { activeCount: current.activeCount + 1 }
+            : {}),
+          bots: [...current.bots, botResource],
+        }
+      })
+    }
     return data
   }, allBotSurfaceKeys)
 }
@@ -251,17 +280,22 @@ export function useUpdateBot() {
     context.assert()
     const profile = context.registry?.collections.profiles.get(id)
     const nextName = (input.name !== undefined ? input.name : (profile?.name ?? "")).trim()
-    const nextDesc = (input.description !== undefined ? input.description : (profile?.aboutMe ?? "")).trim()
-    const profileChanged = input.name !== undefined || input.description !== undefined
+    const hasDescriptionInput = input.description !== undefined
+    const nextDesc = hasDescriptionInput ? input.description!.trim() : ""
+    const profileChanged = input.name !== undefined || hasDescriptionInput
     if (profileChanged) await assertBotNameForSign(context, cachedBot?.machineId, nextName)
-    const nextInput = input.description !== undefined ? { ...input, description: nextDesc } : input
+    const nextInput = {
+      ...input,
+      ...(input.name !== undefined ? { name: nextName } : {}),
+      ...(hasDescriptionInput ? { description: nextDesc } : {}),
+    }
     const teardownRemote = input.allowRemoteMachines === false
     const spec: OwnerSignSpec | null = profileChanged && cachedBot?.machineId && nextName
       ? {
         kind: "control", scope: "bot:bind", machineId: cachedBot.machineId,
         payload: {
           type: "bot:updated", botId: id, name: nextName,
-          ...(input.description !== undefined ? { description: nextDesc } : nextDesc ? { description: nextDesc } : {}),
+          ...(hasDescriptionInput ? { description: nextDesc } : {}),
         },
         ...(teardownRemote ? { secondaryControl: remoteTeardownSecondary(id) } : {}),
       }

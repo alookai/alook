@@ -373,6 +373,26 @@ export function normalizeOwnerSignedPayload<T extends OwnerSignedPayload>(payloa
   if (payload.type === "im:config_sync") {
     return payload.allowedSenders ? { ...payload, allowedSenders: [...payload.allowedSenders] } : payload;
   }
+  if (payload.type === "bot:updated") {
+    const name = payload.name?.trim();
+    const desc = payload.description?.trim();
+    return {
+      type: "bot:updated",
+      botId: payload.botId,
+      ...(name ? { name } : {}),
+      ...(desc !== undefined ? { description: desc } : {}),
+    } as unknown as T;
+  }
+  if (payload.type === "bot:added") {
+    const desc = payload.description?.trim();
+    return {
+      type: "bot:added",
+      ...(payload.botId !== undefined ? { botId: payload.botId } : {}),
+      name: payload.name.trim(),
+      ...(desc ? { description: desc } : {}),
+      ...(payload.seedMemoryMd !== undefined ? { seedMemoryMd: payload.seedMemoryMd } : {}),
+    } as unknown as T;
+  }
   if (
     payload.type !== "message:send" && payload.type !== "bot:message"
     && payload.type !== "message:forward" && payload.type !== "bot:forward"
@@ -676,6 +696,7 @@ export async function verifyOwnerControlEnvelope(input: {
   currentRevocationRev?: number;
   requireRootOnly?: boolean;
   skipTtlCheck?: boolean;
+  skipPayloadNormalize?: boolean;
   nowMs?: number;
 }): Promise<boolean> {
   const env = input.ownerAuth;
@@ -691,7 +712,9 @@ export async function verifyOwnerControlEnvelope(input: {
     return false;
   }
   const expectedHash = await computeOwnerPayloadHash(
-    normalizeOwnerSignedPayload(input.expectedPayload as OwnerSignedPayload),
+    input.skipPayloadNormalize
+      ? input.expectedPayload
+      : normalizeOwnerSignedPayload(input.expectedPayload as OwnerSignedPayload),
   );
   if (env.payloadHash !== expectedHash) return false;
   let verifyPubKey = input.expectedRootPubKey;
@@ -725,6 +748,92 @@ export async function verifyOwnerControlEnvelope(input: {
     payloadHash: env.payloadHash, minRevocationRev: env.minRevocationRev,
   });
   return verifyEd25519Signature(verifyPubKey, signingInput, env.sig);
+}
+
+export interface BotUpdatedPayloadCandidate {
+  readonly payload: Extract<OwnerSignedPayload, { type: "bot:updated" }>;
+  readonly coversDescription: boolean;
+}
+
+export function buildBotUpdatedPayloadCandidates(input: {
+  botId: string;
+  name: string;
+  description?: string;
+  includeDescription?: boolean;
+}): BotUpdatedPayloadCandidate[] {
+  const name = input.name.trim();
+  const rawDesc = input.description;
+  const trimmedDesc = rawDesc?.trim();
+  const out: BotUpdatedPayloadCandidate[] = [];
+  const seen = new Set<string>();
+  const push = (
+    payload: Extract<OwnerSignedPayload, { type: "bot:updated" }>,
+    coversDescription: boolean,
+  ) => {
+    const key = `${coversDescription ? 1 : 0}:${canonicalizeOwnerAuthJson(payload)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ payload, coversDescription });
+  };
+  if (input.includeDescription !== false && rawDesc !== undefined) {
+    push({ type: "bot:updated", botId: input.botId, name, description: trimmedDesc ?? "" }, true);
+    if (rawDesc !== (trimmedDesc ?? "")) {
+      push({ type: "bot:updated", botId: input.botId, name, description: rawDesc }, true);
+    }
+  }
+  push({ type: "bot:updated", botId: input.botId, name }, false);
+  if (input.includeDescription === false && rawDesc !== undefined) {
+    if (trimmedDesc) {
+      push({ type: "bot:updated", botId: input.botId, name, description: trimmedDesc }, true);
+    }
+    if (rawDesc !== trimmedDesc && rawDesc.length > 0) {
+      push({ type: "bot:updated", botId: input.botId, name, description: rawDesc }, true);
+    }
+    if (trimmedDesc === "") {
+      push({ type: "bot:updated", botId: input.botId, name, description: "" }, true);
+    }
+  }
+  return out;
+}
+
+export function buildBotAddedPayloadCandidates(input: {
+  botId: string;
+  name: string;
+  description?: string;
+  seedMemoryMd?: string;
+}): Array<Extract<OwnerSignedPayload, { type: "bot:added" }>> {
+  const name = input.name.trim();
+  const rawDesc = input.description;
+  const trimmedDesc = rawDesc?.trim();
+  const seed = input.seedMemoryMd !== undefined ? { seedMemoryMd: input.seedMemoryMd } : {};
+  const out: Array<Extract<OwnerSignedPayload, { type: "bot:added" }>> = [];
+  const seen = new Set<string>();
+  const push = (payload: Extract<OwnerSignedPayload, { type: "bot:added" }>) => {
+    const key = canonicalizeOwnerAuthJson(payload);
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(payload);
+  };
+  push({
+    type: "bot:added",
+    botId: input.botId,
+    name,
+    ...(trimmedDesc ? { description: trimmedDesc } : {}),
+    ...seed,
+  });
+  if (rawDesc !== undefined && rawDesc !== (trimmedDesc ?? "")) {
+    push({
+      type: "bot:added",
+      botId: input.botId,
+      name,
+      ...(rawDesc ? { description: rawDesc } : {}),
+      ...seed,
+    });
+  }
+  if (trimmedDesc === "") {
+    push({ type: "bot:added", botId: input.botId, name, description: "", ...seed });
+  }
+  return out;
 }
 
 /** Zero-Zod fast finder for read-path projection (daemon performs full schema + cryptographic verification). */

@@ -79,8 +79,14 @@ const OwnerBotEntrySchema = z.strictObject({
   name: z.string().max(120).optional(),
   description: z.string().max(4096).optional(),
   discriminator: z.string().regex(/^\d{4,}$/).optional(),
+  profileSignedAt: z.number().int().nonnegative().optional(),
 });
-export type OwnerBotProfilePin = { name: string; description?: string; discriminator?: string };
+export type OwnerBotProfilePin = {
+  name: string;
+  description?: string;
+  discriminator?: string;
+  profileSignedAt?: number;
+};
 type OwnerBotEntry = z.infer<typeof OwnerBotEntrySchema>;
 
 const OwnerMachineAuthSchema = z.strictObject({
@@ -409,7 +415,7 @@ export class OwnerTrustStore {
     trust: OwnerTrustRecord,
     expected: { keyId: string; pubKey?: string; scope: OwnerAuthScope; minRevocationRev?: number },
     checkTimeMs: number,
-    opts?: { skipSyncStateCheck?: boolean },
+    opts?: { skipSyncStateCheck?: boolean; certCheckTimeMs?: number },
   ): { ok: true } | { ok: false; code: OwnerAuthErrorCode; error: string } {
     if (!opts?.skipSyncStateCheck) {
       const freshErr = this.checkRevocationFreshness(
@@ -428,7 +434,7 @@ export class OwnerTrustStore {
         scope: expected.scope,
         issuerKeyId: trust.rootKeyId,
       },
-      checkTimeMs,
+      opts?.certCheckTimeMs ?? checkTimeMs,
       keyIdMatchesPubKey,
     );
     if (!fieldCheck.ok) return fieldCheck;
@@ -573,7 +579,7 @@ export class OwnerTrustStore {
     expectedScope: OwnerAuthScope,
     signingInput: string,
     nowMs: number,
-    opts?: { skipRevBump?: boolean },
+    opts?: { skipRevBump?: boolean; certCheckTimeMs?: number },
   ): { ok: true; signerKind: "root" | "delegated" } | { ok: false; code: OwnerAuthErrorCode; error: string } {
     const signerKind: "root" | "delegated" = env.cert ? "delegated" : "root";
     const verifyPubKey = env.cert ? env.cert.devicePubKey : trust.ownerRootPubKey;
@@ -587,6 +593,7 @@ export class OwnerTrustStore {
         trust,
         { keyId: env.keyId, pubKey: env.pubKey, scope: expectedScope, minRevocationRev: env.minRevocationRev },
         nowMs,
+        opts?.certCheckTimeMs !== undefined ? { certCheckTimeMs: opts.certCheckTimeMs } : undefined,
       );
       if (!certVerdict.ok) return certVerdict;
     }
@@ -610,21 +617,35 @@ export class OwnerTrustStore {
   getAuthorizedBotProfile(botId: string): OwnerBotProfilePin | undefined {
     const s = this.loadTrustState();
     const e = s.state === "pinned" ? s.trust.authorizedBots[botId] : undefined;
-    return e?.name ? { name: e.name, description: e.description, discriminator: e.discriminator } : undefined;
+    return e?.name
+      ? {
+          name: e.name,
+          description: e.description,
+          discriminator: e.discriminator,
+          ...(e.profileSignedAt !== undefined ? { profileSignedAt: e.profileSignedAt } : {}),
+        }
+      : undefined;
   }
 
-  recordAuthorizedBot(botId: string, profile?: { name?: string; description?: string; discriminator?: string }): void {
+  recordAuthorizedBot(
+    botId: string,
+    profile?: { name?: string; description?: string; discriminator?: string; profileSignedAt?: number },
+  ): void {
     this.updatePinnedTrust((t) => {
       const prev = t.authorizedBots[botId];
+      const nextDesc = profile?.description !== undefined ? profile.description : prev?.description;
+      const nextDisc = prev?.discriminator ?? profile?.discriminator;
+      const nextSignedAt = profile?.profileSignedAt !== undefined
+        ? Math.max(prev?.profileSignedAt ?? 0, profile.profileSignedAt)
+        : prev?.profileSignedAt;
       const entry: OwnerBotEntry = {
         ...((profile?.name ?? prev?.name) ? { name: profile?.name ?? prev?.name } : {}),
-        ...((profile?.description !== undefined ? profile.description : prev?.description)
-          ? { description: profile?.description !== undefined ? profile.description : prev?.description } : {}),
-        ...((profile?.discriminator ?? prev?.discriminator) !== undefined
-          ? { discriminator: profile?.discriminator ?? prev?.discriminator } : {}),
+        ...(nextDesc ? { description: nextDesc } : {}),
+        ...(nextDisc !== undefined ? { discriminator: nextDisc } : {}),
+        ...(nextSignedAt !== undefined ? { profileSignedAt: nextSignedAt } : {}),
       };
       if (prev && prev.name === entry.name && prev.description === entry.description
-        && prev.discriminator === entry.discriminator) return null;
+        && prev.discriminator === entry.discriminator && prev.profileSignedAt === entry.profileSignedAt) return null;
       return { ...t, authorizedBots: capBotMap({ ...t.authorizedBots, [botId]: entry }) };
     });
   }
