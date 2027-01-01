@@ -18,8 +18,14 @@ export const MOBILE_STORE_URLS = {
 } as const
 
 const CROSS_DEVICE_QR_TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/
+const CROSS_DEVICE_QR_B64URL_32_RE = /^[A-Za-z0-9_-]{43}$/
 const QR_SIGNIN_API_PREFIX = "/api/auth/qr-signin"
 const NATIVE_APP_SCHEME = "ai.alook"
+
+export type CrossDeviceQrFragmentPayload = {
+  token: string
+  secret?: string
+}
 
 export type QrAuthApiErrorCode =
   | "rate_limited"
@@ -54,10 +60,51 @@ export async function createCrossDeviceQrPkce(): Promise<{ verifier: string; cha
   return { verifier, challenge: toBase64Url(new Uint8Array(digest)) }
 }
 
+export function parseCrossDeviceQrPayload(
+  raw: string | null | undefined,
+): CrossDeviceQrFragmentPayload | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const body = trimmed.startsWith("#") ? trimmed.slice(1) : trimmed
+  if (!body.includes("=")) {
+    return CROSS_DEVICE_QR_TOKEN_RE.test(body) ? { token: body } : null
+  }
+  let token: string | undefined
+  let secret: string | undefined
+  for (const part of body.split("&")) {
+    const eq = part.indexOf("=")
+    if (eq <= 0) return null
+    const key = part.slice(0, eq)
+    const val = part.slice(eq + 1)
+    if (key === "t" && token === undefined && CROSS_DEVICE_QR_TOKEN_RE.test(val)) token = val
+    else if (key === "s" && secret === undefined && CROSS_DEVICE_QR_B64URL_32_RE.test(val)) secret = val
+    else return null
+  }
+  if (!token) return null
+  return secret ? { token, secret } : { token }
+}
+
+export function serializeCrossDeviceQrFragment(payload: CrossDeviceQrFragmentPayload): string {
+  return payload.secret ? `t=${payload.token}&s=${payload.secret}` : payload.token
+}
+
+export function buildCrossDeviceQrDisplayUrl(qrUrl: string, payload: CrossDeviceQrFragmentPayload): string {
+  const frag = `t=${payload.token}${payload.secret ? `&s=${payload.secret}` : ""}`
+  try {
+    const u = new URL(qrUrl)
+    return `${u.origin}${u.pathname}${u.search}#${frag}`
+  } catch {
+    const hashIdx = qrUrl.indexOf("#")
+    const base = hashIdx >= 0 ? qrUrl.slice(0, hashIdx) : qrUrl
+    return `${base}#${frag}`
+  }
+}
+
 export function parseCrossDeviceQrFragment(hash: string): string | null {
   if (!hash.startsWith("#")) return null
-  const token = new URLSearchParams(hash.slice(1)).get("t")?.trim() ?? ""
-  return CROSS_DEVICE_QR_TOKEN_RE.test(token) ? token : null
+  const parsed = parseCrossDeviceQrPayload(hash)
+  return parsed ? serializeCrossDeviceQrFragment(parsed) : null
 }
 
 export function consumeCrossDeviceQrFragment(): string | null {
@@ -71,8 +118,14 @@ export function consumeCrossDeviceQrFragment(): string | null {
   return token
 }
 
-export const buildCrossDeviceAppTrampolineUrl = (token: string): string =>
-  `${NATIVE_APP_SCHEME}://sign-in/mobile#t=${encodeURIComponent(token)}`
+export const buildCrossDeviceAppTrampolineUrl = (payloadOrToken: string): string => {
+  const parsed = parseCrossDeviceQrPayload(payloadOrToken)
+  if (!parsed) return `${NATIVE_APP_SCHEME}://sign-in/mobile#t=${encodeURIComponent(payloadOrToken)}`
+  const frag = parsed.secret
+    ? `t=${encodeURIComponent(parsed.token)}&s=${encodeURIComponent(parsed.secret)}`
+    : `t=${encodeURIComponent(parsed.token)}`
+  return `${NATIVE_APP_SCHEME}://sign-in/mobile#${frag}`
+}
 
 type TauriChannelCtor = new () => { onmessage: (payload?: unknown) => void }
 type TauriWindowBridge = { __TAURI__?: { core?: { Channel?: TauriChannelCtor } } }
@@ -82,8 +135,8 @@ export async function takeNativeCrossDeviceQrToken(): Promise<string | null> {
   try {
     const raw = await tauriInvoke<string | null>("mobile_handoff_take_token")
     if (typeof raw !== "string") return null
-    const token = raw.trim()
-    return CROSS_DEVICE_QR_TOKEN_RE.test(token) ? token : null
+    const parsed = parseCrossDeviceQrPayload(raw)
+    return parsed ? serializeCrossDeviceQrFragment(parsed) : null
   } catch {
     return null
   }

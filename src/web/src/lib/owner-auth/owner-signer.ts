@@ -64,6 +64,16 @@ type DesktopRevokeDeviceResult = {
   status: "revoked" | "cancelled"; revocationList?: OwnerRevocationList
   trustedDevices?: DesktopTrustedDeviceRecord[]; revocationRev?: number; daemonSynced?: boolean
 }
+export type DesktopStageQrDeviceResult =
+  | {
+      status: "staged"
+      stageId: string
+      cert: OwnerDeviceCert
+      ownerRootPubKey: string
+      rootKeyId: string
+      minRevocationRev: number
+    }
+  | { status: "cancelled" }
 
 const BRACKET_CODE_RE = /^\[([a-z0-9_]+)\]/
 const IPC_ERROR_CODES = new Set([
@@ -173,6 +183,58 @@ export const renewDeviceCertOnDesktop = (input: {
 export const revokeDeviceOnDesktop = (deviceKeyId: string) => invokePairing<DesktopRevokeDeviceResult>(
   "revokeDevice", { deviceKeyId }, true, (r) => r.status === "revoked" || r.status === "cancelled",
 )
+
+export const stageQrDeviceOnDesktop = (input: { devicePubKey: string; deviceLabel: string }) =>
+  invokeOwnerAuth<DesktopStageQrDeviceResult>(
+    "owner_auth_stage_qr_device",
+    input,
+    true,
+    (r) => r.status === "staged" || r.status === "cancelled",
+  )
+
+export const commitQrDeviceOnDesktop = async (stageId: string): Promise<boolean> =>
+  (await invokeOwnerAuth<{ committed?: boolean }>("owner_auth_commit_qr_device", { stageId }))?.committed === true
+
+export const discardQrDeviceOnDesktop = async (stageId: string): Promise<boolean> =>
+  (await invokeOwnerAuth<{ discarded?: boolean }>("owner_auth_discard_qr_device", { stageId }))?.discarded === true
+
+export { parseDeviceUa } from "./sign-context"
+
+export async function syncDesktopInventoryToCloud(
+  primaryLabel: string,
+  preloadedState?: DesktopOwnerStateSnapshot | null,
+  opts?: {
+    replaceRoot?: boolean
+    onStateError?: () => void
+    isAvailable?: () => boolean
+    loadState?: (label?: string) => Promise<DesktopOwnerStateSnapshot | null>
+  },
+): Promise<number | null> {
+  if (!(opts?.isAvailable ?? isDesktopOwnerAuthAvailable)()) return null
+  const state = preloadedState?.signedInventory
+    ? preloadedState
+    : await (opts?.loadState ?? getDesktopOwnerState)(primaryLabel).catch(() => {
+      opts?.onStateError?.()
+      return null
+    })
+  if (!state?.signedInventory) return null
+  const { webInternalTransport } = await import("@/lib/alook-sdk")
+  await webInternalTransport.putOwnerSecurityInventory({
+    rootPubKey: state.rootPubKey,
+    rootKeyId: state.rootKeyId,
+    primaryDeviceLabel: primaryLabel,
+    revocationRev: state.revocationRev,
+    trustedDevices: state.trustedDevices.map(
+      ({ deviceKeyId, deviceLabel, approvedAt, lastActiveAt, expiresAt, allowedScopes }) => ({
+        deviceKeyId, deviceLabel, approvedAt, lastActiveAt, expiresAt, allowedScopes,
+      }),
+    ),
+    revocationList: state.revocationList,
+    ownerAuth: state.signedInventory,
+    ...(opts?.replaceRoot ? { replaceRoot: true } : {}),
+  })
+  return state.revocationList.issuedAt
+}
 
 const syncLocalDaemon = <T>(
   mode: "bootstrap" | "enable" | "rebind" | "commit_primary",

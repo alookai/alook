@@ -1,17 +1,24 @@
 #[path = "owner_auth_bridge.rs"]
 mod owner_auth_bridge;
 #[path = "owner_auth_crypto.rs"]
-mod owner_auth_crypto;
+pub(super) mod owner_auth_crypto;
 #[path = "owner_auth_keystore.rs"]
-mod owner_auth_keystore;
+pub(super) mod owner_auth_keystore;
 #[path = "owner_auth_pake.rs"]
 mod owner_auth_pake;
+#[path = "owner_auth_qr.rs"]
+pub(crate) mod owner_auth_qr;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use owner_auth_bridge::{post_bridge_sync, send_bridge_request};
+use owner_auth_bridge::{bridge_result, send_bridge_request, sync_daemon_for_ctx};
+#[cfg(all(test, unix))]
+use owner_auth_bridge::post_bridge_sync;
 use owner_auth_crypto::*;
 use owner_auth_keystore::{default_key_store, OwnerKeyStore};
 use owner_auth_pake::*;
+use owner_auth_qr::{CmdCtx, StagedQrDevice};
+#[cfg(test)]
+use owner_auth_qr::{commit_qr_device_in, discard_qr_device_in, stage_qr_device_in};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -19,12 +26,12 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{Manager, WebviewWindow};
+use tauri::WebviewWindow;
 
 pub(crate) const NATIVE_REBIND_SECRET_HEADER: &str = "X-Alook-Native-Rebind-Secret";
 const OWNER_DEVICES_VERSION: u32 = 3;
 const MAX_DEVICES_BYTES: u64 = 256 * 1024;
-const MAX_TRUSTED_DEVICES: usize = 64;
+pub(super) const MAX_TRUSTED_DEVICES: usize = 64;
 const MAX_RECENT_RENEW_NONCES: usize = 64;
 const MAX_CHALLENGES_PER_MIN: usize = 10;
 const MAX_ACTIVE_PAKE_SESSIONS: usize = 8;
@@ -32,8 +39,8 @@ const MAX_PAKE_ATTEMPTS: u8 = 3;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct TimedKey {
-    key: String,
+pub(super) struct TimedKey {
+    pub(super) key: String,
     expires_at: u64,
 }
 
@@ -48,7 +55,7 @@ pub(crate) struct StoredDevicesState {
     #[serde(default)]
     pub(crate) pending_local_rebind: bool,
     #[serde(default)]
-    revoked_entries: Vec<TimedKey>,
+    pub(super) revoked_entries: Vec<TimedKey>,
     #[serde(default)]
     pub(crate) trusted_devices: Vec<TrustedDeviceRecord>,
     #[serde(default)]
@@ -82,16 +89,17 @@ pub(crate) struct LoadedOwnerIdentity {
     pub(crate) key_id: String,
 }
 
-struct AccountRuntime {
-    identity: Arc<LoadedOwnerIdentity>,
-    devices: StoredDevicesState,
+pub(super) struct AccountRuntime {
+    pub(super) identity: Arc<LoadedOwnerIdentity>,
+    pub(super) devices: StoredDevicesState,
     devices_path: PathBuf,
     pake_sessions: HashMap<String, PakeSession>,
+    staged_qr_devices: HashMap<String, StagedQrDevice>,
     challenge_timestamps: VecDeque<u64>,
 }
 
 impl AccountRuntime {
-    fn save_devices(&self) -> Result<(), String> {
+    pub(super) fn save_devices(&self) -> Result<(), String> {
         let val = serde_json::to_value(&self.devices).map_err(|e| e.to_string())?;
         let sig = sign_domain_json(&self.identity.key_pair, OWNER_DEVICES_STORE_DOMAIN, &val)?;
         let bytes = serde_json::to_vec(&SignedDevicesFile { state: self.devices.clone(), sig })
@@ -105,7 +113,7 @@ static PENDING_PRIMARY_CONFIRM: OnceLock<std::sync::Mutex<HashMap<String, (bool,
     OnceLock::new();
 static NATIVE_REBIND_SECRET: OnceLock<String> = OnceLock::new();
 
-fn runtime() -> &'static RwLock<HashMap<(PathBuf, String), AccountRuntime>> {
+pub(super) fn runtime() -> &'static RwLock<HashMap<(PathBuf, String), AccountRuntime>> {
     RUNTIME.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
@@ -124,7 +132,7 @@ pub(crate) fn clear_identity_cache_for_account_switch() {
     pending_primary_confirm().lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
 }
 
-fn now_unix_ms() -> u64 {
+pub(super) fn now_unix_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
@@ -195,7 +203,7 @@ fn load_devices_state(path: &Path, identity: &LoadedOwnerIdentity) -> Result<Sto
     Ok(signed.state)
 }
 
-fn with_account_mut_opt<T>(
+pub(super) fn with_account_mut_opt<T>(
     dir: &Path, owner_user_id: &str, store: &dyn OwnerKeyStore, create: bool,
     f: impl FnOnce(&mut AccountRuntime) -> Result<T, String>,
 ) -> Result<Option<T>, String> {
@@ -206,7 +214,8 @@ fn with_account_mut_opt<T>(
         let devices_path = dir.join(format!("owner-devices-{}.json", sanitize_account_segment(owner_user_id)?));
         let devices = load_devices_state(&devices_path, &identity)?;
         accounts.insert(key.clone(), AccountRuntime {
-            identity, devices, devices_path, pake_sessions: HashMap::new(), challenge_timestamps: VecDeque::new(),
+            identity, devices, devices_path, pake_sessions: HashMap::new(),
+            staged_qr_devices: HashMap::new(), challenge_timestamps: VecDeque::new(),
         });
     }
     Ok(Some(f(accounts.get_mut(&key).expect("account exists"))?))
@@ -271,7 +280,7 @@ fn build_state_snapshot(
     })
 }
 
-fn enforce_device_capacity(
+pub(super) fn enforce_device_capacity(
     devices: &mut StoredDevicesState, exclude_id: Option<&str>, now_ms: u64,
 ) -> Result<(), String> {
     devices.trusted_devices.retain(|d| d.expires_at > now_ms && exclude_id.is_none_or(|id| d.device_key_id != id));
@@ -281,13 +290,13 @@ fn enforce_device_capacity(
     Ok(())
 }
 
-fn validate_req_id(request_id: &str) -> Result<&str, String> {
+pub(super) fn validate_req_id(request_id: &str) -> Result<&str, String> {
     let id = request_id.trim();
     if id.is_empty() || id.len() > 128 { return Err("invalid requestId".into()); }
     Ok(id)
 }
 
-fn validate_device_label(device_label: &str) -> Result<String, String> {
+pub(super) fn validate_device_label(device_label: &str) -> Result<String, String> {
     let clean = sanitize_dialog_label(device_label);
     if clean.is_empty() || clean.len() > 120 { return Err("invalid deviceLabel".into()); }
     Ok(clean)
@@ -322,7 +331,7 @@ pub(crate) fn get_state_in(
     Ok(get_state_impl(dir, owner_user_id, primary_label, store, now_ms, true)?.expect("create=true"))
 }
 
-fn is_primary_account(devices: &StoredDevicesState) -> bool {
+pub(super) fn is_primary_account(devices: &StoredDevicesState) -> bool {
     devices.is_primary || devices.revocation_rev > 0 || !devices.trusted_devices.is_empty()
 }
 
@@ -631,43 +640,6 @@ fn is_pending_local_rebind_in(dir: &Path, owner_user_id: &str, store: &dyn Owner
     Ok(read_account(dir, owner_user_id, store, false, |a| a.devices.pending_local_rebind)?.unwrap_or(false))
 }
 
-struct CmdCtx<'a> {
-    window: &'a WebviewWindow,
-    owner_id: String,
-    dir: PathBuf,
-    auth_gen: u64,
-}
-
-impl<'a> CmdCtx<'a> {
-    fn guard(window: &'a WebviewWindow) -> Result<Self, String> {
-        crate::native_command_guard::guard(window)?;
-        let (owner_id, auth_gen) = crate::local_bridge::require_active_account_snapshot()?;
-        let dir = window.app_handle().path().app_data_dir().map_err(|e| format!("app data dir unavailable: {e}"))?;
-        Ok(Self { window, owner_id, dir, auth_gen })
-    }
-
-    async fn run_blocking<T: Send + 'static>(
-        &self, f: impl FnOnce(PathBuf, String) -> Result<T, String> + Send + 'static,
-    ) -> Result<T, String> {
-        let (d, oid) = (self.dir.clone(), self.owner_id.clone());
-        let out = tokio::task::spawn_blocking(move || f(d, oid)).await.map_err(|e| format!("task join error: {e}"))??;
-        crate::local_bridge::ensure_active_account_unchanged(&self.owner_id, self.auth_gen)?;
-        Ok(out)
-    }
-
-    async fn confirm(&self, title: &str, msg: String, ok_label: &str) -> Result<bool, String> {
-        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        self.window.app_handle().dialog().message(msg).title(title).kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancelCustom(ok_label.into(), "Cancel".into()))
-            .parent(self.window).show(move |confirmed| { let _ = tx.send(confirmed); });
-        if !rx.await.unwrap_or(false) { return Ok(false); }
-        crate::native_command_guard::guard(self.window)?;
-        crate::local_bridge::ensure_active_account_unchanged(&self.owner_id, self.auth_gen)?;
-        Ok(true)
-    }
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum OwnerSignRequest {
@@ -908,29 +880,6 @@ async fn owner_auth_pairing_inner(
             }))
         }
     }
-}
-
-fn bridge_result(
-    status: &str, snap: Option<OwnerStateSnapshot>, daemon_synced: Option<bool>,
-) -> OwnerTrustBridgeResult {
-    let pub_key = snap.as_ref().map(|s| s.root_pub_key.clone());
-    let key_id = snap.as_ref().map(|s| s.root_key_id.clone());
-    OwnerTrustBridgeResult { status: status.into(), pub_key, key_id, state: snap, daemon_synced }
-}
-
-async fn sync_daemon_for_ctx(
-    ctx: &CmdCtx<'_>,
-    target: &crate::local_bridge::ResolvedBridgeTarget,
-    snap: &OwnerStateSnapshot,
-    rebind: bool,
-    owner_handle: Option<&str>,
-) -> Result<OwnerTrustBridgeResult, String> {
-    let store: Arc<dyn OwnerKeyStore> = Arc::new(owner_auth_keystore::OsKeyStore);
-    let res = post_bridge_sync(
-        target, &ctx.owner_id, snap, rebind, owner_handle, Some((ctx.dir.clone(), store, now_unix_ms())),
-    ).await;
-    crate::local_bridge::ensure_active_account_unchanged(&ctx.owner_id, ctx.auth_gen)?;
-    res
 }
 
 #[tauri::command]

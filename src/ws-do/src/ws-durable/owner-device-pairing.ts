@@ -1,5 +1,12 @@
 import {
-  SDK_WS_SESSION_PREFIX, WS_EVENTS, encodeCommunityBrowserEvent, utf8ByteLength,
+  SDK_WS_SESSION_PREFIX,
+  WS_EVENTS,
+  encodeCommunityBrowserEvent,
+  qrAuthDeviceCertBundleSchema,
+  qrAuthDeviceCertRequestSchema,
+  utf8ByteLength,
+  type QrAuthDeviceCertBundle,
+  type QrAuthDeviceCertRequest,
 } from "@alook/shared"
 import {
   OWNER_AUTH_CLOCK_SKEW_MS,
@@ -30,6 +37,15 @@ const OWNER_SECURITY_STATE_KEY = "owner_security_state_v1"
 const OWNER_INVENTORY_REPLAY_MAX_NONCES = 256
 const OWNER_PAIRING_PENDING_KEY = "owner_pairing_pending_v1"
 const OWNER_PAIRING_RATE_KEY = "owner_pairing_rate_v1"
+const OWNER_QR_CERT_KEY = "owner_qr_cert_handoff_v1"
+const OWNER_QR_CERT_TTL_MS = 180_000
+const MAX_OWNER_QR_CERT_ENTRIES = 8
+
+interface QrCertEntry {
+  req?: QrAuthDeviceCertRequest
+  bundle?: QrAuthDeviceCertBundle
+  expiresAt: number
+}
 
 interface PersistedPendingReq {
   requestId: string
@@ -432,5 +448,89 @@ export async function handleOwnerSecurityInternalFetch(
     const state = await context.ctx.storage.get<StoredSecurityState>(OWNER_SECURITY_STATE_KEY)
     return Response.json({ revocationList: state?.revocationList ?? null })
   }
+  if (url.pathname === "/internal/owner-security/qr-cert" && request.method === "POST") {
+    return handleQrCertHandoffFetch(context, request)
+  }
   return null
+}
+
+async function handleQrCertHandoffFetch(context: WsDurableContext, request: Request): Promise<Response> {
+  const read = await readBoundedJsonRequest(request, 16 * 1024)
+  if (!read.ok || !read.value || typeof read.value !== "object") {
+    return Response.json({ ok: false, errorCode: "invalid_json" }, { status: 400 })
+  }
+  const body = read.value as Record<string, unknown>
+  const op = typeof body.op === "string" ? body.op : ""
+  const sessionId = typeof body.sessionId === "string" && /^[A-Za-z0-9_-]{22,64}$/.test(body.sessionId)
+    ? body.sessionId
+    : null
+  if (!sessionId) return Response.json({ ok: false, errorCode: "invalid_params" }, { status: 400 })
+
+  const now = Date.now()
+  const rawMap = (await context.ctx.storage.get<Record<string, QrCertEntry>>(OWNER_QR_CERT_KEY)) ?? {}
+  const entries: Record<string, QrCertEntry> = {}
+  let pruned = false
+  for (const [k, v] of Object.entries(rawMap)) {
+    if (v && v.expiresAt > now) entries[k] = v
+    else pruned = true
+  }
+  const key = sessionId
+  const save = async () => {
+    const keys = Object.keys(entries)
+    if (keys.length === 0) {
+      await context.ctx.storage.delete(OWNER_QR_CERT_KEY)
+      return
+    }
+    if (keys.length > MAX_OWNER_QR_CERT_ENTRIES) {
+      keys.sort((a, b) => (entries[a]?.expiresAt ?? 0) - (entries[b]?.expiresAt ?? 0))
+      for (const drop of keys.slice(0, keys.length - MAX_OWNER_QR_CERT_ENTRIES)) delete entries[drop]
+    }
+    await context.ctx.storage.put(OWNER_QR_CERT_KEY, entries)
+  }
+
+  if (op === "put_req") {
+    const parsed = qrAuthDeviceCertRequestSchema.safeParse(body.req)
+    if (!parsed.success) return Response.json({ ok: false, errorCode: "invalid_req" }, { status: 400 })
+    entries[key] = { req: parsed.data, expiresAt: now + OWNER_QR_CERT_TTL_MS }
+    await save()
+    return Response.json({ ok: true })
+  }
+  if (op === "get_req") {
+    if (pruned) await save()
+    return Response.json({ req: entries[key]?.req ?? null })
+  }
+  if (op === "put_bundle") {
+    const parsed = qrAuthDeviceCertBundleSchema.safeParse(body.bundle)
+    if (!parsed.success) return Response.json({ ok: false, errorCode: "invalid_bundle" }, { status: 200 })
+    const sec = await context.ctx.storage.get<StoredSecurityState>(OWNER_SECURITY_STATE_KEY)
+    const pinnedRoot = sec?.rootPubKey || sec?.inventory?.rootPubKey || ""
+    if (pinnedRoot && parsed.data.ownerRootPubKey !== pinnedRoot) {
+      return Response.json({ ok: false, errorCode: "cert_root_mismatch" }, { status: 200 })
+    }
+    const req = entries[key]?.req
+    if (!req || req.devicePubKey !== parsed.data.cert.devicePubKey) {
+      return Response.json({ ok: false, errorCode: "cert_pubkey_mismatch" }, { status: 200 })
+    }
+    entries[key] = { bundle: parsed.data, expiresAt: now + OWNER_QR_CERT_TTL_MS }
+    await save()
+    return Response.json({ ok: true })
+  }
+  if (op === "consume_bundle") {
+    const bundle = entries[key]?.bundle ?? null
+    if (key in entries) {
+      delete entries[key]
+      await save()
+    } else if (pruned) {
+      await save()
+    }
+    return Response.json({ bundle })
+  }
+  if (op === "clear") {
+    if (key in entries || pruned) {
+      delete entries[key]
+      await save()
+    }
+    return Response.json({ ok: true })
+  }
+  return Response.json({ ok: false, errorCode: "unsupported_op" }, { status: 400 })
 }

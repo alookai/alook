@@ -2,10 +2,11 @@ import {
   OWNER_ALL_DELEGATABLE_SCOPES, OWNER_AUTH_CTRL_DOMAIN, OWNER_AUTH_EPHEMERAL_MAX_TTL_MS,
   OWNER_AUTH_MSG_DOMAIN, OWNER_AUTH_RENEW_DOMAIN, OWNER_ED25519_PUBKEY_RE,
   OWNER_PAIR_SESSION_TTL_MS,
-  OwnerAuthEnvelopeSchema, base64UrlToBytes, buildOwnerSigningInput, bytesToBase64Url,
-  computeOwnerKeyId, computeOwnerPayloadHash, createSpake2Submit, isScopeAllowedByCert,
-  verifyOwnerDeviceCert, verifySpake2ConfirmA, type OwnerAuthEnvelope, type OwnerAuthScope,
-  type OwnerCertAllowedScopes, type OwnerDeviceCert, type OwnerDeviceWsFrame,
+  OwnerAuthEnvelopeSchema, OwnerDeviceCertSchema, base64UrlToBytes, buildOwnerSigningInput, bytesToBase64Url,
+  computeOwnerKeyId, computeOwnerPayloadHash, computeQrCertRespMac, createSpake2Submit,
+  isBotMessageCertScopes, isScopeAllowedByCert, verifyOwnerDeviceCert, verifyQrCertMac, verifySpake2ConfirmA,
+  type OwnerAuthEnvelope, type OwnerAuthScope, type OwnerCertAllowedScopes,
+  type OwnerDeviceCert, type OwnerDeviceWsFrame,
 } from "@alook/shared/owner-auth"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
@@ -22,6 +23,8 @@ type StatusFrame = Extract<OwnerDeviceWsFrame, { type: "owner_device:status" }>
 const DB_NAME = "alook-owner-device-auth"
 const DB_VERSION = 3
 const STORE_NAME = "device_identity"
+const PENDING_PREFIX = "pending:"
+const PENDING_TTL_MS = 10 * 60_000
 const RENEW_WINDOW_MS = 7 * 86_400_000
 const DEFAULT_APPROVAL_TIMEOUT_MS = OWNER_PAIR_SESSION_TTL_MS
 export const OWNER_DEVICE_AUTH_BROADCAST_CHANNEL = "alook:owner-device-auth"
@@ -30,6 +33,7 @@ type StoredDeviceAuthRecord = {
   deviceId: string; deviceKeyId: string; devicePubKey: string; deviceLabel: string
   privateKey: CryptoKey; publicKey: CryptoKey
   ownerUserId?: string; ownerRootPubKey?: string; cert?: OwnerDeviceCert; minRevocationRev: number
+  createdAt?: number
 }
 export type StoredDeviceAuthSummary = Omit<StoredDeviceAuthRecord, "privateKey" | "publicKey">
 type DeviceChallengeInfo = {
@@ -223,6 +227,154 @@ export async function getStoredDeviceAuth(ownerUserId?: string | null): Promise<
   return summary
 }
 
+async function generateDeviceIdentityRecord(
+  deviceLabel: string,
+  ownerUserId?: string,
+): Promise<StoredDeviceAuthRecord> {
+  const kp = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]) as CryptoKeyPair
+  const rawPub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey))
+  return {
+    deviceId: `dev_${randomBase64Url(12)}`,
+    deviceKeyId: await computeOwnerKeyId(rawPub),
+    devicePubKey: bytesToBase64Url(rawPub),
+    deviceLabel,
+    privateKey: kp.privateKey,
+    publicKey: kp.publicKey,
+    ...(ownerUserId ? { ownerUserId } : {}),
+    minRevocationRev: 0,
+  }
+}
+
+const pendingKey = (deviceKeyId: string): string => `${PENDING_PREFIX}${deviceKeyId}`
+
+async function pruneStalePendingRecords(nowMs = Date.now()): Promise<void> {
+  if (typeof indexedDB === "undefined") return
+  try {
+    const db = await getDb()
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_NAME, "readwrite")
+      const store = tx.objectStore(STORE_NAME)
+      const cursorFn = (store as { openCursor?: () => IDBRequest<IDBCursorWithValue | null> }).openCursor
+      if (typeof cursorFn !== "function") {
+        resolve()
+        return
+      }
+      const req = cursorFn.call(store)
+      req.onsuccess = () => {
+        const cursor = req.result
+        if (!cursor) return
+        const k = typeof cursor.key === "string" ? cursor.key : ""
+        const val = cursor.value as StoredDeviceAuthRecord | undefined
+        if (k.startsWith(PENDING_PREFIX) && nowMs - (val?.createdAt ?? 0) > PENDING_TTL_MS) {
+          cachedRecordsByKey.delete(k)
+          cursor.delete()
+        }
+        cursor.continue()
+      }
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => resolve()
+    })
+  } catch {
+    // Best-effort stale pending cleanup.
+  }
+}
+
+export async function preparePendingDeviceIdentity(
+  deviceLabel: string,
+): Promise<{ devicePubKey: string; deviceKeyId: string; deviceLabel: string } | null> {
+  const trimmedLabel = deviceLabel.trim()
+  if (!trimmedLabel || typeof indexedDB === "undefined" || !(await isWebCryptoEd25519Supported())) {
+    return null
+  }
+  const rec: StoredDeviceAuthRecord = {
+    ...(await generateDeviceIdentityRecord(trimmedLabel)),
+    createdAt: Date.now(),
+  }
+  const key = pendingKey(rec.deviceKeyId)
+  await idbWrite((s) => s.put(rec, key))
+  cachedRecordsByKey.set(key, rec)
+  void pruneStalePendingRecords()
+  return { devicePubKey: rec.devicePubKey, deviceKeyId: rec.deviceKeyId, deviceLabel: rec.deviceLabel }
+}
+
+export async function discardPendingDeviceIdentity(deviceKeyId?: string | null): Promise<void> {
+  const cleanId = deviceKeyId?.trim()
+  if (!cleanId) return
+  const key = pendingKey(cleanId)
+  cachedRecordsByKey.delete(key)
+  if (typeof indexedDB !== "undefined") {
+    await idbWrite((s) => s.delete(key)).catch(() => {})
+  }
+}
+
+export async function installPendingDeviceCert(input: {
+  cert: OwnerDeviceCert
+  ownerRootPubKey: string
+  respMac: string
+  qrSecret: string
+  qrToken: string
+  expectedOwnerUserId: string
+  expectedDeviceKeyId: string
+  expectedDevicePubKey: string
+  minRevocationRev?: number
+}): Promise<{ ok: true; ownerUserId: string; deviceKeyId: string } | { ok: false; errorCode: string }> {
+  const parsedCert = OwnerDeviceCertSchema.safeParse(input.cert)
+  if (!parsedCert.success || !OWNER_ED25519_PUBKEY_RE.test(input.ownerRootPubKey)) {
+    return { ok: false, errorCode: "cert_malformed" }
+  }
+  const cert = parsedCert.data
+  if (isBotMessageCertScopes(cert.allowedScopes)) {
+    return { ok: false, errorCode: "cert_scope_invalid" }
+  }
+  const expectedOwner = input.expectedOwnerUserId.trim()
+  if (!expectedOwner || cert.ownerUserId !== expectedOwner) {
+    return { ok: false, errorCode: "cert_owner_mismatch" }
+  }
+  const key = pendingKey(input.expectedDeviceKeyId)
+  const rec = cachedRecordsByKey.get(key) ?? await idbGet(key)
+  if (!rec || rec.devicePubKey !== input.expectedDevicePubKey || rec.deviceKeyId !== input.expectedDeviceKeyId) {
+    return { ok: false, errorCode: "pending_key_missing" }
+  }
+  if (cert.devicePubKey !== rec.devicePubKey || cert.deviceKeyId !== rec.deviceKeyId) {
+    return { ok: false, errorCode: "cert_pubkey_mismatch" }
+  }
+  const expectedRespMac = await computeQrCertRespMac(input.qrSecret, {
+    qrToken: input.qrToken,
+    ownerRootPubKey: input.ownerRootPubKey,
+    ownerUserId: expectedOwner,
+    devicePubKey: rec.devicePubKey,
+    minRevocationRev: input.minRevocationRev ?? 0,
+  }).catch(() => "")
+  if (!verifyQrCertMac(expectedRespMac, input.respMac)) {
+    return { ok: false, errorCode: "cert_resp_mac_invalid" }
+  }
+  const valid = await verifyOwnerDeviceCert(cert, input.ownerRootPubKey, {
+    ownerUserId: expectedOwner,
+    pubKey: rec.devicePubKey,
+    keyId: rec.deviceKeyId,
+    strictExpiry: true,
+  })
+  if (!valid) {
+    return { ok: false, errorCode: "cert_sig_invalid" }
+  }
+  const { createdAt: _createdAt, ...baseRec } = rec
+  await writeStoredDeviceRecord(
+    {
+      ...baseRec,
+      ownerUserId: expectedOwner,
+      ownerRootPubKey: input.ownerRootPubKey,
+      cert,
+      minRevocationRev: input.minRevocationRev ?? 0,
+    },
+    expectedOwner,
+  )
+  await discardPendingDeviceIdentity(rec.deviceKeyId)
+  if (typeof navigator !== "undefined" && typeof navigator.storage?.persist === "function") {
+    void navigator.storage.persist().catch(() => {})
+  }
+  return { ok: true, ownerUserId: expectedOwner, deviceKeyId: rec.deviceKeyId }
+}
+
 async function ensureLocalDeviceIdentity(
   deviceLabel: string, ownerUserId?: string | null,
 ): Promise<StoredDeviceAuthRecord> {
@@ -237,14 +389,7 @@ async function ensureLocalDeviceIdentity(
     return updated
   }
   if (!(await isWebCryptoEd25519Supported())) throw new Error("WebCrypto Ed25519 is not supported in this browser")
-  const kp = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]) as CryptoKeyPair
-  const rawPub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey))
-  const rec: StoredDeviceAuthRecord = {
-    deviceId: `dev_${randomBase64Url(12)}`, deviceKeyId: await computeOwnerKeyId(rawPub),
-    devicePubKey: bytesToBase64Url(rawPub), deviceLabel: trimmedLabel,
-    privateKey: kp.privateKey, publicKey: kp.publicKey,
-    ...(cleanOwner ? { ownerUserId: cleanOwner } : {}), minRevocationRev: 0,
-  }
+  const rec = await generateDeviceIdentityRecord(trimmedLabel, cleanOwner)
   await writeStoredDeviceRecord(rec, cleanOwner)
   return rec
 }

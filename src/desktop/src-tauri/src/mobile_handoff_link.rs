@@ -14,9 +14,17 @@ const NATIVE_PATH: &str = "/mobile";
 const MAX_URL_BYTES: usize = 512;
 const MIN_TOKEN_LEN: usize = 32;
 const MAX_TOKEN_LEN: usize = 128;
+const B64URL_32_BYTES_LEN: usize = 43;
 
 pub fn is_valid_handoff_token(value: &str) -> bool {
     (MIN_TOKEN_LEN..=MAX_TOKEN_LEN).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+fn is_valid_b64url_32(value: &str) -> bool {
+    value.len() == B64URL_32_BYTES_LEN
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
@@ -41,11 +49,22 @@ pub fn parse_handoff_url(url: &Url, is_dev: bool) -> Option<String> {
         return None;
     }
 
-    let token = url.fragment()?.strip_prefix("t=")?;
-    if !is_valid_handoff_token(token) {
-        return None;
+    let fragment = url.fragment()?;
+    let mut token: Option<&str> = None;
+    let mut secret: Option<&str> = None;
+    for part in fragment.split('&') {
+        let (key, val) = part.split_once('=')?;
+        match key {
+            "t" if token.is_none() && is_valid_handoff_token(val) => token = Some(val),
+            "s" if secret.is_none() && is_valid_b64url_32(val) => secret = Some(val),
+            _ => return None,
+        }
     }
-    Some(token.to_owned())
+    let token = token?;
+    match secret {
+        Some(s) => Some(format!("t={token}&s={s}")),
+        None => Some(token.to_owned()),
+    }
 }
 
 pub fn handoff_route_url(is_dev: bool) -> Url {
@@ -144,6 +163,22 @@ mod tests {
         let custom = Url::parse(&format!("ai.alook://sign-in/mobile#t={token}")).unwrap();
         assert_eq!(parse_handoff_url(&custom, false).as_deref(), Some(token.as_str()));
         assert_eq!(parse_handoff_url(&custom, true).as_deref(), Some(token.as_str()));
+
+        let secret = "s".repeat(43);
+        let with_secret = Url::parse(&format!("{PRODUCTION_ORIGIN}/sign-in/mobile#t={token}&s={secret}")).unwrap();
+        assert_eq!(
+            parse_handoff_url(&with_secret, false).as_deref(),
+            Some(format!("t={token}&s={secret}").as_str())
+        );
+        let with_pk = Url::parse(&format!(
+            "ai.alook://sign-in/mobile#t={token}&s={secret}&pk={}",
+            "p".repeat(43)
+        )).unwrap();
+        assert_eq!(parse_handoff_url(&with_pk, false), None);
+        let dup_s = Url::parse(&format!("{PRODUCTION_ORIGIN}/sign-in/mobile#t={token}&s={secret}&s={secret}")).unwrap();
+        assert_eq!(parse_handoff_url(&dup_s, false), None);
+        let bad_s = Url::parse(&format!("{PRODUCTION_ORIGIN}/sign-in/mobile#t={token}&s=short")).unwrap();
+        assert_eq!(parse_handoff_url(&bad_s, false), None);
     }
 
     #[test]

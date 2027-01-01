@@ -1,7 +1,15 @@
 import type { AnalyticsEventInput } from "@alook/shared/analytics"
-import type { Logger } from "@alook/shared"
+import {
+  qrAuthDeviceCertBundleSchema,
+  qrAuthDeviceCertRequestSchema,
+  type Logger,
+  type QrAuthDeviceCertBundle,
+  type QrAuthDeviceCertRequest,
+} from "@alook/shared"
+import { isBotMessageCertScopes, verifyOwnerDeviceCert } from "@alook/shared/owner-auth"
 import { recordAnalyticsEvent } from "../services/analytics"
 import { nativeOauthJson } from "../services/native-oauth"
+import { wsDoFetch } from "../services/ws-do-client"
 import type { ApiEnv, AppEnv } from "../types"
 
 export const DEFAULT_QR_AUTH_REDIRECT_PATH = "/c/me"
@@ -88,4 +96,109 @@ export function recordQrAuthError(
     errorCode,
     ...(durationMs !== undefined ? { durationMs } : {}),
   })
+}
+
+async function callUserQrCertDo(
+  env: Pick<ApiEnv, "WS_DO_WORKER" | "DEV_WS_DO_URL" | "ALOOK_INTERNAL_TOKEN">,
+  userId: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> {
+  if (!env.WS_DO_WORKER && !env.DEV_WS_DO_URL) return null
+  try {
+    const res = await wsDoFetch(
+      env as ApiEnv,
+      `/user/${encodeURIComponent(userId)}/owner-security/qr-cert`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(3_000),
+      },
+    )
+    if (!res.ok) return null
+    const parsed: unknown = await res.json().catch(() => null)
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+export async function storeQrDeviceCertRequest(
+  env: Pick<ApiEnv, "WS_DO_WORKER" | "DEV_WS_DO_URL" | "ALOOK_INTERNAL_TOKEN">,
+  userId: string,
+  sessionId: string,
+  req: QrAuthDeviceCertRequest,
+): Promise<void> {
+  await callUserQrCertDo(env, userId, { op: "put_req", sessionId, req })
+}
+
+export async function readQrDeviceCertRequest(
+  env: Pick<ApiEnv, "WS_DO_WORKER" | "DEV_WS_DO_URL" | "ALOOK_INTERNAL_TOKEN">,
+  userId: string,
+  sessionId: string,
+): Promise<QrAuthDeviceCertRequest | null> {
+  const res = await callUserQrCertDo(env, userId, { op: "get_req", sessionId })
+  const parsed = qrAuthDeviceCertRequestSchema.safeParse(res?.req)
+  return parsed.success ? parsed.data : null
+}
+
+/**
+ * Validates and stages an optional QR device cert bundle in UserRelayDO.
+ * Strictly fail-open: logs error telemetry and returns `false` on any failure so QR sign-in never breaks.
+ */
+export async function attachQrDeviceCertBundle(input: {
+  env: Pick<ApiEnv, "WS_DO_WORKER" | "DEV_WS_DO_URL" | "ALOOK_INTERNAL_TOKEN" | "ANALYTICS">
+  sessionId: string
+  userId: string
+  surface: string
+  bundle: QrAuthDeviceCertBundle
+}): Promise<boolean> {
+  const { env, sessionId, userId, surface, bundle } = input
+  const fail = (errorCode: string) => {
+    recordQrAuthError(env, "qr_auth.device_cert_attach", surface, "approve", errorCode)
+    return false
+  }
+  if (bundle.cert.ownerUserId !== userId) return fail("cert_owner_mismatch")
+  if (isBotMessageCertScopes(bundle.cert.allowedScopes)) return fail("cert_scope_invalid")
+  const sigValid = await verifyOwnerDeviceCert(bundle.cert, bundle.ownerRootPubKey, {
+    ownerUserId: userId,
+    strictExpiry: true,
+  })
+  if (!sigValid) return fail("cert_sig_invalid")
+  const res = await callUserQrCertDo(env, userId, { op: "put_bundle", sessionId, bundle })
+  if (!res || res.ok !== true) {
+    const code = typeof res?.errorCode === "string" && /^[a-z][a-z0-9_]{0,39}$/.test(res.errorCode)
+      ? res.errorCode
+      : "do_unavailable"
+    return fail(code)
+  }
+  recordQrAuthMetric(env, {
+    kind: "operation", name: "qr_auth.device_cert_attach", surface, target: "approve", outcome: "ok",
+  })
+  return true
+}
+
+export async function consumeQrDeviceCertBundle(
+  env: Pick<ApiEnv, "WS_DO_WORKER" | "DEV_WS_DO_URL" | "ALOOK_INTERNAL_TOKEN" | "ANALYTICS">,
+  userId: string,
+  sessionId: string,
+  surface: string,
+): Promise<QrAuthDeviceCertBundle | null> {
+  const res = await callUserQrCertDo(env, userId, { op: "consume_bundle", sessionId })
+  const parsed = qrAuthDeviceCertBundleSchema.safeParse(res?.bundle)
+  if (!parsed.success) return null
+  recordQrAuthMetric(env, {
+    kind: "operation", name: "qr_auth.device_cert_deliver", surface, target: "exchange", outcome: "ok",
+  })
+  return parsed.data
+}
+
+export async function clearQrDeviceCertState(
+  env: Pick<ApiEnv, "WS_DO_WORKER" | "DEV_WS_DO_URL" | "ALOOK_INTERNAL_TOKEN">,
+  userId: string,
+  sessionId: string,
+): Promise<void> {
+  await callUserQrCertDo(env, userId, { op: "clear", sessionId })
 }

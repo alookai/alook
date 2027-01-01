@@ -4,8 +4,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::owner_auth_crypto::{OwnerStateSnapshot, OwnerTrustBridgeResult, OWNER_DEVICE_RENEW_WINDOW_MS};
-use super::owner_auth_keystore::OwnerKeyStore;
-use super::{issue_local_machine_bot_cert_in, mark_primary_in, native_rebind_secret, NATIVE_REBIND_SECRET_HEADER};
+use super::owner_auth_keystore::{OwnerKeyStore, OsKeyStore};
+use super::{
+    issue_local_machine_bot_cert_in, mark_primary_in, native_rebind_secret, now_unix_ms,
+    CmdCtx, NATIVE_REBIND_SECRET_HEADER,
+};
 
 const BRIDGE_TRUST_TIMEOUT: Duration = Duration::from_millis(2_500);
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
@@ -185,4 +188,27 @@ pub(crate) async fn post_bridge_sync(
         }
         _ => Err(format!("[bridge_rejected] owner trust sync rejected with HTTP {status}")),
     }
+}
+
+pub(super) fn bridge_result(
+    status: &str, snap: Option<OwnerStateSnapshot>, daemon_synced: Option<bool>,
+) -> OwnerTrustBridgeResult {
+    let pub_key = snap.as_ref().map(|s| s.root_pub_key.clone());
+    let key_id = snap.as_ref().map(|s| s.root_key_id.clone());
+    OwnerTrustBridgeResult { status: status.into(), pub_key, key_id, state: snap, daemon_synced }
+}
+
+pub(super) async fn sync_daemon_for_ctx(
+    ctx: &CmdCtx<'_>,
+    target: &crate::local_bridge::ResolvedBridgeTarget,
+    snap: &OwnerStateSnapshot,
+    rebind: bool,
+    owner_handle: Option<&str>,
+) -> Result<OwnerTrustBridgeResult, String> {
+    let store: Arc<dyn OwnerKeyStore> = Arc::new(OsKeyStore);
+    let res = post_bridge_sync(
+        target, &ctx.owner_id, snap, rebind, owner_handle, Some((ctx.dir.clone(), store, now_unix_ms())),
+    ).await;
+    crate::local_bridge::ensure_active_account_unchanged(&ctx.owner_id, ctx.auth_gen)?;
+    res
 }

@@ -14,10 +14,15 @@ import {
 export {
   OWNER_PAIR_CODE_RE,
   OWNER_PAIR_SESSION_TTL_MS,
+  OWNER_QR_MAC_RE,
+  OWNER_QR_SECRET_RE,
   buildSpake2PairingContext,
+  computeQrCertReqMac,
+  computeQrCertRespMac,
   constantTimeEqualBytes,
   deriveSpake2PasswordScalar,
   spake2FinishB,
+  verifyQrCertMac,
 } from "./owner-auth-pake";
 
 export const OWNER_SIG_VERIFY_CAPABILITY = "owner-sig-v1";

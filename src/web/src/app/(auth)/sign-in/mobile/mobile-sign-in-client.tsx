@@ -23,7 +23,9 @@ import {
 } from "@/hooks/use-mobile-sign-in-handoff"
 import type { QrSignInApprovalState } from "@/hooks/use-qr-sign-in"
 import { useSession } from "@/lib/auth-client"
-import { buildMobileAppTrampolineUrl, MOBILE_STORE_URLS } from "@/lib/mobile-handoff-client"
+import {
+  buildMobileAppTrampolineUrl, MOBILE_STORE_URLS, parseMobileHandoffPayload,
+} from "@/lib/mobile-handoff-client"
 import { NATIVE_APP_HOME_PATH } from "@/lib/native-app-routes"
 import { publicTid } from "@/lib/public-testids"
 import { QrSignInApproval } from "./qr-sign-in-approval"
@@ -88,11 +90,14 @@ export default function MobileSignInClient({
         : previewMode === "invalid-link"
           ? null
           : previewToken
-  const { checked, token } = useMobileHandoffFragmentToken(resolvedPreview)
+  const { checked, token: rawFragment } = useMobileHandoffFragmentToken(resolvedPreview)
+  const payload = parseMobileHandoffPayload(rawFragment)
+  const token = payload?.token ?? null
   const classified = token ? classifyCrossDeviceQrToken(token) : null
   const isReverseToken = classified?.direction === "mobile_to_desktop"
   const isInvalidReverseToken = Boolean(token && token.startsWith(QR_SIGNIN_TOKEN_PREFIX) && !isReverseToken)
   const forwardToken = token && !isReverseToken && !isInvalidReverseToken ? token : null
+  const forwardSecret = forwardToken ? (payload?.secret ?? null) : null
   const nativeMobile =
     previewMode === "reverse-native-unauth" || (previewMode === undefined && isMobile())
   const alreadySignedIn =
@@ -105,6 +110,7 @@ export default function MobileSignInClient({
     onAuthenticated: (path) => { globalThis.location.assign(path) },
     previewState: previewClaimState,
     autoClaimQrToken,
+    autoClaimQrSecret: forwardSecret,
   })
   const waiting = previewMode === undefined && (session.isPending || !checked)
   const showReverseApproval =
@@ -238,14 +244,14 @@ export default function MobileSignInClient({
                 <div className="flex w-full flex-col gap-2.5">
                   <Button
                     size="lg" nativeButton={false} className="h-11 w-full"
-                    render={<a href={buildMobileAppTrampolineUrl(forwardToken)} />}
+                    render={<a href={buildMobileAppTrampolineUrl(rawFragment ?? forwardToken)} />}
                   >
                     {m.common_open_alook()}
                   </Button>
                   <Button
                     type="button" variant="outline" size="lg" className="h-11 w-full"
                     disabled={state.phase === "submitting"}
-                    onClick={() => submitQrToken(forwardToken)}
+                    onClick={() => submitQrToken(forwardToken, forwardSecret ?? undefined)}
                   >
                     {m.auth_mobile_continue_browser()}
                   </Button>

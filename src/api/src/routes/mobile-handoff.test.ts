@@ -4,6 +4,17 @@ import { resolve } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { COMMUNITY_BOT_ACTOR_HEADER } from "@alook/shared"
 import { queries } from "@alook/shared/db"
+import {
+  OWNER_ALL_DELEGATABLE_SCOPES,
+  OWNER_AUTH_CERT_DOMAIN,
+  OWNER_DEVICE_CERT_MAX_TTL_MS,
+  OWNER_DEVICE_MAX_LIFETIME_MS,
+  buildOwnerSigningInput,
+  bytesToBase64Url,
+  computeOwnerKeyId,
+  type OwnerCertAllowedScopes,
+  type OwnerDeviceCert,
+} from "@alook/shared/owner-auth"
 import { createBudgetedD1 } from "../../../shared/test/helpers/budget-d1"
 import type { ApiEnv } from "../types"
 import { pkceChallenge } from "../services/native-oauth"
@@ -227,6 +238,7 @@ describe("POST /api/auth/mobile-handoff/* routes", () => {
       await expect(exchangeRes.json()).resolves.toEqual({
         status: "authenticated",
         redirectPath: "/c/me",
+        userId: "human_1",
       })
 
       const rowConsumed = activeSqlite
@@ -1158,5 +1170,360 @@ describe("POST /api/auth/mobile-handoff/* routes", () => {
     for (const secret of secrets) {
       expect(serialized).not.toContain(secret)
     }
+  })
+
+  it("piggybacks real Ed25519 OwnerDeviceCert via UserRelayDO, fails open on bad cert, and cleans up", async () => {
+    const doState = new Map<string, { request?: unknown; bundle?: unknown }>()
+    let pinnedRootPubKey: string | null = null
+    let forceDoFailure: false | "503" | "throw" | "non_obj" = false
+    const fakeWsDo = {
+      fetch: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        if (forceDoFailure === "503") return new Response("boom", { status: 503 })
+        if (forceDoFailure === "throw") throw new Error("do_net_err")
+        if (forceDoFailure === "non_obj") return Response.json(["not-an-object"])
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        if (!url.includes("/owner-security/qr-cert")) return new Response("not found", { status: 404 })
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+        const key = String(body.sessionId)
+        if (body.op === "put_req") {
+          doState.set(key, { request: body.req })
+          return Response.json({ ok: true })
+        }
+        if (body.op === "get_req") {
+          return Response.json({ req: doState.get(key)?.request ?? null })
+        }
+        if (body.op === "put_bundle") {
+          const bundle = body.bundle as { ownerRootPubKey: string; cert: { devicePubKey: string } }
+          if (pinnedRootPubKey && bundle.ownerRootPubKey !== pinnedRootPubKey) {
+            return Response.json({ ok: false, errorCode: "cert_root_mismatch" })
+          }
+          const req = doState.get(key)?.request as { devicePubKey?: string } | undefined
+          if (!req || req.devicePubKey !== bundle.cert.devicePubKey) {
+            return Response.json({ ok: false, errorCode: "cert_pubkey_mismatch" })
+          }
+          doState.set(key, { bundle })
+          return Response.json({ ok: true })
+        }
+        if (body.op === "consume_bundle") {
+          const bundle = doState.get(key)?.bundle ?? null
+          doState.delete(key)
+          return Response.json({ bundle })
+        }
+        if (body.op === "clear") {
+          doState.delete(key)
+          return Response.json({ ok: true })
+        }
+        return Response.json({ ok: false }, { status: 400 })
+      }),
+    } as unknown as Fetcher
+    const points: Array<{ blobs: string[]; doubles: number[] }> = []
+    const envWithDo: ApiEnv = {
+      ...testEnv,
+      WS_DO_WORKER: fakeWsDo,
+      ALOOK_INTERNAL_TOKEN: "internal-test-secret",
+      ANALYTICS: {
+        writeDataPoint: (pt: { blobs: string[]; doubles: number[] }) => { points.push(pt) },
+      } as unknown as AnalyticsEngineDataset,
+    }
+
+    const genEd25519 = async () => {
+      const kp = (await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])) as CryptoKeyPair
+      const rawPub = new Uint8Array((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer)
+      return { kp, pubKey: bytesToBase64Url(rawPub), keyId: await computeOwnerKeyId(rawPub) }
+    }
+    const signCert = async (
+      root: Awaited<ReturnType<typeof genEd25519>>,
+      device: Awaited<ReturnType<typeof genEd25519>>,
+      overrides: Partial<Omit<OwnerDeviceCert, "issuerSig">> & { allowedScopes?: OwnerCertAllowedScopes } = {},
+    ): Promise<OwnerDeviceCert> => {
+      const now = Date.now()
+      const base = {
+        v: 1 as const,
+        ownerUserId: "human_1",
+        deviceKeyId: device.keyId,
+        devicePubKey: device.pubKey,
+        deviceLabel: "Safari on iPhone",
+        allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES as OwnerCertAllowedScopes,
+        issuedAt: now,
+        expiresAt: now + OWNER_DEVICE_CERT_MAX_TTL_MS,
+        enrolledAt: now,
+        maxLifetimeExp: now + OWNER_DEVICE_MAX_LIFETIME_MS,
+        issuerKeyId: root.keyId,
+        ...overrides,
+      }
+      const sig = bytesToBase64Url(
+        new Uint8Array(
+          await crypto.subtle.sign(
+            "Ed25519",
+            root.kp.privateKey,
+            new TextEncoder().encode(buildOwnerSigningInput(OWNER_AUTH_CERT_DOMAIN, base)),
+          ),
+        ),
+      )
+      return { ...base, issuerSig: sig }
+    }
+
+    const root = await genEd25519()
+    const otherRoot = await genEd25519()
+    const device = await genEd25519()
+    const otherDevice = await genEd25519()
+    pinnedRootPubKey = root.pubKey
+    const reqMac = "M".repeat(43)
+    const respMac = "R".repeat(43)
+    const challenge = await pkceChallenge(VERIFIER)
+    const verifyHeaders = new Headers()
+    verifyHeaders.append("Set-Cookie", "__Secure-better-auth.session_token=s.sig; Path=/; HttpOnly")
+    mockGetAuth.mockReturnValue({
+      api: {
+        generateOneTimeToken: vi.fn(async () => ({
+          response: { token: "ott_cert_handoff_0123456789" },
+          headers: new Headers(),
+        })),
+        verifyOneTimeToken: vi.fn(async () => ({
+          response: { user: { id: "human_1" } },
+          headers: verifyHeaders,
+        })),
+      },
+    })
+
+    // 1. Happy path: qrToken claim with (devicePubKey, deviceLabel, reqMac) -> status -> approve -> exchange.
+    const createRes = await postHandoff("create", undefined, desktopHeaders(), envWithDo)
+    const created = (await createRes.json()) as { sessionId: string; qrUrl: string }
+    const qrToken = created.qrUrl.split("#t=")[1]!
+    const claimRes = await postHandoff(
+      "claim",
+      { qrToken, claimChallenge: challenge, devicePubKey: device.pubKey, deviceLabel: "Safari on iPhone", reqMac },
+      sameOriginHeaders(),
+      envWithDo,
+    )
+    expect(claimRes.status).toBe(200)
+    const statusRes = await postHandoff("status", { sessionId: created.sessionId }, desktopHeaders(), envWithDo)
+    expect(await statusRes.json()).toMatchObject({
+      status: "scanned",
+      deviceCertRequest: { devicePubKey: device.pubKey, deviceLabel: "Safari on iPhone", reqMac },
+    })
+
+    const validCert = await signCert(root, device)
+    const approveRes = await postHandoff(
+      "decision",
+      {
+        sessionId: created.sessionId,
+        action: "approve",
+        deviceCertBundle: { cert: validCert, ownerRootPubKey: root.pubKey, minRevocationRev: 3, respMac },
+      },
+      desktopHeaders(),
+      envWithDo,
+    )
+    expect(approveRes.status).toBe(200)
+
+    const exchRes = await postHandoff(
+      "exchange",
+      { claimId: created.sessionId, claimVerifier: VERIFIER },
+      sameOriginHeaders(),
+      envWithDo,
+    )
+    expect(exchRes.status).toBe(200)
+    expect(await exchRes.json()).toEqual({
+      status: "authenticated",
+      redirectPath: "/c/me",
+      userId: "human_1",
+      deviceCertBundle: { cert: validCert, ownerRootPubKey: root.pubKey, minRevocationRev: 3, respMac },
+    })
+    expect(doState.has(created.sessionId)).toBe(false)
+    expect(points.some((p) => p.blobs[1] === "qr_auth.device_cert_attach" && p.blobs[8] === "ok")).toBe(true)
+    expect(points.some((p) => p.blobs[1] === "qr_auth.device_cert_deliver" && p.blobs[8] === "ok")).toBe(true)
+
+    // 2. Fail-open on /decision (P1-1): bad cert / root mismatch / pubkey mismatch / DO error NEVER returns 400!
+    // Sign-in still returns 200 OK without attaching a cert and emits error telemetry (never false-positive ok).
+    const badCases: Array<{
+      label: string
+      bundle: Record<string, unknown>
+      expectedErr: string
+      failDo?: "503" | "throw" | "non_obj"
+    }> = [
+      {
+        label: "wrong owner",
+        bundle: {
+          cert: await signCert(root, device, { ownerUserId: "human_other" }),
+          ownerRootPubKey: root.pubKey,
+          respMac,
+        },
+        expectedErr: "cert_owner_mismatch",
+      },
+      {
+        label: "bot:message scope",
+        bundle: {
+          cert: await signCert(root, device, { allowedScopes: ["bot:message"] }),
+          ownerRootPubKey: root.pubKey,
+          respMac,
+        },
+        expectedErr: "cert_scope_invalid",
+      },
+      {
+        label: "invalid sig",
+        bundle: { cert: validCert, ownerRootPubKey: otherDevice.pubKey, respMac },
+        expectedErr: "cert_sig_invalid",
+      },
+      {
+        label: "root mismatch",
+        bundle: { cert: await signCert(otherRoot, device), ownerRootPubKey: otherRoot.pubKey, respMac },
+        expectedErr: "cert_root_mismatch",
+      },
+      {
+        label: "pubkey mismatch",
+        bundle: { cert: await signCert(root, otherDevice), ownerRootPubKey: root.pubKey, respMac },
+        expectedErr: "cert_pubkey_mismatch",
+      },
+      {
+        label: "DO unavailable",
+        bundle: { cert: validCert, ownerRootPubKey: root.pubKey, respMac },
+        expectedErr: "do_unavailable",
+        failDo: "503",
+      },
+      {
+        label: "DO throws",
+        bundle: { cert: validCert, ownerRootPubKey: root.pubKey, respMac },
+        expectedErr: "do_unavailable",
+        failDo: "throw",
+      },
+      {
+        label: "DO non-object JSON",
+        bundle: { cert: validCert, ownerRootPubKey: root.pubKey, respMac },
+        expectedErr: "do_unavailable",
+        failDo: "non_obj",
+      },
+    ]
+    for (const tc of badCases) {
+      points.length = 0
+      const c = (await (await postHandoff("create", undefined, desktopHeaders(), envWithDo)).json()) as {
+        sessionId: string; qrUrl: string
+      }
+      await postHandoff(
+        "claim",
+        {
+          qrToken: c.qrUrl.split("#t=")[1]!,
+          claimChallenge: challenge,
+          devicePubKey: device.pubKey,
+          deviceLabel: "Safari on iPhone",
+          reqMac,
+        },
+        sameOriginHeaders(),
+        envWithDo,
+      )
+      forceDoFailure = tc.failDo ?? false
+      const dec = await postHandoff(
+        "decision",
+        { sessionId: c.sessionId, action: "approve", deviceCertBundle: tc.bundle },
+        desktopHeaders(),
+        envWithDo,
+      )
+      forceDoFailure = false
+      expect(dec.status, tc.label).toBe(200)
+      expect(
+        points.some((p) => p.blobs[1] === "qr_auth.device_cert_attach" && p.blobs[8] === "ok"),
+        `${tc.label} must not emit false-positive ok`,
+      ).toBe(false)
+      expect(
+        points.some((p) => p.blobs[1] === "qr_auth.device_cert_attach" && p.blobs[9] === tc.expectedErr),
+        `${tc.label} expected ${tc.expectedErr}`,
+      ).toBe(true)
+      const ex = await postHandoff(
+        "exchange",
+        { claimId: c.sessionId, claimVerifier: VERIFIER },
+        sameOriginHeaders(),
+        envWithDo,
+      )
+      expect(await ex.json(), tc.label).toEqual({ status: "authenticated", redirectPath: "/c/me", userId: "human_1" })
+    }
+
+    // 3. Manual 6-digit code forbids cert fields (400 schema); legacy QR client without devicePubKey succeeds cleanly.
+    const c2 = (await (await postHandoff("create", undefined, desktopHeaders(), envWithDo)).json()) as {
+      sessionId: string; code: string; qrUrl: string
+    }
+    expect(
+      (await postHandoff(
+        "claim",
+        { code: c2.code, claimChallenge: challenge, devicePubKey: device.pubKey, deviceLabel: "iPhone", reqMac },
+        sameOriginHeaders(),
+        envWithDo,
+      )).status,
+    ).toBe(400)
+    await postHandoff(
+      "claim",
+      { qrToken: c2.qrUrl.split("#t=")[1]!, claimChallenge: challenge },
+      sameOriginHeaders(),
+      envWithDo,
+    )
+    expect(
+      (
+        await postHandoff("decision", { sessionId: c2.sessionId, action: "approve" }, desktopHeaders(), envWithDo)
+      ).status,
+    ).toBe(200)
+    const legacyExch = await postHandoff(
+      "exchange",
+      { claimId: c2.sessionId, claimVerifier: VERIFIER },
+      sameOriginHeaders(),
+      envWithDo,
+    )
+    expect(await legacyExch.json()).toEqual({ status: "authenticated", redirectPath: "/c/me", userId: "human_1" })
+
+    // 4. Reject and finalizeExchange failure both clear DO handoff state (P2-1c).
+    const c3 = (await (await postHandoff("create", undefined, desktopHeaders(), envWithDo)).json()) as {
+      sessionId: string; qrUrl: string
+    }
+    await postHandoff(
+      "claim",
+      {
+        qrToken: c3.qrUrl.split("#t=")[1]!,
+        claimChallenge: challenge,
+        devicePubKey: device.pubKey,
+        deviceLabel: "iPhone",
+        reqMac,
+      },
+      sameOriginHeaders(),
+      envWithDo,
+    )
+    expect(doState.has(c3.sessionId)).toBe(true)
+    await postHandoff("decision", { sessionId: c3.sessionId, action: "reject" }, desktopHeaders(), envWithDo)
+    expect(doState.has(c3.sessionId)).toBe(false)
+
+    const c4 = (await (await postHandoff("create", undefined, desktopHeaders(), envWithDo)).json()) as {
+      sessionId: string; qrUrl: string
+    }
+    await postHandoff(
+      "claim",
+      {
+        qrToken: c4.qrUrl.split("#t=")[1]!,
+        claimChallenge: challenge,
+        devicePubKey: device.pubKey,
+        deviceLabel: "iPhone",
+        reqMac,
+      },
+      sameOriginHeaders(),
+      envWithDo,
+    )
+    await postHandoff(
+      "decision",
+      {
+        sessionId: c4.sessionId,
+        action: "approve",
+        deviceCertBundle: { cert: validCert, ownerRootPubKey: root.pubKey, respMac },
+      },
+      desktopHeaders(),
+      envWithDo,
+    )
+    expect(doState.has(c4.sessionId)).toBe(true)
+    activeSqlite.prepare("UPDATE mobile_signin_handoff SET ott_hash = ? WHERE id = ?").run("0".repeat(64), c4.sessionId)
+    expect(
+      (
+        await postHandoff(
+          "exchange",
+          { claimId: c4.sessionId, claimVerifier: VERIFIER },
+          sameOriginHeaders(),
+          envWithDo,
+        )
+      ).status,
+    ).toBe(400)
+    expect(doState.has(c4.sessionId)).toBe(false)
   })
 })

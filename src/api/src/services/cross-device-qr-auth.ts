@@ -150,12 +150,14 @@ export async function verifyAndConsumeOneTimeToken(input: {
   env: ApiEnv
   executionCtx: Parameters<typeof runWithAuthExecutionContext>[0]
   ott: string
-}): Promise<{ ok: true; headers: Headers } | { ok: false; error: unknown }> {
+}): Promise<{ ok: true; headers: Headers; userId?: string } | { ok: false; error: unknown }> {
   try {
     const verified = await runWithAuthExecutionContext(input.executionCtx, () =>
       getAuth(input.env).api.verifyOneTimeToken({ body: { token: input.ott }, returnHeaders: true }),
     )
-    return { ok: true, headers: verified.headers }
+    const rawUserId = (verified.response as { user?: { id?: unknown } } | undefined)?.user?.id
+    const userId = typeof rawUserId === "string" && rawUserId.trim() ? rawUserId.trim() : undefined
+    return { ok: true, headers: verified.headers, ...(userId ? { userId } : {}) }
   } catch (error) {
     return { ok: false, error }
   }

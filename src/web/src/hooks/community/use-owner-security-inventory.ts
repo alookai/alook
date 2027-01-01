@@ -7,7 +7,6 @@ import { isDesktop, isTauri } from "@alook/shared/mode"
 import type { OwnerRevocationList, OwnerSecurityInventory } from "@alook/shared/owner-auth"
 import { toast } from "sonner"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
-import { webInternalTransport } from "@/lib/alook-sdk"
 import { isAbortError } from "@/lib/errors"
 import {
   emitOwnerAuthRequired,
@@ -18,6 +17,7 @@ import {
   setDeviceCertHint,
   subscribeAccountProtection,
 } from "@/lib/owner-auth/egress-stub"
+import { parseDeviceUa } from "@/lib/owner-auth/sign-context"
 import type { StoredDeviceAuthSummary } from "@/lib/owner-auth/device-auth"
 import type { DesktopOwnerStateSnapshot } from "@/lib/owner-auth/owner-signer"
 import { communityKeys } from "@/lib/query-keys"
@@ -216,26 +216,14 @@ export function inferTrustedDeviceKind(label: string): DeviceKind {
 }
 
 export function detectDeviceLabel(desktopOnly = false): string {
-  const ua = typeof navigator === "undefined" ? "" : navigator.userAgent || ""
+  const { browser, os, desktopOs, hasUa } = parseDeviceUa()
   if (desktopOnly) {
-    if (/Mac/.test(ua)) return "Mac"
-    if (/Win/.test(ua)) return m.community_machines_device_default_windows()
-    if (/Linux/.test(ua)) return "Linux"
+    if (desktopOs === "Mac") return "Mac"
+    if (desktopOs === "Windows") return m.community_machines_device_default_windows()
+    if (desktopOs === "Linux") return "Linux"
     return m.community_machines_device_default_main()
   }
-  const browser = /Edg\//.test(ua)
-    ? "Edge"
-    : /Firefox\//.test(ua)
-      ? "Firefox"
-      : /Chrome\//.test(ua)
-        ? "Chrome"
-        : /Safari\//.test(ua)
-          ? "Safari"
-          : "Alook"
-  const os = ua
-    .match(/iPhone|iPad|Android|Macintosh|Mac OS|Windows|Linux/)?.[0]
-    ?.replace(/Macintosh|Mac OS/, "Mac")
-  if (!ua) return m.community_machines_trusted_badge_this()
+  if (!hasUa) return m.community_machines_trusted_badge_this()
   return os ? m.community_machines_device_browser_on_os({ browser, os }) : browser
 }
 
@@ -288,33 +276,12 @@ export async function syncDesktopInventorySnapshot(
   opts?: { replaceRoot?: boolean },
 ): Promise<number | null> {
   const ownerSigner = await loadOwnerSigner()
-  if (!ownerSigner.isDesktopOwnerAuthAvailable()) return null
-  const state = preloadedState?.signedInventory
-    ? preloadedState
-    : await ownerSigner.getDesktopOwnerState(primaryLabel).catch(() => {
-      trackInventoryError("desktop_state", "desktop_state_failed")
-      return null
-    })
-  if (!state?.signedInventory) return null
-  const trustedDevices = state.trustedDevices.map((d) => ({
-    deviceKeyId: d.deviceKeyId,
-    deviceLabel: d.deviceLabel,
-    approvedAt: d.approvedAt,
-    lastActiveAt: d.lastActiveAt,
-    expiresAt: d.expiresAt,
-    allowedScopes: d.allowedScopes,
-  }))
-  await webInternalTransport.putOwnerSecurityInventory({
-    rootPubKey: state.rootPubKey,
-    rootKeyId: state.rootKeyId,
-    primaryDeviceLabel: primaryLabel,
-    revocationRev: state.revocationRev,
-    trustedDevices,
-    revocationList: state.revocationList,
-    ownerAuth: state.signedInventory,
-    ...(opts?.replaceRoot ? { replaceRoot: true } : {}),
+  return ownerSigner.syncDesktopInventoryToCloud(primaryLabel, preloadedState, {
+    ...opts,
+    isAvailable: ownerSigner.isDesktopOwnerAuthAvailable,
+    loadState: ownerSigner.getDesktopOwnerState,
+    onStateError: () => trackInventoryError("desktop_state", "desktop_state_failed"),
   })
-  return state.revocationList.issuedAt
 }
 
 async function performDesktopPrimarySetup(opts: {

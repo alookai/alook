@@ -38,9 +38,14 @@ import { checkRateLimit } from "../services/rate-limit"
 import { isProductionMode, resolveRateLimitIpKey } from "../services/request-security"
 import type { ApiEnv, AppEnv } from "../types"
 import {
+  attachQrDeviceCertBundle,
   classifyOttVerifyError,
+  clearQrDeviceCertState,
+  consumeQrDeviceCertBundle,
+  readQrDeviceCertRequest,
   recordQrAuthError,
   recordQrAuthMetric,
+  storeQrDeviceCertRequest,
 } from "./cross-device-qr-helpers"
 import { tryGetExecutionCtx } from "./route-helpers"
 
@@ -123,9 +128,12 @@ async function createWithRetry(
 }
 
 async function failExchangeAndRespond(
+  env: Pick<ApiEnv, "WS_DO_WORKER" | "DEV_WS_DO_URL" | "ALOOK_INTERNAL_TOKEN">,
   db: ReturnType<typeof getPrimaryDb>,
+  userId: string,
   claimId: string,
 ): Promise<Response> {
+  await clearQrDeviceCertState(env, userId, claimId)
   await bestEffort("exchange fail update", () => queries.mobileHandoff.finalizeExchange(db, claimId, "failed"))
   return errJson("invalid_handoff", 400)
 }
@@ -185,9 +193,14 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
     }
     const row = rowRes.value
     if (!row) return errJson("not_found", 404)
+    const effective = computeEffectiveHandoffStatus(row)
+    const deviceCertRequest = effective === "scanned"
+      ? await readQrDeviceCertRequest(c.env, auth.userId, row.id)
+      : null
     return nativeOauthJson({
-      status: computeEffectiveHandoffStatus(row),
+      status: effective,
       ...(row.deviceHint ? { deviceHint: row.deviceHint } : {}),
+      ...(deviceCertRequest ? { deviceCertRequest } : {}),
       expiresAt: row.expiresAt,
       ...(row.confirmExpiresAt !== null ? { confirmExpiresAt: row.confirmExpiresAt } : {}),
     })
@@ -247,6 +260,18 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
       recordQrAuthError(c.env, "qr_auth.scan", scanSurf, "forward_claim", "token_invalid")
       return errJson("invalid_or_expired", 400)
     }
+    if (
+      "qrToken" in parsed.data
+      && parsed.data.devicePubKey
+      && parsed.data.deviceLabel
+      && parsed.data.reqMac
+    ) {
+      await storeQrDeviceCertRequest(c.env, claimed.userId, claimed.id, {
+        devicePubKey: parsed.data.devicePubKey,
+        deviceLabel: parsed.data.deviceLabel,
+        reqMac: parsed.data.reqMac,
+      })
+    }
     recordQrAuthMetric(c.env, {
       kind: "operation", name: "qr_auth.scan", surface: scanSurf, target: "forward_claim",
       outcome: "ok", durationMs: Math.max(0, (claimed.scannedAt ?? Date.now()) - claimed.createdAt),
@@ -286,6 +311,7 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
         recordQrAuthError(c.env, "qr_auth.decision", surface, "direct_confirm", "invalid_state")
         return errJson("invalid_state", 409)
       }
+      await clearQrDeviceCertState(c.env, auth.userId, parsed.data.sessionId)
       recordQrAuthMetric(c.env, {
         kind: "operation", name: "qr_auth.decision", surface, target: "direct_confirm",
         outcome: "cancelled",
@@ -316,6 +342,17 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
       return errJson("invalid_state", 409)
     }
 
+    let certAttached = false
+    if (parsed.data.deviceCertBundle) {
+      certAttached = await attachQrDeviceCertBundle({
+        env: c.env,
+        sessionId: current.id,
+        userId: auth.userId,
+        surface,
+        bundle: parsed.data.deviceCertBundle,
+      })
+    }
+
     const sealed = await issueSealedOneTimeToken({
       env: c.env,
       executionCtx: tryGetExecutionCtx(c),
@@ -325,6 +362,7 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
       aad: buildMobileHandoffOttAad(current.id, auth.userId, current.claimChallenge),
     })
     if (!sealed) {
+      if (certAttached) await clearQrDeviceCertState(c.env, auth.userId, current.id)
       handoffLog.warn("mobile handoff token generation failed")
       recordQrAuthError(c.env, "qr_auth.decision", surface, "direct_confirm", "ott_generate_failed")
       return errJson("temporarily_unavailable", 503)
@@ -340,10 +378,12 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
       }),
     )
     if (!approvedRes.ok) {
+      if (certAttached) await clearQrDeviceCertState(c.env, auth.userId, current.id)
       recordQrAuthError(c.env, "qr_auth.decision", surface, "direct_confirm", "db_unavailable")
       return approvedRes.response
     }
     if (!approvedRes.value) {
+      if (certAttached) await clearQrDeviceCertState(c.env, auth.userId, current.id)
       recordQrAuthError(c.env, "qr_auth.decision", surface, "direct_confirm", "invalid_state")
       return errJson("invalid_state", 409)
     }
@@ -435,7 +475,7 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
         c.env, "qr_auth.exchange", "mobile_handoff", "forward",
         ott ? "ott_hash_mismatch" : "ott_decrypt_failed",
       )
-      return failExchangeAndRespond(db, claimed.id)
+      return failExchangeAndRespond(c.env, db, claimed.userId, claimed.id)
     }
 
     const verified = await verifyAndConsumeOneTimeToken({
@@ -446,21 +486,24 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
     if (!verified.ok) {
       handoffLog.warn("mobile handoff OTT verification failed")
       recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", classifyOttVerifyError(verified.error))
-      return failExchangeAndRespond(db, claimed.id)
+      return failExchangeAndRespond(c.env, db, claimed.userId, claimed.id)
     }
 
     const consumedRes = await runDb("exchange finalize", () =>
       queries.mobileHandoff.finalizeExchange(db, claimed.id, "consumed"),
     )
     if (!consumedRes.ok) {
+      await clearQrDeviceCertState(c.env, claimed.userId, claimed.id)
       recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", "db_unavailable")
       return consumedRes.response
     }
     if (!consumedRes.value) {
+      await clearQrDeviceCertState(c.env, claimed.userId, claimed.id)
       recordQrAuthError(c.env, "qr_auth.exchange", "mobile_handoff", "forward", "invalid_state")
       return errJson("invalid_handoff", 409)
     }
 
+    const deviceCertBundle = await consumeQrDeviceCertBundle(c.env, claimed.userId, claimed.id, "mobile_handoff")
     recordQrAuthMetric(c.env, {
       kind: "operation", name: "qr_auth.exchange", surface: "mobile_handoff", target: "forward",
       outcome: "ok", durationMs: Math.max(0, (consumedRes.value.consumedAt ?? Date.now()) - claimed.createdAt),
@@ -468,7 +511,12 @@ export const mobileHandoffRoutes = new Hono<AppEnv>()
     const responseHeaders = new Headers()
     copySetCookieHeaders(verified.headers, responseHeaders)
     return nativeOauthJson(
-      { status: "authenticated" as const, redirectPath: DEFAULT_REDIRECT_PATH },
+      {
+        status: "authenticated" as const,
+        redirectPath: DEFAULT_REDIRECT_PATH,
+        ...(verified.userId ? { userId: verified.userId } : {}),
+        ...(deviceCertBundle ? { deviceCertBundle } : {}),
+      },
       { headers: responseHeaders },
     )
   })

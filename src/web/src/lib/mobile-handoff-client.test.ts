@@ -25,6 +25,12 @@ import {
   parseMobileHandoffFragment,
   takeNativeMobileHandoffToken,
 } from "./mobile-handoff-client"
+import {
+  buildCrossDeviceQrDisplayUrl,
+  parseCrossDeviceQrPayload,
+  serializeCrossDeviceQrFragment,
+  takeNativeCrossDeviceQrToken,
+} from "./cross-device-qr-client"
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -46,9 +52,29 @@ describe("mobile-handoff-client", () => {
     expect(pair.verifier).not.toBe(pair.challenge)
   })
 
-  it("parses and scrubs #t= fragments, formats codes, and builds app trampoline URLs", () => {
+  it("parses/scrubs #t=&s= fragments, formats codes, and builds app trampoline URLs", () => {
     const token = "AbCdEf0123456789_-" + "x".repeat(25)
+    const secret = "s".repeat(43)
     expect(parseMobileHandoffFragment(`#t=${token}`)).toBe(token)
+    expect(parseMobileHandoffFragment(`#t=${token}&s=${secret}`)).toBe(`t=${token}&s=${secret}`)
+    expect(parseCrossDeviceQrPayload(`#t=${token}&s=${secret}&pk=${"p".repeat(43)}`)).toBeNull()
+    expect(parseCrossDeviceQrPayload(`t=${token}&s=${secret}`)).toEqual({
+      token,
+      secret,
+    })
+    expect(parseCrossDeviceQrPayload(`#t=${token}&s=short`)).toBeNull()
+    expect(parseCrossDeviceQrPayload(`#t=${token}&s=${secret}&s=${secret}`)).toBeNull()
+    expect(parseCrossDeviceQrPayload(`#t=${token}&unknown=1`)).toBeNull()
+    expect(serializeCrossDeviceQrFragment({ token, secret })).toBe(`t=${token}&s=${secret}`)
+    expect(
+      buildCrossDeviceQrDisplayUrl(`https://alook.ai/sign-in/mobile#t=${token}&extra=tampered`, {
+        token,
+        secret,
+      }),
+    ).toBe(`https://alook.ai/sign-in/mobile#t=${token}&s=${secret}`)
+    expect(buildCrossDeviceQrDisplayUrl(`/sign-in/mobile#${token}`, { token, secret })).toBe(
+      `/sign-in/mobile#t=${token}&s=${secret}`,
+    )
     expect(parseMobileHandoffFragment("#t=short")).toBeNull()
     expect(parseMobileHandoffFragment("?t=" + token)).toBeNull()
     expect(parseMobileHandoffFragment("")).toBeNull()
@@ -56,15 +82,18 @@ describe("mobile-handoff-client", () => {
     expect(formatSixDigitCode("123456")).toBe("123 456")
     expect(formatSixDigitCode("12-34")).toBe("1234")
     expect(buildMobileAppTrampolineUrl(token)).toBe(`ai.alook://sign-in/mobile#t=${token}`)
+    expect(buildMobileAppTrampolineUrl(`t=${token}&s=${secret}`)).toBe(
+      `ai.alook://sign-in/mobile#t=${token}&s=${secret}`,
+    )
     expect(MOBILE_STORE_URLS.ios).toContain("apps.apple.com")
     expect(MOBILE_STORE_URLS.android).toContain("ai.alook.android")
 
     const replaceState = vi.fn()
     vi.stubGlobal("window", {
-      location: { pathname: "/sign-in/mobile", search: "?from=qr", hash: `#t=${token}` },
+      location: { pathname: "/sign-in/mobile", search: "?from=qr", hash: `#t=${token}&s=${secret}` },
       history: { replaceState },
     })
-    expect(consumeMobileHandoffFragment()).toBe(token)
+    expect(consumeMobileHandoffFragment()).toBe(`t=${token}&s=${secret}`)
     expect(replaceState).toHaveBeenCalledWith(null, "", "/sign-in/mobile?from=qr")
 
     vi.stubGlobal("window", {
@@ -116,6 +145,44 @@ describe("mobile-handoff-client", () => {
     )
     const exchanged = await exchangeMobileHandoff("s".repeat(22), "v".repeat(43))
     expect(exchanged).toEqual({ ok: true, data: { status: "authenticated", redirectPath: "/c/me" } })
+
+    const certBundle = {
+      ownerRootPubKey: "r".repeat(43),
+      minRevocationRev: 1,
+      respMac: "m".repeat(43),
+      cert: {
+        v: 1 as const,
+        ownerUserId: "human_1",
+        deviceKeyId: "k".repeat(22),
+        devicePubKey: "d".repeat(43),
+        deviceLabel: "Safari on iPhone",
+        allowedScopes: "all_delegatable" as const,
+        issuedAt: 1000,
+        expiresAt: 2000,
+        enrolledAt: 1000,
+        maxLifetimeExp: 3000,
+        issuerKeyId: "i".repeat(22),
+        issuerSig: "s".repeat(86),
+      },
+    }
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: "approved", expiresAt: 2000 }))
+    expect(await decideMobileHandoff("s".repeat(22), "approve", undefined, certBundle)).toEqual({
+      ok: true,
+      data: { status: "approved", expiresAt: 2000 },
+    })
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/auth/mobile-handoff/decision",
+      expect.objectContaining({
+        body: JSON.stringify({ sessionId: "s".repeat(22), action: "approve", deviceCertBundle: certBundle }),
+      }),
+    )
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ status: "authenticated", redirectPath: "/c/me", userId: "human_1", deviceCertBundle: certBundle }),
+    )
+    expect(await exchangeMobileHandoff("s".repeat(22), "v".repeat(43))).toEqual({
+      ok: true,
+      data: { status: "authenticated", redirectPath: "/c/me", userId: "human_1", deviceCertBundle: certBundle },
+    })
 
     fetchMock.mockResolvedValueOnce(jsonResponse({ error: "rate_limited" }, 429))
     expect(await createMobileHandoff()).toEqual({ ok: false, code: "rate_limited", status: 429 })
@@ -175,6 +242,10 @@ describe("mobile-handoff-client", () => {
     modeMocks.tauriInvoke.mockResolvedValueOnce(token)
     expect(await takeNativeMobileHandoffToken()).toBe(token)
     expect(modeMocks.tauriInvoke).toHaveBeenCalledWith("mobile_handoff_take_token")
+
+    const secret = "s".repeat(43)
+    modeMocks.tauriInvoke.mockResolvedValueOnce(`t=${token}&s=${secret}`)
+    expect(await takeNativeCrossDeviceQrToken()).toBe(`t=${token}&s=${secret}`)
 
     modeMocks.tauriInvoke.mockResolvedValueOnce("too_short")
     expect(await takeNativeMobileHandoffToken()).toBeNull()
