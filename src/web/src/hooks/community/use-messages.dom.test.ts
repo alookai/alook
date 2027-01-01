@@ -706,4 +706,63 @@ describe("J16 history.paginate_older analytics span", () => {
       capture.restore()
     }
   })
+
+  it("P1-3: cancels pending J23 bot.reply_ttft on channel switch away and emits nothing on return", async () => {
+    const capture = captureAnalyticsBeaconEvents()
+    try {
+      const { BOT_REPLY_TTFT_EVENT } = await import("@alook/shared/analytics")
+      const {
+        observeBotReplyFirstDelta,
+        startBotReplyTtftForNonce,
+      } = await import("@/lib/community/analytics/bot-interaction-spans")
+      const { useMessages } = await loadHook()
+      const { client, registry } = await createCommunityQueryOwner("viewer")
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client, registry }, children)
+      const c1Entry = conversationEntryFixture()
+      const c2Entry = conversationEntryFixture()
+      c2Entry.channel = { ...c2Entry.channel, id: "c2" }
+      c2Entry.messages = c2Entry.messages.map((m) => ({ ...m, id: `c2_${m.id}`, channelId: "c2" }))
+
+      registry.collections.profiles.utils.writeUpsert({
+        id: "bot_1",
+        name: "Claudette",
+        discriminator: "5211",
+        avatar: null,
+        avatarVersion: 0,
+        kind: "bot",
+      })
+      client.setQueryData(communityKeys.members("s1"), {
+        pages: [{ members: [{ userId: "bot_1", isBot: true }] }],
+        pageParams: [null],
+      })
+
+      apiFetchMock.mockResolvedValueOnce(c1Entry).mockResolvedValueOnce(c2Entry)
+      const hook = renderHook(
+        ({ ch }: { ch: string }) => useMessages(ch, { serverId: "s1", viewerUserId: "viewer" }),
+        { initialProps: { ch: "c1" }, wrapper },
+      )
+      await waitFor(() => expect(hook.result.current.positionDataState).toBe("ready"))
+
+      const token = startBotReplyTtftForNonce(client, { kind: "channel", id: "c1", serverId: "s1" }, "n_away", {
+        content: "hi @Claudette#5211",
+        authorId: "viewer",
+      })
+      expect(token).toBeGreaterThan(0)
+      expect(peekAnalyticsTimerToken(BOT_REPLY_TTFT_EVENT, "c1")).toBe(token)
+
+      // Switch away c1 -> c2: pending bot.reply_ttft must cancel immediately
+      act(() => { hook.rerender({ ch: "c2" }) })
+      expect(peekAnalyticsTimerToken(BOT_REPLY_TTFT_EVENT, "c1")).toBe(0)
+
+      // Bot replies while user is away -> must NOT arm fetch_ready; returning to c1 must emit 0 events
+      expect(observeBotReplyFirstDelta(client, "c1", "bot_1", "viewer", "s1")).toBe(false)
+      act(() => { hook.rerender({ ch: "c1" }) })
+      const events = await capture.flushAndRead()
+      expect(events.filter((e) => e.name === BOT_REPLY_TTFT_EVENT)).toEqual([])
+      hook.unmount()
+    } finally {
+      capture.restore()
+    }
+  })
 })

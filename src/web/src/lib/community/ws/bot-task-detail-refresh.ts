@@ -1,5 +1,6 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query"
 import type { CommunityMessageAttachment, CommunityMessageResource } from "@alook/shared"
+import { BOT_STEER_ACK_EVENT } from "@alook/shared/analytics"
 import {
   markAnalyticsTimerPhase,
   measureAnalyticsOperation,
@@ -28,7 +29,10 @@ type RefreshSlot = {
   controller?: AbortController
   pending: boolean
   allowNotFoundRecovery?: boolean
+  steerAck?: boolean
 }
+
+const steerAckRefreshingIds = new Set<string>()
 
 export function isBotTaskDetailNotFoundError(err: unknown): boolean {
   if (err instanceof ApiError || err instanceof CommunityResourceError) return err.status === 404
@@ -92,6 +96,9 @@ export async function fetchBotTaskDetailPage(
     }
   } else {
     data = await measureAnalyticsOperation("task_detail.load", runRequest, { surface: resolvedSurface })
+  }
+  if (resolvedSurface === "refresh" && steerAckRefreshingIds.delete(messageId)) {
+    markAnalyticsTimerPhase(BOT_STEER_ACK_EVENT, "fetch_ready", messageId)
   }
   return {
     ...data,
@@ -270,17 +277,21 @@ function armRefreshTimer(
 
     const current = queryClient.getQueryData<InfiniteData<BotTaskDetailResponse, string | null>>(key)
     if (!current || current.pages.length <= 1) {
+      const wasSteerAck = Boolean(slot.steerAck)
       slots.delete(messageId)
+      if (wasSteerAck) steerAckRefreshingIds.add(messageId)
       void queryClient.invalidateQueries(
         { queryKey: key, exact: true, refetchType: "active" },
         { cancelRefetch: false },
-      )
+      ).finally(() => { steerAckRefreshingIds.delete(messageId) })
       return
     }
 
     const controller = new AbortController()
     slot.controller = controller
     slot.allowNotFoundRecovery = false
+    const wasSteerAck = Boolean(slot.steerAck)
+    slot.steerAck = false
     void fetchBotTaskDetailPage(messageId, null, controller.signal, "refresh")
       .then((freshPage0) => {
         if (controller.signal.aborted || slotsByClient.get(queryClient)?.get(messageId) !== slot) return
@@ -299,10 +310,13 @@ function armRefreshTimer(
           return merged
         })
         if (needsFullInvalidate) {
+          if (wasSteerAck) steerAckRefreshingIds.add(messageId)
           void queryClient.invalidateQueries(
             { queryKey: key, exact: true, refetchType: "active" },
             { cancelRefetch: false },
-          )
+          ).finally(() => { steerAckRefreshingIds.delete(messageId) })
+        } else if (wasSteerAck) {
+          markAnalyticsTimerPhase(BOT_STEER_ACK_EVENT, "fetch_ready", messageId)
         }
       })
       .catch((err) => {
@@ -336,7 +350,7 @@ function armRefreshTimer(
 export function scheduleBotTaskDetailNewestRefresh(
   queryClient: QueryClient,
   messageId: string,
-  options?: { delayMs?: number; allowNotFoundRecovery?: boolean },
+  options?: { delayMs?: number; allowNotFoundRecovery?: boolean; steerAck?: boolean },
 ): void {
   const key = communityKeys.botTaskDetail(messageId)
   const query = queryClient.getQueryCache().find({ queryKey: key, exact: true })
@@ -361,6 +375,7 @@ export function scheduleBotTaskDetailNewestRefresh(
     slots.set(messageId, slot)
   }
   if (options?.allowNotFoundRecovery) slot.allowNotFoundRecovery = true
+  if (options?.steerAck) slot.steerAck = true
   if (slot.controller) {
     slot.pending = true
     return

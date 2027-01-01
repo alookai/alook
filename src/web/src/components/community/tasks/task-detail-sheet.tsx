@@ -25,13 +25,13 @@ import { useSendMessage } from "@/hooks/community/mutations/messages"
 import { useUploadFile } from "@/hooks/community/mutations/uploads"
 import { BOT_STEER_ACK_EVENT } from "@alook/shared/analytics"
 import {
+  useAnalyticsOpenTimer,
   useFinishAnalyticsTimerOnPaint,
   useFinishFetchReadyAnalyticsTimer,
 } from "@/hooks/community/use-analytics-timer"
 import { useBotTaskDetail } from "@/hooks/community/use-bot-task-detail"
-import { classifyOperationError } from "@/lib/analytics-foundation"
+import { cancelAnalyticsTimer, classifyOperationError } from "@/lib/analytics-foundation"
 import {
-  cancelBotSteerAck,
   finishBotSteerAck,
   startBotSteerAck,
 } from "@/lib/community/analytics/bot-interaction-spans"
@@ -120,6 +120,7 @@ export function TaskDetailSheet({
       ...(detailError ? { outcome: detailError.outcome, errorCode: detailError.errorCode } : {}),
     },
   )
+  useAnalyticsOpenTimer(BOT_STEER_ACK_EVENT, trackTaskDetail, trackTaskDetail, messageId ?? undefined)
   useFinishFetchReadyAnalyticsTimer(BOT_STEER_ACK_EVENT, messageId, trackTaskDetail)
   const cached = messageId
     ? queryClient
@@ -222,7 +223,7 @@ export function TaskDetailSheet({
         try {
           assertCommand()
         } catch {
-          if (steerToken) cancelBotSteerAck(targetTask.messageId, steerToken)
+          if (steerToken) cancelAnalyticsTimer(BOT_STEER_ACK_EVENT, steerToken, targetTask.messageId)
           return
         }
         const inOutbox = registry.runtime.messageStream

@@ -500,20 +500,9 @@ export function useMessageChannelController({
     }
     return accepted
   }, [
-    captureSendCommand,
-    channelId,
-    communityRuntime,
-    getMessage,
-    hasMoreNewer,
-    messageScope,
-    profileQueryClient,
-    replyTo,
-    runAcceptedIntent,
-    setLocalSubmitVersion,
-    setReplyTo,
-    viewer.avatar,
-    viewer.id,
-    viewer.name,
+    captureSendCommand, channelId, communityRuntime, getMessage, hasMoreNewer, messageScope,
+    profileQueryClient, replyTo, runAcceptedIntent, setLocalSubmitVersion, setReplyTo,
+    viewer.avatar, viewer.id, viewer.name,
   ])
 
   const sendDecisionReply = useCallback(async (
@@ -551,18 +540,8 @@ export function useMessageChannelController({
     setLocalSubmitVersion((version) => version + 1)
     return { replyToId: messageId, queued: true }
   }, [
-    captureSendCommand,
-    channelId,
-    communityRuntime,
-    getMessage,
-    hasMoreNewer,
-    messageScope,
-    profileQueryClient,
-    runAcceptedIntent,
-    setLocalSubmitVersion,
-    viewer.avatar,
-    viewer.id,
-    viewer.name,
+    captureSendCommand, channelId, communityRuntime, getMessage, hasMoreNewer, messageScope,
+    profileQueryClient, runAcceptedIntent, setLocalSubmitVersion, viewer.avatar, viewer.id, viewer.name,
   ])
 
   const threadActions = useMemo(

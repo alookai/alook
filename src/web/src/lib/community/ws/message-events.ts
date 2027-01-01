@@ -48,8 +48,8 @@ import { channelMetadataOptions } from "@/lib/community/channels/channel-metadat
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
 import { observeDesktopOnboardingSetupReplies } from "@/lib/community/desktop-onboarding-bridge"
 import {
+  isVisibleBotReplyAuthor,
   observeBotReplyFirstDelta,
-  observeBotTaskSteerReply,
 } from "@/lib/community/analytics/bot-interaction-spans"
 
 function warmLiveForumChildOwner(
@@ -226,15 +226,20 @@ function invalidateOpenChannelBotTaskDetails(
   event: BotTaskDetailChannelEvent,
 ) {
   const directMessageId = event.kind === "create" ? event.replyToId : event.messageId
-  const notifyTaskSteerReply = (taskMessageId: string) => {
-    if (event.kind === "create") observeBotTaskSteerReply(queryClient, taskMessageId, event)
-  }
+  const refreshOpts = event.kind === "create"
+    && isVisibleBotReplyAuthor(queryClient, event.channelId, event.authorId, event.viewerId, event.serverId)
+    ? { steerAck: true }
+    : undefined
+  const scheduleRefresh = (id: string) => (
+    refreshOpts
+      ? scheduleBotTaskDetailNewestRefresh(queryClient, id, refreshOpts)
+      : scheduleBotTaskDetailNewestRefresh(queryClient, id)
+  )
   if (directMessageId) {
     if (event.kind === "delete") {
       markBotTaskDetailNotFound(queryClient, directMessageId)
     } else {
-      notifyTaskSteerReply(directMessageId)
-      scheduleBotTaskDetailNewestRefresh(queryClient, directMessageId)
+      scheduleRefresh(directMessageId)
     }
   }
   const registry = getCommunityDbRegistry(queryClient)
@@ -255,8 +260,7 @@ function invalidateOpenChannelBotTaskDetails(
       || (Boolean(detail.replyChannelId) && detail.replyChannelId !== detail.task.channelId && detail.replyChannelId === event.channelId)
       || (Boolean(parentMsgId) && detail.task.messageId === parentMsgId)
     if (isDedicatedThread) {
-      notifyTaskSteerReply(detail.task.messageId)
-      scheduleBotTaskDetailNewestRefresh(queryClient, detail.task.messageId)
+      scheduleRefresh(detail.task.messageId)
       continue
     }
     if (detail.task.channelId !== event.channelId) continue
@@ -276,8 +280,7 @@ function invalidateOpenChannelBotTaskDetails(
           registry?.collections.messages,
         )
       ) {
-        notifyTaskSteerReply(detail.task.messageId)
-        scheduleBotTaskDetailNewestRefresh(queryClient, detail.task.messageId)
+        scheduleRefresh(detail.task.messageId)
       }
       continue
     }

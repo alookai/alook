@@ -61,7 +61,10 @@ import { useOptionalCommunityDbRegistry, useCanonicalCommunityProfile } from "@/
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { tid } from "@/lib/community/testids"
 import { BOT_STEER_ACK_EVENT } from "@alook/shared/analytics"
-import { useFinishFetchReadyAnalyticsTimer } from "@/hooks/community/use-analytics-timer"
+import {
+  useAnalyticsOpenTimer,
+  useFinishAnalyticsTimerOnPaint,
+} from "@/hooks/community/use-analytics-timer"
 import { communityWsInterruptAgent } from "@/hooks/community/use-community-ws"
 import { finishBotSteerAck, startBotSteerAck } from "@/lib/community/analytics/bot-interaction-spans"
 import {
@@ -260,7 +263,13 @@ function ProfileCardContent({
   const mainIdle = ownedBotRuntime
     ? (!isOwnedBotRuntimeOnline(ownedBotRuntime) || ownedBotRuntime.state !== "working")
     : !(botRuntimeState?.isWorking)
-  useFinishFetchReadyAnalyticsTimer(BOT_STEER_ACK_EVENT, data.userId)
+  useAnalyticsOpenTimer(BOT_STEER_ACK_EVENT, Boolean(data.userId), Boolean(data.userId), data.userId ?? undefined)
+  useFinishAnalyticsTimerOnPaint(
+    BOT_STEER_ACK_EVENT,
+    Boolean(data.userId && mainIdle),
+    data.userId ?? undefined,
+    { matchId: data.userId ?? undefined },
+  )
   useEffect(() => {
     if (!interruptPending) return
     if (mainIdle) {

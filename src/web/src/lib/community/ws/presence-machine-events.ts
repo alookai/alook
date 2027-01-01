@@ -1,7 +1,6 @@
 import { appendBotAuditEvent, type AuditEvent } from "@/hooks/community/use-bot-audit-log"
 import { pruneBotTasksForRemovedBots } from "@/lib/community/bots/bot-cache-lifecycle"
 import {
-  deriveBotRuntimeState,
   filterLiveBotClones,
   isOwnedBotRuntimeOnline,
   isSyntheticCloneId,
@@ -43,7 +42,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { getAccountProtectionEnabled } from "@/lib/owner-auth/egress-stub"
 import { hasVisibleBotServerCache, isViewerOwnedBotId } from "@/lib/community/bots/bot-cache-lifecycle"
 import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
-import { finishBotSteerAck, markBotSteerAckReady } from "@/lib/community/analytics/bot-interaction-spans"
+import { finishBotSteerAck } from "@/lib/community/analytics/bot-interaction-spans"
 import { handleDesktopOnboardingAuditError } from "@/lib/community/desktop-onboarding-bridge"
 
 import type { PresenceMachineEventContext } from "@/lib/community/ws/handler-context"
@@ -174,11 +173,7 @@ function syncOwnedBotRuntimeSideEffects(
   for (const entry of bots) {
     const prev = prevRuntimeById.get(entry.botId)
     const online = isOwnedBotRuntimeOnline(entry)
-    if (!online) {
-      finishBotSteerAck(entry.botId, { outcome: "error", errorCode: "bot_offline" })
-    } else if (!deriveBotRuntimeState(null, true, entry, true, scopes).isWorking) {
-      markBotSteerAckReady(entry.botId)
-    }
+    if (!online) finishBotSteerAck(entry.botId, { outcome: "error", errorCode: "bot_offline" })
     const becameIdle = Boolean(prev)
       && !runtimeSuppressesBotActivity(prev, false, scopes)
       && runtimeSuppressesBotActivity(entry, false, scopes)
@@ -236,9 +231,6 @@ export function handleBotAuditEvent(
       return changed ? { ...current, bots } : current
     })
   }
-  if (event.kind === "turn_interrupt") {
-    markBotSteerAckReady(event.botId)
-  }
   if (event.kind === "error") {
     handleDesktopOnboardingAuditError(event.botId, event.payload)
   }
@@ -271,10 +263,10 @@ export function handleBotContextUsage(event: CommunityBotContextUsage, { queryCl
 export function handleBotTaskUpdate(event: CommunityBotTaskUpdate, { queryClient }: PresenceMachineEventContext) {
   getCommunityRuntime(queryClient).ws.actions.setHasBotTasks(true)
   if (event.state === "sync") return
-  markBotSteerAckReady(event.messageId)
   void queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
   scheduleBotTaskDetailNewestRefresh(queryClient, event.messageId, {
     allowNotFoundRecovery: event.state === "running" || event.state === "blocked",
+    steerAck: true,
   })
   void queryClient.invalidateQueries({ queryKey: communityKeys.botMarks(event.botId), exact: true, refetchType: "active" })
 }

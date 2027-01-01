@@ -3,20 +3,12 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { extractMentionedUserIds } from "@alook/shared"
 import {
-  BOT_REPLY_TTFT_EVENT,
-  BOT_STEER_ACK_EVENT,
-  type BotReplyTtftTarget,
-  type BotSteerAckSurface,
-  type BotSteerAckTarget,
+  BOT_REPLY_TTFT_EVENT, BOT_STEER_ACK_EVENT,
+  type BotReplyTtftTarget, type BotSteerAckSurface, type BotSteerAckTarget,
 } from "@alook/shared/analytics"
 import {
-  cancelAnalyticsTimer,
-  failAnalyticsTimer,
-  finishAnalyticsTimer,
-  markAnalyticsTimerPhase,
-  peekAnalyticsTimerToken,
-  registerAnalyticsTimerResetHook,
-  startAnalyticsTimer,
+  cancelAnalyticsTimer, failAnalyticsTimer, finishAnalyticsTimer,
+  markAnalyticsTimerPhase, peekAnalyticsTimerToken, startAnalyticsTimer,
 } from "@/lib/analytics-foundation"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { serverMembershipKey } from "@/lib/community-db/schema"
@@ -27,119 +19,62 @@ import { communityKeys } from "@/lib/query-keys"
 const MAX_TRACKED_NONCES = 32
 const DEFAULT_STEER_ACK_TIMEOUT_MS = 10_000
 const replyTtftTokenByNonce = new Map<string, number>()
-const steerAckTimeouts = new Map<string, { token: number; timer: ReturnType<typeof setTimeout> }>()
 
-type CachedMemberRow = { userId?: string; isBot?: boolean }
-type CachedMembersShape = {
-  members?: readonly CachedMemberRow[]
-  pages?: ReadonlyArray<{ members?: readonly CachedMemberRow[] }>
+type CachedMember = { userId?: string; isBot?: boolean }
+type CachedMembersData = {
+  members?: readonly CachedMember[]
+  pages?: ReadonlyArray<{ members?: readonly CachedMember[] }>
 }
 
-let resetHookRegistered = false
-
-function ensureResetHookRegistered(): void {
-  if (resetHookRegistered) return
-  resetHookRegistered = true
-  registerAnalyticsTimerResetHook(() => {
-    replyTtftTokenByNonce.clear()
-    for (const active of steerAckTimeouts.values()) clearTimeout(active.timer)
-    steerAckTimeouts.clear()
-  })
-}
-
-function clearSteerTimeout(matchId: string, token?: number): void {
-  const active = steerAckTimeouts.get(matchId)
-  if (!active || (token !== undefined && active.token !== token)) return
-  clearTimeout(active.timer)
-  steerAckTimeouts.delete(matchId)
-}
-
-function addCachedBotIds(queryClient: QueryClient, queryKey: readonly unknown[], out: Set<string>): void {
+function visitCachedBots(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+  visit: (userId: string) => boolean | void,
+): boolean {
   for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
-    const data = query.state.data as CachedMembersShape | undefined
+    const data = query.state.data as CachedMembersData | undefined
     if (!data) continue
-    for (const m of data.members ?? []) if (m.isBot === true && m.userId) out.add(m.userId)
-    for (const page of data.pages ?? []) {
-      for (const m of page.members ?? []) if (m.isBot === true && m.userId) out.add(m.userId)
+    for (const list of data.pages ? data.pages.map((p) => p.members) : [data.members]) {
+      for (const m of list ?? []) {
+        if (m.isBot === true && m.userId && visit(m.userId) === true) return true
+      }
     }
   }
+  return false
 }
 
-function isAcceptedFriend(registry: CommunityDbRegistry, userId: string): boolean {
-  let accepted = false
-  for (const row of registry.collections.friendships.values()) {
-    if (row.userId !== userId) continue
-    if (row.kind === "blocked") return false
-    if (row.kind === "accepted") accepted = true
-  }
-  return accepted
-}
-
-function collectScopedVisibleBotIds(
+function isScopedVisibleBot(
   queryClient: QueryClient,
   registry: CommunityDbRegistry,
   channelId: string,
   serverId: string | null,
-  extraUserId?: string,
-): Set<string> {
-  const visible = new Set<string>()
-  const viewerId = registry.accountId
+  userId: string,
+): boolean {
+  const profile = registry.collections.profiles.get(userId)
+  const owned = isViewerOwnedBotProfile(profile, registry.accountId)
   if (serverId) {
-    addCachedBotIds(queryClient, communityKeys.members(serverId), visible)
-    addCachedBotIds(queryClient, communityKeys.channelMembers(channelId), visible)
-    if (extraUserId) {
-      if (
-        isViewerOwnedBotProfile(registry.collections.profiles.get(extraUserId), viewerId)
-        && registry.collections.serverMemberships.has(serverMembershipKey(serverId, extraUserId))
-      ) visible.add(extraUserId)
-    } else {
-      for (const row of registry.collections.serverMemberships.values()) {
-        if (
-          row.serverId === serverId
-          && isViewerOwnedBotProfile(registry.collections.profiles.get(row.userId), viewerId)
-        ) {
-          visible.add(row.userId)
-        }
-      }
-    }
-    return visible
+    if (owned && registry.collections.serverMemberships.has(serverMembershipKey(serverId, userId))) return true
+    return visitCachedBots(queryClient, communityKeys.members(serverId), (id) => id === userId)
+      || visitCachedBots(queryClient, communityKeys.channelMembers(channelId), (id) => id === userId)
   }
-
-  const channel = registry.collections.channels.get(channelId)
-  const memberIds = new Set<string>(channel?.memberPreviewIds ?? [])
-  for (const row of registry.collections.channelMemberships.values()) {
-    if (row.channelId === channelId && row.relation === "access") memberIds.add(row.userId)
+  if (registry.collections.channels.get(channelId)?.type === "dm") {
+    if (profile?.kind !== "bot") return false
+    if (owned) return true
+    const rows = [...registry.collections.friendships.values()].filter((r) => r.userId === userId)
+    return rows.some((r) => r.kind === "accepted") && !rows.some((r) => r.kind === "blocked")
   }
-  if (extraUserId) memberIds.add(extraUserId)
-  if (channel?.type === "dm") {
-    for (const id of memberIds) {
-      const profile = registry.collections.profiles.get(id)
-      if (profile?.kind === "bot" && (isViewerOwnedBotProfile(profile, viewerId) || isAcceptedFriend(registry, id))) {
-        visible.add(id)
-      }
-    }
-    return visible
-  }
-
-  addCachedBotIds(queryClient, communityKeys.channelMembers(channelId), visible)
-  for (const id of memberIds) {
-    if (isViewerOwnedBotProfile(registry.collections.profiles.get(id), viewerId)) visible.add(id)
-  }
-  return visible
+  return owned || visitCachedBots(queryClient, communityKeys.channelMembers(channelId), (id) => id === userId)
 }
 
-function isVisibleBotReplyAuthor(
-  queryClient: QueryClient,
-  channelId: string,
-  authorId: string | null | undefined,
-  viewerId: string | null | undefined,
-  serverId?: string | null,
+export function isVisibleBotReplyAuthor(
+  queryClient: QueryClient, channelId: string,
+  authorId: string | null | undefined, viewerId: string | null | undefined, serverId?: string | null,
 ): boolean {
   if (!channelId || !authorId || (viewerId && authorId === viewerId)) return false
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry) return false
   const resolvedServerId = serverId ?? registry.collections.channels.get(channelId)?.serverId ?? null
-  return collectScopedVisibleBotIds(queryClient, registry, channelId, resolvedServerId, authorId).has(authorId)
+  return isScopedVisibleBot(queryClient, registry, channelId, resolvedServerId, authorId)
 }
 
 function resolveBotReplyTarget(
@@ -150,29 +85,48 @@ function resolveBotReplyTarget(
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry) return null
   const serverId = scope.kind === "channel" ? scope.serverId : null
-  const visibleBotIds = collectScopedVisibleBotIds(queryClient, registry, scope.id, serverId)
-  if (visibleBotIds.size === 0) return null
-  if (scope.kind === "dm" && registry.collections.channels.get(scope.id)?.type === "dm") {
-    for (const id of visibleBotIds) if (id !== input.authorId) return "direct"
-  }
-  if (input.replyToAuthorId && visibleBotIds.has(input.replyToAuthorId)) return "mention"
-  if (!input.content.includes("@")) return null
-  const botCandidates: Array<{ userId: string; name: string; discriminator: string }> = []
-  for (const id of visibleBotIds) {
-    const p = registry.collections.profiles.get(id)
-    if (p?.name && p.discriminator) {
-      botCandidates.push({ userId: p.id, name: p.name, discriminator: p.discriminator })
+  const dmMembers = scope.kind === "dm"
+    ? new Set<string>([
+      ...(registry.collections.channels.get(scope.id)?.memberPreviewIds ?? []),
+      ...[...registry.collections.channelMemberships.values()]
+        .filter((r) => r.channelId === scope.id && r.relation === "access")
+        .map((r) => r.userId),
+    ])
+    : null
+  if (dmMembers && registry.collections.channels.get(scope.id)?.type === "dm") {
+    for (const id of dmMembers) {
+      if (id !== input.authorId && isScopedVisibleBot(queryClient, registry, scope.id, null, id)) return "direct"
     }
   }
-  return botCandidates.length > 0 && extractMentionedUserIds(input.content, botCandidates).length > 0
-    ? "mention"
-    : null
+  if (input.replyToAuthorId && isScopedVisibleBot(queryClient, registry, scope.id, serverId, input.replyToAuthorId)) {
+    return "mention"
+  }
+  if (!input.content.includes("@")) return null
+
+  const botIds = new Set<string>()
+  visitCachedBots(queryClient, communityKeys.channelMembers(scope.id), (id) => { botIds.add(id) })
+  if (serverId) {
+    visitCachedBots(queryClient, communityKeys.members(serverId), (id) => { botIds.add(id) })
+    for (const row of registry.collections.serverMemberships.values()) {
+      if (
+        row.serverId === serverId
+        && isViewerOwnedBotProfile(registry.collections.profiles.get(row.userId), registry.accountId)
+      ) botIds.add(row.userId)
+    }
+  } else if (dmMembers) {
+    for (const id of dmMembers) {
+      if (isScopedVisibleBot(queryClient, registry, scope.id, null, id)) botIds.add(id)
+    }
+  }
+  const candidates = [...botIds].flatMap((id) => {
+    const p = registry.collections.profiles.get(id)
+    return p?.name && p.discriminator ? [{ userId: p.id, name: p.name, discriminator: p.discriminator }] : []
+  })
+  return candidates.length > 0 && extractMentionedUserIds(input.content, candidates).length > 0 ? "mention" : null
 }
 
 export function startBotReplyTtftForNonce(
-  queryClient: QueryClient | undefined,
-  scope: MessageStreamScope,
-  nonce: string,
+  queryClient: QueryClient | undefined, scope: MessageStreamScope, nonce: string,
   input: { content: string; authorId?: string; replyToAuthorId?: string },
 ): number {
   const target = queryClient && nonce ? resolveBotReplyTarget(queryClient, scope, input) : null
@@ -181,7 +135,6 @@ export function startBotReplyTtftForNonce(
     surface: scope.kind, target, matchId: scope.id, preserve: "*",
   })
   if (!token) return 0
-  ensureResetHookRegistered()
   markAnalyticsTimerPhase(BOT_REPLY_TTFT_EVENT, "fetch_start", scope.id)
   if (replyTtftTokenByNonce.size >= MAX_TRACKED_NONCES) {
     const oldest = replyTtftTokenByNonce.keys().next().value
@@ -191,28 +144,23 @@ export function startBotReplyTtftForNonce(
   return token
 }
 
-function takeReplyTtftToken(nonce: string): number {
-  const token = replyTtftTokenByNonce.get(nonce) ?? 0
-  if (token) replyTtftTokenByNonce.delete(nonce)
-  return token
-}
-
 export function failBotReplyTtftForNonce(nonce: string, error: unknown): boolean {
-  const token = takeReplyTtftToken(nonce)
-  return token ? failAnalyticsTimer(BOT_REPLY_TTFT_EVENT, error, token) : false
+  const token = replyTtftTokenByNonce.get(nonce) ?? 0
+  if (!token) return false
+  replyTtftTokenByNonce.delete(nonce)
+  return failAnalyticsTimer(BOT_REPLY_TTFT_EVENT, error, token)
 }
 
 export function cancelBotReplyTtftForNonce(nonce: string): void {
-  const token = takeReplyTtftToken(nonce)
-  if (token) cancelAnalyticsTimer(BOT_REPLY_TTFT_EVENT, token)
+  const token = replyTtftTokenByNonce.get(nonce) ?? 0
+  if (!token) return
+  replyTtftTokenByNonce.delete(nonce)
+  cancelAnalyticsTimer(BOT_REPLY_TTFT_EVENT, token)
 }
 
 export function observeBotReplyFirstDelta(
-  queryClient: QueryClient,
-  channelId: string,
-  authorId: string | null | undefined,
-  viewerId: string | null | undefined,
-  serverId?: string | null,
+  queryClient: QueryClient, channelId: string,
+  authorId: string | null | undefined, viewerId: string | null | undefined, serverId?: string | null,
 ): boolean {
   if (!peekAnalyticsTimerToken(BOT_REPLY_TTFT_EVENT, channelId)) return false
   if (!isVisibleBotReplyAuthor(queryClient, channelId, authorId, viewerId, serverId)) return false
@@ -220,67 +168,25 @@ export function observeBotReplyFirstDelta(
   return true
 }
 
-export function observeBotTaskSteerReply(
-  queryClient: QueryClient,
-  taskMessageId: string,
-  event: { channelId: string; authorId?: string | null; viewerId?: string | null; serverId?: string | null },
-): boolean {
-  if (!taskMessageId || !peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, taskMessageId)) return false
-  if (!isVisibleBotReplyAuthor(queryClient, event.channelId, event.authorId, event.viewerId, event.serverId)) {
-    return false
-  }
-  return markBotSteerAckReady(taskMessageId)
-}
-
 export function startBotSteerAck(opts: {
-  surface: BotSteerAckSurface
-  target: BotSteerAckTarget
-  matchId: string
-  timeoutMs?: number
+  surface: BotSteerAckSurface, target: BotSteerAckTarget, matchId: string, timeoutMs?: number
 }): number {
-  const { surface, target, matchId, timeoutMs = DEFAULT_STEER_ACK_TIMEOUT_MS } = opts
-  if (!matchId) return 0
-  clearSteerTimeout(matchId)
+  if (!opts.matchId) return 0
   const token = startAnalyticsTimer(BOT_STEER_ACK_EVENT, BOT_STEER_ACK_EVENT, {
-    surface, target, matchId, preserve: "*",
+    surface: opts.surface, target: opts.target, matchId: opts.matchId, preserve: "*",
+    timeoutMs: opts.timeoutMs ?? DEFAULT_STEER_ACK_TIMEOUT_MS, timeoutErrorCode: "ack_timeout",
   })
-  if (!token) return 0
-  ensureResetHookRegistered()
-  markAnalyticsTimerPhase(BOT_STEER_ACK_EVENT, "fetch_start", matchId)
-  if (timeoutMs > 0) {
-    const timer = setTimeout(() => {
-      steerAckTimeouts.delete(matchId)
-      if (peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, matchId) === token) {
-        finishAnalyticsTimer(BOT_STEER_ACK_EVENT, { matchId, outcome: "timeout", errorCode: "ack_timeout" })
-      }
-    }, timeoutMs)
-    steerAckTimeouts.set(matchId, { token, timer })
-  }
+  if (token) markAnalyticsTimerPhase(BOT_STEER_ACK_EVENT, "fetch_start", opts.matchId)
   return token
-}
-
-export function markBotSteerAckReady(matchId: string, token?: number): boolean {
-  const activeToken = matchId ? peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, matchId) : 0
-  if (!activeToken || (token !== undefined && activeToken !== token)) return false
-  clearSteerTimeout(matchId, activeToken)
-  markAnalyticsTimerPhase(BOT_STEER_ACK_EVENT, "fetch_ready", matchId)
-  return true
 }
 
 export function finishBotSteerAck(
   matchId: string,
-  options: { outcome: "error" | "timeout" | "cancelled"; errorCode?: string; token?: number },
+  options: { outcome: "error" | "timeout" | "cancelled", errorCode?: string, token?: number },
 ): boolean {
-  const activeToken = matchId ? peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, matchId) : 0
-  if (!activeToken || (options.token !== undefined && activeToken !== options.token)) return false
-  clearSteerTimeout(matchId, activeToken)
+  const active = matchId ? peekAnalyticsTimerToken(BOT_STEER_ACK_EVENT, matchId) : 0
+  if (!active || (options.token !== undefined && active !== options.token)) return false
   return finishAnalyticsTimer(BOT_STEER_ACK_EVENT, {
     matchId, outcome: options.outcome, errorCode: options.errorCode,
   })
-}
-
-export function cancelBotSteerAck(matchId: string, token?: number): void {
-  if (!matchId) return
-  clearSteerTimeout(matchId, token)
-  cancelAnalyticsTimer(BOT_STEER_ACK_EVENT, token, matchId)
 }

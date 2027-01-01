@@ -56,7 +56,8 @@ export function useDmMessageSender() {
       const prepared = await prepareMessageIntent({ runtime: communityRuntime, scope, nonce,
         assertOwner: assert, assertActive, assertCommand, uploadFileAsync, target: { dmId } })
       if (!prepared.ok) {
-        failBotReplyTtftForNonce(nonce, prepared.error)
+        if (isAbortError(prepared.error)) cancelBotReplyTtftForNonce(nonce)
+        else failBotReplyTtftForNonce(nonce, prepared.error)
         return prepared
       }
       const { payload, attachments: uploadedAttachments } = prepared

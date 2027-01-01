@@ -13,7 +13,11 @@ import {
   peekAnalyticsTimerToken,
   startAnalyticsTimer,
 } from "@/lib/analytics-foundation"
-import { useFinishAnalyticsTimerOnPaint, useFinishFetchReadyAnalyticsTimer } from "./use-analytics-timer"
+import {
+  useAnalyticsOpenTimer,
+  useFinishAnalyticsTimerOnPaint,
+  useFinishFetchReadyAnalyticsTimer,
+} from "./use-analytics-timer"
 import { captureChannelMetadataToken, isChannelMetadataTokenCurrent } from "@/lib/community/navigation/conversation-qualification"
 import { useConversationEntry } from "./use-conversation-entry"
 import { useConversationTimeline } from "./use-conversation-timeline"
@@ -277,8 +281,7 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
   const activeOlderPaginateTokenRef = useRef(0)
   const olderPaginateSeqRef = useRef(0)
   const activeOlderSettledKey = channelId && olderPaginateSettledKey?.startsWith(`${channelId}:`)
-    ? olderPaginateSettledKey
-    : null
+    ? olderPaginateSettledKey : null
   useEffect(() => () => {
     if (activeOlderPaginateTokenRef.current) {
       cancelAnalyticsTimer(HISTORY_PAGINATE_OLDER_EVENT, activeOlderPaginateTokenRef.current)
@@ -292,6 +295,7 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     activeOlderSettledKey ?? undefined,
     { matchId: activeOlderSettledKey ?? undefined },
   )
+  useAnalyticsOpenTimer(BOT_REPLY_TTFT_EVENT, enabled && presented, Boolean(channelId), channelId ?? undefined)
   useFinishFetchReadyAnalyticsTimer(BOT_REPLY_TTFT_EVENT, channelId, enabled && presented)
   const fetchPage = useCallback((direction: "older" | "newer", underfill = false): MessageRequest => {
     const original = committed.current
@@ -322,13 +326,12 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     }
     const settlePaginate = (status: "ok" | "error" | "cancel", error?: unknown) => {
       if (!paginateToken || !paginateMatchId) return
-      if (status === "cancel") {
-        if (activeOlderPaginateTokenRef.current === paginateToken) activeOlderPaginateTokenRef.current = 0
-        cancelAnalyticsTimer(HISTORY_PAGINATE_OLDER_EVENT, paginateToken)
-      } else if (status === "error") {
-        if (activeOlderPaginateTokenRef.current === paginateToken) activeOlderPaginateTokenRef.current = 0
-        failAnalyticsTimer(HISTORY_PAGINATE_OLDER_EVENT, error, paginateToken)
-      } else if (peekAnalyticsTimerToken(HISTORY_PAGINATE_OLDER_EVENT, paginateMatchId) === paginateToken) {
+      if (status !== "ok" && activeOlderPaginateTokenRef.current === paginateToken) {
+        activeOlderPaginateTokenRef.current = 0
+      }
+      if (status === "cancel") cancelAnalyticsTimer(HISTORY_PAGINATE_OLDER_EVENT, paginateToken)
+      else if (status === "error") failAnalyticsTimer(HISTORY_PAGINATE_OLDER_EVENT, error, paginateToken)
+      else if (peekAnalyticsTimerToken(HISTORY_PAGINATE_OLDER_EVENT, paginateMatchId) === paginateToken) {
         markAnalyticsTimerPhase(HISTORY_PAGINATE_OLDER_EVENT, "fetch_ready", paginateMatchId)
         setOlderPaginateSettledKey(paginateMatchId)
       }
