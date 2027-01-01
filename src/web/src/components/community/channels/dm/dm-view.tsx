@@ -851,6 +851,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         onDelete: dmBlocked ? undefined : messageActions.onDelete,
         onMark: dmBlocked ? undefined : messageActions.onMark,
         onRetry: sendAllowed ? messageActions.onRetry : undefined,
+        onResendMessageText: sendAllowed && !dmBlocked ? acceptDmSend : undefined,
         onDismiss: dmBlocked ? undefined : messageActions.onDismiss,
         onPreviewImage: messageActions.onPreviewImage,
         onPreviewAttachment: messageActions.onPreviewAttachment,
@@ -873,9 +874,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
           surface: "dm_hero",
           variant: isGroupDm ? "group_dm_empty" : "dm_empty",
         },
-        hero: isGroupDm ? (
-          <GroupDmHero group={group} />
-        ) : dm ? <DmHero dm={dm} onOpenProfile={openHeroProfile} /> : <>
+        hero: isGroupDm ? <GroupDmHero group={group} /> : dm ? <DmHero dm={dm} onOpenProfile={openHeroProfile} /> : <>
           <Skeleton className="mb-3 size-16 rounded-full" />
           <Skeleton className="h-8 w-48 rounded" />
           <Skeleton className="mt-1 h-5 w-72 max-w-full rounded" />

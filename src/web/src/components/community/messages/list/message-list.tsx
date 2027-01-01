@@ -48,6 +48,19 @@ import { ConversationPresentationContext, useConversationActivity } from "@/cont
 import { useChannelBotTasksMap } from "@/hooks/community/use-bot-tasks"
 import { useTrackEmptyStateShown } from "@/hooks/community/use-empty-state-telemetry"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { privacyHref } from "@/lib/community/navigation/community-route"
+import { emitOwnerAuthRequired } from "@/lib/owner-auth/egress-stub"
+import {
+  findOwnerSecurityBlockForMessage,
+  resolveChannelSecurityBlockRefs,
+  useOwnerSecurityBlocksState,
+  type OwnerSecurityBlockEvent,
+} from "@/lib/owner-auth/security-blocks"
+import {
+  OwnerMessageBlockedNotice,
+  SecurityBlockDetailsDialog,
+} from "../../machines/owner-security-block-alerts"
+import type { Msg } from "@/lib/community/models/message"
 import type { BotTask } from "@/lib/community/models/bot-task"
 
 export function MessageList({
@@ -241,6 +254,53 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     return map
   }, [visibleMessages])
   const registry = useOptionalCommunityDbRegistry()
+  const securityBlocksState = useOwnerSecurityBlocksState()
+  const [securityBlockDialog, setSecurityBlockDialog] = useState<{
+    item: OwnerSecurityBlockEvent
+    retryText: string | null
+  } | null>(null)
+  const viewerIdForBlocks = props.viewerUserId ?? props.positionScope?.proof.viewerId ?? null
+  const channelBlockRefs = useMemo(
+    () => (
+      securityBlocksState.index.byChannelRefSeq.size > 0
+        ? resolveChannelSecurityBlockRefs(registry, props.channelId, viewerIdForBlocks)
+        : []
+    ),
+    [props.channelId, registry, securityBlocksState.index.byChannelRefSeq.size, viewerIdForBlocks],
+  )
+  const triggerSecurityBlockReapproval = useCallback(() => {
+    setSecurityBlockDialog(null)
+    emitOwnerAuthRequired({
+      kind: "message",
+      scope: "message.send",
+      pathname: props.channelId ? `/api/community/channels/${props.channelId}/messages` : "/api/community/messages",
+    })
+  }, [props.channelId])
+  const onResendMessageText = props.onResendMessageText
+  const resolveMessageSecurityBlockNotice = useMemo(() => {
+    if (channelBlockRefs.length === 0 || !viewerIdForBlocks) return undefined
+    function renderSecurityBlockNotice(message: Msg) {
+      if (message.authorId !== viewerIdForBlocks || typeof message.seq !== "number") return undefined
+      const block = findOwnerSecurityBlockForMessage(securityBlocksState.index, channelBlockRefs, message.seq)
+      if (!block) return undefined
+      const retryText = message.content?.trim() ? message.content : null
+      return (
+        <OwnerMessageBlockedNotice
+          item={block}
+          onRetry={retryText && onResendMessageText ? () => onResendMessageText(retryText) : undefined}
+          onApproveDevice={triggerSecurityBlockReapproval}
+          onViewDetails={(item) => setSecurityBlockDialog({ item, retryText })}
+        />
+      )
+    }
+    return renderSecurityBlockNotice
+  }, [
+    channelBlockRefs,
+    onResendMessageText,
+    securityBlocksState.index,
+    triggerSecurityBlockReapproval,
+    viewerIdForBlocks,
+  ])
   const cachedTasksByMessageId = useChannelBotTasksMap(props.tasksByMessageId ? null : props.channelId)
   const tasksByMessageId = props.tasksByMessageId ?? cachedTasksByMessageId
   const openCachedTask = useCallback((task: BotTask) => {
@@ -251,6 +311,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     ...props,
     tasksByMessageId,
     onOpenTask,
+    resolveMessageSecurityBlockNotice,
     onPreviewImage: props.onPreviewImage ? previewImage : undefined,
     onPreviewFoldedImage: props.onPreviewImage,
     messages: visibleMessages,
@@ -364,6 +425,25 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
           </MessageSelectionQuoteHostContext.Provider>
         </MessageUpdateMotionContext.Provider>
       ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState, suppressSkeleton, streamRowRef, timelineSlot)}
+      {securityBlockDialog ? (
+        <SecurityBlockDetailsDialog
+          open
+          onOpenChange={(open) => { if (!open) setSecurityBlockDialog(null) }}
+          item={securityBlockDialog.item}
+          onOpenTrustedDevices={() => {
+            setSecurityBlockDialog(null)
+            registry?.runtime.ui.get().uiHandlers.navigatePath?.(privacyHref(undefined, undefined, { tab: "devices" }))
+          }}
+          onRetrySending={securityBlockDialog.retryText && onResendMessageText
+            ? () => {
+                const text = securityBlockDialog.retryText
+                setSecurityBlockDialog(null)
+                if (text) onResendMessageText(text)
+              }
+            : undefined}
+          onApproveDevice={triggerSecurityBlockReapproval}
+        />
+      ) : null}
     </MessageOverlayHostProvider>
   )
 }

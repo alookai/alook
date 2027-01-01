@@ -309,6 +309,7 @@ export function ChannelMessageSurfaceShell({
                     : { onReply: undefined, onCreateThread: undefined }),
                 onQuote: inputActive ? actions.onQuote : undefined,
                 onQuoteBlock: inputActive ? actions.onQuoteBlock : undefined,
+                onResendMessageText: canWrite ? controller.acceptMessage : undefined,
                 onSubmitDecisionCard: canWrite ? controller.sendDecisionReply : undefined,
                 onPin: canManagePins ? actions.onPin : undefined,
                 canModerateDelete: canManagePins && !isPrivate && Boolean(serverId),

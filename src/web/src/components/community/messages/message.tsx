@@ -349,6 +349,7 @@ type MessageProps = {
   onOpenNotificationSettings?: () => void
   botTask?: BotTask
   onOpenTask?: (task: BotTask) => void
+  securityBlockNotice?: React.ReactNode
 }
 
 function useMessageRowView({
@@ -743,7 +744,6 @@ function useMessageRowView({
             {botTask && !compact && (
               <MessageTaskPill task={botTask} onOpen={onOpenTask} />
             )}
-
             {m.thread && !compact && onOpenThread && (
               <div className="-mt-0.5 flex w-full min-w-0 items-start gap-1">
                 <span
@@ -822,6 +822,7 @@ function useMessageRowView({
                 )}
               </div>
             )}
+            {props.securityBlockNotice && !compact && props.securityBlockNotice}
           </>,
         }}
       />

@@ -14,6 +14,14 @@ import {
   type TrustedDevicesViewerRole,
 } from "@/hooks/community/use-owner-security-inventory"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { emitOwnerAuthRequired } from "@/lib/owner-auth/egress-stub"
+import {
+  clearOwnerSecurityBlocks,
+  navigateToOwnerSecurityBlockTarget,
+  useOwnerSecurityBlocks,
+  useOwnerSecurityBlocksSync,
+} from "@/lib/owner-auth/security-blocks"
 import { cn } from "@/lib/utils"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import {
@@ -21,6 +29,11 @@ import {
   DeviceRow,
   renderHighlightedEntity,
 } from "./trusted-devices-dialogs"
+import {
+  RecentSecurityBlocksSection,
+  SecurityBlockDetailsDialog,
+  type OwnerSecurityBlockItem,
+} from "./owner-security-block-alerts"
 
 const ICON_TONES = {
   online: "bg-status-online/14 text-approval-pass dark:text-status-online",
@@ -30,18 +43,48 @@ const ICON_TONES = {
 export function TrustedDevicesTab({ enabled }: { enabled: boolean }) {
   const viewerId = useCommunityWsStore((state) => state.profileViewerId)
   const ownerSecurity = useOwnerSecurityInventory({ enabled, viewerId })
+  const securityBlocks = useOwnerSecurityBlocks()
+  const registry = useOptionalCommunityDbRegistry()
+  const [detailItem, setDetailItem] = useState<OwnerSecurityBlockItem | null>(null)
+
+  useOwnerSecurityBlocksSync({ enabled, viewerId })
+
+  const triggerReapproval = () => {
+    setDetailItem(null)
+    emitOwnerAuthRequired({
+      kind: "control",
+      scope: "security_block_reapproval",
+      pathname: "/api/community/owner-security/blocks/clear",
+    })
+  }
 
   return (
-    <TrustedDevicesSection
-      {...ownerSecurity}
-      onOpenHowItWorks={() =>
-        trackAnalyticsEvent({
-          kind: "interaction",
-          name: "owner_security.help_open",
-          surface: "privacy",
-        })
-      }
-    />
+    <>
+      <TrustedDevicesSection
+        {...ownerSecurity}
+        securityBlocks={securityBlocks}
+        onClearSecurityBlocks={() => { void clearOwnerSecurityBlocks() }}
+        onJumpToSecurityBlock={(item) => {
+          const uiHandlers = registry?.runtime.ui.get().uiHandlers ?? {}
+          void navigateToOwnerSecurityBlockTarget({ item, registry, uiHandlers, viewerId })
+        }}
+        onApproveSecurityBlockDevice={triggerReapproval}
+        onViewSecurityBlockDetails={setDetailItem}
+        onOpenHowItWorks={() =>
+          trackAnalyticsEvent({
+            kind: "interaction",
+            name: "owner_security.help_open",
+            surface: "privacy",
+          })
+        }
+      />
+      <SecurityBlockDetailsDialog
+        open={Boolean(detailItem)}
+        onOpenChange={(open) => { if (!open) setDetailItem(null) }}
+        item={detailItem}
+        onApproveDevice={triggerReapproval}
+      />
+    </>
   )
 }
 
@@ -60,6 +103,12 @@ export function TrustedDevicesSection({
   onRemoveDevice,
   onSwitchToThisComputer,
   onOpenHowItWorks,
+  securityBlocks,
+  defaultExpandedSecurityBlockId,
+  onClearSecurityBlocks,
+  onJumpToSecurityBlock,
+  onApproveSecurityBlockDevice,
+  onViewSecurityBlockDetails,
 }: {
   primaryDevice: { readonly deviceLabel: string; readonly current?: boolean }
   trustedDevices: readonly TrustedDeviceItem[]
@@ -75,6 +124,12 @@ export function TrustedDevicesSection({
   onRemoveDevice?: (id: string) => void
   onSwitchToThisComputer?: () => void
   onOpenHowItWorks?: () => void
+  securityBlocks?: readonly OwnerSecurityBlockItem[]
+  defaultExpandedSecurityBlockId?: string
+  onClearSecurityBlocks?: () => void
+  onJumpToSecurityBlock?: (item: OwnerSecurityBlockItem) => void
+  onApproveSecurityBlockDevice?: (item: OwnerSecurityBlockItem) => void
+  onViewSecurityBlockDetails?: (item: OwnerSecurityBlockItem) => void
 }) {
   const [helpOpen, setHelpOpen] = useState(false)
   const isMain = viewerRole === "main_computer"
@@ -83,7 +138,7 @@ export function TrustedDevicesSection({
       ? m.community_machines_trusted_primary_this()
       : m.community_machines_trusted_primary_sub()
 
-  return (
+  const section = (
     <section aria-labelledby="trusted-devices-heading" className="flex flex-col gap-3">
       <header className="flex min-w-0 flex-col gap-1">
         <div className="flex items-center gap-2">
@@ -275,5 +330,21 @@ export function TrustedDevicesSection({
 
       <DeviceProtectionHelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
     </section>
+  )
+
+  if (!securityBlocks?.length) return section
+
+  return (
+    <div className="flex flex-col gap-8">
+      {section}
+      <RecentSecurityBlocksSection
+        blocks={securityBlocks}
+        defaultExpandedEventId={defaultExpandedSecurityBlockId}
+        onClear={onClearSecurityBlocks}
+        onJump={onJumpToSecurityBlock}
+        onApproveDevice={onApproveSecurityBlockDevice}
+        onViewDetails={onViewSecurityBlockDetails}
+      />
+    </div>
   )
 }

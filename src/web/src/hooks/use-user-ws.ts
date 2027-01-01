@@ -8,6 +8,7 @@ import {
   setActiveOwnerWsSender,
   wrapUserWsSender,
 } from "@/lib/owner-auth/egress-stub"
+import { dispatchIncomingOwnerSecurityBlockFrame } from "@/lib/owner-auth/security-blocks"
 import { webSdk } from "@/lib/alook-sdk"
 import { analyticsNowMs } from "@/lib/analytics-foundation"
 import { authClient } from "@/lib/auth-client"
@@ -174,6 +175,7 @@ function createUserWsController(
     },
     onMessage: (msg, assertCurrent, contract) => {
       if (dispatchIncomingOwnerDeviceFrame(msg)) return
+      if (dispatchIncomingOwnerSecurityBlockFrame(msg)) return
       const callback = onMessageRef.current
       const assertLatest = assertCurrent && (() => {
         assertCurrent()

@@ -12,6 +12,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { useOwnerSecurityBlockCount } from "@/lib/owner-auth/security-blocks"
 import { privacyHref, type PrivacyTab } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
@@ -33,6 +34,7 @@ export function PrivacyPageShell({
   triggersContent,
   visibilityContent,
   devicesContent,
+  securityBlockCount,
   onBack,
   showMobileHeader = true,
 }: {
@@ -42,6 +44,7 @@ export function PrivacyPageShell({
   triggersContent?: ReactNode
   visibilityContent: ReactNode
   devicesContent?: ReactNode
+  securityBlockCount?: number
   onBack?: () => void
   showMobileHeader?: boolean
 }) {
@@ -87,7 +90,17 @@ export function PrivacyPageShell({
                 className="px-3 sm:px-4"
               >
                 <Smartphone aria-hidden="true" className="size-4" />
-                {community_machines_tab_trusted()}
+                <span className="inline-flex items-baseline gap-1">
+                  <span>{community_machines_tab_trusted()}</span>
+                  {securityBlockCount ? (
+                    <span
+                      data-slot="privacy-tab-count"
+                      className="inline-flex min-w-4 items-center justify-center rounded-full bg-warning/16 px-1.5 text-xs font-semibold leading-snug text-warning tabular-nums"
+                    >
+                      {securityBlockCount}
+                    </span>
+                  ) : null}
+                </span>
               </TabsTrigger>
               <TabsTrigger
                 value="filters"
@@ -136,6 +149,7 @@ export function PrivacyPageShell({
 
 export default function MePrivacyPage() {
   const handlers = useUiHandlers()
+  const securityBlockCount = useOwnerSecurityBlockCount()
   const { router, searchParams } = useCommunityModuleLocation()
   const requestedTab = searchParams.get("tab")?.trim()
   const requestedBotId = searchParams.get("bot")?.trim() || undefined
@@ -157,6 +171,7 @@ export default function MePrivacyPage() {
   return (
     <PrivacyPageShell
       activeTab={activeTab}
+      securityBlockCount={securityBlockCount}
       onBack={() => handlers.goBackMobile?.()}
       onTabChange={(nextTab) => {
         if (nextTab === activeTab) return
