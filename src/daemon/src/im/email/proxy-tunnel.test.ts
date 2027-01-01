@@ -99,16 +99,26 @@ async function startSocks5Proxy(targetTlsPort: number, opts: Socks5ServerOpts = 
 
     const pump = () => {
       if (opts.hang) return;
-      if (opts.closeEarly) { client.end(); return; }
+      if (opts.closeEarly) {
+        client.end();
+        return;
+      }
       if (stage === "greet") {
         if (buf.length < 2) return;
         const nmethods = buf[1]!;
         if (buf.length < 2 + nmethods) return;
         const methods = [...buf.subarray(2, 2 + nmethods)];
         buf = buf.subarray(2 + nmethods);
-        if (opts.overrideGreeting) { client.write(opts.overrideGreeting); return; }
+        if (opts.overrideGreeting) {
+          client.write(opts.overrideGreeting);
+          return;
+        }
         if (opts.requireAuth) {
-          if (!methods.includes(0x02)) { client.write(Buffer.from([0x05, 0xff])); client.end(); return; }
+          if (!methods.includes(0x02)) {
+            client.write(Buffer.from([0x05, 0xff]));
+            client.end();
+            return;
+          }
           client.write(Buffer.from([0x05, 0x02]));
           stage = "auth";
         } else {
@@ -126,16 +136,25 @@ async function startSocks5Proxy(targetTlsPort: number, opts: Socks5ServerOpts = 
         const pass = buf.subarray(3 + ulen, 3 + ulen + plen).toString("utf8");
         buf = buf.subarray(3 + ulen + plen);
         capturedCreds.push({ user, pass });
-        if (opts.overrideAuthReply) { client.write(opts.overrideAuthReply); return; }
+        if (opts.overrideAuthReply) {
+          client.write(opts.overrideAuthReply);
+          return;
+        }
         const ok = user === opts.requireAuth!.user && pass === opts.requireAuth!.pass;
         client.write(Buffer.from([0x01, ok ? 0x00 : 0x01]));
-        if (!ok) { client.end(); return; }
+        if (!ok) {
+          client.end();
+          return;
+        }
         stage = "connect";
       }
       if (stage === "connect") {
         if (buf.length < 5) return;
         const atyp = buf[3]!;
-        if (atyp !== 0x03) { client.write(Buffer.from([0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0])); return; }
+        if (atyp !== 0x03) {
+          client.write(Buffer.from([0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+          return;
+        }
         const dlen = buf[4]!;
         if (buf.length < 5 + dlen + 2) return;
         const host = buf.subarray(5, 5 + dlen).toString("ascii");
@@ -145,7 +164,10 @@ async function startSocks5Proxy(targetTlsPort: number, opts: Socks5ServerOpts = 
         capturedPorts.push(port);
         stage = "done";
         client.removeListener("data", onData);
-        if (opts.overrideConnectReply) { client.write(opts.overrideConnectReply); return; }
+        if (opts.overrideConnectReply) {
+          client.write(opts.overrideConnectReply);
+          return;
+        }
         const upstream = net.connect(targetTlsPort, "127.0.0.1", () => {
           const replyAtyp = opts.replyAtyp ?? 0x01;
           const bnd = replyAtyp === 0x03
@@ -162,7 +184,10 @@ async function startSocks5Proxy(targetTlsPort: number, opts: Socks5ServerOpts = 
         client.on("close", () => upstream.destroy());
       }
     };
-    const onData = (chunk: Buffer) => { buf = Buffer.concat([buf, chunk]); pump(); };
+    const onData = (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk]);
+      pump();
+    };
     client.on("data", onData);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
@@ -399,7 +424,10 @@ describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
   it("bypasses proxy on NO_PROXY, fails on unreachable proxy, and enforces direct TLS timeout", async () => {
     // 1. NO_PROXY bypass connects directly to local TLS server without touching dead proxy
     let dialedDeadProxy = false;
-    const canaryProxy = net.createServer((s) => { dialedDeadProxy = true; s.destroy(); });
+    const canaryProxy = net.createServer((s) => {
+      dialedDeadProxy = true;
+      s.destroy();
+    });
     await new Promise<void>((r) => canaryProxy.listen(0, "127.0.0.1", () => r()));
     const canaryPort = (canaryProxy.address() as net.AddressInfo).port;
 

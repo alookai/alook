@@ -270,8 +270,14 @@ function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<
     const onAbort = () => reject(signal.reason ?? new Error("aborted"));
     signal.addEventListener("abort", onAbort, { once: true });
     promise.then(
-      (val) => { signal.removeEventListener("abort", onAbort); resolve(val); },
-      (err) => { signal.removeEventListener("abort", onAbort); reject(err); },
+      (val) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
     );
   });
 }
