@@ -1956,4 +1956,60 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     expect(steer.delivery).toBe("steer");
     expect(steer.text).toContain("urgent-dm-w3-preempts-w2");
   });
+
+  it("65. P1-3: agent:wake taskAutoUnblocked appends notice in Turn 1 (inlined & empty pull) and next_turn agent:event never mid-turn interrupts", async () => {
+    const h = await openHarness();
+    addMsg(h, DM, 2, "Approved in DM");
+    emitWs(h, {
+      type: "agent:wake",
+      agentId: h.botId,
+      config: DEFAULT_CFG,
+      launchId: "l_unblock_dm",
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: DM,
+        latestSeq: 2,
+        direct: true,
+        taskAutoUnblocked: { taskSeq: 1, remainingBlocked: false },
+      },
+    });
+    await waitPrompts(h, 1);
+    expect(promptText(h, 0)).toContain("Approved in DM");
+    expect(promptText(h, 0)).toContain(`[System notice] Task mark auto-unblocked for ${DM}#1`);
+
+    // Non-preemptive agent:event (delivery: "next_turn") must NOT interrupt Turn 1 while active!
+    emitWs(h, {
+      type: "agent:event",
+      agentId: h.botId,
+      config: DEFAULT_CFG,
+      launchId: "ev_nt_1",
+      prompt: "[System notice] Deferred task unblock notice",
+      delivery: "next_turn",
+    });
+    await delay(40);
+    expect(h.sessions[0]!.deliveredPrompts).toHaveLength(1);
+
+    await completeAndWait(h, 2);
+    expect(promptText(h, 1)).toContain("[System notice] Deferred task unblock notice");
+    await h.sessions[0]!.completeTurn();
+    await delay(20);
+
+    // Even when inbox pull returns empty (reply already pulled), taskAutoUnblocked systemNotice is still delivered!
+    emitWs(h, {
+      type: "agent:wake",
+      agentId: h.botId,
+      config: DEFAULT_CFG,
+      launchId: "l_unblock_empty",
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: DM,
+        latestSeq: 3,
+        direct: true,
+        taskAutoUnblocked: { taskSeq: 1, remainingBlocked: true },
+      },
+    });
+    await waitPrompts(h, 3);
+    expect(promptText(h, 2)).toContain(`[System notice] Task mark auto-unblocked for ${DM}#1`);
+    expect(promptText(h, 2)).toContain("still blocked on other users");
+  });
 });

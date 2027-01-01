@@ -47,6 +47,7 @@ export async function wakeBotWithPrompt(
   botId: string,
   prompt: string,
   prefetchedWakeContext?: Awaited<ReturnType<typeof queries.communityBot.getBotWakeContext>>,
+  delivery?: "next_turn",
 ) {
   try {
     const wakeContext =
@@ -65,6 +66,7 @@ export async function wakeBotWithPrompt(
       }),
       launchId: generateApiId(),
       prompt,
+      ...(delivery ? { delivery } : {}),
     })
   } catch {
     // Best-effort wake; the caller's state change is already committed.

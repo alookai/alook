@@ -334,6 +334,12 @@ export const BOT_WAKE_GATE_GUARD_RULES: readonly BotWakeGateGuardRule[] = [
     "call:verifyTelegramSecretToken", "call:verifyFeishuSignature",
     "call:verifySlackWebhookSignature", "call:verifyGitHubWebhookSignature",
   ]),
+  gate("src/shared/src/db/queries/community/bot-task.ts", "getTaskAutoUnblockContext", [
+    "call:applyFlatChannelReadableFilter",
+  ]),
+  gate("src/api/src/services/task-reply-auto-unblock.ts", "autoUnblockTaskMarksOnHumanReply", [
+    "call:getTaskAutoUnblockContext", "call:getBotWakeContexts", "cmp:state=ready",
+  ]),
 ]
 
 type VarInitMap = ReadonlyMap<string, readonly ts.Expression[]>

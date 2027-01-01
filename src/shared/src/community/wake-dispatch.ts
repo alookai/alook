@@ -216,6 +216,7 @@ export async function buildUnreadWakeCommandFromResolved(input: {
   authorId: string;
   isMention?: boolean;
   launchId?: string;
+  taskAutoUnblocked?: UnreadNotice["taskAutoUnblocked"];
 }): Promise<{ machineId: string; command: HostCommand; audit: WakeAuditInput }> {
   const launchId = input.launchId ?? await unreadWakeLaunchId({
     botUserId: input.botUserId,
@@ -229,6 +230,7 @@ export async function buildUnreadWakeCommandFromResolved(input: {
     channelId: input.channelId,
     ...(cleanChannelName ? { channelName: cleanChannelName } : {}),
     ...(input.isMention !== undefined ? { direct: Boolean(input.isMention || isDmRef(input.channel)) } : {}),
+    ...(input.taskAutoUnblocked ? { taskAutoUnblocked: input.taskAutoUnblocked } : {}),
   };
   const agentName = input.name ?? "";
   const config = makeRuntimeConfig({

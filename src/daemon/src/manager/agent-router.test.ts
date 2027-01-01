@@ -2208,4 +2208,74 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     expect(delivered).toHaveLength(0);
     expect(wakeAcks).toEqual([{ agentId: "bot-1", launchId: "l-def-stale", status: "ok" }]);
   });
+
+  it("P1-3: forwards delivery:'next_turn' on agent:event and formats unreadNotice.taskAutoUnblocked onto agent:wake", async () => {
+    const delivered: Array<{ agentId: string; msg: Record<string, unknown> }> = [];
+    let listener: ((cmd: HostCommand) => void | Promise<void>) | undefined;
+    const router = new AgentRouter({
+      manager: {
+        register: vi.fn(),
+        deliver: vi.fn((agentId: string, msg: Record<string, unknown>) => {
+          delivered.push({ agentId, msg });
+          return true;
+        }),
+        liveSessionReports: () => [],
+        liveAgentActivities: () => [],
+        snapshot: () => ({ agents: {} }),
+      } as never,
+      channel: {
+        onCommand: (cb: (cmd: HostCommand) => void | Promise<void>) => { listener = cb; },
+        reportReady: vi.fn(async () => {}),
+        reportWakeAck: vi.fn(async () => {}),
+      } as never,
+      runtimeReport: [{ id: "codex" }],
+    });
+    await router.start();
+
+    await listener!({
+      type: "agent:event",
+      agentId: "bot-1",
+      launchId: "ev-nt",
+      config: DEFAULT_CFG,
+      prompt: "[System notice] non-preemptive",
+      delivery: "next_turn",
+    });
+    expect(delivered[0]?.msg).toMatchObject({
+      text: "[System notice] non-preemptive",
+      delivery: "next_turn",
+    });
+
+    await listener!({
+      type: "agent:wake",
+      agentId: "bot-1",
+      launchId: "w-dm",
+      config: DEFAULT_CFG,
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/Alice#0001",
+        latestSeq: 5,
+        direct: true,
+        taskAutoUnblocked: { taskSeq: 1, remainingBlocked: false },
+      },
+    });
+    expect(delivered[1]?.msg.systemNotice).toContain("/.dm/Alice#0001#1");
+    expect(delivered[1]?.msg.systemNotice).toContain("now running (blocked: false, blockedBy: [])");
+    expect(delivered[1]?.msg.text).toContain("/.dm/Alice#0001#1");
+
+    await listener!({
+      type: "agent:wake",
+      agentId: "bot-1",
+      launchId: "w-thread",
+      config: DEFAULT_CFG,
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/srv#1000/general/#42",
+        latestSeq: 2,
+        direct: true,
+        taskAutoUnblocked: { taskSeq: 42, remainingBlocked: true, inParentChannel: true },
+      },
+    });
+    expect(delivered[2]?.msg.systemNotice).toContain("/srv#1000/general#42");
+    expect(delivered[2]?.msg.systemNotice).toContain("still blocked on other users (blocked: true)");
+  });
 });

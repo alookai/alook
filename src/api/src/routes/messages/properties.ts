@@ -3,10 +3,12 @@ import {
   isStoredChannelType,
   MAX_MARK_NOTE_BYTES,
   messagePropertyCapabilities,
+  WS_EVENTS,
+  type BotTaskEventKind,
   type ChannelFollowSyncDelta,
   type MessagePropertyMutation,
 } from "@alook/shared"
-import { queries, type Database } from "@alook/shared/db"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import type { Context } from "hono"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor } from "../../middleware/auth"
@@ -25,7 +27,6 @@ import {
   setReactionForActor,
 } from "../../services/message-properties"
 import { resolveMessageRefForBot } from "../../services/resolve-ref"
-import { persistAndBroadcastBotTaskUpdate } from "../../services/task-reply-auto-unblock"
 import type { AppEnv } from "../../types"
 import {
   makeFanoutDeps,
@@ -121,6 +122,41 @@ function parseOptionalMarkActors(
   const checked = parseBlockedByHandles(rawValue, field)
   if (!checked.ok) return { ok: false, response: Response.json({ error: checked.error, hint }, { status: 400 }) }
   return { ok: true, handles: checked.handles }
+}
+
+async function persistAndBroadcastBotTaskUpdate(
+  db: Database,
+  fanoutDeps: ApiFanoutDeps,
+  input: {
+    ownerUserId: string
+    botId: string
+    channelId: string
+    messageId: string
+    kind: BotTaskEventKind | null
+    state: "running" | "blocked" | "done"
+    note: string | null
+    blockedBy?: readonly string[] | null
+    at: string
+  },
+): Promise<void> {
+  if (input.kind && typeof queries.communityBotTask?.appendBotTaskEvent === "function") {
+    await withD1Retry(
+      () => queries.communityBotTask.appendBotTaskEvent(db, {
+        ownerUserId: input.ownerUserId, botId: input.botId, channelId: input.channelId,
+        messageId: input.messageId, kind: input.kind!, note: input.note,
+        ...(input.blockedBy !== undefined ? { blockedBy: input.blockedBy } : {}),
+        createdAt: input.at,
+      }),
+      { route: "community/messages/properties:bot-task-event" },
+    )
+  }
+  // Intentional privacy & fanout boundary: only notify the mutating bot's owner.
+  // Collaborating peer owners never receive push WS events for another user's bot
+  // (preventing Hide-My-Bots inference on live WS frames); peers see updates on focus/refetch.
+  void broadcastToUserSafe(fanoutDeps, input.ownerUserId, {
+    type: WS_EVENTS.BOT_TASK_UPDATE, botId: input.botId, channelId: input.channelId,
+    messageId: input.messageId, state: input.state, updatedAt: input.at,
+  })
 }
 
 function hasExactMutationKeys(raw: unknown): raw is {

@@ -192,6 +192,18 @@ function defaultFormatUnreadNoticeText(): string {
   return "You have unread messages.";
 }
 
+function formatTaskAutoUnblockedNotice(notice: UnreadNotice): string | undefined {
+  const u = notice.taskAutoUnblocked;
+  if (!u) return undefined;
+  const base = u.inParentChannel ? notice.channel.replace(/\/#\d+$/, "") : notice.channel;
+  const state = u.remainingBlocked
+    ? "still blocked on other users (blocked: true)"
+    : "now running (blocked: false, blockedBy: [])";
+  return `[System notice] Task mark auto-unblocked for ${base}#${u.taskSeq}: `
+    + `the replying user was automatically removed from blockedBy; mark is ${state}. `
+    + "You do not need to manually remove them from blockedBy.";
+}
+
 export const REWAKE_PROMPT = `Your session was reset by your owner. Prior conversation context is gone. Read recent .commits.jsonl entries and @memory.md for durable context, then pull your inbox. Read .context_timeline only when you need to check the original exchanges. If it reports marked messages, run \`$ALOOK_CLI message mark list\` to identify outstanding work. Before continuing work, read \`@alook-memory.md\` first and review memory.md and experiences:
 
 ${MEMORY_REVIEW_STEPS}
@@ -565,6 +577,7 @@ export class AgentRouter {
       this.opts.manager.deliver(cmd.agentId, {
         id: `${cmd.agentId}:event:${cmd.launchId}`,
         text: prompt,
+        ...(cmd.delivery ? { delivery: cmd.delivery } : {}),
       });
     } catch (err) {
       this.log.warn("agent:event failed", {
@@ -669,7 +682,9 @@ export class AgentRouter {
             launchId: cmd.launchId,
           });
           this.running.add(cmd.agentId);
-          const text = (this.opts.formatUnreadNoticeText ?? defaultFormatUnreadNoticeText)(cmd.unreadNotice);
+          const systemNotice = formatTaskAutoUnblockedNotice(cmd.unreadNotice);
+          const baseText = (this.opts.formatUnreadNoticeText ?? defaultFormatUnreadNoticeText)(cmd.unreadNotice);
+          const text = systemNotice ? `${baseText}\n\n${systemNotice}` : baseText;
           const immediate = isImmediateUnreadNotice(cmd.unreadNotice);
           // The manager (not this router) decides spawn vs. in-process notify
           // vs. coalesce — see managerPolicy's `onWake`.
@@ -679,6 +694,7 @@ export class AgentRouter {
             text,
             includeWakeFooter: true,
             unreadLaunchId: cmd.launchId,
+            ...(systemNotice ? { systemNotice } : {}),
             ...(immediate ? {} : { delivery: "next_turn" as const }),
           });
           // Honest-ack diagnostic: a wake that produced NO executable effect was only

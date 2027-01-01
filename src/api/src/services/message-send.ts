@@ -664,13 +664,26 @@ export async function handleHumanSend(
     }
     return Response.json({ error: result.error }, { status: result.status })
   }
-  const prefetchedLocalBots = await localBotsPromise
+  const [prefetchedLocalBots, unblockResult] = await Promise.all([
+    localBotsPromise,
+    unblockTaskMessageId && !result.deduped
+      ? autoUnblockTaskMarksOnHumanReply(deps, {
+          userId,
+          replyChannelId: target.channelId,
+          replyChannel: effectiveResolvedChannel,
+          taskMessageId: unblockTaskMessageId,
+        })
+      : Promise.resolve(undefined),
+  ])
   const localWakePrefetch = buildLocalWakePrefetch(prefetchedLocalBots, effectiveResolvedChannel, {
     message: result.row,
     attentionIds: result.attentionIds,
     dmOtherUserId: target.kind === "dm" ? target.otherUserId : undefined,
     channelRef: target.kind !== "dm" ? resolved.value.canonicalRef : undefined,
     authorResourceProfile: result.authorResourceProfile,
+    ...(unblockResult?.wakeHintsByBotId.size
+      ? { taskAutoUnblockedByBotId: unblockResult.wakeHintsByBotId }
+      : {}),
   })
   const confirmationProfileScope = scopeForChannel(userId, {
     serverId: resolvedChannel?.serverId ?? null,
@@ -695,15 +708,6 @@ export async function handleHumanSend(
   const { prefetchedProfiles: _ignoredProfiles, ...mappedRest } = mapped as typeof mapped & {
     prefetchedProfiles?: CommunityResourceProfile[]
   }
-  const unblockSideEffects =
-    unblockTaskMessageId && !result.deduped
-      ? await autoUnblockTaskMarksOnHumanReply(deps, {
-          userId,
-          replyChannelId: target.channelId,
-          replyChannel: effectiveResolvedChannel,
-          taskMessageId: unblockTaskMessageId,
-        })
-      : undefined
   const response = await humanMessageConfirmation(
     db,
     contract,
@@ -724,11 +728,21 @@ export async function handleHumanSend(
     result.deduped ? undefined : result.unarchivedForumTags,
   )
   const combinedBroadcast =
-    unarchiveBroadcast || result.broadcast || unblockSideEffects
+    unarchiveBroadcast || result.broadcast || unblockResult
       ? async () => {
+          const directWokenBotIds = new Set<string>((localWakes ?? []).map((w) => w.agentId))
           if (unarchiveBroadcast) await unarchiveBroadcast()
-          if (result.broadcast) await result.broadcast()
-          if (unblockSideEffects) await unblockSideEffects()
+          if (result.broadcast) {
+            await result.broadcast(
+              unblockResult
+                ? {
+                    taskAutoUnblockedByBotId: unblockResult.wakeHintsByBotId,
+                    directWokenBotIdsOut: directWokenBotIds,
+                  }
+                : undefined,
+            )
+          }
+          if (unblockResult) await unblockResult.dispatchSideEffects(directWokenBotIds)
         }
       : undefined
   await scheduleDeferredBroadcast(deps.executionCtx, result.row.id, combinedBroadcast)

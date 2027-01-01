@@ -850,20 +850,27 @@ export async function getOwnerBotTaskDetailData(
 
 export async function getTaskAutoUnblockContext(
   db: Database,
-  opts: {
-    ownerUserId: string;
-    taskMessageId: string;
-  },
+  opts: { ownerUserId: string; taskMessageId: string },
 ) {
   const authorVis = createAuthorVisibleBotPlan("tau_avb", opts.ownerUserId, { author: msgAuthor });
-  const [replierRows, taskMessageRows, blockedMarks] = await runBatch(db, [
+  const readableMarks = applyFlatChannelReadableFilter(
     db
       .select({
-        id: user.id,
-        name: user.name,
-        discriminator: user.discriminator,
-        isBot: user.isBot,
+        id: communityMessageMark.id,
+        botId: communityMessageMark.userId,
+        channelId: communityMessageMark.channelId,
+        note: communityMessageMark.note,
+        blockedBy: communityMessageMark.blockedBy,
       })
+      .from(communityMessageMark)
+      .innerJoin(communityChannel, eq(communityChannel.id, communityMessageMark.channelId))
+      .innerJoin(user, eq(user.id, communityMessageMark.userId)),
+    "tau_mk",
+    communityMessageMark.userId,
+  );
+  const [replierRows, taskMessageRows, blockedMarks] = await runBatch(db, [
+    db
+      .select({ id: user.id, name: user.name, discriminator: user.discriminator, isBot: user.isBot })
       .from(user)
       .where(and(eq(user.id, opts.ownerUserId), isNull(user.deletedAt)))
       .limit(1),
@@ -882,25 +889,15 @@ export async function getTaskAutoUnblockContext(
     )
       .where(eq(communityMessage.id, opts.taskMessageId))
       .limit(1),
-    db
-      .select({
-        id: communityMessageMark.id,
-        botId: communityMessageMark.userId,
-        channelId: communityMessageMark.channelId,
-        note: communityMessageMark.note,
-        following: communityMessageMark.following,
-        blockedBy: communityMessageMark.blockedBy,
-      })
-      .from(communityMessageMark)
-      .innerJoin(user, eq(user.id, communityMessageMark.userId))
-      .where(and(
-        eq(communityMessageMark.messageId, opts.taskMessageId),
-        eq(communityMessageMark.blocked, 1),
-        eq(communityMessageMark.hold, 0),
-        eq(user.isBot, true),
-        eq(user.ownerUserId, opts.ownerUserId),
-        isNull(user.deletedAt),
-      )),
+    readableMarks.query.where(and(
+      eq(communityMessageMark.messageId, opts.taskMessageId),
+      eq(communityMessageMark.blocked, 1),
+      eq(communityMessageMark.hold, 0),
+      eq(user.isBot, true),
+      eq(user.ownerUserId, opts.ownerUserId),
+      isNull(user.deletedAt),
+      readableMarks.where,
+    )),
   ]);
   return {
     replier: replierRows[0] ?? null,
@@ -909,46 +906,39 @@ export async function getTaskAutoUnblockContext(
   };
 }
 
-export type UpdateBotMarkBlockedByCasInput = {
-  markId: string;
-  botId: string;
-  messageId: string;
-  prevRawBlockedBy: string;
-  nextBlocked: boolean;
-  nextBlockedBy: readonly string[];
-  updatedAt: string;
-};
-
-function buildUpdateBotMarkBlockedByCasStatement(db: Database, input: UpdateBotMarkBlockedByCasInput) {
-  return db
-    .update(communityMessageMark)
-    .set({
-      blocked: input.nextBlocked ? 1 : 0,
-      blockedBy: serializeBlockedByIds(input.nextBlockedBy),
-      updatedAt: input.updatedAt,
-    })
-    .where(and(
-      eq(communityMessageMark.id, input.markId),
-      eq(communityMessageMark.userId, input.botId),
-      eq(communityMessageMark.messageId, input.messageId),
-      eq(communityMessageMark.blocked, 1),
-      eq(communityMessageMark.hold, 0),
-      eq(communityMessageMark.blockedBy, input.prevRawBlockedBy),
-    ))
-    .returning({
-      id: communityMessageMark.id,
-      updatedAt: communityMessageMark.updatedAt,
-    });
-}
-
 export async function batchUpdateBotMarksBlockedByCas(
   db: Database,
-  inputs: readonly UpdateBotMarkBlockedByCasInput[],
+  inputs: ReadonlyArray<{
+    markId: string;
+    botId: string;
+    messageId: string;
+    prevRawBlockedBy: string;
+    nextBlocked: boolean;
+    nextBlockedBy: readonly string[];
+    updatedAt: string;
+  }>,
 ): Promise<Array<{ id: string; updatedAt: string | null } | null>> {
   if (inputs.length === 0) return [];
   const results = (await runBatchDynamic(
     db,
-    inputs.map((input) => buildUpdateBotMarkBlockedByCasStatement(db, input)),
+    inputs.map((input) =>
+      db
+        .update(communityMessageMark)
+        .set({
+          blocked: input.nextBlocked ? 1 : 0,
+          blockedBy: serializeBlockedByIds(input.nextBlockedBy),
+          updatedAt: input.updatedAt,
+        })
+        .where(and(
+          eq(communityMessageMark.id, input.markId),
+          eq(communityMessageMark.userId, input.botId),
+          eq(communityMessageMark.messageId, input.messageId),
+          eq(communityMessageMark.blocked, 1),
+          eq(communityMessageMark.hold, 0),
+          eq(communityMessageMark.blockedBy, input.prevRawBlockedBy),
+        ))
+        .returning({ id: communityMessageMark.id, updatedAt: communityMessageMark.updatedAt }),
+    ),
   )) as Array<Array<{ id: string; updatedAt: string | null }>>;
   return results.map((rows) => rows[0] ?? null);
 }

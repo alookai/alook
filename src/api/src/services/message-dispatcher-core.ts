@@ -9,6 +9,7 @@ import {
   type CommunityDeliveryOperationId,
   type CommunityResourceProfile,
   type MessageDeliveryBatch,
+  type UnreadNotice,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { createActorEgress } from "./actor-egress"
@@ -62,6 +63,8 @@ export interface ApiCommittedMessageDispatchContext {
   attachments?: ApiCommittedMessageCore["attachments"]
   clientNonce?: ApiCommittedMessageCore["clientNonce"]
   authorResourceProfile?: CommunityResourceProfile
+  taskAutoUnblockedByBotId?: ReadonlyMap<string, NonNullable<UnreadNotice["taskAutoUnblocked"]>>
+  directWokenBotIdsOut?: Set<string>
 }
 
 export type ApiWakeCandidateRow = Awaited<

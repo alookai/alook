@@ -69,6 +69,11 @@ export interface ApiMentionResolution {
   durationMs?: number
 }
 
+type ApiBroadcastWakeOverrides = Pick<
+  ApiCommittedMessageDispatchContext,
+  "taskAutoUnblockedByBotId" | "directWokenBotIdsOut"
+>
+
 export type ApiCreateMessageResult =
   | {
       ok: true
@@ -79,7 +84,7 @@ export type ApiCreateMessageResult =
       mentionResolution?: ApiMentionResolution
       createdThread?: CreatedThreadRow
       unarchivedForumTags?: string[]
-      broadcast?: () => Promise<void>
+      broadcast?: (wakeOverrides?: ApiBroadcastWakeOverrides) => Promise<void>
       deduped?: boolean
     }
   | {
@@ -801,13 +806,14 @@ export async function createCommunityMessage(
         }
       : undefined
 
-  const doBroadcast = async (): Promise<void> => {
+  const doBroadcast = async (wakeOverrides?: ApiBroadcastWakeOverrides): Promise<void> => {
     const structuralOutcome = {
       ...(joinedParticipantUserIds.length ? { joinedParticipantUserIds } : {}),
     }
+    const effectiveContext = wakeOverrides ? { ...committedContext, ...wakeOverrides } : committedContext
     const deliveries: Promise<void>[] = [
-      hasCommittedContext
-        ? dispatchCommittedMessage(deps, created.id, structuralOutcome, committedContext)
+      hasCommittedContext || Boolean(wakeOverrides)
+        ? dispatchCommittedMessage(deps, created.id, structuralOutcome, effectiveContext)
         : dispatchCommittedMessage(deps, created.id, structuralOutcome),
     ]
     if (readStateRevision !== undefined) {
@@ -931,8 +937,8 @@ export async function createCommunityMessage(
             attachments,
           })
       : null
-  const runBroadcastAndSideEffects = async (): Promise<void> => {
-    const tasks: Promise<unknown>[] = [doBroadcast()]
+  const runBroadcastAndSideEffects = async (wakeOverrides?: ApiBroadcastWakeOverrides): Promise<void> => {
+    const tasks: Promise<unknown>[] = [doBroadcast(wakeOverrides)]
     if (botDmMirror) {
       tasks.push(
         botDmMirror().catch((error) => {

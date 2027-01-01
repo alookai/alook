@@ -17,10 +17,7 @@ import {
 } from "../../test/messaging-kernel-v2/kernel-fixture.harness"
 import { DaemonGateway } from "../../../daemon/src/auth/daemon-gateway"
 import { OwnerTrustStore, computeOwnerKeyIdSync } from "../../../daemon/src/auth/owner-trust-store"
-import {
-  autoUnblockTaskMarksOnHumanReply,
-  persistAndBroadcastBotTaskUpdate,
-} from "./task-reply-auto-unblock"
+import { autoUnblockTaskMarksOnHumanReply } from "./task-reply-auto-unblock"
 
 function extractBotTaskUpdates(h: KernelHarness) {
   const out: Array<{ userId: string; event: Record<string, unknown> }> = []
@@ -56,6 +53,36 @@ function extractAgentEvents(h: KernelHarness): Array<{
     const cmd = rpc.body as HostCommand | null
     if (cmd && cmd.type === "agent:event") {
       out.push({ machineId: decodeURIComponent(match[1]!), command: cmd })
+    }
+  }
+  return out
+}
+
+function extractAgentWakes(h: KernelHarness): Array<{
+  machineId: string
+  command: Extract<HostCommand, { type: "agent:wake" }>
+}> {
+  const out: Array<{
+    machineId: string
+    command: Extract<HostCommand, { type: "agent:wake" }>
+  }> = []
+  for (const rpc of h.counters.wsDoRpcs) {
+    const single = /^\/community-machine\/by-id\/([^/]+)\/forward-agent-wake$/.exec(rpc.path)
+    if (single) {
+      const cmd = rpc.body as HostCommand | null
+      if (cmd && cmd.type === "agent:wake") {
+        out.push({ machineId: decodeURIComponent(single[1]!), command: cmd })
+      }
+      continue
+    }
+    const batch = /^\/community-machine\/by-id\/([^/]+)\/forward-agent-wake-batch$/.exec(rpc.path)
+    if (batch) {
+      const commands = (rpc.body as { commands?: HostCommand[] } | null)?.commands ?? []
+      for (const cmd of commands) {
+        if (cmd && cmd.type === "agent:wake") {
+          out.push({ machineId: decodeURIComponent(batch[1]!), command: cmd })
+        }
+      }
     }
   }
   return out
@@ -159,58 +186,15 @@ describe("Task Detail reply auto-unblock: end-to-end persistence, broadcast, bot
       },
     })
 
-    // 5. Bot-only system notice delivered to bot-rw on mach-alice via agent:event
-    const agentEvents = extractAgentEvents(h)
-    expect(agentEvents).toHaveLength(1)
-    expect(agentEvents[0]!.machineId).toBe("mach-alice")
-    expect(agentEvents[0]!.command.agentId).toBe("bot-rw")
-    expect(agentEvents[0]!.command.prompt).toContain("[System notice]")
-    expect(agentEvents[0]!.command.prompt).toContain("/Kernel#0001/general#1")
-    expect(agentEvents[0]!.command.prompt).toContain("@Alice#0001")
-    expect(agentEvents[0]!.command.prompt).toContain("running (blocked: false, blockedBy: [])")
-    expect(agentEvents[0]!.command.prompt).not.toContain("msg-pub-root")
-
-    // 5b. Verify daemon-gateway accepts this agent:event under pinned Owner-Auth mode (never rejected as schedule)
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-unblock-gw-"))
-    try {
-      const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519")
-      const spki = publicKey.export({ format: "der", type: "spki" })
-      const rawPub = spki.subarray(spki.length - 32)
-      const pubKey = rawPub.toString("base64url")
-      const keyId = computeOwnerKeyIdSync(rawPub)
-      const nowMs = Date.now()
-      const revUnsigned = {
-        v: 1 as const,
-        ownerUserId: "alice",
-        rev: 0,
-        revokedKeyIds: [] as string[],
-        issuedAt: nowMs - 1_000,
-        expiresAt: nowMs + OWNER_REVOCATION_MAX_TTL_MS - 1_000,
-        issuerKeyId: keyId,
-      }
-      const revList = {
-        ...revUnsigned,
-        issuerSig: crypto
-          .sign(null, Buffer.from(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, revUnsigned), "utf8"), privateKey)
-          .toString("base64url"),
-      }
-      const store = new OwnerTrustStore({ daemonDir: tmpDir, machineId: "mach-alice", now: () => nowMs })
-      store.bootstrap({
-        ownerUserId: "alice",
-        ownerHandle: "Alice#0001",
-        ownerRootPubKey: pubKey,
-        revocationList: revList,
-      })
-      const gw = new DaemonGateway(store)
-      const gated = gw.gateWsCommand(agentEvents[0]!.command)
-      expect(gated.ok).toBe(true)
-      if (gated.ok) {
-        expect(gated.command.prompt).toContain("[SERVER]")
-        expect(gated.command.prompt).toContain("/Kernel#0001/general#1")
-      }
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
-    }
+    // 5. Unified wake: bot-rw is already woken by ch-pub broadcast -> single agent:wake with taskAutoUnblocked, 0 duplicate agent:event!
+    const agentWakes = extractAgentWakes(h).filter((w) => w.command.agentId === "bot-rw")
+    expect(agentWakes).toHaveLength(1)
+    expect(agentWakes[0]!.machineId).toBe("mach-alice")
+    expect(agentWakes[0]!.command.unreadNotice.taskAutoUnblocked).toEqual({
+      taskSeq: 1,
+      remainingBlocked: false,
+    })
+    expect(extractAgentEvents(h)).toHaveLength(0)
 
     // 6. Cross-layer zero-leakage contract: human messages, inbox, unread, notifications have ZERO notice rows
     const channelMsgsRes = await h.callApi("/api/community/channels/ch-pub/messages", {
@@ -333,13 +317,19 @@ describe("Task Detail reply auto-unblock: end-to-end persistence, broadcast, bot
     expect(updates.find((u) => u.event.botId === "bot-rw")?.event.state).toBe("running")
     expect(updates.find((u) => u.event.botId === "bot-co")?.event.state).toBe("blocked")
 
-    const agentEvents = extractAgentEvents(h)
-    expect(agentEvents).toHaveLength(2)
-    const rwNotice = agentEvents.find((e) => e.command.agentId === "bot-rw")
-    const coNotice = agentEvents.find((e) => e.command.agentId === "bot-co")
-    expect(rwNotice?.command.prompt).toContain("running (blocked: false, blockedBy: [])")
-    expect(coNotice?.command.prompt).toContain("still waiting on @Bob#0002 (blocked: true)")
-    expect(agentEvents.find((e) => e.command.agentId === "bot-ro")).toBeUndefined()
+    const multiWakes = extractAgentWakes(h)
+    expect(multiWakes.find((w) => w.command.agentId === "bot-rw")?.command.unreadNotice.taskAutoUnblocked).toEqual({
+      taskSeq: 1,
+      remainingBlocked: false,
+    })
+    expect(multiWakes.find((w) => w.command.agentId === "bot-co")?.command.unreadNotice.taskAutoUnblocked).toEqual({
+      taskSeq: 1,
+      remainingBlocked: true,
+    })
+    expect(extractAgentEvents(h)).toHaveLength(0)
+    expect(
+      multiWakes.find((w) => w.command.agentId === "bot-ro")?.command.unreadNotice.taskAutoUnblocked,
+    ).toBeUndefined()
 
     const waePoint = analyticsPoints.find((p) => p.blobs.includes("task.reply_auto_unblock"))
     expect(waePoint?.blobs).toContain("partial")
@@ -435,7 +425,10 @@ describe("Task Detail reply auto-unblock: end-to-end persistence, broadcast, bot
       blockedBy: [],
     })
     expect(extractBotTaskUpdates(h)[0]?.event.state).toBe("done")
-    expect(extractAgentEvents(h)).toHaveLength(1)
+    expect(
+      extractAgentWakes(h).find((w) => w.command.agentId === "bot-rw")?.command.unreadNotice.taskAutoUnblocked,
+    ).toEqual({ taskSeq: 99, remainingBlocked: false })
+    expect(extractAgentEvents(h)).toHaveLength(0)
   })
 
   it(
@@ -628,7 +621,7 @@ describe("Task Detail reply auto-unblock: end-to-end persistence, broadcast, bot
     }
   })
 
-  it("exposes shared persistAndBroadcastBotTaskUpdate and handles CAS conflict no-op cleanly", async () => {
+  it("handles CAS conflict no-op cleanly without emitting broadcasts or notices", async () => {
     await queries.communityMessageMark.markMessage(h.db, {
       userId: "bot-rw",
       channelId: "ch-pub",
@@ -649,19 +642,193 @@ describe("Task Detail reply auto-unblock: end-to-end persistence, broadcast, bot
     } finally {
       casSpy.mockRestore()
     }
+  })
+
+  it("P0-1: ignores orphan blocked mark for an active owned bot that cannot read the channel (0 mutation/WS/wake)", async () => {
+    // bot-co is an active owned bot of alice, NOT a member of ch-priv (only alice, bob, bot-rw have access).
+    // Seed an orphan blocked mark directly to simulate channel revocation / historical orphan mark.
+    await queries.communityMessageMark.markMessage(h.db, {
+      userId: "bot-co",
+      channelId: "ch-priv",
+      messageId: "msg-priv-1",
+      note: "Orphan mark from revoked private channel",
+      following: true,
+      blocked: true,
+      blockedBy: ["alice"],
+      hold: false,
+    })
 
     h.resetCounters()
-    await persistAndBroadcastBotTaskUpdate(h.db, { db: h.db, env: h.env, executionCtx: h.execCtx }, {
-      ownerUserId: "alice",
-      botId: "bot-rw",
-      channelId: "ch-pub",
-      messageId: "msg-pub-root",
-      kind: "progress",
-      state: "running",
-      note: "Shared helper note",
-      at: "2026-12-20T05:00:00.000Z",
+    const res = await h.callApi("/api/community/channels/ch-priv/messages", {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+      body: JSON.stringify({
+        content: "Private reply",
+        replyToId: "msg-priv-1",
+        nonce: "n_p0_orphan_priv",
+        unblockTaskMessageId: "msg-priv-1",
+      }),
     })
+    expect(res.status).toBe(201)
     await h.flushWaitUntil()
-    expect(extractBotTaskUpdates(h)).toHaveLength(1)
+
+    expect(await queries.communityMessageMark.getMessageMark(h.db, "bot-co", "msg-priv-1")).toMatchObject({
+      blocked: true,
+      blockedBy: ["alice"],
+    })
+    expect(extractBotTaskUpdates(h)).toHaveLength(0)
+    expect(extractAgentEvents(h)).toHaveLength(0)
+    expect(extractAgentWakes(h).filter((w) => w.command.agentId === "bot-co")).toHaveLength(0)
+  })
+
+  it("P1-3: attaches taskAutoUnblocked onto single agent:wake for DM/--ask woken bots and uses next_turn agent:event only for non-woken bots", async () => {
+    // 1. DM Task Detail reply to bot-rw -> single agent:wake carrying taskAutoUnblocked, 0 duplicate agent:event!
+    await queries.communityMessageMark.markMessage(h.db, {
+      userId: "bot-rw",
+      channelId: "ch-dm-abot",
+      messageId: "msg-dm-abot-1",
+      note: "Waiting for DM answer",
+      blocked: true,
+      blockedBy: ["alice"],
+      hold: false,
+    })
+
+    h.resetCounters()
+    const dmRes = await h.callApi("/api/community/channels/ch-dm-abot/messages", {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+      body: JSON.stringify({
+        content: "Yes, proceed in DM",
+        replyToId: "msg-dm-abot-1",
+        nonce: "n_p1_dm_unified",
+        unblockTaskMessageId: "msg-dm-abot-1",
+      }),
+    })
+    expect(dmRes.status).toBe(201)
+    await h.flushWaitUntil()
+
+    expect(await queries.communityMessageMark.getMessageMark(h.db, "bot-rw", "msg-dm-abot-1")).toMatchObject({
+      blocked: false,
+      blockedBy: [],
+    })
+    const dmWakes = extractAgentWakes(h).filter((w) => w.command.agentId === "bot-rw")
+    expect(dmWakes).toHaveLength(1)
+    expect(dmWakes[0]!.command.unreadNotice.taskAutoUnblocked).toEqual({
+      taskSeq: 1,
+      remainingBlocked: false,
+    })
+    expect(extractAgentEvents(h).filter((e) => e.command.agentId === "bot-rw")).toHaveLength(0)
+
+    // 2. Channel --ask / direct-reply to bot-rw's message while bot-co (mentions-only, not woken) also marked it:
+    //    bot-rw gets 1 agent:wake with taskAutoUnblocked + 0 agent:event;
+    //    bot-co gets 1 non-preemptive agent:event (delivery: "next_turn") accepted by DaemonGateway in pinned mode.
+    await queries.communityNotificationSetting.setChannelLevel(h.db, {
+      userId: "bot-co",
+      channelId: "ch-pub",
+      level: "mentions",
+      actorKind: "bot",
+    })
+    const askRes = await h.callApi("/api/community/channels/ref/messages", {
+      method: "POST",
+      headers: h.botHeaders(h.tokens.botRwBearer),
+      body: JSON.stringify({
+        channel: "/Kernel#0001/general",
+        content: { text: "Ready to deploy?" },
+        skipAlignment: true,
+      }),
+    })
+    expect(askRes.status).toBe(200)
+    const askMsg = h.sqlite
+      .prepare("SELECT id, seq FROM community_message WHERE channel_id = 'ch-pub' AND author_id = 'bot-rw' ORDER BY seq DESC LIMIT 1")
+      .get() as { id: string; seq: number }
+
+    await queries.communityMessageMark.markMessage(h.db, {
+      userId: "bot-rw",
+      channelId: "ch-pub",
+      messageId: askMsg.id,
+      note: "Awaiting decision",
+      blocked: true,
+      blockedBy: ["alice"],
+    })
+    await queries.communityMessageMark.markMessage(h.db, {
+      userId: "bot-co",
+      channelId: "ch-pub",
+      messageId: askMsg.id,
+      note: "Co-observer waiting on alice & bob",
+      blocked: true,
+      blockedBy: ["alice", "bob"],
+    })
+
+    h.resetCounters()
+    const replyAskRes = await h.callApi("/api/community/channels/ch-pub/messages", {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+      body: JSON.stringify({
+        content: "Ship it now",
+        replyToId: askMsg.id,
+        nonce: "n_p1_ask_reply",
+        unblockTaskMessageId: askMsg.id,
+      }),
+    })
+    expect(replyAskRes.status).toBe(201)
+    await h.flushWaitUntil()
+
+    const rwAskWakes = extractAgentWakes(h).filter((w) => w.command.agentId === "bot-rw")
+    expect(rwAskWakes).toHaveLength(1)
+    expect(rwAskWakes[0]!.command.unreadNotice.taskAutoUnblocked).toEqual({
+      taskSeq: askMsg.seq,
+      remainingBlocked: false,
+    })
+    expect(extractAgentEvents(h).filter((e) => e.command.agentId === "bot-rw")).toHaveLength(0)
+
+    const coAskEvents = extractAgentEvents(h).filter((e) => e.command.agentId === "bot-co")
+    expect(coAskEvents).toHaveLength(1)
+    expect(coAskEvents[0]!.command.delivery).toBe("next_turn")
+    expect(coAskEvents[0]!.command.prompt).toContain("[System notice]")
+    expect(coAskEvents[0]!.command.prompt).toContain(`/Kernel#0001/general#${askMsg.seq}`)
+    expect(coAskEvents[0]!.command.prompt).toContain("still waiting on @Bob#0002 (blocked: true)")
+
+    // Verify DaemonGateway accepts the non-preemptive agent:event under pinned Owner-Auth mode
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-unblock-gw-"))
+    try {
+      const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519")
+      const spki = publicKey.export({ format: "der", type: "spki" })
+      const rawPub = spki.subarray(spki.length - 32)
+      const pubKey = rawPub.toString("base64url")
+      const keyId = computeOwnerKeyIdSync(rawPub)
+      const nowMs = Date.now()
+      const revUnsigned = {
+        v: 1 as const,
+        ownerUserId: "alice",
+        rev: 0,
+        revokedKeyIds: [] as string[],
+        issuedAt: nowMs - 1_000,
+        expiresAt: nowMs + OWNER_REVOCATION_MAX_TTL_MS - 1_000,
+        issuerKeyId: keyId,
+      }
+      const revList = {
+        ...revUnsigned,
+        issuerSig: crypto
+          .sign(null, Buffer.from(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, revUnsigned), "utf8"), privateKey)
+          .toString("base64url"),
+      }
+      const store = new OwnerTrustStore({ daemonDir: tmpDir, machineId: "mach-alice", now: () => nowMs })
+      store.bootstrap({
+        ownerUserId: "alice",
+        ownerHandle: "Alice#0001",
+        ownerRootPubKey: pubKey,
+        revocationList: revList,
+      })
+      const gw = new DaemonGateway(store)
+      const gated = gw.gateWsCommand(coAskEvents[0]!.command)
+      expect(gated.ok).toBe(true)
+      if (gated.ok) {
+        expect(gated.command.prompt).toContain("[SERVER]")
+        expect(gated.command.prompt).toContain(`/Kernel#0001/general#${askMsg.seq}`)
+        expect(gated.command.delivery).toBe("next_turn")
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
   })
 })

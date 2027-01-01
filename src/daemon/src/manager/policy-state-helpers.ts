@@ -105,11 +105,15 @@ export function drainInbox(agent: AgentState): AgentMsg[] {
     if (m.includeWakeFooter) {
       if (keptUnreadWakeIndex !== -1) {
         const kept = unique[keptUnreadWakeIndex]!;
+        const systemNotice = kept.systemNotice && m.systemNotice && kept.systemNotice !== m.systemNotice
+          ? `${kept.systemNotice}\n${m.systemNotice}`
+          : (m.systemNotice ?? kept.systemNotice);
         unique[keptUnreadWakeIndex] = !isNextTurnDelivery(m) && isNextTurnDelivery(kept)
-          ? m
+          ? { ...m, ...(systemNotice ? { systemNotice } : {}) }
           : {
               ...kept,
               ...(m.unreadLaunchId ? { unreadLaunchId: m.unreadLaunchId } : {}),
+              ...(systemNotice ? { systemNotice } : {}),
             };
         continue;
       }

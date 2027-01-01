@@ -3362,10 +3362,15 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(detailWaitingOn()).toBeTruthy()
     })
 
-    // 2. Pending Promise -> 0ms optimistic clear BEFORE resolve, then resolve keeps unblocked!
+    // 2. Pending Promise -> 0ms optimistic clear BEFORE resolve, then resolve publishes confirmedRow + clears outbox + invalidates!
     let resolveSecond!: (val: unknown) => void
+    let secondNonce = ""
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries")
     sendMessageAsyncMock.mockImplementationOnce(
-      () => new Promise((resolve) => { resolveSecond = resolve }),
+      (args: { nonce?: string }) => {
+        secondNonce = args.nonce ?? ""
+        return new Promise((resolve) => { resolveSecond = resolve })
+      },
     )
     submitComposer(view, "Go ahead confirmed!", /Reply to Alli/i)
     await waitFor(() => {
@@ -3375,12 +3380,154 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     })
 
     await act(async () => {
+      const confirmedMsg = {
+        id: "m_reply_ok",
+        channelId: "ch1",
+        seq: 12,
+        type: "chat" as const,
+        authorId: "owner_1",
+        authorName: "Owner",
+        authorAvatar: "O",
+        content: "Go ahead confirmed!",
+        replyToId: null,
+        attachments: [],
+        createdAt: "2026-12-22T01:05:00.000Z",
+        clientNonce: secondNonce,
+      }
+      registry.collections.messages.utils.writeUpsert(confirmedMsg as never)
+      registry.runtime.messageStream.actions.dispatch(
+        { kind: "channel", id: "ch1", serverId: "s1" },
+        { type: "postAck", nonce: secondNonce, message: confirmedMsg as never },
+      )
       resolveSecond({ message: { id: "m_reply_ok" } })
       await Promise.resolve()
     })
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({
+        queryKey: communityKeys.botTasks(),
+      }))
+    })
     expect(needsYouTab().textContent).toContain("0")
     expect(railGlyph().getAttribute("data-tasks-state")).toBe("running")
-    expect(registry.runtime.messageStream.get().entries.size).toBeGreaterThan(0)
+    invalidateSpy.mockRestore()
+    view.unmount()
+  })
+
+  it(
+    "P1-1 & P1-2: mid-flight snapshot token bump does not revert succeeded unblock, and rapid double-reply resists late #1 failure",
+    async () => {
+    const { client, registry, wrapper } = createTaskEnv()
+    const blockedTask = makeTask({
+      id: "m_race_1",
+      title: "Race-safe unblock",
+      status: "blocked",
+      latestNote: "Waiting on Owner",
+      blockedBy: [{ id: "owner_1", name: "Owner" }],
+      participants: [
+        makeParticipant("b1", "Alli", {
+          status: "blocked",
+          latestNote: "Waiting on Owner",
+          blockedBy: [{ id: "owner_1", name: "Owner" }],
+        }),
+      ],
+    })
+    client.setQueryData(communityKeys.bots(), {
+      bots: [{ id: "b1", name: "Alli", isActive: true }],
+    })
+    client.setQueryData(communityKeys.botTasks(), { tasks: [blockedTask] })
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.includes("/bots/tasks/m_race_1")) {
+        return makeDetailPage(blockedTask, { sourceMessage: makeChatMsg("m_race_1", "Race-safe unblock") })
+      }
+      return client.getQueryData(communityKeys.botTasks()) ?? { tasks: [] }
+    })
+
+    function Harness() {
+      const { tasks } = useBotTasks({ enabled: true, eager: true })
+      return (
+        <div>
+          <BotTasksOverview tasks={tasks} viewerUserId="owner_1" onSelectTask={vi.fn()} />
+          <TaskDetailSheet messageId="m_race_1" open onOpenChange={vi.fn()} />
+        </div>
+      )
+    }
+
+    const view = render(<Harness />, { wrapper })
+    await waitFor(() => expect(view.getByTestId("mock-composer")).toBeTruthy())
+    const needsYouTab = () => view.getByRole("tab", { name: /Needs you/i, hidden: true })
+    expect(needsYouTab().textContent).toContain("1")
+
+    // 1. P1-2 Rapid double-reply: Reply #1 (slow, changes blocked->running) + Reply #2 (fast, succeeds first),
+    //    then Reply #1 fails late -> MUST stay unblocked (Needs you = 0), never revert to blocked!
+    let rejectFirst!: (err: Error) => void
+    let resolveSecond!: (val: unknown) => void
+    let secondNonce = ""
+    sendMessageAsyncMock
+      .mockImplementationOnce(() => new Promise((_res, rej) => { rejectFirst = rej }))
+      .mockImplementationOnce((args: { nonce?: string }) => {
+        secondNonce = args.nonce ?? ""
+        return new Promise((res) => { resolveSecond = res })
+      })
+
+    submitComposer(view, "Slow reply #1", /Reply to Alli/i)
+    await waitFor(() => expect(needsYouTab().textContent).toContain("0"))
+
+    submitComposer(view, "Fast reply #2", /Reply to Alli/i)
+    await waitFor(() => expect(sendMessageAsyncMock).toHaveBeenCalledTimes(2))
+
+    await act(async () => {
+      const confirmedFast = {
+        id: "m_fast_2",
+        channelId: "ch1",
+        seq: 20,
+        type: "chat" as const,
+        authorId: "owner_1",
+        authorName: "Owner",
+        authorAvatar: "O",
+        content: "Fast reply #2",
+        replyToId: null,
+        attachments: [],
+        createdAt: "2026-12-22T01:06:00.000Z",
+        clientNonce: secondNonce,
+      }
+      registry.collections.messages.utils.writeUpsert(confirmedFast as never)
+      registry.runtime.messageStream.actions.dispatch(
+        { kind: "channel", id: "ch1", serverId: "s1" },
+        { type: "postAck", nonce: secondNonce, message: confirmedFast as never },
+      )
+      resolveSecond({ message: { id: "m_fast_2" } })
+      await Promise.resolve()
+    })
+    await act(async () => {
+      rejectFirst(new Error("late failure of reply #1"))
+      await Promise.resolve()
+    })
+    expect(needsYouTab().textContent).toContain("0")
+
+    // 2. P1-1 Mid-flight snapshot-token staleness after send succeeds -> never restore to blocked!
+    client.setQueryData(communityKeys.botTasks(), { tasks: [blockedTask] })
+    await waitFor(() => expect(needsYouTab().textContent).toContain("1"))
+    let resolveStale!: (val: unknown) => void
+    sendMessageAsyncMock.mockImplementationOnce(
+      () => new Promise((res) => { resolveStale = res }),
+    )
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries")
+    submitComposer(view, "Reply during access bump", /Reply to Alli/i)
+    await waitFor(() => expect(needsYouTab().textContent).toContain("0"))
+
+    await act(async () => {
+      // Bump ws accessEpoch right as the server accepts the send, causing assertCommand() to throw in finally()
+      registry.runtime.ws.setState((prev) => ({ ...prev, accessEpoch: prev.accessEpoch + 1 }))
+      resolveStale({ message: { id: "m_stale_ok" } })
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith(expect.objectContaining({
+        queryKey: communityKeys.botTasks(),
+      }))
+    })
+    expect(needsYouTab().textContent).toContain("0")
+    invalidateSpy.mockRestore()
     view.unmount()
   })
 
@@ -3546,29 +3693,32 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(cachedTasks.find((t) => t.messageId === "m_hold_1")?.status).toBe("hold")
     view.unmount()
 
-    // 4. Unit edge cases on optimisticallyUnblockBotTaskForUser (fallback blockedBy & guards)
+    // 4. Unit edge cases on optimisticallyUnblockBotTaskForUser (guards & multi-participant dedup)
     expect(optimisticallyUnblockBotTaskForUser(holdTask, "owner_1")).toBeNull()
     expect(optimisticallyUnblockBotTaskForUser(multiBlockerTask, null)).toBeNull()
     expect(optimisticallyUnblockBotTaskForUser(multiBlockerTask, "stranger")).toBeNull()
-    const fallbackSole = makeTask({
-      id: "m_fb_1",
-      status: "blocked",
-      blockedBy: [{ id: "owner_1", name: "Owner" }],
-      participants: [makeParticipant("b1", "Alli", { status: "blocked" })],
-    })
-    expect(optimisticallyUnblockBotTaskForUser(fallbackSole, "owner_1")).toMatchObject({
-      status: "running",
-      participants: [expect.objectContaining({ botId: "b1", status: "running" })],
-    })
-    const fallbackMulti = makeTask({
-      id: "m_fb_2",
+    const multiParticipantTask = makeTask({
+      id: "m_mp_1",
       status: "blocked",
       blockedBy: [{ id: "owner_1", name: "Owner" }, { id: "other_1", name: "Jordan" }],
-      participants: [makeParticipant("b1", "Alli", { status: "blocked" })],
+      participants: [
+        makeParticipant("b1", "Alli", {
+          status: "blocked",
+          blockedBy: [{ id: "owner_1", name: "Owner" }, { id: "other_1", name: "Jordan" }],
+        }),
+        makeParticipant("b2", "Maia", {
+          status: "blocked",
+          blockedBy: [{ id: "other_1", name: "Jordan" }],
+        }),
+      ],
     })
-    expect(optimisticallyUnblockBotTaskForUser(fallbackMulti, "owner_1")).toMatchObject({
+    expect(optimisticallyUnblockBotTaskForUser(multiParticipantTask, "owner_1")).toMatchObject({
       status: "blocked",
       blockedBy: [{ id: "other_1", name: "Jordan" }],
+      participants: [
+        expect.objectContaining({ botId: "b1", status: "blocked", blockedBy: [{ id: "other_1", name: "Jordan" }] }),
+        expect.objectContaining({ botId: "b2", status: "blocked", blockedBy: [{ id: "other_1", name: "Jordan" }] }),
+      ],
     })
   })
 })

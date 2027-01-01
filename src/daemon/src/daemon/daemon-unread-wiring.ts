@@ -624,6 +624,24 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
         deps.inboxAckBeacons.consumeAcknowledgedCursors(agentId, newlyAckedCursors);
       }
       if (formatted.kind === "empty") {
+        if (message.systemNotice) {
+          return {
+            kind: "deliver",
+            text: message.systemNotice,
+            includeWakeFooter: false,
+            onAccepted: () => {
+              if (isCurrentEpoch()) {
+                deps.getChannel()?.recordAccepted(agentId, epoch, {
+                  truncated: false,
+                  launchId,
+                  dirtyVersion: pullToken?.dirtyVersion,
+                });
+              }
+            },
+            onReturned: onUnacceptedDrop,
+            onRejected: onUnacceptedDrop,
+          };
+        }
         return {
           kind: "skip",
           onSkipped: () => {
@@ -637,7 +655,7 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
         : [];
       return {
         kind: "deliver",
-        text: formatted.text,
+        text: message.systemNotice ? `${formatted.text}\n\n${message.systemNotice}` : formatted.text,
         includeWakeFooter: false,
         inlinedMessages: formatted.inlinedMessages,
         onAccepted: () => {
