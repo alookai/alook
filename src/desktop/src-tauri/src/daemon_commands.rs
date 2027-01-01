@@ -97,6 +97,8 @@ pub struct CommandResult {
     pub busy: bool,
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_timing: Option<crate::daemon_coordinator::DaemonStartupBootTiming>,
@@ -107,14 +109,78 @@ pub struct CommandResult {
 }
 
 #[cfg(desktop)]
-impl CommandResult {
-    fn new(status: &str, success: bool, busy: bool, message: impl Into<String>, machine_id: Option<String>, boot_timing: Option<crate::daemon_coordinator::DaemonStartupBootTiming>, failure_stage: Option<String>, credential_delivered: bool) -> Self {
-        Self { status: status.into(), success, busy, message: message.into(), machine_id, boot_timing, failure_stage, credential_delivered }
+fn error_code_for_pair_stage(stage: Option<&str>) -> &'static str {
+    match stage {
+        Some("data_dir_unavailable") => "data_dir_unavailable",
+        Some("account_changed") => "account_switched",
+        Some(s) if s.contains("timeout") => "pair_timeout",
+        _ => "daemon_pair_failed",
     }
-    fn started(msg: impl Into<String>, id: Option<String>, bt: Option<crate::daemon_coordinator::DaemonStartupBootTiming>) -> Self { Self::new("started", true, false, msg, id, bt, None, false) }
-    fn busy(msg: impl Into<String>) -> Self { Self::new("busy", false, true, msg, None, None, Some("busy".into()), false) }
-    fn cancelled(msg: impl Into<String>) -> Self { Self::new("cancelled", false, false, msg, None, None, Some("cancelled".into()), false) }
-    fn failed(msg: impl Into<String>, stage: Option<String>, delivered: bool) -> Self { Self::new("failed", false, false, msg, None, None, stage, delivered) }
+}
+
+#[cfg(desktop)]
+impl CommandResult {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        status: &str,
+        success: bool,
+        busy: bool,
+        message: impl Into<String>,
+        error_code: Option<String>,
+        machine_id: Option<String>,
+        boot_timing: Option<crate::daemon_coordinator::DaemonStartupBootTiming>,
+        failure_stage: Option<String>,
+        credential_delivered: bool,
+    ) -> Self {
+        Self {
+            status: status.into(),
+            success,
+            busy,
+            message: message.into(),
+            error_code,
+            machine_id,
+            boot_timing,
+            failure_stage,
+            credential_delivered,
+        }
+    }
+    fn started(
+        msg: impl Into<String>,
+        id: Option<String>,
+        bt: Option<crate::daemon_coordinator::DaemonStartupBootTiming>,
+    ) -> Self {
+        Self::new("started", true, false, msg, None, id, bt, None, false)
+    }
+    fn busy(msg: impl Into<String>) -> Self {
+        Self::new(
+            "busy",
+            false,
+            true,
+            msg,
+            Some("daemon_busy".into()),
+            None,
+            None,
+            Some("busy".into()),
+            false,
+        )
+    }
+    fn cancelled(msg: impl Into<String>) -> Self {
+        Self::new(
+            "cancelled",
+            false,
+            false,
+            msg,
+            Some("cancelled".into()),
+            None,
+            None,
+            Some("cancelled".into()),
+            false,
+        )
+    }
+    fn failed(msg: impl Into<String>, stage: Option<String>, delivered: bool) -> Self {
+        let code = error_code_for_pair_stage(stage.as_deref()).to_string();
+        Self::new("failed", false, false, msg, Some(code), None, None, stage, delivered)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -2145,19 +2211,55 @@ fn report_daemon_capability_telemetry(cap: &DaemonRuntimeCapability, started: In
 }
 
 #[cfg(desktop)]
-fn classify_daemon_pair_telemetry(result: &Result<CommandResult, String>) -> Option<(&'static str, Option<&str>)> {
+fn map_daemon_ipc_error(message: impl Into<String>) -> crate::ipc_error::TauriCommandError {
+    let msg = message.into();
+    if msg == "untrusted_caller" {
+        return crate::ipc_error::TauriCommandError::new("untrusted_caller", "Caller is not trusted");
+    }
+    let lower = msg.to_ascii_lowercase();
+    let code = if msg.starts_with("[account_switched]")
+        || lower.contains("active account")
+        || lower.contains("account changed")
+    {
+        "account_switched"
+    } else if msg == "Alook local data folder is unavailable." {
+        "data_dir_unavailable"
+    } else if lower.contains("timed out") {
+        "pair_timeout"
+    } else if lower.contains("machine key") || lower.contains("pair token") {
+        "invalid_pair_token"
+    } else if lower.contains("machine identity") || lower.contains("machine id") {
+        "invalid_machine_id"
+    } else {
+        "daemon_pair_failed"
+    };
+    crate::ipc_error::TauriCommandError::new(code, msg)
+}
+
+#[cfg(desktop)]
+fn classify_daemon_pair_telemetry(
+    result: &Result<CommandResult, crate::ipc_error::TauriCommandError>,
+) -> Option<(&'static str, Option<&str>)> {
     match result {
         Ok(cmd) if cmd.busy => None,
         Ok(cmd) if cmd.success => Some(("ok", None)),
         Ok(cmd) if cmd.status == "cancelled" => Some(("cancelled", None)),
-        Ok(cmd) => { let c = cmd.failure_stage.as_deref().unwrap_or("pair_failed"); Some((if c.contains("timeout") { "timeout" } else { "error" }, Some(c))) }
-        Err(err) if err.to_ascii_lowercase().contains("timed out") => Some(("timeout", Some("pair_timeout"))),
+        Ok(cmd) => {
+            let c = cmd.failure_stage.as_deref().unwrap_or("pair_failed");
+            Some((if c.contains("timeout") { "timeout" } else { "error" }, Some(c)))
+        }
+        Err(err) if err.code == "pair_timeout" || err.message.to_ascii_lowercase().contains("timed out") => {
+            Some(("timeout", Some("pair_timeout")))
+        }
         Err(_) => Some(("error", Some("pair_failed"))),
     }
 }
 
 #[cfg(desktop)]
-fn report_daemon_pair_telemetry(result: &Result<CommandResult, String>, started: Instant) {
+fn report_daemon_pair_telemetry(
+    result: &Result<CommandResult, crate::ipc_error::TauriCommandError>,
+    started: Instant,
+) {
     let Some((outcome, code)) = classify_daemon_pair_telemetry(result) else {
         return;
     };
@@ -2168,7 +2270,7 @@ fn report_daemon_pair_telemetry(result: &Result<CommandResult, String>, started:
 #[tauri::command]
 pub async fn daemon_runtime_capability(
     window: tauri::WebviewWindow,
-) -> Result<DaemonRuntimeCapability, String> {
+) -> Result<DaemonRuntimeCapability, crate::ipc_error::TauriCommandError> {
     crate::native_command_guard::guard(&window)?;
     let started = Instant::now();
     if !crate::app_origin::is_dev_mode() {
@@ -2203,7 +2305,27 @@ pub async fn daemon_pair(
     expected_owner_user_id: Option<String>,
     auth_generation: Option<u64>,
     coordinator: tauri::State<'_, crate::daemon_coordinator::DaemonCoordinatorState>,
-) -> Result<CommandResult, String> {
+) -> Result<CommandResult, crate::ipc_error::TauriCommandError> {
+    daemon_pair_inner(
+        window,
+        machine_key,
+        machine_id,
+        expected_owner_user_id,
+        auth_generation,
+        coordinator,
+    )
+    .await
+}
+
+#[cfg(desktop)]
+async fn daemon_pair_inner(
+    window: tauri::WebviewWindow,
+    machine_key: String,
+    machine_id: Option<String>,
+    expected_owner_user_id: Option<String>,
+    auth_generation: Option<u64>,
+    coordinator: tauri::State<'_, crate::daemon_coordinator::DaemonCoordinatorState>,
+) -> Result<CommandResult, crate::ipc_error::TauriCommandError> {
     use zeroize::{Zeroize, Zeroizing};
 
     let machine_key = Zeroizing::new(machine_key);
@@ -2211,7 +2333,8 @@ pub async fn daemon_pair(
     let (owner, auth_gen) = crate::local_bridge::require_matching_active_account_snapshot(
         expected_owner_user_id.as_deref(),
         auth_generation,
-    )?;
+    )
+    .map_err(map_daemon_ipc_error)?;
     let Some(_pair_guard) = DaemonPairGuard::acquire(&DAEMON_PAIR_IN_FLIGHT) else {
         return Ok(CommandResult::busy(
             "A connection request is already in progress.",
@@ -2329,8 +2452,9 @@ pub async fn daemon_pair(
         ))
     }
     }.await;
-    report_daemon_pair_telemetry(&result, started);
-    result
+    let mapped = result.map_err(map_daemon_ipc_error);
+    report_daemon_pair_telemetry(&mapped, started);
+    mapped
 }
 
 #[cfg(all(test, desktop))]
@@ -2340,12 +2464,61 @@ mod tests {
     #[test]
     fn classifies_daemon_pair_telemetry_outcomes() {
         assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::busy("busy"))), None);
-        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::started("ok", None, None))), Some(("ok", None)));
-        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::cancelled("cancelled"))), Some(("cancelled", None)));
-        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::failed("fail", Some("startup_timeout".into()), false))), Some(("timeout", Some("startup_timeout"))));
-        assert_eq!(classify_daemon_pair_telemetry(&Ok(CommandResult::failed("fail", Some("runtime_launch".into()), true))), Some(("error", Some("runtime_launch"))));
-        assert_eq!(classify_daemon_pair_telemetry(&Err("command timed out".into())), Some(("timeout", Some("pair_timeout"))));
-        assert_eq!(classify_daemon_pair_telemetry(&Err("boom".into())), Some(("error", Some("pair_failed"))));
+        assert_eq!(
+            classify_daemon_pair_telemetry(&Ok(CommandResult::started("ok", None, None))),
+            Some(("ok", None))
+        );
+        assert_eq!(
+            classify_daemon_pair_telemetry(&Ok(CommandResult::cancelled("cancelled"))),
+            Some(("cancelled", None))
+        );
+        assert_eq!(
+            classify_daemon_pair_telemetry(&Ok(CommandResult::failed(
+                "fail",
+                Some("startup_timeout".into()),
+                false,
+            ))),
+            Some(("timeout", Some("startup_timeout")))
+        );
+        assert_eq!(
+            classify_daemon_pair_telemetry(&Ok(CommandResult::failed(
+                "fail",
+                Some("runtime_launch".into()),
+                true,
+            ))),
+            Some(("error", Some("runtime_launch")))
+        );
+        assert_eq!(
+            classify_daemon_pair_telemetry(&Err(map_daemon_ipc_error("command timed out"))),
+            Some(("timeout", Some("pair_timeout")))
+        );
+        assert_eq!(
+            classify_daemon_pair_telemetry(&Err(map_daemon_ipc_error("boom"))),
+            Some(("error", Some("pair_failed")))
+        );
+    }
+
+    #[test]
+    fn serializes_command_result_error_code_omitting_none_and_preserving_message() {
+        let started = serde_json::to_value(CommandResult::started("Connected.", None, None)).unwrap();
+        assert!(started.get("errorCode").is_none());
+        assert_eq!(started["message"], "Connected.");
+
+        let busy = serde_json::to_value(CommandResult::busy("Already pairing.")).unwrap();
+        assert_eq!(busy["errorCode"], "daemon_busy");
+        assert_eq!(busy["message"], "Already pairing.");
+
+        let cancelled = serde_json::to_value(CommandResult::cancelled("Cancelled.")).unwrap();
+        assert_eq!(cancelled["errorCode"], "cancelled");
+
+        let timeout = serde_json::to_value(CommandResult::failed(
+            "Timed out.",
+            Some("startup_timeout".into()),
+            false,
+        ))
+        .unwrap();
+        assert_eq!(timeout["errorCode"], "pair_timeout");
+        assert_eq!(timeout["message"], "Timed out.");
     }
 
     #[test]

@@ -6,6 +6,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef } from "react"
 import { toastApiError } from "@/lib/api/client"
 import { reportClientError } from "@/lib/client-errors"
+import { formatTauriCommandError } from "@/lib/community/native-error-messages"
 import {
   defaultDesktopAutostartController,
   type DesktopAutostartController,
@@ -93,7 +94,7 @@ export function useDesktopAutostart({
         boundary: "desktop_autostart_set_enabled",
         code: "autostart_toggle_failed",
       })
-      toastApiError(null, m.community_settings_startup_update_error())
+      toastApiError(null, formatTauriCommandError(error) ?? m.community_settings_startup_update_error())
     },
     onSettled: () => {
       inFlightRef.current = false
@@ -108,7 +109,10 @@ export function useDesktopAutostart({
         boundary: "desktop_autostart_open_settings",
         code: "autostart_open_settings_failed",
       })
-      toastApiError(null, m.community_settings_startup_open_settings_error())
+      toastApiError(
+        null,
+        formatTauriCommandError(error) ?? m.community_settings_startup_open_settings_error(),
+      )
     },
     onSettled: () => {
       openingRef.current = false

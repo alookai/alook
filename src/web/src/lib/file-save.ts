@@ -2,6 +2,7 @@ import * as m from "#paraglide/messages"
 import { isTauri, tauriInvoke } from "@alook/shared"
 import { hasAccountDeletionAuthTransition, redirectToSignIn } from "./api/client"
 import { parseTauriCommandError, type ParsedTauriCommandError } from "./community/native-error"
+import { formatTauriCommandErrorCode } from "./community/native-error-messages"
 import { ApiError, UnauthorizedError } from "./errors"
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "./session-account"
 
@@ -83,6 +84,8 @@ function normalizedError(error: unknown): FileSaveResult {
   if (token === "invalid_request") {
     return { status: "error", code: "invalid_request", message: m.community_messages_transfer_save_file_error() }
   }
+  const localized = formatTauriCommandErrorCode(token)
+  if (localized) return { status: "error", message: localized }
   return { status: "error", message: m.community_messages_transfer_save_file_error() }
 }
 

@@ -443,13 +443,24 @@ fn report_permissions_telemetry(
     );
 }
 
+use crate::ipc_error::TauriCommandError;
+
 #[tauri::command]
-pub async fn computer_permissions_status(window: WebviewWindow) -> Result<ComputerPermissionsStatus, String> {
-    crate::native_command_guard::guard(&window).map_err(|e| e.to_string())?;
+pub async fn computer_permissions_status(
+    window: WebviewWindow,
+) -> Result<ComputerPermissionsStatus, TauriCommandError> {
+    crate::native_command_guard::guard(&window)
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     let started = std::time::Instant::now();
     let result = tauri::async_runtime::spawn_blocking(read_macos_permissions_status)
         .await
-        .map_err(|_| "Could not check permissions right now.".to_string())?;
+        .map_err(|_| {
+            TauriCommandError::new(
+                "permissions_check_failed",
+                "Could not check permissions right now.",
+            )
+        })?
+        .map_err(|msg| TauriCommandError::new("permissions_check_failed", msg));
     match &result {
         Ok(s) if s.supported => {
             let (o, c) = permissions_telemetry_code(s);
@@ -466,8 +477,9 @@ pub async fn computer_permissions_status(window: WebviewWindow) -> Result<Comput
 pub async fn computer_permissions_open_settings(
     window: WebviewWindow,
     permission: String,
-) -> Result<(), String> {
-    crate::native_command_guard::guard(&window).map_err(|e| e.to_string())?;
+) -> Result<(), TauriCommandError> {
+    crate::native_command_guard::guard(&window)
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     #[cfg(target_os = "macos")]
     {
         let started = std::time::Instant::now();
@@ -475,7 +487,10 @@ pub async fn computer_permissions_open_settings(
         let target = open_settings_telemetry_target(&normalized);
         let Some(url) = system_settings_url_for_permission(&normalized) else {
             report_permissions_telemetry(target, "error", Some("invalid_permission"), started);
-            return Err("Unsupported permission setting.".to_string());
+            return Err(TauriCommandError::new(
+                "invalid_permission",
+                "Unsupported permission setting.",
+            ));
         };
         let result = tauri::async_runtime::spawn_blocking(move || {
             prompt_macos_permission_best_effort(&normalized);
@@ -483,15 +498,28 @@ pub async fn computer_permissions_open_settings(
             cmd.arg(url);
             let (status, _) =
                 run_command_with_timeout(&mut cmd, std::time::Duration::from_secs(5), false)
-                    .ok_or_else(|| "Could not open System Settings.".to_string())?;
+                    .ok_or_else(|| {
+                        TauriCommandError::new(
+                            "permissions_open_settings_failed",
+                            "Could not open System Settings.",
+                        )
+                    })?;
             if status.success() {
                 Ok(())
             } else {
-                Err("Could not open System Settings.".to_string())
+                Err(TauriCommandError::new(
+                    "permissions_open_settings_failed",
+                    "Could not open System Settings.",
+                ))
             }
         })
         .await
-        .map_err(|_| "Could not open System Settings.".to_string())
+        .map_err(|_| {
+            TauriCommandError::new(
+                "permissions_open_settings_failed",
+                "Could not open System Settings.",
+            )
+        })
         .and_then(|inner| inner);
         match &result {
             Ok(()) => report_permissions_telemetry(target, "ok", None, started),
@@ -502,7 +530,10 @@ pub async fn computer_permissions_open_settings(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = permission;
-        Err("Computer Use permissions are only managed here on macOS.".to_string())
+        Err(TauriCommandError::new(
+            "permissions_unsupported_platform",
+            "Computer Use permissions are only managed here on macOS.",
+        ))
     }
 }
 
@@ -510,8 +541,9 @@ pub async fn computer_permissions_open_settings(
 #[cfg_attr(target_os = "macos", allow(clippy::disallowed_methods))]
 pub async fn computer_permissions_reset(
     window: WebviewWindow,
-) -> Result<ComputerPermissionsStatus, String> {
-    crate::native_command_guard::guard(&window).map_err(|e| e.to_string())?;
+) -> Result<ComputerPermissionsStatus, TauriCommandError> {
+    crate::native_command_guard::guard(&window)
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     #[cfg(target_os = "macos")]
     {
         let started = std::time::Instant::now();
@@ -523,15 +555,26 @@ pub async fn computer_permissions_reset(
                 cmd.args(["reset", service, bundle_id]);
                 let (status, stderr) =
                     run_command_with_timeout(&mut cmd, std::time::Duration::from_secs(5), true)
-                        .ok_or_else(|| "Could not reset permissions.".to_string())?;
+                        .ok_or_else(|| {
+                            TauriCommandError::new(
+                                "permissions_reset_failed",
+                                "Could not reset permissions.",
+                            )
+                        })?;
                 if !status.success() && !is_benign_tccutil_missing_entry(&stderr) {
-                    return Err("Could not reset permissions.".to_string());
+                    return Err(TauriCommandError::new(
+                        "permissions_reset_failed",
+                        "Could not reset permissions.",
+                    ));
                 }
             }
             read_macos_permissions_status_unlocked(helper_bin.as_deref(), Some("accessibility"))
+                .map_err(|msg| TauriCommandError::new("permissions_check_failed", msg))
         })
         .await
-        .map_err(|_| "Could not reset permissions.".to_string())
+        .map_err(|_| {
+            TauriCommandError::new("permissions_reset_failed", "Could not reset permissions.")
+        })
         .and_then(|inner| inner);
         match &result {
             Ok(_) => report_permissions_telemetry("reset", "ok", None, started),
@@ -541,7 +584,10 @@ pub async fn computer_permissions_reset(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Err("Computer Use permissions are only managed here on macOS.".to_string())
+        Err(TauriCommandError::new(
+            "permissions_unsupported_platform",
+            "Computer Use permissions are only managed here on macOS.",
+        ))
     }
 }
 

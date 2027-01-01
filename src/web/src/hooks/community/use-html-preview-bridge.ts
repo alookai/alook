@@ -6,7 +6,8 @@ import {
   parseHtmlPreviewSelectionPayload,
   type IframeSelectionReport,
 } from "@/lib/community/messages/message-selection-quote"
-import { isOutdatedNativeError } from "@/lib/community/native-error"
+import { isOutdatedNativeError, parseTauriCommandError } from "@/lib/community/native-error"
+import { formatTauriCommandError } from "@/lib/community/native-error-messages"
 import { readComputedEmbedTheme } from "@/lib/theme/embed-theme"
 import { THEME_PACK_CHANGE_EVENT, type ThemePackId } from "@/lib/theme/registry"
 import { isThemeViewTransitionActive } from "@/lib/theme/registry-core"
@@ -675,9 +676,10 @@ export type LocalPreviewSession = {
 type LocalPreviewState = {
   status: "idle" | "loading" | "ready" | "error"
   session: LocalPreviewSession | null
+  errorMessage?: string | null
 }
-const IDLE_LOCAL: LocalPreviewState = { status: "idle", session: null }
-const LOADING_LOCAL: LocalPreviewState = { status: "loading", session: null }
+const IDLE_LOCAL: LocalPreviewState = { status: "idle", session: null, errorMessage: null }
+const LOADING_LOCAL: LocalPreviewState = { status: "loading", session: null, errorMessage: null }
 const closeLocal = (sessionId: string) =>
   void tauriInvoke<void>("local_preview_close", { sessionId }).catch(() => undefined)
 
@@ -704,7 +706,7 @@ export function useLocalPreviewSession(
         if (cancelled) return closeLocal(session.sessionId)
         activeSessionId = session.sessionId
         track("ok")
-        setSettled({ key: requestKey, state: { status: "ready", session } })
+        setSettled({ key: requestKey, state: { status: "ready", session, errorMessage: null } })
       },
       (error: unknown) => {
         if (cancelled) return
@@ -713,8 +715,12 @@ export function useLocalPreviewSession(
           onUnsupportedRef.current()
           return
         }
-        track("error", "open_failed")
-        setSettled({ key: requestKey, state: { status: "error", session: null } })
+        const parsed = parseTauriCommandError(error)
+        track("error", parsed.code ?? "open_failed")
+        setSettled({
+          key: requestKey,
+          state: { status: "error", session: null, errorMessage: formatTauriCommandError(error) },
+        })
       },
     )
     return () => {

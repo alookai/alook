@@ -706,8 +706,43 @@ pub struct OwnerSyncDaemonRequest {
     primary_device_label: Option<String>,
 }
 
+fn map_owner_auth_error(
+    err: String,
+    default_code: &'static str,
+) -> crate::ipc_error::TauriCommandError {
+    if err == "untrusted_caller" {
+        return crate::ipc_error::TauriCommandError::new("untrusted_caller", "Caller is not trusted");
+    }
+    if let Some(rest) = err.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            let tag = &rest[..end];
+            if !tag.is_empty()
+                && tag
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            {
+                let code = tag.to_string();
+                return crate::ipc_error::TauriCommandError::new(code, err);
+            }
+        }
+    }
+    if err.starts_with("invalid deviceKeyId") || err.starts_with("unsupported local daemon sync mode") {
+        return crate::ipc_error::TauriCommandError::new("invalid_request", err);
+    }
+    crate::ipc_error::TauriCommandError::new(default_code, err)
+}
+
 #[tauri::command]
 pub async fn owner_auth_get_state(
+    window: WebviewWindow,
+    primary_device_label: Option<String>,
+) -> Result<Option<OwnerStateSnapshot>, crate::ipc_error::TauriCommandError> {
+    owner_auth_get_state_inner(window, primary_device_label)
+        .await
+        .map_err(|err| map_owner_auth_error(err, "ipc_failed"))
+}
+
+async fn owner_auth_get_state_inner(
     window: WebviewWindow, primary_device_label: Option<String>,
 ) -> Result<Option<OwnerStateSnapshot>, String> {
     let ctx = CmdCtx::guard(&window)?;
@@ -739,6 +774,15 @@ where
 
 #[tauri::command]
 pub async fn owner_auth_sign(
+    window: WebviewWindow,
+    request: OwnerSignRequest,
+) -> Result<Option<OwnerAuthEnvelope>, crate::ipc_error::TauriCommandError> {
+    owner_auth_sign_inner(window, request)
+        .await
+        .map_err(|err| map_owner_auth_error(err, "sign_failed"))
+}
+
+async fn owner_auth_sign_inner(
     window: WebviewWindow, request: OwnerSignRequest,
 ) -> Result<Option<OwnerAuthEnvelope>, String> {
     let ctx = CmdCtx::guard(&window)?;
@@ -772,7 +816,18 @@ pub async fn owner_auth_sign(
 }
 
 #[tauri::command]
-pub async fn owner_auth_pairing(window: WebviewWindow, request: OwnerPairingRequest) -> Result<Value, String> {
+pub async fn owner_auth_pairing(
+    window: WebviewWindow,
+    request: OwnerPairingRequest,
+) -> Result<Value, crate::ipc_error::TauriCommandError> {
+    owner_auth_pairing_inner(window, request)
+        .await
+        .map_err(|err| map_owner_auth_error(err, "ipc_failed"))
+}
+
+async fn owner_auth_pairing_inner(
+    window: WebviewWindow, request: OwnerPairingRequest,
+) -> Result<Value, String> {
     let ctx = CmdCtx::guard(&window)?;
     match request {
         OwnerPairingRequest::StartPairing {
@@ -880,6 +935,15 @@ async fn sync_daemon_for_ctx(
 
 #[tauri::command]
 pub async fn owner_auth_sync_local_daemon(
+    window: WebviewWindow,
+    request: OwnerSyncDaemonRequest,
+) -> Result<OwnerTrustBridgeResult, crate::ipc_error::TauriCommandError> {
+    owner_auth_sync_local_daemon_inner(window, request)
+        .await
+        .map_err(|err| map_owner_auth_error(err, "bridge_bootstrap_failed"))
+}
+
+async fn owner_auth_sync_local_daemon_inner(
     window: WebviewWindow, request: OwnerSyncDaemonRequest,
 ) -> Result<OwnerTrustBridgeResult, String> {
     let ctx = CmdCtx::guard(&window)?;

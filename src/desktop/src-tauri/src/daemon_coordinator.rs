@@ -3136,7 +3136,7 @@ pub(crate) async fn run_managed_daemon_command(
 pub async fn desktop_set_active_account(
     window: WebviewWindow,
     user_id: Option<String>,
-) -> Result<u64, String> {
+) -> Result<u64, crate::ipc_error::TauriCommandError> {
     crate::native_command_guard::guard(&window)?;
     crate::local_preview_proxy::close_all(window.app_handle());
     crate::ssh_remote_pair::retire(window.app_handle());
@@ -3153,9 +3153,11 @@ pub fn desktop_runtime_boot_listen(
     window: WebviewWindow,
     channel: Channel<DesktopRuntimeBootSnapshot>,
     coordinator: State<'_, DaemonCoordinatorState>,
-) -> Result<DesktopRuntimeBootListenResult, String> {
+) -> Result<DesktopRuntimeBootListenResult, crate::ipc_error::TauriCommandError> {
     crate::native_command_guard::guard(&window)?;
-    coordinator.listen_boot(channel)
+    coordinator
+        .listen_boot(channel)
+        .map_err(|msg| crate::ipc_error::TauriCommandError::new("boot_state_unavailable", msg))
 }
 
 #[tauri::command]
@@ -3163,24 +3165,28 @@ pub fn desktop_runtime_boot_unlisten(
     window: WebviewWindow,
     registration_id: u64,
     coordinator: State<'_, DaemonCoordinatorState>,
-) -> Result<(), String> {
+) -> Result<(), crate::ipc_error::TauriCommandError> {
     crate::native_command_guard::guard(&window)?;
-    coordinator.unlisten_boot(registration_id)
+    coordinator
+        .unlisten_boot(registration_id)
+        .map_err(|msg| crate::ipc_error::TauriCommandError::new("boot_state_unavailable", msg))
 }
 
 #[tauri::command]
 pub fn desktop_runtime_boot_status(
     window: WebviewWindow,
     coordinator: State<'_, DaemonCoordinatorState>,
-) -> Result<DesktopRuntimeBootSnapshot, String> {
+) -> Result<DesktopRuntimeBootSnapshot, crate::ipc_error::TauriCommandError> {
     crate::native_command_guard::guard(&window)?;
     Ok(coordinator.boot_snapshot())
 }
 
 #[tauri::command]
 pub async fn desktop_runtime_boot_retry(
-    window: WebviewWindow, app: AppHandle, coordinator: State<'_, DaemonCoordinatorState>,
-) -> Result<DesktopRuntimeBootSnapshot, String> {
+    window: WebviewWindow,
+    app: AppHandle,
+    coordinator: State<'_, DaemonCoordinatorState>,
+) -> Result<DesktopRuntimeBootSnapshot, crate::ipc_error::TauriCommandError> {
     crate::native_command_guard::guard(&window)?;
     let force_in_dev = std::env::var(FORCE_STARTUP_PREWARM_ENV).ok().is_some_and(|raw| raw.trim() == "1");
     if crate::app_origin::is_dev_mode() && !force_in_dev {
@@ -3219,7 +3225,12 @@ pub async fn desktop_runtime_boot_retry(
         }
         DaemonRuntimeResolution::NeedsInstall => {}
     }
-    let Some(managed_root) = managed_root else { return Err("Alook managed runtime folder is unavailable.".into()) };
+    let Some(managed_root) = managed_root else {
+        return Err(crate::ipc_error::TauriCommandError::new(
+            "managed_runtime_unavailable",
+            "Alook managed runtime folder is unavailable.",
+        ));
+    };
     let current = coordinator.boot_snapshot();
     if matches!(current.phase, DesktopRuntimeBootPhase::Downloading | DesktopRuntimeBootPhase::Verifying) {
         return Ok(current);
@@ -3239,19 +3250,32 @@ pub async fn desktop_runtime_boot_retry(
 #[tauri::command]
 pub async fn daemon_auto_pair_eligibility(
     window: WebviewWindow,
-) -> Result<AutoPairEligibility, String> {
+) -> Result<AutoPairEligibility, crate::ipc_error::TauriCommandError> {
     crate::native_command_guard::guard(&window)?;
-    let owner_user_id = active_account_user_id()
-        .ok_or_else(|| "active desktop account is required for auto-pair".to_string())?;
-    let data_dir = resolve_daemon_data_dir()
-        .ok_or_else(|| "Alook local data folder is unavailable.".to_string())?;
+    let owner_user_id = active_account_user_id().ok_or_else(|| {
+        crate::ipc_error::TauriCommandError::new(
+            "active_account_required",
+            "active desktop account is required for auto-pair",
+        )
+    })?;
+    let data_dir = resolve_daemon_data_dir().ok_or_else(|| {
+        crate::ipc_error::TauriCommandError::new(
+            "data_dir_unavailable",
+            "Alook local data folder is unavailable.",
+        )
+    })?;
     let (server_url, ws_url) = crate::app_origin::daemon_endpoints(crate::app_origin::is_dev_mode());
 
     tauri::async_runtime::spawn_blocking(move || {
         evaluate_auto_pair_eligibility_in(&data_dir, &owner_user_id, server_url, ws_url)
     })
     .await
-    .map_err(|err| format!("auto-pair eligibility check failed: {err}"))
+    .map_err(|err| {
+        crate::ipc_error::TauriCommandError::new(
+            "auto_pair_check_failed",
+            format!("auto-pair eligibility check failed: {err}"),
+        )
+    })
 }
 
 #[cfg(test)]

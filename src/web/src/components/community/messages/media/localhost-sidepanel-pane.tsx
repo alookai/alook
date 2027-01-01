@@ -168,7 +168,7 @@ export function LocalhostSidepanelPane({
           )}
           {confirmed && preview.status === "error" && (
             <div role="alert" className={`${CENTER_CLS} gap-2 p-4 text-sm text-muted-foreground`}>
-              <span>{community_messages_local_preview_unreachable()}</span>
+              <span>{preview.errorMessage ?? community_messages_local_preview_unreachable()}</span>
               <div className="flex items-center gap-2">
                 <Button type="button" variant="outline" size="sm" onClick={() => setAttempt((p) => p + 1)}>
                   {common_action_retry()}

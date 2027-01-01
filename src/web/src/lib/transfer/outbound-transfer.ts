@@ -17,6 +17,7 @@ import {
 } from "@/lib/community/media/share-image-export"
 import { copyMobileShareImage, saveMobileShareImage } from "@/lib/community/media/mobile-share-image"
 import { parseTauriCommandError } from "@/lib/community/native-error"
+import { formatTauriCommandErrorCode } from "@/lib/community/native-error-messages"
 import { getTransferCapabilities, probeMobileTransferCapabilities } from "./capabilities"
 
 export type MediaTransferSource =
@@ -298,6 +299,10 @@ export async function shareOutText(
       if (token === "cancelled") return { status: "cancelled" }
       if (token === "busy") {
         return { status: "error", code: "busy", message: m.community_messages_transfer_share_already_open() }
+      }
+      const localized = formatTauriCommandErrorCode(token)
+      if (localized) {
+        return { status: "error", ...(parsed.code ? { code: parsed.code } : {}), message: localized }
       }
       return { status: "error", message: m.community_messages_transfer_share_error() }
     }
