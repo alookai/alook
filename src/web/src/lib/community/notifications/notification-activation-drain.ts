@@ -152,7 +152,7 @@ export function createNotificationActivationDrain<
                 activeTargetId = targetId
                 startAnalyticsTimer(PUSH_E2E_DISPATCH_EVENT, PUSH_E2E_DISPATCH_EVENT, {
                   surface: deps.surface, target: activeSource === "mount" ? "cold_open" : "click_land",
-                  matchId: targetId, emitPhaseSpans: false,
+                  matchId: targetId, emitPhaseSpans: false, allowHiddenStart: true,
                 })
               }
               deps.navigate(href)

@@ -1,6 +1,6 @@
 "use client"
 import { PUSH_E2E_DISPATCH_EVENT } from "@alook/shared/analytics";
-import { startAnalyticsTimer } from "@/lib/analytics-foundation";
+import { finishAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation";
 import { createNotificationActivationDrain } from "@/lib/community/notifications/notification-activation-drain";
 import { businessSchemaLifecycle } from "@/lib/business-schema-lifecycle"
 import { releasePushActivationLock } from "@/lib/service-worker/auto-reload-guard"
@@ -428,7 +428,7 @@ export function createDesktopSystemNotificationActivationController(
       const stop = await deps.listen(() => { void activation.drain().catch(() => undefined) })
       if (activation.disposed) { stop(); return }
       unlisten = stop
-      await activation.drain()
+      await activation.drain("mount")
     },
     dispose() {
       if (activation.disposed) return
@@ -623,9 +623,16 @@ export function useNativeSystemNotifications(
           ...(data.seq !== undefined ? { seq: data.seq } : {}),
         })
         startAnalyticsTimer(PUSH_E2E_DISPATCH_EVENT, PUSH_E2E_DISPATCH_EVENT, {
-          surface: "web", target: "click_land", matchId: data.targetId, emitPhaseSpans: false,
+          surface: "web", target: "click_land", matchId: data.targetId, emitPhaseSpans: false, allowHiddenStart: true,
         })
-        currentRoute.current.navigation.pushImmediate(data.href)
+        try {
+          currentRoute.current.navigation.pushImmediate(data.href)
+        } catch (error) {
+          finishAnalyticsTimer(PUSH_E2E_DISPATCH_EVENT, {
+            matchId: data.targetId, outcome: "error", errorCode: "navigate_failed",
+          })
+          throw error
+        }
         void dismissWebSystemNotificationConversation(viewerUserId, data.targetId).catch(() => {
           reportNotificationPipeline("dismiss", "error")
         })

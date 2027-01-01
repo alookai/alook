@@ -131,16 +131,18 @@ const PUSH_E2E_ERRORS = [
 export type CoreMessageE2eSurface = (typeof CORE_E2E_SURFACES)[number]
 
 export function clampE2eLatencyMs(
-  createdAt: string | null | undefined, endEpochMs: number, floorMs = 0, maxMs = CORE_E2E_MAX_LATENCY_MS,
+  createdAt: string | null | undefined, endEpochMs: number,
+  floorMs = 0, maxMs = CORE_E2E_MAX_LATENCY_MS, fallbackOnOverflow = false,
 ): number {
   const cap = Number.isFinite(maxMs) && maxMs > 0
     ? Math.min(ANALYTICS_MAX_DURATION_MS, Math.round(maxMs))
     : CORE_E2E_MAX_LATENCY_MS
   const floor = Number.isFinite(floorMs) && floorMs > 0 ? Math.min(cap, Math.round(floorMs)) : 0
   const createdMs = typeof createdAt === "string" && createdAt ? Date.parse(createdAt) : Number.NaN
-  return !Number.isFinite(createdMs) || !Number.isFinite(endEpochMs)
-    ? floor
-    : Math.min(cap, Math.max(floor, Math.round(endEpochMs - createdMs)))
+  if (!Number.isFinite(createdMs) || !Number.isFinite(endEpochMs)) return floor
+  const raw = Math.round(endEpochMs - createdMs)
+  if (raw < floor) return floor
+  return raw > cap ? (fallbackOnOverflow ? floor : cap) : raw
 }
 
 export type AnalyticsEventKind = (typeof ANALYTICS_EVENT_KINDS)[number]
@@ -425,7 +427,7 @@ export function parseAnalyticsEvent(
     const isSync = r.name === MESSAGE_SYNC_E2E_EVENT
     const okSurface = (CORE_E2E_SURFACES as readonly string[]).includes(surface)
     const okTarget = isSync ? target === "paint" : target === "passive" || target === "reconcile"
-    const okOutcome = isSync ? outcome === "ok" : outcome !== ""
+    const okOutcome = isSync || target === "passive" ? outcome === "ok" : outcome !== ""
     const okErr = outcome === "ok" ? errorCode === "" : errorCode === "reconcile_failed"
     if (r.kind !== "operation" || !okSurface || !okTarget || !okOutcome || !okErr) return null
   } else if (r.name === PUSH_E2E_DISPATCH_EVENT) {

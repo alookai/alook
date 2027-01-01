@@ -587,4 +587,74 @@ describe("closed-Inbox account attention message hydration", () => {
       owner.client.clear()
     }
   })
+
+  it("defers badge_sync error until attentionReadRetryPolicy exhausts retries", async () => {
+    const analytics = await import("@/lib/analytics-foundation")
+    const { observeBadgeSync } = await import("@/lib/community/analytics/core-message-e2e")
+    const trackSpy = vi.spyOn(analytics, "trackAnalyticsEvent").mockImplementation(() => {})
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(0)
+      return 1
+    })
+    const owner = await createCommunityQueryOwner()
+    function Wrapper({ children }: PropsWithChildren) {
+      return createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
+    }
+    try {
+      // 1. Stale read on attempt 1 retries and succeeds on attempt 2 -> only outcome "ok" (no premature error)
+      observeBadgeSync(owner.client, {
+        type: "community:unread.bump", userId: "u_me", channelId: "channel", serverId: "server", isMention: false,
+      }, undefined, "reconcile")
+      apiFetchMock
+        .mockResolvedValueOnce({ ...snapshot(4), stale: true })
+        .mockResolvedValueOnce(snapshot(4))
+      const retryHook = renderHook(
+        () => useAccountAttention({ observeProjection: false }),
+        { wrapper: Wrapper },
+      )
+      await waitFor(() => {
+        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+          name: "notification.badge_sync",
+          target: "reconcile",
+          outcome: "ok",
+        }))
+      })
+      const badgeEvents = trackSpy.mock.calls
+        .map((c) => c[0])
+        .filter((e) => e.name === "notification.badge_sync")
+      expect(badgeEvents.map((e) => e.outcome)).toEqual(["ok"])
+      retryHook.unmount()
+
+      // 2. Terminal error (default retry: false) emits reconcile_failed once
+      trackSpy.mockClear()
+      observeBadgeSync(owner.client, {
+        type: "community:unread.bump", userId: "u_me", channelId: "channel", serverId: "server", isMention: false,
+      }, undefined, "reconcile")
+      apiFetchMock.mockRejectedValueOnce(new Error("network down"))
+      await owner.client.invalidateQueries({ queryKey: communityKeys.accountAttention(), exact: true })
+      const failHook = renderHook(
+        () => useAccountAttention({ observeProjection: false }),
+        { wrapper: Wrapper },
+      )
+      await waitFor(() => {
+        expect(trackSpy).toHaveBeenCalledWith(expect.objectContaining({
+          name: "notification.badge_sync",
+          target: "reconcile",
+          outcome: "error",
+          errorCode: "reconcile_failed",
+        }))
+      })
+      failHook.unmount()
+    } finally {
+      rafSpy.mockRestore()
+      trackSpy.mockRestore()
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+    }
+  })
 })

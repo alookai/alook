@@ -110,8 +110,10 @@ export function handleUnreadBump(
   const viewerId = viewerUserIdRef.current
   if (event.userId === viewerId && viewerId) {
     const evidence = unreadBumpEvidence?.get(event)
-    if (event.passive && absorbPassiveUnreadBumpInMemory(queryClient, event.channelId, evidence?.seq)) {
-      observeBadgeSync(queryClient, event, evidence, "passive")
+    if (event.passive && absorbPassiveUnreadBumpInMemory(
+      queryClient, event.channelId, evidence?.seq,
+      () => observeBadgeSync(queryClient, event, evidence, "passive"),
+    )) {
       return
     }
     const isSecondaryOnlyFocus = Boolean(

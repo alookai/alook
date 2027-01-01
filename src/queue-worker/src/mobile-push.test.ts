@@ -784,7 +784,9 @@ describe("desktop-active mobile push deferral and suppression", () => {
     ])
   })
 
-  it("records push.e2e_dispatch across APNs/FCM ok/error/deferred with clock-skew clamp, fail-open, and 0 D1 calls", async () => {
+  it(
+    "records push.e2e_dispatch for APNs/FCM ok/error/deferred with skew clamp, fail-open, and 0 D1 calls",
+    async () => {
     const nowMs = Date.parse("2027-01-01T12:00:05.000Z")
     const dateSpy = vi.spyOn(Date, "now").mockReturnValue(nowMs)
     const writeDataPoint = vi.fn()

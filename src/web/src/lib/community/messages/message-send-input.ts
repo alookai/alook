@@ -2,6 +2,7 @@ import { ATTACHMENT_DISPLAY_MODE_STICKER, COMMUNITY_MEME_ATTACHMENT_TARGET_ID, t
 import type { Attachment, Msg } from "../models/message"
 import type { UploadFileResult } from "../media/attachment-upload"
 import { presentMessageAttachment } from "../media/attachment-presentation"
+import { rememberLocalSentNonce } from "../analytics/core-message-e2e"
 import { attachmentThumbnailUrl, attachmentUrl } from "../storage"
 
 export type ActiveViewGuard = (() => void) & { signal: AbortSignal }
@@ -30,7 +31,9 @@ export function tempMessageId(): string {
 // Mint once per logical send. Reuse it on retries so a lost committed response
 // cannot create another message.
 export function sendNonce(): string {
-  return crypto.randomUUID()
+  const nonce = crypto.randomUUID()
+  rememberLocalSentNonce(nonce)
+  return nonce
 }
 
 export type MessageSendAnalyticsOperation = "message.send" | "decision_card.respond"

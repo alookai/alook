@@ -530,6 +530,7 @@ describe("unified analytics contract", () => {
       op(MESSAGE_SYNC_E2E_EVENT, "channel", "paint", { outcome: "ok", errorCode: "reconcile_failed" }),
       { kind: "interaction", name: MESSAGE_SYNC_E2E_EVENT, surface: "channel", target: "paint", outcome: "ok" },
       op(NOTIFICATION_BADGE_SYNC_EVENT, "inbox", "passive", { outcome: "ok" }),
+      op(NOTIFICATION_BADGE_SYNC_EVENT, "dm", "passive", { outcome: "error", errorCode: "reconcile_failed" }),
       op(NOTIFICATION_BADGE_SYNC_EVENT, "dm", "user_99", { outcome: "ok" }),
       op(NOTIFICATION_BADGE_SYNC_EVENT, "dm", "reconcile", { outcome: "ok", errorCode: "reconcile_failed" }),
       op(NOTIFICATION_BADGE_SYNC_EVENT, "dm", "reconcile", { outcome: "error", errorCode: "503" }),
@@ -552,8 +553,10 @@ describe("unified analytics contract", () => {
     // Negative clock skew clamps to local floor instead of negative duration
     expect(clampE2eLatencyMs("2027-01-01T12:00:10.000Z", t0 + 16, 16)).toBe(16)
     expect(clampE2eLatencyMs("2027-01-01T12:00:10.000Z", t0, 0)).toBe(0)
-    // Huge positive clock skew clamps to CORE_E2E_MAX_LATENCY_MS by default
+    // Huge positive clock skew clamps to CORE_E2E_MAX_LATENCY_MS by default (server),
+    // and falls back to local floor when fallbackOnOverflow is true (client E2E P99 hygiene)
     expect(clampE2eLatencyMs("2027-01-01T11:00:00.000Z", t0, 10)).toBe(CORE_E2E_MAX_LATENCY_MS)
+    expect(clampE2eLatencyMs("2027-01-01T10:00:00.000Z", t0, 18, CORE_E2E_MAX_LATENCY_MS, true)).toBe(18)
     // Custom worker cap honors ANALYTICS_MAX_DURATION_MS ceiling
     expect(clampE2eLatencyMs("2027-01-01T11:57:00.000Z", t0, 50, ANALYTICS_MAX_DURATION_MS)).toBe(180_000)
     expect(clampE2eLatencyMs("2026-01-01T00:00:00.000Z", t0, 50, ANALYTICS_MAX_DURATION_MS * 2)).toBe(

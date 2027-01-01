@@ -163,6 +163,14 @@ describe("work_thread attention sync invariants", () => {
     expect(registry.collections.attentionItems.get("mention:wt-orphan")).toBeUndefined()
     expect(registry.collections.attentionItems.get("mention:dm-live")).toBeDefined()
     expect(absorbPassiveUnreadBumpInMemory(client, "wt-done", undefined)).toBe(false)
+
+    // P1-3(a): onMutated fires ONLY when lastUnreadSeq actually advances (not on undefined or <= seq)
+    const onMutated = vi.fn()
+    expect(absorbPassiveUnreadBumpInMemory(client, "dm-1", undefined, onMutated)).toBe(true)
+    expect(absorbPassiveUnreadBumpInMemory(client, "dm-1", 4, onMutated)).toBe(true)
+    expect(onMutated).not.toHaveBeenCalled()
+    expect(absorbPassiveUnreadBumpInMemory(client, "dm-1", 9, onMutated)).toBe(true)
+    expect(onMutated).toHaveBeenCalledTimes(1)
   })
 
   it("uses O(1) message lookups in clearAttentionScopeOptimistically and short-circuits when items are empty or readTarget.seq is present", async () => {
