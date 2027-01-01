@@ -1,11 +1,13 @@
-import { aliasedTable, asc, eq, inArray, sql } from "drizzle-orm";
+import { aliasedTable, and, asc, eq, inArray, sql } from "drizzle-orm";
 import {
   communityAttachment,
   communityMessageAttachment,
   communityChannel,
+  communityChannelMember,
   communityMessage,
   communityServer,
 } from "../../community-schema";
+import { getChannelScopeDescriptor } from "./channel-posters";
 import { user } from "../../schema";
 import { communityBotCreationRequest } from "../../bot-creation-schema";
 import { communityServerSetupRequest } from "../../server-setup-schema";
@@ -18,7 +20,11 @@ import {
   normalizeMediaContentType,
 } from "../../../community/media-edge";
 import { isSystemMessageType } from "../../../community/message-types";
-import { ATTACHMENT_DISPLAY_MODE_STICKER, type MediaEdgeKind } from "../../../constants/community";
+import {
+  ATTACHMENT_DISPLAY_MODE_STICKER,
+  MAX_GROUP_DM_MEMBERS,
+  type MediaEdgeKind,
+} from "../../../constants/community";
 import type { CommunityNotificationConversationKind } from "../../../lib/community-notification-copy";
 import type { MessagePreviewInput } from "../../../lib/message-preview";
 import { dedupNonEmptyIds, runBatch } from "../../batch";
@@ -46,6 +52,8 @@ export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attac
   authorAvatarUrl?: string;
   firstMediaThumb?: PushNotificationMediaThumb;
   canDirectReply?: boolean;
+  /** Set only when the author is a bot with an owner; never serialized to third parties. */
+  directReplyProtectedOwnerId?: string;
   content: string;
   conversationKind: CommunityNotificationConversationKind;
   serverName: string | null;
@@ -66,6 +74,8 @@ function buildPushNotificationTargetMessageSelect(
       authorName: sql<string>`${user.name}`.as("author_name"),
       authorImage: sql<string | null>`${user.image}`.as("author_image"),
       authorAvatarVersion: sql<number>`${user.avatarVersion}`.as("author_avatar_version"),
+      authorIsBot: user.isBot,
+      authorOwnerUserId: user.ownerUserId,
       content: communityMessage.content,
       type: sql<string | null>`${communityMessage.type}`.as("message_type"),
       requestId: sql<string | null>`${communityBotCreationRequest.id}`.as("bot_creation_request_id"),
@@ -201,6 +211,8 @@ function mapPushNotificationTarget(
     && !message.requestId
     && !message.serverSetupRequestId
     && !message.botTriggerRequestId;
+  const directReplyProtectedOwnerId =
+    message.authorIsBot && message.authorOwnerUserId ? message.authorOwnerUserId : undefined;
   return {
     messageId: message.messageId,
     channelId: message.channelId,
@@ -211,6 +223,7 @@ function mapPushNotificationTarget(
     ...(authorAvatarUrl ? { authorAvatarUrl } : {}),
     ...(firstMediaThumb ? { firstMediaThumb } : {}),
     canDirectReply,
+    ...(directReplyProtectedOwnerId ? { directReplyProtectedOwnerId } : {}),
     content: message.content,
     conversationKind: message.channelType === "dm"
       ? "dm"
@@ -317,4 +330,33 @@ export async function getPushNotificationTargetsByIds(
     out.set(id, mapPushNotificationTarget(messageById.get(id), attachments));
   }
   return out;
+}
+
+export async function isOwnedBotDmChannel(
+  db: Database,
+  channelId: string,
+  ownerUserId: string,
+): Promise<boolean> {
+  const scope = await getChannelScopeDescriptor(db, channelId);
+  if (!scope || (scope.anchorType !== "dm" && scope.anchorType !== "group_dm")) return false;
+  const rows = await db
+    .select({
+      userId: communityChannelMember.userId,
+      isBot: user.isBot,
+      ownerUserId: user.ownerUserId,
+    })
+    .from(communityChannelMember)
+    .innerJoin(user, eq(user.id, communityChannelMember.userId))
+    .where(
+      and(
+        eq(communityChannelMember.channelId, scope.anchorId),
+        eq(communityChannelMember.relation, "access"),
+      ),
+    )
+    .limit(MAX_GROUP_DM_MEMBERS + 1);
+  if (rows.length > MAX_GROUP_DM_MEMBERS) return false;
+  const hasOwner = rows.some((r) => r.userId === ownerUserId);
+  const hasOwnedBot = rows.some((r) => r.isBot && r.ownerUserId === ownerUserId);
+  if (!hasOwner || !hasOwnedBot) return false;
+  return rows.every((r) => r.userId === ownerUserId || (r.isBot && r.ownerUserId === ownerUserId));
 }

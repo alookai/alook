@@ -28,6 +28,7 @@ import {
 } from "../src/contracts/owner-auth-pake";
 import {
   OWNER_ALL_DELEGATABLE_SCOPES,
+  isOwnerSecurityInventoryProtected,
   OWNER_AUTH_CAPABILITY_HEADER,
   OWNER_AUTH_CERT_DOMAIN,
   OWNER_AUTH_CLOCK_SKEW_MS,
@@ -1009,6 +1010,16 @@ describe("owner-auth-contract V2", () => {
       { questions: [{ question: "Q", options: [{ label: " " }, "B"] }] },
     ]) {
       expect(normalizeDecisionCardForHash(bad)).toBeNull();
+    }
+  });
+
+  it("isOwnerSecurityInventoryProtected fails closed on missing/malformed payloads and detects rootKeyId", () => {
+    expect(isOwnerSecurityInventoryProtected({ inventory: { rootKeyId: "rk_1234567890123456789012" } })).toBe(true);
+    expect(isOwnerSecurityInventoryProtected({ inventory: { rootKeyId: null } })).toBe(false);
+    expect(isOwnerSecurityInventoryProtected({ inventory: { rootKeyId: "   " } })).toBe(false);
+    expect(isOwnerSecurityInventoryProtected({ inventory: { revocationRev: 0, trustedDevices: [] } })).toBe(false);
+    for (const bad of [null, undefined, "bad", [], {}, { inventory: null }, { inventory: [] }, { inventory: "str" }]) {
+      expect(isOwnerSecurityInventoryProtected(bad)).toBe(true);
     }
   });
 });

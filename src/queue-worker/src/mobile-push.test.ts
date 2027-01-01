@@ -1166,4 +1166,146 @@ describe("desktop-active mobile push deferral and suppression", () => {
     await runWithDevice({ ...defaultDevices[1]!, capabilities: 0 })
     expect(sendFcm.mock.calls[1]?.[0]).not.toHaveProperty("directReply")
   })
+
+  it("hides Android canDirectReply on own-bot notifications when Owner-Auth is enabled, keeping human and unprotected chats enabled", async () => {
+    const androidDirectReplyDevice = {
+      ...defaultDevices[1]!,
+      capabilities: queries.communityPushDevice.PUSH_CAPABILITY_DIRECT_REPLY_ANDROID,
+    }
+    const iosRichDevice = {
+      ...defaultDevices[0]!,
+      capabilities: queries.communityPushDevice.PUSH_CAPABILITY_RICH_IOS,
+    }
+    const baseTarget = {
+      messageId: "message-1",
+      channelId: "channel-1",
+      authorId: "bot_1",
+      authorName: "Elwira#8700",
+      canDirectReply: true,
+      content: "Task complete",
+      conversationKind: "dm" as const,
+      serverName: null,
+      channelName: null,
+      parentChannelName: null,
+      attachments: [],
+    }
+
+    const runCase = async (opts: {
+      device?: queries.communityPushDevice.ActivePushDevice
+      directReplyProtectedOwnerId?: string
+      wsFetchImpl: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+    }) => {
+      const sendFcm = vi.fn(async (_input: unknown) => ({ outcome: "sent" as const }))
+      const sendApns = vi.fn(async (_input: unknown) => ({ outcome: "sent" as const }))
+      const wsFetch = vi.fn(opts.wsFetchImpl)
+      const runtimeEnv = {
+        ...env,
+        ALOOK_INTERNAL_TOKEN: "internal-tok",
+        WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher,
+      } as Env
+      const deps = {
+        ...dependencies(),
+        buildPayload: buildPushNotificationPayload,
+        listDevicesForUsers: vi.fn(async () => new Map([["user-1", [opts.device ?? androidDirectReplyDevice]]])),
+        getTarget: vi.fn(async () => ({
+          ...baseTarget,
+          ...(opts.directReplyProtectedOwnerId
+            ? { directReplyProtectedOwnerId: opts.directReplyProtectedOwnerId }
+            : {}),
+        })),
+        sendFcm: sendFcm as unknown as NonNullable<Parameters<typeof processMobilePush>[3]>["sendFcm"],
+        sendApns: sendApns as unknown as NonNullable<Parameters<typeof processMobilePush>[3]>["sendApns"],
+      }
+      await processMobilePush(
+        {} as never,
+        runtimeEnv,
+        { version: 1, kind: "mobile-push", messageId: "message-1", userId: "user-1" },
+        deps,
+      )
+      const inventoryCalls = wsFetch.mock.calls.filter(([u]) => String(u).includes("/owner-security/inventory"))
+      const firstFcmCall = sendFcm.mock.calls[0]?.[0] as
+        | { payload?: { rich?: { canDirectReply?: boolean } } }
+        | undefined
+      return {
+        inventoryCalls,
+        fcmPayload: firstFcmCall?.payload,
+      }
+    }
+
+    const wsWithInventory = (invRes: () => Response | Promise<Response>) =>
+      async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes("/presence/desktop-active")) return Response.json({ activeUserIds: [] })
+        if (url.includes("/owner-security/inventory")) return invRes()
+        return new Response("not found", { status: 404 })
+      }
+
+    // 1. Own bot + Owner-Auth enabled -> canDirectReply suppressed to false.
+    const protectedOwnBot = await runCase({
+      directReplyProtectedOwnerId: "user-1",
+      wsFetchImpl: wsWithInventory(() => Response.json({ inventory: { rootKeyId: "rk_1234567890123456789012" } })),
+    })
+    expect(protectedOwnBot.inventoryCalls).toHaveLength(1)
+    expect(protectedOwnBot.fcmPayload?.rich?.canDirectReply).toBe(false)
+
+    // 2. Own bot + Owner-Auth disabled (rootKeyId null) -> canDirectReply stays true.
+    const unprotectedOwnBot = await runCase({
+      directReplyProtectedOwnerId: "user-1",
+      wsFetchImpl: wsWithInventory(() => Response.json({ inventory: { rootKeyId: null } })),
+    })
+    expect(unprotectedOwnBot.inventoryCalls).toHaveLength(1)
+    expect(unprotectedOwnBot.fcmPayload?.rich?.canDirectReply).toBe(true)
+
+    // 3. Own bot + WS-DO inventory failure or missing/malformed inventory -> fails closed (canDirectReply: false).
+    const failedCheckOwnBot = await runCase({
+      directReplyProtectedOwnerId: "user-1",
+      wsFetchImpl: wsWithInventory(() => new Response("boom", { status: 503 })),
+    })
+    expect(failedCheckOwnBot.inventoryCalls).toHaveLength(1)
+    expect(failedCheckOwnBot.fcmPayload?.rich?.canDirectReply).toBe(false)
+
+    const missingInventoryOwnBot = await runCase({
+      directReplyProtectedOwnerId: "user-1",
+      wsFetchImpl: wsWithInventory(() => Response.json({})),
+    })
+    expect(missingInventoryOwnBot.inventoryCalls).toHaveLength(1)
+    expect(missingInventoryOwnBot.fcmPayload?.rich?.canDirectReply).toBe(false)
+
+    const arrayInventoryOwnBot = await runCase({
+      directReplyProtectedOwnerId: "user-1",
+      wsFetchImpl: wsWithInventory(() => Response.json({ inventory: [] })),
+    })
+    expect(arrayInventoryOwnBot.inventoryCalls).toHaveLength(1)
+    expect(arrayInventoryOwnBot.fcmPayload?.rich?.canDirectReply).toBe(false)
+
+    const threwInventoryOwnBot = await runCase({
+      directReplyProtectedOwnerId: "user-1",
+      wsFetchImpl: wsWithInventory(() => Promise.reject(new Error("network timeout"))),
+    })
+    expect(threwInventoryOwnBot.inventoryCalls).toHaveLength(1)
+    expect(threwInventoryOwnBot.fcmPayload?.rich?.canDirectReply).toBe(false)
+
+    // 4. Another user's bot -> zero inventory check & canDirectReply stays true (zero Hide My Bots leak).
+    const foreignBot = await runCase({
+      directReplyProtectedOwnerId: "user-other",
+      wsFetchImpl: wsWithInventory(() => Response.json({ inventory: { rootKeyId: "rk_1234567890123456789012" } })),
+    })
+    expect(foreignBot.inventoryCalls).toHaveLength(0)
+    expect(foreignBot.fcmPayload?.rich?.canDirectReply).toBe(true)
+
+    // 5. Human message -> zero inventory check & canDirectReply stays true.
+    const humanMsg = await runCase({
+      wsFetchImpl: wsWithInventory(() => Response.json({ inventory: { rootKeyId: "rk_1234567890123456789012" } })),
+    })
+    expect(humanMsg.inventoryCalls).toHaveLength(0)
+    expect(humanMsg.fcmPayload?.rich?.canDirectReply).toBe(true)
+
+    // 6. iOS-only recipient -> zero inventory check.
+    const iosOnly = await runCase({
+      device: iosRichDevice,
+      directReplyProtectedOwnerId: "user-1",
+      wsFetchImpl: wsWithInventory(() => Response.json({ inventory: { rootKeyId: "rk_1234567890123456789012" } })),
+    })
+    expect(iosOnly.inventoryCalls).toHaveLength(0)
+  })
 })

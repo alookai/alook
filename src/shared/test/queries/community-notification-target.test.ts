@@ -2,7 +2,11 @@ import type Sqlite from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../../src/db";
 import { communityAttachment, communityMessageAttachment } from "../../src/db/community-schema";
-import { getPushNotificationTarget, getPushNotificationTargetsByIds } from "../../src/db/queries/community/notification-target";
+import {
+  getPushNotificationTarget,
+  getPushNotificationTargetsByIds,
+  isOwnedBotDmChannel,
+} from "../../src/db/queries/community/notification-target";
 import {
   DECISION_CARD_EMBED_KIND,
   DecisionCardEmbedSchema,
@@ -407,5 +411,111 @@ describe("community notification target query", () => {
     expect(result.get("msg-bulk-0")?.content).toBe("Bulk #0");
     expect(result.get("msg-bulk-119")?.content).toBe("Bulk #119");
     expect(result.get("msg-bulk-missing")).toBeNull();
+  });
+
+  it("populates directReplyProtectedOwnerId only for owned bots (without exposing isBot) and detects owned-bot DM channels/threads", async () => {
+    sqlite.prepare(
+      "INSERT INTO user (id, name, email, discriminator, isBot, ownerUserId) VALUES "
+      + "('owner-1', 'Owner', 'owner@test.local', '1001', 0, NULL), "
+      + "('owner-2', 'Other', 'other@test.local', '1002', 0, NULL), "
+      + "('bot-owned', 'Elwira', 'elwira@bot.test', '8700', 1, 'owner-1'), "
+      + "('bot-other', 'OtherBot', 'other@bot.test', '8701', 1, 'owner-2')",
+    ).run();
+    sqlite.prepare(
+      "INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, created_at) VALUES "
+      + "('dm-owned-bot', NULL, NULL, 'dm', NULL, '2026-09-12T00:00:00Z'), "
+      + "('dm-owned-bot-thread', NULL, 'Task', 'thread', 'dm-owned-bot', '2026-09-12T00:00:00Z'), "
+      + "('dm-human', NULL, NULL, 'dm', NULL, '2026-09-12T00:00:00Z'), "
+      + "('dm-other-bot', NULL, NULL, 'dm', NULL, '2026-09-12T00:00:00Z')",
+    ).run();
+    sqlite.prepare(
+      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES "
+      + "('cm-1', 'dm-owned-bot', 'owner-1', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-2', 'dm-owned-bot', 'bot-owned', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-3', 'dm-human', 'owner-1', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-4', 'dm-human', 'owner-2', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-5', 'dm-other-bot', 'owner-1', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-6', 'dm-other-bot', 'bot-other', 'access', 'added', '2026-09-12T00:00:00Z')",
+    ).run();
+    await seedMessages(db, [
+      { id: "msg-owned-bot", authorId: "bot-owned", content: "Ready", channelId: "dm-owned-bot", seq: 1 },
+      { id: "msg-human-dm", authorId: "owner-2", content: "Hi", channelId: "dm-human", seq: 1 },
+    ]);
+
+    const ownedBotTarget = await getPushNotificationTarget(db, "msg-owned-bot");
+    expect(ownedBotTarget?.directReplyProtectedOwnerId).toBe("owner-1");
+    expect(ownedBotTarget).not.toHaveProperty("isBot");
+
+    const humanTarget = await getPushNotificationTarget(db, "msg-human-dm");
+    expect(humanTarget?.directReplyProtectedOwnerId).toBeUndefined();
+
+    const batch = await getPushNotificationTargetsByIds(db, ["msg-owned-bot", "msg-human-dm"]);
+    expect(batch.get("msg-owned-bot")?.directReplyProtectedOwnerId).toBe("owner-1");
+    expect(batch.get("msg-human-dm")?.directReplyProtectedOwnerId).toBeUndefined();
+
+    expect(await isOwnedBotDmChannel(db, "dm-owned-bot", "owner-1")).toBe(true);
+    expect(await isOwnedBotDmChannel(db, "dm-owned-bot-thread", "owner-1")).toBe(true);
+    expect(await isOwnedBotDmChannel(db, "dm-owned-bot", "owner-2")).toBe(false);
+    expect(await isOwnedBotDmChannel(db, "dm-human", "owner-1")).toBe(false);
+    expect(await isOwnedBotDmChannel(db, "dm-other-bot", "owner-1")).toBe(false);
+    expect(await isOwnedBotDmChannel(db, "channel-1", "owner-1")).toBe(false);
+    expect(await isOwnedBotDmChannel(db, "missing-ch", "owner-1")).toBe(false);
+
+    // Non-member owner probing a DM between their bot and someone else returns false (falls through to 403).
+    sqlite.prepare(
+      "INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, created_at) VALUES "
+      + "('dm-bot-thirdparty', NULL, NULL, 'dm', NULL, '2026-09-12T00:00:00Z')",
+    ).run();
+    sqlite.prepare(
+      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES "
+      + "('cm-7', 'dm-bot-thirdparty', 'owner-2', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-8', 'dm-bot-thirdparty', 'bot-owned', 'access', 'added', '2026-09-12T00:00:00Z')",
+    ).run();
+    expect(await isOwnedBotDmChannel(db, "dm-bot-thirdparty", "owner-1")).toBe(false);
+
+    // Pure owned-bot group_dm & group_dm_thread return true; mixed human+bot and human-only group_dm return false.
+    sqlite.prepare(
+      "INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, created_at) VALUES "
+      + "('gdm-pure-bot', NULL, 'My Bots', 'group_dm', NULL, '2026-09-12T00:00:00Z'), "
+      + "('gdm-pure-bot-thread', NULL, 'Subtask', 'thread', 'gdm-pure-bot', '2026-09-12T00:00:00Z'), "
+      + "('gdm-mixed', NULL, 'Team + Bot', 'group_dm', NULL, '2026-09-12T00:00:00Z'), "
+      + "('gdm-human', NULL, 'Friends', 'group_dm', NULL, '2026-09-12T00:00:00Z')",
+    ).run();
+    sqlite.prepare(
+      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES "
+      + "('cm-9', 'gdm-pure-bot', 'owner-1', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-10', 'gdm-pure-bot', 'bot-owned', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-11', 'gdm-mixed', 'owner-1', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-12', 'gdm-mixed', 'owner-2', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-13', 'gdm-mixed', 'bot-owned', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-14', 'gdm-human', 'owner-1', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-15', 'gdm-human', 'owner-2', 'access', 'added', '2026-09-12T00:00:00Z')",
+    ).run();
+    expect(await isOwnedBotDmChannel(db, "gdm-pure-bot", "owner-1")).toBe(true);
+    expect(await isOwnedBotDmChannel(db, "gdm-pure-bot-thread", "owner-1")).toBe(true);
+    expect(await isOwnedBotDmChannel(db, "gdm-mixed", "owner-1")).toBe(false);
+    expect(await isOwnedBotDmChannel(db, "gdm-human", "owner-1")).toBe(false);
+
+    // Zero Hide My Bots oracle: group_dm containing a foreign bot or orphan bot is treated identically to a human peer (false).
+    sqlite.prepare(
+      "INSERT INTO user (id, name, email, discriminator, isBot, ownerUserId) VALUES "
+      + "('bot-orphan', 'OrphanBot', 'orphan@bot.test', '8702', 1, NULL)",
+    ).run();
+    sqlite.prepare(
+      "INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, created_at) VALUES "
+      + "('gdm-mixed-foreign-bot', NULL, 'Cross Bots', 'group_dm', NULL, '2026-09-12T00:00:00Z'), "
+      + "('gdm-mixed-orphan-bot', NULL, 'Orphan Group', 'group_dm', NULL, '2026-09-12T00:00:00Z')",
+    ).run();
+    sqlite.prepare(
+      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES "
+      + "('cm-16', 'gdm-mixed-foreign-bot', 'owner-1', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-17', 'gdm-mixed-foreign-bot', 'bot-owned', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-18', 'gdm-mixed-foreign-bot', 'bot-other', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-19', 'gdm-mixed-orphan-bot', 'owner-1', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-20', 'gdm-mixed-orphan-bot', 'bot-owned', 'access', 'added', '2026-09-12T00:00:00Z'), "
+      + "('cm-21', 'gdm-mixed-orphan-bot', 'bot-orphan', 'access', 'added', '2026-09-12T00:00:00Z')",
+    ).run();
+    expect(await isOwnedBotDmChannel(db, "gdm-mixed-foreign-bot", "owner-1")).toBe(false);
+    expect(await isOwnedBotDmChannel(db, "gdm-mixed-orphan-bot", "owner-1")).toBe(false);
   });
 });

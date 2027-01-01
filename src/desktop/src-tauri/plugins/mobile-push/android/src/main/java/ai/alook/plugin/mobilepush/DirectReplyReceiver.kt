@@ -43,6 +43,7 @@ internal sealed class DirectReplyOutcome {
     data object Rejected : DirectReplyOutcome()
     data class Sent(val seq: Long?) : DirectReplyOutcome()
     data object Unauthorized : DirectReplyOutcome()
+    data object AppRequired : DirectReplyOutcome()
     data object TransientFailure : DirectReplyOutcome()
 }
 
@@ -113,6 +114,9 @@ internal fun applyDirectReplyOutcomeToStackedMessages(
     } else {
         emptyList()
     }
+    if (outcome is DirectReplyOutcome.AppRequired) {
+        return base.map { it.copy(canDirectReply = false) }
+    }
     if (outcome !is DirectReplyOutcome.Sent) return base
     val replyNid = UUID.nameUUIDFromBytes(
         "dr:${meta.route.notificationId}:$nowMs:$replyText".toByteArray(Charsets.UTF_8),
@@ -164,6 +168,7 @@ internal class DirectReplyProcessor(
                 tokenStore.clear()
                 DirectReplyOutcome.Unauthorized
             }
+            428 -> DirectReplyOutcome.AppRequired
             else -> DirectReplyOutcome.TransientFailure
         }
     }
@@ -263,6 +268,7 @@ class DirectReplyReceiver : BroadcastReceiver() {
         val transientNotice = when (outcome) {
             is DirectReplyOutcome.Sent -> null
             is DirectReplyOutcome.Unauthorized -> context.getString(R.string.alook_direct_reply_sign_in)
+            is DirectReplyOutcome.AppRequired -> context.getString(R.string.alook_direct_reply_open_app)
             is DirectReplyOutcome.TransientFailure -> context.getString(R.string.alook_direct_reply_retry)
             is DirectReplyOutcome.Rejected -> return
         }
@@ -283,6 +289,7 @@ class DirectReplyReceiver : BroadcastReceiver() {
                     text = meta.originalBody.ifEmpty { context.getString(R.string.alook_push_fallback_body) },
                     timestampMs = (nowMs - 1_000L).coerceAtLeast(1L),
                     isSelf = false,
+                    canDirectReply = if (outcome is DirectReplyOutcome.AppRequired) false else null,
                 ),
             )
         }

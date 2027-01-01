@@ -315,5 +315,14 @@ describe("mobile notification payload", () => {
       { mediaSigningSecret: secret, publicUrl: "https://alook.ai" },
     )
     expect(botLeakAttempt.rich?.senderAvatarUrl).toBeUndefined()
+
+    // Owner-Auth stopgap disables canDirectReply without stripping other rich metadata.
+    const directReplyDisabled = await buildPushNotificationPayload(richTarget, "user-1", undefined, {
+      mediaSigningSecret: secret,
+      publicUrl: "https://alook.ai",
+      disableDirectReply: true,
+    })
+    expect(directReplyDisabled.rich?.canDirectReply).toBe(false)
+    expect(directReplyDisabled.rich?.senderName).toBe("Alli")
   })
 })

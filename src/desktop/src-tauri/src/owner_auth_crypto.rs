@@ -376,6 +376,82 @@ fn clip_preview(clean: &str, with_total: bool) -> String {
     if with_total { format!("{clipped}… ({count} chars total)") } else { format!("{clipped}…") }
 }
 
+const IM_POLICY_ALLOWED_KEYS: &[&str] = &[
+    "type", "botId", "triggerId", "provider", "action", "senderId", "enabled", "name",
+    "accessPolicy", "allowedSenders", "instruction", "accountEmail", "folderOrLabel",
+    "outboundPolicy", "replyMode", "readScope",
+];
+
+fn is_routine_im_policy(payload: &Value) -> bool {
+    let Some(map) = payload.as_object() else { return false };
+    if map.get("type").and_then(Value::as_str) != Some("im:config_sync") {
+        return false;
+    }
+    if map.keys().any(|k| !IM_POLICY_ALLOWED_KEYS.contains(&k.as_str())) {
+        return false;
+    }
+    let has_str = |key: &str, allowed: &[&str]| {
+        matches!(map.get(key), Some(Value::String(s)) if allowed.contains(&s.as_str()))
+    };
+    let absent_or_str = |key: &str, allowed: &[&str]| match map.get(key) {
+        None => true,
+        Some(Value::String(s)) => allowed.contains(&s.as_str()),
+        Some(_) => false,
+    };
+    match map.get("action").and_then(Value::as_str) {
+        Some("upsert") => {
+            if !has_str("accessPolicy", &["allowlist"]) {
+                return false;
+            }
+            match map.get("provider").and_then(Value::as_str) {
+                Some("gmail") => {
+                    has_str("outboundPolicy", &["approval_required"])
+                        && has_str("readScope", &["allowed_senders"])
+                        && absent_or_str("replyMode", &["read_only", "draft_only", "ask_first"])
+                }
+                Some("wechat") => {
+                    absent_or_str("outboundPolicy", &["approval_required"])
+                        && absent_or_str("replyMode", &["read_only", "draft_only", "ask_first"])
+                        && absent_or_str("readScope", &["allowed_senders"])
+                }
+                _ => false,
+            }
+        }
+        Some("allow_sender" | "set_enabled" | "delete") => {
+            ["accessPolicy", "outboundPolicy", "replyMode", "readScope"]
+                .iter()
+                .all(|k| !map.contains_key(*k))
+        }
+        _ => false,
+    }
+}
+
+fn is_routine_accounts_manage(payload: &Value) -> bool {
+    payload.get("type").and_then(Value::as_str) == Some("accounts:manage")
+        && matches!(
+            payload.get("operation").and_then(|o| o.get("type")).and_then(Value::as_str),
+            Some("switch" | "set_policy" | "reorder" | "rename" | "login_start" | "login_submit_code" | "login_cancel")
+        )
+}
+
+/// Native OS confirmation on Main Computer is fail-closed: only explicitly allowlisted
+/// routine daily controls sign silently; high-risk, widening, and unknown scopes confirm.
+pub(crate) fn control_requires_native_confirm(scope: &str, payload: &Value) -> bool {
+    match scope {
+        "bot:bind"
+        | "local_clones:teardown_remote"
+        | "email:approve_send"
+        | "email:connect"
+        | "im:qr_start"
+        | "machine:update"
+        | "diagnostics:collect"
+        | "local_triggers:manage" => false,
+        "accounts:manage" => !is_routine_accounts_manage(payload),
+        "im:policy" => !is_routine_im_policy(payload),
+        _ => true,
+    }
+}
+
 /// Formats a human-readable confirmation prompt for high-privilege control actions
 /// (zero raw scope IDs or internal identifiers).
 pub(crate) fn format_control_confirm_dialog(
@@ -400,7 +476,8 @@ pub(crate) fn format_control_confirm_dialog(
         ("label", "Label", false), ("accountEmail", "Email", false), ("folderOrLabel", "Folder", false),
         ("provider", "Service", false), ("decision", "Decision", false), ("action", "Action", false),
         ("accessPolicy", "Access", false), ("outboundPolicy", "Outbound", false),
-        ("readScope", "Read scope", false), ("description", "Description", true),
+        ("replyMode", "Reply mode", false), ("readScope", "Read scope", false),
+        ("description", "Description", true),
         ("instruction", "Instruction", true), ("seedMemoryMd", "Initial memory", true),
     ] {
         if let Some(val) = sources.iter().find_map(|s| clean_str(s.get(field))) {

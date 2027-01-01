@@ -15,6 +15,7 @@
     <string name="alook_push_fallback_body">New message</string>
     <string name="alook_direct_reply_label">Reply</string>
     <string name="alook_direct_reply_sign_in">Sign in to reply</string>
+    <string name="alook_direct_reply_open_app">Open Alook to reply</string>
     <string name="alook_direct_reply_retry">Couldn\'t send — tap Reply to retry</string>
     <plurals name="alook_push_new_messages">
         <item quantity="one">%d new message</item>

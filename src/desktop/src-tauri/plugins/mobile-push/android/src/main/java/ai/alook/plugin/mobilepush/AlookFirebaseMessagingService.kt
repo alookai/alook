@@ -267,9 +267,14 @@ internal fun repostPrunedConversationNotification(
         ?: extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.takeIf { it.isNotBlank() }
         ?: remaining.last().senderName
     val wantsReply = extras?.getBoolean(EXTRA_NOTIFICATION_CAN_DIRECT_REPLY, false) == true
-    val canReply = wantsReply && runCatching {
+    val hasToken = runCatching {
         DirectReplyTokenStore(context).readForViewer(newestRoute.viewerUserId) != null
     }.getOrDefault(false)
+    val canReply = resolveStackedCanDirectReply(
+        entries = remaining,
+        hasDirectReplyToken = hasToken,
+        fallbackCanDirectReply = wantsReply,
+    )
     val icons = extractCachedSenderIcons(active.notification)
     val rebuilt = buildConversationNotification(
         context = context,
@@ -437,6 +442,11 @@ class AlookFirebaseMessagingService : FirebaseMessagingService() {
         val existingEntries = extractExistingStackedMessages(active, route, selfName)
         val cleanBody = stripDuplicateSenderPrefix(body, senderName)
             .ifEmpty { getString(R.string.alook_push_fallback_body) }
+        val incomingCanDirectReply = shouldEnableDirectReply(
+            isRichMessage = isRich,
+            payloadCanDirectReply = data["canDirectReply"],
+            hasDirectReplyToken = directReplyRecord != null,
+        )
         val nowMs = System.currentTimeMillis()
         val incoming = StackedPushMessage(
             notificationId = route.notificationId,
@@ -448,6 +458,7 @@ class AlookFirebaseMessagingService : FirebaseMessagingService() {
             timestampMs = nowMs,
             isSelf = false,
             deepLinkPath = route.deepLinkPath,
+            canDirectReply = incomingCanDirectReply,
         )
         val merged = mergeStackedPushMessage(existingEntries, incoming)
         if (merged === existingEntries) return
@@ -461,7 +472,11 @@ class AlookFirebaseMessagingService : FirebaseMessagingService() {
             senderIcons[senderName] = icon
         }
 
-        val canDirectReply = isRich && data["canDirectReply"] == "true" && directReplyRecord != null
+        val canDirectReply = resolveStackedCanDirectReply(
+            entries = merged,
+            hasDirectReplyToken = directReplyRecord != null,
+            fallbackCanDirectReply = incomingCanDirectReply,
+        )
         val newestRoute = rebuildRouteFromStackedMessages(
             merged,
             route.targetId,

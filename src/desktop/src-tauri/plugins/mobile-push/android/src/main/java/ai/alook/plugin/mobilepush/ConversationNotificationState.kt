@@ -24,6 +24,7 @@ internal data class StackedPushMessage(
     val timestampMs: Long,
     val isSelf: Boolean = false,
     val deepLinkPath: String? = null,
+    val canDirectReply: Boolean? = null,
 )
 
 internal data class ActiveConversationSummaryLine(
@@ -78,6 +79,22 @@ internal fun shouldUseBigPictureForConversation(
     hasMediaThumb: Boolean,
     stackedCount: Int,
 ): Boolean = hasMediaThumb && stackedCount == 1
+
+internal fun shouldEnableDirectReply(
+    isRichMessage: Boolean,
+    payloadCanDirectReply: String?,
+    hasDirectReplyToken: Boolean,
+): Boolean = isRichMessage && payloadCanDirectReply == "true" && hasDirectReplyToken
+
+internal fun resolveStackedCanDirectReply(
+    entries: List<StackedPushMessage>,
+    hasDirectReplyToken: Boolean,
+    fallbackCanDirectReply: Boolean,
+): Boolean {
+    if (!hasDirectReplyToken) return false
+    val latestInbound = entries.lastOrNull { !it.isSelf } ?: return false
+    return latestInbound.canDirectReply ?: fallbackCanDirectReply
+}
 
 internal fun mergeStackedPushMessage(
     existing: List<StackedPushMessage>,
@@ -172,6 +189,7 @@ internal fun encodeStackedPushMessages(entries: List<StackedPushMessage>): Strin
             put("ts", e.timestampMs)
             if (e.isSelf) put("self", true)
             e.deepLinkPath?.takeIf(::validMobilePushDeepLinkPath)?.let { put("dl", it) }
+            e.canDirectReply?.let { put("dr", it) }
         }
     }
     return STACKED_MAPPER.writeValueAsString(bounded)
@@ -192,6 +210,7 @@ internal fun decodeStackedPushMessages(raw: String?): List<StackedPushMessage> {
         val ts = node.path("ts").asLong(-1L).takeIf { it > 0L } ?: return@mapNotNull null
         val self = node.path("self").asBoolean(false)
         val dl = node.get("dl")?.takeIf { it.isTextual }?.asText()?.takeIf(::validMobilePushDeepLinkPath)
-        StackedPushMessage(nid, mid, seq, sid, sn, txt, ts, self, dl)
+        val dr = node.get("dr")?.takeIf { it.isBoolean }?.asBoolean()
+        StackedPushMessage(nid, mid, seq, sid, sn, txt, ts, self, dl, dr)
     }.takeLast(MAX_CONVERSATION_MESSAGES)
 }

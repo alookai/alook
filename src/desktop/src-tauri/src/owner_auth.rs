@@ -716,6 +716,27 @@ pub async fn owner_auth_get_state(
     }).await
 }
 
+pub(crate) async fn run_control_sign<CF, CFut, SF, SFut>(
+    scope: &str, machine_id: Option<&str>, payload: &Value, confirm: CF, sign: SF,
+) -> Result<Option<OwnerAuthEnvelope>, String>
+where
+    CF: FnOnce(String, String, &'static str) -> CFut,
+    CFut: std::future::Future<Output = Result<bool, String>>,
+    SF: FnOnce() -> SFut,
+    SFut: std::future::Future<Output = Result<OwnerAuthEnvelope, String>>,
+{
+    if matches!(scope, "owner:rebind" | "owner:inventory" | "bot:message" | "message:send")
+        || !is_valid_scope(scope)
+    {
+        return Err(format!("[sign_failed] unsupported owner auth scope: {scope}"));
+    }
+    if control_requires_native_confirm(scope, payload) {
+        let (title, msg, ok) = format_control_confirm_dialog(scope, machine_id, payload);
+        if !confirm(title, msg, ok).await? { return Ok(None); }
+    }
+    Ok(Some(sign().await?))
+}
+
 #[tauri::command]
 pub async fn owner_auth_sign(
     window: WebviewWindow, request: OwnerSignRequest,
@@ -726,19 +747,26 @@ pub async fn owner_auth_sign(
             sign_in(&d, &oid, "message:send", None, &payload, None, default_key_store(), now_unix_ms())
         }).await?)),
         OwnerSignRequest::Control { scope, machine_id, payload, min_revocation_rev } => {
-            if matches!(scope.as_str(), "owner:rebind" | "owner:inventory" | "bot:message" | "message:send")
-                || !is_valid_scope(&scope)
-            {
-                return Err(format!("[sign_failed] unsupported owner auth scope: {scope}"));
-            }
-            let (title, msg, ok) = format_control_confirm_dialog(&scope, machine_id.as_deref(), &payload);
-            if !ctx.confirm(&title, msg, ok).await? { return Ok(None); }
-            Ok(Some(ctx.run_blocking(move |d, oid| {
-                sign_in(
-                    &d, &oid, &scope, machine_id.as_deref(), &payload,
-                    min_revocation_rev, default_key_store(), now_unix_ms(),
-                )
-            }).await?))
+            let ctx = &ctx;
+            run_control_sign(
+                &scope,
+                machine_id.as_deref(),
+                &payload,
+                |title, msg, ok| async move { ctx.confirm(&title, msg, ok).await },
+                || {
+                    let scope = scope.clone();
+                    let machine_id = machine_id.clone();
+                    let payload = payload.clone();
+                    async move {
+                        ctx.run_blocking(move |d, oid| {
+                            sign_in(
+                                &d, &oid, &scope, machine_id.as_deref(), &payload,
+                                min_revocation_rev, default_key_store(), now_unix_ms(),
+                            )
+                        }).await
+                    }
+                },
+            ).await
         }
     }
 }

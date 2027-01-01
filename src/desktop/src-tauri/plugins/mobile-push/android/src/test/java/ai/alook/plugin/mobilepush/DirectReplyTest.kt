@@ -195,6 +195,16 @@ class DirectReplyTest {
         )
         assertNotNull(store.read())
 
+        // 428 -> AppRequired (e.g. Owner-Auth bot DM stopgap) keeps token intact for human chats.
+        nextResult = DirectReplyHttpResult(statusCode = 428)
+        assertEquals(
+            DirectReplyOutcome.AppRequired,
+            processor.process(
+                DirectReplyRequestInput(notifId, "ch_1", "viewer_1", "bot reply", "secret-xyz"),
+            ),
+        )
+        assertNotNull(store.read())
+
         // 401 -> Unauthorized AND wipes Keystore token atomically.
         nextResult = DirectReplyHttpResult(statusCode = 401)
         assertEquals(
@@ -280,6 +290,27 @@ class DirectReplyTest {
             nowMs = 3000L,
         )
         assertEquals(existing, afterTransient)
+
+        val afterAppRequired = applyDirectReplyOutcomeToStackedMessages(
+            existing = existing.map { it.copy(canDirectReply = true) },
+            meta = meta,
+            replyText = "Open app",
+            selfName = "You",
+            outcome = DirectReplyOutcome.AppRequired,
+            nowMs = 3000L,
+        )
+        assertEquals(existing.map { it.text }, afterAppRequired.map { it.text })
+        assertTrue(afterAppRequired.all { it.canDirectReply == false })
+        // Even after pruning the newest entry, remaining stacked entries stay non-replyable.
+        val afterPrune = pruneStackedMessagesByNotificationId(afterAppRequired, notifId)
+        assertEquals(1, afterPrune.size)
+        assertFalse(
+            resolveStackedCanDirectReply(
+                entries = afterPrune,
+                hasDirectReplyToken = true,
+                fallbackCanDirectReply = true,
+            ),
+        )
 
         // Swiped card fallback reconstructs original body + reply.
         val fromSwiped = applyDirectReplyOutcomeToStackedMessages(

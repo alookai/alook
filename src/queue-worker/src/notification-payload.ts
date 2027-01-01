@@ -37,6 +37,7 @@ export interface BuildPushNotificationPayloadOptions {
   mediaSigningSecret?: string
   publicUrl?: string
   hidePreview?: boolean
+  disableDirectReply?: boolean
   nowSec?: number
 }
 
@@ -198,7 +199,7 @@ export async function buildPushNotificationPayload(
       ...(target.authorId ? { senderId: target.authorId } : {}),
       senderName,
       conversationTitle: copy.title,
-      canDirectReply: Boolean(target.canDirectReply),
+      canDirectReply: Boolean(target.canDirectReply) && !options?.disableDirectReply,
       ...(senderAvatarUrl ? { senderAvatarUrl } : {}),
       ...(mediaThumbUrl ? { mediaThumbUrl } : {}),
     },

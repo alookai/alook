@@ -6,11 +6,13 @@ import {
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { decrypt } from "@alook/shared/crypto"
+import { isOwnerSecurityInventoryProtected } from "@alook/shared/owner-auth"
 import {
   createPushMetricRecorder,
   getApnsConfig,
   getFcmProjectConfig,
   getFcmTokenConfig,
+  getWsDoInternal,
   postWsDoInternal,
   requiredEnv,
 } from "./mobile-push-shared"
@@ -85,6 +87,35 @@ function memoizeAsync<V>(load: (key: string) => Promise<V>): (key: string) => Pr
     let promise = cache.get(key)
     if (!promise) { promise = load(key); cache.set(key, promise) }
     return promise
+  }
+}
+
+async function fetchOwnerProtectionEnabled(
+  env: Env | undefined,
+  userId: string,
+): Promise<boolean> {
+  const worker = env?.WS_DO_WORKER
+  if (!worker || typeof worker.fetch !== "function") return false
+  try {
+    const response = await getWsDoInternal(
+      worker,
+      env.ALOOK_INTERNAL_TOKEN,
+      `/user/${encodeURIComponent(userId)}/owner-security/inventory`,
+      DESKTOP_ACTIVE_CHECK_TIMEOUT_MS,
+    )
+    if (!response.ok) {
+      log.warn("mobile_push_owner_protection_check_failed", { reason: "non_ok", httpStatus: response.status })
+      void response.body?.cancel?.().catch?.(() => {})
+      return true
+    }
+    const body: unknown = await response.json()
+    return isOwnerSecurityInventoryProtected(body)
+  } catch (error) {
+    log.warn("mobile_push_owner_protection_check_failed", {
+      reason: "fetch_error",
+      errorName: error instanceof Error ? error.name : "unknown",
+    })
+    return true
   }
 }
 
@@ -426,10 +457,13 @@ export function createMobilePushBatchContext(
     return outcomeByTask
   })
 
+  const loadOwnerProtectionEnabled = memoizeAsync((userId: string) => fetchOwnerProtectionEnabled(env, userId))
+
   return {
     getEligibility: async (messageId: string, userId: string) => (await loadEligibility(messageId)).get(userId),
     getActiveDevices: async (messageId: string, userId: string) => (await loadDevices(messageId)).get(userId) ?? [],
     isDesktopActive: async (messageId: string, userId: string) => (await loadDesktopActive(messageId)).has(userId),
+    isOwnerProtectionEnabled: (userId: string) => loadOwnerProtectionEnabled(userId),
     getTarget: (messageId: string) => loadTarget(messageId),
     getNotificationCopy: (messageId: string) => loadCopy(messageId),
     enqueueRequeue: async (
@@ -517,6 +551,20 @@ export async function processMobilePush(
   const target = await ctx.getTarget(task.messageId)
   if (!target) return { outcome: "skip", reason: "message_missing" }
 
+  const hasAndroidDirectReplyDevice = devices.some(
+    (device) =>
+      device.platform === "android"
+      && queries.communityPushDevice.hasPushDeviceCapability(
+        device.capabilities,
+        queries.communityPushDevice.PUSH_CAPABILITY_DIRECT_REPLY_ANDROID,
+      ),
+  )
+  const disableDirectReply =
+    Boolean(target.canDirectReply)
+    && target.directReplyProtectedOwnerId === task.userId
+    && hasAndroidDirectReplyDevice
+    && (await ctx.isOwnerProtectionEnabled(task.userId))
+
   const payload = dependencies.buildPayload === defaultDependencies.buildPayload
     ? await buildPushNotificationPayload(
         target,
@@ -525,6 +573,7 @@ export async function processMobilePush(
         {
           mediaSigningSecret: env.MEDIA_SIGNING_SECRET,
           publicUrl: env.ALOOK_PUBLIC_URL,
+          ...(disableDirectReply ? { disableDirectReply: true } : {}),
         },
       )
     : await dependencies.buildPayload(target, task.userId)

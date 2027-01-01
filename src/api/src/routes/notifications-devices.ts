@@ -1,12 +1,14 @@
 import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { encrypt } from "@alook/shared/crypto"
+import { isOwnerSecurityInventoryProtected } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { requireCommunityActor, requireCookieHumanAuth } from "../middleware/auth"
 import { validateJson } from "../middleware/validation"
 import { getPrimaryDb } from "../services/db"
 import { handleHumanSend } from "../services/message-send"
 import { enqueueMobilePushDismissBestEffort } from "../services/mobile-push-dismiss"
+import { fetchUserOwnerSecurity } from "../services/owner-security"
 import { checkRateLimit } from "../services/rate-limit"
 import {
   DIRECT_REPLY_BEARER_RE,
@@ -170,6 +172,27 @@ export const notificationsDevicesRoutes = new Hono<AppEnv>()
     const parsedBody = notificationDirectReplySchema.safeParse(rawBody)
     if (!parsedBody.success) {
       return c.json({ error: "invalid request body" }, 400, NO_STORE_HEADERS)
+    }
+
+    if (
+      await queries.communityNotificationTarget.isOwnedBotDmChannel(
+        db,
+        parsedBody.data.targetId,
+        authedDevice.userId,
+      )
+    ) {
+      const fetched = await fetchUserOwnerSecurity<unknown>(
+        c.env,
+        authedDevice.userId,
+        "inventory",
+      )
+      if (!fetched.ok || isOwnerSecurityInventoryProtected(fetched.data)) {
+        return c.json(
+          { error: "open app to reply when device protection is enabled", code: "OWNER_AUTH_REQUIRED" },
+          428,
+          NO_STORE_HEADERS,
+        )
+      }
     }
 
     const sendRes = await handleHumanSend(
