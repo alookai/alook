@@ -136,13 +136,13 @@ export function drainWhenBusy(agent: AgentState): AgentMsg[] {
 
 export function drainTurnBoundaryInbox(agent: AgentState): AgentMsg[] {
   const drained = drainInbox(agent);
-  if (drained.length <= 1) return drained;
   const ready: AgentMsg[] = [];
   const deferredUnread: AgentMsg[] = [];
   for (const m of drained) {
-    if (ready.length > 0 && m.includeWakeFooter && isNextTurnDelivery(m)) deferredUnread.push(m);
+    if (m.includeWakeFooter && isNextTurnDelivery(m)) deferredUnread.push(m);
     else ready.push(m);
   }
+  if (ready.length === 0) return deferredUnread;
   agent.inbox = deferredUnread;
   return ready;
 }

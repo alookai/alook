@@ -122,7 +122,7 @@ export class RunningLivenessReminder {
     const idleGen = state.generation;
     queueMicrotask(() => {
       if (this.stopped || this.agents.get(agentId) !== state || state.generation !== idleGen) return;
-      void this.fire(agentId, stillRunning);
+      void this.fire(agentId, true);
     });
   }
 
@@ -170,10 +170,9 @@ export class RunningLivenessReminder {
 
   private emitTelemetry(event: RunningLivenessTelemetryEvent): void { try { this.options.onTelemetry?.(event); } catch {} }
 
-  private async fire(agentId: string, flushStillRunning?: boolean): Promise<void> {
+  private async fire(agentId: string, isFlush = false): Promise<void> {
     const state = this.agents.get(agentId);
     if (!state || state.inFlight) return;
-    const isFlush = flushStillRunning !== undefined;
     const activity = this.options.getActivity(agentId);
     let surface: RunningLivenessTelemetryEvent["surface"];
     if (isFlush) {
@@ -191,7 +190,7 @@ export class RunningLivenessReminder {
       }
       surface = classifySurface(activity);
     }
-    const stillRunning = activity.parentRunning || activity.hasWorkingClones || Boolean(flushStillRunning);
+    const stillRunning = activity.parentRunning || activity.hasWorkingClones;
     if (this.options.canDeliver && !this.options.canDeliver(agentId)) {
       if (stillRunning) this.armTimer(agentId, state, this.intervalMs);
       else this.clearAgent(agentId);

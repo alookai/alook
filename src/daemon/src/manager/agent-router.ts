@@ -119,6 +119,7 @@ export interface AgentRouterOpts {
   channel: HostControlChannel & {
     modelSeenGeneration?: (agentId: string) => number;
     isWakeLaunchActive?: (agentId: string, launchId: string) => boolean;
+    markInFlightDeferred?: (agentId: string, launchId: string) => void;
     releaseInFlight?: (agentId: string, launchId?: string, retryable?: boolean) => void;
   };
   botWriteFence?: BotWriteFence;
@@ -692,6 +693,9 @@ export class AgentRouter {
           // batch D's job (it needs a liveness probe this router deliberately
           // avoids). `producedEffect` is `false` for a legacy mock manager
           // whose `deliver` returns void, so the diagnostic won't fire there.
+          if (producedEffect === false && !immediate) {
+            this.opts.channel.markInFlightDeferred?.(cmd.agentId, cmd.launchId);
+          }
           if (producedEffect === false && beforeStatus === "running" && immediate) {
             this.log.info("agent:wake produced no effect (coalesced onto running agent)", {
               agentId: cmd.agentId,

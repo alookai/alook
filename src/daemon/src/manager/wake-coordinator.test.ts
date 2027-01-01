@@ -479,5 +479,34 @@ describe("WakeCoordinator (0-Map 1-bit UnreadDoorbell + monotonic sessionEpoch)"
     await tick();
     expect(dispatched.at(-1)!.unreadNotice.latestSeq).toBe(5);
     expect(dispatched.at(-1)!.unreadNotice.direct).toBe(true);
+
+    // 5. R3 P1-1: Warm-idle recordAccepted sets active=true before flushIfReady so flushed W2(direct:false)
+    //    sets inFlightDeferred=true and urgent W3(direct:true) preempts immediately; markInFlightDeferred also enables preemption.
+    const coord2 = new WakeCoordinator();
+    const d2: WakeCommand[] = [];
+    const disp2 = (cmd: WakeCommand) => { d2.push(cmd); };
+    await coord2.run(directWake("/srv#1/ch", 1, "l-w1"), disp2);
+    await coord2.run(deferredWake("/srv#1/ch", 2, "l-w2"), disp2);
+    coord2.recordAccepted("a1", coord2.modelSeenGeneration("a1"), { launchId: "l-w1" });
+    await tick();
+    expect(d2).toHaveLength(2);
+    expect(d2[1]!.unreadNotice.direct).toBe(false);
+    // W3 preempts W2 immediately because recordAccepted set active=true before flushing W2!
+    const w3Res = await coord2.run(directWake("/.dm/alice#0001", 1, "l-w3"), disp2);
+    expect(w3Res).toEqual({ state: "accepted" });
+    expect(d2).toHaveLength(3);
+    expect(d2[2]!.unreadNotice.channel).toBe("/.dm/alice#0001");
+
+    // markInFlightDeferred promotes matching launchId and ignores mismatched launchId.
+    coord2.recordAgentActivity("a1", "idle");
+    coord2.recordAccepted("a1", coord2.modelSeenGeneration("a1"), { launchId: d2[2]!.launchId });
+    coord2.recordAgentActivity("a1", "idle");
+    await coord2.run(deferredWake("/srv#1/ch", 3, "l-w4"), disp2);
+    coord2.markInFlightDeferred("a1", "wrong-id");
+    const w5Res = await coord2.run(directWake("/srv#1/ch", 4, "l-w5-sup"), disp2);
+    expect(w5Res).toEqual({ state: "suppressed", coveredSeq: 4 });
+    coord2.markInFlightDeferred("a1", "l-w4");
+    const w6Res = await coord2.run(directWake("/.dm/alice#0001", 2, "l-w6"), disp2);
+    expect(w6Res).toEqual({ state: "accepted" });
   });
 });

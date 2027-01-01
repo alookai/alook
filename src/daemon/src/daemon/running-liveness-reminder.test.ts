@@ -437,5 +437,21 @@ describe("RunningLivenessReminder", () => {
     await vi.waitFor(() => expect(h.deliveries).toHaveLength(2));
     expect(h.deliveries[1]!.agentId).toBe("bot-heal");
     expect(h.telemetry[1]).toMatchObject({ surface: "clone", target: "wake", outcome: "ok" });
+
+    // R3 P2-3: Clone finishes before observeMainIdle microtask runs -> live activity (stillRunning=false) clears tracking cleanly.
+    const h2 = makeReminder({ canDeliver: () => false });
+    h2.setActivity({ parentRunning: true, hasWorkingClones: true });
+    h2.reminder.observeActivity("bot-stale-flag", true);
+    h2.clock.advance(30 * 60_000);
+    h2.clock.timers[0]!.callback();
+    await Promise.resolve();
+    h2.setActivity({ parentRunning: false, hasWorkingClones: true });
+    h2.reminder.observeMainIdle("bot-stale-flag", true);
+    // Clone finishes before microtask executes!
+    h2.setActivity({ parentRunning: false, hasWorkingClones: false });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h2.reminder.isTracking("bot-stale-flag")).toBe(false);
+    expect(h2.clock.activeTimers()).toHaveLength(0);
   });
 });

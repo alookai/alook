@@ -314,6 +314,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         }
       : {}),
     onAgentTeardown: async (agentId, reason) => {
+      deps.getLivenessReminder?.()?.cancelPending?.(agentId);
       if (!deps.localClones || deps.isStopping() || !deps.botSync.hasBot(agentId)) return;
       await applyCloneLifecycleTeardown(deps.localClones, agentId, reason);
     },

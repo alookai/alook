@@ -7191,5 +7191,26 @@ describe("JIT pre-delivery unread preparation", () => {
       ]);
       await mgr.stopAll();
     }
+
+    // 7. R3 P2-2: non-requeue admission settling with outcome:"failed" forwards nowMs so idleSince is stamped.
+    {
+      let now = 5_000;
+      const session = b1Session([], "codex", "turn-fail-idle");
+      session.send = vi.fn(async () => ({
+        status: "rejected" as const,
+        reason: "runtime_unavailable" as const,
+        error: { category: "protocol" as const, code: "delivery_failed", message: "boom", retryable: false },
+      }));
+      const { mgr } = b1Manager({ sessions: [session], now: () => now, idleTimeoutMs: 0, idleResetTimeoutMs: 0 });
+      await b1DeliverInit(mgr, session, {
+        msg: { id: "root", seq: 1, text: "root" },
+        sessionId: "s-fail-idle",
+        turnEnd: true,
+      });
+      now = 9_500;
+      mgr.deliver("a1", { id: "eph-fail", text: "ephemeral", ephemeral: true });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.idleSince).toBe(9_500));
+      await mgr.stopAll();
+    }
   });
 });

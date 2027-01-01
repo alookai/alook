@@ -6118,6 +6118,33 @@ describe("running liveness reminder integration", () => {
       await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(1));
       expect(h.livenessDeliveries()[0]!.text).toContain("30 minutes");
     });
+
+    // Part C (R3 P2-4): unexpected exit-code-0 mid-turn teardown cancels latched liveness with 0 zombie respawn!
+    await withReminderDaemon({
+      botId: "bot_zero_exit",
+      name: "ZeroExitBot",
+      discriminator: "3010",
+      emitTurnStartedOnSend: true,
+    }, async (h) => {
+      h.event("start clean exit job", "launch_z0");
+      await vi.waitFor(() => expect(h.mainSessions).toHaveLength(1));
+      await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
+
+      h.fireAt(30 * 60_000);
+      await drainEventTasks();
+      await h.mainSessions[0]!.fire("exit", { reason: "exit", code: 0 });
+      await vi.waitFor(() => expect(h.mainSessions).toHaveLength(2));
+      expect(h.livenessDeliveries()).toHaveLength(0);
+
+      await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
+      h.fireAt(60 * 60_000);
+      await drainEventTasks();
+      await h.mainSessions[1]!.fire("exit", { reason: "exit", code: 0 });
+      await drainEventTasks();
+      await sleep(30);
+      expect(h.livenessDeliveries()).toHaveLength(0);
+      expect(h.mainSessions).toHaveLength(2);
+    });
   });
 });
 

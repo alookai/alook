@@ -2094,6 +2094,7 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     const delivered: Array<{ agentId: string; msg: Record<string, unknown> }> = [];
     const wakeAcks: Array<Record<string, unknown>> = [];
     const infoLogs: string[] = [];
+    const markInFlightDeferred = vi.fn();
     let listener: ((cmd: HostCommand) => void | Promise<void>) | undefined;
     const router = new AgentRouter({
       manager: {
@@ -2110,6 +2111,7 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
         onCommand: (cb: (cmd: HostCommand) => void | Promise<void>) => { listener = cb; },
         reportReady: vi.fn(async () => {}),
         reportWakeAck: vi.fn(async (ack) => { wakeAcks.push(ack); }),
+        markInFlightDeferred,
       } as never,
       logger: {
         debug: vi.fn(),
@@ -2131,6 +2133,8 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     expect(delivered[0]?.msg.delivery).toBe("next_turn");
     expect(wakeAcks[0]).toEqual({ agentId: "bot-1", launchId: "l-plain", status: "ok" });
     expect(infoLogs.filter((m) => m.includes("produced no effect"))).toHaveLength(0);
+    expect(markInFlightDeferred).toHaveBeenCalledTimes(1);
+    expect(markInFlightDeferred).toHaveBeenCalledWith("bot-1", "l-plain");
 
     await listener!({
       type: "agent:wake",
@@ -2140,6 +2144,7 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
       unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 2, direct: true },
     });
     expect(infoLogs.filter((m) => m.includes("produced no effect"))).toHaveLength(1);
+    expect(markInFlightDeferred).toHaveBeenCalledTimes(1);
     await listener!({
       type: "agent:wake",
       agentId: "bot-1",

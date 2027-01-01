@@ -119,6 +119,7 @@ export class WakeCoordinator {
     if (options.launchId !== undefined && state.inFlightLaunchId !== options.launchId) return false;
     const launchDirtyVersion = state.inFlightDirtyVersion;
     state.acceptVersion += 1;
+    state.active = true;
     if (options.fallback || options.truncated) {
       this.clearInFlight(state, options.launchId, false);
       state.waitingForPullLaunchId = options.launchId ?? "";
@@ -192,6 +193,11 @@ export class WakeCoordinator {
   isWakeLaunchActive(agentId: string, launchId: string): boolean {
     const state = this.agents.get(agentId);
     return !state || state.inFlightLaunchId === launchId;
+  }
+
+  markInFlightDeferred(agentId: string, launchId: string): void {
+    const state = this.agents.get(agentId);
+    if (state && state.inFlightLaunchId === launchId) state.inFlightDeferred = true;
   }
 
   releaseInFlight(agentId: string, launchId?: string, retryable = false): void {

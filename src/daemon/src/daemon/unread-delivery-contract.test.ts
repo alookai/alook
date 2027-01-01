@@ -2360,4 +2360,36 @@ describe("Unread delivery & explicit ack behavioral contract (architecture-agnos
     expect(h.server.pullRequests).toHaveLength(2);
     expect(h.server.pullRequests[1]?.ackPulled).toBe(true);
   });
+
+  it("64. R3 P1-1 regression: warm-idle W1 pull + W2(direct:false) during pull -> W3 urgent DM mid-Turn-2 steers immediately", async () => {
+    const h = await openHarness();
+    pushAndWake(h, "/Alook#5620/ch-root", "ch_root", 1, "turn-1-warm", "l_warm_1");
+    await waitPrompts(h, 1);
+    await h.sessions[0]!.completeTurn();
+    await delay(20);
+
+    // Hold W1's warm-idle inbox/pull so W2(direct:false) arrives while W1 is mid-pull!
+    const releasePull = h.server.holdNextPullResponse();
+    addMsg(h, "/Alook#5620/ch-root", "ch_root", 2, "turn-2-w1");
+    h.wake("/Alook#5620/ch-root", 2, "l_warm_w1", h.botId, { direct: true });
+    await vi.waitFor(() => expect(h.server.pullRequests).toHaveLength(2), { timeout: 3000 });
+
+    // W2(direct:false) arrives during W1's pull (queued dirty in WakeCoordinator).
+    addMsg(h, "/Alook#5620/ch-bystander", "ch_bystander", 1, "w2-during-w1-pull");
+    h.wake("/Alook#5620/ch-bystander", 1, "l_warm_w2", h.botId, { direct: false });
+    releasePull();
+
+    // W1 starts Turn 2; W2 parks in agent.inbox with inFlightDeferred=true (no mid-Turn-2 steer for W2).
+    await waitPrompts(h, 2);
+    await delay(40);
+    expect(h.sessions[0]!.deliveredPrompts).toHaveLength(2);
+    expect(h.sessions[0]!.deliveredPrompts[1]!.text).toContain("turn-2-w1");
+
+    // Urgent DM W3 arrives mid-Turn-2 -> MUST preempt parked W2 and steer immediately!
+    addMsg(h, "/.dm/gus#1813", "ch_dm", 1, "urgent-dm-w3-preempts-w2");
+    h.wake("/.dm/gus#1813", 1, "l_warm_w3", h.botId, { direct: true });
+    await waitPrompts(h, 3);
+    expect(h.sessions[0]!.deliveredPrompts[2]!.delivery).toBe("steer");
+    expect(h.sessions[0]!.deliveredPrompts[2]!.text).toContain("urgent-dm-w3-preempts-w2");
+  });
 });

@@ -170,7 +170,7 @@ export function settlePendingDelivery(
     commandId,
     outcome,
     ...(allowIdlePublish ? { allowIdlePublish: true } : {}),
-    ...(outcome === "skipped" || outcome === "rejected" ? { nowMs: host.now() } : {}),
+    ...(outcome !== "accepted" ? { nowMs: host.now() } : {}),
   }, owner);
   if (
     (outcome === "skipped" || outcome === "rejected" || outcome === "failed")

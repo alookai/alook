@@ -2189,7 +2189,7 @@ describe("idle memory maintenance dirty flag and circuit-breaker", () => {
   });
 
   it("R2 P1-2/P1-3/P2-1: keeps trailing deferred unread parked at turn boundary, guards onTurnCompleted on pendingAdmissions, and preserves FIFO barrier in onSpawned", () => {
-    // 1. P1-2: [E1 (non-unread), W1 (deferred unread)] -> turn-boundary drain starts Turn 2 with E1 and keeps W1 parked!
+    // 1. P1-2 & R3 P2-1: [E1, W1] AND reversed [W_def, M2] both start Turn 2 with non-unread and keep deferred unread parked!
     let s1 = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" } });
     s1 = wake(s1, { id: "e1", text: "event", delivery: "next_turn" }, 3).state;
     s1 = wake(s1, { id: "w1", text: "unread", includeWakeFooter: true, delivery: "next_turn" }, 4).state;
@@ -2198,6 +2198,15 @@ describe("idle memory maintenance dirty flag and circuit-breaker", () => {
       expect.objectContaining({ type: "send", mode: "idle", message: expect.objectContaining({ id: "e1" }) }),
     ]);
     expect(done1.state.agents.a.inbox).toEqual([expect.objectContaining({ id: "w1", delivery: "next_turn" })]);
+
+    let s1Rev = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" } });
+    s1Rev = wake(s1Rev, { id: "w-def", text: "unread", includeWakeFooter: true, delivery: "next_turn" }, 3).state;
+    s1Rev = wake(s1Rev, { id: "m2", text: "liveness", delivery: "next_turn" }, 4).state;
+    const done1Rev = completeRoot(s1Rev, "turn-a", 5);
+    expect(done1Rev.effects).toEqual([
+      expect.objectContaining({ type: "send", mode: "idle", message: expect.objectContaining({ id: "m2" }) }),
+    ]);
+    expect(done1Rev.state.agents.a.inbox).toEqual([expect.objectContaining({ id: "w-def", delivery: "next_turn" })]);
 
     // 2. P1-3: onTurnCompleted while an in-flight steer is still in pendingAdmissions does NOT drain inbox or stamp idleSince.
     let s2 = bootRunningAgent({ wakeAt: 1, spawnAt: 2, message: { id: "root", text: "root" } });
