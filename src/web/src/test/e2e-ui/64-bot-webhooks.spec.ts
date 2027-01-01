@@ -1,5 +1,9 @@
 import { createHmac } from "node:crypto"
-import { IM_CONNECTOR_CAPABILITY } from "@alook/shared"
+import {
+  EMAIL_CONNECTOR_CAPABILITY,
+  EMAIL_OAUTH_CAPABILITY,
+  IM_CONNECTOR_CAPABILITY,
+} from "@alook/shared"
 import { expect, test } from "./_fixtures/case-fixture"
 import { gotoAfterUserWsAuth } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
@@ -536,4 +540,158 @@ test("IM Triggers support Slack allowlist -> one-click Allow -> NDJSON wake -> A
       name: /Slack · DM · U_ALICE_IM — Ship IM triggers\?/,
     }),
   ).toBeVisible()
+})
+
+test("Gmail triggers gate OAuth/replyMode when disabled and keep Reconnect on WS session_expired", async ({
+  caseActors,
+  caseResources,
+}) => {
+  test.setTimeout(180_000)
+
+  const actors = await caseActors(["alice"])
+  const { asUser } = actors
+  const { headersFor, pairMachine, createBot } = await prepareCase(actors, caseResources)
+
+  const suffix = Date.now().toString(36)
+  const { credential, machineId } = await pairMachine()
+  const machine = connectMachine(credential, caseResources, {
+    machineId,
+    headers: headersFor("alice"),
+    capabilities: [IM_CONNECTOR_CAPABILITY, EMAIL_CONNECTOR_CAPABILITY, EMAIL_OAUTH_CAPABILITY],
+  })
+  await machine.opened
+
+  machine.socket.on("message", (raw) => {
+    const frame = JSON.parse(String(raw)) as {
+      type: string
+      requestId?: string
+      botId?: string
+      triggerId?: string
+      accountEmail?: string
+    }
+    if (frame.type === "email:connect" && frame.requestId && frame.botId && frame.triggerId && frame.accountEmail) {
+      machine.socket.send(
+        JSON.stringify({
+          type: "email:connect_result",
+          requestId: frame.requestId,
+          botId: frame.botId,
+          triggerId: frame.triggerId,
+          provider: "gmail",
+          ok: true,
+          accountEmail: frame.accountEmail,
+          status: "connected",
+        }),
+      )
+    }
+  })
+
+  const botName = `Gmail Bot ${suffix}`
+  const botId = await createBot(machineId, botName)
+
+  const alice = await asUser("alice")
+  await alice.page.setViewportSize({ width: 1280, height: 800 })
+  await gotoAfterUserWsAuth(alice.page, "/c/me/bots")
+
+  const botCard = alice.page.locator('[data-shell="cassette"]').filter({ hasText: botName }).first()
+  await expect(botCard).toBeVisible()
+  await botCard.getByRole("button", { name: "Bot actions" }).click()
+  await alice.page.getByTestId(tid.botWebhooksMenu(botId)).click()
+
+  const sheet = alice.page.getByTestId(tid.botWebhooksSheet)
+  await expect(sheet).toBeVisible()
+
+  // Scenario A: prod default gmailOAuthEnabled=false -> zero OAuth buttons, original App Password + outboundPolicy
+  await sheet.getByTestId(tid.botTriggersTab("email")).click()
+  await sheet.getByTestId(tid.botWebhookProviderSelect("gmail")).click()
+  await expect(sheet.getByRole("button", { name: /Continue with Google/i })).toHaveCount(0)
+  await expect(sheet.getByTestId(tid.botEmailReplyMode("draft_only"))).toHaveCount(0)
+  await expect(sheet.getByTestId(tid.botEmailOutboundPolicy("approval_required"))).toBeVisible()
+  await expect(sheet.getByTestId(tid.botEmailOutboundPolicy("auto_send"))).toBeVisible()
+
+  await sheet.getByTestId(tid.botEmailAddressInput).fill("owner@gmail.com")
+  await sheet.getByTestId(tid.botEmailAppPasswordInput).fill("abcd efgh ijkl mnop")
+  await sheet.getByTestId(tid.botEmailOutboundPolicy("auto_send")).click()
+
+  const createResPromise = alice.page.waitForResponse(
+    (res) => res.request().method() === "POST"
+      && new URL(res.url()).pathname === `/api/community/bots/${botId}/webhooks`,
+  )
+  const connectResPromise = alice.page.waitForResponse(
+    (res) => res.request().method() === "POST"
+      && new URL(res.url()).pathname.endsWith("/email/connect"),
+  )
+  await sheet.getByTestId(tid.botWebhookSubmit).click()
+  const createRes = await createResPromise
+  expect(createRes.status()).toBe(201)
+  const created = (await createRes.json()) as { webhook: { id: string; outboundPolicy: string } }
+  expect(created.webhook.outboundPolicy).toBe("auto_send")
+  const gmailTriggerId = created.webhook.id
+  expect((await connectResPromise).status()).toBe(200)
+
+  // Edit under gmailOAuthEnabled=false: still App Password + outboundPolicy, switch auto_send -> approval_required
+  await expect(sheet.getByTestId(tid.botWebhookCard(gmailTriggerId))).toBeVisible()
+  await sheet.getByTestId(tid.botWebhookCard(gmailTriggerId)).getByRole("button", { name: "Edit" }).click()
+  await expect(sheet.getByRole("button", { name: /Switch to Google sign-in/i })).toHaveCount(0)
+  await expect(sheet.getByTestId(tid.botEmailReplyMode("draft_only"))).toHaveCount(0)
+  await expect(sheet.getByTestId(tid.botEmailOutboundPolicy("auto_send"))).toHaveAttribute("data-selected", "true")
+  await sheet.getByTestId(tid.botEmailOutboundPolicy("approval_required")).click()
+  const patchResPromise = alice.page.waitForResponse(
+    (res) => res.request().method() === "PATCH"
+      && new URL(res.url()).pathname === `/api/community/bots/${botId}/webhooks/${gmailTriggerId}`,
+  )
+  await sheet.getByTestId(tid.botWebhookSubmit).click()
+  expect((await patchResPromise).status()).toBe(200)
+
+  // Scenario B: gmailOAuthEnabled=true -> OAuth + 3-mode replyMode + live WS session_expired keeps Reconnect visible
+  await sheet.getByRole("button", { name: "Close" }).click()
+  await expect(sheet).not.toBeVisible()
+
+  let blockWebhookRefetch = false
+  await alice.page.route(`**/api/community/bots/${botId}/webhooks**`, async (route) => {
+    if (route.request().method() !== "GET") return route.continue()
+    if (blockWebhookRefetch) return route.abort("failed")
+    const upstream = await route.fetch()
+    const json = (await upstream.json()) as {
+      webhooks: Array<Record<string, unknown>>
+      gmailOAuthEnabled?: boolean
+    }
+    return route.fulfill({
+      response: upstream,
+      json: {
+        ...json,
+        gmailOAuthEnabled: true,
+        webhooks: json.webhooks.map((w) => (w.id === gmailTriggerId ? { ...w, authType: "oauth" } : w)),
+      },
+    })
+  })
+
+  await botCard.getByRole("button", { name: "Bot actions" }).click()
+  await alice.page.getByTestId(tid.botWebhooksMenu(botId)).click()
+  await expect(sheet).toBeVisible()
+  await sheet.getByTestId(tid.botTriggersTab("email")).click()
+  await sheet.getByTestId(tid.botWebhookCard(gmailTriggerId)).getByRole("button", { name: "Edit" }).click()
+  await expect(sheet.getByTestId(tid.botEmailReplyMode("ask_first"))).toBeVisible()
+  await expect(sheet.getByTestId(tid.botEmailReplyMode("draft_only"))).toBeVisible()
+  await expect(sheet.getByTestId(tid.botEmailReplyMode("read_only"))).toBeVisible()
+
+  // Abort post-WS refetch so Reconnect button proves handleBotImStatus itself preserved gmailOAuthEnabled: true
+  blockWebhookRefetch = true
+  machine.socket.send(
+    JSON.stringify({
+      type: "im_status",
+      botId,
+      triggerId: gmailTriggerId,
+      provider: "gmail",
+      status: "session_expired",
+      botAccountLabel: "owner@gmail.com",
+      error: "Gmail sign-in expired. Please reconnect with Google.",
+    }),
+  )
+  await expect(sheet.getByText("Sign-in expired")).toBeVisible()
+  await expect(sheet.getByRole("button", { name: /Reconnect with Google/i })).toBeVisible()
+
+  // Mobile 390px viewport overflow check on OAuth expired edit form
+  await alice.page.setViewportSize({ width: 390, height: 844 })
+  const overflow = await sheet.evaluate((el) => el.scrollWidth - el.clientWidth)
+  expect(overflow).toBeLessThanOrEqual(1)
 })
