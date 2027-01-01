@@ -97,6 +97,29 @@ export function trackGithubOutboundClicked(surface: GithubOutboundSurface) {
   })
 }
 
+const SOLUTION_CARD_SLUGS = new Set([
+  "multiplayer-ai",
+  "ai-team-chat",
+  "chatgpt-group-chat",
+  "claude-group-chat",
+  "discord-alternative",
+  "slack-alternative",
+])
+
+export function trackSolutionCardClicked(slug: string) {
+  if (!SOLUTION_CARD_SLUGS.has(slug)) return
+  if (!isEmbeddedAnalyticsContext() && readAnalyticsConsent() !== "denied") {
+    void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => {
+      trackAnalyticsEvent({ kind: "interaction", name: "cta.click", surface: "solutions", target: slug })
+    }).catch(() => {})
+  }
+  sendConsentAwareGTMEvent({
+    event: "solutions_card_clicked",
+    surface: "solutions",
+    destination: slug,
+  })
+}
+
 export function trackContactHandleCopied(target: "alook_handle" = "alook_handle") {
   if (target !== "alook_handle") return
   if (!isEmbeddedAnalyticsContext() && readAnalyticsConsent() !== "denied") {

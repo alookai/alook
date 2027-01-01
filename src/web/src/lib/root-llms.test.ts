@@ -63,6 +63,8 @@ describe("buildRootLlmsTxt", () => {
     expect(text).toContain("https://alook.ai/tools/opencode-config-generator");
     expect(text).toContain("https://alook.ai/tools/skill-md-generator");
     expect(text).toContain("https://alook.ai/compare/alook-vs-slack");
+    expect(text).toContain("https://alook.ai/solutions");
+    expect(text).toContain("https://alook.ai/solutions.md");
     expect(text).toContain("https://alook.ai/ai-team-chat");
     expect(text).toContain("https://alook.ai/ai-team-chat.md");
     expect(text).toContain("https://alook.ai/slack-alternative");

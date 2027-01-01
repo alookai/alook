@@ -22,6 +22,7 @@ import { GET as getMultiplayerAiMd } from "@/app/multiplayer-ai.md/route";
 import { GET as getPricingMd } from "@/app/pricing.md/route";
 import { GET as getSecurityMd } from "@/app/security.md/route";
 import { GET as getSlackAlternativeMd } from "@/app/slack-alternative.md/route";
+import { GET as getSolutionsMd } from "@/app/solutions.md/route";
 import { GET as getChatgptDotsCompareMd } from "@/app/compare/alook-vs-chatgpt-dots.md/route";
 import { GET as getClaudeDuetCompareMd } from "@/app/compare/alook-vs-claude-duet.md/route";
 import { GET as getSlackCompareMd } from "@/app/compare/alook-vs-slack.md/route";
@@ -34,6 +35,7 @@ import {
   buildIndexMd,
   buildPricingMd,
   buildSecurityMd,
+  buildSolutionsMd,
   createAgentRuntimeMarkdownResponse,
   createCampaignMarkdownResponse,
   createCompareMarkdownResponse,
@@ -73,6 +75,7 @@ describe("markdown mirror builders and static-export routes", () => {
     const indexBody = await getIndexMd().text();
     expect(indexBody).toContain("# Alook");
     expect(indexBody).toContain("https://alook.ai/agents.md");
+    expect(indexBody).toContain("https://alook.ai/solutions.md");
     expect(indexBody).toContain("https://alook.ai/ai-team-chat.md");
     expect(indexBody).toContain("https://alook.ai/slack-alternative.md");
     expect(buildIndexMd("http://localhost:3000")).toContain("http://localhost:3000/pricing.md");
@@ -92,6 +95,16 @@ describe("markdown mirror builders and static-export routes", () => {
       expect(securityBody).toContain(faq.answer);
     }
     expect(buildSecurityMd("http://localhost:3000")).toContain("http://localhost:3000/security");
+
+    const solutionsRes = getSolutionsMd();
+    expect(solutionsRes.status).toBe(200);
+    expect(solutionsRes.headers.get("Link")).toBe('<https://alook.ai/solutions>; rel="canonical"');
+    const solutionsBody = await solutionsRes.text();
+    expect(solutionsBody).toContain("# Alook Solutions — Shared Rooms for Teams and Local AI");
+    expect(solutionsBody).toContain("https://alook.ai/multiplayer-ai.md");
+    expect(solutionsBody).toContain("https://alook.ai/discord-alternative.md");
+    expect(solutionsBody).toContain("https://alook.ai/slack-alternative.md");
+    expect(buildSolutionsMd("http://localhost:3000")).toContain("http://localhost:3000/solutions");
   });
 
   it("covers every compare and agent runtime page with a force-static .md route and 404s unknown slugs", async () => {

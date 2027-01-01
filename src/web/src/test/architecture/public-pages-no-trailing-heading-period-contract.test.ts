@@ -8,12 +8,15 @@ const REPO_ROOT = resolve(fileURLToPath(new URL("../../../../..", import.meta.ur
 
 const PUBLIC_HEADING_TARGETS = [
   ...[
-    "(auth)", "(home)", "(public-community)", "compare", "agents", "tools", "pricing", "security",
+    "(auth)", "(home)", "(public-community)", "compare", "agents", "solutions", "tools", "pricing", "security",
     "download", "changelog", "contact", "demo", "privacy", "terms", "dpa",
     "discord-alternative", "multiplayer-ai", "chatgpt-group-chat", "claude-group-chat",
     "ai-team-chat", "slack-alternative",
   ].map((route) => `src/web/src/app/${route}`),
-  ...["compare", "agents", "tools", "download", "home", "marketing", "pricing", "privacy", "terms", "dpa"].map(
+  ...[
+    "compare", "agents", "solutions", "tools", "download", "home",
+    "marketing", "pricing", "privacy", "terms", "dpa",
+  ].map(
     (dir) => `src/web/src/components/${dir}`,
   ),
   "src/web/src/lib/compare.ts",

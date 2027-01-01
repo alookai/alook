@@ -35,7 +35,7 @@ if (/(?:^|;\s*)alook_analytics_consent=v1\.denied(?:;|$)/.test(document.cookie))
   return;
 }
 const landingAttributionKey = 'alook:landing-attribution';
-const publicPathRe = /^\/(?:download|pricing|security|changelog|contact|privacy|terms|dpa|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|ai-team-chat|slack-alternative|(?:tools|compare|agents|tutorials|usecases)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/;
+const publicPathRe = /^\/(?:download|pricing|security|changelog|contact|privacy|terms|dpa|solutions|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|ai-team-chat|slack-alternative|(?:tools|compare|agents|tutorials|usecases)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/;
 const clickKeys = ['gclid', 'gbraid', 'wbraid', 'gad_source'];
 const campaignKeys = ['utm_id', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_source_platform', 'utm_creative_format', 'utm_marketing_tactic'];
 function takeMissedLandingAttribution() {
@@ -142,7 +142,7 @@ window.sendProductEvent = function ({ event, params }) {
     if (!names.includes(params?.cta_name)) return;
     safe.cta_name = params.cta_name;
     const path = params.source_path;
-    if (typeof path === 'string' && /^\/(?:download|pricing|security|changelog|contact|privacy|terms|dpa|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|ai-team-chat|slack-alternative|(?:tools|tutorials|usecases|templates)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/.test(path)) {
+    if (typeof path === 'string' && /^\/(?:download|pricing|security|changelog|contact|privacy|terms|dpa|solutions|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|ai-team-chat|slack-alternative|(?:tools|tutorials|usecases|templates)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/.test(path)) {
       pageLocation = location.origin + path;
     }
   }
@@ -150,7 +150,7 @@ window.sendProductEvent = function ({ event, params }) {
     if (!['end'].includes(params?.placement)) return;
     safe.placement = params.placement;
     const path = params.source_path;
-    if (typeof path === 'string' && /^\/(?:download|pricing|security|changelog|contact|privacy|terms|dpa|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|ai-team-chat|slack-alternative|(?:tools|tutorials|usecases|templates)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/.test(path)) {
+    if (typeof path === 'string' && /^\/(?:download|pricing|security|changelog|contact|privacy|terms|dpa|solutions|discord-alternative|multiplayer-ai|chatgpt-group-chat|claude-group-chat|ai-team-chat|slack-alternative|(?:tools|tutorials|usecases|templates)(?:\/[a-z0-9-]+)?|blog(?:\/[a-z0-9-]+)*)?$/.test(path)) {
       pageLocation = location.origin + path;
     }
   }

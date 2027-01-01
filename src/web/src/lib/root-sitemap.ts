@@ -36,6 +36,7 @@ export function buildRootSitemap(manifest: BlogDiscoveryManifestV1 | null): Meta
 
 	return [
 		{ url: SITE_URL, changeFrequency: "weekly", priority: 1 },
+		{ url: `${SITE_URL}/solutions`, changeFrequency: "weekly", priority: 0.85 },
 		{
 			url: `${SITE_URL}/discord-alternative`,
 			lastModified: GEO_BATCH1_PILLAR_LASTMOD,

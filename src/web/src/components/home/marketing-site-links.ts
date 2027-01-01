@@ -12,6 +12,8 @@ type MarketingSiteLink = {
   readonly href: string
   readonly label: string
   readonly usesDocumentNavigation: boolean
+  readonly mainOnly?: boolean
+  readonly isDirectoryLink?: boolean
 }
 
 export const MARKETING_FOOTER_COLUMNS = [
@@ -29,11 +31,17 @@ export const MARKETING_FOOTER_COLUMNS = [
     title: m.nav_footer_col_solutions(),
     links: [
       { href: "/multiplayer-ai", label: m.nav_multiplayer_ai(), usesDocumentNavigation: false },
-      { href: "/ai-team-chat", label: m.nav_ai_team_chat(), usesDocumentNavigation: false },
       { href: "/chatgpt-group-chat", label: m.nav_chatgpt_group_chat(), usesDocumentNavigation: false },
-      { href: "/claude-group-chat", label: m.nav_claude_group_chat(), usesDocumentNavigation: false },
-      { href: "/discord-alternative", label: m.nav_discord_alternative(), usesDocumentNavigation: false },
+      { href: "/ai-team-chat", label: m.nav_ai_team_chat(), usesDocumentNavigation: false },
       { href: "/slack-alternative", label: m.nav_slack_alternative(), usesDocumentNavigation: false },
+      { href: "/claude-group-chat", label: m.nav_claude_group_chat(), usesDocumentNavigation: false },
+      {
+        href: "/solutions",
+        label: m.nav_all_solutions(),
+        usesDocumentNavigation: false,
+        mainOnly: true,
+        isDirectoryLink: true,
+      },
     ],
   },
   {
@@ -57,6 +65,13 @@ export const MARKETING_FOOTER_COLUMNS = [
     ],
   },
 ] as const
+
+export function getMarketingFooterColumns(zone: "main" | "blog" = "main") {
+  return MARKETING_FOOTER_COLUMNS.map((column) => ({
+    title: column.title,
+    links: column.links.filter((link) => zone === "main" || !("mainOnly" in link && link.mainOnly)),
+  }))
+}
 
 export const MARKETING_FOOTER_LINKS: readonly MarketingSiteLink[] = MARKETING_FOOTER_COLUMNS.flatMap(
   (column): readonly MarketingSiteLink[] => column.links,

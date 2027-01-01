@@ -20,7 +20,7 @@ export function DirectoryPageShell({
   schemaJson,
   children,
 }: {
-  currentPath: "/agents" | "/compare"
+  currentPath: "/agents" | "/compare" | "/solutions"
   schemaJson: string
   children: ReactNode
 }) {
