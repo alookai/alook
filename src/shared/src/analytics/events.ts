@@ -119,6 +119,30 @@ export type DaemonInboxPullTarget = (typeof DAEMON_INBOX_PULL_TARGETS)[number]
 export type DaemonMessageSendTarget = (typeof DAEMON_MESSAGE_SEND_TARGETS)[number]
 export type DaemonProxyOpErrorCode = (typeof DAEMON_PROXY_OP_ERROR_CODES)[number]
 
+export const CORE_E2E_MAX_LATENCY_MS = 60_000
+export const MESSAGE_SYNC_E2E_EVENT = "message.sync_e2e" as const
+export const NOTIFICATION_BADGE_SYNC_EVENT = "notification.badge_sync" as const
+export const PUSH_E2E_DISPATCH_EVENT = "push.e2e_dispatch" as const
+const CORE_E2E_SURFACES = ["channel", "dm", "thread"] as const
+const PUSH_E2E_ERRORS = [
+  "invalid_token", "invalid_payload", "decrypt", "credential_fingerprint", "key_import",
+  "sign", "oauth_fetch", "provider_send", "navigate_failed", "ack_failed", "aborted",
+] as const
+export type CoreMessageE2eSurface = (typeof CORE_E2E_SURFACES)[number]
+
+export function clampE2eLatencyMs(
+  createdAt: string | null | undefined, endEpochMs: number, floorMs = 0, maxMs = CORE_E2E_MAX_LATENCY_MS,
+): number {
+  const cap = Number.isFinite(maxMs) && maxMs > 0
+    ? Math.min(ANALYTICS_MAX_DURATION_MS, Math.round(maxMs))
+    : CORE_E2E_MAX_LATENCY_MS
+  const floor = Number.isFinite(floorMs) && floorMs > 0 ? Math.min(cap, Math.round(floorMs)) : 0
+  const createdMs = typeof createdAt === "string" && createdAt ? Date.parse(createdAt) : Number.NaN
+  return !Number.isFinite(createdMs) || !Number.isFinite(endEpochMs)
+    ? floor
+    : Math.min(cap, Math.max(floor, Math.round(endEpochMs - createdMs)))
+}
+
 export type AnalyticsEventKind = (typeof ANALYTICS_EVENT_KINDS)[number]
 export type AnalyticsEventOutcome = (typeof ANALYTICS_EVENT_OUTCOMES)[number]
 export type AnalyticsClientType = (typeof ANALYTICS_CLIENT_TYPES)[number]
@@ -397,6 +421,19 @@ export function parseAnalyticsEvent(
       ? errorCode === ""
       : (DAEMON_PROXY_OP_ERROR_CODES as readonly string[]).includes(errorCode)
     if (r.kind !== "operation" || !okSurface || !okTarget || outcome === "" || !okErr) return null
+  } else if (r.name === MESSAGE_SYNC_E2E_EVENT || r.name === NOTIFICATION_BADGE_SYNC_EVENT) {
+    const isSync = r.name === MESSAGE_SYNC_E2E_EVENT
+    const okSurface = (CORE_E2E_SURFACES as readonly string[]).includes(surface)
+    const okTarget = isSync ? target === "paint" : target === "passive" || target === "reconcile"
+    const okOutcome = isSync ? outcome === "ok" : outcome !== ""
+    const okErr = outcome === "ok" ? errorCode === "" : errorCode === "reconcile_failed"
+    if (r.kind !== "operation" || !okSurface || !okTarget || !okOutcome || !okErr) return null
+  } else if (r.name === PUSH_E2E_DISPATCH_EVENT) {
+    const okPair = ((surface === "apns" || surface === "fcm") && (target === "dispatch" || target === "deferred"))
+      || ((surface === "web" || surface === "desktop" || surface === "mobile")
+        && (target === "click_land" || target === "cold_open"))
+    const okErr = outcome === "ok" ? errorCode === "" : (PUSH_E2E_ERRORS as readonly string[]).includes(errorCode)
+    if (r.kind !== "operation" || !okPair || outcome === "" || !okErr) return null
   }
 
   let value = 1

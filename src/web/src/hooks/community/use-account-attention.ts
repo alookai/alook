@@ -9,6 +9,7 @@ import {
 } from "@alook/shared"
 import { isAbortError } from "@/lib/errors"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
+import { settlePendingBadgeSync } from "@/lib/community/analytics/core-message-e2e"
 import { conversationReadRetryPolicy } from "@/lib/community/navigation/conversation-read"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
@@ -154,7 +155,12 @@ const accountAttentionQueryFn = (
       communityRequestOptions(queryClient, requestToken, signal),
       requestReadState,
       sinceReadRevision,
-    )
+    ).catch((error) => {
+      if (!isAbortError(error) && !(error instanceof StaleAttentionReadError)) {
+        settlePendingBadgeSync(queryClient, "error")
+      }
+      throw error
+    })
     const readState = snapshot.readState
     assertCommunityLiveSnapshotTokenCurrent(queryClient, liveToken, signal)
     if (!query || queryClient.getQueryCache().get(query.queryHash) !== query) throw new DOMException("Attention query retired", "AbortError")
@@ -204,7 +210,9 @@ const accountAttentionQueryFn = (
         proof: { token: requestToken, signal },
         alreadyValidated: true,
       })
+      settlePendingBadgeSync(queryClient, "ok")
     } catch (error) {
+      if (!isAbortError(error)) settlePendingBadgeSync(queryClient, "error")
       if (readState && token.registry?.runtime.lifecycle.get().active) {
         projectConfirmedAttention(
           token.registry,

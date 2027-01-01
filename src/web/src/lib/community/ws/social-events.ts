@@ -38,6 +38,7 @@ import { deferFocusedUnreadAttentionReconcile } from "@/hooks/community/inbox-re
 import { waitForInFlightOwnReadIfContiguous } from "@/hooks/community/read-coordinator"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { readCommunityCollectionRow } from "@/lib/community-db/write"
+import { observeBadgeSync } from "@/lib/community/analytics/core-message-e2e"
 import { absorbPassiveUnreadBumpInMemory, applyCommunityDmBlockAccess } from "@/lib/community-db/sync"
 
 export function handleReadStateAdvanced(
@@ -110,6 +111,7 @@ export function handleUnreadBump(
   if (event.userId === viewerId && viewerId) {
     const evidence = unreadBumpEvidence?.get(event)
     if (event.passive && absorbPassiveUnreadBumpInMemory(queryClient, event.channelId, evidence?.seq)) {
+      observeBadgeSync(queryClient, event, evidence, "passive")
       return
     }
     const isSecondaryOnlyFocus = Boolean(
@@ -128,6 +130,7 @@ export function handleUnreadBump(
         messageId: evidence.messageId,
       })
     if (!deferredFocused) {
+      observeBadgeSync(queryClient, event, evidence, "reconcile")
       scheduleAccountAttentionReconcile(queryClient, { channelId: event.channelId, messageId: evidence?.messageId })
     }
     if (!event.passive && evidence) {

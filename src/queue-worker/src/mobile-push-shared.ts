@@ -1,4 +1,6 @@
-import { recordWorkerAnalyticsEvent } from "@alook/shared/analytics"
+import {
+  ANALYTICS_MAX_DURATION_MS, PUSH_E2E_DISPATCH_EVENT, clampE2eLatencyMs, recordWorkerAnalyticsEvent,
+} from "@alook/shared/analytics"
 import type { Database, queries } from "@alook/shared/db"
 import { QUEUE_ANALYTICS_DEFAULTS } from "./analytics"
 import type { PushProvider } from "./providers/diagnostics"
@@ -67,6 +69,7 @@ export function createPushMetricRecorder(
   analytics: Env["ANALYTICS"],
   name: "push.deliver" | "push.dismiss" | "push.live_status",
   actorId: string,
+  e2e?: { createdAt?: string; deferred?: boolean },
 ) {
   const record = (
     provider: PushProvider,
@@ -89,6 +92,14 @@ export function createPushMetricRecorder(
       },
       QUEUE_ANALYTICS_DEFAULTS,
     )
+    if (e2e) {
+      recordWorkerAnalyticsEvent(analytics, {
+        kind: "operation", name: PUSH_E2E_DISPATCH_EVENT, actorId, surface: provider,
+        target: e2e.deferred ? "deferred" : "dispatch", outcome,
+        ...(errorCode ? { errorCode } : {}),
+        durationMs: clampE2eLatencyMs(e2e.createdAt, Date.now(), durationMs, ANALYTICS_MAX_DURATION_MS),
+      }, QUEUE_ANALYTICS_DEFAULTS)
+    }
   }
   return {
     recordOutcome: (provider: PushProvider, platform: string, deliveryOutcome: string, durationMs: number) =>

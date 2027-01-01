@@ -370,4 +370,69 @@ describe("createNotificationActivationDrain push deep-link lock", () => {
       trackSpy.mockRestore()
     }
   })
+
+  it("arms push.e2e_dispatch for click_land/cold_open when targetIdFor is provided and finishes on error/cancel", async () => {
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+    vi.stubGlobal("navigator", { sendBeacon, userAgent: "jsdom" })
+    analyticsFoundation.resetAnalyticsFoundationForTests()
+    try {
+      // Cold open ("mount") arms push.e2e_dispatch timer for targetId so ConversationSurface completes it on paint
+      const coldDrain = createNotificationActivationDrain({
+        surface: "mobile",
+        peek: vi.fn().mockResolvedValueOnce({ notificationId: "n_cold", viewerUserId: "u1" }),
+        ack: vi.fn().mockResolvedValue(undefined),
+        expectedViewerUserId: "u1",
+        hrefFor: () => "/c/me/dm_cold",
+        targetIdFor: () => "dm_cold",
+        queueDismiss: vi.fn(),
+        navigate: vi.fn(),
+      })
+      await coldDrain.drain("mount")
+      expect(analyticsFoundation.peekAnalyticsTimerToken("push.e2e_dispatch", "dm_cold")).toBeGreaterThan(0)
+      expect(analyticsFoundation.finishAnalyticsTimer("push.e2e_dispatch", { matchId: "dm_cold" })).toBe(true)
+
+      // Warm click ("channel") navigate failure finishes push.e2e_dispatch with navigate_failed
+      const failDrain = createNotificationActivationDrain({
+        surface: "desktop",
+        peek: vi.fn().mockResolvedValueOnce({ notificationId: "n_fail", viewerUserId: "u1" }),
+        ack: vi.fn(),
+        expectedViewerUserId: "u1",
+        hrefFor: () => "/c/channels/s1/ch_fail",
+        targetIdFor: () => "ch_fail",
+        queueDismiss: vi.fn(),
+        navigate: () => { throw new Error("nav broke") },
+      })
+      await failDrain.drain("channel")
+
+      // Ack failure after navigate finishes push.e2e_dispatch with ack_failed
+      const ackFailDrain = createNotificationActivationDrain({
+        surface: "mobile",
+        peek: vi.fn().mockResolvedValueOnce({ notificationId: "n_ackf", viewerUserId: "u1" }),
+        ack: vi.fn().mockRejectedValueOnce(new Error("ack broke")),
+        expectedViewerUserId: "u1",
+        hrefFor: () => "/c/channels/s1/ch_ack",
+        targetIdFor: () => "ch_ack",
+        queueDismiss: vi.fn(),
+        navigate: vi.fn(),
+      })
+      await ackFailDrain.drain("resume")
+
+      analyticsFoundation.flushAnalyticsEvents()
+      const payloads = await Promise.all(
+        sendBeacon.mock.calls.map(async (c) => JSON.parse(await (c[1] as Blob).text()) as { events: Array<Record<string, unknown>> }),
+      )
+      const e2eEvents = payloads
+        .flatMap((p) => p.events)
+        .filter((e) => e.name === "push.e2e_dispatch")
+      expect(e2eEvents.map((e) => [e.surface, e.target, e.outcome, e.errorCode ?? ""])).toEqual([
+        ["mobile", "cold_open", "ok", ""],
+        ["desktop", "click_land", "error", "navigate_failed"],
+        ["mobile", "click_land", "error", "ack_failed"],
+      ])
+    } finally {
+      analyticsFoundation.resetAnalyticsFoundationForTests()
+      vi.unstubAllGlobals()
+    }
+  })
 })

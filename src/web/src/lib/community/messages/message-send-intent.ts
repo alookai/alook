@@ -8,6 +8,7 @@ import {
   peekAnalyticsTimerToken,
   startAnalyticsTimer,
 } from "@/lib/analytics-foundation"
+import { rememberLocalSentNonce } from "@/lib/community/analytics/core-message-e2e"
 import { isAbortError } from "@/lib/errors"
 import { sendNonce, tempMessageId, toAttachmentVm, type SendMessageArgs } from "@/lib/community/messages/message-send-input"
 import { zipUploadResultsWithDimensions, type UploadFileArgs, type UploadFileResult } from "@/lib/community/media/attachment-upload"
@@ -82,6 +83,7 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
     for (const url of createdPreviewUrls) URL.revokeObjectURL(url)
     return undefined
   }
+  rememberLocalSentNonce(nonce)
   return nonce
 }
 

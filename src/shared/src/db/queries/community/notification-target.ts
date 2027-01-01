@@ -45,6 +45,7 @@ export interface PushNotificationMediaThumb {
 export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attachments" | "approval" | "botCreation" | "serverSetup" | "botTrigger" | "systemKind" | "embeds"> {
   messageId: string;
   channelId: string;
+  createdAt?: string;
   serverId?: string;
   seq?: number;
   authorId?: string;
@@ -69,6 +70,7 @@ function buildPushNotificationTargetMessageSelect(
     .select({
       messageId: sql<string>`${communityMessage.id}`.as("message_id"),
       channelId: communityMessage.channelId,
+      createdAt: communityMessage.createdAt,
       seq: communityMessage.seq,
       authorId: communityMessage.authorId,
       authorName: sql<string>`${user.name}`.as("author_name"),
@@ -216,6 +218,7 @@ function mapPushNotificationTarget(
   return {
     messageId: message.messageId,
     channelId: message.channelId,
+    ...(message.createdAt ? { createdAt: message.createdAt } : {}),
     ...(message.channelServerId ? { serverId: message.channelServerId } : {}),
     ...(typeof message.seq === "number" && Number.isSafeInteger(message.seq) && message.seq > 0 ? { seq: message.seq } : {}),
     authorId: message.authorId,

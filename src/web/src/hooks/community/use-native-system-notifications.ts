@@ -1,4 +1,6 @@
 "use client"
+import { PUSH_E2E_DISPATCH_EVENT } from "@alook/shared/analytics";
+import { startAnalyticsTimer } from "@/lib/analytics-foundation";
 import { createNotificationActivationDrain } from "@/lib/community/notifications/notification-activation-drain";
 import { businessSchemaLifecycle } from "@/lib/business-schema-lifecycle"
 import { releasePushActivationLock } from "@/lib/service-worker/auto-reload-guard"
@@ -619,6 +621,9 @@ export function useNativeSystemNotifications(
           serverId: data.serverId ?? null,
           messageId: data.messageId,
           ...(data.seq !== undefined ? { seq: data.seq } : {}),
+        })
+        startAnalyticsTimer(PUSH_E2E_DISPATCH_EVENT, PUSH_E2E_DISPATCH_EVENT, {
+          surface: "web", target: "click_land", matchId: data.targetId, emitPhaseSpans: false,
         })
         currentRoute.current.navigation.pushImmediate(data.href)
         void dismissWebSystemNotificationConversation(viewerUserId, data.targetId).catch(() => {

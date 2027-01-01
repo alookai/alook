@@ -1,4 +1,7 @@
-import { analyticsNowMs, trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { PUSH_E2E_DISPATCH_EVENT } from "@alook/shared/analytics"
+import {
+  analyticsNowMs, finishAnalyticsTimer, startAnalyticsTimer, trackAnalyticsEvent,
+} from "@/lib/analytics-foundation"
 import type { MobilePushWakeOutcome } from "@/lib/client-errors"
 import { isAbortError } from "@/lib/errors"
 import {
@@ -34,6 +37,7 @@ export function createNotificationActivationDrain<
   let draining = false
   let rerun = false
   let pendingSource: string | undefined
+  let activeTargetId: string | undefined
   const report = (
     startedAt: number,
     outcome: "ok" | "error" | "cancelled",
@@ -50,6 +54,9 @@ export function createNotificationActivationDrain<
       ...(errorCode ? { errorCode } : {}),
       durationMs,
     })
+    if (outcome !== "ok" && errorCode && activeTargetId) {
+      finishAnalyticsTimer(PUSH_E2E_DISPATCH_EVENT, { matchId: activeTargetId, outcome, errorCode })
+    }
     deps.onOutcome?.({ source, outcome: wakeOutcome, durationMs })
   }
   async function drain(source?: string) {
@@ -108,6 +115,7 @@ export function createNotificationActivationDrain<
               continue
             }
 
+            activeTargetId = undefined
             const startedAt = analyticsNowMs()
             let href: string
             try {
@@ -140,6 +148,13 @@ export function createNotificationActivationDrain<
               break
             }
             try {
+              if (deps.surface && targetId) {
+                activeTargetId = targetId
+                startAnalyticsTimer(PUSH_E2E_DISPATCH_EVENT, PUSH_E2E_DISPATCH_EVENT, {
+                  surface: deps.surface, target: activeSource === "mount" ? "cold_open" : "click_land",
+                  matchId: targetId, emitPhaseSpans: false,
+                })
+              }
               deps.navigate(href)
               navigatedInPass = true
             } catch (error) {
