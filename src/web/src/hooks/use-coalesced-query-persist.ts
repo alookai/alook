@@ -22,8 +22,16 @@ export function useCoalescedQueryPersist({
 }: UseCoalescedQueryPersistOptions) {
   const [isRestoring, setIsRestoring] = useState(true)
   const didRestoreRef = useRef(false)
+  const mountedRef = useRef(false)
   const handleRef = useRef<CoalescedQueryPersistHandle | null>(null)
   const handlersRef = useRef({ onSuccess, onError })
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   useEffect(() => {
     handlersRef.current = { onSuccess, onError }
@@ -40,10 +48,10 @@ export function useCoalescedQueryPersist({
     if (!didRestoreRef.current) {
       didRestoreRef.current = true
       void persistQueryClientRestore(options)
-        .then(() => handlersRef.current.onSuccess?.())
-        .catch(() => handlersRef.current.onError?.())
+        .then(() => (mountedRef.current ? handlersRef.current.onSuccess?.() : undefined))
+        .catch(() => (mountedRef.current ? handlersRef.current.onError?.() : undefined))
         .finally(() => {
-          setIsRestoring(false)
+          if (mountedRef.current) setIsRestoring(false)
         })
     }
     if (isRestoring) return
