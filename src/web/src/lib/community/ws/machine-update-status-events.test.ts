@@ -264,6 +264,12 @@ describe("machine-update-status-events Web telemetry", () => {
       expect(formatMachineUpdateRequestError(null)).toBe(
         m.community_machines_update_err_not_started(),
       )
+      expect(formatMachineUpdateRequestError({ domainCode: "daemon_upgrade_required" })).toBe(
+        m.community_machines_err_update_manual(),
+      )
+      expect(formatMachineUpdateRequestError({ domainCode: "machine_offline" })).toBe(
+        m.community_machines_err_offline(),
+      )
     }
     clearMachineUpdates(qc)
   })

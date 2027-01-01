@@ -22,6 +22,7 @@ import {
   type OwnerAuthEnvelope,
 } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { validateJson } from "../../middleware/validation"
 import { buildBotAvatarKey, isOwnedBotAvatarObjectKey } from "../../services/media-cleanup"
@@ -255,7 +256,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     const runtimeChanged = body.runtime !== undefined && body.runtime !== before.runtime
     const targetRuntime = body.runtime ?? before.runtime
     if (runtimeChanged && targetRuntime === "codex") {
-      return c.json({ error: "Choose Codex App or Codex CLI" }, 400)
+      return apiError(c, 400, "bot_codex_variant_required", "Choose Codex App or Codex CLI")
     }
     const nextModel =
       body.model !== undefined
@@ -266,7 +267,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     const modelChanged = nextModel !== undefined && nextModel !== (before.modelName ?? null)
     const storedModel = nextModel !== undefined ? nextModel : (before.modelName ?? null)
     if (requiresExplicitModel(targetRuntime) && !storedModel?.trim()) {
-      return c.json({ error: "Choose a model before saving" }, 400)
+      return apiError(c, 400, "bot_model_required", "Choose a model before saving")
     }
     const restartChanged = runtimeChanged || modelChanged
     const configRequested = restartChanged || "reasoningEffort" in body
@@ -276,13 +277,20 @@ export const botsCoreRoutes = new Hono<AppEnv>()
 
     if (configRequested) {
       if (!before.machineId || !targetRuntime || !before.runtime) {
-        return c.json({ error: "This bot isn't connected to an AI agent on a machine." }, 409)
+        return apiError(
+          c,
+          409,
+          "bot_not_bound",
+          "This bot isn't connected to an AI agent on a machine.",
+        )
       }
       botOnline = await queries.communityMachine.isBotOnline(db, id)
       if (restartChanged && !botOnline) {
-        return c.json(
-          { error: "This bot is offline — bring it online before changing its AI agent or model." },
+        return apiError(
+          c,
           409,
+          "bot_offline",
+          "This bot is offline — bring it online before changing its AI agent or model.",
         )
       }
       boundMachine = await queries.communityBot.getMachineForOwner(
@@ -290,15 +298,22 @@ export const botsCoreRoutes = new Hono<AppEnv>()
         before.machineId,
         authUser.userId,
       )
-      if (!boundMachine) return c.json({ error: "machine not found" }, 404)
+      if (!boundMachine) return apiError(c, 404, "machine_not_found", "machine not found")
       runtimeDescriptor = boundMachine.availableRuntimes.find((item) => item.id === targetRuntime) ?? null
       if (!runtimeDescriptor) {
-        return c.json({ error: "This AI agent isn't available on that machine." }, 400)
+        return apiError(
+          c,
+          400,
+          "bot_runtime_unavailable",
+          "This AI agent isn't available on that machine.",
+        )
       }
       if (restartChanged && runtimeDescriptor.status === "unhealthy") {
-        return c.json(
-          { error: "This AI agent isn't available on that machine right now." },
+        return apiError(
+          c,
           400,
+          "bot_runtime_unhealthy",
+          "This AI agent isn't available on that machine right now.",
         )
       }
       if (restartChanged) {
@@ -308,7 +323,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
           runtimeDescriptor.reasoning?.models.map((item) => item.id),
         )
         if (formatError) {
-          return c.json({ error: formatError }, 400)
+          return apiError(c, 400, "bot_model_invalid", formatError)
         }
       }
     }
@@ -323,9 +338,12 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       && !restartChanged
     ) {
       const effortName = formatReasoningEffortLabel(requestedEffort)
-      return c.json(
-        { error: `Thinking effort "${effortName}" isn't supported by this AI agent and model.` },
+      return apiError(
+        c,
         400,
+        "bot_thinking_effort_unsupported",
+        `Thinking effort "${effortName}" isn't supported by this AI agent and model.`,
+        { effort: effortName },
       )
     }
     const storedEffort = configRequested ? effortResolution.canonicalEffort : before.reasoningEffort
@@ -399,7 +417,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       ...(imageChanged ? { image: body.image } : {}),
       ...(verifiedProfileOwnerAuth ? { profileOwnerAuth: verifiedProfileOwnerAuth } : {}),
     })
-    if (!updated) return c.json({ error: "bot not found" }, 404)
+    if (!updated) return apiError(c, 404, "bot_not_found", "bot not found")
 
     if (allowRemoteMachinesChanged) {
       const ok = await queries.communityBot.updateBotAllowRemoteMachines(
@@ -408,7 +426,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
         authUser.userId,
         nextAllowRemoteMachines,
       )
-      if (!ok) return c.json({ error: "bot not found" }, 404)
+      if (!ok) return apiError(c, 404, "bot_not_found", "bot not found")
       if (!nextAllowRemoteMachines) {
         const teardownAuth =
           body.remoteTeardownOwnerAuth
@@ -530,7 +548,15 @@ export const botsCoreRoutes = new Hono<AppEnv>()
           reasoningEffort: storedEffort,
         })
         if (!wrote) {
-          return { ok: false as const, response: c.json({ error: "Couldn't save your AI agent settings. Try again." }, 409) }
+          return {
+            ok: false as const,
+            response: apiError(
+              c,
+              409,
+              "bot_runtime_config_conflict",
+              "Couldn't save your AI agent settings. Try again.",
+            ),
+          }
         }
         return { ok: true as const, revision: wrote.runtimeConfigRevision }
       } catch (persistErr) {
@@ -671,7 +697,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     }
 
     const ok = await queries.communityBot.softDeleteBot(db, id, authUser.userId)
-    if (!ok) return c.json({ error: "bot not found" }, 404)
+    if (!ok) return apiError(c, 404, "bot_not_found", "bot not found")
 
     scheduleCommunityMediaCleanup(c.env.COMMUNITY_MEDIA, executionCtx, {
       db,
@@ -763,11 +789,12 @@ export const botsCoreRoutes = new Hono<AppEnv>()
         body.active,
         verifiedProfileOwnerAuth ? { profileOwnerAuth: verifiedProfileOwnerAuth } : undefined,
       )
-      if (result.state === "not_found") return c.json({ error: "bot not found" }, 404)
+      if (result.state === "not_found") return apiError(c, 404, "bot_not_found", "bot not found")
       if (result.state === "capacity") {
         return c.json(
           {
-            error: "BOT_ACTIVE_LIMIT_REACHED",
+            error: "Active bot limit reached.",
+            code: "bot_active_limit_reached",
             plan: result.capacity.plan.id,
             planDisplayName: result.capacity.plan.displayName,
             limit: result.capacity.limit,

@@ -2,7 +2,7 @@ import * as msg from "#paraglide/messages"
 import type { BootIpcFailureReason } from "@alook/shared/client-errors"
 import type { QueryClient } from "@tanstack/react-query"
 import { webSdk } from "@/lib/alook-sdk"
-import { ApiError, CommunityApiError, isAbortError, isApiErrorCode } from "@/lib/errors"
+import { ApiError, CommunityApiError, getErrorDomainCode, isAbortError, isApiErrorCode } from "@/lib/errors"
 import { getAccountProtectionEnabled, getDesktopRole } from "@/lib/owner-auth/egress-stub"
 import { communityKeys } from "@/lib/query-keys"
 import {
@@ -502,7 +502,7 @@ export async function runBridgeVerifyRecheck(params: {
 
 function isConfirmedMachineNotFoundError(error: unknown): boolean {
   if (!(error instanceof ApiError) || error.status !== 404) return false
-  if ("code" in error && (error as { code?: unknown }).code === "MACHINE_NOT_FOUND") return true
+  if (getErrorDomainCode(error) === "machine_not_found") return true
   return error instanceof CommunityApiError && error.code === "not_found" && /machine not found/i.test(error.message)
 }
 

@@ -465,5 +465,14 @@ describe("owner-security API routes, ownerAuth route coverage & message-plane vi
       "u2",
     );
     expect(stripped.embeds).toEqual(cleanEmbeds);
+
+    const invalidInv = await req.human("PUT", "/api/community/owner-security/inventory", {
+      headers: { Origin: "https://alook.ai" },
+      body: { invalid: true },
+    });
+    expect(invalidInv.status).toBe(400);
+    await expect(invalidInv.json()).resolves.toMatchObject({
+      error: { domainCode: "invalid_owner_security_inventory" },
+    });
   });
 });

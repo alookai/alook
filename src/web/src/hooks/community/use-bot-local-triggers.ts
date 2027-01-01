@@ -12,10 +12,10 @@ import { webSdk } from "@/lib/alook-sdk"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { communityKeys } from "@/lib/query-keys"
 import { isOwnerSignCancelled, withOwnerSign } from "@/lib/owner-auth/egress-stub"
+import { getErrorDomainCode, getErrorMessage, type FeatureErrorMap } from "@/lib/errors"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
 
-const DOMAIN_CODE_RE = /^[A-Z][A-Z0-9_]{2,63}$/
 export const IN_FLIGHT_POLL_MS = 4_500
 
 const ANALYTICS_TARGET_BY_ACTION: Record<LocalTriggerOperation["action"], string> = {
@@ -28,26 +28,34 @@ const ANALYTICS_TARGET_BY_ACTION: Record<LocalTriggerOperation["action"], string
 const isUnavailableCode = (code: string | undefined) =>
   code === "UPGRADE_REQUIRED" || code === "MACHINE_OFFLINE"
 
+const LOCAL_TRIGGERS_ERROR_MAP: FeatureErrorMap = {
+  upgrade_required: () => m.community_bots_local_triggers_error_upgrade(),
+  machine_offline: () => m.community_bots_local_triggers_error_offline(),
+  bot_inactive: () => m.community_bots_local_triggers_error_bot_inactive(),
+  local_triggers_timeout: () => m.community_bots_local_triggers_error_timeout(),
+  trigger_not_found: () => m.community_bots_local_triggers_error_not_found(),
+  rate_limited: () => m.auth_error_rate_limited(),
+}
+
 export function extractLocalTriggerErrorCode(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null) return undefined
-  const rec = error as { serverCode?: unknown; kind?: unknown; status?: unknown; message?: unknown }
-  if (typeof rec.serverCode === "string" && rec.serverCode) return rec.serverCode
+  const rec = error as { kind?: unknown; status?: unknown; message?: unknown }
   if (rec.kind === "timeout") return "LOCAL_TRIGGERS_TIMEOUT"
+  const domain = getErrorDomainCode(error)
+  if (domain) return domain.toUpperCase()
   if (rec.status === 429) return "RATE_LIMITED"
-  if (typeof rec.message === "string" && DOMAIN_CODE_RE.test(rec.message)) return rec.message
+  if (typeof rec.message === "string" && /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(rec.message)) {
+    return rec.message
+  }
   return undefined
 }
 
 function formatLocalTriggersError(action: LocalTriggerOperation["action"], code: string | undefined): string {
-  if (code === "UPGRADE_REQUIRED") return m.community_bots_local_triggers_error_upgrade()
-  if (code === "MACHINE_OFFLINE") return m.community_bots_local_triggers_error_offline()
-  if (code === "BOT_INACTIVE") return m.community_bots_local_triggers_error_bot_inactive()
-  if (code === "LOCAL_TRIGGERS_TIMEOUT") return m.community_bots_local_triggers_error_timeout()
-  if (code === "TRIGGER_NOT_FOUND") return m.community_bots_local_triggers_error_not_found()
-  if (code === "RATE_LIMITED") return m.auth_error_rate_limited()
-  return action === "list"
+  const fallback = action === "list"
     ? m.community_bots_local_triggers_error_load()
     : m.community_bots_local_triggers_error_mutate()
+  if (!code) return fallback
+  return getErrorMessage({ domainCode: code }, fallback, LOCAL_TRIGGERS_ERROR_MAP)
 }
 
 export function analyticsTargetForLocalTriggerAction(action: LocalTriggerOperation["action"]): string {

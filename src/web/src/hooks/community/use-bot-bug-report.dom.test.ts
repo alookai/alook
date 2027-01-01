@@ -211,9 +211,21 @@ describe("bug-report client state", () => {
     expect(doubleConfirm).toEqual(first)
   })
 
-  it("maps non-ApiError create failures to unknown internal_error", () => {
+  it("maps non-ApiError create failures to unknown internal_error and maps canonical domain codes", () => {
     expect(createActionFromApiError(new TypeError("connection dropped"))).toEqual({
       type: "create_error",
+    })
+    expect(createActionFromApiError({ domainCode: "rate_limited" })).toEqual({
+      type: "create_rejected",
+      code: "rate_limited",
+    })
+    expect(createActionFromApiError({ domainCode: "diagnostic_target_unavailable" })).toEqual({
+      type: "create_rejected",
+      code: "target_unavailable",
+    })
+    expect(createActionFromApiError({ domainCode: "diagnostic_nonce_conflict" })).toEqual({
+      type: "create_rejected",
+      code: "nonce_conflict",
     })
   })
 

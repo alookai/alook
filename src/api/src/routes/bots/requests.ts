@@ -21,6 +21,7 @@ import { queries } from "@alook/shared/db"
 import { type OwnerAuthEnvelope } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
+import { apiError } from "../../middleware/api-error"
 import { requireCommunityActor } from "../../middleware/auth"
 import { completeBotCreation, notifyBotTriggerDecision } from "../../services/bot-lifecycle"
 import { verifyBotAddedWriteOwnerAuth } from "../../services/bot-owner-profile-auth"
@@ -438,7 +439,9 @@ export const botsRequestRoutes = new Hono<AppEnv>()
       gate.bot.userId,
       body.triggerId,
     )
-    if (!trigger || trigger.category !== "email") return c.json({ error: "email trigger not found" }, 404)
+    if (!trigger || trigger.category !== "email") {
+      return apiError(c, 404, "email_trigger_not_found", "email trigger not found")
+    }
     const created = await queries.communityBotWebhook.createEmailSendApprovalDmCard(
       db,
       gate.bot.ownerUserId,

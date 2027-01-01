@@ -630,4 +630,28 @@ describe("CreateBotSheet — success toast Open DM action", () => {
       view.unmount()
     }
   })
+
+  it("toasts localized domain error messages when bot creation fails", async () => {
+    const { toast } = await import("sonner")
+    const toastError = vi.spyOn(toast, "error").mockImplementation(() => "")
+    setMachines(onlineMachine("mac", ["claude"]))
+    const cases: Array<[string, RegExp]> = [
+      ["bot_id_conflict", /ID already exists/i],
+      ["bot_limit_reached", /Bot limit reached/i],
+      ["bot_model_required", /Choose a model before saving/i],
+    ]
+    try {
+      for (const [domainCode, expected] of cases) {
+        toastError.mockClear()
+        createMutateAsync.mockRejectedValueOnce({ domainCode })
+        const view = render()
+        await waitFor(() => expect(checkedValue(view, "bot-runtime")).toBe("claude"))
+        fireEvent.click(view.getByRole("button", { name: "Create bot" }))
+        await waitFor(() => expect(toastError).toHaveBeenCalledWith(expect.stringMatching(expected)))
+        view.unmount()
+      }
+    } finally {
+      toastError.mockRestore()
+    }
+  })
 })

@@ -68,7 +68,8 @@ const MACHINE_ACCOUNTS_ERROR_MESSAGES: Readonly<Record<MachineAccountsErrorCode,
 export function parseMachineAccountsErrorCode(
   code: string | undefined,
 ): MachineAccountsErrorCode | undefined {
-  const parsed = MachineAccountsErrorCodeSchema.safeParse(code)
+  const normalized = typeof code === "string" ? code.trim().toUpperCase() : undefined
+  const parsed = MachineAccountsErrorCodeSchema.safeParse(normalized)
   return parsed.success ? parsed.data : undefined
 }
 

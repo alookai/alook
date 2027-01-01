@@ -8,6 +8,7 @@ import {
 } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { z } from "zod"
+import { apiError } from "../../middleware/api-error"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { recordAnalyticsEvent } from "../../services/analytics"
 import {
@@ -36,7 +37,6 @@ import type { ApiEnv, AppEnv } from "../../types"
 import {
   makeFanoutDeps,
   parseOptionalValidatedJsonBody,
-  rateLimitExceededResponse,
   runBoundedTasks,
   tryGetExecutionCtx,
 } from "../route-helpers"
@@ -87,7 +87,9 @@ export const machineCoreRoutes = new Hono<AppEnv>()
     const human = c.get("humanAuth")!
     const rate = await checkRateLimit(c.env, "community:machinePair", human.userId)
     if (!rate.allowed) {
-      return rateLimitExceededResponse(rate.retryAfterSec, "Too many pairing requests")
+      return apiError(c, 429, "rate_limited", "Too many pairing requests", undefined, {
+        "Retry-After": String(rate.retryAfterSec),
+      })
     }
     const db = getPrimaryDb(c.env.DB)
     const startedAt = Date.now()
@@ -106,7 +108,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
       if (error instanceof queries.productPlan.MachineLimitReachedError) {
         recordAnalyticsEvent(c.env, { kind: "operation", name: "machine.enroll", actorId: human.userId, surface: "paywall", target: error.capacity.plan.id, outcome: "error", errorCode: "machine_limit_reached", durationMs: Date.now() - startedAt })
         return c.json(
-          { error: "MACHINE_LIMIT_REACHED", machineCapacity: error.capacity },
+          { error: "Machine limit reached.", code: "machine_limit_reached", machineCapacity: error.capacity },
           409,
         )
       }
@@ -122,7 +124,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
     const ownerId = actor.kind === "human" ? actor.userId : actor.ownerUserId
     const machine = await queries.communityBot.getMachineForOwner(getPrimaryDb(c.env.DB), id, ownerId)
     if (!machine) {
-      return c.json({ error: "machine not found", code: "MACHINE_NOT_FOUND", machineId: id }, 404)
+      return c.json({ error: "machine not found", code: "machine_not_found", machineId: id }, 404)
     }
     if (machine.status !== "online") {
       return c.json(
@@ -144,11 +146,11 @@ export const machineCoreRoutes = new Hono<AppEnv>()
   .delete("/:id", requireHumanAuth(), async (c) => {
     const human = c.get("humanAuth")!
     const id = c.req.param("id")
-    if (!id) return c.json({ error: "machine id is required" }, 400)
+    if (!id) return apiError(c, 400, "machine_id_required", "machine id is required")
     const db = getPrimaryDb(c.env.DB)
 
     const machine = await queries.communityMachine.getMachineByIdForUser(db, human.userId, id)
-    if (!machine) return c.json({ error: "machine not found" }, 404)
+    if (!machine) return apiError(c, 404, "machine_not_found", "machine not found")
 
     const bots = await queries.communityBot.listBotsBoundToMachine(db, id, human.userId)
     const [parsedBody, bodyErr] = await parseOptionalValidatedJsonBody(
@@ -162,7 +164,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
     const ownerAuth = parsedBody?.ownerAuth
     const teardownAuthByBotId = parsedBody?.remoteTeardownOwnerAuthByBotId
     if (bots.length > 0 && !cascade) {
-      return c.json({ error: "MACHINE_HAS_BOTS", bots }, 409)
+      return c.json({ error: "Machine still has bots bound to it.", code: "machine_has_bots", bots }, 409)
     }
 
     // Track B P0-4 / P1-2: Fail closed (503) if DO inventory is unavailable; when protection is enabled,
@@ -276,7 +278,7 @@ export const machineCoreRoutes = new Hono<AppEnv>()
     const ownerId = actor.kind === "human" ? actor.userId : actor.ownerUserId
     const machine = await queries.communityBot.getMachineForOwner(getDb(c.env.DB), id, ownerId)
     if (!machine) {
-      return c.json({ error: "machine not found", code: "MACHINE_NOT_FOUND", machineId: id }, 404)
+      return c.json({ error: "machine not found", code: "machine_not_found", machineId: id }, 404)
     }
     if (machine.status !== "online") {
       return c.json(
@@ -308,7 +310,9 @@ export const machineCoreRoutes = new Hono<AppEnv>()
       const ownerId = actor.kind === "human" ? actor.userId : actor.ownerUserId
       const rate = await checkRateLimit(c.env, "community:discoverModels", ownerId)
       if (!rate.allowed) {
-        return rateLimitExceededResponse(rate.retryAfterSec, "Too many model discovery requests")
+        return apiError(c, 429, "rate_limited", "Too many model discovery requests", undefined, {
+          "Retry-After": String(rate.retryAfterSec),
+        })
       }
       return discoverModels(c.req.raw, {
         env: c.env,

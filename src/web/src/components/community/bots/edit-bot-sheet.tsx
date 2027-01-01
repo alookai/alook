@@ -31,7 +31,7 @@ import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { useEffect, useMemo } from "react"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { toast } from "sonner"
-import { toastApiError } from "@/lib/api/client"
+import { toastApiError, type FeatureErrorMap } from "@/lib/api/client"
 import { WifiOff } from "@/components/icons/lucide"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Button } from "@/components/ui/button"
@@ -88,6 +88,17 @@ function isAvatarDraftEqual(left: AvatarDraft, right: AvatarDraft): boolean {
     return left.file === right.file && left.previewUrl === right.previewUrl
   }
   return false
+}
+
+const EDIT_BOT_ERROR_MAP: FeatureErrorMap = {
+  bot_codex_variant_required: () => m.community_bots_err_codex_variant_required(),
+  bot_model_required: () => m.community_bots_model_hint_choose(),
+  bot_not_bound: () => m.community_bots_err_not_bound(),
+  bot_offline: () => m.community_bots_err_offline_config(),
+  bot_runtime_unavailable: () => m.community_bots_err_runtime_unavailable(),
+  bot_runtime_unhealthy: () => m.community_bots_err_runtime_unhealthy(),
+  bot_thinking_effort_unsupported: (params) =>
+    m.community_bots_err_thinking_effort_unsupported({ effort: String(params?.effort ?? "") }),
 }
 
 export function EditBotSheet({
@@ -299,7 +310,7 @@ export function EditBotSheet({
       handleOpenChange(false)
     } catch (e) {
       if (isAbortError(e)) return
-      toastApiError(e, m.community_bots_edit_failed(), assert)
+      toastApiError(e, m.community_bots_edit_failed(), { assertActive: assert, map: EDIT_BOT_ERROR_MAP })
     }
   }
 

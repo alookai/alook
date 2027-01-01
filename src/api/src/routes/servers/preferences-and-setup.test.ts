@@ -350,7 +350,10 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
     ]) {
       const denied = await req.bot("PATCH", "/api/community/servers/setup-requests/req_1", opts)
       expect(denied.status).toBe(403)
-      await expect(denied.json()).resolves.toEqual({ error: "Only the human owner can decide" })
+      await expect(denied.json()).resolves.toEqual({
+        error: "Only the human owner can decide",
+        code: "owner_decision_forbidden",
+      })
     }
 
     q.communityServerSetup.decideServerSetupRequest.mockResolvedValueOnce({

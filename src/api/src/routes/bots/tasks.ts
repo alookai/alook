@@ -6,6 +6,7 @@ import {
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
 import { groupAttachments } from "../../services/member-dto"
@@ -432,9 +433,9 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     const authUser = c.get("humanAuth")!
     const messageId = c.req.param("messageId")
     const beforeCursor = parseBeforeCursor(c.req.query("before"))
-    if (beforeCursor === null) return c.json({ error: "invalid before cursor" }, 400)
+    if (beforeCursor === null) return apiError(c, 400, "invalid_before_cursor", "invalid before cursor")
     const pageLimit = parseDetailLimit(c.req.query("limit"))
-    if (pageLimit === null) return c.json({ error: "invalid limit" }, 400)
+    if (pageLimit === null) return apiError(c, 400, "invalid_limit", "invalid limit")
     const db = beforeCursor ? getDb(c.env.DB) : getPrimaryDb(c.env.DB)
 
     const { ownedBots, sourceMessage, authRow } = await withD1Retry(
@@ -442,11 +443,11 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       { route: "community/bots/tasks/[messageId]:preflight" },
     )
     if (!sourceMessage || sourceMessage.deletedAt !== null || ownedBots.length === 0) {
-      return c.json({ error: "task not found" }, 404)
+      return apiError(c, 404, "task_not_found", "task not found")
     }
 
     const access = evaluateKernelMessageSurfaceAccess(authRow, authUser.userId, { computeCanSend: true })
-    if (!access.ok) return c.json({ error: "task not found" }, 404)
+    if (!access.ok) return apiError(c, 404, "task_not_found", "task not found")
 
     const botById = buildBotMap(ownedBots)
     const isHumanOrHiddenAuthor = !sourceMessage.authorIsVisibleBot
@@ -477,7 +478,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
           .filter((ev) => botById.has(ev.botId))
       : []
     if (eligibleActiveMarks.length === 0 && doneEvents.length === 0) {
-      return c.json({ error: "task not found" }, 404)
+      return apiError(c, 404, "task_not_found", "task not found")
     }
 
     const channel = access.value.channel

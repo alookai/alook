@@ -230,8 +230,8 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
       contractVersion: BUSINESS_SCHEMA_VERSION,
       error: {
         code: "idempotency_conflict",
-        domainCode: "MACHINE_HAS_BOTS",
-        message: "MACHINE_HAS_BOTS",
+        domainCode: "machine_has_bots",
+        message: "Machine still has bots bound to it.",
         retryable: false,
       },
     })
@@ -541,5 +541,111 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     expect(discoverBotRes.headers.get("Retry-After")).toBe("37")
     expect(m.getMachineByIdForUser).not.toHaveBeenCalled()
     expect(wsFetch).toHaveBeenCalledTimes(3)
+  })
+
+  it("emits canonical domain codes across reconnect, machine get/models, and human model discovery", async () => {
+    const env = makeEnv()
+
+    m.createReconnectPairingToken.mockRejectedValueOnce(
+      new queries.productPlan.ProductEntitlementUnavailableError("machine_limit", "plan_unavailable"),
+    )
+    const recUnavail = await req.human("POST", "/api/community/machines/m_1/reconnect", { env })
+    expect(recUnavail.status).toBe(503)
+    await expect(recUnavail.json()).resolves.toMatchObject({
+      error: { domainCode: "machine_limit_unavailable" },
+    })
+
+    m.createReconnectPairingToken.mockRejectedValueOnce(new Error("machine not owned by user"))
+    const recMissing = await req.human("POST", "/api/community/machines/m_1/reconnect", { env })
+    expect(recMissing.status).toBe(404)
+    await expect(recMissing.json()).resolves.toMatchObject({
+      error: { domainCode: "machine_not_found" },
+    })
+
+    m.getMachineForOwner.mockResolvedValueOnce(null)
+    const getMissing = await req.human("GET", "/api/community/machines/m_missing", { env })
+    expect(getMissing.status).toBe(404)
+    await expect(getMissing.json()).resolves.toMatchObject({
+      error: { domainCode: "machine_not_found" },
+    })
+
+    m.getMachineForOwner.mockResolvedValueOnce(null)
+    const modelsMissing = await req.human("GET", "/api/community/machines/m_missing/models?backend=claude", {
+      env,
+    })
+    expect(modelsMissing.status).toBe(404)
+    await expect(modelsMissing.json()).resolves.toMatchObject({
+      error: { domainCode: "machine_not_found" },
+    })
+
+    const wsAllow = (resp: unknown, status = 200) =>
+      makeEnv({
+        wsFetch: async (input) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+          if (url.includes("/rate-limit/check")) return Response.json({ allowed: true })
+          return Response.json(resp, { status })
+        },
+      })
+
+    m.getMachineByIdForUser.mockResolvedValueOnce(null)
+    const discMissing = await req.human("POST", "/api/community/machines/m_1/discover-models", {
+      body: { runtimeId: "claude", requestId: "req_1" },
+      env: wsAllow({ sent: 1 }),
+    })
+    expect(discMissing.status).toBe(404)
+    await expect(discMissing.json()).resolves.toMatchObject({
+      error: { domainCode: "machine_not_found" },
+    })
+
+    m.getMachineByIdForUser.mockResolvedValueOnce({ id: "m_1", status: "offline", availableRuntimes: [] })
+    const discOffline = await req.human("POST", "/api/community/machines/m_1/discover-models", {
+      body: { runtimeId: "claude", requestId: "req_2" },
+      env: wsAllow({ sent: 1 }),
+    })
+    expect(discOffline.status).toBe(409)
+    await expect(discOffline.json()).resolves.toMatchObject({
+      error: { domainCode: "machine_offline" },
+    })
+
+    m.getMachineByIdForUser.mockResolvedValue({
+      id: "m_1",
+      status: "online",
+      availableRuntimes: [{ id: "claude", status: "healthy" }],
+    })
+    const discInvalid = await req.human("POST", "/api/community/machines/m_1/discover-models", {
+      body: { runtimeId: "" },
+      env: wsAllow({ sent: 1 }),
+    })
+    expect(discInvalid.status).toBe(400)
+    await expect(discInvalid.json()).resolves.toMatchObject({
+      error: { domainCode: "invalid_discovery_request" },
+    })
+
+    const discNoRt = await req.human("POST", "/api/community/machines/m_1/discover-models", {
+      body: { runtimeId: "codex-cli", requestId: "req_3" },
+      env: wsAllow({ sent: 1 }),
+    })
+    expect(discNoRt.status).toBe(400)
+    await expect(discNoRt.json()).resolves.toMatchObject({
+      error: { domainCode: "runtime_not_found" },
+    })
+
+    const discUpgrade = await req.human("POST", "/api/community/machines/m_1/discover-models", {
+      body: { runtimeId: "claude", requestId: "req_4" },
+      env: wsAllow({ sent: 0, unsupported: 1 }),
+    })
+    expect(discUpgrade.status).toBe(409)
+    await expect(discUpgrade.json()).resolves.toMatchObject({
+      error: { domainCode: "upgrade_required" },
+    })
+
+    const discUnavail = await req.human("POST", "/api/community/machines/m_1/discover-models", {
+      body: { runtimeId: "claude", requestId: "req_5" },
+      env: wsAllow({ error: "down" }, 503),
+    })
+    expect(discUnavail.status).toBe(503)
+    await expect(discUnavail.json()).resolves.toMatchObject({
+      error: { domainCode: "discovery_unavailable" },
+    })
   })
 })

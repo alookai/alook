@@ -15,6 +15,7 @@ import {
 import { queries, withD1Retry } from "@alook/shared/db"
 import { OptionalOwnerAuthBodySchema, OptionalOwnerAuthOnlySchema } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
+import { apiError } from "../../middleware/api-error"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import {
   approveEmailSendOnMachine,
@@ -233,7 +234,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
         ),
       { route: "community/bots/webhooks/deliveries:webhook" },
     )
-    if (!webhook) return c.json({ error: "webhook not found" }, 404)
+    if (!webhook) return apiError(c, 404, "webhook_not_found", "webhook not found")
 
     const limitParam = c.req.query("limit")
     const parsedLimit = limitParam
@@ -269,9 +270,14 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       botId,
       webhookId,
     )
-    if (!trigger) return c.json({ error: "trigger not found" }, 404)
+    if (!trigger) return apiError(c, 404, "trigger_not_found", "trigger not found")
     if (trigger.transport !== "daemon_poll" || trigger.provider !== "wechat") {
-      return c.json({ error: "QR login is only supported for WeChat chat connections." }, 400)
+      return apiError(
+        c,
+        400,
+        "wechat_qr_unsupported",
+        "QR login is only supported for WeChat chat connections.",
+      )
     }
     if (!trigger.enabled) {
       return c.json(
@@ -364,9 +370,14 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
         ),
       { route: "community/bots/webhooks/im-qr:trigger" },
     )
-    if (!trigger) return c.json({ error: "trigger not found" }, 404)
+    if (!trigger) return apiError(c, 404, "trigger_not_found", "trigger not found")
     if (trigger.transport !== "daemon_poll") {
-      return c.json({ error: "QR status is only supported for local chat connections." }, 400)
+      return apiError(
+        c,
+        400,
+        "qr_status_unsupported",
+        "QR status is only supported for local chat connections.",
+      )
     }
 
     const machine = target.bot.machineId
@@ -427,7 +438,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
 
     const { bot, botId, userId, db } = ctx
     const trigger = await queries.communityBotWebhook.getBotWebhookById(db, userId, botId, c.req.param("triggerId"))
-    if (!trigger) return c.json({ error: "trigger not found" }, 404)
+    if (!trigger) return apiError(c, 404, "trigger_not_found", "trigger not found")
     if (trigger.category !== "email" || trigger.provider !== "gmail") {
       return c.json(
         { ok: false, code: "invalid_request", error: "Gmail connect is only supported for Gmail triggers." },
@@ -514,7 +525,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     const approvalId = c.req.param("approvalId")
     const db = getPrimaryDb(c.env.DB)
     const bot = await queries.communityBot.getBotOwnedBy(db, botId, actor.userId)
-    if (!bot) return c.json({ error: "bot not found" }, 404)
+    if (!bot) return apiError(c, 404, "bot_not_found", "bot not found")
     const machineId = await requireOnlineBotMachineId(db, actor.userId, bot.machineId)
     if (!machineId) {
       return c.json({ ok: false, code: "machine_offline", error: "This computer is offline." }, 409)
@@ -590,7 +601,7 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       bot.id,
       webhookId,
     )
-    if (!webhook) return c.json({ error: "webhook not found" }, 404)
+    if (!webhook) return apiError(c, 404, "webhook_not_found", "webhook not found")
 
     const deliveryId = `whd_${generateApiId(16)}`
     const promptText = buildBotWebhookEventPrompt({

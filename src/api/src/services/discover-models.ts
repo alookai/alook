@@ -1,6 +1,7 @@
 import { fingerprintRuntimeModelCatalog, projectModelOptions, readBoundedJsonRequest, RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER, RuntimeModelDiscoveryRequestSchema, RuntimeModelDiscoveryResultSchema } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { z } from "zod"
+import { apiErrorResponse } from "./api-error"
 import { getPrimaryDb } from "./db"
 import { wsDoFetch, type ApiWsDoEnv } from "./ws-do-client"
 
@@ -152,6 +153,28 @@ export async function discoverRuntimeModels(
   }
 }
 
+function humanDiscoveryFailure(message: string, status: number): Response {
+  const code =
+    message === "MACHINE_OFFLINE"
+      ? "machine_offline"
+      : message === "UPGRADE_REQUIRED"
+        ? "upgrade_required"
+        : message === "machine not found"
+          ? "machine_not_found"
+          : message === "runtime not found"
+            ? "runtime_not_found"
+            : message === "invalid request"
+              ? "invalid_discovery_request"
+              : "discovery_unavailable"
+  const text =
+    code === "machine_offline"
+      ? "Target machine is offline"
+      : code === "upgrade_required"
+        ? "Target daemon must be upgraded to discover models"
+        : message
+  return apiErrorResponse(status, code, text)
+}
+
 export async function discoverModels(
   req: Request,
   ctx: ApiDiscoveryContext & { kind: "human" | "bot" },
@@ -160,7 +183,7 @@ export async function discoverModels(
   const id = ctx.machineId
   const response = await discoverRuntimeModels(req, ctx, query.get("wait") === "1", (message, status) =>
     ctx.kind === "human"
-      ? Response.json({ error: message }, { status })
+      ? humanDiscoveryFailure(message, status)
       : discoveryFailure(message, status, id),
   )
   if (response instanceof Response) return response

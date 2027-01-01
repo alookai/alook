@@ -1,4 +1,5 @@
 import { CommunityBotCreateRequestSchema, requiresExplicitModel } from "@alook/shared"
+import { apiErrorResponse } from "./api-error"
 import { createBotFromValidatedBody } from "./bot-lifecycle"
 import type { ApiExecutionContextLike } from "./broadcast"
 import { getPrimaryDb } from "./db"
@@ -19,7 +20,7 @@ export async function parseJsonWithSchema<T>(
   try {
     raw = await req.json()
   } catch {
-    return [null, Response.json({ error: "invalid request body" }, { status: 400 })]
+    return [null, apiErrorResponse(400, "invalid_request_body", "invalid request body")]
   }
   try {
     return [schema.parse(raw), null]
@@ -34,6 +35,7 @@ export async function parseJsonWithSchema<T>(
       Response.json(
         {
           error: "validation error",
+          code: "validation_error",
           details: issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`),
         },
         { status: 400 },
@@ -49,7 +51,7 @@ export async function createBotForUser(
   const [body, err] = await parseJsonWithSchema(req, CommunityBotCreateRequestSchema)
   if (err) return err
   if (requiresExplicitModel(body.runtime) && !body.model?.trim()) {
-    return Response.json({ error: "Choose a model before saving" }, { status: 400 })
+    return apiErrorResponse(400, "bot_model_required", "Choose a model before saving")
   }
 
   const denied = await ctx.beforeCreate?.()

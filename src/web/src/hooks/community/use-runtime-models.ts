@@ -5,12 +5,17 @@ import { useCallback, useEffect, useMemo, useRef } from "react"
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
 import { RuntimeModelDiscoveryResultSchema } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
-import { isAbortError, isApiErrorCode } from "@/lib/errors"
+import { getErrorDomainCode, getErrorMessage, isAbortError, type FeatureErrorMap } from "@/lib/errors"
 import { handleRuntimeModels, type RuntimeModelsState } from "@/lib/community/ws/presence-machine-events"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { webSdk } from "@/lib/alook-sdk"
 
 export type { RuntimeModelsState } from "@/lib/community/ws/presence-machine-events"
+
+const RUNTIME_MODELS_ERROR_MAP: FeatureErrorMap = {
+  machine_offline: () => m.community_bots_model_load_offline(),
+  upgrade_required: () => m.community_bots_model_load_upgrade(),
+}
 
 export function useRuntimeModels(machineId: string, runtimeId: string, options?: { open?: boolean }) {
   const queryClient = useQueryClient()
@@ -60,13 +65,16 @@ export function useRuntimeModels(machineId: string, runtimeId: string, options?:
       await handleRuntimeModels({ type: "community:runtime.models", requestId, machineId, runtimeId, result: result.data }, { queryClient }, "http")
     }).catch((error: unknown) => {
       if (isAbortError(error)) return
-      const message = typeof error === "object" && error !== null && "name" in error && error.name === "TimeoutError"
+      const isTimeout = typeof error === "object" && error !== null && "name" in error && error.name === "TimeoutError"
+      const legacyCode =
+        !getErrorDomainCode(error)
+        && error instanceof Error
+        && /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(error.message)
+          ? { domainCode: error.message.toLowerCase() }
+          : error
+      const message = isTimeout
         ? m.community_bots_model_load_timeout()
-        : isApiErrorCode(error, "UPGRADE_REQUIRED")
-          ? m.community_bots_model_load_upgrade()
-          : isApiErrorCode(error, "MACHINE_OFFLINE")
-            ? m.community_bots_model_load_offline()
-            : error instanceof Error ? error.message : m.community_bots_model_load_failed()
+        : getErrorMessage(legacyCode, m.community_bots_model_load_failed(), RUNTIME_MODELS_ERROR_MAP)
       finishError(requestId, message)
     })
   }, [finishError, machineId, origin, queryClient, queryKey, runtimeId])

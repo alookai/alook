@@ -11,7 +11,7 @@ import {
 } from "@alook/shared"
 import { CLIENT_ERROR_SEMVER_RE } from "@alook/shared/client-errors"
 import { reportClientError } from "@alook/shared/client-errors/collector"
-import { getErrorMessage, type ApiRequestOptions } from "@/lib/api/client"
+import { getErrorMessage, type ApiRequestOptions, type FeatureErrorMap } from "@/lib/api/client"
 import { fetchLatestDaemonVersion } from "@/lib/api/config"
 import type { PresenceMachineEventContext } from "./handler-context"
 
@@ -45,12 +45,20 @@ function isTimeoutError(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "TimeoutError"
 }
 
+const MACHINE_UPDATE_ERROR_MAP: FeatureErrorMap = {
+  daemon_upgrade_required: () => m.community_machines_err_update_manual(),
+  machine_offline: () => m.community_machines_err_offline(),
+}
+
 export function formatMachineUpdateRequestError(
   error: unknown,
   fallback = m.community_machines_update_err_not_started(),
 ): string {
   if (isTimeoutError(error)) return m.community_machines_update_err_request_timeout()
-  const message = getErrorMessage(error, fallback).replace(/[\r\n\x00-\x1f]+/g, " ").trim().slice(0, 180)
+  const message = getErrorMessage(error, fallback, MACHINE_UPDATE_ERROR_MAP)
+    .replace(/[\r\n\x00-\x1f]+/g, " ")
+    .trim()
+    .slice(0, 180)
   return message || fallback
 }
 

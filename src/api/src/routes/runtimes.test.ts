@@ -291,6 +291,40 @@ describe("Runtime latest-versions & one-click runtime update API routes", () => 
       expect(await res.json()).toEqual({ dispatched: true })
       expect(capturedUrl).toContain("/community-machine/by-id/cm_1/forward-runtime-update")
       expect(capturedBody).toEqual({ runtimeId: "claude" })
+
+      mockGetMachineByIdForUser.mockResolvedValueOnce({
+        id: "cm_1",
+        status: "online",
+        availableRuntimes: [{ id: "codex-cli", status: "healthy" }],
+      })
+      const missingRt = await app.fetch(
+        new Request("https://alook.ai/api/community/machines/cm_1/runtimes/claude/update", {
+          method: "POST",
+          headers: CONTRACT_HEADERS,
+        }),
+        env,
+      )
+      expect(missingRt.status).toBe(404)
+      await expect(missingRt.json()).resolves.toMatchObject({
+        error: { domainCode: "runtime_not_found" },
+      })
+
+      mockGetMachineByIdForUser.mockResolvedValueOnce({
+        id: "cm_1",
+        status: "online",
+        availableRuntimes: [{ id: "claude", status: "healthy", updateCapability: "manual_only" }],
+      })
+      const manualRt = await app.fetch(
+        new Request("https://alook.ai/api/community/machines/cm_1/runtimes/claude/update", {
+          method: "POST",
+          headers: CONTRACT_HEADERS,
+        }),
+        env,
+      )
+      expect(manualRt.status).toBe(409)
+      await expect(manualRt.json()).resolves.toMatchObject({
+        error: { domainCode: "runtime_update_unsupported" },
+      })
     })
   })
 })
