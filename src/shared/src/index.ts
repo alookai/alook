@@ -514,6 +514,9 @@ export type {
   CommunityBotFollowUpdate,
   CommunityBotTaskUpdate,
   CommunityBotImStatus,
+  CommunityOwnerSecurityBlocksSnapshot,
+  CommunityOwnerSecurityBlock,
+  CommunityOwnerSecurityBlocksCleared,
   CommunityWsEvent,
   CommunityBrowserEventEnvelope,
   CommunityBrowserEventFailureReason,
@@ -796,6 +799,7 @@ export * from "./contracts/local-trigger-contract";
 export * from "./contracts/machine-accounts-contract";
 export * from "./contracts/im-contract";
 export * from "./contracts/email-trigger-contract";
+export * from "./contracts/owner-security-blocks";
 export type { EmailConnectRequest, EmailConnectResult, MailAccountsResponse, MailDraftCreateRequest, MailSendRequest } from "./community/cli-mail-contract";
 
 export * from "./business-schema-version";

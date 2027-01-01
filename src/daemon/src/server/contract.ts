@@ -67,6 +67,7 @@ export type {
   MachineTunnelReqFrame,
   MachineTunnelResFrame,
   MachineAccountsResultFrame,
+  OwnerSecurityBlockFrame,
 } from "@alook/shared/community-cli-contract";
 
 export {

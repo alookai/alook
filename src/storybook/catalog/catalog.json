@@ -4696,6 +4696,28 @@
       "reason": "The authored stories mount the real MobileSignInDialog and MobileSignInDialogBody with deterministic preview states."
     },
     {
+      "source": "src/web/src/components/community/machines/owner-security-block-alerts.tsx",
+      "application": "Web",
+      "candidates": [
+        "CopyLogButton",
+        "OwnerMessageBlockedNotice",
+        "RecentSecurityBlocksSection",
+        "SecurityBlockListRow"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-owner-security-block-alerts--chat-inline-after",
+          "region": "OwnerMessageBlockedNotice inline chat warning beneath blocked owner messages"
+        },
+        {
+          "story": "web-business-owner-security-block-alerts--trusted-devices-after",
+          "region": "RecentSecurityBlocksSection inside PrivacyPageShell with expandable structured log panel"
+        }
+      ],
+      "reason": "The authored stories mount OwnerMessageBlockedNotice and RecentSecurityBlocksSection across desktop light/dark and mobile viewports."
+    },
+    {
       "source": "src/web/src/components/community/machines/pair-machine-sheet.tsx",
       "application": "Web",
       "candidates": [
@@ -16124,6 +16146,42 @@
       "title": "Web/Business/Open Artifact",
       "name": "Shipmas Toolbar Concentricity",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--chat-inline-after",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Chat Inline After",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--chat-inline-after-dark",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Chat Inline After Dark",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--chat-inline-mobile",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Chat Inline Mobile",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--trusted-devices-after",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Trusted Devices After",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--trusted-devices-after-dark",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Trusted Devices After Dark",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
+    },
+    {
+      "id": "web-business-owner-security-block-alerts--trusted-devices-mobile",
+      "title": "Web/Business/Owner Security Block Alerts",
+      "name": "Trusted Devices Mobile",
+      "source": "src/storybook/stories/business/owner-security-block-alerts.stories.tsx"
     },
     {
       "id": "web-business-page-share-in-chat--share-popover-owner",

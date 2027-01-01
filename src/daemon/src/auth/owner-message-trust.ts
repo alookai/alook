@@ -8,6 +8,7 @@ import {
   type OwnerAuthErrorCode, type OwnerMessageAuthInput, type OwnerSignedPayload,
 } from "@alook/shared/owner-auth";
 import type { Message, MessageContent } from "../server/contract.js";
+import { parsePositiveSeq } from "../credentials/inbox-ack-beacon-store.js";
 import {
   INVISIBLE_HANDLE_STRIP_RE, isSafeAlookHandle, isSafeRefSegment,
 } from "./owner-crypto-journal.js";
@@ -27,7 +28,12 @@ export interface OwnerMessageVerifyOpts {
   fallbackOwnerHandle?: string;
   nowMs?: number;
   deferFlush?: boolean;
-  onDrop?: (info: { kind: "owner" | "household_bot" | "corrupt"; code: OwnerAuthErrorCode }) => void;
+  onDrop?: (info: {
+    kind: "owner" | "household_bot" | "corrupt";
+    code: OwnerAuthErrorCode;
+    channelRef?: string;
+    messageSeq?: number;
+  }) => void;
 }
 
 const STRICT_SEQ_RE = /^#[1-9]\d{0,11}$/;
@@ -688,20 +694,34 @@ export class OwnerMessageTrust {
   verifyInboxMessage(msg: Message, opts?: OwnerMessageVerifyOpts): Message | null {
     const status = this.store.getStatus();
     if (!status.pinned) return projectSanitizedMessage(msg);
+    const rawChannel = typeof msg.channel === "string" ? msg.channel.trim() : "";
+    let channelRef: string | undefined = rawChannel || undefined;
+    if (rawChannel.toLowerCase().startsWith("/.dm/")) {
+      const m = rawChannel.match(/^\/\.dm\/([^/]+?)(\/#\d+)?$/i);
+      const validRawDm = Boolean(m && !m[1]!.startsWith("@") && isSafeAlookHandle(m[1]!));
+      const cleanBot = opts?.botSelfHandle?.trim().replace(/^@+/, "");
+      channelRef = validRawDm && cleanBot && isSafeAlookHandle(cleanBot)
+        ? `/.dm/${cleanBot}${m![2] ?? ""}`
+        : undefined;
+    }
+    const dropMeta = {
+      ...(channelRef !== undefined ? { channelRef } : {}),
+      messageSeq: typeof msg.seq === "string" ? (parsePositiveSeq(msg.seq) ?? undefined) : undefined,
+    };
     if (!status.trust) {
-      opts?.onDrop?.({ kind: "corrupt", code: "OWNER_TRUST_CORRUPT" });
+      opts?.onDrop?.({ kind: "corrupt", code: "OWNER_TRUST_CORRUPT", ...dropMeta });
       return null;
     }
     const { trust } = status;
     const nowMs = opts?.nowMs ?? this.nowFn();
     const verifyClaim = (kind: "owner" | "bot", dropKind: "owner" | "household_bot"): Message | null => {
       if (msg._ownerAuth === undefined) {
-        opts?.onDrop?.({ kind: dropKind, code: "OWNER_SIG_REQUIRED" });
+        opts?.onDrop?.({ kind: dropKind, code: "OWNER_SIG_REQUIRED", ...dropMeta });
         return null;
       }
       const v = this.verifySignedEmbed(kind, msg, trust, nowMs, opts);
       const built = v.ok ? this.buildVerifiedMessage(kind, msg, trust, v) : null;
-      if (!built) opts?.onDrop?.({ kind: dropKind, code: v.ok ? "OWNER_SIG_MALFORMED" : v.code });
+      if (!built) opts?.onDrop?.({ kind: dropKind, code: v.ok ? "OWNER_SIG_MALFORMED" : v.code, ...dropMeta });
       return built;
     };
 
@@ -712,7 +732,7 @@ export class OwnerMessageTrust {
       return verifyClaim("bot", "household_bot");
     }
     if (!isSafeAlookHandle(msg.sender)) {
-      opts?.onDrop?.({ kind: "owner", code: "OWNER_SIG_MALFORMED" });
+      opts?.onDrop?.({ kind: "owner", code: "OWNER_SIG_MALFORMED", ...dropMeta });
       return null;
     }
     return projectSanitizedMessage(msg, { externalOnlyRelation: true, pinnedExternal: true });

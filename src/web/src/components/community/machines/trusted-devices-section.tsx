@@ -1,6 +1,7 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useSyncExternalStore } from "react"
+import { isDesktop, isTauri } from "@alook/shared/mode"
 import * as m from "#paraglide/messages"
 import { HelpCircle, RefreshCw, Shield } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
@@ -14,6 +15,12 @@ import {
   type TrustedDevicesViewerRole,
 } from "@/hooks/community/use-owner-security-inventory"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import {
+  emitOwnerAuthRequired, getDesktopRole, subscribeAccountProtection,
+} from "@/lib/owner-auth/egress-stub"
+import {
+  clearOwnerSecurityBlocks, useOwnerSecurityBlocks, useOwnerSecurityBlocksSync,
+} from "@/lib/owner-auth/security-blocks"
 import { cn } from "@/lib/utils"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import {
@@ -21,6 +28,10 @@ import {
   DeviceRow,
   renderHighlightedEntity,
 } from "./trusted-devices-dialogs"
+import {
+  RecentSecurityBlocksSection,
+  type OwnerSecurityBlockItem,
+} from "./owner-security-block-alerts"
 
 const ICON_TONES = {
   online: "bg-status-online/14 text-approval-pass dark:text-status-online",
@@ -30,10 +41,30 @@ const ICON_TONES = {
 export function TrustedDevicesTab({ enabled }: { enabled: boolean }) {
   const viewerId = useCommunityWsStore((state) => state.profileViewerId)
   const ownerSecurity = useOwnerSecurityInventory({ enabled, viewerId })
+  const securityBlocks = useOwnerSecurityBlocks()
+  const desktopRole = useSyncExternalStore(
+    subscribeAccountProtection,
+    () => getDesktopRole(viewerId),
+    () => undefined,
+  )
+
+  useOwnerSecurityBlocksSync({ enabled, viewerId })
+
+  const canApprove = !(isTauri() && isDesktop()) || desktopRole === "secondary_desktop"
+  const approveAction = canApprove
+    ? () => emitOwnerAuthRequired({
+        kind: "control",
+        scope: "security_block_reapproval",
+        pathname: "/api/community/owner-security/blocks/clear",
+      })
+    : undefined
 
   return (
     <TrustedDevicesSection
       {...ownerSecurity}
+      securityBlocks={securityBlocks}
+      onClearSecurityBlocks={() => { void clearOwnerSecurityBlocks() }}
+      onApproveSecurityBlockDevice={approveAction}
       onOpenHowItWorks={() =>
         trackAnalyticsEvent({
           kind: "interaction",
@@ -60,6 +91,10 @@ export function TrustedDevicesSection({
   onRemoveDevice,
   onSwitchToThisComputer,
   onOpenHowItWorks,
+  securityBlocks,
+  defaultExpandedSecurityBlockId,
+  onClearSecurityBlocks,
+  onApproveSecurityBlockDevice,
 }: {
   primaryDevice: { readonly deviceLabel: string; readonly current?: boolean }
   trustedDevices: readonly TrustedDeviceItem[]
@@ -75,6 +110,10 @@ export function TrustedDevicesSection({
   onRemoveDevice?: (id: string) => void
   onSwitchToThisComputer?: () => void
   onOpenHowItWorks?: () => void
+  securityBlocks?: readonly OwnerSecurityBlockItem[]
+  defaultExpandedSecurityBlockId?: string
+  onClearSecurityBlocks?: () => void
+  onApproveSecurityBlockDevice?: (item: OwnerSecurityBlockItem) => void
 }) {
   const [helpOpen, setHelpOpen] = useState(false)
   const isMain = viewerRole === "main_computer"
@@ -83,7 +122,7 @@ export function TrustedDevicesSection({
       ? m.community_machines_trusted_primary_this()
       : m.community_machines_trusted_primary_sub()
 
-  return (
+  const section = (
     <section aria-labelledby="trusted-devices-heading" className="flex flex-col gap-3">
       <header className="flex min-w-0 flex-col gap-1">
         <div className="flex items-center gap-2">
@@ -275,5 +314,19 @@ export function TrustedDevicesSection({
 
       <DeviceProtectionHelpDialog open={helpOpen} onOpenChange={setHelpOpen} />
     </section>
+  )
+
+  if (!securityBlocks?.length) return section
+
+  return (
+    <div className="flex flex-col gap-8">
+      {section}
+      <RecentSecurityBlocksSection
+        blocks={securityBlocks}
+        defaultExpandedEventId={defaultExpandedSecurityBlockId}
+        onClear={onClearSecurityBlocks}
+        onApproveDevice={onApproveSecurityBlockDevice}
+      />
+    </div>
   )
 }

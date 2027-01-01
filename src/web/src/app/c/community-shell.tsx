@@ -60,6 +60,7 @@ import { CommunityRestoreBoundary } from "@/components/community/shell/community
 import { isDesktop } from "@alook/shared/mode"
 import { useOwnerAuthHostGate } from "@/hooks/community/use-owner-auth-host-gate"
 import { useBotProfileOwnerAuthBackfill } from "@/hooks/community/use-bot-profile-owner-auth-backfill"
+import { useOwnerSecurityBlocksSync } from "@/lib/owner-auth/security-blocks"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { CommunitySessionPendingFrame } from "@/components/community/shell/community-session-pending-frame"
 
@@ -308,6 +309,13 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     stalled ? "profile_stall" : projection.isError ? "projection_error" : "profile_load_failed",
     bootstrapContext,
   )
+
+  useOwnerSecurityBlocksSync({
+    enabled: onlineAccount,
+    viewerId: onlineAccount ? viewerId : null,
+    registry,
+    registerToast: true,
+  })
 
   const wasRuntimeBootBlockingRef = useRef(runtimeBootBlocking)
   const handleDesktopBootBlockingChange = useCallback((blocking: boolean) => {

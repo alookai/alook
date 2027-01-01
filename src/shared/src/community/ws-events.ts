@@ -6,6 +6,11 @@ import {
   DaemonUpdateStatusPhaseSchema,
 } from "../contracts/machine-update-contract"
 import { EmailSendApprovalEmbedSchema } from "../contracts/email-trigger-contract"
+import {
+  communityOwnerSecurityBlocksSnapshotSchema,
+  communityOwnerSecurityBlockSchema,
+  communityOwnerSecurityBlocksClearedSchema,
+} from "../contracts/owner-security-blocks"
 import type { OwnerAuthEnvelope } from "../contracts/owner-auth-contract"
 import { z } from "zod"
 import {
@@ -674,6 +679,9 @@ const commonCommunityEventSchemas = [
   communityBotRuntimeUpdateSchema,
   communityBotContextUsageSchema,
   communityScheduleChangedSchema,
+  communityOwnerSecurityBlocksSnapshotSchema,
+  communityOwnerSecurityBlockSchema,
+  communityOwnerSecurityBlocksClearedSchema,
 ] as const
 
 export const CommunityWsEventSchema = z.discriminatedUnion("type", [
@@ -763,6 +771,11 @@ export type CommunityBotRuntimeSnapshot = Extract<CommunityWsEvent, { type: "com
 export type CommunityBotRuntimeUpdate = Extract<CommunityWsEvent, { type: "community:bot.runtime_update" }>
 export type CommunityBotContextUsage = Extract<CommunityWsEvent, { type: "community:bot.context_usage" }>
 export type CommunityBotImStatus = Extract<CommunityWsEvent, { type: "community:bot.im_status" }>
+export type {
+  CommunityOwnerSecurityBlock,
+  CommunityOwnerSecurityBlocksCleared,
+  CommunityOwnerSecurityBlocksSnapshot,
+} from "../contracts/owner-security-blocks"
 
 export type BotAddedFrame = {
   type: "bot:added"
@@ -861,6 +874,9 @@ export const WS_EVENTS = {
   BOT_RUNTIME_UPDATE: "community:bot.runtime_update",
   BOT_CONTEXT_USAGE: "community:bot.context_usage",
   SCHEDULE_CHANGED: "community:schedule.changed",
+  OWNER_SECURITY_BLOCKS_SNAPSHOT: "community:owner.security_blocks_snapshot",
+  OWNER_SECURITY_BLOCK: "community:owner.security_block",
+  OWNER_SECURITY_BLOCKS_CLEARED: "community:owner.security_blocks_cleared",
 } as const satisfies Record<string, CommunityWsEvent["type"]>
 
 type DeclaredCommunityEventType = (typeof WS_EVENTS)[keyof typeof WS_EVENTS]

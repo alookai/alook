@@ -570,6 +570,17 @@ export async function startLocalBridgeServer(
         return;
       }
 
+      if (method === "GET" && pathname === "/v1/owner-security/blocks") {
+        req.resume();
+        writeJson(res, 200, localServices.ownerIngress?.listSecurityBlocks() ?? { items: [], clearedBefore: 0 });
+        return;
+      }
+      if (method === "POST" && pathname === "/v1/owner-security/blocks/clear") {
+        req.resume();
+        writeJson(res, 200, localServices.ownerIngress?.clearSecurityBlocks() ?? { clearedBefore: Date.now() });
+        return;
+      }
+
       if (pathname.startsWith("/v1/owner-trust/")) {
         if (!localServices.ownerIngress) {
           req.resume();

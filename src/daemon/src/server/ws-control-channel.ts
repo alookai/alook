@@ -30,6 +30,7 @@ import type {
   MachineTunnelResFrame,
   MachineUpdateStatusFrame,
   MachineAccountsResultFrame,
+  OwnerSecurityBlockFrame,
 } from "./contract.js";
 import { HostCommandSchema } from "./contract.js";
 import { createLogger, type Logger } from "../logger.js";
@@ -432,6 +433,10 @@ export class WsControlChannel implements HostControlChannel {
   }
 
   reportMachineTunnelRes(frame: MachineTunnelResFrame): boolean {
+    return this.sendFrame(frame);
+  }
+
+  reportOwnerSecurityBlock(frame: OwnerSecurityBlockFrame): boolean {
     return this.sendFrame(frame);
   }
 

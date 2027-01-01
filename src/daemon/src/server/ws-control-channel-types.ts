@@ -19,6 +19,7 @@ import type {
   MachineAccountsResultFrame,
   MachineTunnelResFrame,
   MachineUpdateStatusFrame,
+  OwnerSecurityBlockFrame,
   SessionErrorFrame,
   WebSocketFactory,
 } from "./contract.js";
@@ -139,4 +140,5 @@ export type OutboundFrame =
   | ImStatusFrame
   | MachineTunnelResFrame
   | MachineUpdateStatusFrame
+  | OwnerSecurityBlockFrame
   | { type: "ping" };

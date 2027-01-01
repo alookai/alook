@@ -5,6 +5,7 @@ import type { CommunityWsEvent } from "@alook/shared"
 import { COMMUNITY_CONTRACT_VERSION, type CommunityContract } from "@alook/shared/community-contract"
 import {
   dispatchIncomingOwnerDeviceFrame,
+  dispatchIncomingOwnerSecurityBlockFrame,
   setActiveOwnerWsSender,
   wrapUserWsSender,
 } from "@/lib/owner-auth/egress-stub"
@@ -174,6 +175,7 @@ function createUserWsController(
     },
     onMessage: (msg, assertCurrent, contract) => {
       if (dispatchIncomingOwnerDeviceFrame(msg)) return
+      if (dispatchIncomingOwnerSecurityBlockFrame(msg)) return
       const callback = onMessageRef.current
       const assertLatest = assertCurrent && (() => {
         assertCurrent()

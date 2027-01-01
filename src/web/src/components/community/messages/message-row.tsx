@@ -69,6 +69,7 @@ export interface MessageRowProps {
   onShareSingleId?: (id: string) => void
   botTask?: BotTask
   onOpenTask?: (task: BotTask) => void
+  securityBlockNotice?: React.ReactNode
 }
 
 function MessageRowImpl(props: MessageRowProps) {
@@ -80,7 +81,7 @@ function MessageRowImpl(props: MessageRowProps) {
     onCopyId, onDeleteId, canModerateDelete, onRetryId, onDismissId, onJumpToId, onPreviewImage, onPreviewAttachment, onOpenPage, pageSourceMessageId,
     resolveUserName, onImageLoad,
     selectMode, selected, onToggleSelectId, onEnterSelectId, onShareSingleId,
-    botTask, onOpenTask,
+    botTask, onOpenTask, securityBlockNotice,
   } = props
   const id = m.id
   const replyToId = m.replyTo?.id
@@ -165,6 +166,7 @@ function MessageRowImpl(props: MessageRowProps) {
         onShareSingle={onShareSingleId ? onShareSingle : undefined}
         botTask={botTask}
         onOpenTask={onOpenTask}
+        securityBlockNotice={securityBlockNotice}
       />
     </MessageBlockActionsContext>
   )

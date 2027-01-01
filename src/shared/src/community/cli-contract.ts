@@ -11,14 +11,14 @@ import {
 } from "../contracts/local-trigger-contract";
 import { MachineAccountsManageCommandSchema, type MachineAccountsManageCommand, type MachineAccountsResultFrame } from "../contracts/machine-accounts-contract";
 export * from "../contracts/machine-accounts-contract";
+import type { OwnerSecurityBlockFrame } from "../contracts/owner-security-blocks";
+export * from "../contracts/owner-security-blocks";
 import { UntrustedRuntimeConfigSchema } from "./runtime-config-schema";
 import { EmailApproveSendCommandSchema, EmailConnectCommandSchema, type EmailApproveSendResultFrame, type EmailConnectResultFrame } from "../contracts/email-trigger-contract";
 import { ImConfigSyncCommandSchema, ImQrStartCommandSchema, type ExternalSendRequest, type ImCommand, type ImStatusFrame } from "../contracts/im-contract";
 import {
   OwnerAuthEnvelopeSchema, OwnerRevocationListHostCommandSchema,
-  type MachineBotReadyFields,
-  type OwnerAuthEnvelope,
-  type OwnerRevocationListHostCommand,
+  type MachineBotReadyFields, type OwnerAuthEnvelope, type OwnerRevocationListHostCommand,
 } from "../contracts/owner-auth-contract";
 export * from "../contracts/im-contract";
 import type { BotFeedbackInput } from "./feedback";
@@ -1021,13 +1021,8 @@ export interface HostControlChannel {
    */
   reportAgentActivity?(info: HostAgentActivity): Promise<boolean | void>;
   reportMachineTelemetry?(info: HostMachineTelemetry): boolean;
-  /**
-   * Report a bot audit event upward. Automatic idle-reset completions are
-   * retained and replayed by the real WS channel until the server acknowledges
-   * their durable write; other audit events remain point-in-time. Optional so
-   * LocalControlChannel can omit — matches `reportAgentActivity?` convention.
-   * ws-do stamps `createdAt` and enforces the 500-row retention.
-   */
+  reportOwnerSecurityBlock?(frame: OwnerSecurityBlockFrame): boolean;
+  /** Report a bot audit event upward (ws-do stamps `createdAt`, enforces 500-row retention). */
   reportBotAuditEvent?(frame: HostBotAuditEventFrame): Promise<void>;
   /**
    * Register a resync provider invoked on every (re)connect: it returns the

@@ -208,6 +208,7 @@ export function renderMessageListRow(
             onEnterSelectId={controller.onEnterSelectId}
             botTask={props.tasksByMessageId?.get(item.m.id)}
             onOpenTask={props.onOpenTask}
+            securityBlockNotice={props.resolveMessageSecurityBlockNotice?.(item.m)}
           />
         </div>
     </div>

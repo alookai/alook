@@ -6,6 +6,11 @@ import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { createOwnerKeyFixture, type OwnerKeyFixture } from "@/test/owner-auth-fixtures"
 import { clearDesktopOwnerAuthCaches, resetOwnerStubForTest } from "@/lib/owner-auth/egress-stub"
 import {
+  dispatchIncomingOwnerSecurityBlockFrame,
+  resetOwnerSecurityBlocks,
+  syncOwnerSecurityBlocksAccount,
+} from "@/lib/owner-auth/security-blocks"
+import {
   detectDeviceLabel,
   fetchOwnerSecurityServer,
   getCachedOwnerSecurityServer,
@@ -761,5 +766,127 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     expect(highlightedLabel).not.toBeNull()
     expect(highlightedLabel?.textContent).toBe("Studio Mac")
     sectionView.unmount()
+  })
+
+  it("wires live RecentSecurityBlocksSection actions inside TrustedDevicesTab", async () => {
+    resetOwnerSecurityBlocks()
+    syncOwnerSecurityBlocksAccount("u-1")
+    mocks.apiFetch.mockResolvedValue({
+      inventory: {
+        ownerUserId: "u-1",
+        rootKeyId: primaryKey.keyId,
+        rootPubKey: primaryKey.pubKey,
+        revocationRev: 0,
+        trustedDevices: [],
+      },
+      revocationList: null,
+    })
+    const now = Date.now()
+    dispatchIncomingOwnerSecurityBlockFrame({
+      type: "community:owner.security_blocks_snapshot",
+      items: [
+        {
+          eventId: "blk_tab_1",
+          occurredAt: now - 30_000,
+          machineId: "cm_1",
+          machineLabel: "MacBook Pro",
+          category: "message",
+          hint: "device_reapproval",
+          count: 1,
+          referenceId: "blk_tab001",
+          targetLabel: "Chat message · #release-ops",
+          channelRef: "/Acme#1024/release-ops",
+          messageSeq: 12,
+        },
+        {
+          eventId: "blk_tab_2",
+          occurredAt: now - 60_000,
+          machineId: "cm_1",
+          machineLabel: "MacBook Pro",
+          category: "message",
+          hint: "unexpected",
+          count: 1,
+          referenceId: "blk_tab002",
+          targetLabel: "Chat message · #release-ops",
+          channelRef: "/Acme#1024/release-ops",
+          messageSeq: 13,
+        },
+      ],
+    }, now)
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const view = render(
+      <QueryClientProvider client={client}>
+        <TrustedDevicesTab enabled />
+      </QueryClientProvider>,
+    )
+
+    const viewLogBtns = await view.findAllByRole("button", { name: "View log" })
+    fireEvent.click(viewLogBtns[0]!)
+    fireEvent.click(view.getByRole("button", { name: "Approve device" }))
+    expect(mocks.emitOwnerAuthRequired).toHaveBeenCalledWith({
+      kind: "control",
+      scope: "security_block_reapproval",
+      pathname: "/api/community/owner-security/blocks/clear",
+    })
+
+    fireEvent.click(view.getByRole("button", { name: "Clear" }))
+    await waitFor(() => {
+      expect(view.queryByRole("button", { name: "View log" })).toBeNull()
+    })
+    view.unmount()
+
+    // P1-1/P1-3: Desktop fails closed while unresolved and hides Approve device on main_computer
+    mocks.isTauri = true
+    mocks.isDesktop = true
+    mocks.desktopAvailable = true
+    mocks.getDesktopOwnerState.mockResolvedValue({
+      ownerUserId: "u-1",
+      rootKeyId: primaryKey.keyId,
+      rootPubKey: primaryKey.pubKey,
+      revocationRev: 0,
+      isPrimary: true,
+      trustedDevices: [],
+      revocationList: {
+        schema: "alook-owner-crl-v1",
+        ownerUserId: "u-1",
+        issuerKeyId: primaryKey.keyId,
+        rev: 0,
+        issuedAt: now,
+        expiresAt: now + 86_400_000,
+        revokedKeyIds: [],
+        sig: "sig",
+      },
+    })
+    dispatchIncomingOwnerSecurityBlockFrame({
+      type: "community:owner.security_blocks_snapshot",
+      items: [
+        {
+          eventId: "blk_tab_main",
+          occurredAt: now + 1_000,
+          machineId: "cm_1",
+          machineLabel: "MacBook Pro",
+          category: "message",
+          hint: "device_reapproval",
+          count: 1,
+          referenceId: "blk_main01",
+          targetLabel: "Chat message · #release-ops",
+          channelRef: "/Acme#1024/release-ops",
+          messageSeq: 19,
+        },
+      ],
+    }, now + 2_000)
+
+    const mainClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const mainView = render(
+      <QueryClientProvider client={mainClient}>
+        <TrustedDevicesTab enabled />
+      </QueryClientProvider>,
+    )
+    const mainViewLog = await mainView.findByRole("button", { name: "View log" })
+    fireEvent.click(mainViewLog)
+    expect(mainView.queryByRole("button", { name: "Approve device" })).toBeNull()
+    mainView.unmount()
+    resetOwnerSecurityBlocks()
   })
 })

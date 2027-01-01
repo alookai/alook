@@ -4,6 +4,7 @@ import { handleAccountsResultFrame } from "./machine-accounts"
 import { handleEmailApproveSendResultFrame, handleEmailConnectResultFrame, handleImStatusFrame } from "./machine-im"
 import { handleRuntimeModelsFrame } from "./machine-models"
 import { handleMachineTunnelUplinkFrame } from "./machine-control"
+import { handleOwnerSecurityBlockFrame } from "./owner-security-blocks"
 import { setBoundedMapEntry } from "./bounded-map"
 import {
   IDENTITY_KEY,
@@ -137,6 +138,9 @@ export async function handleCommunityMachineMessage(
       return
     case "machine:tunnel_res":
       await handleMachineTunnelUplinkFrame(context, parsed)
+      return
+    case "owner:security_block":
+      await handleOwnerSecurityBlockFrame(context, parsed, identity)
       return
     default:
       return

@@ -48,6 +48,7 @@ import { ConversationPresentationContext, useConversationActivity } from "@/cont
 import { useChannelBotTasksMap } from "@/hooks/community/use-bot-tasks"
 import { useTrackEmptyStateShown } from "@/hooks/community/use-empty-state-telemetry"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { useMessageListSecurityBlockAlerts } from "../../machines/owner-security-block-alerts"
 import type { BotTask } from "@/lib/community/models/bot-task"
 
 export function MessageList({
@@ -241,6 +242,12 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     return map
   }, [visibleMessages])
   const registry = useOptionalCommunityDbRegistry()
+  const resolveMessageSecurityBlockNotice = useMessageListSecurityBlockAlerts({
+    channelId: props.channelId,
+    viewerId: props.viewerUserId ?? props.positionScope?.proof.viewerId ?? null,
+    registry,
+    onResendMessageText: props.onResendMessageText,
+  })
   const cachedTasksByMessageId = useChannelBotTasksMap(props.tasksByMessageId ? null : props.channelId)
   const tasksByMessageId = props.tasksByMessageId ?? cachedTasksByMessageId
   const openCachedTask = useCallback((task: BotTask) => {
@@ -251,6 +258,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     ...props,
     tasksByMessageId,
     onOpenTask,
+    resolveMessageSecurityBlockNotice,
     onPreviewImage: props.onPreviewImage ? previewImage : undefined,
     onPreviewFoldedImage: props.onPreviewImage,
     messages: visibleMessages,

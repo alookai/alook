@@ -276,6 +276,8 @@ fn main() {
             "daemon_local_bridge_status",
             "daemon_local_bridge_push_wakes",
             "daemon_local_bridge_reprobe_runtimes",
+            "owner_security_blocks_list",
+            "owner_security_blocks_clear",
             "owner_auth_get_state",
             "owner_auth_sign",
             "owner_auth_pairing",

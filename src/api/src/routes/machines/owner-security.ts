@@ -73,3 +73,40 @@ export const ownerSecurityRoutes = new Hono<AppEnv>()
     }
     return c.json(data, status)
   })
+  .post("/blocks/clear", requireCookieHumanAuth(), async (c) => {
+    const authUser = c.get("humanAuth")!
+    const rate = await checkRateLimit(c.env, "community:ownerSecurityWrite", authUser.userId)
+    if (!rate.allowed) {
+      return c.json(
+        { error: "Too many security updates, please try again shortly" },
+        429,
+        rate.retryAfterSec ? { "Retry-After": String(rate.retryAfterSec) } : undefined,
+      )
+    }
+    let doRes: Response
+    try {
+      doRes = await wsDoFetch(
+        c.env,
+        `/user/${encodeURIComponent(authUser.userId)}/owner-security/blocks/clear`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+          signal: AbortSignal.timeout(4_000),
+        },
+      )
+    } catch {
+      return c.json({ error: "security service unavailable" }, 503)
+    }
+    if (doRes.status === 404 || doRes.status === 405) {
+      return c.json({ clearedBefore: Date.now(), unsupported: true }, 200)
+    }
+    const data = (await doRes.json().catch(() => null)) as Record<string, unknown> | null
+    if (doRes.status === 200 && typeof data?.clearedBefore === "number") {
+      return c.json({ clearedBefore: data.clearedBefore }, 200)
+    }
+    if (doRes.status === 400 || doRes.status === 403) {
+      return c.json(data ?? { error: "failed to clear security blocks" }, doRes.status)
+    }
+    return c.json({ error: "security service unavailable" }, 503)
+  })

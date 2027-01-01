@@ -1,7 +1,7 @@
 import { decodePathSegment, type RouterContext } from "../router-context"
 
 export async function handleOwnerSecurity({ request, env, url }: RouterContext): Promise<Response | null> {
-  const userMatch = url.pathname.match(/^\/user\/([^/]+)\/owner-security\/(inventory|revocations)$/)
+  const userMatch = url.pathname.match(/^\/user\/([^/]+)\/owner-security\/(inventory|revocations|blocks\/clear)$/)
   if (!userMatch) return null
   const userId = decodePathSegment(userMatch[1])
   if (!userId) return Response.json({ error: "invalid userId" }, { status: 400 })

@@ -728,4 +728,46 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
       }),
     )
   })
+
+  it("P1-3: resolves cold-start desktop role asynchronously on auth-required events", async () => {
+    mocks.isDesktopOwnerAuthAvailable.mockReturnValue(true)
+    mocks.apiFetch.mockResolvedValue({
+      inventory: {
+        ownerUserId: "u-cold",
+        rootKeyId: primary.keyId,
+        rootPubKey: primary.pubKey,
+        primaryDeviceLabel: "Main Mac",
+        revocationRev: 0,
+        trustedDevices: [],
+      },
+      revocationList: null,
+      machines: [],
+    })
+
+    // Cold Secondary Desktop (no local root key -> getDesktopOwnerState returns null) opens blocking modal!
+    mocks.getDesktopOwnerState.mockResolvedValueOnce(null)
+    const { view: secView } = renderHost(
+      <OwnerDeviceAuthHost viewerId="u-cold" initialAuthEvent={msgAuthEvent} onlineAccount={false} />,
+    )
+    await waitFor(() => expect(secView.getByTestId("device-verification-blocking-dialog")).toBeDefined())
+    secView.unmount()
+
+    // Cold Main Computer (isPrimary: true) resolves role and does NOT open approval modal
+    resetOwnerStubForTest()
+    mocks.getDesktopOwnerState.mockResolvedValueOnce({
+      ownerUserId: "u-cold-main",
+      rootKeyId: primary.keyId,
+      rootPubKey: primary.pubKey,
+      isPrimary: true,
+      revocationRev: 0,
+      trustedDevices: [],
+    })
+    const { view: mainView } = renderHost(
+      <OwnerDeviceAuthHost viewerId="u-cold-main" initialAuthEvent={msgAuthEvent} onlineAccount={false} />,
+    )
+    await waitFor(() => expect(mocks.getDesktopOwnerState).toHaveBeenCalledTimes(2))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(mainView.queryByTestId("device-verification-blocking-dialog")).toBeNull()
+    mainView.unmount()
+  })
 })

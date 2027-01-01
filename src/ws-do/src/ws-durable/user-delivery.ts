@@ -27,6 +27,7 @@ import {
   projectSdkBotRuntimeUpdate,
 } from "./owned-bot-runtime"
 import { handleOwnerSecurityInternalFetch } from "./owner-device-pairing"
+import { handleOwnerSecurityBlocksInternalFetch } from "./owner-security-blocks"
 import { evictRevokedFocusForControlEvents } from "./presence-typing"
 import { deactivateUserSocket, isCurrentBusinessSocket } from "./user-auth"
 import { handleUserBroadcastBatch } from "./user-broadcast-batch"
@@ -382,7 +383,8 @@ export async function handleUserFetch(
   }
 
   if (url.pathname.startsWith("/internal/owner-security/")) {
-    return handleOwnerSecurityInternalFetch(context, request, url)
+    return (await handleOwnerSecurityBlocksInternalFetch(context, request, url))
+      ?? handleOwnerSecurityInternalFetch(context, request, url)
   }
 
   if (url.pathname === "/owned-bot-runtime" && (request.method === "GET" || request.method === "POST")) {

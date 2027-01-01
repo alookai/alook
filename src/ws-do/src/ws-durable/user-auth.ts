@@ -24,6 +24,7 @@ import {
 } from "./internal"
 import { getPendingLiveStatusAlarmAt } from "./live-status-push"
 import { sendOwnedBotRuntimeSnapshot } from "./owned-bot-runtime"
+import { sendOwnerSecurityBlocksSnapshot } from "./owner-security-blocks"
 import { cleanupPendingOwnerDeviceRequestsForSocket, handleOwnerDeviceWsFrame } from "./owner-device-pairing"
 import {
   FOCUS_RENEW_INTERVAL_MS,
@@ -217,6 +218,9 @@ function finalizeAuthenticatedUserSocket(
   }
   retainBackground(context, sendPresenceSnapshot(context, ws, userId, sharedDirectPeersPromise))
   retainBackground(context, sendOwnedBotRuntimeSnapshot(context, ws, userId, { source: "auth" }))
+  if (!isSdkSocket) {
+    retainBackground(context, sendOwnerSecurityBlocksSnapshot(context, ws, userId))
+  }
 }
 
 export interface UserWsUpgradeAuthInput {

@@ -48,6 +48,7 @@ export type MessageListProps = {
   disableForward?: boolean
   canModerateDelete?: boolean
   onRetry?: (id: string) => void
+  onResendMessageText?: (content: string) => void
   onDismiss?: (id: string) => void
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
@@ -113,4 +114,5 @@ export type ResolvedMessageListProps = MessageListProps & {
   hoverCapable: boolean
   replierUserIdsByMessageId?: ReadonlyMap<string, readonly string[]>
   onPreviewFoldedImage?: (image: ImagePreview) => void
+  resolveMessageSecurityBlockNotice?: (message: Msg) => ReactNode
 }

@@ -105,6 +105,11 @@ export const webInternalTransport = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  clearOwnerSecurityBlocks: <T = unknown>(opts?: AlookRequestOptions) =>
+    lazyApiFetch<T>("/api/community/owner-security/blocks/clear", {
+      ...opts,
+      method: "POST",
+    }),
   getFeatureSpotlightState: <T = unknown>(opts?: AlookRequestOptions) =>
     lazyApiFetch<T>("/api/community/users/me/spotlights", opts),
   dismissFeatureSpotlight: <T = unknown>(
