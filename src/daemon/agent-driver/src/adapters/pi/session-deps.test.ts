@@ -159,6 +159,22 @@ describe("createPiSessionDependencies — createAgentSession", () => {
     expect(options).not.toHaveProperty("modelRuntime");
   });
 
+  it("rejects an SDK with neither ModelRuntime nor the registry pair before starting a session", async () => {
+    const fake = fakeSdk();
+    const ctx = baseCtx();
+    const deps = createPiSessionDependencies(ctx, async () => ({
+      ...await fake.loader(),
+      ModelRuntime: undefined,
+      AuthStorage: undefined,
+      ModelRegistry: undefined,
+    }));
+
+    await expect(deps.createAgentSession({ cwd: ctx.workingDirectory, spawnEnv: {} })).rejects.toThrow(
+      "Pi SDK is missing ModelRuntime or the AuthStorage and ModelRegistry pair",
+    );
+    expect(fake.createAgentSession).not.toHaveBeenCalled();
+  });
+
   it("keeps the SDK default model and user credentials when neither is overridden", async () => {
     const fake = fakeSdk();
     const authStorage = { setRuntimeApiKey: vi.fn() };
