@@ -16,13 +16,13 @@ test.describe("server rail unread", () => {
     await expect.poll(() => indicatorHeight(indicator), { timeout: 20_000 }).toBe(height)
   }
 
-  async function combineServers(page: Page, sourceId: string, targetId: string) {
+  async function combineServers(page: Page, sourceId: string, targetId: string): Promise<string> {
     const source = page.getByTestId(tid.serverIcon(sourceId))
     const target = page.getByTestId(tid.serverIcon(targetId))
     await expect(source).toHaveAttribute("draggable", "true")
     await expect(target).toHaveAttribute("draggable", "true")
-    let responseStatus: number | null = null
-    for (let attempt = 0; attempt < 3 && responseStatus === null; attempt += 1) {
+    let patchResult: Response | null = null
+    for (let attempt = 0; attempt < 3 && patchResult === null; attempt += 1) {
       await page.mouse.move(300, 300)
       await page.evaluate(() => {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
@@ -45,12 +45,19 @@ test.describe("server rail unread", () => {
       })
       const response = await patchResponse
       if (response) {
-        responseStatus = response.status()
+        patchResult = response
         break
       }
       await expect(page.locator("[data-rail-floating-preview]")).toHaveCount(0)
     }
-    expect(responseStatus).toBe(200)
+    expect(patchResult?.status()).toBe(200)
+    if (!patchResult) throw new Error("missing server-rail PATCH response")
+    const body = await patchResult.json() as { createdFolderIds?: Record<string, string> }
+    const folderId = Object.values(body.createdFolderIds ?? {})[0]
+    expect(folderId).toBeTruthy()
+    expect(folderId).not.toMatch(/^temp_/)
+    if (!folderId) throw new Error("missing canonical folder id from server-rail PATCH")
+    return folderId
   }
 
   test("server unread owns exact rail geometry, folder aggregation, read clear, and mobile parity", async ({ caseActors, caseResources }, testInfo) => {
@@ -122,12 +129,9 @@ test.describe("server rail unread", () => {
     await page.getByTestId(tid.serverIcon(foregroundServer)).focus()
     await expectIndicatorHeight(backgroundIndicator, 10)
 
-    await combineServers(page, backgroundServer, neutralServer)
-    const folder = page.locator(`[data-testid^="${tid.serverRailFolder("")}"]`).first()
+    const folderId = await combineServers(page, backgroundServer, neutralServer)
+    const folder = page.getByTestId(tid.serverRailFolder(folderId))
     await expect(folder).toBeVisible()
-    const folderTestId = await folder.getAttribute("data-testid")
-    if (!folderTestId) throw new Error("missing folder testid")
-    const folderId = folderTestId.slice(tid.serverRailFolder("").length)
     const folderIndicator = page.getByTestId(tid.serverRailFolderIndicator(folderId))
     await page.mouse.move(300, 300)
     await page.getByRole("link", { name: "Home" }).focus()
