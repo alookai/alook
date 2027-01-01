@@ -54,7 +54,7 @@ export class GmailImapClient {
     this.fence.assertAlive(this.socket);
     this.socket = this.options?.testTransport
       ? await this.options.testTransport.connect()
-      : await connectHardcodedTls(GMAIL_IMAP_ENDPOINT, this.timeoutMs);
+      : await connectHardcodedTls(GMAIL_IMAP_ENDPOINT, this.timeoutMs, { signal: this.options?.signal });
     this.fence.assertAlive(this.socket);
     this.reader = new BoundedSocketReader(this.socket, {
       label: "IMAP",

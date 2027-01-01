@@ -180,7 +180,7 @@ export class GmailSmtpClient {
     assertNoImapSmtpControlChars("appPassword", appPassword);
     const socket = this.options?.testTransport
       ? await this.options.testTransport.connect()
-      : await connectHardcodedTls(GMAIL_SMTP_ENDPOINT, this.timeoutMs);
+      : await connectHardcodedTls(GMAIL_SMTP_ENDPOINT, this.timeoutMs, { signal: this.options?.signal });
     this.socket = socket;
     this.fence.assertAlive(socket);
     this.reader = new BoundedSocketReader(socket, {

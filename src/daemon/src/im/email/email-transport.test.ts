@@ -538,6 +538,12 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
     expect(parseMailboxHeader("a@b.test, c@d.test")).toBeNull();
     expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "invalid_credentials" }))).toContain("rejected");
     expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "timeout" }))).toContain("Timed out");
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "timeout" }))).toContain("993/465");
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "proxy_error" })))
+      .toContain("system proxy");
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "ECONNREFUSED" }))).toContain("993/465");
+    expect(sanitizeEmailTransportError(Object.assign(new Error("x"), { code: "CERT_HAS_EXPIRED" })))
+      .toContain("993/465");
     expect(sanitizeEmailTransportError(new Error("535 AuthenticationFailed"))).toContain("rejected");
     expect(sanitizeEmailTransportError(new Error("connect timeout"))).toContain("Timed out");
     expect(sanitizeEmailTransportError(new Error("other"), "Fallback")).toBe("Fallback");
@@ -717,6 +723,29 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
         smtpConnect: async () => { throw new Error("smtp fail"); },
       });
       expect(await failConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop")).toMatchObject({ ok: false, code: "invalid_credentials" });
+      const { connector: timeoutConn } = makeConnector("state-timeout", {
+        triggerId: "bwh_timeout",
+        botId: "bot_timeout",
+        allowedSenders: [],
+        imapConnect: async () => {
+          throw Object.assign(new Error("TLS connect timeout (imap.gmail.com:993)"), { code: "timeout" });
+        },
+      });
+      const timeoutRes = await timeoutConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop");
+      expect(timeoutRes).toMatchObject({ ok: false, code: "timeout" });
+      if (!timeoutRes.ok) expect(timeoutRes.error).toContain("993/465");
+
+      const { connector: proxyFailConn } = makeConnector("state-proxy-fail", {
+        triggerId: "bwh_proxy_fail",
+        botId: "bot_proxy_fail",
+        allowedSenders: [],
+        imapConnect: async () => {
+          throw Object.assign(new Error("Proxy CONNECT failed (HTTP 407)"), { code: "proxy_error" });
+        },
+      });
+      const proxyFailRes = await proxyFailConn.connectWithAppPassword("owner@example.test", "abcdefghijklmnop");
+      expect(proxyFailRes).toMatchObject({ ok: false, code: "connection_failed" });
+      if (!proxyFailRes.ok) expect(proxyFailRes.error).toContain("system proxy");
       failConn.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
       await expect(failConn.pollOnce()).rejects.toThrow();
       expect(failConn.getAccountSummary().status).toBe("error");

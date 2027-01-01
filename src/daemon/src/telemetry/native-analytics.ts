@@ -51,7 +51,7 @@ export type WsSocketErrorCode =
   | "conn_reset" | "conn_timeout" | "proxy_error" | "socket_error";
 export type WsUpgradeErrorCode = "http_401" | "http_403" | "http_429" | "http_5xx" | "http_other";
 export type ImErrorCode =
-  | "auth_failed" | "tls_error" | "network_error" | "rate_limited"
+  | "auth_failed" | "tls_error" | "network_error" | "proxy_error" | "rate_limited"
   | "smtp_rejected" | "imap_error" | "http_4xx" | "http_5xx" | "api_error";
 
 interface PendingCrashMarker {
@@ -336,8 +336,9 @@ export function classifyImError(
     return { outcome: "error", errorCode: "auth_failed" };
   }
   if (code === "timeout" || isTimeoutErr(upper, name) || name === "AbortError" || /timeout|timed out/.test(lower)) {
-    return { outcome: "timeout", errorCode: "network_error" };
+    return { outcome: "timeout", errorCode: lower.includes("proxy") ? "proxy_error" : "network_error" };
   }
+  if (code === "proxy_error") return { outcome: "error", errorCode: "proxy_error" };
   if (isTlsErr(upper, lower)) return { outcome: "error", errorCode: "tls_error" };
   if (/rate limit|too many requests|429/.test(lower)) return { outcome: "error", errorCode: "rate_limited" };
   if (NETWORK_ERRNOS.has(upper) || /fetch failed|network/.test(lower)) {

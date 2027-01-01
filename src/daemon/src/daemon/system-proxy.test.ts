@@ -4,9 +4,11 @@ import {
   detectSystemProxy,
   hasExplicitProxyEnv,
   injectSystemProxyEnv,
+  matchesNoProxy,
   mergeNoProxyEnv,
   parseMacScutilProxy,
   parseWindowsRegProxy,
+  resolveSystemProxyUrl,
 } from "./system-proxy.js";
 
 describe("parseMacScutilProxy", () => {
@@ -311,5 +313,69 @@ describe("detectSystemProxy and env helpers", () => {
     // mergeNoProxyEnv merges deduplicated OS + process lists with loopback entries
     expect(mergeNoProxyEnv("*.corp.local,localhost", "10.0.0.0/8,<local>,*.CORP.LOCAL"))
       .toBe("*.corp.local,localhost,10.0.0.0/8,127.0.0.1,::1");
+  });
+
+  it("matches NO_PROXY rules and resolves tunnel proxy URLs with env priority, OS fallback, and abort", async () => {
+    expect(matchesNoProxy("localhost", 993)).toBe(true);
+    expect(matchesNoProxy("127.0.0.1", 993)).toBe(true);
+    expect(matchesNoProxy("[::1]", 993)).toBe(true);
+    expect(matchesNoProxy("imap.gmail.com", 993, "")).toBe(false);
+    expect(matchesNoProxy("imap.gmail.com", 993, "*")).toBe(true);
+    expect(matchesNoProxy("imap.gmail.com", 993, "<local>,*.gmail.com")).toBe(true);
+    expect(matchesNoProxy("imap.gmail.com", 993, ".gmail.com")).toBe(true);
+    expect(matchesNoProxy("imap.gmail.com", 993, "imap.gmail.com:993")).toBe(true);
+    expect(matchesNoProxy("imap.gmail.com", 993, "imap.gmail.com:465")).toBe(false);
+    expect(matchesNoProxy("10.0.0.1", 993, "0.0.1")).toBe(false);
+    expect(matchesNoProxy("[2001:db8::1]", 993, "[2001:db8::1]:993")).toBe(true);
+
+    // Priority: HTTPS_PROXY > ALL_PROXY > HTTP_PROXY; skips unsupported schemes and invalid URLs
+    const p1 = await resolveSystemProxyUrl(
+      { host: "imap.gmail.com", port: 993 },
+      { env: { HTTPS_PROXY: "http://127.0.0.1:7890", ALL_PROXY: "socks5h://127.0.0.1:1080" } },
+    );
+    expect(p1?.href).toBe("http://127.0.0.1:7890/");
+
+    const p2 = await resolveSystemProxyUrl(
+      { host: "imap.gmail.com", port: 993 },
+      { env: { HTTPS_PROXY: "socks4://127.0.0.1:1080", all_proxy: "socks5h://127.0.0.1:1081" } },
+    );
+    expect(p2?.href).toBe("socks5h://127.0.0.1:1081");
+
+    const p3 = await resolveSystemProxyUrl(
+      { host: "imap.gmail.com", port: 993 },
+      { env: { HTTPS_PROXY: "not a url", HTTP_PROXY: "http://127.0.0.1:8080" } },
+    );
+    expect(p3?.href).toBe("http://127.0.0.1:8080/");
+
+    // Invalid port and NO_PROXY bypass (both NO_PROXY and no_proxy)
+    expect(await resolveSystemProxyUrl(
+      { host: "imap.gmail.com", port: 993 },
+      { env: { HTTPS_PROXY: "http://127.0.0.1:99999" } },
+    )).toBeNull();
+    expect(await resolveSystemProxyUrl(
+      { host: "imap.gmail.com", port: 993 },
+      { env: { HTTPS_PROXY: "http://127.0.0.1:7890", NO_PROXY: "example.com", no_proxy: "*.gmail.com" } },
+    )).toBeNull();
+
+    // Falls back to detect callback when no explicit env is set, and respects detected NO_PROXY
+    const detect = vi.fn(async () => ({ ALL_PROXY: "socks5h://127.0.0.1:1080", NO_PROXY: "smtp.gmail.com:465" }));
+    expect((await resolveSystemProxyUrl({ host: "imap.gmail.com", port: 993 }, { env: {}, detect }))?.href)
+      .toBe("socks5h://127.0.0.1:1080");
+    expect(await resolveSystemProxyUrl({ host: "smtp.gmail.com", port: 465 }, { env: {}, detect })).toBeNull();
+    expect(detect).toHaveBeenCalledTimes(2);
+
+    // Detect errors and aborted signals fail safely to null
+    expect(await resolveSystemProxyUrl(
+      { host: "imap.gmail.com", port: 993 },
+      { env: {}, detect: async () => { throw new Error("boom"); } },
+    )).toBeNull();
+
+    const ac = new AbortController();
+    const pending = resolveSystemProxyUrl(
+      { host: "imap.gmail.com", port: 993 },
+      { env: {}, signal: ac.signal, detect: () => new Promise(() => {}) },
+    );
+    ac.abort(new Error("cancelled"));
+    expect(await pending).toBeNull();
   });
 });

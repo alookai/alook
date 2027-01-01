@@ -5,6 +5,7 @@ import {
   BotWebhookUpdateSchema,
   EMAIL_APPROVE_SEND_COMMAND_TYPE,
   EMAIL_CONNECT_COMMAND_TYPE,
+  EMAIL_CONNECT_ERROR_MESSAGES,
   EmailConnectRequestSchema,
   EmailSendApprovalDecideRequestSchema,
   WS_EVENTS,
@@ -454,15 +455,10 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       return c.json({ ok: false, code: connected.code === "unavailable" ? "connection_failed" : connected.code, error }, status)
     }
     if (!connected.frame.ok) {
-      const invalid = connected.frame.code === "invalid_credentials"
-      return c.json(
-        {
-          ok: false,
-          code: connected.frame.code,
-          error: invalid ? "Gmail rejected the email address or App Password." : "Couldn't connect to Gmail from this computer.",
-        },
-        invalid ? 401 : 502,
-      )
+      const code = connected.frame.code
+      const status =
+        code === "invalid_credentials" ? 401 : code === "timeout" ? 504 : code === "invalid_request" ? 400 : 502
+      return c.json({ ok: false, code, error: EMAIL_CONNECT_ERROR_MESSAGES[code] }, status)
     }
     return c.json({ ok: true, accountEmail: connected.frame.accountEmail, status: "connected" }, 200)
   })

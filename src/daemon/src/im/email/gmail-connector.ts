@@ -42,6 +42,7 @@ import { parseEmailHeaderBlock, parseRawEmail, type ParsedEmailHeaders } from ".
 import { GmailSmtpClient, buildRfc5322Message, type SmtpAttachmentInput, type SmtpTransportOverride } from "./smtp-client.js";
 
 const DEFAULT_POLL_INTERVAL_MS = 30_000;
+const EMAIL_CONNECT_VERIFY_TIMEOUT_MS = 9_000;
 const LIST_SCAN_WINDOW_UIDS = 200;
 const MAX_SCAN_WINDOWS = 15;
 const IMAP_BODY_BATCH_MAX_COUNT = 16;
@@ -226,17 +227,19 @@ export class GmailConnector {
     return !this.stopped && this.config.enabled && (opts?.isWriteAlive ? opts.isWriteAlive() : true);
   }
 
-  private imapClient(opts?: { isWriteAlive?: () => boolean }): GmailImapClient {
+  private imapClient(opts?: { isWriteAlive?: () => boolean; timeoutMs?: number }): GmailImapClient {
     return new GmailImapClient({
       ...(this.opts.imapTestTransport ? { testTransport: this.opts.imapTestTransport } : {}),
+      ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
       signal: this.stopAbort.signal,
       ...(opts?.isWriteAlive ? { isWriteAlive: opts.isWriteAlive } : {}),
     });
   }
 
-  private smtpClient(opts?: { isWriteAlive?: () => boolean }): GmailSmtpClient {
+  private smtpClient(opts?: { isWriteAlive?: () => boolean; timeoutMs?: number }): GmailSmtpClient {
     return new GmailSmtpClient({
       ...(this.opts.smtpTestTransport ? { testTransport: this.opts.smtpTestTransport } : {}),
+      ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
       signal: this.stopAbort.signal,
       ...(opts?.isWriteAlive ? { isWriteAlive: opts.isWriteAlive } : {}),
     });
@@ -303,12 +306,25 @@ export class GmailConnector {
     if (!email) return { ok: false, code: "invalid_request", error: "Invalid email address." };
 
     const fail = (err: unknown): { ok: false; code: EmailConnectErrorCode; error: string } => {
-      const code: EmailConnectErrorCode = (err as { code?: string })?.code === "invalid_credentials" ? "invalid_credentials" : "connection_failed";
+      const rawCode = (err as { code?: unknown } | null)?.code;
+      const errCode = typeof rawCode === "string" ? rawCode : "";
+      const upper = errCode.toUpperCase();
+      const isTimeout =
+        errCode === "timeout"
+        || upper === "ETIMEDOUT"
+        || upper === "ESOCKETTIMEDOUT"
+        || (err instanceof Error && /timeout|timed out/i.test(err.message));
+      const code: EmailConnectErrorCode =
+        errCode === "invalid_credentials"
+          ? "invalid_credentials"
+          : isTimeout
+            ? "timeout"
+            : "connection_failed";
       this.lastError = sanitizeEmailTransportError(err);
       return { ok: false, code, error: this.lastError };
     };
 
-    const imap = this.imapClient();
+    const imap = this.imapClient({ timeoutMs: EMAIL_CONNECT_VERIFY_TIMEOUT_MS });
     try {
       await imap.connect();
       await imap.login(email, appPassword);
@@ -324,7 +340,7 @@ export class GmailConnector {
     }
 
     try {
-      await this.smtpClient().verifyCredentials(email, appPassword);
+      await this.smtpClient({ timeoutMs: EMAIL_CONNECT_VERIFY_TIMEOUT_MS }).verifyCredentials(email, appPassword);
     } catch (err) {
       this.recordError("connect", err, "smtp");
       return fail(err);

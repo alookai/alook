@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { isIPv6 } from "node:net";
+import { isIP, isIPv4, isIPv6 } from "node:net";
 import { promisify } from "node:util";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 
@@ -52,6 +52,26 @@ function buildNoProxy(rawEntries: readonly string[]): string {
 
 export function mergeNoProxyEnv(...rawLists: readonly (string | undefined)[]): string {
   return buildNoProxy(rawLists.flatMap((raw) => (raw ? raw.split(",") : [])));
+}
+
+const stripHostBrackets = (host: string): string =>
+  host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+
+export function matchesNoProxy(hostname: string, port: number, noProxyRaw?: string): boolean {
+  const host = stripHostBrackets(hostname.trim().toLowerCase());
+  if (host === "localhost" || host === "::1" || (isIPv4(host) && host.startsWith("127."))) return true;
+  if (!noProxyRaw) return false;
+  return noProxyRaw.split(",").some((rawEntry) => {
+    const entry = rawEntry.trim().toLowerCase();
+    if (!entry || entry === "<local>") return false;
+    if (entry === "*") return true;
+    const m = entry.startsWith("[")
+      ? /^(\[[^\]]+\])(?::(\d+))?$/.exec(entry)
+      : /^([^:]+)(?::(\d+))?$/.exec(entry);
+    if (!m || (m[2] && Number(m[2]) !== port)) return false;
+    const norm = stripHostBrackets(m[1]!).replace(/^\*\./, "").replace(/^\./, "");
+    return Boolean(norm && (host === norm || (isIP(host) === 0 && host.endsWith(`.${norm}`))));
+  });
 }
 
 export function parseMacScutilProxy(output: string): Record<string, string> {
@@ -226,4 +246,64 @@ export async function injectSystemProxyEnv(
   } catch {
     return [];
   }
+}
+
+const SUPPORTED_TUNNEL_SCHEMES = new Set(["http:", "https:", "socks5:", "socks5h:"]);
+
+function readAllEnv(env: NodeJS.ProcessEnv, upper: string): string[] {
+  return Object.entries(env).flatMap(([k, v]) => (k.toUpperCase() === upper && v?.trim() ? [v.trim()] : []));
+}
+
+function parseTunnelProxyUrl(raw: string | undefined): URL | null {
+  if (!raw?.trim()) return null;
+  try {
+    const url = new URL(raw.trim());
+    return SUPPORTED_TUNNEL_SCHEMES.has(url.protocol) && url.hostname && url.port !== "0" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error("aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (val) => { signal.removeEventListener("abort", onAbort); resolve(val); },
+      (err) => { signal.removeEventListener("abort", onAbort); reject(err); },
+    );
+  });
+}
+
+export async function resolveSystemProxyUrl(
+  target: { host: string; port: number },
+  options: {
+    env?: NodeJS.ProcessEnv;
+    platform?: NodeJS.Platform;
+    signal?: AbortSignal;
+    detect?: () => Promise<Record<string, string>>;
+  } = {},
+): Promise<URL | null> {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  let detected: Record<string, string> = {};
+  const canProbe = options.detect !== undefined
+    || (process.env.NODE_ENV !== "test" && (platform === "darwin" || platform === "win32"));
+  if (!hasExplicitProxyEnv(env) && !options.signal?.aborted && canProbe) {
+    try {
+      // Omit signal on detectSystemProxy so 10s TTL caching and in-flight coalescing stay active.
+      const probe = options.detect ? options.detect() : detectSystemProxy(platform);
+      detected = await awaitWithSignal(probe, options.signal);
+    } catch {
+      detected = {};
+    }
+  }
+  if (options.signal?.aborted) return null;
+  const noProxy = mergeNoProxyEnv(...readAllEnv(env, "NO_PROXY"), detected.NO_PROXY);
+  if (matchesNoProxy(target.host, target.port, noProxy)) return null;
+  const candidates = hasExplicitProxyEnv(env)
+    ? [readEnv(env, "HTTPS_PROXY"), readEnv(env, "ALL_PROXY"), readEnv(env, "HTTP_PROXY")]
+    : [detected.HTTPS_PROXY, detected.ALL_PROXY, detected.HTTP_PROXY];
+  return candidates.map(parseTunnelProxyUrl).find((u): u is URL => u !== null) ?? null;
 }

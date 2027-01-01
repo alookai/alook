@@ -51,6 +51,16 @@ export const EmailConnectErrorCodeSchema = z.enum([
 ]);
 export type EmailConnectErrorCode = z.infer<typeof EmailConnectErrorCodeSchema>;
 
+export const EMAIL_CONNECT_ERROR_MESSAGES: Record<EmailConnectErrorCode, string> = {
+  invalid_credentials: "Gmail rejected the email address or App Password.",
+  machine_offline: "This computer is offline.",
+  unsupported: "Update Alook on this computer to connect Gmail.",
+  timeout: "Timed out connecting to Gmail (ports 993/465). Check if a VPN, firewall, or proxy is blocking mail ports.",
+  invalid_request: "Invalid Gmail connection request.",
+  connection_failed:
+    "Couldn't reach Gmail (ports 993/465) from this computer. Check your network, VPN, firewall, or proxy settings.",
+};
+
 export const EmailApproveSendErrorCodeSchema = z.enum([
   "not_found", "expired", "already_consumed", "digest_mismatch", "pii_blocked",
   "trigger_paused", "machine_offline", "unsupported", "timeout", "send_failed", "invalid_request",

@@ -373,6 +373,10 @@ describe("native-analytics", () => {
     expect(classifyImError(null, { httpStatus: 503 })).toEqual({ outcome: "error", errorCode: "http_5xx" });
     expect(classifyImError({ code: "invalid_credentials" })).toEqual({ outcome: "error", errorCode: "auth_failed" });
     expect(classifyImError({ code: "ETIMEDOUT" })).toEqual({ outcome: "timeout", errorCode: "network_error" });
+    expect(classifyImError(Object.assign(new Error("Proxy tunnel timeout (imap.gmail.com:993)"), { code: "timeout" })))
+      .toEqual({ outcome: "timeout", errorCode: "proxy_error" });
+    expect(classifyImError(Object.assign(new Error("Proxy CONNECT failed (HTTP 407)"), { code: "proxy_error" })))
+      .toEqual({ outcome: "error", errorCode: "proxy_error" });
     expect(classifyImError({ code: "ERR_TLS_CERT_ALTNAME_INVALID" })).toEqual({
       outcome: "error",
       errorCode: "tls_error",

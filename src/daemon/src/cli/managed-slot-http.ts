@@ -2,7 +2,7 @@ import * as http from "node:http";
 import * as https from "node:https";
 import * as net from "node:net";
 import * as tls from "node:tls";
-import { detectSystemProxy, hasExplicitProxyEnv } from "../daemon/system-proxy.js";
+import { detectSystemProxy, hasExplicitProxyEnv, matchesNoProxy } from "../daemon/system-proxy.js";
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 export const DEFAULT_MANAGED_TOTAL_TIMEOUT_MS = 120_000;
@@ -35,19 +35,7 @@ const readEnvCI = (env: NodeJS.ProcessEnv, upper: string): string | undefined =>
   Object.entries(env).find(([k, v]) => k.toUpperCase() === upper && v?.trim())?.[1]?.trim();
 
 export function shouldBypassProxy(url: URL, noProxyRaw?: string): boolean {
-  const host = stripBrackets(url.hostname.toLowerCase());
-  if (host === "localhost" || host === "::1" || (net.isIPv4(host) && host.startsWith("127."))) return true;
-  if (!noProxyRaw) return false;
-  const port = effectivePort(url);
-  return noProxyRaw.split(",").some((rawEntry) => {
-    const entry = rawEntry.trim().toLowerCase();
-    if (!entry || entry === "<local>") return false;
-    if (entry === "*") return true;
-    const m = entry.startsWith("[") ? /^(\[[^\]]+\])(?::(\d+))?$/.exec(entry) : /^([^:]+)(?::(\d+))?$/.exec(entry);
-    if (!m || (m[2] && Number(m[2]) !== port)) return false;
-    const norm = stripBrackets(m[1]!).replace(/^\*\./, "").replace(/^\./, "");
-    return Boolean(norm && (host === norm || (net.isIP(host) === 0 && host.endsWith(`.${norm}`))));
-  });
+  return matchesNoProxy(url.hostname, effectivePort(url), noProxyRaw);
 }
 
 function parseHttpProxyUrl(raw: string | undefined): URL | null {
