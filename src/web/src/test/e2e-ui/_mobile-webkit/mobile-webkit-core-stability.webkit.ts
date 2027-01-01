@@ -539,18 +539,37 @@ test.describe("Mobile WebKit real touch core stability", () => {
     const appearanceTab = shell.getByTestId(tid.settingsTab("appearance"))
     const profileTab = shell.getByTestId(tid.settingsTab("profile"))
     const advancedTab = shell.getByTestId(tid.settingsTab("advanced"))
-    const activeFieldsets = shell.locator('[data-slot="tabs-content"]:not([hidden]) fieldset[data-slot="field-set"]')
+    const exitingPanels = shell.locator('[data-slot="tabs-content"][inert]:not([hidden])')
+    let appearancePanelId = ""
     const openAppearance = async () => {
       await appearanceTab.tap()
       await expect(appearanceTab).toHaveAttribute("aria-selected", "true")
+      await expect(exitingPanels).toHaveCount(0)
+      await expect(appearanceTab).toHaveAttribute("aria-controls", /.+/)
+      const panelId = await appearanceTab.getAttribute("aria-controls")
+      expect(panelId).toBeTruthy()
+      if (!panelId) throw new Error("Appearance tab is missing aria-controls")
+      appearancePanelId = panelId
+      const appearancePanel = shell.locator(
+        `[data-slot="tabs-content"][id=${JSON.stringify(appearancePanelId)}]:not([hidden]):not([inert])`,
+      )
+      const activeFieldsets = appearancePanel.locator('fieldset[data-slot="field-set"]')
+      await expect(appearancePanel).toBeVisible()
       await expect(activeFieldsets).toHaveCount(2)
       await expect(activeFieldsets.first()).toBeVisible()
     }
     await openAppearance()
 
     const measureFieldsets = () =>
-      shell.evaluate((root) => {
-        const panel = root.querySelector('[data-slot="tabs-content"]:not([hidden])')!
+      shell.evaluate((root, panelId) => {
+        const panel = document.getElementById(panelId)
+        if (
+          !panel
+          || !root.contains(panel)
+          || !panel.matches('[data-slot="tabs-content"]:not([hidden]):not([inert])')
+        ) {
+          throw new Error(`Appearance panel ${panelId} is not active inside settings shell`)
+        }
         const base = panel.getBoundingClientRect().top
         return Array.from(panel.querySelectorAll('fieldset[data-slot="field-set"]')).map((fs) => {
           const legend = fs.querySelector('legend[data-slot="field-legend"]')!
@@ -565,7 +584,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
             gap: Number((rGrid.top - rLeg.bottom).toFixed(2)),
           }
         })
-      })
+      }, appearancePanelId)
 
     const initial = await measureFieldsets()
     expect(initial.map((m) => m.display)).toEqual(["block", "block"])
