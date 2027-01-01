@@ -519,6 +519,17 @@ it("localizes multi-month, annual, multi-year, and fallback offer billing period
       expect(ui.container.textContent).toContain("2 weeks")
       ui.unmount()
     }
+    setLocale("en", { reload: false })
+    const soloOffer = {
+      ...free.offers[0]!,
+      priceId: "p_solo",
+      botLimit: 1,
+      machineLimit: 1,
+    }
+    const soloUi = view(state({ data: { ...free, offers: [soloOffer] } }))
+    expect(soloUi.container.textContent).toContain("Up to 1 active bot")
+    expect(soloUi.container.textContent).toContain("Up to 1 machine")
+    soloUi.unmount()
   } finally {
     setLocale("en", { reload: false })
   }

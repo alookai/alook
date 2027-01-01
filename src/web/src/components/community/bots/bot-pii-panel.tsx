@@ -287,8 +287,8 @@ export function BotPiiWorkspace({ action, reload, children, playground }: {
   children: ReactNode
   playground: ReactNode
 }) {
-  return <div className="@container grid min-w-0 gap-8 @min-4xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-    <section className="flex min-w-0 flex-col gap-4" aria-labelledby="pii-filters-heading">
+  return <div className="grid min-w-0 gap-8 @min-4xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+    <section className="@container flex min-w-0 flex-col gap-4" aria-labelledby="pii-filters-heading">
       <div className="flex flex-col items-start gap-2.5 @md:flex-row @md:items-center @md:justify-between @md:gap-3">
         <div className="min-w-0">
           <h3 id="pii-filters-heading" className="text-base font-medium">

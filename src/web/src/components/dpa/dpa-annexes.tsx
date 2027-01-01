@@ -131,10 +131,10 @@ const TOKEN_RE = new RegExp(
     "https://alook\\.ai/(?:terms|privacy|dpa)",
     "https://eur-lex\\.europa\\.eu/eli/dec_impl/2021/914/oj",
     "security@alook\\.ai",
-    "\\bAnnex (?:III|II|I)(?!\\.)\\b",
+    "\\bAnnex (?:III|II|I)(?!\\.[A-Z])\\b",
     "附件(?:三|二|一)", // cjk-fixture
-    "別紙 (?:III|II|I)(?!\\.)", // cjk-fixture
-    "부록 (?:III|II|I)(?!\\.)", // cjk-fixture
+    "別紙 (?:III|II|I)(?!\\.[A-Z])", // cjk-fixture
+    "부록 (?:III|II|I)(?!\\.[A-Z])", // cjk-fixture
   ].join("|")})`,
   "g",
 )

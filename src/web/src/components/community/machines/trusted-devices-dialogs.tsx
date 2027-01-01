@@ -25,6 +25,18 @@ import {
 import { cn } from "@/lib/utils"
 import { PresenceStatus } from "../presence-status"
 
+export function renderHighlightedEntity(
+  template: string,
+  entity: string,
+  asStrong = false,
+): React.ReactNode {
+  const [before, after = ""] = template.split("\u0000")
+  const highlight = asStrong
+    ? <strong className="font-medium text-foreground">{entity}</strong>
+    : <span className="font-medium text-foreground">{entity}</span>
+  return <>{before}{highlight}{after}</>
+}
+
 export function formatMatchCode(code: string): string {
   const digits = code.replace(/\D/g, "").slice(0, 6)
   return digits.length === 6 ? `${digits.slice(0, 3)} ${digits.slice(3)}` : code
@@ -240,18 +252,11 @@ export function DeviceApprovalRequestDialog({
           <div role="status" className="inline-flex min-w-0 max-w-full items-center gap-2 text-xs">
             <Spinner size="sm" className="shrink-0" />
             <span className="min-w-0 wrap-break-word text-muted-foreground">
-              {(() => {
-                const [before, after = ""] = m
-                  .community_machines_approve_waiting_status({ computer: "\u0000" })
-                  .split("\u0000")
-                return (
-                  <>
-                    {before}
-                    <strong className="font-medium text-foreground">{mainComputerName}</strong>
-                    {after}
-                  </>
-                )
-              })()}
+              {renderHighlightedEntity(
+                m.community_machines_approve_waiting_status({ computer: "\u0000" }),
+                mainComputerName,
+                true,
+              )}
             </span>
           </div>
         </div>
@@ -277,7 +282,7 @@ export function DeviceApprovalRequestDialog({
             value={codeValue}
             disabled={submittingCode}
             autoFocus
-            containerClassName="justify-center gap-2 sm:gap-3"
+            containerClassName="w-full justify-center gap-1.5 sm:gap-3"
             onChange={handleCodeChange}
             onComplete={handleCodeComplete}
           >
@@ -289,7 +294,7 @@ export function DeviceApprovalRequestDialog({
                     index={index}
                     aria-invalid={Boolean(codeError)}
                     className={cn(
-                      "h-11 w-10 max-sm:w-[min(2.25rem,36px)]! max-sm:mx-px! bg-background",
+                      "h-11 w-10 max-sm:w-[min(2.25rem,32px)]! max-sm:mx-px! bg-background",
                       "font-mono text-lg font-semibold tabular-nums sm:size-11",
                     )}
                   />

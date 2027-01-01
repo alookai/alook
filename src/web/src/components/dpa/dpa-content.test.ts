@@ -177,5 +177,12 @@ describe("Alook Data Processing Addendum (DPA)", () => {
     } finally {
       setLocale("en", { reload: false })
     }
+
+    const endSentence = renderToStaticMarkup(
+      createElement(DpaRichText, { text: "See Annex I. Also Annex II. Exclude Annex I.A." }),
+    )
+    expect(endSentence).toContain('href="#annex-i"')
+    expect(endSentence).toContain('href="#annex-ii"')
+    expect(endSentence).toContain("Exclude Annex I.A.")
   })
 })

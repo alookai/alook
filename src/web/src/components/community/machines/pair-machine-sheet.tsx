@@ -884,40 +884,30 @@ function Step1({
             </Button>
             {terminalHelpOpen ? (
               <ul className="space-y-1 pl-4 list-disc text-xs leading-relaxed text-muted-foreground">
-                {([
-                  [
-                    m.community_machines_pair_terminal_step_macos({
-                      shortcut: "\u00001\u0000",
-                      terminal: "\u00002\u0000",
-                    }),
-                    ["⌘ + Space", "Terminal"],
-                  ],
-                  [
-                    m.community_machines_pair_terminal_step_windows({
-                      shortcut: "\u00001\u0000",
-                      terminal: "\u00002\u0000",
-                      powershell: "\u00003\u0000",
-                    }),
-                    ["Win", "Terminal", "PowerShell"],
-                  ],
-                  [m.community_machines_pair_terminal_step_linux({ shortcut: "\u00001\u0000" }), ["Ctrl + Alt + T"]],
-                ] as const).map(([sentence, list], rowIdx) => {
-                  const prefix = /^([^:：]+[:：])/.exec(sentence)?.[1] ?? ""
-                  const rest = prefix ? sentence.slice(prefix.length) : sentence
-                  return (
-                    <li key={rowIdx}>
-                      {prefix ? <span className="font-medium text-foreground">{prefix}</span> : null}
-                      {rest.split(/(\u0000\d\u0000)/).map((part, i) => {
-                        const slot = /^\u0000(\d)\u0000$/.exec(part)
-                        if (!slot) return part
-                        const text = list[Number(slot[1]) - 1]
-                        return slot[1] === "1"
-                          ? <kbd key={i} className="font-mono text-xs">{text}</kbd>
-                          : <code key={i} className="font-mono text-xs">{text}</code>
-                      })}
-                    </li>
-                  )
-                })}
+                {(() => {
+                  const p = { shortcut: "\u00001\u0000", terminal: "\u00002\u0000", powershell: "\u00003\u0000" }
+                  const steps: ReadonlyArray<readonly [string, readonly string[]]> = [
+                    [m.community_machines_pair_terminal_step_macos(p), ["⌘ + Space", "Terminal"]],
+                    [m.community_machines_pair_terminal_step_windows(p), ["Win", "Terminal", "PowerShell"]],
+                    [m.community_machines_pair_terminal_step_linux(p), ["Ctrl + Alt + T"]],
+                  ]
+                  return steps.map(([sentence, list], rowIdx) => {
+                    const prefix = /^([^:：]+[:：])/.exec(sentence)?.[1] ?? ""
+                    return (
+                      <li key={rowIdx}>
+                        {prefix ? <span className="font-medium text-foreground">{prefix}</span> : null}
+                        {sentence.slice(prefix.length).split(/(\u0000\d\u0000)/).map((part, i) => {
+                          const slot = /^\u0000(\d)\u0000$/.exec(part)
+                          if (!slot) return part
+                          const text = list[Number(slot[1]) - 1]
+                          return slot[1] === "1"
+                            ? <kbd key={i} className="font-mono text-xs">{text}</kbd>
+                            : <code key={i} className="font-mono text-xs">{text}</code>
+                        })}
+                      </li>
+                    )
+                  })
+                })()}
               </ul>
             ) : null}
           </div>

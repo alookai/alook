@@ -750,7 +750,7 @@ function TokenUsageOverviewSpecimen() {
   return (
     <Specimen label="My Bots & Usage tabs" note="Switch between clean bot rows and dedicated token usage view">
       <Pad>
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+        <div className="@container mx-auto flex w-full max-w-3xl flex-col gap-6">
           <div className="flex items-center justify-between gap-4">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <h2 className="text-xl font-medium text-foreground">My Bots</h2>
@@ -825,7 +825,7 @@ function UsageSpecimens() {
         </div>
       </Pad></Specimen>
       <Specimen label="Active bots" note="Hover for the plan"><Pad>
-        <div style={stack}>
+        <div className="@container" style={stack}>
           <BotActiveSummary summary={PLAN} />
           <BotActiveSummary summary={{ ...PLAN, activeCount: 5, ownedCount: 7 }} isFounder />
           <BotActiveSummary summary={null} />

@@ -113,6 +113,23 @@ describe("DaemonUpdatePanel", () => {
     expect(nameEl).not.toHaveClass("text-muted-foreground")
     expect(notice.querySelector("[data-slot='daemon-update-machine-status']")).toHaveTextContent("Updating")
     expect(screen.queryByTestId(tid.daemonUpdateAction)).not.toBeInTheDocument()
+
+    const pluralUpdating = render(
+      <DaemonUpdatePanel
+        update={makeUpdate({
+          phase: "updating",
+          targetMachineIds: ["machine-1", "machine-2"],
+          acceptedMachineIds: ["machine-1", "machine-2"],
+        })}
+        eligibleMachines={[
+          machines[0]!,
+          makeMachine("machine-2", { hostname: "box-2.local", displayName: "Box 2" }),
+        ]}
+        onRequestUpdate={vi.fn()}
+      />,
+    )
+    expect(pluralUpdating.getByText(/2 machines are updating\./)).toBeInTheDocument()
+    pluralUpdating.unmount()
   })
 
   it("renders mixed Updating and Ready machine rows with an enabled Update button", () => {

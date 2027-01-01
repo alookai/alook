@@ -98,7 +98,7 @@ export const TrustedDevicesOptInDesktop: Story = {
 }
 
 export const TrustedDevicesOptInMobile: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderOptIn({
     deviceLabel: "Your main computer",
     current: false,
@@ -115,9 +115,10 @@ export const TrustedDevicesSecondaryDesktop: Story = {
 }
 
 export const TrustedDevicesMobile: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => <TrustedDevicesDemo viewerRole="mobile_or_web" />,
   play: async ({ canvasElement }) => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
     const prevFontSize = document.documentElement.style.fontSize
     document.documentElement.style.fontSize = "125%"
     try {
@@ -138,14 +139,15 @@ export const TrustedDevicesMobile: Story = {
 }
 
 export const MobileWaiting: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderApprovalDialog({ phase: "waiting" }),
 }
 
 export const MobileEnterCode: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderApprovalDialog({ phase: "enter_code", onSubmitCode: () => {} }),
   play: async () => {
+    await expect(window.innerWidth).toBeLessThanOrEqual(420)
     const prevFontSize = document.documentElement.style.fontSize
     document.documentElement.style.fontSize = "125%"
     try {
@@ -166,7 +168,7 @@ export const MobileEnterCode: Story = {
 }
 
 export const MobileEnterCodeError: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderApprovalDialog({
     phase: "enter_code",
     codeError: "Incorrect code. 2 tries left.",
@@ -175,7 +177,7 @@ export const MobileEnterCodeError: Story = {
 }
 
 export const MobileCodeFailed: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderApprovalDialog({
     phase: "code_failed",
     failureReason: "too_many_attempts",
@@ -195,7 +197,7 @@ export const DesktopShowCode: Story = {
 }
 
 export const MobileDesktopOffline: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderApprovalDialog({ phase: "desktop_offline", onRetry: () => {} }),
 }
 
@@ -221,7 +223,7 @@ export const DesktopReplaceMainComputerConfirm: Story = {
 }
 
 export const MobileLostMainComputer: Story = {
-  parameters: { viewport: { defaultViewport: "mobile1" } },
+  globals: { viewport: { value: "mobile1" } },
   render: () => renderApprovalDialog({
     phase: "confirm",
     defaultConfirmingReplace: true,

@@ -4277,7 +4277,7 @@
   "community_settings_computer_use_return_title": "Alook으로 돌아가기",
   "community_settings_computer_use_screen_desc": "Bot이 창 스크린샷을 캡처해 화면 내용을 확인할 수 있도록 {appName} 항목을 켜 주세요.",
   "community_settings_computer_use_steps_aria": "Computer Use 설정 단계",
-  "community_settings_computer_use_tab": "Computer Use",
+  "community_settings_computer_use_tab": "컴퓨터 제어",
   "community_settings_create_server_submit": "서버 만들기",
   "community_settings_image_crop_loading_label": "이미지 자르기 도구 불러오는 중",
   "community_settings_image_upload_unavailable": "사진을 업로드하려면 다시 연결해 주세요.",

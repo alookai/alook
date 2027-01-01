@@ -746,7 +746,7 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
     expect(lostBtn).toHaveClass("min-w-0", "shrink", "whitespace-normal", "text-right")
     const slots = document.querySelectorAll('[data-slot="input-otp-slot"]')
     expect(slots).toHaveLength(6)
-    expect(slots[0]).toHaveClass("max-sm:w-[min(2.25rem,36px)]!")
+    expect(slots[0]).toHaveClass("max-sm:w-[min(2.25rem,32px)]!")
     otpView.unmount()
 
     const sectionView = render(
