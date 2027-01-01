@@ -460,6 +460,12 @@ export const communityWsEventFixtures = {
     type: "community:owner.security_blocks_cleared",
     clearedBefore: 1_760_000_010_000,
   },
+  "community:owner.security_changed": {
+    type: "community:owner.security_changed",
+    rootKeyId: "A".repeat(22),
+    protectionEnabled: true,
+    updatedAt: 1_760_000_020_000,
+  },
   "community:channel_pin.changed": {
     type: "community:channel_pin.changed",
     channelId: "dm-1",
@@ -546,6 +552,7 @@ export const requiredFixturePaths = {
   "community:owner.security_blocks_snapshot": ["items"],
   "community:owner.security_block": ["item"],
   "community:owner.security_blocks_cleared": ["clearedBefore"],
+  "community:owner.security_changed": ["rootKeyId"],
   "community:channel_pin.changed": ["channelId"],
   "community:message_mark.changed": ["messageId"],
 } satisfies Record<CommunityWsEvent["type"], readonly [] | readonly [string, ...string[]]>

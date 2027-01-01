@@ -445,4 +445,128 @@ describe("owner-device-pairing & owner-security DO V2", () => {
     expect(unpinnedModern.send).not.toHaveBeenCalled();
     expect(legacy.send).not.toHaveBeenCalled();
   });
+
+  it("broadcasts owner.security_changed only to owner browser sockets on enable and root replace", async () => {
+    const { durable, getWebSockets } = createDO();
+    const rootA = await makeEd25519Keypair();
+    const rootB = await makeEd25519Keypair();
+    const ownerWeb = mkUserSock("s_owner_web", "web");
+    const ownerDesktop = mkUserSock("s_owner_desk", "desktop");
+    const otherUser = createUserSocket({
+      userId: "usr_other", sessionId: "s_other", clientKind: "web", communityContract: BUSINESS_SCHEMA_VERSION,
+    });
+    const sdkSock = mkUserSock(`${SDK_WS_SESSION_PREFIX}sdk_1`, "web");
+    const staleContract = createUserSocket({
+      userId: "usr_1", sessionId: "s_stale", clientKind: "web", communityContract: BUSINESS_SCHEMA_VERSION - 1,
+    });
+    const machineSock = createMockWebSocket();
+    machineSock.serializeAttachment({
+      type: "community-machine", authenticated: true, machineId: "cm_1", userId: "usr_1",
+    });
+    getWebSockets.mockReturnValue([ownerWeb, ownerDesktop, otherUser, sdkSock, staleContract, machineSock]);
+
+    const signPut = async (
+      signer: Awaited<ReturnType<typeof makeEd25519Keypair>>,
+      label: string,
+      iat: number,
+      replaceRoot?: boolean,
+    ) => {
+      const revList = {
+        v: 1 as const, ownerUserId: "usr_1", rev: 0, revokedKeyIds: [] as string[],
+        issuedAt: iat, expiresAt: iat + OWNER_REVOCATION_MAX_TTL_MS, issuerKeyId: signer.keyId,
+      };
+      const revSig = signer.sign(buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, revList));
+      const invPayload = {
+        type: "owner:inventory" as const, ownerUserId: "usr_1", primaryDeviceLabel: label, trustedDevices: [],
+      };
+      const envUnsigned = {
+        v: 1 as const, keyId: signer.keyId, ownerUserId: "usr_1", scope: "owner:inventory" as const,
+        nonce: `sec_changed_${iat}_${signer.keyId.slice(0, 6)}`, iat, exp: iat + 60_000,
+        payloadHash: await computeOwnerPayloadHash(invPayload),
+      };
+      return {
+        rootKeyId: signer.keyId, rootPubKey: signer.pubKeyB64Url, primaryDeviceLabel: label,
+        revocationRev: 0, trustedDevices: [],
+        revocationList: { ...revList, issuerSig: revSig },
+        ownerAuth: {
+          ...envUnsigned, alg: "ed25519" as const, pubKey: signer.pubKeyB64Url,
+          sig: signer.sign(buildOwnerSigningInput(OWNER_AUTH_CTRL_DOMAIN, envUnsigned)),
+        },
+        ...(replaceRoot ? { replaceRoot: true } : {}),
+      };
+    };
+
+    const now = Date.now();
+    const res1 = await durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
+      method: "PUT",
+      headers: { "content-type": "application/json", "x-alook-owner-user-id": "usr_1" },
+      body: JSON.stringify(await signPut(rootA, "Mac A", now)),
+    }));
+    expect(res1.status).toBe(200);
+    expect(ownerWeb.send).toHaveBeenCalledTimes(1);
+    expect(ownerDesktop.send).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(ownerWeb.send.mock.calls[0]![0]))).toMatchObject({
+      type: "community:owner.security_changed",
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      rootKeyId: rootA.keyId,
+      protectionEnabled: true,
+    });
+
+    const res2 = await durable.fetch(new Request("http://internal/internal/owner-security/inventory", {
+      method: "PUT",
+      headers: { "content-type": "application/json", "x-alook-owner-user-id": "usr_1" },
+      body: JSON.stringify(await signPut(rootB, "Mac B", now + 1000, true)),
+    }));
+    expect(res2.status).toBe(200);
+    expect(ownerWeb.send).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(ownerWeb.send.mock.calls[1]![0]))).toMatchObject({
+      type: "community:owner.security_changed",
+      rootKeyId: rootB.keyId,
+      protectionEnabled: true,
+    });
+    expect(otherUser.send).not.toHaveBeenCalled();
+    expect(sdkSock.send).not.toHaveBeenCalled();
+    expect(staleContract.send).not.toHaveBeenCalled();
+    expect(machineSock.send).not.toHaveBeenCalled();
+  });
+
+  it("excludes tagged secondary_desktop sockets from pairing while keeping untagged N desktops", async () => {
+    const { durable, getWebSockets } = createDO();
+    const sendFrame = (sock: ReturnType<typeof createMockWebSocket>, frame: unknown) =>
+      durable.webSocketMessage(sock as unknown as WebSocket, JSON.stringify(frame));
+    const web = mkUserSock("s_web", "web");
+    const secondary = mkUserSock("s_sec_desk", "desktop");
+    const sdkDesk = mkUserSock(`${SDK_WS_SESSION_PREFIX}sdk_desk`, "desktop");
+    getWebSockets.mockReturnValue([web, secondary, sdkDesk]);
+
+    // Tag secondary desktop via client.desktop_role; SDK & web sockets must ignore it
+    await sendFrame(secondary, { type: "client.desktop_role", role: "secondary_desktop" });
+    await sendFrame(web, { type: "client.desktop_role", role: "main_computer" });
+    await sendFrame(sdkDesk, { type: "client.desktop_role", role: "main_computer" });
+    expect((secondary.deserializeAttachment() as { desktopOwnerRole?: string }).desktopOwnerRole)
+      .toBe("secondary_desktop");
+    expect((web.deserializeAttachment() as { desktopOwnerRole?: string }).desktopOwnerRole).toBeUndefined();
+    expect((sdkDesk.deserializeAttachment() as { desktopOwnerRole?: string }).desktopOwnerRole).toBeUndefined();
+
+    // With only a tagged secondary_desktop online, pairing immediately gets desktop_offline (no 180s spin)
+    await sendFrame(web, {
+      type: "owner_device:request", requestId: "req_sec_only", kind: "pair",
+      deviceLabel: "iPhone", requestedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+    });
+    expect(secondary.send).not.toHaveBeenCalled();
+    expect(JSON.parse(String(web.send.mock.calls.at(-1)![0]))).toEqual({
+      type: "owner_device:status", requestId: "req_sec_only", status: "desktop_offline",
+    });
+
+    // Promoting secondary -> main_computer OR having an untagged N desktop routes pairing normally
+    await sendFrame(secondary, { type: "client.desktop_role", role: "main_computer" });
+    const legacyDesktop = mkUserSock("s_legacy_desk", "desktop");
+    getWebSockets.mockReturnValue([web, secondary, legacyDesktop]);
+    await sendFrame(web, {
+      type: "owner_device:request", requestId: "req_main_online", kind: "pair",
+      deviceLabel: "iPhone", requestedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+    });
+    expect(secondary.send).toHaveBeenCalledTimes(1);
+    expect(legacyDesktop.send).toHaveBeenCalledTimes(1);
+  });
 });

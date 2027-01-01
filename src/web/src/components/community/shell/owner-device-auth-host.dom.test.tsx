@@ -6,6 +6,7 @@ import {
   clearDesktopOwnerAuthCaches,
   resetOwnerStubForTest,
   setActiveOwnerWsSender,
+  setDeviceCertHint,
   type OwnerAuthRequiredEvent,
 } from "@/lib/owner-auth/egress-stub"
 import { useOwnerAuthHostGate } from "@/hooks/community/use-owner-auth-host-gate"
@@ -39,7 +40,11 @@ const mocks = vi.hoisted(() => ({
   getStoredDeviceAuth: vi.fn(async () => null as unknown),
   clearStoredDeviceCert: vi.fn(async () => undefined),
   requestDeviceApproval: vi.fn(),
-  maybeSilentRenewCert: vi.fn(async () => ({ status: "skipped" as const, reason: "fresh" })),
+  maybeSilentRenewCert: vi.fn(
+    async (): Promise<{ status: "skipped"; reason: string } | { status: "renewed" }> => ({
+      status: "skipped", reason: "fresh",
+    }),
+  ),
   sendDeviceChallenge: vi.fn(() => true),
   sendDeviceApprove: vi.fn(() => true),
   sendDeviceReject: vi.fn(() => true),
@@ -424,6 +429,17 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     expect(view.getByText("482")).toBeDefined()
     expect(view.getByText("917")).toBeDefined()
 
+    // Colliding 2nd pairing request while activePair is open is rejected immediately (no 180s spin)
+    act(() => {
+      mocks.deviceFrameListener?.({
+        type: "owner_device:request", requestId: "req_pair_collide", kind: "pair", deviceLabel: "iPad 2",
+      })
+    })
+    expect(mocks.sendDeviceReject).toHaveBeenCalledWith({
+      requestId: "req_pair_collide", reason: "denied",
+    })
+    expect(view.getByTestId("desktop-approval-prompt-dialog")).toBeDefined()
+
     act(() => { mocks.deviceFrameListener?.(submitFrame("req_pair_1")) })
     await waitFor(() => expect(mocks.sendDeviceReject).toHaveBeenCalledWith({
       requestId: "req_pair_1", reason: "wrong_code", attemptsLeft: 2,
@@ -433,20 +449,27 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     await waitFor(() => expect(view.queryByTestId("desktop-approval-prompt-dialog")).toBeNull())
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Device approved")
 
-    // 2. Silent renewals (missing popSig -> invalid; null -> revoked; valid -> approve)
+    // 2. Silent renewals (missing popSig / transient failure / locked keychain -> invalid; device_revoked -> revoked)
     type RenewCase = {
       id: string
       withPop?: boolean
       mockRes?: unknown
+      mockErr?: Error
       expected: "invalid" | "revoked" | "approve"
     }
     const renewCases: RenewCase[] = [
       { id: "ren_1", withPop: false, expected: "invalid" },
-      { id: "ren_2", withPop: true, mockRes: null, expected: "revoked" },
+      { id: "ren_2_null", withPop: true, mockRes: null, expected: "invalid" },
+      { id: "ren_2_locked", withPop: true, mockErr: new Error("[keychain_locked] locked"), expected: "invalid" },
+      { id: "ren_2_early", withPop: true, mockErr: new Error("[renew_failed] not in 7d window"), expected: "invalid" },
+      { id: "ren_2_revoked", withPop: true, mockErr: new Error("[device_revoked] revoked"), expected: "revoked" },
       { id: "ren_3", withPop: true, mockRes: { cert, minRevocationRev: 2 }, expected: "approve" },
     ]
     for (const c of renewCases) {
-      if (c.withPop) mocks.renewDeviceCertOnDesktop.mockResolvedValueOnce(c.mockRes)
+      if (c.withPop) {
+        if (c.mockErr) mocks.renewDeviceCertOnDesktop.mockRejectedValueOnce(c.mockErr)
+        else mocks.renewDeviceCertOnDesktop.mockResolvedValueOnce(c.mockRes)
+      }
       await act(async () => {
         mocks.deviceFrameListener?.({
           type: "owner_device:request", requestId: c.id, kind: "renew", deviceLabel: "iPhone", currentCert: cert,
@@ -461,6 +484,48 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
         }
       })
     }
+
+    // Desktop host tags its WS socket with client.desktop_role once primary/secondary role resolves,
+    // and re-syncs client.desktop_role on visibility check even when CRL is fresh
+    expect(mocks.wsSend).toHaveBeenCalledWith({
+      type: "client.desktop_role", role: "main_computer",
+    })
+    const roleCountBefore = mocks.wsSend.mock.calls.filter(
+      ([f]) => (f as { type?: string })?.type === "client.desktop_role",
+    ).length
+    const origVisRole = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+    try {
+      act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+    } finally {
+      if (origVisRole) Object.defineProperty(document, "visibilityState", origVisRole)
+      else Reflect.deleteProperty(document, "visibilityState")
+    }
+    expect(mocks.wsSend.mock.calls.filter(
+      ([f]) => (f as { type?: string })?.type === "client.desktop_role",
+    ).length).toBeGreaterThan(roleCountBefore)
+
+    // Colliding pairing request while checkingRole is in-flight on Main Computer rejects immediately
+    let resolveRoleCheck: ((v: unknown) => void) | undefined
+    mocks.getDesktopOwnerState.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveRoleCheck = resolve }),
+    )
+    act(() => {
+      mocks.deviceFrameListener?.({
+        type: "owner_device:request", requestId: "req_check_1", kind: "pair", deviceLabel: "Phone A",
+      })
+    })
+    act(() => {
+      mocks.deviceFrameListener?.({
+        type: "owner_device:request", requestId: "req_check_collide", kind: "pair", deviceLabel: "Phone B",
+      })
+    })
+    expect(mocks.sendDeviceReject).toHaveBeenCalledWith({
+      requestId: "req_check_collide", reason: "denied",
+    })
+    await waitFor(() => expect(resolveRoleCheck).toBeDefined())
+    resolveRoleCheck?.(null)
+    await new Promise((r) => setTimeout(r, 20))
 
     // 3. Challenge cancel / send failure / throw
     mocks.startDevicePairingOnDesktop.mockResolvedValueOnce({ status: "cancelled" })
@@ -769,5 +834,76 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     await new Promise((r) => setTimeout(r, 20))
     expect(mainView.queryByTestId("device-verification-blocking-dialog")).toBeNull()
     mainView.unmount()
+  })
+
+  it("retries silent cert renewal after desktop_offline cooldown once main computer wakes up", async () => {
+    resetOwnerStubForTest()
+    vi.clearAllMocks()
+    mocks.accessConnected = true
+    setActiveOwnerWsSender(mocks.wsSend)
+    mocks.isDesktopOwnerAuthAvailable.mockReturnValue(false)
+    let fakeNow = 1_760_000_000_000
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => fakeNow)
+    const origVis = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+
+    try {
+      setDeviceCertHint("u-retry-renew", true)
+      mocks.getStoredDeviceAuth.mockResolvedValue({
+        ownerUserId: "u-retry-renew", ownerRootPubKey: primary.pubKey, deviceKeyId: "k-web-retry",
+        minRevocationRev: 1,
+        cert: {
+          ownerUserId: "u-retry-renew", expiresAt: fakeNow + 2 * 86_400_000,
+          maxLifetimeExp: fakeNow + 80 * 86_400_000,
+        },
+      })
+      mocks.apiFetch.mockResolvedValue({
+        inventory: {
+          rootKeyId: primary.keyId, rootPubKey: primary.pubKey, primaryDeviceLabel: "Mac #1",
+          revocationRev: 1, trustedDevices: [],
+        },
+        revocationList: null,
+      })
+
+      // 1st attempt: in-flight dedupe + fails with desktop_offline
+      let rejectFirst!: (err: Error) => void
+      mocks.maybeSilentRenewCert.mockImplementationOnce(
+        () => new Promise((_, reject) => { rejectFirst = reject }),
+      )
+      const { view } = renderHost(<OwnerDeviceAuthHost viewerId="u-retry-renew" onlineAccount />)
+      await waitFor(() => expect(mocks.maybeSilentRenewCert).toHaveBeenCalledTimes(1))
+
+      // Focus while still in-flight does not duplicate renewal request
+      act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(mocks.maybeSilentRenewCert).toHaveBeenCalledTimes(1)
+
+      rejectFirst(new Error("Device request status: desktop_offline"))
+      await new Promise((r) => setTimeout(r, 20))
+
+      // Focus within 5-minute cooldown does not spam WS
+      fakeNow += 60_000
+      act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(mocks.maybeSilentRenewCert).toHaveBeenCalledTimes(1)
+
+      // After cooldown, main computer wakes up -> retry succeeds
+      fakeNow += 5 * 60_000
+      mocks.maybeSilentRenewCert.mockResolvedValueOnce({ status: "renewed" as const })
+      act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+      await waitFor(() => expect(mocks.maybeSilentRenewCert).toHaveBeenCalledTimes(2))
+      await new Promise((r) => setTimeout(r, 20))
+
+      // Once renewed, subsequent visibility checks do not re-trigger renewal in this session
+      fakeNow += 10 * 60_000
+      act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+      await new Promise((r) => setTimeout(r, 20))
+      expect(mocks.maybeSilentRenewCert).toHaveBeenCalledTimes(2)
+      view.unmount()
+    } finally {
+      nowSpy.mockRestore()
+      if (origVis) Object.defineProperty(document, "visibilityState", origVis)
+      else Reflect.deleteProperty(document, "visibilityState")
+    }
   })
 })

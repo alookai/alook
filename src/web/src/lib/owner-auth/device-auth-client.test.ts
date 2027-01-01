@@ -12,6 +12,7 @@ import {
   computePairingConfirmB,
   deriveSpake2PasswordScalar,
   verifyEd25519Signature,
+  verifyOwnerDeviceCert,
   type OwnerCertAllowedScopes,
   type OwnerDeviceCert,
   type OwnerDeviceWsFrame,
@@ -38,6 +39,7 @@ import {
   clearStoredDeviceCert,
   getStoredDeviceAuth,
   handleOwnerDeviceWsFrame,
+  isStoredDeviceCertUnexpired,
   isWebCryptoEd25519Supported,
   maybeSilentRenewCert,
   requestDeviceApproval,
@@ -434,18 +436,34 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
       type: "owner_device:reject", requestId: cancelHandle.requestId, reason: "cancelled",
     })
 
-    // Pair normally with cert expiring in 2 days (within 7d silent renew window).
+    // Pair with cert at day 89-90 (1 day left before old 90d cap, inside 7d silent renew window).
     const now = Date.now()
+    const STEP1_ISSUE_TTL_MS = 14 * 86_400_000
     const paired = await runSpake2Pairing(root, {
       code: "654321",
       certOverrides: {
-        issuedAt: now - 12 * 86_400_000,
-        expiresAt: now + 2 * 86_400_000,
-        enrolledAt: now - 12 * 86_400_000,
-        maxLifetimeExp: now + 78 * 86_400_000,
+        issuedAt: now - 13 * 86_400_000,
+        expiresAt: now + 86_400_000,
+        enrolledAt: now - 89 * 86_400_000,
+        maxLifetimeExp: now + 86_400_000,
       },
     })
     await paired.handle.promise
+
+    const storedBeforeRenew = await getStoredDeviceAuth("u_alice")
+    expect(isStoredDeviceCertUnexpired(storedBeforeRenew, now)).toBe(true)
+    expect(isStoredDeviceCertUnexpired(
+      storedBeforeRenew && storedBeforeRenew.cert
+        ? { ...storedBeforeRenew, cert: { ...storedBeforeRenew.cert, maxLifetimeExp: now - 1000 } }
+        : null,
+      now,
+    )).toBe(true)
+    expect(isStoredDeviceCertUnexpired(
+      storedBeforeRenew && storedBeforeRenew.cert
+        ? { ...storedBeforeRenew, cert: { ...storedBeforeRenew.cert, expiresAt: now - 1000 } }
+        : null,
+      now,
+    )).toBe(false)
 
     const renewSent: OwnerDeviceWsFrame[] = []
     const renewPromise = maybeSilentRenewCert((f) => renewSent.push(f), { ownerUserId: "u_alice", nowMs: now })
@@ -456,9 +474,9 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
       devicePubKey: paired.submit.devicePubKey,
       deviceKeyId: paired.submit.deviceKeyId,
       issuedAt: now,
-      expiresAt: now + OWNER_DEVICE_CERT_MAX_TTL_MS,
-      enrolledAt: paired.cert.enrolledAt,
-      maxLifetimeExp: paired.cert.maxLifetimeExp,
+      expiresAt: now + STEP1_ISSUE_TTL_MS,
+      enrolledAt: now,
+      maxLifetimeExp: now + OWNER_DEVICE_MAX_LIFETIME_MS,
     })
     await handleOwnerDeviceWsFrame({
       type: "owner_device:approve",
@@ -466,11 +484,55 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
       ownerRootPubKey: root.pubKey,
       cert: freshCert,
     })
-    expect((await renewPromise).status).toBe("renewed")
+    const renewResult = await renewPromise
+    expect(renewResult.status).toBe("renewed")
+    if (renewResult.status !== "renewed") throw new Error("expected renewed")
+    expect(renewResult.cert.enrolledAt).toBe(now)
+    expect(renewResult.cert.maxLifetimeExp).toBe(now + OWNER_DEVICE_MAX_LIFETIME_MS)
+    expect(renewResult.cert.expiresAt - renewResult.cert.issuedAt).toBe(STEP1_ISSUE_TTL_MS)
+    expect(await verifyOwnerDeviceCert(renewResult.cert, root.pubKey, {
+      ownerUserId: "u_alice", strictExpiry: true, nowMs: now,
+    })).toBe(true)
 
-    // Silent renew rejection with "revoked" purges stored cert & emits ownerAuthRequired
+    // Unexpired cert with stale maxLifetimeExp <= nowMs still renews instead of skipping
+    const staleStored = idb.stores.get("device_identity")?.get("owner:u_alice") as { cert: OwnerDeviceCert }
+    staleStored.cert = {
+      ...renewResult.cert,
+      issuedAt: now - 13 * 86_400_000,
+      expiresAt: now + 86_400_000,
+      enrolledAt: now - 95 * 86_400_000,
+      maxLifetimeExp: now - 5 * 86_400_000,
+    }
+    const staleSent: OwnerDeviceWsFrame[] = []
+    const staleRenew = maybeSilentRenewCert((f) => staleSent.push(f), { ownerUserId: "u_alice", nowMs: now })
+    await vi.waitFor(() => expect(staleSent.length).toBe(1))
+    await handleOwnerDeviceWsFrame({
+      type: "owner_device:approve",
+      requestId: staleSent[0]!.requestId,
+      ownerRootPubKey: root.pubKey,
+      cert: freshCert,
+    })
+    expect((await staleRenew).status).toBe("renewed")
+
+    // Non-revoking silent renew rejection ("invalid", e.g. locked keychain/skew) keeps valid stored cert intact
     const authEvents: string[] = []
     const unsubAuth = onOwnerAuthRequired((e) => authEvents.push(e.scope))
+    const transientSent: OwnerDeviceWsFrame[] = []
+    const transientRenew = maybeSilentRenewCert((f) => transientSent.push(f), {
+      ownerUserId: "u_alice", nowMs: now + 9 * 86_400_000,
+    })
+    await vi.waitFor(() => expect(transientSent.length).toBe(1))
+    await handleOwnerDeviceWsFrame({
+      type: "owner_device:reject",
+      requestId: transientSent[0]!.requestId,
+      reason: "invalid",
+    })
+    await expect(transientRenew).rejects.toThrow(/invalid/)
+    expect((await getStoredDeviceAuth("u_alice"))?.cert).toEqual(freshCert)
+    expect(hasAuthorizedDeviceCertHint("u_alice")).toBe(true)
+    expect(authEvents).toEqual([])
+
+    // Silent renew rejection with "revoked" purges stored cert & emits ownerAuthRequired
     const revokedRenewSent: OwnerDeviceWsFrame[] = []
     const revokedRenew = maybeSilentRenewCert((f) => revokedRenewSent.push(f), {
       ownerUserId: "u_alice", nowMs: now + 9 * 86_400_000,
@@ -632,13 +694,12 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
     }
     expect(await handleOwnerDeviceWsFrame({ type: "owner_device:request", requestId: "x" } as never)).toBe(false)
 
-    // maybeSilentRenewCert skips: no_cert, expired, lifetime_exceeded
+    // maybeSilentRenewCert skips: no_cert, expired
     const now = Date.now()
     const freshIdb = installMemoryIndexedDB()
     const renewCases: Array<[OwnerDeviceCert | null, string]> = [
       [null, "no_cert"],
       [{ ...fakeCert, expiresAt: now - 1000 }, "expired"],
-      [{ ...fakeCert, expiresAt: now + 1000, maxLifetimeExp: now - 1000 }, "lifetime_exceeded"],
     ]
     for (const [cert, reason] of renewCases) {
       if (cert) {

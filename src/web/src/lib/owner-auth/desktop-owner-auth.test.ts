@@ -237,6 +237,13 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
     expect((await renewDeviceCertOnDesktop({
       currentCert: sampleCert, renewPopSig: SIG, iat: 1_750_000_000_000, nonce: "N".repeat(22),
     }))?.cert.deviceKeyId).toBe(DEV_ID)
+    runtime.invoke.mockRejectedValueOnce(new Error("[device_revoked] device key has been revoked"))
+    await expect(renewDeviceCertOnDesktop({
+      currentCert: sampleCert, renewPopSig: SIG, iat: 1_750_000_000_000, nonce: "N".repeat(22),
+    })).rejects.toThrow(/\[device_revoked\]/)
+    expect(runtime.trackAnalyticsEvent).toHaveBeenCalledWith(expect.objectContaining({
+      name: "owner_auth.desktop_ipc", errorCode: "device_revoked",
+    }))
     expect((await revokeDeviceOnDesktop(DEV_ID))?.status).toBe("revoked")
 
     // Verify WS responder & single frame listener + malformed frame guard

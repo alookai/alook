@@ -322,7 +322,8 @@ export async function fetchSchedulesForSeed(
   return { items, allOk };
 }
 
-const SCHEDULE_SEED_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 15_000] as const;
+const SCHEDULE_SEED_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000] as const;
+const SCHEDULE_SEED_PERIODIC_RETRY_MS = 60_000;
 
 export function createScheduleSeedController(deps: {
   serverUrl: string;
@@ -350,8 +351,9 @@ export function createScheduleSeedController(deps: {
     timer = null;
   };
   const scheduleRetry = (nextAttempt: number) => {
-    if (nextAttempt >= SCHEDULE_SEED_RETRY_DELAYS_MS.length || deps.isStopping() || deps.stopSignal.aborted) return;
-    timer = setTimeout(() => trigger(nextAttempt + 1), SCHEDULE_SEED_RETRY_DELAYS_MS[nextAttempt]!);
+    if (deps.isStopping() || deps.stopSignal.aborted || !deps.needsScheduleSeed()) return;
+    const delayMs = SCHEDULE_SEED_RETRY_DELAYS_MS[nextAttempt] ?? SCHEDULE_SEED_PERIODIC_RETRY_MS;
+    timer = setTimeout(() => trigger(nextAttempt + 1), delayMs);
     timer.unref?.();
   };
   const trigger = (attempt = 0) => {

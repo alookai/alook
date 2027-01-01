@@ -202,12 +202,26 @@ describe("OwnerTrustStore V2", () => {
       }), "OWNER_CLOCK_SKEW"],
       [makeControlEnvelope({
         signer: root, ownerUserId: OWNER_ID, machineId: MACHINE_ID, scope: "pii:manage",
-        payload, iat: NOW - 90_000, exp: NOW - OWNER_AUTH_CLOCK_SKEW_MS - 1,
+        payload, iat: NOW - OWNER_AUTH_CLOCK_SKEW_MS - 60_001, exp: NOW - OWNER_AUTH_CLOCK_SKEW_MS - 1,
       }), "OWNER_SIG_EXPIRED"],
     ] as const) {
       expect(store.verifyCommand({
         envelope: env, expectedScope: "pii:manage", expectedPayload: payload, requireMachineId: true, now: NOW,
       })).toMatchObject({ ok: false, code: expectedCode });
+    }
+
+    // Widened +-5m clock skew accepts +-4m30s envelopes
+    for (const [iat, exp] of [
+      [NOW + 270_000, NOW + 270_000 + 60_000],
+      [NOW - 270_000 - 60_000, NOW - 270_000],
+    ] as const) {
+      expect(store.verifyCommand({
+        envelope: makeControlEnvelope({
+          signer: root, ownerUserId: OWNER_ID, machineId: MACHINE_ID, scope: "pii:manage",
+          payload, iat, exp,
+        }),
+        expectedScope: "pii:manage", expectedPayload: payload, requireMachineId: true, now: NOW,
+      })).toMatchObject({ ok: true, mode: "enforced", signerKind: "root" });
     }
 
     // Valid root command succeeds; cross-restart replay fails
@@ -258,6 +272,19 @@ describe("OwnerTrustStore V2", () => {
       enrolledAt: NOW, maxLifetimeExp: NOW + OWNER_DEVICE_MAX_LIFETIME_MS + 1,
     });
     expect(verifyEmail(store, phone, NOW, tooLongLifetime))
+      .toMatchObject({ ok: false, code: "OWNER_CERT_TTL_EXCEEDED" });
+
+    // Step 1 widened 30d device cert ceiling: 30d accepted, 30d + 1ms rejected
+    const max30dCert = makeDeviceCert({
+      root, device: phone, ownerUserId: OWNER_ID, allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+      issuedAt: NOW, expiresAt: NOW + 30 * 86_400_000,
+    });
+    expect(verifyEmail(store, phone, NOW, max30dCert)).toMatchObject({ ok: true, signerKind: "delegated" });
+    const over30dCert = makeDeviceCert({
+      root, device: phone, ownerUserId: OWNER_ID, allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+      issuedAt: NOW, expiresAt: NOW + 30 * 86_400_000 + 1,
+    });
+    expect(verifyEmail(store, phone, NOW, over30dCert))
       .toMatchObject({ ok: false, code: "OWNER_CERT_TTL_EXCEEDED" });
 
     // Valid all_delegatable cert succeeds on delegatable scope and survives 48h+ offline desktop (zero CRL deadlock)

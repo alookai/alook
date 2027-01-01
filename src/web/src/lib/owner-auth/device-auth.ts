@@ -46,9 +46,7 @@ type SilentRenewOutcome =
 export const isStoredDeviceCertUnexpired = (
   rec: StoredDeviceAuthSummary | null | undefined,
   nowMs = Date.now(),
-): boolean => Boolean(
-  rec?.cert && rec.ownerRootPubKey && rec.cert.expiresAt > nowMs && rec.cert.maxLifetimeExp > nowMs,
-)
+): boolean => Boolean(rec?.cert && rec.ownerRootPubKey && rec.cert.expiresAt > nowMs)
 
 type PendingRequest = {
   kind: "pair" | "renew"; ownerUserId?: string; deviceLabel: string
@@ -461,15 +459,10 @@ export async function maybeSilentRenewCert(
   if (!rec?.cert || !rec.ownerRootPubKey || rec.ownerUserId !== targetOwner) {
     return { status: "skipped", reason: "no_cert" }
   }
-  const skipReason = rec.cert.expiresAt <= nowMs
-    ? "expired"
-    : nowMs >= rec.cert.maxLifetimeExp
-      ? "lifetime_exceeded"
-      : null
-  if (skipReason) {
+  if (rec.cert.expiresAt <= nowMs) {
     setDeviceCertHint(targetOwner, false)
     emitOwnerAuthRequired({ kind: "control", scope: "owner:inventory", pathname: "/c/me/privacy?tab=devices" })
-    return { status: "skipped", reason: skipReason }
+    return { status: "skipped", reason: "expired" }
   }
   if (rec.cert.expiresAt - nowMs >= RENEW_WINDOW_MS) return { status: "skipped", reason: "not_due" }
 

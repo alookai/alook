@@ -488,7 +488,8 @@ describe("Owner-Signed Control Plane E2E V2 (Single Ingress + Bot/IM/Revocation/
 
     // 1. Standalone Mac #2 rebind with valid local 7d CRL + machine-cert (readyChanged only, NO root change!)
     const mac2Crl = makeRevocationList({
-      root: mac2Root, ownerUserId: OWNER_ID, rev: 0, revokedKeyIds: [], issuedAt: clockMs,
+      root: mac2Root, ownerUserId: OWNER_ID, rev: 0, revokedKeyIds: [],
+      issuedAt: clockMs, expiresAt: clockMs + 7 * 86_400_000,
     });
     const rebindRes = gw.handleLocalTrustRequest({
       method: "POST",
@@ -543,11 +544,13 @@ describe("Owner-Signed Control Plane E2E V2 (Single Ingress + Bot/IM/Revocation/
 
     // 3. COLLAB-P2-1: after applyRevocationList bumps revSyncEpoch, periodic refresh still ingests rev=2 cleanly!
     const mac2Crl1 = makeRevocationList({
-      root: mac2Root, ownerUserId: OWNER_ID, rev: 1, revokedKeyIds: [], issuedAt: clockMs + 10,
+      root: mac2Root, ownerUserId: OWNER_ID, rev: 1, revokedKeyIds: [],
+      issuedAt: clockMs + 10, expiresAt: clockMs + 10 + 7 * 86_400_000,
     });
     expect(trustStore.applyRevocationList(mac2Crl1).ok).toBe(true);
     cloudRevPayload = makeRevocationList({
-      root: mac2Root, ownerUserId: OWNER_ID, rev: 2, revokedKeyIds: [], issuedAt: clockMs + 20,
+      root: mac2Root, ownerUserId: OWNER_ID, rev: 2, revokedKeyIds: [],
+      issuedAt: clockMs + 20, expiresAt: clockMs + 20 + 7 * 86_400_000,
     });
     await new Promise((r) => setTimeout(r, 50));
     syncCtrl.clear();

@@ -857,7 +857,7 @@ export class OwnerTrustStore {
       return mutFail(400, "OWNER_CLOCK_SKEW", "Revocation list issuedAt is in the future.");
     }
     if (list.expiresAt < list.issuedAt || list.expiresAt - list.issuedAt > OWNER_REVOCATION_MAX_TTL_MS) {
-      return mutFail(400, "OWNER_TTL_EXCEEDED", "Revocation list TTL invalid or exceeds 7 days.");
+      return mutFail(400, "OWNER_TTL_EXCEEDED", "Revocation list TTL invalid or exceeds 30 days.");
     }
     const { issuerSig, ...unsigned } = list;
     const revInput = buildOwnerSigningInput(OWNER_AUTH_REVOKE_DOMAIN, unsigned);

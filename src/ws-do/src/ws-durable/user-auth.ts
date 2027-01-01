@@ -7,6 +7,7 @@ import {
   isUserWsClientActivityFrame,
   isUserWsClientKind,
   isUserWsConnectionPing,
+  isUserWsDesktopRoleFrame,
   utf8ByteLength,
   verifySdkWsTicket,
   verifyWsUpgradeAuth,
@@ -364,6 +365,12 @@ export async function handleWebSocketMessage(
       if (parsed.active) nextState.desktopActiveUntil = Date.now() + DESKTOP_ACTIVE_TTL_MS
       else delete nextState.desktopActiveUntil
       ws.serializeAttachment(nextState)
+    }
+    return
+  }
+  if (originalState?.type === "user" && originalState.authenticated && isUserWsDesktopRoleFrame(parsed)) {
+    if (originalState.clientKind === "desktop" && !originalState.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) {
+      ws.serializeAttachment({ ...originalState, desktopOwnerRole: parsed.role } as ConnectionState)
     }
     return
   }

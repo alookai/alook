@@ -52,6 +52,7 @@ type ActivePairSession = {
 
 const PAIR_PROMPT_TTL_MS = 180_000
 const CRL_CHECK_INTERVAL_MS = 6 * 3_600_000
+const SILENT_RENEW_RETRY_COOLDOWN_MS = 5 * 60_000
 const invQuery = () => ({ queryKey: communityKeys.ownerSecurityInventory() })
 
 const makeRuntime = (viewerId: string | null | undefined) => ({
@@ -62,6 +63,8 @@ const makeRuntime = (viewerId: string | null | undefined) => ({
   checkingRole: false,
   finishing: false,
   renewedFor: null as string | null,
+  renewInFlight: false,
+  renewRetryAfter: 0,
   lastCrlIssuedAt: null as number | null,
   crlRefreshing: false,
   switchedDesktopFor: null as string | null,
@@ -129,17 +132,33 @@ function clearDesktopPairing(cur: HostRuntime, cancelOnDesktop = false, reason?:
   }
 }
 
+function syncDesktopRoleWs(role: "main_computer" | "secondary_desktop" | undefined): void {
+  if (!role) return
+  try { getActiveOwnerWsSender()?.({ type: "client.desktop_role", role }) } catch { /* best-effort */ }
+}
+
 function triggerSilentRenew(
   cur: HostRuntime,
   viewerId: string,
   send: ((frame: OwnerDeviceWsFrame) => void) | null | undefined,
 ) {
-  if (!send || cur.renewedFor === viewerId || !hasAuthorizedDeviceCertHint(viewerId)) return
-  cur.renewedFor = viewerId
+  if (!send || cur.renewedFor === viewerId || cur.renewInFlight || !hasAuthorizedDeviceCertHint(viewerId)) return
+  if (Date.now() < cur.renewRetryAfter) return
+  cur.renewInFlight = true
   void safe(
     deviceAuth.maybeSilentRenewCert((frame) => send(frame), { ownerUserId: viewerId }),
     null, "owner_security.silent_renew", "silent_renew_failed",
-  )
+  ).then((res) => {
+    if (cur.viewerId !== viewerId) return
+    if (res?.status === "renewed") {
+      cur.renewedFor = viewerId
+      cur.renewRetryAfter = 0
+    } else if (!res || res.reason === "not_due" || res.reason === "fresh") {
+      cur.renewRetryAfter = Date.now() + SILENT_RENEW_RETRY_COOLDOWN_MS
+    }
+  }).finally(() => {
+    if (cur.viewerId === viewerId) cur.renewInFlight = false
+  })
 }
 
 async function handleSilentRenewal(
@@ -153,14 +172,20 @@ async function handleSilentRenewal(
     abortPairing(frame.requestId, "invalid", false)
     return
   }
-  const renewed = await safe(
-    ownerSigner.renewDeviceCertOnDesktop({
+  let renewed: Awaited<ReturnType<typeof ownerSigner.renewDeviceCertOnDesktop>> = null
+  let revoked = false
+  try {
+    renewed = await ownerSigner.renewDeviceCertOnDesktop({
       currentCert: frame.currentCert, renewPopSig: frame.renewPopSig, iat: frame.iat, nonce: frame.nonce,
-    }),
-    null, "owner_security.silent_renew", "renew_failed",
-  )
+    })
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error ?? "")
+    revoked = /^\[device_revoked\]/.test(msg.trim())
+    const code = revoked ? "device_revoked" : "renew_failed"
+    track("owner_security.silent_renew", "error", code, code)
+  }
   if (!isLive()) return
-  if (!renewed) return void abortPairing(frame.requestId, "revoked", false)
+  if (!renewed) return void abortPairing(frame.requestId, revoked ? "revoked" : "invalid", false)
   ownerSigner.sendDeviceApprove({ requestId: frame.requestId, ownerRootPubKey: state.rootPubKey, ...renewed })
 }
 
@@ -304,12 +329,16 @@ export function useOwnerDeviceAuthHost(
           return
         }
         if (frame.kind === "renew") return void handleSilentRenewal(frame, qc, viewerId, isLive)
-        if (cur.checkingRole || cur.activePair) return
-        if (cur.finishing) return void abortPairing(frame.requestId, "denied", false)
+        if (cur.activePair || cur.finishing) return void abortPairing(frame.requestId, "denied", false)
+        if (cur.checkingRole) {
+          if (getDesktopRole(viewerId) === "main_computer") abortPairing(frame.requestId, "denied", false)
+          return
+        }
         cur.checkingRole = true
         void (async () => {
           const isMain = await isMainComputerForPairing(qc, viewerId, isLive)
-          if (!isMain || !isLive() || cur.activePair) return
+          if (!isMain || !isLive()) return
+          if (cur.activePair) return void abortPairing(frame.requestId, "denied", false)
           const res = await ownerSigner.startDevicePairingOnDesktop({
             requestId: frame.requestId,
             deviceLabel: frame.deviceLabel,
@@ -397,6 +426,7 @@ export function useOwnerDeviceAuthHost(
           && cur.lastCrlIssuedAt !== null
           && Date.now() - cur.lastCrlIssuedAt < inv.OWNER_CRL_RENEW_THRESHOLD_MS
         ) {
+          if (accessConnected) syncDesktopRoleWs("main_computer")
           return
         }
         cur.crlRefreshing = true
@@ -412,9 +442,13 @@ export function useOwnerDeviceAuthHost(
           viewerId,
           { forceFresh: !isMain },
         ).then((ts) => {
-          if (ts !== null && getDesktopRole(viewerId) === "main_computer") cur.lastCrlIssuedAt = ts
-          if (active && accessConnected && getDesktopRole(viewerId) === "secondary_desktop") {
-            triggerSilentRenew(cur, viewerId, getActiveOwnerWsSender())
+          const role = getDesktopRole(viewerId)
+          if (ts !== null && role === "main_computer") cur.lastCrlIssuedAt = ts
+          if (active && accessConnected) {
+            syncDesktopRoleWs(role)
+            if (role === "secondary_desktop") {
+              triggerSilentRenew(cur, viewerId, getActiveOwnerWsSender())
+            }
           }
         }).finally(() => { cur.crlRefreshing = false })
         return
@@ -435,6 +469,7 @@ export function useOwnerDeviceAuthHost(
       active = false
       cur.crlRefreshing = false
       cur.renewedFor = null
+      cur.renewRetryAfter = 0
       if (timer !== null) clearInterval(timer)
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis)
       if (typeof window !== "undefined") window.removeEventListener("online", check)
@@ -555,6 +590,7 @@ export function useOwnerDeviceAuthHost(
           ref.current.handle?.cancel()
           ref.current.handle = null
           ref.current.switchedDesktopFor = startViewer ?? null
+          syncDesktopRoleWs("main_computer")
           setRequester(null)
         },
       })

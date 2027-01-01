@@ -11,7 +11,11 @@ import {
   communityOwnerSecurityBlockSchema,
   communityOwnerSecurityBlocksClearedSchema,
 } from "../contracts/owner-security-blocks"
-import type { OwnerAuthEnvelope } from "../contracts/owner-auth-contract"
+import {
+  communityOwnerSecurityChangedSchema,
+  type CommunityOwnerSecurityChanged,
+  type OwnerAuthEnvelope,
+} from "../contracts/owner-auth-contract"
 import { z } from "zod"
 import {
   isNonEmptyWellFormedUtf8WithinBytes,
@@ -682,6 +686,7 @@ const commonCommunityEventSchemas = [
   communityOwnerSecurityBlocksSnapshotSchema,
   communityOwnerSecurityBlockSchema,
   communityOwnerSecurityBlocksClearedSchema,
+  communityOwnerSecurityChangedSchema,
 ] as const
 
 export const CommunityWsEventSchema = z.discriminatedUnion("type", [
@@ -776,6 +781,7 @@ export type {
   CommunityOwnerSecurityBlocksCleared,
   CommunityOwnerSecurityBlocksSnapshot,
 } from "../contracts/owner-security-blocks"
+export type { CommunityOwnerSecurityChanged }
 
 export type BotAddedFrame = {
   type: "bot:added"
@@ -877,6 +883,7 @@ export const WS_EVENTS = {
   OWNER_SECURITY_BLOCKS_SNAPSHOT: "community:owner.security_blocks_snapshot",
   OWNER_SECURITY_BLOCK: "community:owner.security_block",
   OWNER_SECURITY_BLOCKS_CLEARED: "community:owner.security_blocks_cleared",
+  OWNER_SECURITY_CHANGED: "community:owner.security_changed",
 } as const satisfies Record<string, CommunityWsEvent["type"]>
 
 type DeclaredCommunityEventType = (typeof WS_EVENTS)[keyof typeof WS_EVENTS]

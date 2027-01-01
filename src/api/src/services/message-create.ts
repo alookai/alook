@@ -20,6 +20,7 @@ import {
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { extractChatMentionHandles } from "@alook/shared/chat-markdown"
+import { OWNER_MESSAGE_AUTH_EMBED_KIND } from "@alook/shared/owner-auth"
 import { ATTACHMENT_REUPLOAD_HINT } from "./attachment-upload"
 import { getInFlightCommittedDispatch } from "./committed-dispatch-cache"
 import { emitBotDmSystemEvents } from "./bot-dm-system-event"
@@ -265,6 +266,8 @@ export async function createCommunityMessage(
 
   const rawReplyToId = typeof body.replyToId === "string" ? body.replyToId : undefined
   let replyToId = rawReplyToId
+  const hasOwnerMessageAuth =
+    typeof embeds === "string" && embeds.includes(`"kind":"${OWNER_MESSAGE_AUTH_EMBED_KIND}"`)
   const isSystemType = isSystemMessageType(type)
   const skipMentions = isDmTarget(target) || isSystemType
   const mentionType: MentionType | undefined =
@@ -302,6 +305,7 @@ export async function createCommunityMessage(
       if (preserveReadState && authorKind === "human") {
         return { ok: false, result: { ok: false, status: 404, error: "question message not found" } }
       }
+      if (msg && msg.deletedAt && hasOwnerMessageAuth) return { ok: true, msg: null }
       log.warn("reply_to_out_of_scope_dropped", {
         authorId,
         channelId: target.channelId,

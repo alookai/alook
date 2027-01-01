@@ -63,7 +63,7 @@ type DesktopRevokeDeviceResult = {
 const BRACKET_CODE_RE = /^\[([a-z0-9_]+)\]/
 const IPC_ERROR_CODES = new Set([
   "keychain_locked", "keychain_unavailable", "devices_store_corrupt", "outdated_native",
-  "bridge_unavailable", "bridge_rejected", "sign_failed", "renew_failed",
+  "bridge_unavailable", "bridge_rejected", "sign_failed", "renew_failed", "device_revoked",
   "crl_refresh_failed", "ipc_failed", "bridge_bootstrap_failed",
 ])
 
@@ -159,7 +159,7 @@ export const finishDevicePairingOnDesktop = (input: {
 
 export const renewDeviceCertOnDesktop = (input: {
   currentCert: OwnerDeviceCert; renewPopSig: string; iat: number; nonce: string
-}) => invokePairing<DesktopRenewDeviceCertResult>("renewDevice", input, false, (r) => isPlainRecord(r.cert))
+}) => invokePairing<DesktopRenewDeviceCertResult>("renewDevice", input, true, (r) => isPlainRecord(r.cert))
 
 export const revokeDeviceOnDesktop = (deviceKeyId: string) => invokePairing<DesktopRevokeDeviceResult>(
   "revokeDevice", { deviceKeyId }, true, (r) => r.status === "revoked" || r.status === "cancelled",

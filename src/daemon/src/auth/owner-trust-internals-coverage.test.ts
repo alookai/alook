@@ -497,6 +497,39 @@ describe("owner-schedule-ledger coverage — byte cap, patch no-op, prompt varia
     ctrl.clearTimer();
     ac.abort();
     expect(seedCalls).toBeGreaterThanOrEqual(2);
+
+    // Steady-state periodic retry continues past initial 4 backoff steps until cloud recovers, then stops.
+    const ac2 = new AbortController();
+    let needsSeed = true;
+    let steadyCalls = 0;
+    const steadyCtrl = createScheduleSeedController({
+      serverUrl: "https://api.example.test",
+      stopSignal: ac2.signal,
+      isStopping: () => false,
+      needsScheduleSeed: () => needsSeed,
+      isBotCacheReady: () => true,
+      listBotIds: () => ["b_ok"],
+      getEnrolledKey: () => "k_ok",
+      enrollAgent: async () => "k_ok",
+      isUnknownBotError: () => false,
+      seedExistingSchedulesFromCloud: async () => {
+        steadyCalls += 1;
+        if (steadyCalls >= 6) {
+          needsSeed = false;
+          return true;
+        }
+        return false;
+      },
+    });
+    steadyCtrl.trigger(0);
+    // Walk past initial [2s, 5s, 15s, 30s] + 60s periodic retry so attempt 6 succeeds
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(steadyCalls).toBe(6);
+    expect(needsSeed).toBe(false);
+    // No further timers fire once seeded
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(steadyCalls).toBe(6);
+    ac2.abort();
   });
 });
 

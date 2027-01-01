@@ -1,4 +1,6 @@
-import { SDK_WS_SESSION_PREFIX, utf8ByteLength } from "@alook/shared"
+import {
+  SDK_WS_SESSION_PREFIX, WS_EVENTS, encodeCommunityBrowserEvent, utf8ByteLength,
+} from "@alook/shared"
 import {
   OWNER_AUTH_CLOCK_SKEW_MS,
   OWNER_PAIR_SESSION_TTL_MS,
@@ -17,6 +19,7 @@ import {
   type UserConnectionState,
   type WsDurableContext,
 } from "./internal"
+import { isOwnerBrowserSocket } from "./owner-security-blocks"
 
 const MAX_PENDING_OWNER_DEVICE_REQUESTS = 8
 const MAX_OWNER_DEVICE_PAIR_ATTEMPTS = 3
@@ -90,7 +93,8 @@ function findUserSockets(
 }
 
 const listOnlineDesktopSockets = (context: WsDurableContext, userId: string): WebSocket[] =>
-  findUserSockets(context, userId, (s) => s.clientKind === "desktop")
+  findUserSockets(context, userId, (s) =>
+    s.clientKind === "desktop" && s.desktopOwnerRole !== "secondary_desktop")
 
 function resolveRequesterSockets(context: WsDurableContext, entry: PersistedPendingReq): WebSocket[] {
   const live = getLiveRequesterMap(context.ctx).get(entry.requestId)
@@ -407,6 +411,17 @@ export async function handleOwnerSecurityInternalFetch(
       replayNonces: prunedNonces,
     }
     await context.ctx.storage.put(OWNER_SECURITY_STATE_KEY, nextState)
+    const securityChanged = encodeCommunityBrowserEvent({
+      type: WS_EVENTS.OWNER_SECURITY_CHANGED,
+      rootKeyId: nextPublic.rootKeyId ?? null,
+      protectionEnabled: Boolean(nextPublic.rootKeyId),
+      updatedAt: now,
+    })
+    if (securityChanged.ok) {
+      for (const ws of context.ctx.getWebSockets()) {
+        if (isOwnerBrowserSocket(ws, expectedOwner)) safeSendWebSocket(ws, securityChanged.body)
+      }
+    }
     return Response.json({
       inventory: nextPublic,
       revocationList: nextRevList ?? null,
