@@ -511,10 +511,15 @@ export async function processMobileLiveStatusTask(
         if (device.platform === "ios") {
           const hasPushToken = Boolean(device.liveActivityPushTokenEncrypted)
           const hasStartToken = Boolean(device.liveActivityStartTokenEncrypted)
-          if (snapshot.phase === "ended" && !hasPushToken) {
+          const iosLiveActivityEnded =
+            snapshot.phase === "ended"
+            || (snapshot.liveCount <= 0
+              && snapshot.needsYouCount <= 0
+              && !snapshot.items.some((item) => item.kind === "needs_you"))
+          if (iosLiveActivityEnded && !hasPushToken) {
             return "skipped"
           }
-          const event = snapshot.phase === "ended"
+          const event = iosLiveActivityEnded
             ? "end"
             : hasPushToken
               ? "update"
@@ -530,7 +535,7 @@ export async function processMobileLiveStatusTask(
             requiredEnv(env.ENCRYPTION_KEY, "ENCRYPTION_KEY"),
           )
           stage = "credential_fingerprint"
-          const priority = event === "start" || highUrgency ? "10" : "5"
+          const priority = event === "start" || event === "end" || highUrgency ? "10" : "5"
           const providerResult = await dependencies.sendApnsLiveActivity({
             providerToken,
             providerEnvironment: device.providerEnvironment,

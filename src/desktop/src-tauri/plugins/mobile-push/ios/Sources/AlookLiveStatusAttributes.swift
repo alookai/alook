@@ -1,5 +1,5 @@
 import Foundation
-#if canImport(ActivityKit)
+#if os(iOS) && canImport(ActivityKit)
 import ActivityKit
 #endif
 
@@ -37,7 +37,7 @@ public struct AlookLiveStatusContentState: Codable, Hashable, Sendable {
   public let items: [AlookLiveStatusRow]
 }
 
-#if canImport(ActivityKit)
+#if os(iOS) && canImport(ActivityKit)
 @available(iOS 16.2, *)
 public struct AlookLiveStatusAttributes: ActivityAttributes {
   public typealias ContentState = AlookLiveStatusContentState
@@ -94,6 +94,58 @@ public func alookLiveStatusAvatarSlots(
 public func alookLiveStatusFormatCompactCount(_ count: Int) -> String {
   let clamped = max(0, count)
   return clamped > 99 ? "99+" : "\(clamped)"
+}
+
+public enum AlookLiveActivityComboBand: String, Equatable, Sendable {
+  case calm
+  case charged
+  case ignition
+  case solar
+  case surge
+  case supercharge
+  case liftoff
+}
+
+public func alookLiveActivityComboBand(for liveCount: Int) -> AlookLiveActivityComboBand {
+  switch max(0, liveCount) {
+  case 20...: return .liftoff
+  case 18...: return .supercharge
+  case 15...: return .surge
+  case 12...: return .solar
+  case 9...: return .ignition
+  case 4...: return .charged
+  default: return .calm
+  }
+}
+
+public let alookLiveActivityBrandFontName = "Caveat-Bold"
+public let alookLiveActivityRunningWords: [String] = [
+  "Cooking",
+  "Thinking",
+  "Tinkering",
+  "Building",
+  "Crafting",
+]
+
+public func alookLiveActivityRunningWord(revision: Int64) -> String {
+  let count = UInt64(alookLiveActivityRunningWords.count)
+  let index = Int(revision.magnitude % count)
+  return alookLiveActivityRunningWords[index]
+}
+
+public func alookLiveActivityBlockedByYouItems(_ state: AlookLiveStatusContentState) -> [AlookLiveStatusRow] {
+  Array(state.items.filter { $0.kind == "needs_you" }.prefix(alookLiveStatusMaxItems))
+}
+
+public func alookLiveActivityShouldEnd(
+  viewerUserId: String,
+  state: AlookLiveStatusContentState
+) -> Bool {
+  viewerUserId.isEmpty
+    || state.phase == "ended"
+    || (state.liveCount <= 0
+      && state.needsYouCount <= 0
+      && alookLiveActivityBlockedByYouItems(state).isEmpty)
 }
 
 private func alookClampLiveStatusText(_ raw: String, maxChars: Int) -> String {
