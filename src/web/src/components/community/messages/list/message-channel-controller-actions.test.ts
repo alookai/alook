@@ -111,7 +111,13 @@ describe("createMessageActions", () => {
   it("routes reply, reactions, marks, previews, retry, and dismiss exactly", async () => {
     const harness = setup()
     harness.actions.onReply("m1")
-    expect(harness.setReplyTo).toHaveBeenCalledWith({ id: "m1", authorId: "viewer_1", authorName: "Viewer", text: "hello" })
+    expect(harness.setReplyTo).toHaveBeenCalledWith({
+      id: "m1",
+      seq: 4,
+      authorId: "viewer_1",
+      authorName: "Viewer",
+      text: "hello",
+    })
     harness.actions.onToggleReaction("m1", "👍")
     harness.actions.onReact("m1", "🔥")
     expect(harness.toggleReactionApi).toHaveBeenNthCalledWith(1, {
@@ -360,6 +366,7 @@ describe("createMessageActions", () => {
     harness.actions.onReply("m1")
     expect(harness.setReplyTo).toHaveBeenCalledWith({
       id: "m1",
+      seq: 4,
       authorId: "viewer_1",
       authorName: "Viewer",
       text: "@Alice Smith quote body",

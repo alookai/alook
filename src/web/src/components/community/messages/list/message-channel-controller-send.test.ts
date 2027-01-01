@@ -328,7 +328,9 @@ describe("message channel send helpers", () => {
       order.push(`vm:${attachment.id}`)
       return { kind: "file", url: `/api/${channelId}/${attachment.id}`, name: attachment.id, size: 1 }
     })
-    mocks.dispatch.mockImplementation(() => { order.push("dispatch") })
+    mocks.dispatch.mockImplementation((_scope: unknown, event: { type: string }) => {
+      order.push(`dispatch:${event.type}`)
+    })
     const sendMessageAsync = vi.fn(async () => { order.push("send") })
 
     await runAcceptedMessageIntent({ assertCommand: () => {},
@@ -384,7 +386,15 @@ describe("message channel send helpers", () => {
       author: viewer,
     })
     expect(order).toEqual([
-      "upload:a.png", "upload:b.txt", "zip", "vm:a1", "vm:a2", "dispatch", "send",
+      "upload:a.png",
+      "upload:b.txt",
+      "dispatch:uploadFileSettled",
+      "dispatch:uploadFileSettled",
+      "zip",
+      "vm:a1",
+      "vm:a2",
+      "dispatch:uploadSettled",
+      "send",
     ])
   })
 

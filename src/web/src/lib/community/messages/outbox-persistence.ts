@@ -114,7 +114,10 @@ function scanAccountRecords(
     req.onerror = () => reject(req.error)
     req.onsuccess = () => {
       const cursor = req.result
-      if (!cursor) { resolve(); return }
+      if (!cursor) {
+        resolve()
+        return
+      }
       visit(cursor)
       cursor.continue()
     }

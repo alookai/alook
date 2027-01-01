@@ -3,13 +3,7 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store"
 import {
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  type ForwardedRef,
+  useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, type ForwardedRef,
 } from "react"
 import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useEditor, type Editor, type JSONContent } from "@tiptap/react"
@@ -675,11 +669,13 @@ export function useComposerController(
   }, [draftKey, editor, isForumThreadBody, protocol, resetPopups, suppressSuggestions, syncDocState])
 
   const previousPendingCountRef = useRef(pendingFiles.length)
+  const skipPendingDraftChangeRef = useRef(false)
   useEffect(() => {
     emitDirtyTransition(editor)
     if (previousPendingCountRef.current !== pendingFiles.length) {
       previousPendingCountRef.current = pendingFiles.length
-      if (!protocol.get().suppress) latestRef.current.onDraftChange?.()
+      if (skipPendingDraftChangeRef.current) skipPendingDraftChangeRef.current = false
+      else if (!protocol.get().suppress) latestRef.current.onDraftChange?.()
     }
   }, [pendingFiles, editor, emitDirtyTransition, protocol])
 
@@ -878,7 +874,10 @@ export function useComposerController(
           syncDocState(editor)
         })
       }
-      if (hasAttachments && restoredAttachments) latestRef.current.restorePendingFiles?.(restoredAttachments)
+      if (hasAttachments && restoredAttachments) {
+        skipPendingDraftChangeRef.current = true
+        latestRef.current.restorePendingFiles?.(restoredAttachments)
+      }
       return true
     },
     isEmpty: () => !editor || (!hasSendableContent(editor.state.doc) && latestRef.current.readPendingFiles().length === 0),
