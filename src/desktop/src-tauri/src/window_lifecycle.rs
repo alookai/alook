@@ -116,6 +116,9 @@ impl<T> WindowLifecycleCore<T> {
         now: Instant,
         send: impl FnOnce(&T, WindowLifecycleEvent) -> bool,
     ) -> bool {
+        if self.is_suspended() {
+            return false;
+        }
         if self
             .last_network_changed_at
             .is_some_and(|prev| now.saturating_duration_since(prev) < NETWORK_CHANGE_DEBOUNCE)
@@ -377,12 +380,12 @@ mod tests {
         ));
         assert_eq!(events.borrow().len(), 1);
 
-        // Network change while suspended must NOT clear suspended snapshot.
+        // Network change while suspended (window or OS) is suppressed and preserves suspended state.
         core.record(true, |sink, event| {
             sink.borrow_mut().push(event);
             true
         });
-        assert!(core.record_network_changed_at(
+        assert!(!core.record_network_changed_at(
             t0 + NETWORK_CHANGE_DEBOUNCE,
             |sink, event| {
                 sink.borrow_mut().push(event);
@@ -396,7 +399,50 @@ mod tests {
             vec![
                 WindowLifecycleEvent::NetworkChanged,
                 WindowLifecycleEvent::Suspended,
+            ]
+        );
+
+        // Resuming allows subsequent network_changed delivery again.
+        let resumed_events = Rc::new(RefCell::new(Vec::new()));
+        core.listen(resumed_events.clone());
+        core.record(false, |sink, event| {
+            sink.borrow_mut().push(event);
+            true
+        });
+        assert!(core.record_network_changed_at(
+            t0 + NETWORK_CHANGE_DEBOUNCE,
+            |sink, event| {
+                sink.borrow_mut().push(event);
+                true
+            }
+        ));
+        assert_eq!(
+            *resumed_events.borrow(),
+            vec![
+                WindowLifecycleEvent::Resumed,
                 WindowLifecycleEvent::NetworkChanged,
+            ]
+        );
+
+        // OS-level suspension (screen lock / sleep) also suppresses network_changed.
+        core.record_os_transition(true, |sink, event| {
+            sink.borrow_mut().push(event);
+            true
+        });
+        assert!(!core.record_network_changed_at(
+            t0 + NETWORK_CHANGE_DEBOUNCE * 2,
+            |sink, event| {
+                sink.borrow_mut().push(event);
+                true
+            }
+        ));
+        assert!(core.is_suspended());
+        assert_eq!(
+            *resumed_events.borrow(),
+            vec![
+                WindowLifecycleEvent::Resumed,
+                WindowLifecycleEvent::NetworkChanged,
+                WindowLifecycleEvent::Suspended,
             ]
         );
     }
