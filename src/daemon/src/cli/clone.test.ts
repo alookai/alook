@@ -311,6 +311,54 @@ describe("alook clone CLI commands (black-box)", () => {
     expect(parsed.content.text).toBe(largeText);
   });
 
+  it("saves --stdin draft and merges hint when /.local/clones returns 409 channel_not_aligned", async () => {
+    const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clone-draft-ws-"));
+    const prevWs = process.env.ALOOK_WORKSPACE_PATH;
+    process.env.ALOOK_WORKSPACE_PATH = wsDir;
+    cleanups.push(() => {
+      if (prevWs === undefined) delete process.env.ALOOK_WORKSPACE_PATH;
+      else process.env.ALOOK_WORKSPACE_PATH = prevWs;
+      fs.rmSync(wsDir, { recursive: true, force: true });
+    });
+
+    await setupMockProxy((req, res) => {
+      req.resume();
+      res.setHeader("content-type", "application/json");
+      if (req.method === "POST" && req.url === `${LOCAL_CLONES_PATH}/messages`) {
+        res.statusCode = 409;
+        res.end(JSON.stringify({
+          error: "channel not aligned: 1 unread message(s) in /.local/clones (latest /.local/clones#12).",
+          code: "channel_not_aligned",
+          hint: "Run `alook inbox pull` and READ the new messages first.",
+        }));
+        return;
+      }
+      res.statusCode = 404;
+      res.end(JSON.stringify({ error: "not_found" }));
+    });
+
+    const body = "@Elwira#8700 本地分身草稿测试"; // cjk-fixture
+    const program = new Command().exitOverride();
+    const message = program.command("message").exitOverride();
+    const stdin = Object.assign(Readable.from([Buffer.from(body, "utf8")]), { isTTY: false });
+    registerMessageSendCommand(message, program, stdin);
+
+    let caught: (Error & { code?: string; hint?: string }) | undefined;
+    try {
+      await program.parseAsync(["node", "alook", "message", "send", "--target", "/.local/clones", "--stdin"]);
+    } catch (err) {
+      caught = err as Error & { code?: string; hint?: string };
+    }
+    expect(caught).toBeDefined();
+    expect(caught?.message).toContain("channel not aligned: 1 unread message(s)");
+    expect(caught?.code).toBe("channel_not_aligned");
+    expect(caught?.hint).toContain("Run `alook inbox pull` and READ the new messages first.");
+    const match = caught?.hint?.match(/--file "([^"]+\.txt)"/);
+    expect(match?.[1]).toBeTruthy();
+    expect(path.dirname(match![1]!)).toBe(path.join(wsDir, ".tmp", "send-drafts"));
+    expect(fs.readFileSync(match![1]!, "utf8")).toBe(body);
+  });
+
   it("supports clone list --deleted, clone recover (quoted + spaced handles), and documents 72h soft-delete/recover in CLI -h", async () => {
     const requests: Array<{ method: string; url: string }> = [];
     const deletedClone = {

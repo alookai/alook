@@ -18,7 +18,8 @@ import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 
 function runtimeEnvironment(ctx: HostLaunchContext): Record<string, string | undefined> {
   const runtime = ctx.config.runtimeContext;
-  if (!runtime) return {};
+  const workspacePath = runtime?.workspacePath || ctx.workingDirectory || undefined;
+  if (!runtime) return workspacePath ? { ALOOK_WORKSPACE_PATH: workspacePath } : {};
   return {
     ALOOK_AGENT_ID: runtime.agentId,
     ALOOK_SERVER_ID: runtime.serverId,
@@ -27,7 +28,7 @@ function runtimeEnvironment(ctx: HostLaunchContext): Record<string, string | und
     ALOOK_HOSTNAME: runtime.hostname,
     ALOOK_OS: runtime.os,
     ALOOK_DAEMON_VERSION: runtime.daemonVersion,
-    ALOOK_WORKSPACE_PATH: runtime.workspacePath,
+    ALOOK_WORKSPACE_PATH: workspacePath,
   };
 }
 

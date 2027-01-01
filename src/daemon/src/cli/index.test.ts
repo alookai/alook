@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
+import * as path from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1070,7 +1071,8 @@ describe("message send --force", () => {
     const send = vi.fn(async () => makeBlocked(2, 9));
     const result = await runStdin([...args, "--force"], "hi", { send });
     expect(result.error).toContain("channel not aligned");
-    expect(result.hint).toBeUndefined();
+    expect(result.hint).not.toContain("--force");
+    expect(result.hint).toContain("--file ");
     expect(send).toHaveBeenCalledTimes(1);
   });
 });
@@ -2529,7 +2531,213 @@ describe("message send — required bounded stdin body contract", () => {
       `message send: --stdin body exceeds 1536 bytes (read stopped at 65536 bytes). Rewrite it before retrying.\n\n` +
       MESSAGE_SEND_STDIN_POLICY,
     );
+    expect(env.hint).toContain("65536-byte read cap");
     expect(sendSpy).not.toHaveBeenCalled();
+  });
+
+  describe("message send --stdin error draft saving", () => {
+    const extractDraftPath = (hint: string | undefined): string => {
+      const m = hint?.match(/--file "([^"]+\.txt)"/);
+      if (!m?.[1]) throw new Error(`Expected draft --file path in hint, got: ${String(hint)}`);
+      return m[1];
+    };
+
+    const withWorkspace = <T>(fn: (wsDir: string) => Promise<T>): Promise<T> =>
+      withTempDir("alook-cli-draft-ws-", async (wsDir) => {
+        const prevWs = process.env.ALOOK_WORKSPACE_PATH;
+        process.env.ALOOK_WORKSPACE_PATH = wsDir;
+        try {
+          return await fn(wsDir);
+        } finally {
+          if (prevWs === undefined) delete process.env.ALOOK_WORKSPACE_PATH;
+          else process.env.ALOOK_WORKSPACE_PATH = prevWs;
+        }
+      });
+
+    it("saves exact UTF-8/CJK --stdin draft (0600) and returns path in hint on blocked channel not aligned, then allows read-only --file resend", async () => {
+      await withWorkspace(async (wsDir) => {
+        const body = "@gus#1813 中文草稿测试 🎉\n第二行"; // cjk-fixture
+        const blocked = await runStdin(
+          ["message", "send", "--target", "/s#0042/general", "--ack", "a7f2", "--stdin"],
+          body,
+          { send: async () => makeBlocked(2, 11) },
+        );
+        expect(blocked.error).toContain("channel not aligned: 2 unread message(s) in /s#0042/general (latest /s#0042/general#11).");
+        expect(blocked.hint).toContain("alook inbox pull --ack a7f2");
+        const draftPath = extractDraftPath(blocked.hint);
+        expect(path.dirname(draftPath)).toBe(join(wsDir, ".tmp", "send-drafts"));
+        expect(path.basename(draftPath)).toMatch(/^draft-[0-9a-f]{8}\.txt$/);
+        expect(fs.readFileSync(draftPath, "utf8")).toBe(body);
+        if (process.platform !== "win32") {
+          expect(fs.statSync(draftPath).mode & 0o777).toBe(0o600);
+        }
+
+        // Resending with --file succeeds and keeps the draft file untouched (pure read-only).
+        const sendSpy = vi.fn(async () => makeSent({ seq: "#12" }));
+        const resent = await runCli(
+          ["message", "send", "--target", "/s#0042/general", "--file", draftPath],
+          { send: sendSpy },
+        );
+        expect(resent.success).toEqual({ sent: "/s#0042/general#12" });
+        expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ content: { text: body } }));
+        expect(fs.existsSync(draftPath)).toBe(true);
+      });
+    });
+
+    it("saves --stdin draft and merges existing hint on thrown HTTP 409 channel_not_aligned errors", async () => {
+      await withWorkspace(async (wsDir) => {
+        const body = "draft for 409 guard";
+        const err = Object.assign(new Error("channel not aligned: new messages in /s#0042/general were just pulled"), {
+          status: 409,
+          code: "channel_not_aligned",
+          hint: "Read pulled messages first.",
+        });
+        const env = await runStdin(sendArgs, body, { send: async () => { throw err; } });
+        expect(env.error).toBe(err.message);
+        expect(env.code).toBe("channel_not_aligned");
+        expect(env.hint).toContain("Read pulled messages first.");
+        const draftPath = extractDraftPath(env.hint);
+        expect(path.dirname(draftPath)).toBe(join(wsDir, ".tmp", "send-drafts"));
+        expect(fs.readFileSync(draftPath, "utf8")).toBe(body);
+
+        // Also handles raw 409 "channel not aligned" without a code property.
+        const raw409 = Object.assign(new Error("channel not aligned: unread messages exist"), { status: 409 });
+        const env2 = await runStdin(sendArgs, "raw 409 body", { send: async () => { throw raw409; } });
+        expect(env2.error).toBe(raw409.message);
+        const draftPath2 = extractDraftPath(env2.hint);
+        expect(fs.readFileSync(draftPath2, "utf8")).toBe("raw 409 body");
+      });
+    });
+
+    it("saves exact --stdin draft on > 1536 B community cap and valid UTF-8 prefix on > 64 KiB read cap", async () => {
+      await withWorkspace(async (wsDir) => {
+        const over1536 = `开头中文-${"a".repeat(1540)}`; // cjk-fixture
+        const envOver = await runStdin(sendArgs, over1536, { send: vi.fn() });
+        expect(envOver.error).toContain(`message send: --stdin body is ${Buffer.byteLength(over1536, "utf8")} bytes; max 1536.`);
+        const overPath = extractDraftPath(envOver.hint);
+        expect(path.dirname(overPath)).toBe(join(wsDir, ".tmp", "send-drafts"));
+        expect(fs.readFileSync(overPath, "utf8")).toBe(over1536);
+
+        // CJK char (3 bytes) straddling 65536-byte boundary must NOT produce replacement U+FFFD.
+        const over64k = "中".repeat(21846); // cjk-fixture (65538 UTF-8 bytes)
+        const envTrunc = await runStdin(sendArgs, over64k, { send: vi.fn() });
+        expect(envTrunc.error).toContain("read stopped at 65536 bytes");
+        expect(envTrunc.hint).toContain("65536-byte read cap");
+        const truncPath = extractDraftPath(envTrunc.hint);
+        const savedPrefix = fs.readFileSync(truncPath, "utf8");
+        expect(savedPrefix).toBe("中".repeat(21845)); // cjk-fixture
+        expect(savedPrefix).not.toContain("\uFFFD");
+      });
+    });
+
+    it("saves --stdin captured prefix on /.local/clones > 256 KiB, --external-ref over-length, and --ask over-length/alignment", async () => {
+      await withWorkspace(async (wsDir) => {
+        const over256k = "z".repeat(256 * 1024 + 50);
+        const envLocal = await runStdin(
+          ["message", "send", "--target", "/.local/clones", "--stdin"],
+          over256k,
+          { send: vi.fn() },
+        );
+        expect(envLocal.error).toContain("exceeds 256 KiB (262144 UTF-8 bytes)");
+        expect(envLocal.hint).toContain("262144-byte read cap");
+        expect(fs.readFileSync(extractDraftPath(envLocal.hint), "utf8")).toBe("z".repeat(256 * 1024));
+
+        const overIm = "m".repeat(4097);
+        const envExt = await runStdin(
+          ["message", "send", "--external-ref", "ext_tg_1", "--stdin"],
+          overIm,
+          { externalSend: vi.fn() },
+        );
+        expect(envExt.error).toContain("input exceeds 4096 UTF-8 bytes");
+        expect(envExt.hint).toContain("4096-byte read cap");
+        expect(fs.readFileSync(extractDraftPath(envExt.hint), "utf8")).toBe("m".repeat(4096));
+
+        const overAsk = JSON.stringify({ summary: "x".repeat(9000), questions: [] });
+        const envAskOver = await runStdin(
+          ["message", "send", "--target", "/s#0042/general", "--ask", "--stdin"],
+          overAsk,
+          { send: vi.fn() },
+        );
+        expect(envAskOver.error).toContain("input exceeds 8192 UTF-8 bytes");
+        expect(envAskOver.hint).toContain("8192-byte read cap");
+        expect(fs.readFileSync(extractDraftPath(envAskOver.hint), "utf8")).toBe(overAsk.slice(0, 8192));
+
+        const validAsk = JSON.stringify({
+          summary: "Pick one",
+          questions: [{ question: "Which?", options: [{ label: "A", recommended: true }, { label: "B" }] }],
+        });
+        const envAskBlocked = await runStdin(
+          ["message", "send", "--target", "/s#0042/general", "--ask", "--stdin"],
+          validAsk,
+          { send: async () => makeBlocked(1, 5) },
+        );
+        expect(envAskBlocked.error).toContain("channel not aligned");
+        const askDraft = extractDraftPath(envAskBlocked.hint);
+        expect(path.dirname(askDraft)).toBe(join(wsDir, ".tmp", "send-drafts"));
+        expect(fs.readFileSync(askDraft, "utf8")).toBe(validAsk);
+      });
+    });
+
+    it("does NOT create a draft file when --file is used on channel not aligned or over-length errors", async () => {
+      await withWorkspace(async (wsDir) => {
+        const userFile = join(wsDir, "user-note.txt");
+        fs.writeFileSync(userFile, "short user body", "utf8");
+        const blocked = await runCli(
+          ["message", "send", "--target", "/s#0042/general", "--file", userFile],
+          { send: async () => makeBlocked(1, 3) },
+        );
+        expect(blocked.error).toContain("channel not aligned");
+        expect(blocked.hint).toBeUndefined();
+
+        const overFile = join(wsDir, "over-note.txt");
+        fs.writeFileSync(overFile, "a".repeat(1600), "utf8");
+        const over = await runCli(
+          ["message", "send", "--target", "/s#0042/general", "--file", overFile],
+          { send: vi.fn() },
+        );
+        expect(over.error).toContain("max 1536");
+        expect(over.hint).toBeUndefined();
+        expect(fs.existsSync(join(wsDir, ".tmp", "send-drafts"))).toBe(false);
+      });
+    });
+
+    it("never swallows or alters the original CliError when draft-file writing fails", async () => {
+      await withTempDir("alook-cli-draft-fail-", async (tmp) => {
+        const blockingFile = join(tmp, "not-a-dir");
+        fs.writeFileSync(blockingFile, "block", "utf8");
+        const prevEnv = {
+          ALOOK_WORKSPACE_PATH: process.env.ALOOK_WORKSPACE_PATH,
+          TMPDIR: process.env.TMPDIR,
+          TMP: process.env.TMP,
+          TEMP: process.env.TEMP,
+        };
+        process.env.ALOOK_WORKSPACE_PATH = blockingFile;
+        process.env.TMPDIR = blockingFile;
+        process.env.TMP = blockingFile;
+        process.env.TEMP = blockingFile;
+        try {
+          const blocked = await runStdin(sendArgs, "must keep original error", {
+            send: async () => makeBlocked(3, 19),
+          });
+          expect(blocked.error).toBe(
+            "channel not aligned: 3 unread message(s) in /s#0042/general (latest /s#0042/general#19). "
+              + "Run `alook inbox pull` and READ the new messages before deciding whether to resend, adjust, or skip your message.",
+          );
+          expect(blocked.hint).toBeUndefined();
+
+          const over = await runStdin(sendArgs, "b".repeat(1540), { send: vi.fn() });
+          expect(over.error).toBe(
+            `message send: --stdin body is 1540 bytes; max 1536. Rewrite it before retrying.\n\n${MESSAGE_SEND_STDIN_POLICY}`,
+          );
+          expect(over.hint).toBeUndefined();
+        } finally {
+          for (const [k, v] of Object.entries(prevEnv)) {
+            if (v === undefined) delete process.env[k];
+            else process.env[k] = v;
+          }
+        }
+      });
+    });
   });
 
   it("surfaces CliError cleanly without double-wrapping when --file exceeds maxBytes", async () => {

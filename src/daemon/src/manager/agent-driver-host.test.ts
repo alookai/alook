@@ -127,6 +127,17 @@ describe("createDaemonAgentDriverHost", () => {
     expect(result.resource.environmentLayers.runtimeProtected).toMatchObject({ ALOOK_SERVER_ID: "srv", ALOOK_WORKSPACE_PATH: "/work" });
     expect(result.resource.environmentLayers.networkProtected.NO_PROXY).toContain("localhost");
     expect(result.resource.environmentLayers.credentialSensitive.ALOOK_PROXY_URL).toBe("http://127.0.0.1:9/proxy");
+
+    const withoutRuntimeCtx = context(cred);
+    const defaultResult = await createDaemonAgentDriverHost(withoutRuntimeCtx).prepareExecution({
+      backend: "claude",
+      launchId: "l2",
+      workingDirectory: withoutRuntimeCtx.workingDirectory,
+    });
+    if (!defaultResult.ok) throw new Error(defaultResult.error.message);
+    expect(defaultResult.resource.environmentLayers.runtimeProtected.ALOOK_WORKSPACE_PATH).toBe(
+      withoutRuntimeCtx.workingDirectory,
+    );
   });
 
   it("revokes the previous same-agent voucher before mint and release revokes the current one exactly once", async () => {

@@ -19,6 +19,7 @@ import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/system-prompt.js";
 import { readBoundedRegularFileUtf8 } from "../util/security.js";
 import { withTransientMutationRetry } from "./transient-mutation-retry.js";
 import { silentCommand } from "./command-helpers.js";
+import { formatDraftSavedHint, saveStdinDraft } from "./stdin-draft.js";
 import {
   CliError,
   type CliInputStream,
@@ -76,12 +77,66 @@ function parseReplySeqOption(command: string, replyFlag: unknown, targetChannel?
  * real error. A lost response can still hide a committed send; a fresh nonce
  * would not preserve the same-send deduplication.
  */
+function isChannelNotAlignedError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const e = err as Error & { code?: unknown; status?: unknown };
+  if (e.code === "channel_not_aligned") return true;
+  return e.status === 409 && /channel not aligned/i.test(e.message);
+}
+
+function saveDraftHint(
+  stdinDraftText: string | undefined,
+  options: { truncatedMaxBytes?: number; alignmentPullCmd?: string; existingHint?: string } = {},
+): string | undefined {
+  if (!stdinDraftText) return options.existingHint;
+  const draftPath = saveStdinDraft(stdinDraftText);
+  if (!draftPath) return options.existingHint;
+  return formatDraftSavedHint(draftPath, options);
+}
+
+async function readSendLiteralInput(args: {
+  command: string;
+  stdinSelected: boolean;
+  stdin: CliInputStream;
+  filePath?: string;
+  maxBytes: number;
+  strictUtf8?: boolean;
+  utf8ErrorLabel?: string;
+  formatMaxBytesError?: () => string;
+}): Promise<string | undefined> {
+  let truncatedPrefix: string | undefined;
+  try {
+    return await readLiteralInput({
+      command: args.command,
+      stdinSelected: args.stdinSelected,
+      stdin: args.stdin,
+      filePath: args.filePath,
+      fileOption: "--file",
+      maxBytes: args.maxBytes,
+      strictUtf8: args.strictUtf8,
+      utf8ErrorLabel: args.utf8ErrorLabel,
+      ...(args.stdinSelected ? { onStdinTruncated: (prefix) => { truncatedPrefix = prefix; } } : {}),
+    });
+  } catch (err) {
+    if (err instanceof CliError && err.message.includes(`exceeds ${args.maxBytes} UTF-8 bytes`)) {
+      const hint = args.stdinSelected
+        ? saveDraftHint(truncatedPrefix, { truncatedMaxBytes: args.maxBytes, existingHint: err.hint })
+        : err.hint;
+      if (args.formatMaxBytesError) throw new CliError(args.formatMaxBytesError(), hint);
+      err.hint = hint;
+    }
+    throw err;
+  }
+}
+
 export async function dispatchCommunitySend(
   channel: string,
   ack: string | undefined,
   run: () => Promise<SendResponse>,
   extraHint?: string,
+  stdinDraftText?: string,
 ): Promise<unknown> {
+  const pullCmd = ack ? `alook inbox pull --ack ${ack}` : "alook inbox pull";
   let res: SendResponse;
   try {
     res = await withTransientMutationRetry(run);
@@ -90,16 +145,23 @@ export async function dispatchCommunitySend(
       (err as Error & { hint?: string }).hint =
         "If this message really needs to be sent, retry with --force. "
         + "This only bypasses duplicate detection; channel alignment is still required.";
+    } else if (stdinDraftText && isChannelNotAlignedError(err)) {
+      const typed = err as Error & { hint?: string };
+      const mergedHint = saveDraftHint(stdinDraftText, {
+        alignmentPullCmd: pullCmd,
+        existingHint: typed.hint,
+      });
+      if (mergedHint) typed.hint = mergedHint;
     }
     throw err;
   }
   if (res.state === "blocked") {
-    const pullCmd = ack ? `alook inbox pull --ack ${ack}` : "alook inbox pull";
     throw new CliError(
       `channel not aligned: ${res.unreadCount} unread message(s) in ${channel} `
         + `(latest ${formatCanonicalMessageRef(channel, res.latestSeq)}). `
         + `Run \`${pullCmd}\` and READ the new messages before deciding whether to resend, `
         + "adjust, or skip your message.",
+      saveDraftHint(stdinDraftText, { alignmentPullCmd: pullCmd }),
     );
   }
   const sent = `${res.message.channel}${res.message.seq}`;
@@ -116,8 +178,9 @@ function dispatchSend(
   channel: string,
   req: Parameters<ServerApi["send"]>[0],
   extraHint?: string,
+  stdinDraftText?: string,
 ): Promise<unknown> {
-  return dispatchCommunitySend(channel, req.ack, () => api.send(req), extraHint);
+  return dispatchCommunitySend(channel, req.ack, () => api.send(req), extraHint, stdinDraftText);
 }
 
 async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStream): Promise<unknown> {
@@ -172,12 +235,11 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
       throw new CliError(`message send --external-ref: at most ${maxAttachments} --attachment flags are allowed per send`);
     }
     if (!api.externalSend) throw new CliError("message send: --external-ref is unavailable in this environment");
-    const literalText = await readLiteralInput({
+    const literalText = await readSendLiteralInput({
       command: "message send --external-ref",
       stdinSelected,
       stdin,
       filePath,
-      fileOption: "--file",
       maxBytes: maxBodyBytes,
     });
     const text = stripMalformedAlookHeredocTail(literalText ?? "").trim();
@@ -258,12 +320,11 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
       throw new CliError("message send --ask: cannot combine --ask with --attachment");
     }
     const { DECISION_CARD_MAX_BYTES, parseDecisionCardCliInput } = await import("@alook/shared");
-    const rawBody = await readLiteralInput({
+    const rawBody = await readSendLiteralInput({
       command: "message send --ask",
       stdinSelected,
       stdin,
       filePath,
-      fileOption: "--file",
       maxBytes: DECISION_CARD_MAX_BYTES,
       strictUtf8: true,
       utf8ErrorLabel: "valid UTF-8 JSON",
@@ -294,42 +355,32 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
       nonce,
       ...(ack ? { ack } : {}),
       ...(opts.force === true ? { force: true } : {}),
-    });
+    }, undefined, stdinSelected ? cleaned : undefined);
   }
 
   const isLocalTarget = isLocalClonesRef(channel);
   const stdinMaxBytes = isLocalTarget ? LOCAL_CLONES_MAX_TEXT_BYTES : CLIENT_MAX_STDIN_READ_BYTES;
-  let literalText: string | undefined;
-  try {
-    literalText = await readLiteralInput({
-      command: "message send",
-      stdinSelected,
-      stdin,
-      filePath,
-      fileOption: "--file",
-      maxBytes: stdinMaxBytes,
-    });
-  } catch (err) {
-    if (!isLocalTarget && err instanceof CliError && err.message.includes(`exceeds ${CLIENT_MAX_STDIN_READ_BYTES} UTF-8 bytes`)) {
-      throw new CliError(
-        `message send: ${sourceLabel} body exceeds ${CLIENT_MAX_MESSAGE_BODY_BYTES} bytes ` +
-        `(read stopped at ${CLIENT_MAX_STDIN_READ_BYTES} bytes). Rewrite it before retrying.\n\n${MESSAGE_SEND_STDIN_POLICY}`,
-      );
-    }
-    if (isLocalTarget && err instanceof CliError && err.message.includes(`exceeds ${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes`)) {
-      throw new CliError(
-        `message send: ${sourceLabel} body exceeds 256 KiB (${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes) `
-          + "limit for local clone chat. Write long content to a file or upload an attachment instead.",
-      );
-    }
-    throw err;
-  }
+  const literalText = await readSendLiteralInput({
+    command: "message send",
+    stdinSelected,
+    stdin,
+    filePath,
+    maxBytes: stdinMaxBytes,
+    formatMaxBytesError: () =>
+      isLocalTarget
+        ? `message send: ${sourceLabel} body exceeds 256 KiB (${LOCAL_CLONES_MAX_TEXT_BYTES} UTF-8 bytes) `
+          + "limit for local clone chat. Write long content to a file or upload an attachment instead."
+        : `message send: ${sourceLabel} body exceeds ${CLIENT_MAX_MESSAGE_BODY_BYTES} bytes `
+          + `(read stopped at ${CLIENT_MAX_STDIN_READ_BYTES} bytes). Rewrite it before retrying.\n\n`
+          + MESSAGE_SEND_STDIN_POLICY,
+  });
   const text = stripMalformedAlookHeredocTail(literalText ?? "");
   const textBytes = Buffer.byteLength(text, "utf8");
   if (!isLocalTarget && textBytes > CLIENT_MAX_MESSAGE_BODY_BYTES) {
     throw new CliError(
       `message send: ${sourceLabel} body is ${textBytes} bytes; max ${CLIENT_MAX_MESSAGE_BODY_BYTES}. ` +
         `Rewrite it before retrying.\n\n${MESSAGE_SEND_STDIN_POLICY}`,
+      stdinSelected ? saveDraftHint(text) : undefined,
     );
   }
   if (isLocalTarget && textBytes > LOCAL_CLONES_MAX_TEXT_BYTES) {
@@ -409,7 +460,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     nonce,
     ...(ack ? { ack } : {}),
     ...(opts.force === true ? { force: true } : {}),
-  }, bodyLengthWarning);
+  }, bodyLengthWarning, stdinSelected ? text : undefined);
   return uiAttachmentId && result && typeof result === "object"
     ? { ...(result as Record<string, unknown>), uiAttachmentId }
     : result;
