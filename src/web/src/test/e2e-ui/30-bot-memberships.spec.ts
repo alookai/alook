@@ -1,6 +1,6 @@
 import { currentCommunityFixtureError } from "./_fixtures/business-contract"
 import { type CaseActors, type CaseResources, expect, test } from "./_fixtures/case-fixture"
-import { expectMinTouchTarget, gotoAfterUserWsAuth } from "./_fixtures/actions"
+import { expectMinTouchTarget, gotoAfterUserWsAuth, measureTouchTarget } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
 import { REPO_ROOT, STATE_DIR, WEB_URL } from "./_setup/paths"
 import { connectMachine } from "./_fixtures/community-machine"
@@ -330,8 +330,19 @@ test.describe("bot memberships", () => {
     await sheet.getByTestId(tid.botMembershipsLeave(studio.privateRef)).click()
     const confirmation = page.getByRole("alertdialog")
     await expect(confirmation).toContainText("Membership-studio")
-    expectMinTouchTarget((await page.getByTestId(tid.botMembershipsConfirm).boundingBox())!.height)
-    expectMinTouchTarget((await confirmation.getByRole("button",{name:"Cancel",exact:true}).boundingBox())!.height)
+    for (const button of [
+      page.getByTestId(tid.botMembershipsConfirm),
+      confirmation.getByRole("button", { name: "Cancel", exact: true }),
+    ]) {
+      await expect.poll(async () => {
+        const metrics = await measureTouchTarget(button)
+        return metrics.visualHeight >= 31 && metrics.visualHeight <= 33
+      }).toBe(true)
+      const metrics = await measureTouchTarget(button)
+      expect(metrics.visualHeight).toBeGreaterThanOrEqual(31)
+      expect(metrics.visualHeight).toBeLessThanOrEqual(33)
+      expectMinTouchTarget(metrics.touchHeight)
+    }
     await page.screenshot({path:testInfo.outputPath("memberships-mobile-confirm.png"),style})
     await confirmation.getByRole("button",{name:"Cancel",exact:true}).click()
     await sheet.getByTestId(tid.botMembershipsLeave(`/${studio.handle}/announcements`)).click()
