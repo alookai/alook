@@ -9,7 +9,12 @@ import * as path from "path";
 import type { AdapterLaunchContext } from "./adapter.js";
 import { resolveLaunchFieldsOrDefault } from "./config.js";
 import { assertNonSymlinkDir, writeCliLink, writeFileAtomicNoFollow, writeWindowsBashEnv } from "./cli-link.js";
-import { appendFallbackPathDir, mergeEnvLayers, type EnvLayer } from "./spawn-env.js";
+import {
+  appendFallbackPathDir,
+  applyNonInteractiveGitEnv,
+  mergeEnvLayers,
+  type EnvLayer,
+} from "./spawn-env.js";
 
 interface PreparedCliTransport {
   /** Per-launch state directory created under the working directory. */
@@ -206,10 +211,12 @@ export async function prepareCliTransport(
       if (key !== "PATH" && key.toUpperCase() === "PATH") delete spawnEnv[key];
     }
   }
+  const gitDefaults = applyNonInteractiveGitEnv(spawnEnv, platform);
   const injectedEnv = mergeEnvLayers(
     {},
     layers.filter((layer) => INJECTED_ENV_LAYER_NAMES.has(layer.name)),
   ) as Record<string, string>;
+  Object.assign(injectedEnv, gitDefaults);
   const strippedProxyKeys = useProxyConfig
     ? [`${cli.envPrefix}_PROXY_URL`, `${cli.envPrefix}_PROXY_TOKEN_FILE`, `${cli.envPrefix}_PROXY_CONFIG`]
     : [`${cli.envPrefix}_PROXY_CONFIG`];

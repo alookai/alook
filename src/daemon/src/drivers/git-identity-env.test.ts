@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { buildGitIdentityEnv, readHostGitIdentity, resetHostGitIdentityCache } from "./git-identity-env";
 
 const mockExecFileSync = vi.fn();
-vi.mock("child_process", () => ({
+vi.mock("child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("child_process")>()),
   execFileSync: (...args: unknown[]) => mockExecFileSync(...args),
 }));
 
@@ -166,5 +167,37 @@ describe("readHostGitIdentity", () => {
     // Not cached (email read was transient) → re-read picks up the now-available email.
     mockExecFileSync.mockImplementation(byKey({ "user.name": { value: "Gus" }, "user.email": { value: "gus@x.com" } }));
     expect(readHostGitIdentity()).toEqual({ name: "Gus", email: "gus@x.com" });
+  });
+
+  it("passes non-interactive git defaults without clobbering explicit non-blank overrides", () => {
+    const prev = {
+      GIT_TERMINAL_PROMPT: process.env.GIT_TERMINAL_PROMPT,
+      GCM_INTERACTIVE: process.env.GCM_INTERACTIVE,
+      GIT_EDITOR: process.env.GIT_EDITOR,
+      GIT_SEQUENCE_EDITOR: process.env.GIT_SEQUENCE_EDITOR,
+    };
+    delete process.env.GIT_TERMINAL_PROMPT;
+    delete process.env.GCM_INTERACTIVE;
+    process.env.GIT_EDITOR = "code --wait";
+    process.env.GIT_SEQUENCE_EDITOR = "  ";
+    try {
+      mockExecFileSync.mockImplementation(
+        byKey({ "user.name": { value: "Gus" }, "user.email": { value: "gus@x.com" } }),
+      );
+      expect(readHostGitIdentity()).toEqual({ name: "Gus", email: "gus@x.com" });
+      const opts = mockExecFileSync.mock.calls[0]?.[2] as { env?: NodeJS.ProcessEnv } | undefined;
+      expect(opts?.env?.GIT_TERMINAL_PROMPT).toBe("0");
+      expect(opts?.env?.GCM_INTERACTIVE).toBe("never");
+      expect(opts?.env?.GIT_EDITOR).toBe("code --wait");
+      expect(opts?.env?.GIT_SEQUENCE_EDITOR).toBe("true");
+      expect(opts?.env).not.toHaveProperty("GIT_ASKPASS");
+      expect(opts?.env).not.toHaveProperty("SSH_ASKPASS");
+      expect(opts?.env).not.toHaveProperty("GIT_SSH_COMMAND");
+    } finally {
+      for (const [k, v] of Object.entries(prev)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 });
