@@ -2955,14 +2955,13 @@ describe("truncateTargetToCodeUnits", () => {
 
 describe("isAlookShellInvocation", () => {
   it("matches `alook <sub>` and bare `alook`", async () => {
-    for (const cmd of ["alook", "alook inbox pull", "  alook message send"]) {
-      expect(isAlookShellInvocation(cmd)).toBe(true);
-    }
+    for (const cmd of ["alook", "alook inbox pull"]) expect(isAlookShellInvocation(cmd)).toBe(true);
+    expect(isAlookShellInvocation("  alook message send")).toBe(true);
   });
   it("matches the `$ALOOK_CLI` env-var form the system prompt now teaches (including double-quoted Windows paths)", async () => {
+    expect(isAlookShellInvocation("${ALOOK_CLI} message send")).toBe(true);
     for (const cmd of [
       "$ALOOK_CLI inbox pull",
-      "${ALOOK_CLI} message send",
       "$ALOOK_CLI",
       "  $ALOOK_CLI nap",
       '"$ALOOK_CLI" inbox pull',
@@ -3062,13 +3061,10 @@ describe("onBotAuditEvent — integration through onRuntimeEvent (T9/T10)", () =
 
   it("alook-shell suppression fires for Bash, pi bash, AND codex shell", async () => {
     const { session, auditEventsOfKind } = makeAuditedManager();
-    for (const [name, command] of [
-      ["Bash", "alook inbox pull"],
-      ["bash", "alook"],
-      ["shell", "alook message send"],
-    ]) {
+    for (const [name, command] of [["Bash", "alook inbox pull"], ["bash", "alook"]]) {
       await fireTool(session, name, { command });
     }
+    await session.fire("runtime_event", { kind: "tool_call", name: "shell", input: { command: "alook message send" } });
     expect(auditEventsOfKind("tool_call")).toHaveLength(0);
   });
 });
