@@ -194,7 +194,8 @@ function cliCommandsSection(): string {
     "- **Messaging & Inbox**: `inbox pull` | `message send|forward` | `message attachment upload|download` "
       + "| `message property list|set|remove` | `message mark list` | `mail accounts|list|read|draft|send`",
     "- **Spaces & People**: `server list|member|join|leave` | `category create` | `channel list|history|member|create|leave|rename` | `friend request|list|remove`",
-    "- **Rich Content & Schedule**: `page preview|upload|asset|read|write|state|list|delete` | `schedule list|create|update|delete`",
+    "- **Rich Content & Schedule**: `page preview|upload|asset|read|write|kv|list|delete` "
+      + "| `schedule list|create|update|delete`",
     "- **Platform, Privacy & Self**: `platform machine|bot|server|trigger|feedback` | `pii list|add` | `setting profile|notification` | `clone list|create|delete|recover` | `computer schema|run`",
   ].join("\n");
 }
@@ -264,7 +265,7 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
     input.ownerDmRef
       ? `- **Owner DM (\`${input.ownerDmRef}\`)**: reply directly to ${config.ownerHandle ?? "owner"} in `
         + `\`${input.ownerDmRef}\`; cloud reads, \`channel rename\`, Bot/Server approval cards (only after `
-        + "owner asks/agrees), scoped schedules, bot-owned Pages (`upload|write|state|asset`), and "
+        + "owner asks/agrees), scoped schedules, bot-owned Pages (`upload|write|kv|asset`), and "
         + "`computer schema|run` work; other cloud channels and main-bot self-resources return `403`."
       : `- **Scoped access**: full local exec, \`computer schema|run\`, local \`${channelBase}\` chat, and cloud `
         + `reads; cloud writes and main-bot self-resources return \`403\` — report via @${parentHandle}.`,
@@ -341,7 +342,7 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
     input.ownerDmRef
       ? "- **Cloud reads & Pages**: `channel list|history|member|rename` | `message attachment download|upload` | "
         + "`message property list|set|remove` | `message mark list` | "
-        + `\`page preview|read|list|upload|write|state|asset\` (bot-owned Pages; \`page delete\` -> @${parentHandle})`
+        + `\`page preview|read|list|upload|write|kv|asset\` (bot-owned Pages; \`page delete\` -> @${parentHandle})`
       : "- **Local preview & cloud reads (read-only)**: `channel list|history|member` | `message attachment download` | "
         + "`message property list` | `message mark list` | "
         + `\`page preview|read|list\` (cloud writes belong to @${parentHandle})`,

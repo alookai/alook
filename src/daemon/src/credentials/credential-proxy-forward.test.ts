@@ -523,12 +523,10 @@ describe("credential proxy POST /api/community/messages/forward", () => {
         title: "Deck",
         markdown: "# Hi",
       },
-      "/api/community/pages/pg_cov_leak/state": {
-        pageId: "pg_cov_leak",
+      "/api/community/pages/pg_cov_leak/kv?meta=1": {
+        entries: {},
         title: "Clean",
         archiveAttachmentId: "att_ok",
-        state: {},
-        version: 0,
       },
       "/api/community/pages/sld_clean/doc": {
         type: "slides",

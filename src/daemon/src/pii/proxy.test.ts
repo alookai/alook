@@ -678,22 +678,22 @@ it("notifyOwnerOnBrokenPiiFilter strips trailing slashes, formats empty pluginId
   }
 });
 
-it("blocks secrets smuggled inside JSON object keys on PUT /api/community/pages/:id/state without forwarding upstream", async () => {
+it("blocks secrets in JSON object keys on POST /pages/:id/kv without forwarding upstream", async () => {
   const { proxy, a, seen } = await fixture();
   const secretKey = `sk_test_${"a".repeat(32)}`;
-  const res = await fetch(`${proxy.url}/api/community/pages/pg_1/state`, {
-    method: "PUT",
+  const res = await fetch(`${proxy.url}/api/community/pages/pg_1/kv`, {
+    method: "POST",
     headers: { authorization: `Bearer ${a.voucher}`, "content-type": "application/json" },
-    body: JSON.stringify({ baseVersion: 0, patch: { [secretKey]: true } }),
+    body: JSON.stringify({ op: "set", key: "data", value: { [secretKey]: true } }),
   });
   expect(res.status).toBe(422);
   expect(await res.json()).toMatchObject({ code: "PII_BLOCKED" });
   expect(seen).toHaveLength(0);
 
-  const clean = await fetch(`${proxy.url}/api/community/pages/pg_1/state`, {
-    method: "PUT",
+  const clean = await fetch(`${proxy.url}/api/community/pages/pg_1/kv`, {
+    method: "POST",
     headers: { authorization: `Bearer ${a.voucher}`, "content-type": "application/json" },
-    body: JSON.stringify({ baseVersion: 0, patch: { status: "approved" } }),
+    body: JSON.stringify({ op: "set", key: "status", value: "approved" }),
   });
   expect(clean.status).toBe(200);
   expect(seen).toHaveLength(1);
@@ -781,10 +781,10 @@ it("windows >16 KiB doc and JSON string payloads, guards writePiiError on closed
   expect(seen).toHaveLength(1);
 
   // Secret at end of >16 KiB JSON string value is also caught
-  const jsonBlocked = await fetch(`${proxy.url}/api/community/pages/pg_1/state`, {
-    method: "PUT",
+  const jsonBlocked = await fetch(`${proxy.url}/api/community/pages/pg_1/kv`, {
+    method: "POST",
     headers: { authorization: `Bearer ${a.voucher}`, "content-type": "application/json" },
-    body: JSON.stringify({ baseVersion: 0, patch: { notes: `${largeClean}\nContact leak2@example.com` } }),
+    body: JSON.stringify({ op: "set", key: "notes", value: `${largeClean}\nContact leak2@example.com` }),
   });
   expect(jsonBlocked.status).toBe(422);
   expect(await jsonBlocked.json()).toMatchObject({ code: "PII_BLOCKED" });
@@ -867,13 +867,13 @@ it("blocks PII inside mark.note on PUT /api/community/messages/:id/properties (v
   expect(seen).toHaveLength(1);
 });
 
-it("blocks numeric PII and key PII in filterPiiJsonStringsRequest (pages state) while allowing benign numbers", async () => {
+it("blocks numeric and key PII in filterPiiJsonStringsRequest (pages kv) while allowing benign numbers", async () => {
   const { proxy, a, seen } = await fixture();
-  const putState = (patch: Record<string, unknown>) =>
-    fetch(`${proxy.url}/api/community/pages/pg_1/state`, {
-      method: "PUT",
+  const putState = (value: Record<string, unknown>) =>
+    fetch(`${proxy.url}/api/community/pages/pg_1/kv`, {
+      method: "POST",
       headers: { authorization: `Bearer ${a.voucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ baseVersion: 0, patch }),
+      body: JSON.stringify({ op: "set", key: "data", value }),
     });
 
   // Numeric phone PII in JSON body is blocked with 422 PII_BLOCKED

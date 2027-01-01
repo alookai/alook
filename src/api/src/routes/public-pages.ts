@@ -12,7 +12,6 @@ import { issuePublicPageViewer, pageHostOrigin } from "@alook/shared/page-viewer
 import { checkRateLimit } from "../services/rate-limit"
 import { isProductionMode, resolveRateLimitIpKey } from "../services/request-security"
 import type { AppEnv } from "../types"
-import { parseStoredPageState } from "./pages-interactive"
 
 const PUBLIC_VIEWER_HEADERS = {
   "Cache-Control": "private, no-store",
@@ -26,18 +25,6 @@ const PUBLIC_DASHBOARD_HEADERS = {
 }
 
 export const publicPagesRoutes = new Hono<AppEnv>()
-  .get("/:token/state", async (c) => {
-    const parsed = AlookPagePublicTokenSchema.safeParse(c.req.param("token"))
-    if (!parsed.success) return Response.json({ error: "Page not found" }, { status: 404, headers: PUBLIC_VIEWER_HEADERS })
-    const rateKey = `public-ip:${await resolveRateLimitIpKey(c.req.raw, isProductionMode(c.env))}`
-    const rate = await checkRateLimit(c.env, "community:publicPageState", rateKey)
-    if (!rate.allowed) return Response.json({ error: "Too many requests" }, { status: 429, headers: { ...PUBLIC_VIEWER_HEADERS, "Retry-After": String(rate.retryAfterSec) } })
-    const db = getDb(c.env.DB)
-    const page = await queries.communityPage.getPageByPublicShareToken(db, parsed.data)
-    if (!page || !page.publicShareToken || page.type !== "page") return Response.json({ error: "Page not found" }, { status: 404, headers: PUBLIC_VIEWER_HEADERS })
-    const row = await queries.communityPage.getPageState(db, page.id)
-    return Response.json({ state: parseStoredPageState(row?.stateJson), version: row?.version ?? 0, updatedAt: row?.updatedAt ?? null }, { headers: PUBLIC_VIEWER_HEADERS })
-  })
   .get("/:token/dashboard", async (c) => {
     const parsed = AlookPagePublicTokenSchema.safeParse(c.req.param("token"))
     if (!parsed.success) return Response.json({ error: "Dashboard not found" }, { status: 404, headers: PUBLIC_VIEWER_HEADERS })

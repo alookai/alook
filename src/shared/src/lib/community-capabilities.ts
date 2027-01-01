@@ -32,13 +32,13 @@ export type ChannelPermissionOverrideRelation = (typeof CHANNEL_PERMISSION_OVERR
  * Server-level access modes (`read_write` | `read_only`) & 3-tier taxonomy (`AccessTier`):
  * - `read` (allowed under `read_only`): server/channel list, member, channel history,
  *   inbox pull, WS push, search, forward source read, attachment download,
- *   page read/list/state get, schedule list.
+ *   page read/list/kv get, schedule list.
  * - `self_state` (allowed under `read_only`): inbox ack, channel read cursor,
  *   personal notification prefs, server/channel/thread self-leave.
  * - `write` (blocked `403` under `read_only`): message send, message forward target,
  *   thread/forum post create, channel rename/delete, attachment upload, emoji, tag,
  *   mark (set/update/remove), pin, WS typing start, schedule create/update(incl. ack)/delete
- *   anchored to server, household Page/Doc/Slides/Dashboard/State/Cover/Asset/Archive mutations,
+ *   anchored to server, household Page/Doc/Slides/Dashboard/KV/Cover/Asset/Archive mutations,
  *   and governance writes.
  */
 export const ACCESS_MODES = ["read_write", "read_only"] as const

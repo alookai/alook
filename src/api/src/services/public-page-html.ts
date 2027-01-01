@@ -203,7 +203,6 @@ export function renderPublicPageResponse(input: ApiPublicPageHtmlInput): Respons
     var m=e.data;
     if(!frame||e.source!==frame.contentWindow||!cfg.contentOrigin||e.origin!==cfg.contentOrigin||!m||typeof m!=='object'||m.channel!==ch||typeof m.id!=='string')return;
     if(m.method==='init')return rp(m.id,true,${initReplyJs});${liveMsgJs}
-    if(m.method==='state.get')return void fetch(base+'/state',{credentials:'omit'}).then(function(r){if(!r.ok)throw 0;return r.json();}).then(function(d){rp(m.id,true,d);},function(){rp(m.id,false,{code:'LOAD_FAILED',message:'Could not load page data'});});
     rp(m.id,false,{code:'READ_ONLY',message:'This shared link is view only'});
   });
   if(frame){frame.addEventListener('load',reveal);}

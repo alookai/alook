@@ -30,7 +30,7 @@ export type { ExternalReplySendResponse, MailAccountsResponse, MailDraftCreateRe
 import { BotInitialMemorySchema } from "./bot-initial-memory";
 import type { DecisionCardInput } from "./decision-card";
 import type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./platform";
-import type { AlookDocPageKind, AlookDocPageResult, AlookDocUpdate, AlookPageEmbed, AlookPageStateServerApi } from "./page";
+import type { AlookDocPageKind, AlookDocPageResult, AlookDocUpdate, AlookPageEmbed, PageKvServerApi } from "./page";
 import type { ScheduleCreateRequest, ScheduleEvent, ScheduleListResponse, ScheduleUpdateRequest } from "./schedule";
 /**
  * Server API contract — shared agent ⇄ server boundary re-exported by
@@ -587,7 +587,7 @@ export interface FriendCard {
  * Channels are addressed by `ChannelRef` path strings (see `parseRef`/`formatRef`);
  * messages by channel + seq. No structured Target or message id crosses the wire.
  */
-export interface ServerApi extends MailServerApi, AlookPageStateServerApi {
+export interface ServerApi extends MailServerApi, PageKvServerApi {
   platformMachine?(req: PlatformMachineRequest): Promise<Record<string, unknown>>;
   platformFeedback?(req: BotFeedbackInput): Promise<Record<string, unknown>>;
   platformBot?(req: PlatformBotRequest): Promise<Record<string, unknown>>;

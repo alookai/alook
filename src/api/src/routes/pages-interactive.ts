@@ -1,42 +1,23 @@
 import {
-  ALOOK_PAGE_STATE_MAX_BYTES, AlookPageSendSchema, AlookPageSourceSchema, AlookPageStateWriteSchema,
-  PageStateDepthError, WS_EVENTS, applyJsonMergePatch, buildAlookPageNotificationPrompt, formatHandle,
-  readBoundedJsonRequest, sanitizePageStateRecord, utf8ByteLength,
+  AlookPageKvQuerySchema, AlookPageKvWriteSchema, AlookPageSendSchema, AlookPageSourceSchema,
+  buildAlookPageNotificationPrompt, formatHandle, readBoundedJsonRequest,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
-import { resolvePageCreatorBot, resolvePageInteractiveAccess, type DocAccessActor } from "@alook/shared/doc-storage"
+import {
+  authorizeHouseholdBotPageMutation, resolvePageCreatorBot, resolvePageInteractiveAccess, type DocAccessActor,
+} from "@alook/shared/doc-storage"
+import { proxyPageLiveKv } from "@alook/shared/page-viewer"
 import { Hono, type Context } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../middleware/auth"
 import { dispatchBotWebhookDelivery } from "../services/bot-webhook-crypto"
-import { getPrimaryDb } from "../services/db"
-import { fanOutToUsers, trackLifetime } from "../services/fanout"
+import { getDb, getPrimaryDb } from "../services/db"
 import { checkRateLimit } from "../services/rate-limit"
 import type { AppEnv } from "../types"
-import { makeFanoutDeps } from "./route-helpers"
 
 const NO_STORE = { "Cache-Control": "private, no-store" }
 const NOTIFY_UNAVAILABLE = "Notifications are unavailable on this page"
 const json = (body: unknown, status = 200, extra?: Record<string, string>) =>
   Response.json(body, { status, headers: extra ? { ...NO_STORE, ...extra } : NO_STORE })
-
-export function parseStoredPageState(raw: string | null | undefined): Record<string, unknown> {
-  if (!raw) return {}
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) return parsed as Record<string, unknown>
-  } catch {}
-  return {}
-}
-
-function conflictJson(pageId: string, latest: Awaited<ReturnType<typeof queries.communityPage.getPageState>>) {
-  const version = latest?.version ?? 0
-  return json({
-    error: "Page was updated by someone else",
-    code: "STATE_VERSION_CONFLICT" as const,
-    hint: `Re-read current state (version ${version}) with \`page state get --id ${pageId}\` (or inspect \`current\`), merge your changes, and retry with \`--base-version ${version}\`.`,
-    current: { state: parseStoredPageState(latest?.stateJson), version, updatedAt: latest?.updatedAt ?? null, updatedBy: latest?.updatedBy ?? null },
-  }, 409)
-}
 
 async function resolveInteractivePage(c: Context<AppEnv>, db: Database, actor: DocAccessActor) {
   const src = AlookPageSourceSchema.safeParse(Object.fromEntries(new URL(c.req.url).searchParams))
@@ -52,96 +33,89 @@ async function resolveInteractivePage(c: Context<AppEnv>, db: Database, actor: D
     : { error: json({ error: "Page not found" }, 404) }
 }
 
-function fanOutPageStateToBrowsers(
-  c: Context<AppEnv>,
-  db: Database,
-  page: { id: string; ownerUserId: string },
-  row: { version: number; updatedAt: string },
-) {
-  const deps = makeFanoutDeps(c, db)
-  trackLifetime(deps, (async () => {
-    const channelIds = await queries.communityPage.listPageLinkedChannelIds(
-      db,
-      page.id,
-      page.ownerUserId,
-      20,
-    )
-    const recipients = new Set<string>([page.ownerUserId])
-    if (channelIds.length > 0) {
-      const channelUsers = await queries.communityMembersResolver
-        .resolveChannelsContentRecipientUserIdsBatch(db, channelIds)
-        .catch(() => [] as string[])
-      for (const uid of channelUsers) recipients.add(uid)
-    }
-    const humanIds = (await queries.user.getUsersByIdsInternal(db, [...recipients]))
-      .filter((u) => !u.isBot && !u.deletedAt)
-      .map((u) => u.id)
-    if (humanIds.length > 0) {
-      await fanOutToUsers(deps, humanIds, {
-        type: WS_EVENTS.PAGE_STATE_UPDATED,
-        pageId: page.id,
-        version: row.version,
-        updatedAt: row.updatedAt,
-      })
-    }
-  })())
+async function forwardLiveKvResponse(
+  res: Response | null,
+  extraFields?: (status: number, body: Record<string, unknown>) => Record<string, unknown> | undefined,
+): Promise<Response> {
+  if (!res) return json({ error: "Page host unavailable" }, 503)
+  if (res.status === 401) {
+    await res.body?.cancel?.().catch(() => {})
+    return json({ error: "Page host unavailable" }, 503)
+  }
+  const retryAfter = res.headers.get("retry-after")
+  const extraHeaders = retryAfter ? { "Retry-After": retryAfter } : undefined
+  const raw = await res.json().catch(() => null)
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return json({ error: "Page host unavailable" }, res.status >= 500 ? res.status : 503, extraHeaders)
+  }
+  const body = raw as Record<string, unknown>
+  const added = extraFields?.(res.status, body)
+  return json(added ? { ...body, ...added } : body, res.status, extraHeaders)
 }
 
 export const pagesInteractiveRoutes = new Hono<AppEnv>()
+  // 1-release rolling-upgrade compat shim for v26.12.3101/3102 daemons' local PII gate
   .get("/:id/state", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
-    const db = getPrimaryDb(c.env.DB)
-    const res = await resolveInteractivePage(c, db, actor)
-    if ("error" in res) return res.error
-    const { page, canWrite, isHousehold } = res.access
-    const row = await queries.communityPage.getPageState(db, page.id)
+    if (actor.kind !== "bot") return json({ error: "Page not found" }, 404)
+    const page = await queries.communityPage.getOwnedPage(
+      getPrimaryDb(c.env.DB),
+      c.req.param("id")!,
+      actor.ownerUserId,
+    )
+    if (!page || page.type !== "page") return json({ error: "Page not found" }, 404)
     return json({
-      pageId: page.id,
-      title: page.title,
-      state: parseStoredPageState(row?.stateJson),
-      version: row?.version ?? 0,
-      updatedAt: row?.updatedAt ?? null,
-      updatedBy: row?.updatedBy ?? null,
-      canWrite,
-      ...(actor.kind === "bot" && isHousehold
-        ? { archiveAttachmentId: page.archiveAttachmentId }
-        : {}),
+      pageId: page.id, title: page.title, state: {}, version: 0, updatedAt: null, updatedBy: null,
+      canWrite: false, archiveAttachmentId: page.archiveAttachmentId,
     })
   })
-  .put("/:id/state", requireCommunityActor(), async (c) => {
+  .get("/:id/kv", requireCommunityActor(), async (c) => {
     const actor = c.get("actor")!
-    const rate = await checkRateLimit(c.env, "community:pageStateWrite", actor.userId)
-    if (!rate.allowed) return json({ error: "Too many updates" }, 429, { "Retry-After": String(rate.retryAfterSec) })
-    const raw = await readBoundedJsonRequest(c.req.raw, ALOOK_PAGE_STATE_MAX_BYTES + 4096)
-    const parsed = raw.ok ? AlookPageStateWriteSchema.safeParse(raw.value) : null
-    if (!parsed?.success) return json({ error: "Invalid state update" }, 400)
-
-    const db = getPrimaryDb(c.env.DB)
-    const res = await resolveInteractivePage(c, db, actor)
-    if ("error" in res) return res.error
-    const { page, canWrite } = res.access
-    if (!canWrite) return json({ error: res.access.writeDeniedError ?? "This page is view only" }, 403)
-
-    const currentRow = await queries.communityPage.getPageState(db, page.id)
-    if ((currentRow?.version ?? 0) !== parsed.data.baseVersion) return conflictJson(page.id, currentRow)
-
-    let nextState: Record<string, unknown>
-    try {
-      nextState = parsed.data.replace
-        ? sanitizePageStateRecord(parsed.data.state!)
-        : applyJsonMergePatch(parseStoredPageState(currentRow?.stateJson), parsed.data.patch!)
-    } catch (e) {
-      if (e instanceof PageStateDepthError) return json({ error: e.message }, 400)
-      throw e
+    const query = AlookPageKvQuerySchema.safeParse(Object.fromEntries(new URL(c.req.url).searchParams))
+    if (!query.success) return json({ error: "Invalid KV query" }, 400)
+    const pageId = c.req.param("id")!
+    const metaBot = query.data.meta === "1" && actor.kind === "bot"
+    const readDb = metaBot ? null : getDb(c.env.DB)
+    let page = readDb ? await queries.communityPage.getReadableResource(readDb, pageId, actor.userId) : null
+    if (!page) {
+      const primaryDb = getPrimaryDb(c.env.DB)
+      if (primaryDb !== readDb) {
+        page = await queries.communityPage.getReadableResource(primaryDb, pageId, actor.userId)
+      }
     }
-    const serialized = JSON.stringify(nextState)
-    if (utf8ByteLength(serialized) > ALOOK_PAGE_STATE_MAX_BYTES) return json({ error: "Page data exceeds 64 KiB limit" }, 400)
-    const written = await queries.communityPage.writePageStateCas(db, {
-      pageId: page.id, baseVersion: parsed.data.baseVersion, stateJson: serialized, updatedAt: new Date().toISOString(), updatedBy: actor.userId,
-    })
-    if (!written) return conflictJson(page.id, await queries.communityPage.getPageState(db, page.id))
-    fanOutPageStateToBrowsers(c, db, page, written)
-    return json({ pageId: page.id, state: nextState, version: written.version, updatedAt: written.updatedAt, updatedBy: written.updatedBy })
+    if (!page || page.type !== "page") return json({ error: "Page not found" }, 404)
+    const res = await proxyPageLiveKv(c.env, page.artifactId, { method: "GET", key: query.data.key })
+    const includeMeta = metaBot && actor.ownerUserId === page.ownerUserId
+    return forwardLiveKvResponse(
+      res,
+      includeMeta
+        ? (status, body) => (status === 200 || (status === 403 && body.code === "NOT_LIVE")
+            ? { title: page.title, archiveAttachmentId: page.archiveAttachmentId }
+            : undefined)
+        : undefined,
+    )
+  })
+  .post("/:id/kv", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
+    const ownerRateKey = actor.kind === "bot" ? actor.ownerUserId : actor.userId
+    const rate = await checkRateLimit(c.env, "community:pageStateWrite", ownerRateKey)
+    if (!rate.allowed) return json({ error: "Too many updates" }, 429, { "Retry-After": String(rate.retryAfterSec) })
+    const raw = await readBoundedJsonRequest(c.req.raw, 16_384)
+    const parsed = raw.ok ? AlookPageKvWriteSchema.safeParse(raw.value) : null
+    if (!parsed?.success) return json({ error: "Invalid KV payload" }, 400)
+    const db = getPrimaryDb(c.env.DB)
+    const page = await queries.communityPage.getReadableResource(db, c.req.param("id")!, actor.userId)
+    if (!page || page.type !== "page") return json({ error: "Page not found" }, 404)
+    const isOwnerHousehold = actor.kind === "human"
+      ? page.ownerUserId === actor.userId
+      : page.ownerUserId === actor.ownerUserId
+    if (!isOwnerHousehold) return json({ error: "Only the page owner can modify KV" }, 403)
+    if (actor.kind === "bot") {
+      const mutAuth = await authorizeHouseholdBotPageMutation(db, page.id, actor.userId)
+      if (!mutAuth.ok) return json({ error: mutAuth.error }, 403)
+    }
+    const res = await proxyPageLiveKv(c.env, page.artifactId, { method: "POST", body: parsed.data })
+    return forwardLiveKvResponse(res)
   })
   .post("/:id/send", requireHumanAuth(), async (c) => {
     const human = c.get("humanAuth")!
@@ -158,10 +132,7 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
     const bot = await resolvePageCreatorBot(db, res.access, human.userId)
     if (!bot) return json({ error: NOTIFY_UNAVAILABLE }, 403)
 
-    const [[actorUser], stateRow] = await Promise.all([
-      queries.user.getUsersByIdsInternal(db, [human.userId]),
-      queries.communityPage.getPageState(db, page.id),
-    ])
+    const [actorUser] = await queries.user.getUsersByIdsInternal(db, [human.userId])
     const actorHandle = actorUser ? `@${formatHandle(actorUser.name, actorUser.discriminator)}` : human.userId
     const enqueued = await queries.communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {
       ownerUserId: page.ownerUserId, botUserId: bot.id, sourceKind: "page", sourceId: page.id,
@@ -170,7 +141,7 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
       summary: `${actorHandle}: ${parsed.data.text}`.slice(0, 240), status: "pending", retentionLimit: 100,
       promptText: buildAlookPageNotificationPrompt({
         pageId: page.id, pageTitle: page.title, actorHandle,
-        isOwner: human.userId === page.ownerUserId, stateVersion: stateRow?.version ?? 0, text: parsed.data.text,
+        isOwner: human.userId === page.ownerUserId, text: parsed.data.text,
       }),
     })
     const dispatched = await dispatchBotWebhookDelivery(db, c.env, enqueued.event)

@@ -281,7 +281,8 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   const pageCommand = silentCommand(
     program,
     "page",
-    "preview, upload, read, write, manage shared state, list, or delete Alook Pages (Docs, Slides, Dashboards, and static HTML) (preview|upload|read|write|state|list|delete)",
+    "preview, upload, read, write, read/write live KV, list, or delete Alook Pages "
+    + "(Docs, Slides, Dashboards, and HTML) (preview|upload|read|write|kv|list|delete)",
   ).addHelpText(
     "after",
     "\nRun `page <subcommand> -h` for flags and schemas, or see @alook-rich-format.md for workflows.",
@@ -474,64 +475,106 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       printEnvelope({ success: await getApi().pageDelete({ id: String(id) }) });
     });
 
-  const stateCommand = silentCommand(pageCommand, "state", "read or update shared JSON state (<= 64 KiB) for an interactive Alook Page (get|set)")
-    .addHelpText("after", "\nConcurrency: writes require `--base-version <n>` from `page state get` (starts at 0). Updates push live to browsers and never wake bots.");
+  const kvCommand = silentCommand(
+    pageCommand,
+    "kv",
+    "read or mutate live KV state for an interactive Alook Page (get|set|inc|del)",
+  ).addHelpText(
+    "after",
+    "\nRequires a live Page (uses `window.alook.kv`). Updates push live to connected browsers and never wake bots.",
+  );
 
-  silentCommand(stateCommand, "get", "read the current shared JSON state and version of an Alook Page")
-    .option("--id <id>", "required Page id")
-    .addHelpText("after", '\nReturns: {"success":{"pageId":"<id>","state":{...},"version":0,"updatedAt":null,"updatedBy":null,"canWrite":true}}')
-    .action(async function (this: Command) {
-      const id = String(this.opts().id ?? "").trim();
-      if (!id) throw new CliError("page state get: --id is required");
-      const api = getApi();
-      if (!api.pageStateGet) throw new CliError("page state get: not supported by current API client");
-      printEnvelope({ success: await api.pageStateGet({ id }) });
-    });
+  const requireKvTarget = (cmd: string, opts: { id?: unknown; key?: unknown }) => {
+    const id = String(opts.id ?? "").trim();
+    const key = String(opts.key ?? "").trim();
+    if (!id) throw new CliError(`${cmd}: --id is required`);
+    if (!key) throw new CliError(`${cmd}: --key is required`);
+    const api = getApi();
+    if (!api.pageKvWrite) throw new CliError(`${cmd}: not supported by current API client`);
+    return { id, key, pageKvWrite: api.pageKvWrite };
+  };
 
-  silentCommand(stateCommand, "set", "update shared JSON state with optimistic CAS locking (--base-version)")
+  silentCommand(kvCommand, "get", "read all live KV entries or one key of an Alook Page")
     .option("--id <id>", "required Page id")
-    .option("--base-version <n>", "required current integer version from `page state get` (0 for first write)")
-    .option("--patch <json>", "inline JSON object to merge-patch (or full object with --replace); mutually exclusive with --file/--stdin")
-    .option("--file <path>", "UTF-8 JSON object file (<= 64 KiB)")
-    .option("--stdin", "read UTF-8 JSON object from piped stdin (<= 64 KiB)")
-    .option("--replace", "replace entire state object instead of RFC 7396 merge-patching (null deletes keys)")
-    .addHelpText("after", [
-      "",
-      'Returns: {"success":{"pageId":"<id>","state":{...},"version":1,"updatedAt":"...","updatedBy":"..."}}',
-      'Conflict (409 STATE_VERSION_CONFLICT): returns `code`, `hint`, and `current` (`current.version`, `current.state`); merge and retry with `--base-version <current.version>`.',
-    ].join("\n"))
+    .option("--key <key>", "optional KV key (omit to read all entries)")
+    .addHelpText("after", '\nReturns: {"success":{"entries":{...}}} or {"success":{"key":"<k>","value":...}}')
     .action(async function (this: Command) {
       const opts = this.opts();
       const id = String(opts.id ?? "").trim();
-      if (!id) throw new CliError("page state set: --id is required");
-      const baseVersion = Number(opts.baseVersion);
-      if (!Number.isInteger(baseVersion) || baseVersion < 0) throw new CliError("page state set: --base-version must be a non-negative integer");
-      const rawPatch = typeof opts.patch === "string" ? opts.patch : undefined;
+      if (!id) throw new CliError("page kv get: --id is required");
+      const key = typeof opts.key === "string" ? opts.key.trim() : undefined;
+      if (opts.key !== undefined && !key) throw new CliError("page kv get: --key must be non-empty");
+      const api = getApi();
+      if (!api.pageKvGet) throw new CliError("page kv get: not supported by current API client");
+      printEnvelope({ success: await api.pageKvGet({ id, ...(key !== undefined ? { key } : {}) }) });
+    });
+
+  silentCommand(kvCommand, "set", "set a live KV key to a JSON value (<= 4 KiB)")
+    .option("--id <id>", "required Page id")
+    .option("--key <key>", "required KV key")
+    .option("--value <json>", "inline JSON value (mutually exclusive with --file/--stdin)")
+    .option("--file <path>", "UTF-8 JSON value file (<= 4 KiB)")
+    .option("--stdin", "read UTF-8 JSON value from piped stdin (<= 4 KiB)")
+    .addHelpText(
+      "after",
+      '\nReturns: {"success":{"key":"<k>","value":...}}\n'
+      + 'Example: $ALOOK_CLI page kv set --id <id> --key status --value \'{"done":true}\'',
+    )
+    .action(async function (this: Command) {
+      const opts = this.opts();
+      const { id, key, pageKvWrite } = requireKvTarget("page kv set", opts);
+      const rawVal = typeof opts.value === "string" ? opts.value : undefined;
       const filePath = typeof opts.file === "string" && opts.file.trim() ? opts.file : undefined;
-      if ([Boolean(rawPatch), Boolean(filePath), Boolean(opts.stdin)].filter(Boolean).length !== 1) {
-        throw new CliError("page state set: pass exactly one of --patch <json>, --file <path>, or --stdin");
+      if ([rawVal !== undefined, Boolean(filePath), Boolean(opts.stdin)].filter(Boolean).length !== 1) {
+        throw new CliError("page kv set: pass exactly one of --value <json>, --file <path>, or --stdin");
       }
-      const { ALOOK_PAGE_STATE_MAX_BYTES } = await import("@alook/shared");
-      const rawJson = rawPatch ?? (await readLiteralInput({
-        command: "page state set",
+      const { ALOOK_PAGE_KV_MAX_VALUE_BYTES } = await import("@alook/shared");
+      if (rawVal !== undefined && Buffer.byteLength(rawVal, "utf8") > ALOOK_PAGE_KV_MAX_VALUE_BYTES) {
+        throw new CliError(`page kv set: --value exceeds ${ALOOK_PAGE_KV_MAX_VALUE_BYTES} byte limit`);
+      }
+      const rawJson = rawVal ?? (await readLiteralInput({
+        command: "page kv set",
         stdinSelected: Boolean(opts.stdin),
         stdin,
         filePath,
         fileOption: "--file",
-        maxBytes: ALOOK_PAGE_STATE_MAX_BYTES,
+        maxBytes: ALOOK_PAGE_KV_MAX_VALUE_BYTES,
         strictUtf8: true,
         utf8ErrorLabel: "valid UTF-8 JSON",
       })) ?? "";
-      let parsed: unknown;
+      let value: unknown;
       try {
-        parsed = JSON.parse(rawJson);
+        value = JSON.parse(rawJson);
       } catch {
-        throw new CliError("page state set: payload must be valid JSON");
+        throw new CliError("page kv set: value must be valid JSON");
       }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new CliError("page state set: payload must be a JSON object");
-      const api = getApi();
-      if (!api.pageStateSet) throw new CliError("page state set: not supported by current API client");
-      const data = parsed as Record<string, unknown>;
-      printEnvelope({ success: await api.pageStateSet({ id, baseVersion, ...(opts.replace ? { state: data, replace: true } : { patch: data }) }) });
+      printEnvelope({ success: await pageKvWrite({ id, op: "set", key, value }) });
+    });
+
+  silentCommand(kvCommand, "inc", "atomically increment a numeric live KV key")
+    .option("--id <id>", "required Page id")
+    .option("--key <key>", "required KV key")
+    .option("--delta <n>", "numeric delta (default 1)")
+    .addHelpText("after", '\nReturns: {"success":{"key":"<k>","value":...}}')
+    .action(async function (this: Command) {
+      const opts = this.opts();
+      const { id, key, pageKvWrite } = requireKvTarget("page kv inc", opts);
+      const rawDelta = opts.delta === undefined ? undefined : String(opts.delta).trim();
+      const delta = rawDelta === undefined ? undefined : (rawDelta === "" ? Number.NaN : Number(rawDelta));
+      if (delta !== undefined && !Number.isFinite(delta)) {
+        throw new CliError("page kv inc: --delta must be a finite number");
+      }
+      printEnvelope({
+        success: await pageKvWrite({ id, op: "inc", key, ...(delta !== undefined ? { delta } : {}) }),
+      });
+    });
+
+  silentCommand(kvCommand, "del", "delete a live KV key")
+    .option("--id <id>", "required Page id")
+    .option("--key <key>", "required KV key")
+    .addHelpText("after", '\nReturns: {"success":{"key":"<k>","deleted":true}}')
+    .action(async function (this: Command) {
+      const { id, key, pageKvWrite } = requireKvTarget("page kv del", this.opts());
+      printEnvelope({ success: await pageKvWrite({ id, op: "del", key }) });
     });
 }

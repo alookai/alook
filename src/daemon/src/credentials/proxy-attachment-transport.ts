@@ -1,6 +1,5 @@
 import {
   ALOOK_DOC_MAX_BYTES,
-  ALOOK_PAGE_STATE_MAX_BYTES,
   PAGE_COVER_MAX_BYTES,
   parseForwardMessageRefs,
 } from "@alook/shared";
@@ -36,7 +35,7 @@ const SELF_UPLOAD_MULTIPART_OVERHEAD_BYTES = 256 * 1024;
 const MAX_LOCAL_IM_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const DEFAULT_UPSTREAM_FETCH_MAX_BYTES = 2 * 1024 * 1024;
 const DOC_SCAN_MAX_BYTES = 2 * ALOOK_DOC_MAX_BYTES + 256 * 1024;
-const STATE_SCAN_MAX_BYTES = 2 * ALOOK_PAGE_STATE_MAX_BYTES + 16 * 1024;
+const KV_SCAN_MAX_BYTES = 512 * 1024 + 16 * 1024;
 const FORWARD_MESSAGE_SCAN_MAX_BYTES = 256 * 1024;
 const SLIDE_ASSET_SCAN_MAX_BYTES = 5 * 1024 * 1024;
 const SLIDE_ASSET_SCAN_MAX_COUNT = 200;
@@ -339,8 +338,13 @@ async function readJsonObject(res: UpstreamFetchResponse): Promise<Record<string
 }
 
 async function fetchPageUpstream(
-  p: PageGateParams, pathname: string, maxBytes: number, label: string, allow404 = false,
-): Promise<{ ok: true; res: UpstreamFetchResponse | null } | PageFetchFail> {
+  p: PageGateParams,
+  pathname: string,
+  maxBytes: number,
+  label: string,
+  allow404 = false,
+  allowNotLive = false,
+): Promise<{ ok: true; res: UpstreamFetchResponse | null; notLiveData?: Record<string, unknown> } | PageFetchFail> {
   const timeout = AbortSignal.timeout(p.timeoutMs);
   let res: UpstreamFetchResponse;
   try {
@@ -363,6 +367,9 @@ async function fetchPageUpstream(
   if (res.ok) return { ok: true, res };
   if (allow404 && res.status === 404) return { ok: true, res: null };
   const obj = await readJsonObject(res);
+  if (allowNotLive && res.status === 403 && obj?.code === "NOT_LIVE") {
+    return { ok: true, res: null, notLiveData: obj };
+  }
   const error = typeof obj?.error === "string" && obj.error ? obj.error : `${label} unavailable (HTTP ${res.status})`;
   const code = typeof obj?.code === "string" && obj.code ? obj.code : undefined;
   const hint = typeof obj?.hint === "string" && obj.hint ? obj.hint : undefined;
@@ -371,10 +378,11 @@ async function fetchPageUpstream(
 }
 
 async function fetchPageJson(
-  p: PageGateParams, pathname: string, maxBytes: number, label: string,
+  p: PageGateParams, pathname: string, maxBytes: number, label: string, allowNotLive = false,
 ): Promise<{ ok: true; data: Record<string, unknown> } | PageFetchFail> {
-  const fetched = await fetchPageUpstream(p, pathname, maxBytes, label);
+  const fetched = await fetchPageUpstream(p, pathname, maxBytes, label, false, allowNotLive);
   if (!fetched.ok) return fetched;
+  if (fetched.notLiveData) return { ok: true, data: fetched.notLiveData };
   const obj = await readJsonObject(fetched.res!);
   return obj ? { ok: true, data: obj } : failFetch(502, `${label} returned invalid JSON`);
 }
@@ -496,9 +504,9 @@ export async function resolveAndScanReferencedPage(p: PageGateParams): Promise<R
   }
   if (docRes.status !== 404) return docRes;
 
-  const stateRes = await fetchPageJson(p, `${base}/state`, STATE_SCAN_MAX_BYTES, `Page state (${pageId})`);
-  if (!stateRes.ok) return stateRes.status === 404 ? failFetch(404, "Page not found") : stateRes;
-  const rawArchive = stateRes.data.archiveAttachmentId;
+  const kvRes = await fetchPageJson(p, `${base}/kv?meta=1`, KV_SCAN_MAX_BYTES, `Page KV (${pageId})`, true);
+  if (!kvRes.ok) return kvRes.status === 404 ? failFetch(404, "Page not found") : kvRes;
+  const rawArchive = kvRes.data.archiveAttachmentId;
   const archiveId = typeof rawArchive === "string" ? rawArchive.trim() : "";
   if (!archiveId) {
     return unscannablePage(
@@ -507,9 +515,9 @@ export async function resolveAndScanReferencedPage(p: PageGateParams): Promise<R
     );
   }
   try {
-    const { title, state } = stateRes.data;
+    const { title, entries } = kvRes.data;
     if (typeof title === "string" && title.length > 0) await checkTextsForPii(piiProxy, reg.agentId, [title]);
-    if (state !== undefined && state !== null) await checkJsonValueForPii(piiProxy, reg.agentId, state);
+    if (entries !== undefined && entries !== null) await checkJsonValueForPii(piiProxy, reg.agentId, entries);
   } catch (error) {
     return { ok: false, kind: "pii", error };
   }

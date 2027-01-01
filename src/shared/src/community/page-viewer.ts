@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto"
+import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import { queries, type Database } from "../db/exports"
 import { resolvePageCreatorBot, resolvePageDelegation } from "./doc-storage"
 
@@ -347,5 +347,62 @@ export async function invalidatePageHostAccess(
     return response.ok
   } catch {
     return false
+  }
+}
+
+function signMemberLiveTicket(secret: string, artifactId: string, nowMs = Date.now()): string {
+  const encoded = Buffer.from(
+    JSON.stringify({ a: artifactId, s: "member", e: nowMs + 60_000 }),
+    "utf8",
+  ).toString("base64url")
+  const sig = createHmac("sha256", secret).update(`live:${encoded}`).digest("base64url")
+  return `${encoded}.${sig}`
+}
+
+function liveContentOriginForArtifact(pageOrigin: string, artifactId: string): string {
+  const hostLabel = artifactId.replace("_", "-")
+  const parsed = new URL(pageOrigin)
+  if (isLoopbackHostname(parsed.hostname)) {
+    return `${parsed.protocol}//${hostLabel}.localhost${parsed.port ? `:${parsed.port}` : ""}`
+  }
+  return `https://${hostLabel}.${parsed.host}`
+}
+
+export async function proxyPageLiveKv(
+  env: PageHostEnv,
+  artifactId: string,
+  input: { method: "GET"; key?: string } | { method: "POST"; body: unknown },
+): Promise<Response | null> {
+  const origin = pageHostOrigin(env.ALOOK_PAGE_ORIGIN)
+  if (!origin || !env.ALOOK_PAGE_SERVICE_KEY || Buffer.byteLength(env.ALOOK_PAGE_SERVICE_KEY) < 32) {
+    return null
+  }
+  const isDev = (env.NODE_ENV ?? process.env.NODE_ENV) === "development"
+  if (!env.ALOOK_PAGE_HOST && !isDev) return null
+  const contentOrigin = liveContentOriginForArtifact(origin, artifactId)
+  const path = input.method === "GET" && input.key !== undefined
+    ? `/_alook/live/kv?k=${encodeURIComponent(input.key)}`
+    : "/_alook/live/kv"
+  const ticket = signMemberLiveTicket(env.ALOOK_PAGE_SERVICE_KEY, artifactId)
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${ticket}`,
+    origin: contentOrigin,
+    ...(input.method === "POST" ? { "content-type": "application/json" } : {}),
+  }
+  try {
+    return await fetchPageHost(
+      env.ALOOK_PAGE_HOST,
+      contentOrigin,
+      path,
+      {
+        method: input.method,
+        headers,
+        ...(input.method === "POST" ? { body: JSON.stringify(input.body) } : {}),
+        signal: AbortSignal.timeout(5_000),
+      },
+      env.NODE_ENV,
+    )
+  } catch {
+    return null
   }
 }

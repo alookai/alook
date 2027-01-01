@@ -6,18 +6,14 @@ import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
 import {
   fetchPageViewerToken,
-  subscribePageStateUpdated,
   type PageViewerIdentity,
   type PageViewerTokenResponse,
 } from "@/lib/community/media/open-artifact"
-import { ApiError, isAbortError } from "@/lib/errors"
+import { isAbortError } from "@/lib/errors"
 
 const CH = "alook-page-v1"
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
-type Snap = { state: Record<string, unknown>; version: number; updatedAt: string | null }
 export interface PendingPageSend { reqId: string; text: string; pageId: string }
-
-const snap = (s: Snap): Snap => ({ state: s.state, version: s.version, updatedAt: s.updatedAt })
 
 export function usePageInteractiveBridge(opts: {
   iframeRef: React.RefObject<HTMLIFrameElement | null>
@@ -47,7 +43,6 @@ export function usePageInteractiveBridge(opts: {
   } = opts
   const [pendingState, setPendingState] = useState<PendingPageSend | null>(null)
   const [sending, setSending] = useState(false)
-  const lastVerRef = useRef(-1)
   const pendingRef = useRef<PendingPageSend | null>(null)
   const sendingRef = useRef(false)
   const initMetaRef = useRef({ isLive, liveTicket, viewer })
@@ -75,7 +70,6 @@ export function usePageInteractiveBridge(opts: {
     }
     if (!enabled || !pageId || !allowedOrigin) {
       cancelStale()
-      lastVerRef.current = -1
       return
     }
     const ticketController = new AbortController()
@@ -84,19 +78,6 @@ export function usePageInteractiveBridge(opts: {
     }
     const err = (id: string, code: string, message: string, extra?: Record<string, unknown>) => {
       if (!ticketController.signal.aborted) post({ id, ok: false, error: { code, message, ...extra } })
-    }
-    const getState = () => webSdk.pages.getState<Snap>(pageId, sourceMessageId)
-    const accept = (id: string, s: Snap) => {
-      lastVerRef.current = Math.max(lastVerRef.current, s.version)
-      ok(id, snap(s))
-    }
-    const resyncState = () => {
-      if (lastVerRef.current < 0) return
-      void getState().then((s) => {
-        if (s.version <= lastVerRef.current) return
-        lastVerRef.current = s.version
-        post({ event: "state.changed", data: snap(s) })
-      }).catch(() => {})
     }
 
     const onMessage = (event: MessageEvent) => {
@@ -150,35 +131,6 @@ export function usePageInteractiveBridge(opts: {
         )
         return
       }
-      if (msg.method === "state.get") {
-        void getState().then(
-          (s) => accept(id, s),
-          () => err(id, "LOAD_FAILED", m.community_pages_bridge_load_data_error()),
-        )
-        return
-      }
-      if (msg.method === "state.set") {
-        if (!canWrite) return err(id, "FORBIDDEN", m.community_pages_bridge_view_only())
-        const baseVersion = typeof params.baseVersion === "number" ? params.baseVersion : -1
-        if (!Number.isInteger(baseVersion) || baseVersion < 0) {
-          return err(id, "INVALID_ARGUMENT", m.community_pages_bridge_invalid_version())
-        }
-        const body = params.replace === true
-          ? { baseVersion, replace: true, ...(isRec(params.state) ? { state: params.state } : {}) }
-          : { baseVersion, ...(isRec(params.patch) ? { patch: params.patch } : {}) }
-        void webSdk.pages.updateState<Snap>(pageId, body, sourceMessageId).then(
-          (s) => accept(id, s),
-          async (e: unknown) => {
-            if (e instanceof ApiError && e.status === 409) {
-              const latest = await getState().catch(() => null)
-              if (latest) lastVerRef.current = Math.max(lastVerRef.current, latest.version)
-              return err(id, "CONFLICT", e.message, latest ? { current: snap(latest) } : undefined)
-            }
-            err(id, "SAVE_FAILED", e instanceof Error ? e.message : m.community_pages_bridge_save_error())
-          },
-        )
-        return
-      }
       if (msg.method === "send") {
         if (!canSend) return err(id, "FORBIDDEN", m.community_pages_bridge_send_unavailable())
         const text = typeof params.text === "string" ? params.text.trim() : ""
@@ -190,20 +142,11 @@ export function usePageInteractiveBridge(opts: {
       err(id, "UNKNOWN_METHOD", m.community_pages_bridge_unsupported_action())
     }
 
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") resyncState()
-    }
-    const unsub = subscribePageStateUpdated((ev) => {
-      if (ev === null || (ev.pageId === pageId && ev.version > lastVerRef.current)) resyncState()
-    })
     window.addEventListener("message", onMessage)
-    document.addEventListener("visibilitychange", onVisibility)
     return () => {
       ticketController.abort()
       inFlightTicketRef.current = null
-      unsub()
       window.removeEventListener("message", onMessage)
-      document.removeEventListener("visibilitychange", onVisibility)
       cancelStale()
     }
   }, [

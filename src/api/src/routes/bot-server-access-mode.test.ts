@@ -119,6 +119,21 @@ function makeEnv(): { env: ApiEnv; wsRequests: Array<{ url: string; body: unknow
         return Response.json({ ok: true, sent: 1 })
       }),
     } as unknown as Fetcher,
+    ALOOK_PAGE_HOST: {
+      fetch: vi.fn(async (req: Request) => {
+        const url = new URL(req.url)
+        if (url.pathname === "/_alook/live/kv" && req.method === "GET") {
+          return Response.json({ entries: {} })
+        }
+        if (url.pathname === "/_alook/live/kv" && req.method === "POST") {
+          const body = (await req.json()) as { key?: string; value?: unknown }
+          return Response.json({ key: body.key ?? "", value: body.value ?? null })
+        }
+        return Response.json({ error: "Not found" }, { status: 404 })
+      }),
+    } as unknown as Fetcher,
+    ALOOK_PAGE_ORIGIN: "https://page.alook.ai",
+    ALOOK_PAGE_SERVICE_KEY: "bot-server-access-mode-page-key-32b",
     BETTER_AUTH_SECRET: SECRET,
   } as ApiEnv
   return { env, wsRequests }
@@ -325,10 +340,10 @@ function makeCallers(env: ApiEnv, tokens: { roToken: string; rwToken: string }) 
 /**
  * Explicit Read vs Write API Classification Matrix (2-state `read_write` | `read_only`):
  * - Read (200 under `read_only`): server/channel list, member, channel history, inbox pull & ack,
- *   search, forward source read, attachment download, page read/list/state get, schedule list.
+ *   search, forward source read, attachment download, page read/list/kv get, schedule list.
  * - Write (403 under `read_only`): message send, message forward target, thread/forum post create,
  *   channel rename, emoji, tag, mark (set/update/remove), schedule create/update(incl. ack)/delete
- *   anchored to server, household Page/Doc/Slides/Dashboard/State/Cover/Asset/Archive mutations,
+ *   anchored to server, household Page/Doc/Slides/Dashboard/KV/Cover/Asset/Archive mutations,
  *   attachment upload into server.
  */
 describe("bot server 2-state access mode end-to-end Read vs Write API matrix", () => {
@@ -363,7 +378,7 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
       "/api/community/channels/resolve/attachments/att_open",
       "/api/community/pages",
       "/api/community/pages/pg_doc/doc",
-      "/api/community/pages/pg_app/state",
+      "/api/community/pages/pg_app/kv",
       "/api/community/schedule/events",
     ]) {
       expect((await callRo("GET", path)).status).toBe(200)
@@ -485,7 +500,7 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
     ).toBe(403)
     expect((await callRo("DELETE", "/api/community/schedule/events/ev_ro_orphan")).status).toBe(204)
 
-    // Household Page/Doc/Slides/Dashboard/State/Cover/Asset/Archive mutations blocked
+    // Household Page/Doc/Slides/Dashboard/KV/Cover/Asset/Archive mutations blocked
     await expectRoBlocked("PUT", "/api/community/pages/pg_doc/doc", {
       title: "Blocked",
       markdown: "# nope",
@@ -496,9 +511,10 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
       markdown: "# nope",
       ifMatch: "v1",
     })
-    await expectRoBlocked("PUT", "/api/community/pages/pg_app/state", {
-      baseVersion: 0,
-      patch: { count: 1 },
+    await expectRoBlocked("POST", "/api/community/pages/pg_app/kv", {
+      op: "set",
+      key: "count",
+      value: 1,
     })
     await expectRoBlocked("POST", "/api/community/pages/pg_slides/assets")
     await expectRoBlocked("PUT", "/api/community/pages/pg_app", {
@@ -532,14 +548,16 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
         ('msg_dm_dual', 'pg_app'),
         ('msg_open_1', 'page_selfpub');
     `)
-    // (a) Dual-linked DM + read_only Server S1: state, archive, cover, delete all 403
-    await expectRoBlocked("PUT", "/api/community/pages/pg_app/state", {
-      baseVersion: 0,
-      patch: { escalated: true },
+    // (a) Dual-linked DM + read_only Server S1: kv, archive, cover, delete all 403
+    await expectRoBlocked("POST", "/api/community/pages/pg_app/kv", {
+      op: "set",
+      key: "escalated",
+      value: true,
     })
-    await expectRoBlocked("PUT", "/api/community/pages/pg_app/state?sourceMessageId=msg_dm_dual", {
-      baseVersion: 0,
-      patch: { escalated: true },
+    await expectRoBlocked("POST", "/api/community/pages/pg_app/kv?sourceMessageId=msg_dm_dual", {
+      op: "set",
+      key: "escalated",
+      value: true,
     })
     await expectRoBlocked("PUT", "/api/community/pages/pg_app/cover")
     await expectRoBlocked("DELETE", "/api/community/pages/pg_app")
@@ -679,7 +697,7 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
         (await callRw("DELETE", `/api/community/schedule/events/${openSchedId}`)).status,
       ).toBe(204)
 
-      // Household read_write bot retains Doc/State/Delete on Pages linked to read-restricted channels
+      // Household read_write bot retains Doc/KV/Delete on Pages linked to read-restricted channels
       expect(
         (
           await callRw("PUT", "/api/community/pages/pg_adm_doc/doc", {
@@ -691,9 +709,10 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
       ).toBe(200)
       expect(
         (
-          await callRw("PUT", "/api/community/pages/pg_ro_app/state", {
-            baseVersion: 0,
-            patch: { ready: true },
+          await callRw("POST", "/api/community/pages/pg_ro_app/kv", {
+            op: "set",
+            key: "ready",
+            value: true,
           })
         ).status,
       ).toBe(200)
@@ -823,18 +842,8 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
       expect((await sendPage("pg_rw_open", "msg_open_1", "muted")).status).toBe(403)
       store.sqlite.prepare("DELETE FROM community_notification_setting WHERE id = 'ns_rw_none'").run()
 
-      // 2. Archived channel & archived parent thread block PUT /state, PUT /doc, and POST /send for external member
+      // 2. Archived channel & archived parent thread block PUT /doc and POST /send for external member
       for (const srcId of ["msg_arch_1", "msg_th_arch_1"]) {
-        expect(
-          (
-            await callHuman(
-              "tok-member",
-              "PUT",
-              `/api/community/pages/pg_rw_open/state?sourceMessageId=${srcId}`,
-              { baseVersion: 0, patch: { hacked: true } },
-            )
-          ).status,
-        ).toBe(403)
         expect((await sendPage("pg_rw_open", srcId, "wake archived")).status).toBe(403)
       }
       expect(
