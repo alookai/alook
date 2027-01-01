@@ -28,6 +28,7 @@ import {
   resolveUpstreamTimeoutMs,
 } from "./proxy-attachment-transport.js";
 import { joinPath, parseValidCursors, writeJson } from "./proxy-body-helpers.js";
+import { hasProxyOpTelemetry, tagProxyOpErrorCode } from "./proxy-op-telemetry.js";
 import {
   handleInboxPullOrAckResponse,
   type InboxPullObservationFailure,
@@ -283,6 +284,11 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       }
     });
   }
+  if (isCommunitySend && hasProxyOpTelemetry(res)) {
+    responseTransforms.push((ctx) => {
+      if (ctx.body.state === "blocked") tagProxyOpErrorCode(res, "channel_not_aligned");
+    });
+  }
   if (declaredResponseTransforms.includes("ingestLocalWakes") && selfMachineId && wakeIngress) {
     responseTransforms.push(createIngestLocalWakesTransform({ wakeIngress, recordLocalWakeError }));
   }
@@ -394,6 +400,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   let responded = false;
   let upstreamRes: http.IncomingMessage | undefined;
   const releaseInFlightPull = isInboxPull ? pullSendAlignmentGuard.beginInboxPull(actorKey) : null;
+  // Keep telemetry target="cloud": fallback still paid the cloud roundtrip latency.
   const tryWriteLocalInboxFallback = (beforeWrite?: () => void): boolean => {
     if (!isInboxPull || !appendLocalInboxPull || requestHasAckCursors) return false;
     const localFallback = appendLocalInboxPull(0);
@@ -426,7 +433,10 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
       upstreamRes = res_;
       const destroyResIfIncomplete = () => {
         releaseInFlightPull?.();
-        if (!res_.complete) res.destroy();
+        if (!res_.complete && !res.destroyed) {
+          tagProxyOpErrorCode(res, "upstream_error");
+          res.destroy();
+        }
       };
       res_.on("error", destroyResIfIncomplete);
       res_.on("close", destroyResIfIncomplete);
@@ -511,9 +521,10 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   upstreamReq.setTimeout(upstreamTimeoutMs, () => {
     if (responded) {
       releaseInFlightPull?.();
+      tagProxyOpErrorCode(res, "upstream_timeout");
+      res.destroy();
       upstreamReq.destroy();
       upstreamRes?.destroy();
-      res.destroy();
       return;
     }
     responded = true;

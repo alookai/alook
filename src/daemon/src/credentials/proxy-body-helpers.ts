@@ -3,6 +3,7 @@ import * as path from "path";
 import { URL } from "url";
 import type { Cursor, InboxPullResponse } from "../server/contract.js";
 import type { CachedSelfUploadAttachment } from "../daemon/local-self-upload-cache.js";
+import { tagProxyOpErrorCode } from "./proxy-op-telemetry.js";
 
 type BoundedRawBodyResult = { ok: true; body: Buffer } | { ok: false; reason: "too_large" | "aborted" };
 
@@ -15,6 +16,10 @@ export class LocalHttpError extends Error {
 
 export function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
   if (res.destroyed || res.writableEnded || res.headersSent) return;
+  if (status >= 400 && body && typeof body === "object" && !Array.isArray(body)) {
+    const code = (body as { code?: unknown }).code;
+    if (typeof code === "string") tagProxyOpErrorCode(res, code);
+  }
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
 }

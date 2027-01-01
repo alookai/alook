@@ -103,6 +103,22 @@ export const DAEMON_CLONE_LIFECYCLE_ERROR_CODES = [
 export type DaemonCloneLifecycleTarget = (typeof DAEMON_CLONE_LIFECYCLE_TARGETS)[number]
 export type DaemonCloneLifecycleErrorCode = (typeof DAEMON_CLONE_LIFECYCLE_ERROR_CODES)[number]
 
+export const DAEMON_INBOX_PULL_EVENT = "daemon.inbox_pull" as const
+export const DAEMON_MESSAGE_SEND_EVENT = "daemon.message_send" as const
+export const DAEMON_PROXY_OP_SURFACES = ["main", "clone"] as const
+export const DAEMON_INBOX_PULL_TARGETS = ["cloud", "local"] as const
+export const DAEMON_MESSAGE_SEND_TARGETS = ["community", "forward", "external", "local"] as const
+export const DAEMON_PROXY_OP_ERROR_CODES = [
+  "pii_blocked", "pii_plugin_timeout", "pii_plugin_failed", "pii_unavailable",
+  "channel_not_aligned", "owner_auth_verify_failed", "upstream_timeout", "upstream_error",
+  "clone_denied", "dm_forward_forbidden", "rate_limited", "auth_failed",
+  "http_4xx", "http_5xx", "client_aborted", "internal_error",
+] as const
+export type DaemonProxyOpSurface = (typeof DAEMON_PROXY_OP_SURFACES)[number]
+export type DaemonInboxPullTarget = (typeof DAEMON_INBOX_PULL_TARGETS)[number]
+export type DaemonMessageSendTarget = (typeof DAEMON_MESSAGE_SEND_TARGETS)[number]
+export type DaemonProxyOpErrorCode = (typeof DAEMON_PROXY_OP_ERROR_CODES)[number]
+
 export type AnalyticsEventKind = (typeof ANALYTICS_EVENT_KINDS)[number]
 export type AnalyticsEventOutcome = (typeof ANALYTICS_EVENT_OUTCOMES)[number]
 export type AnalyticsClientType = (typeof ANALYTICS_CLIENT_TYPES)[number]
@@ -370,6 +386,16 @@ export function parseAnalyticsEvent(
     const okSurface = (DAEMON_CLONE_LIFECYCLE_SURFACES as readonly string[]).includes(surface)
     const okTarget = (DAEMON_CLONE_LIFECYCLE_TARGETS as readonly string[]).includes(target)
     const okErr = (DAEMON_CLONE_LIFECYCLE_ERROR_CODES as readonly string[]).includes(errorCode)
+    if (r.kind !== "operation" || !okSurface || !okTarget || outcome === "" || !okErr) return null
+  } else if (r.name === DAEMON_INBOX_PULL_EVENT || r.name === DAEMON_MESSAGE_SEND_EVENT) {
+    const okSurface = (DAEMON_PROXY_OP_SURFACES as readonly string[]).includes(surface)
+    const targets = r.name === DAEMON_INBOX_PULL_EVENT
+      ? DAEMON_INBOX_PULL_TARGETS
+      : DAEMON_MESSAGE_SEND_TARGETS
+    const okTarget = (targets as readonly string[]).includes(target)
+    const okErr = outcome === "ok"
+      ? errorCode === ""
+      : (DAEMON_PROXY_OP_ERROR_CODES as readonly string[]).includes(errorCode)
     if (r.kind !== "operation" || !okSurface || !okTarget || outcome === "" || !okErr) return null
   }
 

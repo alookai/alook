@@ -13,6 +13,7 @@ import {
   writeJson,
 } from "./proxy-body-helpers.js";
 import type { CapabilityResolver } from "./proxy-types.js";
+import { beginProxyOpTelemetry } from "./proxy-op-telemetry.js";
 import type { LocalityPredicateContext, MatchedProxyRoute } from "./route-policy.js";
 
 export type LocalRouteResult = { status: number; body: unknown } | { handled: true };
@@ -151,6 +152,7 @@ export class LocalCapabilityHost {
     const verdict = this.opts.broker.check(req.headers["authorization"]);
     if (!verdict.ok) return deny(verdict.status, { error: verdict.error, code: verdict.code });
     const reg = verdict.reg;
+    beginProxyOpTelemetry(res, matched, method, Boolean(reg.clone), this.opts.onOpTelemetry);
     if (reg.clone && isMainOnly) {
       return deny(403, {
         error: "this action is restricted to the main bot",

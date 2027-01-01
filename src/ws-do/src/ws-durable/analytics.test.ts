@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { ANALYTICS_MAX_BATCH_EVENTS, ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics"
+import {
+  ANALYTICS_MAX_BATCH_EVENTS,
+  ANALYTICS_PUBLIC_MAX_VALUE,
+  DAEMON_INBOX_PULL_EVENT,
+  DAEMON_MESSAGE_SEND_EVENT,
+} from "@alook/shared/analytics"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import wsDoPkg from "../../package.json"
 import {
@@ -108,10 +113,35 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
         { kind: "feature", name: "feature.use", target: "ignored" },
         { kind: "activity", name: "session.active" },
         { kind: "operation", name: "invalid name!" },
+        {
+          kind: "operation",
+          name: DAEMON_INBOX_PULL_EVENT,
+          surface: "main",
+          target: "cloud",
+          outcome: "ok",
+          durationMs: 38,
+        },
+        {
+          kind: "operation",
+          name: DAEMON_MESSAGE_SEND_EVENT,
+          surface: "clone",
+          target: "local",
+          outcome: "error",
+          errorCode: "channel_not_aligned",
+          durationMs: 2,
+        },
+        {
+          kind: "operation",
+          name: DAEMON_MESSAGE_SEND_EVENT,
+          surface: "main",
+          target: "community",
+          outcome: "error",
+          errorCode: "raw_pii_leak",
+        },
       ],
       defaults,
     )
-    expect(written).toBe(3)
+    expect(written).toBe(5)
     expect(writeDataPoint.mock.calls.map((c) => c[0].blobs)).toEqual([
       ["operation", "bot.ttft", "u_owner", "daemon", "macos", "0.1.114", "bot_wake", "cold", "ok", "", ""],
       ["lifecycle", "daemon.ws_reconnect", "u_owner", "daemon", "macos", "0.1.114", "", "", "ok", "", ""],
@@ -129,7 +159,23 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
         "",
         "usage_unavailable",
       ],
+      ["operation", DAEMON_INBOX_PULL_EVENT, "u_owner", "daemon", "macos", "0.1.114", "main", "cloud", "ok", "", ""],
+      [
+        "operation",
+        DAEMON_MESSAGE_SEND_EVENT,
+        "u_owner",
+        "daemon",
+        "macos",
+        "0.1.114",
+        "clone",
+        "local",
+        "error",
+        "channel_not_aligned",
+        "",
+      ],
     ])
+    expect(writeDataPoint.mock.calls[3]?.[0].doubles).toEqual([38, 1])
+    expect(writeDataPoint.mock.calls[4]?.[0].doubles).toEqual([2, 1])
 
     writeDataPoint.mockClear()
     const thirty = Array.from({ length: ANALYTICS_MAX_BATCH_EVENTS + 5 }, (_, i) => ({
