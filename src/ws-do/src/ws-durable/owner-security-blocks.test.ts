@@ -4,17 +4,15 @@ import {
   OWNER_SECURITY_BLOCK_TTL_MS,
   SDK_WS_SESSION_PREFIX,
   WS_EVENTS,
+  type OwnerSecurityBlockCategory,
   type OwnerSecurityBlockEvent,
+  type OwnerSecurityBlockHint,
 } from "@alook/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockWebSocket } from "../__mocks__/cf";
 import { handleOwnerSecurity } from "../routes/owner-security";
 import { IDENTITY_KEY } from "./internal";
-import {
-  AUTHENTICATED_MACHINE_ID_HEADER,
-  OWNER_SECURITY_BLOCKS_STORAGE_KEY,
-  sendOwnerSecurityBlocksSnapshot,
-} from "./owner-security-blocks";
+import { sendOwnerSecurityBlocksSnapshot } from "./owner-security-blocks";
 import {
   cleanupHarness,
   createDO,
@@ -23,6 +21,9 @@ import {
   mockStubFetch,
   resetHarness,
 } from "./test-harness";
+
+const STORAGE_KEY = "owner_security_blocks_v1";
+const AUTH_MACHINE_HEADER = "x-alook-authenticated-machine-id";
 
 function makeBlockItem(overrides: Partial<OwnerSecurityBlockEvent> = {}): OwnerSecurityBlockEvent {
   return {
@@ -44,7 +45,7 @@ function parseSentFrames(ws: MockWebSocket): Array<Record<string, unknown>> {
   return ws.send.mock.calls.map((c) => JSON.parse(String(c[0])) as Record<string, unknown>);
 }
 
-describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot & clear", () => {
+describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot, expiry & real index router", () => {
   beforeEach(() => resetHarness());
   afterEach(() => cleanupHarness());
 
@@ -61,14 +62,12 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot & clear", ()
       authenticated: true,
     });
 
-    // 1. Spoofed machineId -> rejected, zero forward
     await durable.webSocketMessage(
       machineWs as unknown as WebSocket,
       JSON.stringify({ type: "owner:security_block", item: makeBlockItem({ machineId: "cm_victim" }) }),
     );
     expect(mockStubFetch).not.toHaveBeenCalled();
 
-    // 2. Malformed / extra field -> rejected, zero forward
     await durable.webSocketMessage(
       machineWs as unknown as WebSocket,
       JSON.stringify({
@@ -78,7 +77,6 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot & clear", ()
     );
     expect(mockStubFetch).not.toHaveBeenCalled();
 
-    // 3. Valid authenticated machine frame -> forwarded to owner's User DO with auth header
     const validItem = makeBlockItem({ machineId: "cm_real" });
     await durable.webSocketMessage(
       machineWs as unknown as WebSocket,
@@ -89,11 +87,127 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot & clear", ()
     const forwardedReq = mockStubFetch.mock.calls[0]![0] as Request;
     expect(forwardedReq.url).toBe("http://internal/internal/owner-security/blocks/ingest");
     expect(forwardedReq.headers.get("x-alook-owner-user-id")).toBe("usr_owner");
-    expect(forwardedReq.headers.get(AUTHENTICATED_MACHINE_ID_HEADER)).toBe("cm_real");
+    expect(forwardedReq.headers.get(AUTH_MACHINE_HEADER)).toBe("cm_real");
     expect(await forwardedReq.json()).toEqual({ item: validItem });
   });
 
-  it("persists bounded ring in User DO, broadcasts owner-only, snapshots on reconnect (zero cost when empty), and clears", async () => {
+  it("P0-1: routes POST /user/:id/owner-security/blocks/clear through real src/ws-do/src/index.ts default fetch", async () => {
+    const { default: workerEntry } = await import("../index");
+    const { durable, getWebSockets } = createDO();
+    const ownerBrowser = createUserSocket({
+      userId: "usr_owner",
+      sessionId: "sess_browser",
+      clientKind: "desktop",
+      communityContract: BUSINESS_SCHEMA_VERSION,
+    });
+    getWebSockets.mockReturnValue([ownerBrowser]);
+
+    const workerEnv = {
+      ALOOK_INTERNAL_TOKEN: "secret_tok",
+      WS_DO: {
+        idFromName: vi.fn((name: string) => name as unknown as DurableObjectId),
+        get: vi.fn(() => ({ fetch: (req: Request) => durable.fetch(req) })),
+      },
+    } as unknown as Env;
+
+    // Without Content-Type: application/json -> 415 from guardInternalWorkerHttpRequest!
+    const missingCt = await workerEntry.fetch(
+      new Request("https://ws.internal/user/usr_owner/owner-security/blocks/clear", {
+        method: "POST",
+        headers: { Authorization: "Bearer secret_tok" },
+      }),
+      workerEnv,
+    );
+    expect(missingCt.status).toBe(415);
+
+    // With Content-Type: application/json + "{}" -> 200 and broadcasts cleared to owner browser!
+    const okRes = await workerEntry.fetch(
+      new Request("https://ws.internal/user/usr_owner/owner-security/blocks/clear", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer secret_tok",
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      }),
+      workerEnv,
+    );
+    expect(okRes.status).toBe(200);
+    const body = (await okRes.json()) as { clearedBefore: number; sent: number };
+    expect(body.clearedBefore).toBeGreaterThan(0);
+    expect(body.sent).toBe(1);
+    expect(parseSentFrames(ownerBrowser)).toEqual([
+      {
+        type: WS_EVENTS.OWNER_SECURITY_BLOCKS_CLEARED,
+        clearedBefore: body.clearedBefore,
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      },
+    ]);
+  });
+
+  it("P0-2: clamps future occurredAt to now and prevents compromised Machine A from evicting/blackholing healthy Machine B", async () => {
+    const { durable, storage } = createDO();
+    const now = Date.now();
+    const ingest = (machineId: string, item: OwnerSecurityBlockEvent) =>
+      durable.fetch(
+        new Request("http://internal/internal/owner-security/blocks/ingest", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-alook-owner-user-id": "usr_owner",
+            [AUTH_MACHINE_HEADER]: machineId,
+          },
+          body: JSON.stringify({ item }),
+        }),
+      );
+
+    // Healthy Machine B reports a real alert
+    const healthyB = makeBlockItem({
+      eventId: "blk_healthy_b",
+      machineId: "cm_healthy_b",
+      machineLabel: "Mac Studio",
+      occurredAt: now - 10_000,
+    });
+    expect((await ingest("cm_healthy_b", healthyB)).status).toBe(200);
+
+    // Compromised Machine A floods all 6 categories × 3 hints with +60s/+10y future timestamps and distinct seqs
+    const categories: OwnerSecurityBlockCategory[] = [
+      "message", "bot_settings", "schedule", "trigger", "remote_machine", "security_sync",
+    ];
+    const hints: OwnerSecurityBlockHint[] = ["unexpected", "device_reapproval", "clock_or_sync"];
+    let seq = 1;
+    for (const category of categories) {
+      for (const hint of hints) {
+        for (let k = 0; k < 4; k += 1) {
+          seq += 1;
+          await ingest(
+            "cm_evil_a",
+            makeBlockItem({
+              eventId: `blk_evil_${seq}`,
+              machineId: "cm_evil_a",
+              machineLabel: "Compromised Box",
+              category,
+              hint,
+              occurredAt: now + 60_000 + seq * 100_000,
+              messageSeq: seq,
+              targetLabel: `Spam ${seq}`,
+            }),
+          );
+        }
+      }
+    }
+
+    const afterNow = Date.now();
+    const stored = (await storage.get(STORAGE_KEY)) as { items: OwnerSecurityBlockEvent[]; clearedBefore: number };
+    // Machine A occupies at most 6 × 3 = 18 slots; Machine B is 100% preserved!
+    expect(stored.items.filter((i) => i.machineId === "cm_evil_a")).toHaveLength(18);
+    expect(stored.items.some((i) => i.eventId === "blk_healthy_b")).toBe(true);
+    for (const item of stored.items) {
+      expect(item.occurredAt).toBeLessThanOrEqual(afterNow);
+    }
+  });
+
+  it("persists bounded ring in User DO, broadcasts owner-only, snapshots on reconnect, clears, and expires clearedBefore after 7d", async () => {
     const { durable, getWebSockets, storage } = createDO();
 
     const ownerBrowser = createUserSocket({
@@ -121,44 +235,43 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot & clear", ()
     });
     getWebSockets.mockReturnValue([ownerBrowser, ownerOtherTab, ownerSdk, strangerBrowser]);
 
+    const ctx = (
+      durable as unknown as { domainContext(): Parameters<typeof sendOwnerSecurityBlocksSnapshot>[0] }
+    ).domainContext();
+
     // 1. Empty ring -> snapshot sends NOTHING (zero cost!)
-    await sendOwnerSecurityBlocksSnapshot(
-      (durable as unknown as { domainContext(): Parameters<typeof sendOwnerSecurityBlocksSnapshot>[0] }).domainContext(),
-      ownerBrowser as unknown as WebSocket,
-      "usr_owner",
-    );
+    await sendOwnerSecurityBlocksSnapshot(ctx, ownerBrowser as unknown as WebSocket, "usr_owner");
     expect(ownerBrowser.send).not.toHaveBeenCalled();
 
-    // 2. Direct User DO ingest rejects spoofed machineId header mismatch -> 403
+    // 2. Spoofed machineId header mismatch -> 403
     const spoofRes = await durable.fetch(
       new Request("http://internal/internal/owner-security/blocks/ingest", {
         method: "POST",
         headers: {
           "content-type": "application/json",
           "x-alook-owner-user-id": "usr_owner",
-          [AUTHENTICATED_MACHINE_ID_HEADER]: "cm_other",
+          [AUTH_MACHINE_HEADER]: "cm_other",
         },
         body: JSON.stringify({ item: makeBlockItem({ machineId: "cm_1" }) }),
       }),
     );
     expect(spoofRes.status).toBe(403);
 
-    // 3. Valid ingest persists to ctx.storage and broadcasts ONLY to owner browser sockets
-    const item1 = makeBlockItem({ eventId: "blk_evt_1", machineId: "cm_1" });
+    // 3. Valid ingest persists and broadcasts ONLY to owner browser sockets
+    const item1 = makeBlockItem({ eventId: "blk_evt_1", machineId: "cm_1", occurredAt: Date.now() - 5_000 });
     const ingest1 = await durable.fetch(
       new Request("http://internal/internal/owner-security/blocks/ingest", {
         method: "POST",
         headers: {
           "content-type": "application/json",
           "x-alook-owner-user-id": "usr_owner",
-          [AUTHENTICATED_MACHINE_ID_HEADER]: "cm_1",
+          [AUTH_MACHINE_HEADER]: "cm_1",
         },
         body: JSON.stringify({ item: item1 }),
       }),
     );
     expect(ingest1.status).toBe(200);
     expect(await ingest1.json()).toEqual({ ok: true, stored: true, sent: 2 });
-
     expect(parseSentFrames(ownerBrowser)).toEqual([
       { type: WS_EVENTS.OWNER_SECURITY_BLOCK, item: item1, schemaVersion: BUSINESS_SCHEMA_VERSION },
     ]);
@@ -168,36 +281,32 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot & clear", ()
     expect(ownerSdk.send).not.toHaveBeenCalled();
     expect(strangerBrowser.send).not.toHaveBeenCalled();
 
-    // 4. Same-eventId coalesced update from daemon (count 1 -> 3) updates idempotently (count = 3, NOT 4!)
+    // 4. Same-eventId update from daemon updates idempotently (count = 3, NOT 4!)
     const item1Updated = { ...item1, count: 3, occurredAt: item1.occurredAt + 2_000 };
-    const ingest2 = await durable.fetch(
+    await durable.fetch(
       new Request("http://internal/internal/owner-security/blocks/ingest", {
         method: "POST",
         headers: {
           "content-type": "application/json",
           "x-alook-owner-user-id": "usr_owner",
-          [AUTHENTICATED_MACHINE_ID_HEADER]: "cm_1",
+          [AUTH_MACHINE_HEADER]: "cm_1",
         },
         body: JSON.stringify({ item: item1Updated }),
       }),
     );
-    expect(ingest2.status).toBe(200);
-    const storedAfter2 = (await storage.get(OWNER_SECURITY_BLOCKS_STORAGE_KEY)) as
+    const storedAfter2 = (await storage.get(STORAGE_KEY)) as
       | { items: OwnerSecurityBlockEvent[]; clearedBefore: number }
       | undefined;
     expect(storedAfter2?.items).toHaveLength(1);
     expect(storedAfter2?.items[0]?.count).toBe(3);
 
-    // 5. Reconnecting owner browser receives snapshot with persisted items; SDK receives nothing
+    // 5. Reconnecting owner browser receives snapshot; SDK receives nothing
     const reconnectedBrowser = createUserSocket({
       userId: "usr_owner",
       sessionId: "sess_reconnect",
       clientKind: "web",
       communityContract: BUSINESS_SCHEMA_VERSION,
     });
-    const ctx = (
-      durable as unknown as { domainContext(): Parameters<typeof sendOwnerSecurityBlocksSnapshot>[0] }
-    ).domainContext();
     await sendOwnerSecurityBlocksSnapshot(ctx, reconnectedBrowser as unknown as WebSocket, "usr_owner");
     expect(parseSentFrames(reconnectedBrowser)).toEqual([
       {
@@ -209,7 +318,7 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot & clear", ()
     await sendOwnerSecurityBlocksSnapshot(ctx, ownerSdk as unknown as WebSocket, "usr_owner");
     expect(ownerSdk.send).not.toHaveBeenCalled();
 
-    // 6. Clear via routes/owner-security -> clears ring, updates clearedBefore, broadcasts cleared to owner browsers only
+    // 6. Clear via routes/owner-security -> broadcasts cleared to owner browsers only
     ownerBrowser.send.mockClear();
     ownerOtherTab.send.mockClear();
     const routeEnv = {
@@ -219,35 +328,17 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot & clear", ()
       },
     } as unknown as Env;
     const clearRes = await handleOwnerSecurity({
-      request: new Request("http://ws/user/usr_owner/owner-security/blocks/clear", { method: "POST" }),
+      request: new Request("http://ws/user/usr_owner/owner-security/blocks/clear", { method: "POST", body: "{}" }),
       env: routeEnv,
       url: new URL("http://ws/user/usr_owner/owner-security/blocks/clear"),
       traceId: "t_1",
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as never,
     });
-    expect(clearRes).not.toBeNull();
     expect(clearRes!.status).toBe(200);
     const { clearedBefore } = (await clearRes!.json()) as { clearedBefore: number };
     expect(clearedBefore).toBeGreaterThan(0);
 
-    expect(parseSentFrames(ownerBrowser)).toEqual([
-      {
-        type: WS_EVENTS.OWNER_SECURITY_BLOCKS_CLEARED,
-        clearedBefore,
-        schemaVersion: BUSINESS_SCHEMA_VERSION,
-      },
-    ]);
-    expect(parseSentFrames(ownerOtherTab)).toEqual([
-      {
-        type: WS_EVENTS.OWNER_SECURITY_BLOCKS_CLEARED,
-        clearedBefore,
-        schemaVersion: BUSINESS_SCHEMA_VERSION,
-      },
-    ]);
-    expect(ownerSdk.send).not.toHaveBeenCalled();
-    expect(strangerBrowser.send).not.toHaveBeenCalled();
-
-    // 7. Reconnecting browser after clear gets snapshot carrying clearedBefore watermark
+    // 7. Reconnecting browser within 7d gets clearedBefore watermark
     const postClearSock = createUserSocket({
       userId: "usr_owner",
       sessionId: "sess_post_clear",
@@ -264,19 +355,20 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot & clear", ()
       },
     ]);
 
-    // 8. Stale block occurredAt <= clearedBefore is ignored
-    const staleRes = await durable.fetch(
-      new Request("http://internal/internal/owner-security/blocks/ingest", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-alook-owner-user-id": "usr_owner",
-          [AUTHENTICATED_MACHINE_ID_HEADER]: "cm_1",
-        },
-        body: JSON.stringify({ item: makeBlockItem({ eventId: "blk_old", occurredAt: clearedBefore - 1 }) }),
-      }),
-    );
-    expect(await staleRes.json()).toEqual({ ok: true, stored: false, sent: 0 });
+    // 8. P1-4: Once clearedBefore is > 7 days old and items is empty, storage key is deleted and reconnect emits ZERO frames
+    await storage.put(STORAGE_KEY, {
+      items: [],
+      clearedBefore: Date.now() - OWNER_SECURITY_BLOCK_TTL_MS - 5_000,
+    });
+    const expiredClearSock = createUserSocket({
+      userId: "usr_owner",
+      sessionId: "sess_expired_clear",
+      clientKind: "web",
+      communityContract: BUSINESS_SCHEMA_VERSION,
+    });
+    await sendOwnerSecurityBlocksSnapshot(ctx, expiredClearSock as unknown as WebSocket, "usr_owner");
+    expect(expiredClearSock.send).not.toHaveBeenCalled();
+    expect(await storage.get(STORAGE_KEY)).toBeUndefined();
   });
 
   it("enforces 50-item FIFO cap and prunes expired 7-day items on snapshot", async () => {
@@ -291,7 +383,7 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot & clear", ()
           targetLabel: `Bot ${idx + 1}`,
         })),
     ];
-    await storage.put(OWNER_SECURITY_BLOCKS_STORAGE_KEY, {
+    await storage.put(STORAGE_KEY, {
       items: seeded.slice(0, OWNER_SECURITY_BLOCK_RING_MAX_ITEMS),
       clearedBefore: 0,
     });

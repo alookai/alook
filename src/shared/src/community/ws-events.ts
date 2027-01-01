@@ -771,15 +771,11 @@ export type CommunityBotRuntimeSnapshot = Extract<CommunityWsEvent, { type: "com
 export type CommunityBotRuntimeUpdate = Extract<CommunityWsEvent, { type: "community:bot.runtime_update" }>
 export type CommunityBotContextUsage = Extract<CommunityWsEvent, { type: "community:bot.context_usage" }>
 export type CommunityBotImStatus = Extract<CommunityWsEvent, { type: "community:bot.im_status" }>
-export type CommunityOwnerSecurityBlocksSnapshot = Extract<
-  CommunityWsEvent,
-  { type: "community:owner.security_blocks_snapshot" }
->
-export type CommunityOwnerSecurityBlock = Extract<CommunityWsEvent, { type: "community:owner.security_block" }>
-export type CommunityOwnerSecurityBlocksCleared = Extract<
-  CommunityWsEvent,
-  { type: "community:owner.security_blocks_cleared" }
->
+export type {
+  CommunityOwnerSecurityBlock,
+  CommunityOwnerSecurityBlocksCleared,
+  CommunityOwnerSecurityBlocksSnapshot,
+} from "../contracts/owner-security-blocks"
 
 export type BotAddedFrame = {
   type: "bot:added"

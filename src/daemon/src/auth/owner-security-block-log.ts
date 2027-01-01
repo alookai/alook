@@ -1,76 +1,57 @@
 import * as crypto from "node:crypto";
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { HostCommand } from "@alook/shared";
+import { LOCAL_SERVER, parseRef } from "@alook/shared";
 import {
-  OwnerSecurityBlockRingStateSchema,
-  mapOwnerSecurityBlockHint,
-  mergeOwnerSecurityBlockRing,
-  pruneOwnerSecurityBlockRing,
-  type OwnerSecurityBlockCategory,
-  type OwnerSecurityBlockEvent,
-  type OwnerSecurityBlockRingState,
+  OWNER_SECURITY_BLOCK_TTL_MS, OwnerSecurityBlockRingStateSchema,
+  mapOwnerSecurityBlockHint, mergeOwnerSecurityBlockRing, pruneOwnerSecurityBlockRing,
+  type OwnerSecurityBlockCategory, type OwnerSecurityBlockEvent, type OwnerSecurityBlockRingState,
 } from "@alook/shared/owner-security-blocks";
 import { readPrivateRegularFile, writePrivateJsonAtomic } from "../cli/private-json-file.js";
 
 export const OWNER_SECURITY_BLOCKS_FILENAME = "owner-security-blocks.json";
-const OWNER_SECURITY_BLOCKS_MAX_BYTES = 64 * 1024;
-const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/g;
-const SAFE_CHANNEL_REF_RE = /^\/[^\s\x00-\x1f\x7f]{1,159}$/;
+const MAX_DISK_BYTES = 64 * 1024;
+const CTRL_RE = /[\x00-\x1f\x7f]/g;
+const UNSAFE_REF_RE = /[\s\x00-\x1f\x7f]/;
+const TRIGGER_CMDS = new Set(["im:config_sync", "im:qr_start", "email:connect", "email:approve_send", "local_triggers:manage"]);
 
-function sanitizeText(raw: string | undefined, maxLen: number): string | undefined {
+function sanitizeLabel(raw: string | undefined): string | undefined {
   if (typeof raw !== "string") return undefined;
-  const cleaned = raw.replace(CONTROL_CHARS_RE, "").replace(/\s+/g, " ").trim();
-  if (!cleaned) return undefined;
-  return cleaned.length > maxLen ? cleaned.slice(0, maxLen).trim() : cleaned;
+  const s = raw.replace(CTRL_RE, "").replace(/\s+/g, " ").trim();
+  return s ? (s.length > 120 ? s.slice(0, 120).trim() : s) : undefined;
 }
 
-export function sanitizeSafeChannelRef(raw: string | undefined): string | undefined {
+function sanitizeChannelRef(raw: string | undefined): string | undefined {
   if (typeof raw !== "string") return undefined;
-  const trimmed = raw.trim();
-  if (!SAFE_CHANNEL_REF_RE.test(trimmed)) return undefined;
-  return trimmed;
+  const s = raw.trim();
+  if (!s || s.length > 160 || UNSAFE_REF_RE.test(s)) return undefined;
+  try {
+    const p = parseRef(s);
+    return p.server === LOCAL_SERVER || !p.channel || p.seq !== undefined ? undefined : s;
+  } catch {
+    return undefined;
+  }
 }
 
 export function classifyWsCommandBlockCategory(cmdType: string): OwnerSecurityBlockCategory {
-  switch (cmdType) {
-    case "agent:event":
-      return "schedule";
-    case "im:config_sync":
-    case "im:qr_start":
-    case "email:connect":
-    case "email:approve_send":
-    case "local_triggers:manage":
-      return "trigger";
-    case "local_clones:teardown_remote":
-    case "machine:tunnel_req":
-      return "remote_machine";
-    case "owner:revocation_list":
-    case "unknown_command":
-      return "security_sync";
-    default:
-      return "bot_settings";
-  }
+  if (cmdType === "agent:event") return "schedule";
+  if (TRIGGER_CMDS.has(cmdType)) return "trigger";
+  if (cmdType === "local_clones:teardown_remote" || cmdType === "machine:tunnel_req") return "remote_machine";
+  if (cmdType === "owner:revocation_list" || cmdType === "unknown_command") return "security_sync";
+  return "bot_settings";
 }
 
-export function extractWsCommandTargetLabel(command: HostCommand): { targetLabel?: string } {
-  if (command.type === "bot:added" || command.type === "bot:updated") {
-    const label = sanitizeText(command.name, 120);
-    return label ? { targetLabel: label } : {};
-  }
-  if (command.type === "sidechat:renamed") {
-    const label = sanitizeText(command.name, 120);
-    return label ? { targetLabel: label } : {};
-  }
-  return {};
-}
-
-export interface RecordSecurityBlockInput {
-  category: OwnerSecurityBlockCategory;
-  errorCode: string;
-  targetLabel?: string;
-  channelRef?: string;
-  messageSeq?: number;
+function normalizeState(
+  raw: OwnerSecurityBlockRingState,
+  nowMs: number,
+): { state: OwnerSecurityBlockRingState; dirty: boolean } {
+  const items = pruneOwnerSecurityBlockRing(raw.items, { nowMs, clearedBefore: raw.clearedBefore });
+  const clearExpired = items.length === 0 && raw.clearedBefore > 0 && nowMs - raw.clearedBefore > OWNER_SECURITY_BLOCK_TTL_MS;
+  return {
+    state: { items, clearedBefore: clearExpired ? 0 : raw.clearedBefore },
+    dirty: clearExpired || items.length !== raw.items.length,
+  };
 }
 
 export class OwnerSecurityBlockLog {
@@ -90,10 +71,7 @@ export class OwnerSecurityBlockLog {
   }) {
     this.filePath = path.join(opts.daemonDir, OWNER_SECURITY_BLOCKS_FILENAME);
     this.machineId = opts.machineId;
-    this.machineLabel = sanitizeText(opts.machineLabel, 120)
-      ?? sanitizeText(os.hostname(), 120)
-      ?? sanitizeText(opts.machineId, 120)
-      ?? "This computer";
+    this.machineLabel = sanitizeLabel(opts.machineLabel) ?? sanitizeLabel(os.hostname()) ?? sanitizeLabel(opts.machineId) ?? "This computer";
     this.nowFn = opts.now ?? Date.now;
     this.onEmit = opts.onEmit;
   }
@@ -102,53 +80,47 @@ export class OwnerSecurityBlockLog {
     this.onEmit = fn;
   }
 
-  private loadFromDisk(nowMs: number): OwnerSecurityBlockRingState {
-    const read = readPrivateRegularFile(this.filePath, OWNER_SECURITY_BLOCKS_MAX_BYTES);
-    if (!read.ok) return { items: [], clearedBefore: 0 };
-    try {
-      const parsed = OwnerSecurityBlockRingStateSchema.safeParse(JSON.parse(read.text));
-      if (!parsed.success) return { items: [], clearedBefore: 0 };
-      const clearedBefore = parsed.data.clearedBefore;
-      const items = pruneOwnerSecurityBlockRing(parsed.data.items, { nowMs, clearedBefore });
-      return { items, clearedBefore };
-    } catch {
-      return { items: [], clearedBefore: 0 };
-    }
-  }
-
-  private ensureState(nowMs: number): OwnerSecurityBlockRingState {
+  private ensureState(nowMs: number): { state: OwnerSecurityBlockRingState; dirty: boolean } {
     if (!this.state) {
-      this.state = this.loadFromDisk(nowMs);
-    } else {
-      const items = pruneOwnerSecurityBlockRing(this.state.items, {
-        nowMs,
-        clearedBefore: this.state.clearedBefore,
-      });
-      this.state = { items, clearedBefore: this.state.clearedBefore };
+      const read = readPrivateRegularFile(this.filePath, MAX_DISK_BYTES);
+      let loaded: OwnerSecurityBlockRingState = { items: [], clearedBefore: 0 };
+      if (read.ok) {
+        try {
+          const parsed = OwnerSecurityBlockRingStateSchema.safeParse(JSON.parse(read.text));
+          if (parsed.success) loaded = parsed.data;
+        } catch {}
+      }
+      this.state = loaded;
     }
-    return this.state;
+    const norm = normalizeState(this.state, nowMs);
+    this.state = norm.state;
+    return norm;
   }
 
   private persist(next: OwnerSecurityBlockRingState): void {
     this.state = next;
     try {
+      if (next.items.length === 0 && next.clearedBefore === 0) {
+        try { fs.unlinkSync(this.filePath); } catch {}
+        return;
+      }
       writePrivateJsonAtomic(this.filePath, next);
-    } catch {
-      // Never fail security verification due to best-effort local alert log disk errors.
-    }
+    } catch {}
   }
 
-  record(input: RecordSecurityBlockInput): OwnerSecurityBlockEvent | null {
+  record(input: {
+    category: OwnerSecurityBlockCategory;
+    errorCode: string;
+    targetLabel?: string;
+    channelRef?: string;
+    messageSeq?: number;
+  }): OwnerSecurityBlockEvent | null {
     const nowMs = this.nowFn();
-    const current = this.ensureState(nowMs);
-    const targetLabel = sanitizeText(input.targetLabel, 120);
-    const channelRef = sanitizeSafeChannelRef(input.channelRef);
-    const messageSeq = typeof input.messageSeq === "number"
-      && Number.isSafeInteger(input.messageSeq)
-      && input.messageSeq > 0
-      ? input.messageSeq
-      : undefined;
-
+    const { state: current } = this.ensureState(nowMs);
+    const targetLabel = sanitizeLabel(input.targetLabel);
+    const channelRef = sanitizeChannelRef(input.channelRef);
+    const messageSeq = typeof input.messageSeq === "number" && Number.isSafeInteger(input.messageSeq) && input.messageSeq > 0
+      ? input.messageSeq : undefined;
     const candidate: OwnerSecurityBlockEvent = {
       eventId: `blk_${crypto.randomBytes(12).toString("base64url")}`,
       occurredAt: nowMs,
@@ -162,82 +134,24 @@ export class OwnerSecurityBlockLog {
       ...(channelRef !== undefined ? { channelRef } : {}),
       ...(messageSeq !== undefined ? { messageSeq } : {}),
     };
-
-    const merged = mergeOwnerSecurityBlockRing(current.items, candidate, {
-      nowMs,
-      clearedBefore: current.clearedBefore,
-    });
+    const merged = mergeOwnerSecurityBlockRing(current.items, candidate, { nowMs, clearedBefore: current.clearedBefore });
     if (!merged.changed || !merged.mergedItem) return null;
-
     this.persist({ items: merged.items, clearedBefore: current.clearedBefore });
-    try {
-      this.onEmit?.(merged.mergedItem);
-    } catch {
-      // Best-effort WS frame emit must never break local verification or persistence.
-    }
+    try { this.onEmit?.(merged.mergedItem); } catch {}
     return merged.mergedItem;
   }
 
   list(): OwnerSecurityBlockRingState {
-    const nowMs = this.nowFn();
-    const prevCount = this.state?.items.length ?? -1;
-    const current = this.ensureState(nowMs);
-    if (prevCount > current.items.length) {
-      this.persist(current);
-    }
-    return {
-      items: current.items.map((item) => ({ ...item })),
-      clearedBefore: current.clearedBefore,
-    };
+    const { state, dirty } = this.ensureState(this.nowFn());
+    if (dirty) this.persist(state);
+    return { items: state.items.map((i) => ({ ...i })), clearedBefore: state.clearedBefore };
   }
 
   clear(): { clearedBefore: number } {
     const nowMs = this.nowFn();
-    const current = this.ensureState(nowMs);
-    const clearedBefore = Math.max(current.clearedBefore, nowMs);
+    const { state } = this.ensureState(nowMs);
+    const clearedBefore = Math.max(state.clearedBefore, nowMs);
     this.persist({ items: [], clearedBefore });
     return { clearedBefore };
   }
-
-  handleLocalBridgeRequest(method: string, pathname: string): { status: number; body: Record<string, unknown> } {
-    if (method === "GET" && pathname === "/v1/owner-security/blocks") {
-      return { status: 200, body: this.list() };
-    }
-    if (method === "POST" && pathname === "/v1/owner-security/blocks/clear") {
-      return { status: 200, body: this.clear() };
-    }
-    return { status: 404, body: { error: "not found" } };
-  }
-}
-
-export function createOwnerSecurityBlockLogForStore(
-  store: { trustFilePath?: string; machineId?: string } | undefined,
-  opts?: { machineLabel?: string; now?: () => number; onEmit?: (item: OwnerSecurityBlockEvent) => void },
-): OwnerSecurityBlockLog | undefined {
-  if (!store || typeof store.trustFilePath !== "string" || !store.trustFilePath || !store.machineId) {
-    return undefined;
-  }
-  return new OwnerSecurityBlockLog({
-    daemonDir: path.dirname(store.trustFilePath),
-    machineId: store.machineId,
-    machineLabel: opts?.machineLabel,
-    now: opts?.now,
-    onEmit: opts?.onEmit,
-  });
-}
-
-export function handleSecurityBlocksBridgeRequest(
-  blockLog: OwnerSecurityBlockLog | undefined,
-  method: string,
-  pathname: string,
-  nowFn: () => number,
-): { status: number; body: Record<string, unknown> } {
-  if (blockLog) return blockLog.handleLocalBridgeRequest(method, pathname);
-  if (method === "GET" && pathname === "/v1/owner-security/blocks") {
-    return { status: 200, body: { items: [], clearedBefore: 0 } };
-  }
-  if (method === "POST" && pathname === "/v1/owner-security/blocks/clear") {
-    return { status: 200, body: { clearedBefore: nowFn() } };
-  }
-  return { status: 404, body: { error: "not found" } };
 }

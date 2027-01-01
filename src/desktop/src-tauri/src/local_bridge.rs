@@ -1432,6 +1432,13 @@ pub async fn daemon_local_bridge_reprobe_runtimes(
     Ok(result)
 }
 
+fn format_bridge_unavailable_err(reason: LocalBridgeUnavailableReason) -> String {
+    match reason {
+        LocalBridgeUnavailableReason::AccountChanged => "[account_changed] active account changed".to_string(),
+        other => format!("[bridge_unavailable] {other:?}"),
+    }
+}
+
 pub(crate) async fn owner_security_blocks_request_for_target(
     target: &ResolvedBridgeTarget,
     method: &str,
@@ -1447,76 +1454,40 @@ pub(crate) async fn owner_security_blocks_request_for_target(
     }
     let token = read_bridge_token_for_target(target)
         .ok_or_else(|| "[bridge_unavailable] local daemon bridge auth token unavailable".to_string())?;
-    let request = format_http_request_with_owner(
-        method,
-        path,
-        body,
-        Some(&token),
-        target.expected_owner.as_deref(),
-    );
-    match send_ipc_http_bounded_outcome(
-        &target.endpoint,
-        request,
-        timeout,
-        MAX_RESPONSE_BYTES,
-        auth_guard,
-    )
-    .await
-    {
-        IpcHttpOutcome::Response(resp) if resp.status == 200 => {
-            serde_json::from_slice::<serde_json::Value>(&resp.body)
-                .map_err(|_| "[bridge_rejected] invalid JSON from local daemon bridge".to_string())
-        }
-        IpcHttpOutcome::Response(resp) => Err(format!(
-            "[bridge_rejected] local daemon bridge rejected {path} with HTTP {}",
-            resp.status
-        )),
-        IpcHttpOutcome::Error(_) => {
-            Err("[bridge_unavailable] local daemon bridge request failed or timed out".to_string())
-        }
+    let req = format_http_request_with_owner(method, path, body, Some(&token), target.expected_owner.as_deref());
+    match send_ipc_http_bounded_outcome(&target.endpoint, req, timeout, MAX_RESPONSE_BYTES, auth_guard).await {
+        IpcHttpOutcome::Response(r) if r.status == 200 => serde_json::from_slice(&r.body)
+            .map_err(|_| "[bridge_rejected] invalid JSON from local daemon bridge".to_string()),
+        IpcHttpOutcome::Response(r) if r.status == 404 => Ok(if method == "GET" {
+            serde_json::json!({ "items": [], "clearedBefore": 0, "unsupported": true })
+        } else {
+            serde_json::json!({ "clearedBefore": 0, "unsupported": true })
+        }),
+        IpcHttpOutcome::Response(r) => Err(format!("[bridge_rejected] local daemon bridge rejected {path} with HTTP {}", r.status)),
+        IpcHttpOutcome::Error(IpcErrorKind::AccountChanged) => Err("[account_changed] active account changed".to_string()),
+        IpcHttpOutcome::Error(_) => Err("[bridge_unavailable] local daemon bridge request failed or timed out".to_string()),
     }
+}
+
+async fn run_owner_security_blocks_cmd(method: &str, path: &str, body: Option<&[u8]>) -> Result<serde_json::Value, String> {
+    let (target, _, owner, auth_gen) = resolve_active_bridge_target_and_status(STATUS_TIMEOUT)
+        .await
+        .map_err(format_bridge_unavailable_err)?;
+    let res = owner_security_blocks_request_for_target(&target, method, path, body, STATUS_TIMEOUT, Some((&owner, auth_gen))).await?;
+    ensure_active_account_unchanged(&owner, auth_gen).map_err(|_| "[account_changed] active account changed".to_string())?;
+    Ok(res)
 }
 
 #[tauri::command]
 pub async fn owner_security_blocks_list(window: WebviewWindow) -> Result<serde_json::Value, String> {
     crate::native_command_guard::guard(&window)?;
-    let (target, _, owner, auth_gen) = resolve_active_bridge_target_and_status(STATUS_TIMEOUT)
-        .await
-        .map_err(|reason| format!("[bridge_unavailable] {reason:?}"))?;
-    let result = owner_security_blocks_request_for_target(
-        &target,
-        "GET",
-        "/v1/owner-security/blocks",
-        None,
-        STATUS_TIMEOUT,
-        Some((&owner, auth_gen)),
-    )
-    .await?;
-    if ensure_active_account_unchanged(&owner, auth_gen).is_err() {
-        return Err("[account_changed] active account changed".to_string());
-    }
-    Ok(result)
+    run_owner_security_blocks_cmd("GET", "/v1/owner-security/blocks", None).await
 }
 
 #[tauri::command]
 pub async fn owner_security_blocks_clear(window: WebviewWindow) -> Result<serde_json::Value, String> {
     crate::native_command_guard::guard(&window)?;
-    let (target, _, owner, auth_gen) = resolve_active_bridge_target_and_status(STATUS_TIMEOUT)
-        .await
-        .map_err(|reason| format!("[bridge_unavailable] {reason:?}"))?;
-    let result = owner_security_blocks_request_for_target(
-        &target,
-        "POST",
-        "/v1/owner-security/blocks/clear",
-        Some(b"{}"),
-        STATUS_TIMEOUT,
-        Some((&owner, auth_gen)),
-    )
-    .await?;
-    if ensure_active_account_unchanged(&owner, auth_gen).is_err() {
-        return Err("[account_changed] active account changed".to_string());
-    }
-    Ok(result)
+    run_owner_security_blocks_cmd("POST", "/v1/owner-security/blocks/clear", Some(b"{}")).await
 }
 
 #[cfg(test)]
@@ -3302,31 +3273,24 @@ mod tests {
         let listener = UnixListener::bind(&sock_path).unwrap();
         let server_task = tokio::spawn(async move {
             let mut seen = Vec::new();
-            for _ in 0..3 {
+            for i in 0..5 {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut buf = vec![0u8; 4096];
                 let n = stream.read(&mut buf).await.unwrap();
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
-                let resp = if req.starts_with("GET /v1/owner-security/blocks HTTP/1.1\r\n") {
-                    r#"{"items":[{"eventId":"blk_1","occurredAt":1760000000000,"machineId":"cm_1","machineLabel":"Mac","category":"message","hint":"device_reapproval","count":1,"referenceId":"blk_abc123"}],"clearedBefore":0}"#
-                } else if req.starts_with("POST /v1/owner-security/blocks/clear HTTP/1.1\r\n") {
-                    r#"{"clearedBefore":1760000005000}"#
+                let reply = if i == 0 && req.starts_with("GET /v1/owner-security/blocks HTTP/1.1\r\n") {
+                    let body = r#"{"items":[{"eventId":"blk_1","occurredAt":1760000000000,"machineId":"cm_1","machineLabel":"Mac","category":"message","hint":"device_reapproval","count":1,"referenceId":"blk_abc123"}],"clearedBefore":0}"#;
+                    format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}", body.len(), body)
+                } else if i == 1 && req.starts_with("POST /v1/owner-security/blocks/clear HTTP/1.1\r\n") {
+                    let body = r#"{"clearedBefore":1760000005000}"#;
+                    format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}", body.len(), body)
+                } else if i == 2 || i == 3 {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n{}".to_string()
                 } else {
-                    ""
+                    "HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\n\r\n{}".to_string()
                 };
                 seen.push(req);
-                if resp.is_empty() {
-                    let _ = stream
-                        .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\n\r\n{}")
-                        .await;
-                } else {
-                    let reply = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
-                        resp.len(),
-                        resp
-                    );
-                    let _ = stream.write_all(reply.as_bytes()).await;
-                }
+                let _ = stream.write_all(reply.as_bytes()).await;
             }
             seen
         });
@@ -3338,40 +3302,39 @@ mod tests {
         };
 
         let listed = owner_security_blocks_request_for_target(
-            &target,
-            "GET",
-            "/v1/owner-security/blocks",
-            None,
-            Duration::from_millis(1_500),
-            None,
-        )
-        .await
-        .unwrap();
+            &target, "GET", "/v1/owner-security/blocks", None, Duration::from_millis(1_500), None,
+        ).await.unwrap();
         assert_eq!(listed["items"][0]["eventId"], "blk_1");
         assert_eq!(listed["clearedBefore"], 0);
 
         let cleared = owner_security_blocks_request_for_target(
-            &target,
-            "POST",
-            "/v1/owner-security/blocks/clear",
-            Some(b"{}"),
-            Duration::from_millis(1_500),
-            None,
-        )
-        .await
-        .unwrap();
+            &target, "POST", "/v1/owner-security/blocks/clear", Some(b"{}"), Duration::from_millis(1_500), None,
+        ).await.unwrap();
         assert_eq!(cleared["clearedBefore"], 1_760_000_005_000_u64);
 
+        // P1-1: HTTP 404 from an N daemon degrades gracefully with unsupported: true
+        let list_404 = owner_security_blocks_request_for_target(
+            &target, "GET", "/v1/owner-security/blocks", None, Duration::from_millis(1_500), None,
+        ).await.unwrap();
+        assert_eq!(list_404, serde_json::json!({ "items": [], "clearedBefore": 0, "unsupported": true }));
+
+        let clear_404 = owner_security_blocks_request_for_target(
+            &target, "POST", "/v1/owner-security/blocks/clear", Some(b"{}"), Duration::from_millis(1_500), None,
+        ).await.unwrap();
+        assert_eq!(clear_404, serde_json::json!({ "clearedBefore": 0, "unsupported": true }));
+
         let rejected = owner_security_blocks_request_for_target(
-            &target,
-            "DELETE",
-            "/v1/owner-security/blocks",
-            None,
-            Duration::from_millis(1_500),
-            None,
-        )
-        .await;
+            &target, "DELETE", "/v1/owner-security/blocks", None, Duration::from_millis(1_500), None,
+        ).await;
         assert!(rejected.unwrap_err().contains("[bridge_rejected]"));
+
+        // P1-1: Preserve [account_changed] for both LocalBridgeUnavailableReason and IpcErrorKind / stale guard
+        assert!(format_bridge_unavailable_err(LocalBridgeUnavailableReason::AccountChanged).starts_with("[account_changed]"));
+        assert!(format_bridge_unavailable_err(LocalBridgeUnavailableReason::SocketNotFound).starts_with("[bridge_unavailable]"));
+        let stale_guard = owner_security_blocks_request_for_target(
+            &target, "GET", "/v1/owner-security/blocks", None, Duration::from_millis(1_500), Some(("other_owner", 999_999)),
+        ).await;
+        assert!(stale_guard.unwrap_err().starts_with("[account_changed]"));
 
         let seen = server_task.await.unwrap();
         assert!(seen[0].contains("Authorization: Bearer sec-test-token\r\n"));

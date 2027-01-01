@@ -1,6 +1,9 @@
 import * as crypto from "node:crypto";
 import type * as http from "node:http";
-import type { OwnerSecurityBlockCategory, OwnerSecurityBlockEvent } from "@alook/shared/owner-security-blocks";
+import * as path from "node:path";
+import type {
+  OwnerSecurityBlockCategory, OwnerSecurityBlockEvent, OwnerSecurityBlockRingState,
+} from "@alook/shared/owner-security-blocks";
 import type {
   DaemonImTriggerConfig, DiagnosticCollectCommand, EmailApproveSendCommand, EmailConnectCommand,
   HostCommand, ImConfigSyncCommand, ImQrStartCommand, LocalClonesTeardownRemoteCommand,
@@ -44,10 +47,7 @@ import {
   createOwnerRevocationSyncController,
   type RevocationSyncControllerOpts,
 } from "./owner-revocation-sync.js";
-import {
-  classifyWsCommandBlockCategory, createOwnerSecurityBlockLogForStore,
-  extractWsCommandTargetLabel, handleSecurityBlocksBridgeRequest, type OwnerSecurityBlockLog,
-} from "./owner-security-block-log.js";
+import { classifyWsCommandBlockCategory, OwnerSecurityBlockLog } from "./owner-security-block-log.js";
 import {
   OwnerTrustStore,
   pickImCeilingFields,
@@ -349,18 +349,17 @@ export class DaemonGateway {
     this.nativeRebindSecret = opts?.nativeRebindSecret;
     this.onTelemetry = opts?.onTelemetry;
     this.nowFn = opts?.now ?? Date.now;
-    this.blockLog = createOwnerSecurityBlockLogForStore(store, {
-      machineLabel: opts?.machineLabel, now: this.nowFn, onEmit: opts?.onSecurityBlock,
-    });
+    if (store?.trustFilePath && store.machineId) {
+      this.blockLog = new OwnerSecurityBlockLog({
+        daemonDir: path.dirname(store.trustFilePath), machineId: store.machineId,
+        machineLabel: opts?.machineLabel, now: this.nowFn, onEmit: opts?.onSecurityBlock,
+      });
+    }
   }
 
-  setSecurityBlockEmitter(fn: ((item: OwnerSecurityBlockEvent) => void) | undefined): void {
-    this.blockLog?.setOnEmit(fn);
-  }
-
-  handleLocalSecurityBlocksRequest(method: string, pathname: string): { status: number; body: Record<string, unknown> } {
-    return handleSecurityBlocksBridgeRequest(this.blockLog, method, pathname, this.nowFn);
-  }
+  setSecurityBlockEmitter(fn: ((item: OwnerSecurityBlockEvent) => void) | undefined): void { this.blockLog?.setOnEmit(fn); }
+  listSecurityBlocks(): OwnerSecurityBlockRingState { return this.blockLog?.list() ?? { items: [], clearedBefore: 0 }; }
+  clearSecurityBlocks(): { clearedBefore: number } { return this.blockLog?.clear() ?? { clearedBefore: this.nowFn() }; }
 
   private emitReject(
     name: string, target: string, errorCode: string,
@@ -433,14 +432,14 @@ export class DaemonGateway {
       this.emitOk("owner_auth.bot_profile_sync", "pull_sync", performance.now() - t0);
     } else if (outcome.kind === "rejected") {
       this.emitReject("owner_auth.bot_profile_sync", "pull_sync", outcome.code, {
-        category: "bot_settings", targetLabel: bot.name,
+        category: "bot_settings", targetLabel: this.store.getAuthorizedBotProfile(bot.id)?.name,
       });
     } else if (outcome.kind === "unsigned_drift") {
       const sig = `${bot.name.trim()}\0${(bot.description ?? "").trim()}`;
       if (this.reportedUnsignedDrift.get(bot.id) !== sig) {
         this.reportedUnsignedDrift.set(bot.id, sig);
         this.emitReject("owner_auth.bot_profile_sync", "pull_sync_unsigned_drift", "OWNER_SIG_REQUIRED", {
-          category: "bot_settings", targetLabel: bot.name,
+          category: "bot_settings", targetLabel: this.store.getAuthorizedBotProfile(bot.id)?.name,
         });
       }
     } else if (outcome.kind === "unchanged") {
@@ -564,11 +563,11 @@ export class DaemonGateway {
     selfMachineId?: string;
   }): { ok: true } | { ok: false; status: number; code: string; error: string } {
     if (!isValidLocalMachineId(args.targetMachineId)) {
-      this.emitReject("owner_auth.tunnel_reject", "egress", "INVALID_TUNNEL", { category: "remote_machine" });
+      this.emitReject("owner_auth.tunnel_reject", "egress", "INVALID_TUNNEL");
       return { ok: false, status: 400, code: "INVALID_TUNNEL", error: "invalid target machine id" };
     }
     if (args.selfMachineId && args.targetMachineId === args.selfMachineId) {
-      this.emitReject("owner_auth.tunnel_reject", "egress", "SELF_MACHINE_FORBIDDEN", { category: "remote_machine" });
+      this.emitReject("owner_auth.tunnel_reject", "egress", "SELF_MACHINE_FORBIDDEN");
       return { ok: false, status: 400, code: "SELF_MACHINE_FORBIDDEN", error: "cannot tunnel to bot's own machine" };
     }
     if (this.store?.isPinned() && !this.store.isBotAuthorized(args.agentId)) {
@@ -757,8 +756,11 @@ export class DaemonGateway {
       error: string,
       target: string,
     ): DaemonWsIngressGateResult<T> => {
+      const rawBotId = (command as { botId?: unknown; agentId?: unknown })?.botId
+        ?? (command as { agentId?: unknown })?.agentId;
+      const targetLabel = typeof rawBotId === "string" ? this.store?.getAuthorizedBotProfile?.(rawBotId)?.name : undefined;
       this.emitReject("owner_auth.ws_reject", target, code, {
-        category: classifyWsCommandBlockCategory(target), ...extractWsCommandTargetLabel(command),
+        category: classifyWsCommandBlockCategory(target), ...(targetLabel ? { targetLabel } : {}),
       });
       return { ok: false, policy, code, error };
     };

@@ -382,10 +382,9 @@ export async function handleUserFetch(
     return deliverCommunityBundle(context, bundle, targetUserId)
   }
 
-  if (url.pathname.startsWith("/internal/owner-security/") || url.pathname === "/owner-security/blocks/clear") {
-    const blocksRes = await handleOwnerSecurityBlocksInternalFetch(context, request, url)
-    if (blocksRes) return blocksRes
-    return handleOwnerSecurityInternalFetch(context, request, url)
+  if (url.pathname.startsWith("/internal/owner-security/")) {
+    return (await handleOwnerSecurityBlocksInternalFetch(context, request, url))
+      ?? handleOwnerSecurityInternalFetch(context, request, url)
   }
 
   if (url.pathname === "/owned-bot-runtime" && (request.method === "GET" || request.method === "POST")) {

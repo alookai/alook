@@ -44,18 +44,20 @@ describe("owner-security-blocks contract & bounded ring", () => {
     expect(OwnerSecurityBlockEventSchema.safeParse({ ...valid, machineLabel: "   " }).success).toBe(false)
   })
 
-  it("enforces strict 50-item FIFO eviction of oldest entries", () => {
+  it("enforces strict 50-item FIFO eviction of oldest entries across distinct windows", () => {
+    const stepMs = OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1_000
     let items: OwnerSecurityBlockEvent[] = []
     for (let i = 1; i <= 65; i += 1) {
+      const occurredAt = BASE_NOW + i * stepMs
       const merged = mergeOwnerSecurityBlockRing(
         items,
         makeEvent({
           eventId: `blk_evt_${i}`,
-          occurredAt: BASE_NOW + i * 1_000,
+          occurredAt,
           referenceId: `blk_ref_${String(i).padStart(4, "0")}`,
           targetLabel: `Bot ${i}`,
         }),
-        { nowMs: BASE_NOW + 100_000 },
+        { nowMs: occurredAt + 1_000 },
       )
       items = merged.items
     }
@@ -64,7 +66,8 @@ describe("owner-security-blocks contract & bounded ring", () => {
     expect(items[49]?.eventId).toBe("blk_evt_16")
     expect(items.some((i) => i.eventId === "blk_evt_15")).toBe(false)
 
-    // Ancient backdated event older than all 50 entries does not evict newer alerts or report changed
+    // Backdated event older than all 50 entries does not evict newer alerts or report changed
+    const latestNow = BASE_NOW + 65 * stepMs + 1_000
     const ancient = mergeOwnerSecurityBlockRing(
       items,
       makeEvent({
@@ -73,7 +76,7 @@ describe("owner-security-blocks contract & bounded ring", () => {
         referenceId: "blk_ref_old1",
         targetLabel: "Old",
       }),
-      { nowMs: BASE_NOW + 100_000 },
+      { nowMs: latestNow },
     )
     expect(ancient.changed).toBe(false)
     expect(ancient.mergedItem).toBeUndefined()
@@ -99,10 +102,11 @@ describe("owner-security-blocks contract & bounded ring", () => {
     ).toEqual(["after_clear"])
   })
 
-  it("coalesces burst spam within 5 minutes in-place without evicting older alerts", () => {
+  it("P0-3: coalesces strictly by (machineId, category, hint) so distinct forged targetLabels/channelRefs/seqs never evict older alerts", () => {
     const realOld = makeEvent({
       eventId: "blk_real_old",
       occurredAt: BASE_NOW - 600_000,
+      machineId: "cm_healthy",
       category: "bot_settings",
       hint: "unexpected",
       targetLabel: "Real Bot",
@@ -114,7 +118,8 @@ describe("owner-security-blocks contract & bounded ring", () => {
       category: "message",
       hint: "device_reapproval",
       channelRef: "/.dm/gus#1813",
-      messageSeq: 7,
+      messageSeq: 1,
+      targetLabel: "First",
       referenceId: "blk_spam001",
     })
 
@@ -127,8 +132,9 @@ describe("owner-security-blocks contract & bounded ring", () => {
           occurredAt: BASE_NOW + i * 1_000,
           category: "message",
           hint: "device_reapproval",
-          channelRef: "/.dm/gus#1813",
-          messageSeq: 7,
+          channelRef: `/srv#1/ch-${i}`,
+          messageSeq: i + 10,
+          targetLabel: `Forged Bot ${i}`,
           referenceId: `blk_burst${String(i).padStart(3, "0")}`,
         }),
         { nowMs: BASE_NOW + 120_000 },
@@ -145,6 +151,9 @@ describe("owner-security-blocks contract & bounded ring", () => {
       referenceId: "blk_spam001",
       count: 101,
       occurredAt: BASE_NOW + 100_000,
+      targetLabel: "First",
+      channelRef: "/.dm/gus#1813",
+      messageSeq: 1,
     })
     expect(items[1]?.eventId).toBe("blk_real_old")
 
@@ -156,8 +165,6 @@ describe("owner-security-blocks contract & bounded ring", () => {
         occurredAt: BASE_NOW + 100_000 + OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 1,
         category: "message",
         hint: "device_reapproval",
-        channelRef: "/.dm/gus#1813",
-        messageSeq: 7,
         referenceId: "blk_later01",
       }),
       { nowMs: BASE_NOW + 100_000 + OWNER_SECURITY_BLOCK_COALESCE_WINDOW_MS + 10 },
@@ -175,7 +182,6 @@ describe("owner-security-blocks contract & bounded ring", () => {
     expect(r1.items).toHaveLength(1)
     expect(r1.items[0]).toMatchObject({ eventId: "blk_same", count: 3, occurredAt: BASE_NOW + 2_000 })
 
-    // Replaying an identical or older count for the same eventId is a no-op
     const r2 = mergeOwnerSecurityBlockRing(r1.items, first, { nowMs: BASE_NOW + 5_000 })
     expect(r2.changed).toBe(false)
     expect(r2.items[0]).toMatchObject({ eventId: "blk_same", count: 3, occurredAt: BASE_NOW + 2_000 })

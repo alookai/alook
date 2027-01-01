@@ -313,23 +313,39 @@ describe("owner-security API routes, ownerAuth route coverage & message-plane vi
     expect((await req.human("POST", "/api/community/owner-security/revocations", { body: {} })).status).toBe(404);
     expect((await req.human("POST", "/api/community/owner-security/rebind", { body: {} })).status).toBe(404);
 
-    // POST /blocks/clear: human auth only, rate-limited, forwards to User DO and returns { clearedBefore }
-    expect((await req.raw("POST", "/api/community/owner-security/blocks/clear", {
-      headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
-    })).status).toBe(401);
-    expect((await req.raw("POST", "/api/community/owner-security/blocks/clear", {
-      headers: {
-        authorization: `Bearer aac_${"a".repeat(64)}`,
-        [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-      },
+    // POST /blocks/clear: cookie human auth + same-origin, JSON body to ws-do, rolling 404/405 & 503 handling
+    expect((await req.human("POST", "/api/community/owner-security/blocks/clear")).status).toBe(403);
+    expect((await req.human("POST", "/api/community/owner-security/blocks/clear", {
+      headers: { Origin: "https://evil.example" },
     })).status).toBe(403);
-    const clearOk = await req.human("POST", "/api/community/owner-security/blocks/clear");
+    expect((await req.raw("POST", "/api/community/owner-security/blocks/clear", {
+      headers: { ...SAME_ORIGIN, [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+    })).status).toBe(401);
+    expect((await req.human("POST", "/api/community/owner-security/blocks/clear", {
+      headers: { ...SAME_ORIGIN, Authorization: `Bearer aac_${"a".repeat(64)}` },
+    })).status).toBe(401);
+
+    wsCalls.length = 0;
+    const clearOk = await req.human("POST", "/api/community/owner-security/blocks/clear", { headers: SAME_ORIGIN });
     expect(clearOk.status).toBe(200);
     expect(await clearOk.json()).toEqual({ clearedBefore: 1_760_000_123_456 });
-    m.checkRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 10 });
-    expect((await req.human("POST", "/api/community/owner-security/blocks/clear")).status).toBe(429);
+    const clearWsCall = wsFetch.mock.calls.at(-1);
+    expect(clearWsCall?.[1]?.body).toBe("{}");
+    expect((clearWsCall?.[1]?.headers as Record<string, string>)?.["Content-Type"]).toBe("application/json");
+
+    // Rolling N+1 API -> N WS-DO 404/405 degrades gracefully; network/5xx -> 503; rate limit -> 429
+    for (const rollingStatus of [404, 405] as const) {
+      wsFetch.mockResolvedValueOnce(new Response("not found", { status: rollingStatus }));
+      const rollingRes = await req.human("POST", "/api/community/owner-security/blocks/clear", { headers: SAME_ORIGIN });
+      expect(rollingRes.status).toBe(200);
+      expect(await rollingRes.json()).toMatchObject({ unsupported: true });
+    }
+    wsFetch.mockRejectedValueOnce(new Error("timeout"));
+    expect((await req.human("POST", "/api/community/owner-security/blocks/clear", { headers: SAME_ORIGIN })).status).toBe(503);
     wsFetch.mockResolvedValueOnce(Response.json({ error: "boom" }, { status: 502 }));
-    expect((await req.human("POST", "/api/community/owner-security/blocks/clear")).status).toBe(500);
+    expect((await req.human("POST", "/api/community/owner-security/blocks/clear", { headers: SAME_ORIGIN })).status).toBe(503);
+    m.checkRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 10 });
+    expect((await req.human("POST", "/api/community/owner-security/blocks/clear", { headers: SAME_ORIGIN })).status).toBe(429);
 
     // DELETE /machines/:id: invalid body (400), DO failures (503), missing/bad sig (403), valid sig (200)
     expect((await req.human("DELETE", "/api/community/machines/cm_protected", {
