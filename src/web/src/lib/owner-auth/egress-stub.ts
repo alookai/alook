@@ -49,6 +49,7 @@ let activeOwnerUserId: string | null = null
 let activeAccountEpoch = 0
 let activeWsSender: ((frame: unknown) => void) | null = null
 let incomingDispatcher: ((msg: unknown) => void) | null = null
+let incomingSecurityBlockDispatcher: ((msg: unknown) => void) | null = null
 const certHintOverrides = new Map<string, boolean>()
 const accountProtectionByOwner = new Map<string, boolean>()
 const desktopRoleByOwner = new Map<string, "main_computer" | "secondary_desktop">()
@@ -193,11 +194,26 @@ export const wrapUserWsSender = (rawSend: (frame: object) => void): ((frame: unk
 export const setActiveOwnerWsSender = (s: ((frame: unknown) => void) | null): void => { activeWsSender = s }
 export const getActiveOwnerWsSender = (): ((frame: unknown) => void) | null => activeWsSender
 export const registerIncomingOwnerDeviceDispatcher = (fn: (msg: unknown) => void): void => { incomingDispatcher = fn }
+export const registerIncomingOwnerSecurityBlockDispatcher = (fn: (msg: unknown) => void): void => {
+  incomingSecurityBlockDispatcher = fn
+}
 
 export function dispatchIncomingOwnerDeviceFrame(msg: unknown): boolean {
   if (!isPlainRecord(msg) || typeof msg.type !== "string" || !msg.type.startsWith("owner_device:")) return false
   if (incomingDispatcher) incomingDispatcher(msg)
   else void import("./owner-signer").then((mod) => mod.handleIncomingOwnerDeviceFrame(msg)).catch(() => {})
+  return true
+}
+
+export function dispatchIncomingOwnerSecurityBlockFrame(msg: unknown): boolean {
+  if (!isPlainRecord(msg) || typeof msg.type !== "string") return false
+  if (!msg.type.startsWith("community:owner.security_block")) return false
+  if (incomingSecurityBlockDispatcher) incomingSecurityBlockDispatcher(msg)
+  else {
+    void import("./security-blocks")
+      .then((mod) => mod.dispatchIncomingOwnerSecurityBlockFrame(msg))
+      .catch(() => {})
+  }
   return true
 }
 

@@ -334,18 +334,19 @@ describe("owner-security API routes, ownerAuth route coverage & message-plane vi
     expect((clearWsCall?.[1]?.headers as Record<string, string>)?.["Content-Type"]).toBe("application/json");
 
     // Rolling N+1 API -> N WS-DO 404/405 degrades gracefully; network/5xx -> 503; rate limit -> 429
+    const clearPath = "/api/community/owner-security/blocks/clear";
     for (const rollingStatus of [404, 405] as const) {
       wsFetch.mockResolvedValueOnce(new Response("not found", { status: rollingStatus }));
-      const rollingRes = await req.human("POST", "/api/community/owner-security/blocks/clear", { headers: SAME_ORIGIN });
+      const rollingRes = await req.human("POST", clearPath, { headers: SAME_ORIGIN });
       expect(rollingRes.status).toBe(200);
       expect(await rollingRes.json()).toMatchObject({ unsupported: true });
     }
     wsFetch.mockRejectedValueOnce(new Error("timeout"));
-    expect((await req.human("POST", "/api/community/owner-security/blocks/clear", { headers: SAME_ORIGIN })).status).toBe(503);
+    expect((await req.human("POST", clearPath, { headers: SAME_ORIGIN })).status).toBe(503);
     wsFetch.mockResolvedValueOnce(Response.json({ error: "boom" }, { status: 502 }));
-    expect((await req.human("POST", "/api/community/owner-security/blocks/clear", { headers: SAME_ORIGIN })).status).toBe(503);
+    expect((await req.human("POST", clearPath, { headers: SAME_ORIGIN })).status).toBe(503);
     m.checkRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 10 });
-    expect((await req.human("POST", "/api/community/owner-security/blocks/clear", { headers: SAME_ORIGIN })).status).toBe(429);
+    expect((await req.human("POST", clearPath, { headers: SAME_ORIGIN })).status).toBe(429);
 
     // DELETE /machines/:id: invalid body (400), DO failures (503), missing/bad sig (403), valid sig (200)
     expect((await req.human("DELETE", "/api/community/machines/cm_protected", {

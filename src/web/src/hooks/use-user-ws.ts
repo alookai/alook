@@ -5,10 +5,10 @@ import type { CommunityWsEvent } from "@alook/shared"
 import { COMMUNITY_CONTRACT_VERSION, type CommunityContract } from "@alook/shared/community-contract"
 import {
   dispatchIncomingOwnerDeviceFrame,
+  dispatchIncomingOwnerSecurityBlockFrame,
   setActiveOwnerWsSender,
   wrapUserWsSender,
 } from "@/lib/owner-auth/egress-stub"
-import { dispatchIncomingOwnerSecurityBlockFrame } from "@/lib/owner-auth/security-blocks"
 import { webSdk } from "@/lib/alook-sdk"
 import { analyticsNowMs } from "@/lib/analytics-foundation"
 import { authClient } from "@/lib/auth-client"

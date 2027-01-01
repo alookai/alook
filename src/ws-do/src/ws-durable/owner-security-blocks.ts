@@ -166,7 +166,10 @@ export async function handleOwnerSecurityBlocksInternalFetch(
     ...parsed.data,
     occurredAt: Math.min(now, Math.max(parsed.data.occurredAt, now - LIVE_INGEST_BACKDATE_WINDOW_MS)),
   }
-  const merged = mergeOwnerSecurityBlockRing(current.items, clamped, { nowMs: now, clearedBefore: current.clearedBefore })
+  const merged = mergeOwnerSecurityBlockRing(current.items, clamped, {
+    nowMs: now,
+    clearedBefore: current.clearedBefore,
+  })
   if (merged.changed || current.dirty) {
     await saveOrDeleteBlocks(context, { items: merged.items, clearedBefore: current.clearedBefore })
   }

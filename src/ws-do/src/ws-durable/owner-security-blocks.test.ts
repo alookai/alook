@@ -219,7 +219,10 @@ describe("owner-security-blocks WS-DO ring, anti-spoofing, snapshot, expiry & re
         }),
       );
     }
-    const storedAfterBd = (await storage.get(STORAGE_KEY)) as { items: OwnerSecurityBlockEvent[]; clearedBefore: number };
+    const storedAfterBd = (await storage.get(STORAGE_KEY)) as {
+      items: OwnerSecurityBlockEvent[];
+      clearedBefore: number;
+    };
     const bdItems = storedAfterBd.items.filter((i) => i.machineId === "cm_evil_backdate");
     expect(bdItems).toHaveLength(1);
     expect(bdItems[0]?.count).toBe(54);

@@ -28,7 +28,11 @@ import { isOutdatedNativeError } from "@/lib/community/native-error"
 import { privacyHref } from "@/lib/community/navigation/community-route"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import type { CommunityUiHandlers } from "@/stores/community/ui-store"
-import { isPlainRecord, registerOwnerCacheClearer } from "./egress-stub"
+import {
+  isPlainRecord,
+  registerIncomingOwnerSecurityBlockDispatcher,
+  registerOwnerCacheClearer,
+} from "./egress-stub"
 
 export type { OwnerSecurityBlockCategory, OwnerSecurityBlockEvent, OwnerSecurityBlockHint }
 
@@ -421,5 +425,6 @@ export async function navigateToOwnerSecurityBlockTarget({
   return openPrivacyDevicesTab(uiHandlers)
 }
 
+registerIncomingOwnerSecurityBlockDispatcher(dispatchIncomingOwnerSecurityBlockFrame)
 registerAccountStorageResetListener(resetOwnerSecurityBlocks)
 registerOwnerCacheClearer(resetOwnerSecurityBlocks)

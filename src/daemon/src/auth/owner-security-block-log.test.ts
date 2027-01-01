@@ -125,7 +125,11 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
 
       // P1-2: gateTunnelEgress INVALID_TUNNEL and SELF_MACHINE_FORBIDDEN emit telemetry ONLY, zero block alerts
       expect(gw.gateTunnelEgress({ agentId: "b_pinned", targetMachineId: "bad!" }).ok).toBe(false);
-      expect(gw.gateTunnelEgress({ agentId: "b_pinned", targetMachineId: "cm_pinned_1", selfMachineId: "cm_pinned_1" }).ok).toBe(false);
+      expect(gw.gateTunnelEgress({
+        agentId: "b_pinned",
+        targetMachineId: "cm_pinned_1",
+        selfMachineId: "cm_pinned_1",
+      }).ok).toBe(false);
       expect(emitted).toHaveLength(0);
 
       // 1. Inbox drop (unsigned owner DM) -> category "message", channelRef + messageSeq, ZERO message body!
@@ -138,14 +142,19 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
         time: new Date(now).toISOString(),
         relation: "owner",
       };
-      expect(gw.verifyInboxMessages([unsignedOwnerMsg], { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" })).toEqual([]);
+      const botInboxCtx = { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" };
+      expect(gw.verifyInboxMessages([unsignedOwnerMsg], botInboxCtx)).toEqual([]);
       // Burst repeat of same drop within 5 min coalesces in-place (count -> 2, same eventId)
       now += 3_000;
-      expect(gw.verifyInboxMessages([unsignedOwnerMsg], { botSelfUserId: "bot_1", botSelfHandle: "cecilia#7971" })).toEqual([]);
+      expect(gw.verifyInboxMessages([unsignedOwnerMsg], botInboxCtx)).toEqual([]);
 
       // 2. P0-3: Unverified server name in bot:added NEVER leaks into targetLabel; pinned bot profile name DOES
       now += 1_000;
-      expect(gw.gateWsCommand({ type: "bot:added", botId: "b_unpinned", name: "INJECTED_SERVER_NAME" } as HostCommand).ok).toBe(false);
+      expect(gw.gateWsCommand({
+        type: "bot:added",
+        botId: "b_unpinned",
+        name: "INJECTED_SERVER_NAME",
+      } as HostCommand).ok).toBe(false);
       expect(emitted.at(-1)?.targetLabel).toBeUndefined();
 
       now += 1_000;
@@ -240,7 +249,13 @@ describe("OwnerSecurityBlockLog + DaemonGateway capture + local-bridge persisten
 
       // POST clear updates clearedBefore and empties ring across restart
       now += 5_000;
-      const cleared = await httpOverUnixSocket(socketPath, "POST", "/v1/owner-security/blocks/clear", authHeaders, "{}");
+      const cleared = await httpOverUnixSocket(
+        socketPath,
+        "POST",
+        "/v1/owner-security/blocks/clear",
+        authHeaders,
+        "{}",
+      );
       expect(cleared.status).toBe(200);
       expect(cleared.json).toEqual({ clearedBefore: now });
 

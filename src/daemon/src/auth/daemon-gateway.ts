@@ -357,7 +357,9 @@ export class DaemonGateway {
     }
   }
 
-  setSecurityBlockEmitter(fn: ((item: OwnerSecurityBlockEvent) => void) | undefined): void { this.blockLog?.setOnEmit(fn); }
+  setSecurityBlockEmitter(fn: ((item: OwnerSecurityBlockEvent) => void) | undefined): void {
+    this.blockLog?.setOnEmit(fn);
+  }
   listSecurityBlocks(): OwnerSecurityBlockRingState { return this.blockLog?.list() ?? { items: [], clearedBefore: 0 }; }
   clearSecurityBlocks(): { clearedBefore: number } { return this.blockLog?.clear() ?? { clearedBefore: this.nowFn() }; }
 
@@ -758,7 +760,9 @@ export class DaemonGateway {
     ): DaemonWsIngressGateResult<T> => {
       const rawBotId = (command as { botId?: unknown; agentId?: unknown })?.botId
         ?? (command as { agentId?: unknown })?.agentId;
-      const targetLabel = typeof rawBotId === "string" ? this.store?.getAuthorizedBotProfile?.(rawBotId)?.name : undefined;
+      const targetLabel = typeof rawBotId === "string"
+        ? this.store?.getAuthorizedBotProfile?.(rawBotId)?.name
+        : undefined;
       this.emitReject("owner_auth.ws_reject", target, code, {
         category: classifyWsCommandBlockCategory(target), ...(targetLabel ? { targetLabel } : {}),
       });

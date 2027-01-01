@@ -15,7 +15,13 @@ export const OWNER_SECURITY_BLOCKS_FILENAME = "owner-security-blocks.json";
 const MAX_DISK_BYTES = 64 * 1024;
 const CTRL_RE = /[\x00-\x1f\x7f]/g;
 const UNSAFE_REF_RE = /[\s\x00-\x1f\x7f]/;
-const TRIGGER_CMDS = new Set(["im:config_sync", "im:qr_start", "email:connect", "email:approve_send", "local_triggers:manage"]);
+const TRIGGER_CMDS = new Set([
+  "im:config_sync",
+  "im:qr_start",
+  "email:connect",
+  "email:approve_send",
+  "local_triggers:manage",
+]);
 
 function sanitizeLabel(raw: string | undefined): string | undefined {
   if (typeof raw !== "string") return undefined;
@@ -50,7 +56,9 @@ function normalizeState(
   nowMs: number,
 ): { state: OwnerSecurityBlockRingState; dirty: boolean } {
   const items = pruneOwnerSecurityBlockRing(raw.items, { nowMs, clearedBefore: raw.clearedBefore });
-  const clearExpired = items.length === 0 && raw.clearedBefore > 0 && nowMs - raw.clearedBefore > OWNER_SECURITY_BLOCK_TTL_MS;
+  const clearExpired = items.length === 0
+    && raw.clearedBefore > 0
+    && nowMs - raw.clearedBefore > OWNER_SECURITY_BLOCK_TTL_MS;
   return {
     state: { items, clearedBefore: clearExpired ? 0 : raw.clearedBefore },
     dirty: clearExpired || items.length !== raw.items.length,
@@ -74,7 +82,10 @@ export class OwnerSecurityBlockLog {
   }) {
     this.filePath = path.join(opts.daemonDir, OWNER_SECURITY_BLOCKS_FILENAME);
     this.machineId = opts.machineId;
-    this.machineLabel = sanitizeLabel(opts.machineLabel) ?? sanitizeLabel(os.hostname()) ?? sanitizeLabel(opts.machineId) ?? "This computer";
+    this.machineLabel = sanitizeLabel(opts.machineLabel)
+      ?? sanitizeLabel(os.hostname())
+      ?? sanitizeLabel(opts.machineId)
+      ?? "This computer";
     this.nowFn = opts.now ?? Date.now;
     this.onEmit = opts.onEmit;
   }
@@ -122,8 +133,11 @@ export class OwnerSecurityBlockLog {
     const { state: current } = this.ensureState(nowMs);
     const targetLabel = sanitizeLabel(input.targetLabel);
     const channelRef = sanitizeChannelRef(input.channelRef);
-    const messageSeq = typeof input.messageSeq === "number" && Number.isSafeInteger(input.messageSeq) && input.messageSeq > 0
-      ? input.messageSeq : undefined;
+    const messageSeq = typeof input.messageSeq === "number"
+      && Number.isSafeInteger(input.messageSeq)
+      && input.messageSeq > 0
+      ? input.messageSeq
+      : undefined;
     const candidate: OwnerSecurityBlockEvent = {
       eventId: `blk_${crypto.randomBytes(12).toString("base64url")}`,
       occurredAt: nowMs,
@@ -137,7 +151,10 @@ export class OwnerSecurityBlockLog {
       ...(channelRef !== undefined ? { channelRef } : {}),
       ...(messageSeq !== undefined ? { messageSeq } : {}),
     };
-    const merged = mergeOwnerSecurityBlockRing(current.items, candidate, { nowMs, clearedBefore: current.clearedBefore });
+    const merged = mergeOwnerSecurityBlockRing(current.items, candidate, {
+      nowMs,
+      clearedBefore: current.clearedBefore,
+    });
     if (!merged.changed || !merged.mergedItem) return null;
     this.persist({ items: merged.items, clearedBefore: current.clearedBefore });
     try { this.onEmit?.(merged.mergedItem); } catch {}
