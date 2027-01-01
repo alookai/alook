@@ -305,19 +305,15 @@ export async function createCommunityMessage(
       if (preserveReadState && authorKind === "human") {
         return { ok: false, result: { ok: false, status: 404, error: "question message not found" } }
       }
-      if (msg && msg.deletedAt && hasOwnerMessageAuth) {
-        // Keep replyToId bound to same-channel soft-deleted target so signed replyToRef matches Daemon hash.
-        msg = null
-      } else {
-        log.warn("reply_to_out_of_scope_dropped", {
-          authorId,
-          channelId: target.channelId,
-          replyToId: rawReplyToId,
-          source: source ?? "web",
-        })
-        replyToId = undefined
-        msg = null
-      }
+      if (msg && msg.deletedAt && hasOwnerMessageAuth) return { ok: true, msg: null }
+      log.warn("reply_to_out_of_scope_dropped", {
+        authorId,
+        channelId: target.channelId,
+        replyToId: rawReplyToId,
+        source: source ?? "web",
+      })
+      replyToId = undefined
+      msg = null
     }
     if (
       preserveReadState

@@ -485,10 +485,47 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
       })
     }
 
-    // Desktop host tags its WS socket with client.desktop_role once primary/secondary role resolves
+    // Desktop host tags its WS socket with client.desktop_role once primary/secondary role resolves,
+    // and re-syncs client.desktop_role on visibility check even when CRL is fresh
     expect(mocks.wsSend).toHaveBeenCalledWith({
       type: "client.desktop_role", role: "main_computer",
     })
+    const roleCountBefore = mocks.wsSend.mock.calls.filter(
+      ([f]) => (f as { type?: string })?.type === "client.desktop_role",
+    ).length
+    const origVisRole = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+    try {
+      act(() => { document.dispatchEvent(new Event("visibilitychange")) })
+    } finally {
+      if (origVisRole) Object.defineProperty(document, "visibilityState", origVisRole)
+      else Reflect.deleteProperty(document, "visibilityState")
+    }
+    expect(mocks.wsSend.mock.calls.filter(
+      ([f]) => (f as { type?: string })?.type === "client.desktop_role",
+    ).length).toBeGreaterThan(roleCountBefore)
+
+    // Colliding pairing request while checkingRole is in-flight on Main Computer rejects immediately
+    let resolveRoleCheck: ((v: unknown) => void) | undefined
+    mocks.getDesktopOwnerState.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveRoleCheck = resolve }),
+    )
+    act(() => {
+      mocks.deviceFrameListener?.({
+        type: "owner_device:request", requestId: "req_check_1", kind: "pair", deviceLabel: "Phone A",
+      })
+    })
+    act(() => {
+      mocks.deviceFrameListener?.({
+        type: "owner_device:request", requestId: "req_check_collide", kind: "pair", deviceLabel: "Phone B",
+      })
+    })
+    expect(mocks.sendDeviceReject).toHaveBeenCalledWith({
+      requestId: "req_check_collide", reason: "denied",
+    })
+    await waitFor(() => expect(resolveRoleCheck).toBeDefined())
+    resolveRoleCheck?.(null)
+    await new Promise((r) => setTimeout(r, 20))
 
     // 3. Challenge cancel / send failure / throw
     mocks.startDevicePairingOnDesktop.mockResolvedValueOnce({ status: "cancelled" })
