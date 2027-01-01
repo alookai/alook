@@ -1011,4 +1011,72 @@ describe("portable pairing commands", () => {
     expect(renderer.getByTestId(tid.machinePairMobileGuide)).toBeInTheDocument()
     expect(mocks.apiFetch).not.toHaveBeenCalled()
   })
+
+  it("P1-4: useDesktopMachinePair resolves verified ownerPubKey via shared resolveVerifiedOwnerRoot", async () => {
+    const {
+      rememberActiveOwnerUserId,
+      resetOwnerStubForTest,
+      setAccountProtectionEnabled,
+    } = await import("@/lib/owner-auth/egress-stub")
+    const rootKeyId = "R".repeat(22)
+    const rootPubKey = "P".repeat(43)
+    mocks.isTauri.mockReturnValue(true)
+    mocks.isDesktop.mockReturnValue(true)
+    mocks.isMobile.mockReturnValue(false)
+    mocks.hydratedClient.mockReturnValue(true)
+    let capturedViewerId = ""
+    mocks.apiFetch.mockImplementation(async (url: string) => {
+      if (url.includes("/owner-security/inventory")) {
+        return {
+          inventory: { rootKeyId, rootPubKey, revocationRev: 0, trustedDevices: [] },
+          revocationList: null,
+        }
+      }
+      return {}
+    })
+    mocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "owner_auth_get_state") {
+        return {
+          ownerUserId: capturedViewerId,
+          rootKeyId,
+          rootPubKey,
+          isPrimary: true,
+          revocationRev: 0,
+          trustedDevices: [],
+        }
+      }
+      if (cmd === "check_daemon_runtime" || cmd === "local_daemon_runtime_capability") {
+        return { available: true, nodeVersion: "22.0.0", reason: null }
+      }
+      return null
+    })
+
+    function VerifiedRootHarness() {
+      const qc = useQueryClient()
+      const origin = useCommunityMutationOrigin()
+      const source = useCommunityViewSource("pair-root-test", true)
+      const viewerId = getCommunityDbRegistry(qc)?.accountId ?? "u_test"
+      if (capturedViewerId !== viewerId) {
+        capturedViewerId = viewerId
+        rememberActiveOwnerUserId(viewerId)
+        setAccountProtectionEnabled(viewerId, true)
+      }
+      const pair = useDesktopMachinePair({
+        enabled: true,
+        mutationKey: ["community", "pair-root-test"],
+        origin,
+        source,
+        successMessage: "Connected",
+        errorFallback: "Failed",
+      })
+      return React.createElement("div", { "data-testid": "pair-owner-pubkey" }, pair.ownerPubKey ?? "none")
+    }
+
+    try {
+      const view = render(React.createElement(VerifiedRootHarness))
+      await waitFor(() => expect(view.getByTestId("pair-owner-pubkey")).toHaveTextContent(rootPubKey))
+    } finally {
+      resetOwnerStubForTest()
+    }
+  })
 })

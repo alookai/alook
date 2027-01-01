@@ -970,5 +970,63 @@ describe("Trusted Devices UI, blocking modal, and single-primary inventory hook"
       revocationList: null,
     })
     expect(await resolveVerifiedOwnerRoot(qc, "u-1")).toBeNull()
+
+    // 5. P0-1: cross-account Desktop Keychain root (ownerUserId !== viewerId) -> rejected (null)
+    qc.clear()
+    mocks.isTauri = true
+    mocks.isDesktop = true
+    mocks.desktopAvailable = true
+    mocks.apiFetch.mockResolvedValueOnce({
+      inventory: { rootKeyId: primaryKey.keyId, rootPubKey: primaryKey.pubKey, revocationRev: 0, trustedDevices: [] },
+      revocationList: null,
+    })
+    mocks.getDesktopOwnerState.mockResolvedValueOnce({
+      ownerUserId: "u-acct-A", rootKeyId: primaryKey.keyId, rootPubKey: primaryKey.pubKey, isPrimary: true,
+      revocationRev: 0, trustedDevices: [],
+    })
+    mocks.getStoredDeviceAuth.mockResolvedValueOnce(null)
+    expect(await resolveVerifiedOwnerRoot(qc, "u-acct-B")).toBeNull()
+
+    // 6. P0-1: wrong ownerUserId or expired IDB cert -> rejected (null)
+    qc.clear()
+    mocks.isTauri = false
+    mocks.isDesktop = false
+    mocks.desktopAvailable = false
+    mocks.apiFetch.mockResolvedValue({
+      inventory: { rootKeyId: primaryKey.keyId, rootPubKey: primaryKey.pubKey, revocationRev: 0, trustedDevices: [] },
+      revocationList: null,
+    })
+    mocks.getStoredDeviceAuth.mockResolvedValueOnce({
+      ownerUserId: "u-acct-A",
+      deviceKeyId: "D".repeat(22),
+      ownerRootPubKey: primaryKey.pubKey,
+      cert: {
+        v: 1, ownerUserId: "u-acct-A", deviceKeyId: "D".repeat(22), devicePubKey: "P".repeat(43),
+        deviceLabel: "Chrome", allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+        issuedAt: now - 1000, expiresAt: now + 86_400_000, enrolledAt: now - 1000,
+        maxLifetimeExp: now + 10 * 86_400_000, issuerKeyId: primaryKey.keyId, issuerSig: "S".repeat(86),
+      },
+    })
+    expect(await resolveVerifiedOwnerRoot(qc, "u-acct-B")).toBeNull()
+
+    qc.clear()
+    mocks.getStoredDeviceAuth.mockResolvedValueOnce({
+      ownerUserId: "u-1",
+      deviceKeyId: "D".repeat(22),
+      ownerRootPubKey: primaryKey.pubKey,
+      cert: {
+        v: 1, ownerUserId: "u-1", deviceKeyId: "D".repeat(22), devicePubKey: "P".repeat(43),
+        deviceLabel: "Chrome", allowedScopes: OWNER_ALL_DELEGATABLE_SCOPES,
+        issuedAt: now - 86_400_000, expiresAt: now - 10_000, enrolledAt: now - 86_400_000,
+        maxLifetimeExp: now + 10 * 86_400_000, issuerKeyId: primaryKey.keyId, issuerSig: "S".repeat(86),
+      },
+    })
+    expect(await resolveVerifiedOwnerRoot(qc, "u-1")).toBeNull()
+
+    // 7. P0-1: empty viewerId with no active owner fails closed without touching /inventory or IDB
+    resetOwnerStubForTest()
+    mocks.apiFetch.mockClear()
+    expect(await resolveVerifiedOwnerRoot(qc, "")).toBeNull()
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
   })
 })

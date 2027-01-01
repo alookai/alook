@@ -142,21 +142,26 @@ export async function resolveVerifiedOwnerRoot(
   qc: QueryClient,
   viewerId?: string | null,
 ): Promise<VerifiedOwnerRoot | null> {
-  const server = await fetchOwnerSecurityServer(qc, viewerId)
+  const effectiveViewerId = viewerId?.trim() || getActiveOwnerUserId() || null
+  if (!effectiveViewerId) return null
+  const server = await fetchOwnerSecurityServer(qc, effectiveViewerId)
   const rootKeyId = server?.inventory?.rootKeyId?.trim() || null
   const rootPubKey = server?.inventory?.rootPubKey?.trim() || null
   if (!rootKeyId || !rootPubKey) return null
   const [signerMod, deviceMod] = await Promise.all([loadOwnerSigner(), loadDeviceAuth()])
   const [desktopState, stored] = await Promise.all([
     signerMod.isDesktopOwnerAuthAvailable() ? signerMod.getDesktopOwnerState().catch(() => null) : null,
-    deviceMod.getStoredDeviceAuth(viewerId ?? undefined).catch(() => null),
+    deviceMod.getStoredDeviceAuth(effectiveViewerId).catch(() => null),
   ])
-  const verified = (
-    desktopState?.isPrimary
+  const desktopVerified = desktopState?.isPrimary === true
+    && desktopState.ownerUserId === effectiveViewerId
     && desktopState.rootKeyId === rootKeyId
     && desktopState.rootPubKey === rootPubKey
-  ) || (stored?.cert?.issuerKeyId === rootKeyId && stored.ownerRootPubKey === rootPubKey)
-  return verified ? { rootKeyId, rootPubKey } : null
+  const idbVerified = stored?.ownerUserId === effectiveViewerId
+    && deviceMod.isStoredDeviceCertUnexpired(stored)
+    && stored.cert?.issuerKeyId === rootKeyId
+    && stored.ownerRootPubKey === rootPubKey
+  return desktopVerified || idbVerified ? { rootKeyId, rootPubKey } : null
 }
 
 export function useVerifiedOwnerRoot(viewerId: string | null | undefined, enabled: boolean): VerifiedOwnerRoot | null {

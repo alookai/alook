@@ -107,7 +107,7 @@ function formatMachinePlatform(platform?: string | null, arch?: string | null): 
   return [os, cpu].filter(Boolean).join(" · ")
 }
 
-const SAFE_MACHINE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
+const SAFE_MACHINE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 
 export function buildOwnerRebindCommand(machineId: string, ownerRootPubKey: string): string | null {
   const cleanId = machineId.trim()
@@ -230,13 +230,17 @@ function MachineCardBody({
     () => getAccountProtectionEnabled() === true,
     () => false,
   )
-  const rebindCommand =
-    ownerSecurity?.pinnedRootKeyId
+  const hasPinnedRoot = Boolean(ownerSecurity?.pinnedRootKeyId)
+  const rootMismatch = Boolean(
+    hasPinnedRoot
     && verifiedOwnerRoot
-    && ownerSecurity.pinnedRootKeyId !== verifiedOwnerRoot.rootKeyId
-      ? buildOwnerRebindCommand(machine.id, verifiedOwnerRoot.rootPubKey)
-      : null
-  const badgeStatus = rebindCommand || !isOnline || !ownerSecurity
+    && ownerSecurity?.pinnedRootKeyId !== verifiedOwnerRoot.rootKeyId,
+  )
+  const rootPendingOrUnverified = Boolean(hasPinnedRoot && protectionEnabled && !verifiedOwnerRoot)
+  const rebindCommand = rootMismatch && verifiedOwnerRoot
+    ? buildOwnerRebindCommand(machine.id, verifiedOwnerRoot.rootPubKey)
+    : null
+  const badgeStatus = rebindCommand || rootMismatch || rootPendingOrUnverified || !isOnline || !ownerSecurity
     ? null
     : ownerSecurity.ownerSig && ownerSecurity.ownerSigEnforced
       ? "protected"

@@ -7,6 +7,7 @@ import {
   dispatchIncomingOwnerDeviceFrame,
   dispatchIncomingOwnerSecurityBlockFrame,
   dispatchIncomingOwnerSecurityChangedFrame,
+  isOwnerSecurityChangedFrame,
   setActiveOwnerWsSender,
   wrapUserWsSender,
 } from "@/lib/owner-auth/egress-stub"
@@ -177,12 +178,16 @@ function createUserWsController(
     onMessage: (msg, assertCurrent, contract) => {
       if (dispatchIncomingOwnerDeviceFrame(msg)) return
       if (dispatchIncomingOwnerSecurityBlockFrame(msg)) return
-      if (dispatchIncomingOwnerSecurityChangedFrame(msg)) return
       const callback = onMessageRef.current
       const assertLatest = assertCurrent && (() => {
         assertCurrent()
         if (callback !== onMessageRef.current) throw new DOMException("Retired WebSocket admission", "AbortError")
       })
+      if (isOwnerSecurityChangedFrame(msg)) {
+        try { assertCurrent?.() } catch { return }
+        dispatchIncomingOwnerSecurityChangedFrame(msg, viewerUserId)
+        return
+      }
       return callback(msg as WsMessageIncoming, assertLatest, contract)
     },
     onPhaseChange: (phase) =>

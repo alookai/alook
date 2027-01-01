@@ -61,6 +61,7 @@ let storageWritable = true
 const certHintOverrides = new Map<string, boolean>()
 const accountProtectionByOwner = new Map<string, boolean>()
 const desktopRoleByOwner = new Map<string, "main_computer" | "secondary_desktop">()
+const lastSecurityChangedAtByOwner = new Map<string, number>()
 const cacheClearers = new Set<() => void>()
 const authRequiredListeners = new Set<(event: OwnerAuthRequiredEvent) => void>()
 const securityChangedListeners = new Set<(event: OwnerSecurityChangedEvent) => void>()
@@ -107,7 +108,8 @@ export function setAccountProtectionEnabled(ownerUserId: string | null | undefin
   accountProtectionByOwner.set(clean, enabled)
   try {
     if (typeof localStorage !== "undefined") {
-      localStorage.setItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}${clean}`, enabled ? "1" : "0")
+      if (enabled) localStorage.setItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}${clean}`, "1")
+      else localStorage.removeItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}${clean}`)
     }
   } catch { /* storage unavailable */ }
   if (changed) notifyProtectionListeners()
@@ -126,7 +128,7 @@ export function getPersistedAccountProtectionHint(ownerUserId?: string | null): 
     const raw = typeof localStorage !== "undefined"
       ? localStorage.getItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}${clean}`)
       : null
-    return raw === "1" ? true : raw === "0" ? false : undefined
+    return raw === "1" ? true : undefined
   } catch { return undefined }
 }
 
@@ -137,6 +139,7 @@ export function rememberActiveOwnerUserId(userId: string | null | undefined): vo
   if (activeOwnerUserId !== next) {
     activeAccountEpoch += 1
     activeOwnerUserId = next
+    lastSecurityChangedAtByOwner.clear()
     notifyProtectionListeners()
   }
 }
@@ -197,7 +200,7 @@ registerOwnerSigningActiveCheck((ownerUserId) => {
   return cached === false ? false : (cached === true || hasAuthorizedDeviceCertHint(ownerUserId))
 })
 registerSkipLazyOwnerSigningCheck((ownerUserId) => (
-  getPersistedAccountProtectionHint(ownerUserId) === false && !hasAuthorizedDeviceCertHint(ownerUserId)
+  getAccountProtectionEnabled(ownerUserId) === false && !hasAuthorizedDeviceCertHint(ownerUserId)
 ))
 
 export const registerOwnerCacheClearer = (fn: () => void): void => { cacheClearers.add(fn) }
@@ -207,6 +210,7 @@ export function clearDesktopOwnerAuthCaches(): void {
   certHintOverrides.clear()
   accountProtectionByOwner.clear()
   desktopRoleByOwner.clear()
+  lastSecurityChangedAtByOwner.clear()
   notifyProtectionListeners()
   for (const fn of cacheClearers) { try { fn() } catch { /* isolate */ } }
 }
@@ -269,17 +273,31 @@ export function onOwnerSecurityChanged(listener: (event: OwnerSecurityChangedEve
   return () => { securityChangedListeners.delete(listener) }
 }
 
-export function dispatchIncomingOwnerSecurityChangedFrame(msg: unknown): boolean {
-  if (!isPlainRecord(msg) || msg.type !== "community:owner.security_changed") return false
+export function isOwnerSecurityChangedFrame(msg: unknown): boolean {
+  return isPlainRecord(msg) && msg.type === "community:owner.security_changed"
+}
+
+export function dispatchIncomingOwnerSecurityChangedFrame(
+  msg: unknown,
+  expectedOwnerUserId?: string | null,
+): boolean {
+  if (!isOwnerSecurityChangedFrame(msg) || !isPlainRecord(msg)) return false
   if (
     typeof msg.protectionEnabled !== "boolean"
     || typeof msg.updatedAt !== "number"
     || !Number.isFinite(msg.updatedAt)
     || (msg.rootKeyId !== null && typeof msg.rootKeyId !== "string")
   ) return true
+  const expected = expectedOwnerUserId?.trim() || null
+  if (expected && activeOwnerUserId && activeOwnerUserId !== expected) return true
+  const targetOwner = expected ?? activeOwnerUserId
+  const watermarkKey = targetOwner ?? "__anon__"
+  const prevAt = lastSecurityChangedAtByOwner.get(watermarkKey)
+  if (prevAt !== undefined && msg.updatedAt < prevAt) return true
+  lastSecurityChangedAtByOwner.set(watermarkKey, msg.updatedAt)
   const rootKeyId = typeof msg.rootKeyId === "string" ? (msg.rootKeyId.trim() || null) : null
   const protectionEnabled = msg.protectionEnabled && Boolean(rootKeyId)
-  if (activeOwnerUserId) setAccountProtectionEnabled(activeOwnerUserId, protectionEnabled)
+  if (targetOwner) setAccountProtectionEnabled(targetOwner, protectionEnabled)
   const event: OwnerSecurityChangedEvent = { rootKeyId, protectionEnabled, updatedAt: msg.updatedAt }
   for (const fn of securityChangedListeners) { try { fn(event) } catch { /* isolate */ } }
   return true

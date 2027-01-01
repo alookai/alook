@@ -991,17 +991,32 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     expect(getAccountProtectionEnabled("u-ws-sec")).toBe(false)
     view.unmount()
 
-    // 3. Desktop secondary reacts to security_changed by clearing cached role and refreshing
+    // 3. Desktop secondary reacts to security_changed by clearing cached role & stale switchedDesktopFor
     resetOwnerStubForTest()
     mocks.isDesktopOwnerAuthAvailable.mockReturnValue(true)
     rememberActiveOwnerUserId("u-desk-sec")
-    setDesktopRole("u-desk-sec", "main_computer")
     mocks.getDesktopOwnerState.mockResolvedValue(null)
-    const { view: deskView } = renderHost(<OwnerDeviceAuthHost viewerId="u-desk-sec" onlineAccount={false} />)
+    const { desktopState: promotedState } = await primary.makeSignedInventory("This Mac", 1)
+    mocks.prepareDesktopPrimarySetup.mockResolvedValueOnce({
+      status: "ready",
+      keyId: primary.keyId,
+      state: { ...promotedState, ownerUserId: "u-desk-sec" },
+    })
+    mocks.commitPrimaryOnDesktop.mockResolvedValueOnce({ status: "rebound", daemonSynced: true })
+    const { view: deskView } = renderHost(
+      <OwnerDeviceAuthHost viewerId="u-desk-sec" initialAuthEvent={msgAuthEvent} onlineAccount={false} />,
+    )
+    await waitFor(() => expect(deskView.getByTestId("device-verification-blocking-dialog")).toBeDefined())
+    // Promote this Desktop once (sets ref.current.switchedDesktopFor = "u-desk-sec")
+    fireEvent.click(screen.getByRole("button", { name: /lost your main computer/i }))
+    fireEvent.click(await waitFor(() => screen.getByRole("button", { name: /make this my main computer/i })))
+    await waitFor(() => expect(deskView.queryByTestId("device-verification-blocking-dialog")).toBeNull())
+    // P1-2c: another Desktop later replaces it -> security_changed clears stale switchedDesktopFor & reopens modal
+    mocks.getDesktopOwnerState.mockResolvedValue(null)
     act(() => {
       dispatchIncomingOwnerSecurityChangedFrame({
         type: "community:owner.security_changed",
-        rootKeyId: primary.keyId,
+        rootKeyId: other.keyId,
         protectionEnabled: true,
         updatedAt: now + 2000,
       })

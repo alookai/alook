@@ -94,6 +94,7 @@ export type MachineSessionEpochResult =
       priorLastSeenAt: string | null;
       priorAvailableRuntimes: MachineRow["availableRuntimes"];
       priorDaemonVersion: string;
+      priorMetadata?: string | null;
       priorStatus: "online" | "offline";
     }
   | { type: "stale_epoch" };
@@ -157,6 +158,7 @@ async function transitionLiveLease(
         priorLastSeenAt: null,
         priorAvailableRuntimes: machine.availableRuntimes,
         priorDaemonVersion: machine.daemonVersion,
+        priorMetadata: machine.metadata,
         priorStatus: "online",
       };
     }
@@ -250,6 +252,7 @@ async function transitionLiveLease(
         priorLastSeenAt: prior.lastSeenAt,
         priorAvailableRuntimes: prior.availableRuntimes,
         priorDaemonVersion: prior.daemonVersion,
+        priorMetadata: prior.metadata,
         priorStatus: "online",
       };
     }
@@ -300,6 +303,7 @@ async function transitionLiveLease(
     priorLastSeenAt: prior.lastSeenAt,
     priorAvailableRuntimes: prior.availableRuntimes,
     priorDaemonVersion: prior.daemonVersion,
+    priorMetadata: prior.metadata,
     priorStatus: fastReadyMissed ? "offline" : ((prior.status as "online" | "offline") ?? "offline"),
   };
 }

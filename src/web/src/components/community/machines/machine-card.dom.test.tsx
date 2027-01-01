@@ -1,5 +1,6 @@
 import * as m from "#paraglide/messages"
 import { setLocale } from "#paraglide/runtime"
+import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import { describe, expect, it, vi } from "vitest"
 import { act, render, fireEvent } from "@/test/react-dom-harness"
 import {
@@ -393,6 +394,7 @@ describe("restored machine observations", () => {
       `npx --yes @alook/daemon@latest daemon trust-owner --id cm_linux_1 -- ${pubKey}`,
     )
     expect(buildOwnerRebindCommand("cm;rm -rf /", pubKey)).toBeNull()
+    expect(buildOwnerRebindCommand("--base-dir", pubKey)).toBeNull()
     expect(buildOwnerRebindCommand("cm_linux_1", "not-a-valid-key")).toBeNull()
 
     const origClip = Object.getOwnPropertyDescriptor(navigator, "clipboard")
@@ -400,6 +402,32 @@ describe("restored machine observations", () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
     analyticsMocks.trackAnalyticsEvent.mockClear()
     try {
+      // P2-1: while protection is active and verifiedOwnerRoot is still loading/unverified (null),
+      // do NOT flash the green Protected shield.
+      rememberActiveOwnerUserId("u-card-shield")
+      setAccountProtectionEnabled("u-card-shield", true)
+      const loadingView = render(
+        <MachineCard
+          machine={{
+            ...stable,
+            id: "cm_linux_1",
+            status: "online",
+            ownerSecurity: {
+              ownerSig: true,
+              ownerSigEnforced: true,
+              ownerMsgSig: true,
+              pinnedRootKeyId: oldRootKeyId,
+            },
+          }}
+          verifiedOwnerRoot={null}
+          onDelete={() => {}}
+          onReconnect={() => {}}
+        />,
+      )
+      expect(loadingView.queryByRole("button", { name: m.community_machines_protection_badge_ok_aria() })).toBeNull()
+      expect(loadingView.queryByText(m.community_machines_rebind_title())).toBeNull()
+      loadingView.unmount()
+
       // Mismatched root: suppresses misleading green Protected badge, shows warning alert + Copy command
       const view = render(
         <MachineCard
@@ -429,23 +457,27 @@ describe("restored machine observations", () => {
         `npx --yes @alook/daemon@latest daemon trust-owner --id cm_linux_1 -- ${pubKey}`,
       )
       expect(view.getByRole("button", { name: m.common_state_copied() })).toBeInTheDocument()
-      expect(analyticsMocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      const okEvent = analyticsMocks.trackAnalyticsEvent.mock.calls.at(-1)?.[0]
+      expect(okEvent).toEqual({
         kind: "interaction",
         name: "owner_security.machine_rebind_copy",
         surface: "machines",
         outcome: "ok",
       })
+      expect(parseAnalyticsEvent(okEvent)).not.toBeNull()
 
-      // Clipboard rejection tracks error outcome cleanly
+      // Clipboard rejection tracks error outcome cleanly and passes WAE schema contract
       fireEvent.click(view.getByRole("button", { name: m.common_state_copied() }))
       await act(async () => { await Promise.resolve() })
-      expect(analyticsMocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      const errEvent = analyticsMocks.trackAnalyticsEvent.mock.calls.at(-1)?.[0]
+      expect(errEvent).toEqual({
         kind: "interaction",
         name: "owner_security.machine_rebind_copy",
         surface: "machines",
         outcome: "error",
         errorCode: "copy_failed",
       })
+      expect(parseAnalyticsEvent(errEvent)).not.toBeNull()
 
       // Matched root: hides rebind alert and restores green Protected shield
       view.rerender(
@@ -469,6 +501,7 @@ describe("restored machine observations", () => {
       expect(view.queryByText(m.community_machines_rebind_title())).toBeNull()
       expect(view.getByRole("button", { name: m.community_machines_protection_badge_ok_aria() })).toBeInTheDocument()
     } finally {
+      resetOwnerStubForTest()
       if (origClip) Object.defineProperty(navigator, "clipboard", origClip)
       else Reflect.deleteProperty(navigator, "clipboard")
     }

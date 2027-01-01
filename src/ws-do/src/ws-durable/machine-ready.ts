@@ -15,6 +15,7 @@ import {
   REMOTE_COMPUTER_CAPABILITY,
 } from "@alook/shared"
 import {
+  extractMachineOwnerSecurity,
   OWNER_MSG_SIG_CAPABILITY,
   OWNER_SIG_ENFORCED_CAPABILITY,
   OWNER_SIG_VERIFY_CAPABILITY,
@@ -426,7 +427,7 @@ export async function handleReadyFrame(
       if (!isForceClosed()) await recoverClosedReady(context, identity, startForceCloseGen)
       return true
     }
-    const { machine, priorAvailableRuntimes, priorDaemonVersion, priorStatus } = result
+    const { machine, priorAvailableRuntimes, priorDaemonVersion, priorMetadata, priorStatus } = result
     if (timeZone) {
       context.telemetryCache?.updateMachineTimeZone(identity.machineId, timeZone)
     }
@@ -636,9 +637,14 @@ export async function handleReadyFrame(
 
     const priorCanonical = canonicalRuntimes(priorAvailableRuntimes ?? [])
     const nextCanonical = canonicalRuntimes(availableRuntimes)
+    const priorOwnerSec = extractMachineOwnerSecurity(priorMetadata)
+    const nextOwnerSec = summary.ownerSecurity ?? extractMachineOwnerSecurity(machine.metadata)
+    const ownerSecurityChanged =
+      priorOwnerSec?.pinnedRootKeyId !== nextOwnerSec?.pinnedRootKeyId
+      || priorOwnerSec?.ownerSigEnforced !== nextOwnerSec?.ownerSigEnforced
     const becameOnline = priorStatus !== "online" || Boolean(sync?.pendingOnlinePresenceBroadcast)
     const shouldBroadcastPresence =
-      becameOnline || priorCanonical !== nextCanonical || priorDaemonVersion !== daemonVersion
+      becameOnline || priorCanonical !== nextCanonical || priorDaemonVersion !== daemonVersion || ownerSecurityChanged
     // Runtime status/lastError drift is machine metadata drift and must reach
     // open clients even when the runtime set and versions are unchanged.
     if (shouldBroadcastPresence) {

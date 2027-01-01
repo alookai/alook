@@ -304,17 +304,37 @@ describe("Owner Egress V2 Static & Boot-Bundle Contracts", () => {
       expect(changedEvents).toEqual([{ rootKeyId: "R".repeat(22), protectionEnabled: true, updatedAt: 1000 }])
       expect(getAccountProtectionEnabled("u-sec")).toBe(true)
       expect(localStorage.getItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}u-sec`)).toBe("1")
+      // P1-2a: stale out-of-order frame (updatedAt < 1000) is dropped without regressing protection
+      expect(dispatchIncomingOwnerSecurityChangedFrame({
+        type: "community:owner.security_changed", rootKeyId: null, protectionEnabled: false, updatedAt: 500,
+      })).toBe(true)
+      expect(getAccountProtectionEnabled("u-sec")).toBe(true)
+      expect(changedEvents).toHaveLength(1)
+      // P1-2b: frame scoped to a different expectedOwnerUserId is dropped while active owner is u-sec
+      expect(dispatchIncomingOwnerSecurityChangedFrame({
+        type: "community:owner.security_changed", rootKeyId: null, protectionEnabled: false, updatedAt: 3000,
+      }, "u-other")).toBe(true)
+      expect(getAccountProtectionEnabled("u-sec")).toBe(true)
+      expect(changedEvents).toHaveLength(1)
       expect(dispatchIncomingOwnerSecurityChangedFrame({
         type: "community:owner.security_changed", rootKeyId: null, protectionEnabled: false, updatedAt: 2000,
       })).toBe(true)
       expect(getAccountProtectionEnabled("u-sec")).toBe(false)
-      expect(localStorage.getItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}u-sec`)).toBe("0")
+      // P1-1: disabling protection removes persisted hint (never writes fail-open "0")
+      expect(localStorage.getItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}u-sec`)).toBeNull()
       unsubSec()
 
       localStorage.setItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}u-cold`, "1")
       expect(getPersistedAccountProtectionHint("u-cold")).toBe(true)
+      // P1-1: stale legacy "0" in localStorage is never trusted as fail-open false
       localStorage.setItem(`${OWNER_ACCOUNT_PROTECTION_HINT_PREFIX}u-cold`, "0")
-      expect(getPersistedAccountProtectionHint("u-cold")).toBe(false)
+      expect(getPersistedAccountProtectionHint("u-cold")).toBeUndefined()
+      expect(needsLazyOwnerSigning(
+        "POST",
+        "/api/community/bots",
+        withOwnerSign({}, { kind: "control", scope: "bot:bind", payload: { type: "bot:added", botId: "b1" } }),
+        "u-cold",
+      )).toBe(true)
       expect(getPersistedAccountProtectionHint(null)).toBeUndefined()
 
       setDesktopRole("u-sec", "main_computer")

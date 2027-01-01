@@ -1,5 +1,9 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import type { DaemonImTriggerConfig } from "@alook/shared";
+import { formatHandle } from "@alook/shared/lib/discriminator";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
-import type { OwnerTrustStore } from "./owner-trust-store.js";
+import type { OwnerBotProfilePin, OwnerTrustStore } from "./owner-trust-store.js";
 
 export interface RevocationSyncControllerOpts {
   serverUrl: string;
@@ -152,4 +156,80 @@ export function createOwnerRevocationSyncController(
     });
   };
   return { start, clear };
+}
+
+export function watchOwnerTrustFile(
+  store: Pick<OwnerTrustStore, "trustFilePath" | "getStatus">,
+  onChange: () => void,
+  signal?: AbortSignal,
+): () => void {
+  if (signal?.aborted) return () => {};
+  const watchKey = (): string => {
+    const st = store.getStatus(true);
+    return !st.pinned ? "unpinned" : "corrupt" in st ? "corrupt" : st.trust.rootKeyId;
+  };
+  let lastKey = watchKey();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const baseName = path.basename(store.trustFilePath);
+  let watcher: fs.FSWatcher | null = null;
+  const cleanup = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    watcher?.close();
+    watcher = null;
+  };
+  try {
+    watcher = fs.watch(path.dirname(store.trustFilePath), { persistent: false }, (_ev, filename) => {
+      if (filename && filename.toString() !== baseName) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        const next = watchKey();
+        if (next === lastKey) return;
+        lastKey = next;
+        onChange();
+      }, 150);
+      timer.unref?.();
+    });
+    watcher.on("error", () => {});
+  } catch { return () => {}; }
+  signal?.addEventListener("abort", cleanup, { once: true });
+  return () => { signal?.removeEventListener("abort", cleanup); cleanup(); };
+}
+
+export function buildOwnerTrustSeeds(
+  botSync: {
+    listBotIds(): string[];
+    getBot(id: string): { name?: string; description?: string; discriminator?: string } | undefined;
+  },
+  listTriggerConfigs: () => DaemonImTriggerConfig[],
+): {
+  seedBotIds: string[];
+  seedBotProfiles: Record<string, OwnerBotProfilePin>;
+  seedImTriggers: DaemonImTriggerConfig[];
+} {
+  const seedBotIds = botSync.listBotIds();
+  const seedBotProfiles: Record<string, OwnerBotProfilePin> = {};
+  for (const id of seedBotIds) {
+    const b = botSync.getBot(id);
+    if (b?.name) {
+      seedBotProfiles[id] = {
+        name: b.name,
+        ...(b.description !== undefined ? { description: b.description } : {}),
+        ...(b.discriminator !== undefined ? { discriminator: b.discriminator } : {}),
+      };
+    }
+  }
+  return { seedBotIds, seedBotProfiles, seedImTriggers: listTriggerConfigs() };
+}
+
+export function resolveOwnerHandleForAgent(
+  botSync: { getBot(id: string): { ownerName?: string; ownerDiscriminator?: string } | undefined },
+  ownerGateway: { getPinnedOwnerHandle(): string | undefined; isPinned(): boolean } | undefined,
+  agentId: string,
+): string | undefined {
+  const bot = botSync.getBot(agentId);
+  const synced = bot?.ownerName && bot?.ownerDiscriminator
+    ? formatHandle(bot.ownerName, bot.ownerDiscriminator)
+    : undefined;
+  return synced ?? ownerGateway?.getPinnedOwnerHandle();
 }

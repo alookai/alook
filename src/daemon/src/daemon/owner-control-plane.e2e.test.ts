@@ -608,4 +608,37 @@ describe("Owner-Signed Control Plane E2E V2 (Single Ingress + Bot/IM/Revocation/
       expect.objectContaining({ triggerId: "tr_off_1", enabled: true }),
     ]);
   });
+
+  it("P1-3b: watchTrustFile detects on-disk root rebind and triggers HostReady resend with new pinnedRootKeyId", async () => {
+    const rootA = generateEd25519KeyPair();
+    const rootB = generateEd25519KeyPair();
+    const store = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID });
+    store.bootstrap({ ownerUserId: OWNER_ID, ownerRootPubKey: rootA.pubKey });
+    const gw = new DaemonGateway(store);
+    const sentReady: Array<{ pinnedRootKeyId?: string }> = [];
+    const { channel } = createTestControlChannel({ ownerIngress: gw });
+    channel.sendReady = (ready) => { sentReady.push(ready); };
+    const router = new AgentRouter({
+      runtimeReport: [],
+      channel,
+      ownerIngress: gw,
+      scheduleReadyResend: (fn: () => void) => fn(),
+      stopSignal: stopAbort.signal,
+    } as never);
+
+    expect(router.buildReady().pinnedRootKeyId).toBe(rootA.keyId);
+    const unwatch = gw.watchTrustFile(() => router.notifyOwnerTrustChanged(), stopAbort.signal);
+    try {
+      // Simulate external `alook daemon trust-owner` process writing a new root to disk
+      const cliStore = new OwnerTrustStore({ daemonDir: dir, machineId: MACHINE_ID });
+      expect(cliStore.rebind({
+        ownerUserId: OWNER_ID, newOwnerRootPubKey: rootB.pubKey, nativeConfirmed: true,
+      }).ok).toBe(true);
+      await vi.waitFor(() => {
+        expect(sentReady.some((r) => r.pinnedRootKeyId === rootB.keyId)).toBe(true);
+      }, { timeout: 3_000 });
+    } finally {
+      unwatch();
+    }
+  });
 });

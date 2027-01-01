@@ -295,10 +295,9 @@ async function probeOwnerInventory(ownerId: string, probe: OwnerProtectionProbe)
 async function resolveAccountProtection(ownerId: string, probe?: OwnerProtectionProbe): Promise<boolean> {
   const cached = getAccountProtectionEnabled(ownerId)
   if (cached !== undefined) return cached
-  const persisted = getPersistedAccountProtectionHint(ownerId)
-  if (persisted !== undefined) {
+  if (getPersistedAccountProtectionHint(ownerId) === true) {
     if (probe) void probeOwnerInventory(ownerId, probe).catch(() => {})
-    return persisted
+    return true
   }
   if (!probe) {
     throw new OwnerEgressDeniedError(
@@ -350,7 +349,6 @@ async function signOwnerPayload(input: {
       if (
         cached === undefined
         && getDesktopRole(ownerId) !== "secondary_desktop"
-        && getPersistedAccountProtectionHint(ownerId) !== false
       ) {
         const localState = await getDesktopOwnerState()
         if (localState && localState.ownerUserId === ownerId && localState.isPrimary === true) {

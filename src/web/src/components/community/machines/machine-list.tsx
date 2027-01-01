@@ -28,8 +28,6 @@ import { home_preview_machines_heading } from "#paraglide/messages/home_preview_
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { getCommunityRuntime } from "@/stores/community/runtime"
-
-
 import { useCallback, useEffect, useRef } from "react"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
@@ -201,11 +199,8 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const origin = useCommunityMutationOrigin()
   const source = useCommunityViewSource("machine-list")
   const localDaemonState = useLocalDaemonState()
-  const { reconnectIfLocal } = useDesktopLocalReconnect({
-    accountId: getCommunityDbRegistry(queryClient)?.accountId,
-    origin,
-    source,
-  })
+  const accountId = getCommunityDbRegistry(queryClient)?.accountId
+  const { reconnectIfLocal } = useDesktopLocalReconnect({ accountId, origin, source })
   const { machines, capacityPending, data: machinesData, isPending: queryLoading, isError: queryError, error: machinesError, isFetching: retryingMachines, refetch: retryMachines } = useMachines()
   const machinesLoading = queryLoading || machinesData?.complete === false && machines.length === 0
   const capacity = machinesData?.machineCapacity ?? null
@@ -267,7 +262,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     ? (latestRuntimeVersionsQuery.data?.versions ?? EMPTY_RUNTIME_VERSIONS)
     : EMPTY_RUNTIME_VERSIONS
   const verifiedOwnerRoot = useVerifiedOwnerRoot(
-    getCommunityDbRegistry(queryClient)?.accountId,
+    accountId,
     !isPreview && hydratedClient && source.online && machines.some((m) => Boolean(m.ownerSecurity?.pinnedRootKeyId)),
   )
   const {
@@ -298,7 +293,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       )
       origin.assert(token)
       if (kind === "delete") {
-        latchOnboardingForAccount(getCommunityDbRegistry(queryClient)?.accountId)
+        latchOnboardingForAccount(accountId)
         if (!await publishMachines(queryClient, original, (current) => current ? replaceMachines(current, current.machines.filter((row) => row.id !== id)) : current)) return
       }
       if (queryClient.getQueryCache().get(original.query.queryHash) !== original.query) return

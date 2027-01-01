@@ -49,10 +49,9 @@ export async function resolveColdProtectionRequired(
   const cached = getAccountProtectionEnabled(viewerId)
   if (cached !== undefined) return cached
   const ownerId = viewerId?.trim() || getActiveOwnerUserId()
-  const persisted = getPersistedAccountProtectionHint(ownerId)
-  if (persisted !== undefined) {
+  if (getPersistedAccountProtectionHint(ownerId) === true) {
     if (ownerId) void client.query(ownerSecurityServerQueryOptions(ownerId)).catch(() => {})
-    return persisted
+    return true
   }
   if (!ownerId && !(isTauri() && isDesktop())) return false
   try {

@@ -848,6 +848,20 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
         channel: OWNER_DEVICE_AUTH_BROADCAST_CHANNEL,
         data: { type: "cert_updated", ownerUserId: "u_alice" },
       })
+
+      // P2-4: sandboxed WebView where reading navigator.storage throws SecurityError still completes pairing
+      resetDeviceAuthForTest()
+      rememberActiveOwnerUserId("u_alice")
+      Object.defineProperty(navigator, "storage", {
+        configurable: true,
+        get() { throw new DOMException("Access denied", "SecurityError") },
+      })
+      const { handle: sandboxHandle, submit: sandboxSubmit } = await runSpake2Pairing(aliceRoot, {
+        code: "123456",
+        deviceLabel: "Sandboxed WebView",
+      })
+      const sandboxOut = await sandboxHandle.promise
+      expect(sandboxOut.cert.deviceKeyId).toBe(sandboxSubmit.deviceKeyId)
     } finally {
       vi.unstubAllGlobals()
       if (origStorageDesc) Object.defineProperty(navigator, "storage", origStorageDesc)

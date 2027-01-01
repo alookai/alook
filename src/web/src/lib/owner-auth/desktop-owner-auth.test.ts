@@ -807,12 +807,35 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
     expect(JSON.parse(String(res?.body)).ownerAuth.scope).toBe("machine:delete")
     expect(getAccountProtectionEnabled("u_primary_off")).toBe(true)
 
-    // 2. Web cold-start with persisted hint "0" skips serial /inventory block while refreshing in background
+    // 1b. P1-1: stale "0" in localStorage NEVER overrides Main Computer Desktop isPrimary === true
+    resetOwnerSignerForTest()
+    resetOwnerStubForTest()
+    const deskStore = new Map<string, string>([["alook:owner-account-protection:u_primary_off", "0"]])
+    vi.stubGlobal("localStorage", {
+      get length() { return deskStore.size },
+      key: (i: number) => [...deskStore.keys()][i] ?? null,
+      getItem: (k: string) => deskStore.get(k) ?? null,
+      setItem: (k: string, v: string) => { deskStore.set(k, v) },
+      removeItem: (k: string) => { deskStore.delete(k) },
+    })
+    try {
+      const resWithStaleZero = await deleteMachineReq("u_primary_off", offlineProbe)
+      expect(JSON.parse(String(resWithStaleZero?.body)).ownerAuth.scope).toBe("machine:delete")
+      expect(getAccountProtectionEnabled("u_primary_off")).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+
+    // 2. P1-1: Web cold-start with stale "0" STILL probes /inventory (never fail-open);
+    // persisted "1" stays fail-closed on cold start while refreshing /inventory in background.
     resetOwnerSignerForTest()
     resetOwnerStubForTest()
     runtime.tauri = false
     runtime.desktop = false
-    const memStore = new Map<string, string>([["alook:owner-account-protection:u_web_off", "0"]])
+    const memStore = new Map<string, string>([
+      ["alook:owner-account-protection:u_web_stale_zero", "0"],
+      ["alook:owner-account-protection:u_web_hint_on", "1"],
+    ])
     vi.stubGlobal("localStorage", {
       get length() { return memStore.size },
       key: (i: number) => [...memStore.keys()][i] ?? null,
@@ -821,9 +844,14 @@ describe("owner-signer V3 (Desktop 4-command IPC, single-IPC inventory & typed r
       removeItem: (k: string) => { memStore.delete(k) },
     })
     try {
-      const bgProbe = vi.fn(async () => ({ inventory: {} }))
-      const unsigned = await deleteMachineReq("u_web_off", bgProbe)
-      expect(JSON.parse(String(unsigned?.body)).ownerAuth).toBeUndefined()
+      const staleZeroProbe = vi.fn(async () => ({ inventory: { rootKeyId: ROOT_ID } }))
+      await expect(deleteMachineReq("u_web_stale_zero", staleZeroProbe))
+        .rejects.toMatchObject({ code: "OWNER_AUTH_REQUIRED" })
+      expect(staleZeroProbe).toHaveBeenCalledTimes(1)
+
+      const bgProbe = vi.fn(async () => ({ inventory: { rootKeyId: ROOT_ID } }))
+      await expect(deleteMachineReq("u_web_hint_on", bgProbe))
+        .rejects.toMatchObject({ code: "OWNER_AUTH_REQUIRED" })
       expect(bgProbe).toHaveBeenCalledTimes(1)
     } finally {
       vi.unstubAllGlobals()

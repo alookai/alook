@@ -485,8 +485,8 @@ export class OwnerTrustStore {
     this.journal.recordAckedCursors(actorKey, cursors, nowMs);
   }
 
-  getStatus(): OwnerTrustStatus {
-    const s = this.loadTrustState();
+  getStatus(forceStat = false): OwnerTrustStatus {
+    const s = this.loadTrustState(forceStat);
     return s.state === "unpinned"
       ? { pinned: false, trust: null }
       : s.state === "corrupt"

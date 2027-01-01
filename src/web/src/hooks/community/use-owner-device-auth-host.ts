@@ -306,6 +306,7 @@ export function useOwnerDeviceAuthHost(
           return
         }
         if (ownerSigner.isDesktopOwnerAuthAvailable()) {
+          cur.switchedDesktopFor = null
           setDesktopRole(viewerId, null)
           void inv.refreshDesktopPrimaryAndCrl(
             qc,

@@ -453,9 +453,10 @@ async function handleApproveFrame(frame: ApproveFrame, req: PendingRequest): Pro
     { ...rec, ownerUserId: frame.cert.ownerUserId, ownerRootPubKey: expectedRoot, cert: frame.cert, minRevocationRev },
     frame.cert.ownerUserId,
   )
-  if (typeof navigator !== "undefined" && typeof navigator.storage?.persist === "function") {
-    void navigator.storage.persist().catch(() => {})
-  }
+  try {
+    const persist = typeof navigator !== "undefined" ? navigator.storage?.persist : undefined
+    if (typeof persist === "function") void persist.call(navigator.storage).catch(() => {})
+  } catch { /* sandboxed WebView */ }
   req.resolve({ cert: frame.cert, ownerRootPubKey: expectedRoot, minRevocationRev })
 }
 

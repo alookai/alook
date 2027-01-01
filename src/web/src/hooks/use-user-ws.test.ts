@@ -3678,10 +3678,17 @@ describe("useUserWs", () => {
     }
   })
 
-  it("#6 intercepts community:owner.security_changed before forwarding to onMessage", async () => {
+  it("#6 intercepts community:owner.security_changed after assertCurrent and ignores retired sockets", async () => {
     const onMessage = vi.fn()
     const { ws } = await mountAuthenticated(undefined, onMessage)
-    const { onOwnerSecurityChanged } = await import("@/lib/owner-auth/egress-stub")
+    const {
+      getAccountProtectionEnabled,
+      onOwnerSecurityChanged,
+      rememberActiveOwnerUserId,
+      resetOwnerStubForTest,
+    } = await import("@/lib/owner-auth/egress-stub")
+    resetOwnerStubForTest()
+    rememberActiveOwnerUserId("u-1")
     const events: Array<{ rootKeyId: string | null; protectionEnabled: boolean; updatedAt: number }> = []
     const unsub = onOwnerSecurityChanged((ev) => events.push(ev))
     try {
@@ -3697,9 +3704,24 @@ describe("useUserWs", () => {
         protectionEnabled: true,
         updatedAt: 1_760_000_000_000,
       }])
+      expect(getAccountProtectionEnabled("u-1")).toBe(true)
       expect(onMessage).not.toHaveBeenCalled()
+
+      // P1-2b: after switching active account / retiring socket, late frames are ignored
+      cleanupAllEffects()
+      rememberActiveOwnerUserId("u-2")
+      ws.simulateMessage({
+        type: "community:owner.security_changed",
+        rootKeyId: "Z".repeat(22),
+        protectionEnabled: true,
+        updatedAt: 1_760_000_001_000,
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      })
+      expect(events).toHaveLength(1)
+      expect(getAccountProtectionEnabled("u-2")).toBeUndefined()
     } finally {
       unsub()
+      resetOwnerStubForTest()
       cleanupAllEffects()
     }
   })

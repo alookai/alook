@@ -191,9 +191,12 @@ describe("resolveBotForOwnerSign & resolveBotWebhookForOwnerSign (cold-cache ens
     }))
   })
 
-  it("uses persisted account protection hint on cold start without blocking on /inventory", async () => {
+  it("P1-1: trusts persisted '1' fail-closed on cold start and still probes /inventory for stale '0'", async () => {
     const client = new QueryClient()
-    const memStore = new Map<string, string>([["alook:owner-account-protection:u-hint-off", "0"]])
+    const memStore = new Map<string, string>([
+      ["alook:owner-account-protection:u-hint-on", "1"],
+      ["alook:owner-account-protection:u-stale-zero", "0"],
+    ])
     vi.stubGlobal("localStorage", {
       get length() { return memStore.size },
       key: (i: number) => [...memStore.keys()][i] ?? null,
@@ -202,11 +205,20 @@ describe("resolveBotForOwnerSign & resolveBotWebhookForOwnerSign (cold-cache ens
       removeItem: (k: string) => { memStore.delete(k) },
     })
     try {
-      rememberActiveOwnerUserId("u-hint-off")
+      rememberActiveOwnerUserId("u-hint-on")
       const neverSettling = new Promise<never>(() => {})
       mocks.getOwnerSecurityInventory.mockReturnValueOnce(neverSettling)
-      expect(await resolveBotForOwnerSign(client, "bot_1")).toBeUndefined()
-      expect(mocks.botsQueryFn).not.toHaveBeenCalled()
+      mocks.botsQueryFn.mockResolvedValueOnce({ bots: [{ id: "bot_1", name: "Alpha" }] })
+      expect(await resolveBotForOwnerSign(client, "bot_1")).toEqual({ id: "bot_1", name: "Alpha" })
+
+      // Stale "0" in localStorage does NOT fail-open: still probes /inventory
+      rememberActiveOwnerUserId("u-stale-zero")
+      mocks.getOwnerSecurityInventory.mockResolvedValueOnce({
+        inventory: { rootKeyId: "R".repeat(22), revocationRev: 0, trustedDevices: [] },
+      })
+      mocks.botsQueryFn.mockResolvedValueOnce({ bots: [{ id: "bot_2", name: "Beta" }] })
+      expect(await resolveBotForOwnerSign(client, "bot_2")).toEqual({ id: "bot_2", name: "Beta" })
+      expect(mocks.getOwnerSecurityInventory).toHaveBeenCalledTimes(2)
     } finally {
       vi.unstubAllGlobals()
     }
