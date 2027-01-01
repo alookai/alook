@@ -64,6 +64,7 @@ vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
 
 import { app } from "../../app"
 import { encryptOutboundImCreds } from "../../services/bot-im-control"
+import { encryptBotWebhookSecret } from "../../services/bot-webhook-crypto"
 import { executeCreateBotWebhook, executeUpdateBotWebhook } from "../../services/bot-webhook-mutations"
 
 const SECRET = "bots-webhooks-test-secret"
@@ -1376,5 +1377,42 @@ describe("community bots webhook and IM trigger routes", () => {
     const draftPatchBody = (await draftPatch.json()) as { webhook: Record<string, unknown> }
     expect(draftPatchBody.webhook.replyMode).toBe("draft_only")
     expect(pushedSyncs.at(-1)?.replyMode).toBe("draft_only")
+
+    // OAuth POST /email/connect: invalid handoff -> 401 token_expired; valid handoff -> 200 with authType: "oauth"
+    const oauthConnectEnv = makeEnv(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes("/rate-limit")) return Response.json({ allowed: true })
+      const cmd = JSON.parse(String(init?.body ?? "{}")) as { requestId?: string }
+      return Response.json(
+        makeEmailFrame("email:connect_result", {
+          requestId: cmd.requestId, triggerId: "wh_gm_meta", provider: "gmail",
+          ok: true, accountEmail: "owner@example.test", authType: "oauth",
+        }),
+      )
+    })
+    const badHandoffRes = await req.human("POST", "/api/community/bots/bot-1/triggers/wh_gm_meta/email/connect", {
+      env: oauthConnectEnv,
+      body: { authType: "oauth", accountEmail: "owner@example.test", handoffToken: "bad-handoff" },
+    })
+    expect(badHandoffRes.status).toBe(401)
+    expect(await badHandoffRes.json()).toMatchObject({
+      error: { message: "Gmail authorization expired. Please reconnect with Google." },
+    })
+
+    const validHandoff = await encryptBotWebhookSecret(oauthConnectEnv, JSON.stringify({
+      jti: "0123456789abcdef0123456789abcdef", userId: "owner-1", botId: "bot-1", triggerId: "wh_gm_meta",
+      accountEmail: "owner@example.test", refreshToken: "1//ref_tok", accessToken: "ya29.acc",
+      expiresAtMs: Date.now() + 3_600_000,
+      scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"],
+      expMs: Date.now() + 60_000,
+    }), "gmail-oauth:handoff:v1")
+    const okHandoffRes = await req.human("POST", "/api/community/bots/bot-1/triggers/wh_gm_meta/email/connect", {
+      env: oauthConnectEnv,
+      body: { authType: "oauth", accountEmail: "owner@example.test", handoffToken: validHandoff },
+    })
+    expect(okHandoffRes.status).toBe(200)
+    expect(await okHandoffRes.json()).toMatchObject({
+      ok: true, accountEmail: "owner@example.test", status: "connected", authType: "oauth",
+    })
   })
 })

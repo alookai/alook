@@ -323,5 +323,58 @@ describe("Stateless Gmail OAuth API broker", () => {
     );
     expect(refreshExpired.status).toBe(401);
     expect(await refreshExpired.json()).toMatchObject({ ok: false, code: "token_expired" });
+
+    // Rate-limited /start, /callback, and /refresh + unconfigured env + invalid /refresh body
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 60 });
+    const rlStart = await app.fetch(
+      new Request("https://alook.ai/api/community/email/oauth/start?botId=bot_1&webhookId=wh_gm_1"),
+      env,
+    );
+    expect(rlStart.status).toBe(302);
+    expect(rlStart.headers.get("location")).toContain("#gmail_oauth_error=rate_limited");
+
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 60 });
+    const rlCb = await app.fetch(
+      new Request("https://alook.ai/api/community/email/oauth/callback?state=s&code=c"),
+      env,
+    );
+    expect(rlCb.status).toBe(302);
+    expect(rlCb.headers.get("location")).toContain("#gmail_oauth_error=rate_limited");
+
+    mockCheckRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 60 });
+    const rlRef = await app.fetch(
+      new Request("https://alook.ai/api/community/email/oauth/refresh", {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+      }),
+      env,
+    );
+    expect(rlRef.status).toBe(429);
+
+    const noCredsEnv = { ...env, GOOGLE_GMAIL_CLIENT_ID: "", GOOGLE_GMAIL_CLIENT_SECRET: "" };
+    const uncfgStart = await app.fetch(
+      new Request("https://alook.ai/api/community/email/oauth/start?botId=bot_1&webhookId=wh_gm_1"),
+      noCredsEnv,
+    );
+    expect(uncfgStart.headers.get("location")).toContain("#gmail_oauth_error=not_configured");
+    const uncfgRef = await app.fetch(
+      new Request("https://alook.ai/api/community/email/oauth/refresh", {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+      }),
+      noCredsEnv,
+    );
+    expect(uncfgRef.status).toBe(503);
+
+    const badRefBody = await app.fetch(
+      new Request("https://alook.ai/api/community/email/oauth/refresh", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ botId: "" }),
+      }),
+      env,
+    );
+    expect(badRefBody.status).toBe(400);
+
+    const badHandoff = await consumeEmailOAuthHandoff(env, "invalid-token", {
+      userId: "user_owner_1", botId: "bot_1", triggerId: "wh_gm_1", accountEmail: "owner@gmail.com",
+    });
+    expect(badHandoff.ok).toBe(false);
   });
 });

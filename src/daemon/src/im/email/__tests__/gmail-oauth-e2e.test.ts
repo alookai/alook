@@ -10,6 +10,8 @@ import { CredentialBroker } from "../../../credentials/credential-broker.js";
 import { startCredentialProxy } from "../../../credentials/credential-proxy.js";
 import type { PiiProxy } from "../../../pii/proxy.js";
 import type { DaemonImTriggerConfig, ImStatusFrame } from "../../../server/contract.js";
+import { createDaemonImConnectorManager } from "../../../daemon/daemon-ws-handlers.js";
+import { createLogger } from "../../../logger.js";
 import { ImConnectorManager } from "../../im-connector-manager.js";
 import { sanitizeEmailTransportError } from "../email-protocol.js";
 import { EmailStore } from "../email-store.js";
@@ -679,5 +681,61 @@ describe("Gmail OAuth REST API (HTTPS 443) local E2E prototype", () => {
       await new Promise<void>((r) => edgeSrv.close(() => r()));
     }
     connector.stop();
+  });
+
+  it("wires refreshGmailOAuth across 200, token_expired, 502, and network error", async () => {
+    let mode: "ok" | "expired" | "err" = "ok";
+    const apiSrv = http.createServer((req, res) => {
+      if (req.url !== "/api/community/email/oauth/refresh" || req.method !== "POST") {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      if (mode === "ok") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, accessToken: "ya29.wired", expiresAtMs: Date.now() + 60_000 }));
+      } else if (mode === "expired") {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: false, code: "token_expired", error: "Revoked by Google" }));
+      } else {
+        res.writeHead(502, { "content-type": "application/json" });
+        res.end("");
+      }
+    });
+    const apiPort = await new Promise<number>((r) =>
+      apiSrv.listen(0, "127.0.0.1", () => r((apiSrv.address() as net.AddressInfo).port)),
+    );
+    const ac = new AbortController();
+    const mgr = createDaemonImConnectorManager({
+      stateRootDir: tmpDir,
+      serverUrl: `http://127.0.0.1:${apiPort}///`,
+      machineKey: "cmk_test_key",
+      stopSignal: ac.signal,
+      log: createLogger("silent"),
+      isStopping: () => false,
+      getChannel: () => null,
+      getManager: () => null,
+      getRouter: () => null,
+      getBotSync: () => ({ syncNow: async () => undefined } as never),
+    });
+    const refresh = (mgr as unknown as { opts: { refreshGmailOAuth: GmailTokenRefreshFn } }).opts.refreshGmailOAuth;
+    try {
+      const ok = await refresh({ botId: "bot_1", triggerId: "tr_1", refreshToken: "1//ref" });
+      expect(ok).toMatchObject({ ok: true, accessToken: "ya29.wired" });
+
+      mode = "expired";
+      const exp = await refresh({ botId: "bot_1", triggerId: "tr_1", refreshToken: "1//ref" });
+      expect(exp).toEqual({ ok: false, code: "token_expired", error: "Revoked by Google" });
+
+      mode = "err";
+      const fail = await refresh({ botId: "bot_1", triggerId: "tr_1", refreshToken: "1//ref" });
+      expect(fail).toEqual({ ok: false, code: "connection_failed", error: "Token refresh failed (HTTP 502)" });
+    } finally {
+      apiSrv.closeAllConnections?.();
+      await new Promise<void>((r) => apiSrv.close(() => r()));
+    }
+    const netErr = await refresh({ botId: "bot_1", triggerId: "tr_1", refreshToken: "1//ref" });
+    expect(netErr).toMatchObject({ ok: false, code: "connection_failed" });
+    mgr.stopAll();
   });
 });

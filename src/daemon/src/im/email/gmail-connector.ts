@@ -506,7 +506,7 @@ export class GmailConnector {
     }
   }
 
-  private async runOAuthRead<T>(fn: () => Promise<T>): Promise<T> {
+  private async runRestRead<T>(fn: () => Promise<T>): Promise<T> {
     try {
       return await fn();
     } catch (err) {
@@ -515,7 +515,7 @@ export class GmailConnector {
     }
   }
 
-  private async fetchOAuthOrSkipOversized<T>(fn: () => Promise<T>): Promise<T | null> {
+  private async fetchRestOrSkipOversized<T>(fn: () => Promise<T>): Promise<T | null> {
     try {
       return await fn();
     } catch (err) {
@@ -543,7 +543,7 @@ export class GmailConnector {
     for (const msgId of hist.messageIds) {
       if (this.stopped) break;
       if (this.deliveredOAuthIds.has(msgId)) continue;
-      const meta = await this.fetchOAuthOrSkipOversized(() => client.getMessageMetadata(msgId));
+      const meta = await this.fetchRestOrSkipOversized(() => client.getMessageMetadata(msgId));
       if (!meta || this.stopped) continue;
       const deliveryId = `gmail:${msgId}`;
       const cls = this.classifyInboundHeaders(meta.rawHeaders, creds.accountEmail, meta.sizeEstimate);
@@ -554,7 +554,7 @@ export class GmailConnector {
         blocked += 1;
         continue;
       }
-      const full = await this.fetchOAuthOrSkipOversized(() => client.getMessageRaw(msgId));
+      const full = await this.fetchRestOrSkipOversized(() => client.getMessageRaw(msgId));
       if (!full || this.stopped) continue;
       const checked = this.verifySenderAndParseRaw(full.raw, creds.accountEmail);
       if (!checked.ok) {
@@ -640,7 +640,7 @@ export class GmailConnector {
     const creds = this.store.loadCredentials();
     const folderScope = this.isFolderScope();
     if (creds?.authType === "oauth") {
-      return this.runOAuthRead(async () => {
+      return this.runRestRead(async () => {
         const client = this.restClient(creds.refreshToken);
         const labelId = await client.resolveLabelId(this.folderOrLabel);
         const messages: EmailMessageSummary[] = [];
@@ -718,7 +718,7 @@ export class GmailConnector {
     };
     if (creds?.authType === "oauth") {
       if (!ref.gmailMessageId) return null;
-      const f = await this.runOAuthRead(() => this.restClient(creds.refreshToken).getMessageRaw(ref.gmailMessageId!));
+      const f = await this.runRestRead(() => this.restClient(creds.refreshToken).getMessageRaw(ref.gmailMessageId!));
       return f ? finish(f.raw, creds.accountEmail, f.threadId, f.labelIds.includes("UNREAD")) : null;
     }
     return this.withImapSession(async (client, info) => {

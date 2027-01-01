@@ -64,7 +64,8 @@ export interface DaemonImConnectorDeps {
 }
 
 export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImConnectorManager {
-  const baseUrl = deps.serverUrl.replace(/\/+$/, "");
+  let baseUrl = deps.serverUrl;
+  while (baseUrl.endsWith("/")) baseUrl = baseUrl.slice(0, -1);
   return new ImConnectorManager({
     stateRootDir: deps.stateRootDir,
     onOpTelemetry: deps.onOpTelemetry,

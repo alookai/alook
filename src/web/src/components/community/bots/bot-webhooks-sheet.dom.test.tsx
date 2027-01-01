@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   connectEmail: vi.fn(),
   startingQrTriggerId: null as string | null,
   updating: false,
+  connectingEmail: false,
   qrState: null as BotImQrStatusResponse | null,
   imQrStatusCalls: [] as Array<[string, string | null, boolean]>,
   deliveries: [] as BotWebhookDelivery[],
@@ -91,7 +92,7 @@ vi.mock("@/hooks/community/use-bot-webhooks", async (importOriginal) => {
     updating: mocks.updating,
     deleting: false,
     testing: false,
-    connectingEmail: false,
+    connectingEmail: mocks.connectingEmail,
     testingWebhookId: null,
     togglingWebhookId: null,
     allowingSenderKey: null,
@@ -2659,5 +2660,62 @@ describe("BotWebhooksSheet", () => {
     expect(editView.queryByRole("button", { name: /Switch to Google sign-in/i })).toBeNull()
     expect(editView.getByRole("button", { name: /Update App Password/i })).toBeInTheDocument()
     editView.unmount()
+  })
+
+  it("handles OAuth hash handoff success, connecting indicator, error rejection, and bad hashes", async () => {
+    resetGmailOAuthHandoffForTests()
+    mocks.gmailOAuthEnabled = true
+    mocks.webhooks = [
+      webhookItem({
+        id: "em_ho_1", name: "Gmail", provider: "gmail", category: "email",
+        transport: "daemon_poll", connectionStatus: "setup_required", accountEmail: null,
+      }),
+    ]
+    mocks.connectingEmail = true
+    mocks.connectEmail.mockResolvedValueOnce({
+      ok: true, accountEmail: "handoff@gmail.com", status: "connected", authType: "oauth",
+    })
+    const payload = encodeURIComponent(JSON.stringify({
+      handoffToken: "tok_ok_1", botId: "bot_1", webhookId: "em_ho_1", accountEmail: "handoff@gmail.com",
+    }))
+    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${payload}`)
+    const okView = renderSheet()
+    expect(okView.getByRole("status")).toHaveTextContent(m.community_machines_state_connecting())
+    await waitFor(() =>
+      expect(mocks.connectEmail).toHaveBeenCalledWith("em_ho_1", {
+        authType: "oauth", accountEmail: "handoff@gmail.com", handoffToken: "tok_ok_1",
+      }),
+    )
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        m.community_bots_webhook_toast_connected_name({ name: "handoff@gmail.com" }),
+      ),
+    )
+    okView.unmount()
+    mocks.connectingEmail = false
+
+    // Rejected connectEmail promise surfaces fallback error alert
+    resetGmailOAuthHandoffForTests()
+    mocks.connectEmail.mockRejectedValueOnce(new Error("Daemon unreachable"))
+    const errPayload = encodeURIComponent(JSON.stringify({
+      handoffToken: "tok_err_2", botId: "bot_1", webhookId: "em_ho_1", accountEmail: "handoff@gmail.com",
+    }))
+    window.history.replaceState(null, "", `/c/me/bots#gmail_oauth=${errPayload}`)
+    const rejView = renderSheet()
+    await waitFor(() =>
+      expect(rejView.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_saved_verify_gmail()),
+    )
+    rejView.unmount()
+
+    // Malformed URI in #gmail_oauth_error and invalid JSON in #gmail_oauth fall back cleanly
+    for (const badHash of ["#gmail_oauth_error=%E0%A4%A", "#gmail_oauth=not-json"]) {
+      resetGmailOAuthHandoffForTests()
+      window.history.replaceState(null, "", `/c/me/bots${badHash}`)
+      const badView = renderSheet()
+      await waitFor(() =>
+        expect(badView.getByRole("alert")).toHaveTextContent(m.community_bots_webhook_err_saved_verify_gmail()),
+      )
+      badView.unmount()
+    }
   })
 })
