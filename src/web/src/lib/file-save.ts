@@ -1,6 +1,7 @@
 import * as m from "#paraglide/messages"
 import { isTauri, tauriInvoke } from "@alook/shared"
 import { hasAccountDeletionAuthTransition, redirectToSignIn } from "./api/client"
+import { parseTauriCommandError, type ParsedTauriCommandError } from "./community/native-error"
 import { ApiError, UnauthorizedError } from "./errors"
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "./session-account"
 
@@ -55,18 +56,13 @@ export function fileSaveMessage(result: FileSaveResult): string | null {
   return null
 }
 
-function errorToken(error: unknown): string | null {
-  if (typeof error === "string") return error
-  if (error instanceof Error) return error.message
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code
-  }
-  return null
+function errorToken(parsed: ParsedTauriCommandError): string | null {
+  return parsed.code ?? (parsed.message || null)
 }
 
 function normalizedError(error: unknown): FileSaveResult {
   if (error instanceof DOMException && error.name === "AbortError") return { status: "cancelled" }
-  const token = errorToken(error)
+  const token = errorToken(parseTauriCommandError(error))
   if (token === "Save cancelled" || token === "cancelled") return { status: "cancelled" }
   if (token === "busy") {
     return { status: "error", code: "busy", message: m.community_messages_transfer_already_saving() }

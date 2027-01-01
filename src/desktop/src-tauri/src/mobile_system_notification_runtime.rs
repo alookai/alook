@@ -1,9 +1,10 @@
 use crate::current_listener::CurrentListener;
+use crate::ipc_error::TauriCommandError;
 use crate::mobile_system_notification::{
     validate_activation, validate_direct_reply_token, validate_live_status_avatar_base64,
     validate_live_status_avatar_url, validate_live_status_snapshot_json, validate_notification_id,
     validate_permission, validate_provider_token, validate_snapshot, validate_target_id,
-    Activation, MobileSystemNotificationError, PermissionResponse, RegistrationSnapshot,
+    Activation, PermissionResponse, RegistrationSnapshot,
 };
 use crate::native_command_guard::guard;
 use std::sync::Mutex;
@@ -63,21 +64,18 @@ pub fn notify_if_pending(app: &AppHandle) {
     });
 }
 
-impl From<tauri_plugin_mobile_push::Error> for MobileSystemNotificationError {
+impl From<tauri_plugin_mobile_push::Error> for TauriCommandError {
     fn from(error: tauri_plugin_mobile_push::Error) -> Self {
-        Self {
-            code: error.code,
-            message: error.message,
-        }
+        Self::new(error.code, error.message)
     }
 }
 
 #[tauri::command]
 pub async fn mobile_system_notification_check_permission(
     window: WebviewWindow,
-) -> Result<PermissionResponse, MobileSystemNotificationError> {
+) -> Result<PermissionResponse, TauriCommandError> {
     guard(&window)
-        .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     let started = std::time::Instant::now();
     let native = window
         .app_handle()
@@ -90,7 +88,7 @@ pub async fn mobile_system_notification_check_permission(
                 "error",
                 Some(started.elapsed().as_millis() as u64),
             );
-            MobileSystemNotificationError::from(error)
+            TauriCommandError::from(error)
         })?;
     validate_permission(PermissionResponse {
         permission_state: native.permission_state,
@@ -100,9 +98,9 @@ pub async fn mobile_system_notification_check_permission(
 #[tauri::command]
 pub async fn mobile_system_notification_request_permission(
     window: WebviewWindow,
-) -> Result<PermissionResponse, MobileSystemNotificationError> {
+) -> Result<PermissionResponse, TauriCommandError> {
     guard(&window)
-        .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     let started = std::time::Instant::now();
     let native = window
         .app_handle()
@@ -115,7 +113,7 @@ pub async fn mobile_system_notification_request_permission(
                 "error",
                 Some(started.elapsed().as_millis() as u64),
             );
-            MobileSystemNotificationError::from(error)
+            TauriCommandError::from(error)
         })?;
     let validated = validate_permission(PermissionResponse {
         permission_state: native.permission_state,
@@ -136,9 +134,9 @@ pub async fn mobile_system_notification_request_permission(
 #[tauri::command]
 pub async fn mobile_system_notification_snapshot(
     window: WebviewWindow,
-) -> Result<RegistrationSnapshot, MobileSystemNotificationError> {
+) -> Result<RegistrationSnapshot, TauriCommandError> {
     guard(&window)
-        .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     let native = window.app_handle().mobile_push().snapshot().await?;
     validate_snapshot(RegistrationSnapshot {
         installation_id: native.installation_id,
@@ -158,9 +156,9 @@ pub async fn mobile_system_notification_snapshot(
 pub async fn mobile_system_notification_acknowledge_registration(
     window: WebviewWindow,
     provider_token: String,
-) -> Result<(), MobileSystemNotificationError> {
+) -> Result<(), TauriCommandError> {
     guard(&window)
-        .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     validate_provider_token(&provider_token)?;
     let started = std::time::Instant::now();
     window
@@ -174,7 +172,7 @@ pub async fn mobile_system_notification_acknowledge_registration(
                 "error",
                 Some(started.elapsed().as_millis() as u64),
             );
-            MobileSystemNotificationError::from(error)
+            TauriCommandError::from(error)
         })?;
     crate::native_telemetry::report_notification_pipeline(
         "register",
@@ -187,9 +185,9 @@ pub async fn mobile_system_notification_acknowledge_registration(
 #[tauri::command]
 pub async fn mobile_system_notification_peek_activation(
     window: WebviewWindow,
-) -> Result<Option<Activation>, MobileSystemNotificationError> {
+) -> Result<Option<Activation>, TauriCommandError> {
     guard(&window)
-        .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     let native = window.app_handle().mobile_push().peek_activation().await?;
     validate_activation(native.map(|value: NativeActivation| Activation {
         notification_id: value.notification_id,
@@ -207,9 +205,9 @@ pub async fn mobile_system_notification_peek_activation(
 pub async fn mobile_system_notification_ack_activation(
     window: WebviewWindow,
     notification_id: String,
-) -> Result<(), MobileSystemNotificationError> {
+) -> Result<(), TauriCommandError> {
     guard(&window)
-        .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     validate_notification_id(&notification_id)?;
     window
         .app_handle()
@@ -223,9 +221,9 @@ pub async fn mobile_system_notification_ack_activation(
 pub async fn mobile_system_notification_clear_viewer(
     window: WebviewWindow,
     viewer_user_id: String,
-) -> Result<(), MobileSystemNotificationError> {
+) -> Result<(), TauriCommandError> {
     guard(&window)
-        .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     validate_target_id(&viewer_user_id)?;
     window
         .app_handle()
@@ -239,9 +237,9 @@ pub async fn mobile_system_notification_clear_viewer(
 pub async fn mobile_system_notification_dismiss(
     window: WebviewWindow,
     notification_id: String,
-) -> Result<(), MobileSystemNotificationError> {
+) -> Result<(), TauriCommandError> {
     guard(&window)
-        .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     validate_notification_id(&notification_id)?;
     let started = std::time::Instant::now();
     window
@@ -255,7 +253,7 @@ pub async fn mobile_system_notification_dismiss(
                 "error",
                 Some(started.elapsed().as_millis() as u64),
             );
-            MobileSystemNotificationError::from(error)
+            TauriCommandError::from(error)
         })?;
     Ok(())
 }
@@ -265,9 +263,9 @@ pub async fn mobile_system_notification_dismiss_conversation(
     window: WebviewWindow,
     viewer_user_id: String,
     target_id: String,
-) -> Result<(), MobileSystemNotificationError> {
+) -> Result<(), TauriCommandError> {
     guard(&window)
-        .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     validate_target_id(&viewer_user_id)?;
     validate_target_id(&target_id)?;
     let started = std::time::Instant::now();
@@ -282,7 +280,7 @@ pub async fn mobile_system_notification_dismiss_conversation(
                 "error",
                 Some(started.elapsed().as_millis() as u64),
             );
-            MobileSystemNotificationError::from(error)
+            TauriCommandError::from(error)
         })?;
     Ok(())
 }
@@ -291,20 +289,20 @@ pub async fn mobile_system_notification_dismiss_conversation(
 pub fn mobile_system_notification_listen(
     window: WebviewWindow,
     channel: Channel<()>,
-) -> Result<u64, MobileSystemNotificationError> {
+) -> Result<u64, TauriCommandError> {
     guard(&window)
-        .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     let app = window.app_handle();
     let state = app
         .try_state::<MobilePushListenerState>()
         .ok_or_else(|| {
-            MobileSystemNotificationError::new("state_unavailable", "Listener state is unavailable")
+            TauriCommandError::new("state_unavailable", "Listener state is unavailable")
         })?;
     let registration_id = state
         .listener
         .lock()
         .map_err(|_| {
-            MobileSystemNotificationError::new("state_unavailable", "Listener state is unavailable")
+            TauriCommandError::new("state_unavailable", "Listener state is unavailable")
         })?
         .install(channel);
     notify_if_pending(app);
@@ -315,27 +313,27 @@ pub fn mobile_system_notification_listen(
 pub fn mobile_system_notification_unlisten(
     window: WebviewWindow,
     registration_id: u64,
-) -> Result<(), MobileSystemNotificationError> {
+) -> Result<(), TauriCommandError> {
     guard(&window)
-        .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
+        .map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     let state = window
         .app_handle()
         .try_state::<MobilePushListenerState>()
         .ok_or_else(|| {
-            MobileSystemNotificationError::new("state_unavailable", "Listener state is unavailable")
+            TauriCommandError::new("state_unavailable", "Listener state is unavailable")
         })?;
     state
         .listener
         .lock()
         .map_err(|_| {
-            MobileSystemNotificationError::new("state_unavailable", "Listener state is unavailable")
+            TauriCommandError::new("state_unavailable", "Listener state is unavailable")
         })?
         .remove(registration_id);
     Ok(())
 }
 
-fn guard_trusted(window: &WebviewWindow) -> Result<(), MobileSystemNotificationError> {
-    guard(window).map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))
+fn guard_trusted(window: &WebviewWindow) -> Result<(), TauriCommandError> {
+    guard(window).map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))
 }
 
 fn trusted_window_origin(window: &WebviewWindow) -> String {
@@ -357,7 +355,7 @@ pub async fn mobile_direct_reply_set_token(
     window: WebviewWindow,
     token: Option<String>,
     owner_user_id: Option<String>,
-) -> Result<(), MobileSystemNotificationError> {
+) -> Result<(), TauriCommandError> {
     guard_trusted(&window)?;
     if let Some(ref raw_token) = token {
         validate_direct_reply_token(raw_token)?;
@@ -373,7 +371,7 @@ pub async fn mobile_direct_reply_set_token(
 #[tauri::command]
 pub async fn mobile_direct_reply_clear_token(
     window: WebviewWindow,
-) -> Result<(), MobileSystemNotificationError> {
+) -> Result<(), TauriCommandError> {
     guard_trusted(&window)?;
     window.app_handle().mobile_push().set_direct_reply_token(None, None, None).await?;
     Ok(())
@@ -384,7 +382,7 @@ pub async fn mobile_live_status_sync(
     window: WebviewWindow,
     viewer_user_id: String,
     snapshot: serde_json::Value,
-) -> Result<(), MobileSystemNotificationError> {
+) -> Result<(), TauriCommandError> {
     guard_trusted(&window)?;
     if !viewer_user_id.is_empty() {
         validate_target_id(&viewer_user_id)?;
@@ -400,7 +398,7 @@ pub async fn mobile_live_status_cache_avatar(
     viewer_user_id: String,
     avatar_url: String,
     data_base64: String,
-) -> Result<(), MobileSystemNotificationError> {
+) -> Result<(), TauriCommandError> {
     guard_trusted(&window)?;
     validate_target_id(&viewer_user_id)?;
     validate_live_status_avatar_url(&avatar_url)?;
@@ -412,7 +410,7 @@ pub async fn mobile_live_status_cache_avatar(
 #[tauri::command]
 pub async fn mobile_live_status_open_settings(
     window: WebviewWindow,
-) -> Result<(), MobileSystemNotificationError> {
+) -> Result<(), TauriCommandError> {
     guard_trusted(&window)?;
     window.app_handle().mobile_push().open_live_status_settings().await?;
     Ok(())

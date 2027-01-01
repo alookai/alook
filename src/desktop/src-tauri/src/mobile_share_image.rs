@@ -1,3 +1,4 @@
+use crate::ipc_error::TauriCommandError;
 use crate::ipc_image_payload::{extract_png_bytes, ImagePayloadError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -46,21 +47,6 @@ pub struct MobileShareImageResult {
     pub destination: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct MobileShareImageError {
-    pub code: String,
-    pub message: String,
-}
-
-impl MobileShareImageError {
-    pub fn new(code: &str, message: impl Into<String>) -> Self {
-        Self {
-            code: code.to_string(),
-            message: message.into(),
-        }
-    }
-}
-
 #[derive(Default)]
 pub struct MobileShareImageState {
     busy: AtomicBool,
@@ -70,10 +56,10 @@ pub struct MobileShareImageState {
 pub struct MobileShareImageLease<'a>(&'a AtomicBool);
 
 impl MobileShareImageState {
-    pub fn acquire(&self) -> Result<MobileShareImageLease<'_>, MobileShareImageError> {
+    pub fn acquire(&self) -> Result<MobileShareImageLease<'_>, TauriCommandError> {
         self.busy
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .map_err(|_| MobileShareImageError::new("busy", "Another image action is active"))?;
+            .map_err(|_| TauriCommandError::new("busy", "Another image action is active"))?;
         Ok(MobileShareImageLease(&self.busy))
     }
 }
@@ -84,23 +70,23 @@ impl Drop for MobileShareImageLease<'_> {
     }
 }
 
-pub fn decode_header_filename(encoded: &str) -> Result<String, MobileShareImageError> {
+pub fn decode_header_filename(encoded: &str) -> Result<String, TauriCommandError> {
     let input = encoded.as_bytes();
     let mut decoded = Vec::with_capacity(input.len());
     let mut index = 0;
     while index < input.len() {
         if input[index] == b'%' {
             if index + 2 >= input.len() {
-                return Err(MobileShareImageError::new(
+                return Err(TauriCommandError::new(
                     "invalid_png",
                     "Invalid filename header encoding",
                 ));
             }
             let high = hex_nibble(input[index + 1]).ok_or_else(|| {
-                MobileShareImageError::new("invalid_png", "Invalid filename header encoding")
+                TauriCommandError::new("invalid_png", "Invalid filename header encoding")
             })?;
             let low = hex_nibble(input[index + 2]).ok_or_else(|| {
-                MobileShareImageError::new("invalid_png", "Invalid filename header encoding")
+                TauriCommandError::new("invalid_png", "Invalid filename header encoding")
             })?;
             decoded.push((high << 4) | low);
             index += 3;
@@ -110,7 +96,7 @@ pub fn decode_header_filename(encoded: &str) -> Result<String, MobileShareImageE
         }
     }
     String::from_utf8(decoded).map_err(|_| {
-        MobileShareImageError::new("invalid_png", "Filename header is not valid UTF-8")
+        TauriCommandError::new("invalid_png", "Filename header is not valid UTF-8")
     })
 }
 
@@ -126,16 +112,16 @@ fn hex_nibble(byte: u8) -> Option<u8> {
 pub fn parse_mobile_share_request(
     headers: &HeaderMap,
     body: &InvokeBody,
-) -> Result<(String, Vec<u8>, Option<String>), MobileShareImageError> {
+) -> Result<(String, Vec<u8>, Option<String>), TauriCommandError> {
     let attempt_id = headers
         .get("x-attempt-id")
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned)
-        .ok_or_else(|| MobileShareImageError::new("invalid_png", "Missing attempt identifier"))?;
+        .ok_or_else(|| TauriCommandError::new("invalid_png", "Missing attempt identifier"))?;
     let filename = match headers.get("x-filename") {
         Some(value) => {
             let raw = value.to_str().map_err(|_| {
-                MobileShareImageError::new("invalid_png", "Invalid filename header")
+                TauriCommandError::new("invalid_png", "Invalid filename header")
             })?;
             Some(decode_header_filename(raw)?)
         }
@@ -143,10 +129,10 @@ pub fn parse_mobile_share_request(
     };
     let bytes = extract_png_bytes(body, MAX_PNG_BYTES).map_err(|error| match error {
         ImagePayloadError::Empty => {
-            MobileShareImageError::new("invalid_png", "Image payload is empty")
+            TauriCommandError::new("invalid_png", "Image payload is empty")
         }
         ImagePayloadError::TooLarge => {
-            MobileShareImageError::new("image_too_large", "Image exceeds the mobile limit")
+            TauriCommandError::new("image_too_large", "Image exceeds the mobile limit")
         }
         ImagePayloadError::Invalid => invalid_png(),
     })?;
@@ -157,21 +143,21 @@ pub fn validate_raw_payload(
     attempt_id: String,
     bytes: Vec<u8>,
     filename: Option<String>,
-) -> Result<ValidatedMobileShareImage, MobileShareImageError> {
+) -> Result<ValidatedMobileShareImage, TauriCommandError> {
     if !valid_attempt_id(&attempt_id) {
-        return Err(MobileShareImageError::new(
+        return Err(TauriCommandError::new(
             "invalid_png",
             "Invalid attempt identifier",
         ));
     }
     if bytes.is_empty() {
-        return Err(MobileShareImageError::new(
+        return Err(TauriCommandError::new(
             "invalid_png",
             "Image payload is empty",
         ));
     }
     if bytes.len() > MAX_PNG_BYTES {
-        return Err(MobileShareImageError::new(
+        return Err(TauriCommandError::new(
             "image_too_large",
             "Image exceeds the mobile limit",
         ));
@@ -189,16 +175,16 @@ pub fn validate_raw_payload(
 pub fn stage_validated_png(
     cache_root: &Path,
     validated: ValidatedMobileShareImage,
-) -> Result<StagedMobileShareImage, MobileShareImageError> {
+) -> Result<StagedMobileShareImage, TauriCommandError> {
     let dir = cache_root.join(STAGING_DIR_NAME);
     fs::create_dir_all(&dir).map_err(|_| {
-        MobileShareImageError::new("write_failed", "Could not prepare image staging directory")
+        TauriCommandError::new("write_failed", "Could not prepare image staging directory")
     })?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|_| {
-            MobileShareImageError::new("write_failed", "Could not secure image staging directory")
+            TauriCommandError::new("write_failed", "Could not secure image staging directory")
         })?;
     }
     cleanup_stale_staging_files(&dir, Some(&validated.attempt_id));
@@ -212,12 +198,12 @@ pub fn stage_validated_png(
         options.mode(0o600);
     }
     let mut file = options.open(&path).map_err(|_| {
-        MobileShareImageError::new("write_failed", "Could not create staged image file")
+        TauriCommandError::new("write_failed", "Could not create staged image file")
     })?;
     if file.write_all(&validated.bytes).is_err() || file.sync_all().is_err() {
         drop(file);
         let _ = fs::remove_file(&path);
-        return Err(MobileShareImageError::new(
+        return Err(TauriCommandError::new(
             "write_failed",
             "Could not write staged image file",
         ));
@@ -267,7 +253,7 @@ fn valid_attempt_id(value: &str) -> bool {
         && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
 }
 
-fn validate_png(bytes: &[u8]) -> Result<(), MobileShareImageError> {
+fn validate_png(bytes: &[u8]) -> Result<(), TauriCommandError> {
     const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
     if bytes.get(..8) != Some(SIGNATURE) {
         return Err(invalid_png());
@@ -360,8 +346,8 @@ fn validate_png(bytes: &[u8]) -> Result<(), MobileShareImageError> {
     Ok(())
 }
 
-fn invalid_png() -> MobileShareImageError {
-    MobileShareImageError::new("invalid_png", "Image payload is not a valid PNG")
+fn invalid_png() -> TauriCommandError {
+    TauriCommandError::new("invalid_png", "Image payload is not a valid PNG")
 }
 
 pub fn sanitize_filename(value: &str) -> String {

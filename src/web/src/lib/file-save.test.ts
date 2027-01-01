@@ -538,4 +538,48 @@ describe("product file save", () => {
     expect(await runWithBeginMax(Number.NaN, FILE_SAVE_CHUNK_BYTES + 10)).toEqual([FILE_SAVE_CHUNK_BYTES, 10])
     expect(await runWithBeginMax("524288", FILE_SAVE_CHUNK_BYTES + 10)).toEqual([FILE_SAVE_CHUNK_BYTES, 10])
   })
+
+  it("normalizes structured TauriCommandError, JSON-encoded strings, and N-1 legacy strings", async () => {
+    native()
+    bridge.invoke.mockRejectedValueOnce({
+      code: "permission_denied",
+      message: "Photos permission denied",
+      params: { platform: "ios" },
+    })
+    expect(await saveFile(new Blob(["a"]), "a.png")).toEqual({
+      status: "error",
+      code: "permission_denied",
+      message: "Allow Photos access in Settings",
+    })
+
+    bridge.invoke.mockRejectedValueOnce(
+      JSON.stringify({ code: "unsupported_media", message: "Unsupported format" }),
+    )
+    expect(await saveFile(new Blob(["a"]), "a.bin")).toEqual({
+      status: "error",
+      code: "unsupported_media",
+      message: "Can’t save this file type to Photos",
+    })
+
+    bridge.invoke.mockRejectedValueOnce(
+      new Error(JSON.stringify({ code: "cancelled", message: "User cancelled" })),
+    )
+    expect(await saveFile(new Blob(["a"]), "a.txt")).toEqual({ status: "cancelled" })
+
+    bridge.invoke.mockRejectedValueOnce("Save cancelled")
+    expect(await saveFile(new Blob(["a"]), "a.txt")).toEqual({ status: "cancelled" })
+
+    bridge.invoke.mockRejectedValueOnce({ code: "invalid_request", message: "Bad path" })
+    expect(await saveFile(new Blob(["a"]), "a.txt")).toEqual({
+      status: "error",
+      code: "invalid_request",
+      message: "Couldn’t save this file",
+    })
+
+    bridge.invoke.mockRejectedValueOnce(null)
+    expect(await saveFile(new Blob(["a"]), "a.txt")).toEqual({
+      status: "error",
+      message: "Couldn’t save this file",
+    })
+  })
 })

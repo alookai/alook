@@ -1,5 +1,6 @@
+use crate::ipc_error::TauriCommandError;
 use crate::mobile_share_image::{
-    parse_mobile_share_request, stage_validated_png, validate_raw_payload, MobileShareImageError,
+    parse_mobile_share_request, stage_validated_png, validate_raw_payload,
     MobileShareImageResult, MobileShareImageState, StagedMobileShareImage,
 };
 use crate::native_command_guard::guard;
@@ -15,7 +16,7 @@ fn monotonic_micros() -> u128 {
 
 fn parse_raw_request(
     request: tauri::ipc::Request<'_>,
-) -> Result<(String, Vec<u8>, Option<String>), MobileShareImageError> {
+) -> Result<(String, Vec<u8>, Option<String>), TauriCommandError> {
     parse_mobile_share_request(request.headers(), request.body())
 }
 
@@ -24,17 +25,17 @@ async fn validate_and_stage(
     attempt_id: String,
     bytes: Vec<u8>,
     filename: Option<String>,
-) -> Result<StagedMobileShareImage, MobileShareImageError> {
+) -> Result<StagedMobileShareImage, TauriCommandError> {
     let cache_root =
         window.app_handle().path().app_cache_dir().map_err(|_| {
-            MobileShareImageError::new("write_failed", "Cache directory unavailable")
+            TauriCommandError::new("write_failed", "Cache directory unavailable")
         })?;
     tauri::async_runtime::spawn_blocking(move || {
         let validated = validate_raw_payload(attempt_id, bytes, filename)?;
         stage_validated_png(&cache_root, validated)
     })
     .await
-    .map_err(|_| MobileShareImageError::new("write_failed", "Image validation task failed"))?
+    .map_err(|_| TauriCommandError::new("write_failed", "Image validation task failed"))?
 }
 
 #[tauri::command]
@@ -42,8 +43,8 @@ pub async fn mobile_share_image_save(
     window: WebviewWindow,
     state: tauri::State<'_, MobileShareImageState>,
     request: tauri::ipc::Request<'_>,
-) -> Result<MobileShareImageResult, MobileShareImageError> {
-    guard(&window).map_err(|code| MobileShareImageError::new(code, "Caller is not trusted"))?;
+) -> Result<MobileShareImageResult, TauriCommandError> {
+    guard(&window).map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     let _lease = state.acquire()?;
     let (attempt_id, bytes, filename) = parse_raw_request(request)?;
     let staged = validate_and_stage(&window, attempt_id, bytes, filename).await?;
@@ -67,9 +68,9 @@ pub async fn mobile_share_image_save(
             action: "save_to_photos".to_owned(),
         })
         .await
-        .map_err(|error| MobileShareImageError::new(&error.code, error.message))?;
+        .map_err(|error| TauriCommandError::new(&error.code, error.message))?;
     if result.attempt_id == staged.attempt_id && result.status == "cancelled" {
-        return Err(MobileShareImageError::new(
+        return Err(TauriCommandError::new(
             "cancelled",
             "Image save was cancelled",
         ));
@@ -81,7 +82,7 @@ pub async fn mobile_share_image_save(
             "pictures" | "document" | "photos"
         )
     {
-        return Err(MobileShareImageError::new(
+        return Err(TauriCommandError::new(
             "write_failed",
             "Native image result did not match the request",
         ));
@@ -105,8 +106,8 @@ pub async fn mobile_share_image_copy(
     window: WebviewWindow,
     state: tauri::State<'_, MobileShareImageState>,
     request: tauri::ipc::Request<'_>,
-) -> Result<MobileShareImageResult, MobileShareImageError> {
-    guard(&window).map_err(|code| MobileShareImageError::new(code, "Caller is not trusted"))?;
+) -> Result<MobileShareImageResult, TauriCommandError> {
+    guard(&window).map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     let _lease = state.acquire()?;
     let (attempt_id, bytes, _) = parse_raw_request(request)?;
     let staged = validate_and_stage(&window, attempt_id, bytes, None).await?;
@@ -127,9 +128,9 @@ pub async fn mobile_share_image_copy(
             sha256: staged.sha256.clone(),
         })
         .await
-        .map_err(|error| MobileShareImageError::new(&error.code, error.message))?;
+        .map_err(|error| TauriCommandError::new(&error.code, error.message))?;
     if result.attempt_id == staged.attempt_id && result.status == "cancelled" {
-        return Err(MobileShareImageError::new(
+        return Err(TauriCommandError::new(
             "cancelled",
             "Image copy was cancelled",
         ));
@@ -138,7 +139,7 @@ pub async fn mobile_share_image_copy(
         || result.status != "copied"
         || result.destination != "clipboard"
     {
-        return Err(MobileShareImageError::new(
+        return Err(TauriCommandError::new(
             "write_failed",
             "Native image result did not match the request",
         ));

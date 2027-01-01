@@ -1,6 +1,6 @@
+use crate::ipc_error::TauriCommandError;
 use crate::ipc_image_payload::{extract_png_bytes, ImagePayloadError};
 use crate::native_command_guard::guard;
-use serde::Serialize;
 use std::io::Cursor;
 use tauri::{ipc::InvokeBody, Manager, WebviewWindow};
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -10,34 +10,19 @@ const MAX_DIMENSION: u32 = 16_384;
 const MAX_PIXELS: u64 = 16_777_216;
 const MAX_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct DesktopClipboardError {
-    pub code: String,
-    pub message: String,
+fn invalid_png() -> TauriCommandError {
+    TauriCommandError::new("invalid_png", "Image payload is not a valid PNG")
 }
 
-impl DesktopClipboardError {
-    pub fn new(code: &str, message: impl Into<String>) -> Self {
-        Self {
-            code: code.to_string(),
-            message: message.into(),
-        }
-    }
-}
-
-fn invalid_png() -> DesktopClipboardError {
-    DesktopClipboardError::new("invalid_png", "Image payload is not a valid PNG")
-}
-
-pub fn decode_validated_png(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), DesktopClipboardError> {
+pub fn decode_validated_png(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), TauriCommandError> {
     if bytes.is_empty() {
-        return Err(DesktopClipboardError::new(
+        return Err(TauriCommandError::new(
             "invalid_png",
             "Image payload is empty",
         ));
     }
     if bytes.len() > MAX_PNG_BYTES {
-        return Err(DesktopClipboardError::new(
+        return Err(TauriCommandError::new(
             "image_too_large",
             "Image exceeds the desktop limit",
         ));
@@ -166,13 +151,13 @@ pub fn decode_validated_png(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), Desktop
     Ok((rgba, frame.width, frame.height))
 }
 
-pub fn parse_clipboard_png_body(body: &InvokeBody) -> Result<Vec<u8>, DesktopClipboardError> {
+pub fn parse_clipboard_png_body(body: &InvokeBody) -> Result<Vec<u8>, TauriCommandError> {
     extract_png_bytes(body, MAX_PNG_BYTES).map_err(|error| match error {
         ImagePayloadError::Empty => {
-            DesktopClipboardError::new("invalid_png", "Image payload is empty")
+            TauriCommandError::new("invalid_png", "Image payload is empty")
         }
         ImagePayloadError::TooLarge => {
-            DesktopClipboardError::new("image_too_large", "Image exceeds the desktop limit")
+            TauriCommandError::new("image_too_large", "Image exceeds the desktop limit")
         }
         ImagePayloadError::Invalid => invalid_png(),
     })
@@ -182,8 +167,8 @@ pub fn parse_clipboard_png_body(body: &InvokeBody) -> Result<Vec<u8>, DesktopCli
 pub async fn desktop_clipboard_write_image(
     window: WebviewWindow,
     request: tauri::ipc::Request<'_>,
-) -> Result<(), DesktopClipboardError> {
-    guard(&window).map_err(|code| DesktopClipboardError::new(code, "Caller is not trusted"))?;
+) -> Result<(), TauriCommandError> {
+    guard(&window).map_err(|code| TauriCommandError::new(code, "Caller is not trusted"))?;
     let bytes = parse_clipboard_png_body(request.body())?;
 
     let app = window.app_handle().clone();
@@ -191,11 +176,11 @@ pub async fn desktop_clipboard_write_image(
         let (rgba, width, height) = decode_validated_png(&bytes)?;
         let image = tauri::image::Image::new_owned(rgba, width, height);
         app.clipboard().write_image(&image).map_err(|_| {
-            DesktopClipboardError::new("write_failed", "Could not write image to clipboard")
+            TauriCommandError::new("write_failed", "Could not write image to clipboard")
         })
     })
     .await
-    .map_err(|_| DesktopClipboardError::new("write_failed", "Clipboard task failed"))?
+    .map_err(|_| TauriCommandError::new("write_failed", "Clipboard task failed"))?
 }
 
 #[cfg(test)]
