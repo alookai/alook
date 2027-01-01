@@ -50,7 +50,7 @@ export async function runAcceptedMessageIntent({
   serverId: string | null
   viewer: Viewer
   unblockTaskMessageId?: string
-  onError?: () => void
+  onError?: (error: unknown, stage: "before_send" | "send") => void
 }) {
   const generation = runtime.lifecycle.get().generation
   const assertOwner = () => {
@@ -73,17 +73,17 @@ export async function runAcceptedMessageIntent({
   if (!prepared.ok) {
     if (isAbortError(prepared.error)) cancelBotReplyTtftForNonce(nonce)
     else failBotReplyTtftForNonce(nonce, prepared.error)
-    onError?.()
+    onError?.(prepared.error, "before_send")
     return
   }
   const { payload, attachments: uploadedAttachments } = prepared
 
   try {
     assert()
-  } catch {
+  } catch (error) {
     cancelBotReplyTtftForNonce(nonce)
     markOutboxPostFailedIfLive(runtime, messageScope, nonce, forumParentChannelId)
-    onError?.()
+    onError?.(error, "before_send")
     return
   }
   try {
@@ -106,7 +106,7 @@ export async function runAcceptedMessageIntent({
   } catch (error) {
     if (isAbortError(error)) cancelBotReplyTtftForNonce(nonce)
     else failBotReplyTtftForNonce(nonce, error)
-    onError?.()
+    onError?.(error, "send")
     return
   }
 }

@@ -44,6 +44,7 @@ import {
   useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
 import { avatarInitial } from "@/lib/community/media/avatar"
+import { isAbortError } from "@/lib/errors"
 import { acceptMessageIntent } from "@/lib/community/messages/message-send-intent"
 import {
   materializeIntent,
@@ -279,7 +280,8 @@ export function TaskDetailSheet({
       const assertCommand = () =>
         assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
       const unblock = startOptimisticUnblock(queryClient, unblockEpochsRef.current, targetTask.messageId, viewerId)
-      let sendFailed = false
+      let confirmedFailure = false
+      let sendAborted = false
       void runAcceptedMessageIntent({
         runtime: registry.runtime,
         assertCommand,
@@ -293,15 +295,16 @@ export function TaskDetailSheet({
         serverId: targetTask.serverId ?? null,
         viewer,
         unblockTaskMessageId: targetTask.messageId,
-        onError: () => {
-          sendFailed = true
+        onError: (error, stage) => {
+          if (stage === "send" && isAbortError(error)) sendAborted = true
+          else confirmedFailure = true
         },
       }).finally(() => {
         try {
           assertCommand()
         } catch {
           if (steerToken) cancelAnalyticsTimer(BOT_STEER_ACK_EVENT, steerToken, targetTask.messageId)
-          if (sendFailed) unblock.restore()
+          if (confirmedFailure) unblock.restore()
           else {
             unblock.commit()
             invalidateBotTasks()
@@ -319,15 +322,21 @@ export function TaskDetailSheet({
           .get()
           .entries.get(messageScopeKey(scope))
           ?.state.outboxByNonce.has(nonce)
-        if ((sendFailed || inOutbox) && !confirmedRow) {
-          if (sendFailed) unblock.restore()
-          else invalidateBotTasks()
+        if ((confirmedFailure || sendAborted || inOutbox) && !confirmedRow) {
+          if (confirmedFailure) unblock.restore()
+          else {
+            unblock.commit()
+            invalidateBotTasks()
+          }
           if (steerToken) {
-            finishBotSteerAck(targetTask.messageId, {
-              outcome: "error",
-              errorCode: "send_failed",
-              token: steerToken,
-            })
+            if (sendAborted) cancelAnalyticsTimer(BOT_STEER_ACK_EVENT, steerToken, targetTask.messageId)
+            else {
+              finishBotSteerAck(targetTask.messageId, {
+                outcome: "error",
+                errorCode: "send_failed",
+                token: steerToken,
+              })
+            }
           }
           return
         }
@@ -427,7 +436,12 @@ export function TaskDetailSheet({
         invalidateBotTasks()
         return { replyToId: result?.message?.replyToId ?? input.messageId }
       } catch (error) {
-        unblock.restore()
+        if (isAbortError(error)) {
+          unblock.commit()
+          invalidateBotTasks()
+        } else {
+          unblock.restore()
+        }
         throw error
       }
     },

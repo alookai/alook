@@ -93,6 +93,7 @@ import type { DaemonLocalServices, LocalChannelFollowService } from "./local-ser
 import type { RuntimeReprobeResult } from "./runtime-self-heal.js";
 import type { LocalTriggerManager } from "../triggers/manager.js";
 import type { OwnerBotProfilePin } from "../auth/owner-trust-store.js";
+import { tagServerText } from "../auth/owner-message-trust.js";
 import type { DaemonGateway } from "../auth/daemon-gateway.js";
 import { OWNER_VERIFY_MAX_BUFFER_BYTES } from "../credentials/json-response-pipeline.js";
 
@@ -623,11 +624,14 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
       if (newlyAckedCursors.length > 0) {
         deps.inboxAckBeacons.consumeAcknowledgedCursors(agentId, newlyAckedCursors);
       }
+      const systemNotice = message.systemNotice
+        ? (deps.ownerIngress?.isPinned() ? tagServerText(message.systemNotice) : message.systemNotice)
+        : undefined;
       if (formatted.kind === "empty") {
-        if (message.systemNotice) {
+        if (systemNotice) {
           return {
             kind: "deliver",
-            text: message.systemNotice,
+            text: systemNotice,
             includeWakeFooter: false,
             onAccepted: () => {
               if (isCurrentEpoch()) {
@@ -655,7 +659,7 @@ export function createPrepareUnreadDelivery(deps: DaemonUnreadDeliveryDeps): Pre
         : [];
       return {
         kind: "deliver",
-        text: message.systemNotice ? `${formatted.text}\n\n${message.systemNotice}` : formatted.text,
+        text: systemNotice ? `${formatted.text}\n\n${systemNotice}` : formatted.text,
         includeWakeFooter: false,
         inlinedMessages: formatted.inlinedMessages,
         onAccepted: () => {

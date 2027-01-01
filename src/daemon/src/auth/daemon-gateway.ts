@@ -23,6 +23,7 @@ import {
 import { parsePositiveSeq } from "../credentials/inbox-ack-beacon-store.js";
 import {
   isValidLocalMachineId,
+  sanitizePinnedUnreadNotice,
   type MachineTunnelReqFrame,
   type MachineTunnelResFrame,
   type Message,
@@ -790,11 +791,11 @@ export class DaemonGateway {
     const pinned = this.store.isPinned();
 
     if (policy === "bodiless_wake_or_lifecycle") {
-      if (command.type === "agent:wake" && pinned && command.unreadNotice.channelName !== undefined) {
-        return {
-          ok: true, policy, mode: "enforced",
-          command: { ...command, unreadNotice: { ...command.unreadNotice, channelName: "Owner DM thread" } },
-        };
+      if (command.type === "agent:wake" && pinned) {
+        const unreadNotice = sanitizePinnedUnreadNotice(command.unreadNotice);
+        if (unreadNotice !== command.unreadNotice) {
+          return { ok: true, policy, mode: "enforced", command: { ...command, unreadNotice } };
+        }
       }
       return { ok: true, policy, command, mode: pinned ? "enforced" : "unpinned" };
     }

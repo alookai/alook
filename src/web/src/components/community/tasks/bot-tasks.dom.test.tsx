@@ -1892,7 +1892,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
   })
 
   it("staggers delayed background refreshes without aborting in-flight loads and avoids multi-page serial refetch on remount", async () => {
-    const { client, wrapper } = createTaskEnv()
+    const { client, registry, wrapper } = createTaskEnv()
     const makeReply = (n: number) =>
       makeChatMsg(`r_opt_${n}`, `Reply ${n}`, {
         seq: n,
@@ -3504,19 +3504,27 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     })
     expect(needsYouTab().textContent).toContain("0")
 
-    // 2. P1-1 Mid-flight snapshot-token staleness after send succeeds -> never restore to blocked!
+    // 2. P1-A / P1-1: Real useSendMessage calls args.assertCommand() AFTER POST 201 resolves -> throws AbortError
+    //    when ws.accessEpoch bumped mid-flight. Composer MUST keep unblocked (never restore) and invalidate botTasks!
     client.setQueryData(communityKeys.botTasks(), { tasks: [blockedTask] })
     await waitFor(() => expect(needsYouTab().textContent).toContain("1"))
     let resolveStale!: (val: unknown) => void
+    let capturedAssertCommand: (() => void) | undefined
     sendMessageAsyncMock.mockImplementationOnce(
-      () => new Promise((res) => { resolveStale = res }),
+      (args: { assertCommand?: () => void }) => {
+        capturedAssertCommand = args.assertCommand
+        return new Promise((res) => { resolveStale = res }).then((val) => {
+          capturedAssertCommand?.()
+          return val
+        })
+      },
     )
     const invalidateSpy = vi.spyOn(client, "invalidateQueries")
     submitComposer(view, "Reply during access bump", /Reply to Alli/i)
     await waitFor(() => expect(needsYouTab().textContent).toContain("0"))
 
     await act(async () => {
-      // Bump ws accessEpoch right as the server accepts the send, causing assertCommand() to throw in finally()
+      // Bump ws accessEpoch while POST is in flight; post-201 assertCommand() throws AbortError just like origin.runWith
       registry.runtime.ws.setState((prev) => ({ ...prev, accessEpoch: prev.accessEpoch + 1 }))
       resolveStale({ message: { id: "m_stale_ok" } })
       await Promise.resolve()
@@ -3534,7 +3542,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
   it(
     "optimistically unblocks at 0ms on in-sheet DecisionCard submit, rolls back, and preserves hold",
     async () => {
-    const { client, wrapper } = createTaskEnv()
+    const { client, registry, wrapper } = createTaskEnv()
     const multiBlockerTask = makeTask({
       id: "m_dc_1",
       title: "Pick deployment window",
@@ -3682,6 +3690,39 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     })
     expect(needsYouTab().textContent).toContain("0")
     expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked")
+
+    // 2b. P1-A DecisionCard post-201 AbortError on mid-flight accessEpoch bump -> NEVER restores blocked-by-you, invalidates!
+    client.setQueryData(communityKeys.botTasks(), { tasks: [multiBlockerTask, holdTask] })
+    await waitFor(() => expect(needsYouTab().textContent).toContain("1"))
+    let resolveDcStale!: (val: unknown) => void
+    let dcAssertCommand: (() => void) | undefined
+    sendMessageAsyncMock.mockImplementationOnce(
+      (args: { assertCommand?: () => void }) => {
+        dcAssertCommand = args.assertCommand
+        return new Promise((res) => { resolveDcStale = res }).then((val) => {
+          dcAssertCommand?.()
+          return val
+        })
+      },
+    )
+    const dcInvalidateSpy = vi.spyOn(client, "invalidateQueries")
+    fireEvent.click(view.getByText("Yes, ship tonight"))
+    fireEvent.click(await waitFor(() => view.getByRole("button", { name: /Send answer/i })))
+    await waitFor(() => expect(needsYouTab().textContent).toContain("0"))
+
+    await act(async () => {
+      registry.runtime.ws.setState((prev) => ({ ...prev, accessEpoch: prev.accessEpoch + 1 }))
+      resolveDcStale({ message: { id: "m_dc_stale_ok", replyToId: "m_ask_1" } })
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(dcInvalidateSpy).toHaveBeenCalledWith(expect.objectContaining({
+        queryKey: communityKeys.botTasks(),
+      }))
+    })
+    expect(needsYouTab().textContent).toContain("0")
+    expect(railGlyph().getAttribute("data-tasks-state")).toBe("blocked")
+    dcInvalidateSpy.mockRestore()
 
     // 3. Replying on a hold task never alters its hold status
     view.rerender(<Harness messageId="m_hold_1" />)
