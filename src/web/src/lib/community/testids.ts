@@ -5,6 +5,7 @@ import { publicTid } from "@/lib/public-testids"
 // Playwright specs (via _fixtures/testids). Naming: community-<region>-<element>[-<identifier>].
 export const tid = {
   ...publicTid,
+  approvalHiddenCharsNotice: "community-approval-hidden-chars-notice",
   botCreationRequestCard: "community-bot-creation-request-card",
   botCreationApprove: "community-bot-creation-approve",
   botCreationDecline: "community-bot-creation-decline",

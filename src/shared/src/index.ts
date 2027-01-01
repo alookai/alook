@@ -900,4 +900,5 @@ export {
 } from "./lib/kv-swr";
 export { detectRasterImageMime } from "./lib/raster-image-mime";
 export { consumeEnvVarCaseInsensitive, sanitizeChildEnv } from "./lib/child-env";
+export { formatApprovalSafeText, type ApprovalSafeTextResult } from "./lib/approval-safe-text";
 export { RecordFirstHumanMessageSchema, RecordUserAttributionSchema } from "./schemas";

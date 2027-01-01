@@ -1574,4 +1574,109 @@ describe("BotTriggerRequestCard", () => {
       ),
     )
   })
+
+  it("reveals hidden characters across trigger proposal fields, filters, and collapsed details", () => {
+    const cleanReq = requestFixture({ requestId: "req-clean-1" })
+    const { rerender, unmount } = renderCard(cleanReq, "msg-clean-1", "owner-1")
+    expect(screen.queryByTestId(tid.approvalHiddenCharsNotice)).toBeNull()
+
+    const dirtyCreate = requestFixture({
+      requestId: "req-dirty-create",
+      provider: "github",
+      category: "webhook",
+      targetName: "CI\u202eHook",
+      reason: "Forward events\u200b to bot",
+      create: {
+        name: "CI\u202eHook",
+        eventFilter: ["push\u200b"],
+        payloadFilter: {
+          match: "all",
+          rules: [{ path: "ref", op: "eq", value: "main\x1b[31m" }],
+        },
+        coalesce: { windowSec: 30, keyPath: "repo\u00ad.id" },
+        instruction: `Tag ${String.fromCodePoint(0xe0001)}`,
+        allowedSenders: ["ops\u200dadmin"],
+      },
+    })
+    rerender(<BotTriggerRequestCard request={dirtyCreate} messageId="msg-d1" viewerUserId="owner-1" />)
+    expect(screen.getAllByTestId(tid.approvalHiddenCharsNotice)).toHaveLength(1)
+    expect(screen.getByText("CI[U+202E]Hook")).toBeInTheDocument()
+    expect(screen.getByText("Forward events[U+200B] to bot")).toBeInTheDocument()
+    expect(screen.getByText("push[U+200B]")).toBeInTheDocument()
+    expect(screen.getByText(/ref equals .*main\[U\+001B\]\[31m/)).toBeInTheDocument()
+    expect(screen.getByText("30s cooldown · by repo[U+00AD].id")).toBeInTheDocument()
+    expect(screen.getByText("Tag [U+E0001]")).toBeInTheDocument()
+    expect(screen.getByText("ops[U+200D]admin")).toBeInTheDocument()
+
+    // Collapsed resolved card still shows calm notice when hidden chars live inside collapsed details
+    rerender(
+      <BotTriggerRequestCard
+        request={{ ...dirtyCreate, status: "approved", targetName: "Clean", reason: "Clean" }}
+        messageId="msg-d2"
+        viewerUserId="owner-1"
+      />,
+    )
+    expect(screen.getByTestId(tid.approvalHiddenCharsNotice)).toBeInTheDocument()
+
+    // Email custom folder pre-trim BOM + allow_sender + delete + prefilled Feishu App ID
+    const dirtyEmail = gmailRequest({
+      requestId: "req-dirty-em",
+      create: {
+        name: "Mail",
+        instruction: "",
+        folderOrLabel: "\ufeffINBOX",
+      },
+    })
+    rerender(<BotTriggerRequestCard request={dirtyEmail} messageId="msg-d3" viewerUserId="owner-1" />)
+    expect(screen.getByTestId(tid.approvalHiddenCharsNotice)).toBeInTheDocument()
+    expect(screen.getByText(/\[U\+FEFF\]INBOX/)).toBeInTheDocument()
+    unmount()
+
+    const dirtyFeishu = requestFixture({
+      requestId: "req-dirty-fs",
+      provider: "feishu",
+      category: "im",
+      targetName: "Feishu",
+      reason: "Connect",
+      create: {
+        name: "Feishu",
+        instruction: "",
+        feishuAppId: "cli_\u200b123",
+      },
+    })
+    const feishuView = renderCard(dirtyFeishu, "msg-d4", "owner-1")
+    expect(feishuView.getByTestId(tid.approvalHiddenCharsNotice)).toBeInTheDocument()
+    expect(feishuView.getByTestId(tid.botTriggerFeishuAppIdInput)).toHaveValue("cli_\u200b123")
+    feishuView.unmount()
+
+    const dirtyAllow = requestFixture({
+      requestId: "req-dirty-allow",
+      action: "allow_sender",
+      targetName: "Telegram",
+      reason: "Allow",
+      create: undefined,
+      allowSender: {
+        senderId: "u_1\u200b",
+        senderLabel: "Alice\u202e",
+        chatLabel: "Ops\u00ad",
+      },
+    })
+    const allowView = renderCard(dirtyAllow, "msg-d5", "owner-1")
+    expect(allowView.getByText("u_1[U+200B]")).toBeInTheDocument()
+    expect(allowView.getByText("Alice[U+202E]")).toBeInTheDocument()
+    expect(allowView.getByText("Ops[U+00AD]")).toBeInTheDocument()
+    allowView.unmount()
+
+    const dirtyDelete = requestFixture({
+      requestId: "req-dirty-del",
+      action: "delete",
+      targetName: "Hook\u202e",
+      reason: "Remove",
+      create: undefined,
+    })
+    const deleteView = renderCard(dirtyDelete, "msg-d6", "owner-1")
+    expect(deleteView.getByTestId(tid.approvalHiddenCharsNotice)).toBeInTheDocument()
+    expect(deleteView.getAllByText("Hook[U+202E]").length).toBeGreaterThanOrEqual(2)
+    deleteView.unmount()
+  })
 })

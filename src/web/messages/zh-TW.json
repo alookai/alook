@@ -4801,6 +4801,7 @@
   "community_shell_userbar_open_profile": "開啟個人檔案",
   "community_shell_userbar_open_profile_running_many": "開啟個人檔案。目前有 {count} 個執行中的 Bot。",
   "community_shell_userbar_open_profile_running_one": "開啟個人檔案。目前有 1 個執行中的 Bot。",
+  "community_social_approval_hidden_chars_notice": "偵測到隱藏字元，已顯示為 [U+XXXX]。",
   "community_social_audit_running": "執行中",
   "community_social_bot_activity_heading": "Bot 活動",
   "community_social_bot_approval_awaiting": "等待你的決定",

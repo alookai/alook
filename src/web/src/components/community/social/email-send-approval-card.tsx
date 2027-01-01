@@ -62,6 +62,10 @@ import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
 import { isOwnerSignCancelled } from "@/lib/owner-auth/egress-stub"
+import {
+  ApprovalHiddenCharsNotice,
+  createApprovalTextFormatter,
+} from "./approval-hidden-chars-notice"
 
 function EnvelopeRecipientRow({ label, addresses }: { label: string; addresses?: readonly string[] }) {
   if (!addresses?.length) return null
@@ -69,8 +73,12 @@ function EnvelopeRecipientRow({ label, addresses }: { label: string; addresses?:
     <div className="flex items-start gap-2">
       <dt className="w-10 shrink-0 pt-0.5 text-muted-foreground">{label}</dt>
       <dd className="flex min-w-0 flex-1 flex-wrap gap-1">
-        {addresses.map((address) => (
-          <Badge key={address} variant="outline" className="max-w-full truncate font-mono text-xs font-normal">
+        {addresses.map((address, idx) => (
+          <Badge
+            key={`${idx}:${address}`}
+            variant="outline"
+            className="max-w-full truncate font-mono text-xs font-normal"
+          >
             {address}
           </Badge>
         ))}
@@ -96,15 +104,30 @@ export function EmailSendApprovalCard({
   const detailsOpen = expandedApprovalId === embed.approvalId
 
   const { summary, status } = embed
+  const safe = createApprovalTextFormatter()
   const providerLabel = getWebhookProviderLabel("gmail")
   const pending = status === "pending"
   const actionable = pending && canDecide
-  const subjectTitle = summary.subject.trim() || community_social_email_approval_no_subject()
+  // Inspect raw strings before trimming so leading/trailing BOM/VT/FF are revealed
+  const subjectTitle =
+    safe.format(summary.subject).trim() || community_social_email_approval_no_subject()
+  const safeBotName = safe.format(botName)
+  const safeAccountEmail = safe.format(embed.accountEmail)
+  const safeTo = summary.to.map((addr) => safe.format(addr))
+  const safeCc = summary.cc.map((addr) => safe.format(addr))
+  const safeBcc = summary.bcc.map((addr) => safe.format(addr))
+  const safeAttachments = summary.attachments.map((file) => ({
+    ...file,
+    filename: safe.format(file.filename),
+    contentType: safe.format(file.contentType),
+  }))
   const eyebrow = /^re:/i.test(subjectTitle)
     ? community_social_email_approval_reply_via({ provider: providerLabel })
     : community_social_email_approval_aria()
   const resolvedLabel = embed.decidedAt ? formatRelativeTime(embed.decidedAt) : null
-  const previewText = summary.snippet?.trim() || community_social_email_approval_no_preview()
+  const previewText =
+    (summary.snippet ? safe.format(summary.snippet).trim() : "") ||
+    community_social_email_approval_no_preview()
   const attachmentSummaryLabel =
     summary.attachmentCount === 1
       ? community_social_email_attachment_one()
@@ -177,7 +200,7 @@ export function EmailSendApprovalCard({
               {subjectTitle}
             </p>
             <p className="truncate text-xs text-muted-foreground">
-              {community_social_email_requested_by({ name: botName })}
+              {community_social_email_requested_by({ name: safeBotName })}
             </p>
           </div>
         </div>
@@ -185,9 +208,9 @@ export function EmailSendApprovalCard({
         {!pending ? (
           <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs text-muted-foreground">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              {summary.to.length > 0 ? (
+              {safeTo.length > 0 ? (
                 <span className="max-w-full truncate font-mono text-foreground">
-                  {community_social_email_to_summary({ recipients: summary.to.join(", ") })}
+                  {community_social_email_to_summary({ recipients: safeTo.join(", ") })}
                 </span>
               ) : null}
               {attachmentSummaryLabel ? (
@@ -224,11 +247,11 @@ export function EmailSendApprovalCard({
             <dl className="space-y-1 rounded-lg bg-muted/40 p-2 text-xs">
               <div className="flex items-baseline gap-2">
                 <dt className="w-10 shrink-0 text-muted-foreground">{community_social_email_from()}</dt>
-                <dd className="min-w-0 flex-1 truncate font-mono text-foreground">{embed.accountEmail}</dd>
+                <dd className="min-w-0 flex-1 truncate font-mono text-foreground">{safeAccountEmail}</dd>
               </div>
-              <EnvelopeRecipientRow label={community_social_email_to()} addresses={summary.to} />
-              <EnvelopeRecipientRow label={community_social_email_cc()} addresses={summary.cc} />
-              <EnvelopeRecipientRow label={community_social_email_bcc()} addresses={summary.bcc} />
+              <EnvelopeRecipientRow label={community_social_email_to()} addresses={safeTo} />
+              <EnvelopeRecipientRow label={community_social_email_cc()} addresses={safeCc} />
+              <EnvelopeRecipientRow label={community_social_email_bcc()} addresses={safeBcc} />
             </dl>
 
             <OverlayScrollArea
@@ -264,9 +287,9 @@ export function EmailSendApprovalCard({
               </div>
             ) : null}
 
-            {summary.attachments.length > 0 ? (
+            {safeAttachments.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
-                {summary.attachments.map((file, idx) => (
+                {safeAttachments.map((file, idx) => (
                   <div
                     key={`${file.filename}:${file.size}:${idx}`}
                     title={`${file.filename} (${file.contentType})`}
@@ -290,6 +313,8 @@ export function EmailSendApprovalCard({
             ) : null}
           </>
         ) : null}
+
+        <ApprovalHiddenCharsNotice visible={safe.hasHiddenChars} />
 
         {status === "approved" ? (
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">

@@ -10,7 +10,6 @@ import {
   BotTriggerDecisionSchema,
   isFeishuFamilyProvider,
   type BotTriggerRequestPayload,
-  type BotWebhookProvider,
 } from "@alook/shared"
 import { Check, CircleCheck, Smartphone, X } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
@@ -47,140 +46,18 @@ import { getWebhookProviderCopy } from "@/lib/community/bots/webhook-provider-co
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
 import { isOwnerSignCancelled } from "@/lib/owner-auth/egress-stub"
-import { BotTriggerProposalDetails } from "./bot-trigger-proposal-details"
-
-function actionEyebrow(request: BotTriggerRequestPayload, provider: string): string {
-  const pending = request.status === "pending"
-  const isDirect = request.category === "email" || request.category === "im"
-  const p = { provider }
-  switch (request.action) {
-    case "create":
-      if (request.category === "email") {
-        return pending
-          ? m.community_social_bot_trigger_eyebrow_new_email(p)
-          : m.community_social_bot_trigger_eyebrow_email(p)
-      }
-      if (request.category === "im") {
-        return pending
-          ? m.community_social_bot_trigger_eyebrow_new_im(p)
-          : m.community_social_bot_trigger_eyebrow_im(p)
-      }
-      return pending
-        ? m.community_social_bot_trigger_eyebrow_new_app(p)
-        : m.community_social_bot_trigger_eyebrow_app(p)
-    case "update":
-      if (pending) {
-        return isDirect
-          ? m.community_social_bot_trigger_eyebrow_update_conn(p)
-          : m.community_social_bot_trigger_eyebrow_update_app(p)
-      }
-      return isDirect
-        ? m.community_social_bot_trigger_eyebrow_conn_update(p)
-        : m.community_social_bot_trigger_eyebrow_app_update(p)
-    case "allow_sender":
-      return pending
-        ? m.community_social_bot_trigger_eyebrow_allow_sender(p)
-        : m.community_social_bot_trigger_eyebrow_sender_access(p)
-    case "delete":
-      if (pending) {
-        return isDirect
-          ? m.community_social_bot_trigger_eyebrow_delete_conn(p)
-          : m.community_social_bot_trigger_eyebrow_delete_app(p)
-      }
-      return isDirect
-        ? m.community_social_bot_trigger_eyebrow_conn_removal(p)
-        : m.community_social_bot_trigger_eyebrow_app_removal(p)
-  }
-}
-
-function approveButtonLabel(
-  request: Pick<BotTriggerRequestPayload, "action" | "category" | "provider" | "update">,
-  pending: boolean,
-): string {
-  if (
-    request.category === "email" &&
-    (request.action === "create" || (request.action === "update" && Boolean(request.update?.updateCredentials)))
-  ) {
-    return pending
-      ? m.community_machines_state_connecting()
-      : m.community_social_bot_trigger_approve_connect()
-  }
-  if (request.action === "update") {
-    const meta = BOT_WEBHOOK_PROVIDER_META[request.provider]
-    if (request.provider === "wechat" && Boolean(request.update?.updateCredentials)) {
-      return pending
-        ? m.community_machines_state_connecting()
-        : m.community_social_bot_trigger_approve_reconnect()
-    }
-    if (
-      Boolean(request.update?.rotateCredentials) ||
-      (Boolean(request.update?.updateCredentials) && meta.secretMode === "generated")
-    ) {
-      return pending
-        ? m.community_social_bot_trigger_rotating()
-        : m.community_social_bot_trigger_approve_rotate()
-    }
-  }
-  switch (request.action) {
-    case "create":
-      return pending
-        ? m.community_channels_dm_mention_creating()
-        : m.community_social_bot_trigger_approve_create()
-    case "update":
-      return pending ? m.errors_updating() : m.community_social_bot_trigger_approve_changes()
-    case "allow_sender":
-      return pending
-        ? m.community_bots_trigger_allowing()
-        : m.community_social_bot_trigger_allow_sender()
-    case "delete":
-      return pending
-        ? m.community_members_removing()
-        : m.community_social_bot_trigger_remove_connection()
-  }
-}
-
-function hasOtherUpdateFields(update: NonNullable<BotTriggerRequestPayload["update"]>): boolean {
-  return (
-    update.name !== undefined ||
-    update.enabled !== undefined ||
-    update.eventFilter !== undefined ||
-    update.payloadFilter !== undefined ||
-    update.coalesce !== undefined ||
-    update.instruction !== undefined ||
-    update.requireSecret !== undefined ||
-    update.rotateCredentials === true ||
-    update.feishuRegion !== undefined ||
-    update.feishuAppId !== undefined ||
-    update.accessPolicy !== undefined ||
-    update.allowedSenders !== undefined ||
-    update.requireMentionInGroups !== undefined ||
-    update.regeneratePairingCode === true ||
-    update.accountEmail !== undefined ||
-    update.folderOrLabel !== undefined ||
-    update.outboundPolicy !== undefined ||
-    update.readScope !== undefined
-  )
-}
-
-function providerAcceptsOwnerSecretsOnCard(
-  action: BotTriggerRequestPayload["action"],
-  provider: BotWebhookProvider,
-  updateCredentials: boolean,
-): boolean {
-  const meta = BOT_WEBHOOK_PROVIDER_META[provider]
-  if (meta.category === "email") {
-    return action === "create" || (action === "update" && updateCredentials)
-  }
-  if (action === "create") {
-    if (provider === "telegram" || isFeishuFamilyProvider(provider) || provider === "slack") return true
-    if (meta.category === "webhook" && meta.secretMode === "external") return true
-    return false
-  }
-  if (action === "update" && updateCredentials) {
-    return provider !== "wechat" && meta.secretMode !== "generated"
-  }
-  return false
-}
+import {
+  ApprovalHiddenCharsNotice,
+  createApprovalTextFormatter,
+} from "./approval-hidden-chars-notice"
+import {
+  actionEyebrow,
+  approveButtonLabel,
+  BotTriggerProposalDetails,
+  hasBotTriggerProposalHiddenChars,
+  hasOtherUpdateFields,
+  providerAcceptsOwnerSecretsOnCard,
+} from "./bot-trigger-proposal-details"
 
 export function BotTriggerRequestCard({
   request,
@@ -536,11 +413,25 @@ export function BotTriggerRequestCard({
 
   const urlLabel = triggerUrlLabel(effectiveRequest.provider)
   const displayName = effectiveRequest.result?.name ?? effectiveRequest.targetName
+  const safe = createApprovalTextFormatter()
+  const safeDisplayName = safe.format(displayName)
+  const safeReason = safe.format(effectiveRequest.reason)
+  const safeBotUsername = botUsername ? safe.format(botUsername) : null
+  const rawConnectedEmail =
+    connectedEmailAddress ??
+    matchedDecision?.webhook?.accountEmail ??
+    effectiveRequest.result?.accountEmail ??
+    effectiveRequest.create?.accountEmail
+  const safeConnectedEmail = rawConnectedEmail ? safe.format(rawConnectedEmail) : null
+  const rawConnectedMachine =
+    matchedDecision?.webhook?.machineName ?? effectiveRequest.result?.machineName
+  const safeConnectedMachine = rawConnectedMachine ? safe.format(rawConnectedMachine) : null
+  const hasHiddenChars = safe.hasHiddenChars || hasBotTriggerProposalHiddenChars(effectiveRequest)
 
   const cardBody = (
     <article
       className="relative flex w-full min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-card p-3"
-      aria-label={displayName}
+      aria-label={safeDisplayName}
     >
       <div className="flex items-start gap-2.5">
         <div className="grid size-9 shrink-0 place-items-center rounded-lg border border-border/70 bg-secondary/50">
@@ -574,10 +465,10 @@ export function BotTriggerRequestCard({
             ) : null}
           </div>
           <p
-            title={displayName}
+            title={safeDisplayName}
             className="truncate text-sm font-semibold leading-snug tracking-tight text-foreground"
           >
-            {displayName}
+            {safeDisplayName}
           </p>
         </div>
       </div>
@@ -586,7 +477,7 @@ export function BotTriggerRequestCard({
         className="flex min-h-0 flex-col"
         viewportProps={{
           tabIndex: 0,
-          "aria-label": m.community_social_bot_trigger_reason_aria({ name: displayName }),
+          "aria-label": m.community_social_bot_trigger_reason_aria({ name: safeDisplayName }),
         }}
         viewportClassName={
           "max-h-20 overscroll-y-contain rounded-sm pr-1 outline-none " +
@@ -594,7 +485,7 @@ export function BotTriggerRequestCard({
         }
       >
         <p className="wrap-anywhere whitespace-pre-wrap text-xs leading-5 text-muted-foreground">
-          {effectiveRequest.reason}
+          {safeReason}
         </p>
       </OverlayScrollArea>
 
@@ -604,6 +495,8 @@ export function BotTriggerRequestCard({
         showEmailAccountRow={!showSecretInputs}
         showSecretInputs={showSecretInputs}
       />
+
+      <ApprovalHiddenCharsNotice visible={hasHiddenChars} />
 
       {showSecretInputs ? (
         <div className="space-y-3 pt-1">
@@ -752,7 +645,7 @@ export function BotTriggerRequestCard({
             sourceKey={`bot-trigger-pair:${effectiveRequest.provider}:${activePairingCode}`}
             provider={effectiveRequest.provider}
             code={activePairingCode}
-            botUsername={botUsername}
+            botUsername={safeBotUsername}
             refreshing={refreshPairing.isPending}
             refreshError={pairingRefreshError}
             onRefresh={() => {
@@ -835,16 +728,10 @@ export function BotTriggerRequestCard({
                 </p>
                 <p className="wrap-break-word leading-5 text-muted-foreground">
                   {[
-                    connectedEmailAddress ??
-                      matchedDecision?.webhook?.accountEmail ??
-                      effectiveRequest.result?.accountEmail ??
-                      effectiveRequest.create?.accountEmail,
-                    (matchedDecision?.webhook?.machineName ?? effectiveRequest.result?.machineName)
+                    safeConnectedEmail,
+                    safeConnectedMachine
                       ? m.community_bots_trigger_subtitle_via_machine({
-                          machine:
-                            matchedDecision?.webhook?.machineName ??
-                            effectiveRequest.result?.machineName ??
-                            "",
+                          machine: safeConnectedMachine,
                         })
                       : null,
                     formatEmailOutboundPolicyLabel(

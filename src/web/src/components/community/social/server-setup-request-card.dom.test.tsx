@@ -156,4 +156,44 @@ describe("ServerSetupRequestCard", () => {
       setLocale("en", { reload: false })
     }
   })
+
+  it("reveals hidden chars in server details and detects overflow members beyond 6 avatars", () => {
+    const cleanView = render(
+      <ServerSetupRequestCard request={fixture()} messageId="msg-c" viewerUserId="owner-1" />,
+    )
+    expect(cleanView.queryByTestId(tid.approvalHiddenCharsNotice)).toBeNull()
+    cleanView.unmount()
+
+    const dirty = fixture({
+      name: "Lab\u202e",
+      description: "Weekly\u200b notes",
+      reason: "Organize\x1b[31m rooms",
+    })
+    const dirtyView = render(
+      <ServerSetupRequestCard request={dirty} messageId="msg-d" viewerUserId="owner-1" />,
+    )
+    expect(dirtyView.getByTestId(tid.approvalHiddenCharsNotice)).toHaveAttribute("role", "note")
+    expect(dirtyView.getByText("Lab[U+202E]")).toBeInTheDocument()
+    expect(dirtyView.getByText("Weekly[U+200B] notes")).toBeInTheDocument()
+    expect(dirtyView.getByText("Organize[U+001B][31m rooms")).toBeInTheDocument()
+    dirtyView.unmount()
+
+    const overflowMembers = Array.from({ length: 7 }, (_, idx) => ({
+      userId: `u-${idx}`,
+      name: idx === 6 ? "Eve\u202e" : `Member ${idx}`,
+      discriminator: `000${idx}`,
+      image: null,
+      avatarVersion: 0,
+      isBot: false,
+    }))
+    const overflowView = render(
+      <ServerSetupRequestCard
+        request={fixture({ members: overflowMembers })}
+        messageId="msg-o"
+        viewerUserId="owner-1"
+      />,
+    )
+    expect(overflowView.getByTestId(tid.approvalHiddenCharsNotice)).toBeInTheDocument()
+    overflowView.unmount()
+  })
 })

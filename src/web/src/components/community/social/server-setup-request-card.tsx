@@ -15,6 +15,7 @@ import {
 import { community_social_server_setup_open } from "#paraglide/messages/community_social_server_setup_open"
 import { community_social_server_setup_request_aria } from "#paraglide/messages/community_social_server_setup_request_aria"
 import { community_social_waiting_bot_owner_approval } from "#paraglide/messages/community_social_waiting_bot_owner_approval"
+import { formatApprovalSafeText } from "@alook/shared/approval-safe-text"
 import { ArrowUpRight, Check, X } from "@/components/icons/lucide"
 import type { ServerSetupMemberPreview, ServerSetupPayload } from "@alook/shared"
 import { Button } from "@/components/ui/button"
@@ -28,6 +29,10 @@ import { avatarInitial } from "@/lib/community/media/avatar"
 import { isAbortError } from "@/lib/errors"
 import { tid } from "@/lib/community/testids"
 import { useUiHandlers } from "@/stores/community"
+import {
+  ApprovalHiddenCharsNotice,
+  createApprovalTextFormatter,
+} from "./approval-hidden-chars-notice"
 import type { OpenProfile } from "./profile-types"
 
 const MAX_VISIBLE_AVATARS = 6
@@ -41,12 +46,13 @@ function MemberAvatarChip({
 }) {
   const canonical = useCanonicalCommunityProfile(member.userId)
   const name = canonical?.name ?? member.name
+  const safeName = formatApprovalSafeText(name).text
   const discriminator = canonical?.discriminator ?? member.discriminator
   const avatar = canonical ? canonical.avatar : member.image
-  const handle = `${name}#${discriminator}`
+  const handle = `${safeName}#${discriminator}`
 
   const avatarEl = (
-    <ProfileAvatar label={name} seed={member.userId} src={avatar} size={24} />
+    <ProfileAvatar label={safeName} seed={member.userId} src={avatar} size={24} />
   )
 
   if (onOpenProfile) {
@@ -89,6 +95,16 @@ export function ServerSetupRequestCard({
   const seed = request.createdServer?.id ?? request.requestId
   const visibleMembers = request.members.slice(0, MAX_VISIBLE_AVATARS)
   const overflowCount = Math.max(0, request.members.length - MAX_VISIBLE_AVATARS)
+  const safe = createApprovalTextFormatter()
+  const safeName = safe.format(request.name)
+  const safeHandle = request.createdServer
+    ? safe.format(request.createdServer.handle)
+    : safeName
+  const safeDescription = request.description ? safe.format(request.description) : ""
+  const safeReason = safe.format(request.reason)
+  for (const member of request.members) {
+    safe.inspect(member.name)
+  }
 
   const submit = (decision: "approve" | "decline") => {
     if (decide.isPending) return
@@ -105,13 +121,13 @@ export function ServerSetupRequestCard({
     >
       <article
         className="relative flex w-full min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-card p-3"
-        aria-label={request.name}
+        aria-label={safeName}
       >
         <div className="flex items-start gap-2.5">
           <ServerIcon
             id={seed}
-            name={request.name}
-            initial={avatarInitial(request.name)}
+            name={safeName}
+            initial={avatarInitial(safeName)}
             icon={null}
             size={36}
             className="shrink-0 rounded-lg"
@@ -140,19 +156,19 @@ export function ServerSetupRequestCard({
               )}
             </div>
             <p
-              title={request.createdServer ? request.createdServer.handle : request.name}
+              title={safeHandle}
               className="flex min-w-0 items-baseline text-sm font-semibold leading-snug tracking-tight text-foreground"
             >
-              <span className="min-w-0 truncate">{request.name}</span>
+              <span className="min-w-0 truncate">{safeName}</span>
               {request.createdServer && (
                 <span className="ml-1.5 shrink-0 text-xs font-normal tracking-wide text-muted-foreground">
                   #{request.createdServer.discriminator}
                 </span>
               )}
             </p>
-            {request.description && (
+            {safeDescription && (
               <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">
-                {request.description}
+                {safeDescription}
               </p>
             )}
           </div>
@@ -160,7 +176,7 @@ export function ServerSetupRequestCard({
 
         <OverlayScrollArea
           className="flex min-h-0 flex-col"
-          viewportProps={{ tabIndex: 0, "aria-label": `${request.name} reason` }}
+          viewportProps={{ tabIndex: 0, "aria-label": `${safeName} reason` }}
           viewportClassName={
             "max-h-20 overscroll-y-contain rounded-sm pr-1 outline-none " +
             "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -173,9 +189,11 @@ export function ServerSetupRequestCard({
                 : "line-clamp-2 wrap-anywhere whitespace-pre-wrap text-xs leading-5 text-muted-foreground"
             }
           >
-            {request.reason}
+            {safeReason}
           </p>
         </OverlayScrollArea>
+
+        <ApprovalHiddenCharsNotice visible={safe.hasHiddenChars} />
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <div className="flex min-w-0 items-center gap-2">

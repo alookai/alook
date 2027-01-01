@@ -111,6 +111,7 @@ import { community_bots_trigger_url_link } from "#paraglide/messages/community_b
 import { community_bots_trigger_wechat_qr_aria } from "#paraglide/messages/community_bots_trigger_wechat_qr_aria"
 import { community_bots_trigger_your_machine } from "#paraglide/messages/community_bots_trigger_your_machine"
 import { useState, type ReactNode } from "react"
+import { formatApprovalSafeText } from "@alook/shared/approval-safe-text"
 import {
   BOT_WEBHOOK_SECRET_MAX_LENGTH, BOT_WEBHOOK_SECRET_MIN_LENGTH,
   BotWebhookUpdateSchema, formatCoalesceSummary, formatPayloadFilterRule, isFeishuFamilyProvider,
@@ -639,11 +640,18 @@ export function TriggerProposalFilterDetails({
           <p className="text-muted-foreground">{community_bots_trigger_event_filter()}</p>
           {eventFilter && eventFilter.length > 0 ? (
             <div className="flex flex-wrap gap-1">
-              {eventFilter.map((ev) => (
-                <Badge key={ev} variant="outline" className="max-w-full truncate font-mono font-normal">
-                  {ev}
-                </Badge>
-              ))}
+              {eventFilter.map((ev, idx) => {
+                const safeEv = formatApprovalSafeText(ev).text
+                return (
+                  <Badge
+                    key={`${idx}:${safeEv}`}
+                    variant="outline"
+                    className="max-w-full truncate font-mono font-normal"
+                  >
+                    {safeEv}
+                  </Badge>
+                )
+              })}
             </div>
           ) : (
             <p className="text-foreground">{community_bots_trigger_clear_event()}</p>
@@ -667,7 +675,7 @@ export function TriggerProposalFilterDetails({
                   key={`${index}:${rule.path}:${rule.op}`}
                   className="inline-block max-w-full wrap-anywhere rounded-md border border-border/75 bg-muted/40 px-2 py-0.5 font-mono text-xs leading-5 text-foreground"
                 >
-                  {formatPayloadFilterRule(rule)}
+                  {formatApprovalSafeText(formatPayloadFilterRule(rule)).text}
                 </span>
               ))}
             </div>
@@ -681,7 +689,9 @@ export function TriggerProposalFilterDetails({
         <div className="space-y-0.5">
           <p className="text-muted-foreground">{community_bots_webhook_limit_duplicates()}</p>
           <p className={cn("wrap-anywhere text-foreground", coalesce && "font-mono")}>
-            {coalesce ? formatCoalesceSummary(coalesce) : community_bots_trigger_turn_off_dup_limit()}
+            {coalesce
+              ? formatApprovalSafeText(formatCoalesceSummary(coalesce)).text
+              : community_bots_trigger_turn_off_dup_limit()}
           </p>
         </div>
       ) : null}
