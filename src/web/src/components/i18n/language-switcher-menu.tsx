@@ -6,21 +6,11 @@ import {
 import {
   community_settings_language_display_label,
 } from "#paraglide/messages/community_settings_language_display_label"
-import {
-  community_settings_language_name_en,
-} from "#paraglide/messages/community_settings_language_name_en"
-import {
-  community_settings_language_name_ja,
-} from "#paraglide/messages/community_settings_language_name_ja"
-import {
-  community_settings_language_name_ko,
-} from "#paraglide/messages/community_settings_language_name_ko"
-import {
-  community_settings_language_name_zh_cn,
-} from "#paraglide/messages/community_settings_language_name_zh_cn"
-import {
-  community_settings_language_name_zh_tw,
-} from "#paraglide/messages/community_settings_language_name_zh_tw"
+import { community_settings_language_name_en } from "#paraglide/messages/community_settings_language_name_en"
+import { community_settings_language_name_ja } from "#paraglide/messages/community_settings_language_name_ja"
+import { community_settings_language_name_ko } from "#paraglide/messages/community_settings_language_name_ko"
+import { community_settings_language_name_zh_cn } from "#paraglide/messages/community_settings_language_name_zh_cn"
+import { community_settings_language_name_zh_tw } from "#paraglide/messages/community_settings_language_name_zh_tw"
 import { tools_common_auto } from "#paraglide/messages/tools_common_auto"
 import { Check } from "lucide-react"
 import { useRef, type KeyboardEvent, type RefObject } from "react"
@@ -33,6 +23,15 @@ import {
   type LocalePreference,
 } from "@/lib/i18n/locale"
 import { cn } from "@/lib/utils"
+
+export interface LanguageSwitcherMenuProps {
+  anchor: RefObject<HTMLButtonElement | null>
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  surface: string
+  activeLocale: LocalePreference
+  displayLocale: string
+}
 
 const LOCALE_OPTIONS: readonly LocalePreference[] = ["auto", ...ACTIVE_LOCALES]
 
@@ -65,14 +64,7 @@ export default function LanguageSwitcherMenu({
   surface,
   activeLocale,
   displayLocale,
-}: {
-  anchor: RefObject<HTMLButtonElement | null>
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  surface: string
-  activeLocale: LocalePreference
-  displayLocale: string
-}) {
+}: LanguageSwitcherMenuProps) {
   const popupRef = useRef<HTMLDivElement | null>(null)
   useOutsideDismiss(
     open,
@@ -102,7 +94,9 @@ export default function LanguageSwitcherMenu({
       ? 0
       : event.key === "End"
         ? items.length - 1
-        : (current + step + items.length) % items.length
+        : current === -1
+          ? (step > 0 ? 0 : items.length - 1)
+          : (current + step + items.length) % items.length
     event.preventDefault()
     items[next]?.focus()
   }
@@ -127,6 +121,13 @@ export default function LanguageSwitcherMenu({
         align="end"
         sideOffset={8}
         collisionPadding={16}
+        initialFocus={() =>
+          popupRef.current?.querySelector<HTMLButtonElement>(
+            '[role="radio"][aria-checked="true"]',
+          ) ?? true}
+        finalFocus={(closeType) =>
+          (closeType === "keyboard" ? anchor.current : false)}
+        onKeyDown={handleKeyDown}
         data-alook-language-popover=""
         className="w-60 rounded-2xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
       >
@@ -134,7 +135,6 @@ export default function LanguageSwitcherMenu({
           role="radiogroup"
           aria-label={community_settings_language_display_label()}
           data-slot="language-option-list"
-          onKeyDown={handleKeyDown}
           className="flex flex-col gap-0.5"
         >
           {LOCALE_OPTIONS.map((option) => {
@@ -146,6 +146,7 @@ export default function LanguageSwitcherMenu({
                 key={option}
                 type="button"
                 role="radio"
+                tabIndex={selected ? 0 : -1}
                 aria-checked={selected}
                 data-slot="language-option"
                 data-locale-option={option}

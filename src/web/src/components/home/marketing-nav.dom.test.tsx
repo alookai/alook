@@ -132,3 +132,36 @@ it("renders the shared language switcher button beside the theme toggle", () => 
   const langButton = screen.getByRole("button", { name: "Language" });
   expect(langButton).toHaveAttribute("data-alook-language-trigger", "");
 });
+
+it("closes an open language menu automatically when revealAfterHero hides the nav", async () => {
+  let notify!: IntersectionObserverCallback;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: IntersectionObserverCallback) { notify = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  try {
+    render(
+      <div className="landing">
+        <section className="hero-section" />
+        <MarketingNav isLoggedIn={false} revealAfterHero collapseLinksOnMobile />
+      </div>,
+    );
+    act(() => notify(
+      [{ isIntersecting: false, boundingClientRect: { bottom: -1 } as DOMRectReadOnly } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    ));
+    const langButton = screen.getByRole("button", { name: "Language" });
+    fireEvent.click(langButton);
+    await screen.findByRole("radiogroup");
+
+    act(() => notify(
+      [{ isIntersecting: true, boundingClientRect: { bottom: 100 } as DOMRectReadOnly } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    ));
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(langButton).toHaveAttribute("aria-expanded", "false");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

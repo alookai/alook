@@ -12,6 +12,7 @@ import {
   LOCALE_STORAGE_KEY,
   type ApplyLocalePreferenceOptions,
 } from "@/lib/i18n/locale"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { UserSettings } from "@/components/community/settings/user-settings"
 import { LandingLanguageToggle, LanguageSwitcherButton } from "./language-switcher"
 
@@ -19,7 +20,16 @@ const state = vi.hoisted(() => ({
   localeTrackEvent: vi.fn(),
   applyLocaleCalls: [] as Array<{ pref: string; surface?: string }>,
   hoverCapable: true,
+  localeOverride: null as string | null,
 }))
+
+vi.mock("#paraglide/runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("#paraglide/runtime")>()
+  return {
+    ...actual,
+    getLocale: () => (state.localeOverride ?? actual.getLocale()) as ReturnType<typeof actual.getLocale>,
+  }
+})
 
 vi.mock("@/lib/i18n/locale", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/i18n/locale")>()
@@ -50,6 +60,7 @@ vi.mock("@/hooks/community/use-billing", () => ({ useBilling: () => ({}) }))
 vi.mock("@/components/community/billing/billing-sheet", () => ({ BillingContent: () => null }))
 
 function resetLocaleState() {
+  state.localeOverride = null
   setLocale("en", { reload: false })
   state.hoverCapable = true
   window.localStorage.removeItem(LOCALE_STORAGE_KEY)
@@ -113,15 +124,29 @@ describe("LanguageSwitcherButton", () => {
     expect(options[koIdx]).toHaveTextContent(LOCALE_ENDONYMS.ko)
     expect(options[koIdx]).toHaveTextContent("Korean")
 
-    // Keyboard roving focus inside radiogroup
-    options[0]!.focus()
-    fireEvent.keyDown(list, { key: "ArrowDown" })
-    expect(options[1]).toHaveFocus()
-    fireEvent.keyDown(list, { key: "ArrowUp" })
-    expect(options[0]).toHaveFocus()
-    fireEvent.keyDown(list, { key: "End" })
+    // Roving tabIndex: only the selected radio is a tab stop
+    expect(options[0]).toHaveAttribute("tabindex", "0")
+    for (let i = 1; i < options.length; i += 1) {
+      expect(options[i]).toHaveAttribute("tabindex", "-1")
+    }
+
+    // Keyboard navigation from outer popup (current === -1): ArrowUp -> last, ArrowDown -> first
+    const popup = list.closest<HTMLElement>("[data-alook-language-popover]")!
+    popup.focus()
+    fireEvent.keyDown(popup, { key: "ArrowUp" })
     expect(options[options.length - 1]).toHaveFocus()
-    fireEvent.keyDown(list, { key: "Home" })
+    popup.focus()
+    fireEvent.keyDown(popup, { key: "ArrowDown" })
+    expect(options[0]).toHaveFocus()
+
+    // Keyboard roving focus inside radiogroup
+    fireEvent.keyDown(popup, { key: "ArrowDown" })
+    expect(options[1]).toHaveFocus()
+    fireEvent.keyDown(popup, { key: "ArrowUp" })
+    expect(options[0]).toHaveFocus()
+    fireEvent.keyDown(popup, { key: "End" })
+    expect(options[options.length - 1]).toHaveFocus()
+    fireEvent.keyDown(popup, { key: "Home" })
     expect(options[0]).toHaveFocus()
 
     // Re-selecting already-active Auto closes popover and is a no-op
@@ -340,5 +365,111 @@ describe("UserSettings header language switcher", () => {
     expect(view.queryByTestId(tid.settingsLanguageSelect)).toBeNull()
 
     view.unmount()
+  })
+
+  it("focuses active radio on open and Escape closes only the language popover inside UserSettings Dialog", async () => {
+    const owner = await createCommunityQueryOwner()
+    const onDialogOpenChange = vi.fn()
+    const onCloseSettings = vi.fn()
+
+    const view = render(
+      <CommunityTestProvider client={owner.client} registry={owner.registry}>
+        <Dialog open modal="trap-focus" onOpenChange={onDialogOpenChange}>
+          <DialogContent showCloseButton={false}>
+            <DialogTitle className="sr-only">User Settings</DialogTitle>
+            <UserSettings
+              initialTab="profile"
+              billingEnabled
+              onClose={onCloseSettings}
+              userId="viewer-1"
+              userName="Alex Rivera"
+              userEmail="alex@example.com"
+              aboutMe="Designing calm collaboration tools."
+              avatar="A"
+              statusEmoji={null}
+              statusText={null}
+              onSave={vi.fn()}
+              onAccountDeleted={vi.fn(async () => {})}
+            />
+          </DialogContent>
+        </Dialog>
+      </CommunityTestProvider>,
+    )
+
+    const trigger = view.getByTestId(tid.settingsLanguageSelect)
+    trigger.focus()
+    fireEvent.click(trigger)
+    await screen.findByRole("radiogroup")
+    await act(async () => {})
+
+    const radios = screen.getAllByRole("radio")
+    expect(radios[0]).toHaveFocus()
+
+    fireEvent.keyDown(radios[0]!, { key: "ArrowDown" })
+    expect(radios[1]).toHaveFocus()
+
+    fireEvent.keyDown(radios[1]!, { key: "Escape" })
+    await act(async () => {})
+
+    expect(screen.queryByRole("radiogroup")).toBeNull()
+    expect(onDialogOpenChange).not.toHaveBeenCalledWith(false)
+    expect(onCloseSettings).not.toHaveBeenCalled()
+    expect(trigger).toHaveFocus()
+
+    view.unmount()
+  })
+
+  it("falls back to English endonym when active display locale is unsupported", () => {
+    state.localeOverride = "fr"
+    const view = render(
+      <LanguageSwitcherButton triggerTestId={tid.settingsLanguageSelect} />,
+    )
+    expect(screen.getByTestId(tid.settingsLanguageSelect)).toHaveTextContent(LOCALE_ENDONYMS.en)
+    view.unmount()
+  })
+
+  it("handles transient menu chunk load failures without crashing or poisoning retry", async () => {
+    const rejections: unknown[] = []
+    const onRejection = (event: PromiseRejectionEvent) => {
+      rejections.push(event.reason)
+    }
+    window.addEventListener("unhandledrejection", onRejection)
+
+    vi.resetModules()
+    let shouldFail = true
+    vi.doMock("./language-switcher-menu", async () => {
+      if (shouldFail) throw new Error("Simulated chunk failure")
+      return vi.importActual<typeof import("./language-switcher-menu")>("./language-switcher-menu")
+    })
+
+    try {
+      const { LanguageSwitcherButton: FreshButton } = await import("./language-switcher")
+      const view = render(<FreshButton triggerTestId="retry-lang-trigger" />)
+      const trigger = screen.getByTestId("retry-lang-trigger")
+
+      // Hover/focus preload swallows rejection with zero unhandledrejection
+      fireEvent.pointerEnter(trigger)
+      fireEvent.focus(trigger)
+      await act(async () => {})
+      expect(rejections).toEqual([])
+
+      // Click during failure closes cleanly without crashing host
+      fireEvent.click(trigger)
+      await act(async () => {})
+      expect(trigger).toHaveAttribute("aria-expanded", "false")
+      expect(screen.queryByRole("radiogroup")).toBeNull()
+
+      // Subsequent click after recovery loads and opens cleanly
+      shouldFail = false
+      fireEvent.click(trigger)
+      await screen.findByRole("radiogroup")
+      expect(trigger).toHaveAttribute("aria-expanded", "true")
+
+      view.unmount()
+    } finally {
+      window.removeEventListener("unhandledrejection", onRejection)
+      vi.doUnmock("./language-switcher-menu")
+      vi.resetModules()
+    }
   })
 })

@@ -181,22 +181,6 @@ export const LandingNavMobileDark: Story = {
   render: () => <LandingLanguageNavPreview />,
   play: async ({ canvasElement }) => {
     await expect(document.documentElement.getAttribute("data-tn-mode")).toBe("dark")
-    await expect(window.innerWidth).toBeLessThanOrEqual(420)
-    const trigger = await waitFor(() => {
-      const el = canvasElement.querySelector<HTMLButtonElement>("[data-alook-language-trigger]")
-      if (!el) throw new Error("Missing landing language trigger")
-      return el
-    })
-    await userEvent.click(trigger)
-    const popover = await waitFor(() => {
-      const el = document.querySelector<HTMLElement>("[data-alook-language-popover]")
-      if (!el) throw new Error("Missing landing language popover")
-      return el
-    })
-    await expect(popover.querySelectorAll('hr, [data-slot="separator"]')).toHaveLength(0)
-    await expect(popover.querySelectorAll('[data-slot="language-option"]')).toHaveLength(6)
-    await expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(
-      document.documentElement.clientWidth + 1,
-    )
+    await assertLanguagePopoverContract(canvasElement, true)
   },
 }

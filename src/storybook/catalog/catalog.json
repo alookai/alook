@@ -10270,7 +10270,7 @@
       "candidates": [
         "LandingLanguageToggle",
         "LanguageSwitcherButton",
-        "LazyLanguageSwitcherMenu"
+        "LanguageSwitcherShell"
       ],
       "kind": "composition",
       "examples": [

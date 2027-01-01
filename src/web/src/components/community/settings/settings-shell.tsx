@@ -75,7 +75,10 @@ export function SettingsShell<Value extends string>({
       data-testid={tid.settingsShell}
       data-alook="settings-shell"
     >
-      <header data-alook="settings-header" className="col-start-1 row-start-1 flex h-16 min-w-0 items-center gap-2 px-4 sm:col-start-2 sm:px-8">
+      <header
+        data-alook="settings-header"
+        className="col-start-1 row-start-1 flex h-16 min-w-0 items-center gap-2 px-4 sm:col-start-2 sm:px-8"
+      >
         {/* The title sits on the same column edge as the panel content (QA #20). */}
         <div className="min-w-0 flex-1"><h1 id={titleId} className="mx-auto w-full max-w-xl truncate text-lg font-medium tracking-tight">{title}</h1></div>
         <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
