@@ -467,6 +467,7 @@ describe("Gmail IMAP/SMTP system proxy tunnel (HTTP CONNECT & SOCKS5)", () => {
         env: { ALL_PROXY: `socks5h://${"u".repeat(256)}:pw@127.0.0.1:${authProxy.port}` },
       })).rejects.toMatchObject({ code: "proxy_error" });
       await expect(connectHardcodedTls(IMAP_EP, 5_000, {
+        // cjk-fixture: 86 * 3 = 258 UTF-8 bytes exceeds RFC 1929 255-byte username limit
         env: { ALL_PROXY: `socks5h://${encodeURIComponent("中".repeat(86))}:pw@127.0.0.1:${authProxy.port}` },
       })).rejects.toMatchObject({ code: "proxy_error", message: expect.stringContaining("protocol limit") });
       await expect(connectHardcodedTls(IMAP_EP, 5_000, {
