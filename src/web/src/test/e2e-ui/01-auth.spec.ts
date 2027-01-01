@@ -1,5 +1,5 @@
 import { test, expect } from "./_fixtures/case-fixture"
-import { MIN_TOUCH_TARGET_BOUND } from "./_fixtures/actions"
+import { MIN_TOUCH_TARGET_BOUND, measureTouchTarget } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
 import {
   test as browserTest,
@@ -29,6 +29,15 @@ async function expectSameWidth(first: Locator, second: Locator) {
   browserExpect(firstBox).not.toBeNull()
   browserExpect(secondBox).not.toBeNull()
   browserExpect(Math.abs(firstBox!.width - secondBox!.width)).toBeLessThanOrEqual(1)
+}
+
+async function expectCompactMobileTouchTarget(locator: Locator, expectedVisualHeight: number) {
+  await browserExpect.poll(async () => (await measureTouchTarget(locator)).touchHeight)
+    .toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_BOUND)
+  const metrics = await measureTouchTarget(locator)
+  browserExpect(metrics.visualHeight).toBeGreaterThanOrEqual(expectedVisualHeight - 1)
+  browserExpect(metrics.visualHeight).toBeLessThanOrEqual(expectedVisualHeight + 1)
+  browserExpect(metrics.touchHeight).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_BOUND)
 }
 
 async function expectCenteredNativeOauthState(
@@ -384,9 +393,7 @@ browserTest.describe("native OAuth status actions", () => {
       cancel: true,
       retryDisabled: true,
     })
-    await browserExpect.poll(async () => (
-      await page.getByRole("button", { name: "Cancel" }).boundingBox()
-    )?.height ?? 0).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_BOUND)
+    await expectCompactMobileTouchTarget(page.getByRole("button", { name: "Cancel" }), 32)
 
     await page.setViewportSize({ width: 1280, height: 800 })
     await expectCenteredNativeOauthState(page, {
@@ -411,9 +418,7 @@ browserTest.describe("native OAuth status actions", () => {
       cancel: true,
       retryDisabled: false,
     })
-    await browserExpect.poll(async () => (
-      await page.getByRole("button", { name: "Try again" }).boundingBox()
-    )?.height ?? 0).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_BOUND)
+    await expectCompactMobileTouchTarget(page.getByRole("button", { name: "Try again" }), 32)
 
     failPrepare = true
     await page.getByRole("button", { name: "Try again" }).click()
@@ -423,9 +428,7 @@ browserTest.describe("native OAuth status actions", () => {
       cancel: false,
       retryDisabled: false,
     })
-    await browserExpect.poll(async () => (
-      await page.getByRole("button", { name: "Try again" }).boundingBox()
-    )?.height ?? 0).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET_BOUND)
+    await expectCompactMobileTouchTarget(page.getByRole("button", { name: "Try again" }), 32)
 
     await page.setViewportSize({ width: 1280, height: 800 })
     await expectCenteredNativeOauthState(page, {
