@@ -8976,6 +8976,25 @@
       "reason": "The authored story directly mounts WebDesktopDownloadDialog and WebMobileWelcomeDialog across desktop and mobile web variants. Runtime verification is tracked separately."
     },
     {
+      "source": "src/web/src/components/community/social/approval-hidden-chars-notice.tsx",
+      "application": "Web",
+      "candidates": [
+        "ApprovalHiddenCharsNotice"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-approvalhiddenchars--hidden-chars-exposed-light",
+          "region": "Calm neutral hidden-character review notice across all approval cards"
+        },
+        {
+          "story": "web-business-approvalhiddenchars--hidden-chars-exposed-dark",
+          "region": "Calm neutral hidden-character review notice in dark mode"
+        }
+      ],
+      "reason": "Shared compact Alert notice rendered inside all approval cards only when hidden or control characters are detected."
+    },
+    {
       "source": "src/web/src/components/community/social/bot-approval-card.tsx",
       "application": "Web",
       "candidates": [
@@ -13737,6 +13756,30 @@
       "title": "Web/Business/Product compositions",
       "name": "User And Server Settings",
       "source": "src/storybook/stories/business/app-specimens.stories.tsx"
+    },
+    {
+      "id": "web-business-approvalhiddenchars--clean-baseline-light",
+      "title": "Web/Business/ApprovalHiddenChars",
+      "name": "Clean Baseline Light",
+      "source": "src/storybook/stories/business/approval-hidden-chars.stories.tsx"
+    },
+    {
+      "id": "web-business-approvalhiddenchars--clean-baseline-dark",
+      "title": "Web/Business/ApprovalHiddenChars",
+      "name": "Clean Baseline Dark",
+      "source": "src/storybook/stories/business/approval-hidden-chars.stories.tsx"
+    },
+    {
+      "id": "web-business-approvalhiddenchars--hidden-chars-exposed-light",
+      "title": "Web/Business/ApprovalHiddenChars",
+      "name": "Hidden Chars Exposed Light",
+      "source": "src/storybook/stories/business/approval-hidden-chars.stories.tsx"
+    },
+    {
+      "id": "web-business-approvalhiddenchars--hidden-chars-exposed-dark",
+      "title": "Web/Business/ApprovalHiddenChars",
+      "name": "Hidden Chars Exposed Dark",
+      "source": "src/storybook/stories/business/approval-hidden-chars.stories.tsx"
     },
     {
       "id": "web-business-archived-post-notice--restorable-light",

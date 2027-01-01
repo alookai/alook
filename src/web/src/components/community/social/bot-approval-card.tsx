@@ -16,6 +16,10 @@ import { ProfileAvatar } from "@/components/avatar"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
+import {
+  ApprovalHiddenCharsNotice,
+  createApprovalTextFormatter,
+} from "./approval-hidden-chars-notice"
 
 /**
  * Inline friend-approval card, rendered in a bot owner's DM with their bot when
@@ -38,7 +42,14 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
     useCanonicalCommunityProfile(waitingOnProfile?.id),
     waitingOnProfile?.id ?? "",
   )
-  const otherHandle = `${other.name}#${other.discriminator}`
+  const safe = createApprovalTextFormatter()
+  safe.inspect(otherProfile.name)
+  safe.inspect(botProfile.name)
+  safe.inspect(waitingOnProfile?.name)
+  const safeOtherName = safe.format(other.name)
+  const safeBotName = safe.format(bot.name)
+  const safeWaitingName = waitingOnProfile ? safe.format(waiting.name) : ""
+  const otherHandle = `${safeOtherName}#${other.discriminator}`
 
   const onDecide = async (decision: "approve" | "deny") => {
     try {
@@ -70,7 +81,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
   const header = (
     <div className="flex items-start gap-2.5">
       <ProfileAvatar
-        label={other.name}
+        label={safeOtherName}
         seed={other.id}
         src={other.avatar}
         size={36}
@@ -84,11 +95,16 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
           {resolvedBadge}
         </div>
         <div className="text-xs leading-5 text-muted-foreground">
-          {community_social_bot_approval_prompt({ otherName: other.name, botName: bot.name })}
+          {community_social_bot_approval_prompt({
+            otherName: safeOtherName,
+            botName: safeBotName,
+          })}
         </div>
       </div>
     </div>
   )
+
+  const notice = <ApprovalHiddenCharsNotice visible={safe.hasHiddenChars} />
 
   const chip = (label: string, dim = false) => (
     <div
@@ -98,6 +114,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
       data-message-interactive-surface=""
     >
       {header}
+      {notice}
       <div className={`text-xs font-medium ${dim ? "text-muted-foreground italic" : "text-muted-foreground"}`}>
         {label}
       </div>
@@ -113,18 +130,19 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
         data-message-interactive-surface=""
       >
         {header}
+        {notice}
       </div>
     )
   }
   if (status === "superseded") return chip(m.community_social_bot_approval_superseded(), true)
   if (status === "cancelled") {
-    return chip(m.community_social_bot_approval_cancelled({ name: other.name }), true)
+    return chip(m.community_social_bot_approval_cancelled({ name: safeOtherName }), true)
   }
 
   if (waitingOn === "addressee" || waitingOn === "other-owner") {
     return chip(
       waitingOnProfile
-        ? m.community_social_bot_approval_waiting_named({ name: waiting.name })
+        ? m.community_social_bot_approval_waiting_named({ name: safeWaitingName })
         : m.community_social_bot_approval_waiting_other(),
     )
   }
@@ -139,6 +157,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
       data-message-interactive-surface=""
     >
       {header}
+      {notice}
       <div className="flex gap-2">
         <Button
           size="default"

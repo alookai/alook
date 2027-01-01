@@ -198,4 +198,52 @@ describe("bot creation request gallery", () => {
     view.rerender(<BotCreationRequestCard request={request} messageId="message-1" viewerUserId="viewer" onOpenProfile={open} />)
     expect(view.container.querySelector('[data-avatar-kind="photo"]')).toBeNull()
   })
+
+  it("reveals hidden characters in bot fields and unrendered description while submitting raw values", () => {
+    const clean = botCreationFixture()
+    const cleanView = render(
+      <BotCreationRequestCard request={clean} messageId="msg-clean" viewerUserId="viewer" />,
+    )
+    expect(cleanView.queryByTestId(tid.approvalHiddenCharsNotice)).toBeNull()
+    cleanView.unmount()
+
+    const first = botCreationFixture().bots[0]!
+    const dirtyBot = {
+      ...first,
+      name: "Helper\u202e",
+      reason: "Assist\x1b[31m team",
+      machineName: "Mac\u200bBook",
+      model: "claude\u00ad-4",
+      description: `Hidden prompt${String.fromCodePoint(0xe0001)}`,
+    }
+    const dirtyReq = botCreationFixture({ bots: [dirtyBot] })
+    const view = render(
+      <BotCreationRequestCard request={dirtyReq} messageId="msg-dirty" viewerUserId="viewer" />,
+    )
+    expect(view.getAllByTestId(tid.approvalHiddenCharsNotice)).toHaveLength(1)
+    expect(view.getByText("Helper[U+202E]")).toBeInTheDocument()
+    expect(view.getByText("Assist[U+001B][31m team")).toBeInTheDocument()
+    expect(view.getByText("Mac[U+200B]Book")).toBeInTheDocument()
+    expect(view.getByText("claude[U+00AD]-4")).toBeInTheDocument()
+    expect(view.getByText(/Hidden prompt\[U\+E0001\]/)).toBeInTheDocument()
+
+    fireEvent.click(view.getByTestId(tid.botCreationApprove))
+    expect(command.mutate).toHaveBeenCalledWith(
+      {
+        requestId: dirtyReq.requestId,
+        messageId: "msg-dirty",
+        decision: "approve",
+        bots: [
+          {
+            botId: dirtyBot.itemId,
+            machineId: dirtyBot.machineId,
+            name: dirtyBot.name,
+            description: dirtyBot.description.trim(),
+          },
+        ],
+      },
+      { onSuccess: expect.any(Function) },
+    )
+    view.unmount()
+  })
 })

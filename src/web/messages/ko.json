@@ -4801,6 +4801,7 @@
   "community_shell_userbar_open_profile": "프로필 열기",
   "community_shell_userbar_open_profile_running_many": "프로필 열기. 실행 중인 Bot {count}개.",
   "community_shell_userbar_open_profile_running_one": "프로필 열기. 실행 중인 Bot 1개.",
+  "community_social_approval_hidden_chars_notice": "숨겨진 문자가 감지되어 [U+XXXX] 형식으로 표시됩니다.",
   "community_social_audit_running": "실행 중",
   "community_social_bot_activity_heading": "Bot 활동",
   "community_social_bot_approval_awaiting": "결정을 기다리는 중",

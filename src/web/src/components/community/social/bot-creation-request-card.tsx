@@ -38,6 +38,8 @@ import {
 import {
   community_social_waiting_bot_owner_approval,
 } from "#paraglide/messages/community_social_waiting_bot_owner_approval"
+import { home_demo_field_description } from "#paraglide/messages/home_demo_field_description"
+import { formatApprovalSafeText } from "@alook/shared/approval-safe-text"
 import { Monitor, Box, Gauge } from "@/components/icons/lucide";
 import { ScrollArea } from "@base-ui/react/scroll-area"
 import type { BotCreationItem, BotCreationPayload } from "@alook/shared"
@@ -55,6 +57,10 @@ import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { isAbortError } from "@/lib/errors"
 import { isOwnerSignCancelled } from "@/lib/owner-auth/egress-stub"
 import { tid } from "@/lib/community/testids"
+import {
+  ApprovalHiddenCharsNotice,
+  createApprovalTextFormatter,
+} from "./approval-hidden-chars-notice"
 import type { OpenProfile } from "./profile-types"
 
 export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpenProfile }: {
@@ -70,6 +76,28 @@ export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpe
   const error = actionable && !isAbortError(decide.error) && !isOwnerSignCancelled(decide.error)
     ? decide.error
     : null
+  const safe = createApprovalTextFormatter()
+  const hiddenDescriptions: Array<{ itemId: string; botName: string; text: string }> = []
+  for (const bot of request.bots) {
+    const safeBotName = safe.format(bot.createdBot?.name ?? bot.name)
+    safe.inspect(bot.name)
+    safe.inspect(bot.reason)
+    safe.inspect(bot.machineName)
+    safe.inspect(bot.model)
+    safe.inspect(runtimeLabel(bot.backendId))
+    if (bot.reasoningEffort) {
+      safe.inspect(getReasoningEffortLabel(bot.reasoningEffort))
+    }
+    const safeDesc = formatApprovalSafeText(bot.description)
+    if (safeDesc.hasHiddenChars) {
+      safe.inspect(bot.description)
+      hiddenDescriptions.push({
+        itemId: bot.itemId,
+        botName: safeBotName,
+        text: safeDesc.text,
+      })
+    }
+  }
   const submit = (decision: "approve" | "decline") => {
     if (decide.isPending) return
     const bots = decision === "approve" && request.bots.length > 0
@@ -109,6 +137,25 @@ export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpe
           <ScrollArea.Thumb className="relative h-full after:pointer-events-none after:absolute after:inset-x-0 after:top-1/2 after:h-1 after:-translate-y-1/2 after:rounded-full after:bg-border hover:after:bg-muted-foreground active:after:bg-muted-foreground" />
         </ScrollArea.Scrollbar>
       </ScrollArea.Root>
+      {safe.hasHiddenChars ? (
+        <div className="mb-2 flex flex-col gap-2">
+          <ApprovalHiddenCharsNotice visible />
+          {hiddenDescriptions.length > 0 ? (
+            <div className="space-y-1 rounded-lg border bg-muted/30 px-2.5 py-2 text-xs text-muted-foreground">
+              {hiddenDescriptions.map((entry) => (
+                <p key={entry.itemId} className="wrap-anywhere whitespace-pre-wrap leading-5">
+                  <span className="font-medium text-foreground">
+                    {count > 1
+                      ? `${entry.botName} · ${home_demo_field_description()}`
+                      : home_demo_field_description()}
+                  </span>
+                  <span>{`: ${entry.text}`}</span>
+                </p>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {actionable ? (
         <div className="flex flex-col gap-2">
           <p className="text-xs text-muted-foreground">
@@ -145,10 +192,28 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
   const identity = bot.createdBot
   const canonical = useCanonicalCommunityProfile(identity?.id)
   const name = canonical?.name ?? identity?.name ?? bot.name
+  const safeName = formatApprovalSafeText(name).text
+  const safeProposedName = formatApprovalSafeText(bot.name).text
+  const safeReason = formatApprovalSafeText(bot.reason).text
+  const safeAgent = formatApprovalSafeText(runtimeLabel(bot.backendId)).text
+  const safeMachine = formatApprovalSafeText(bot.machineName).text
+  const safeModel = bot.model ? formatApprovalSafeText(bot.model).text : null
+  const safeEffort = bot.reasoningEffort
+    ? formatApprovalSafeText(getReasoningEffortLabel(bot.reasoningEffort)).text
+    : null
   const discriminator = canonical?.discriminator ?? identity?.discriminator
   const seed = identity?.id ?? bot.itemId
   const avatar = canonical ? canonical.avatar : identity?.image
-  const heading = <><span className="min-w-0 truncate">{name}</span>{identity && <span className="ml-1.5 shrink-0 text-sm font-normal tracking-wide text-muted-foreground">#{discriminator}</span>}</>
+  const heading = (
+    <>
+      <span className="min-w-0 truncate">{safeName}</span>
+      {identity && (
+        <span className="ml-1.5 shrink-0 text-sm font-normal tracking-wide text-muted-foreground">
+          #{discriminator}
+        </span>
+      )}
+    </>
+  )
   const badgeClass = "min-w-0 max-w-full shrink-0 whitespace-nowrap text-left"
 
   return (
@@ -157,7 +222,7 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
         "alook-bot-creation-card relative flex h-60 w-66 min-w-0 shrink-0 snap-start " +
         "flex-col overflow-hidden rounded-xl border border-border bg-popover p-2"
       }
-      aria-label={bot.name}
+      aria-label={safeProposedName}
     >
     {status !== "pending" && (
       <RubberStamp
@@ -180,15 +245,15 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
     </div>
     <div className="relative -mt-6 mb-1.5 flex shrink-0 items-end px-2">
       <div className="shrink-0 rounded-full ring-4 ring-popover">
-        <ProfileAvatar label={name} seed={seed} src={avatar} size={48} />
+        <ProfileAvatar label={safeName} seed={seed} src={avatar} size={48} />
       </div>
     </div>
     <div className="mx-1 mb-1 flex min-h-0 flex-1 flex-col rounded-lg bg-card p-2.5">
       {identity && onOpenProfile ? (
         <button
           type="button"
-          aria-label={`${name}#${discriminator}`}
-          title={`${name}#${discriminator}`}
+          aria-label={`${safeName}#${discriminator}`}
+          title={`${safeName}#${discriminator}`}
           className={
             "flex min-h-11 min-w-0 shrink-0 items-baseline text-left text-sm font-semibold " +
             "leading-snug tracking-tight underline-offset-4 hover:underline " +
@@ -200,7 +265,7 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
         </button>
       ) : (
         <p
-          title={name}
+          title={safeName}
           className="flex min-w-0 shrink-0 items-baseline text-sm font-semibold leading-snug tracking-tight"
         >
           {heading}
@@ -210,17 +275,19 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
         className="mt-1 flex min-h-0 flex-1 flex-col"
         viewportProps={{
           tabIndex: 0,
-          "aria-label": community_social_bot_trigger_reason_aria({ name }),
+          "aria-label": community_social_bot_trigger_reason_aria({ name: safeName }),
         }}
         viewportClassName="min-h-0 flex-1 overscroll-y-contain rounded-sm pr-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <p className="wrap-anywhere whitespace-pre-wrap text-xs leading-5 text-muted-foreground">{bot.reason}</p>
+        <p className="wrap-anywhere whitespace-pre-wrap text-xs leading-5 text-muted-foreground">
+          {safeReason}
+        </p>
       </OverlayScrollArea>
       <OverlayScrollArea
         className="mt-2 shrink-0"
         viewportProps={{
           tabIndex: 0,
-          "aria-label": community_social_bot_creation_config_aria({ name }),
+          "aria-label": community_social_bot_creation_config_aria({ name: safeName }),
         }}
         viewportClassName={
           "max-h-12 overscroll-y-contain rounded-sm outline-none" +
@@ -232,40 +299,40 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
           variant="secondary"
           className={badgeClass}
           title={community_social_bot_creation_agent_title({
-            agent: runtimeLabel(bot.backendId),
+            agent: safeAgent,
           })}
         >
           <ProviderLogo provider={bot.backendId} className="size-3.5 shrink-0" />
-          <span className="truncate">{runtimeLabel(bot.backendId)}</span>
+          <span className="truncate">{safeAgent}</span>
         </Badge>
         <Badge
           variant="secondary"
           className={badgeClass}
-          title={community_social_bot_creation_machine_title({ machine: bot.machineName })}
+          title={community_social_bot_creation_machine_title({ machine: safeMachine })}
         >
           <Monitor aria-hidden className="shrink-0" />
-          <span className="truncate">{bot.machineName}</span>
+          <span className="truncate">{safeMachine}</span>
         </Badge>
-        {bot.model && (
+        {safeModel && (
           <Badge
             variant="secondary"
             className={badgeClass}
-            title={community_social_bot_creation_model_title({ model: bot.model })}
+            title={community_social_bot_creation_model_title({ model: safeModel })}
           >
             <Box aria-hidden className="shrink-0" />
-            <span className="truncate">{bot.model}</span>
+            <span className="truncate">{safeModel}</span>
           </Badge>
         )}
-        {bot.reasoningEffort && (
+        {safeEffort && (
           <Badge
             variant="secondary"
             className={badgeClass}
             title={community_social_bot_creation_effort_title({
-              effort: getReasoningEffortLabel(bot.reasoningEffort),
+              effort: safeEffort,
             })}
           >
             <Gauge aria-hidden className="shrink-0" />
-            <span className="truncate">{getReasoningEffortLabel(bot.reasoningEffort)}</span>
+            <span className="truncate">{safeEffort}</span>
           </Badge>
         )}
       </OverlayScrollArea>

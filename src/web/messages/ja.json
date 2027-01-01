@@ -4801,6 +4801,7 @@
   "community_shell_userbar_open_profile": "プロフィールを開く",
   "community_shell_userbar_open_profile_running_many": "プロフィールを開く。{count}体の Bot が実行中です。",
   "community_shell_userbar_open_profile_running_one": "プロフィールを開く。1体の Bot が実行中です。",
+  "community_social_approval_hidden_chars_notice": "非表示文字を検出したため、[U+XXXX] として表示しています。",
   "community_social_audit_running": "実行中",
   "community_social_bot_activity_heading": "Bot のアクティビティ",
   "community_social_bot_approval_awaiting": "あなたの判断待ち",

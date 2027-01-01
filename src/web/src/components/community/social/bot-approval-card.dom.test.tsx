@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   mutateAsync: vi.fn(async () => undefined),
   triggerMobileHaptic: vi.fn(),
   toast: vi.fn(),
+  profiles: new Map<string, { id: string; name: string; discriminator: string; avatar?: string | null }>(),
 }))
 
 vi.mock("sonner", () => ({
@@ -25,9 +26,10 @@ vi.mock("@/lib/mobile-haptics", () => ({
 
 vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/community-db/projections")>(),
-  useCanonicalCommunityProfile: () => undefined,
+  useCanonicalCommunityProfile: (id?: string) => (id ? mocks.profiles.get(id) : undefined),
 }))
 
+import { tid } from "@/lib/community/testids"
 import { BotApprovalCard } from "./bot-approval-card"
 
 const approval: FriendApprovalPayload = {
@@ -44,6 +46,7 @@ describe("BotApprovalCard haptics", () => {
     mocks.mutateAsync.mockReset().mockResolvedValue(undefined)
     mocks.triggerMobileHaptic.mockReset()
     mocks.toast.mockReset()
+    mocks.profiles.clear()
   })
 
   afterEach(() => {
@@ -94,5 +97,48 @@ describe("BotApprovalCard haptics", () => {
       </QueryClientProvider>,
     )
     expect(view.getByText(m.community_social_bot_approval_waiting_other())).toBeTruthy()
+  })
+
+  it("reveals hidden Bidi and zero-width chars in friend-approval participant names", () => {
+    const client = new QueryClient()
+    mocks.profiles.set("u_alice", {
+      id: "u_alice",
+      name: "Alice",
+      discriminator: "0042",
+      avatar: null,
+    })
+    mocks.profiles.set("bot_zoe", {
+      id: "bot_zoe",
+      name: "Zoe",
+      discriminator: "0007",
+      avatar: null,
+    })
+    const view = render(
+      <QueryClientProvider client={client}>
+        <BotApprovalCard approval={approval} />
+      </QueryClientProvider>,
+    )
+    expect(view.queryByTestId(tid.approvalHiddenCharsNotice)).toBeNull()
+
+    mocks.profiles.set("u_alice", {
+      id: "u_alice",
+      name: "Alice\u202e",
+      discriminator: "0042",
+      avatar: null,
+    })
+    mocks.profiles.set("bot_zoe", {
+      id: "bot_zoe",
+      name: "Zoe\u200b",
+      discriminator: "0007",
+      avatar: null,
+    })
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <BotApprovalCard approval={{ ...approval }} />
+      </QueryClientProvider>,
+    )
+    expect(view.getByTestId(tid.approvalHiddenCharsNotice)).toHaveAttribute("role", "note")
+    expect(view.getByText("Alice[U+202E]#0042")).toBeTruthy()
+    expect(view.getByText(/Alice\[U\+202E\].*Zoe\[U\+200B\]/)).toBeTruthy()
   })
 })

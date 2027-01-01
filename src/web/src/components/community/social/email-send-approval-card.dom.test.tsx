@@ -306,4 +306,63 @@ describe("EmailSendApprovalCard", () => {
     )
     view.unmount()
   })
+
+  it("reveals hidden Bidi, BOM, ANSI, and zero-width chars before trimming and keeps raw payload", async () => {
+    const cleanView = render(
+      <EmailSendApprovalCard embed={makeEmbed()} botName="Maia" canDecide />,
+    )
+    expect(cleanView.queryByTestId(tid.approvalHiddenCharsNotice)).toBeNull()
+    cleanView.unmount()
+
+    const onDecision = vi.fn(async () => undefined)
+    const spoofingEmbed = makeEmbed({
+      summary: {
+        ...makeEmbed().summary,
+        subject: "\ufeffRe: Invoice \u202efdp.exe",
+        snippet: "\u000bHi\r\n\t\x1b[31mWire now\x1b[0m\u200b",
+        attachments: [
+          {
+            filename: "invoice\u202efdp.exe",
+            contentType: "application/octet-stream",
+            size: 4096,
+          },
+        ],
+        bodyTruncated: true,
+      },
+    })
+    const view = render(
+      <EmailSendApprovalCard
+        embed={spoofingEmbed}
+        botName="Maia"
+        canDecide
+        onDecision={onDecision}
+      />,
+    )
+    expect(view.getByTestId(tid.approvalHiddenCharsNotice)).toHaveAttribute("role", "note")
+    expect(view.getByText("[U+FEFF]Re: Invoice [U+202E]fdp.exe")).toBeInTheDocument()
+    expect(view.getByText(/\[U\+000B\]Hi/)).toBeInTheDocument()
+    expect(view.getByText(/\[U\+001B\]\[31mWire now\[U\+001B\]\[0m\[U\+200B\]/)).toBeInTheDocument()
+    expect(view.getByText("invoice[U+202E]fdp.exe")).toBeInTheDocument()
+
+    fireEvent.click(view.getByTestId(tid.emailSendApprove))
+    await waitFor(() => expect(onDecision).toHaveBeenCalledWith("approve"))
+    view.unmount()
+
+    const collapsedResolved = makeEmbed({
+      status: "approved",
+      decidedAt: "2026-12-22T09:05:00.000Z",
+      summary: {
+        ...makeEmbed().summary,
+        subject: "Clean subject",
+        snippet: `Hidden tag${String.fromCodePoint(0xe0001)}`,
+        attachments: [],
+        attachmentCount: 0,
+      },
+    })
+    const resolvedView = render(
+      <EmailSendApprovalCard embed={collapsedResolved} botName="Maia" canDecide={false} />,
+    )
+    expect(resolvedView.getByTestId(tid.approvalHiddenCharsNotice)).toBeInTheDocument()
+    resolvedView.unmount()
+  })
 })

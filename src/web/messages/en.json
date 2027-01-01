@@ -4801,6 +4801,7 @@
   "community_shell_userbar_open_profile": "Open profile",
   "community_shell_userbar_open_profile_running_many": "Open profile. {count} running bots.",
   "community_shell_userbar_open_profile_running_one": "Open profile. 1 running bot.",
+  "community_social_approval_hidden_chars_notice": "Hidden characters detected and shown as [U+XXXX].",
   "community_social_audit_running": "running",
   "community_social_bot_activity_heading": "Bot activity",
   "community_social_bot_approval_awaiting": "Awaiting your decision",

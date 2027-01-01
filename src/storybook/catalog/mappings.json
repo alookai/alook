@@ -2202,6 +2202,20 @@
     ],
     "reason": "UserSettings mounts the original WebNotificationSettings toggle on browser Web. Live Notification permission prompts and Service Worker delivery require browser runtime evidence."
   },
+  "src/web/src/components/community/social/approval-hidden-chars-notice.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-approvalhiddenchars--hidden-chars-exposed-light",
+        "region": "Calm neutral hidden-character review notice across all approval cards"
+      },
+      {
+        "story": "web-business-approvalhiddenchars--hidden-chars-exposed-dark",
+        "region": "Calm neutral hidden-character review notice in dark mode"
+      }
+    ],
+    "reason": "Shared compact Alert notice rendered inside all approval cards only when hidden or control characters are detected."
+  },
   "src/web/src/components/community/social/bot-approval-card.tsx": {
     "kind": "composition",
     "examples": [

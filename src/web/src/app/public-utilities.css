@@ -139,6 +139,7 @@
 @source "../components/community/shell/user-bar/user-bar.tsx";
 @source "../components/community/shell/user-bar/user-bar-extension-slot.tsx";
 @source "../components/community/shell/user-bar/user-bar-popover.tsx";
+@source "../components/community/social/approval-hidden-chars-notice.tsx";
 @source "../components/community/social/bot-approval-card.tsx";
 @source "../components/community/social/bot-audit-preview.tsx";
 @source "../components/community/social/bot-creation-request-card.tsx";

@@ -4801,6 +4801,7 @@
   "community_shell_userbar_open_profile": "打开个人资料",
   "community_shell_userbar_open_profile_running_many": "打开个人资料，当前有 {count} 个运行中的 Bot。",
   "community_shell_userbar_open_profile_running_one": "打开个人资料，当前有 1 个运行中的 Bot。",
+  "community_social_approval_hidden_chars_notice": "检测到隐藏字符，已显示为 [U+XXXX]。",
   "community_social_audit_running": "运行中",
   "community_social_bot_activity_heading": "Bot 动态",
   "community_social_bot_approval_awaiting": "等待你的决定",
