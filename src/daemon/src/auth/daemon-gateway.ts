@@ -618,6 +618,7 @@ export class DaemonGateway {
     const str = (k: string): string => (typeof record[k] === "string" ? (record[k] as string).trim() : "");
     const daemonOwner = args.daemonOwnerUserId?.trim() ?? "";
     const bodyOwner = str("ownerUserId");
+    const ownerUserId = bodyOwner || daemonOwner;
     let outcome: OwnerTrustMutationResult;
     let readyChanged = false;
     let trustRootChanged = false;
@@ -629,7 +630,7 @@ export class DaemonGateway {
       const seeds = args.getSeeds?.();
       const ownerHandle = str("ownerHandle");
       const common = {
-        ownerUserId: bodyOwner || daemonOwner,
+        ownerUserId,
         ...(ownerHandle ? { ownerHandle } : {}),
         ...(record.revocationList !== undefined ? { revocationList: record.revocationList } : {}),
         ...(seeds
@@ -658,6 +659,21 @@ export class DaemonGateway {
       outcome = store.applyRevocationList("revocationList" in record ? record.revocationList : record);
     }
     if (!outcome.ok) {
+      if (args.pathname === "/v1/owner-trust/bootstrap" && outcome.code === "OWNER_TRUST_ALREADY_PINNED") {
+        const current = store.getStatus();
+        const sameRoot = current.trust !== null
+          && timingSafeEqualUtf8(current.trust.ownerUserId, ownerUserId)
+          && timingSafeEqualUtf8(current.trust.ownerRootPubKey, str("ownerRootPubKey"));
+        if (sameRoot) {
+          this.emitOk("owner_auth.bridge_sync", args.pathname, performance.now() - t0);
+        } else {
+          this.emitReject("owner_auth.bridge_reject", args.pathname, outcome.code);
+        }
+        return {
+          status: outcome.status,
+          body: { ok: false, code: outcome.code, error: outcome.error, alreadyPinnedSameRoot: sameRoot },
+        };
+      }
       this.emitReject("owner_auth.bridge_reject", args.pathname, outcome.code);
       return { status: outcome.status, body: { ok: false, code: outcome.code, error: outcome.error } };
     }
