@@ -12,6 +12,7 @@ import {
   type DiagnosticReportFailureCode,
 } from "@alook/shared"
 import { createUnreadWakeBatchContext, dispatchOneUnreadWake } from "@alook/shared/wake-dispatch"
+import { OwnerAuthEnvelopeSchema, type OwnerAuthEnvelope } from "@alook/shared/owner-auth"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireDaemonAuth } from "../../middleware/auth"
@@ -21,7 +22,7 @@ import {
   resyncSystemPrivateInboxForBots,
 } from "../../services/daemon-im-audit"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { pushDiagnosticReportToMachine } from "../../services/bot-push-commands"
+import { diagOwnerAuthKvKey, pushDiagnosticReportToMachine } from "../../services/bot-push-commands"
 import {
   createDiagnosticUploadQueryPort,
   createDiagnosticUploadService,
@@ -162,11 +163,23 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
     let attempted = 0
     let ambiguous = 0
     for (const report of reports) {
+      let ownerAuth: OwnerAuthEnvelope | undefined
+      if (c.env.CACHE_KV) {
+        const rawAuth = await c.env.CACHE_KV.get(diagOwnerAuthKvKey(report.id)).catch(() => null)
+        if (rawAuth) {
+          try {
+            const parsed = OwnerAuthEnvelopeSchema.safeParse(JSON.parse(rawAuth))
+            if (parsed.success) ownerAuth = parsed.data
+          } catch {}
+        }
+      }
       const outcome = await pushDiagnosticReportToMachine(c.env, daemon.machineId, {
         reportId: report.id,
         agentId: report.agentId,
         fromMs: report.fromMs,
         deadlineAt: report.deadlineAt,
+        clientNonce: report.clientNonce,
+        ...(ownerAuth ? { ownerAuth } : {}),
       })
       if (outcome.kind === "attempted") attempted++
       else if (outcome.kind === "ambiguous") ambiguous++

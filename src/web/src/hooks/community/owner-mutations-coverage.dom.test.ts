@@ -274,4 +274,85 @@ describe("owner-signed mutations coverage — bot-trigger-request, use-bot-webho
     const signedCalls = apiFetch.mock.calls.filter(([, opts]) => Boolean(readOwnerSignContext(opts)))
     expect(signedCalls.length).toBeGreaterThanOrEqual(11)
   })
+
+  it("Bug #7 regression: cold-boot missing existingTrigger probes inventory before trigger update", async () => {
+    clearDesktopOwnerAuthCaches()
+    resetOwnerStubForTest()
+    rememberActiveOwnerUserId("u-1")
+    // accountProtectionEnabled is undefined (cold boot!)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    client.setQueryData(communityKeys.bots(), { bots: [bot1], resources: { profiles: [] } })
+    const wrapper = makeWrapper(client)
+    const { result: dec } = renderHook(() => useBotTriggerDecision(), { wrapper })
+
+    const updateReq: BotTriggerRequestPayload = {
+      requestId: "req_cold_upd",
+      requesterId: "bot_1",
+      ownerUserId: "u-1",
+      action: "update",
+      category: "im",
+      provider: "wechat",
+      transport: "daemon_poll",
+      targetTriggerId: "wh_missing",
+      targetName: "WeChat",
+      reason: "Update WeChat",
+      status: "pending",
+      update: { name: "Renamed", instruction: "New" },
+      createdAt: "2026-12-30T00:00:00.000Z",
+      resolvedAt: null,
+    } as BotTriggerRequestPayload
+
+    // 1. Cold boot with protection enabled on server: probes inventory -> fetches webhooks (empty) -> fails closed
+    apiFetch
+      .mockResolvedValueOnce({
+        inventory: { rootKeyId: "rk_1", revocationRev: 1, trustedDevices: [] },
+        revocationList: null,
+      })
+      .mockResolvedValueOnce({ webhooks: [] })
+    await expect(dec.current.mutateAsync({
+      requestId: updateReq.requestId,
+      messageId: "msg_1",
+      decision: "approve",
+      triggerRequest: updateReq,
+    })).rejects.toMatchObject({ code: "OWNER_SIGN_META_UNAVAILABLE" })
+
+    // 2. Cold boot when inventory probe fails -> fails closed with OWNER_PROTECTION_CHECK_FAILED
+    clearDesktopOwnerAuthCaches()
+    resetOwnerStubForTest()
+    rememberActiveOwnerUserId("u-1")
+    const clientFail = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    clientFail.setQueryData(communityKeys.bots(), { bots: [bot1], resources: { profiles: [] } })
+    const { result: decFail } = renderHook(() => useBotTriggerDecision(), { wrapper: makeWrapper(clientFail) })
+    apiFetch.mockRejectedValueOnce(new Error("503 down"))
+    await expect(decFail.current.mutateAsync({
+      requestId: updateReq.requestId,
+      messageId: "msg_1",
+      decision: "approve",
+      triggerRequest: updateReq,
+    })).rejects.toMatchObject({ code: "OWNER_PROTECTION_CHECK_FAILED" })
+
+    // 3. Cold boot with protection OFF on server -> probes inventory once and proceeds cleanly
+    clearDesktopOwnerAuthCaches()
+    resetOwnerStubForTest()
+    rememberActiveOwnerUserId("u-1")
+    const clientOff = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    clientOff.setQueryData(communityKeys.bots(), { bots: [bot1], resources: { profiles: [] } })
+    const { result: decOff } = renderHook(() => useBotTriggerDecision(), { wrapper: makeWrapper(clientOff) })
+    apiFetch
+      .mockResolvedValueOnce({
+        inventory: { rootKeyId: null, revocationRev: 0, trustedDevices: [] },
+        revocationList: null,
+      })
+      .mockResolvedValueOnce({
+        botTrigger: { ...updateReq, status: "approved", resolvedAt: "2026-12-30T00:01:00.000Z" },
+      })
+    await act(async () => {
+      await decOff.current.mutateAsync({
+        requestId: updateReq.requestId,
+        messageId: "msg_1",
+        decision: "approve",
+        triggerRequest: updateReq,
+      })
+    })
+  })
 })

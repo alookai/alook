@@ -18,6 +18,7 @@ import {
   type BotWebhookSummary,
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
+import { type OwnerAuthEnvelope } from "@alook/shared/owner-auth"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
 import {
@@ -26,6 +27,7 @@ import {
   completeBotCreation,
   notifyBotTriggerDecision,
 } from "../../services/bot-lifecycle"
+import { verifyBotAddedWriteOwnerAuth } from "../../services/bot-owner-profile-auth"
 import { toBotWebhookSummary } from "../../services/bot-webhook-crypto"
 import {
   executeAllowBotImSender,
@@ -161,11 +163,46 @@ export const botsRequestRoutes = new Hono<AppEnv>()
     const requestId = c.req.param("id")
     const db = getPrimaryDb(c.env.DB)
     try {
+      let profileOwnerAuthByBotId: Record<string, OwnerAuthEnvelope> | undefined
+      if (body.decision === "approve") {
+        const pending = await queries.communityBotCreation.getCreationRequest(db, requestId, {
+          ownerId: actor.userId,
+        })
+        if (pending && pending.status === "pending") {
+          const ownerMachines = await queries.communityMachine.listMachinesForUser(db, actor.userId)
+          const machines = new Map(ownerMachines.map((machine) => [machine.id, machine]))
+          const verified: Record<string, OwnerAuthEnvelope> = {}
+          for (const item of pending.bots) {
+            const machine = machines.get(item.machineId)
+            const ownerSigEnforced = machine?.ownerSecurity?.ownerSigEnforced === true
+            const itemAuth = body.ownerAuthByBotId?.[item.itemId] ?? body.ownerAuth
+            if (ownerSigEnforced || itemAuth !== undefined) {
+              const authCheck = await verifyBotAddedWriteOwnerAuth({
+                env: c.env,
+                ownerUserId: actor.userId,
+                machineId: item.machineId,
+                ownerSigEnforced,
+                ownerAuth: itemAuth,
+                botId: item.itemId,
+                name: item.name,
+                description: item.description,
+                persistProof: true,
+              })
+              if (!authCheck.ok) {
+                return c.json({ error: authCheck.error, code: authCheck.code }, authCheck.status)
+              }
+              if (authCheck.profileOwnerAuth) verified[item.itemId] = authCheck.profileOwnerAuth
+            }
+          }
+          if (Object.keys(verified).length > 0) profileOwnerAuthByBotId = verified
+        }
+      }
       const result = await queries.communityBotCreation.decideCreationRequest(
         db,
         actor.userId,
         requestId,
         body.decision,
+        profileOwnerAuthByBotId ? { profileOwnerAuthByBotId } : undefined,
       )
       const botCreation = queries.communityBotCreation.projectCreationRequest(result.row)
       if (result.changed && result.row.status === "approved") {

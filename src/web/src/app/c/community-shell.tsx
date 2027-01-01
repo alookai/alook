@@ -428,6 +428,7 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
               <LazyOwnerDeviceAuthHost
                 viewerId={viewerId}
                 initialAuthEvent={ownerAuthHostGate.initialAuthEvent}
+                onlineAccount={onlineAccount}
               />
             ) : null}
             {children}

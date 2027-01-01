@@ -24,6 +24,7 @@ import { pushMachineManageCommand, waitForLocalTriggersOnMachine } from "../../s
 import {
   pushAgentNapToMachine,
   pushAgentResetToMachine,
+  diagOwnerAuthKvKey,
   pushDiagnosticReportToMachine,
 } from "../../services/bot-push-commands"
 import { getDb, getPrimaryDb } from "../../services/db"
@@ -293,6 +294,16 @@ export const botsSessionRoutes = new Hono<AppEnv>()
       }
       if (result.kind === "existing_pending") {
         return diagnosticEnvelope("accepted", report, nowMs, 202)
+      }
+
+      if (body.ownerAuth && c.env.CACHE_KV) {
+        const expiresAt = Math.min(report.deadlineAt, body.ownerAuth.exp ?? report.deadlineAt)
+        const ttlSec = Math.max(60, Math.ceil((expiresAt - nowMs) / 1000))
+        await c.env.CACHE_KV.put(
+          diagOwnerAuthKvKey(report.id),
+          JSON.stringify(body.ownerAuth),
+          { expirationTtl: ttlSec },
+        ).catch(() => {})
       }
 
       const delivery = await pushDiagnosticReportToMachine(c.env, report.machineId, {

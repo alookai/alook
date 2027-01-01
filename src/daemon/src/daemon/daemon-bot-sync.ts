@@ -310,7 +310,10 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     if (deps.ownerIngress?.isPinned() && deps.ownerIngress.syncDurableBotProfile) {
       for (const b of bots) {
         if (isFresh(b.id)) continue;
-        deps.ownerIngress.syncDurableBotProfile(b);
+        const outcome = deps.ownerIngress.syncDurableBotProfile(b);
+        if (outcome.kind === "applied" && outcome.mode === "bot:added" && b.seedMemoryMd !== undefined) {
+          deps.seedBotMemory?.(b.id, b.seedMemoryMd);
+        }
       }
     }
 

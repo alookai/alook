@@ -14,6 +14,7 @@ import { computeDiscriminator } from "../../../lib/discriminator"
 import { withUniqueDiscriminator } from "../user"
 import { jsonTextSet } from "../json-set"
 import { assertValidBotCreationTransition, canTransitionBotCreation } from "../../../community/state-machines"
+import type { OwnerAuthEnvelope } from "../../../contracts/owner-auth-contract"
 
 export { BotCreationError } from "../../../community/bot-creation"
 
@@ -97,7 +98,13 @@ export async function submitCreationRequest(
   return { row: (await getCreationRequest(db, input.requestId, { requesterId }))!, isNew: true }
 }
 
-export async function decideCreationRequest(db: Database, ownerId: string, requestId: string, decision: "approve" | "decline") {
+export async function decideCreationRequest(
+  db: Database,
+  ownerId: string,
+  requestId: string,
+  decision: "approve" | "decline",
+  options?: { profileOwnerAuthByBotId?: Readonly<Record<string, OwnerAuthEnvelope>> },
+) {
   const row = await getCreationRequest(db, requestId, { ownerId })
   if (!row) throw new BotCreationError("REQUEST_NOT_FOUND", "Creation request not found", 404)
   const targetStatus = decision === "decline" ? "declined" : "approved"
@@ -131,7 +138,26 @@ export async function decideCreationRequest(db: Database, ownerId: string, reque
       const claimed = exists(db.select({ id: requests.id }).from(requests).where(and(eq(requests.id, requestId), eq(requests.ownerId, ownerId), eq(requests.status, "approved"), eq(requests.decisionNonce, decisionNonce))))
       const statements = bots.flatMap((item) => {
         const ownedMachine = exists(db.select({ id: communityMachine.id }).from(communityMachine).where(and(eq(communityMachine.id, item.machineId), eq(communityMachine.userId, ownerId), eq(communityMachine.status, "online"))))
-        return buildBotCreationStatements(db, { ownerId, name: item.name, description: item.description, machineId: item.machineId, runtime: item.backendId, modelName: item.model, reasoningEffort: item.reasoningEffort }, { botId: item.createdBot!.id, discriminator: item.createdBot!.discriminator, nowIso: now }, and(claimed, ownedMachine))
+        const profileOwnerAuth = options?.profileOwnerAuthByBotId?.[item.createdBot!.id]
+        return buildBotCreationStatements(
+          db,
+          {
+            ownerId,
+            name: item.name,
+            description: item.description,
+            machineId: item.machineId,
+            runtime: item.backendId,
+            modelName: item.model,
+            reasoningEffort: item.reasoningEffort,
+            ...(profileOwnerAuth ? { profileOwnerAuth } : {}),
+          },
+          {
+            botId: item.createdBot!.id,
+            discriminator: item.createdBot!.discriminator,
+            nowIso: now,
+          },
+          and(claimed, ownedMachine),
+        )
       })
       const results = await db.batch([claim, ...statements] as never)
       const latest = await getCreationRequest(db, requestId, { ownerId })

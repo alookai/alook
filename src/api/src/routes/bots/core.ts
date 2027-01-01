@@ -38,7 +38,10 @@ import {
   readCommunityBots,
   readCommunityBotUsage,
 } from "../../services/bot-lifecycle"
-import { verifyBotProfileWriteOwnerAuth } from "../../services/bot-owner-profile-auth"
+import {
+  verifyBotAddedWriteOwnerAuth,
+  verifyBotProfileWriteOwnerAuth,
+} from "../../services/bot-owner-profile-auth"
 import { fanOutRemoteLocalClonesTeardown, pushBotEventToMachine } from "../../services/bot-push"
 import {
   pushAgentModelSwitchToMachine,
@@ -727,8 +730,39 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       const id = c.req.param("id")
       const body = c.req.valid("json")
       const db = getPrimaryDb(c.env.DB)
+      let verifiedProfileOwnerAuth: OwnerAuthEnvelope | undefined
+      if (body.active) {
+        const before = await queries.communityBot.getBotOwnedBy(db, id, authUser.userId)
+        if (before && !before.isActive && before.machineId) {
+          const machine = await queries.communityBot.getMachineForOwner(db, before.machineId, authUser.userId)
+          const ownerSigEnforced = machine?.ownerSecurity?.ownerSigEnforced === true
+          if (ownerSigEnforced || body.ownerAuth !== undefined) {
+            const authCheck = await verifyBotAddedWriteOwnerAuth({
+              env: c.env,
+              ownerUserId: authUser.userId,
+              machineId: before.machineId,
+              ownerSigEnforced,
+              ownerAuth: body.ownerAuth,
+              botId: id,
+              name: before.name,
+              description: before.description ?? "",
+              persistProof: true,
+            })
+            if (!authCheck.ok) {
+              return c.json({ error: authCheck.error, code: authCheck.code }, authCheck.status)
+            }
+            verifiedProfileOwnerAuth = authCheck.profileOwnerAuth
+          }
+        }
+      }
 
-      const result = await queries.communityBot.setBotActive(db, id, authUser.userId, body.active)
+      const result = await queries.communityBot.setBotActive(
+        db,
+        id,
+        authUser.userId,
+        body.active,
+        verifiedProfileOwnerAuth ? { profileOwnerAuth: verifiedProfileOwnerAuth } : undefined,
+      )
       if (result.state === "not_found") return c.json({ error: "bot not found" }, 404)
       if (result.state === "capacity") {
         return c.json(

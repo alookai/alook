@@ -1,4 +1,5 @@
 import {
+  buildBotAddedPayloadCandidates,
   computeOwnerPayloadHash,
   verifyOwnerControlEnvelope,
   type OwnerAuthEnvelope,
@@ -145,4 +146,35 @@ export async function verifyBotProfileWriteOwnerAuth(input: {
     code: "OWNER_SIG_INVALID",
     error: "Invalid or expired owner signature for bot profile change.",
   }
+}
+
+export function verifyBotAddedWriteOwnerAuth(input: {
+  env: BotProfileWriteEnv
+  ownerUserId: string
+  machineId: string
+  ownerSigEnforced: boolean
+  ownerAuth?: OwnerAuthEnvelope
+  botId?: string
+  name: string
+  description?: string
+  seedMemoryMd?: string
+  persistProof: boolean
+}): Promise<BotProfileOwnerAuthVerifyResult> {
+  return verifyBotProfileWriteOwnerAuth({
+    env: input.env,
+    ownerUserId: input.ownerUserId,
+    machineId: input.machineId,
+    ownerSigEnforced: input.ownerSigEnforced,
+    surface: "bot_create",
+    ownerAuth: input.ownerAuth,
+    candidates: input.botId
+      ? buildBotAddedPayloadCandidates({
+          botId: input.botId,
+          name: input.name,
+          description: input.description,
+          ...(input.seedMemoryMd !== undefined ? { seedMemoryMd: input.seedMemoryMd } : {}),
+        }).map((payload) => ({ payload }))
+      : [],
+    persistProof: input.persistProof,
+  })
 }

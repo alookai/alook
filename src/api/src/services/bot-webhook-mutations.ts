@@ -828,7 +828,7 @@ export async function executeAllowBotImSender(
   if (ownerAuth) {
     await pushDaemonImDelta(env, bot.machineId, bot.id, result.webhook, {
       action: "allow_sender",
-      senderId,
+      senderId: result.normalizedSenderId,
       ownerAuth,
     })
   } else {

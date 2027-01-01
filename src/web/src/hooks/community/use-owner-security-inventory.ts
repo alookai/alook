@@ -1,13 +1,14 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
+import { CancelledError, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import * as m from "#paraglide/messages"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import type { OwnerRevocationList, OwnerSecurityInventory } from "@alook/shared/owner-auth"
 import { toast } from "sonner"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { webInternalTransport } from "@/lib/alook-sdk"
+import { isAbortError } from "@/lib/errors"
 import {
   emitOwnerAuthRequired,
   getActiveOwnerUserId,
@@ -115,8 +116,12 @@ export async function fetchOwnerSecurityServer(
   }).then((res) => {
     setAccountProtectionEnabled(viewerId, Boolean(res?.inventory?.rootKeyId))
     return res
-  }).catch(() => {
-    trackInventoryError("fetch_inventory", "inventory_fetch_failed")
+  }).catch((err) => {
+    const isCancel = isAbortError(err) || err instanceof CancelledError
+    const isOffline = typeof navigator !== "undefined" && navigator.onLine === false
+    if (!isCancel && !isOffline) {
+      trackInventoryError("fetch_inventory", "inventory_fetch_failed")
+    }
     return undefined
   })
 }

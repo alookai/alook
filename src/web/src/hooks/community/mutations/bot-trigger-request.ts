@@ -24,7 +24,7 @@ import {
 import { completeCommunityPublication, publishCommunityMessageFields } from "@/lib/community-db/sync"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
-import { isOwnerSigningActive, withOwnerSign, type OwnerSignSpec } from "@/lib/owner-auth/egress-stub"
+import { withOwnerSign, type OwnerSignSpec } from "@/lib/owner-auth/egress-stub"
 import {
   asImProvider,
   buildEmailConnectSignSpec,
@@ -33,7 +33,10 @@ import {
   buildImQrSignSpec,
   isToggleOnlyImPatch,
 } from "../im-policy-sign"
-import { resolveBotForOwnerSign, resolveBotWebhookForOwnerSign } from "../resolve-bot-sign-meta"
+import {
+  resolveBotForOwnerSign,
+  resolveBotWebhookForOwnerSign,
+} from "../resolve-bot-sign-meta"
 import { useCommunityCommandMutation } from "../use-community-command-mutation"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { webSdk } from "@/lib/alook-sdk"
@@ -142,9 +145,6 @@ export function useBotTriggerDecision() {
             () => origin.runWith(original, (options) => webSdk.bots.listWebhooks(signReq.requesterId, options)),
           )
           origin.assert(original)
-          if (!existingTrigger && isOwnerSigningActive()) {
-            throw new Error("Could not load the current trigger settings before signing. Reload and try again.")
-          }
         }
       }
       const spec = buildTriggerDecisionSignSpec(decision, triggerRequest, triggerMachineId, existingTrigger)

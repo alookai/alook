@@ -418,6 +418,7 @@ export class DaemonGateway {
     name: string;
     discriminator?: string;
     description?: string;
+    seedMemoryMd?: string;
     profileOwnerAuth?: unknown;
   }): DurableBotProfileSyncOutcome {
     if (!this.store?.isPinned()) return { kind: "unpinned" };
@@ -880,6 +881,7 @@ export class DaemonGateway {
       return { ok: true, policy, command };
     }
     if (command.type === "owner:revocation_list") {
+      if (!pinned) return { ok: true, policy, command, mode: "unpinned" };
       const t0 = performance.now();
       const res = this.store.applyRevocationList(command.revocationList);
       if (!res.ok) return reject(policy, res.code, res.error, cmdType);

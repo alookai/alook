@@ -13,15 +13,20 @@ import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurr
 import { runAcceptedMessageIntent } from "@/components/community/messages/list/message-channel-controller-send"
 import { Message } from "@/components/community/messages/message"
 import { materializeMessageStream } from "@/lib/community/messages/message-stream"
+import { resetOwnerStubForTest, setAccountProtectionEnabled } from "@/lib/owner-auth/egress-stub"
 
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
 const author = { id: "u_me", name: "Me", avatar: "M" }
 const posted = CommunityMessagePostedSchema.parse({ contractVersion: BUSINESS_SCHEMA_VERSION, channelId: "scope", deduped: false, profiles: [{ id: "u_me", name: "Me", discriminator: "0042", avatar: null, avatarVersion: 0 }], message: messageResourceFixture({ id: "confirmed", channelId: "scope", seq: 12, content: "hello", authorId: "u_me", authorName: "Me", authorAvatar: null, authorAvatarVersion: 0, clientNonce: "nonce", createdAt: "2026-10-09T01:00:00Z", embeds: [] }) })
 const postedResponse = () => Response.json(posted, { status: 201, headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  resetOwnerStubForTest()
+  vi.unstubAllGlobals()
+})
 
 describe("accepted IO survives real view retirement", () => {
   it.each(["channel", "dm"] as const)("%s: original target completes through all four leave phases", async kind => {
+    setAccountProtectionEnabled("u_me", false)
     for (const phase of ["preparation", "upload", "post", "decode"] as const) {
       const owner = await createCommunityQueryOwner("u_me")
       owner.runtime.ws.actions.rememberChannelAccess(kind === "dm" ? null : "server", "scope", kind === "dm" ? null : "parent")

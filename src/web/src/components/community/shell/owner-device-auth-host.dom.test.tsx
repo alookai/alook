@@ -1,6 +1,6 @@
 import React from "react"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { CancelledError, QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { OWNER_ALL_DELEGATABLE_SCOPES, type OwnerDeviceWsFrame } from "@alook/shared/owner-auth"
 import {
   clearDesktopOwnerAuthCaches,
@@ -9,6 +9,7 @@ import {
   type OwnerAuthRequiredEvent,
 } from "@/lib/owner-auth/egress-stub"
 import { useOwnerAuthHostGate } from "@/hooks/community/use-owner-auth-host-gate"
+import { fetchOwnerSecurityServer } from "@/hooks/community/use-owner-security-inventory"
 import { createOwnerKeyFixture, type OwnerKeyFixture } from "@/test/owner-auth-fixtures"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { OwnerDeviceAuthHost } from "./owner-device-auth-host"
@@ -658,5 +659,73 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     await waitFor(() => expect(mocks.clearStoredDeviceCert).toHaveBeenCalledWith("u-hyd-rev"))
     await waitFor(() => expect(revView.getByTestId("device-verification-blocking-dialog")).toBeDefined())
     revView.unmount()
+  })
+
+  it("skips offline/!onlineAccount fetches, rechecks on online event, and filters cancel telemetry", async () => {
+    resetOwnerStubForTest()
+    vi.clearAllMocks()
+    mocks.accessConnected = true
+    mocks.isDesktopOwnerAuthAvailable.mockReturnValue(true)
+
+    // 1. onlineAccount={false} on Desktop skips mount inventory fetch completely
+    const { view: offlineAccountView } = renderHost(
+      <OwnerDeviceAuthHost viewerId="u-offline-acct" onlineAccount={false} />,
+    )
+    await new Promise((r) => setTimeout(r, 20))
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
+    offlineAccountView.unmount()
+
+    // 2. navigator.onLine === false skips check() on mount, then browser "online" event triggers check()
+    const origOnLine = Object.getOwnPropertyDescriptor(window.navigator, "onLine")
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false })
+    try {
+      const { view: navOfflineView } = renderHost(<OwnerDeviceAuthHost viewerId="u-nav-off" onlineAccount />)
+      await new Promise((r) => setTimeout(r, 20))
+      expect(mocks.apiFetch).not.toHaveBeenCalled()
+
+      // 3. fetchOwnerSecurityServer ignores offline network errors without emitting inventory_fetch_failed
+      const qcOffline = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      mocks.apiFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      expect(await fetchOwnerSecurityServer(qcOffline, "u-nav-off", { forceFresh: true })).toBeUndefined()
+      expect(mocks.trackAnalyticsEvent).not.toHaveBeenCalledWith(
+        expect.objectContaining({ name: "owner_security.inventory_error" }),
+      )
+
+      // Flipping back online and dispatching window "online" immediately runs the deferred check()
+      Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true })
+      mocks.apiFetch.mockResolvedValueOnce({
+        inventory: { rootKeyId: null, revocationRev: 0, trustedDevices: [] },
+        revocationList: null,
+      })
+      act(() => {
+        window.dispatchEvent(new Event("online"))
+      })
+      await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledTimes(2))
+      await new Promise((r) => setTimeout(r, 20))
+      navOfflineView.unmount()
+    } finally {
+      if (origOnLine) Object.defineProperty(window.navigator, "onLine", origOnLine)
+      else Reflect.deleteProperty(window.navigator, "onLine")
+    }
+
+    // 4. AbortError & real TanStack CancelledError while online do NOT emit inventory_fetch_failed
+    const qcOnline = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    mocks.apiFetch.mockRejectedValueOnce(new DOMException("aborted", "AbortError"))
+    expect(await fetchOwnerSecurityServer(qcOnline, "u-abort", { forceFresh: true })).toBeUndefined()
+    mocks.apiFetch.mockRejectedValueOnce(new CancelledError())
+    expect(await fetchOwnerSecurityServer(qcOnline, "u-cancel", { forceFresh: true })).toBeUndefined()
+    expect(mocks.trackAnalyticsEvent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ name: "owner_security.inventory_error" }),
+    )
+
+    // 5. Real 500 error while online STILL emits inventory_fetch_failed
+    mocks.apiFetch.mockRejectedValueOnce(new Error("503 service unavailable"))
+    expect(await fetchOwnerSecurityServer(qcOnline, "u-err-503", { forceFresh: true })).toBeUndefined()
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "owner_security.inventory_error",
+        errorCode: "inventory_fetch_failed",
+      }),
+    )
   })
 })

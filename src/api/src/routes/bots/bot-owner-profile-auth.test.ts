@@ -44,6 +44,15 @@ const q = vi.hoisted(() => ({
     setBotActive: vi.fn(),
     getBotWakeContext: vi.fn(),
   },
+  communityBotCreation: {
+    getCreationRequest: vi.fn(),
+    decideCreationRequest: vi.fn(),
+    projectCreationRequest: vi.fn((row: unknown) => row),
+    BotCreationError: class extends Error {
+      status = 400
+      code = "ERR"
+    },
+  },
   productPlan: {
     resolveBotsMaxForUser: vi.fn(),
     getBotCapacitySummary: vi.fn(),
@@ -440,7 +449,7 @@ describe("bot owner-auth fail-closed pre-write verify & durable profile_owner_au
       expect.objectContaining({ botId: BOT_ID, profileOwnerAuth: okAuth }),
     )
 
-    // 4. Valid signed create WITH memoryMd -> 201 & does NOT persist un-reconstructible profileOwnerAuth
+    // 4. Valid signed create WITH memoryMd -> 201 & persists durable wrapped { envelope, seedMemoryMd } proof
     const memAuth = signControl(root, {
       type: "bot:added",
       botId: BOT_ID,
@@ -463,7 +472,131 @@ describe("bot owner-auth fail-closed pre-write verify & durable profile_owner_au
     expect(rMem.status).toBe(201)
     expect(q.communityBot.createBot).toHaveBeenLastCalledWith(
       expect.anything(),
-      expect.not.objectContaining({ profileOwnerAuth: expect.anything() }),
+      expect.objectContaining({
+        botId: BOT_ID,
+        profileOwnerAuth: { envelope: memAuth, seedMemoryMd: "# Seed" },
+      }),
+    )
+  })
+
+  it("PATCH creation-requests and /active verify and persist durable profileOwnerAuth", async () => {
+    const { env } = makeEnvWithSecurity({
+      inventory: { rootKeyId: root.keyId, rootPubKey: root.pubKey, revocationRev: 0, trustedDevices: [] },
+    })
+
+    // 1. Creation approval card on enforced machine: missing ownerAuth -> 403, valid -> 200 persists proof
+    const pendingRow = {
+      id: "req_card_1",
+      requesterId: "bot_req",
+      ownerId: OWNER_ID,
+      channelId: "dm_1",
+      messageId: "msg_1",
+      status: "pending" as const,
+      bots: [{
+        itemId: BOT_ID,
+        name: "CardBot",
+        description: "From card",
+        machineId: MACHINE_ID,
+        backendId: "claude",
+        model: null,
+        reasoningEffort: null,
+        machineName: "Mac",
+        createdBot: null,
+      }],
+      createdAt: "2027-01-01T00:00:00.000Z",
+      resolvedAt: null,
+      decisionNonce: null,
+    }
+    q.communityMachine.listMachinesForUser.mockResolvedValue([{
+      id: MACHINE_ID,
+      status: "online",
+      ownerSecurity: { ownerSig: true, ownerSigEnforced: true, ownerMsgSig: true },
+    }])
+    q.communityBotCreation.getCreationRequest.mockResolvedValue(pendingRow)
+    const rCardUnsigned = await req.human("PATCH", `${BOTS_PATH}/creation-requests/req_card_1`, {
+      body: { decision: "approve" },
+      env,
+    })
+    expect(rCardUnsigned.status).toBe(403)
+    expect(q.communityBotCreation.decideCreationRequest).not.toHaveBeenCalled()
+
+    const cardAuth = signControl(root, {
+      type: "bot:added",
+      botId: BOT_ID,
+      name: "CardBot",
+      description: "From card",
+    })
+    q.communityBotCreation.decideCreationRequest.mockResolvedValueOnce({
+      changed: true,
+      row: {
+        ...pendingRow,
+        status: "approved",
+        bots: [{
+          ...pendingRow.bots[0]!,
+          createdBot: { id: BOT_ID, name: "CardBot", discriminator: "1234", image: null, avatarVersion: 0 },
+        }],
+      },
+    })
+    const rCardOk = await req.human("PATCH", `${BOTS_PATH}/creation-requests/req_card_1`, {
+      body: { decision: "approve", ownerAuth: cardAuth },
+      env,
+    })
+    expect(rCardOk.status).toBe(200)
+    expect(q.communityBotCreation.decideCreationRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      OWNER_ID,
+      "req_card_1",
+      "approve",
+      { profileOwnerAuthByBotId: { [BOT_ID]: cardAuth } },
+    )
+
+    // 2. PATCH /bots/:id/active on enforced machine: missing ownerAuth -> 403, valid -> 200 persists proof
+    q.communityBot.getBotOwnedBy.mockResolvedValue({
+      id: BOT_ID,
+      ownerUserId: OWNER_ID,
+      name: "SleepyBot",
+      discriminator: "1234",
+      description: "Bio",
+      machineId: MACHINE_ID,
+      runtime: "claude",
+      isActive: false,
+    })
+    const rActUnsigned = await req.human("PATCH", `${BOTS_PATH}/${BOT_ID}/active`, {
+      body: { active: true },
+      env,
+    })
+    expect(rActUnsigned.status).toBe(403)
+    expect(q.communityBot.setBotActive).not.toHaveBeenCalled()
+
+    const reactAuth = signControl(root, {
+      type: "bot:added",
+      botId: BOT_ID,
+      name: "SleepyBot",
+      description: "Bio",
+    })
+    q.communityBot.setBotActive.mockResolvedValueOnce({
+      state: "updated",
+      bot: {
+        id: BOT_ID,
+        ownerUserId: OWNER_ID,
+        name: "SleepyBot",
+        discriminator: "1234",
+        description: "Bio",
+        machineId: MACHINE_ID,
+        isActive: true,
+      },
+    })
+    const rActOk = await req.human("PATCH", `${BOTS_PATH}/${BOT_ID}/active`, {
+      body: { active: true, ownerAuth: reactAuth },
+      env,
+    })
+    expect(rActOk.status).toBe(200)
+    expect(q.communityBot.setBotActive).toHaveBeenCalledWith(
+      expect.anything(),
+      BOT_ID,
+      OWNER_ID,
+      true,
+      { profileOwnerAuth: reactAuth },
     )
   })
 

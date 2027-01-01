@@ -4,7 +4,8 @@ import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION } from "@alook/share
 import { fullResourceBundleFixture, serverResourceFixture, messageResourceFixture, channelResourceFixture } from "@/test/community-resource-fixtures"
 import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { createElement, useLayoutEffect, type PropsWithChildren } from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { resetOwnerStubForTest, setAccountProtectionEnabled } from "@/lib/owner-auth/egress-stub"
 import { skipToken, useQuery, type InfiniteData } from "@tanstack/react-query"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
@@ -24,7 +25,15 @@ import { useCreateForumThread, useUpdatePostTags, useDeleteForumThread } from ".
 const mocks = vi.hoisted(() => ({ api: vi.fn(), clearLastChannel: vi.fn() }))
 vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api, toastApiError: vi.fn() }))
 vi.mock("@/lib/community/navigation/last-channel", () => ({ clearLastChannel: mocks.clearLastChannel, getLastChannel: () => null }))
-beforeEach(() => { mocks.api.mockReset(); mocks.clearLastChannel.mockReset() })
+beforeEach(() => {
+  mocks.api.mockReset()
+  mocks.clearLastChannel.mockReset()
+  resetOwnerStubForTest()
+  setAccountProtectionEnabled("viewer", false)
+})
+afterEach(() => {
+  resetOwnerStubForTest()
+})
 
 function deferred() {
   let resolve!: (value?: unknown) => void, reject!: (error: Error) => void
@@ -260,6 +269,122 @@ describe("Native forum creation", () => {
     } finally {
       capture.mockRestore()
     }
+  })
+  it("probes cold-boot protection before choosing 2-step signed vs 1-step forum creation", async () => {
+    const viewProtected = await setup()
+    resetOwnerStubForTest()
+    mocks.api.mockResolvedValueOnce({
+      inventory: { rootKeyId: "rk_forum_1", revocationRev: 1, trustedDevices: [] },
+      revocationList: null,
+    })
+    mockForumCreation("cold_prot", "Protected post", "Protected body")
+    const attachments = [{
+      id: "att_1",
+      filename: "note.txt",
+      contentType: "text/plain",
+      size: 5,
+      url: "https://example.test/att_1",
+    }]
+    await act(async () => {
+      await viewProtected.view.result.current.create.mutateAsync({
+        nonce: "cold_prot",
+        channelId: "forum_1",
+        name: "Protected post",
+        content: "Protected body",
+        attachments,
+      })
+    })
+    expect(mocks.api.mock.calls[0]?.[0]).toBe("/api/community/owner-security/inventory")
+    expect(mocks.api.mock.calls[1]?.[0]).toBe("/api/community/channels/forum_1/messages")
+    const protOpenerBody = JSON.parse(String(mocks.api.mock.calls[1]?.[1]?.body))
+    expect(protOpenerBody).toEqual({ content: "Protected post", nonce: "cold_prot:opener" })
+    expect(mocks.api.mock.calls[3]?.[0]).toBe("/api/community/channels/p_new/messages")
+    expect(JSON.parse(String(mocks.api.mock.calls[3]?.[1]?.body))).toEqual({
+      content: "Protected body",
+      attachments: ["att_1"],
+      nonce: "cold_prot:reply",
+    })
+    await viewProtected.registry.cleanup()
+
+    mocks.api.mockReset()
+    const viewUnprotected = await setup()
+    resetOwnerStubForTest()
+    const opener = messageResourceFixture({
+      id: "created-opener-cold-unprot",
+      channelId: "forum_1",
+      seq: 43,
+      content: "Fast cold post",
+      authorId: "viewer",
+      authorName: "Viewer",
+      authorAvatarVersion: 0,
+      clientNonce: "cold_unprot:opener",
+    })
+    const child = channelResourceFixture({
+      id: "p_cold_fast",
+      serverId: "server_1",
+      type: "thread",
+      parentChannelId: "forum_1",
+      parentMessageId: opener.id,
+      name: "Fast cold post",
+      messageCount: 1,
+      lastMessageAt: "2026-10-09T01:00:00.000Z",
+    })
+    const reply = messageResourceFixture({
+      id: "created-reply-cold-unprot",
+      channelId: child.id,
+      seq: 1,
+      content: "Fast cold body",
+      authorId: "viewer",
+      authorName: "Viewer",
+      authorAvatarVersion: 0,
+      clientNonce: "cold_unprot:reply",
+      createdAt: "2026-10-09T01:00:00.000Z",
+    })
+    const hdr = new Response(null, {
+      headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+    })
+    const posted = decodeCommunityReadResponse(
+      "/api/community/channels/forum_1/messages",
+      "POST",
+      hdr,
+      {
+        profiles: messageProfilesFixture([opener]),
+        contractVersion: BUSINESS_SCHEMA_VERSION,
+        channelId: "forum_1",
+        message: opener,
+        deduped: false,
+        threadId: child.id,
+        thread: child,
+        initialReply: {
+          message: reply,
+          profiles: messageProfilesFixture([reply]),
+          deduped: false,
+        },
+      },
+    )
+    mocks.api
+      .mockResolvedValueOnce({
+        inventory: { rootKeyId: null, revocationRev: 0, trustedDevices: [] },
+        revocationList: null,
+      })
+      .mockResolvedValueOnce(posted)
+    await act(async () => {
+      const res = await viewUnprotected.view.result.current.create.mutateAsync({
+        nonce: "cold_unprot",
+        channelId: "forum_1",
+        name: "Fast cold post",
+        content: "Fast cold body",
+      })
+      expect(res.threadId).toBe("p_cold_fast")
+    })
+    expect(mocks.api).toHaveBeenCalledTimes(2)
+    expect(mocks.api.mock.calls[0]?.[0]).toBe("/api/community/owner-security/inventory")
+    expect(JSON.parse(String(mocks.api.mock.calls[1]?.[1]?.body))).toEqual({
+      content: "Fast cold post",
+      nonce: "cold_unprot:opener",
+      initialReply: { content: "Fast cold body", nonce: "cold_unprot:reply" },
+    })
+    await viewUnprotected.registry.cleanup()
   })
 })
 

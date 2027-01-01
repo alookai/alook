@@ -469,7 +469,7 @@ export async function allowBotImTriggerSender(
   senderId: string,
   nowMs = Date.now(),
 ): Promise<
-  | { ok: true; webhook: StoredBotWebhook; added: boolean }
+  | { ok: true; webhook: StoredBotWebhook; added: boolean; normalizedSenderId: string }
   | { ok: false; code: "not_found" | "not_im" | "limit_exceeded" | "invalid_sender" }
 > {
   const existing = await getBotWebhookById(db, ownerUserId, botUserId, triggerId)
@@ -482,7 +482,7 @@ export async function allowBotImTriggerSender(
       : senderId.trim()
   if (!normalized) return { ok: false, code: "invalid_sender" }
   if (existing.config.allowedSenders.includes(normalized)) {
-    return { ok: true, webhook: existing, added: false }
+    return { ok: true, webhook: existing, added: false, normalizedSenderId: normalized }
   }
   if (existing.config.allowedSenders.length >= BOT_IM_MAX_ALLOWED_SENDERS) {
     return { ok: false, code: "limit_exceeded" }
@@ -500,7 +500,7 @@ export async function allowBotImTriggerSender(
     nowMs,
   })
   if (!updated) return { ok: false, code: "not_found" }
-  return { ok: true, webhook: updated, added: true }
+  return { ok: true, webhook: updated, added: true, normalizedSenderId: normalized }
 }
 
 export async function updateBotImDaemonStatus(

@@ -331,6 +331,7 @@ describe("community bots webhook and IM trigger routes", () => {
     q.communityBotWebhook.allowBotImTriggerSender.mockResolvedValueOnce({
       ok: true,
       added: true,
+      normalizedSenderId: "U123",
       webhook: makeImRow("slack", {}, { allowedSenders: ["U123"] }),
     })
     await expectJsonMatch(await allowSender("wh-1", "U123"), 200, { added: true })
@@ -861,9 +862,77 @@ describe("community bots webhook and IM trigger routes", () => {
     q.communityBotWebhook.allowBotImTriggerSender.mockResolvedValueOnce({
       ok: true,
       added: true,
+      normalizedSenderId: "cto@example.test",
       webhook: makeEmailRow({ id: "wh_gm_scope" }),
     })
     expect((await allowSender("wh_gm_scope", "cto@example.test")).status).toBe(200)
+
+    // Bug #1 regression: signed allow-sender forwards normalized Gmail senderId on WS frame
+    const imWsCalls: Array<Record<string, unknown>> = []
+    const imWsEnv = makeEnv(async (_input, init) => {
+      if (typeof init?.body === "string") imWsCalls.push(JSON.parse(init.body) as Record<string, unknown>)
+      return Response.json({ sent: 1 })
+    })
+    const sampleImOwnerAuth = {
+      v: 1 as const,
+      alg: "ed25519" as const,
+      scope: "im:policy" as const,
+      ownerUserId: "owner-1",
+      machineId: "mach-1",
+      keyId: "K".repeat(22),
+      pubKey: "P".repeat(43),
+      nonce: "N".repeat(22),
+      iat: Date.now(),
+      exp: Date.now() + 60_000,
+      payloadHash: "a".repeat(64),
+      sig: "S".repeat(86),
+    }
+    q.communityBotWebhook.allowBotImTriggerSender.mockResolvedValueOnce({
+      ok: true,
+      added: true,
+      normalizedSenderId: "alice@example.com",
+      webhook: makeEmailRow({ id: "wh_gm_scope" }),
+    })
+    const mixedCaseRes = await req.human("POST", `${WH_PATH}/wh_gm_scope/allow-sender`, {
+      body: { senderId: "  Alice@Example.COM ", ownerAuth: sampleImOwnerAuth },
+      env: imWsEnv,
+    })
+    expect(mixedCaseRes.status).toBe(200)
+    expect(imWsCalls).toContainEqual(expect.objectContaining({
+      type: "im:config_sync",
+      action: "allow_sender",
+      provider: "gmail",
+      senderId: "alice@example.com",
+      ownerAuth: sampleImOwnerAuth,
+    }))
+
+    // Non-email (WeChat) allow-sender preserves case while trimming
+    imWsCalls.length = 0
+    q.communityBotWebhook.allowBotImTriggerSender.mockResolvedValueOnce({
+      ok: true,
+      added: true,
+      normalizedSenderId: "WxUser_AbC",
+      webhook: makeWebhookRow({
+        id: "wh_wx_case",
+        provider: "wechat",
+        category: "im",
+        transport: "daemon_poll",
+        signingSecretEnc: null,
+        outboundCredsEnc: null,
+      }),
+    })
+    const wxRes = await req.human("POST", `${WH_PATH}/wh_wx_case/allow-sender`, {
+      body: { senderId: "  WxUser_AbC  ", ownerAuth: sampleImOwnerAuth },
+      env: imWsEnv,
+    })
+    expect(wxRes.status).toBe(200)
+    expect(imWsCalls).toContainEqual(expect.objectContaining({
+      type: "im:config_sync",
+      action: "allow_sender",
+      provider: "wechat",
+      senderId: "WxUser_AbC",
+      ownerAuth: sampleImOwnerAuth,
+    }))
 
     // Reject signingSecret / rotateCredentials on daemon_poll (email & wechat) triggers
     expect((await patchWh("wh_gm_scope", { rotateCredentials: true })).status).toBe(400)

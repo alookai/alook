@@ -505,6 +505,16 @@ describe("listBotsForMachine", () => {
       }))).toEqual([
         { id: "active", description: "canonical bio", isActive: true },
       ])
+      const sampleEnv = {
+        v: 1, alg: "ed25519", scope: "bot:bind", ownerUserId: "owner", machineId: "machine",
+        keyId: "K".repeat(22), pubKey: "P".repeat(43), nonce: "N".repeat(22),
+        iat: 1_750_000_000_000, exp: 1_750_000_060_000, payloadHash: "a".repeat(64), sig: "S".repeat(86),
+      }
+      sqlite.prepare("UPDATE community_bot_binding SET profile_owner_auth = ? WHERE user_id = 'active'")
+        .run(JSON.stringify({ envelope: sampleEnv, seedMemoryMd: "# Seed" }))
+      const withWrappedProof = await q.listBotsForMachine(db, "machine")
+      expect(withWrappedProof[0]?.profileOwnerAuth).toEqual(sampleEnv)
+      expect(withWrappedProof[0]?.seedMemoryMd).toBe("# Seed")
       const withInactive = await q.listBotsForMachine(db, "machine", { includeInactive: true })
       expect(withInactive.map(bot => ({
         id: bot.id,
@@ -724,7 +734,18 @@ describe("activation catch-up on migrated SQLite", () => {
         insert.run("late-message", "late-thread", "2026-01-02", 1)
         return executeBatch(statements)
       }) as typeof db.batch
-      await expect(q.setBotActive(db, botId, "owner_1", true)).resolves.toMatchObject({ state: "updated" })
+      const reactProof = {
+        v: 1 as const, alg: "ed25519" as const, scope: "bot:bind" as const, ownerUserId: "owner_1",
+        machineId: "m_1", keyId: "K".repeat(22), pubKey: "P".repeat(43), nonce: "N".repeat(22),
+        iat: 1_750_000_000_000, exp: 1_750_000_060_000, payloadHash: "a".repeat(64), sig: "S".repeat(86),
+      }
+      await expect(
+        q.setBotActive(db, botId, "owner_1", true, { profileOwnerAuth: reactProof }),
+      ).resolves.toMatchObject({ state: "updated" })
+      const savedProofRow = sqlite
+        .prepare("SELECT profile_owner_auth FROM community_bot_binding WHERE user_id=?")
+        .get(botId) as { profile_owner_auth: string | null }
+      expect(JSON.parse(savedProofRow.profile_owner_auth!)).toEqual(reactProof)
       expect(sqlite.prepare("SELECT read_seq AS last_read_seq FROM account_channel_cursor WHERE account_id=? AND channel_id='joined-thread'").get(botId)).toEqual({ last_read_seq: 1 })
       expect(sqlite.prepare("SELECT read_message_id AS last_read_message_id FROM account_channel_cursor WHERE account_id=? AND channel_id='late-thread'").get(botId)).toEqual({ last_read_message_id: "late-message" })
       expect(sqlite.pragma("foreign_key_check")).toEqual([])

@@ -58,6 +58,7 @@ import {
   base64UrlToBytes,
   buildBotAddedPayloadCandidates,
   buildBotUpdatedPayloadCandidates,
+  unpackStoredBotProfileOwnerAuth,
   buildOwnerSigningInput,
   buildSpake2PairingContext,
   bytesToBase64Url,
@@ -855,5 +856,27 @@ describe("owner-auth-contract V2", () => {
       { type: "bot:added", botId: "bot_1", name: "Bot", description: "  " },
       { type: "bot:added", botId: "bot_1", name: "Bot", description: "" },
     ]);
+
+    expect(unpackStoredBotProfileOwnerAuth(null)).toBeNull();
+    expect(unpackStoredBotProfileOwnerAuth(undefined)).toBeNull();
+    const rawEnv = {
+      v: 1 as const,
+      alg: "ed25519" as const,
+      scope: "bot:bind" as const,
+      ownerUserId: "usr_1",
+      machineId: "cm_1",
+      keyId: KID,
+      pubKey: PUB,
+      nonce: NONCE,
+      iat: NOW,
+      exp: NOW + 60_000,
+      payloadHash: HASH,
+      sig: SIG,
+    };
+    expect(unpackStoredBotProfileOwnerAuth(rawEnv)).toEqual({ profileOwnerAuth: rawEnv });
+    expect(unpackStoredBotProfileOwnerAuth({ envelope: rawEnv, seedMemoryMd: "# Seed" })).toEqual({
+      profileOwnerAuth: rawEnv,
+      seedMemoryMd: "# Seed",
+    });
   });
 });

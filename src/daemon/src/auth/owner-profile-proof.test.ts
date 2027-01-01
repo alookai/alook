@@ -573,7 +573,32 @@ describe("Owner Auth durable bot profile proof & live bot:updated security invar
     expect(gateway.syncDurableBotProfile({ id: BOT_ID, name: "RevokedDevRename", profileOwnerAuth: devProof }))
       .toMatchObject({ kind: "rejected", code: "OWNER_REVOCATION_EXPIRED" });
 
-    // 7. Unpinned gateway -> unpinned no-op
+    // 7. Durable bot:added proof with seedMemoryMd verifies on pull sync and rejects tampered seedMemoryMd
+    const seedBotId = "bot_seed_pull";
+    const seedMd = "# Template\nBe concise.";
+    const seedClock = { now: BASE_NOW };
+    const seedStore = new OwnerTrustStore({
+      daemonDir: tmp.mkDir(), machineId: MACHINE_ID, now: () => seedClock.now,
+    });
+    expect(seedStore.bootstrap({
+      ownerUserId: OWNER_ID, ownerRootPubKey: root.pubKey, ownerHandle: "@gus#1813",
+    }).ok).toBe(true);
+    const seedGw = new DaemonGateway(seedStore, { now: () => seedClock.now });
+    const seedProof = makeControlEnvelope({
+      signer: root, ownerUserId: OWNER_ID, machineId: MACHINE_ID, scope: "bot:bind",
+      payload: { type: "bot:added", botId: seedBotId, name: "TemplateBot", description: "Desc", seedMemoryMd: seedMd },
+      iat: BASE_NOW,
+    });
+    expect(seedGw.syncDurableBotProfile({
+      id: seedBotId, name: "TemplateBot", description: "Desc", seedMemoryMd: "# Tampered", profileOwnerAuth: seedProof,
+    })).toMatchObject({ kind: "rejected", code: "OWNER_PAYLOAD_HASH_MISMATCH" });
+    expect(seedStore.isBotAuthorized(seedBotId)).toBe(false);
+    expect(seedGw.syncDurableBotProfile({
+      id: seedBotId, name: "TemplateBot", description: "Desc", seedMemoryMd: seedMd, profileOwnerAuth: seedProof,
+    })).toMatchObject({ kind: "applied", mode: "bot:added", name: "TemplateBot", description: "Desc" });
+    expect(seedStore.isBotAuthorized(seedBotId)).toBe(true);
+
+    // 8. Unpinned gateway -> unpinned no-op
     const unpinnedGw = new DaemonGateway(new OwnerTrustStore({ daemonDir: tmp.mkDir(), machineId: MACHINE_ID }));
     expect(unpinnedGw.syncDurableBotProfile({ id: BOT_ID, name: "Any" })).toEqual({ kind: "unpinned" });
 

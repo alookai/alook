@@ -11,6 +11,7 @@ import {
   extractMachineOwnerSecurity,
   type OwnerAuthEnvelope,
   type OwnerMachineSecurityMetadata,
+  type StoredBotProfileOwnerAuth,
 } from "../../../contracts/owner-auth-contract";
 import type { ReasoningEffort } from "../../../runtime-config";
 import {
@@ -100,6 +101,7 @@ export type MachineBotSyncRow = {
   reasoningEffort: ReasoningEffort | null;
   runtimeConfigRevision: number;
   isActive: boolean;
+  seedMemoryMd?: string;
   profileOwnerAuth?: OwnerAuthEnvelope;
 };
 
@@ -123,7 +125,7 @@ export function needsProfileOwnerAuthBackfill(
 export function buildUpdateBotProfileOwnerAuthStatement(
   db: Database,
   ownerScopedIds: SQLWrapper,
-  profileOwnerAuth: OwnerAuthEnvelope,
+  profileOwnerAuth: StoredBotProfileOwnerAuth,
 ) {
   return db
     .update(communityBotBinding)

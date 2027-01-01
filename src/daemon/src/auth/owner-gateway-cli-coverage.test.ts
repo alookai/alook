@@ -242,6 +242,10 @@ describe("DaemonGateway coverage — tunnel, IM escalation, WS commands, webhook
       gateway.gateWsCommand({ type: "owner:revocation_list", revocationList: { bad: true } } as unknown as HostCommand)
         .ok,
     ).toBe(false);
+    // Unpinned daemon treats owner:revocation_list as benign no-op (N-1 server compat)
+    const unpinnedRevGw = new DaemonGateway(new OwnerTrustStore({ daemonDir: tmp.mkDir(), machineId: MACHINE_ID }));
+    expect(unpinnedRevGw.gateWsCommand({ type: "owner:revocation_list", revocationList: crl } as HostCommand))
+      .toMatchObject({ ok: true, mode: "unpinned" });
 
     // Helper methods on pinned & unpinned gateways
     expect(store.hasValidLocalRevocationList(now)).toBe(true);

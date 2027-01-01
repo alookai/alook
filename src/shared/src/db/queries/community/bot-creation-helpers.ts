@@ -6,7 +6,7 @@ import type { Database } from "../..";
 import { communityBotSyntheticEmail } from "../../../constants";
 import { isUniqueConstraintError } from "../../../lib/db-errors";
 import type { ReasoningEffort } from "../../../runtime-config";
-import type { OwnerAuthEnvelope } from "../../../contracts/owner-auth-contract";
+import type { StoredBotProfileOwnerAuth } from "../../../contracts/owner-auth-contract";
 
 export class BotIdConflictError extends Error {
   readonly code = "BOT_ID_CONFLICT";
@@ -36,7 +36,7 @@ export type CreateBotInput = {
   modelName?: string | null;
   reasoningEffort?: ReasoningEffort | null;
   allowRemoteMachines?: boolean;
-  profileOwnerAuth?: OwnerAuthEnvelope | null;
+  profileOwnerAuth?: StoredBotProfileOwnerAuth | null;
 };
 
 /**
