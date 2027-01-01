@@ -785,14 +785,29 @@ describe("captureLocalSlidesPreview", () => {
       });
       capP1.ws.close();
 
-      // Server 500 catch guard when readStatic throws unexpectedly
+      // Server 500 catch guard + reserved "default" board slot when 4 custom boards exist at 0 default rows
       const { startLocalLivePageServer } = await import("./page-local-live");
       const errSrv = await startLocalLivePageServer(
         async () => { throw new Error("boom"); },
         { cspBase: "default-src 'self'" },
       );
       try {
-        expect((await fetch(`http://127.0.0.1:${errSrv.port}/`)).status).toBe(500);
+        const eb = `http://127.0.0.1:${errSrv.port}`;
+        expect((await fetch(`${eb}/`)).status).toBe(500);
+        for (const b of ["c1", "c2", "c3", "c4"]) {
+          expect((await fetch(`${eb}/_alook/live/scores`, {
+            method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "s" },
+            body: JSON.stringify({ board: b, score: 1 }),
+          })).status).toBe(200);
+        }
+        expect((await fetch(`${eb}/_alook/live/scores`, {
+          method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "s" },
+          body: JSON.stringify({ board: "c5_over", score: 1 }),
+        })).status).toBe(409);
+        expect((await fetch(`${eb}/_alook/live/scores`, {
+          method: "POST", headers: { "content-type": "application/json", "x-alook-vid": "s" },
+          body: JSON.stringify({ score: 50, name: "DefaultFirst" }),
+        })).status).toBe(200);
       } finally {
         await errSrv.close();
       }

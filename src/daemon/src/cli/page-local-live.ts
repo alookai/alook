@@ -144,8 +144,10 @@ export async function startLocalLivePageServer(
         const metaField = b.meta !== undefined && b.meta !== null ? { meta: b.meta } : {};
         if (!prev) {
           if (!existingBoard || existingBoard.size === 0) {
-            const activeBoards = [...scores.values()].filter((x) => x.size > 0).length;
-            if (activeBoards >= 5) return json(409, { error: "Board limit (5)", code: "SCORE_LIMIT" });
+            if (board !== "default") {
+              const customBoards = [...scores.entries()].filter(([k, v]) => k !== "default" && v.size > 0).length;
+              if (customBoards >= 4) return json(409, { error: "Board limit (5)", code: "SCORE_LIMIT" });
+            }
           } else if (existingBoard.size >= 100) {
             let lowKey: string | null = null, lowRow: ScoreRow | null = null;
             for (const [k, r] of existingBoard) {

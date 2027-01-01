@@ -264,8 +264,10 @@ export class PageLiveObject {
     if (!existing) {
       const boardCount = this.sql("SELECT COUNT(*) AS c FROM scores WHERE board = ?", board)[0]?.c ?? 0;
       if (boardCount === 0) {
-        const boards = this.sql("SELECT COUNT(DISTINCT board) AS c FROM scores")[0]?.c ?? 0;
-        if (boards >= LIM.scoreBoards) return errJson("Board limit (5)", 409, "SCORE_LIMIT");
+        if (board !== "default") {
+          const custom = this.sql("SELECT COUNT(DISTINCT board) AS c FROM scores WHERE board != 'default'")[0]?.c ?? 0;
+          if (custom >= LIM.scoreBoards - 1) return errJson("Board limit (5)", 409, "SCORE_LIMIT");
+        }
       } else if (boardCount >= LIM.scoresPerBoard) {
         const lowest = this.sql(
           "SELECT player_key, score FROM scores WHERE board = ? ORDER BY score ASC, updated_at DESC LIMIT 1",
@@ -273,8 +275,7 @@ export class PageLiveObject {
         )[0];
         if (lowest && body.score <= lowest.score) {
           return Response.json({
-            board, name, score: body.score,
-            ...(metaJson ? { meta: safeParse(metaJson) } : {}), updatedAt: now, improved: false,
+            board, ...fmtScore({ name, score: body.score, meta: metaJson, updated_at: now }), improved: false,
           });
         }
         if (lowest) this.sql("DELETE FROM scores WHERE board = ? AND player_key = ?", board, lowest.player_key);
@@ -365,7 +366,10 @@ export class PageLiveObject {
       this.ensureSchema();
       const q = this.consumeQuota(att.scope, "writes");
       if (!q.allowed) {
-        return safeSend(ws, { t: "error", code: "QUOTA_EXCEEDED", message: "Daily write quota exceeded" });
+        return safeSend(ws, {
+          t: "error", code: "QUOTA_EXCEEDED", message: "Daily write quota exceeded",
+          opensAt: q.opensAt, retryAfterSec: q.retryAfterSec,
+        });
       }
       const next = { ...this.readRoomState(att.roomId), ...f.patch }, nextJson = JSON.stringify(next);
       if (byteLen(nextJson) > LIM.roomState) return this.dropWs(ws, 1009, "State > 32 KiB");

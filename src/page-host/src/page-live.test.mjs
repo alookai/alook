@@ -584,6 +584,7 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     live.webSocketMessage(duelSocks[0], JSON.stringify({ t: "setState", patch: { blocked: true } }));
     expect(JSON.parse(duelSocks[0].sent.at(-1))).toEqual({
       t: "error", code: "QUOTA_EXCEEDED", message: "Daily write quota exceeded",
+      opensAt: expect.any(String), retryAfterSec: expect.any(Number),
     });
     expect(duelSocks[0].closed).toBeNull();
     expect(h.db.prepare("SELECT state FROM rooms WHERE room_id = 'duel'").get()).toEqual(stateRowsBefore);
@@ -827,13 +828,17 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     expect(highWin).toMatchObject({ board: "default", name: "Champ", score: 250, improved: true });
     expect(db.prepare("SELECT COUNT(*) AS c FROM scores WHERE board = 'default'").get().c).toBe(100);
     expect(db.prepare("SELECT 1 FROM scores WHERE player_key = 'pk_0'").get()).toBeUndefined();
-    // 5 distinct boards cap out at 409 SCORE_LIMIT on a 6th board without starving "default"
-    for (const b of ["b1", "b2", "b3", "b4"]) ins.run(b, "seed", "Seed", 1, 1);
-    const sixthBoard = await postScore(mHdr, { board: "b5_overflow", score: 999 });
-    expect(sixthBoard.status).toBe(409);
-    expect(await sixthBoard.json()).toMatchObject({ code: "SCORE_LIMIT" });
-    // Existing player on full "default" board still updates personal best
+    // Existing player on full 100-row "default" board still updates personal best
     expect((await postScore(mHdr, { score: 200, name: "Alice" })).status).toBe(200);
+    // 4 custom boards + reserved "default" slot: 4 custom succeed (200), 5th fails (409), "default" at 0 rows succeeds
+    db.exec("DELETE FROM scores");
+    for (const b of ["c1", "c2", "c3", "c4"]) {
+      expect((await postScore(mHdr, { board: b, score: 1 })).status).toBe(200);
+    }
+    const fifthCustom = await postScore(mHdr, { board: "c5_overflow", score: 999 });
+    expect(fifthCustom.status).toBe(409);
+    expect(await fifthCustom.json()).toMatchObject({ code: "SCORE_LIMIT" });
+    expect((await postScore(mHdr, { score: 50, name: "FirstDefault" })).status).toBe(200);
 
     // Staged import + manifest commit preserves type: "game"
     const stagedGame = await (await api(`/alook/import/${aid}`, {
@@ -980,7 +985,7 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     // Permanent disconnect (4003) emits { type: "closed", code, reason }
     sdkSockets[1].emit("close", { code: 4003, reason: "Public sharing revoked" });
     expect(roomEvents.at(-1)).toEqual({ type: "closed", code: 4003, reason: "Public sharing revoked" });
-    // P2-1: ROOM_FULL (4005) & ROOM_LIMIT (4006) reject cleanly with 0 live.ticket refresh retries
+    // P2-1: ROOM_FULL (4005), ROOM_LIMIT (4006), & QUOTA_EXCEEDED (4002) reject cleanly with 0 ticket retries
     const ticketsBeforeCap = ticketSeq;
     nextClose = {
       code: 4005, reason: "Room is full", frame: { t: "error", code: "ROOM_FULL", message: "Room is full" },
@@ -991,6 +996,13 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     nextClose = { code: 4006, reason: "Active room limit (8)" };
     await expect(win.alook.room.join({ room: "over" })).rejects.toMatchObject({
       code: "ROOM_LIMIT", message: "Active room limit (8)",
+    });
+    nextClose = {
+      code: 4002, reason: "2027-01-02T00:00:00.000Z",
+      frame: { t: "quota", code: "QUOTA_EXCEEDED", opensAt: "2027-01-02T00:00:00.000Z", retryAfterSec: 42 },
+    };
+    await expect(win.alook.room.join({ room: "quota" })).rejects.toMatchObject({
+      code: "QUOTA_EXCEEDED", opensAt: "2027-01-02T00:00:00.000Z", retryAfterSec: 42,
     });
     expect(ticketSeq).toBe(ticketsBeforeCap);
     // Concurrent join() + leave() while ticket is pending opens 0 new sockets

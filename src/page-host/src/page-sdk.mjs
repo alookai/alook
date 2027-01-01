@@ -176,7 +176,7 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
             var p = m.t === "msg"
               ? { type: "msg", roomId: m.roomId, from: m.from, event: m.type, payload: m.payload }
               : Object.assign({ type: m.t }, m);
-            if (m.t === "error" && !settled) lastErr = m;
+            if ((m.t === "error" || m.t === "quota") && !settled) lastErr = m;
             if (m.t === "welcome" && !settled) {
               settled = true;
               resolve({ roomId: m.roomId, playerId: m.playerId, hostId: m.hostId, players: m.players, state: m.state });
@@ -194,7 +194,11 @@ export const ALOOK_PAGE_SDK_JS = `(function(){
             var code = (lastErr && lastErr.code)
               || (c === 4002 ? "QUOTA_EXCEEDED" : c === 4005 ? "ROOM_FULL" : c === 4006 ? "ROOM_LIMIT" : "ROOM_CLOSED");
             var msg = (lastErr && lastErr.message) || (ev && ev.reason) || ("Closed " + c);
-            reject(makeErr({ code: code, message: msg }));
+            reject(makeErr({
+              code: code, message: msg,
+              opensAt: lastErr ? lastErr.opensAt : undefined,
+              retryAfterSec: lastErr ? lastErr.retryAfterSec : undefined,
+            }));
             return false;
           },
           onDrop: function(c, ev) {
