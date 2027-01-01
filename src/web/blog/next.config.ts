@@ -1,5 +1,6 @@
 import createMDX from "@next/mdx";
 import type { NextConfig } from "next";
+import { PHASE_TEST } from "next/constants";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -26,9 +27,13 @@ const nextConfig: NextConfig = {
 	},
 };
 
-export default async function blogConfig() {
-	const { prepareBlogImages } = createRequire(path.resolve(__dirname, "next.config.ts"))("./scripts/prepare-images.mjs");
-	await prepareBlogImages(__dirname);
+export default async function blogConfig(phase?: string) {
+	if (phase !== PHASE_TEST) {
+		const { prepareBlogImages } = createRequire(path.resolve(__dirname, "next.config.ts"))(
+			"./scripts/prepare-images.mjs",
+		);
+		await prepareBlogImages(__dirname);
+	}
 	const imageManifestHash = createHash("sha256")
 		.update(readFileSync(path.resolve(__dirname, "src/lib/blog/image-assets.json")))
 		.digest("hex")
