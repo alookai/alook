@@ -72,6 +72,7 @@ export const communityContentAccessKinds = {
   "community:owner.security_block": "control",
   "community:owner.security_blocks_cleared": "control",
   "community:owner.security_changed": "control",
+  "community:user.feedback_reply": "control",
   "community:channel_pin.changed": "control",
 } as const satisfies Record<CommunityWsEvent["type"], AccessKind>
 

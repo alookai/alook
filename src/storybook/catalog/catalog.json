@@ -8505,6 +8505,7 @@
       "application": "Web",
       "candidates": [
         "FeedbackRailTrigger",
+        "FeedbackRailTriggerLive",
         "FeedbackRailTriggerView",
         "LazyFeedbackPopover"
       ],
@@ -16512,6 +16513,30 @@
       "id": "web-business-server-rail-zen-feedback--mobile-dark",
       "title": "Web/Business/Server Rail Zen Feedback",
       "name": "Mobile Dark",
+      "source": "src/storybook/stories/business/rail-zen-feedback.stories.tsx"
+    },
+    {
+      "id": "web-business-server-rail-zen-feedback--reply-desktop-light",
+      "title": "Web/Business/Server Rail Zen Feedback",
+      "name": "Reply Desktop Light",
+      "source": "src/storybook/stories/business/rail-zen-feedback.stories.tsx"
+    },
+    {
+      "id": "web-business-server-rail-zen-feedback--reply-desktop-dark",
+      "title": "Web/Business/Server Rail Zen Feedback",
+      "name": "Reply Desktop Dark",
+      "source": "src/storybook/stories/business/rail-zen-feedback.stories.tsx"
+    },
+    {
+      "id": "web-business-server-rail-zen-feedback--reply-mobile-light",
+      "title": "Web/Business/Server Rail Zen Feedback",
+      "name": "Reply Mobile Light",
+      "source": "src/storybook/stories/business/rail-zen-feedback.stories.tsx"
+    },
+    {
+      "id": "web-business-server-rail-zen-feedback--reply-mobile-dark",
+      "title": "Web/Business/Server Rail Zen Feedback",
+      "name": "Reply Mobile Dark",
       "source": "src/storybook/stories/business/rail-zen-feedback.stories.tsx"
     },
     {

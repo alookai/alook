@@ -39,6 +39,7 @@ export interface ApiEnv {
   DEV_QUEUE_WORKER_URL?: string
   DEV_EMAIL_WORKER_URL?: string
   ALOOK_INTERNAL_TOKEN?: string
+  ALOOK_OPS_FEEDBACK_TOKEN?: string
   NODE_ENV?: string
   ENVIRONMENT?: string
   ALOOK_SELF_HOSTED?: string

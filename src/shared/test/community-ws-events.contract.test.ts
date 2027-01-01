@@ -70,8 +70,8 @@ describe("Community browser event runtime contract", () => {
   const fixtures = Object.values(communityWsEventFixtures)
   const names = Object.values(WS_EVENTS).sort()
 
-  it("locks the exact 68-event inventory", () => {
-    expect(names).toHaveLength(68)
+  it("locks the exact 69-event inventory", () => {
+    expect(names).toHaveLength(69)
     expect(Object.keys(communityWsEventFixtures).sort()).toEqual(names)
     expect(Object.keys(requiredFixturePaths).sort()).toEqual(names)
   })
@@ -355,10 +355,11 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // retired community:page.state_updated has zero producer once PUT /:id/state is removed,
 // standalone owner-only community:owner.security_{blocks_snapshot,block,blocks_cleared,changed}
 // are purely additive under v26 (zero N-1 producer, harmlessly dropped by unrefreshed v26 browser tabs),
-// and additive provider "gmail" on community:bot.im_status deploys ws-do + web before daemon (zero N-1 emitter).
+// additive provider "gmail" on community:bot.im_status deploys ws-do + web before daemon (zero N-1 emitter),
+// and standalone human-only community:user.feedback_reply is purely additive under v26 (zero N-1 producer).
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "a6df3ca59184f65d8d6e261997f48d20ebfcba07990a4aced8d321daf025da7b",
+  fingerprint: "7c378f90279f904affd468c544f0607f876012a4210e2cb625bc357202ad3bd1",
 } as const
 
 function assertCommunityWsContractLock(
@@ -636,6 +637,7 @@ it("keeps standalone owner security block events N<->N+1 rolling-safe under v26"
     WS_EVENTS.OWNER_SECURITY_BLOCK,
     WS_EVENTS.OWNER_SECURITY_BLOCKS_CLEARED,
     WS_EVENTS.OWNER_SECURITY_CHANGED,
+    WS_EVENTS.USER_FEEDBACK_REPLY,
   ] as const) {
     const fixture = communityWsEventFixtures[type]
     const encoded = encodeCommunityBrowserEvent(fixture)

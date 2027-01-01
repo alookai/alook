@@ -1,6 +1,7 @@
 "use client"
 
-import { useEffect, type RefObject } from "react"
+import { useCallback, useEffect, type RefObject } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   community_shell_feedback_error_fallback,
 } from "#paraglide/messages/community_shell_feedback_error_fallback"
@@ -10,14 +11,16 @@ import {
 import {
   community_shell_feedback_error_too_long,
 } from "#paraglide/messages/community_shell_feedback_error_too_long"
-import { USER_FEEDBACK_MAX_BYTES } from "@alook/shared"
+import { USER_FEEDBACK_MAX_BYTES, type UserFeedbackReply } from "@alook/shared"
 import { webInternalTransport } from "@/lib/alook-sdk"
 import {
   analyticsNowMs,
   classifyOperationError,
   trackAnalyticsEvent,
 } from "@/lib/analytics-foundation"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { ApiError, getErrorMessage, type FeatureErrorMap } from "@/lib/errors"
+import { communityKeys } from "@/lib/query-keys"
 
 export type FeedbackChargeTier = 0 | 1 | 2 | 3
 
@@ -70,6 +73,28 @@ export function trackFeedbackOpened(): void {
   })
 }
 
+function trackFeedbackReplyRead(): void {
+  try {
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name: "feedback.reply_read",
+      surface: "server_rail",
+      target: "user_feedback",
+    })
+  } catch {}
+}
+
+function trackFeedbackReplyDismiss(): void {
+  try {
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name: "feedback.reply_dismiss",
+      surface: "server_rail",
+      target: "user_feedback",
+    })
+  } catch {}
+}
+
 type SubmitOutcome = "ok" | ReturnType<typeof classifyOperationError>["outcome"]
 
 function trackFeedbackSubmit(startedAt: number, outcome: SubmitOutcome, errorCode?: string): void {
@@ -118,4 +143,51 @@ export function submitUserFeedbackInBackground({
       toastFeedbackError(resolveFeedbackErrorMessage(error))
     },
   )
+}
+
+export function useLatestUserFeedbackReply(enabled = true) {
+  const registry = useOptionalCommunityDbRegistry()
+  const queryClient = useQueryClient()
+  const active = Boolean(enabled && registry?.accountId)
+
+  const query = useQuery<{ reply: UserFeedbackReply | null }>({
+    enabled: active,
+    queryKey: communityKeys.userFeedbackLatestReply(),
+    queryFn: async ({ signal }) => {
+      const result = await webInternalTransport.getLatestUserFeedbackReply({ signal })
+      return result ?? { reply: null }
+    },
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  })
+
+  const markRead = useCallback((id: string) => {
+    const key = communityKeys.userFeedbackLatestReply()
+    queryClient.setQueryData<{ reply: UserFeedbackReply | null }>(key, (prev) =>
+      prev?.reply && prev.reply.id === id ? { reply: { ...prev.reply, unread: false } } : prev,
+    )
+    trackFeedbackReplyRead()
+    void webInternalTransport.markUserFeedbackReplyRead({ id }).catch(() => undefined)
+  }, [queryClient])
+
+  const dismiss = useCallback((id: string) => {
+    const key = communityKeys.userFeedbackLatestReply()
+    const previous = queryClient.getQueryData<{ reply: UserFeedbackReply | null }>(key)
+    queryClient.setQueryData<{ reply: UserFeedbackReply | null }>(key, { reply: null })
+    trackFeedbackReplyDismiss()
+    void webInternalTransport.dismissUserFeedbackReply({ id }).catch((error: unknown) => {
+      queryClient.setQueryData<{ reply: UserFeedbackReply | null }>(key, (current) =>
+        current?.reply ? current : previous,
+      )
+      toastFeedbackError(resolveFeedbackErrorMessage(error))
+    })
+  }, [queryClient])
+
+  return {
+    latestReply: active ? (query.data?.reply ?? null) : null,
+    markRead,
+    dismiss,
+  }
 }

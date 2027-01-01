@@ -52,6 +52,9 @@ const m = vi.hoisted(() => ({
   timeoutPendingDiagnosticReport: vi.fn(),
   submitFeedback: vi.fn(),
   submitUserFeedback: vi.fn(),
+  getLatestUserFeedbackReply: vi.fn(),
+  markUserFeedbackReplyRead: vi.fn(),
+  dismissUserFeedbackReply: vi.fn(),
   authenticateSdkAccessCode: vi.fn(),
   listMemberUserIds: vi.fn(),
   batchResolveRefContainersAndTopLevelChannels: vi.fn(),
@@ -140,6 +143,9 @@ vi.mock("@alook/shared/db", () =>
     communityFeedback: {
       submitFeedback: m.submitFeedback,
       submitUserFeedback: m.submitUserFeedback,
+      getLatestUserFeedbackReply: m.getLatestUserFeedbackReply,
+      markUserFeedbackReplyRead: m.markUserFeedbackReplyRead,
+      dismissUserFeedbackReply: m.dismissUserFeedbackReply,
     },
     automation: {
       authenticateSdkAccessCode: m.authenticateSdkAccessCode,
@@ -917,5 +923,68 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
     await expect(expiredMissingDiag.json()).resolves.toMatchObject({
       error: { domainCode: "diagnostic_report_not_found" },
     })
+  })
+
+  it("handles human-only user feedback reply read, latest lookup, and dismiss routes", async () => {
+    const env = makeEnv()
+
+    // Bots are rejected with 403 across all human feedback reply routes
+    expect((await req.bot("GET", "/api/community/platform/user-feedback/latest-reply", { env })).status).toBe(403)
+    expect((await req.bot("POST", "/api/community/platform/user-feedback/reply-read", {
+      body: { id: "fb_1" },
+      env,
+    })).status).toBe(403)
+    expect((await req.bot("POST", "/api/community/platform/user-feedback/reply-dismiss", {
+      body: { id: "fb_1" },
+      env,
+    })).status).toBe(403)
+
+    // GET latest-reply uses read replica DB and returns Cache-Control: no-store
+    const reply = {
+      id: "fb_1",
+      feedbackText: "Add search in thread",
+      replyText: "Shipped in v27.1!",
+      repliedAt: "2027-01-01T12:00:00.000Z",
+      unread: true,
+    }
+    m.getLatestUserFeedbackReply.mockResolvedValueOnce(reply)
+    const latestRes = await req.human("GET", "/api/community/platform/user-feedback/latest-reply", { env })
+    expect(latestRes.status).toBe(200)
+    expect(latestRes.headers.get("Cache-Control")).toContain("no-store")
+    await expect(latestRes.json()).resolves.toEqual({ reply })
+    expect(m.getLatestUserFeedbackReply).toHaveBeenCalledWith({ kind: "read-db" }, "u_alice")
+
+    // Invalid & oversized reply-read / reply-dismiss payloads rejected
+    expect((await req.human("POST", "/api/community/platform/user-feedback/reply-read", {
+      body: { id: "" },
+      env,
+    })).status).toBe(400)
+    expect((await req.human("POST", "/api/community/platform/user-feedback/reply-read", {
+      rawBody: "x".repeat(600),
+      env,
+    })).status).toBe(413)
+    expect((await req.human("POST", "/api/community/platform/user-feedback/reply-dismiss", {
+      body: { id: "fb_1", extra: true },
+      env,
+    })).status).toBe(400)
+
+    // Valid reply-read and reply-dismiss scope strictly to gate.human.userId on primary DB
+    m.markUserFeedbackReplyRead.mockResolvedValueOnce({ updated: true })
+    const readRes = await req.human("POST", "/api/community/platform/user-feedback/reply-read", {
+      body: { id: "fb_1" },
+      env,
+    })
+    expect(readRes.status).toBe(200)
+    await expect(readRes.json()).resolves.toEqual({ ok: true, updated: true })
+    expect(m.markUserFeedbackReplyRead).toHaveBeenCalledWith({ kind: "primary-db" }, "u_alice", "fb_1")
+
+    m.dismissUserFeedbackReply.mockResolvedValueOnce({ updated: true })
+    const dismissRes = await req.human("POST", "/api/community/platform/user-feedback/reply-dismiss", {
+      body: { id: "fb_1" },
+      env,
+    })
+    expect(dismissRes.status).toBe(200)
+    await expect(dismissRes.json()).resolves.toEqual({ ok: true, updated: true })
+    expect(m.dismissUserFeedbackReply).toHaveBeenCalledWith({ kind: "primary-db" }, "u_alice", "fb_1")
   })
 })

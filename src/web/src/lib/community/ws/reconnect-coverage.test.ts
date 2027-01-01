@@ -170,6 +170,7 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
   botImQrStatus: () => communityKeys.botImQrStatus("bot_1", "tr_1"),
   botNotificationSetting: () => communityKeys.botNotificationSetting("bot_1", "server", "srv_b"),
   profile: () => communityKeys.profile("peer_1"),
+  userFeedbackLatestReply: () => communityKeys.userFeedbackLatestReply(),
 }
 
 // Keys intentionally excluded from generic invalidation because they are

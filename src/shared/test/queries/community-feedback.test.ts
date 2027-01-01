@@ -3,8 +3,20 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../../src/db";
-import { submitFeedback, submitUserFeedback } from "../../src/db/queries/community/feedback";
-import { BotFeedbackSchema, UserFeedbackSchema } from "../../src/community/feedback";
+import {
+  dismissUserFeedbackReply,
+  getLatestUserFeedbackReply,
+  listUserFeedbackForOps,
+  markUserFeedbackReplyRead,
+  replyToUserFeedback,
+  submitFeedback,
+  submitUserFeedback,
+} from "../../src/db/queries/community/feedback";
+import {
+  BotFeedbackSchema,
+  UserFeedbackReplySchema,
+  UserFeedbackSchema,
+} from "../../src/community/feedback";
 
 const botMigration = readFileSync(
   new URL("../../../web/migrations/0116_community_bot_feedback.sql", import.meta.url),
@@ -12,6 +24,10 @@ const botMigration = readFileSync(
 );
 const userMigration = readFileSync(
   new URL("../../../web/migrations/0184_community_user_feedback.sql", import.meta.url),
+  "utf8",
+);
+const userReplyMigration = readFileSync(
+  new URL("../../../web/migrations/0193_community_user_feedback_reply.sql", import.meta.url),
   "utf8",
 );
 
@@ -81,6 +97,7 @@ describe("user feedback migration, validation and persistence", () => {
     sqlite.pragma("foreign_keys = ON");
     sqlite.exec("CREATE TABLE user (id TEXT PRIMARY KEY); INSERT INTO user VALUES ('human');");
     sqlite.exec(userMigration);
+    sqlite.exec(userReplyMigration);
     queries = [];
     db = drizzle(sqlite, {
       logger: { logQuery(sql, params) { queries.push({ sql, params }); } },
@@ -103,6 +120,10 @@ describe("user feedback migration, validation and persistence", () => {
       user_id: "human",
       text,
       created_at: result.createdAt,
+      reply_text: null,
+      replied_at: null,
+      reply_read_at: null,
+      reply_dismissed_at: null,
     });
   });
   it("rejects blank, oversized Unicode and injected identity fields without writing", async () => {
@@ -120,7 +141,9 @@ describe("user feedback migration, validation and persistence", () => {
     expect(sqlite.prepare("SELECT count(*) AS n FROM community_user_feedback").get()).toEqual({ n: 0 });
   });
   it("enforces migration byte constraint, FK, and ON DELETE CASCADE", async () => {
-    const insert = sqlite.prepare("INSERT INTO community_user_feedback VALUES (?, ?, ?, ?)");
+    const insert = sqlite.prepare(
+      "INSERT INTO community_user_feedback (id, user_id, text, created_at) VALUES (?, ?, ?, ?)",
+    );
     expect(() => insert.run("too-big", "human", "😀".repeat(2561), "now")).toThrow(/CHECK/);
     expect(() => insert.run("empty", "human", "", "now")).toThrow(/CHECK/);
     expect(() => insert.run("unknown", "missing-user", "feedback", "now")).toThrow(/FOREIGN KEY/);
@@ -129,5 +152,100 @@ describe("user feedback migration, validation and persistence", () => {
     expect(sqlite.prepare("SELECT count(*) AS n FROM community_user_feedback").get()).toEqual({ n: 1 });
     sqlite.exec("DELETE FROM user WHERE id = 'human'");
     expect(sqlite.prepare("SELECT count(*) AS n FROM community_user_feedback").get()).toEqual({ n: 0 });
+  });
+});
+
+describe("user feedback team reply migration, ops listing, read/dismiss and isolation", () => {
+  let sqlite: Sqlite.Database;
+  let db: Database;
+
+  beforeEach(() => {
+    sqlite = new Sqlite(":memory:");
+    sqlite.pragma("foreign_keys = ON");
+    sqlite.exec(
+      "CREATE TABLE user (id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', discriminator TEXT NOT NULL DEFAULT '0000');"
+      + "INSERT INTO user VALUES ('u_alice', 'Alice', '1001'), ('u_bob', 'Bob', '2002');",
+    );
+    sqlite.exec(userMigration);
+    sqlite.exec(userReplyMigration);
+    db = drizzle(sqlite) as unknown as Database;
+  });
+  afterEach(() => sqlite.close());
+
+  it("supports ops list, reply, latest reply lookup, read/dismiss, cross-user isolation, and re-reply reset", async () => {
+    await submitUserFeedback(db, "u_alice", { text: "Please add thread search" });
+    await submitUserFeedback(db, "u_bob", { text: "Dark mode feels crisp" });
+
+    expect(await getLatestUserFeedbackReply(db, "u_alice")).toBeNull();
+
+    const allItems = await listUserFeedbackForOps(db, { limit: 20 });
+    expect(allItems).toHaveLength(2);
+    const aliceRow = allItems.find((item) => item.userId === "u_alice")!;
+    expect(aliceRow.handle).toBe("Alice#1001");
+    expect(aliceRow.replyText).toBeNull();
+
+    expect(await replyToUserFeedback(db, "missing-id", { text: "Hi" })).toBeNull();
+
+    const replied = await replyToUserFeedback(db, aliceRow.id, { text: "  Shipped in v27.1!  " });
+    expect(replied).toMatchObject({
+      id: aliceRow.id,
+      userId: "u_alice",
+      text: "Please add thread search",
+      replyText: "Shipped in v27.1!",
+    });
+
+    const unrepliedOnly = await listUserFeedbackForOps(db, { unrepliedOnly: true, limit: 20 });
+    expect(unrepliedOnly.map((item) => item.userId)).toEqual(["u_bob"]);
+
+    // Alice sees unread reply; Bob sees nothing (strict user isolation)
+    expect(await getLatestUserFeedbackReply(db, "u_alice")).toEqual({
+      id: aliceRow.id,
+      feedbackText: "Please add thread search",
+      replyText: "Shipped in v27.1!",
+      repliedAt: replied!.repliedAt,
+      unread: true,
+    });
+    expect(await getLatestUserFeedbackReply(db, "u_bob")).toBeNull();
+
+    // Cross-user IDOR attempt by Bob cannot read or dismiss Alice's reply
+    expect(await markUserFeedbackReplyRead(db, "u_bob", aliceRow.id)).toEqual({ updated: false });
+    expect(await dismissUserFeedbackReply(db, "u_bob", aliceRow.id)).toEqual({ updated: false });
+    expect((await getLatestUserFeedbackReply(db, "u_alice"))?.unread).toBe(true);
+
+    // Alice marks read -> unread becomes false, second call is idempotent
+    expect(await markUserFeedbackReplyRead(db, "u_alice", aliceRow.id)).toEqual({ updated: true });
+    expect(await markUserFeedbackReplyRead(db, "u_alice", aliceRow.id)).toEqual({ updated: false });
+    expect((await getLatestUserFeedbackReply(db, "u_alice"))?.unread).toBe(false);
+
+    // Alice dismisses -> latest reply disappears
+    expect(await dismissUserFeedbackReply(db, "u_alice", aliceRow.id)).toEqual({ updated: true });
+    expect(await getLatestUserFeedbackReply(db, "u_alice")).toBeNull();
+
+    // Follow-up team reply on same feedback resets read + dismissed flags cleanly
+    const reReplied = await replyToUserFeedback(db, aliceRow.id, { text: "Also added mobile shortcut!" });
+    expect(await getLatestUserFeedbackReply(db, "u_alice")).toEqual({
+      id: aliceRow.id,
+      feedbackText: "Please add thread search",
+      replyText: "Also added mobile shortcut!",
+      repliedAt: reReplied!.repliedAt,
+      unread: true,
+    });
+  });
+
+  it("enforces reply byte limits in both Zod validation and SQLite CHECK constraint", async () => {
+    expect(UserFeedbackReplySchema.safeParse({ text: "   \n\t " }).success).toBe(false);
+    expect(UserFeedbackReplySchema.safeParse({ text: "a".repeat(10241) }).success).toBe(false);
+    expect(UserFeedbackReplySchema.safeParse({ text: "ok", extra: 1 }).success).toBe(false);
+
+    await submitUserFeedback(db, "u_alice", { text: "Check limit" });
+    const [row] = await listUserFeedbackForOps(db, { limit: 5 });
+    expect(() =>
+      sqlite.prepare("UPDATE community_user_feedback SET reply_text = ? WHERE id = ?")
+        .run("😀".repeat(2561), row!.id),
+    ).toThrow(/CHECK/);
+    expect(() =>
+      sqlite.prepare("UPDATE community_user_feedback SET reply_text = '' WHERE id = ?")
+        .run(row!.id),
+    ).toThrow(/CHECK/);
   });
 });

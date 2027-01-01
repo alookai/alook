@@ -7,6 +7,7 @@ import {
   RecordUserAttributionSchema,
   USER_FEEDBACK_BODY_MAX_BYTES,
   USER_FEEDBACK_MAX_BYTES,
+  UserFeedbackReplyIdSchema,
   UserFeedbackSchema,
   readBoundedJsonRequest,
   type BotFeedbackInput,
@@ -327,4 +328,74 @@ export const platformRoutes = new Hono<AppEnv>().post(
     )
     return c.json({ kind: "user_feedback", createdAt: result.createdAt }, 201)
   },
+).get(
+  "/user-feedback/latest-reply",
+  requireCommunityActor(),
+  async (c) => {
+    const gate = requireHumanActor(c.get("actor")!)
+    if (!gate.ok) return gate.response
+
+    const reply = await queries.communityFeedback.getLatestUserFeedbackReply(
+      getDb(c.env.DB),
+      gate.human.userId,
+    )
+    return Response.json({ reply }, { status: 200, headers: { "Cache-Control": "no-store" } })
+  },
+).post(
+  "/user-feedback/reply-read",
+  requireCommunityActor(),
+  async (c) => {
+    const gate = requireHumanActor(c.get("actor")!)
+    if (!gate.ok) return gate.response
+
+    const parsed = await parseFeedbackReplyIdBody(c.req.raw)
+    if (!parsed.ok) return parsed.response
+
+    const result = await queries.communityFeedback.markUserFeedbackReplyRead(
+      getPrimaryDb(c.env.DB),
+      gate.human.userId,
+      parsed.id,
+    )
+    return c.json({ ok: true, updated: result.updated }, 200)
+  },
+).post(
+  "/user-feedback/reply-dismiss",
+  requireCommunityActor(),
+  async (c) => {
+    const gate = requireHumanActor(c.get("actor")!)
+    if (!gate.ok) return gate.response
+
+    const parsed = await parseFeedbackReplyIdBody(c.req.raw)
+    if (!parsed.ok) return parsed.response
+
+    const result = await queries.communityFeedback.dismissUserFeedbackReply(
+      getPrimaryDb(c.env.DB),
+      gate.human.userId,
+      parsed.id,
+    )
+    return c.json({ ok: true, updated: result.updated }, 200)
+  },
 )
+
+async function parseFeedbackReplyIdBody(
+  request: Request,
+): Promise<{ ok: true; id: string } | { ok: false; response: Response }> {
+  const raw = await readBoundedJsonRequest(request, 512)
+  if (!raw.ok) {
+    return {
+      ok: false,
+      response: Response.json(
+        { error: "Invalid feedback reply id" },
+        { status: raw.reason === "oversized" ? 413 : 400 },
+      ),
+    }
+  }
+  const parsed = UserFeedbackReplyIdSchema.safeParse(raw.value)
+  if (!parsed.success) {
+    return {
+      ok: false,
+      response: Response.json({ error: "Invalid feedback reply id" }, { status: 400 }),
+    }
+  }
+  return { ok: true, id: parsed.data.id }
+}

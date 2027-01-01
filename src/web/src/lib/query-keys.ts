@@ -203,6 +203,10 @@ export const communityKeys = {
   // ── Personal Memes / Stickers ───────────────────────────────────────────
   memes: () =>
     [...communityKeys.all, "memes"] as const,
+
+  // ── User Feedback Reply ─────────────────────────────────────────────────
+  userFeedbackLatestReply: () =>
+    [...communityKeys.all, "user-feedback", "latest-reply"] as const,
 } as const
 
 const reservedServerIdSegments = new Set<string>([

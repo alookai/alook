@@ -58,7 +58,7 @@ describe("CommunityChannelDelete post-unit address contract", () => {
 
 describe("isCommunityEventType", () => {
   it("accepts every exact event declared by WS_EVENTS", () => {
-    expect(Object.values(WS_EVENTS)).toHaveLength(68);
+    expect(Object.values(WS_EVENTS)).toHaveLength(69);
     for (const type of Object.values(WS_EVENTS)) {
       expect(isCommunityEventType(type)).toBe(true);
     }
