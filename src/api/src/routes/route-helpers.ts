@@ -70,16 +70,6 @@ export function tryGetExecutionCtx(c: Context<AppEnv>): ApiExecutionContextLike 
   }
 }
 
-export function rateLimitExceededResponse(
-  retryAfterSec: number,
-  error = "rate limited",
-  headers?: HeadersInit,
-): Response {
-  const next = new Headers(headers)
-  next.set("Retry-After", String(retryAfterSec))
-  return apiErrorResponse(429, "rate_limited", error, undefined, next)
-}
-
 export async function parseJsonBody<T = Record<string, unknown>>(
   req: Request,
   errorMessage = "invalid request body",
