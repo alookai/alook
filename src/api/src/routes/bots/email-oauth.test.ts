@@ -23,7 +23,7 @@ vi.mock("../../middleware/auth", () => ({
   },
 }));
 
-vi.mock("../../services/db", () => ({ getPrimaryDb: () => ({}) }));
+vi.mock("../../services/db", () => ({ getDb: () => ({}), getPrimaryDb: () => ({}) }));
 
 vi.mock("@alook/shared/db", () => ({
   queries: {

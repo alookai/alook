@@ -1308,8 +1308,10 @@ describe("on-demand model discovery dispatch", () => {
       })
       getWebSockets.mockReturnValue([nMinus1])
 
-      const omitAuth = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) =>
-        z.strictObject(schema.omit({ ownerAuth: true } as never).shape)
+      const omitAuth = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) => {
+        const { ownerAuth: _omit, ...rest } = schema.shape
+        return z.strictObject(rest)
+      }
 
       const dispatches: Array<[string, Record<string, unknown>, z.ZodType]> = [
         [

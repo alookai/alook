@@ -15,7 +15,7 @@ import {
   decryptBotWebhookSecret,
   encryptBotWebhookSecret,
 } from "../../services/bot-webhook-crypto"
-import { getPrimaryDb } from "../../services/db"
+import { getDb, getPrimaryDb } from "../../services/db"
 import { checkRateLimit } from "../../services/rate-limit"
 import type { ApiEnv, AppEnv } from "../../types"
 
@@ -118,10 +118,9 @@ async function postGoogleToken(tokenUrl: string, params: Record<string, string>)
 }
 
 async function verifyOwnedGmailTrigger(
-  env: ApiEnv,
+  db: ReturnType<typeof getDb>,
   opts: { userId: string; botId: string; triggerId: string; machineId?: string; activeOnly?: boolean },
 ): Promise<"ok" | "bot_missing" | "trigger_missing"> {
-  const db = getPrimaryDb(env.DB)
   const bot = await queries.communityBot.getBotOwnedBy(db, opts.botId, opts.userId)
   if (!bot || (opts.machineId && bot.machineId !== opts.machineId)) return "bot_missing"
   const trigger = await queries.communityBotWebhook.getBotWebhookById(db, opts.userId, opts.botId, opts.triggerId)
@@ -170,7 +169,9 @@ export function createEmailOAuthRoutes(opts?: { urls?: GmailOAuthUrls }) {
       if (!botId || !webhookId || !intent.success) {
         return errTo("invalid_request")
       }
-      const owned = await verifyOwnedGmailTrigger(c.env, { userId, botId, triggerId: webhookId, activeOnly: true })
+      const owned = await verifyOwnedGmailTrigger(getDb(c.env.DB), {
+        userId, botId, triggerId: webhookId, activeOnly: true,
+      })
       if (owned !== "ok") {
         return errTo(owned === "bot_missing" ? "bot_not_found" : "trigger_not_found")
       }
@@ -258,7 +259,7 @@ export function createEmailOAuthRoutes(opts?: { urls?: GmailOAuthUrls }) {
           !bounded.ok && bounded.reason === "oversized" ? 413 : 400,
         )
       }
-      const owned = await verifyOwnedGmailTrigger(c.env, {
+      const owned = await verifyOwnedGmailTrigger(getPrimaryDb(c.env.DB), {
         userId: daemon.userId, botId: parsed.data.botId, triggerId: parsed.data.triggerId,
         machineId: daemon.machineId, activeOnly: true,
       })

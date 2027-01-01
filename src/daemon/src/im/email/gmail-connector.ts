@@ -778,6 +778,7 @@ export class GmailConnector {
     input: GmailOutboundBody, opts?: { isWriteAlive?: () => boolean },
   ): Promise<{ draftId: string; accountEmail: string }> {
     const { creds, isWriteAlive } = this.requireOutbound(opts);
+    if (!isWriteAlive()) throw createEmailFencedError();
     if (creds.authType === "oauth") {
       const { id } = await this.writeOAuthRaw("draft", input, creds, isWriteAlive);
       return { draftId: id, accountEmail: creds.accountEmail };
@@ -799,6 +800,7 @@ export class GmailConnector {
     input: GmailOutboundBody, opts?: { isWriteAlive?: () => boolean },
   ): Promise<{ messageId: string; accountEmail: string }> {
     const { creds, isWriteAlive } = this.requireOutbound(opts);
+    if (!isWriteAlive()) throw createEmailFencedError();
     if (creds.authType === "oauth") {
       const { id, messageId } = await this.writeOAuthRaw("send", input, creds, isWriteAlive);
       if (!this.stopped) this.store.recordSentMessageId(messageId);
