@@ -12,6 +12,7 @@ vi.mock("@/components/ui/popover", () => ({
     popoverPropsSpy(props)
     return createElement("div", null, children)
   },
+  PopoverLayerProvider: ({ children }: { children: ReactNode }) => children,
   PopoverPortal: ({ children }: { children: ReactNode }) => createElement("div", null, children),
   PopoverPositioner: ({ children, ...props }: { children: ReactNode } & Record<string, unknown>) => {
     positionerPropsSpy(props)
@@ -323,5 +324,46 @@ describe("UserBarPopover", () => {
       dialogOverlay.remove()
       dialogContent.remove()
     }
+  })
+
+  it("handles imperative closes without a DOM event and forwards dismissSuspended to keepOpenOnModalOverlay", () => {
+    popoverPropsSpy.mockClear()
+    const onDismiss = vi.fn()
+    const renderer = render(
+      <UserBarPopover open anchor={{ current: null }} inbox onDismiss={onDismiss} onEscape={vi.fn()}>
+        <div data-testid="imperative-inbox-body">Inbox</div>
+      </UserBarPopover>,
+    )
+    expect(popoverPropsSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ keepOpenOnModalOverlay: false }),
+    )
+    const onOpenChange = popoverPropsSpy.mock.calls.at(-1)?.[0].onOpenChange as (
+      open: boolean,
+      details: { reason: string; event?: Event; cancel: () => void },
+    ) => void
+
+    const imperativeCancel = vi.fn()
+    act(() => {
+      onOpenChange(false, { reason: "imperative-action", event: undefined, cancel: imperativeCancel })
+    })
+    expect(imperativeCancel).not.toHaveBeenCalled()
+    expect(onDismiss).toHaveBeenCalledOnce()
+
+    renderer.rerender(
+      <UserBarPopover
+        open
+        anchor={{ current: null }}
+        inbox
+        dismissSuspended
+        onDismiss={onDismiss}
+        onEscape={vi.fn()}
+      >
+        <div data-testid="imperative-inbox-body">Inbox</div>
+      </UserBarPopover>,
+    )
+    expect(popoverPropsSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ keepOpenOnModalOverlay: true }),
+    )
+    renderer.unmount()
   })
 })

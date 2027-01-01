@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, type Dispatch } from "react"
 import { useLatestRef } from "@/hooks/use-latest-ref"
+import { hasOpenModalOverlay, useOnModalOverlayOpen } from "@/hooks/use-modal-overlay-state"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { parseReleaseVersion } from "@alook/shared"
@@ -226,10 +227,14 @@ export function useShellDaemonUpdateController({
     }
     dispatch({
       type: "update.sync",
-      collapsed: readCollapsed(userId, latestDaemonVersion),
+      collapsed: hasOpenModalOverlay() || readCollapsed(userId, latestDaemonVersion),
       eligibleMachineIds,
     })
   }, [dispatch, eligibleMachineIds, extensionState.active, latestDaemonVersion, liveNpmVersionQuery.isPending, machinesQualified, shouldCheckLiveNpm, update, userId])
+
+  useOnModalOverlayOpen(extensionState.active === "update", () => {
+    dispatch({ type: "update.collapse" })
+  })
 
   const extensionActiveRef = useLatestRef(extensionState.active)
   const hasTargets = extensionState.updateTargetMachineIds.length > 0

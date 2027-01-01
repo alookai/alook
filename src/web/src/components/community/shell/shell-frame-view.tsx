@@ -10,6 +10,8 @@ import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { ViewRecovery } from "@/lib/view-recovery"
 import { memo, useCallback, useMemo, useRef, useState, type RefObject } from "react"
 import { useLatestRef } from "@/hooks/use-latest-ref"
+import { useModalOverlayOpenEpoch } from "@/hooks/use-modal-overlay-state"
+import { PopoverLayerProvider } from "@/components/ui/popover"
 import type { MobileEntryMotion } from "@/contexts/community/mobile-page-motion"
 import { useSurfaceContinuityMotion } from "@/hooks/use-surface-continuity-motion"
 import { ChannelSidebarSkeleton } from "@/components/community/channels/sidebar/channel-sidebar"
@@ -340,19 +342,26 @@ export function ShellFrameView({
   const dismissSuspended = Boolean(
     profile.preview
     || profile.attachmentPreview
+    || profile.forwardedPreview
     || profile.activePage
     || profile.editingProfile,
   )
+  const modalOverlayEpoch = useModalOverlayOpenEpoch()
   const onRailDaemonUpdateOpenChange = useCallback((open: boolean) => {
     if (open) daemonUpdateHandlersRef.current.open()
     else daemonUpdateHandlersRef.current.collapse?.()
   }, [daemonUpdateHandlersRef])
   const daemonUpdateOpen = userBarExtension.active === "update" && !(breakpoint === "mobile" && surface === "detail")
   const [prevDaemonUpdateOpen, setPrevDaemonUpdateOpen] = useState(daemonUpdateOpen)
+  const [prevModalOverlayEpoch, setPrevModalOverlayEpoch] = useState(modalOverlayEpoch)
   const [railDockCloseSignal, setRailDockCloseSignal] = useState(0)
   if (daemonUpdateOpen !== prevDaemonUpdateOpen) {
     setPrevDaemonUpdateOpen(daemonUpdateOpen)
     if (daemonUpdateOpen) setRailDockCloseSignal((n) => n + 1)
+  }
+  if (modalOverlayEpoch !== prevModalOverlayEpoch) {
+    setPrevModalOverlayEpoch(modalOverlayEpoch)
+    setRailDockCloseSignal((n) => n + 1)
   }
   const collapseDaemonUpdate = useCallback(
     () => onRailDaemonUpdateOpenChange(false),
@@ -445,12 +454,14 @@ export function ShellFrameView({
     : null
   const targetSidebarServerId = targetSidebar.kind === "server" ? targetSidebar.serverId : null
   const railElement = useMemo(() => (
-    <ShellServerRail
-      railProps={rail.railProps}
-      breakpoint={breakpoint}
-      bottomInset={userBarClearancePx}
-      footer={railFooter}
-    />
+    <PopoverLayerProvider value="shell">
+      <ShellServerRail
+        railProps={rail.railProps}
+        breakpoint={breakpoint}
+        bottomInset={userBarClearancePx}
+        footer={railFooter}
+      />
+    </PopoverLayerProvider>
   ), [breakpoint, rail.railProps, railFooter, userBarClearancePx])
   const sidebarElement = useMemo(() => (focused ? null : (
     <>

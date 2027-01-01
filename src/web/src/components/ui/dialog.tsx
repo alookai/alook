@@ -12,9 +12,10 @@ import { AppEdgeFade, appBackdropClassName } from "./app-edge-fade"
 import { XIcon } from "@/components/icons/lucide";
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeBackdrop, type SwipeRootProps } from "./swipe-container"
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
+import { PopoverLayerProvider } from "./popover-layer"
 
 function Dialog({ ...props }: SwipeRootProps) {
-  return <SwipeRoot data-slot="dialog" {...props} />
+  return <SwipeRoot data-slot="dialog" {...props} trackModalOverlay={props.modal !== false} />
 }
 
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
@@ -101,6 +102,7 @@ function DialogContent({
   return (
     <DialogPortal>
       <DialogOverlay className={overlayClassName} style={overlayStyle} disableAnimation={disableContentAnimation} forceRender />
+      <PopoverLayerProvider value="floating">
       <SwipeViewport className="app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport fixed z-50">
       <SwipePopup
         data-slot="dialog-content"
@@ -157,6 +159,7 @@ function DialogContent({
         )}
       </SwipePopup>
       </SwipeViewport>
+      </PopoverLayerProvider>
     </DialogPortal>
   )
 }

@@ -4,11 +4,13 @@ import * as React from "react"
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 
 import { useOutsideDismiss, resolveEventTargetElement } from "@/hooks/use-outside-dismiss"
+import { useOnModalOverlayOpen } from "@/hooks/use-modal-overlay-state"
 import { useSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
 
 import { cn } from "@/lib/utils"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
+import { PopoverLayerProvider, usePopoverLayer, type PopoverLayer } from "./popover-layer"
 import { useBaseUiPortalContainer, useScopedPortalHost } from "@/lib/theme/portal-container"
 
 const POPOVER_CHILD_OVERLAY_SELECTOR = [
@@ -125,21 +127,30 @@ function usePopoverPopupRender(
 
 function Popover({
   dismissOutside = true,
+  keepOpenOnModalOverlay = false,
   onOpenChange,
   onOpenChangeComplete,
   actionsRef,
   ...props
 }: PopoverPrimitive.Root.Props & {
   dismissOutside?: boolean
+  keepOpenOnModalOverlay?: boolean
 }) {
   const back = useNativeBackRoot(onOpenChangeComplete)
   const internalActionsRef = React.useRef<PopoverPrimitive.Root.Actions | null>(null)
   const resolvedActionsRef = actionsRef ?? internalActionsRef
   const triggerRef = React.useRef<HTMLElement | null>(null)
   const [openedByHover, setOpenedByHover] = React.useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(Boolean(props.defaultOpen))
+  const layer = usePopoverLayer()
+  const isOpen = props.open ?? uncontrolledOpen
+  useOnModalOverlayOpen(layer === "shell" && isOpen && !keepOpenOnModalOverlay, () => {
+    resolvedActionsRef.current?.close()
+  })
   const handleOpenChange: PopoverPrimitive.Root.Props["onOpenChange"] = (nextOpen, details) => {
     setOpenedByHover(nextOpen && details.reason === "trigger-hover")
     onOpenChange?.(nextOpen, details)
+    if (props.open === undefined && !details.isCanceled) setUncontrolledOpen(nextOpen)
   }
   const outsideCtx = React.useMemo<PopoverOutsideContextValue>(() => ({
     dismissOutside: dismissOutside && !openedByHover,
@@ -197,16 +208,21 @@ function PopoverBackdrop({
 function PopoverPositioner({
   style,
   anchor,
+  layer,
   children,
   ...props
-}: PopoverPrimitive.Positioner.Props) {
+}: PopoverPrimitive.Positioner.Props & {
+  layer?: PopoverLayer
+}) {
   const safeBoundary = useSafeAreaBoundary()
+  const contextLayer = usePopoverLayer()
+  const resolvedLayer = layer ?? contextLayer
   return (
     <popoverAnchorContext.Provider value={anchor}>
       <PopoverPrimitive.Positioner collisionBoundary={safeBoundary}
         data-slot="popover-positioner"
         anchor={anchor}
-        style={{ zIndex: 60, ...style }}
+        style={resolvedLayer === "shell" ? { zIndex: 45, ...style } : { zIndex: 60, ...style }}
         {...props}
       >
         {children}
@@ -274,6 +290,7 @@ function PopoverContent({
   className,
   children,
   anchor,
+  layer,
   side,
   sideOffset = 6,
   align = "start",
@@ -288,6 +305,7 @@ function PopoverContent({
   ...props
 }: PopoverPrimitive.Popup.Props & {
   anchor?: PopoverPrimitive.Positioner.Props["anchor"]
+  layer?: PopoverLayer
   side?: "top" | "bottom" | "left" | "right" | "inline-end" | "inline-start"
   sideOffset?: number
   align?: "start" | "center" | "end"
@@ -301,6 +319,8 @@ function PopoverContent({
   const renderPopup = usePopoverPopupRender(render, popupRef)
   const mergedRef = useOverlayPopupRef(popupRef, ref)
   const resolvedFinalFocus = useOverlayFinalFocus(finalFocus, popupRef)
+  const contextLayer = usePopoverLayer()
+  const resolvedLayer = layer ?? contextLayer
   // Always portal to document.body so popovers escape parent portals
   // (e.g. Sheet/Dialog). Without this, base-ui's FloatingPortal falls back to
   // the nearest parentPortalNode, which inherits the Sheet's width constraint
@@ -319,7 +339,7 @@ function PopoverContent({
         collisionAvoidance={collisionAvoidance}
         positionMethod={positionMethod}
         disableAnchorTracking={disableAnchorTracking}
-        style={{ zIndex: 60 }}
+        style={resolvedLayer === "shell" ? { zIndex: 45 } : { zIndex: 60 }}
       >
         <PopoverPrimitive.Popup
           data-slot="popover-content"
@@ -345,9 +365,11 @@ export {
   PopoverBackdrop,
   PopoverClose,
   PopoverContent,
+  PopoverLayerProvider,
   PopoverPopup,
   PopoverPortal,
   PopoverPositioner,
   PopoverTitle,
   PopoverTrigger,
 }
+export type { PopoverLayer }

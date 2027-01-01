@@ -13,13 +13,18 @@ import { AppEdgeFade, appBackdropClassName } from "./app-edge-fade"
 import { XIcon } from "@/components/icons/lucide";
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeBackdrop, type SwipeRootProps } from "./swipe-container"
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
+import { PopoverLayerProvider } from "./popover-layer"
 import type { SwipeDirection } from "./swipe-gesture-policy"
 
 const SheetDirectionContext = React.createContext<React.Dispatch<React.SetStateAction<SwipeDirection>> | null>(null)
 
 function Sheet({ ...props }: SwipeRootProps) {
   const [direction, setDirection] = React.useState<SwipeDirection>(props.swipeDirection ?? "right")
-  return <SheetDirectionContext value={setDirection}><SwipeRoot data-slot="sheet" {...props} swipeDirection={direction} /></SheetDirectionContext>
+  return (
+    <SheetDirectionContext value={setDirection}>
+      <SwipeRoot data-slot="sheet" {...props} swipeDirection={direction} trackModalOverlay={props.modal !== false} />
+    </SheetDirectionContext>
+  )
 }
 
 function SheetTrigger({ ...props }: SheetPrimitive.Trigger.Props) {
@@ -109,6 +114,7 @@ function SheetContent({
   return (
     <SheetPortal>
       {showOverlay && <SheetOverlay forceRender />}
+      <PopoverLayerProvider value="floating">
       <SwipeViewport className={cn(
         "app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport fixed z-50",
         isSideSheet && "app-safe-side-sheet-viewport",
@@ -142,6 +148,7 @@ function SheetContent({
         )}
       </SwipePopup>
       </SwipeViewport>
+      </PopoverLayerProvider>
     </SheetPortal>
   )
 }

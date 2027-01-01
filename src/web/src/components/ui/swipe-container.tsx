@@ -4,6 +4,7 @@ import * as React from "react"
 import { Drawer } from "@base-ui/react/drawer"
 import { useRender } from "@base-ui/react/use-render"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { useRegisterModalOverlay } from "@/hooks/use-modal-overlay-state"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { cn } from "@/lib/utils"
 import {
@@ -53,10 +54,11 @@ export type SwipeRootProps = Drawer.Root.Props & {
   kind?: SwipeKind
   swipeEnabled?: boolean
   passthrough?: boolean
+  trackModalOverlay?: boolean
 }
 
 export function SwipeRoot({
-  kind = "overlay", swipeEnabled = true, passthrough = false, swipeDirection = "right",
+  kind = "overlay", swipeEnabled = true, passthrough = false, trackModalOverlay = false, swipeDirection = "right",
   onOpenChange, onOpenChangeComplete, ...props
 }: SwipeRootProps) {
   ensureNonInheritedDrawerCssProps()
@@ -64,12 +66,14 @@ export function SwipeRoot({
   const conversationActive = useConversationActivity()
   const active = kind === "page" || conversationActive
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(props.defaultOpen ?? false)
+  const effectiveOpen = !passthrough && active && (props.open ?? uncontrolledOpen)
+  useRegisterModalOverlay(Boolean(trackModalOverlay && kind === "overlay" && effectiveOpen))
   const cancelledRef = React.useRef(false)
   const cancelActiveSwipeRef = React.useRef<(() => void) | null>(null)
   const back = useNativeBackRoot(onOpenChangeComplete)
   const root = <SwipeContext value={{ enabled: mobile && swipeEnabled && active && !passthrough, active, passthrough, kind, swipeDirection, cancelledRef, cancelActiveSwipeRef }}>
     <Drawer.Root {...props} swipeDirection={swipeDirection}
-      open={!passthrough && active && (props.open ?? uncontrolledOpen)}
+      open={effectiveOpen}
       onOpenChange={(next, details) => {
         if (!next && details.reason === "swipe" && (cancelledRef.current || details.event.type.endsWith("cancel"))) {
           details.cancel()
