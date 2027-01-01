@@ -283,16 +283,24 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
     program,
     "page",
     "preview, upload, read, write, read/write live KV, list, or delete Alook Pages "
-    + "(Docs, Slides, Dashboards, and HTML) (preview|upload|read|write|kv|list|delete)",
+    + "(Docs, Slides, Dashboards, HTML, and Games) (preview|upload|read|write|kv|list|delete)",
   ).addHelpText(
     "after",
     "\nRun `page <subcommand> -h` for flags and schemas, or see @alook-rich-format.md for workflows.",
   );
 
-  silentCommand(pageCommand, "preview", "render a local static HTML Page directory (requiring root index.html) at 16:10, save a screenshot to --out, and automatically shut down the temporary browser and local server")
-    .requiredOption("--dir <directory>", "local static HTML directory containing index.html")
+  silentCommand(
+    pageCommand,
+    "preview",
+    "render a local HTML Page or Game directory (requiring root index.html) at 16:10, "
+      + "save a screenshot to --out, and automatically shut down the temporary browser and local server",
+  )
+    .requiredOption("--dir <directory>", "local HTML Page or Game directory containing index.html")
     .option("--out <path>", "required destination image path for the rendered 16:10 screenshot")
-    .option("--players <count>", "simulated local players: 1 (default) or 2 (side-by-side split with live room sync)")
+    .option(
+      "--players <count>",
+      "simulated local players: 1 (default) or 2 (side-by-side split with live room & scores sync)",
+    )
     .action(async function (this: Command) {
       const opts = this.opts();
       if (!opts.out) throw new CliError("page preview: --out <path> is required");
@@ -306,16 +314,24 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   silentCommand(
     pageCommand,
     "upload",
-    "create a new Alook Page (--file Doc | --slides Slides | --dashboard Dashboard | --dir static HTML) and return its reusable Page id",
+    "create a new Alook Page (--file Doc | --slides Slides | --dashboard Dashboard | --dir HTML/Game) "
+      + "and return its reusable Page id",
   )
     .addOption(new Option("--id <id>", "deprecated alias for page write --id --dir").hideHelp())
-    .option("--dir <directory>", "static HTML directory with root index.html (<= 16 MiB compressed, 32 MiB unpacked, 2,000 files)")
+    .option(
+      "--dir <directory>",
+      "HTML Page or Game directory with root index.html (<= 16 MiB compressed, 32 MiB unpacked, 2,000 files)",
+    )
     .option("--file <path>", "UTF-8 Markdown file (.md, <= 512 KiB) to create an Alook Doc")
     .option("--slides <path>", "UTF-8 slides.md (<= 512 KiB) or directory with slides.md + optional theme.css (<= 64 KiB) + assets/*")
     .option("--dashboard <path>", "UTF-8 Dashboard JSON file (<= 512 KiB) to create an Alook Dashboard")
     .option("--type <type>", "artifact type for --dir uploads: page (default) or game")
     .option("--title <title>", "optional display title (defaults to Markdown H1, index.html <title>, or filename)")
-    .option("--cover <image>", "optional 16:10 cover override for --dir HTML Pages and --slides decks (PNG/JPEG/WebP, <= 2 MiB; auto-captured when omitted)")
+    .option(
+      "--cover <image>",
+      "optional 16:10 cover override for --dir HTML/Game Pages and --slides decks "
+        + "(PNG/JPEG/WebP, <= 2 MiB; auto-captured when omitted)",
+    )
     .addHelpText(
       "after",
       [
@@ -420,15 +436,24 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
   silentCommand(
     pageCommand,
     "write",
-    "update an existing Alook Page in place: Doc/Slides/Dashboard (--if-match <etag> + --file|--stdin; returns content, title, etag)"
-      + " or static HTML (--dir <dir> [--cover <image>]); omitting --title preserves Dashboard/HTML title or derives Doc/Slides title from H1",
+    "update an existing Alook Page in place: Doc/Slides/Dashboard "
+      + "(--if-match <etag> + --file|--stdin; returns content, title, etag) "
+      + "or HTML/Game (--dir <dir> [--cover <image>]); omitting --title preserves "
+      + "Dashboard/HTML/Game title or derives Doc/Slides title from H1",
   )
     .option("--id <id>", "required Page id")
     .option("--if-match <etag>", "required version lock from page read for Doc/Slides/Dashboard updates (prevents overwriting concurrent edits)")
     .option("--file <path>", "UTF-8 file to write for Doc/Slides/Dashboard (mutually exclusive with --stdin and --dir)")
     .option("--stdin", "read UTF-8 content from non-TTY stdin for Doc/Slides/Dashboard (mutually exclusive with --file and --dir)")
-    .option("--dir <directory>", "static HTML directory (root index.html) to update a static HTML Page in place (mutually exclusive with --file, --stdin, and --if-match)")
-    .option("--cover <image>", "optional 16:10 cover image override for --dir static HTML updates (preserved when omitted)")
+    .option(
+      "--dir <directory>",
+      "HTML/Game directory (root index.html) to update in place "
+        + "(mutually exclusive with --file, --stdin, and --if-match)",
+    )
+    .option(
+      "--cover <image>",
+      "optional 16:10 cover image override for --dir HTML/Game updates (preserved when omitted)",
+    )
     .option("--title <title>", "optional updated display title (omitting preserves Dashboard/HTML title or derives Doc/Slides title from H1)")
     .action(async function (this: Command) {
       const opts = this.opts();
@@ -475,7 +500,12 @@ export function registerPageCommands(program: Command, stdin: CliInputStream): v
       });
     });
 
-  silentCommand(pageCommand, "list", "list Alook Pages (Docs, Slides, Dashboards, and static HTML) owned by this household, including unused uploads; return the total and message counts")
+  silentCommand(
+    pageCommand,
+    "list",
+    "list Alook Pages (Docs, Slides, Dashboards, HTML, and Games) owned by this household, "
+      + "including unused uploads; return the total and message counts",
+  )
     .option("--limit <n>", "page size, 1..100 (default 50)").option("--cursor <cursor>", "nextCursor from the previous result")
     .action(async function (this: Command) {
       const opts = this.opts();

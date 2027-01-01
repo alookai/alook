@@ -338,9 +338,14 @@ describe("syncWorkspaceGuides", () => {
     expect(ALOOK_DOC_GUIDE_CONTENT).toContain("$ALOOK_CLI platform trigger local test --file ./watch.ts");
   });
 
-  it("documents HTML Live KV, literal SDK detection, and secret scan in alook-rich-format.md", () => {
-    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Doc, Slides, Dashboard, or HTML (static or live-KV)");
+  it("documents HTML Live KV, Alook Game, literal SDK detection, and secret scan in alook-rich-format.md", () => {
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("Doc, Slides, Dashboard, HTML (static or live-KV), or Game");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("**Alook Page — HTML**");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("**Alook Game** (`--dir <dir> --type game`)");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("- **Alook Game (static or multiplayer HTML5)**:");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("--players 2");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("window.alook.room");
+    expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("scores.submit(score, { board?, name?, meta? })");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).not.toContain("**Alook Page — Static HTML**");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain("- **HTML Alook Page (static or dynamic)**:");
     expect(ALOOK_RICH_FORMAT_GUIDE_CONTENT).toContain(

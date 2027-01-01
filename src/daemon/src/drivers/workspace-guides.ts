@@ -17,7 +17,7 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "",
   "Use this guide whenever you embed interactive UI cards (`[alook-ui]`), inline HTML previews "
     + "(`[alook-html-preview]`), send decision cards (`--ask`), or create, read, edit, share, or delete "
-    + "an Alook Page (Doc, Slides, Dashboard, or HTML (static or live-KV)).",
+    + "an Alook Page (Doc, Slides, Dashboard, HTML (static or live-KV), or Game).",
   "",
   "## Choosing the right surface",
   "",
@@ -33,6 +33,9 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "| **Alook Page — HTML** (`--dir <dir>`) | Custom static or live-KV boards/apps updated in place "
     + "(`page write --id <id> --dir <dir>`), or standalone shareable HTML/CSS/JS pages | "
     + "Hosted HTML site (optional live KV), reusable across channels, optional public link |",
+  "| **Alook Game** (`--dir <dir> --type game`) | Playable HTML5/Canvas/SVG single- or multiplayer games "
+    + "(`Play` card, fullscreen shell, optional live `room`/`scores`/`kv`) | Hosted HTML game "
+    + "(optional multiplayer rooms & leaderboard), reusable across channels, optional public link |",
   "",
   "Write full channel/message refs (`msg_ref`) and `@mentions` as plain text (never inside backticks, never bare "
     + "`#N`) so Alook renders clickable pills.",
@@ -95,6 +98,27 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
     + "`$ALOOK_CLI page kv get|set|inc|del --id <page_id>` (run `page kv -h` for flags/examples). `alook.ready()` "
     + "resolves host info (`{isLive}`; rejects outside Alook); `alook.send({ text })` notifies the creator bot "
     + "(in-app only; rejects on public links).",
+  "- **Alook Game (static or multiplayer HTML5)**:",
+  "  - **Build & verify locally**: self-contained HTML/CSS/JS dir with root `index.html` (no secrets). "
+    + "Run `$ALOOK_CLI page preview --dir <dir> --out preview.png` (or `--players 2` for a local side-by-side "
+    + "2-player room/score test) and inspect the 16:10 screenshot first.",
+  "  - **Publish & Update**: `$ALOOK_CLI page upload --dir <dir> --type game [--title \"...\"] "
+    + "[--cover preview.png]` → `$ALOOK_CLI message send --target <ref> --page <page_id> --stdin`. Update in "
+    + "place with `$ALOOK_CLI page write --id <page_id> --dir <dir> [--title \"...\"] [--cover <image>]`.",
+  "  - **Live multiplayer & leaderboard (optional)**: `<script src=\"/_alook/sdk.js\"></script>` + literal "
+    + "`window.alook.room` / `alook.room` / `alook?.room` or `window.alook.scores` / `alook.scores` / "
+    + "`alook?.scores` (no destructuring; `kv`, `ready`, `send` also work) auto-enables live mode:",
+  "    - `room.join({ room?, name?, maxPlayers? })` (defaults: `room: \"main\"`, `maxPlayers: 16`; resolves "
+    + "`{ roomId, playerId, hostId, players, state }`; oldest `joinedAt` is `hostId` with automatic failover; "
+    + "first joiner locks `maxPlayers`), `room.send(type, payload)` (`<=4 KiB`), `room.setState(patch)` "
+    + "(`<=32 KiB` SQLite persisted), `room.leave()`, `room.onEvent(cb)` (returns `unsub`; `cb` gets "
+    + "`{type:\"welcome\"|\"players\"|\"msg\"|\"state\"|\"error\"|\"closed\",...}`; `\"msg\"` uses "
+    + "`{roomId,from,event,payload}`). Limits: `<=8` active rooms, `<=16` players/room (`<=4` immediate, "
+    + "`5–16` 33ms batched), `30 msg/s`, daily WS caps `4002` / public revoked `4003` / deleted `4004`.",
+  "    - `scores.submit(score, { board?, name?, meta? })` (keeps each player's personal best and persists "
+    + "anonymous ID across reloads on public links; returns `{ board, name, score, meta?, updatedAt, "
+    + "improved }`), `scores.top({ board?, limit? })` (returns sorted entries, limit `1..100`, `<=500` total "
+    + "rows, `meta <=256 B`).",
   "- **Manage**: `$ALOOK_CLI page list` / `$ALOOK_CLI page delete --id <page_id>`.",
   "  - `page delete` permanently destroys the hosted files and unlinks all cards; deleting a message removes only that link.",
   "",

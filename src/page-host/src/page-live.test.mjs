@@ -41,7 +41,7 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
       expect(detectLiveSdkUsage(new Map([["index.html", enc(s)]]))).toBe(true);
     }
     for (const s of [
-      "alook.state.get()", "myalook.kv.get()", "myalook.room.join()",
+      "alook.send('hi')", "myalook.kv.get()", "myalook.room.join()",
       "alook.kvstore", "alook.rooms", "alook.scoreboard",
     ]) {
       expect(detectLiveSdkUsage(new Map([["app.js", enc(s)]]))).toBe(false);
@@ -559,7 +559,7 @@ describe("Page Live Engine (KV-only DO, routes, shell, SDK v2)", () => {
     const wsQuotaBefore = h.db.prepare("SELECT n FROM quota WHERE k = 'member:ws'").get()?.n ?? 0;
     const duelFull = await join("?room=duel", mH);
     expect(duelFull.status).toBe(429);
-    expect(duelFull.headers.get("x-alook-quota-hit")).toBeNull();
+    expect(duelFull.headers.get("x-alook-live-code")).toBe("room_full");
     expect(h.db.prepare("SELECT n FROM quota WHERE k = 'member:ws'").get()?.n ?? 0).toBe(wsQuotaBefore);
     // Later joiner passing maxPlayers=2 cannot shrink an existing 8-player room cap (room-lockout griefing DoS)
     expect((await join("?room=party&maxPlayers=8", mH)).status).toBe(101);
