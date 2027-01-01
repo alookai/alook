@@ -350,7 +350,6 @@
   line-height: 1.375;
   transition:
     background-color 150ms ease,
-    box-shadow 150ms ease,
     color 150ms ease;
 }
 
