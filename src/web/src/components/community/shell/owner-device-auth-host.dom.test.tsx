@@ -438,20 +438,27 @@ describe("OwnerDeviceAuthHost non-dismissible blocking modal & desktop approval"
     await waitFor(() => expect(view.queryByTestId("desktop-approval-prompt-dialog")).toBeNull())
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Device approved")
 
-    // 2. Silent renewals (missing popSig -> invalid; null -> revoked; valid -> approve)
+    // 2. Silent renewals (missing popSig / transient failure / locked keychain -> invalid; device_revoked -> revoked)
     type RenewCase = {
       id: string
       withPop?: boolean
       mockRes?: unknown
+      mockErr?: Error
       expected: "invalid" | "revoked" | "approve"
     }
     const renewCases: RenewCase[] = [
       { id: "ren_1", withPop: false, expected: "invalid" },
-      { id: "ren_2", withPop: true, mockRes: null, expected: "revoked" },
+      { id: "ren_2_null", withPop: true, mockRes: null, expected: "invalid" },
+      { id: "ren_2_locked", withPop: true, mockErr: new Error("[keychain_locked] locked"), expected: "invalid" },
+      { id: "ren_2_early", withPop: true, mockErr: new Error("[renew_failed] not in 7d window"), expected: "invalid" },
+      { id: "ren_2_revoked", withPop: true, mockErr: new Error("[device_revoked] revoked"), expected: "revoked" },
       { id: "ren_3", withPop: true, mockRes: { cert, minRevocationRev: 2 }, expected: "approve" },
     ]
     for (const c of renewCases) {
-      if (c.withPop) mocks.renewDeviceCertOnDesktop.mockResolvedValueOnce(c.mockRes)
+      if (c.withPop) {
+        if (c.mockErr) mocks.renewDeviceCertOnDesktop.mockRejectedValueOnce(c.mockErr)
+        else mocks.renewDeviceCertOnDesktop.mockResolvedValueOnce(c.mockRes)
+      }
       await act(async () => {
         mocks.deviceFrameListener?.({
           type: "owner_device:request", requestId: c.id, kind: "renew", deviceLabel: "iPhone", currentCert: cert,

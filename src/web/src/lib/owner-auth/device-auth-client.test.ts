@@ -514,9 +514,25 @@ describe("device-auth V10 (RFC 9382 SPAKE2-P256 Apple 2FA, IDB isolation, <1ms h
     })
     expect((await staleRenew).status).toBe("renewed")
 
-    // Silent renew rejection with "revoked" purges stored cert & emits ownerAuthRequired
+    // Non-revoking silent renew rejection ("invalid", e.g. locked keychain/skew) keeps valid stored cert intact
     const authEvents: string[] = []
     const unsubAuth = onOwnerAuthRequired((e) => authEvents.push(e.scope))
+    const transientSent: OwnerDeviceWsFrame[] = []
+    const transientRenew = maybeSilentRenewCert((f) => transientSent.push(f), {
+      ownerUserId: "u_alice", nowMs: now + 9 * 86_400_000,
+    })
+    await vi.waitFor(() => expect(transientSent.length).toBe(1))
+    await handleOwnerDeviceWsFrame({
+      type: "owner_device:reject",
+      requestId: transientSent[0]!.requestId,
+      reason: "invalid",
+    })
+    await expect(transientRenew).rejects.toThrow(/invalid/)
+    expect((await getStoredDeviceAuth("u_alice"))?.cert).toEqual(freshCert)
+    expect(hasAuthorizedDeviceCertHint("u_alice")).toBe(true)
+    expect(authEvents).toEqual([])
+
+    // Silent renew rejection with "revoked" purges stored cert & emits ownerAuthRequired
     const revokedRenewSent: OwnerDeviceWsFrame[] = []
     const revokedRenew = maybeSilentRenewCert((f) => revokedRenewSent.push(f), {
       ownerUserId: "u_alice", nowMs: now + 9 * 86_400_000,

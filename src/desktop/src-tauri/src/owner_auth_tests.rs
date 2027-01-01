@@ -921,34 +921,55 @@ fn renew_device_rolls_lifetime_past_90_days_and_step1_keeps_n_daemon_ttls() {
     assert_eq!(rec.max_lifetime_exp, legacy_now + OWNER_DEVICE_MAX_LIFETIME_MS);
     assert_eq!(rec.expires_at, legacy_now + 14 * day);
 
-    // Clock skew > +-5m is still rejected.
+    // Clock skew > +-5m is still rejected with [renew_failed] (non-revoking).
     let bad_skew_now = legacy_now + 8 * day;
     let bad_skew_nonce = format!("bad_skew_nonce_{bad_skew_now}");
     let bad_skew_pop = sign_pop(bad_skew_now + 301_000, &bad_skew_nonce);
-    assert!(renew_device_in(
+    let bad_skew_err = renew_device_in(
         &dir, &owner_uid, &rolled, &bad_skew_pop, bad_skew_now + 301_000, &bad_skew_nonce, &ks, bad_skew_now,
-    ).unwrap_err().contains("+-5m"));
+    ).unwrap_err();
+    assert!(bad_skew_err.starts_with("[renew_failed]") && bad_skew_err.contains("+-5m"));
 
-    // Outside 7-day renewal window is still rejected.
+    // Outside 7-day renewal window is still rejected with [renew_failed] (non-revoking).
     let early_now = legacy_now + 2 * day;
     let early_nonce = format!("early_nonce_{early_now}");
-    assert!(renew_device_in(
+    let early_err = renew_device_in(
         &dir, &owner_uid, &rolled, &sign_pop(early_now, &early_nonce), early_now, &early_nonce, &ks, early_now,
-    ).unwrap_err().contains("7-day renewal window"));
+    ).unwrap_err();
+    assert!(early_err.starts_with("[renew_failed]") && early_err.contains("7-day renewal window"));
 
-    // Inactive device (expires_at <= now_ms) is still rejected.
+    // Locked keychain preserves [keychain_locked] distinct from [device_revoked].
+    struct LockedKeyStore;
+    impl OwnerKeyStore for LockedKeyStore {
+        fn load_pkcs8(&self, _: &Path, _: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+            Err("[keychain_locked] Keychain is locked".into())
+        }
+        fn store_pkcs8(&self, _: &Path, _: &str, _: &[u8]) -> Result<(), String> { unreachable!() }
+        fn delete_pkcs8(&self, _: &Path, _: &str) -> Result<(), String> { unreachable!() }
+    }
+    clear_identity_cache_for_account_switch();
+    let lock_nonce = format!("locked_nonce_{bad_skew_now}");
+    let lock_err = renew_device_in(
+        &dir, &owner_uid, &rolled, &sign_pop(bad_skew_now, &lock_nonce),
+        bad_skew_now, &lock_nonce, &LockedKeyStore, bad_skew_now,
+    ).unwrap_err();
+    assert!(lock_err.starts_with("[keychain_locked]"));
+
+    // Inactive device (expires_at <= now_ms) is still rejected with [renew_failed].
     let expired_now = rolled.expires_at;
     let exp_nonce = format!("expired_nonce_{expired_now}");
-    assert!(renew_device_in(
+    let exp_err = renew_device_in(
         &dir, &owner_uid, &rolled, &sign_pop(expired_now, &exp_nonce), expired_now, &exp_nonce, &ks, expired_now,
-    ).unwrap_err().contains("expired"));
+    ).unwrap_err();
+    assert!(exp_err.starts_with("[renew_failed]") && exp_err.contains("expired"));
 
-    // Revoked device is still rejected even when unexpired and inside 7-day window.
+    // Revoked device is rejected specifically with [device_revoked] even when unexpired and inside 7-day window.
     revoke_device_in(&dir, &owner_uid, &dev_key_id, &ks, bad_skew_now).unwrap();
     let rev_nonce = format!("revoked_nonce_{bad_skew_now}");
-    assert!(renew_device_in(
+    let rev_err = renew_device_in(
         &dir, &owner_uid, &rolled, &sign_pop(bad_skew_now, &rev_nonce), bad_skew_now, &rev_nonce, &ks, bad_skew_now,
-    ).unwrap_err().contains("revoked"));
+    ).unwrap_err();
+    assert!(rev_err.starts_with("[device_revoked]") && rev_err.contains("revoked"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

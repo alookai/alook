@@ -519,7 +519,7 @@ pub(crate) fn renew_device_in(
             }))?;
             verify_ed25519_b64(&raw_dev_pub, pop_in.as_bytes(), renew_pop_sig)?;
             if acct.devices.revoked_entries.iter().any(|r| r.key == current_cert.device_key_id) {
-                return Err("device key has been revoked".into());
+                return Err("[device_revoked] device key has been revoked".into());
             }
             acct.devices.recent_renew_nonces.retain(|e| e.expires_at > now_ms);
             let nonce_key = format!("{}:{nonce}", current_cert.device_key_id);

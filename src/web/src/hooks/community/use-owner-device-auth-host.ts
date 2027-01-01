@@ -167,14 +167,20 @@ async function handleSilentRenewal(
     abortPairing(frame.requestId, "invalid", false)
     return
   }
-  const renewed = await safe(
-    ownerSigner.renewDeviceCertOnDesktop({
+  let renewed: Awaited<ReturnType<typeof ownerSigner.renewDeviceCertOnDesktop>> = null
+  let revoked = false
+  try {
+    renewed = await ownerSigner.renewDeviceCertOnDesktop({
       currentCert: frame.currentCert, renewPopSig: frame.renewPopSig, iat: frame.iat, nonce: frame.nonce,
-    }),
-    null, "owner_security.silent_renew", "renew_failed",
-  )
+    })
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error ?? "")
+    revoked = /^\[device_revoked\]/.test(msg.trim())
+    const code = revoked ? "device_revoked" : "renew_failed"
+    track("owner_security.silent_renew", "error", code, code)
+  }
   if (!isLive()) return
-  if (!renewed) return void abortPairing(frame.requestId, "revoked", false)
+  if (!renewed) return void abortPairing(frame.requestId, revoked ? "revoked" : "invalid", false)
   ownerSigner.sendDeviceApprove({ requestId: frame.requestId, ownerRootPubKey: state.rootPubKey, ...renewed })
 }
 
