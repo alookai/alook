@@ -4657,6 +4657,7 @@
   "community_shell_inbox_unread_message_one": "{count} 則未讀訊息",
   "community_shell_inbox_unread_sr_count": "{count} 則未讀對話或邀請",
   "community_shell_invite_ask_sender": "請向對方索取新的連結。",
+  "community_shell_invite_err_banned": "你已被此伺服器封鎖。",
   "community_shell_invite_expired": "此邀請已過期",
   "community_shell_invite_join_failed": "暫時無法加入此伺服器，請重試。",
   "community_shell_invite_join_server": "加入伺服器",

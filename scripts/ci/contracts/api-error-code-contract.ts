@@ -57,7 +57,7 @@ export const API_ERROR_PROTOCOL_EXCLUDED_PREFIXES = [
   "src/api/src/routes/automation/",
 ] as const
 
-// Frozen 16 external daemon/CLI/SDK protocol codes + 6 BetterAuth/Turnstile codes.
+// Frozen external daemon/CLI/SDK/owner-auth protocol codes + 6 BetterAuth/Turnstile codes.
 export const FROZEN_EXTERNAL_AND_AUTH_UPPER_CODES = new Set([
   "BACKEND_NOT_FOUND",
   "BOT_NOT_FOUND",
@@ -66,6 +66,7 @@ export const FROZEN_EXTERNAL_AND_AUTH_UPPER_CODES = new Set([
   "FEEDBACK_TOO_LARGE",
   "INVALID_FEEDBACK",
   "MACHINE_OFFLINE",
+  "OWNER_AUTH_REQUIRED",
   "OWNER_SIG_INVALID",
   "OWNER_SIG_REQUIRED",
   "OWNER_USER_MISMATCH",

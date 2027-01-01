@@ -4657,6 +4657,7 @@
   "community_shell_inbox_unread_message_one": "{count} unread message",
   "community_shell_inbox_unread_sr_count": "{count} unread conversations or requests",
   "community_shell_invite_ask_sender": "Ask the sender for a new link.",
+  "community_shell_invite_err_banned": "You are banned from this server.",
   "community_shell_invite_expired": "This invite has expired",
   "community_shell_invite_join_failed": "Couldn't join this server right now. Try again.",
   "community_shell_invite_join_server": "Join server",

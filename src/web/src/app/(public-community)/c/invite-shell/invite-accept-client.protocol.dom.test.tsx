@@ -33,8 +33,15 @@ function current(body: unknown, status = 200) {
 function info() {
   return current({ serverId: "s1", serverName: "Example", serverIcon: null, serverDescription: "", memberCount: 0, memberPreview: [], inviter: null })
 }
-function error(message: string, status: number) {
-  return current({ contractVersion: BUSINESS_SCHEMA_VERSION, error: { code: status === 401 ? "unauthenticated" : "invalid_input", message, retryable: false } }, status)
+function error(message: string, status: number, domainCode?: string) {
+  const code = status === 401 ? "unauthenticated" : status === 403 ? "not_allowed" : "invalid_input"
+  return current(
+    {
+      contractVersion: BUSINESS_SCHEMA_VERSION,
+      error: { code, ...(domainCode ? { domainCode } : {}), message, retryable: false },
+    },
+    status,
+  )
 }
 async function join() {
   fireEvent.click(await screen.findByRole("button", { name: "Join server" }))
@@ -74,6 +81,21 @@ describe("actual public invite join caller", () => {
       expect(mocks.toastError).toHaveBeenCalledWith("Couldn't join this server right now. Try again."),
     )
     expect(mocks.push).not.toHaveBeenCalled(); expect(mocks.update).not.toHaveBeenCalled()
+  })
+  it("maps domainCode server_banned on 403 to the localized banned message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn()
+        .mockResolvedValueOnce(info())
+        .mockResolvedValueOnce(error("You are banned from this server", 403, "server_banned")),
+    )
+    render(<InviteAcceptClient token="invite" />)
+    await join()
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith("You are banned from this server."),
+    )
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(mocks.update).not.toHaveBeenCalled()
   })
   it("autojoin performs only one current operation", async () => {
     mocks.autojoin = true

@@ -41,7 +41,7 @@
     "src/api/src/routes/channels/messages.ts": 16,
     "src/api/src/routes/channels/participants-batch.ts": 5,
     "src/api/src/routes/friends/mutations.ts": 49,
-    "src/api/src/routes/invites.ts": 20,
+    "src/api/src/routes/invites.ts": 19,
     "src/api/src/routes/machines/control.ts": 17,
     "src/api/src/routes/machines/core.ts": 4,
     "src/api/src/routes/machines/owner-security.ts": 3,

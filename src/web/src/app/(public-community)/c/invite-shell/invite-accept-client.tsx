@@ -4,6 +4,7 @@ import "@/app/community-utilities.css"
 import { createStore } from "@tanstack/react-store";
 import { useCallback, useEffect, useState } from "react"
 import { community_shell_invite_ask_sender } from "#paraglide/messages/community_shell_invite_ask_sender"
+import { community_shell_invite_err_banned } from "#paraglide/messages/community_shell_invite_err_banned"
 import { community_shell_invite_expired } from "#paraglide/messages/community_shell_invite_expired"
 import { community_shell_invite_join_server } from "#paraglide/messages/community_shell_invite_join_server"
 import { community_social_invite_joining } from "#paraglide/messages/community_social_invite_joining"
@@ -24,7 +25,7 @@ import { webSdk } from "@/lib/alook-sdk"
 import { InviteLoadingSkeleton, InviteShellFrame } from "./invite-shell-frame"
 import { CommunityInviteJoinTargetSchema } from "@alook/shared"
 import { formatApiError, toastApiError } from "@/lib/api/client"
-import { CommunityResourceError, ApiError } from "@/lib/errors"
+import { CommunityResourceError, ApiError, type FeatureErrorMap } from "@/lib/errors"
 import { ServerIcon } from "@/components/community/server-icon"
 import { Avatar } from "@/components/community/community-avatar"
 import { captureProductAnalytics } from "@/lib/product-analytics"
@@ -42,6 +43,10 @@ import {
 
 if (typeof window !== "undefined") {
   hydratePartnerThemeTokenCache()
+}
+
+const INVITE_JOIN_ERROR_MAP: FeatureErrorMap = {
+  server_banned: () => community_shell_invite_err_banned(),
 }
 
 const inviteInfoSchema = z.object({
@@ -185,7 +190,10 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
       router.push(`/c/channels/${result.serverId}`)
     } catch (error) {
       try { original.assert() } catch { return }
-      toastApiError(error, m.community_shell_invite_join_failed(), original.assert)
+      toastApiError(error, m.community_shell_invite_join_failed(), {
+        assertActive: original.assert,
+        map: INVITE_JOIN_ERROR_MAP,
+      })
     }
   }, [source, mutateJoin, router, encodedToken, canJoin, autojoinIntent])
   const autojoin = searchParams.get("autojoin") === "1"
